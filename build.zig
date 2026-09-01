@@ -1148,7 +1148,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "browse", .module = browse_mod },
             .{ .name = "log", .module = log_mod },
             .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
-            .{ .name = "render_frame", .module = render_frame_mod },
         },
     });
     exe.root_module.addImport("screenshot", screenshot_mod);
@@ -1284,6 +1283,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art", .module = art_mod },
 
             .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
+            .{ .name = "render_frame", .module = render_frame_mod },
         },
     });
     exe.root_module.addImport("render_mod", render_mod);
