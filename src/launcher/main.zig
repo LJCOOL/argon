@@ -36,6 +36,8 @@ const idle = @import("idle");
 const vol_brt = @import("vol_brt");
 const art_worker = @import("art_worker");
 
+const ScreenTag = @typeInfo(screen_mod.Screen).@"union".tag_type.?;
+
 fn identityHash(parts: []const []const u8) u64 {
     var hash: u64 = 14695981039346656037;
     for (parts) |part| {
@@ -142,26 +144,54 @@ fn primeTransientState(ramp: *dar.RampState, fast: *fast_scroll.State, release_e
     release_edge_pending.* = true;
 }
 
-test "navigation transition clears transient repeat state" {
+fn testLauncherContext(screen: screen_mod.Screen) input_dispatch.Ctx {
+    return input_dispatch.Ctx.init(.{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{},
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .show_art = true,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = screen,
+    });
+}
+
+fn testLauncherDrainContext(ctx: *input_dispatch.Ctx, ramp: *dar.RampState, fast: *fast_scroll.State, release_edge_pending: *bool, idle_last_activity_ns: *i64) LauncherDrainContext {
+    return .{
+        .ctx = ctx,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = ramp,
+        .fast = fast,
+        .release_edge_pending = release_edge_pending,
+        .idle_last_activity_ns = idle_last_activity_ns,
+    };
+}
+
+fn assertTransientStateCleared(ramp: dar.RampState, fast: fast_scroll.State, release_edge_pending: bool) !void {
+    try std.testing.expect(ramp.held == null);
+    try std.testing.expectEqual(@as(u64, 0), ramp.steps_fired);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(!release_edge_pending);
+}
+
+test "navigation callback clears transient repeat state" {
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
     var ramp: dar.RampState = .{};
     var fast = fast_scroll.State{};
     var release_edge_pending = false;
     var idle_last_activity_ns: i64 = 0;
-    var context = LauncherDrainContext{
-        .ctx = undefined,
-        .bg_pixels_buf = undefined,
-        .in_fd = 0,
-        .ramp = &ramp,
-        .fast = &fast,
-        .release_edge_pending = &release_edge_pending,
-        .idle_last_activity_ns = &idle_last_activity_ns,
-    };
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
 
     primeTransientState(&ramp, &fast, &release_edge_pending);
-    resetLauncherTransientState(&context);
-    try std.testing.expect(ramp.held == null);
-    try std.testing.expect(!fast.active);
-    try std.testing.expect(!release_edge_pending);
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_MENU, .value = input_mod.EV_KEY_DOWN });
+    try assertTransientStateCleared(ramp, fast, release_edge_pending);
 }
 
 test "launch transition clears transient repeat state" {
@@ -169,66 +199,56 @@ test "launch transition clears transient repeat state" {
     var fast = fast_scroll.State{};
     var release_edge_pending = false;
     var idle_last_activity_ns: i64 = 0;
-    var context = LauncherDrainContext{
-        .ctx = undefined,
-        .bg_pixels_buf = undefined,
-        .in_fd = 0,
-        .ramp = &ramp,
-        .fast = &fast,
-        .release_edge_pending = &release_edge_pending,
-        .idle_last_activity_ns = &idle_last_activity_ns,
-    };
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
 
     primeTransientState(&ramp, &fast, &release_edge_pending);
-    resetLauncherTransientState(&context);
-    try std.testing.expect(ramp.held == null);
-    try std.testing.expect(!fast.active);
-    try std.testing.expect(!release_edge_pending);
+    applyLauncherIntent(&context, .{ .launch = undefined });
+    try assertTransientStateCleared(ramp, fast, release_edge_pending);
 }
 
-test "back transition clears transient repeat state" {
+test "back callback clears transient repeat state" {
+    var ctx = testLauncherContext(.{ .system_settings = .{
+        .selected = 0,
+        .scroll = 0,
+        .caller = .{
+            .screen = .console_list,
+            .consoles = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &.{},
+            .current_pos = 0,
+            .target_pos = 0,
+            .animating = false,
+        },
+    } });
+    defer ctx.deinit();
     var ramp: dar.RampState = .{};
     var fast = fast_scroll.State{};
     var release_edge_pending = false;
     var idle_last_activity_ns: i64 = 0;
-    var context = LauncherDrainContext{
-        .ctx = undefined,
-        .bg_pixels_buf = undefined,
-        .in_fd = 0,
-        .ramp = &ramp,
-        .fast = &fast,
-        .release_edge_pending = &release_edge_pending,
-        .idle_last_activity_ns = &idle_last_activity_ns,
-    };
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
 
     primeTransientState(&ramp, &fast, &release_edge_pending);
-    resetLauncherTransientState(&context);
-    try std.testing.expect(ramp.held == null);
-    try std.testing.expect(!fast.active);
-    try std.testing.expect(!release_edge_pending);
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_B, .value = input_mod.EV_KEY_DOWN });
+    try assertTransientStateCleared(ramp, fast, release_edge_pending);
 }
 
-test "SYN_DROPPED clears repeat, fast, and release-edge state" {
+test "SYN_DROPPED callback clears repeat, fast, and release-edge state" {
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
     var ramp: dar.RampState = .{};
     var fast = fast_scroll.State{};
     var release_edge_pending = false;
     var idle_last_activity_ns: i64 = 0;
-    var context = LauncherDrainContext{
-        .ctx = undefined,
-        .bg_pixels_buf = undefined,
-        .in_fd = 0,
-        .ramp = &ramp,
-        .fast = &fast,
-        .release_edge_pending = &release_edge_pending,
-        .idle_last_activity_ns = &idle_last_activity_ns,
-    };
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
 
     primeTransientState(&ramp, &fast, &release_edge_pending);
-    resetLauncherTransientState(&context);
-
-    try std.testing.expect(ramp.held == null);
-    try std.testing.expect(!fast.active);
-    try std.testing.expect(!release_edge_pending);
+    _ = launcherOnInputLost(&context, .{});
+    try assertTransientStateCleared(ramp, fast, release_edge_pending);
 }
 
 test "resynchronization clears transient state and restores exactly one direction" {
@@ -321,6 +341,7 @@ fn launcherOnVolume(context: ?*anyopaque, delta: i32) void {
 
 fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
     const drain_context = launcherDrainContext(context);
+    const screen_before = std.meta.activeTag(drain_context.ctx.screen);
     const is_directional = event.code == device.config.KEY_UP or event.code == device.config.KEY_DOWN;
     if (event.value == input_mod.EV_KEY_DOWN and is_directional and
         isFastScrollScreen(drain_context.ctx.screen) and
@@ -332,14 +353,20 @@ fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
     }
     drain_context.ctx.banner_msg = null;
     const intent = input_dispatch.dispatch(drain_context.ctx, event, drain_context.bg_pixels_buf);
-    input_dispatch.applyIntent(drain_context.ctx, intent);
-    if (intent != null and (intent.? == .navigate or intent.? == .launch)) {
-        resetLauncherTransientState(drain_context);
-    }
+    applyLauncherIntent(drain_context, intent, screen_before);
     if (intent) |i| {
         if (i == .launch) {
             drain_context.idle_last_activity_ns.* = screen_mod.getMonotonicNs();
         }
+    }
+}
+
+fn applyLauncherIntent(context: *LauncherDrainContext, intent: ?input_dispatch.Intent, screen_before: ScreenTag) void {
+    input_dispatch.applyIntent(context.ctx, intent);
+    if ((intent != null and (intent.? == .navigate or intent.? == .launch)) or
+        std.meta.activeTag(context.ctx.screen) != screen_before)
+    {
+        resetLauncherTransientState(context);
     }
 }
 
