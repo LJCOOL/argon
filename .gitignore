@@ -5,6 +5,7 @@ dist/
 src/.DS_Store
 .DS_Store
 zig-pkg/
+.worktrees/
 
 # Libretro core binaries (deployed separately to SD card)
 systems/**/*.so
