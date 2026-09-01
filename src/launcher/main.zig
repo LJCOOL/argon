@@ -204,7 +204,7 @@ test "launch transition clears transient repeat state" {
     var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
 
     primeTransientState(&ramp, &fast, &release_edge_pending);
-    applyLauncherIntent(&context, .{ .launch = undefined });
+    applyLauncherIntent(&context, .{ .launch = undefined }, std.meta.activeTag(ctx.screen));
     try assertTransientStateCleared(ramp, fast, release_edge_pending);
 }
 
