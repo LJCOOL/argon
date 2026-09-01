@@ -1244,7 +1244,7 @@ pub fn main(init: std.process.Init) !void {
             .r = @truncate(ctx.theme.background >> 16),
             .a = @truncate(ctx.theme.background >> 24),
         };
-        if (ctx.bg_pixels) |px| {
+        if (!fast.active and ctx.bg_pixels) |px| {
             @memcpy(sfc.image_surface_argb.buf, px);
         } else {
             @memset(sfc.image_surface_argb.buf, @bitCast(bg_argb));
