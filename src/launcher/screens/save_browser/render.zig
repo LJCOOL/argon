@@ -8,7 +8,7 @@ const screenshot_cache_mod = @import("screenshot_cache");
 const atlas = @import("atlas");
 const ctx_mod = @import("input_dispatch");
 const widgets = @import("widgets");
-const frame_mod = @import("../../render_frame.zig");
+const frame_mod = @import("render_frame");
 const coverflow_mod = @import("coverflow");
 const footer = @import("footer");
 

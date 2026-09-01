@@ -8,7 +8,7 @@ const browse = @import("browse");
 const atlas = @import("atlas");
 const ctx_mod = @import("input_dispatch");
 const widgets = @import("widgets");
-const frame_mod = @import("../../render_frame.zig");
+const frame_mod = @import("render_frame");
 const marquee = @import("marquee");
 const coverflow_mod = @import("coverflow");
 const footer = @import("footer");
@@ -74,9 +74,9 @@ test "rom browser fast mode replaces stale screenshot background with theme fill
     @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
     try render(&ctx, &ctx.screen.rom_browse);
 
-    try std.testing.expectEqual(@as(u8, 0x12), surface.image_surface_argb.buf[200 * 752 + 500].r);
-    try std.testing.expectEqual(@as(u8, 0x34), surface.image_surface_argb.buf[200 * 752 + 500].g);
-    try std.testing.expectEqual(@as(u8, 0x56), surface.image_surface_argb.buf[200 * 752 + 500].b);
+    try std.testing.expectEqual(@as(u8, 0x12), surface.image_surface_argb.buf[200 * 752 + 100].r);
+    try std.testing.expectEqual(@as(u8, 0x34), surface.image_surface_argb.buf[200 * 752 + 100].g);
+    try std.testing.expectEqual(@as(u8, 0x56), surface.image_surface_argb.buf[200 * 752 + 100].b);
 }
 
 /// Consumes ROM-browser payload, writes list and optional art through caller-owned launcher frame, and fills absent background pixels.
@@ -110,13 +110,26 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
 
     if (ctx.show_art) {
         const right_w_i = device.config.screen_width - @as(u32, @intFromFloat(PANEL_W));
-        if (!f.fast_mode and ctx.bg_pixels) |px| {
-            for (0..device.config.screen_height) |row| {
-                const base = row * device.config.screen_width;
-                @memcpy(
-                    f.sfc.image_surface_argb.buf[base .. base + right_w_i],
-                    px[base .. base + right_w_i],
-                );
+        if (ctx.bg_pixels) |px| {
+            if (f.fast_mode) {
+                const bg_fill: z2d.pixel.ARGB = .{
+                    .b = @truncate(ctx.theme.background),
+                    .g = @truncate(ctx.theme.background >> 8),
+                    .r = @truncate(ctx.theme.background >> 16),
+                    .a = @truncate(ctx.theme.background >> 24),
+                };
+                for (0..device.config.screen_height) |row| {
+                    const base = row * device.config.screen_width;
+                    @memset(f.sfc.image_surface_argb.buf[base .. base + right_w_i], bg_fill);
+                }
+            } else {
+                for (0..device.config.screen_height) |row| {
+                    const base = row * device.config.screen_width;
+                    @memcpy(
+                        f.sfc.image_surface_argb.buf[base .. base + right_w_i],
+                        px[base .. base + right_w_i],
+                    );
+                }
             }
         } else {
             const bg_fill: z2d.pixel.ARGB = .{
