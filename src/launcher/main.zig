@@ -226,7 +226,7 @@ test "launch transition clears transient repeat state" {
     var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
 
     primeTransientState(&ramp, &fast, &release_edge_pending);
-    applyLauncherIntent(&context, .{ .launch = undefined }, std.meta.activeTag(ctx.screen));
+    applyLauncherIntent(&context, .{ .launch = undefined }, std.meta.activeTag(ctx.screen), false);
     try assertTransientStateCleared(ramp, fast, release_edge_pending);
 }
 
@@ -475,6 +475,34 @@ test "quiet settling is exact, one-shot, and reset clears lifecycle state" {
     try std.testing.expect(!release_edge_pending);
 }
 
+test "rapid navigation preserves fast mode while normal transitions reset it" {
+    var system = testLauncherSystem();
+    var roms = testLauncherRoms(&system);
+    var ctx = testLauncherContext(.{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = &roms,
+        .selected = 0,
+        .scroll = 0,
+        .is_recents = false,
+    } });
+    defer ctx.deinit();
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
+
+    fast.enter(1_000, .down);
+    applyLauncherIntent(&context, .{ .navigate = ctx.screen }, .rom_browse, true);
+    try std.testing.expect(fast.active);
+
+    applyLauncherIntent(&context, .{ .navigate = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } } }, .rom_browse, false);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(ramp.held == null);
+}
+
 fn launcherOnBrightness(context: ?*anyopaque, delta: i32) void {
     _ = context;
     vol_brt.adjustBrightness(delta);
@@ -489,17 +517,17 @@ fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
     const drain_context = launcherDrainContext(context);
     const screen_before = std.meta.activeTag(drain_context.ctx.screen);
     const is_directional = event.code == device.config.KEY_UP or event.code == device.config.KEY_DOWN;
-    if (event.value == input_mod.EV_KEY_DOWN and is_directional and
+    const rapid_navigation = event.value == input_mod.EV_KEY_DOWN and is_directional and
         isFastScrollScreen(drain_context.ctx.screen) and
-        (drain_context.fast.active or drain_context.ctx.animating))
-    {
+        (drain_context.fast.active or drain_context.ctx.animating);
+    if (rapid_navigation) {
         const direction: fast_scroll.Direction = if (event.code == device.config.KEY_DOWN) .down else .up;
         drain_context.fast.enter(screen_mod.getMonotonicNs(), direction);
         drain_context.ctx.bg_pixels = null;
     }
     drain_context.ctx.banner_msg = null;
     const intent = input_dispatch.dispatch(drain_context.ctx, event, drain_context.bg_pixels_buf);
-    applyLauncherIntent(drain_context, intent, screen_before);
+    applyLauncherIntent(drain_context, intent, screen_before, rapid_navigation);
     if (intent) |i| {
         if (i == .launch) {
             drain_context.idle_last_activity_ns.* = screen_mod.getMonotonicNs();
@@ -507,10 +535,10 @@ fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
     }
 }
 
-fn applyLauncherIntent(context: *LauncherDrainContext, intent: ?input_dispatch.Intent, screen_before: ScreenTag) void {
+fn applyLauncherIntent(context: *LauncherDrainContext, intent: ?input_dispatch.Intent, screen_before: ScreenTag, rapid_navigation: bool) void {
     input_dispatch.applyIntent(context.ctx, intent);
-    if ((intent != null and (intent.? == .navigate or intent.? == .launch)) or
-        std.meta.activeTag(context.ctx.screen) != screen_before)
+    if (!rapid_navigation and ((intent != null and (intent.? == .navigate or intent.? == .launch)) or
+        std.meta.activeTag(context.ctx.screen) != screen_before))
     {
         resetLauncherTransientState(context);
     }
