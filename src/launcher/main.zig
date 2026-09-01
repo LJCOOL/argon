@@ -329,6 +329,62 @@ test "launcher directional press restarts fixed repeat timing" {
     );
 }
 
+test "ROM navigation enters fast mode while coverflow is animating" {
+    var ctx = testLauncherContext(.{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = &.{},
+        .selected = 0,
+        .scroll = 0,
+        .is_recents = false,
+    } });
+    defer ctx.deinit();
+    ctx.animating = true;
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
+
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = input_mod.EV_KEY_DOWN });
+
+    try std.testing.expect(fast.active);
+    try std.testing.expectEqual(fast_scroll.Direction.down, fast.direction.?);
+}
+
+test "save navigation enters fast mode while coverflow is animating" {
+    var ctx = testLauncherContext(.{ .save_browser = .{
+        .caller = .{
+            .screen = .rom_browse,
+            .consoles = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &.{},
+            .current_pos = 0,
+            .target_pos = 0,
+            .animating = false,
+        },
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = &.{},
+    } });
+    defer ctx.deinit();
+    ctx.animating = true;
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
+
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
+
+    try std.testing.expect(fast.active);
+    try std.testing.expectEqual(fast_scroll.Direction.up, fast.direction.?);
+}
+
 fn launcherOnBrightness(context: ?*anyopaque, delta: i32) void {
     _ = context;
     vol_brt.adjustBrightness(delta);

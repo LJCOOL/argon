@@ -20,6 +20,19 @@ fn frameSsPixels(slot_idx: usize) ?[]const u8 {
     return f.ss_snap.getPixels(slot_idx);
 }
 
+fn shouldRenderCoverflow(snapshot_valid: bool, identity_valid: bool) bool {
+    return snapshot_valid and identity_valid;
+}
+
+test "save browser keeps settled coverflow visible during fast mode" {
+    try std.testing.expect(shouldRenderCoverflow(true, true));
+}
+
+test "save browser requires a valid matching screenshot snapshot" {
+    try std.testing.expect(!shouldRenderCoverflow(false, true));
+    try std.testing.expect(!shouldRenderCoverflow(true, false));
+}
+
 /// Consumes save-browser payload, draws visible slots through caller-owned launcher frame, and renders previews only when snapshot data is valid.
 pub fn render(ctx: *Ctx, payload: *SaveBrowserState) !void {
     const f = &frame_mod.frame;
@@ -50,7 +63,7 @@ pub fn render(ctx: *Ctx, payload: *SaveBrowserState) !void {
         atlas.drawText(sb_atl, f.pixels, f.screen_width, sb_status, @floatCast(LEFT_PANEL_W - status_w - frame_mod.BAR_MARGIN_X - frame_mod.BAR_RADIUS), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg);
     }
 
-    if (!f.fast_mode and f.ss_snap_valid and f.ss_snapshot_identity.eql(f.ss_identity)) {
+    if (shouldRenderCoverflow(f.ss_snap_valid, f.ss_snapshot_identity.eql(f.ss_identity))) {
         coverflow_mod.renderSaveBrowserCoverflow(
             f.sfc,
             state.slots,
