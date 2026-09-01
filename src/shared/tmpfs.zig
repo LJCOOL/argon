@@ -1,0 +1,68 @@
+//! Reads device state and shutdown flags.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const linux = std.os.linux;
+const device = @import("device");
+
+fn readText(path: [*:0]const u8, buf: []u8) ?[]const u8 {
+    if (comptime builtin.os.tag != .linux) return null;
+    const fd_raw = linux.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) return null;
+    const fd: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd);
+    const n: isize = @bitCast(linux.read(fd, buf.ptr, buf.len));
+    if (n <= 0) return null;
+    return std.mem.trim(u8, buf[0..@intCast(n)], " \t\r\n");
+}
+
+/// Reads volume percent, clamped to 100.
+pub fn readVolume() u8 {
+    var buf: [8]u8 = undefined;
+    const text = readText(device.volume_tmpfs_path, &buf) orelse return 0;
+    const value = std.fmt.parseInt(u8, text, 10) catch return 0;
+    return @min(value, 100);
+}
+
+/// Reads brightness duty; six becomes zero.
+pub fn readBrightness() u8 {
+    var buf: [8]u8 = undefined;
+    const text = readText(device.brightness_tmpfs_path, &buf) orelse return 0;
+    const duty = std.fmt.parseInt(u32, text, 10) catch return 0;
+    if (duty == 6) return 0;
+    return @intCast(@min(duty, 100));
+}
+
+/// Reads battery percent, defaulting to 100.
+pub fn readBattery() u8 {
+    var buf: [8]u8 = undefined;
+    const text = readText(device.battery_tmpfs_path, &buf) orelse return 100;
+    return std.fmt.parseInt(u8, text, 10) catch 100;
+}
+
+/// Reports charging state, defaulting to false.
+pub fn readCharging() bool {
+    var buf: [4]u8 = undefined;
+    const text = readText(device.charging_tmpfs_path, &buf) orelse return false;
+    return std.mem.eql(u8, text, "1");
+}
+
+/// Reports mute state, defaulting to false.
+pub fn readMute() bool {
+    var buf: [4]u8 = undefined;
+    const text = readText(device.internal_audio_mute_tmpfs_path, &buf) orelse return false;
+    return std.mem.eql(u8, text, "1");
+}
+
+/// Writes the rendered-CRT shutdown request flag.
+pub fn writeShutdownRequested(rendered_crt: bool) void {
+    if (comptime builtin.os.tag != .linux) return;
+    const content: []const u8 = if (rendered_crt) "1\n" else "0\n";
+    const fd_raw = linux.open(device.shutdown_requested_tmpfs_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) return;
+    const fd: i32 = @intCast(fd_i);
+    _ = linux.write(fd, content.ptr, content.len);
+    _ = linux.close(fd);
+}

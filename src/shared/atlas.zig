@@ -1,0 +1,357 @@
+//! Provides glyph atlases and text rendering.
+
+const std = @import("std");
+
+/// Describes an atlas asset's binary header.
+pub const AtlasHeader = extern struct {
+    /// Identifies an atlas with `ATLS`.
+    magic: [4]u8,
+    /// Identifies the supported atlas format version.
+    version: u8,
+    /// Records source font size in pixels.
+    font_size: u8,
+    /// Gives the atlas pixel width.
+    atlas_width: u16,
+    /// Gives the atlas pixel height.
+    atlas_height: u16,
+    /// Counts glyph metrics in the table.
+    glyph_count: u16,
+    /// Gives each glyph cell width.
+    cell_width: u16,
+    /// Gives each glyph cell height.
+    cell_height: u16,
+    /// Counts columns in the glyph grid.
+    grid_cols: u16,
+    /// Counts rows in the glyph grid.
+    grid_rows: u16,
+    /// Gives the glyph metrics byte offset.
+    metrics_offset: u32,
+    /// Gives the grayscale pixel byte offset.
+    pixel_offset: u32,
+};
+
+/// Describes one glyph's metrics and bounds.
+pub const GlyphMetric = struct {
+    /// Identifies the glyph's Unicode codepoint.
+    codepoint: u32,
+    /// Advances the pen after drawing.
+    advance_width: f32,
+    /// Offsets bitmap horizontally from pen.
+    bearing_x: f32,
+    /// Offsets the bitmap vertically from baseline.
+    bearing_y: f32,
+    /// Locates bitmap's left edge in pixels.
+    bitmap_x: u16,
+    /// Locates bitmap's top edge in pixels.
+    bitmap_y: u16,
+    /// Gives the bitmap width in pixels.
+    bitmap_w: u8,
+    /// Gives the bitmap height in pixels.
+    bitmap_h: u8,
+};
+
+/// Stores kerning adjustment for two codepoints.
+pub const KerningPair = struct {
+    /// Identifies the preceding codepoint.
+    left: u16,
+    /// Identifies the following codepoint.
+    right: u16,
+    /// Adjusts horizontal advance in font pixels.
+    x_advance: f32,
+};
+
+/// Views one compile-time embedded atlas asset.
+pub const Atlas = struct {
+    /// Stores the validated binary header.
+    header: AtlasHeader,
+    /// References immutable glyph metrics.
+    metrics: []const GlyphMetric,
+    /// References immutable kerning pairs.
+    kerning: []const KerningPair,
+    /// References immutable alpha pixels.
+    pixels: []const u8,
+};
+
+const metrics_entry_size = 22;
+
+fn readU16(data: []const u8, offset: usize) u16 {
+    return std.mem.readInt(u16, data[offset..][0..2], .little);
+}
+
+fn readU32(data: []const u8, offset: usize) u32 {
+    return std.mem.readInt(u32, data[offset..][0..4], .little);
+}
+
+fn readF32(data: []const u8, offset: usize) f32 {
+    return @as(f32, @bitCast(readU32(data, offset)));
+}
+
+/// Validates atlas data at compile time.
+pub fn loadAtlas(comptime data: []const u8) Atlas {
+    @setEvalBranchQuota(100000);
+    if (data.len < 32) @compileError("atlas file is too small for header");
+    if (!std.mem.eql(u8, data[0..4], "ATLS")) @compileError("atlas magic bytes must be 'ATLS'");
+    if (data[4] != 1) @compileError("unsupported atlas version");
+
+    const header = AtlasHeader{
+        .magic = data[0..4].*,
+        .version = data[4],
+        .font_size = data[5],
+        .atlas_width = readU16(data, 6),
+        .atlas_height = readU16(data, 8),
+        .glyph_count = readU16(data, 10),
+        .cell_width = readU16(data, 12),
+        .cell_height = readU16(data, 14),
+        .grid_cols = readU16(data, 16),
+        .grid_rows = readU16(data, 18),
+        .metrics_offset = readU32(data, 20),
+        .pixel_offset = readU32(data, 24),
+    };
+
+    const metrics_offset = header.metrics_offset;
+    const pixel_offset = header.pixel_offset;
+    const glyph_count = header.glyph_count;
+
+    if (metrics_offset < 32) @compileError("atlas metrics offset is too small");
+    if (pixel_offset < metrics_offset) @compileError("atlas pixel offset precedes metrics offset");
+
+    const metrics_size = @as(usize, glyph_count) * metrics_entry_size;
+    const kerning_offset = @as(usize, metrics_offset) + metrics_size;
+    if (kerning_offset + 4 > data.len) @compileError("atlas kerning count is out of bounds");
+
+    const pair_count = readU32(data, kerning_offset);
+    const expected_pixel_offset = kerning_offset + 4 + (@as(usize, pair_count) * 8);
+    if (pixel_offset != expected_pixel_offset) @compileError("atlas pixel offset does not match kerning table size");
+
+    const pixel_len = @as(usize, header.atlas_width) * @as(usize, header.atlas_height);
+    if (data.len - pixel_offset != pixel_len) @compileError("atlas pixel data size does not match atlas dimensions");
+
+    const metrics: [glyph_count]GlyphMetric = blk: {
+        var tmp: [glyph_count]GlyphMetric = undefined;
+        for (0..glyph_count) |i| {
+            const off = metrics_offset + @as(usize, i) * metrics_entry_size;
+            tmp[i] = .{
+                .codepoint = readU32(data, off),
+                .advance_width = readF32(data, off + 4),
+                .bearing_x = readF32(data, off + 8),
+                .bearing_y = readF32(data, off + 12),
+                .bitmap_x = readU16(data, off + 16),
+                .bitmap_y = readU16(data, off + 18),
+                .bitmap_w = data[off + 20],
+                .bitmap_h = data[off + 21],
+            };
+        }
+        break :blk tmp;
+    };
+
+    const kerning: [pair_count]KerningPair = blk: {
+        var tmp: [pair_count]KerningPair = undefined;
+        for (0..pair_count) |i| {
+            const off = kerning_offset + 4 + @as(usize, i) * 8;
+            tmp[i] = .{
+                .left = readU16(data, off),
+                .right = readU16(data, off + 2),
+                .x_advance = readF32(data, off + 4),
+            };
+        }
+        break :blk tmp;
+    };
+
+    return .{
+        .header = header,
+        .metrics = &metrics,
+        .kerning = &kerning,
+        .pixels = data[pixel_offset..][0..pixel_len],
+    };
+}
+
+/// Provides the regular 36-pixel atlas.
+pub const regular_36 = loadAtlas(@embedFile("assets/atlas_regular_36.atlas"));
+/// Provides the regular 32-pixel atlas.
+pub const regular_32 = loadAtlas(@embedFile("assets/atlas_regular_32.atlas"));
+/// Provides the regular 28-pixel atlas.
+pub const regular_28 = loadAtlas(@embedFile("assets/atlas_regular_28.atlas"));
+/// Provides the bold 36-pixel atlas.
+pub const bold_36 = loadAtlas(@embedFile("assets/atlas_bold_36.atlas"));
+/// Provides the bold 32-pixel atlas.
+pub const bold_32 = loadAtlas(@embedFile("assets/atlas_bold_32.atlas"));
+/// Provides the bold 28-pixel atlas.
+pub const bold_28 = loadAtlas(@embedFile("assets/atlas_bold_28.atlas"));
+
+/// Selects a regular or bold family.
+pub const FontStyle = enum {
+    /// Selects the regular glyph family.
+    regular,
+    /// Selects the bold glyph family.
+    bold,
+};
+
+/// Selects the nearest supported atlas size.
+pub fn getAtlas(style: FontStyle, font_size: f64) *const Atlas {
+    return switch (style) {
+        .regular => if (font_size >= 34.0) &regular_36 else if (font_size >= 30.0) &regular_32 else &regular_28,
+        .bold => if (font_size >= 34.0) &bold_36 else if (font_size >= 30.0) &bold_32 else &bold_28,
+    };
+}
+
+/// Finds a glyph or returns null.
+pub fn getGlyph(atlas: *const Atlas, codepoint: u21) ?GlyphMetric {
+    const cp: u32 = codepoint;
+    for (atlas.metrics) |m| {
+        if (m.codepoint == cp) return m;
+    }
+    return null;
+}
+
+/// Returns pair kerning or zero.
+pub fn getKerning(atlas: *const Atlas, left: u21, right: u21) f32 {
+    const l: u16 = @intCast(left);
+    const r: u16 = @intCast(right);
+    for (atlas.kerning) |p| {
+        if (p.left == l and p.right == r) return p.x_advance;
+    }
+    return 0.0;
+}
+
+fn drawTextCore(
+    atlas: *const Atlas,
+    pixels: []u32,
+    screen_width: u32,
+    screen_height: u32,
+    text: []const u8,
+    x: f32,
+    y: f32,
+    color: u32,
+    comptime rotate_coords_180: bool,
+) void {
+    if (screen_width == 0 or pixels.len == 0) return;
+
+    const color_a: u32 = (color >> 24) & 0xFF;
+    const color_r: u32 = (color >> 16) & 0xFF;
+    const color_g: u32 = (color >> 8) & 0xFF;
+    const color_b: u32 = color & 0xFF;
+
+    var cursor_x = x;
+    var prev_cp: ?u21 = null;
+    var i: usize = 0;
+    while (i < text.len) {
+        const seq_len = std.unicode.utf8ByteSequenceLength(text[i]) catch break;
+        if (i + seq_len > text.len) break;
+        const codepoint = std.unicode.utf8Decode(text[i .. i + seq_len]) catch break;
+        i += seq_len;
+
+        if (codepoint > 0x10FFFF) continue;
+
+        if (prev_cp) |prev| {
+            cursor_x += getKerning(atlas, prev, codepoint);
+        }
+        prev_cp = codepoint;
+
+        const glyph = getGlyph(atlas, codepoint) orelse continue;
+        if (glyph.bitmap_w == 0 or glyph.bitmap_h == 0) {
+            cursor_x += glyph.advance_width;
+            continue;
+        }
+
+        const atlas_w = @as(u32, atlas.header.atlas_width);
+
+        var gy: u32 = 0;
+        while (gy < glyph.bitmap_h) : (gy += 1) {
+            const src_y = @as(u32, glyph.bitmap_y) + gy;
+            var gx: u32 = 0;
+            while (gx < glyph.bitmap_w) : (gx += 1) {
+                const src_x = @as(u32, glyph.bitmap_x) + gx;
+                const alpha = atlas.pixels[@as(usize, src_y) * atlas_w + src_x];
+                if (alpha == 0) continue;
+
+                const px, const py = if (rotate_coords_180) .{
+                    @as(i32, @intFromFloat(@as(f32, @floatFromInt(screen_width)) - cursor_x)) -
+                        @as(i32, @intFromFloat(glyph.bearing_x)) - @as(i32, @intCast(gx)),
+                    @as(i32, @intFromFloat(@as(f32, @floatFromInt(screen_height)) - y)) +
+                        @as(i32, @intFromFloat(glyph.bearing_y)) - @as(i32, @intCast(gy)),
+                } else .{
+                    @as(i32, @intFromFloat(cursor_x + glyph.bearing_x)) + @as(i32, @intCast(gx)),
+                    @as(i32, @intFromFloat(y - glyph.bearing_y)) + @as(i32, @intCast(gy)),
+                };
+                if (px < 0 or py < 0) continue;
+                const pu = @as(u32, @intCast(px));
+                const pv = @as(u32, @intCast(py));
+                if (pu >= screen_width or pv >= screen_height) continue;
+
+                const dst_idx = @as(usize, pv) * screen_width + pu;
+                if (dst_idx >= pixels.len) continue;
+
+                const dst_pixel = pixels[dst_idx];
+                const dst_a = (dst_pixel >> 24) & 0xFF;
+                const dst_r = (dst_pixel >> 16) & 0xFF;
+                const dst_g = (dst_pixel >> 8) & 0xFF;
+                const dst_b = dst_pixel & 0xFF;
+
+                const a: u32 = alpha;
+                const inv_a: u32 = 255 - alpha;
+                const out_a = @max(color_a, dst_a);
+                const out_r = (color_r * a + dst_r * inv_a) / 255;
+                const out_g = (color_g * a + dst_g * inv_a) / 255;
+                const out_b = (color_b * a + dst_b * inv_a) / 255;
+
+                pixels[dst_idx] = (out_a << 24) | (out_r << 16) | (out_g << 8) | out_b;
+            }
+        }
+
+        cursor_x += glyph.advance_width;
+    }
+}
+
+/// Draws text using rotated device orientation.
+pub fn drawText(
+    atlas: *const Atlas,
+    pixels: []u32,
+    screen_width: u32,
+    text: []const u8,
+    x: f32,
+    y: f32,
+    color: u32,
+) void {
+    if (screen_width == 0 or pixels.len == 0) return;
+    const screen_height = @as(u32, @intCast(pixels.len / screen_width));
+    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, true);
+}
+
+/// Draws text upright in pixels.
+pub fn drawTextUpright(
+    atlas: *const Atlas,
+    pixels: []u32,
+    screen_width: u32,
+    text: []const u8,
+    x: f32,
+    y: f32,
+    color: u32,
+) void {
+    if (screen_width == 0 or pixels.len == 0) return;
+    const screen_height = @as(u32, @intCast(pixels.len / screen_width));
+    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, false);
+}
+
+/// Measures glyph advances and kerning.
+pub fn measureText(atlas: *const Atlas, text: []const u8) f32 {
+    var total: f32 = 0.0;
+    var prev_cp: ?u21 = null;
+    var i: usize = 0;
+    while (i < text.len) {
+        const seq_len = std.unicode.utf8ByteSequenceLength(text[i]) catch break;
+        if (i + seq_len > text.len) break;
+        const codepoint = std.unicode.utf8Decode(text[i .. i + seq_len]) catch break;
+        i += seq_len;
+
+        if (codepoint > 0x10FFFF) continue;
+
+        if (prev_cp) |prev| {
+            total += getKerning(atlas, prev, codepoint);
+        }
+        prev_cp = codepoint;
+
+        const glyph = getGlyph(atlas, codepoint) orelse continue;
+        total += glyph.advance_width;
+    }
+    return total;
+}

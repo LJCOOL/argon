@@ -1,0 +1,1107 @@
+//! Starts the launcher process and loop.
+
+const std = @import("std");
+const math = std.math;
+const linux = std.os.linux;
+const device = @import("device");
+const fb_mod = @import("fb");
+const z2d = @import("z2d");
+const argon_mod = @import("argon");
+const browse = @import("browse");
+const log = @import("log");
+const runner = @import("runner");
+const coverflow_mod = @import("coverflow");
+const theme_mod = @import("theme");
+const daemon = @import("daemon");
+const footer = @import("footer");
+const blur = @import("blur");
+const osd = @import("osd");
+const atlas = @import("atlas");
+const toml = @import("platform");
+const screen_mod = @import("screen");
+const tmpfs = @import("tmpfs");
+const input_mod = @import("input");
+const marquee = @import("marquee");
+const dar = @import("dar");
+const fast_scroll = @import("fast_scroll");
+const screenshot = @import("screenshot");
+const game_launch = @import("game_launch");
+const input_dispatch = @import("input_dispatch");
+const console_settings = @import("console_settings");
+const charging_screen = @import("charging_screen");
+const recents = @import("recents");
+const render_mod = @import("render_mod");
+const chrome = @import("chrome");
+const idle = @import("idle");
+const vol_brt = @import("vol_brt");
+const art_worker = @import("art_worker");
+
+fn identityHash(parts: []const []const u8) u64 {
+    var hash: u64 = 14695981039346656037;
+    for (parts) |part| {
+        for (part) |byte| {
+            hash ^= byte;
+            hash *%= 1099511628211;
+        }
+        hash ^= 0xff;
+        hash *%= 1099511628211;
+    }
+    return hash;
+}
+
+const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
+
+const LauncherDrainContext = struct {
+    ctx: *input_dispatch.Ctx,
+    bg_pixels_buf: []z2d.pixel.ARGB,
+    in_fd: i32,
+    ramp: *dar.RampState,
+    fast: *fast_scroll.State,
+    release_edge_pending: *bool,
+    idle_last_activity_ns: *i64,
+};
+
+const EVIOCGKEY = linux.IOCTL.IOR('E', 0x18, [input_mod.EVIOCGKEY_BITMAP_BYTES]u8);
+
+comptime {
+    if (EVIOCGKEY != 0x80604518) @compileError("unexpected EVIOCGKEY request");
+}
+
+fn launcherDrainContext(context: ?*anyopaque) *LauncherDrainContext {
+    return @ptrCast(@alignCast(context.?));
+}
+
+fn launcherPoll(context: ?*anyopaque, timeout_ms: i32) input_mod.LauncherPollResult {
+    const drain_context = launcherDrainContext(context);
+    const poll_result = input_mod.pollInput(drain_context.in_fd, timeout_ms);
+    if (poll_result > 0) return .ready;
+    if (poll_result == 0) return .not_ready;
+    const err: linux.E = @enumFromInt(-poll_result);
+    return if (err == linux.E.INTR) .interrupted else .failure;
+}
+
+fn launcherRead(context: ?*anyopaque, buffer: []u8) input_mod.LauncherReadResult {
+    const drain_context = launcherDrainContext(context);
+    const read_result = linux.read(drain_context.in_fd, buffer.ptr, buffer.len);
+    const read_signed: isize = @bitCast(read_result);
+    if (read_signed == 0) return .eof;
+    if (read_signed > 0) return .{ .bytes = @intCast(read_signed) };
+    const err: linux.E = @enumFromInt(-read_signed);
+    if (err == linux.E.INTR) return .interrupted;
+    if (err == linux.E.AGAIN) return .would_block;
+    return .failure;
+}
+
+fn launcherOnKeyEvent(context: ?*anyopaque, event: input_mod.InputEvent) void {
+    const drain_context = launcherDrainContext(context);
+    drain_context.idle_last_activity_ns.* = screen_mod.getMonotonicNs();
+
+    const is_up = event.code == device.config.KEY_UP;
+    const is_down = event.code == device.config.KEY_DOWN;
+    if (event.value == 1 and (is_up or is_down)) {
+        const new_dir: dar.NavDir = if (is_down) .down else .up;
+        if (drain_context.ramp.held != null and drain_context.ramp.held != new_dir) {
+            drain_context.ramp.* = .{};
+        }
+        if (drain_context.ramp.held == null) {
+            drain_context.ramp.held = new_dir;
+            drain_context.ramp.hold_start_ns = screen_mod.getMonotonicNs();
+            drain_context.ramp.steps_fired = 0;
+        }
+    } else if (event.value == 0 and (is_up or is_down) and drain_context.ramp.held != null) {
+        const released_dir: dar.NavDir = if (is_down) .down else .up;
+        if (drain_context.ramp.held == released_dir) {
+            drain_context.ramp.* = .{};
+            drain_context.release_edge_pending.* = true;
+        }
+    } else if (event.value == 1 and !is_up and !is_down) {
+        drain_context.ramp.* = .{};
+    }
+}
+
+fn launcherOnBrightness(context: ?*anyopaque, delta: i32) void {
+    _ = context;
+    vol_brt.adjustBrightness(delta);
+}
+
+fn launcherOnVolume(context: ?*anyopaque, delta: i32) void {
+    _ = context;
+    vol_brt.adjustVolume(delta);
+}
+
+fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
+    const drain_context = launcherDrainContext(context);
+    const is_directional = event.code == device.config.KEY_UP or event.code == device.config.KEY_DOWN;
+    if (event.value == input_mod.EV_KEY_DOWN and is_directional and
+        (drain_context.fast.active or drain_context.ctx.animating))
+    {
+        const direction: fast_scroll.Direction = if (event.code == device.config.KEY_DOWN) .down else .up;
+        drain_context.fast.enter(screen_mod.getMonotonicNs(), direction);
+        drain_context.ctx.bg_pixels = null;
+    }
+    drain_context.ctx.banner_msg = null;
+    const intent = input_dispatch.dispatch(drain_context.ctx, event, drain_context.bg_pixels_buf);
+    input_dispatch.applyIntent(drain_context.ctx, intent);
+    if (intent != null and (intent.? == .navigate or intent.? == .launch)) {
+        drain_context.fast.reset();
+    }
+    if (intent) |i| {
+        if (i == .launch) {
+            drain_context.idle_last_activity_ns.* = screen_mod.getMonotonicNs();
+        }
+    }
+}
+
+fn syncLauncherKeyState(drain_context: *LauncherDrainContext) input_mod.LauncherEventState {
+    var bitmap: [input_mod.EVIOCGKEY_BITMAP_BYTES]u8 = undefined;
+    var attempts: usize = 0;
+    while (attempts < 3) : (attempts += 1) {
+        const ioctl_result = linux.ioctl(drain_context.in_fd, EVIOCGKEY, @intFromPtr(&bitmap));
+        const ioctl_signed: isize = @bitCast(ioctl_result);
+        if (ioctl_signed >= 0) {
+            const keys = input_mod.stateFromKeyBitmap(
+                bitmap,
+                device.config.KEY_MENU,
+                device.config.KEY_UP,
+                device.config.KEY_DOWN,
+            );
+            drain_context.ramp.* = .{};
+            drain_context.fast.reset();
+            if (keys.key_up_held != keys.key_down_held) {
+                drain_context.ramp.held = if (keys.key_down_held) .down else .up;
+                drain_context.ramp.hold_start_ns = screen_mod.getMonotonicNs();
+                drain_context.ramp.steps_fired = 0;
+            }
+            drain_context.release_edge_pending.* = false;
+            return .{ .menu_held = keys.menu_held };
+        }
+        const err: linux.E = @enumFromInt(-ioctl_signed);
+        if (err != linux.E.INTR) break;
+    }
+    drain_context.ramp.* = .{};
+    drain_context.fast.reset();
+    drain_context.release_edge_pending.* = false;
+    return .{};
+}
+
+fn launcherOnInputLost(context: ?*anyopaque, state: input_mod.LauncherEventState) input_mod.LauncherEventState {
+    const drain_context = launcherDrainContext(context);
+    drain_context.ramp.* = .{};
+    drain_context.fast.reset();
+    drain_context.ctx.bg_pixels = null;
+    drain_context.ctx.last_ss_idx = std.math.maxInt(usize);
+    drain_context.release_edge_pending.* = false;
+    _ = state;
+    return .{};
+}
+
+fn launcherOnInputResync(context: ?*anyopaque) input_mod.LauncherEventState {
+    return syncLauncherKeyState(launcherDrainContext(context));
+}
+
+fn showFatalError(sfc: *z2d.Surface, io: std.Io, alloc: std.mem.Allocator, fd_int: i32, msg: []const u8) void {
+    _ = io;
+    _ = alloc;
+
+    const err_bg: z2d.pixel.ARGB = .{ .b = 0x1a, .g = 0x1a, .r = 0x2e, .a = 0xff };
+    @memset(sfc.image_surface_argb.buf, @bitCast(err_bg));
+
+    const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(sfc.image_surface_argb.buf));
+    const screen_width = device.config.screen_width;
+    const atl = atlas.getAtlas(.regular, render_mod.FONT_SIZE);
+    atlas.drawText(atl, pixels, screen_width, "FATAL ERROR:", 20.0, @floatCast(20.0 + render_mod.FONT_ASCENT_OFFSET), 0xFF0000FF);
+    atlas.drawText(atl, pixels, screen_width, msg, 20.0, @floatCast(44.0 + render_mod.FONT_ASCENT_OFFSET), 0xFFFFFFFF);
+    const raw_bytes = std.mem.sliceAsBytes(sfc.image_surface_argb.buf);
+    _ = linux.pwrite(fd_int, raw_bytes.ptr, buf_size, 0);
+    const sleep_ts: linux.timespec = .{ .sec = 3, .nsec = 0 };
+    _ = linux.clock_nanosleep(.MONOTONIC, .{ .ABSTIME = false }, &sleep_ts, null);
+}
+
+/// Initializes launcher resources, runs the frame loop, and propagates top-level failures.
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+
+    var shutdown_requested: bool = false;
+
+    const boot_start_ns = screen_mod.getMonotonicNs();
+    var boot_log_buf: [96]u8 = undefined;
+
+    _ = daemon.forkDaemon();
+
+    vol_brt.loadVolumePersist();
+    vol_brt.refreshVolumeTmpfs();
+    vol_brt.loadBrightnessPersist();
+    vol_brt.applyCurrentBrightness();
+    vol_brt.refreshBrightnessTmpfs();
+
+    log.open();
+    defer log.close();
+    log.info("argon started");
+
+    const perf_log_enabled: bool = if (std.c.getenv("ARGON_PERF_LOG")) |v| std.mem.len(v) > 0 else false;
+
+    {
+        const card_fd_raw = linux.open("/proc/asound/cards", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+        const card_fd_i: isize = @bitCast(card_fd_raw);
+        if (card_fd_i >= 0) {
+            const card_fd: i32 = @intCast(card_fd_i);
+            var card_buf: [512]u8 = undefined;
+            const n_raw = linux.read(card_fd, &card_buf, card_buf.len);
+            _ = linux.close(card_fd);
+            const n: isize = @bitCast(n_raw);
+            if (n > 0) {
+                var line_start: usize = 0;
+                while (line_start < @as(usize, @intCast(n))) {
+                    const end = std.mem.indexOfScalarPos(u8, card_buf[0..@intCast(n)], line_start, '\n') orelse @as(usize, @intCast(n));
+                    const line = std.mem.trim(u8, card_buf[line_start..end], " \t\r\n");
+                    if (line.len > 0) log.info(line);
+                    line_start = end + 1;
+                }
+            }
+        }
+    }
+
+    runner.primeAudioAsync(48000);
+
+    {
+        const vol = tmpfs.readVolume();
+        if (vol != 0) runner.setAudioVolumeLevel(vol);
+    }
+    {
+        const ms = @divTrunc(screen_mod.getMonotonicNs() - boot_start_ns, 1_000_000);
+        const msg = std.fmt.bufPrint(&boot_log_buf, "boot: audio prime spawned (async) +{d} ms", .{ms}) catch "boot: audio prime spawned (async)";
+        log.info(msg);
+    }
+
+    const allocator = std.heap.c_allocator;
+
+    {
+        const dir_path: [*:0]const u8 = "/sys/class/gpio/gpio44/direction";
+        const d_r = linux.open(dir_path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+        if (@as(isize, @bitCast(d_r)) < 0) {
+            const exp_path: [*:0]const u8 = "/sys/class/gpio/export";
+            const xr = linux.open(exp_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+            if (@as(isize, @bitCast(xr)) >= 0) {
+                const xf: i32 = @intCast(xr);
+                _ = linux.write(xf, "44", 2);
+                _ = linux.close(xf);
+            }
+        } else {
+            _ = linux.close(@as(i32, @intCast(d_r)));
+        }
+        const dw = linux.open(dir_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+        if (@as(isize, @bitCast(dw)) >= 0) {
+            const df: i32 = @intCast(dw);
+            _ = linux.write(df, "out", 3);
+            _ = linux.close(df);
+        }
+        const val_path: [*:0]const u8 = "/sys/class/gpio/gpio44/value";
+        const vr = linux.open(val_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+        if (@as(isize, @bitCast(vr)) >= 0) {
+            const vf: i32 = @intCast(vr);
+            _ = linux.write(vf, "1", 1);
+            _ = linux.close(vf);
+        }
+    }
+
+    var sfc = try z2d.Surface.init(
+        .image_surface_argb,
+        allocator,
+        @intCast(device.config.screen_width),
+        @intCast(device.config.screen_height),
+    );
+    defer sfc.deinit(allocator);
+
+    const bg_pixels_buf = try allocator.alloc(z2d.pixel.ARGB, device.config.screen_width * device.config.screen_height);
+    defer allocator.free(bg_pixels_buf);
+
+    std.debug.assert(bg_pixels_buf.len == sfc.image_surface_argb.buf.len);
+
+    const fd = linux.open(device.config.fb_device, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+    const fd_i: isize = @bitCast(fd);
+    if (fd_i < 0) {
+        log.err("fb open failed");
+        return error.OpenFailed;
+    }
+    const fd_int: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd_int);
+
+    var db_var_info: fb_mod.FbVarScreenInfo = undefined;
+    const db_enabled: bool = fb_mod.setupDoubleBuffer(fd_int, &db_var_info);
+    var db_page: u1 = 0;
+
+    const in_fd = linux.open(device.config.input_device, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    const in_fd_i: isize = @bitCast(in_fd);
+    if (in_fd_i < 0) {
+        log.err("input open failed");
+        return error.InputOpenFailed;
+    }
+    const in_fd_int: i32 = @intCast(in_fd_i);
+    defer _ = linux.close(in_fd_int);
+    {
+        const ms = @divTrunc(screen_mod.getMonotonicNs() - boot_start_ns, 1_000_000);
+        const msg = std.fmt.bufPrint(&boot_log_buf, "boot: fb+input ready +{d} ms", .{ms}) catch "boot: fb+input ready";
+        log.info(msg);
+    }
+
+    const line_height: u32 = 36;
+
+    var saved_theme: toml.ThemeResult = .{};
+    var current_theme_name: ?[]const u8 = null;
+    var show_art: bool = true;
+
+    {
+        const settings_path = device.data_path ++ "/settings.toml";
+        const settings_file = std.Io.Dir.openFileAbsolute(io, settings_path, .{}) catch null;
+        if (settings_file) |sf| {
+            defer sf.close(io);
+            var settings_buf: [512]u8 = undefined;
+            const n = sf.readPositionalAll(io, &settings_buf, 0) catch 0;
+            if (n > 0) {
+                const theme_name = toml.parseSettings(settings_buf[0..n]);
+                if (theme_name) |name| {
+                    current_theme_name = allocator.dupe(u8, name) catch @panic("OOM");
+
+                    const themes_path = device.system_path ++ "/themes.toml";
+                    var themes_buf: [4096]u8 = undefined;
+                    const themes_file = std.Io.Dir.openFileAbsolute(io, themes_path, .{}) catch null;
+                    if (themes_file) |tf| {
+                        defer tf.close(io);
+                        const tn = tf.readPositionalAll(io, &themes_buf, 0) catch 0;
+                        if (tn > 0) {
+                            const themes = toml.parseThemesArray(allocator, themes_buf[0..tn]) catch null;
+                            if (themes) |ts| {
+                                defer toml.freeThemes(allocator, ts);
+
+                                const m = theme_mod.resolveByName(name, ts);
+                                saved_theme = m.theme;
+                            }
+                        }
+                    }
+                }
+                const show_art_val = toml.parseBoolSetting(settings_buf[0..n], "show_art");
+                show_art = show_art_val orelse true;
+            }
+        }
+    }
+    const theme = saved_theme;
+
+    defer if (current_theme_name) |name| allocator.free(name);
+
+    const systems = argon_mod.scanSystems(allocator, io, device.systems_path) catch |e| {
+        log.err("scanSystems failed");
+        showFatalError(&sfc, io, allocator, fd_int, "scanSystems failed");
+        return e;
+    };
+    defer argon_mod.freeSystems(allocator, systems);
+
+    var info_buf: [128]u8 = undefined;
+    const info_msg = std.fmt.bufPrint(&info_buf, "found {d} systems at {s}", .{ systems.len, device.systems_path }) catch "found systems";
+    log.info(info_msg);
+    {
+        const ms = @divTrunc(screen_mod.getMonotonicNs() - boot_start_ns, 1_000_000);
+        const msg = std.fmt.bufPrint(&boot_log_buf, "boot: scanSystems done +{d} ms", .{ms}) catch "boot: scanSystems done";
+        log.info(msg);
+    }
+
+    {
+        const regular_36 = atlas.regular_36.header.pixel_offset + atlas.regular_36.pixels.len;
+        const regular_32 = atlas.regular_32.header.pixel_offset + atlas.regular_32.pixels.len;
+        const regular_28 = atlas.regular_28.header.pixel_offset + atlas.regular_28.pixels.len;
+        const bold_36 = atlas.bold_36.header.pixel_offset + atlas.bold_36.pixels.len;
+        const bold_32 = atlas.bold_32.header.pixel_offset + atlas.bold_32.pixels.len;
+        const bold_28 = atlas.bold_28.header.pixel_offset + atlas.bold_28.pixels.len;
+        const total = regular_36 + regular_32 + regular_28 + bold_36 + bold_32 + bold_28;
+        var mem_buf: [256]u8 = undefined;
+        const mem_msg = std.fmt.bufPrint(&mem_buf, "atlas memory: total={d} bytes (regular_36={d}, regular_32={d}, regular_28={d}, bold_36={d}, bold_32={d}, bold_28={d})", .{
+            total,
+            regular_36,
+            regular_32,
+            regular_28,
+            bold_36,
+            bold_32,
+            bold_28,
+        }) catch "atlas memory: (fmt err)";
+        log.info(mem_msg);
+    }
+
+    const max_visible = (device.config.screen_height - 65 - footer.FOOTER_HEIGHT) / line_height;
+
+    const FRAME_NS: i64 = 16_666_667;
+    const ANIM_DURATION: f32 = 0.12;
+
+    const osd_last_read: u8 = tmpfs.readVolume();
+
+    const brt_osd_last_read: u8 = tmpfs.readBrightness();
+
+    var ctx = input_dispatch.Ctx.init(.{
+        .allocator = allocator,
+        .io = io,
+        .in_fd_int = in_fd_int,
+        .systems = systems,
+        .max_visible = max_visible,
+        .theme = theme,
+        .current_theme_name = current_theme_name,
+        .saved_theme = saved_theme,
+        .show_art = show_art,
+        .osd_last_read = osd_last_read,
+        .brt_osd_last_read = brt_osd_last_read,
+        .recents_path = device.recents_path,
+        .screen = undefined,
+    });
+    defer ctx.deinit();
+
+    current_theme_name = null;
+    defer if (ctx.current_theme_name) |name| ctx.allocator.free(name);
+
+    ctx.recents_roms = recents.buildRecentsList(ctx.allocator, ctx.io, ctx.recents_path, ctx.systems) catch |err| recents_boot_blk: {
+        var err_buf: [128]u8 = undefined;
+        const err_msg = std.fmt.bufPrint(&err_buf, "recents boot resolve failed: {}", .{err}) catch @constCast("recents boot resolve failed");
+        log.err(err_msg);
+        break :recents_boot_blk ctx.allocator.dupe(browse.RomEntry, &.{}) catch &.{};
+    };
+
+    ctx.bg_pixels = if (screenshot.loadScreenshotBg(ctx.allocator, bg_pixels_buf, device.last_screenshot_path, ctx.theme.background)) bg_pixels_buf else null;
+
+    charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, buf_size);
+
+    if (!art_worker.art_worker.start(allocator, io)) log.err("art worker start failed");
+
+    defer art_worker.art_worker.stop();
+
+    var resume_tag_buf: [256]u8 = undefined;
+    var resume_tag_len: usize = 0;
+    var resume_rom_buf: [512]u8 = undefined;
+    var resume_rom_len: usize = 0;
+
+    const mode = browse.detectMode(ctx.allocator, ctx.io, device.roms_path, ctx.systems);
+
+    if (mode == .console_folder) {
+        log.info("browse mode: console_folder");
+    } else {
+        log.info("browse mode: flat_list");
+    }
+
+    var consoles: []browse.ConsoleEntry = &.{};
+    var flat_roms: []browse.RomEntry = &.{};
+
+    if (mode == .console_folder) {
+        consoles = browse.buildConsoleList(ctx.allocator, ctx.io, device.roms_path, ctx.systems) catch |e| {
+            log.err("buildConsoleList failed");
+            showFatalError(&sfc, ctx.io, ctx.allocator, fd_int, "buildConsoleList failed");
+            return e;
+        };
+        ctx.screen = screen_mod.Screen{ .console_list = .{ .consoles = consoles, .selected = 0, .scroll = 0 } };
+        log.info("console list built");
+    } else {
+        flat_roms = browse.buildRomList(ctx.allocator, ctx.io, device.roms_path, ctx.systems, null) catch |e| {
+            log.err("buildRomList failed");
+            showFatalError(&sfc, ctx.io, ctx.allocator, fd_int, "buildRomList failed");
+            return e;
+        };
+        ctx.screen = screen_mod.Screen{
+            .rom_browse = .{
+                .consoles = &.{},
+                .console_selected = 0,
+                .console_scroll = 0,
+                .roms = flat_roms,
+                .selected = 0,
+                .scroll = 0,
+                .is_recents = false,
+            },
+        };
+    }
+    defer if (mode == .console_folder) browse.freeConsoleList(ctx.allocator, consoles);
+    defer if (mode == .flat_list) browse.freeRomList(ctx.allocator, flat_roms);
+
+    var rc_roms: []browse.RomEntry = &.{};
+    var rc_roms_owned = false;
+    defer if (rc_roms_owned) browse.freeRomList(ctx.allocator, rc_roms);
+
+    var resume_action: browse.RestoreAction = .noop;
+    var resume_marker: ?game_launch.ValidatedMarker = null;
+    if (ctx.bg_pixels == null) {
+        if (game_launch.readValidatedMarker(ctx.systems, &resume_tag_buf, &resume_rom_buf)) |marker| {
+            resume_tag_len = marker.tag.len;
+            resume_rom_len = marker.rom.len;
+            if (mode == .console_folder) {
+                if (browse.findConsoleIndexByTag(consoles, marker.tag)) |console_index| {
+                    if (browse.buildRomList(ctx.allocator, ctx.io, consoles[console_index].rom_path, ctx.systems, consoles[console_index].system)) |built_roms| {
+                        rc_roms = built_roms;
+                        rc_roms_owned = true;
+                    } else |_| {
+                        game_launch.clearLastGame();
+                    }
+                }
+            }
+            resume_action = browse.preflightResume(.{
+                .mode = mode,
+                .consoles = consoles,
+                .flat_roms = flat_roms,
+                .resume_tag = marker.tag,
+                .resume_rom = marker.rom,
+                .console_roms = if (mode == .console_folder) rc_roms else null,
+            }, .{ .tag = marker.tag, .rom = marker.rom });
+            switch (resume_action) {
+                .flat, .console => resume_marker = marker,
+                .clear_marker, .free_then_clear_marker => game_launch.clearLastGame(),
+                .noop => {},
+            }
+        }
+    }
+
+    var did_resume = false;
+    if (resume_marker) |marker| {
+        if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, &ctx.bg_pixels, bg_pixels_buf, &ctx.banner_msg, .{ .from_marker = marker })) |v| {
+            did_resume = true;
+            resume_tag_len = v.tag.len;
+            resume_rom_len = v.rom.len;
+        }
+    }
+
+    if (did_resume) switch (resume_action) {
+        .flat => |idx| {
+            ctx.screen.rom_browse.selected = idx;
+            ctx.screen.rom_browse.scroll = idx;
+            ctx.current_pos = @floatFromInt(idx);
+            ctx.target_pos = @floatFromInt(idx);
+            ctx.animating = false;
+        },
+        .console => |match| {
+            ctx.screen = screen_mod.Screen{ .rom_browse = .{
+                .consoles = consoles,
+                .console_selected = match.console_index,
+                .console_scroll = 0,
+                .roms = rc_roms,
+                .selected = match.rom_index,
+                .scroll = match.rom_index,
+                .is_recents = false,
+            } };
+            rc_roms_owned = false;
+        },
+        .clear_marker, .free_then_clear_marker, .noop => {},
+    };
+
+    {
+        const ms = @divTrunc(screen_mod.getMonotonicNs() - boot_start_ns, 1_000_000);
+        const msg = std.fmt.bufPrint(&boot_log_buf, "boot: entering main loop +{d} ms", .{ms}) catch "boot: entering main loop";
+        log.info(msg);
+    }
+
+    const PERF_WINDOW: u32 = 60;
+    var perf_frame_count: u32 = 0;
+    var perf_total_ns: u64 = 0;
+    var perf_screen_kind: ?[]const u8 = null;
+
+    var idle_last_activity_ns: i64 = 0;
+    var idle_warning_active = false;
+    var idle_warning_started_ns: i64 = 0;
+    idle_last_activity_ns = screen_mod.getMonotonicNs();
+
+    var last_art_roms_ptr: usize = 0;
+    var last_art_selected: usize = std.math.maxInt(usize);
+
+    var last_ss_posted: bool = false;
+    var last_ss_tag_buf: [128]u8 = undefined;
+    var last_ss_tag_len: usize = 0;
+    var last_ss_stem_buf: [256]u8 = undefined;
+    var last_ss_stem_len: usize = 0;
+    var last_ss_selected: usize = std.math.maxInt(usize);
+    var last_ss_occ: u64 = std.math.maxInt(u64);
+    var last_ss_epoch: u64 = std.math.maxInt(u64);
+
+    var bg_source: screenshot.BgSource = .none;
+
+    var frame_ss_tag: []const u8 = "";
+    var frame_ss_stem: []const u8 = "";
+    var next_request_id: u64 = 0;
+    var current_art_identity: art_worker.ArtIdentity = .{};
+    var current_ss_identity: art_worker.ScreenshotIdentity = .{};
+
+    var launcher_event_state: input_mod.LauncherEventState = .{};
+
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+
+    var launcher_drain_context = LauncherDrainContext{
+        .ctx = &ctx,
+        .bg_pixels_buf = bg_pixels_buf,
+        .in_fd = ctx.in_fd_int,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+    const launcher_drain_ops = input_mod.LauncherDrainOps{
+        .context = &launcher_drain_context,
+        .poll = launcherPoll,
+        .read = launcherRead,
+        .on_key_event = launcherOnKeyEvent,
+        .on_brightness = launcherOnBrightness,
+        .on_volume = launcherOnVolume,
+        .on_input_lost = launcherOnInputLost,
+        .on_input_resync = launcherOnInputResync,
+        .on_dispatch = launcherOnDispatch,
+    };
+
+    while (true) {
+        const frame_start_ns = screen_mod.getMonotonicNs();
+
+        if (fast.settle(frame_start_ns)) {
+            ctx.bg_pixels = null;
+            ctx.last_ss_idx = std.math.maxInt(usize);
+            last_ss_posted = false;
+            last_ss_selected = std.math.maxInt(usize);
+            last_ss_occ = std.math.maxInt(u64);
+            last_ss_epoch = std.math.maxInt(u64);
+            bg_source = .none;
+            release_edge_pending = true;
+        }
+        if (fast.active) ctx.bg_pixels = null;
+
+        if (runner.wasShutdownRequested()) return;
+
+        var zctx = z2d.Context.init(ctx.io, ctx.allocator, &sfc);
+        defer zctx.deinit();
+        zctx.translate(
+            @as(f64, @floatFromInt(device.config.screen_width)),
+            @as(f64, @floatFromInt(device.config.screen_height)),
+        );
+        zctx.rotate(std.math.pi);
+
+        const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(sfc.image_surface_argb.buf));
+        const screen_width = device.config.screen_width;
+
+        switch (ctx.screen) {
+            .console_list => {
+                ctx.bg_pixels = null;
+                ctx.last_ss_idx = std.math.maxInt(usize);
+            },
+            .rom_browse => |state| {
+                if (!fast.active and state.roms.len > 0 and state.selected < state.roms.len and
+                    (ctx.last_ss_idx == std.math.maxInt(usize) or state.selected != ctx.last_ss_idx))
+                {
+                    screenshot.loadScreenshotForEntry(ctx.allocator, bg_pixels_buf, &ctx.bg_pixels, state.roms[state.selected], ctx.theme.background);
+                    ctx.last_ss_idx = state.selected;
+                }
+
+                if (state.roms.len > 0) {
+                    const roms_ptr: usize = @intFromPtr(state.roms.ptr);
+                    if (roms_ptr != last_art_roms_ptr or state.selected != last_art_selected) {
+                        last_art_roms_ptr = roms_ptr;
+                        last_art_selected = state.selected;
+                        next_request_id +%= 1;
+                        var neighborhood_hash: u64 = 14695981039346656037;
+                        const start: usize = if (state.selected >= 1) state.selected - 1 else 0;
+                        const end: usize = @min(state.selected + 2, state.roms.len);
+                        var hash_idx = start;
+                        while (hash_idx < end) : (hash_idx += 1) {
+                            neighborhood_hash = neighborhood_hash *% 1099511628211 ^ identityHash(&.{state.roms[hash_idx].file_path});
+                            neighborhood_hash +%= hash_idx;
+                        }
+                        current_art_identity = .{ .request_id = next_request_id, .caller_id = roms_ptr, .selected = state.selected, .neighborhood_id = neighborhood_hash };
+                        var req: art_worker.Request = .{
+                            .art = .{
+                                .selected = state.selected,
+                                .entries = std.mem.zeroes([3]art_worker.ArtSlotReq),
+                                .identity = current_art_identity,
+                            },
+                        };
+                        var slot: usize = 0;
+                        var idx = start;
+                        while (idx < end and slot < 3) : (idx += 1) {
+                            const fp = state.roms[idx].file_path;
+                            const n = @min(fp.len, 511);
+                            @memcpy(req.art.entries[slot].path[0..n], fp[0..n]);
+                            req.art.entries[slot].path[n] = 0;
+                            req.art.entries[slot].rom_index = idx;
+                            req.art.entries[slot].valid = true;
+                            slot += 1;
+                        }
+                        art_worker.art_worker.post(req);
+                    }
+                } else {
+                    last_art_roms_ptr = 0;
+                    last_art_selected = std.math.maxInt(usize);
+                }
+            },
+            .system_settings, .theme_browser => {
+                ctx.bg_pixels = null;
+                ctx.last_ss_idx = std.math.maxInt(usize);
+            },
+            .save_browser => |state| {
+                var caller_system_tag: []const u8 = "";
+                var caller_stem: []const u8 = "";
+                switch (state.caller.screen) {
+                    .rom_browse => {
+                        if (state.caller.roms.len > 0 and state.caller.selected < state.caller.roms.len) {
+                            const rom_entry = state.caller.roms[state.caller.selected];
+                            caller_system_tag = rom_entry.system.tag;
+                            caller_stem = screenshot.romStem(std.fs.path.basename(rom_entry.file_path));
+                        }
+                    },
+                    else => {},
+                }
+
+                frame_ss_tag = caller_system_tag;
+                frame_ss_stem = caller_stem;
+                if (caller_system_tag.len > 0 and state.slots.len > 0 and state.selected_slot < state.slots.len) {
+                    var occ: u64 = 0;
+                    for (state.slots, 0..) |s, i| {
+                        if (i < 64 and s.is_occupied) occ |= @as(u64, 1) << @intCast(i);
+                    }
+                    const tag_ok = last_ss_posted and
+                        last_ss_tag_len == caller_system_tag.len and
+                        std.mem.eql(u8, last_ss_tag_buf[0..last_ss_tag_len], caller_system_tag);
+                    const stem_ok = last_ss_posted and
+                        last_ss_stem_len == caller_stem.len and
+                        std.mem.eql(u8, last_ss_stem_buf[0..last_ss_stem_len], caller_stem);
+                    const epoch = screenshot.save_epoch;
+                    const tuple_changed = !tag_ok or !stem_ok or
+                        state.selected_slot != last_ss_selected or
+                        occ != last_ss_occ or
+                        epoch != last_ss_epoch;
+                    if (tuple_changed) {
+                        const tag_n = @min(caller_system_tag.len, 128);
+                        const stem_n = @min(caller_stem.len, 256);
+                        next_request_id +%= 1;
+                        var neighborhood_hash: u64 = occ ^ (@as(u64, state.selected_slot) *% 1099511628211);
+                        for (state.slots) |slot_entry| {
+                            neighborhood_hash = neighborhood_hash *% 1099511628211 +% slot_entry.slot_number;
+                            if (slot_entry.is_occupied) neighborhood_hash +%= 1;
+                        }
+                        current_ss_identity = .{
+                            .request_id = next_request_id,
+                            .caller_id = identityHash(&.{ caller_system_tag, caller_stem }),
+                            .selected_slot = state.selected_slot,
+                            .neighborhood_id = neighborhood_hash,
+                            .save_generation = @truncate(epoch),
+                        };
+                        @memcpy(last_ss_tag_buf[0..tag_n], caller_system_tag[0..tag_n]);
+                        last_ss_tag_len = tag_n;
+                        @memcpy(last_ss_stem_buf[0..stem_n], caller_stem[0..stem_n]);
+                        last_ss_stem_len = stem_n;
+                        last_ss_selected = state.selected_slot;
+                        last_ss_occ = occ;
+                        last_ss_epoch = epoch;
+                        last_ss_posted = !fast.active;
+                        if (!fast.active) {
+                            var req: art_worker.Request = .{
+                                .screenshot = .{
+                                    .caller_tag = std.mem.zeroes([128]u8),
+                                    .tag_len = @intCast(tag_n),
+                                    .caller_stem = std.mem.zeroes([256]u8),
+                                    .stem_len = @intCast(stem_n),
+                                    .selected_slot = state.selected_slot,
+                                    .slots = std.mem.zeroes([3]art_worker.SsSlotReq),
+                                    .save_generation = @truncate(epoch),
+                                    .identity = current_ss_identity,
+                                },
+                            };
+                            @memcpy(req.screenshot.caller_tag[0..tag_n], caller_system_tag[0..tag_n]);
+                            @memcpy(req.screenshot.caller_stem[0..stem_n], caller_stem[0..stem_n]);
+                            const start: usize = if (state.selected_slot >= 1) state.selected_slot - 1 else 0;
+                            const end: usize = @min(state.selected_slot + 2, state.slots.len);
+                            var slot: usize = 0;
+                            var idx = start;
+                            while (idx < end and slot < 3) : (idx += 1) {
+                                req.screenshot.slots[slot] = .{
+                                    .slot_index = idx,
+                                    .slot_number = state.slots[idx].slot_number,
+                                    .is_occupied = state.slots[idx].is_occupied,
+                                    .valid = true,
+                                };
+                                slot += 1;
+                            }
+                            art_worker.art_worker.post(req);
+                        }
+                    }
+
+                    const holding_nav = ramp.held != null;
+
+                    if (!fast.active and !holding_nav and (tuple_changed or release_edge_pending)) {
+                        release_edge_pending = false;
+                        const slot_entry = state.slots[state.selected_slot];
+                        const bg_action = screenshot.decideSlotBg(slot_entry.is_occupied, bg_source);
+                        switch (bg_action) {
+                            .keep => {},
+                            .load_manual => {
+                                bg_source = if (screenshot.loadSlotScreenshotBg(ctx.allocator, bg_pixels_buf, &ctx.bg_pixels, caller_system_tag, caller_stem, slot_entry.slot_number, ctx.theme.background)) .manual else .none;
+                            },
+                            .load_autosave => {
+                                bg_source = if (screenshot.loadAutosaveScreenshotBg(ctx.allocator, bg_pixels_buf, &ctx.bg_pixels, caller_system_tag, caller_stem, ctx.theme.background)) .autosave else .none;
+                            },
+                        }
+                    }
+                }
+            },
+        }
+
+        if (ctx.screen != .rom_browse) {
+            last_art_roms_ptr = 0;
+            last_art_selected = std.math.maxInt(usize);
+        }
+
+        if (ctx.screen != .save_browser) {
+            last_ss_posted = false;
+            last_ss_selected = std.math.maxInt(usize);
+
+            bg_source = .none;
+            release_edge_pending = false;
+        }
+
+        const art_snap = art_worker.art_worker.frontWindow();
+
+        const ss_snap = art_worker.art_worker.screenshotFrontWindow();
+
+        const bg_argb: z2d.pixel.ARGB = .{
+            .b = @truncate(ctx.theme.background),
+            .g = @truncate(ctx.theme.background >> 8),
+            .r = @truncate(ctx.theme.background >> 16),
+            .a = @truncate(ctx.theme.background >> 24),
+        };
+        if (ctx.bg_pixels) |px| {
+            @memcpy(sfc.image_surface_argb.buf, px);
+        } else {
+            @memset(sfc.image_surface_argb.buf, @bitCast(bg_argb));
+        }
+
+        render_mod.frame.* = .{
+            .zctx = &zctx,
+            .sfc = &sfc,
+            .pixels = pixels,
+            .screen_width = screen_width,
+            .line_height = line_height,
+            .art_snap = art_snap,
+            .ss_snap = ss_snap,
+            .art_snap_valid = art_worker.art_worker.frontWindow() == art_snap,
+            .ss_snap_valid = art_worker.art_worker.screenshotFrontWindow() == ss_snap,
+            .ss_caller_tag = frame_ss_tag,
+            .ss_caller_stem = frame_ss_stem,
+            .fast_mode = fast.active,
+            .art_identity = current_art_identity,
+            .ss_identity = current_ss_identity,
+            .art_snapshot_identity = art_worker.art_worker.frontArtIdentity(),
+            .ss_snapshot_identity = art_worker.art_worker.frontScreenshotIdentity(),
+        };
+
+        switch (ctx.screen) {
+            .console_list => |*st| try render_mod.renderConsoleList(&ctx, st),
+            .rom_browse => |*st| try render_mod.renderRomBrowse(&ctx, st),
+            .system_settings => |*st| try render_mod.renderSystemSettings(&ctx, st),
+            .theme_browser => |*st| try render_mod.renderThemeBrowser(&ctx, st),
+            .save_browser => |*st| try render_mod.renderSaveBrowser(&ctx, st),
+        }
+
+        chrome.drawTints(&ctx, &sfc);
+
+        switch (ctx.screen) {
+            .console_list => |*st| try render_mod.renderConsoleListBreadcrumb(&ctx, st),
+            .rom_browse => |*st| try render_mod.renderRomBrowseBreadcrumb(&ctx, st),
+            .system_settings => |*st| try render_mod.renderSystemSettingsBreadcrumb(&ctx, st),
+            .theme_browser => |*st| try render_mod.renderThemeBrowserBreadcrumb(&ctx, st),
+            .save_browser => |*st| try render_mod.renderSaveBrowserBreadcrumb(&ctx, st),
+        }
+
+        try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(&ctx), ctx.theme, ctx.recents_roms.len > 0);
+
+        chrome.drawBanner(&ctx, pixels, screen_width);
+
+        {
+            const vol_now = tmpfs.readVolume();
+            if (vol_now != ctx.osd_last_read) {
+                ctx.osd_last_read = vol_now;
+                osd.triggerOsd(.volume, vol_now, 0, 1_000_000_000, screen_mod.getMonotonicNs());
+                ctx.frame_deadline = screen_mod.getMonotonicNs();
+            }
+        }
+
+        {
+            const brt_now = tmpfs.readBrightness();
+            if (brt_now != ctx.brt_osd_last_read) {
+                ctx.brt_osd_last_read = brt_now;
+                osd.triggerOsd(.brightness, brt_now, 0, 1_000_000_000, screen_mod.getMonotonicNs());
+                ctx.frame_deadline = screen_mod.getMonotonicNs();
+            }
+        }
+
+        vol_brt.checkVolumePersist();
+        vol_brt.checkBrightnessPersist();
+
+        var headphone_plugged: bool = false;
+        {
+            headphone_plugged = tmpfs.readMute();
+            runner.setInternalAudioMute(headphone_plugged);
+        }
+
+        vol_brt.setHeadphone(headphone_plugged);
+
+        try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged);
+
+        chrome.drawOsd(&ctx, &sfc);
+
+        {
+            const idle_now = screen_mod.getMonotonicNs();
+            const idle_action = idle.checkIdleTimerState(idle_last_activity_ns, idle_warning_active, idle_warning_started_ns, idle_now);
+            switch (idle_action) {
+                .noop => {},
+                .enter_warning => {
+                    idle_warning_active = true;
+                    idle_warning_started_ns = idle_now;
+
+                    osd.triggerOsd(.warning, 10, 0, 10_000_000_000, idle_now);
+                    ctx.frame_deadline = idle_now;
+                },
+                .cancel_warning => {
+                    idle_warning_active = false;
+                    idle_warning_started_ns = 0;
+                    osd.startDismissal(idle_now);
+                },
+                .power_off => {
+                    shutdown_requested = true;
+                    tmpfs.writeShutdownRequested(false);
+                    tmpfs.haltInPlace();
+                },
+            }
+        }
+
+        if (!shutdown_requested) {
+            const raw_bytes = std.mem.sliceAsBytes(sfc.image_surface_argb.buf);
+            const back: u1 = if (db_enabled) db_page ^ 1 else 0;
+            const page_offset: u64 = @as(u64, back) * @as(u64, buf_size);
+            if (!db_enabled) input_mod.waitForVsync(fd_int);
+            const written = write_loop: while (true) {
+                const w = linux.pwrite(fd_int, raw_bytes.ptr, buf_size, @intCast(page_offset));
+                const w_i: isize = @bitCast(w);
+                if (w_i < 0) {
+                    const werr: linux.E = @enumFromInt(-w_i);
+                    if (werr == linux.E.INTR) continue :write_loop;
+                }
+                break :write_loop w;
+            };
+            const written_i: isize = @bitCast(written);
+            if (written_i < 0 or @as(usize, @bitCast(written_i)) != buf_size) {
+                log.err("fb write failed");
+                return error.FramebufferWriteFailed;
+            }
+            if (db_enabled) {
+                fb_mod.panToPage(fd_int, &db_var_info, back);
+                db_page = back;
+            }
+        }
+
+        const frame_end_ns = screen_mod.getMonotonicNs();
+        const frame_elapsed_ns = frame_end_ns -| frame_start_ns;
+        const screen_kind: ?[]const u8 = switch (ctx.screen) {
+            .rom_browse => "rom_browse",
+            .save_browser => "save_browser",
+            else => null,
+        };
+        if (screen_kind) |kind| {
+            if (perf_screen_kind == null or !std.mem.eql(u8, perf_screen_kind.?, kind)) {
+                perf_screen_kind = kind;
+                perf_frame_count = 0;
+                perf_total_ns = 0;
+            }
+            perf_total_ns += @intCast(frame_elapsed_ns);
+            perf_frame_count += 1;
+            if (perf_log_enabled and perf_frame_count == PERF_WINDOW) {
+                const avg_us = perf_total_ns / PERF_WINDOW / 1000;
+                var pb: [128]u8 = undefined;
+                const pm = std.fmt.bufPrint(&pb, "launcher frame: screen={s} avg_us={d} samples={d}", .{ kind, avg_us, PERF_WINDOW }) catch "launcher frame: stats";
+                log.info(pm);
+                perf_frame_count = 0;
+                perf_total_ns = 0;
+            }
+        } else {
+            perf_screen_kind = null;
+            perf_frame_count = 0;
+            perf_total_ns = 0;
+        }
+
+        const marquee_is_active = ctx.marquee_start_ns != 0;
+
+        const dar_active = ramp.held != null;
+        const poll_timeout_ms: i32 = if (ctx.animating or osd.osdShouldRender() or marquee_is_active or dar_active or fast.active) blk: {
+            var remaining_ms: i64 = std.math.maxInt(i64);
+            if (ctx.animating or osd.osdShouldRender() or marquee_is_active) {
+                remaining_ms = @min(remaining_ms, ctx.frame_deadline - screen_mod.getMonotonicNs());
+            }
+            if (dar_active) {
+                const now = screen_mod.getMonotonicNs();
+                remaining_ms = @min(remaining_ms, dar.nextStepDeadlineNs(ramp.hold_start_ns, ramp.steps_fired) - now);
+            }
+            if (fast.active) {
+                const now = screen_mod.getMonotonicNs();
+                remaining_ms = @min(remaining_ms, fast.quiet_deadline_ns - now);
+            }
+            break :blk @intCast(@max(0, @divTrunc(remaining_ms, 1_000_000)));
+        } else 2000;
+        const drain_result = input_mod.drainLauncherEvents(&launcher_drain_ops, launcher_event_state, poll_timeout_ms);
+        launcher_event_state = drain_result.state;
+        switch (drain_result.status) {
+            .idle, .drained, .stopped_after_dispatch => {},
+            .read_failure => {
+                log.err("launcher input read failed");
+                return error.ReadFailed;
+            },
+            .poll_failure => {
+                log.err("launcher input poll failed");
+                return error.PollFailed;
+            },
+            .eof => {
+                log.err("launcher input closed");
+                return error.InputClosed;
+            },
+            .short_read => {
+                log.err("launcher input short read");
+                return error.InputShortRead;
+            },
+        }
+
+        if (ramp.held) |held_dir| {
+            const now = screen_mod.getMonotonicNs();
+            if (now >= dar.nextStepDeadlineNs(ramp.hold_start_ns, ramp.steps_fired)) {
+                ramp.steps_fired += 1;
+                idle_last_activity_ns = now;
+                ctx.banner_msg = null;
+                fast.enter(now, if (held_dir == .down) .down else .up);
+                ctx.bg_pixels = null;
+                const ev = input_mod.InputEvent{
+                    .time_sec = 0,
+                    .time_usec = 0,
+                    .type = input_mod.EV_KEY,
+                    .code = if (held_dir == .down) device.config.KEY_DOWN else device.config.KEY_UP,
+                    .value = input_mod.EV_KEY_DOWN,
+                };
+                const intent = input_dispatch.dispatch(&ctx, ev, bg_pixels_buf);
+                input_dispatch.applyIntent(&ctx, intent);
+            }
+        }
+
+        if (ctx.animating) {
+            if (ctx.anim_t >= 1.0) {
+                ctx.current_pos = ctx.target_pos;
+                ctx.animating = false;
+            } else {
+                const dt: f32 = @as(f32, @floatFromInt(FRAME_NS)) / 1_000_000_000.0;
+                ctx.anim_t += dt / ANIM_DURATION;
+                if (ctx.anim_t >= 1.0) {
+                    ctx.current_pos = ctx.target_pos;
+                    ctx.animating = false;
+                } else {
+                    const eased = 1.0 - std.math.pow(f32, 1.0 - ctx.anim_t, 3.0);
+                    ctx.current_pos = ctx.anim_start_pos + (ctx.target_pos - ctx.anim_start_pos) * eased;
+                }
+            }
+            ctx.frame_deadline += FRAME_NS;
+            const now = screen_mod.getMonotonicNs();
+            if (ctx.frame_deadline < now) ctx.frame_deadline = now;
+        } else if (osd.osdShouldRender()) {
+            ctx.frame_deadline += FRAME_NS;
+            const deadline_now = screen_mod.getMonotonicNs();
+            if (ctx.frame_deadline < deadline_now) ctx.frame_deadline = deadline_now;
+        }
+    }
+}

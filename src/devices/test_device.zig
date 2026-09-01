@@ -1,0 +1,90 @@
+//! Supplies host-test device values and paths.
+
+const Config = @import("config.zig");
+
+/// Re-exports configuration shape for host tests.
+pub const DeviceConfig = Config.DeviceConfig;
+
+/// Supplies deterministic settings for host tests.
+pub const config = DeviceConfig{
+    .screen_width = 752,
+    .screen_height = 560,
+    .bytes_per_pixel = 4,
+    .fb_device = "/dev/fb0",
+    .input_device = "/dev/input/event0",
+    .fb_rotated_180 = true,
+    .device_display_name = "TEST HOST",
+    .KEY_L = 18,
+    .KEY_L2 = 15,
+    .KEY_R2 = 14,
+    .KEY_R = 20,
+    .KEY_VOL_UP = 115,
+    .KEY_VOL_DOWN = 114,
+    .KEY_MENU = 1,
+    .KEY_UP = 103,
+    .KEY_RIGHT = 106,
+    .KEY_DOWN = 108,
+    .KEY_LEFT = 105,
+    .KEY_X = 42,
+    .KEY_A = 57,
+    .KEY_B = 29,
+    .KEY_Y = 56,
+    .KEY_SELECT = 97,
+    .KEY_START = 28,
+    .KEY_POWER = 116,
+};
+
+/// Identifies the host-test SD-card root.
+pub const sdcard_path = "/mnt/SDCARD";
+/// Identifies the host-test ROM collection.
+pub const roms_path = sdcard_path ++ "/Roms";
+/// Identifies the host-test system collection.
+pub const systems_path = sdcard_path ++ "/.systems";
+/// Identifies the host-test saved-game directory.
+pub const saves_path = sdcard_path ++ "/Saves";
+/// Identifies the host-test savestate directory.
+pub const savestates_path = sdcard_path ++ "/.data/savestates";
+/// Identifies the host-test BIOS directory.
+pub const bios_path = sdcard_path ++ "/Bios";
+/// Identifies the host-test log directory.
+pub const logs_path = sdcard_path ++ "/.logs";
+/// Identifies the host-test data directory.
+pub const data_path = sdcard_path ++ "/.data";
+/// Identifies the host-test system directory.
+pub const system_path = sdcard_path ++ "/.system";
+/// Identifies the host-test emulator PID file.
+pub const emulator_pid_file = "/tmp/argon-emulator.pid";
+/// Identifies transient host-test brightness state.
+pub const brightness_tmpfs_path = "/tmp/argon-brightness";
+/// Identifies transient host-test volume state.
+pub const volume_tmpfs_path = "/tmp/argon-volume";
+/// Identifies transient host-test battery state.
+pub const battery_tmpfs_path = "/tmp/argon-battery";
+/// Identifies transient host-test charging state.
+pub const charging_tmpfs_path = "/tmp/argon-charging";
+/// Identifies transient host-test internal-mute state.
+pub const internal_audio_mute_tmpfs_path = "/tmp/argon-internal-audio-mute";
+/// Identifies persistent host-test brightness state.
+pub const brightness_persist_path = data_path ++ "/brightness";
+/// Identifies persistent host-test volume state.
+pub const volume_persist_path = data_path ++ "/volume";
+/// Identifies persistent host-test browse mode.
+pub const browse_mode_path = data_path ++ "/browse_mode";
+/// Identifies the host-test last-game file.
+pub const last_game_path = data_path ++ "/last_game";
+/// Identifies the host-test raw screenshot file.
+pub const last_screenshot_path = data_path ++ "/last_screenshot.raw";
+/// Identifies the host-test recents file.
+pub const recents_path = data_path ++ "/recents";
+/// Identifies the host-test hall-sensor node.
+pub const hall_sensor_sysfs = "/sys/devices/soc0/soc/soc:hall-mh248/hallvalue";
+/// Identifies the host-test brightness control node.
+pub const brightness_path = "/sys/class/pwm/pwmchip0/pwm0/duty_cycle";
+/// Identifies the host-test ALSA card directory.
+pub const alsa_card_dir = "/proc/asound";
+/// Identifies the host-test mixer executable.
+pub const amixer_path = "/usr/bin/amixer";
+/// Identifies the host-test power-management executable.
+pub const axp_test_path = "/customer/app/axp_test";
+/// Names the host-test device in diagnostics.
+pub const device_display_name: []const u8 = "TEST HOST";

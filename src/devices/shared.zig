@@ -1,0 +1,49 @@
+//! Owns shared storage and transient-state paths.
+
+/// Identifies the mounted SD-card root.
+pub const sdcard_path = "/mnt/SDCARD";
+/// Identifies the ROM collection directory.
+pub const roms_path = sdcard_path ++ "/Roms";
+/// Identifies the system collection directory.
+pub const systems_path = sdcard_path ++ "/.systems";
+/// Identifies the saved-game directory.
+pub const saves_path = sdcard_path ++ "/Saves";
+/// Identifies the savestate directory.
+pub const savestates_path = sdcard_path ++ "/.data/savestates";
+/// Identifies the BIOS directory.
+pub const bios_path = sdcard_path ++ "/Bios";
+/// Identifies the launcher log directory.
+pub const logs_path = sdcard_path ++ "/.logs";
+/// Identifies the Argon data directory.
+pub const data_path = sdcard_path ++ "/.data";
+/// Identifies the installed system directory.
+pub const system_path = sdcard_path ++ "/.system";
+
+/// Identifies the transient emulator PID file.
+pub const emulator_pid_file = "/tmp/argon-emulator.pid";
+/// Identifies transient brightness state.
+pub const brightness_tmpfs_path = "/tmp/argon-brightness";
+/// Identifies transient volume state.
+pub const volume_tmpfs_path = "/tmp/argon-volume";
+/// Identifies transient battery state.
+pub const battery_tmpfs_path = "/tmp/argon-battery";
+/// Identifies transient charging state.
+pub const charging_tmpfs_path = "/tmp/argon-charging";
+/// Identifies transient internal-mute state.
+pub const internal_audio_mute_tmpfs_path = "/tmp/argon-internal-audio-mute";
+
+/// Identifies the transient shutdown request.
+pub const shutdown_requested_tmpfs_path = "/tmp/argon-shutdown-requested";
+
+/// Identifies persistent brightness state.
+pub const brightness_persist_path = data_path ++ "/brightness";
+/// Identifies persistent volume state.
+pub const volume_persist_path = data_path ++ "/volume";
+/// Identifies persistent browse-mode state.
+pub const browse_mode_path = data_path ++ "/browse_mode";
+/// Identifies the last-game persistence file.
+pub const last_game_path = data_path ++ "/last_game";
+/// Identifies the persisted raw screenshot file.
+pub const last_screenshot_path = data_path ++ "/last_screenshot.raw";
+/// Identifies the recents persistence file.
+pub const recents_path = data_path ++ "/recents";

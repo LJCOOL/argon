@@ -1,0 +1,366 @@
+//! Runs background power, lid, headphone monitoring.
+
+const std = @import("std");
+const linux = std.os.linux;
+const device = @import("device");
+const vol_brt = @import("vol_brt");
+const power = @import("power");
+
+const InputEvent = extern struct {
+    time_sec: isize,
+    time_usec: isize,
+    type: u16,
+    code: u16,
+    value: i32,
+};
+
+const EV_KEY: u16 = 0x01;
+
+const DaemonState = struct {
+    lid_closed: bool = false,
+
+    power_down_mono_ns: i64 = 0,
+
+    critical_battery_triggered: bool = false,
+
+    gpio45_prev: i8 = 1,
+    scan_counter: u8 = 0,
+
+    shutdown_in_progress: bool = false,
+};
+
+/// Forks daemon and returns parent status.
+pub fn forkDaemon() linux.E {
+    const fork_ret = linux.fork();
+    const fork_ret_i: isize = @bitCast(fork_ret);
+    if (fork_ret_i < 0) return @enumFromInt(-fork_ret_i);
+    const pid: linux.pid_t = @intCast(fork_ret_i);
+    if (pid == 0) runDaemon();
+    return linux.E.SUCCESS;
+}
+
+fn runDaemon() noreturn {
+    power.daemonLog("daemon started");
+
+    const event0_raw = linux.open(device.config.input_device, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    const event0_i: isize = @bitCast(event0_raw);
+    const event0_fd: i32 = if (event0_i >= 0) @intCast(event0_i) else -1;
+
+    daemonLoop(event0_fd);
+    linux.exit(0);
+}
+
+fn daemonLoop(event0_fd: i32) void {
+    var state = DaemonState{};
+
+    state.lid_closed = readHallValue();
+
+    initBattery();
+
+    checkGpio45(&state);
+    power.daemonLog("gpio45: jack detect initialized");
+
+    if (state.gpio45_prev == 1) {
+        writeTmpfsAudioMute(false);
+    }
+
+    while (true) {
+        var pfds = [_]linux.pollfd{
+            .{ .fd = if (event0_fd >= 0) event0_fd else -1, .events = if (event0_fd >= 0) linux.POLL.IN else 0, .revents = 0 },
+        };
+
+        const timeout_ms: i32 = 100;
+
+        const poll_ret = linux.poll(@ptrCast(&pfds), pfds.len, timeout_ms);
+        const poll_ret_i: isize = @bitCast(poll_ret);
+
+        if (poll_ret_i > 0) {
+            if (event0_fd >= 0 and pfds[0].revents & linux.POLL.IN != 0) {
+                var ev: InputEvent = undefined;
+                const n = linux.read(event0_fd, @ptrCast(&ev), @sizeOf(InputEvent));
+                const n_i: isize = @bitCast(n);
+                if (n_i == @as(isize, @intCast(@sizeOf(InputEvent)))) {
+                    handleButtonEvent(ev, &state);
+                }
+            }
+        }
+
+        checkHallSensor(&state);
+        checkPowerTimer(&state);
+        checkBatteryLevel(&state);
+
+        if (power.readShutdownFlagContent()) |content| {
+            if (std.mem.eql(u8, content, "1")) {
+                power.consumeShutdownFlag();
+                power.powerOff();
+            } else if (readPidFile() != 0) {
+                state.shutdown_in_progress = true;
+            } else {
+                power.consumeShutdownFlag();
+                power.renderCrtShutdown();
+                power.powerOff();
+            }
+        }
+
+        state.scan_counter += 1;
+        if (state.scan_counter >= 5) {
+            state.scan_counter = 0;
+            checkGpio45(&state);
+        }
+    }
+}
+
+fn readHallValue() bool {
+    const fd_raw = linux.open(device.hall_sensor_sysfs, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) return false;
+    const fd: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd);
+    var buf: [4]u8 = undefined;
+    const n = linux.read(fd, &buf, buf.len);
+    const n_i: isize = @bitCast(n);
+    if (n_i <= 0) return false;
+    return buf[0] == '0';
+}
+
+fn checkHallSensor(state: *DaemonState) void {
+    if (state.shutdown_in_progress) return;
+    const closed = readHallValue();
+    if (closed == state.lid_closed) return;
+
+    if (closed) {
+        state.lid_closed = true;
+
+        const emu_pid = readPidFile();
+        if (emu_pid != 0) {
+            const bfd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+            const bfd_i: isize = @bitCast(bfd_raw);
+            if (bfd_i >= 0) {
+                const bfd: i32 = @intCast(bfd_i);
+                _ = linux.write(bfd, &power.fb_zero_buf, power.fb_size);
+                _ = linux.close(bfd);
+            }
+            _ = linux.kill(emu_pid, linux.SIG.TERM);
+            power.waitForRunnerExit(emu_pid);
+        } else {
+            power.renderCrtShutdown();
+        }
+        powerOff();
+    } else {
+        state.lid_closed = false;
+
+        {
+            const bfd2_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+            const bfd2_i: isize = @bitCast(bfd2_raw);
+            if (bfd2_i >= 0) {
+                const bfd2: i32 = @intCast(bfd2_i);
+                var blank_arg: i32 = 0;
+                _ = linux.ioctl(bfd2, 0x40044611, @intFromPtr(&blank_arg));
+                _ = linux.close(bfd2);
+            }
+        }
+
+        const sleep_req = linux.timespec{ .sec = 0, .nsec = 100_000_000 };
+        _ = linux.nanosleep(&sleep_req, null);
+    }
+}
+
+fn handleButtonEvent(ev: InputEvent, state: *DaemonState) void {
+    if (ev.type != EV_KEY) return;
+
+    if (ev.code == device.config.KEY_POWER) {
+        if (ev.value == 1) {
+            power.daemonLog("KEY_POWER down");
+
+            state.power_down_mono_ns = vol_brt.currentMonoNs();
+        } else if (ev.value == 0) {
+            if (state.power_down_mono_ns == 0) return;
+            const elapsed = vol_brt.currentMonoNs() - state.power_down_mono_ns;
+
+            var up_buf: [48]u8 = undefined;
+            const up_msg = std.fmt.bufPrint(&up_buf, "KEY_POWER up after {d}ms", .{@divTrunc(elapsed, 1_000_000)}) catch "KEY_POWER up";
+            power.daemonLog(up_msg);
+
+            if (elapsed >= 2_000_000_000) return;
+            state.power_down_mono_ns = 0;
+        }
+    }
+}
+
+fn checkPowerTimer(state: *DaemonState) void {
+    if (state.shutdown_in_progress) return;
+    if (state.power_down_mono_ns == 0) return;
+    if (vol_brt.currentMonoNs() - state.power_down_mono_ns < 2_000_000_000) return;
+
+    state.power_down_mono_ns = 0;
+    power.daemonLog("checkPowerTimer: 2s elapsed");
+
+    const emu_pid = readPidFile();
+    if (emu_pid != 0) {
+        power.daemonLog("checkPowerTimer: signalling emulator for shutdown");
+        _ = linux.kill(emu_pid, linux.SIG.TERM);
+
+        power.waitForRunnerExit(emu_pid);
+    } else {
+        power.renderCrtShutdown();
+    }
+    powerOff();
+}
+
+fn writeTmpfsAudioMute(muted: bool) void {
+    const content: []const u8 = if (muted) "1\n" else "0\n";
+    const path: [*:0]const u8 = device.internal_audio_mute_tmpfs_path;
+    const fd_raw = linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) return;
+    const fd: i32 = @intCast(fd_i);
+    _ = linux.write(fd, content.ptr, content.len);
+    _ = linux.close(fd);
+}
+
+/// Stores battery percentage and charging state.
+pub const AxpReading = struct { pct: u8, charging: bool };
+
+/// Reads diagnostics, or null on failure.
+pub fn readAxpTest() ?AxpReading {
+    var buf: [128]u8 = undefined;
+    const n = power.runCaptureOutput(&.{device.axp_test_path}, &buf);
+    if (n == 0) return null;
+    const s = buf[0..n];
+
+    const pct = parseJsonInt(s, "\"battery\":") orelse return null;
+    const charging_raw = parseJsonInt(s, "\"charging\":") orelse return null;
+    return .{
+        .pct = @intCast(@min(pct, 100)),
+        .charging = charging_raw == 3,
+    };
+}
+
+fn parseJsonInt(haystack: []const u8, key: []const u8) ?i64 {
+    const idx = std.mem.indexOf(u8, haystack, key) orelse return null;
+    var pos = idx + key.len;
+    while (pos < haystack.len and haystack[pos] == ' ') pos += 1;
+    const start = pos;
+    while (pos < haystack.len and (haystack[pos] == '-' or (haystack[pos] >= '0' and haystack[pos] <= '9'))) pos += 1;
+    if (pos == start) return null;
+    return std.fmt.parseInt(i64, haystack[start..pos], 10) catch null;
+}
+
+fn writeTmpfsBattery(pct: u8) void {
+    var buf: [8]u8 = undefined;
+    const content = std.fmt.bufPrint(&buf, "{d}\n", .{pct}) catch return;
+    const path: [*:0]const u8 = device.battery_tmpfs_path;
+    const fd_raw = linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) return;
+    const fd: i32 = @intCast(fd_i);
+    _ = linux.write(fd, content.ptr, content.len);
+    _ = linux.close(fd);
+}
+
+fn writeTmpfsCharging(charging: bool) void {
+    const content: []const u8 = if (charging) "1\n" else "0\n";
+    const path: [*:0]const u8 = device.charging_tmpfs_path;
+    const fd_raw = linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) return;
+    const fd: i32 = @intCast(fd_i);
+    _ = linux.write(fd, content.ptr, content.len);
+    _ = linux.close(fd);
+}
+
+fn checkBatteryLevel(state: *DaemonState) void {
+    if (state.shutdown_in_progress) return;
+    const reading = readAxpTest() orelse return;
+    const pct = reading.pct;
+
+    writeTmpfsBattery(pct);
+    writeTmpfsCharging(reading.charging);
+
+    if (state.critical_battery_triggered) return;
+    if (pct > 5) return;
+
+    if (reading.charging) return;
+
+    state.critical_battery_triggered = true;
+    power.daemonLog("checkBatteryLevel: critical battery - powering off");
+
+    const emu_pid = readPidFile();
+    if (emu_pid != 0) {
+        _ = linux.kill(emu_pid, linux.SIG.TERM);
+        power.waitForRunnerExit(emu_pid);
+    } else {
+        power.renderCrtShutdown();
+    }
+    powerOff();
+}
+
+fn checkGpio45(state: *DaemonState) void {
+    const val_path: [*:0]const u8 = "/sys/class/gpio/gpio45/value";
+    const fd_raw = linux.open(val_path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) {
+        const exp_raw = linux.open("/sys/class/gpio/export", .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+        const exp_i: isize = @bitCast(exp_raw);
+        if (exp_i >= 0) {
+            const exp_fd: i32 = @intCast(exp_i);
+            _ = linux.write(exp_fd, "45", 2);
+            _ = linux.close(exp_fd);
+        }
+        return;
+    }
+    const fd: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd);
+
+    var buf: [4]u8 = undefined;
+    const n_raw = linux.read(fd, &buf, buf.len);
+    const n_i: isize = @bitCast(n_raw);
+    if (n_i <= 0) return;
+    const val: i8 = if (buf[0] == '0') 0 else 1;
+
+    const prev = state.gpio45_prev;
+    if (prev >= 0 and prev != val) {
+        const plugged = (val == 0);
+        power.daemonLogFmt("gpio45: headphone {s}", .{if (plugged) "detected" else "removed"});
+        writeTmpfsAudioMute(plugged);
+    }
+    state.gpio45_prev = val;
+}
+
+fn readPidFile() linux.pid_t {
+    var buf: [32]u8 = undefined;
+    const path: [*:0]const u8 = device.emulator_pid_file;
+    const fd_raw = linux.open(path, .{ .ACCMODE = .RDONLY }, 0);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) return 0;
+    const fd: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd);
+
+    const n = linux.read(fd, &buf, buf.len);
+    const n_i: isize = @bitCast(n);
+    if (n_i <= 0) return 0;
+    const trimmed = std.mem.trim(u8, buf[0..@intCast(n_i)], " \t\r\n");
+    const pid = std.fmt.parseInt(linux.pid_t, trimmed, 10) catch return 0;
+    if (pid <= 0) return 0;
+
+    const kill_ret = linux.kill(pid, @enumFromInt(0));
+    const kill_i: isize = @bitCast(kill_ret);
+    if (kill_i < 0) {
+        const err: linux.E = @enumFromInt(-kill_i);
+        if (err == linux.E.SRCH) return 0;
+    }
+    return pid;
+}
+
+fn initBattery() void {
+    const reading = readAxpTest() orelse {
+        power.daemonLog("batt-diag: axp_test unavailable");
+        return;
+    };
+    writeTmpfsBattery(reading.pct);
+    writeTmpfsCharging(reading.charging);
+    power.daemonLogFmt("batt-diag: pct={d} charging={}", .{ reading.pct, reading.charging });
+}
+
+/// Re-exports the platform power-off operation.
+pub const powerOff = power.powerOff;

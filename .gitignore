@@ -1,0 +1,17 @@
+zig-out/
+zig-cache/
+.zig-cache/
+dist/
+src/.DS_Store
+.DS_Store
+zig-pkg/
+
+# Libretro core binaries (deployed separately to SD card)
+systems/**/*.so
+systems/**/lib/
+
+# Libretro core build artifacts
+vendor/cores/**/*.o
+vendor/cores/**/*.so
+vendor/cores/**/*.a
+vendor/cores/**/*.d

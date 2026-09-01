@@ -1,0 +1,167 @@
+//! Builds and renders launcher footer controls.
+
+const std = @import("std");
+const z2d = @import("z2d");
+const device = @import("device");
+const theme_mod = @import("theme");
+const atlas = @import("atlas");
+const widgets = @import("widgets");
+
+/// Footer height in framebuffer pixels.
+pub const FOOTER_HEIGHT: u32 = 56;
+
+const FONT_SIZE: f32 = 28;
+
+const MARGIN_L: f64 = 24.0;
+/// Right footer margin in framebuffer pixels.
+pub const MARGIN_R: f64 = 12.0;
+
+const CIRCLE_R: f64 = 16.0;
+const CIRCLE_ADJ: f64 = -1.0;
+const CIRCLE_D: f64 = 2.0 * CIRCLE_R;
+const CIRCLE_GAP: f64 = 6.0;
+const HINT_GAP: f64 = 6.0;
+
+const RR_PAD: f64 = 14.0;
+const RR_H: f64 = 26.0;
+const RR_R: f64 = 5.0;
+const RR_GAP: f64 = 6.0;
+
+const DESC_GAP: f64 = 18.0;
+
+/// Identifies the screen whose controls are shown.
+pub const ScreenKind = enum {
+    console_list,
+    flat_console_list,
+    flat_rom_browse,
+    rom_browse,
+
+    system_settings,
+    theme_browser,
+    save_browser,
+};
+
+/// Selects footer button geometry.
+pub const ButtonShape = enum { circle, rounded_rect };
+
+/// Describes one footer button label and action.
+pub const ButtonHint = struct {
+    /// Button label glyphs.
+    label: []const u8,
+    /// Action description text.
+    description: []const u8,
+    /// Button geometry.
+    shape: ButtonShape,
+    /// Primary action styling flag.
+    primary: bool = false,
+};
+
+/// Returns static hints for screen and recents state.
+pub fn getFooterHints(screen: ScreenKind, recents_exist: bool) []const ButtonHint {
+    switch (screen) {
+        .console_list => return if (recents_exist) &.{
+            .{ .label = "A", .description = "Open", .shape = .circle, .primary = true },
+            .{ .label = "Y", .description = "Recents", .shape = .circle },
+        } else &.{
+            .{ .label = "A", .description = "Open", .shape = .circle, .primary = true },
+        },
+        .flat_console_list => return &.{
+            .{ .label = "A", .description = "Open", .shape = .circle, .primary = true },
+            .{ .label = "Y", .description = "Reset", .shape = .circle },
+            .{ .label = "B", .description = "Back", .shape = .circle },
+            .{ .label = "X", .description = "Save States", .shape = .circle },
+        },
+        .flat_rom_browse => return &.{
+            .{ .label = "A", .description = "Play", .shape = .circle, .primary = true },
+            .{ .label = "Y", .description = "Reset", .shape = .circle },
+            .{ .label = "X", .description = "Save States", .shape = .circle },
+        },
+        .rom_browse => return &.{
+            .{ .label = "A", .description = "Play", .shape = .circle, .primary = true },
+            .{ .label = "Y", .description = "Reset", .shape = .circle },
+            .{ .label = "B", .description = "Back", .shape = .circle },
+            .{ .label = "X", .description = "Save States", .shape = .circle },
+        },
+        .system_settings => return &.{
+            .{ .label = "A", .description = "Select", .shape = .circle, .primary = true },
+            .{ .label = "B", .description = "Back", .shape = .circle },
+        },
+        .theme_browser => return &.{
+            .{ .label = "A", .description = "Apply", .shape = .circle, .primary = true },
+            .{ .label = "B", .description = "Back", .shape = .circle },
+        },
+        .save_browser => return &.{
+            .{ .label = "A", .description = "Save", .shape = .circle, .primary = true },
+            .{ .label = "Y", .description = "Load", .shape = .circle },
+            .{ .label = "B", .description = "Back", .shape = .circle },
+            .{ .label = "X", .description = "Delete", .shape = .circle },
+        },
+    }
+}
+
+/// Draws themed controls in framebuffer coordinates.
+pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: ScreenKind, theme: theme_mod.Theme, recents_exist: bool) !void {
+    const atl = atlas.getAtlas(.regular, FONT_SIZE);
+
+    // Convert framebuffer dimensions into footer coordinates.
+    const footer_y: f64 = @as(f64, @floatFromInt(device.config.screen_height - FOOTER_HEIGHT));
+    const screen_width_f: f64 = @as(f64, @floatFromInt(device.config.screen_width));
+
+    const hints = getFooterHints(screen, recents_exist);
+    const cy: f64 = footer_y + @as(f64, @floatFromInt(FOOTER_HEIGHT)) / 2.0;
+
+    var total_w: f64 = 0.0;
+    var i: usize = hints.len;
+    while (i > 0) {
+        i -= 1;
+        const hint = hints[i];
+        const desc_w = @as(f64, atlas.measureText(atl, hint.description));
+        if (hint.shape == .circle) {
+            total_w += CIRCLE_D + CIRCLE_GAP + desc_w + DESC_GAP;
+        } else {
+            const label_w = @as(f64, atlas.measureText(atl, hint.label));
+            const rr_w: f64 = label_w + RR_PAD;
+            total_w += rr_w + RR_GAP + desc_w + DESC_GAP;
+        }
+    }
+
+    var x: f64 = screen_width_f - MARGIN_R - total_w;
+
+    i = hints.len;
+    while (i > 0) {
+        i -= 1;
+        const hint = hints[i];
+        const desc_w = @as(f64, atlas.measureText(atl, hint.description));
+
+        if (hint.shape == .circle) {
+            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .circle, if (hint.primary) .filled else .outlined, .launcher, 14.0, 0.0, theme.foreground, theme.background);
+
+            x += CIRCLE_D + CIRCLE_GAP + desc_w + DESC_GAP;
+        } else {
+            const label_w = @as(f64, atlas.measureText(atl, hint.label));
+            const rr_w: f64 = label_w + RR_PAD;
+            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .rounded_rect, .outlined, .launcher, RR_PAD, 4.0, theme.foreground, theme.background);
+
+            x += rr_w + RR_GAP + desc_w + DESC_GAP;
+        }
+    }
+}
+
+test "console list primary hint opens selected console" {
+    const hints = getFooterHints(.console_list, false);
+    try std.testing.expectEqual(@as(usize, 1), hints.len);
+    try std.testing.expectEqualStrings("Open", hints[0].description);
+}
+
+test "flat console list primary hint opens selected console" {
+    const hints = getFooterHints(.flat_console_list, false);
+    try std.testing.expectEqualStrings("Open", hints[0].description);
+}
+
+test "flat rom browser omits back hint" {
+    const hints = getFooterHints(.flat_rom_browse, false);
+    try std.testing.expectEqual(@as(usize, 3), hints.len);
+    for (hints) |hint| {
+        try std.testing.expect(!std.mem.eql(u8, hint.description, "Back"));
+    }
+}

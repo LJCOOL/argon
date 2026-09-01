@@ -1,0 +1,1464 @@
+//! Defines build checks and device graph.
+
+const std = @import("std");
+
+/// Configures build, checks, and tests.
+pub fn build(b: *std.Build) void {
+    const Device = enum { flip };
+    const device = b.option(Device, "device", "Target device") orelse .flip;
+
+    const build_options = b.addOptions();
+    build_options.addOption(Device, "device", device);
+
+    const target = b.resolveTargetQuery(.{
+        .cpu_arch = .arm,
+        .os_tag = .linux,
+        .abi = .gnueabihf,
+        .glibc_version = .{ .major = 2, .minor = 17, .patch = 0 },
+        .cpu_model = .{ .explicit = &std.Target.arm.cpu.cortex_a7 },
+    });
+
+    const optimize = b.standardOptimizeOption(.{});
+
+    const comment_check = b.addExecutable(.{
+        .name = "comment_check",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/comment_check.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_comment_check = b.addRunArtifact(comment_check);
+    const comment_check_step = b.step("comment-check", "Check maintained comments");
+    comment_check_step.dependOn(&run_comment_check.step);
+    if (b.args) |args| run_comment_check.addArgs(args);
+
+    const atlas_gen = b.addExecutable(.{
+        .name = "gen_atlas",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/gen_atlas.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+
+    const host_z2d_dep = b.dependency("z2d", .{ .target = b.graph.host, .optimize = optimize });
+    const host_z2d_mod = host_z2d_dep.module("z2d");
+    atlas_gen.root_module.addImport("z2d", host_z2d_mod);
+
+    const host_ui_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/ui.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "z2d", .module = host_z2d_mod }},
+    });
+
+    b.installArtifact(atlas_gen);
+
+    const atlas_step = b.step("atlas", "Generate font atlas files in src/shared/assets/");
+    const run_atlas = b.addRunArtifact(atlas_gen);
+    run_atlas.addArg("src/shared/assets/");
+    atlas_step.dependOn(&run_atlas.step);
+
+    const exe = b.addExecutable(.{
+        .name = "argon",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+
+    exe.root_module.addImport("build_options", build_options.createModule());
+
+    const platform_mod = b.createModule(.{ .root_source_file = b.path("src/platform/platform.zig") });
+    exe.root_module.addImport("platform", platform_mod);
+
+    const font_mod = b.createModule(.{ .root_source_file = b.path("src/shared/font.zig") });
+    exe.root_module.addImport("font", font_mod);
+
+    const argon_named_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/argon.zig"),
+        .imports = &.{
+            .{ .name = "platform", .module = platform_mod },
+        },
+    });
+    exe.root_module.addImport("argon", argon_named_mod);
+
+    const display_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/display.zig"),
+    });
+
+    const art_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/art.zig"),
+        .link_libc = true,
+    });
+    art_mod.addIncludePath(b.path("src/launcher"));
+    exe.root_module.addImport("art", art_mod);
+
+    exe.root_module.addCSourceFile(.{
+        .file = b.path("src/launcher/stb_image_impl.c"),
+        .flags = &[_][]const u8{"-std=c99"},
+    });
+    exe.root_module.addIncludePath(b.path("src/launcher"));
+
+    const device_mod = b.createModule(.{
+        .root_source_file = b.path("src/devices/device.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    device_mod.addImport("build_options", build_options.createModule());
+
+    const flip_backend_mod = b.createModule(.{
+        .root_source_file = b.path("src/devices/flip_backend.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
+    const theme_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/theme.zig"),
+        .imports = &.{
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "device", .module = device_mod },
+        },
+    });
+    exe.root_module.addImport("theme", theme_mod);
+
+    const z2d_dep = b.dependency("z2d", .{ .target = target, .optimize = optimize });
+    const z2d_mod = z2d_dep.module("z2d");
+    exe.root_module.addImport("z2d", z2d_mod);
+
+    const ui_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/ui.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "z2d", .module = z2d_mod }},
+    });
+    exe.root_module.addImport("ui", ui_mod);
+
+    const atlas_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/atlas.zig"),
+        .imports = &.{
+            .{ .name = "z2d", .module = z2d_mod },
+        },
+    });
+    exe.root_module.addImport("atlas", atlas_mod);
+
+    const widgets_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/widgets.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "atlas", .module = atlas_mod },
+            .{ .name = "ui", .module = ui_mod },
+        },
+    });
+    exe.root_module.addImport("widgets", widgets_mod);
+
+    const osd_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/osd.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "atlas", .module = atlas_mod },
+            .{ .name = "ui", .module = ui_mod },
+            .{ .name = "widgets", .module = widgets_mod },
+        },
+    });
+    exe.root_module.addImport("osd", osd_mod);
+
+    const idle_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/idle.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    exe.root_module.addImport("idle", idle_mod);
+
+    const vol_brt_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/vol_brt.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+
+            .{ .name = "backend", .module = flip_backend_mod },
+        },
+    });
+    exe.root_module.addImport("vol_brt", vol_brt_mod);
+
+    const settings_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/settings.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "platform", .module = platform_mod },
+        },
+    });
+    exe.root_module.addImport("settings", settings_mod);
+
+    const browse_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/browse.zig"),
+        .imports = &.{
+            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "display", .module = display_mod },
+        },
+    });
+    exe.root_module.addImport("browse", browse_mod);
+
+    const recents_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/recents.zig"),
+        .imports = &.{
+            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "browse", .module = browse_mod },
+            .{ .name = "display", .module = display_mod },
+        },
+    });
+    exe.root_module.addImport("recents", recents_mod);
+
+    const screen_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/screen.zig"),
+        .imports = &.{
+            .{ .name = "browse", .module = browse_mod },
+            .{ .name = "platform", .module = platform_mod },
+        },
+    });
+    exe.root_module.addImport("screen", screen_mod);
+
+    const shared_tmpfs_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/tmpfs.zig"),
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+        },
+    });
+
+    const tmpfs_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/tmpfs.zig"),
+        .imports = &.{
+            .{ .name = "shared_tmpfs", .module = shared_tmpfs_mod },
+        },
+    });
+    exe.root_module.addImport("tmpfs", tmpfs_mod);
+
+    const input_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/input.zig"),
+    });
+    exe.root_module.addImport("input", input_mod);
+
+    const marquee_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/marquee.zig"),
+    });
+    exe.root_module.addImport("marquee", marquee_mod);
+
+    const dar_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/dar.zig"),
+    });
+    exe.root_module.addImport("dar", dar_mod);
+
+    const fast_scroll_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/fast_scroll.zig"),
+    });
+    exe.root_module.addImport("fast_scroll", fast_scroll_mod);
+
+    const coverflow_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/coverflow.zig"),
+        .imports = &.{
+            .{ .name = "art", .module = art_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+        },
+    });
+    exe.root_module.addImport("coverflow", coverflow_mod);
+
+    b.installArtifact(exe);
+
+    const test_step = b.step("test", "Run all host-side tests");
+
+    const comment_check_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/comment_check.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_comment_check_tests = b.addRunArtifact(comment_check_tests);
+    test_step.dependOn(&run_comment_check_tests.step);
+    const comment_check_tests_step = b.step("comment-check-tests", "Run comment checker tests");
+    comment_check_tests_step.dependOn(&run_comment_check_tests.step);
+
+    const ui_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/shared/ui_test.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "ui", .module = host_ui_mod },
+                .{ .name = "z2d", .module = host_z2d_mod },
+            },
+        }),
+    });
+    const run_ui_tests = b.addRunArtifact(ui_tests);
+    test_step.dependOn(&run_ui_tests.step);
+    const ui_tests_step = b.step("ui-tests", "Run shared UI tests");
+    ui_tests_step.dependOn(&run_ui_tests.step);
+
+    const marquee_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/marquee.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_marquee_tests = b.addRunArtifact(marquee_tests);
+    test_step.dependOn(&run_marquee_tests.step);
+
+    const dar_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/dar.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_dar_tests = b.addRunArtifact(dar_tests);
+    run_dar_tests.step.name = "run dar_tests";
+    test_step.dependOn(&run_dar_tests.step);
+
+    const run_dar_tests_tls = b.step("run-dar_tests", "Run the dar.zig host tests (DAR ramp state machine)");
+    run_dar_tests_tls.dependOn(&run_dar_tests.step);
+
+    const fast_scroll_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/fast_scroll.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_fast_scroll_tests = b.addRunArtifact(fast_scroll_tests);
+    run_fast_scroll_tests.step.name = "run fast_scroll_tests";
+    test_step.dependOn(&run_fast_scroll_tests.step);
+
+    const toml_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/platform/toml.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_toml_tests = b.addRunArtifact(toml_tests);
+    test_step.dependOn(&run_toml_tests.step);
+
+    const display_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/display.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_display_tests = b.addRunArtifact(display_tests);
+    test_step.dependOn(&run_display_tests.step);
+
+    const test_dev_mod = b.createModule(.{
+        .root_source_file = b.path("src/devices/test_device.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    test_dev_mod.addImport("build_options", build_options.createModule());
+
+    const test_backend_mod = b.createModule(.{
+        .root_source_file = b.path("src/devices/test_backend.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    const test_fb_mod = b.createModule(.{
+        .root_source_file = b.path("src/devices/test_fb.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    const host_vol_brt_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/vol_brt.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+
+            .{ .name = "backend", .module = test_backend_mod },
+        },
+    });
+
+    const theme_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/theme.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    theme_tests.root_module.addImport("platform", platform_mod);
+    theme_tests.root_module.addImport("device", test_dev_mod);
+    const run_theme_tests = b.addRunArtifact(theme_tests);
+    test_step.dependOn(&run_theme_tests.step);
+
+    const host_atlas_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/atlas.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    const host_widgets_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/widgets.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
+            .{ .name = "ui", .module = host_ui_mod },
+        },
+    });
+    ui_tests.root_module.addImport("atlas", host_atlas_mod);
+    ui_tests.root_module.addImport("widgets", host_widgets_mod);
+
+    const host_settings_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/settings.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "platform", .module = platform_mod },
+        },
+    });
+
+    const host_osd_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/osd.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
+            .{ .name = "ui", .module = host_ui_mod },
+            .{ .name = "widgets", .module = host_widgets_mod },
+        },
+    });
+
+    host_settings_mod.addImport("osd", host_osd_mod);
+
+    const test_log_mod = b.createModule(.{
+        .root_source_file = b.path("src/devices/test_log.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    host_vol_brt_mod.addImport("log", test_log_mod);
+
+    const osd_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/shared/osd.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "z2d", .module = host_z2d_mod },
+                .{ .name = "atlas", .module = host_atlas_mod },
+                .{ .name = "ui", .module = host_ui_mod },
+                .{ .name = "widgets", .module = host_widgets_mod },
+            },
+        }),
+    });
+    const run_osd_tests = b.addRunArtifact(osd_tests);
+    test_step.dependOn(&run_osd_tests.step);
+
+    const screenshot_cache_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/screenshot_cache.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "log", .module = test_log_mod },
+            },
+        }),
+    });
+    const run_screenshot_cache_tests = b.addRunArtifact(screenshot_cache_tests);
+    test_step.dependOn(&run_screenshot_cache_tests.step);
+
+    const console_settings_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/console_settings.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "platform", .module = platform_mod },
+                .{ .name = "osd", .module = host_osd_mod },
+                .{ .name = "settings", .module = host_settings_mod },
+            },
+        }),
+    });
+    const run_console_settings_tests = b.addRunArtifact(console_settings_tests);
+    test_step.dependOn(&run_console_settings_tests.step);
+
+    const argon_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/argon.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "platform", .module = platform_mod },
+            },
+        }),
+    });
+    const run_argon_tests = b.addRunArtifact(argon_tests);
+    test_step.dependOn(&run_argon_tests.step);
+
+    const test_libretro_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/test_libretro.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    const input_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/input.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_input_tests = b.addRunArtifact(input_tests);
+    test_step.dependOn(&run_input_tests.step);
+
+    const signal_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/signal.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_signal_tests = b.addRunArtifact(signal_tests);
+    test_step.dependOn(&run_signal_tests.step);
+
+    const savestate_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/savestate.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "libretro", .module = test_libretro_mod },
+                .{ .name = "log", .module = test_log_mod },
+            },
+        }),
+    });
+    const run_savestate_tests = b.addRunArtifact(savestate_tests);
+    test_step.dependOn(&run_savestate_tests.step);
+
+    const audio_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/audio_ctl.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "backend", .module = test_backend_mod },
+                .{ .name = "log", .module = test_log_mod },
+            },
+        }),
+    });
+    const run_audio_tests = b.addRunArtifact(audio_tests);
+    test_step.dependOn(&run_audio_tests.step);
+
+    const idle_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/shared/idle.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_idle_tests = b.addRunArtifact(idle_tests);
+    test_step.dependOn(&run_idle_tests.step);
+
+    const ff_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/ff.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_ff_tests = b.addRunArtifact(ff_tests);
+    test_step.dependOn(&run_ff_tests.step);
+
+    const daemon_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/power.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "fb", .module = test_fb_mod },
+                .{ .name = "vol_brt", .module = host_vol_brt_mod },
+            },
+        }),
+    });
+    const run_daemon_tests = b.addRunArtifact(daemon_tests);
+    test_step.dependOn(&run_daemon_tests.step);
+
+    const argonrun_input_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/input.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+
+                .{ .name = "vol_brt", .module = host_vol_brt_mod },
+            },
+        }),
+    });
+    const run_argonrun_input_tests = b.addRunArtifact(argonrun_input_tests);
+    test_step.dependOn(&run_argonrun_input_tests.step);
+
+    const vol_brt_tests = b.addTest(.{
+        .root_module = host_vol_brt_mod,
+    });
+    const run_vol_brt_tests = b.addRunArtifact(vol_brt_tests);
+    test_step.dependOn(&run_vol_brt_tests.step);
+
+    const settings_tests = b.addTest(.{
+        .root_module = host_settings_mod,
+    });
+    const run_settings_tests = b.addRunArtifact(settings_tests);
+    test_step.dependOn(&run_settings_tests.step);
+
+    const host_argon_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/argon.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "platform", .module = platform_mod },
+        },
+    });
+
+    const host_display_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/display.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    const host_browse_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/browse.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "display", .module = host_display_mod },
+            .{ .name = "log", .module = test_log_mod },
+        },
+    });
+
+    const browse_tests = b.addTest(.{ .root_module = host_browse_mod });
+    const run_browse_tests = b.addRunArtifact(browse_tests);
+    run_browse_tests.step.name = "run browse_tests";
+    test_step.dependOn(&run_browse_tests.step);
+    const browse_tests_step = b.step("browse-tests", "Run browse tests");
+    browse_tests_step.dependOn(&run_browse_tests.step);
+
+    const host_recents_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/recents.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "browse", .module = host_browse_mod },
+            .{ .name = "display", .module = host_display_mod },
+        },
+    });
+
+    const recents_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/recents.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "browse", .module = host_browse_mod },
+                .{ .name = "display", .module = host_display_mod },
+            },
+        }),
+    });
+    const run_recents_tests = b.addRunArtifact(recents_tests);
+    test_step.dependOn(&run_recents_tests.step);
+
+    const host_screen_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/screen.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "browse", .module = host_browse_mod },
+            .{ .name = "platform", .module = platform_mod },
+        },
+    });
+
+    const host_input_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/input.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    const host_art_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/art.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "log", .module = test_log_mod },
+        },
+    });
+    host_art_mod.addIncludePath(b.path("src/launcher"));
+
+    const host_shared_tmpfs_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/tmpfs.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+        },
+    });
+
+    const host_tmpfs_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/tmpfs.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "shared_tmpfs", .module = host_shared_tmpfs_mod },
+        },
+    });
+
+    const host_theme_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/theme.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "device", .module = test_dev_mod },
+        },
+    });
+
+    const host_screenshot_cache_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/screenshot_cache.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "log", .module = test_log_mod },
+        },
+    });
+
+    const host_screenshot_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/screenshot.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "browse", .module = host_browse_mod },
+            .{ .name = "log", .module = test_log_mod },
+            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
+        },
+    });
+
+    const host_console_settings_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/console_settings.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "settings", .module = host_settings_mod },
+        },
+    });
+
+    const test_game_launch_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/test_game_launch.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "osd", .module = host_osd_mod },
+        },
+    });
+
+    const test_runner_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/test_runner.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    const ctx_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/ctx.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "screen", .module = host_screen_mod },
+                .{ .name = "art", .module = host_art_mod },
+                .{ .name = "z2d", .module = host_z2d_mod },
+                .{ .name = "browse", .module = host_browse_mod },
+                .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "theme", .module = host_theme_mod },
+                .{ .name = "osd", .module = host_osd_mod },
+                .{ .name = "tmpfs", .module = host_tmpfs_mod },
+                .{ .name = "log", .module = test_log_mod },
+                .{ .name = "recents", .module = host_recents_mod },
+            },
+        }),
+    });
+
+    ctx_tests.root_module.addCSourceFile(.{
+        .file = b.path("src/launcher/stb_image_impl.c"),
+        .flags = &[_][]const u8{"-std=c99"},
+    });
+    ctx_tests.root_module.addIncludePath(b.path("src/launcher"));
+    const run_ctx_tests = b.addRunArtifact(ctx_tests);
+    run_ctx_tests.step.name = "run ctx_tests";
+    test_step.dependOn(&run_ctx_tests.step);
+
+    const dispatch_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/input_dispatch.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "input", .module = host_input_mod },
+                .{ .name = "screen", .module = host_screen_mod },
+                .{ .name = "browse", .module = host_browse_mod },
+                .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "art", .module = host_art_mod },
+                .{ .name = "z2d", .module = host_z2d_mod },
+                .{ .name = "osd", .module = host_osd_mod },
+                .{ .name = "tmpfs", .module = host_tmpfs_mod },
+                .{ .name = "screenshot", .module = host_screenshot_mod },
+                .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
+                .{ .name = "theme", .module = host_theme_mod },
+                .{ .name = "settings", .module = host_settings_mod },
+                .{ .name = "console_settings", .module = host_console_settings_mod },
+                .{ .name = "game_launch", .module = test_game_launch_mod },
+                .{ .name = "runner", .module = test_runner_mod },
+                .{ .name = "platform", .module = platform_mod },
+                .{ .name = "log", .module = test_log_mod },
+                .{ .name = "recents", .module = host_recents_mod },
+            },
+        }),
+    });
+
+    dispatch_tests.root_module.addCSourceFile(.{
+        .file = b.path("src/launcher/stb_image_impl.c"),
+        .flags = &[_][]const u8{"-std=c99"},
+    });
+    dispatch_tests.root_module.addIncludePath(b.path("src/launcher"));
+    const run_dispatch_tests = b.addRunArtifact(dispatch_tests);
+    run_dispatch_tests.step.name = "run dispatch_tests";
+    test_step.dependOn(&run_dispatch_tests.step);
+
+    const art_worker_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/art_worker.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "art", .module = host_art_mod },
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
+                .{ .name = "log", .module = test_log_mod },
+            },
+        }),
+    });
+
+    art_worker_tests.root_module.addCSourceFile(.{
+        .file = b.path("src/launcher/stb_image_impl.c"),
+        .flags = &[_][]const u8{"-std=c99"},
+    });
+    art_worker_tests.root_module.addIncludePath(b.path("src/launcher"));
+    const run_art_worker_tests = b.addRunArtifact(art_worker_tests);
+    run_art_worker_tests.step.name = "run art_worker_tests";
+    test_step.dependOn(&run_art_worker_tests.step);
+
+    const screenshot_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/screenshot.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "z2d", .module = host_z2d_mod },
+                .{ .name = "browse", .module = host_browse_mod },
+                .{ .name = "log", .module = test_log_mod },
+                .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
+            },
+        }),
+    });
+    const run_screenshot_tests = b.addRunArtifact(screenshot_tests);
+    run_screenshot_tests.step.name = "run screenshot_tests";
+    test_step.dependOn(&run_screenshot_tests.step);
+
+    const run_screenshot_tests_tls = b.step("run-screenshot_tests", "Run the screenshot.zig host tests (SVB-06 decision surface)");
+    run_screenshot_tests_tls.dependOn(&run_screenshot_tests.step);
+
+    const run_msg = b.addSystemCommand(&.{ "sh", "-c", "echo 'argon is an ARM binary and cannot run on the host. Build with: zig build -Doptimize=ReleaseFast, then copy zig-out/bin/argon to the device (e.g. /mnt/SDCARD/argon) and launch it there.'; exit 1" });
+    const run_step = b.step("run", "Explain how to copy the build to the device (cannot run on host)");
+    run_step.dependOn(&run_msg.step);
+
+    const fb_mod = b.createModule(.{
+        .root_source_file = b.path("src/platform/fb.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    exe.root_module.addImport("fb", fb_mod);
+
+    const power_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/power.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "fb", .module = fb_mod },
+            .{ .name = "vol_brt", .module = vol_brt_mod },
+        },
+    });
+
+    const runner_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/runner.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    runner_mod.addImport("device", device_mod);
+    runner_mod.addImport("fb", fb_mod);
+    runner_mod.addImport("z2d", z2d_mod);
+    runner_mod.addImport("ui", ui_mod);
+    runner_mod.addImport("platform", platform_mod);
+    runner_mod.addImport("font", font_mod);
+    runner_mod.addImport("atlas", atlas_mod);
+    runner_mod.addImport("osd", osd_mod);
+    runner_mod.addImport("widgets", widgets_mod);
+    runner_mod.addImport("idle", idle_mod);
+    runner_mod.addImport("vol_brt", vol_brt_mod);
+    runner_mod.addImport("tmpfs", shared_tmpfs_mod);
+    runner_mod.addImport("settings", settings_mod);
+
+    runner_mod.addImport("backend", flip_backend_mod);
+
+    runner_mod.addImport("build_options", build_options.createModule());
+    runner_mod.addIncludePath(b.path("vendor/libretro-common/include"));
+
+    runner_mod.addCSourceFile(.{
+        .file = b.path("src/runner/scale_neon.c"),
+        .flags = &[_][]const u8{ "-std=c11", "-mfpu=neon-vfpv4", "-mfloat-abi=hard", "-marm", "-O3" },
+    });
+    runner_mod.addIncludePath(b.path("src/runner"));
+
+    runner_mod.addIncludePath(b.path("src/launcher"));
+
+    exe.root_module.addImport("runner", runner_mod);
+
+    exe.root_module.addImport("device", device_mod);
+
+    const log_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/log.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    log_mod.addImport("device", device_mod);
+    exe.root_module.addImport("log", log_mod);
+    browse_mod.addImport("log", log_mod);
+
+    vol_brt_mod.addImport("log", log_mod);
+
+    art_mod.addImport("log", log_mod);
+
+    runner_mod.addImport("log", log_mod);
+    power_mod.addImport("log", log_mod);
+
+    const art_worker_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/art_worker.zig"),
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "art", .module = art_mod },
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "log", .module = log_mod },
+        },
+    });
+    art_worker_mod.addIncludePath(b.path("src/launcher"));
+    exe.root_module.addImport("art_worker", art_worker_mod);
+
+    const screenshot_cache_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/screenshot_cache.zig"),
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "log", .module = log_mod },
+        },
+    });
+    exe.root_module.addImport("screenshot_cache", screenshot_cache_mod);
+
+    art_worker_mod.addImport("screenshot_cache", screenshot_cache_mod);
+
+    const screenshot_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/screenshot.zig"),
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "browse", .module = browse_mod },
+            .{ .name = "log", .module = log_mod },
+            .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
+        },
+    });
+    exe.root_module.addImport("screenshot", screenshot_mod);
+
+    const console_settings_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/console_settings.zig"),
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "osd", .module = osd_mod },
+            .{ .name = "settings", .module = settings_mod },
+        },
+    });
+    exe.root_module.addImport("console_settings", console_settings_mod);
+
+    const game_launch_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/game_launch.zig"),
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "browse", .module = browse_mod },
+            .{ .name = "runner", .module = runner_mod },
+            .{ .name = "theme", .module = theme_mod },
+            .{ .name = "tmpfs", .module = tmpfs_mod },
+            .{ .name = "input", .module = input_mod },
+            .{ .name = "screenshot", .module = screenshot_mod },
+            .{ .name = "console_settings", .module = console_settings_mod },
+            .{ .name = "osd", .module = osd_mod },
+            .{ .name = "log", .module = log_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "recents", .module = recents_mod },
+            .{ .name = "art_worker", .module = art_worker_mod },
+        },
+    });
+    exe.root_module.addImport("game_launch", game_launch_mod);
+
+    const dispatch_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/input_dispatch.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "input", .module = input_mod },
+            .{ .name = "screen", .module = screen_mod },
+            .{ .name = "browse", .module = browse_mod },
+            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "art", .module = art_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "osd", .module = osd_mod },
+            .{ .name = "tmpfs", .module = tmpfs_mod },
+            .{ .name = "screenshot", .module = screenshot_mod },
+            .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
+            .{ .name = "theme", .module = theme_mod },
+            .{ .name = "settings", .module = settings_mod },
+            .{ .name = "console_settings", .module = console_settings_mod },
+            .{ .name = "game_launch", .module = game_launch_mod },
+            .{ .name = "runner", .module = runner_mod },
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "log", .module = log_mod },
+            .{ .name = "recents", .module = recents_mod },
+            .{ .name = "art_worker", .module = art_worker_mod },
+        },
+    });
+    exe.root_module.addImport("input_dispatch", dispatch_mod);
+
+    const daemon_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/daemon.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    daemon_mod.addImport("device", device_mod);
+    daemon_mod.addImport("vol_brt", vol_brt_mod);
+    daemon_mod.addImport("power", power_mod);
+
+    daemon_mod.addImport("log", log_mod);
+    exe.root_module.addImport("daemon", daemon_mod);
+
+    const charging_screen_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/charging_screen.zig"),
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "ui", .module = ui_mod },
+            .{ .name = "atlas", .module = atlas_mod },
+            .{ .name = "input", .module = input_mod },
+            .{ .name = "tmpfs", .module = tmpfs_mod },
+            .{ .name = "daemon", .module = daemon_mod },
+            .{ .name = "fb", .module = fb_mod },
+            .{ .name = "idle", .module = idle_mod },
+        },
+    });
+    exe.root_module.addImport("charging_screen", charging_screen_mod);
+
+    const footer_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/footer.zig"),
+        .imports = &.{
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "theme", .module = theme_mod },
+            .{ .name = "atlas", .module = atlas_mod },
+            .{ .name = "widgets", .module = widgets_mod },
+        },
+    });
+    exe.root_module.addImport("footer", footer_mod);
+
+    const blur_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/blur.zig"),
+        .imports = &.{
+            .{ .name = "z2d", .module = z2d_mod },
+        },
+    });
+    exe.root_module.addImport("blur", blur_mod);
+    runner_mod.addImport("blur", blur_mod);
+
+    const render_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/render_mod.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "ui", .module = ui_mod },
+            .{ .name = "atlas", .module = atlas_mod },
+            .{ .name = "widgets", .module = widgets_mod },
+            .{ .name = "screen", .module = screen_mod },
+            .{ .name = "coverflow", .module = coverflow_mod },
+            .{ .name = "marquee", .module = marquee_mod },
+            .{ .name = "screenshot", .module = screenshot_mod },
+            .{ .name = "footer", .module = footer_mod },
+            .{ .name = "input_dispatch", .module = dispatch_mod },
+            .{ .name = "browse", .module = browse_mod },
+
+            .{ .name = "art", .module = art_mod },
+
+            .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
+        },
+    });
+    exe.root_module.addImport("render_mod", render_mod);
+
+    const chrome_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/chrome.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "ui", .module = ui_mod },
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "atlas", .module = atlas_mod },
+            .{ .name = "blur", .module = blur_mod },
+            .{ .name = "footer", .module = footer_mod },
+            .{ .name = "osd", .module = osd_mod },
+            .{ .name = "tmpfs", .module = tmpfs_mod },
+            .{ .name = "theme", .module = theme_mod },
+            .{ .name = "screen", .module = screen_mod },
+            .{ .name = "input_dispatch", .module = dispatch_mod },
+            .{ .name = "render_mod", .module = render_mod },
+        },
+    });
+    exe.root_module.addImport("chrome", chrome_mod);
+
+    exe.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
+
+    const cores_step = b.step("cores", "Cross-compile all libretro cores for arm-linux-gnueabihf");
+    const core_target = "arm-linux-gnueabihf.2.17.0";
+
+    const CoreConfig = struct {
+        name: []const u8,
+        dir: []const u8,
+        makefile: []const u8,
+        output: []const u8,
+        tag: []const u8,
+        platform: []const u8 = "classic_armv7_a7",
+        extra_make_args: []const u8 = "",
+        neon_cflags: []const u8 = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm",
+        patches: []const []const u8 = &.{},
+        patches_base: []const u8 = "",
+
+        uses_cxx: bool = false,
+    };
+
+    const core_configs = [_]CoreConfig{
+        .{ .name = "gambatte", .dir = "vendor/cores/gambatte", .makefile = "Makefile.libretro", .output = "gambatte_libretro.so", .tag = "GB", .platform = "unix", .uses_cxx = true },
+
+        .{ .name = "gpsp", .dir = "vendor/cores/gpsp", .makefile = "Makefile", .output = "gpsp_libretro.so", .tag = "GBA", .platform = "unix", .extra_make_args = " arch=arm CPU_ARCH=arm HAVE_DYNAREC=1", .neon_cflags = "" },
+        .{ .name = "fceumm", .dir = "vendor/cores/fceumm", .makefile = "Makefile.libretro", .output = "fceumm_libretro.so", .tag = "NES", .platform = "unix" },
+
+        .{
+            .name = "snes9x2005_plus",
+            .dir = "vendor/cores/snes9x2005",
+            .makefile = "Makefile",
+            .output = "snes9x2005_plus_libretro.so",
+            .tag = "SNES",
+            .platform = "unix",
+
+            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7" ++
+                " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
+                " -Ofast -DNDEBUG" ++
+                " -fno-stack-protector -fno-ident" ++
+                " -falign-functions=1 -falign-jumps=1 -falign-loops=1" ++
+                " -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-unroll-loops" ++
+                " -fmerge-all-constants -fno-math-errno" ++
+                " -DLSB_FIRST -DFAST_ALIGNED_LSB_WORD_ACCESS -DRIGHTSHIFT_IS_SAR",
+            .extra_make_args = "",
+        },
+
+        .{
+            .name = "mednafen_supafaust",
+            .dir = "vendor/cores/beetle_supafaust",
+            .makefile = "Makefile",
+            .output = "mednafen_supafaust_libretro.so",
+            .tag = "SNES",
+            .platform = "unix",
+            .uses_cxx = true,
+            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7" ++
+                " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
+                " -Ofast -DNDEBUG" ++
+                " -fno-stack-protector -fno-ident" ++
+                " -falign-functions=1 -falign-jumps=1 -falign-loops=1" ++
+                " -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-unroll-loops" ++
+                " -fmerge-all-constants -fno-math-errno",
+            .extra_make_args = "",
+            .patches = &.{
+                "vendor/patches/supafaust/0001-drop-lto-flags.patch",
+                "vendor/patches/supafaust/0002-honor-renderer-option.patch",
+            },
+            .patches_base = "vendor/cores/beetle_supafaust",
+        },
+
+        .{
+            .name = "picodrive",
+            .dir = "vendor/cores/picodrive",
+            .makefile = "Makefile.libretro",
+            .output = "picodrive_libretro.so",
+            .tag = "MD",
+            .platform = "unix",
+
+            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7" ++
+                " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
+                " -Ofast -DNDEBUG" ++
+                " -fno-stack-protector -fno-ident" ++
+                " -falign-functions=1 -falign-jumps=1 -falign-loops=1" ++
+                " -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-unroll-loops" ++
+                " -fmerge-all-constants -fno-math-errno",
+            .extra_make_args = " ARCH=arm" ++
+                " use_cyclone=0 use_fame=1 use_drz80=0 use_cz80=1" ++
+                " asm_render=0 asm_memory=0 asm_ym2612=0 asm_misc=0" ++
+                " asm_cdmemory=0 asm_32xdraw=0 asm_32xmemory=0 asm_mix=0" ++
+                " use_svpdrc=0",
+        },
+
+        .{
+            .name = "pcsx_rearmed",
+            .dir = "vendor/cores/pcsx_rearmed",
+            .makefile = "Makefile.libretro",
+            .output = "pcsx_rearmed_libretro.so",
+            .tag = "PS1",
+            .platform = "unix",
+
+            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7" ++
+                " -ffast-math -fsingle-precision-constant -fomit-frame-pointer",
+            .extra_make_args = " DYNAREC=ari64 BUILTIN_GPU=neon HAVE_NEON_ASM=1 HAVE_CHD=1 HAVE_PHYSICAL_CDROM=0 USE_ASYNC_CDROM=0 USE_LIBRETRO_VFS=1" ++
+                " HAVE_NEON=1 CPU_ARCH=arm ARCH=arm OPTIMIZE=\"-Ofast -DNDEBUG=1\"",
+        },
+
+        .{
+            .name = "fake08",
+            .dir = "vendor/cores/fake-08/platform/libretro",
+            .makefile = "Makefile",
+            .output = "fake08_miyoomini_libretro.so",
+            .tag = "PICO8",
+            .platform = "miyoomini",
+
+            .uses_cxx = true,
+
+            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7" ++
+                " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
+                " -Ofast -DNDEBUG" ++
+                " -fno-stack-protector -fno-ident" ++
+                " -falign-functions=1 -falign-jumps=1 -falign-loops=1" ++
+                " -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-unroll-loops" ++
+                " -fmerge-all-constants -fno-math-errno" ++
+                " -D_NEED_FULL_PATH_",
+            .extra_make_args = " TARGET=fake08_miyoomini_libretro.so",
+            .patches = &.{"vendor/patches/fake-08/0001-InitCart-savestate-fix.patch"},
+            .patches_base = "vendor/cores/fake-08",
+        },
+    };
+
+    inline for (core_configs) |core| {
+        const shell_cmd = comptime blk: {
+            var cmd: []const u8 = "";
+            const patch_base = if (core.patches_base.len > 0) core.patches_base else core.dir;
+
+            for (core.patches, 0..) |patch_path, i| {
+                if (i > 0) cmd = cmd ++ " && ";
+                cmd = cmd ++ "echo '[patch] " ++ patch_path ++ "' && if patch --dry-run --batch -N -d '" ++ patch_base ++ "' -p1 < '" ++ patch_path ++ "' >/dev/null 2>&1; then patch --batch -N -d '" ++ patch_base ++ "' -p1 < '" ++ patch_path ++ "'; elif patch --dry-run --batch -R -d '" ++ patch_base ++ "' -p1 < '" ++ patch_path ++ "' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi";
+            }
+            if (cmd.len > 0) cmd = cmd ++ " && ";
+
+            const cc_wrapper = if (core.uses_cxx) "tools/zig-cxx-wrapper.sh" else "tools/zig-cc-wrapper.sh";
+            cmd = cmd ++
+                "CFLAGS='" ++ core.neon_cflags ++ "' " ++
+                "make -C '" ++ core.dir ++ "'" ++
+                " -f '" ++ core.makefile ++ "'" ++
+                " platform=" ++ core.platform ++
+                core.extra_make_args ++
+                " CC=\"$(pwd)/" ++ cc_wrapper ++ " -target " ++ core_target ++ "\"" ++
+                " CXX=\"$(pwd)/" ++ cc_wrapper ++ " -target " ++ core_target ++ "\"" ++
+                " AS=\"$(pwd)/tools/zig-cc-wrapper.sh -target " ++ core_target ++ "\"" ++
+                " -j4";
+            break :blk cmd;
+        };
+
+        const make_cmd = b.addSystemCommand(&.{ "sh", "-c", shell_cmd });
+        const install_core = b.addInstallFile(
+            b.path(core.dir ++ "/" ++ core.output),
+            "cores/" ++ core.tag ++ "/" ++ core.output,
+        );
+        install_core.step.dependOn(&make_cmd.step);
+        cores_step.dependOn(&install_core.step);
+    }
+
+    const dist_step = b.step("dist", "Assemble SD card deployment folder into dist/");
+
+    const SystemPackage = struct {
+        tag: []const u8,
+        core: ?[]const u8,
+        core_src_tag: ?[]const u8,
+    };
+    const system_packages = [_]SystemPackage{
+        .{ .tag = "GB", .core = "gambatte_libretro.so", .core_src_tag = "GB" },
+        .{ .tag = "GBA", .core = "gpsp_libretro.so", .core_src_tag = "GBA" },
+        .{ .tag = "GG", .core = "picodrive_libretro.so", .core_src_tag = "MD" },
+        .{ .tag = "MD", .core = "picodrive_libretro.so", .core_src_tag = "MD" },
+        .{ .tag = "NES", .core = "fceumm_libretro.so", .core_src_tag = "NES" },
+        .{ .tag = "PS1", .core = "pcsx_rearmed_libretro.so", .core_src_tag = "PS1" },
+        .{ .tag = "SMS", .core = "picodrive_libretro.so", .core_src_tag = "MD" },
+        .{ .tag = "SNES", .core = "snes9x2005_plus_libretro.so", .core_src_tag = "SNES" },
+        .{ .tag = "SNES", .core = "mednafen_supafaust_libretro.so", .core_src_tag = "SNES" },
+
+        .{ .tag = "PICO8", .core = "fake08_miyoomini_libretro.so", .core_src_tag = "PICO8" },
+    };
+
+    const err_msg = " || { echo 'Run `zig build` and `zig build cores` first, then re-run `zig build dist`' >&2; exit 1; }";
+    const preflight_script = comptime blk: {
+        var script: []const u8 =
+            "test -f zig-out/bin/argon" ++ err_msg;
+
+        var seen: []const u8 = "";
+        for (system_packages) |pkg| {
+            if (pkg.core != null and pkg.core_src_tag != null) {
+                const key = pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
+
+                var already_seen = false;
+                var start: usize = 0;
+                while (start < seen.len) {
+                    var end = start;
+                    while (end < seen.len and seen[end] != '|') : (end += 1) {}
+                    if (std.mem.eql(u8, seen[start..end], key)) {
+                        already_seen = true;
+                        break;
+                    }
+                    start = end + 1;
+                }
+                if (!already_seen) {
+                    seen = seen ++ key ++ "|";
+                    const core_path = "zig-out/cores/" ++ pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
+                    script = script ++ " && test -f " ++ core_path ++ err_msg;
+                }
+            }
+        }
+        break :blk script;
+    };
+
+    const preflight = b.addSystemCommand(&.{ "sh", "-c", preflight_script });
+    dist_step.dependOn(&preflight.step);
+
+    const mk_bin = b.addSystemCommand(&.{
+        "sh", "-c", "mkdir -p dist/.bin",
+    });
+    mk_bin.step.dependOn(&preflight.step);
+
+    const cp_argon = b.addSystemCommand(&.{
+        "sh", "-c", "cp -p zig-out/bin/argon dist/.bin/argon",
+    });
+    cp_argon.step.dependOn(&mk_bin.step);
+    dist_step.dependOn(&cp_argon.step);
+
+    inline for (system_packages) |pkg| {
+        const system_dir = "dist/.systems/" ++ pkg.tag ++ ".system";
+        const mk_dirs_cmd = if (pkg.core != null)
+            "mkdir -p " ++ system_dir ++ "/lib"
+        else
+            "mkdir -p " ++ system_dir;
+        const mk_system_dir = b.addSystemCommand(&.{ "sh", "-c", mk_dirs_cmd });
+        mk_system_dir.step.dependOn(&preflight.step);
+
+        const cp_toml = b.addSystemCommand(&.{
+            "sh", "-c", "cp -p systems/" ++ pkg.tag ++ ".system/system.toml " ++ system_dir ++ "/system.toml",
+        });
+        cp_toml.step.dependOn(&mk_system_dir.step);
+        dist_step.dependOn(&cp_toml.step);
+
+        const mk_themes_dir = b.addSystemCommand(&.{
+            "sh", "-c", "mkdir -p dist/.system",
+        });
+        mk_themes_dir.step.dependOn(&preflight.step);
+
+        const cp_themes = b.addSystemCommand(&.{
+            "sh", "-c", "cp -p src/shared/assets/themes.toml dist/.system/themes.toml",
+        });
+        cp_themes.step.dependOn(&mk_themes_dir.step);
+        dist_step.dependOn(&cp_themes.step);
+
+        const cp_bezels = b.addSystemCommand(&.{
+            "sh", "-c",
+            "if [ -d systems/" ++ pkg.tag ++ ".system/bezels ]; then " ++
+                "mkdir -p " ++ system_dir ++ "/bezels" ++
+                " && cp -p systems/" ++ pkg.tag ++ ".system/bezels/*.png " ++ system_dir ++ "/bezels/; fi",
+        });
+        cp_bezels.step.dependOn(&mk_system_dir.step);
+        dist_step.dependOn(&cp_bezels.step);
+
+        if (pkg.core != null and pkg.core_src_tag != null) {
+            const core_src = "zig-out/cores/" ++ pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
+            const core_dst = system_dir ++ "/lib/" ++ pkg.core.?;
+            const cp_core = b.addSystemCommand(&.{
+                "sh", "-c", "cp -p " ++ core_src ++ " " ++ core_dst,
+            });
+            cp_core.step.dependOn(&mk_system_dir.step);
+            cp_core.step.dependOn(&cp_argon.step);
+            dist_step.dependOn(&cp_core.step);
+        }
+    }
+
+    const mk_tmp_update = b.addSystemCommand(&.{
+        "sh", "-c", "mkdir -p dist/.tmp_update",
+    });
+    mk_tmp_update.step.dependOn(&preflight.step);
+
+    const cp_updater = b.addSystemCommand(&.{
+        "sh", "-c", "cp -p bootstrap/updater dist/.tmp_update/updater",
+    });
+    cp_updater.step.dependOn(&mk_tmp_update.step);
+    dist_step.dependOn(&cp_updater.step);
+}

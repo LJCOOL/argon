@@ -1,0 +1,832 @@
+//! Coordinates runner lifecycle, cores, and services.
+const std = @import("std");
+const linux = std.os.linux;
+
+const libretro = @import("libretro.zig");
+const video = @import("video.zig");
+const settings_card = @import("settings_card.zig");
+const cpu_ctl = @import("cpu_ctl.zig");
+const osd = @import("osd");
+const savestate = @import("savestate.zig");
+const signal_mod = @import("signal.zig");
+const idle = @import("idle");
+const audio = @import("audio.zig");
+const input = @import("input.zig");
+const ff = @import("ff.zig");
+const argonrun_log = @import("log.zig");
+const device = @import("device");
+const platform = @import("platform");
+const vol_brt = @import("vol_brt");
+const tmpfs = @import("tmpfs");
+
+/// Starts asynchronous audio priming.
+pub fn primeAudioAsync(sample_rate: u32) void {
+    audio.primeAsync(sample_rate);
+}
+
+/// Applies the runner audio volume level.
+pub fn setAudioVolumeLevel(level: u8) void {
+    audio.setVolumeLevel(level);
+}
+
+/// Persists runner audio mute state.
+pub fn setInternalAudioMute(muted: bool) void {
+    audio.setInternalMute(muted);
+}
+
+/// Reports whether shutdown was requested.
+pub fn wasShutdownRequested() bool {
+    return signal_mod.isShutdownRequested();
+}
+
+/// Returns the manual-slot occupancy bitmap.
+pub fn enumerateManualSlots(slot_dir_path: [:0]const u8) u128 {
+    return savestate.enumerateManualSlots(slot_dir_path);
+}
+
+/// Copies state into a manual slot.
+pub fn saveManualSlot(
+    allocator: std.mem.Allocator,
+    src_auto_path: [:0]const u8,
+    src_ss_path: [:0]const u8,
+    slot_dir_path: [:0]const u8,
+    slot_num: u8,
+) bool {
+    return savestate.copyToManualSlot(allocator, src_auto_path, src_ss_path, slot_dir_path, slot_num);
+}
+
+/// Removes state and screenshot for slot.
+pub fn deleteManualSlot(slot_dir_path: [:0]const u8, slot_num: u8) void {
+    savestate.deleteManualSlot(slot_dir_path, slot_num);
+}
+
+/// Carries paths, options, and runtime configuration.
+pub const GameParams = struct {
+    core_name: [:0]const u8,
+
+    rom_path: [:0]const u8,
+
+    core_so_path: [:0]const u8,
+
+    save_path: [:0]const u8,
+
+    saves_dir: [:0]const u8,
+
+    bios_dir: [:0]const u8,
+
+    savestate_path: [:0]const u8,
+
+    autoload: bool,
+
+    scale_mode: osd.ScaleMode,
+
+    aspect_ratio_override: ?[]const u8,
+
+    core_options: []const platform.CoreOption,
+
+    requires_bios: bool,
+
+    overlay_path: ?[:0]const u8 = null,
+
+    overlay_enabled: bool = true,
+
+    overlay_fit_paths: []const []const u8 = &.{},
+
+    overlay_integer_paths: []const []const u8 = &.{},
+
+    system_tag: []const u8,
+
+    screenshot_path: [:0]const u8,
+
+    theme_background: u32,
+
+    theme_foreground: u32,
+
+    io: std.Io,
+
+    manual_load_path: ?[:0]const u8 = null,
+};
+
+fn monotonicNs() u64 {
+    var ts: linux.timespec = undefined;
+    _ = linux.clock_gettime(.MONOTONIC, &ts);
+    return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
+}
+
+var brt_osd_last_read: u8 = 0;
+
+var vol_osd_last_read: u8 = 0;
+
+var last_mute_state: ?bool = null;
+
+fn checkBiosDir(bios_dir: [:0]const u8) void {
+    const known_bios = [_][]const u8{
+        "scph5500.bin",    "scph5501.bin", "scph5502.bin",
+        "psxonpsp660.bin", "scph101.bin",  "scph7001.bin",
+        "scph1001.bin",
+    };
+    const fd_raw = linux.open(bios_dir.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) {
+        var buf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "runner: PS1 BIOS directory not found: {s}", .{bios_dir}) catch "runner: PS1 BIOS directory not found";
+        argonrun_log.warn(msg);
+        return;
+    }
+    const fd: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd);
+    var found = false;
+    var dirent_buf: [2048]u8 align(8) = undefined;
+    outer: while (true) {
+        const ret = linux.syscall3(.getdents64, @intCast(fd), @intFromPtr(&dirent_buf), dirent_buf.len);
+        const ret_i: isize = @bitCast(ret);
+        if (ret_i <= 0) break;
+        var offset: usize = 0;
+        const valid_bytes = @as(usize, @intCast(ret_i));
+        while (offset < valid_bytes) {
+            if (offset + 20 > valid_bytes) break;
+            const reclen = std.mem.readInt(u16, dirent_buf[offset + 16 ..][0..2], .little);
+
+            if (reclen < 20 or offset + reclen > valid_bytes) break;
+            const name_start = offset + 19;
+            const name_slice = dirent_buf[name_start .. offset + reclen];
+            const name_end = std.mem.indexOfScalar(u8, name_slice, 0) orelse name_slice.len;
+            const name = name_slice[0..name_end];
+            for (known_bios) |bios| {
+                if (std.ascii.eqlIgnoreCase(name, bios)) {
+                    found = true;
+                    break :outer;
+                }
+            }
+            offset += reclen;
+        }
+    }
+    if (!found) {
+        var buf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "runner: no PS1 BIOS file found in {s}", .{bios_dir}) catch "runner: no PS1 BIOS file found";
+        argonrun_log.warn(msg);
+    }
+}
+
+/// Runs one core session through shutdown.
+pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
+    const run_start_ns = monotonicNs();
+
+    argonrun_log.open(device.logs_path ++ "/argon.log");
+
+    settings_card.setTheme(params.theme_background, params.theme_foreground);
+
+    if (params.requires_bios) checkBiosDir(params.bios_dir);
+
+    const perf_log_startup: bool = if (std.c.getenv("ARGON_PERF_LOG")) |v| std.mem.len(v) > 0 else false;
+
+    {
+        var start_buf: [512]u8 = undefined;
+        const start_msg = std.fmt.bufPrint(&start_buf, "runner: started core={s} path={s} rom={s}", .{ params.core_name, params.core_so_path, params.rom_path }) catch "runner: started";
+        argonrun_log.info(start_msg);
+    }
+
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_0RGB1555;
+
+    libretro.env_state.disk_control_callback = null;
+    video.resetState();
+
+    ff.resetState();
+    signal_mod.resetShutdown();
+
+    libretro.g_system_dir = params.bios_dir.ptr;
+    libretro.g_save_dir = params.saves_dir.ptr;
+
+    var core_options_z: []libretro.CoreOptionZ = &.{};
+    if (params.core_options.len > 0) {
+        core_options_z = allocator.alloc(libretro.CoreOptionZ, params.core_options.len) catch blk: {
+            argonrun_log.warn("runner: OOM building core_options_z; using empty slice");
+            break :blk &.{};
+        };
+        if (core_options_z.len > 0) {
+            var i: usize = 0;
+            while (i < params.core_options.len) : (i += 1) {
+                core_options_z[i] = .{
+                    .key = params.core_options[i].key,
+                    .value_z = allocator.dupeZ(u8, params.core_options[i].value) catch blk: {
+                        argonrun_log.warn("runner: OOM dupeZ core option value");
+                        break :blk null;
+                    },
+                };
+            }
+        }
+    }
+    libretro.g_core_options = core_options_z;
+
+    const dlerror_fn: *const fn () callconv(.c) ?[*:0]const u8 = @ptrCast(&std.c.dlerror);
+    var core_lib = std.DynLib.open(params.core_so_path) catch |err| {
+        var dl_buf: [512]u8 = undefined;
+        const dl_msg: []const u8 = if (dlerror_fn()) |s| blk: {
+            var i: usize = 0;
+            while (s[i] != 0 and i < dl_buf.len - 1) : (i += 1) dl_buf[i] = s[i];
+            break :blk dl_buf[0..i];
+        } else "(no dlerror)";
+        var buf: [512]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "runner: DynLib.open failed: {s}: {s}", .{ @errorName(err), dl_msg }) catch "runner: DynLib.open failed";
+        argonrun_log.err(msg);
+        return;
+    };
+    defer core_lib.close();
+
+    {
+        const dlopen_ms = (monotonicNs() - run_start_ns) / 1_000_000;
+        var buf: [64]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "runner: core dlopen done +{d} ms", .{dlopen_ms}) catch "runner: core dlopen done";
+        argonrun_log.info(msg);
+    }
+
+    const fns = libretro.resolveCore(&core_lib) catch |err| {
+        var buf: [128]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "runner: resolveCore failed: {s}", .{@errorName(err)}) catch "runner: resolveCore failed";
+        argonrun_log.err(msg);
+        return;
+    };
+
+    cpu_ctl.writePidFile(linux.getpid());
+    defer cpu_ctl.removePidFile();
+
+    signal_mod.install();
+
+    input.init() catch |err| {
+        var buf: [128]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "runner: input.init failed: {s}", .{@errorName(err)}) catch "runner: input.init failed";
+        argonrun_log.err(msg);
+    };
+    defer input.deinit();
+
+    fns.retro_set_environment(libretro.environmentCallback);
+
+    const effective_overlay: ?[:0]const u8 = if (params.overlay_enabled) params.overlay_path else null;
+    video.init(params.io, allocator, effective_overlay) catch |err| {
+        var buf: [128]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "runner: video.init failed: {s}", .{@errorName(err)}) catch "runner: video.init failed";
+        argonrun_log.err(msg);
+        return;
+    };
+    defer video.deinit();
+
+    fns.retro_set_video_refresh(video.videoRefreshCallback);
+    fns.retro_set_audio_sample(audio.audioSampleCallback);
+    fns.retro_set_audio_sample_batch(audio.audioSampleBatchCallback);
+    fns.retro_set_input_poll(input.inputPollCallback);
+    fns.retro_set_input_state(input.inputStateCallback);
+
+    fns.retro_init();
+
+    {
+        const init_ms = (monotonicNs() - run_start_ns) / 1_000_000;
+        var buf: [64]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "runner: retro_init done +{d} ms", .{init_ms}) catch "runner: retro_init done";
+        argonrun_log.info(msg);
+    }
+
+    if (fns.retro_set_controller_port_device) |set_port| {
+        set_port(0, libretro.RETRO_DEVICE_JOYPAD);
+        for (1..4) |port| {
+            set_port(@intCast(port), libretro.RETRO_DEVICE_NONE);
+        }
+        argonrun_log.info("runner: ports configured: 0=JOYPAD 1-3=NONE");
+    } else {
+        argonrun_log.warn("runner: core does not export retro_set_controller_port_device — port isolation skipped");
+    }
+
+    var sys_info: libretro.c.retro_system_info = undefined;
+    fns.retro_get_system_info(&sys_info);
+
+    var rom_data_opt: ?[]u8 = null;
+    defer if (rom_data_opt) |d| allocator.free(d);
+
+    const game_info: libretro.c.retro_game_info = blk: {
+        if (sys_info.need_fullpath) {
+            break :blk .{
+                .path = params.rom_path.ptr,
+                .data = null,
+                .size = 0,
+                .meta = null,
+            };
+        } else {
+            const rom_fd_raw: isize = @bitCast(linux.open(params.rom_path.ptr, .{ .ACCMODE = .RDONLY }, 0));
+            if (rom_fd_raw < 0) {
+                argonrun_log.err("runner: RomOpenFailed");
+                fns.retro_deinit();
+                return;
+            }
+            const rom_fd: i32 = @intCast(rom_fd_raw);
+            defer _ = linux.close(rom_fd);
+
+            var rom_size_u64: u64 = 0;
+            _ = linux.llseek(rom_fd, 0, &rom_size_u64, 2);
+            var seek_result: u64 = 0;
+            _ = linux.llseek(rom_fd, 0, &seek_result, 0);
+            if (rom_size_u64 == 0 or rom_size_u64 > 0x1000_0000) {
+                argonrun_log.err("runner: RomStatFailed");
+                fns.retro_deinit();
+                return;
+            }
+            const rom_size: usize = @intCast(rom_size_u64);
+            const rom_data = allocator.alloc(u8, rom_size) catch {
+                argonrun_log.err("runner: OutOfMemory");
+                fns.retro_deinit();
+                return;
+            };
+            var total: usize = 0;
+            while (total < rom_size) {
+                const n: isize = @bitCast(linux.pread(rom_fd, rom_data.ptr + total, rom_size - total, @intCast(total)));
+                if (n <= 0) {
+                    argonrun_log.err("runner: RomReadFailed");
+                    allocator.free(rom_data);
+                    fns.retro_deinit();
+                    return;
+                }
+                total += @intCast(n);
+            }
+            rom_data_opt = rom_data;
+            break :blk .{
+                .path = params.rom_path.ptr,
+                .data = rom_data.ptr,
+                .size = rom_data.len,
+                .meta = null,
+            };
+        }
+    };
+
+    const loaded = fns.retro_load_game(&game_info);
+    if (!loaded) {
+        argonrun_log.err("runner: retro_load_game returned false");
+        fns.retro_deinit();
+        return;
+    }
+
+    {
+        const load_ms = (monotonicNs() - run_start_ns) / 1_000_000;
+        var buf: [64]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "runner: retro_load_game ok +{d} ms", .{load_ms}) catch "runner: retro_load_game ok";
+        argonrun_log.info(msg);
+    }
+
+    var av_info: libretro.c.retro_system_av_info = undefined;
+    fns.retro_get_system_av_info(&av_info);
+
+    {
+        var av_buf: [128]u8 = undefined;
+        const av_msg = std.fmt.bufPrint(&av_buf, "runner: AV info: fps={d:.2} sample_rate={d}", .{ av_info.timing.fps, @as(u32, @intFromFloat(av_info.timing.sample_rate)) }) catch "runner: AV info: (format failed)";
+        argonrun_log.info(av_msg);
+    }
+
+    video.setScaleParams(params.scale_mode, params.aspect_ratio_override, av_info.geometry);
+
+    cpu_ctl.setCpuGovernorPerformance();
+
+    {
+        const prime_join_start_ns = monotonicNs();
+        audio.startGame(@intFromFloat(av_info.timing.sample_rate));
+        const prime_join_ms = (monotonicNs() - prime_join_start_ns) / 1_000_000;
+        var pj_buf: [80]u8 = undefined;
+        const pj_msg = std.fmt.bufPrint(&pj_buf, "runner: startGame (incl. prime join) +{d} ms total +{d} ms", .{ prime_join_ms, (monotonicNs() - run_start_ns) / 1_000_000 }) catch "runner: startGame done";
+        argonrun_log.info(pj_msg);
+    }
+
+    {
+        const muted = tmpfs.readMute();
+        {
+            audio.setHeadphoneBoost(muted);
+            last_mute_state = muted;
+
+            vol_brt.setHeadphone(muted);
+        }
+    }
+    audio.setVolumeLevel(tmpfs.readVolume());
+
+    brt_osd_last_read = tmpfs.readBrightness();
+
+    vol_osd_last_read = tmpfs.readVolume();
+
+    savestate.loadSram(&fns, allocator, params.save_path);
+    argonrun_log.info("runner: SRAM load attempted (no-op if file not found or core manages saves)");
+
+    if (params.manual_load_path) |manual_path| {
+        if (savestate.load(&fns, allocator, manual_path)) {
+            const ss_ms = (monotonicNs() - run_start_ns) / 1_000_000;
+            var ss_buf: [64]u8 = undefined;
+            const ss_msg = std.fmt.bufPrint(&ss_buf, "runner: manual savestate loaded +{d} ms", .{ss_ms}) catch "runner: manual savestate loaded";
+            argonrun_log.info(ss_msg);
+        } else {
+            argonrun_log.info("runner: manual savestate failed to load — falling back to autoload");
+            if (params.autoload) {
+                if (savestate.load(&fns, allocator, params.savestate_path)) {
+                    const ss_ms = (monotonicNs() - run_start_ns) / 1_000_000;
+                    var ss_buf: [64]u8 = undefined;
+                    const ss_msg = std.fmt.bufPrint(&ss_buf, "runner: savestate loaded +{d} ms", .{ss_ms}) catch "runner: savestate loaded";
+                    argonrun_log.info(ss_msg);
+                } else {
+                    argonrun_log.info("runner: savestate: file not found or failed to load");
+                }
+            }
+        }
+    } else if (params.autoload) {
+        if (savestate.load(&fns, allocator, params.savestate_path)) {
+            const ss_ms = (monotonicNs() - run_start_ns) / 1_000_000;
+            var ss_buf: [64]u8 = undefined;
+            const ss_msg = std.fmt.bufPrint(&ss_buf, "runner: savestate loaded +{d} ms", .{ss_ms}) catch "runner: savestate loaded";
+            argonrun_log.info(ss_msg);
+        } else {
+            argonrun_log.info("runner: savestate: file not found or failed to load");
+        }
+    } else {
+        argonrun_log.info("runner: savestate write-only (fresh start)");
+    }
+
+    {
+        var set: linux.cpu_set_t = [_]usize{0} ** (linux.CPU_SETSIZE / @sizeOf(usize));
+        set[0] = 1;
+        linux.sched_setaffinity(0, &set) catch {};
+    }
+
+    const frame_target_ns: u64 = if (av_info.timing.fps > 0.0)
+        @intFromFloat(1_000_000_000.0 / av_info.timing.fps)
+    else
+        16_666_666;
+
+    const ff_target_ns: u64 = frame_target_ns / ff.FF_FRAME_CAP;
+
+    var perf_work_ns: u64 = 0;
+    var perf_max_ns: u64 = 0;
+    var perf_over: u32 = 0;
+    var perf_frames: u32 = 0;
+
+    var perf_skips: u32 = 0;
+
+    const SKIP_CAP: u32 = 1;
+    var skip_count: u32 = 0;
+
+    const perf_log_enabled: bool = perf_log_startup;
+
+    const SPIN_NS: u64 = 2_000_000;
+    var window_start_ns: u64 = 0;
+    var deadline_ns: u64 = monotonicNs() + frame_target_ns;
+
+    var swap_after_one_frame: bool = false;
+
+    var menu_hold_start_ns: u64 = 0;
+
+    var chord_live_prev: bool = false;
+
+    var ff_pace_prev: bool = false;
+
+    var ff_prev_active: bool = false;
+
+    var ff_last_present_ns: u64 = 0;
+    var should_exit: bool = false;
+
+    var idle_last_activity_ns: i64 = 0;
+    var idle_warning_active = false;
+    var idle_warning_started_ns: i64 = 0;
+
+    idle_last_activity_ns = @as(i64, @intCast(monotonicNs()));
+
+    while (!signal_mod.isShutdownRequested()) {
+        const frame_start_ns = monotonicNs();
+        if (window_start_ns == 0) window_start_ns = frame_start_ns;
+
+        input.inputPollCallback();
+
+        if (input.consumePendingSettingsOpen()) {
+            menu_hold_start_ns = 0;
+            if (osd.active_osd == .hints) {
+                osd.startDismissal(@as(i64, @intCast(monotonicNs())));
+            }
+            osd.triggerOsd(.settings, 0, 0, 0, @as(i64, @intCast(monotonicNs())));
+
+            settings_card.initialize(&params, allocator);
+        }
+
+        if (osd.active_osd == .settings) {
+            settings_card.handle(&params, allocator);
+        } else {
+            fns.retro_run();
+
+            {
+                const level = tmpfs.readVolume();
+                if (level != vol_osd_last_read) {
+                    vol_osd_last_read = level;
+                    audio.setVolumeLevel(level);
+                    video.notifyVolumeChange(level);
+                }
+            }
+            video.renderOsdIfActive();
+
+            video.renderDiscOsdIfActive();
+
+            {
+                const level = tmpfs.readBrightness();
+                if (level != brt_osd_last_read) {
+                    brt_osd_last_read = level;
+                    video.notifyBrightnessChange(level);
+                }
+            }
+            video.renderBrightnessOsdIfActive();
+
+            vol_brt.checkVolumePersist();
+            vol_brt.checkBrightnessPersist();
+
+            {
+                if (input.r_chord_live and !chord_live_prev and osd.active_osd == .hints) osd.startDismissal(@as(i64, @intCast(monotonicNs())));
+                chord_live_prev = input.r_chord_live;
+
+                if (input.menu_held) {
+                    if (menu_hold_start_ns == 0) {
+                        menu_hold_start_ns = monotonicNs();
+                    } else if (monotonicNs() - menu_hold_start_ns >= 500_000_000) {
+                        if (osd.active_osd == .none and !input.r_chord_live) {
+                            video.notifyHintOsd();
+                        }
+                    }
+                } else {
+                    if (menu_hold_start_ns != 0) {
+                        menu_hold_start_ns = 0;
+                    }
+
+                    if (osd.active_osd == .hints and
+                        (osd.anim_state == .visible or osd.anim_state == .held_visible))
+                    {
+                        osd.startDismissal(@as(i64, @intCast(monotonicNs())));
+                    }
+                }
+            }
+
+            {
+                const m = tmpfs.readMute();
+                {
+                    audio.setInternalMute(m);
+                    audio.setHeadphoneBoost(m);
+
+                    if (last_mute_state) |last| {
+                        if (m != last) {
+                            last_mute_state = m;
+
+                            vol_brt.setHeadphone(m);
+                            const level = tmpfs.readVolume();
+                            audio.setVolumeLevel(level);
+                            video.notifyVolumeChange(level);
+                        }
+                    } else {
+                        last_mute_state = m;
+
+                        vol_brt.setHeadphone(m);
+                        const level = tmpfs.readVolume();
+                        audio.setVolumeLevel(level);
+                        video.notifyVolumeChange(level);
+                    }
+                }
+            }
+
+            if (input.consumePendingDiscSwap()) {
+                if (!swap_after_one_frame) {
+                    if (libretro.env_state.disk_control_callback) |*dcc| {
+                        if (dcc.set_eject_state) |fn_ptr| _ = fn_ptr(true);
+                        swap_after_one_frame = true;
+                    }
+                }
+            }
+            if (swap_after_one_frame) {
+                if (libretro.env_state.disk_control_callback) |*dcc| {
+                    swap_block: {
+                        const get_num = dcc.get_num_images orelse {
+                            argonrun_log.warn("disc: get_num_images null");
+                            break :swap_block;
+                        };
+                        const get_idx = dcc.get_image_index orelse {
+                            argonrun_log.warn("disc: get_image_index null");
+                            break :swap_block;
+                        };
+                        const set_idx = dcc.set_image_index orelse {
+                            argonrun_log.warn("disc: set_image_index null");
+                            break :swap_block;
+                        };
+                        const set_eject = dcc.set_eject_state orelse {
+                            argonrun_log.warn("disc: set_eject_state null");
+                            break :swap_block;
+                        };
+                        const num_images = get_num();
+                        const current_idx = get_idx();
+
+                        const next_idx: c_uint = if (num_images == 0) 0 else (current_idx + 1) % num_images;
+                        _ = set_idx(next_idx);
+                        _ = set_eject(false);
+
+                        const disc_display: u8 = if (next_idx + 1 > 255) 255 else @intCast(next_idx + 1);
+                        video.notifyDiscSwap(disc_display);
+                    }
+                }
+                swap_after_one_frame = false;
+            }
+        }
+
+        const ff_toggle_edge = input.consumePendingFfToggle();
+        const ff_hold_edge = input.consumePendingFfHold();
+        if (ff.ff_momentary and !input.menu_held) ff.endHold();
+        if (osd.active_osd != .settings) {
+            if (ff_toggle_edge) ff.tapToggle();
+            if (ff_hold_edge and input.r_chord_live) ff.engageHold();
+        }
+
+        const ff_pace_active = ff.ff_active and osd.active_osd != .settings;
+
+        if (ff.ff_active != ff_prev_active) {
+            if (ff.ff_active) {
+                audio.setFastForwardMute(true);
+                audio.ffRingFlush();
+                video.skip_frame = false;
+                skip_count = 0;
+            } else {
+                audio.ffRingFlush();
+                audio.setFastForwardMute(false);
+            }
+            ff_prev_active = ff.ff_active;
+        }
+
+        if (ff_pace_active and ff_last_present_ns != 0 and monotonicNs() - ff_last_present_ns < 16_666_666) {
+            video.ff_suppress_present = true;
+        } else {
+            video.ff_suppress_present = false;
+            if (ff_pace_active) ff_last_present_ns = monotonicNs();
+        }
+        if (!ff_pace_active) ff_last_present_ns = 0;
+
+        if (input.consumeAnyEventSeen()) idle_last_activity_ns = @as(i64, @intCast(monotonicNs()));
+        const idle_now_ns = @as(i64, @intCast(monotonicNs()));
+        const idle_action = idle.checkIdleTimerState(idle_last_activity_ns, idle_warning_active, idle_warning_started_ns, idle_now_ns);
+        switch (idle_action) {
+            .noop => {},
+            .enter_warning => {
+                idle_warning_active = true;
+                idle_warning_started_ns = idle_now_ns;
+                if (osd.active_osd == .settings) {} else {
+                    video.notifyIdleWarning();
+                }
+            },
+            .cancel_warning => {
+                idle_warning_active = false;
+                idle_warning_started_ns = 0;
+                video.dismissIdleWarning();
+            },
+            .power_off => signal_mod.markShutdownRequested(),
+        }
+
+        const work_end_ns = monotonicNs();
+        const elapsed_ns = work_end_ns -| frame_start_ns;
+        perf_work_ns += elapsed_ns;
+        if (elapsed_ns > perf_max_ns) perf_max_ns = elapsed_ns;
+        if (elapsed_ns > frame_target_ns) perf_over += 1;
+        perf_frames += 1;
+
+        if (video.skip_frame) {
+            perf_skips += 1;
+            if (monotonicNs() >= deadline_ns or skip_count >= SKIP_CAP) {
+                video.skip_frame = false;
+                skip_count = 0;
+            } else {
+                skip_count += 1;
+            }
+        } else {
+            if (!ff_pace_active) {
+                if (elapsed_ns > frame_target_ns) {
+                    video.skip_frame = true;
+                    skip_count = 1;
+                }
+            }
+        }
+
+        if (perf_frames == 600) {
+            video.samplePanStats();
+            if (perf_log_enabled) {
+                const blit_avg_us: u64 = if (video.blit_frames > 0)
+                    video.blit_ns_total / video.blit_frames / 1000
+                else
+                    0;
+                const pan_avg_us: u64 = if (video.pan_frames > 0)
+                    video.pan_ns_total / video.pan_frames / 1000
+                else
+                    0;
+                const period_avg_us: u64 = (work_end_ns -| window_start_ns) / 600 / 1000;
+                var pb: [256]u8 = undefined;
+                const pm = std.fmt.bufPrint(&pb, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d}", .{ perf_work_ns / 600 / 1000, perf_max_ns / 1000, frame_target_ns / 1000, perf_over, perf_skips, blit_avg_us, pan_avg_us, video.pan_frames, period_avg_us }) catch "frame: stats";
+                argonrun_log.info(pm);
+            }
+            perf_work_ns = 0;
+            perf_max_ns = 0;
+            perf_over = 0;
+            perf_skips = 0;
+            perf_frames = 0;
+            video.blit_ns_total = 0;
+            video.blit_frames = 0;
+            window_start_ns = 0;
+        }
+
+        const pace_target_ns: u64 = if (ff_pace_active) ff_target_ns else frame_target_ns;
+        if (ff_pace_active != ff_pace_prev) {
+            deadline_ns = monotonicNs() + pace_target_ns;
+            ff_pace_prev = ff_pace_active;
+        } else {
+            if (monotonicNs() < deadline_ns) {
+                const remain_ns = deadline_ns -| monotonicNs();
+                if (remain_ns > SPIN_NS) {
+                    const sleep_ns = remain_ns - SPIN_NS;
+                    const sleep_ts: linux.timespec = .{
+                        .sec = @intCast(sleep_ns / 1_000_000_000),
+                        .nsec = @intCast(sleep_ns % 1_000_000_000),
+                    };
+                    _ = linux.clock_nanosleep(.MONOTONIC, .{ .ABSTIME = false }, &sleep_ts, null);
+                }
+                while (monotonicNs() < deadline_ns) {
+                    std.atomic.spinLoopHint();
+                }
+            }
+            deadline_ns += pace_target_ns;
+
+            const after_ns = monotonicNs();
+            if (after_ns > deadline_ns + pace_target_ns) {
+                deadline_ns = after_ns + pace_target_ns;
+            }
+        }
+
+        if (input.consumeMenuReleased()) {
+            const hold_us = (@as(i64, input.menu_up_ts_sec) - @as(i64, input.menu_down_ts_sec)) * 1_000_000 +
+                (@as(i64, input.menu_up_ts_usec) - @as(i64, input.menu_down_ts_usec));
+            const exit_ok = input.menuExitHolds(hold_us, input.menu_down_seen, input.menu_vol_used, input.menu_disc_used, input.menu_ff_used) and
+                osd.active_osd != .settings;
+            input.menu_down_seen = false;
+            input.menu_vol_used = false;
+            input.menu_disc_used = false;
+            input.menu_ff_used = false;
+            if (exit_ok) {
+                should_exit = true;
+                break;
+            }
+        }
+    }
+
+    if (signal_mod.isShutdownRequested()) {
+        tmpfs.writeShutdownRequested(false);
+    }
+
+    if (should_exit or signal_mod.isShutdownRequested()) {
+        argonrun_log.info("runner: saving per-game screenshot");
+        video.saveScreenshot(params.screenshot_path);
+    }
+
+    video.releaseMmaBuffers();
+
+    argonrun_log.info("runner: shutdown: stopping audio");
+    audio.stopGame();
+
+    argonrun_log.info("runner: saving state");
+    argonrun_log.info(params.savestate_path);
+    const save_ok = savestate.saveAndDiscard(&fns, allocator, params.savestate_path);
+    if (!save_ok) argonrun_log.err("runner: savestate alloc or serialize failed");
+    savestate.writeSram(&fns, params.save_path);
+
+    swap_after_one_frame = false;
+    libretro.env_state.disk_control_callback = null;
+
+    fns.retro_unload_game();
+    fns.retro_deinit();
+
+    argonrun_log.info("runner: sync");
+    _ = linux.syscall0(.sync);
+
+    if (signal_mod.isShutdownRequested()) {
+        argonrun_log.info("runner: rendering CRT power-off animation");
+        video.renderCrtShutdown();
+    }
+
+    cpu_ctl.restoreCpuGovernor();
+
+    {
+        var set: linux.cpu_set_t = [_]usize{0} ** (linux.CPU_SETSIZE / @sizeOf(usize));
+        set[0] = 3;
+        linux.sched_setaffinity(0, &set) catch {};
+    }
+
+    if (signal_mod.isShutdownRequested()) {
+        tmpfs.writeShutdownRequested(true);
+    }
+
+    libretro.g_core_options = &.{};
+    if (core_options_z.len > 0) {
+        for (core_options_z) |opt| {
+            if (opt.value_z) |vz| {
+                const val_slice: [:0]const u8 = std.mem.span(vz);
+                allocator.free(val_slice);
+            }
+        }
+        allocator.free(core_options_z);
+    }
+
+    argonrun_log.info("runner: game session complete");
+}

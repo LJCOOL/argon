@@ -1,0 +1,110 @@
+//! Provides scripted launcher seams for tests.
+const std = @import("std");
+const osd = @import("osd");
+
+/// Describes explicit or validated-marker launch input.
+pub const LaunchSpec = union(enum) {
+    /// Carries explicit system and ROM inputs.
+    explicit: struct {
+        /// Target system metadata.
+        system: *const @import("argon").System,
+        /// ROM or bundle path.
+        rom_path: []const u8,
+        /// Automatic core-loading request.
+        autoload: bool,
+        /// Optional manual core path.
+        manual_load_path: ?[]const u8 = null,
+    },
+    /// Carries validated marker launch input.
+    from_marker: ValidatedMarker,
+};
+
+/// Contains a validated system tag and ROM path.
+pub const ValidatedMarker = struct {
+    /// Validated system tag.
+    tag: []const u8,
+    /// Validated ROM path.
+    rom: []const u8,
+};
+
+/// Next scripted banner result.
+pub var next_banner: ?[]const u8 = null;
+
+/// Next scripted marker result.
+pub var next_validated: ?ValidatedMarker = null;
+
+/// Returns queued marker slices backed by caller buffers; rejects absent or oversized values.
+pub fn readValidatedMarker(_: []const @import("argon").System, tag_buf: []u8, rom_buf: []u8) ?ValidatedMarker {
+    const marker = next_validated orelse return null;
+    if (marker.tag.len > tag_buf.len or marker.rom.len > rom_buf.len) return null;
+    @memcpy(tag_buf[0..marker.tag.len], marker.tag);
+    @memcpy(rom_buf[0..marker.rom.len], marker.rom);
+    return .{ .tag = tag_buf[0..marker.tag.len], .rom = rom_buf[0..marker.rom.len] };
+}
+
+/// Uses queued globals without I/O, writes banner, returns GB/x without one or queued validation otherwise, then clears both queues.
+pub fn launchGame(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    systems: []const @import("argon").System,
+    in_fd_int: i32,
+    theme_bg: u32,
+    theme_fg: u32,
+    bg_pixels: *?[]@import("z2d").pixel.ARGB,
+    bg_pixels_buf: []@import("z2d").pixel.ARGB,
+    banner_out: *?[]const u8,
+    spec: LaunchSpec,
+) ?ValidatedMarker {
+    _ = allocator;
+    _ = io;
+    _ = systems;
+    _ = in_fd_int;
+    _ = theme_bg;
+    _ = theme_fg;
+    _ = bg_pixels;
+    _ = bg_pixels_buf;
+    _ = spec;
+
+    banner_out.* = next_banner;
+
+    const validated = if (next_banner == null) ValidatedMarker{ .tag = "GB", .rom = "x" } else next_validated;
+    next_banner = null;
+    next_validated = null;
+    return validated;
+}
+
+/// Returns null without I/O, playlist generation, or caller-buffer changes.
+pub fn generateM3u(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    bundle_path: []const u8,
+    folder_name: []const u8,
+    system: *const @import("argon").System,
+    m3u_path_buf: []u8,
+) ?[:0]const u8 {
+    _ = allocator;
+    _ = io;
+    _ = bundle_path;
+    _ = folder_name;
+    _ = system;
+    _ = m3u_path_buf;
+    return null;
+}
+
+/// Returns null without selecting an overlay or modifying the caller buffer.
+pub fn selectOverlayPath(buf: []u8, system: *const @import("argon").System, scale_mode: osd.ScaleMode, overlay_index: usize) ?[:0]const u8 {
+    _ = buf;
+    _ = system;
+    _ = scale_mode;
+    _ = overlay_index;
+    return null;
+}
+
+/// Accepts marker values without storing them or performing I/O.
+pub fn writeLastGame(system_tag: []const u8, rom_path: []const u8) void {
+    _ = system_tag;
+    _ = rom_path;
+}
+
+/// Does nothing and performs no I/O.
+pub fn clearLastGame() void {}

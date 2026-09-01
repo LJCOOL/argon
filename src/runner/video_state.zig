@@ -1,0 +1,137 @@
+//! Owns framebuffer, scaling, and OSD state.
+const std = @import("std");
+const device = @import("device");
+const fb_mod = @import("fb");
+const z2d = @import("z2d");
+const osd = @import("osd");
+
+/// Gives the default page count.
+pub const NUM_PAGES: u32 = 3;
+/// Gives one page size in bytes.
+pub const BUF_SIZE: usize = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
+/// Gives RGB565 screenshot bytes.
+pub const SCREENSHOT_BUF_SIZE: usize = device.config.screen_width * device.config.screen_height * 2;
+
+/// Owns framebuffer pages and mappings.
+pub const FramebufferState = struct {
+    /// Stores the open framebuffer descriptor.
+    fb_fd: i32 = -1,
+    /// Stores the active page count.
+    active_pages: u32 = NUM_PAGES,
+    /// Stores kernel framebuffer geometry.
+    db_var_info: fb_mod.FbVarScreenInfo = undefined,
+    /// Stores framebuffer row stride in bytes.
+    fb_line_length: u32 = 0,
+    /// Reports whether page blitting is active.
+    db_enabled: bool = false,
+    /// Owns asynchronous page submission state.
+    blit_thread: fb_mod.BlitThread = .{},
+    /// Stores the displayed page index.
+    db_page: u32 = 0,
+    /// Owns caller-independent ARGB page buffers.
+    pixel_bufs: [NUM_PAGES][BUF_SIZE]u8 align(64) = undefined,
+    /// Owns the RGB565 screenshot buffer.
+    screenshot_buf: [SCREENSHOT_BUF_SIZE]u8 = undefined,
+    /// Owns transition source pixels.
+    anim_source: [BUF_SIZE]u8 align(64) = undefined,
+    /// Reports whether screenshot bytes are valid.
+    screenshot_buf_valid: bool = false,
+    /// References the mapped framebuffer pages.
+    mmap_ptr: ?[*]u8 = null,
+    /// Stores the mapped framebuffer size.
+    mmap_size: usize = 0,
+    /// Stores mapped page stride in bytes.
+    mmap_page_stride: usize = 0,
+    /// Tracks initialized mapped pages.
+    mmap_pages_inited: [NUM_PAGES]bool = .{false} ** NUM_PAGES,
+    /// Owns decoded overlay RGB565 pixels.
+    overlay_rgb565_buf: ?[]u16 = null,
+    /// Owns decoded overlay transparency bits.
+    overlay_mask_buf: ?[]u8 = null,
+    /// Stores the active I/O interface.
+    g_io: std.Io = undefined,
+    /// Stores the active allocation interface.
+    g_allocator: std.mem.Allocator = undefined,
+    /// Stores the OSD background color.
+    g_osd_bg: u32 = 0xff12101a,
+    /// Stores the OSD foreground color.
+    g_osd_fg: u32 = 0xff9d7fe8,
+};
+
+/// Owns scaled geometry and lookup tables.
+pub const ScaleState = struct {
+    /// Stores scaled draw width in pixels.
+    scale_draw_w: u32 = 0,
+    /// Stores scaled draw height in pixels.
+    scale_draw_h: u32 = 0,
+    /// Stores horizontal draw offset in pixels.
+    scale_x_off: u32 = 0,
+    /// Stores vertical draw offset in pixels.
+    scale_y_off: u32 = 0,
+    /// Maps destination columns to source columns.
+    col_lut: [device.config.screen_width]u32 = undefined,
+    /// Maps destination rows to source rows.
+    row_lut: [device.config.screen_height]u32 = undefined,
+    /// Maps reversed destination columns to sources.
+    col_lut_rev: [device.config.screen_width]u32 = undefined,
+    /// Caches the first destination column.
+    dst_col0_cache: u32 = 0,
+    /// Stores the last source width.
+    last_src_w: u32 = 0,
+    /// Stores the last source height.
+    last_src_h: u32 = 0,
+    /// Reports whether scale geometry is valid.
+    scale_ready: bool = false,
+    /// Stores unscaled source width in pixels.
+    base_w: u32 = 0,
+    /// Stores unscaled source height in pixels.
+    base_h: u32 = 0,
+};
+
+/// Owns raw frames and OSD state.
+pub const OsdState = struct {
+    /// Stores the current OSD level.
+    osd_level: u8 = 0,
+    /// Counts frames reserved for OSD clearing.
+    osd_clear_frames: u32 = 0,
+    /// Stores the last OSD animation frame.
+    osd_anim_last_frame: u64 = 0,
+    /// Owns the clean compositing frame.
+    last_clean_frame: [BUF_SIZE]u8 align(64) = undefined,
+    /// Owns the latest raw core frame.
+    raw_core_buf: [BUF_SIZE]u8 align(64) = undefined,
+    /// Stores raw core width in pixels.
+    raw_core_w: u32 = 0,
+    /// Stores raw core height in pixels.
+    raw_core_h: u32 = 0,
+    /// Stores the last raw scale mode.
+    raw_scale_mode: osd.ScaleMode = .fit,
+    /// Stores the current disc OSD number.
+    disc_osd_disc_num: u8 = 0,
+    /// Stores the current brightness OSD level.
+    brt_osd_level: u8 = 0,
+};
+
+/// Reserves transition state for lifecycle resets.
+pub const TransitionState = struct {};
+
+/// Owns framebuffer resources and pages.
+pub var framebuffer: FramebufferState = .{};
+/// Owns current scaling geometry and caches.
+pub var scale: ScaleState = .{};
+/// Owns current OSD frame and levels.
+pub var osd_state: OsdState = .{};
+/// Owns transition lifecycle state.
+pub var transition: TransitionState = .{};
+
+/// Resets scale, OSD, and screenshot state.
+pub fn resetState() void {
+    scale.scale_ready = false;
+    scale.base_w = 0;
+    scale.base_h = 0;
+    osd_state.osd_clear_frames = 0;
+    osd_state.osd_level = 0;
+    osd_state.brt_osd_level = 0;
+    osd_state.disc_osd_disc_num = 0;
+    framebuffer.screenshot_buf_valid = false;
+}

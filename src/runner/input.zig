@@ -1,0 +1,730 @@
+//! Polls input and exposes libretro state.
+const std = @import("std");
+const linux = std.os.linux;
+const device = @import("device");
+const libretro = @import("libretro.zig");
+const vol_brt = @import("vol_brt");
+
+const InputEvent = extern struct {
+    time_sec: isize,
+    time_usec: isize,
+    type: u16,
+    code: u16,
+    value: i32,
+};
+
+const EV_KEY: u16 = 0x01;
+const EV_KEY_DOWN: i32 = 1;
+const EV_KEY_UP: i32 = 0;
+
+const RETRO_DEVICE_JOYPAD: c_uint = 1;
+
+/// Open nonblocking Linux input descriptor, or -1 when closed.
+pub var event_fd: i32 = -1;
+
+/// Mapped libretro joypad bits.
+pub var button_state: u32 = 0;
+
+fn keycodeToJoypadId(code: u16) ?u5 {
+    return switch (code) {
+        device.config.KEY_UP => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_UP),
+        device.config.KEY_DOWN => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN),
+        device.config.KEY_LEFT => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT),
+        device.config.KEY_RIGHT => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT),
+        device.config.KEY_A => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_A),
+        device.config.KEY_B => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_B),
+        device.config.KEY_X => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_X),
+        device.config.KEY_Y => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_Y),
+        device.config.KEY_L => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_L),
+        device.config.KEY_R => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R),
+        device.config.KEY_L2 => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_L2),
+        device.config.KEY_R2 => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R2),
+        device.config.KEY_SELECT => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_SELECT),
+        device.config.KEY_START => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_START),
+
+        else => null,
+    };
+}
+
+fn monotonicNs() i64 {
+    var ts: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &ts);
+    return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
+}
+
+/// Opens nonblocking input and resets button, chord, and pending-action state.
+pub fn init() !void {
+    const fd_raw = linux.open(
+        device.config.input_device,
+        .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true },
+        0,
+    );
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) return error.InputOpenFailed;
+    event_fd = @intCast(fd_i);
+
+    button_state = 0;
+    menu_held = false;
+    menu_down_seen = false;
+    menu_down_ts_sec = 0;
+    menu_down_ts_usec = 0;
+    menu_up_ts_sec = 0;
+    menu_up_ts_usec = 0;
+    menu_vol_used = false;
+    menu_disc_used = false;
+    menu_ff_used = false;
+    r_chord_live = false;
+    r_held = false;
+    hold_edge_fired = false;
+    pending_ff_toggle = false;
+    pending_ff_hold = false;
+    r_chord_release_ts_sec = 0;
+    r_chord_release_ts_usec = 0;
+    r_chord_release_pending = false;
+    menu_down_mono_ns = 0;
+    menu_up_pending = false;
+    pending_disc_swap = false;
+    pending_settings_open = false;
+    any_event_seen = false;
+}
+
+/// Closes the descriptor when open and leaves event_fd at -1.
+pub fn deinit() void {
+    if (event_fd >= 0) {
+        _ = linux.close(event_fd);
+        event_fd = -1;
+    }
+}
+
+var any_event_seen: bool = false;
+
+/// Current physical Menu hold state.
+pub var menu_held: bool = false;
+
+/// Whether a valid Menu-down event was observed.
+pub var menu_down_seen: bool = false;
+
+/// Menu-down event timestamp seconds.
+pub var menu_down_ts_sec: isize = 0;
+/// Menu-down event timestamp microseconds.
+pub var menu_down_ts_usec: isize = 0;
+
+/// Menu-up event timestamp seconds.
+pub var menu_up_ts_sec: isize = 0;
+/// Menu-up event timestamp microseconds.
+pub var menu_up_ts_usec: isize = 0;
+
+/// Whether Menu+volume consumed this Menu cycle.
+pub var menu_vol_used: bool = false;
+
+/// Whether Menu+Select consumed this Menu cycle.
+pub var menu_disc_used: bool = false;
+
+/// Whether Menu+R consumed this Menu cycle.
+pub var menu_ff_used: bool = false;
+
+/// Whether an R+Menu chord is awaiting completion.
+pub var r_chord_live: bool = false;
+
+var r_held: bool = false;
+
+var menu_up_pending: bool = false;
+
+var pending_disc_swap: bool = false;
+
+var pending_settings_open: bool = false;
+
+var hold_edge_fired: bool = false;
+
+var pending_ff_toggle: bool = false;
+var pending_ff_hold: bool = false;
+
+var r_chord_release_ts_sec: isize = 0;
+var r_chord_release_ts_usec: isize = 0;
+
+var r_chord_release_pending: bool = false;
+
+var menu_down_mono_ns: i64 = 0;
+
+/// Returns and clears the pending disc-swap edge.
+pub fn consumePendingDiscSwap() bool {
+    const p = pending_disc_swap;
+    pending_disc_swap = false;
+    return p;
+}
+
+/// Returns and clears the pending sticky fast-forward toggle.
+pub fn consumePendingFfToggle() bool {
+    const p = pending_ff_toggle;
+    pending_ff_toggle = false;
+    return p;
+}
+
+/// Returns and clears the pending momentary fast-forward edge.
+pub fn consumePendingFfHold() bool {
+    const p = pending_ff_hold;
+    pending_ff_hold = false;
+    return p;
+}
+
+/// Returns and clears the pending settings-open edge.
+pub fn consumePendingSettingsOpen() bool {
+    const p = pending_settings_open;
+    pending_settings_open = false;
+    return p;
+}
+
+/// Menu-release exit threshold in microseconds.
+pub const HOLD_THRESHOLD_US: i64 = 500_000;
+
+/// Fast-forward tap threshold in microseconds.
+pub const FF_TAP_THRESHOLD_US: i64 = 250_000;
+
+/// Fast-forward R-release grace window in microseconds.
+pub const FF_CHORD_RELEASE_GRACE_US: i64 = 100_000;
+
+/// Returns true only for a short, observed Menu press unused by protected chords.
+pub fn menuExitHolds(
+    hold_us: i64,
+    down_seen: bool,
+    vol_chord_used: bool,
+    disc_chord_used: bool,
+    ff_chord_used: bool,
+) bool {
+    return down_seen and hold_us < HOLD_THRESHOLD_US and !vol_chord_used and !disc_chord_used and !ff_chord_used;
+}
+
+/// Fast-forward edge produced by a completed chord.
+pub const FfEdgeKind = enum { none, toggle, hold };
+
+/// Returns at most one fast-forward edge when the chord budget is unused.
+pub fn ffEdgeForHold(hold_us: i64, budget_spent: bool) FfEdgeKind {
+    if (budget_spent) return .none;
+    if (ffChordIsTap(hold_us)) return .toggle;
+    return .hold;
+}
+
+fn emitFfEdge() void {
+    const hold_us = (@as(i64, menu_up_ts_sec) - @as(i64, menu_down_ts_sec)) * 1_000_000 +
+        (@as(i64, menu_up_ts_usec) - @as(i64, menu_down_ts_usec));
+    switch (ffEdgeForHold(hold_us, hold_edge_fired)) {
+        .none => {},
+        .toggle => pending_ff_toggle = true,
+        .hold => {
+            hold_edge_fired = true;
+            pending_ff_hold = true;
+        },
+    }
+}
+
+fn ffAbortChord() void {
+    menu_ff_used = false;
+    pending_ff_hold = false;
+}
+
+fn ffProbeMenuDown() void {
+    if (!r_held) return;
+    const r_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R);
+    button_state &= ~(@as(u32, 1) << r_id);
+    menu_ff_used = true;
+    r_chord_live = true;
+}
+
+/// Returns whether a Menu+R hold duration in microseconds is below the tap threshold.
+pub fn ffChordIsTap(menu_hold_us: i64) bool {
+    return menu_hold_us < FF_TAP_THRESHOLD_US;
+}
+
+/// Returns whether R stayed held or released within the Menu-up grace window.
+pub fn ffChordCompletes(r_held_through_release: bool, r_up_to_menu_up_us: i64) bool {
+    return r_held_through_release or r_up_to_menu_up_us <= FF_CHORD_RELEASE_GRACE_US;
+}
+
+/// Returns and clears the pending Menu-release edge.
+pub fn consumeMenuReleased() bool {
+    const p = menu_up_pending;
+    menu_up_pending = false;
+    return p;
+}
+
+/// C callback that drains Linux key events and queues protected actions.
+pub fn inputPollCallback() callconv(.c) void {
+    if (event_fd < 0) return;
+
+    var ev: InputEvent = undefined;
+    while (true) {
+        const n_i = std.c.read(event_fd, @ptrCast(&ev), @sizeOf(InputEvent));
+        if (n_i < 0) break;
+        if (n_i == 0) break;
+        if (n_i != @sizeOf(InputEvent)) break;
+        if (ev.type != EV_KEY) continue;
+
+        any_event_seen = true;
+
+        if (ev.code == device.config.KEY_MENU) {
+            if (ev.value == EV_KEY_DOWN) {
+                menu_held = true;
+                menu_down_seen = true;
+                menu_down_ts_sec = ev.time_sec;
+                menu_down_ts_usec = ev.time_usec;
+
+                menu_down_mono_ns = monotonicNs();
+                hold_edge_fired = false;
+
+                ffProbeMenuDown();
+            }
+            if (ev.value == EV_KEY_UP) {
+                menu_held = false;
+                menu_up_ts_sec = ev.time_sec;
+                menu_up_ts_usec = ev.time_usec;
+                menu_up_pending = true;
+
+                if (r_chord_live) {
+                    r_chord_live = false;
+                    emitFfEdge();
+                } else if (r_chord_release_pending) {
+                    const delta_us = (@as(i64, ev.time_sec) - @as(i64, r_chord_release_ts_sec)) * 1_000_000 +
+                        (@as(i64, ev.time_usec) - @as(i64, r_chord_release_ts_usec));
+                    if (ffChordCompletes(false, delta_us)) {
+                        emitFfEdge();
+                    } else {
+                        ffAbortChord();
+                    }
+                    r_chord_release_pending = false;
+                }
+            }
+
+            continue;
+        }
+
+        if (ev.value == EV_KEY_DOWN and ev.code == device.config.KEY_SELECT and menu_held) {
+            pending_disc_swap = true;
+            menu_disc_used = true;
+            const select_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_SELECT);
+            button_state &= ~(@as(u32, 1) << select_id);
+            continue;
+        }
+
+        if (ev.value == EV_KEY_DOWN and ev.code == device.config.KEY_START and menu_held) {
+            pending_settings_open = true;
+            const start_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_START);
+            button_state &= ~(@as(u32, 1) << start_id);
+            continue;
+        }
+
+        if (ev.value == EV_KEY_DOWN and ev.code == device.config.KEY_R and menu_held) {
+            menu_ff_used = true;
+            r_chord_live = true;
+            r_held = true;
+            const r_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R);
+            button_state &= ~(@as(u32, 1) << r_id);
+            r_chord_release_pending = false;
+            continue;
+        }
+
+        if (ev.code == device.config.KEY_R and r_chord_live) {
+            if (ev.value == EV_KEY_UP) {
+                r_held = false;
+                r_chord_release_ts_sec = ev.time_sec;
+                r_chord_release_ts_usec = ev.time_usec;
+                r_chord_release_pending = true;
+                r_chord_live = false;
+            }
+            continue;
+        }
+
+        if ((ev.value == EV_KEY_DOWN or ev.value == 2) and menu_held and
+            (ev.code == device.config.KEY_VOL_UP or ev.code == device.config.KEY_VOL_DOWN))
+        {
+            menu_vol_used = true;
+
+            const sign: i32 = if (ev.code == device.config.KEY_VOL_UP) 1 else -1;
+            vol_brt.adjustBrightness(sign);
+            continue;
+        }
+
+        if ((ev.value == EV_KEY_DOWN or ev.value == 2) and !menu_held and
+            (ev.code == device.config.KEY_VOL_UP or ev.code == device.config.KEY_VOL_DOWN))
+        {
+            const sign: i32 = if (ev.code == device.config.KEY_VOL_UP) 1 else -1;
+            vol_brt.adjustVolume(sign);
+        }
+
+        if (ev.value == EV_KEY_DOWN) {
+            if (keycodeToJoypadId(ev.code)) |id| {
+                if (ev.code == device.config.KEY_R) r_held = true;
+                button_state |= (@as(u32, 1) << id);
+            }
+        } else if (ev.value == EV_KEY_UP) {
+            if (keycodeToJoypadId(ev.code)) |id| {
+                if (ev.code == device.config.KEY_R) r_held = false;
+                button_state &= ~(@as(u32, 1) << id);
+            }
+        }
+    }
+
+    if (r_chord_live and !hold_edge_fired and menu_down_mono_ns != 0 and
+        monotonicNs() - menu_down_mono_ns >= FF_TAP_THRESHOLD_US * 1_000)
+    {
+        hold_edge_fired = true;
+        pending_ff_hold = true;
+    }
+}
+
+/// Returns and clears whether the last poll observed a complete key event.
+pub fn consumeAnyEventSeen() bool {
+    const seen = any_event_seen;
+    any_event_seen = false;
+    return seen;
+}
+
+/// C callback exposing port-zero joypad bits; unsupported ports, devices, and IDs return zero.
+pub fn inputStateCallback(
+    port: c_uint,
+    dev_type: c_uint,
+    index: c_uint,
+    id: c_uint,
+) callconv(.c) i16 {
+    if (port != 0) return 0;
+
+    _ = index;
+
+    if (dev_type != RETRO_DEVICE_JOYPAD) return 0;
+    if (id >= 32) return 0;
+
+    return if ((button_state >> @as(u5, @intCast(id))) & 1 != 0)
+        @as(i16, 1)
+    else
+        @as(i16, 0);
+}
+
+test "menuExitHolds: short press under 500ms exits" {
+    try std.testing.expect(menuExitHolds(499_999, true, false, false, false));
+}
+
+test "menuExitHolds: exactly 500ms does not exit (boundary is strict <)" {
+    try std.testing.expect(!menuExitHolds(500_000, true, false, false, false));
+}
+
+test "menuExitHolds: zero-length hold exits" {
+    try std.testing.expect(menuExitHolds(0, true, false, false, false));
+}
+
+test "menuExitHolds: orphan up (no menu down seen) never exits" {
+    try std.testing.expect(!menuExitHolds(100_000, false, false, false, false));
+    try std.testing.expect(!menuExitHolds(0, false, false, false, false));
+}
+
+test "menuExitHolds: volume chord suppresses exit" {
+    try std.testing.expect(!menuExitHolds(100_000, true, true, false, false));
+}
+
+test "menuExitHolds: disc chord suppresses exit" {
+    try std.testing.expect(!menuExitHolds(100_000, true, false, true, false));
+}
+
+test "menuExitHolds: both chords suppress exit" {
+    try std.testing.expect(!menuExitHolds(100_000, true, true, true, false));
+}
+
+test "menuExitHolds: negative hold (ts arithmetic guard) exits" {
+    try std.testing.expect(menuExitHolds(-100, true, false, false, false));
+}
+
+test "menuExitHolds: FF chord tap at 200ms never exits" {
+    try std.testing.expect(!menuExitHolds(200_000, true, false, false, true));
+}
+
+test "menuExitHolds: FF chord hold at 300ms never exits" {
+    try std.testing.expect(!menuExitHolds(300_000, true, false, false, true));
+}
+
+test "menuExitHolds: FF chord hold at 500ms exit boundary never exits" {
+    try std.testing.expect(!menuExitHolds(500_000, true, false, false, true));
+}
+
+test "ffChordIsTap: 199999us is a tap" {
+    try std.testing.expect(ffChordIsTap(199_999));
+}
+
+test "ffChordIsTap: 250000us boundary is a hold (strict <)" {
+    try std.testing.expect(!ffChordIsTap(250_000));
+}
+
+test "ffChordIsTap: 299999us is a hold" {
+    try std.testing.expect(!ffChordIsTap(299_999));
+}
+
+test "ffChordCompletes: R held through release completes" {
+    try std.testing.expect(ffChordCompletes(true, 0));
+}
+
+test "ffChordCompletes: release within 100ms grace completes" {
+    try std.testing.expect(ffChordCompletes(false, 100_000));
+}
+
+test "ffChordCompletes: release beyond 100ms grace aborts" {
+    try std.testing.expect(!ffChordCompletes(false, 100_001));
+}
+
+test "menuExitHolds: aborted FF chord reverts to plain press and exits" {
+    try std.testing.expect(menuExitHolds(100_000, true, false, false, false));
+}
+
+test "FF_TAP_THRESHOLD_US: us-to-ns conversion is 250ms (250_000_000)" {
+    try std.testing.expect(FF_TAP_THRESHOLD_US * 1_000 == 250_000_000);
+}
+
+test "ffEdgeForHold: 280ms completed hold emits hold edge (CR-01 grace-gap window)" {
+    try std.testing.expect(ffEdgeForHold(280_000, false) == .hold);
+}
+
+test "ffEdgeForHold: 199999us tap emits toggle edge" {
+    try std.testing.expect(ffEdgeForHold(199_999, false) == .toggle);
+}
+
+test "ffEdgeForHold: 250000us boundary emits hold edge (strict < parity with ffChordIsTap)" {
+    try std.testing.expect(ffEdgeForHold(250_000, false) == .hold);
+}
+
+test "ffEdgeForHold: spent one-edge budget emits no edge (D-08)" {
+    try std.testing.expect(ffEdgeForHold(300_000, true) == .none);
+    try std.testing.expect(ffEdgeForHold(100_000, true) == .none);
+}
+
+test "emitFfEdge: completed 280ms hold sets hold flag + fired budget (CR-01 same-drain parity)" {
+    menu_down_ts_sec = 1_000_000;
+    menu_down_ts_usec = 0;
+    menu_up_ts_sec = 1_000_000;
+    menu_up_ts_usec = 280_000;
+    hold_edge_fired = false;
+    pending_ff_toggle = false;
+    pending_ff_hold = false;
+    emitFfEdge();
+    try std.testing.expect(pending_ff_hold);
+    try std.testing.expect(hold_edge_fired);
+    try std.testing.expect(!pending_ff_toggle);
+}
+
+test "emitFfEdge: completed 200ms tap sets toggle flag only" {
+    menu_down_ts_sec = 1_000_000;
+    menu_down_ts_usec = 0;
+    menu_up_ts_sec = 1_000_000;
+    menu_up_ts_usec = 200_000;
+    hold_edge_fired = false;
+    pending_ff_toggle = false;
+    pending_ff_hold = false;
+    emitFfEdge();
+    try std.testing.expect(pending_ff_toggle);
+    try std.testing.expect(!pending_ff_hold);
+    try std.testing.expect(!hold_edge_fired);
+}
+
+test "emitFfEdge: budget spent emits nothing (one edge max)" {
+    menu_down_ts_sec = 1_000_000;
+    menu_down_ts_usec = 0;
+    menu_up_ts_sec = 1_000_000;
+    menu_up_ts_usec = 280_000;
+    hold_edge_fired = ffEdgeForHold(280_000, false) == .hold;
+    pending_ff_toggle = false;
+    pending_ff_hold = false;
+    emitFfEdge();
+    try std.testing.expect(!pending_ff_toggle);
+    try std.testing.expect(!pending_ff_hold);
+}
+
+test "ffAbortChord: retracts pending hold edge and clears chord-used flag (WR-01)" {
+    menu_ff_used = ffChordIsTap(0);
+    pending_ff_hold = ffEdgeForHold(300_000, false) == .hold;
+    hold_edge_fired = ffEdgeForHold(300_000, false) == .hold;
+    ffAbortChord();
+    try std.testing.expect(!menu_ff_used);
+    try std.testing.expect(!pending_ff_hold);
+    try std.testing.expect(hold_edge_fired);
+}
+
+test "ffProbeMenuDown: latched R held across presses forms chord with bit clear (WR-02)" {
+    button_state = 0;
+    r_held = ffChordIsTap(0);
+    menu_ff_used = !ffChordIsTap(0);
+    r_chord_live = !ffChordIsTap(0);
+    ffProbeMenuDown();
+    try std.testing.expect(menu_ff_used);
+    try std.testing.expect(r_chord_live);
+}
+
+test "ffProbeMenuDown: latched R held with bit set forms chord and clears bit (D-04)" {
+    const r_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R);
+    button_state |= (@as(u32, 1) << r_id);
+    r_held = ffChordIsTap(0);
+    menu_ff_used = !ffChordIsTap(0);
+    r_chord_live = !ffChordIsTap(0);
+    ffProbeMenuDown();
+    try std.testing.expect(menu_ff_used);
+    try std.testing.expect(r_chord_live);
+    try std.testing.expect(button_state & (@as(u32, 1) << r_id) == 0);
+}
+
+test "ffProbeMenuDown: no latch is a no-op" {
+    const r_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R);
+    button_state |= (@as(u32, 1) << r_id);
+    r_held = !ffChordIsTap(0);
+    menu_ff_used = !ffChordIsTap(0);
+    r_chord_live = !ffChordIsTap(0);
+    ffProbeMenuDown();
+    try std.testing.expect(!menu_ff_used);
+    try std.testing.expect(!r_chord_live);
+    try std.testing.expect(button_state & (@as(u32, 1) << r_id) != 0);
+}
+
+test "FF hold_us arithmetic: 2200s diff scales in i64 without i32 wrap (WR-03)" {
+    const up_sec: isize = 1_002_200;
+    const down_sec: isize = 1_000_000;
+    const up_usec: isize = 0;
+    const down_usec: isize = 0;
+    const hold_us = (@as(i64, up_sec) - @as(i64, down_sec)) * 1_000_000 +
+        (@as(i64, up_usec) - @as(i64, down_usec));
+    try std.testing.expect(hold_us == 2_200_000_000);
+}
+
+test "inputPollCallback consumes initial and repeat Menu+VOL events" {
+    var pipe_fds: [2]i32 = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(@ptrCast(&pipe_fds)));
+    try std.testing.expectEqual(
+        @as(c_int, 0),
+        std.c.fcntl(pipe_fds[0], std.c.F.SETFL, @as(c_int, @bitCast(std.c.O{ .NONBLOCK = true }))),
+    );
+    defer {
+        _ = std.c.close(pipe_fds[0]);
+        _ = std.c.close(pipe_fds[1]);
+    }
+
+    const old_event_fd = event_fd;
+    const old_button_state = button_state;
+    const old_menu_held = menu_held;
+    const old_menu_down_seen = menu_down_seen;
+    const old_menu_down_ts_sec = menu_down_ts_sec;
+    const old_menu_down_ts_usec = menu_down_ts_usec;
+    const old_menu_up_ts_sec = menu_up_ts_sec;
+    const old_menu_up_ts_usec = menu_up_ts_usec;
+    const old_menu_vol_used = menu_vol_used;
+    const old_menu_disc_used = menu_disc_used;
+    const old_menu_ff_used = menu_ff_used;
+    const old_r_chord_live = r_chord_live;
+    const old_r_held = r_held;
+    const old_menu_up_pending = menu_up_pending;
+    const old_pending_disc_swap = pending_disc_swap;
+    const old_pending_settings_open = pending_settings_open;
+    const old_hold_edge_fired = hold_edge_fired;
+    const old_pending_ff_toggle = pending_ff_toggle;
+    const old_pending_ff_hold = pending_ff_hold;
+    const old_r_chord_release_ts_sec = r_chord_release_ts_sec;
+    const old_r_chord_release_ts_usec = r_chord_release_ts_usec;
+    const old_r_chord_release_pending = r_chord_release_pending;
+    const old_menu_down_mono_ns = menu_down_mono_ns;
+    const old_any_event_seen = any_event_seen;
+    const old_br_level = vol_brt.br_level;
+    const old_br_last_change_ns = vol_brt.br_last_change_ns;
+    const old_br_pending_write = vol_brt.br_pending_write;
+    const old_vol_speaker = vol_brt.vol_speaker;
+    const old_vol_headphone = vol_brt.vol_headphone;
+    const old_usb_audio_card = vol_brt.usb_audio_card;
+    defer {
+        event_fd = old_event_fd;
+        button_state = old_button_state;
+        menu_held = old_menu_held;
+        menu_down_seen = old_menu_down_seen;
+        menu_down_ts_sec = old_menu_down_ts_sec;
+        menu_down_ts_usec = old_menu_down_ts_usec;
+        menu_up_ts_sec = old_menu_up_ts_sec;
+        menu_up_ts_usec = old_menu_up_ts_usec;
+        menu_vol_used = old_menu_vol_used;
+        menu_disc_used = old_menu_disc_used;
+        menu_ff_used = old_menu_ff_used;
+        r_chord_live = old_r_chord_live;
+        r_held = old_r_held;
+        menu_up_pending = old_menu_up_pending;
+        pending_disc_swap = old_pending_disc_swap;
+        pending_settings_open = old_pending_settings_open;
+        hold_edge_fired = old_hold_edge_fired;
+        pending_ff_toggle = old_pending_ff_toggle;
+        pending_ff_hold = old_pending_ff_hold;
+        r_chord_release_ts_sec = old_r_chord_release_ts_sec;
+        r_chord_release_ts_usec = old_r_chord_release_ts_usec;
+        r_chord_release_pending = old_r_chord_release_pending;
+        menu_down_mono_ns = old_menu_down_mono_ns;
+        any_event_seen = old_any_event_seen;
+        vol_brt.br_level = old_br_level;
+        vol_brt.br_last_change_ns = old_br_last_change_ns;
+        vol_brt.br_pending_write = old_br_pending_write;
+        vol_brt.vol_speaker = old_vol_speaker;
+        vol_brt.vol_headphone = old_vol_headphone;
+        vol_brt.usb_audio_card = old_usb_audio_card;
+    }
+
+    event_fd = pipe_fds[0];
+    button_state = 0;
+    menu_held = false;
+    menu_down_seen = false;
+    menu_vol_used = false;
+    menu_disc_used = false;
+    menu_ff_used = false;
+    r_chord_live = false;
+    r_held = false;
+    menu_up_pending = false;
+    pending_disc_swap = false;
+    pending_settings_open = false;
+    hold_edge_fired = false;
+    pending_ff_toggle = false;
+    pending_ff_hold = false;
+    r_chord_release_pending = false;
+    any_event_seen = false;
+    vol_brt.br_level = 5;
+    vol_brt.br_last_change_ns = 0;
+    vol_brt.br_pending_write = false;
+    vol_brt.vol_speaker = 2;
+    vol_brt.vol_headphone = 2;
+    vol_brt.usb_audio_card = -1;
+
+    const events = [_]InputEvent{
+        .{ .time_sec = 1, .time_usec = 0, .type = EV_KEY, .code = device.config.KEY_MENU, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 1, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 2, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = 2 },
+        .{ .time_sec = 1, .time_usec = 3, .type = EV_KEY, .code = device.config.KEY_VOL_DOWN, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 4, .type = EV_KEY, .code = device.config.KEY_VOL_DOWN, .value = 2 },
+        .{ .time_sec = 1, .time_usec = 5, .type = EV_KEY, .code = device.config.KEY_MENU, .value = EV_KEY_UP },
+        .{ .time_sec = 1, .time_usec = 6, .type = EV_KEY, .code = device.config.KEY_A, .value = EV_KEY_DOWN },
+    };
+    const event_bytes = std.mem.sliceAsBytes(events[0..]);
+    try std.testing.expectEqual(@as(isize, @intCast(event_bytes.len)), std.c.write(pipe_fds[1], event_bytes.ptr, event_bytes.len));
+
+    inputPollCallback();
+
+    try std.testing.expectEqual(@as(u8, 5), vol_brt.br_level);
+    try std.testing.expect(vol_brt.br_pending_write);
+    try std.testing.expect(menu_vol_used);
+    try std.testing.expectEqual(@as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_A)), button_state);
+    try std.testing.expect(!menuExitHolds(100_000, menu_down_seen, menu_vol_used, menu_disc_used, menu_ff_used));
+
+    menu_held = false;
+    menu_down_seen = false;
+    menu_vol_used = false;
+    menu_up_pending = false;
+    vol_brt.br_level = 5;
+    vol_brt.br_pending_write = false;
+
+    const trailing_repeat = InputEvent{
+        .time_sec = 1,
+        .time_usec = 7,
+        .type = EV_KEY,
+        .code = device.config.KEY_VOL_UP,
+        .value = 2,
+    };
+    const trailing_bytes = std.mem.asBytes(&trailing_repeat);
+    try std.testing.expectEqual(@as(isize, @intCast(trailing_bytes.len)), std.c.write(pipe_fds[1], trailing_bytes.ptr, trailing_bytes.len));
+    inputPollCallback();
+
+    try std.testing.expectEqual(@as(u8, 5), vol_brt.br_level);
+    try std.testing.expectEqual(@as(u8, 3), vol_brt.vol_speaker);
+    try std.testing.expect(!menu_vol_used);
+}

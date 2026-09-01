@@ -1,0 +1,169 @@
+//! Defines coverflow geometry and card rendering.
+
+const z2d = @import("z2d");
+const art_mod = @import("art");
+
+const SCREEN_W: u32 = 752;
+const SCREEN_H: u32 = 560;
+
+/// Sets vertical cover panel origin.
+pub const VERT_PANEL_X: i32 = 452;
+
+/// Sets vertical cover panel width.
+pub const VERT_PANEL_W: u32 = 300;
+
+/// Sets vertical cover panel height.
+pub const VERT_PANEL_H: u32 = 560;
+
+/// Matches vertical artwork width.
+pub const VERT_CARD_W: u32 = art_mod.CARD_SEL_W;
+/// Matches vertical artwork height.
+pub const VERT_CARD_H: u32 = art_mod.CARD_SEL_H;
+
+const VERT_GAP: i32 = 16;
+
+/// Sets vertical selected-card position.
+pub const VERT_SEL_Y: i32 = 100;
+
+/// Sets vertical preceding-card position.
+pub const VERT_ABOVE_Y: i32 = VERT_SEL_Y - VERT_GAP - @as(i32, @intCast(VERT_CARD_H));
+
+/// Sets vertical following-card position.
+pub const VERT_BELOW_Y: i32 = VERT_SEL_Y + @as(i32, @intCast(VERT_CARD_H)) + VERT_GAP;
+
+/// Gives vertical card movement distance.
+pub const VERT_CARD_STEP: i32 = VERT_BELOW_Y - VERT_SEL_Y;
+
+/// Gives vertical interpolation speed.
+pub const VERT_LERP_SPEED: f32 = 40.0;
+
+/// Sets save-browser panel origin.
+pub const SS_PANEL_X: i32 = 300;
+
+/// Sets save-browser panel width.
+pub const SS_PANEL_W: u32 = 452;
+
+/// Sets save-browser panel height.
+pub const SS_PANEL_H: u32 = 560;
+
+/// Sets save-browser card width.
+pub const SS_CARD_W: u32 = 412;
+
+/// Sets save-browser card height.
+pub const SS_CARD_H: u32 = 307;
+
+const SS_GAP: i32 = 16;
+
+/// Sets save-browser selected-card position.
+pub const SS_SEL_Y: i32 = 126;
+
+/// Sets save-browser preceding-card position.
+pub const SS_ABOVE_Y: i32 = SS_SEL_Y - SS_GAP - @as(i32, @intCast(SS_CARD_H));
+
+/// Sets save-browser following-card position.
+pub const SS_BELOW_Y: i32 = SS_SEL_Y + @as(i32, @intCast(SS_CARD_H)) + SS_GAP;
+
+/// Gives save-browser card movement distance.
+pub const SS_CARD_STEP: i32 = SS_BELOW_Y - SS_SEL_Y;
+
+fn blitCard(
+    dst_sfc: *z2d.Surface,
+    art_pixels: []const u8,
+    card_w: u32,
+    card_h: u32,
+    dest_x: i32,
+    dest_y: i32,
+) void {
+    const expected_byte_len = @as(usize, card_w) * @as(usize, card_h) * 4;
+    if (art_pixels.len != expected_byte_len) return;
+
+    const art_argb_aligned = @as([*]const z2d.pixel.ARGB, @ptrCast(@alignCast(art_pixels.ptr)))[0 .. art_pixels.len / @sizeOf(z2d.pixel.ARGB)];
+
+    var art_sfc: z2d.Surface = .{ .image_surface_argb = .{
+        .buf = @constCast(art_argb_aligned),
+        .width = @intCast(card_w),
+        .height = @intCast(card_h),
+    } };
+
+    const rx: i32 = @as(i32, @intCast(SCREEN_W)) - dest_x - @as(i32, @intCast(card_w));
+    const ry: i32 = @as(i32, @intCast(SCREEN_H)) - dest_y - @as(i32, @intCast(card_h));
+    dst_sfc.composite(&art_sfc, .src_over, rx, ry, .{});
+}
+
+/// Renders neighboring artwork around selected ROM.
+pub fn renderVerticalCoverPanel(
+    sfc: *z2d.Surface,
+    roms: anytype,
+    current_pos: f32,
+    selected: usize,
+    art_cache: *const art_mod.ArtCache,
+) void {
+    if (roms.len == 0) return;
+    const sel: usize = @min(selected, roms.len - 1);
+
+    const offset: f32 = current_pos - @as(f32, @floatFromInt(sel));
+    const pixel_offset_y: i32 = @intFromFloat(offset * @as(f32, @floatFromInt(VERT_CARD_STEP)));
+
+    const dest_x: i32 = VERT_PANEL_X + @as(i32, @intCast((VERT_PANEL_W - VERT_CARD_W) / 2));
+
+    if (sel > 0) {
+        const above_idx = sel - 1;
+        const dest_y = VERT_ABOVE_Y - pixel_offset_y;
+        if (art_cache.getPixels(above_idx, roms[above_idx].file_path)) |pixels| {
+            blitCard(sfc, pixels, VERT_CARD_W, VERT_CARD_H, dest_x, dest_y);
+        }
+    }
+
+    if (sel + 1 < roms.len) {
+        const below_idx = sel + 1;
+        const dest_y = VERT_BELOW_Y - pixel_offset_y;
+        if (art_cache.getPixels(below_idx, roms[below_idx].file_path)) |pixels| {
+            blitCard(sfc, pixels, VERT_CARD_W, VERT_CARD_H, dest_x, dest_y);
+        }
+    }
+
+    {
+        const dest_y = VERT_SEL_Y - pixel_offset_y;
+        if (art_cache.getPixels(sel, roms[sel].file_path)) |pixels| {
+            blitCard(sfc, pixels, VERT_CARD_W, VERT_CARD_H, dest_x, dest_y);
+        }
+    }
+}
+
+/// Renders neighboring screenshot cards around selection.
+pub fn renderSaveBrowserCoverflow(
+    sfc: *z2d.Surface,
+    slots: anytype,
+    current_pos: f32,
+    selected: usize,
+    getPixelsFn: *const fn (usize) ?[]const u8,
+) void {
+    if (slots.len == 0) return;
+    const sel: usize = @min(selected, slots.len - 1);
+
+    const offset: f32 = current_pos - @as(f32, @floatFromInt(sel));
+    const pixel_offset_y: i32 = @intFromFloat(offset * @as(f32, @floatFromInt(SS_CARD_STEP)));
+
+    const dest_x: i32 = SS_PANEL_X + @as(i32, @intCast((SS_PANEL_W - SS_CARD_W) / 2));
+
+    if (sel > 0) {
+        const dest_y = SS_ABOVE_Y - pixel_offset_y;
+        if (getPixelsFn(sel - 1)) |pixels| {
+            blitCard(sfc, pixels, SS_CARD_W, SS_CARD_H, dest_x, dest_y);
+        }
+    }
+
+    if (sel + 1 < slots.len) {
+        const dest_y = SS_BELOW_Y - pixel_offset_y;
+        if (getPixelsFn(sel + 1)) |pixels| {
+            blitCard(sfc, pixels, SS_CARD_W, SS_CARD_H, dest_x, dest_y);
+        }
+    }
+
+    {
+        const dest_y = SS_SEL_Y - pixel_offset_y;
+        if (getPixelsFn(sel)) |pixels| {
+            blitCard(sfc, pixels, SS_CARD_W, SS_CARD_H, dest_x, dest_y);
+        }
+    }
+}

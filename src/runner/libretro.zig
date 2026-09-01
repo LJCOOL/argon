@@ -1,0 +1,217 @@
+//! Defines libretro ABI types and callbacks.
+const std = @import("std");
+const log_mod = @import("log.zig");
+
+/// Exposes declarations from libretro C.
+pub const c = @cImport({
+    @cInclude("libretro.h");
+});
+
+/// Describes loaded game data.
+pub const retro_game_info = c.retro_game_info;
+/// Describes core identity and extensions.
+pub const retro_system_info = c.retro_system_info;
+/// Describes core geometry and timing.
+pub const retro_system_av_info = c.retro_system_av_info;
+
+/// Requests whether the core duplicates frames.
+pub const RETRO_ENVIRONMENT_GET_CAN_DUPE: c_uint = 3;
+/// Supplies core performance level.
+pub const RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL: c_uint = 8;
+/// Requests the configured system directory.
+pub const RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY: c_uint = 9;
+/// Selects the accepted core pixel format.
+pub const RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: c_uint = 10;
+/// Supplies disk-control callbacks to the core.
+pub const RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE: c_uint = 13;
+/// Requests a configured core option value.
+pub const RETRO_ENVIRONMENT_GET_VARIABLE: c_uint = 15;
+/// Reports whether core options changed.
+pub const RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: c_uint = 17;
+/// Supplies the host logging callback.
+pub const RETRO_ENVIRONMENT_GET_LOG_INTERFACE: c_uint = 27;
+/// Requests the configured save directory.
+pub const RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: c_uint = 31;
+
+/// Identifies the 0RGB1555 pixel format.
+pub const RETRO_PIXEL_FORMAT_0RGB1555: u32 = 0;
+/// Identifies the XRGB8888 pixel format.
+pub const RETRO_PIXEL_FORMAT_XRGB8888: u32 = 1;
+/// Identifies the RGB565 pixel format.
+pub const RETRO_PIXEL_FORMAT_RGB565: u32 = 2;
+
+/// Identifies no input device.
+pub const RETRO_DEVICE_NONE: c_uint = 0;
+/// Identifies the joypad input device.
+pub const RETRO_DEVICE_JOYPAD: c_uint = 1;
+
+/// Identifies the B joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_B: u16 = 0;
+/// Identifies the Y joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_Y: u16 = 1;
+/// Identifies the Select joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_SELECT: u16 = 2;
+/// Identifies the Start joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_START: u16 = 3;
+/// Identifies the Up joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_UP: u16 = 4;
+/// Identifies the Down joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_DOWN: u16 = 5;
+/// Identifies the Left joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_LEFT: u16 = 6;
+/// Identifies the Right joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_RIGHT: u16 = 7;
+/// Identifies the A joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_A: u16 = 8;
+/// Identifies the X joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_X: u16 = 9;
+/// Identifies the L joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_L: u16 = 10;
+/// Identifies the R joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_R: u16 = 11;
+/// Identifies the L2 joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_L2: u16 = 12;
+/// Identifies the R2 joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_R2: u16 = 13;
+/// Identifies the L3 joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_L3: u16 = 14;
+/// Identifies the R3 joypad button.
+pub const RETRO_DEVICE_ID_JOYPAD_R3: u16 = 15;
+
+/// Stores required and optional C callbacks.
+pub const CoreFns = struct {
+    retro_api_version: *const fn () callconv(.c) c_uint,
+    retro_init: *const fn () callconv(.c) void,
+    retro_deinit: *const fn () callconv(.c) void,
+    retro_set_environment: *const fn (c.retro_environment_t) callconv(.c) void,
+    retro_set_video_refresh: *const fn (c.retro_video_refresh_t) callconv(.c) void,
+    retro_set_audio_sample: *const fn (c.retro_audio_sample_t) callconv(.c) void,
+    retro_set_audio_sample_batch: *const fn (c.retro_audio_sample_batch_t) callconv(.c) void,
+    retro_set_input_poll: *const fn (c.retro_input_poll_t) callconv(.c) void,
+    retro_set_input_state: *const fn (c.retro_input_state_t) callconv(.c) void,
+    retro_get_system_info: *const fn (*c.retro_system_info) callconv(.c) void,
+    retro_get_system_av_info: *const fn (*c.retro_system_av_info) callconv(.c) void,
+    retro_load_game: *const fn (*const c.retro_game_info) callconv(.c) bool,
+    retro_unload_game: *const fn () callconv(.c) void,
+    retro_run: *const fn () callconv(.c) void,
+    retro_serialize_size: *const fn () callconv(.c) usize,
+    retro_serialize: *const fn (?*anyopaque, usize) callconv(.c) bool,
+    retro_unserialize: *const fn (?*const anyopaque, usize) callconv(.c) bool,
+    retro_get_memory_data: *const fn (c_uint) callconv(.c) ?*anyopaque,
+    retro_get_memory_size: *const fn (c_uint) callconv(.c) usize,
+    retro_set_controller_port_device: ?*const fn (c_uint, c_uint) callconv(.c) void,
+};
+
+/// Resolves required symbols and controller support.
+pub fn resolveCore(lib: *std.DynLib) error{CoreSymbolMissing}!CoreFns {
+    return .{
+        .retro_api_version = lib.lookup(*const fn () callconv(.c) c_uint, "retro_api_version") orelse return error.CoreSymbolMissing,
+        .retro_init = lib.lookup(*const fn () callconv(.c) void, "retro_init") orelse return error.CoreSymbolMissing,
+        .retro_deinit = lib.lookup(*const fn () callconv(.c) void, "retro_deinit") orelse return error.CoreSymbolMissing,
+        .retro_set_environment = lib.lookup(*const fn (c.retro_environment_t) callconv(.c) void, "retro_set_environment") orelse return error.CoreSymbolMissing,
+        .retro_set_video_refresh = lib.lookup(*const fn (c.retro_video_refresh_t) callconv(.c) void, "retro_set_video_refresh") orelse return error.CoreSymbolMissing,
+        .retro_set_audio_sample = lib.lookup(*const fn (c.retro_audio_sample_t) callconv(.c) void, "retro_set_audio_sample") orelse return error.CoreSymbolMissing,
+        .retro_set_audio_sample_batch = lib.lookup(*const fn (c.retro_audio_sample_batch_t) callconv(.c) void, "retro_set_audio_sample_batch") orelse return error.CoreSymbolMissing,
+        .retro_set_input_poll = lib.lookup(*const fn (c.retro_input_poll_t) callconv(.c) void, "retro_set_input_poll") orelse return error.CoreSymbolMissing,
+        .retro_set_input_state = lib.lookup(*const fn (c.retro_input_state_t) callconv(.c) void, "retro_set_input_state") orelse return error.CoreSymbolMissing,
+        .retro_get_system_info = lib.lookup(*const fn (*c.retro_system_info) callconv(.c) void, "retro_get_system_info") orelse return error.CoreSymbolMissing,
+        .retro_get_system_av_info = lib.lookup(*const fn (*c.retro_system_av_info) callconv(.c) void, "retro_get_system_av_info") orelse return error.CoreSymbolMissing,
+        .retro_load_game = lib.lookup(*const fn (*const c.retro_game_info) callconv(.c) bool, "retro_load_game") orelse return error.CoreSymbolMissing,
+        .retro_unload_game = lib.lookup(*const fn () callconv(.c) void, "retro_unload_game") orelse return error.CoreSymbolMissing,
+        .retro_run = lib.lookup(*const fn () callconv(.c) void, "retro_run") orelse return error.CoreSymbolMissing,
+        .retro_serialize_size = lib.lookup(*const fn () callconv(.c) usize, "retro_serialize_size") orelse return error.CoreSymbolMissing,
+        .retro_serialize = lib.lookup(*const fn (?*anyopaque, usize) callconv(.c) bool, "retro_serialize") orelse return error.CoreSymbolMissing,
+        .retro_unserialize = lib.lookup(*const fn (?*const anyopaque, usize) callconv(.c) bool, "retro_unserialize") orelse return error.CoreSymbolMissing,
+        .retro_get_memory_data = lib.lookup(*const fn (c_uint) callconv(.c) ?*anyopaque, "retro_get_memory_data") orelse return error.CoreSymbolMissing,
+        .retro_get_memory_size = lib.lookup(*const fn (c_uint) callconv(.c) usize, "retro_get_memory_size") orelse return error.CoreSymbolMissing,
+        .retro_set_controller_port_device = lib.lookup(*const fn (c_uint, c_uint) callconv(.c) void, "retro_set_controller_port_device") orelse null,
+    };
+}
+
+/// Stores core option and C value.
+pub const CoreOptionZ = struct {
+    key: []const u8,
+
+    value_z: ?[*:0]const u8,
+};
+
+/// Stores the C-compatible system path.
+pub var g_system_dir: [*:0]const u8 = "";
+
+/// Stores the C-compatible save directory.
+pub var g_save_dir: [*:0]const u8 = "";
+
+/// Stores currently available core options.
+pub var g_core_options: []const CoreOptionZ = &.{};
+
+/// Stores mutable environment state.
+pub const env_state = struct {
+    /// Stores the selected core pixel format.
+    pub var pixel_format: u32 = RETRO_PIXEL_FORMAT_0RGB1555;
+
+/// Stores optional disk-control callback.
+    pub var disk_control_callback: ?c.retro_disk_control_callback = null;
+};
+
+/// Handles environment commands through C ABI.
+pub fn environmentCallback(cmd: c_uint, data: ?*anyopaque) callconv(.c) bool {
+    return switch (cmd) {
+        RETRO_ENVIRONMENT_GET_CAN_DUPE => blk: {
+            if (data) |d| @as(*bool, @ptrCast(@alignCast(d))).* = true;
+            break :blk true;
+        },
+        RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL => true,
+        RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY => blk: {
+            if (data) |d| @as(*[*:0]const u8, @ptrCast(@alignCast(d))).* = g_system_dir;
+            break :blk true;
+        },
+        RETRO_ENVIRONMENT_SET_PIXEL_FORMAT => blk: {
+            if (data) |d| env_state.pixel_format = @as(*u32, @ptrCast(@alignCast(d))).*;
+            break :blk true;
+        },
+
+        RETRO_ENVIRONMENT_GET_VARIABLE => blk: {
+            const rv = if (data) |d| @as(*c.retro_variable, @ptrCast(@alignCast(d))) else break :blk false;
+            if (rv.key) |key_ptr| {
+                var key_len: usize = 0;
+                while (key_ptr[key_len] != 0) key_len += 1;
+                const key: []const u8 = key_ptr[0..key_len];
+
+                for (g_core_options) |opt| {
+                    if (std.mem.eql(u8, opt.key, key)) {
+                        rv.value = opt.value_z orelse "";
+                        break :blk true;
+                    }
+                }
+            }
+
+            break :blk false;
+        },
+        RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE => blk: {
+            if (data) |d| @as(*bool, @ptrCast(@alignCast(d))).* = false;
+            break :blk true;
+        },
+        RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY => blk: {
+            if (data) |d| @as(*[*:0]const u8, @ptrCast(@alignCast(d))).* = g_save_dir;
+            break :blk true;
+        },
+        RETRO_ENVIRONMENT_GET_LOG_INTERFACE => blk: {
+            if (data) |d| {
+                const cb: *c.retro_log_callback = @ptrCast(@alignCast(d));
+                cb.log = @ptrCast(&log_mod.argonLogCallback);
+            }
+            break :blk true;
+        },
+
+        RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE => blk: {
+            if (data) |d| {
+                env_state.disk_control_callback =
+                    @as(*const c.retro_disk_control_callback, @ptrCast(@alignCast(d))).*;
+            } else {
+                env_state.disk_control_callback = null;
+            }
+            break :blk true;
+        },
+        else => false,
+    };
+}

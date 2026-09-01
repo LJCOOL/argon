@@ -1,0 +1,47 @@
+//! Renders system-settings state into launcher frame.
+
+const std = @import("std");
+const screen_mod = @import("screen");
+const atlas = @import("atlas");
+const ctx_mod = @import("input_dispatch");
+const widgets = @import("widgets");
+const frame_mod = @import("../../render_frame.zig");
+const footer = @import("footer");
+
+const Ctx = ctx_mod.Ctx;
+
+const SystemSettingsState = @FieldType(screen_mod.Screen, "system_settings");
+
+/// Consumes system-settings payload, bounds visible entries, and writes setting labels through caller-owned launcher frame.
+pub fn render(ctx: *Ctx, payload: *SystemSettingsState) !void {
+    const f = &frame_mod.frame;
+
+    var ss_visible: usize = 0;
+    while (ss_visible < ctx.max_visible and payload.scroll + ss_visible < screen_mod.system_settings_entries.len) : (ss_visible += 1) {
+        const idx = payload.scroll + ss_visible;
+        const ss_entry = screen_mod.system_settings_entries[idx];
+        const ss_y: u32 = @intCast(55 + ss_visible * f.line_height);
+        const ss_is_sel = idx == payload.selected;
+
+        if (ss_is_sel) {
+            const bar_y: u32 = ss_y + f.line_height / 2 - 2;
+            const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
+            const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, ctx.theme.foreground);
+        }
+
+        const ss_fg = if (ss_is_sel) ctx.theme.background else ctx.theme.foreground;
+        const ss_atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
+        var ss_label_buf: [128]u8 = undefined;
+        const ss_label = std.fmt.bufPrint(&ss_label_buf, "{s}", .{ss_entry.name}) catch ss_entry.name;
+        atlas.drawText(ss_atl, f.pixels, f.screen_width, ss_label, frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS, @floatCast(@as(f64, @floatFromInt(ss_y)) + frame_mod.FONT_ASCENT_OFFSET), ss_fg);
+    }
+}
+
+/// Renders system-settings breadcrumb text into caller-owned launcher-frame pixels.
+pub fn renderSystemSettingsBreadcrumb(ctx: *Ctx, payload: *SystemSettingsState) !void {
+    _ = payload;
+    const f = &frame_mod.frame;
+    const bread_atl = atlas.getAtlas(.bold, 36.0);
+    atlas.drawText(bread_atl, f.pixels, f.screen_width, "SYSTEM SETTINGS", @floatCast(footer.MARGIN_R), 4.0, ctx.theme.foreground);
+}

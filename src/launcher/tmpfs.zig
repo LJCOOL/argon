@@ -1,0 +1,27 @@
+//! Exposes persistence values and halting.
+
+const builtin = @import("builtin");
+const linux = @import("std").os.linux;
+const shared = @import("shared_tmpfs");
+
+/// Reads volume or the shared fallback.
+pub const readVolume = shared.readVolume;
+/// Reads brightness or the shared fallback.
+pub const readBrightness = shared.readBrightness;
+/// Reads the persisted battery level.
+pub const readBattery = shared.readBattery;
+/// Reads the persisted charging state.
+pub const readCharging = shared.readCharging;
+/// Reads the persisted mute state.
+pub const readMute = shared.readMute;
+/// Persists the shutdown request flag.
+pub const writeShutdownRequested = shared.writeShutdownRequested;
+
+/// Sleeps forever on Linux; returns elsewhere.
+pub fn haltInPlace() void {
+    if (comptime builtin.os.tag != .linux) return;
+    while (true) {
+        var ts = linux.timespec{ .sec = 1, .nsec = 0 };
+        _ = linux.nanosleep(&ts, null);
+    }
+}

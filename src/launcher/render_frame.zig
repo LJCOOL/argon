@@ -1,0 +1,39 @@
+//! Owns shared frame inputs for renderers.
+
+const z2d = @import("z2d");
+const ui = @import("ui");
+const art_mod = @import("art");
+const screenshot_cache_mod = @import("screenshot_cache");
+const art_worker = @import("art_worker");
+
+/// Gives launcher font size in pixels.
+pub const FONT_SIZE: f32 = 32.0;
+/// Gives font ascent adjustment in pixels.
+pub const FONT_ASCENT_OFFSET: f64 = 12.0;
+/// Gives horizontal bar margin in pixels.
+pub const BAR_MARGIN_X: f64 = 8.0;
+/// Reuses the shared bar radius.
+pub const BAR_RADIUS: f64 = ui.BAR_RADIUS;
+
+/// Groups caller surfaces and snapshots.
+pub const Frame = struct {
+    zctx: *z2d.Context,
+    sfc: *z2d.Surface,
+    pixels: []u32,
+    screen_width: u32,
+    line_height: u32,
+    art_snap: *const art_mod.ArtCache,
+    ss_snap: *const screenshot_cache_mod.ScreenshotCache,
+    art_snap_valid: bool,
+    ss_snap_valid: bool,
+    ss_caller_tag: []const u8,
+    ss_caller_stem: []const u8,
+    fast_mode: bool,
+    art_identity: art_worker.ArtIdentity,
+    ss_identity: screenshot_cache_mod.ScreenshotIdentity,
+    art_snapshot_identity: art_worker.ArtIdentity,
+    ss_snapshot_identity: screenshot_cache_mod.ScreenshotIdentity,
+};
+
+/// Stores the active frame and buffers.
+pub var frame: Frame = undefined;

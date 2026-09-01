@@ -1,0 +1,9 @@
+#!/bin/sh
+export ROOT="/mnt/SDCARD"
+export LD_LIBRARY_PATH="/lib:/config/lib:/customer/lib"
+
+mkdir -p /mnt/SDCARD/.logs
+
+while true; do
+    "$ROOT/.bin/argon"
+done

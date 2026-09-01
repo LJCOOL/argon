@@ -1,0 +1,19 @@
+.{
+    // Package identity stays stable.
+    .name = .argon,
+    .version = "0.0.0",
+    // Fingerprint protects package identity.
+    .fingerprint = 0xa6b12765260ea7f0,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .z2d = .{
+            .url = "git+https://github.com/vancluever/z2d?ref=v0.11.0#5184a79622dce6b885c45ef6666f8c92385bed10",
+            .hash = "z2d-0.11.0-j5P_HtLzDwBGyQt49DrT0v4BuVqI_SRs6CXsuj7eBVhR",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}

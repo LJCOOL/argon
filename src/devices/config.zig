@@ -1,0 +1,56 @@
+//! Defines compile-time display, input, device settings.
+
+/// Groups hardware values for one target.
+pub const DeviceConfig = struct {
+    /// Sets framebuffer width in pixels.
+    screen_width: u32,
+    /// Sets framebuffer height in pixels.
+    screen_height: u32,
+    /// Sets bytes per framebuffer pixel.
+    bytes_per_pixel: u32,
+    /// Selects the framebuffer node.
+    fb_device: [:0]const u8,
+    /// Selects the input event node.
+    input_device: [:0]const u8,
+    /// Reports whether output rotates 180 degrees.
+    fb_rotated_180: bool,
+    /// Names the device for diagnostics.
+    device_display_name: [:0]const u8,
+
+    /// Supplies Linux keycode for left shoulder.
+    KEY_L: u16,
+    /// Supplies Linux keycode for left trigger.
+    KEY_L2: u16,
+    /// Supplies Linux keycode for right trigger.
+    KEY_R2: u16,
+    /// Supplies Linux keycode for right shoulder.
+    KEY_R: u16,
+    /// Supplies Linux keycode for volume increase.
+    KEY_VOL_UP: u16,
+    /// Supplies Linux keycode for volume decrease.
+    KEY_VOL_DOWN: u16,
+    /// Supplies Linux keycode for menu.
+    KEY_MENU: u16,
+    /// Supplies Linux keycode for up.
+    KEY_UP: u16,
+    /// Supplies Linux keycode for right.
+    KEY_RIGHT: u16,
+    /// Supplies Linux keycode for down.
+    KEY_DOWN: u16,
+    /// Supplies Linux keycode for left.
+    KEY_LEFT: u16,
+    /// Supplies Linux keycode for X.
+    KEY_X: u16,
+    /// Supplies Linux keycode for A.
+    KEY_A: u16,
+    /// Supplies Linux keycode for B.
+    KEY_B: u16,
+    /// Supplies Linux keycode for Y.
+    KEY_Y: u16,
+    /// Supplies Linux keycode for select.
+    KEY_SELECT: u16,
+    /// Supplies Linux keycode for start.
+    KEY_START: u16,
+    /// Supplies Linux keycode for power.
+    KEY_POWER: u16,
+};

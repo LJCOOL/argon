@@ -1,0 +1,54 @@
+//! Renders console-list state into launcher frame.
+
+const std = @import("std");
+const device = @import("device");
+const screen_mod = @import("screen");
+const atlas = @import("atlas");
+const ctx_mod = @import("input_dispatch");
+const widgets = @import("widgets");
+const frame_mod = @import("../../render_frame.zig");
+const marquee = @import("marquee");
+const footer = @import("footer");
+
+const Ctx = ctx_mod.Ctx;
+
+const ConsoleListState = @FieldType(screen_mod.Screen, "console_list");
+
+/// Consumes console-list payload, bounds visible rows, and writes through the caller-owned launcher frame.
+pub fn render(ctx: *Ctx, payload: *ConsoleListState) !void {
+    const f = &frame_mod.frame;
+
+    var visible: usize = 0;
+    while (visible < ctx.max_visible and payload.scroll + visible < payload.consoles.len) : (visible += 1) {
+        const idx = payload.scroll + visible;
+        const entry = payload.consoles[idx];
+        const y: u32 = @intCast(55 + visible * f.line_height);
+        const is_sel = idx == payload.selected;
+
+        if (is_sel) {
+            const bar_y: u32 = y + f.line_height / 2 - 2;
+            const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
+            const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, ctx.theme.foreground);
+        }
+
+        const atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
+        const marquee_offset: f64 = if (is_sel) blk: {
+            const tw = atlas.measureText(atl, entry.display_name);
+            const vp_w = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * (frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS);
+            break :blk marquee.computeMarqueeOffset(tw, vp_w, ctx.marquee_start_ns, screen_mod.getMonotonicNs());
+        } else 0.0;
+
+        const fg = if (is_sel) ctx.theme.background else ctx.theme.foreground;
+        atlas.drawText(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg);
+    }
+}
+
+/// Renders console-list breadcrumb text into caller-owned launcher-frame pixels.
+pub fn renderConsoleListBreadcrumb(ctx: *Ctx, payload: *ConsoleListState) !void {
+    _ = payload;
+    const f = &frame_mod.frame;
+    var bread_buf: [64]u8 = undefined;
+    const bread_text = std.fmt.bufPrint(&bread_buf, "{s} - LIBRARY", .{device.config.device_display_name}) catch "MINI FLIP - LIBRARY";
+    atlas.drawText(atlas.getAtlas(.bold, 36.0), f.pixels, f.screen_width, bread_text, @floatCast(footer.MARGIN_R), 4.0, ctx.theme.foreground);
+}
