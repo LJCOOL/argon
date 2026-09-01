@@ -98,16 +98,11 @@ fn launcherOnKeyEvent(context: ?*anyopaque, event: input_mod.InputEvent) void {
 
     const is_up = event.code == device.config.KEY_UP;
     const is_down = event.code == device.config.KEY_DOWN;
-    if (event.value == 1 and (is_up or is_down)) {
+    if (event.value == input_mod.EV_KEY_DOWN and (is_up or is_down)) {
         const new_dir: dar.NavDir = if (is_down) .down else .up;
-        if (drain_context.ramp.held != null and drain_context.ramp.held != new_dir) {
-            drain_context.ramp.* = .{};
-        }
-        if (drain_context.ramp.held == null) {
-            drain_context.ramp.held = new_dir;
-            drain_context.ramp.hold_start_ns = screen_mod.getMonotonicNs();
-            drain_context.ramp.steps_fired = 0;
-        }
+        drain_context.ramp.held = new_dir;
+        drain_context.ramp.hold_start_ns = screen_mod.getMonotonicNs();
+        drain_context.ramp.steps_fired = 0;
     } else if (event.value == 0 and (is_up or is_down) and drain_context.ramp.held != null) {
         const released_dir: dar.NavDir = if (is_down) .down else .up;
         if (drain_context.ramp.held == released_dir) {
@@ -117,6 +112,63 @@ fn launcherOnKeyEvent(context: ?*anyopaque, event: input_mod.InputEvent) void {
     } else if (event.value == 1 and !is_up and !is_down) {
         drain_context.ramp.* = .{};
     }
+}
+
+fn isFastScrollScreen(screen: screen_mod.Screen) bool {
+    return switch (screen) {
+        .rom_browse, .save_browser => true,
+        else => false,
+    };
+}
+
+test "launcher key tracking gives the newest direction ownership" {
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+
+    launcherOnKeyEvent(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
+    launcherOnKeyEvent(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = input_mod.EV_KEY_DOWN });
+    launcherOnKeyEvent(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = 0 });
+
+    try std.testing.expectEqual(dar.NavDir.down, ramp.held.?);
+
+    launcherOnKeyEvent(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = 0 });
+    try std.testing.expect(ramp.held == null);
+}
+
+test "launcher directional press restarts fixed repeat timing" {
+    var ramp: dar.RampState = .{ .held = .up, .hold_start_ns = 1, .steps_fired = 3 };
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+
+    launcherOnKeyEvent(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
+
+    try std.testing.expectEqual(@as(u64, 0), ramp.steps_fired);
+    try std.testing.expect(ramp.hold_start_ns > 1);
+    try std.testing.expectEqual(
+        ramp.hold_start_ns + dar.INITIAL_DELAY_NS,
+        dar.nextStepDeadlineNs(ramp.hold_start_ns, 0),
+    );
 }
 
 fn launcherOnBrightness(context: ?*anyopaque, delta: i32) void {
@@ -133,6 +185,7 @@ fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
     const drain_context = launcherDrainContext(context);
     const is_directional = event.code == device.config.KEY_UP or event.code == device.config.KEY_DOWN;
     if (event.value == input_mod.EV_KEY_DOWN and is_directional and
+        isFastScrollScreen(drain_context.ctx.screen) and
         (drain_context.fast.active or drain_context.ctx.animating))
     {
         const direction: fast_scroll.Direction = if (event.code == device.config.KEY_DOWN) .down else .up;
@@ -143,7 +196,9 @@ fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
     const intent = input_dispatch.dispatch(drain_context.ctx, event, drain_context.bg_pixels_buf);
     input_dispatch.applyIntent(drain_context.ctx, intent);
     if (intent != null and (intent.? == .navigate or intent.? == .launch)) {
+        drain_context.ramp.* = .{};
         drain_context.fast.reset();
+        drain_context.release_edge_pending.* = false;
     }
     if (intent) |i| {
         if (i == .launch) {
@@ -1062,12 +1117,14 @@ pub fn main(init: std.process.Init) !void {
 
         if (ramp.held) |held_dir| {
             const now = screen_mod.getMonotonicNs();
-            if (now >= dar.nextStepDeadlineNs(ramp.hold_start_ns, ramp.steps_fired)) {
+            while (ramp.held != null and now >= dar.nextStepDeadlineNs(ramp.hold_start_ns, ramp.steps_fired)) {
                 ramp.steps_fired += 1;
                 idle_last_activity_ns = now;
                 ctx.banner_msg = null;
-                fast.enter(now, if (held_dir == .down) .down else .up);
-                ctx.bg_pixels = null;
+                if (isFastScrollScreen(ctx.screen)) {
+                    fast.enter(now, if (held_dir == .down) .down else .up);
+                    ctx.bg_pixels = null;
+                }
                 const ev = input_mod.InputEvent{
                     .time_sec = 0,
                     .time_usec = 0,
@@ -1075,8 +1132,7 @@ pub fn main(init: std.process.Init) !void {
                     .code = if (held_dir == .down) device.config.KEY_DOWN else device.config.KEY_UP,
                     .value = input_mod.EV_KEY_DOWN,
                 };
-                const intent = input_dispatch.dispatch(&ctx, ev, bg_pixels_buf);
-                input_dispatch.applyIntent(&ctx, intent);
+                launcherOnDispatch(&launcher_drain_context, ev);
             }
         }
 
