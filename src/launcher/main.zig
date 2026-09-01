@@ -161,6 +161,28 @@ fn testLauncherContext(screen: screen_mod.Screen) input_dispatch.Ctx {
     });
 }
 
+fn testLauncherSystem() argon_mod.System {
+    return .{
+        .tag = @constCast("GB"),
+        .name = @constCast("Game Boy"),
+        .core = @constCast("gambatte"),
+        .extensions = &.{},
+        .aspect_ratio = null,
+        .scale_mode = null,
+        .overlays_fit = &.{},
+        .overlays_integer = &.{},
+        .core_options = &.{},
+        .requires_bios = false,
+    };
+}
+
+fn testLauncherRoms(system: *const argon_mod.System) [2]browse.RomEntry {
+    return .{
+        .{ .display_name = @constCast("First ROM"), .file_path = @constCast("/roms/first.gb"), .system = system, .is_bundle = false },
+        .{ .display_name = @constCast("Second ROM"), .file_path = @constCast("/roms/second.gb"), .system = system, .is_bundle = false },
+    };
+}
+
 fn testLauncherDrainContext(ctx: *input_dispatch.Ctx, ramp: *dar.RampState, fast: *fast_scroll.State, release_edge_pending: *bool, idle_last_activity_ns: *i64) LauncherDrainContext {
     return .{
         .ctx = ctx,
@@ -329,49 +351,22 @@ test "launcher directional press restarts fixed repeat timing" {
     );
 }
 
-test "ROM navigation enters fast mode while coverflow is animating" {
+test "ROM navigation snaps active lerp and starts idle lerp" {
+    var system = testLauncherSystem();
+    var roms = testLauncherRoms(&system);
     var ctx = testLauncherContext(.{ .rom_browse = .{
         .consoles = &.{},
         .console_selected = 0,
         .console_scroll = 0,
-        .roms = &.{},
-        .selected = 0,
+        .roms = &roms,
+        .selected = 1,
         .scroll = 0,
         .is_recents = false,
     } });
     defer ctx.deinit();
-    ctx.animating = true;
-    var ramp: dar.RampState = .{};
-    var fast = fast_scroll.State{};
-    var release_edge_pending = false;
-    var idle_last_activity_ns: i64 = 0;
-    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
-
-    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = input_mod.EV_KEY_DOWN });
-
-    try std.testing.expect(fast.active);
-    try std.testing.expectEqual(fast_scroll.Direction.down, fast.direction.?);
-}
-
-test "save navigation enters fast mode while coverflow is animating" {
-    var ctx = testLauncherContext(.{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &.{},
-            .current_pos = 0,
-            .target_pos = 0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = &.{},
-    } });
-    defer ctx.deinit();
+    ctx.current_pos = 1.0;
+    ctx.target_pos = 1.0;
+    ctx.anim_t = 0.5;
     ctx.animating = true;
     var ramp: dar.RampState = .{};
     var fast = fast_scroll.State{};
@@ -381,8 +376,103 @@ test "save navigation enters fast mode while coverflow is animating" {
 
     launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
 
+    try std.testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
+    try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
+    try std.testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
+    try std.testing.expect(!ctx.animating);
+    try std.testing.expect(fast.active);
+
+    ctx.animating = false;
+    fast.reset();
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = input_mod.EV_KEY_DOWN });
+
+    try std.testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.selected);
+    try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
+    try std.testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+    try std.testing.expect(ctx.animating);
+    try std.testing.expect(!fast.active);
+}
+
+test "save navigation snaps active lerp and starts idle lerp" {
+    var system = testLauncherSystem();
+    var roms = testLauncherRoms(&system);
+    var slots = [_]screen_mod.SlotEntry{
+        .{ .slot_number = 1, .is_occupied = true },
+        .{ .slot_number = 2, .is_occupied = false },
+    };
+    var ctx = testLauncherContext(.{ .save_browser = .{
+        .caller = .{
+            .screen = .rom_browse,
+            .consoles = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .current_pos = 0,
+            .target_pos = 0,
+            .animating = false,
+        },
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = &slots,
+    } });
+    defer ctx.deinit();
+    ctx.current_pos = 1.0;
+    ctx.target_pos = 1.0;
+    ctx.anim_t = 0.5;
+    ctx.animating = true;
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
+
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
+
+    try std.testing.expectEqual(@as(usize, 0), ctx.screen.save_browser.selected_slot);
+    try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
+    try std.testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
+    try std.testing.expect(!ctx.animating);
     try std.testing.expect(fast.active);
     try std.testing.expectEqual(fast_scroll.Direction.up, fast.direction.?);
+
+    ctx.animating = false;
+    fast.reset();
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = input_mod.EV_KEY_DOWN });
+
+    try std.testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
+    try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
+    try std.testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+    try std.testing.expect(ctx.animating);
+    try std.testing.expect(!fast.active);
+}
+
+test "quiet settling is exact, one-shot, and reset clears lifecycle state" {
+    var fast = fast_scroll.State{};
+    fast.enter(1_000, .down);
+
+    try std.testing.expect(!fast.settle(200_000_999));
+    try std.testing.expect(fast.settle(200_001_000));
+    try std.testing.expect(!fast.settle(200_002_000));
+
+    var ramp: dar.RampState = .{ .held = .down, .hold_start_ns = 1, .steps_fired = 3 };
+    var release_edge_pending = true;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = undefined,
+    };
+    resetLauncherTransientState(&context);
+
+    try std.testing.expect(ramp.held == null);
+    try std.testing.expectEqual(@as(u64, 0), ramp.steps_fired);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(!release_edge_pending);
 }
 
 fn launcherOnBrightness(context: ?*anyopaque, delta: i32) void {
