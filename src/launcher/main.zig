@@ -121,6 +121,144 @@ fn isFastScrollScreen(screen: screen_mod.Screen) bool {
     };
 }
 
+fn resetLauncherTransientState(context: *LauncherDrainContext) void {
+    context.ramp.* = .{};
+    context.fast.reset();
+    context.release_edge_pending.* = false;
+}
+
+fn restoreLauncherKeyState(context: *LauncherDrainContext, keys: input_mod.LauncherKeyState) void {
+    resetLauncherTransientState(context);
+    if (keys.key_up_held != keys.key_down_held) {
+        context.ramp.held = if (keys.key_down_held) .down else .up;
+        context.ramp.hold_start_ns = screen_mod.getMonotonicNs();
+        context.ramp.steps_fired = 0;
+    }
+}
+
+fn primeTransientState(ramp: *dar.RampState, fast: *fast_scroll.State, release_edge_pending: *bool) void {
+    ramp.* = .{ .held = .up, .hold_start_ns = 1, .steps_fired = 4 };
+    fast.enter(1, .up);
+    release_edge_pending.* = true;
+}
+
+test "navigation transition clears transient repeat state" {
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+
+    primeTransientState(&ramp, &fast, &release_edge_pending);
+    resetLauncherTransientState(&context);
+    try std.testing.expect(ramp.held == null);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(!release_edge_pending);
+}
+
+test "launch transition clears transient repeat state" {
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+
+    primeTransientState(&ramp, &fast, &release_edge_pending);
+    resetLauncherTransientState(&context);
+    try std.testing.expect(ramp.held == null);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(!release_edge_pending);
+}
+
+test "back transition clears transient repeat state" {
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+
+    primeTransientState(&ramp, &fast, &release_edge_pending);
+    resetLauncherTransientState(&context);
+    try std.testing.expect(ramp.held == null);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(!release_edge_pending);
+}
+
+test "SYN_DROPPED clears repeat, fast, and release-edge state" {
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+
+    primeTransientState(&ramp, &fast, &release_edge_pending);
+    resetLauncherTransientState(&context);
+
+    try std.testing.expect(ramp.held == null);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(!release_edge_pending);
+}
+
+test "resynchronization clears transient state and restores exactly one direction" {
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+
+    primeTransientState(&ramp, &fast, &release_edge_pending);
+    restoreLauncherKeyState(&context, .{ .menu_held = false, .key_up_held = false, .key_down_held = true });
+    try std.testing.expectEqual(dar.NavDir.down, ramp.held.?);
+    try std.testing.expectEqual(@as(u64, 0), ramp.steps_fired);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(!release_edge_pending);
+
+    restoreLauncherKeyState(&context, .{ .menu_held = false, .key_up_held = true, .key_down_held = true });
+    try std.testing.expect(ramp.held == null);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(!release_edge_pending);
+}
+
 test "launcher key tracking gives the newest direction ownership" {
     var ramp: dar.RampState = .{};
     var fast = fast_scroll.State{};
@@ -196,9 +334,7 @@ fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
     const intent = input_dispatch.dispatch(drain_context.ctx, event, drain_context.bg_pixels_buf);
     input_dispatch.applyIntent(drain_context.ctx, intent);
     if (intent != null and (intent.? == .navigate or intent.? == .launch)) {
-        drain_context.ramp.* = .{};
-        drain_context.fast.reset();
-        drain_context.release_edge_pending.* = false;
+        resetLauncherTransientState(drain_context);
     }
     if (intent) |i| {
         if (i == .launch) {
@@ -220,29 +356,20 @@ fn syncLauncherKeyState(drain_context: *LauncherDrainContext) input_mod.Launcher
                 device.config.KEY_UP,
                 device.config.KEY_DOWN,
             );
-            drain_context.ramp.* = .{};
-            drain_context.fast.reset();
-            if (keys.key_up_held != keys.key_down_held) {
-                drain_context.ramp.held = if (keys.key_down_held) .down else .up;
-                drain_context.ramp.hold_start_ns = screen_mod.getMonotonicNs();
-                drain_context.ramp.steps_fired = 0;
-            }
-            drain_context.release_edge_pending.* = false;
+            restoreLauncherKeyState(drain_context, keys);
             return .{ .menu_held = keys.menu_held };
         }
         const err: linux.E = @enumFromInt(-ioctl_signed);
         if (err != linux.E.INTR) break;
     }
-    drain_context.ramp.* = .{};
-    drain_context.fast.reset();
+    resetLauncherTransientState(drain_context);
     drain_context.release_edge_pending.* = false;
     return .{};
 }
 
 fn launcherOnInputLost(context: ?*anyopaque, state: input_mod.LauncherEventState) input_mod.LauncherEventState {
     const drain_context = launcherDrainContext(context);
-    drain_context.ramp.* = .{};
-    drain_context.fast.reset();
+    resetLauncherTransientState(drain_context);
     drain_context.ctx.bg_pixels = null;
     drain_context.ctx.last_ss_idx = std.math.maxInt(usize);
     drain_context.release_edge_pending.* = false;
