@@ -8,10 +8,25 @@ const ctx_mod = @import("input_dispatch");
 const widgets = @import("widgets");
 const frame_mod = @import("render_frame");
 const footer = @import("footer");
+const ui = @import("ui");
 
 const Ctx = ctx_mod.Ctx;
 
 const ThemeBrowserState = @FieldType(screen_mod.Screen, "theme_browser");
+
+fn selectedRowFill(theme: anytype) u32 {
+    return theme.accent;
+}
+
+fn selectedRowTextColour(theme: anytype) u32 {
+    return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
+}
+
+test "theme-browser selected row uses accent and readable text" {
+    const theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff404040 };
+    try std.testing.expectEqual(@as(u32, 0xff404040), selectedRowFill(theme));
+    try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
+}
 
 /// Consumes theme-browser payload, draws themes through caller-owned launcher frame, and shows load-result fallback text when none exist.
 pub fn render(ctx: *Ctx, payload: *ThemeBrowserState) !void {
@@ -28,10 +43,10 @@ pub fn render(ctx: *Ctx, payload: *ThemeBrowserState) !void {
             const bar_y: u32 = tb_y + f.line_height / 2 - 2;
             const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, ctx.theme.foreground);
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
 
-        const tb_fg = if (tb_is_sel) ctx.theme.background else ctx.theme.foreground;
+        const tb_fg = if (tb_is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         const tb_atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
         atlas.drawText(tb_atl, f.pixels, f.screen_width, tb_theme_entry.name, frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS, @floatCast(@as(f64, @floatFromInt(tb_y)) + frame_mod.FONT_ASCENT_OFFSET), tb_fg);
     }

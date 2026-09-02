@@ -11,10 +11,25 @@ const widgets = @import("widgets");
 const frame_mod = @import("render_frame");
 const coverflow_mod = @import("coverflow");
 const footer = @import("footer");
+const ui = @import("ui");
 
 const Ctx = ctx_mod.Ctx;
 
 const SaveBrowserState = @FieldType(screen_mod.Screen, "save_browser");
+
+fn selectedRowFill(theme: anytype) u32 {
+    return theme.accent;
+}
+
+fn selectedRowTextColour(theme: anytype) u32 {
+    return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
+}
+
+test "save-state selected row uses accent and readable text" {
+    const theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff404040 };
+    try std.testing.expectEqual(@as(u32, 0xff404040), selectedRowFill(theme));
+    try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
+}
 
 fn frameSsPixels(slot_idx: usize) ?[]const u8 {
     const f = &frame_mod.frame;
@@ -151,10 +166,10 @@ pub fn render(ctx: *Ctx, payload: *SaveBrowserState) !void {
         if (sb_is_sel) {
             const bar_y: u32 = sb_y + f.line_height / 2 - 2;
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), LEFT_PANEL_W, bar_h, frame_mod.BAR_RADIUS, ctx.theme.foreground);
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), LEFT_PANEL_W, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
 
-        const sb_fg = if (sb_is_sel) ctx.theme.background else ctx.theme.foreground;
+        const sb_fg = if (sb_is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         const sb_atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
 
         var sb_label_buf: [16]u8 = undefined;

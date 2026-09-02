@@ -9,10 +9,25 @@ const widgets = @import("widgets");
 const frame_mod = @import("render_frame");
 const marquee = @import("marquee");
 const footer = @import("footer");
+const ui = @import("ui");
 
 const Ctx = ctx_mod.Ctx;
 
 const ConsoleListState = @FieldType(screen_mod.Screen, "console_list");
+
+fn selectedRowFill(theme: anytype) u32 {
+    return theme.accent;
+}
+
+fn selectedRowTextColour(theme: anytype) u32 {
+    return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
+}
+
+test "console selected row uses accent and readable text" {
+    const theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff404040 };
+    try std.testing.expectEqual(@as(u32, 0xff404040), selectedRowFill(theme));
+    try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
+}
 
 /// Consumes console-list payload, bounds visible rows, and writes through the caller-owned launcher frame.
 pub fn render(ctx: *Ctx, payload: *ConsoleListState) !void {
@@ -29,7 +44,7 @@ pub fn render(ctx: *Ctx, payload: *ConsoleListState) !void {
             const bar_y: u32 = y + f.line_height / 2 - 2;
             const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, ctx.theme.foreground);
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
 
         const atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
@@ -39,7 +54,7 @@ pub fn render(ctx: *Ctx, payload: *ConsoleListState) !void {
             break :blk marquee.computeMarqueeOffset(tw, vp_w, ctx.marquee_start_ns, screen_mod.getMonotonicNs());
         } else 0.0;
 
-        const fg = if (is_sel) ctx.theme.background else ctx.theme.foreground;
+        const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         atlas.drawText(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg);
     }
 }

@@ -1000,6 +1000,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "widgets", .module = host_widgets_mod },
+            .{ .name = "ui", .module = host_ui_mod },
         },
     });
     const host_render_frame_mod = b.createModule(.{
@@ -1031,6 +1032,7 @@ pub fn build(b: *std.Build) void {
         }) },
         .{ .name = "coverflow", .module = host_coverflow_mod },
         .{ .name = "footer", .module = host_footer_mod },
+        .{ .name = "ui", .module = host_ui_mod },
         .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
     };
     const rom_renderer_tests = b.addTest(.{
@@ -1300,6 +1302,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "theme", .module = theme_mod },
             .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "widgets", .module = widgets_mod },
+            .{ .name = "ui", .module = ui_mod },
         },
     });
     exe.root_module.addImport("footer", footer_mod);
