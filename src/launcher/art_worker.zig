@@ -84,7 +84,7 @@ pub const ArtWorker = struct {
     newest_ready: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
 
     win_identity: [2]ArtIdentity = .{ .{}, .{} },
-    published_art_request_id: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    published_art_request_id: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
 
     win0: art_mod.ArtCache = undefined,
     win1: art_mod.ArtCache = undefined,
@@ -93,7 +93,7 @@ pub const ArtWorker = struct {
     ss_win1: screenshot_cache_mod.ScreenshotCache = undefined,
 
     ss_newest_ready: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
-    published_ss_request_id: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    published_ss_request_id: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
 
     ss_caller_valid: bool = false,
     ss_caller_tag: [128]u8 = undefined,
@@ -297,7 +297,7 @@ pub const ArtWorker = struct {
         const front_idx = self.newest_ready.load(.acquire);
         const back_idx: u8 = if (front_idx == 0) 1 else 0;
         const before = self.window(back_idx).decode_count.load(.monotonic);
-        self.published_art_request_id.store(self.request.art.identity.request_id, .release);
+        self.published_art_request_id.store(@truncate(self.request.art.identity.request_id), .release);
 
         var misses: usize = 0;
         var any_valid = false;
@@ -340,7 +340,7 @@ pub const ArtWorker = struct {
 
     fn processScreenshotRequest(self: *ArtWorker) void {
         const req = self.request.screenshot;
-        self.published_ss_request_id.store(req.identity.request_id, .release);
+        self.published_ss_request_id.store(@truncate(req.identity.request_id), .release);
 
         if (req.tag_len == 0 or req.stem_len == 0) return;
 

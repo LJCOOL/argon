@@ -6,7 +6,7 @@ const screen_mod = @import("screen");
 const atlas = @import("atlas");
 const ctx_mod = @import("input_dispatch");
 const widgets = @import("widgets");
-const frame_mod = @import("../../render_frame.zig");
+const frame_mod = @import("render_frame");
 const footer = @import("footer");
 
 const Ctx = ctx_mod.Ctx;

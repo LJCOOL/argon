@@ -1,6 +1,6 @@
 //! Re-exports frame state and screen renderers.
 
-const render_frame = @import("render_frame.zig");
+const render_frame = @import("render_frame");
 const render_theme_browser = @import("screens/theme_browser/render.zig");
 const render_system_settings = @import("screens/system_settings/render.zig");
 const render_console_list = @import("screens/console_list/render.zig");
