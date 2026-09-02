@@ -910,6 +910,157 @@ pub fn build(b: *std.Build) void {
     const run_screenshot_tests_tls = b.step("run-screenshot_tests", "Run the screenshot.zig host tests (SVB-06 decision surface)");
     run_screenshot_tests_tls.dependOn(&run_screenshot_tests.step);
 
+    const host_art_worker_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/art_worker.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "art", .module = host_art_mod },
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
+            .{ .name = "log", .module = test_log_mod },
+        },
+    });
+    const host_input_dispatch_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/input_dispatch.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "input", .module = host_input_mod },
+            .{ .name = "screen", .module = host_screen_mod },
+            .{ .name = "browse", .module = host_browse_mod },
+            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "art", .module = host_art_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "tmpfs", .module = host_tmpfs_mod },
+            .{ .name = "screenshot", .module = host_screenshot_mod },
+            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
+            .{ .name = "theme", .module = host_theme_mod },
+            .{ .name = "settings", .module = host_settings_mod },
+            .{ .name = "console_settings", .module = host_console_settings_mod },
+            .{ .name = "game_launch", .module = test_game_launch_mod },
+            .{ .name = "runner", .module = test_runner_mod },
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "log", .module = test_log_mod },
+            .{ .name = "recents", .module = host_recents_mod },
+        },
+    });
+    const host_coverflow_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/coverflow.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "art", .module = host_art_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+        },
+    });
+    const host_dar_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/dar.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const host_fast_scroll_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/fast_scroll.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const scheduler_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/scheduler.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "input", .module = host_input_mod },
+                .{ .name = "screen", .module = host_screen_mod },
+                .{ .name = "browse", .module = host_browse_mod },
+                .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
+                .{ .name = "dar", .module = host_dar_mod },
+                .{ .name = "fast_scroll", .module = host_fast_scroll_mod },
+            },
+        }),
+    });
+    const run_scheduler_tests = b.addRunArtifact(scheduler_tests);
+    run_scheduler_tests.step.name = "run scheduler_tests";
+    test_step.dependOn(&run_scheduler_tests.step);
+    const run_scheduler_tests_tls = b.step("run-scheduler_tests", "Run launcher scheduler host tests");
+    run_scheduler_tests_tls.dependOn(&run_scheduler_tests.step);
+    const host_footer_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/footer.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "theme", .module = host_theme_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
+            .{ .name = "widgets", .module = host_widgets_mod },
+        },
+    });
+    const host_render_frame_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/render_frame.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "ui", .module = host_ui_mod },
+            .{ .name = "art", .module = host_art_mod },
+            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
+            .{ .name = "art_worker", .module = host_art_worker_mod },
+        },
+    });
+    const renderer_test_imports = &[_]std.Build.Module.Import{
+        .{ .name = "device", .module = test_dev_mod },
+        .{ .name = "art", .module = host_art_mod },
+        .{ .name = "z2d", .module = host_z2d_mod },
+        .{ .name = "screen", .module = host_screen_mod },
+        .{ .name = "browse", .module = host_browse_mod },
+        .{ .name = "atlas", .module = host_atlas_mod },
+        .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
+        .{ .name = "widgets", .module = host_widgets_mod },
+        .{ .name = "render_frame", .module = host_render_frame_mod },
+        .{ .name = "marquee", .module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/marquee.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }) },
+        .{ .name = "coverflow", .module = host_coverflow_mod },
+        .{ .name = "footer", .module = host_footer_mod },
+        .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
+    };
+    const rom_renderer_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/screens/rom_browse/render.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = renderer_test_imports,
+        }),
+    });
+    const save_renderer_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/screens/save_browser/render.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = renderer_test_imports,
+        }),
+    });
+    const run_rom_renderer_tests = b.addRunArtifact(rom_renderer_tests);
+    const run_save_renderer_tests = b.addRunArtifact(save_renderer_tests);
+    run_rom_renderer_tests.step.name = "run rom_renderer_tests";
+    run_save_renderer_tests.step.name = "run save_renderer_tests";
+    test_step.dependOn(&run_rom_renderer_tests.step);
+    test_step.dependOn(&run_save_renderer_tests.step);
+    const run_renderer_tests_tls = b.step("run-renderer_tests", "Run launcher renderer host tests");
+    run_renderer_tests_tls.dependOn(&run_rom_renderer_tests.step);
+    run_renderer_tests_tls.dependOn(&run_save_renderer_tests.step);
+
     const run_msg = b.addSystemCommand(&.{ "sh", "-c", "echo 'argon is an ARM binary and cannot run on the host. Build with: zig build -Doptimize=ReleaseFast, then copy zig-out/bin/argon to the device (e.g. /mnt/SDCARD/argon) and launch it there.'; exit 1" });
     const run_step = b.step("run", "Explain how to copy the build to the device (cannot run on host)");
     run_step.dependOn(&run_msg.step);
@@ -1008,6 +1159,20 @@ pub fn build(b: *std.Build) void {
 
     art_worker_mod.addImport("screenshot_cache", screenshot_cache_mod);
 
+    const render_frame_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/render_frame.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "ui", .module = ui_mod },
+            .{ .name = "art", .module = art_mod },
+            .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
+            .{ .name = "art_worker", .module = art_worker_mod },
+        },
+    });
+    exe.root_module.addImport("render_frame", render_frame_mod);
+
     const screenshot_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/screenshot.zig"),
         .imports = &.{
@@ -1081,6 +1246,24 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("input_dispatch", dispatch_mod);
 
+    const scheduler_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/scheduler.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "input", .module = input_mod },
+            .{ .name = "screen", .module = screen_mod },
+            .{ .name = "browse", .module = browse_mod },
+            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "input_dispatch", .module = dispatch_mod },
+            .{ .name = "dar", .module = dar_mod },
+            .{ .name = "fast_scroll", .module = fast_scroll_mod },
+        },
+    });
+    exe.root_module.addImport("scheduler", scheduler_mod);
+
     const daemon_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/daemon.zig"),
         .target = target,
@@ -1151,6 +1334,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art", .module = art_mod },
 
             .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
+            .{ .name = "render_frame", .module = render_frame_mod },
         },
     });
     exe.root_module.addImport("render_mod", render_mod);

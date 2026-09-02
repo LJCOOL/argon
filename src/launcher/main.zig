@@ -24,6 +24,7 @@ const input_mod = @import("input");
 const marquee = @import("marquee");
 const dar = @import("dar");
 const fast_scroll = @import("fast_scroll");
+const scheduler = @import("scheduler");
 const screenshot = @import("screenshot");
 const game_launch = @import("game_launch");
 const input_dispatch = @import("input_dispatch");
@@ -35,6 +36,8 @@ const chrome = @import("chrome");
 const idle = @import("idle");
 const vol_brt = @import("vol_brt");
 const art_worker = @import("art_worker");
+
+const ScreenTag = @typeInfo(screen_mod.Screen).@"union".tag_type.?;
 
 fn identityHash(parts: []const []const u8) u64 {
     var hash: u64 = 14695981039346656037;
@@ -98,16 +101,11 @@ fn launcherOnKeyEvent(context: ?*anyopaque, event: input_mod.InputEvent) void {
 
     const is_up = event.code == device.config.KEY_UP;
     const is_down = event.code == device.config.KEY_DOWN;
-    if (event.value == 1 and (is_up or is_down)) {
+    if (event.value == input_mod.EV_KEY_DOWN and (is_up or is_down)) {
         const new_dir: dar.NavDir = if (is_down) .down else .up;
-        if (drain_context.ramp.held != null and drain_context.ramp.held != new_dir) {
-            drain_context.ramp.* = .{};
-        }
-        if (drain_context.ramp.held == null) {
-            drain_context.ramp.held = new_dir;
-            drain_context.ramp.hold_start_ns = screen_mod.getMonotonicNs();
-            drain_context.ramp.steps_fired = 0;
-        }
+        drain_context.ramp.held = new_dir;
+        drain_context.ramp.hold_start_ns = screen_mod.getMonotonicNs();
+        drain_context.ramp.steps_fired = 0;
     } else if (event.value == 0 and (is_up or is_down) and drain_context.ramp.held != null) {
         const released_dir: dar.NavDir = if (is_down) .down else .up;
         if (drain_context.ramp.held == released_dir) {
@@ -117,6 +115,423 @@ fn launcherOnKeyEvent(context: ?*anyopaque, event: input_mod.InputEvent) void {
     } else if (event.value == 1 and !is_up and !is_down) {
         drain_context.ramp.* = .{};
     }
+}
+
+fn isFastScrollScreen(screen: screen_mod.Screen) bool {
+    return switch (screen) {
+        .rom_browse, .save_browser => true,
+        else => false,
+    };
+}
+
+fn resetLauncherTransientState(context: *LauncherDrainContext) void {
+    context.ramp.* = .{};
+    context.fast.reset();
+    context.release_edge_pending.* = false;
+}
+
+fn restoreLauncherKeyState(context: *LauncherDrainContext, keys: input_mod.LauncherKeyState) void {
+    resetLauncherTransientState(context);
+    if (keys.key_up_held != keys.key_down_held) {
+        context.ramp.held = if (keys.key_down_held) .down else .up;
+        context.ramp.hold_start_ns = screen_mod.getMonotonicNs();
+        context.ramp.steps_fired = 0;
+    }
+}
+
+fn primeTransientState(ramp: *dar.RampState, fast: *fast_scroll.State, release_edge_pending: *bool) void {
+    ramp.* = .{ .held = .up, .hold_start_ns = 1, .steps_fired = 4 };
+    fast.enter(1, .up);
+    release_edge_pending.* = true;
+}
+
+fn testLauncherContext(screen: screen_mod.Screen) input_dispatch.Ctx {
+    return input_dispatch.Ctx.init(.{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{},
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .show_art = true,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = screen,
+    });
+}
+
+fn testLauncherSystem() argon_mod.System {
+    return .{
+        .tag = @constCast("GB"),
+        .name = @constCast("Game Boy"),
+        .core = @constCast("gambatte"),
+        .extensions = &.{},
+        .aspect_ratio = null,
+        .scale_mode = null,
+        .overlays_fit = &.{},
+        .overlays_integer = &.{},
+        .core_options = &.{},
+        .requires_bios = false,
+    };
+}
+
+fn testLauncherRoms(system: *const argon_mod.System) [2]browse.RomEntry {
+    return .{
+        .{ .display_name = @constCast("First ROM"), .file_path = @constCast("/roms/first.gb"), .system = system, .is_bundle = false },
+        .{ .display_name = @constCast("Second ROM"), .file_path = @constCast("/roms/second.gb"), .system = system, .is_bundle = false },
+    };
+}
+
+fn testLauncherDrainContext(ctx: *input_dispatch.Ctx, ramp: *dar.RampState, fast: *fast_scroll.State, release_edge_pending: *bool, idle_last_activity_ns: *i64) LauncherDrainContext {
+    return .{
+        .ctx = ctx,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = ramp,
+        .fast = fast,
+        .release_edge_pending = release_edge_pending,
+        .idle_last_activity_ns = idle_last_activity_ns,
+    };
+}
+
+fn assertTransientStateCleared(ramp: dar.RampState, fast: fast_scroll.State, release_edge_pending: bool) !void {
+    try std.testing.expect(ramp.held == null);
+    try std.testing.expectEqual(@as(u64, 0), ramp.steps_fired);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(!release_edge_pending);
+}
+
+test "navigation callback clears transient repeat state" {
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
+
+    primeTransientState(&ramp, &fast, &release_edge_pending);
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_MENU, .value = input_mod.EV_KEY_DOWN });
+    try assertTransientStateCleared(ramp, fast, release_edge_pending);
+}
+
+test "launch transition clears transient repeat state" {
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
+
+    primeTransientState(&ramp, &fast, &release_edge_pending);
+    applyLauncherIntent(&context, .{ .launch = undefined }, std.meta.activeTag(ctx.screen), false);
+    try assertTransientStateCleared(ramp, fast, release_edge_pending);
+}
+
+test "back callback clears transient repeat state" {
+    var ctx = testLauncherContext(.{ .system_settings = .{
+        .selected = 0,
+        .scroll = 0,
+        .caller = .{
+            .screen = .console_list,
+            .consoles = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &.{},
+            .current_pos = 0,
+            .target_pos = 0,
+            .animating = false,
+        },
+    } });
+    defer ctx.deinit();
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
+
+    primeTransientState(&ramp, &fast, &release_edge_pending);
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_B, .value = input_mod.EV_KEY_DOWN });
+    try assertTransientStateCleared(ramp, fast, release_edge_pending);
+}
+
+test "SYN_DROPPED callback clears repeat, fast, and release-edge state" {
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
+
+    primeTransientState(&ramp, &fast, &release_edge_pending);
+    _ = launcherOnInputLost(&context, .{});
+    try assertTransientStateCleared(ramp, fast, release_edge_pending);
+}
+
+test "resynchronization clears transient state and restores exactly one direction" {
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+
+    primeTransientState(&ramp, &fast, &release_edge_pending);
+    restoreLauncherKeyState(&context, .{ .menu_held = false, .key_up_held = false, .key_down_held = true });
+    try std.testing.expectEqual(dar.NavDir.down, ramp.held.?);
+    try std.testing.expectEqual(@as(u64, 0), ramp.steps_fired);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(!release_edge_pending);
+
+    restoreLauncherKeyState(&context, .{ .menu_held = false, .key_up_held = true, .key_down_held = true });
+    try std.testing.expect(ramp.held == null);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(!release_edge_pending);
+}
+
+test "launcher key tracking gives the newest direction ownership" {
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+
+    launcherOnKeyEvent(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
+    launcherOnKeyEvent(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = input_mod.EV_KEY_DOWN });
+    launcherOnKeyEvent(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = 0 });
+
+    try std.testing.expectEqual(dar.NavDir.down, ramp.held.?);
+
+    launcherOnKeyEvent(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = 0 });
+    try std.testing.expect(ramp.held == null);
+}
+
+test "launcher directional press restarts fixed repeat timing" {
+    var ramp: dar.RampState = .{ .held = .up, .hold_start_ns = 1, .steps_fired = 3 };
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+
+    launcherOnKeyEvent(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
+
+    try std.testing.expectEqual(@as(u64, 0), ramp.steps_fired);
+    try std.testing.expect(ramp.hold_start_ns > 1);
+    try std.testing.expectEqual(
+        ramp.hold_start_ns + dar.INITIAL_DELAY_NS,
+        dar.nextStepDeadlineNs(ramp.hold_start_ns, 0),
+    );
+}
+
+test "kernel repeat events do not take ownership of launcher repeats" {
+    var ramp: dar.RampState = .{ .held = .up, .hold_start_ns = 1, .steps_fired = 2 };
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+
+    launcherOnKeyEvent(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = 2 });
+
+    try std.testing.expectEqual(dar.NavDir.up, ramp.held.?);
+    try std.testing.expectEqual(@as(i64, 1), ramp.hold_start_ns);
+    try std.testing.expectEqual(@as(u64, 2), ramp.steps_fired);
+}
+
+test "fast mode applies only to coverflow screens" {
+    try std.testing.expect(isFastScrollScreen(.{ .rom_browse = undefined }));
+    try std.testing.expect(isFastScrollScreen(.{ .save_browser = undefined }));
+    try std.testing.expect(!isFastScrollScreen(.{ .console_list = undefined }));
+    try std.testing.expect(!isFastScrollScreen(.{ .system_settings = undefined }));
+    try std.testing.expect(!isFastScrollScreen(.{ .theme_browser = undefined }));
+}
+
+test "ROM navigation snaps active lerp and starts idle lerp" {
+    var system = testLauncherSystem();
+    var roms = testLauncherRoms(&system);
+    var ctx = testLauncherContext(.{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = &roms,
+        .selected = 1,
+        .scroll = 0,
+        .is_recents = false,
+    } });
+    defer ctx.deinit();
+    ctx.current_pos = 1.0;
+    ctx.target_pos = 1.0;
+    ctx.anim_t = 0.5;
+    ctx.animating = true;
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
+
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
+
+    try std.testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
+    try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
+    try std.testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
+    try std.testing.expect(!ctx.animating);
+    try std.testing.expect(fast.active);
+
+    ctx.animating = false;
+    fast.reset();
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = input_mod.EV_KEY_DOWN });
+
+    try std.testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.selected);
+    try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
+    try std.testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+    try std.testing.expect(ctx.animating);
+    try std.testing.expect(!fast.active);
+}
+
+test "save navigation snaps active lerp and starts idle lerp" {
+    var system = testLauncherSystem();
+    var roms = testLauncherRoms(&system);
+    var slots = [_]screen_mod.SlotEntry{
+        .{ .slot_number = 1, .is_occupied = true },
+        .{ .slot_number = 2, .is_occupied = false },
+    };
+    var ctx = testLauncherContext(.{ .save_browser = .{
+        .caller = .{
+            .screen = .rom_browse,
+            .consoles = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .current_pos = 0,
+            .target_pos = 0,
+            .animating = false,
+        },
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = &slots,
+    } });
+    defer ctx.deinit();
+    ctx.current_pos = 1.0;
+    ctx.target_pos = 1.0;
+    ctx.anim_t = 0.5;
+    ctx.animating = true;
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
+
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
+
+    try std.testing.expectEqual(@as(usize, 0), ctx.screen.save_browser.selected_slot);
+    try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
+    try std.testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
+    try std.testing.expect(!ctx.animating);
+    try std.testing.expect(fast.active);
+    try std.testing.expectEqual(fast_scroll.Direction.up, fast.direction.?);
+
+    ctx.animating = false;
+    fast.reset();
+    launcherOnDispatch(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = input_mod.EV_KEY_DOWN });
+
+    try std.testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
+    try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
+    try std.testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+    try std.testing.expect(ctx.animating);
+    try std.testing.expect(!fast.active);
+}
+
+test "quiet settling is exact, one-shot, and reset clears lifecycle state" {
+    var fast = fast_scroll.State{};
+    fast.enter(1_000, .down);
+
+    try std.testing.expect(!fast.settle(200_000_999));
+    try std.testing.expect(fast.settle(200_001_000));
+    try std.testing.expect(!fast.settle(200_002_000));
+
+    var ramp: dar.RampState = .{ .held = .down, .hold_start_ns = 1, .steps_fired = 3 };
+    var release_edge_pending = true;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = undefined,
+    };
+    resetLauncherTransientState(&context);
+
+    try std.testing.expect(ramp.held == null);
+    try std.testing.expectEqual(@as(u64, 0), ramp.steps_fired);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(!release_edge_pending);
+}
+
+test "rapid navigation preserves fast mode while normal transitions reset it" {
+    var system = testLauncherSystem();
+    var roms = testLauncherRoms(&system);
+    var ctx = testLauncherContext(.{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = &roms,
+        .selected = 0,
+        .scroll = 0,
+        .is_recents = false,
+    } });
+    defer ctx.deinit();
+    var ramp: dar.RampState = .{};
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = testLauncherDrainContext(&ctx, &ramp, &fast, &release_edge_pending, &idle_last_activity_ns);
+
+    fast.enter(1_000, .down);
+    applyLauncherIntent(&context, .{ .navigate = ctx.screen }, .rom_browse, true);
+    try std.testing.expect(fast.active);
+
+    applyLauncherIntent(&context, .{ .navigate = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } } }, .rom_browse, false);
+    try std.testing.expect(!fast.active);
+    try std.testing.expect(ramp.held == null);
 }
 
 fn launcherOnBrightness(context: ?*anyopaque, delta: i32) void {
@@ -131,24 +546,32 @@ fn launcherOnVolume(context: ?*anyopaque, delta: i32) void {
 
 fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
     const drain_context = launcherDrainContext(context);
+    const screen_before = std.meta.activeTag(drain_context.ctx.screen);
     const is_directional = event.code == device.config.KEY_UP or event.code == device.config.KEY_DOWN;
-    if (event.value == input_mod.EV_KEY_DOWN and is_directional and
-        (drain_context.fast.active or drain_context.ctx.animating))
-    {
+    const rapid_navigation = event.value == input_mod.EV_KEY_DOWN and is_directional and
+        isFastScrollScreen(drain_context.ctx.screen) and
+        (drain_context.fast.active or drain_context.ctx.animating);
+    if (rapid_navigation) {
         const direction: fast_scroll.Direction = if (event.code == device.config.KEY_DOWN) .down else .up;
         drain_context.fast.enter(screen_mod.getMonotonicNs(), direction);
         drain_context.ctx.bg_pixels = null;
     }
     drain_context.ctx.banner_msg = null;
     const intent = input_dispatch.dispatch(drain_context.ctx, event, drain_context.bg_pixels_buf);
-    input_dispatch.applyIntent(drain_context.ctx, intent);
-    if (intent != null and (intent.? == .navigate or intent.? == .launch)) {
-        drain_context.fast.reset();
-    }
+    applyLauncherIntent(drain_context, intent, screen_before, rapid_navigation);
     if (intent) |i| {
         if (i == .launch) {
             drain_context.idle_last_activity_ns.* = screen_mod.getMonotonicNs();
         }
+    }
+}
+
+fn applyLauncherIntent(context: *LauncherDrainContext, intent: ?input_dispatch.Intent, screen_before: ScreenTag, rapid_navigation: bool) void {
+    input_dispatch.applyIntent(context.ctx, intent);
+    if (!rapid_navigation and ((intent != null and (intent.? == .navigate or intent.? == .launch)) or
+        std.meta.activeTag(context.ctx.screen) != screen_before))
+    {
+        resetLauncherTransientState(context);
     }
 }
 
@@ -165,29 +588,20 @@ fn syncLauncherKeyState(drain_context: *LauncherDrainContext) input_mod.Launcher
                 device.config.KEY_UP,
                 device.config.KEY_DOWN,
             );
-            drain_context.ramp.* = .{};
-            drain_context.fast.reset();
-            if (keys.key_up_held != keys.key_down_held) {
-                drain_context.ramp.held = if (keys.key_down_held) .down else .up;
-                drain_context.ramp.hold_start_ns = screen_mod.getMonotonicNs();
-                drain_context.ramp.steps_fired = 0;
-            }
-            drain_context.release_edge_pending.* = false;
+            restoreLauncherKeyState(drain_context, keys);
             return .{ .menu_held = keys.menu_held };
         }
         const err: linux.E = @enumFromInt(-ioctl_signed);
         if (err != linux.E.INTR) break;
     }
-    drain_context.ramp.* = .{};
-    drain_context.fast.reset();
+    resetLauncherTransientState(drain_context);
     drain_context.release_edge_pending.* = false;
     return .{};
 }
 
 fn launcherOnInputLost(context: ?*anyopaque, state: input_mod.LauncherEventState) input_mod.LauncherEventState {
     const drain_context = launcherDrainContext(context);
-    drain_context.ramp.* = .{};
-    drain_context.fast.reset();
+    resetLauncherTransientState(drain_context);
     drain_context.ctx.bg_pixels = null;
     drain_context.ctx.last_ss_idx = std.math.maxInt(usize);
     drain_context.release_edge_pending.* = false;
@@ -861,7 +1275,7 @@ pub fn main(init: std.process.Init) !void {
             .r = @truncate(ctx.theme.background >> 16),
             .a = @truncate(ctx.theme.background >> 24),
         };
-        if (ctx.bg_pixels) |px| {
+        if (!fast.active and ctx.bg_pixels) |px| {
             @memcpy(sfc.image_surface_argb.buf, px);
         } else {
             @memset(sfc.image_surface_argb.buf, @bitCast(bg_argb));
@@ -1060,25 +1474,15 @@ pub fn main(init: std.process.Init) !void {
             },
         }
 
-        if (ramp.held) |held_dir| {
-            const now = screen_mod.getMonotonicNs();
-            if (now >= dar.nextStepDeadlineNs(ramp.hold_start_ns, ramp.steps_fired)) {
-                ramp.steps_fired += 1;
-                idle_last_activity_ns = now;
-                ctx.banner_msg = null;
-                fast.enter(now, if (held_dir == .down) .down else .up);
-                ctx.bg_pixels = null;
-                const ev = input_mod.InputEvent{
-                    .time_sec = 0,
-                    .time_usec = 0,
-                    .type = input_mod.EV_KEY,
-                    .code = if (held_dir == .down) device.config.KEY_DOWN else device.config.KEY_UP,
-                    .value = input_mod.EV_KEY_DOWN,
-                };
-                const intent = input_dispatch.dispatch(&ctx, ev, bg_pixels_buf);
-                input_dispatch.applyIntent(&ctx, intent);
-            }
-        }
+        _ = scheduler.dispatchDueRepeats(
+            &ctx,
+            &ramp,
+            &fast,
+            &idle_last_activity_ns,
+            screen_mod.getMonotonicNs(),
+            &launcher_drain_context,
+            launcherOnDispatch,
+        );
 
         if (ctx.animating) {
             if (ctx.anim_t >= 1.0) {

@@ -2,11 +2,13 @@
 
 const std = @import("std");
 const device = @import("device");
+const z2d = @import("z2d");
 const screen_mod = @import("screen");
+const screenshot_cache_mod = @import("screenshot_cache");
 const atlas = @import("atlas");
 const ctx_mod = @import("input_dispatch");
 const widgets = @import("widgets");
-const frame_mod = @import("../../render_frame.zig");
+const frame_mod = @import("render_frame");
 const coverflow_mod = @import("coverflow");
 const footer = @import("footer");
 
@@ -18,6 +20,120 @@ fn frameSsPixels(slot_idx: usize) ?[]const u8 {
     const f = &frame_mod.frame;
     if (!f.ss_snap.callerMatches(f.ss_caller_tag, f.ss_caller_stem)) return null;
     return f.ss_snap.getPixels(slot_idx);
+}
+
+test "save browser render draws valid coverflow cards during fast mode" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+
+    var cache = screenshot_cache_mod.ScreenshotCache.init(allocator);
+    defer cache.deinit();
+    cache.setCaller("GB", "first");
+    const pixels = try allocator.alloc(u8, 412 * 307 * 4);
+    @memset(pixels, 0xff);
+    @field(cache, "entries")[0] = .{ .slot_index = 0, .pixels = pixels, .width = 412, .height = 307, .loaded = true };
+
+    var slots = [_]screen_mod.SlotEntry{.{ .slot_number = 1, .is_occupied = true }};
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{},
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .show_art = true,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .save_browser = .{
+            .caller = undefined,
+            .selected_slot = 0,
+            .scroll = 0,
+            .slots = &slots,
+        } },
+    });
+    defer ctx.deinit();
+
+    frame_mod.frame = undefined;
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.ss_snap = &cache;
+    frame_mod.frame.ss_snap_valid = true;
+    frame_mod.frame.ss_caller_tag = "GB";
+    frame_mod.frame.ss_caller_stem = "first";
+    frame_mod.frame.fast_mode = true;
+    frame_mod.frame.ss_snapshot_identity = .{};
+    frame_mod.frame.ss_identity = .{ .request_id = 2 };
+
+    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+    try render(&ctx, &ctx.screen.save_browser);
+
+    try std.testing.expect(surface.image_surface_argb.buf[200 * 752 + 100].r != 0);
+
+    frame_mod.frame.fast_mode = false;
+    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+    try render(&ctx, &ctx.screen.save_browser);
+    try std.testing.expectEqual(@as(u8, 0), surface.image_surface_argb.buf[200 * 752 + 100].r);
+}
+
+test "save browser render rejects invalid and caller-mismatched snapshots" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    var cache = screenshot_cache_mod.ScreenshotCache.init(allocator);
+    defer cache.deinit();
+    cache.setCaller("GB", "first");
+    const pixels = try allocator.alloc(u8, 412 * 307 * 4);
+    @memset(pixels, 0xff);
+    @field(cache, "entries")[0] = .{ .slot_index = 0, .pixels = pixels, .width = 412, .height = 307, .loaded = true };
+    var slots = [_]screen_mod.SlotEntry{.{ .slot_number = 1, .is_occupied = true }};
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{},
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .show_art = true,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .save_browser = .{ .caller = undefined, .selected_slot = 0, .scroll = 0, .slots = &slots } },
+    });
+    defer ctx.deinit();
+    frame_mod.frame = undefined;
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.ss_snap = &cache;
+    frame_mod.frame.ss_caller_tag = "GB";
+    frame_mod.frame.ss_caller_stem = "first";
+    frame_mod.frame.fast_mode = true;
+    frame_mod.frame.ss_snapshot_identity = .{};
+    frame_mod.frame.ss_identity = .{};
+
+    frame_mod.frame.ss_snap_valid = false;
+    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+    try render(&ctx, &ctx.screen.save_browser);
+    try std.testing.expectEqual(@as(u8, 0), surface.image_surface_argb.buf[200 * 752 + 100].r);
+
+    frame_mod.frame.ss_snap_valid = true;
+    cache.setCaller("GBA", "other");
+    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+    try render(&ctx, &ctx.screen.save_browser);
+    try std.testing.expectEqual(@as(u8, 0), surface.image_surface_argb.buf[200 * 752 + 100].r);
 }
 
 /// Consumes save-browser payload, draws visible slots through caller-owned launcher frame, and renders previews only when snapshot data is valid.
@@ -50,14 +166,8 @@ pub fn render(ctx: *Ctx, payload: *SaveBrowserState) !void {
         atlas.drawText(sb_atl, f.pixels, f.screen_width, sb_status, @floatCast(LEFT_PANEL_W - status_w - frame_mod.BAR_MARGIN_X - frame_mod.BAR_RADIUS), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg);
     }
 
-    if (!f.fast_mode and f.ss_snap_valid and f.ss_snapshot_identity.eql(f.ss_identity)) {
-        coverflow_mod.renderSaveBrowserCoverflow(
-            f.sfc,
-            state.slots,
-            ctx.current_pos,
-            state.selected_slot,
-            frameSsPixels,
-        );
+    if (f.ss_snap_valid and (f.fast_mode or f.ss_snapshot_identity.eql(f.ss_identity))) {
+        coverflow_mod.renderSaveBrowserCoverflow(f.sfc, state.slots, ctx.current_pos, state.selected_slot, frameSsPixels);
     }
 }
 
