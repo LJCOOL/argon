@@ -34,6 +34,7 @@ test "stepsFired: fixed initial delay and repeat period boundaries" {
     try std.testing.expectEqual(@as(u64, 1), stepsFired(0, 400_000_000));
     try std.testing.expectEqual(@as(u64, 2), stepsFired(0, 480_000_000));
     try std.testing.expectEqual(@as(u64, 12), stepsFired(0, 1_280_000_000));
+    try std.testing.expectEqual(@as(u64, 11), stepsFired(0, 1_200_000_000));
 }
 
 test "nextStepDeadlineNs: fixed-rate deadlines" {

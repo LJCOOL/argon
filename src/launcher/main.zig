@@ -351,6 +351,36 @@ test "launcher directional press restarts fixed repeat timing" {
     );
 }
 
+test "kernel repeat events do not take ownership of launcher repeats" {
+    var ramp: dar.RampState = .{ .held = .up, .hold_start_ns = 1, .steps_fired = 2 };
+    var fast = fast_scroll.State{};
+    var release_edge_pending = false;
+    var idle_last_activity_ns: i64 = 0;
+    var context = LauncherDrainContext{
+        .ctx = undefined,
+        .bg_pixels_buf = undefined,
+        .in_fd = 0,
+        .ramp = &ramp,
+        .fast = &fast,
+        .release_edge_pending = &release_edge_pending,
+        .idle_last_activity_ns = &idle_last_activity_ns,
+    };
+
+    launcherOnKeyEvent(&context, .{ .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = 2 });
+
+    try std.testing.expectEqual(dar.NavDir.up, ramp.held.?);
+    try std.testing.expectEqual(@as(i64, 1), ramp.hold_start_ns);
+    try std.testing.expectEqual(@as(u64, 2), ramp.steps_fired);
+}
+
+test "fast mode applies only to coverflow screens" {
+    try std.testing.expect(isFastScrollScreen(.{ .rom_browse = undefined }));
+    try std.testing.expect(isFastScrollScreen(.{ .save_browser = undefined }));
+    try std.testing.expect(!isFastScrollScreen(.{ .console_list = undefined }));
+    try std.testing.expect(!isFastScrollScreen(.{ .system_settings = undefined }));
+    try std.testing.expect(!isFastScrollScreen(.{ .theme_browser = undefined }));
+}
+
 test "ROM navigation snaps active lerp and starts idle lerp" {
     var system = testLauncherSystem();
     var roms = testLauncherRoms(&system);
