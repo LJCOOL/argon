@@ -43,6 +43,33 @@ pub fn withAlpha(color: z2d.pixel.ARGB, alpha: u8) z2d.pixel.ARGB {
     };
 }
 
+fn relativeLuminance(color: u32) f64 {
+    const red = @as(f64, @floatFromInt(@as(u8, @truncate(color >> 16)))) / 255.0;
+    const green = @as(f64, @floatFromInt(@as(u8, @truncate(color >> 8)))) / 255.0;
+    const blue = @as(f64, @floatFromInt(@as(u8, @truncate(color)))) / 255.0;
+
+    const linearRed = if (red <= 0.03928) red / 12.92 else std.math.pow(f64, (red + 0.055) / 1.055, 2.4);
+    const linearGreen = if (green <= 0.03928) green / 12.92 else std.math.pow(f64, (green + 0.055) / 1.055, 2.4);
+    const linearBlue = if (blue <= 0.03928) blue / 12.92 else std.math.pow(f64, (blue + 0.055) / 1.055, 2.4);
+
+    return 0.2126 * linearRed + 0.7152 * linearGreen + 0.0722 * linearBlue;
+}
+
+/// Computes WCAG contrast ratio between packed ARGB colors; alpha is ignored.
+pub fn contrastRatio(foreground: u32, background: u32) f64 {
+    const foreground_luminance = relativeLuminance(foreground);
+    const background_luminance = relativeLuminance(background);
+    const lighter = @max(foreground_luminance, background_luminance);
+    const darker = @min(foreground_luminance, background_luminance);
+    return (lighter + 0.05) / (darker + 0.05);
+}
+
+/// Chooses the candidate with higher contrast against an accent-filled control.
+pub fn accentTextColour(accent: u32, background: u32, foreground: u32) u32 {
+    if (contrastRatio(background, accent) > contrastRatio(foreground, accent)) return background;
+    return foreground;
+}
+
 fn validNumber(value: f64) bool {
     return std.math.isFinite(value) and value >= 0.0;
 }
