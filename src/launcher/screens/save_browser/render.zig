@@ -70,15 +70,20 @@ test "save browser render draws valid coverflow cards during fast mode" {
     frame_mod.frame.ss_caller_stem = "first";
     frame_mod.frame.fast_mode = true;
     frame_mod.frame.ss_snapshot_identity = .{};
-    frame_mod.frame.ss_identity = .{};
+    frame_mod.frame.ss_identity = .{ .request_id = 2 };
 
     @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
     try render(&ctx, &ctx.screen.save_browser);
 
     try std.testing.expect(surface.image_surface_argb.buf[200 * 752 + 100].r != 0);
+
+    frame_mod.frame.fast_mode = false;
+    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+    try render(&ctx, &ctx.screen.save_browser);
+    try std.testing.expectEqual(@as(u8, 0), surface.image_surface_argb.buf[200 * 752 + 100].r);
 }
 
-test "save browser render suppresses invalid and mismatched coverflow snapshots" {
+test "save browser render rejects invalid and caller-mismatched snapshots" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -125,7 +130,7 @@ test "save browser render suppresses invalid and mismatched coverflow snapshots"
     try std.testing.expectEqual(@as(u8, 0), surface.image_surface_argb.buf[200 * 752 + 100].r);
 
     frame_mod.frame.ss_snap_valid = true;
-    frame_mod.frame.ss_identity.selected_slot = 1;
+    cache.setCaller("GBA", "other");
     @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
     try render(&ctx, &ctx.screen.save_browser);
     try std.testing.expectEqual(@as(u8, 0), surface.image_surface_argb.buf[200 * 752 + 100].r);
@@ -161,7 +166,7 @@ pub fn render(ctx: *Ctx, payload: *SaveBrowserState) !void {
         atlas.drawText(sb_atl, f.pixels, f.screen_width, sb_status, @floatCast(LEFT_PANEL_W - status_w - frame_mod.BAR_MARGIN_X - frame_mod.BAR_RADIUS), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg);
     }
 
-    if (f.ss_snap_valid and f.ss_snapshot_identity.eql(f.ss_identity)) {
+    if (f.ss_snap_valid and (f.fast_mode or f.ss_snapshot_identity.eql(f.ss_identity))) {
         coverflow_mod.renderSaveBrowserCoverflow(f.sfc, state.slots, ctx.current_pos, state.selected_slot, frameSsPixels);
     }
 }

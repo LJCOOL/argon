@@ -24,6 +24,7 @@ const input_mod = @import("input");
 const marquee = @import("marquee");
 const dar = @import("dar");
 const fast_scroll = @import("fast_scroll");
+const scheduler = @import("scheduler");
 const screenshot = @import("screenshot");
 const game_launch = @import("game_launch");
 const input_dispatch = @import("input_dispatch");
@@ -1473,26 +1474,15 @@ pub fn main(init: std.process.Init) !void {
             },
         }
 
-        if (ramp.held) |held_dir| {
-            const now = screen_mod.getMonotonicNs();
-            while (ramp.held != null and now >= dar.nextStepDeadlineNs(ramp.hold_start_ns, ramp.steps_fired)) {
-                ramp.steps_fired += 1;
-                idle_last_activity_ns = now;
-                ctx.banner_msg = null;
-                if (isFastScrollScreen(ctx.screen)) {
-                    fast.enter(now, if (held_dir == .down) .down else .up);
-                    ctx.bg_pixels = null;
-                }
-                const ev = input_mod.InputEvent{
-                    .time_sec = 0,
-                    .time_usec = 0,
-                    .type = input_mod.EV_KEY,
-                    .code = if (held_dir == .down) device.config.KEY_DOWN else device.config.KEY_UP,
-                    .value = input_mod.EV_KEY_DOWN,
-                };
-                launcherOnDispatch(&launcher_drain_context, ev);
-            }
-        }
+        _ = scheduler.dispatchDueRepeats(
+            &ctx,
+            &ramp,
+            &fast,
+            &idle_last_activity_ns,
+            screen_mod.getMonotonicNs(),
+            &launcher_drain_context,
+            launcherOnDispatch,
+        );
 
         if (ctx.animating) {
             if (ctx.anim_t >= 1.0) {

@@ -958,6 +958,38 @@ pub fn build(b: *std.Build) void {
             .{ .name = "z2d", .module = host_z2d_mod },
         },
     });
+    const host_dar_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/dar.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const host_fast_scroll_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/fast_scroll.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const scheduler_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/scheduler.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "input", .module = host_input_mod },
+                .{ .name = "screen", .module = host_screen_mod },
+                .{ .name = "browse", .module = host_browse_mod },
+                .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
+                .{ .name = "dar", .module = host_dar_mod },
+                .{ .name = "fast_scroll", .module = host_fast_scroll_mod },
+            },
+        }),
+    });
+    const run_scheduler_tests = b.addRunArtifact(scheduler_tests);
+    run_scheduler_tests.step.name = "run scheduler_tests";
+    test_step.dependOn(&run_scheduler_tests.step);
+    const run_scheduler_tests_tls = b.step("run-scheduler_tests", "Run launcher scheduler host tests");
+    run_scheduler_tests_tls.dependOn(&run_scheduler_tests.step);
     const host_footer_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/footer.zig"),
         .target = b.graph.host,
@@ -984,6 +1016,7 @@ pub fn build(b: *std.Build) void {
     });
     const renderer_test_imports = &[_]std.Build.Module.Import{
         .{ .name = "device", .module = test_dev_mod },
+        .{ .name = "art", .module = host_art_mod },
         .{ .name = "z2d", .module = host_z2d_mod },
         .{ .name = "screen", .module = host_screen_mod },
         .{ .name = "browse", .module = host_browse_mod },
@@ -1212,6 +1245,24 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe.root_module.addImport("input_dispatch", dispatch_mod);
+
+    const scheduler_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/scheduler.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "input", .module = input_mod },
+            .{ .name = "screen", .module = screen_mod },
+            .{ .name = "browse", .module = browse_mod },
+            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "input_dispatch", .module = dispatch_mod },
+            .{ .name = "dar", .module = dar_mod },
+            .{ .name = "fast_scroll", .module = fast_scroll_mod },
+        },
+    });
+    exe.root_module.addImport("scheduler", scheduler_mod);
 
     const daemon_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/daemon.zig"),
