@@ -33,6 +33,9 @@ pub var next_banner: ?[]const u8 = null;
 /// Next scripted marker result.
 pub var next_validated: ?ValidatedMarker = null;
 
+/// Captures the latest theme accent passed through the launch seam.
+pub var last_theme_accent: ?u32 = null;
+
 /// Returns queued marker slices backed by caller buffers; rejects absent or oversized values.
 pub fn readValidatedMarker(_: []const @import("argon").System, tag_buf: []u8, rom_buf: []u8) ?ValidatedMarker {
     const marker = next_validated orelse return null;
@@ -50,6 +53,7 @@ pub fn launchGame(
     in_fd_int: i32,
     theme_bg: u32,
     theme_fg: u32,
+    theme_accent: u32,
     bg_pixels: *?[]@import("z2d").pixel.ARGB,
     bg_pixels_buf: []@import("z2d").pixel.ARGB,
     banner_out: *?[]const u8,
@@ -61,6 +65,7 @@ pub fn launchGame(
     _ = in_fd_int;
     _ = theme_bg;
     _ = theme_fg;
+    last_theme_accent = theme_accent;
     _ = bg_pixels;
     _ = bg_pixels_buf;
     _ = spec;

@@ -17,6 +17,7 @@ var previous_buttons: u32 = 0;
 var system_tag: []const u8 = undefined;
 var theme_background: u32 = 0xff12101a;
 var theme_foreground: u32 = 0xff9d7fe8;
+var theme_accent: u32 = 0xff9d7fe8;
 
 fn monotonicNs() u64 {
     var ts: linux.timespec = undefined;
@@ -25,10 +26,24 @@ fn monotonicNs() u64 {
 }
 
 /// Applies theme colors to settings card.
-pub fn setTheme(background: u32, foreground: u32) void {
+pub fn setTheme(background: u32, foreground: u32, accent: u32) void {
     theme_background = background;
     theme_foreground = foreground;
-    video.setOsdThemeColours(theme_background, theme_foreground);
+    theme_accent = accent;
+    video.setOsdThemeColours(theme_background, theme_foreground, theme_accent);
+}
+
+test "settings card stores all theme colours" {
+    const old_background = theme_background;
+    const old_foreground = theme_foreground;
+    const old_accent = theme_accent;
+    defer setTheme(old_background, old_foreground, old_accent);
+
+    setTheme(0xff101010, 0xfff0f0f0, 0xffe94560);
+
+    try std.testing.expectEqual(@as(u32, 0xff101010), theme_background);
+    try std.testing.expectEqual(@as(u32, 0xfff0f0f0), theme_foreground);
+    try std.testing.expectEqual(@as(u32, 0xffe94560), theme_accent);
 }
 
 fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {

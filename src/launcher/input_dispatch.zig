@@ -644,6 +644,7 @@ test "rom_browse: KEY_A emits Launch after stubbed launch" {
     const systems = [_]argon_mod.System{system};
     var ctx = testCtx(&systems);
     defer ctx.deinit();
+    ctx.theme.accent = 0xffe94560;
     const roms = try makeRoms(allocator, &systems[0], &.{ "Sonic.gb", "Zelda.gb" });
     defer browse.freeRomList(allocator, roms);
     ctx.screen = .{ .rom_browse = .{
@@ -656,6 +657,7 @@ test "rom_browse: KEY_A emits Launch after stubbed launch" {
         .is_recents = false,
     } };
     test_game_launch.next_banner = null;
+    test_game_launch.last_theme_accent = null;
 
     var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), &bg_pixels_buf) orelse return error.ExpectedIntent;
@@ -664,8 +666,47 @@ test "rom_browse: KEY_A emits Launch after stubbed launch" {
     try testing.expectEqual(@as(bool, true), intent.launch.autoload);
 
     try testing.expectEqual(&ctx.screen.rom_browse.roms[1], intent.launch.entry);
+    try testing.expectEqual(@as(?u32, 0xffe94560), test_game_launch.last_theme_accent);
 
     try testing.expect(ctx.banner_msg == null);
+}
+
+test "save_browser: resume launch transfers theme accent" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    ctx.theme.accent = 0xffe94560;
+    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
+    const slots = try makeSlots(allocator);
+    slots[0].is_occupied = true;
+    ctx.screen = .{ .save_browser = .{
+        .caller = .{
+            .screen = .rom_browse,
+            .consoles = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = roms,
+            .current_pos = 0.0,
+            .target_pos = 0.0,
+            .animating = false,
+        },
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = slots,
+    } };
+    defer browse.freeRomList(allocator, roms);
+    test_game_launch.next_banner = null;
+    test_game_launch.last_theme_accent = null;
+
+    var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y), &bg_pixels_buf) orelse return error.ExpectedIntent;
+
+    try testing.expect(intent == .launch);
+    try testing.expectEqual(@as(?u32, 0xffe94560), test_game_launch.last_theme_accent);
 }
 
 test "rom_browse: flat tagged root entries launch directly" {

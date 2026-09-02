@@ -102,6 +102,8 @@ pub const GameParams = struct {
 
     theme_foreground: u32,
 
+    theme_accent: u32,
+
     io: std.Io,
 
     manual_load_path: ?[:0]const u8 = null,
@@ -174,7 +176,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
 
     argonrun_log.open(device.logs_path ++ "/argon.log");
 
-    settings_card.setTheme(params.theme_background, params.theme_foreground);
+    settings_card.setTheme(params.theme_background, params.theme_foreground, params.theme_accent);
 
     if (params.requires_bios) checkBiosDir(params.bios_dir);
 

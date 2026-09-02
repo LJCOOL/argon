@@ -966,7 +966,7 @@ pub fn main(init: std.process.Init) !void {
 
     var did_resume = false;
     if (resume_marker) |marker| {
-        if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, &ctx.bg_pixels, bg_pixels_buf, &ctx.banner_msg, .{ .from_marker = marker })) |v| {
+        if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.bg_pixels, bg_pixels_buf, &ctx.banner_msg, .{ .from_marker = marker })) |v| {
             did_resume = true;
             resume_tag_len = v.tag.len;
             resume_rom_len = v.rom.len;

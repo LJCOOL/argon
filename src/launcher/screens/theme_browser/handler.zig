@@ -15,11 +15,7 @@ const Intent = ctx_mod.Intent;
 const ThemeBrowserState = @FieldType(screen_mod.Screen, "theme_browser");
 
 fn invalidateThemedOsdTiles() void {
-    osd.card_tile_ready = false;
-    osd.ff_badge_tile_ready = false;
-    osd.strip_tile_ready = false;
-    osd.hints_card_tile_ready = false;
-    osd.settings_card_tile_ready = false;
+    osd.invalidateThemeTiles();
 }
 
 /// Previews themes; A persists; B restores.

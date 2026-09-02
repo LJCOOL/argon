@@ -925,7 +925,7 @@ pub fn videoRefreshCallback(
     if (ff.ff_active) {
         const glyph = ff.ffBadgeGlyph(ff.ff_mode);
         if (!osd.ff_badge_tile_ready or !std.mem.eql(u8, glyph, osd.ff_badge_last_glyph)) {
-            osd.renderFfBadgeTile(framebuffer.g_io, framebuffer.g_allocator, glyph, framebuffer.g_osd_bg, framebuffer.g_osd_fg);
+            osd.renderFfBadgeTile(framebuffer.g_io, framebuffer.g_allocator, glyph, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
         compositeCardTileBgra(composite_buf, &osd.ff_badge_tile, osd.FF_BADGE_W, osd.BADGE_H, FF_BADGE_X, FF_BADGE_Y);
     }
@@ -1028,9 +1028,47 @@ pub fn dismissIdleWarning() void {
 
 
 /// Updates OSD colors using packed values.
-pub fn setOsdThemeColours(bg: u32, fg: u32) void {
+pub fn setOsdThemeColours(bg: u32, fg: u32, accent: u32) void {
+    const changed = framebuffer.g_osd_bg != bg or framebuffer.g_osd_fg != fg or framebuffer.g_osd_accent != accent;
     framebuffer.g_osd_bg = bg;
     framebuffer.g_osd_fg = fg;
+    framebuffer.g_osd_accent = accent;
+    if (changed) osd.invalidateThemeTiles();
+}
+
+test "OSD theme update stores accent and invalidates changed tile colours" {
+    const old_bg = framebuffer.g_osd_bg;
+    const old_fg = framebuffer.g_osd_fg;
+    const old_accent = framebuffer.g_osd_accent;
+    const old_card_ready = osd.card_tile_ready;
+    const old_ff_ready = osd.ff_badge_tile_ready;
+    const old_hints_ready = osd.hints_card_tile_ready;
+    const old_settings_ready = osd.settings_card_tile_ready;
+    const old_strip_ready = osd.strip_tile_ready;
+    defer {
+        framebuffer.g_osd_bg = old_bg;
+        framebuffer.g_osd_fg = old_fg;
+        framebuffer.g_osd_accent = old_accent;
+        osd.card_tile_ready = old_card_ready;
+        osd.ff_badge_tile_ready = old_ff_ready;
+        osd.hints_card_tile_ready = old_hints_ready;
+        osd.settings_card_tile_ready = old_settings_ready;
+        osd.strip_tile_ready = old_strip_ready;
+    }
+
+    osd.card_tile_ready = true;
+    osd.ff_badge_tile_ready = true;
+    osd.hints_card_tile_ready = true;
+    osd.settings_card_tile_ready = true;
+    osd.strip_tile_ready = true;
+    setOsdThemeColours(0xff101010, 0xfff0f0f0, 0xffe94560);
+
+    try std.testing.expectEqual(@as(u32, 0xffe94560), framebuffer.g_osd_accent);
+    try std.testing.expect(!osd.card_tile_ready);
+    try std.testing.expect(!osd.ff_badge_tile_ready);
+    try std.testing.expect(!osd.hints_card_tile_ready);
+    try std.testing.expect(!osd.settings_card_tile_ready);
+    try std.testing.expect(!osd.strip_tile_ready);
 }
 
 
@@ -1100,7 +1138,7 @@ fn compositeStripOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_w: u
 
             const ct = osd.getActiveCardType();
             const level = if (ct == .disc) osd.disc_num_cache else osd.osd_level_cache;
-            osd.renderStripTile(framebuffer.g_io, framebuffer.g_allocator, ct, level, framebuffer.g_osd_bg, framebuffer.g_osd_fg);
+            osd.renderStripTile(framebuffer.g_io, framebuffer.g_allocator, ct, level, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
         const animated_y = osd.getAnimatedStripY(osd.anim_t, osd.anim_state != .dismissing);
         if (animated_y < device.config.screen_height) {
@@ -1158,7 +1196,7 @@ fn compositeHintsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_
     if (osd.active_osd == .hints) {
 
         if (!osd.hints_card_tile_ready) {
-            osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .hints, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg);
+            osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .hints, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
         const animated_y = osd.getAnimatedHintsCardY(osd.anim_t, osd.anim_state != .dismissing);
         compositeCardTileBgra(buf, &osd.hints_card_tile, osd.HINTS_CARD_TILE_W, osd.HINTS_CARD_TILE_H, CARD_X_LOGICAL, animated_y);
@@ -1173,7 +1211,7 @@ fn compositeSettingsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, sa
     if (osd.active_osd == .settings) {
 
         if (!osd.settings_card_tile_ready) {
-            osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .settings, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg);
+            osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .settings, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
         const animated_y = osd.getAnimatedSettingsCardY(osd.anim_t, osd.anim_state != .dismissing);
         compositeCardTileBgra(buf, &osd.settings_card_tile, osd.SETTINGS_CARD_TILE_W, osd.SETTINGS_CARD_TILE_H, CARD_X_LOGICAL, animated_y);
@@ -1289,7 +1327,7 @@ pub fn compositeAndSubmitSettingsFrame() void {
     if (ff.ff_active) {
         const glyph = ff.ffBadgeGlyph(ff.ff_mode);
         if (!osd.ff_badge_tile_ready or !std.mem.eql(u8, glyph, osd.ff_badge_last_glyph)) {
-            osd.renderFfBadgeTile(framebuffer.g_io, framebuffer.g_allocator, glyph, framebuffer.g_osd_bg, framebuffer.g_osd_fg);
+            osd.renderFfBadgeTile(framebuffer.g_io, framebuffer.g_allocator, glyph, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
         compositeCardTileBgra(composite_buf, &osd.ff_badge_tile, osd.FF_BADGE_W, osd.BADGE_H, FF_BADGE_X, FF_BADGE_Y);
     }
