@@ -107,6 +107,31 @@ pub var strip_tile: [STRIP_W * STRIP_H]z2d.pixel.ARGB = undefined;
 /// Strip tile readiness flag for compositor use.
 pub var strip_tile_ready: bool = false;
 
+/// Clears every tile whose pixels depend on theme colours.
+pub fn invalidateThemeTiles() void {
+    card_tile_ready = false;
+    ff_badge_tile_ready = false;
+    hints_card_tile_ready = false;
+    settings_card_tile_ready = false;
+    strip_tile_ready = false;
+}
+
+test "theme invalidation clears every themed tile cache" {
+    card_tile_ready = true;
+    ff_badge_tile_ready = true;
+    hints_card_tile_ready = true;
+    settings_card_tile_ready = true;
+    strip_tile_ready = true;
+
+    invalidateThemeTiles();
+
+    try std.testing.expect(!card_tile_ready);
+    try std.testing.expect(!ff_badge_tile_ready);
+    try std.testing.expect(!hints_card_tile_ready);
+    try std.testing.expect(!settings_card_tile_ready);
+    try std.testing.expect(!strip_tile_ready);
+}
+
 /// Selected settings scaling mode.
 pub var settings_scale_mode: ScaleMode = .fit;
 /// Module-owned overlay label formatting buffer.
@@ -404,6 +429,7 @@ pub fn renderStripTile(
     level: u8,
     bg: u32,
     fg: u32,
+    accent: u32,
 ) void {
     ff_badge_tile_ready = false;
     var drew_ok = true;
@@ -478,7 +504,7 @@ pub fn renderStripTile(
     const cluster_x: f64 = label_x + label_w + 32.0;
     const filled = if (card_type == .volume or card_type == .brightness) stripFilledSegments(level) else if (card_type == .warning) osd_level_cache else 0;
     if (card_type == .volume or card_type == .brightness or card_type == .warning) {
-        widgets.drawSegmentedBar(&ctx, cluster_x, 14.0, 10.0, 28.0, BAR_SEG_R, @as(f64, @floatFromInt(filled)) / 10.0, bg, fg, STRIP_BACKDROP_ALPHA) catch {
+        widgets.drawSegmentedBar(&ctx, cluster_x, 14.0, 10.0, 28.0, BAR_SEG_R, @as(f64, @floatFromInt(filled)) / 10.0, bg, accent, STRIP_BACKDROP_ALPHA) catch {
             drew_ok = false;
         };
     }
@@ -519,6 +545,7 @@ pub fn renderCardTile(
     level: u8,
     bg: u32,
     fg: u32,
+    accent: u32,
 ) void {
     _ = level;
 
@@ -554,7 +581,7 @@ pub fn renderCardTile(
         for (entries, 0..) |entry, i| {
             const y_center: f64 = entry_h * @as(f64, @floatFromInt(i)) + entry_h / 2.0 + y_offset;
             const badge_x = entry_left_pad;
-            widgets.drawControllerHint(&hints_ctx, hints_pixels, hints_card_pixels_width, badge_x, y_center + 4.0, entry.icon, entry.label, .rounded_rect, .outlined, .tile, RR_PAD, 5.0, fg, bg) catch {};
+            widgets.drawControllerHint(&hints_ctx, hints_pixels, hints_card_pixels_width, badge_x, y_center + 4.0, entry.icon, entry.label, .rounded_rect, .outlined, .tile, RR_PAD, 5.0, accent, bg) catch {};
         }
 
         // Publish readiness only after drawing completes.
@@ -585,10 +612,10 @@ pub fn renderCardTile(
             const row1_baseline: f64 = 28.0;
 
             const tri1_cy: f64 = row1_baseline + 14.0;
-            widgets.drawTriangle(&settings_ctx, TEXT_PAD_L + TRI_W / 2.0, tri1_cy, TRI_W, TRI_H, .down, .filled, fg, 0.0) catch {};
+            widgets.drawTriangle(&settings_ctx, TEXT_PAD_L + TRI_W / 2.0, tri1_cy, TRI_W, TRI_H, .down, .filled, accent, 0.0) catch {};
 
             const tri1_right_x: f64 = settings_card_w - TEXT_PAD_L - TRI_W;
-            widgets.drawTriangle(&settings_ctx, tri1_right_x + TRI_W / 2.0, tri1_cy, TRI_W, TRI_H, .up, .filled, fg, 0.0) catch {};
+            widgets.drawTriangle(&settings_ctx, tri1_right_x + TRI_W / 2.0, tri1_cy, TRI_W, TRI_H, .up, .filled, accent, 0.0) catch {};
 
             const mode_label: []const u8 = scaleModeLabel(settings_scale_mode);
             var row1_buf: [32]u8 = undefined;
@@ -602,10 +629,10 @@ pub fn renderCardTile(
             const row2_baseline: f64 = 76.0;
             if (settings_scale_mode != .stretch) {
                 const tri2_cy: f64 = row2_baseline + 14.0;
-                widgets.drawTriangle(&settings_ctx, TEXT_PAD_L, tri2_cy, TRI_H, TRI_W, .left, .filled, fg, 0.0) catch {};
+                widgets.drawTriangle(&settings_ctx, TEXT_PAD_L, tri2_cy, TRI_H, TRI_W, .left, .filled, accent, 0.0) catch {};
 
                 const tri2_right_x: f64 = settings_card_w - TEXT_PAD_L - TRI_H;
-                widgets.drawTriangle(&settings_ctx, tri2_right_x, tri2_cy, TRI_H, TRI_W, .right, .filled, fg, 0.0) catch {};
+                widgets.drawTriangle(&settings_ctx, tri2_right_x, tri2_cy, TRI_H, TRI_W, .right, .filled, accent, 0.0) catch {};
             }
 
             var row2_buf: [96]u8 = undefined;
@@ -652,8 +679,8 @@ pub fn renderCardTile(
                     .tile,
                     14.0,
                     0.0,
-                    fg,
-                    bg,
+                    accent,
+                    ui.accentTextColour(accent, bg, fg),
                 ) catch {};
             }
         }
@@ -670,6 +697,7 @@ pub fn renderFfBadgeTile(
     glyph: []const u8,
     bg: u32,
     fg: u32,
+    accent: u32,
 ) void {
     var drew_ok = true;
 
@@ -685,7 +713,7 @@ pub fn renderFfBadgeTile(
     var ctx = z2d.Context.init(io, allocator, &sfc);
     defer ctx.deinit();
 
-    widgets.drawBadge(&ctx, 0.0, 0.0, @floatFromInt(FF_BADGE_W), @floatFromInt(BADGE_H), bg, CARD_ALPHA, .filled, 0.0) catch {
+    widgets.drawBadge(&ctx, 0.0, 0.0, @floatFromInt(FF_BADGE_W), @floatFromInt(BADGE_H), accent, CARD_ALPHA, .filled, 0.0) catch {
         drew_ok = false;
     };
 
@@ -696,7 +724,7 @@ pub fn renderFfBadgeTile(
     };
     const text_x: f64 = (@as(f64, @floatFromInt(FF_BADGE_W)) - @as(f64, atlas.measureText(atl, glyph))) / 2.0;
     const text_y: f64 = (@as(f64, @floatFromInt(BADGE_H)) - @as(f64, f.bitmap_h)) / 2.0 + @as(f64, f.bearing_y);
-    atlas.drawTextUpright(atl, pixels, FF_BADGE_W, glyph, @floatCast(text_x), @floatCast(text_y), fg);
+    atlas.drawTextUpright(atl, pixels, FF_BADGE_W, glyph, @floatCast(text_x), @floatCast(text_y), ui.accentTextColour(accent, bg, fg));
 
     commitFfBadgeRender(glyph, drew_ok);
 }

@@ -6,6 +6,7 @@ const device = @import("device");
 const theme_mod = @import("theme");
 const atlas = @import("atlas");
 const widgets = @import("widgets");
+const ui = @import("ui");
 
 /// Footer height in framebuffer pixels.
 pub const FOOTER_HEIGHT: u32 = 56;
@@ -28,6 +29,22 @@ const RR_R: f64 = 5.0;
 const RR_GAP: f64 = 6.0;
 
 const DESC_GAP: f64 = 18.0;
+
+fn footerButtonColour(theme: theme_mod.Theme, primary: bool) u32 {
+    return if (primary) theme.accent else theme.foreground;
+}
+
+fn footerButtonTextColour(theme: theme_mod.Theme, primary: bool) u32 {
+    return if (primary) ui.accentTextColour(theme.accent, theme.background, theme.foreground) else theme.background;
+}
+
+test "footer primary controls use accent and contrast text" {
+    const theme: theme_mod.Theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff404040 };
+    try std.testing.expectEqual(@as(u32, 0xff404040), footerButtonColour(theme, true));
+    try std.testing.expectEqual(@as(u32, 0xffffffff), footerButtonTextColour(theme, true));
+    try std.testing.expectEqual(theme.foreground, footerButtonColour(theme, false));
+    try std.testing.expectEqual(theme.background, footerButtonTextColour(theme, false));
+}
 
 /// Identifies the screen whose controls are shown.
 pub const ScreenKind = enum {
@@ -132,15 +149,17 @@ pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: S
         i -= 1;
         const hint = hints[i];
         const desc_w = @as(f64, atlas.measureText(atl, hint.description));
+        const button_color = footerButtonColour(theme, hint.primary);
+        const label_color = footerButtonTextColour(theme, hint.primary);
 
         if (hint.shape == .circle) {
-            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .circle, if (hint.primary) .filled else .outlined, .launcher, 14.0, 0.0, theme.foreground, theme.background);
+            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .circle, if (hint.primary) .filled else .outlined, .launcher, 14.0, 0.0, button_color, label_color);
 
             x += CIRCLE_D + CIRCLE_GAP + desc_w + DESC_GAP;
         } else {
             const label_w = @as(f64, atlas.measureText(atl, hint.label));
             const rr_w: f64 = label_w + RR_PAD;
-            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .rounded_rect, .outlined, .launcher, RR_PAD, 4.0, theme.foreground, theme.background);
+            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .rounded_rect, .outlined, .launcher, RR_PAD, 4.0, button_color, label_color);
 
             x += rr_w + RR_GAP + desc_w + DESC_GAP;
         }

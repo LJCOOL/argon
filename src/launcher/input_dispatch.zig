@@ -38,6 +38,7 @@ const browse = @import("browse");
 const screen_mod = @import("screen");
 const screenshot = @import("screenshot");
 const toml = @import("platform");
+const osd = @import("osd");
 
 const test_runner = @import("runner");
 const test_game_launch = @import("game_launch");
@@ -105,10 +106,10 @@ fn makeConsoles(allocator: std.mem.Allocator, system: *const argon_mod.System, c
     return consoles;
 }
 
-fn makeThemes(allocator: std.mem.Allocator, names: []const []const u8, bg: u32, fg: u32) ![]toml.Theme {
+fn makeThemes(allocator: std.mem.Allocator, names: []const []const u8, bg: u32, fg: u32, accents: []const u32) ![]toml.Theme {
     const themes = try allocator.alloc(toml.Theme, names.len);
-    for (themes, names) |*t, n| {
-        t.* = .{ .name = try allocator.dupe(u8, n), .background = bg, .foreground = fg };
+    for (themes, names, accents) |*t, n, accent| {
+        t.* = .{ .name = try allocator.dupe(u8, n), .background = bg, .foreground = fg, .accent = accent };
     }
     return themes;
 }
@@ -643,6 +644,7 @@ test "rom_browse: KEY_A emits Launch after stubbed launch" {
     const systems = [_]argon_mod.System{system};
     var ctx = testCtx(&systems);
     defer ctx.deinit();
+    ctx.theme.accent = 0xffe94560;
     const roms = try makeRoms(allocator, &systems[0], &.{ "Sonic.gb", "Zelda.gb" });
     defer browse.freeRomList(allocator, roms);
     ctx.screen = .{ .rom_browse = .{
@@ -655,6 +657,7 @@ test "rom_browse: KEY_A emits Launch after stubbed launch" {
         .is_recents = false,
     } };
     test_game_launch.next_banner = null;
+    test_game_launch.last_theme_accent = null;
 
     var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), &bg_pixels_buf) orelse return error.ExpectedIntent;
@@ -663,8 +666,47 @@ test "rom_browse: KEY_A emits Launch after stubbed launch" {
     try testing.expectEqual(@as(bool, true), intent.launch.autoload);
 
     try testing.expectEqual(&ctx.screen.rom_browse.roms[1], intent.launch.entry);
+    try testing.expectEqual(@as(?u32, 0xffe94560), test_game_launch.last_theme_accent);
 
     try testing.expect(ctx.banner_msg == null);
+}
+
+test "save_browser: resume launch transfers theme accent" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    ctx.theme.accent = 0xffe94560;
+    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
+    const slots = try makeSlots(allocator);
+    slots[0].is_occupied = true;
+    ctx.screen = .{ .save_browser = .{
+        .caller = .{
+            .screen = .rom_browse,
+            .consoles = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = roms,
+            .current_pos = 0.0,
+            .target_pos = 0.0,
+            .animating = false,
+        },
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = slots,
+    } };
+    defer browse.freeRomList(allocator, roms);
+    test_game_launch.next_banner = null;
+    test_game_launch.last_theme_accent = null;
+
+    var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y), &bg_pixels_buf) orelse return error.ExpectedIntent;
+
+    try testing.expect(intent == .launch);
+    try testing.expectEqual(@as(?u32, 0xffe94560), test_game_launch.last_theme_accent);
 }
 
 test "rom_browse: flat tagged root entries launch directly" {
@@ -912,7 +954,7 @@ test "theme_browser: KEY_UP/DOWN previews theme into ctx.theme" {
     const systems = [_]argon_mod.System{system};
     var ctx = testCtx(&systems);
     defer ctx.deinit();
-    const themes = try makeThemes(allocator, &.{ "Argon Dark", "Amber" }, 0xff12101a, 0xff9d7fe8);
+    const themes = try makeThemes(allocator, &.{ "Argon Dark", "Amber" }, 0xff12101a, 0xff9d7fe8, &.{ 0xff445566, 0xffe94560 });
     defer toml.freeThemes(allocator, themes);
     ctx.screen = .{ .theme_browser = .{
         .selected = 1,
@@ -934,18 +976,41 @@ test "theme_browser: KEY_UP/DOWN previews theme into ctx.theme" {
     } };
     ctx.theme.background = 0xdeadbeef;
     ctx.theme.foreground = 0xcafebabe;
+    ctx.theme.accent = 0x11223344;
+    osd.card_tile_ready = true;
+    osd.ff_badge_tile_ready = true;
+    osd.strip_tile_ready = true;
+    osd.hints_card_tile_ready = true;
+    osd.settings_card_tile_ready = true;
 
     const up_intent = dispatch(&ctx, keyEvent(device.config.KEY_UP), undefined);
     try testing.expect(up_intent == null);
     try testing.expectEqual(@as(usize, 0), ctx.screen.theme_browser.selected);
     try testing.expectEqual(@as(u32, 0xff12101a), ctx.theme.background);
     try testing.expectEqual(@as(u32, 0xff9d7fe8), ctx.theme.foreground);
+    try testing.expectEqual(@as(u32, 0xff445566), ctx.theme.accent);
+    try testing.expect(!osd.card_tile_ready);
+    try testing.expect(!osd.ff_badge_tile_ready);
+    try testing.expect(!osd.strip_tile_ready);
+    try testing.expect(!osd.hints_card_tile_ready);
+    try testing.expect(!osd.settings_card_tile_ready);
 
+    osd.card_tile_ready = true;
+    osd.ff_badge_tile_ready = true;
+    osd.strip_tile_ready = true;
+    osd.hints_card_tile_ready = true;
+    osd.settings_card_tile_ready = true;
     const down_intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN), undefined);
     try testing.expect(down_intent == null);
     try testing.expectEqual(@as(usize, 1), ctx.screen.theme_browser.selected);
     try testing.expectEqual(@as(u32, 0xff12101a), ctx.theme.background);
     try testing.expectEqual(@as(u32, 0xff9d7fe8), ctx.theme.foreground);
+    try testing.expectEqual(@as(u32, 0xffe94560), ctx.theme.accent);
+    try testing.expect(!osd.card_tile_ready);
+    try testing.expect(!osd.ff_badge_tile_ready);
+    try testing.expect(!osd.strip_tile_ready);
+    try testing.expect(!osd.hints_card_tile_ready);
+    try testing.expect(!osd.settings_card_tile_ready);
 }
 
 test "theme_browser: KEY_A persists selection" {
@@ -954,7 +1019,7 @@ test "theme_browser: KEY_A persists selection" {
     const systems = [_]argon_mod.System{system};
     var ctx = testCtx(&systems);
     defer ctx.deinit();
-    const themes = try makeThemes(allocator, &.{ "Argon Dark", "Amber" }, 0xff12101a, 0xff9d7fe8);
+    const themes = try makeThemes(allocator, &.{ "Argon Dark", "Amber" }, 0xff12101a, 0xff9d7fe8, &.{ 0xff445566, 0xffe94560 });
     ctx.screen = .{ .theme_browser = .{
         .selected = 0,
         .scroll = 0,
@@ -975,16 +1040,26 @@ test "theme_browser: KEY_A persists selection" {
     } };
     ctx.current_theme_name = null;
     ctx.saved_theme = .{};
+    osd.card_tile_ready = true;
+    osd.ff_badge_tile_ready = true;
+    osd.strip_tile_ready = true;
+    osd.hints_card_tile_ready = true;
+    osd.settings_card_tile_ready = true;
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined) orelse return error.ExpectedIntent;
+    defer allocator.free(ctx.current_theme_name.?);
 
     try testing.expect(intent == .navigate);
     try testing.expect(intent.navigate == .system_settings);
     try testing.expectEqualStrings("Argon Dark", ctx.current_theme_name.?);
     try testing.expectEqual(@as(u32, 0xff12101a), ctx.saved_theme.background);
     try testing.expectEqual(@as(u32, 0xff9d7fe8), ctx.saved_theme.foreground);
-
-    defer allocator.free(ctx.current_theme_name.?);
+    try testing.expectEqual(@as(u32, 0xff445566), ctx.saved_theme.accent);
+    try testing.expect(!osd.card_tile_ready);
+    try testing.expect(!osd.ff_badge_tile_ready);
+    try testing.expect(!osd.strip_tile_ready);
+    try testing.expect(!osd.hints_card_tile_ready);
+    try testing.expect(!osd.settings_card_tile_ready);
 }
 
 test "theme_browser: KEY_B reverts saved theme" {
@@ -993,7 +1068,7 @@ test "theme_browser: KEY_B reverts saved theme" {
     const systems = [_]argon_mod.System{system};
     var ctx = testCtx(&systems);
     defer ctx.deinit();
-    const themes = try makeThemes(allocator, &.{ "Argon Dark", "Amber" }, 0xff12101a, 0xff9d7fe8);
+    const themes = try makeThemes(allocator, &.{ "Argon Dark", "Amber" }, 0xff12101a, 0xff9d7fe8, &.{ 0xff445566, 0xffe94560 });
     ctx.screen = .{ .theme_browser = .{
         .selected = 1,
         .scroll = 0,
@@ -1013,10 +1088,13 @@ test "theme_browser: KEY_B reverts saved theme" {
         },
     } };
 
-    ctx.theme.background = 0xff12101a;
-    ctx.theme.foreground = 0xff9d7fe8;
-    ctx.saved_theme.background = 0xff111111;
-    ctx.saved_theme.foreground = 0xff222222;
+    ctx.theme = .{ .background = 0xff12101a, .foreground = 0xff9d7fe8, .accent = 0xffe94560 };
+    ctx.saved_theme = .{ .background = 0xff111111, .foreground = 0xff222222, .accent = 0xff3366cc };
+    osd.card_tile_ready = true;
+    osd.ff_badge_tile_ready = true;
+    osd.strip_tile_ready = true;
+    osd.hints_card_tile_ready = true;
+    osd.settings_card_tile_ready = true;
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
 
@@ -1025,6 +1103,12 @@ test "theme_browser: KEY_B reverts saved theme" {
 
     try testing.expectEqual(@as(u32, 0xff111111), ctx.theme.background);
     try testing.expectEqual(@as(u32, 0xff222222), ctx.theme.foreground);
+    try testing.expectEqual(@as(u32, 0xff3366cc), ctx.theme.accent);
+    try testing.expect(!osd.card_tile_ready);
+    try testing.expect(!osd.ff_badge_tile_ready);
+    try testing.expect(!osd.strip_tile_ready);
+    try testing.expect(!osd.hints_card_tile_ready);
+    try testing.expect(!osd.settings_card_tile_ready);
 }
 
 test "save_browser: KEY_UP/DOWN start lerp" {

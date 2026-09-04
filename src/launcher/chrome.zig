@@ -141,7 +141,7 @@ pub fn drawOsd(ctx: *Ctx, sfc: *z2d.Surface) void {
                 const ct = osd.getActiveCardType();
                 std.debug.assert(ct != .hints and ct != .settings);
                 if (!osd.strip_tile_ready) {
-                    osd.renderStripTile(ctx.io, ctx.allocator, ct, osd.osd_level_cache, ctx.theme.background, ctx.theme.foreground);
+                    osd.renderStripTile(ctx.io, ctx.allocator, ct, osd.osd_level_cache, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent);
                 }
 
                 const screen_w = device.config.screen_width;

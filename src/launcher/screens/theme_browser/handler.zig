@@ -5,6 +5,7 @@ const input_mod = @import("input");
 const screen_mod = @import("screen");
 const settings = @import("settings");
 const toml = @import("platform");
+const osd = @import("osd");
 const log = @import("log");
 const ctx_mod = @import("../../ctx.zig");
 
@@ -12,6 +13,10 @@ const Ctx = ctx_mod.Ctx;
 const Intent = ctx_mod.Intent;
 
 const ThemeBrowserState = @FieldType(screen_mod.Screen, "theme_browser");
+
+fn invalidateThemedOsdTiles() void {
+    osd.invalidateThemeTiles();
+}
 
 /// Previews themes; A persists; B restores.
 pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEvent) ?Intent {
@@ -22,8 +27,9 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
                 if (payload.selected < payload.scroll) payload.scroll = payload.selected;
 
                 if (payload.themes.len > 0) {
-                    ctx.theme.background = payload.themes[payload.selected].background;
-                    ctx.theme.foreground = payload.themes[payload.selected].foreground;
+                    const selected = payload.themes[payload.selected];
+                    ctx.theme = .{ .background = selected.background, .foreground = selected.foreground, .accent = selected.accent };
+                    invalidateThemedOsdTiles();
                 }
             }
         },
@@ -33,8 +39,9 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
                 if (payload.selected >= payload.scroll + ctx.max_visible) payload.scroll += 1;
 
                 if (payload.themes.len > 0) {
-                    ctx.theme.background = payload.themes[payload.selected].background;
-                    ctx.theme.foreground = payload.themes[payload.selected].foreground;
+                    const selected = payload.themes[payload.selected];
+                    ctx.theme = .{ .background = selected.background, .foreground = selected.foreground, .accent = selected.accent };
+                    invalidateThemedOsdTiles();
                 }
             }
         },
@@ -42,12 +49,15 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
             if (payload.selected < payload.themes.len) {
                 const chosen = payload.themes[payload.selected];
 
+                ctx.theme = .{ .background = chosen.background, .foreground = chosen.foreground, .accent = chosen.accent };
+
                 settings.writeSetting(ctx.io, ctx.allocator, "theme", chosen.name, log.info);
 
                 if (ctx.current_theme_name) |old| ctx.allocator.free(old);
                 ctx.current_theme_name = ctx.allocator.dupe(u8, chosen.name) catch @panic("OOM");
 
                 ctx.saved_theme = ctx.theme;
+                invalidateThemedOsdTiles();
             }
             toml.freeThemes(ctx.allocator, payload.themes);
             return .{ .navigate = screen_mod.Screen{ .system_settings = .{
@@ -59,8 +69,8 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
         device.config.KEY_B => {
             toml.freeThemes(ctx.allocator, payload.themes);
 
-            ctx.theme.background = ctx.saved_theme.background;
-            ctx.theme.foreground = ctx.saved_theme.foreground;
+            ctx.theme = ctx.saved_theme;
+            invalidateThemedOsdTiles();
             return .{ .navigate = screen_mod.Screen{ .system_settings = .{
                 .selected = 0,
                 .scroll = 0,

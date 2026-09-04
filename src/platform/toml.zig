@@ -11,6 +11,8 @@ pub const ThemeResult = struct {
     background: u32 = 0xff12101a,
     /// Stores the foreground ARGB color.
     foreground: u32 = 0xff9d7fe8,
+    /// Stores the accent ARGB color.
+    accent: u32 = 0xff9d7fe8,
 };
 
 /// Stores allocated system values.
@@ -173,6 +175,7 @@ pub fn freeParseResult(allocator: std.mem.Allocator, result: ParseResult) void {
 /// Parses colors; retains defaults when invalid.
 pub fn parseTheme(content: []const u8) ThemeResult {
     var result = ThemeResult{};
+    var got_accent = false;
 
     var lines = std.mem.splitScalar(u8, content, '\n');
     while (lines.next()) |raw_line| {
@@ -188,9 +191,15 @@ pub fn parseTheme(content: []const u8) ThemeResult {
             if (parseHexColour(val_raw)) |c| result.background = c;
         } else if (std.mem.eql(u8, key, "foreground")) {
             if (parseHexColour(val_raw)) |c| result.foreground = c;
+        } else if (std.mem.eql(u8, key, "accent")) {
+            if (parseHexColour(val_raw)) |c| {
+                result.accent = c;
+                got_accent = true;
+            }
         }
     }
 
+    if (!got_accent) result.accent = result.foreground;
     return result;
 }
 
@@ -202,6 +211,8 @@ pub const Theme = struct {
     background: u32,
     /// Stores the foreground ARGB color.
     foreground: u32,
+    /// Stores the accent ARGB color.
+    accent: u32 = 0,
 };
 
 /// Parses theme blocks into a slice.
@@ -216,9 +227,11 @@ pub fn parseThemesArray(allocator: std.mem.Allocator, content: []const u8) ![]Th
     var current_name: ?[]u8 = null;
     var current_bg: u32 = 0;
     var current_fg: u32 = 0;
+    var current_accent: u32 = 0;
     var in_block = false;
     var got_bg = false;
     var got_fg = false;
+    var got_accent = false;
 
     const flush = struct {
         fn flush(
@@ -227,6 +240,8 @@ pub fn parseThemesArray(allocator: std.mem.Allocator, content: []const u8) ![]Th
             p_name: *?[]u8,
             p_bg: *u32,
             p_fg: *u32,
+            p_accent: *u32,
+            p_got_accent: *bool,
             p_in_block: *bool,
         ) !void {
             if (!p_in_block.*) return;
@@ -235,6 +250,7 @@ pub fn parseThemesArray(allocator: std.mem.Allocator, content: []const u8) ![]Th
                 .name = try p_alloc.dupe(u8, n),
                 .background = p_bg.*,
                 .foreground = p_fg.*,
+                .accent = if (p_got_accent.*) p_accent.* else p_fg.*,
             });
 
             if (p_name.*) |old| {
@@ -243,6 +259,8 @@ pub fn parseThemesArray(allocator: std.mem.Allocator, content: []const u8) ![]Th
             p_name.* = null;
             p_bg.* = 0;
             p_fg.* = 0;
+            p_accent.* = 0;
+            p_got_accent.* = false;
             p_in_block.* = false;
         }
     }.flush;
@@ -252,10 +270,11 @@ pub fn parseThemesArray(allocator: std.mem.Allocator, content: []const u8) ![]Th
         if (line.len == 0 or line[0] == '#') continue;
 
         if (std.mem.eql(u8, line, "[[theme]]")) {
-            try flush(allocator, &themes, &current_name, &current_bg, &current_fg, &in_block);
+            try flush(allocator, &themes, &current_name, &current_bg, &current_fg, &current_accent, &got_accent, &in_block);
             in_block = true;
             got_bg = false;
             got_fg = false;
+            got_accent = false;
             continue;
         }
 
@@ -278,10 +297,15 @@ pub fn parseThemesArray(allocator: std.mem.Allocator, content: []const u8) ![]Th
                 current_fg = c;
                 got_fg = true;
             }
+        } else if (std.mem.eql(u8, key, "accent")) {
+            if (parseHexColour(val_raw)) |c| {
+                current_accent = c;
+                got_accent = true;
+            }
         }
     }
 
-    try flush(allocator, &themes, &current_name, &current_bg, &current_fg, &in_block);
+    try flush(allocator, &themes, &current_name, &current_bg, &current_fg, &current_accent, &got_accent, &in_block);
 
     return themes.toOwnedSlice(allocator);
 }
@@ -637,6 +661,42 @@ test "parseTheme defaults" {
     const result = parseTheme("");
     try std.testing.expectEqual(@as(u32, 0xff12101a), result.background);
     try std.testing.expectEqual(@as(u32, 0xff9d7fe8), result.foreground);
+    try expectThemeAccent(result, 0xff9d7fe8);
+}
+
+fn expectThemeAccent(result: anytype, expected: u32) !void {
+    try std.testing.expect(@hasField(@TypeOf(result), "accent"));
+    if (comptime @hasField(@TypeOf(result), "accent")) {
+        try std.testing.expectEqual(expected, @field(result, "accent"));
+    }
+}
+
+test "parseTheme parses accent" {
+    const result = parseTheme("accent = \"#ff6600\"");
+    try expectThemeAccent(result, 0xffff6600);
+}
+
+test "parseTheme missing accent falls back to resulting foreground" {
+    const result = parseTheme("foreground = \"#ffffff\"");
+    try expectThemeAccent(result, 0xffffffff);
+}
+
+test "parseTheme invalid accent falls back to resulting foreground" {
+    const result = parseTheme("foreground = \"#ffffff\"\naccent = \"invalid\"");
+    try expectThemeAccent(result, 0xffffffff);
+}
+
+test "parseTheme falls back to final foreground regardless of field order" {
+    const before = parseTheme("accent = \"invalid\"\nforeground = \"#ffffff\"");
+    const after = parseTheme("foreground = \"#ffffff\"\naccent = \"invalid\"");
+    try expectThemeAccent(before, 0xffffffff);
+    try expectThemeAccent(after, 0xffffffff);
+}
+
+test "parseTheme invalid foreground leaves accent at default foreground" {
+    const result = parseTheme("foreground = \"invalid\"\naccent = \"invalid\"");
+    try std.testing.expectEqual(@as(u32, 0xff9d7fe8), result.foreground);
+    try expectThemeAccent(result, 0xff9d7fe8);
 }
 
 test "parseTheme parses background" {
@@ -648,10 +708,66 @@ test "parseTheme parses all fields" {
     const content =
         \\background = "#12101A"
         \\foreground = "#eaeaea"
+        \\accent = "#ff6600"
     ;
     const result = parseTheme(content);
     try std.testing.expectEqual(@as(u32, 0xff12101a), result.background);
     try std.testing.expectEqual(@as(u32, 0xffeaeaea), result.foreground);
+    try expectThemeAccent(result, 0xffff6600);
+}
+
+test "parseThemesArray parses accent" {
+    const allocator = std.testing.allocator;
+    const content =
+        \\[[theme]]
+        \\name = "Accent"
+        \\background = "#12101A"
+        \\foreground = "#eaeaea"
+        \\accent = "#ff6600"
+    ;
+    const themes = try parseThemesArray(allocator, content);
+    defer freeThemes(allocator, themes);
+    try expectThemeAccent(themes[0], 0xffff6600);
+}
+
+test "parseThemesArray legacy entry falls back accent to foreground" {
+    const allocator = std.testing.allocator;
+    const content =
+        \\[[theme]]
+        \\name = "Legacy"
+        \\background = "#12101A"
+        \\foreground = "#ffffff"
+    ;
+    const themes = try parseThemesArray(allocator, content);
+    defer freeThemes(allocator, themes);
+    try expectThemeAccent(themes[0], 0xffffffff);
+}
+
+test "parseThemesArray invalid accent falls back to resulting foreground" {
+    const allocator = std.testing.allocator;
+    const content =
+        \\[[theme]]
+        \\name = "InvalidAccent"
+        \\foreground = "#ffffff"
+        \\accent = "invalid"
+    ;
+    const themes = try parseThemesArray(allocator, content);
+    defer freeThemes(allocator, themes);
+    try expectThemeAccent(themes[0], 0xffffffff);
+}
+
+test "parseThemesArray invalid foreground leaves accent at default foreground" {
+    const allocator = std.testing.allocator;
+    const content =
+        \\[[theme]]
+        \\name = "InvalidForeground"
+        \\foreground = "invalid"
+        \\accent = "invalid"
+    ;
+    const themes = try parseThemesArray(allocator, content);
+    defer freeThemes(allocator, themes);
+    try std.testing.expectEqual(@as(u32, 0), themes[0].foreground);
+    try expectThemeAccent(themes[0], 0);
 }
 
 test "parseTheme ignores unknown keys and comments" {

@@ -56,7 +56,21 @@ pub const FramebufferState = struct {
     g_osd_bg: u32 = 0xff12101a,
     /// Stores the OSD foreground color.
     g_osd_fg: u32 = 0xff9d7fe8,
+    /// Stores the OSD accent color.
+    g_osd_accent: u32 = 0xff9d7fe8,
 };
+
+test "framebuffer state stores accent beside background and foreground" {
+    const state: FramebufferState = .{
+        .g_osd_bg = 0xff101010,
+        .g_osd_fg = 0xfff0f0f0,
+        .g_osd_accent = 0xffe94560,
+    };
+
+    try std.testing.expectEqual(@as(u32, 0xff101010), state.g_osd_bg);
+    try std.testing.expectEqual(@as(u32, 0xfff0f0f0), state.g_osd_fg);
+    try std.testing.expectEqual(@as(u32, 0xffe94560), state.g_osd_accent);
+}
 
 /// Owns scaled geometry and lookup tables.
 pub const ScaleState = struct {

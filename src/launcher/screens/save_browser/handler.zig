@@ -92,7 +92,7 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
                 var manual_path_buf: [512]u8 = undefined;
                 const manual_path = std.fmt.bufPrintZ(&manual_path_buf, "{s}/{s}/{s}/manual_{d:0>2}.state", .{ device.savestates_path, caller_system_tag, caller_stem, slot_entry.slot_number }) catch return null;
 
-                if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, &ctx.bg_pixels, bg_pixels_buf, &ctx.banner_msg, .{ .explicit = .{
+                if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.bg_pixels, bg_pixels_buf, &ctx.banner_msg, .{ .explicit = .{
                     .system = caller_rom_entry.system,
                     .rom_path = caller_rom_entry.file_path,
                     .autoload = true,

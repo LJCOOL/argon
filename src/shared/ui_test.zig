@@ -5,6 +5,15 @@ const ui = @import("ui");
 const z2d = @import("z2d");
 const widgets = @import("widgets");
 
+test "accent text chooses the higher WCAG contrast candidate" {
+    const accent = 0xff404040;
+    try std.testing.expectEqual(@as(u32, 0xffffffff), ui.accentTextColour(accent, 0xff000000, 0xffffffff));
+}
+
+test "accent text tie resolves to foreground" {
+    try std.testing.expectEqual(@as(u32, 0xff123456), ui.accentTextColour(0xff808080, 0xff123456, 0xff123456));
+}
+
 const icon_qualification_matrix = [_]struct {
     owner: []const u8,
     variant: []const u8,
