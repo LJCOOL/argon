@@ -856,6 +856,26 @@ test "parse malformed line without equals" {
     try std.testing.expectEqualStrings("gpSP", result.core.?);
 }
 
+test "bundled SNES profile keeps 2005 default and configures 2002 fallback" {
+    const allocator = std.testing.allocator;
+    const content = @embedFile("../../systems/SNES.system/system.toml");
+    const result = try parse(allocator, content);
+    defer freeParseResult(allocator, result);
+
+    try std.testing.expect(result.core != null);
+    try std.testing.expectEqualStrings("snes9x2005_plus", result.core.?);
+
+    var found_2002_option = false;
+    for (result.core_options) |option| {
+        if (std.mem.eql(u8, option.key, "snes9x2002_overclock_cycles")) {
+            try std.testing.expectEqualStrings("compatible", option.value);
+            found_2002_option = true;
+            break;
+        }
+    }
+    try std.testing.expect(found_2002_option);
+}
+
 test "parse realistic full system.toml" {
     const allocator = std.testing.allocator;
     const content =
