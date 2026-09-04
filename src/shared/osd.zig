@@ -132,6 +132,35 @@ test "theme invalidation clears every themed tile cache" {
     try std.testing.expect(!strip_tile_ready);
 }
 
+fn expectTilePixel(tile: []const z2d.pixel.ARGB, expected: z2d.pixel.ARGB) !void {
+    for (tile) |pixel| {
+        if (std.meta.eql(pixel, expected)) return;
+    }
+    return error.ExpectedTilePixelNotFound;
+}
+
+test "runner OSD tiles render supplied accent pixels" {
+    const bg = 0xff101010;
+    const fg = 0xfff0f0f0;
+    const accent = 0xffe94560;
+
+    renderStripTile(std.testing.io, std.testing.allocator, .volume, 80, bg, fg, accent);
+    try std.testing.expect(strip_tile_ready);
+    try expectTilePixel(&strip_tile, ui.argbFromU32(accent));
+
+    renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, bg, fg, accent);
+    try std.testing.expect(hints_card_tile_ready);
+    try expectTilePixel(&hints_card_tile, ui.argbFromU32(accent));
+
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
+    try std.testing.expect(settings_card_tile_ready);
+    try expectTilePixel(&settings_card_tile, ui.argbFromU32(accent));
+
+    renderFfBadgeTile(std.testing.io, std.testing.allocator, "FF", bg, fg, accent);
+    try std.testing.expect(ff_badge_tile_ready);
+    try expectTilePixel(&ff_badge_tile, ui.withAlpha(ui.argbFromU32(accent), CARD_ALPHA));
+}
+
 /// Selected settings scaling mode.
 pub var settings_scale_mode: ScaleMode = .fit;
 /// Module-owned overlay label formatting buffer.

@@ -5,6 +5,13 @@ const ui = @import("ui");
 const z2d = @import("z2d");
 const widgets = @import("widgets");
 
+fn expectPixelPresent(pixels: []const z2d.pixel.ARGB, expected: z2d.pixel.ARGB) !void {
+    for (pixels) |pixel| {
+        if (std.meta.eql(pixel, expected)) return;
+    }
+    return error.ExpectedPixelNotFound;
+}
+
 test "accent text chooses the higher WCAG contrast candidate" {
     const accent = 0xff404040;
     try std.testing.expectEqual(@as(u32, 0xffffffff), ui.accentTextColour(accent, 0xff000000, 0xffffffff));
@@ -12,6 +19,24 @@ test "accent text chooses the higher WCAG contrast candidate" {
 
 test "accent text tie resolves to foreground" {
     try std.testing.expectEqual(@as(u32, 0xff123456), ui.accentTextColour(0xff808080, 0xff123456, 0xff123456));
+}
+
+test "launcher accent controls render accent and contrast text pixels" {
+    const accent = 0xffe94560;
+    const background = 0xff101010;
+    const foreground = 0xfff0f0f0;
+    const label = ui.accentTextColour(accent, background, foreground);
+    var pixels: [160 * 64]z2d.pixel.ARGB = undefined;
+    @memset(&pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 160, .height = 64 } };
+    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer ctx.deinit();
+
+    try widgets.drawSelectedRow(&ctx, 8.0, 8.0, 144.0, 32.0, 8.0, accent);
+    try widgets.drawControllerHint(&ctx, std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels)), 160, 8.0, 56.0, "A", "Open", .circle, .filled, .launcher, 14.0, 0.0, accent, label);
+
+    try expectPixelPresent(&pixels, ui.argbFromU32(accent));
+    try expectPixelPresent(&pixels, ui.argbFromU32(label));
 }
 
 const icon_qualification_matrix = [_]struct {
