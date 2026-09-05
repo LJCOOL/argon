@@ -1409,6 +1409,24 @@ pub fn build(b: *std.Build) void {
         },
 
         .{
+            .name = "snes9x2002",
+            .dir = "vendor/cores/snes9x2002",
+            .makefile = "Makefile",
+            .output = "snes9x2002_libretro.so",
+            .tag = "SNES",
+            .platform = "unix",
+            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7" ++
+                " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
+                " -Ofast -DNDEBUG" ++
+                " -fno-stack-protector -fno-ident" ++
+                " -falign-functions=1 -falign-jumps=1 -falign-loops=1" ++
+                " -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-unroll-loops" ++
+                " -fmerge-all-constants -fno-math-errno" ++
+                " -DLSB_FIRST -DFAST_ALIGNED_LSB_WORD_ACCESS -DRIGHTSHIFT_IS_SAR",
+            .extra_make_args = "",
+        },
+
+        .{
             .name = "mednafen_supafaust",
             .dir = "vendor/cores/beetle_supafaust",
             .makefile = "Makefile",
@@ -1541,6 +1559,7 @@ pub fn build(b: *std.Build) void {
         .{ .tag = "PS1", .core = "pcsx_rearmed_libretro.so", .core_src_tag = "PS1" },
         .{ .tag = "SMS", .core = "picodrive_libretro.so", .core_src_tag = "MD" },
         .{ .tag = "SNES", .core = "snes9x2005_plus_libretro.so", .core_src_tag = "SNES" },
+        .{ .tag = "SNES", .core = "snes9x2002_libretro.so", .core_src_tag = "SNES" },
         .{ .tag = "SNES", .core = "mednafen_supafaust_libretro.so", .core_src_tag = "SNES" },
 
         .{ .tag = "PICO8", .core = "fake08_miyoomini_libretro.so", .core_src_tag = "PICO8" },
@@ -1548,6 +1567,7 @@ pub fn build(b: *std.Build) void {
 
     const err_msg = " || { echo 'Run `zig build` and `zig build cores` first, then re-run `zig build dist`' >&2; exit 1; }";
     const preflight_script = comptime blk: {
+        @setEvalBranchQuota(2000);
         var script: []const u8 =
             "test -f zig-out/bin/argon" ++ err_msg;
 
