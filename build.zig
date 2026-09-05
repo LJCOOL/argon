@@ -1405,7 +1405,7 @@ pub fn build(b: *std.Build) void {
                 " -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-unroll-loops" ++
                 " -fmerge-all-constants -fno-math-errno" ++
                 " -DLSB_FIRST -DFAST_ALIGNED_LSB_WORD_ACCESS -DRIGHTSHIFT_IS_SAR",
-            .extra_make_args = "",
+            .extra_make_args = " USE_BLARGG_APU=1",
         },
 
         .{
