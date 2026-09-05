@@ -55,13 +55,13 @@ fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {
     overlay_count = paths.len + 1;
     if (overlay_index == 0) {
         video.reloadOverlay(allocator, "");
-        osd.settings_overlay_label = "none";
+        osd.settings_overlay_label = "None";
         return;
     }
     const path_index = overlay_index - 1;
     if (path_index >= paths.len) {
         video.reloadOverlay(allocator, "");
-        osd.settings_overlay_label = "none";
+        osd.settings_overlay_label = "None";
         return;
     }
     var path_buf: [512]u8 = undefined;
@@ -71,17 +71,31 @@ fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {
         paths[path_index],
     }) catch {
         video.reloadOverlay(allocator, "");
-        osd.settings_overlay_label = "none";
+        osd.settings_overlay_label = "None";
         return;
     };
     video.reloadOverlay(allocator, path);
     const stem = std.fs.path.stem(paths[path_index]);
-    if (stem.len <= osd.settings_overlay_label_buf.len) {
-        @memcpy(osd.settings_overlay_label_buf[0..stem.len], stem);
-        osd.settings_overlay_label = osd.settings_overlay_label_buf[0..stem.len];
-    } else {
-        osd.settings_overlay_label = "overlay";
-    }
+    osd.setSettingsOverlayLabel(stem);
+}
+
+fn applyScaleMode(params: anytype, allocator: std.mem.Allocator, new_mode: osd.ScaleMode) void {
+    osd.settings_scale_mode = new_mode;
+    scale_mode = new_mode;
+
+    const paths: []const []const u8 = if (new_mode == .integer) params.overlay_integer_paths else params.overlay_fit_paths;
+    overlay_index = @intCast(osd.clampOverlayIndexForMode(new_mode, overlay_index, paths.len));
+    const dims = video.getBaseDimensions();
+    const geometry = libretro.c.retro_game_geometry{
+        .base_width = dims.w,
+        .base_height = dims.h,
+        .aspect_ratio = 0,
+        .max_width = dims.w,
+        .max_height = dims.h,
+    };
+    video.setScaleParams(scale_mode, params.aspect_ratio_override, geometry);
+    loadOverlay(allocator, params);
+    osd.settings_card_tile_ready = false;
 }
 
 /// Loads settings and initializes display state.
@@ -97,7 +111,9 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     scale_mode = if (saved_scale) |value| osd.scaleModeFromString(value) else params.scale_mode;
     overlay_index = 0;
     osd.settings_scale_mode = scale_mode;
-    osd.settings_overlay_label = "none";
+    _ = osd.setSettingsFocus(.scaling);
+    osd.settings_card_tile_ready = false;
+    osd.settings_overlay_label = "None";
     const paths: []const []const u8 = switch (scale_mode) {
         .integer => params.overlay_integer_paths,
         .fit, .stretch => params.overlay_fit_paths,
@@ -134,38 +150,32 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
         const right_bit: u32 = @as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT));
         const a_bit: u32 = @as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_A));
         const b_bit: u32 = @as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_B));
-        const candidate: ?osd.ScaleMode = if (pressed & up_bit != 0)
-            osd.scaleModeNext(osd.settings_scale_mode)
+        const direction: ?osd.SettingsInput = if (pressed & up_bit != 0)
+            .up
         else if (pressed & down_bit != 0)
-            osd.scaleModePrev(osd.settings_scale_mode)
+            .down
+        else if (pressed & left_bit != 0)
+            .left
+        else if (pressed & right_bit != 0)
+            .right
         else
             null;
-        if (candidate) |new_mode| {
-            osd.settings_scale_mode = new_mode;
-            scale_mode = new_mode;
-            const paths = if (new_mode == .integer) params.overlay_integer_paths else params.overlay_fit_paths;
-            overlay_index = osd.clampOverlayIndexForMode(new_mode, overlay_index, paths.len);
-            const dims = video.getBaseDimensions();
-            const geometry = libretro.c.retro_game_geometry{
-                .base_width = dims.w,
-                .base_height = dims.h,
-                .aspect_ratio = 0,
-                .max_width = dims.w,
-                .max_height = dims.h,
+        if (direction) |input_direction| {
+            const before = osd.SettingsNavigationState{
+                .focus = osd.settings_focus,
+                .scale_mode = osd.settings_scale_mode,
+                .overlay_index = @intCast(overlay_index),
+                .overlay_count = @intCast(overlay_count),
             };
-            video.setScaleParams(scale_mode, params.aspect_ratio_override, geometry);
-            loadOverlay(allocator, params);
-            osd.settings_card_tile_ready = false;
-        }
-        if (osd.settings_scale_mode != .stretch and pressed & left_bit != 0) {
-            overlay_index = if (overlay_index == 0) overlay_count - 1 else overlay_index - 1;
-            loadOverlay(allocator, params);
-            osd.settings_card_tile_ready = false;
-        }
-        if (osd.settings_scale_mode != .stretch and pressed & right_bit != 0) {
-            overlay_index = (overlay_index + 1) % overlay_count;
-            loadOverlay(allocator, params);
-            osd.settings_card_tile_ready = false;
+            const after = osd.applySettingsInput(before, input_direction);
+            _ = osd.setSettingsFocus(after.focus);
+            if (after.scale_mode != before.scale_mode) {
+                applyScaleMode(params, allocator, after.scale_mode);
+            } else if (after.overlay_index != before.overlay_index) {
+                overlay_index = @intCast(after.overlay_index);
+                loadOverlay(allocator, params);
+                osd.settings_card_tile_ready = false;
+            }
         }
         if (pressed & a_bit != 0) {
             settings.writeSectionSetting(params.io, allocator, system_tag, "scale_mode", osd.scaleModeToString(scale_mode), log.info);
@@ -181,18 +191,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
             const saved_index = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "overlay_index");
             defer if (saved_index) |value| allocator.free(value);
             overlay_index = if (saved_index) |value| std.fmt.parseInt(usize, value, 10) catch 0 else 0;
-            osd.settings_scale_mode = scale_mode;
-            const dims = video.getBaseDimensions();
-            const geometry = libretro.c.retro_game_geometry{
-                .base_width = dims.w,
-                .base_height = dims.h,
-                .aspect_ratio = 0,
-                .max_width = dims.w,
-                .max_height = dims.h,
-            };
-            video.setScaleParams(scale_mode, params.aspect_ratio_override, geometry);
-            loadOverlay(allocator, params);
-            osd.settings_card_tile_ready = false;
+            applyScaleMode(params, allocator, scale_mode);
             osd.startDismissal(now);
         }
     }

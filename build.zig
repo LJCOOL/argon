@@ -473,6 +473,8 @@ pub fn build(b: *std.Build) void {
     });
     const run_osd_tests = b.addRunArtifact(osd_tests);
     test_step.dependOn(&run_osd_tests.step);
+    const osd_tests_step = b.step("osd-tests", "Run shared OSD tests");
+    osd_tests_step.dependOn(&run_osd_tests.step);
 
     const screenshot_cache_tests = b.addTest(.{
         .root_module = b.createModule(.{

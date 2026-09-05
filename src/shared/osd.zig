@@ -161,12 +161,250 @@ test "runner OSD tiles render supplied accent pixels" {
     try expectTilePixel(&ff_badge_tile, ui.withAlpha(ui.argbFromU32(accent), CARD_ALPHA));
 }
 
+test "settings card exposes a two-row focus model" {
+    try std.testing.expect(@hasDecl(@This(), "SettingsFocus"));
+}
+
+test "settings focus moves vertically without wrapping" {
+    try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.scaling, .up));
+    try std.testing.expectEqual(SettingsFocus.overlay, moveSettingsFocus(.scaling, .down));
+    try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.overlay, .up));
+    try std.testing.expectEqual(SettingsFocus.overlay, moveSettingsFocus(.overlay, .down));
+}
+
+test "settings input changes only the focused value" {
+    const initial = SettingsNavigationState{
+        .focus = .scaling,
+        .scale_mode = .fit,
+        .overlay_index = 0,
+        .overlay_count = 3,
+    };
+    const scaling = applySettingsInput(initial, .right);
+    try std.testing.expectEqual(SettingsFocus.scaling, scaling.focus);
+    try std.testing.expectEqual(ScaleMode.integer, scaling.scale_mode);
+    try std.testing.expectEqual(@as(usize, 0), scaling.overlay_index);
+
+    const overlay = applySettingsInput(.{
+        .focus = .overlay,
+        .scale_mode = .integer,
+        .overlay_index = 0,
+        .overlay_count = 3,
+    }, .right);
+    try std.testing.expectEqual(SettingsFocus.overlay, overlay.focus);
+    try std.testing.expectEqual(ScaleMode.integer, overlay.scale_mode);
+    try std.testing.expectEqual(@as(usize, 1), overlay.overlay_index);
+
+    const disabled = applySettingsInput(.{
+        .focus = .overlay,
+        .scale_mode = .stretch,
+        .overlay_index = 2,
+        .overlay_count = 3,
+    }, .left);
+    try std.testing.expectEqual(ScaleMode.stretch, disabled.scale_mode);
+    try std.testing.expectEqual(@as(usize, 2), disabled.overlay_index);
+}
+
+test "overlay index cycling wraps and handles empty choices" {
+    try std.testing.expectEqual(@as(usize, 1), nextOverlayIndex(0, 3));
+    try std.testing.expectEqual(@as(usize, 0), nextOverlayIndex(2, 3));
+    try std.testing.expectEqual(@as(usize, 2), previousOverlayIndex(0, 3));
+    try std.testing.expectEqual(@as(usize, 0), previousOverlayIndex(1, 3));
+    try std.testing.expectEqual(@as(usize, 2), nextOverlayIndex(4, 3));
+    try std.testing.expectEqual(@as(usize, 0), previousOverlayIndex(4, 3));
+    try std.testing.expectEqual(@as(usize, 0), nextOverlayIndex(4, 0));
+    try std.testing.expectEqual(@as(usize, 0), previousOverlayIndex(4, 0));
+}
+
+test "changing settings focus invalidates only the settings tile" {
+    const old_focus = settings_focus;
+    const old_ready = settings_card_tile_ready;
+    defer {
+        settings_focus = old_focus;
+        settings_card_tile_ready = old_ready;
+    }
+
+    settings_focus = .scaling;
+    settings_card_tile_ready = true;
+    try std.testing.expect(setSettingsFocus(.overlay));
+    try std.testing.expectEqual(SettingsFocus.overlay, settings_focus);
+    try std.testing.expect(!settings_card_tile_ready);
+
+    settings_card_tile_ready = true;
+    try std.testing.expect(!setSettingsFocus(.overlay));
+    try std.testing.expect(settings_card_tile_ready);
+}
+
+test "settings card highlights exactly the focused row" {
+    const old_focus = settings_focus;
+    const old_scale = settings_scale_mode;
+    const old_label = settings_overlay_label;
+    const old_ready = settings_card_tile_ready;
+    defer {
+        settings_focus = old_focus;
+        settings_scale_mode = old_scale;
+        settings_overlay_label = old_label;
+        settings_card_tile_ready = old_ready;
+    }
+
+    const bg = 0xff101010;
+    const fg = 0xfff0f0f0;
+    const accent = 0xffe94560;
+    settings_scale_mode = .fit;
+    settings_overlay_label = "None";
+
+    settings_focus = .scaling;
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
+    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[54 * SETTINGS_CARD_TILE_W + 180]);
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[98 * SETTINGS_CARD_TILE_W + 180]));
+
+    settings_focus = .overlay;
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[54 * SETTINGS_CARD_TILE_W + 180]));
+    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[98 * SETTINGS_CARD_TILE_W + 180]);
+}
+
+test "settings card truncates long values within the value region" {
+    const atl = atlas.getAtlas(.regular, 28.0);
+    var buffer: [96]u8 = undefined;
+    const value = fitSettingsValueText(atl, "an-overlay-name-that-does-not-fit", 114.0, &buffer);
+
+    try std.testing.expect(std.mem.endsWith(u8, value, "..."));
+    try std.testing.expect(@as(f64, atlas.measureText(atl, value)) <= 114.0);
+    try std.testing.expectEqualStrings("Fit", fitSettingsValueText(atl, "Fit", 114.0, &buffer));
+}
+
+test "settings card keeps overlay visible but unavailable during stretch" {
+    try std.testing.expectEqualStrings("Unavailable", settingsOverlayValue(.stretch, "bezel"));
+    try std.testing.expectEqualStrings("None", settingsOverlayValue(.fit, "none"));
+    try std.testing.expectEqualStrings("bezel", settingsOverlayValue(.integer, "bezel"));
+}
+
+test "settings overlay labels retain a truncated stem" {
+    const old_label = settings_overlay_label;
+    defer settings_overlay_label = old_label;
+
+    setSettingsOverlayLabel("overlay-name-that-is-much-longer-than-the-settings-label-buffer-and-needs-truncation");
+
+    try std.testing.expect(std.mem.endsWith(u8, settings_overlay_label, "..."));
+    try std.testing.expect(settings_overlay_label.len <= settings_overlay_label_buf.len);
+}
+
+test "disabled settings text uses opaque readable colors" {
+    const background = 0xff101010;
+    const foreground = 0xfff0f0f0;
+    const muted = mutedSettingsTextColour(foreground, background);
+
+    try std.testing.expectEqual(@as(u8, 0xff), @as(u8, @truncate(muted >> 24)));
+    try std.testing.expect(ui.contrastRatio(muted, background) >= 3.0);
+}
+
+test "settings card layout leaves room for footer controls" {
+    try std.testing.expect(SETTINGS_ROW_2_Y + SETTINGS_ROW_H < SETTINGS_FOOTER_BASELINE);
+    try std.testing.expect(SETTINGS_FOOTER_BASELINE + 18.0 + 16.0 <= @as(f64, @floatFromInt(SETTINGS_CARD_H)));
+}
+
+/// Selects the currently focused row in the settings card.
+pub const SettingsFocus = enum { scaling, overlay };
+
+/// Selects vertical movement within the settings card.
+pub const SettingsFocusDirection = enum { up, down };
+
+/// Selected settings row.
+pub var settings_focus: SettingsFocus = .scaling;
+
+/// Identifies a directional input for the settings card.
+pub const SettingsInput = enum { up, down, left, right };
+
+/// Holds settings-card values while directional input is reduced.
+pub const SettingsNavigationState = struct {
+    /// Identifies the row receiving input.
+    focus: SettingsFocus,
+    /// Stores the current scaling choice.
+    scale_mode: ScaleMode,
+    /// Stores the selected one-based overlay index.
+    overlay_index: usize,
+    /// Stores the number of overlay choices including zero.
+    overlay_count: usize,
+};
+
+/// Moves settings focus vertically and clamps at the first or last row.
+pub fn moveSettingsFocus(focus: SettingsFocus, direction: SettingsFocusDirection) SettingsFocus {
+    return switch (direction) {
+        .up => switch (focus) {
+            .scaling => .scaling,
+            .overlay => .scaling,
+        },
+        .down => switch (focus) {
+            .scaling => .overlay,
+            .overlay => .overlay,
+        },
+    };
+}
+
+/// Applies one directional input without performing video or persistence side effects.
+pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) SettingsNavigationState {
+    var result = state;
+    switch (input) {
+        .up => result.focus = moveSettingsFocus(state.focus, .up),
+        .down => result.focus = moveSettingsFocus(state.focus, .down),
+        .left => switch (state.focus) {
+            .scaling => result.scale_mode = scaleModePrev(state.scale_mode),
+            .overlay => {
+                if (state.scale_mode != .stretch) result.overlay_index = previousOverlayIndex(state.overlay_index, state.overlay_count);
+            },
+        },
+        .right => switch (state.focus) {
+            .scaling => result.scale_mode = scaleModeNext(state.scale_mode),
+            .overlay => {
+                if (state.scale_mode != .stretch) result.overlay_index = nextOverlayIndex(state.overlay_index, state.overlay_count);
+            },
+        },
+    }
+    return result;
+}
+
+/// Selects the next one-based overlay index, wrapping through zero.
+pub fn nextOverlayIndex(index: usize, count: usize) usize {
+    if (count == 0) return 0;
+    return (index + 1) % count;
+}
+
+/// Selects the previous one-based overlay index, wrapping through zero.
+pub fn previousOverlayIndex(index: usize, count: usize) usize {
+    if (count == 0) return 0;
+    const normalized = index % count;
+    return if (normalized == 0) count - 1 else normalized - 1;
+}
+
+/// Changes focus and invalidates the settings tile when the row changes.
+pub fn setSettingsFocus(focus: SettingsFocus) bool {
+    if (settings_focus == focus) return false;
+    settings_focus = focus;
+    settings_card_tile_ready = false;
+    return true;
+}
+
+/// Stores an overlay stem, truncating long labels with an ellipsis.
+pub fn setSettingsOverlayLabel(stem: []const u8) void {
+    if (stem.len <= settings_overlay_label_buf.len) {
+        @memcpy(settings_overlay_label_buf[0..stem.len], stem);
+        settings_overlay_label = settings_overlay_label_buf[0..stem.len];
+        return;
+    }
+
+    const suffix = "...";
+    const prefix_end = previousUtf8Boundary(stem, settings_overlay_label_buf.len - suffix.len);
+    @memcpy(settings_overlay_label_buf[0..prefix_end], stem[0..prefix_end]);
+    @memcpy(settings_overlay_label_buf[prefix_end .. prefix_end + suffix.len], suffix);
+    settings_overlay_label = settings_overlay_label_buf[0 .. prefix_end + suffix.len];
+}
+
 /// Selected settings scaling mode.
 pub var settings_scale_mode: ScaleMode = .fit;
 /// Module-owned overlay label formatting buffer.
 pub var settings_overlay_label_buf: [64]u8 = undefined;
 /// Current overlay display label.
-pub var settings_overlay_label: []const u8 = "none";
+pub var settings_overlay_label: []const u8 = "None";
 
 /// Video scaling mode selection.
 pub const ScaleMode = enum { fit, integer, stretch };
@@ -450,6 +688,67 @@ pub fn stripFilledSegments(level: u8) u8 {
     return @intCast(@min(raw, 10));
 }
 
+const SETTINGS_ROW_X: f64 = 12.0;
+const SETTINGS_ROW_W: f64 = @as(f64, @floatFromInt(CARD_W)) - 24.0;
+const SETTINGS_ROW_H: f64 = 40.0;
+const SETTINGS_ROW_R: f64 = 6.0;
+const SETTINGS_ROW_1_Y: f64 = 36.0;
+const SETTINGS_ROW_2_Y: f64 = 82.0;
+const SETTINGS_ROW_BASELINE_OFFSET: f64 = 28.0;
+const SETTINGS_HEADER_X: f64 = 20.0;
+const SETTINGS_HEADER_BASELINE: f64 = 24.0;
+const SETTINGS_LABEL_X: f64 = 28.0;
+const SETTINGS_VALUE_TEXT_X: f64 = 198.0;
+const SETTINGS_VALUE_TEXT_W: f64 = 114.0;
+const SETTINGS_LEFT_ARROW_CX: f64 = 188.0;
+const SETTINGS_RIGHT_ARROW_CX: f64 = 322.0;
+const SETTINGS_ARROW_W: f64 = 12.0;
+const SETTINGS_ARROW_H: f64 = 12.0;
+const SETTINGS_FOOTER_BASELINE: f64 = 150.0;
+
+fn mutedSettingsTextColour(color: u32, background: u32) u32 {
+    const red = (((color >> 16) & 0xff) * 3 + ((background >> 16) & 0xff) * 2) / 5;
+    const green = (((color >> 8) & 0xff) * 3 + ((background >> 8) & 0xff) * 2) / 5;
+    const blue = ((color & 0xff) * 3 + (background & 0xff) * 2) / 5;
+    const muted = 0xff000000 | (red << 16) | (green << 8) | blue;
+    return if (ui.contrastRatio(muted, background) >= 3.0) muted else (color | 0xff000000);
+}
+
+fn previousUtf8Boundary(text: []const u8, end: usize) usize {
+    if (end == 0) return 0;
+    var boundary = end - 1;
+    while (boundary > 0 and (text[boundary] & 0xc0) == 0x80) : (boundary -= 1) {}
+    return boundary;
+}
+
+fn fitSettingsValueText(atl: *const atlas.Atlas, text: []const u8, max_width: f64, buffer: []u8) []const u8 {
+    if (max_width <= 0.0 or buffer.len < 3) return "";
+    if (@as(f64, atlas.measureText(atl, text)) <= max_width) return text;
+
+    const ellipsis = "...";
+    if (@as(f64, atlas.measureText(atl, ellipsis)) > max_width) return "";
+
+    var prefix_end = text.len;
+    while (true) {
+        const candidate_len = prefix_end + ellipsis.len;
+        if (candidate_len <= buffer.len) {
+            @memcpy(buffer[0..prefix_end], text[0..prefix_end]);
+            @memcpy(buffer[prefix_end..candidate_len], ellipsis);
+            const candidate = buffer[0..candidate_len];
+            if (@as(f64, atlas.measureText(atl, candidate)) <= max_width) return candidate;
+        }
+        if (prefix_end == 0) break;
+        prefix_end = previousUtf8Boundary(text, prefix_end);
+    }
+    return ellipsis;
+}
+
+fn settingsOverlayValue(mode: ScaleMode, label: []const u8) []const u8 {
+    if (mode == .stretch) return "Unavailable";
+    if (std.ascii.eqlIgnoreCase(label, "none")) return "None";
+    return label;
+}
+
 /// Renders a module-owned strip tile from supplied colors and level; successful drawing marks it ready.
 pub fn renderStripTile(
     io: std.Io,
@@ -633,88 +932,82 @@ pub fn renderCardTile(
         widgets.drawCard(&settings_ctx, 0.0, 0.0, settings_card_w, settings_card_h, CARD_R, bg, CARD_ALPHA) catch {};
 
         const atl = atlas.getAtlas(.regular, 28.0);
-        const TRI_W: f64 = 16.0;
-        const TRI_H: f64 = 14.0;
-        const TEXT_PAD_L: f64 = 16.0;
+        const selected_text = ui.accentTextColour(accent, bg, fg);
+        const overlay_disabled = settings_scale_mode == .stretch;
 
-        {
-            const row1_baseline: f64 = 28.0;
+        atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, "DISPLAY", @floatCast(SETTINGS_HEADER_X), @floatCast(SETTINGS_HEADER_BASELINE), fg);
 
-            const tri1_cy: f64 = row1_baseline + 14.0;
-            widgets.drawTriangle(&settings_ctx, TEXT_PAD_L + TRI_W / 2.0, tri1_cy, TRI_W, TRI_H, .down, .filled, accent, 0.0) catch {};
+        const row_y = [_]f64{ SETTINGS_ROW_1_Y, SETTINGS_ROW_2_Y };
+        const row_labels = [_][]const u8{ "Scaling", "Overlay" };
+        const row_selected = [_]bool{ settings_focus == .scaling, settings_focus == .overlay };
+        const row_disabled = [_]bool{ false, overlay_disabled };
+        const mode_value = scaleModeLabel(settings_scale_mode);
+        const overlay_value = settingsOverlayValue(settings_scale_mode, settings_overlay_label);
+        const row_values = [_][]const u8{ mode_value, overlay_value };
 
-            const tri1_right_x: f64 = settings_card_w - TEXT_PAD_L - TRI_W;
-            widgets.drawTriangle(&settings_ctx, tri1_right_x + TRI_W / 2.0, tri1_cy, TRI_W, TRI_H, .up, .filled, accent, 0.0) catch {};
+        for (row_y, row_labels, row_selected, row_disabled, row_values) |y, label, selected, disabled, value| {
+            if (selected) widgets.drawSelectedRow(&settings_ctx, SETTINGS_ROW_X, y, SETTINGS_ROW_W, SETTINGS_ROW_H, SETTINGS_ROW_R, accent) catch {};
 
-            const mode_label: []const u8 = scaleModeLabel(settings_scale_mode);
-            var row1_buf: [32]u8 = undefined;
-            const row1_text = std.fmt.bufPrint(&row1_buf, "Scaling: {s}", .{mode_label}) catch "Scaling: Fit";
-            const row1_text_w = atlas.measureText(atl, row1_text);
-            const row1_text_x: f64 = (settings_card_w - row1_text_w) / 2.0;
-            atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, row1_text, @floatCast(row1_text_x), @floatCast(row1_baseline), fg);
-        }
+            const text_color = if (disabled)
+                mutedSettingsTextColour(if (selected) selected_text else fg, if (selected) accent else bg)
+            else if (selected)
+                selected_text
+            else
+                fg;
+            const arrow_color = if (selected) selected_text else accent;
+            const baseline = y + SETTINGS_ROW_BASELINE_OFFSET;
+            atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, label, @floatCast(SETTINGS_LABEL_X), @floatCast(baseline), text_color);
 
-        {
-            const row2_baseline: f64 = 76.0;
-            if (settings_scale_mode != .stretch) {
-                const tri2_cy: f64 = row2_baseline + 14.0;
-                widgets.drawTriangle(&settings_ctx, TEXT_PAD_L, tri2_cy, TRI_H, TRI_W, .left, .filled, accent, 0.0) catch {};
+            var value_buf: [96]u8 = undefined;
+            const display_value = fitSettingsValueText(atl, value, SETTINGS_VALUE_TEXT_W, &value_buf);
+            const value_width = @as(f64, atlas.measureText(atl, display_value));
+            const value_x = SETTINGS_VALUE_TEXT_X + (SETTINGS_VALUE_TEXT_W - value_width) / 2.0;
+            atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, display_value, @floatCast(value_x), @floatCast(baseline), text_color);
 
-                const tri2_right_x: f64 = settings_card_w - TEXT_PAD_L - TRI_H;
-                widgets.drawTriangle(&settings_ctx, tri2_right_x, tri2_cy, TRI_H, TRI_W, .right, .filled, accent, 0.0) catch {};
+            const arrow_cy = y + SETTINGS_ROW_H / 2.0;
+            if (!disabled) {
+                widgets.drawTriangle(&settings_ctx, SETTINGS_LEFT_ARROW_CX, arrow_cy, SETTINGS_ARROW_W, SETTINGS_ARROW_H, .left, .filled, arrow_color, 0.0) catch {};
+                widgets.drawTriangle(&settings_ctx, SETTINGS_RIGHT_ARROW_CX, arrow_cy, SETTINGS_ARROW_W, SETTINGS_ARROW_H, .right, .filled, arrow_color, 0.0) catch {};
             }
-
-            var row2_buf: [96]u8 = undefined;
-            const row2_text = std.fmt.bufPrint(&row2_buf, "Overlay: {s}", .{settings_overlay_label}) catch "Overlay: ?";
-            const row2_text_w = atlas.measureText(atl, row2_text);
-            const row2_text_x: f64 = (settings_card_w - row2_text_w) / 2.0;
-            atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, row2_text, @floatCast(row2_text_x), @floatCast(row2_baseline), fg);
         }
 
         {
-            const row3_baseline: f64 = 150.0;
-            const CIRCLE_R: f64 = 16.0;
-            const CIRCLE_D: f64 = 32.0;
-            const CIRCLE_GAP: f64 = 6.0;
-            const DESC_GAP: f64 = 18.0;
-            const MARGIN_R: f64 = 12.0;
-            const back_w = atlas.measureText(atl, "Back");
+            const circle_r: f64 = 16.0;
+            const circle_d: f64 = 32.0;
+            const circle_gap: f64 = 6.0;
+            const desc_gap: f64 = 18.0;
+            const margin_r: f64 = 12.0;
+            const cancel_w = atlas.measureText(atl, "Cancel");
             const apply_w = atlas.measureText(atl, "Apply");
-            const group_b_w = CIRCLE_D + CIRCLE_GAP + back_w;
-            const group_a_w = CIRCLE_D + CIRCLE_GAP + apply_w;
-            const hints_total_w = group_a_w + DESC_GAP + group_b_w;
-            const hints_x_start = settings_card_w - MARGIN_R - hints_total_w;
+            const group_b_w = circle_d + circle_gap + cancel_w;
+            const group_a_w = circle_d + circle_gap + apply_w;
+            const hints_total_w = group_a_w + desc_gap + group_b_w;
+            const hints_x_start = settings_card_w - margin_r - hints_total_w;
 
-            {
-                const b_cx = hints_x_start + group_a_w + DESC_GAP + CIRCLE_R;
-                const b_cy = row3_baseline + 18.0;
+            const b_cx = hints_x_start + group_a_w + desc_gap + circle_r;
+            const b_cy = SETTINGS_FOOTER_BASELINE + 18.0;
+            widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, "B", "Cancel", .circle, .outlined, .tile, 14.0, 0.0, fg, bg) catch {};
 
-                widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - CIRCLE_R - (-1.0), b_cy, "B", "Back", .circle, .outlined, .tile, 14.0, 0.0, fg, bg) catch {};
-            }
-
-            {
-                const a_cx = hints_x_start + CIRCLE_R;
-                const a_cy = row3_baseline + 18.0;
-                widgets.drawControllerHint(
-                    &settings_ctx,
-                    settings_pixels,
-                    settings_card_pixels_width,
-                    a_cx - CIRCLE_R - (-1.0),
-                    a_cy,
-                    "A",
-                    "Apply",
-                    .circle,
-                    .filled,
-                    .tile,
-                    14.0,
-                    0.0,
-                    accent,
-                    ui.accentTextColour(accent, bg, fg),
-                ) catch {};
-            }
+            const a_cx = hints_x_start + circle_r;
+            const a_cy = SETTINGS_FOOTER_BASELINE + 18.0;
+            widgets.drawControllerHint(
+                &settings_ctx,
+                settings_pixels,
+                settings_card_pixels_width,
+                a_cx - circle_r - (-1.0),
+                a_cy,
+                "A",
+                "Apply",
+                .circle,
+                .filled,
+                .tile,
+                14.0,
+                0.0,
+                accent,
+                selected_text,
+            ) catch {};
         }
 
-        // Publish readiness only after drawing completes.
         settings_card_tile_ready = true;
     }
 }
