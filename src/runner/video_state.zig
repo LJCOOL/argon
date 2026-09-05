@@ -143,6 +143,8 @@ pub const OsdState = struct {
     raw_core_h: u32 = 0,
     /// Stores the last raw scale mode.
     raw_scale_mode: osd.ScaleMode = .fit,
+    /// Stores the last raw display effect.
+    raw_display_effect: display_effect.DisplayEffect = .off,
     /// Stores the current disc OSD number.
     disc_osd_disc_num: u8 = 0,
     /// Stores the current brightness OSD level.
@@ -163,6 +165,51 @@ pub var osd_state: OsdState = .{};
 /// Owns transition lifecycle state.
 pub var transition: TransitionState = .{};
 
+test "reset clears display effect history and retained preview identity" {
+    const old_history_valid = effect.history_valid;
+    const old_active = effect.active;
+    const old_source_w = effect.source_w;
+    const old_source_h = effect.source_h;
+    const old_draw_w = effect.draw_w;
+    const old_draw_h = effect.draw_h;
+    const old_x_off = effect.x_off;
+    const old_y_off = effect.y_off;
+    const old_raw_effect = osd_state.raw_display_effect;
+    defer {
+        effect.history_valid = old_history_valid;
+        effect.active = old_active;
+        effect.source_w = old_source_w;
+        effect.source_h = old_source_h;
+        effect.draw_w = old_draw_w;
+        effect.draw_h = old_draw_h;
+        effect.x_off = old_x_off;
+        effect.y_off = old_y_off;
+        osd_state.raw_display_effect = old_raw_effect;
+    }
+
+    effect.history_valid = true;
+    effect.active = .lcd;
+    effect.source_w = 320;
+    effect.source_h = 240;
+    effect.draw_w = 640;
+    effect.draw_h = 480;
+    effect.x_off = 12;
+    effect.y_off = 18;
+    osd_state.raw_display_effect = .scanlines;
+
+    resetState();
+
+    try std.testing.expect(!effect.history_valid);
+    try std.testing.expectEqual(display_effect.DisplayEffect.off, effect.active);
+    try std.testing.expectEqual(@as(u32, 0), effect.source_w);
+    try std.testing.expectEqual(@as(u32, 0), effect.source_h);
+    try std.testing.expectEqual(@as(u32, 0), effect.draw_w);
+    try std.testing.expectEqual(@as(u32, 0), effect.draw_h);
+    try std.testing.expectEqual(@as(u32, 0), effect.x_off);
+    try std.testing.expectEqual(@as(u32, 0), effect.y_off);
+    try std.testing.expectEqual(display_effect.DisplayEffect.off, osd_state.raw_display_effect);
+}
+
 /// Resets scale, OSD, and screenshot state.
 pub fn resetState() void {
     scale.scale_ready = false;
@@ -180,5 +227,6 @@ pub fn resetState() void {
     osd_state.osd_level = 0;
     osd_state.brt_osd_level = 0;
     osd_state.disc_osd_disc_num = 0;
+    osd_state.raw_display_effect = .off;
     framebuffer.screenshot_buf_valid = false;
 }

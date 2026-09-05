@@ -26,9 +26,9 @@ fn computeNearestLuts(src_w: u32, src_h: u32, draw_w: u32, draw_h: u32) void {
 }
 
 /// Refreshes lookup tables when dimensions change.
-pub fn refreshLutsForSourceDimensions(src_w: u32, src_h: u32) void {
-    if (!state.scale_ready) return;
-    if (src_w == state.last_src_w and src_h == state.last_src_h) return;
+pub fn refreshLutsForSourceDimensions(src_w: u32, src_h: u32) bool {
+    if (!state.scale_ready) return false;
+    if (src_w == state.last_src_w and src_h == state.last_src_h) return false;
 
     var dc: u32 = 0;
     while (dc < state.scale_draw_w) : (dc += 1) {
@@ -44,6 +44,7 @@ pub fn refreshLutsForSourceDimensions(src_w: u32, src_h: u32) void {
     }
     state.last_src_w = src_w;
     state.last_src_h = src_h;
+    return true;
 }
 
 /// Computes centered dimensions preserving aspect ratio.

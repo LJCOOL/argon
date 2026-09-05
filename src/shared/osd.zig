@@ -264,11 +264,13 @@ test "changing settings focus invalidates only the settings tile" {
 test "settings card highlights exactly the focused row" {
     const old_focus = settings_focus;
     const old_scale = settings_scale_mode;
+    const old_effect = settings_display_effect;
     const old_label = settings_overlay_label;
     const old_ready = settings_card_tile_ready;
     defer {
         settings_focus = old_focus;
         settings_scale_mode = old_scale;
+        settings_display_effect = old_effect;
         settings_overlay_label = old_label;
         settings_card_tile_ready = old_ready;
     }
@@ -277,17 +279,26 @@ test "settings card highlights exactly the focused row" {
     const fg = 0xfff0f0f0;
     const accent = 0xffe94560;
     settings_scale_mode = .fit;
+    settings_display_effect = .off;
     settings_overlay_label = "None";
 
     settings_focus = .scaling;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
-    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[54 * SETTINGS_CARD_TILE_W + 180]);
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[98 * SETTINGS_CARD_TILE_W + 180]));
+    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[48 * SETTINGS_CARD_TILE_W + 180]);
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[84 * SETTINGS_CARD_TILE_W + 180]));
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[120 * SETTINGS_CARD_TILE_W + 180]));
 
     settings_focus = .overlay;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[54 * SETTINGS_CARD_TILE_W + 180]));
-    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[98 * SETTINGS_CARD_TILE_W + 180]);
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[48 * SETTINGS_CARD_TILE_W + 180]));
+    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[84 * SETTINGS_CARD_TILE_W + 180]);
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[120 * SETTINGS_CARD_TILE_W + 180]));
+
+    settings_focus = .effect;
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[48 * SETTINGS_CARD_TILE_W + 180]));
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[84 * SETTINGS_CARD_TILE_W + 180]));
+    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[120 * SETTINGS_CARD_TILE_W + 180]);
 }
 
 test "settings card truncates long values within the value region" {
@@ -326,8 +337,18 @@ test "disabled settings text uses opaque readable colors" {
 }
 
 test "settings card layout leaves room for footer controls" {
-    try std.testing.expect(SETTINGS_ROW_2_Y + SETTINGS_ROW_H < SETTINGS_FOOTER_BASELINE);
-    try std.testing.expect(SETTINGS_FOOTER_BASELINE + 18.0 + 16.0 <= @as(f64, @floatFromInt(SETTINGS_CARD_H)));
+    try std.testing.expect(SETTINGS_ROW_3_Y + SETTINGS_ROW_H < SETTINGS_FOOTER_BASELINE);
+    try std.testing.expect(SETTINGS_FOOTER_BASELINE + 34.0 <= @as(f64, @floatFromInt(SETTINGS_CARD_H)));
+}
+
+test "settings card opens focused on scaling" {
+    const old_focus = settings_focus;
+    defer settings_focus = old_focus;
+
+    settings_focus = .effect;
+    _ = setSettingsFocus(.scaling);
+    const settings_focus_at_open = settings_focus;
+    try std.testing.expectEqual(SettingsFocus.scaling, settings_focus_at_open);
 }
 
 /// Selects the currently focused row in the settings card.
@@ -725,11 +746,12 @@ pub fn stripFilledSegments(level: u8) u8 {
 
 const SETTINGS_ROW_X: f64 = 12.0;
 const SETTINGS_ROW_W: f64 = @as(f64, @floatFromInt(CARD_W)) - 24.0;
-const SETTINGS_ROW_H: f64 = 40.0;
+const SETTINGS_ROW_H: f64 = 32.0;
 const SETTINGS_ROW_R: f64 = 6.0;
-const SETTINGS_ROW_1_Y: f64 = 36.0;
-const SETTINGS_ROW_2_Y: f64 = 82.0;
-const SETTINGS_ROW_BASELINE_OFFSET: f64 = 28.0;
+const SETTINGS_ROW_1_Y: f64 = 30.0;
+const SETTINGS_ROW_2_Y: f64 = 66.0;
+const SETTINGS_ROW_3_Y: f64 = 102.0;
+const SETTINGS_ROW_BASELINE_OFFSET: f64 = 23.0;
 const SETTINGS_HEADER_X: f64 = 20.0;
 const SETTINGS_HEADER_BASELINE: f64 = 24.0;
 const SETTINGS_LABEL_X: f64 = 28.0;
@@ -739,7 +761,7 @@ const SETTINGS_LEFT_ARROW_CX: f64 = 188.0;
 const SETTINGS_RIGHT_ARROW_CX: f64 = 322.0;
 const SETTINGS_ARROW_W: f64 = 12.0;
 const SETTINGS_ARROW_H: f64 = 12.0;
-const SETTINGS_FOOTER_BASELINE: f64 = 150.0;
+const SETTINGS_FOOTER_BASELINE: f64 = 146.0;
 
 fn mutedSettingsTextColour(color: u32, background: u32) u32 {
     const red = (((color >> 16) & 0xff) * 3 + ((background >> 16) & 0xff) * 2) / 5;
@@ -972,13 +994,14 @@ pub fn renderCardTile(
 
         atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, "DISPLAY", @floatCast(SETTINGS_HEADER_X), @floatCast(SETTINGS_HEADER_BASELINE), fg);
 
-        const row_y = [_]f64{ SETTINGS_ROW_1_Y, SETTINGS_ROW_2_Y };
-        const row_labels = [_][]const u8{ "Scaling", "Overlay" };
-        const row_selected = [_]bool{ settings_focus == .scaling, settings_focus == .overlay };
-        const row_disabled = [_]bool{ false, overlay_disabled };
+        const row_y = [_]f64{ SETTINGS_ROW_1_Y, SETTINGS_ROW_2_Y, SETTINGS_ROW_3_Y };
+        const row_labels = [_][]const u8{ "Scaling", "Overlay", "Effect" };
+        const row_selected = [_]bool{ settings_focus == .scaling, settings_focus == .overlay, settings_focus == .effect };
+        const row_disabled = [_]bool{ false, overlay_disabled, false };
         const mode_value = scaleModeLabel(settings_scale_mode);
         const overlay_value = settingsOverlayValue(settings_scale_mode, settings_overlay_label);
-        const row_values = [_][]const u8{ mode_value, overlay_value };
+        const effect_value = display_effect.label(settings_display_effect);
+        const row_values = [_][]const u8{ mode_value, overlay_value, effect_value };
 
         for (row_y, row_labels, row_selected, row_disabled, row_values) |y, label, selected, disabled, value| {
             if (selected) widgets.drawSelectedRow(&settings_ctx, SETTINGS_ROW_X, y, SETTINGS_ROW_W, SETTINGS_ROW_H, SETTINGS_ROW_R, accent) catch {};

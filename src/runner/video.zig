@@ -61,6 +61,10 @@ pub var blit_frames: u32 = 0;
 pub var pan_ns_total: u64 = 0;
 /// Counts pages included in pan timing.
 pub var pan_frames: u32 = 0;
+/// Accumulates enabled display-effect time in nanoseconds.
+pub var effect_ns_total: u64 = 0;
+/// Counts frames processed by enabled display effects.
+pub var effect_frames: u32 = 0;
 
 
 
@@ -606,6 +610,8 @@ pub fn resetState() void {
     idle_warning_active = false;
     skip_frame = false;
     ff_suppress_present = false;
+    effect_ns_total = 0;
+    effect_frames = 0;
     framebuffer.screenshot_buf_valid = false;
     scale_state.base_w = 0;
     scale_state.base_h = 0;
@@ -652,11 +658,81 @@ pub fn computeIntegerRect(src_w: u32, src_h: u32) struct { draw_w: u32, draw_h: 
 /// Updates scaling geometry from core metadata.
 pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, geo: libretro.c.retro_game_geometry) void {
     scale_mod.setScaleParams(scale_mode, aspect_override, geo);
+    invalidateDisplayEffectHistory();
 }
 
 /// Selects the display effect used by subsequent video frames.
 pub fn setDisplayEffect(effect: display_effect.DisplayEffect) void {
+    if (video_state.effect.active == effect) return;
     video_state.effect.active = effect;
+    invalidateDisplayEffectHistory();
+}
+
+/// Invalidates response history and its geometry identity.
+pub fn invalidateDisplayEffectHistory() void {
+    video_state.effect.history_valid = false;
+    video_state.effect.source_w = 0;
+    video_state.effect.source_h = 0;
+    video_state.effect.draw_w = 0;
+    video_state.effect.draw_h = 0;
+    video_state.effect.x_off = 0;
+    video_state.effect.y_off = 0;
+}
+
+fn currentDisplayEffectGeometry() display_effect.Geometry {
+    return .{
+        .frame_width = device.config.screen_width,
+        .frame_height = device.config.screen_height,
+        .x_offset = scale_state.scale_x_off,
+        .y_offset = scale_state.scale_y_off,
+        .draw_width = scale_state.scale_draw_w,
+        .draw_height = scale_state.scale_draw_h,
+        .source_width = scale_state.last_src_w,
+        .source_height = scale_state.last_src_h,
+        .col_lut = &scale_state.col_lut,
+        .row_lut = &scale_state.row_lut,
+    };
+}
+
+fn validDisplayEffectGeometry(frame: []u8, geometry: display_effect.Geometry) bool {
+    const required = @as(usize, geometry.frame_width) * geometry.frame_height * 4;
+    if (geometry.frame_width == 0 or geometry.frame_height == 0 or
+        geometry.draw_width == 0 or geometry.draw_height == 0 or
+        geometry.x_offset > geometry.frame_width or geometry.y_offset > geometry.frame_height or
+        geometry.draw_width > geometry.frame_width - geometry.x_offset or
+        geometry.draw_height > geometry.frame_height - geometry.y_offset or
+        geometry.col_lut.len < geometry.draw_width or geometry.row_lut.len < geometry.draw_height or
+        geometry.source_width == 0 or geometry.source_height == 0 or frame.len < required) return false;
+    return true;
+}
+
+/// Applies the active display effect to one scaled frame.
+pub fn applyDisplayEffectToFrame(frame: []u8, update_history: bool) void {
+    const active = video_state.effect.active;
+    if (active == .off) return;
+
+    const geometry = currentDisplayEffectGeometry();
+    if (!validDisplayEffectGeometry(frame, geometry)) {
+        invalidateDisplayEffectHistory();
+        return;
+    }
+
+    const start_ns = nowNs();
+    display_effect.apply(active, frame, &video_state.effect.response_history, geometry, video_state.effect.history_valid, update_history);
+    effect_ns_total += nowNs() -| start_ns;
+    effect_frames += 1;
+
+    if (active == .lcd and update_history) {
+        video_state.effect.history_valid = true;
+        video_state.effect.source_w = geometry.source_width;
+        video_state.effect.source_h = geometry.source_height;
+        video_state.effect.draw_w = geometry.draw_width;
+        video_state.effect.draw_h = geometry.draw_height;
+        video_state.effect.x_off = geometry.x_offset;
+        video_state.effect.y_off = geometry.y_offset;
+    } else if (active == .scanlines) {
+        invalidateDisplayEffectHistory();
+    }
 }
 
 
@@ -723,7 +799,9 @@ pub fn videoRefreshCallback(
 
     if (w == 0 or h == 0 or w > device.config.screen_width * 4 or h > device.config.screen_height * 4) return;
 
-    scale_mod.refreshLutsForSourceDimensions(w, h);
+    if (scale_mod.refreshLutsForSourceDimensions(w, h)) {
+        invalidateDisplayEffectHistory();
+    }
 
 
 
@@ -770,7 +848,6 @@ pub fn videoRefreshCallback(
                 }
             }
         }
-        osd_state.raw_scale_mode = osd.settings_scale_mode;
         if (scale_state.scale_ready) {
 
 
@@ -845,7 +922,6 @@ pub fn videoRefreshCallback(
                 }
             }
         }
-        osd_state.raw_scale_mode = osd.settings_scale_mode;
         if (scale_state.scale_ready) {
 
 
@@ -905,6 +981,9 @@ pub fn videoRefreshCallback(
 
 
 
+    applyDisplayEffectToFrame(&framebuffer.pixel_bufs[back], true);
+    osd_state.raw_scale_mode = osd.settings_scale_mode;
+    osd_state.raw_display_effect = video_state.effect.active;
     @memcpy(&osd_state.last_clean_frame, &framebuffer.pixel_bufs[back]);
 
 
@@ -1234,7 +1313,9 @@ pub fn compositeAndSubmitSettingsFrame() void {
     const composite_buf: *[buf_size]u8 = &framebuffer.pixel_bufs[back];
 
 
-    if (osd.settings_scale_mode != osd_state.raw_scale_mode) {
+    if (osd.settings_scale_mode != osd_state.raw_scale_mode or
+        osd.settings_display_effect != osd_state.raw_display_effect)
+    {
 
 
         @memset(composite_buf[0..buf_size], 0);
@@ -1267,7 +1348,9 @@ pub fn compositeAndSubmitSettingsFrame() void {
         }
 
 
+        applyDisplayEffectToFrame(composite_buf, false);
         osd_state.raw_scale_mode = osd.settings_scale_mode;
+        osd_state.raw_display_effect = video_state.effect.active;
         @memcpy(&osd_state.last_clean_frame, composite_buf);
     } else {
 

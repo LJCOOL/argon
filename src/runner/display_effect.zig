@@ -415,3 +415,33 @@ test "overlay written after effects remains an exact opaque pixel" {
 
     try std.testing.expectEqualSlices(u8, &overlay, frame[0..4]);
 }
+
+test "lcd first frame has no stale response and second frame uses history" {
+    var frame = [_]u8{100} ** (4 * 4 * 4);
+    var history = [_]u8{10} ** (4 * 4 * 4);
+    const lut = [_]u32{ 0, 1, 2, 3 };
+    const geometry = Geometry{
+        .frame_width = 4, .frame_height = 4, .x_offset = 0, .y_offset = 0,
+        .draw_width = 4, .draw_height = 4, .source_width = 4, .source_height = 4,
+        .col_lut = &lut, .row_lut = &lut,
+    };
+    const first_pixel = (3 * 4 + 3) * 4;
+    apply(.lcd, &frame, &history, geometry, false, true);
+    try std.testing.expectEqual(@as(u8, 100), frame[first_pixel]);
+    frame[first_pixel] = 200;
+    apply(.lcd, &frame, &history, geometry, true, true);
+    try std.testing.expectEqual(@as(u8, 175), frame[first_pixel]);
+}
+
+test "preview application does not advance response history" {
+    var frame = [_]u8{200} ** (4 * 4 * 4);
+    var history = [_]u8{40} ** (4 * 4 * 4);
+    const lut = [_]u32{ 0, 1, 2, 3 };
+    const before = history;
+    apply(.lcd, &frame, &history, .{
+        .frame_width = 4, .frame_height = 4, .x_offset = 0, .y_offset = 0,
+        .draw_width = 4, .draw_height = 4, .source_width = 4, .source_height = 4,
+        .col_lut = &lut, .row_lut = &lut,
+    }, true, false);
+    try std.testing.expectEqualSlices(u8, &before, &history);
+}
