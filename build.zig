@@ -277,6 +277,18 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run all host-side tests");
 
+    const display_effect_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/display_effect.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_display_effect_tests = b.addRunArtifact(display_effect_tests);
+    test_step.dependOn(&run_display_effect_tests.step);
+    const display_effect_tests_step = b.step("display-effect-tests", "Run display effect tests");
+    display_effect_tests_step.dependOn(&run_display_effect_tests.step);
+
     const snes_fixture_check = b.addSystemCommand(&.{
         "sh", "-c", "cmp -s systems/SNES.system/system.toml src/platform/testdata/SNES.system.toml || { echo 'SNES TOML test fixture is out of sync' >&2; exit 1; }",
     });
