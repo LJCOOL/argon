@@ -1634,7 +1634,7 @@ pub fn build(b: *std.Build) void {
         if (pkg.core) |core| {
             if (std.mem.eql(u8, core, "snes9x2002_libretro.so")) {
                 const cp_copyright = b.addSystemCommand(&.{
-                    "sh", "-c", "cp -p vendor/cores/snes9x2002/copyright " ++ system_dir ++ "/copyright",
+                    "sh", "-c", "cp -p vendor/cores/snes9x2002/src/copyright.h " ++ system_dir ++ "/copyright",
                 });
                 cp_copyright.step.dependOn(&cp_toml.step);
                 dist_step.dependOn(&cp_copyright.step);

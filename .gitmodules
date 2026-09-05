@@ -28,3 +28,6 @@
 [submodule "vendor/cores/beetle_supafaust"]
 	path = vendor/cores/beetle_supafaust
 	url = https://github.com/libretro/supafaust.git
+[submodule "vendor/cores/snes9x2002"]
+	path = vendor/cores/snes9x2002
+	url = https://github.com/libretro/snes9x2002.git
