@@ -343,12 +343,24 @@ test "settings card layout leaves room for footer controls" {
 
 test "settings card opens focused on scaling" {
     const old_focus = settings_focus;
-    defer settings_focus = old_focus;
+    const old_ready = settings_card_tile_ready;
+    defer {
+        settings_focus = old_focus;
+        settings_card_tile_ready = old_ready;
+    }
 
     settings_focus = .effect;
-    _ = setSettingsFocus(.scaling);
+    settings_card_tile_ready = true;
+    beginSettingsCard();
     const settings_focus_at_open = settings_focus;
     try std.testing.expectEqual(SettingsFocus.scaling, settings_focus_at_open);
+    try std.testing.expect(!settings_card_tile_ready);
+}
+
+/// Resets settings focus and invalidates its tile when the settings card opens.
+pub fn beginSettingsCard() void {
+    settings_focus = .scaling;
+    settings_card_tile_ready = false;
 }
 
 /// Selects the currently focused row in the settings card.

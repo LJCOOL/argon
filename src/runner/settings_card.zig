@@ -123,8 +123,7 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     overlay_index = 0;
     osd.settings_scale_mode = scale_mode;
     osd.settings_display_effect = display_effect;
-    _ = osd.setSettingsFocus(.scaling);
-    osd.settings_card_tile_ready = false;
+    osd.beginSettingsCard();
     osd.settings_overlay_label = "None";
     const paths: []const []const u8 = switch (scale_mode) {
         .integer => params.overlay_integer_paths,
