@@ -335,6 +335,16 @@ test "writeSectionSettingBuf: change key in existing section" {
     try std.testing.expect(std.mem.indexOf(u8, result, "scale_mode = \"fit\"") == null);
 }
 
+test "display effect setting round trips beside existing display settings" {
+    var buf: [512]u8 = undefined;
+    const content = "[GBA]\nscale_mode = \"integer\"\noverlay_index = \"1\"\n";
+    const written = try writeSectionSettingBuf(content, "GBA", "display_effect", "lcd", &buf);
+    const result = buf[0..written];
+    try std.testing.expect(std.mem.indexOf(u8, result, "scale_mode = \"integer\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "overlay_index = \"1\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "display_effect = \"lcd\"") != null);
+}
+
 test "writeSectionSettingBuf: remove key from section" {
     var buf: [4096]u8 = undefined;
     const written = try writeSectionSettingBuf("[GBA]\nscale_mode = \"fit\"\n", "GBA", "scale_mode", "", &buf);

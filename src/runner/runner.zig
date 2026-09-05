@@ -5,6 +5,7 @@ const linux = std.os.linux;
 const libretro = @import("libretro.zig");
 const video = @import("video.zig");
 const settings_card = @import("settings_card.zig");
+const display_effect = @import("display_effect");
 const cpu_ctl = @import("cpu_ctl.zig");
 const osd = @import("osd");
 const savestate = @import("savestate.zig");
@@ -79,6 +80,9 @@ pub const GameParams = struct {
     autoload: bool,
 
     scale_mode: osd.ScaleMode,
+
+    /// Carries the selected per-system display effect.
+    display_effect: display_effect.DisplayEffect,
 
     aspect_ratio_override: ?[]const u8,
 
@@ -381,6 +385,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
     }
 
     video.setScaleParams(params.scale_mode, params.aspect_ratio_override, av_info.geometry);
+    video.setDisplayEffect(params.display_effect);
 
     cpu_ctl.setCpuGovernorPerformance();
 

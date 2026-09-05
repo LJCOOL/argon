@@ -40,6 +40,7 @@ const blur = @import("blur");
 const atlas = @import("atlas");
 const ff = @import("ff.zig");
 const video_state = @import("video_state.zig");
+const display_effect = @import("display_effect");
 const scale_mod = @import("scale.zig");
 const video_osd = @import("video_osd.zig");
 const transition = @import("transition.zig");
@@ -653,6 +654,10 @@ pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, g
     scale_mod.setScaleParams(scale_mode, aspect_override, geo);
 }
 
+/// Selects the display effect used by subsequent video frames.
+pub fn setDisplayEffect(effect: display_effect.DisplayEffect) void {
+    video_state.effect.active = effect;
+}
 
 
 

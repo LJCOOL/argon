@@ -1,16 +1,18 @@
-//! Manages runner scale and overlay settings.
+//! Manages runner scale, overlay, and display-effect settings.
 const std = @import("std");
 const linux = std.os.linux;
 
 const libretro = @import("libretro.zig");
 const video = @import("video.zig");
 const osd = @import("osd");
+const display_effect_mod = @import("display_effect");
 const input = @import("input.zig");
 const device = @import("device");
 const settings = @import("settings");
 const log = @import("log.zig");
 
 var scale_mode: osd.ScaleMode = .fit;
+var display_effect: osd.DisplayEffect = .off;
 var overlay_index: u32 = 0;
 var overlay_count: u32 = 0;
 var previous_buttons: u32 = 0;
@@ -109,8 +111,18 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     );
     defer if (saved_scale) |value| allocator.free(value);
     scale_mode = if (saved_scale) |value| osd.scaleModeFromString(value) else params.scale_mode;
+    const saved_effect = settings.readSectionString(
+        params.io,
+        allocator,
+        device.data_path ++ "/settings.toml",
+        params.system_tag,
+        "display_effect",
+    );
+    defer if (saved_effect) |value| allocator.free(value);
+    display_effect = if (saved_effect) |value| display_effect_mod.fromString(value) else .off;
     overlay_index = 0;
     osd.settings_scale_mode = scale_mode;
+    osd.settings_display_effect = display_effect;
     _ = osd.setSettingsFocus(.scaling);
     osd.settings_card_tile_ready = false;
     osd.settings_overlay_label = "None";
@@ -121,6 +133,7 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     overlay_count = paths.len + 1;
     previous_buttons = 0;
     system_tag = params.system_tag;
+    video.setDisplayEffect(display_effect);
     const saved_index = settings.readSectionString(
         params.io,
         allocator,
@@ -166,6 +179,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
                 .scale_mode = osd.settings_scale_mode,
                 .overlay_index = @intCast(overlay_index),
                 .overlay_count = @intCast(overlay_count),
+                .effect = osd.settings_display_effect,
             };
             const after = osd.applySettingsInput(before, input_direction);
             _ = osd.setSettingsFocus(after.focus);
@@ -175,6 +189,11 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
                 overlay_index = @intCast(after.overlay_index);
                 loadOverlay(allocator, params);
                 osd.settings_card_tile_ready = false;
+            } else if (after.effect != before.effect) {
+                display_effect = after.effect;
+                osd.settings_display_effect = display_effect;
+                video.setDisplayEffect(display_effect);
+                osd.settings_card_tile_ready = false;
             }
         }
         if (pressed & a_bit != 0) {
@@ -182,6 +201,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
             var index_buf: [4]u8 = undefined;
             const index_text = std.fmt.bufPrint(&index_buf, "{}", .{overlay_index}) catch "0";
             settings.writeSectionSetting(params.io, allocator, system_tag, "overlay_index", index_text, log.info);
+            settings.writeSectionSetting(params.io, allocator, system_tag, "display_effect", display_effect_mod.toString(display_effect), log.info);
             osd.startDismissal(now);
         }
         if (pressed & b_bit != 0) {
@@ -191,7 +211,12 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
             const saved_index = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "overlay_index");
             defer if (saved_index) |value| allocator.free(value);
             overlay_index = if (saved_index) |value| std.fmt.parseInt(usize, value, 10) catch 0 else 0;
+            const saved_effect = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "display_effect");
+            defer if (saved_effect) |value| allocator.free(value);
+            display_effect = if (saved_effect) |value| display_effect_mod.fromString(value) else .off;
             applyScaleMode(params, allocator, scale_mode);
+            osd.settings_display_effect = display_effect;
+            video.setDisplayEffect(display_effect);
             osd.startDismissal(now);
         }
     }

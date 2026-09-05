@@ -364,6 +364,7 @@ pub fn launchGame(
         .theme_accent = theme_accent,
         .autoload = target_autoload,
         .scale_mode = overrides.scale_mode,
+        .display_effect = overrides.display_effect,
         .aspect_ratio_override = system.aspect_ratio,
         .core_options = system.core_options,
         .requires_bios = system.requires_bios,
