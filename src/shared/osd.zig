@@ -5,6 +5,10 @@ const z2d = @import("z2d");
 const atlas = @import("atlas");
 const ui = @import("ui");
 const widgets = @import("widgets");
+const display_effect = @import("display_effect");
+
+/// Selects one supported display effect for launcher-facing settings.
+pub const DisplayEffect = display_effect.DisplayEffect;
 
 /// Standard OSD card width (pixels).
 pub const CARD_W: u32 = 360;
@@ -161,7 +165,7 @@ test "runner OSD tiles render supplied accent pixels" {
     try expectTilePixel(&ff_badge_tile, ui.withAlpha(ui.argbFromU32(accent), CARD_ALPHA));
 }
 
-test "settings card exposes a two-row focus model" {
+test "settings card exposes a three-row focus model" {
     try std.testing.expect(@hasDecl(@This(), "SettingsFocus"));
 }
 
@@ -169,7 +173,7 @@ test "settings focus moves vertically without wrapping" {
     try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.scaling, .up));
     try std.testing.expectEqual(SettingsFocus.overlay, moveSettingsFocus(.scaling, .down));
     try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.overlay, .up));
-    try std.testing.expectEqual(SettingsFocus.overlay, moveSettingsFocus(.overlay, .down));
+    try std.testing.expectEqual(SettingsFocus.effect, moveSettingsFocus(.overlay, .down));
 }
 
 test "settings input changes only the focused value" {
@@ -178,6 +182,7 @@ test "settings input changes only the focused value" {
         .scale_mode = .fit,
         .overlay_index = 0,
         .overlay_count = 3,
+        .effect = .off,
     };
     const scaling = applySettingsInput(initial, .right);
     try std.testing.expectEqual(SettingsFocus.scaling, scaling.focus);
@@ -189,6 +194,7 @@ test "settings input changes only the focused value" {
         .scale_mode = .integer,
         .overlay_index = 0,
         .overlay_count = 3,
+        .effect = .off,
     }, .right);
     try std.testing.expectEqual(SettingsFocus.overlay, overlay.focus);
     try std.testing.expectEqual(ScaleMode.integer, overlay.scale_mode);
@@ -199,9 +205,30 @@ test "settings input changes only the focused value" {
         .scale_mode = .stretch,
         .overlay_index = 2,
         .overlay_count = 3,
+        .effect = .off,
     }, .left);
     try std.testing.expectEqual(ScaleMode.stretch, disabled.scale_mode);
     try std.testing.expectEqual(@as(usize, 2), disabled.overlay_index);
+}
+
+test "settings focus includes effect and clamps at both ends" {
+    try std.testing.expectEqual(SettingsFocus.effect, moveSettingsFocus(.overlay, .down));
+    try std.testing.expectEqual(SettingsFocus.effect, moveSettingsFocus(.effect, .down));
+    try std.testing.expectEqual(SettingsFocus.overlay, moveSettingsFocus(.effect, .up));
+    try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.scaling, .up));
+}
+
+test "settings input cycles only the focused effect value" {
+    const result = applySettingsInput(.{
+        .focus = .effect,
+        .scale_mode = .fit,
+        .overlay_index = 0,
+        .overlay_count = 2,
+        .effect = .off,
+    }, .right);
+    try std.testing.expectEqual(ScaleMode.fit, result.scale_mode);
+    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
+    try std.testing.expectEqual(DisplayEffect.lcd, result.effect);
 }
 
 test "overlay index cycling wraps and handles empty choices" {
@@ -304,7 +331,7 @@ test "settings card layout leaves room for footer controls" {
 }
 
 /// Selects the currently focused row in the settings card.
-pub const SettingsFocus = enum { scaling, overlay };
+pub const SettingsFocus = enum { scaling, overlay, effect };
 
 /// Selects vertical movement within the settings card.
 pub const SettingsFocusDirection = enum { up, down };
@@ -325,6 +352,8 @@ pub const SettingsNavigationState = struct {
     overlay_index: usize,
     /// Stores the number of overlay choices including zero.
     overlay_count: usize,
+    /// Stores the selected display effect.
+    effect: DisplayEffect = .off,
 };
 
 /// Moves settings focus vertically and clamps at the first or last row.
@@ -333,10 +362,12 @@ pub fn moveSettingsFocus(focus: SettingsFocus, direction: SettingsFocusDirection
         .up => switch (focus) {
             .scaling => .scaling,
             .overlay => .scaling,
+            .effect => .overlay,
         },
         .down => switch (focus) {
             .scaling => .overlay,
-            .overlay => .overlay,
+            .overlay => .effect,
+            .effect => .effect,
         },
     };
 }
@@ -352,12 +383,14 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
             .overlay => {
                 if (state.scale_mode != .stretch) result.overlay_index = previousOverlayIndex(state.overlay_index, state.overlay_count);
             },
+            .effect => result.effect = display_effect.previous(state.effect),
         },
         .right => switch (state.focus) {
             .scaling => result.scale_mode = scaleModeNext(state.scale_mode),
             .overlay => {
                 if (state.scale_mode != .stretch) result.overlay_index = nextOverlayIndex(state.overlay_index, state.overlay_count);
             },
+            .effect => result.effect = display_effect.next(state.effect),
         },
     }
     return result;
@@ -401,6 +434,8 @@ pub fn setSettingsOverlayLabel(stem: []const u8) void {
 
 /// Selected settings scaling mode.
 pub var settings_scale_mode: ScaleMode = .fit;
+/// Selected display effect.
+pub var settings_display_effect: DisplayEffect = .off;
 /// Module-owned overlay label formatting buffer.
 pub var settings_overlay_label_buf: [64]u8 = undefined;
 /// Current overlay display label.

@@ -1,9 +1,10 @@
-//! Owns framebuffer, scaling, and OSD state.
+//! Owns framebuffer, scaling, display-effect, and OSD state.
 const std = @import("std");
 const device = @import("device");
 const fb_mod = @import("fb");
 const z2d = @import("z2d");
 const osd = @import("osd");
+const display_effect = @import("display_effect");
 
 /// Gives the default page count.
 pub const NUM_PAGES: u32 = 3;
@@ -102,6 +103,28 @@ pub const ScaleState = struct {
     base_h: u32 = 0,
 };
 
+/// Owns LCD response history and the geometry identity that produced it.
+pub const DisplayEffectState = struct {
+    /// Owns the previous response frame without initialization overhead.
+    response_history: [BUF_SIZE]u8 align(64) = undefined,
+    /// Reports whether response history contains a usable previous frame.
+    history_valid: bool = false,
+    /// Stores the selected display effect.
+    active: display_effect.DisplayEffect = .off,
+    /// Stores the source frame width used by the history.
+    source_w: u32 = 0,
+    /// Stores the source frame height used by the history.
+    source_h: u32 = 0,
+    /// Stores the viewport draw width used by the history.
+    draw_w: u32 = 0,
+    /// Stores the viewport draw height used by the history.
+    draw_h: u32 = 0,
+    /// Stores the horizontal viewport offset used by the history.
+    x_off: u32 = 0,
+    /// Stores the vertical viewport offset used by the history.
+    y_off: u32 = 0,
+};
+
 /// Owns raw frames and OSD state.
 pub const OsdState = struct {
     /// Stores the current OSD level.
@@ -133,6 +156,8 @@ pub const TransitionState = struct {};
 pub var framebuffer: FramebufferState = .{};
 /// Owns current scaling geometry and caches.
 pub var scale: ScaleState = .{};
+/// Owns display-effect selection, response history, and geometry identity.
+pub var effect: DisplayEffectState = .{};
 /// Owns current OSD frame and levels.
 pub var osd_state: OsdState = .{};
 /// Owns transition lifecycle state.
@@ -143,6 +168,14 @@ pub fn resetState() void {
     scale.scale_ready = false;
     scale.base_w = 0;
     scale.base_h = 0;
+    effect.history_valid = false;
+    effect.active = .off;
+    effect.source_w = 0;
+    effect.source_h = 0;
+    effect.draw_w = 0;
+    effect.draw_h = 0;
+    effect.x_off = 0;
+    effect.y_off = 0;
     osd_state.osd_clear_frames = 0;
     osd_state.osd_level = 0;
     osd_state.brt_osd_level = 0;

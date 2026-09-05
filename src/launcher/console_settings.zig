@@ -1,15 +1,18 @@
-//! Reads per-console scale and overlay settings.
+//! Reads per-console display, scale, and overlay settings.
 
 const std = @import("std");
 const device = @import("device");
 const platform = @import("platform");
 const osd = @import("osd");
 const settings = @import("settings");
+const display_effect = @import("display_effect");
 
 /// Stores parsed console rendering overrides.
 pub const ConsoleOverrides = struct {
     scale_mode: osd.ScaleMode = .fit,
     overlay_index: usize = 0,
+    /// Stores the selected display effect.
+    display_effect: display_effect.DisplayEffect = .off,
 };
 
 test "parseConsoleOverrides: fit mode" {
@@ -89,6 +92,21 @@ test "parseConsoleOverrides: overlay_index parsed correctly" {
     try std.testing.expectEqual(@as(usize, 3), result.overlay_index);
 }
 
+test "parseConsoleOverrides reads lcd and scanlines" {
+    const content =
+        "[GBA]\n" ++
+        "display_effect = \"lcd\"\n";
+    try std.testing.expectEqual(display_effect.DisplayEffect.lcd, parseConsoleOverridesFromContent(content, "GBA", null).display_effect);
+
+    const scanlines = parseConsoleOverridesFromContent("[NES]\ndisplay_effect = \"scanlines\"\n", "NES", null);
+    try std.testing.expectEqual(display_effect.DisplayEffect.scanlines, scanlines.display_effect);
+}
+
+test "parseConsoleOverrides maps unknown effects to off" {
+    const unknown = parseConsoleOverridesFromContent("[GBA]\ndisplay_effect = \"unsupported\"\n", "GBA", null);
+    try std.testing.expectEqual(display_effect.DisplayEffect.off, unknown.display_effect);
+}
+
 /// Parses overrides, defaulting invalid values safely.
 pub fn parseConsoleOverridesFromContent(content: []const u8, system_tag: []const u8, default_scale_mode: ?osd.ScaleMode) ConsoleOverrides {
     const parsed_scale = platform.parseSectionString(content, system_tag, "scale_mode");
@@ -101,9 +119,12 @@ pub fn parseConsoleOverridesFromContent(content: []const u8, system_tag: []const
         std.fmt.parseInt(usize, s, 10) catch 0
     else
         0;
+    const effect_raw = platform.parseSectionString(content, system_tag, "display_effect");
+    const effect: display_effect.DisplayEffect = if (effect_raw) |s| display_effect.fromString(s) else .off;
     return .{
         .scale_mode = scale,
         .overlay_index = overlay_idx,
+        .display_effect = effect,
     };
 }
 
@@ -114,6 +135,8 @@ pub fn readConsoleOverrides(io: std.Io, allocator: std.mem.Allocator, system_tag
     defer if (scale_owned) |s| allocator.free(s);
     const idx_owned = settings.readSectionString(io, allocator, path, system_tag, "overlay_index");
     defer if (idx_owned) |s| allocator.free(s);
+    const effect_owned = settings.readSectionString(io, allocator, path, system_tag, "display_effect");
+    defer if (effect_owned) |s| allocator.free(s);
 
     const scale: osd.ScaleMode = if (scale_owned) |s|
         osd.scaleModeFromString(s)
@@ -123,9 +146,11 @@ pub fn readConsoleOverrides(io: std.Io, allocator: std.mem.Allocator, system_tag
         std.fmt.parseInt(usize, s, 10) catch 0
     else
         0;
+    const effect: display_effect.DisplayEffect = if (effect_owned) |s| display_effect.fromString(s) else .off;
     return .{
         .scale_mode = scale,
         .overlay_index = overlay_idx,
+        .display_effect = effect,
     };
 }
 

@@ -158,6 +158,12 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("widgets", widgets_mod);
 
+    const display_effect_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/display_effect.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     const osd_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/osd.zig"),
         .target = target,
@@ -167,6 +173,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "ui", .module = ui_mod },
             .{ .name = "widgets", .module = widgets_mod },
+            .{ .name = "display_effect", .module = display_effect_mod },
         },
     });
     exe.root_module.addImport("osd", osd_mod);
@@ -276,6 +283,12 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(exe);
 
     const test_step = b.step("test", "Run all host-side tests");
+
+    const host_display_effect_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/display_effect.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
 
     const display_effect_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -457,10 +470,12 @@ pub fn build(b: *std.Build) void {
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "ui", .module = host_ui_mod },
             .{ .name = "widgets", .module = host_widgets_mod },
+            .{ .name = "display_effect", .module = host_display_effect_mod },
         },
     });
 
     host_settings_mod.addImport("osd", host_osd_mod);
+    host_settings_mod.addImport("display_effect", host_display_effect_mod);
 
     const test_log_mod = b.createModule(.{
         .root_source_file = b.path("src/devices/test_log.zig"),
@@ -480,6 +495,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "atlas", .module = host_atlas_mod },
                 .{ .name = "ui", .module = host_ui_mod },
                 .{ .name = "widgets", .module = host_widgets_mod },
+                .{ .name = "display_effect", .module = host_display_effect_mod },
             },
         }),
     });
@@ -512,6 +528,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "platform", .module = platform_mod },
                 .{ .name = "osd", .module = host_osd_mod },
                 .{ .name = "settings", .module = host_settings_mod },
+                .{ .name = "display_effect", .module = host_display_effect_mod },
             },
         }),
     });
@@ -794,6 +811,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "platform", .module = platform_mod },
             .{ .name = "osd", .module = host_osd_mod },
             .{ .name = "settings", .module = host_settings_mod },
+            .{ .name = "display_effect", .module = host_display_effect_mod },
         },
     });
 
@@ -805,6 +823,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "argon", .module = host_argon_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "display_effect", .module = host_display_effect_mod },
         },
     });
 
@@ -828,6 +847,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "argon", .module = host_argon_mod },
                 .{ .name = "theme", .module = host_theme_mod },
                 .{ .name = "osd", .module = host_osd_mod },
+                .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "tmpfs", .module = host_tmpfs_mod },
                 .{ .name = "log", .module = test_log_mod },
                 .{ .name = "recents", .module = host_recents_mod },
@@ -859,6 +879,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "art", .module = host_art_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "osd", .module = host_osd_mod },
+                .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "tmpfs", .module = host_tmpfs_mod },
                 .{ .name = "screenshot", .module = host_screenshot_mod },
                 .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
@@ -955,6 +976,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "display_effect", .module = host_display_effect_mod },
             .{ .name = "tmpfs", .module = host_tmpfs_mod },
             .{ .name = "screenshot", .module = host_screenshot_mod },
             .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
@@ -1118,6 +1140,7 @@ pub fn build(b: *std.Build) void {
     runner_mod.addImport("font", font_mod);
     runner_mod.addImport("atlas", atlas_mod);
     runner_mod.addImport("osd", osd_mod);
+    runner_mod.addImport("display_effect", display_effect_mod);
     runner_mod.addImport("widgets", widgets_mod);
     runner_mod.addImport("idle", idle_mod);
     runner_mod.addImport("vol_brt", vol_brt_mod);
@@ -1213,6 +1236,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "platform", .module = platform_mod },
             .{ .name = "osd", .module = osd_mod },
             .{ .name = "settings", .module = settings_mod },
+            .{ .name = "display_effect", .module = display_effect_mod },
         },
     });
     exe.root_module.addImport("console_settings", console_settings_mod);
