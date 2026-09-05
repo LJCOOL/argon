@@ -858,7 +858,7 @@ test "parse malformed line without equals" {
 
 test "bundled SNES profile keeps 2005 default and configures 2002 fallback" {
     const allocator = std.testing.allocator;
-    const content = @embedFile("../../systems/SNES.system/system.toml");
+    const content = @embedFile("testdata/SNES.system.toml");
     const result = try parse(allocator, content);
     defer freeParseResult(allocator, result);
 

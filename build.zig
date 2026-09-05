@@ -277,6 +277,11 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run all host-side tests");
 
+    const snes_fixture_check = b.addSystemCommand(&.{
+        "sh", "-c", "cmp -s systems/SNES.system/system.toml src/platform/testdata/SNES.system.toml || { echo 'SNES TOML test fixture is out of sync' >&2; exit 1; }",
+    });
+    test_step.dependOn(&snes_fixture_check.step);
+
     const comment_check_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("tools/comment_check.zig"),
@@ -1625,6 +1630,16 @@ pub fn build(b: *std.Build) void {
         });
         cp_toml.step.dependOn(&mk_system_dir.step);
         dist_step.dependOn(&cp_toml.step);
+
+        if (pkg.core) |core| {
+            if (std.mem.eql(u8, core, "snes9x2002_libretro.so")) {
+                const cp_copyright = b.addSystemCommand(&.{
+                    "sh", "-c", "cp -p vendor/cores/snes9x2002/copyright " ++ system_dir ++ "/copyright",
+                });
+                cp_copyright.step.dependOn(&cp_toml.step);
+                dist_step.dependOn(&cp_copyright.step);
+            }
+        }
 
         const mk_themes_dir = b.addSystemCommand(&.{
             "sh", "-c", "mkdir -p dist/.system",
