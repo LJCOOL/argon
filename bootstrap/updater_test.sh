@@ -1,0 +1,155 @@
+#!/bin/sh
+set -u
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+UPDATER="$SCRIPT_DIR/updater"
+TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/argon-updater-test.XXXXXX")
+
+cleanup() {
+    rm -rf "$TEST_ROOT"
+}
+trap cleanup EXIT HUP INT TERM
+
+fail() {
+    echo "updater test failed: $*" >&2
+    exit 1
+}
+
+assert_equal() {
+    expected=$1
+    actual=$2
+    [ "$expected" = "$actual" ] || fail "expected '$expected', got '$actual'"
+}
+
+assert_contains() {
+    needle=$1
+    file=$2
+    grep -F "$needle" "$file" >/dev/null 2>&1 || fail "'$needle' missing from $file"
+}
+
+prepare_case() {
+    case_name=$1
+    case_root="$TEST_ROOT/$case_name"
+    mkdir -p "$case_root/.bin" "$case_root/.logs"
+    fake_count="$case_root/count"
+    fake_signal="$case_root/signal"
+    fake_log="$case_root/supervisor.log"
+    : > "$fake_count"
+    rm -f "$fake_signal"
+}
+
+write_fake() {
+    cat > "$case_root/.bin/argon" <<'EOF'
+#!/bin/sh
+count=$(cat "$FAKE_COUNT" 2>/dev/null || echo 0)
+count=$((count + 1))
+echo "$count" > "$FAKE_COUNT"
+case "${FAKE_MODE:-clean}" in
+    clean)
+        exit 0
+        ;;
+    fail)
+        exit 1
+        ;;
+    wait)
+        trap 'echo term > "$FAKE_SIGNAL"; exit 143' TERM INT HUP
+        while :; do sleep 1; done
+        ;;
+esac
+exit 2
+EOF
+    chmod 755 "$case_root/.bin/argon"
+}
+
+run_bounded() {
+    "$@" > "$case_root/output" 2>&1 &
+    process=$!
+    ticks=0
+    while kill -0 "$process" 2>/dev/null; do
+        if [ "$ticks" -ge 5 ]; then
+            kill -TERM "$process" 2>/dev/null || true
+            wait "$process" 2>/dev/null || true
+            return 124
+        fi
+        sleep 1
+        ticks=$((ticks + 1))
+    done
+    wait "$process"
+}
+
+test_missing_binary() {
+    prepare_case missing
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    [ "$status" -ne 0 ] || fail "missing binary unexpectedly succeeded"
+    assert_contains "not executable" "$fake_log"
+}
+
+test_clean_exit() {
+    prepare_case clean
+    write_fake
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_SIGNAL="$fake_signal" FAKE_MODE=clean run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    assert_equal 0 "$status"
+    assert_equal 1 "$(cat "$fake_count")"
+    assert_contains "exit 0" "$fake_log"
+}
+
+test_marker_bypass() {
+    prepare_case marker
+    write_fake
+    mkdir -p "$case_root/.config"
+    : > "$case_root/.config/argon-disable-autostart"
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_SIGNAL="$fake_signal" FAKE_MODE=clean run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    assert_equal 0 "$status"
+    assert_equal 0 "$(wc -c < "$fake_count" | tr -d ' ')"
+    assert_contains "disabled by marker" "$fake_log"
+}
+
+test_safe_mode() {
+    prepare_case safe
+    write_fake
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_BACKOFFS="0 0" ARGON_STABLE_SECONDS=60 ARGON_SAFE_FAILURES=2 FAKE_COUNT="$fake_count" FAKE_SIGNAL="$fake_signal" FAKE_MODE=fail run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    assert_equal 0 "$status"
+    assert_equal 2 "$(cat "$fake_count")"
+    [ -f "$case_root/.config/argon-disable-autostart" ] || fail "safe-mode marker missing"
+    assert_contains "safe mode" "$fake_log"
+    assert_contains "backoff 0s" "$fake_log"
+}
+
+test_signal_forwarding() {
+    prepare_case signal
+    write_fake
+    ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_SIGNAL="$fake_signal" FAKE_MODE=wait "$UPDATER" > "$case_root/output" 2>&1 &
+    supervisor=$!
+    ticks=0
+    while [ ! -s "$fake_count" ]; do
+        [ "$ticks" -lt 5 ] || fail "fake Argon did not start"
+        sleep 1
+        ticks=$((ticks + 1))
+    done
+    kill -TERM "$supervisor"
+    wait "$supervisor" 2>/dev/null || true
+    [ -f "$fake_signal" ] || fail "supervisor did not forward TERM"
+}
+
+test_missing_binary
+test_clean_exit
+test_marker_bypass
+test_safe_mode
+test_signal_forwarding
+echo "updater tests passed"

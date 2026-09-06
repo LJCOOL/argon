@@ -296,6 +296,10 @@ pub fn build(b: *std.Build) void {
     const lifecycle_tests_step = b.step("lifecycle-tests", "Run launcher lifecycle policy tests");
     lifecycle_tests_step.dependOn(&run_lifecycle_tests.step);
 
+    const updater_tests = b.addSystemCommand(&.{ "sh", "bootstrap/updater_test.sh" });
+    const updater_tests_step = b.step("updater-tests", "Run bootstrap supervisor shell tests");
+    updater_tests_step.dependOn(&updater_tests.step);
+
     const host_display_effect_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/display_effect.zig"),
         .target = b.graph.host,

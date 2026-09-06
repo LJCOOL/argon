@@ -1,9 +1,108 @@
 #!/bin/sh
-export ROOT="/mnt/SDCARD"
-export LD_LIBRARY_PATH="/lib:/config/lib:/customer/lib"
 
-mkdir -p /mnt/SDCARD/.logs
+ROOT=${ARGON_ROOT:-/mnt/SDCARD}
+LOG=${ARGON_SUPERVISOR_LOG:-$ROOT/.logs/argon-supervisor.log}
+BACKOFFS=${ARGON_BACKOFFS:-"1 2 4 8 16 30"}
+STABLE_SECONDS=${ARGON_STABLE_SECONDS:-60}
+SAFE_FAILURES=${ARGON_SAFE_FAILURES:-5}
+LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-/lib:/config/lib:/customer/lib}
+BIN=$ROOT/.bin/argon
+MARKER=$ROOT/.config/argon-disable-autostart
 
-while true; do
-    "$ROOT/.bin/argon"
+mkdir -p "$ROOT/.logs" "$(dirname "$LOG")" || exit 1
+: >> "$LOG" || exit 1
+
+log() {
+    printf '%s\n' "$*" >> "$LOG"
+}
+
+if [ -f "$MARKER" ]; then
+    log "autostart disabled by marker: $MARKER"
+    exit 0
+fi
+
+if [ ! -x "$BIN" ]; then
+    log "fatal: Argon binary is not executable: $BIN"
+    exit 1
+fi
+
+export ROOT LD_LIBRARY_PATH
+cd "$ROOT" || {
+    log "fatal: could not change directory to $ROOT"
+    exit 1
+}
+
+child_pid=
+stopping=0
+
+forward_signal() {
+    signal=$1
+    stopping=1
+    if [ -n "$child_pid" ]; then
+        kill "-$signal" "$child_pid" 2>/dev/null || :
+        wait "$child_pid" 2>/dev/null || :
+    fi
+}
+
+trap 'forward_signal TERM' TERM
+trap 'forward_signal INT' INT
+trap 'forward_signal HUP' HUP
+
+backoff_for_failure() {
+    wanted=$1
+    index=1
+    selected=30
+    for value in $BACKOFFS; do
+        selected=$value
+        [ "$index" -ge "$wanted" ] && break
+        index=$((index + 1))
+    done
+    printf '%s\n' "$selected"
+}
+
+failure_count=0
+
+while :; do
+    [ "$stopping" -eq 0 ] || exit 143
+
+    started=$(date +%s)
+    "$BIN" >> "$LOG" 2>&1 &
+    child_pid=$!
+    wait "$child_pid"
+    status=$?
+    child_pid=
+
+    if [ "$stopping" -ne 0 ]; then
+        exit "$status"
+    fi
+
+    finished=$(date +%s)
+    elapsed=$((finished - started))
+    if [ "$status" -eq 0 ]; then
+        log "Argon exit 0; supervisor stopping"
+        exit 0
+    fi
+    if [ "$status" -eq 75 ]; then
+        log "Argon exit 75; another instance is running"
+        exit 75
+    fi
+
+    if [ "$elapsed" -ge "$STABLE_SECONDS" ]; then
+        failure_count=0
+        log "Argon exit $status after ${elapsed}s; stable run reset"
+    else
+        failure_count=$((failure_count + 1))
+        log "Argon exit $status after ${elapsed}s; rapid failure $failure_count/$SAFE_FAILURES"
+    fi
+
+    backoff=$(backoff_for_failure "$failure_count")
+    log "retrying after backoff ${backoff}s"
+    if [ "$failure_count" -ge "$SAFE_FAILURES" ]; then
+        mkdir -p "$ROOT/.config" || exit 1
+        : > "$MARKER" || exit 1
+        log "safe mode enabled after $failure_count rapid failures: $MARKER"
+        exit 0
+    fi
+
+    sleep "$backoff" || :
 done
