@@ -882,7 +882,12 @@ pub fn main(init: std.process.Init) !void {
 
     ctx.bg_pixels = if (screenshot.loadScreenshotBg(ctx.allocator, bg_pixels_buf, device.last_screenshot_path, ctx.theme.background)) bg_pixels_buf else null;
 
-    charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, buf_size);
+    const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, buf_size);
+    if (charging_result == .poweroff_requested) {
+        poweroff_waited = true;
+        power_worker.waitForPoweroff();
+        return;
+    }
 
     if (!art_worker.art_worker.start(allocator, io)) log.err("art worker start failed");
 

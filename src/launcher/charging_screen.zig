@@ -14,6 +14,14 @@ const idle = @import("idle");
 const FONT_SIZE: f32 = 32.0;
 const FONT_ASCENT_OFFSET: f64 = 12.0;
 
+/// Describes how the charging screen ended.
+pub const RunResult = enum {
+    /// Continues launcher startup without requesting poweroff.
+    normal,
+    /// Requests the retained worker to complete poweroff.
+    poweroff_requested,
+};
+
 fn monotonicNs() u64 {
     var ts: linux.timespec = undefined;
     _ = linux.clock_gettime(.MONOTONIC, &ts);
@@ -33,8 +41,8 @@ pub fn run(
     theme_bg: u32,
     theme_fg: u32,
     buf_size: u64,
-) void {
-    if (!tmpfs.readCharging()) return;
+) daemon.PowerOffRequestError!RunResult {
+    if (!tmpfs.readCharging()) return .normal;
 
     const ch_body_w: f64 = 80.0;
     const ch_body_h: f64 = 48.0;
@@ -87,38 +95,38 @@ pub fn run(
         ch_ctx.resetPath();
         ch_ctx.setLineWidth(2.0);
         ch_ctx.setSourceToPixel(.{ .argb = ch_fg_argb });
-        ch_ctx.moveTo(ch_body_left + ch_body_r, ch_icon_top) catch return;
-        ch_ctx.lineTo(ch_body_right - ch_body_r, ch_icon_top) catch return;
-        ch_ctx.arc(ch_body_right - ch_body_r, ch_icon_top + ch_body_r, ch_body_r, 3.0 * std.math.pi / 2.0, 0.0) catch return;
-        ch_ctx.lineTo(ch_body_right, ch_body_bottom - ch_body_r) catch return;
-        ch_ctx.arc(ch_body_right - ch_body_r, ch_body_bottom - ch_body_r, ch_body_r, 0.0, std.math.pi / 2.0) catch return;
-        ch_ctx.lineTo(ch_body_left + ch_body_r, ch_body_bottom) catch return;
-        ch_ctx.arc(ch_body_left + ch_body_r, ch_body_bottom - ch_body_r, ch_body_r, std.math.pi / 2.0, std.math.pi) catch return;
-        ch_ctx.lineTo(ch_body_left, ch_icon_top + ch_body_r) catch return;
-        ch_ctx.arc(ch_body_left + ch_body_r, ch_icon_top + ch_body_r, ch_body_r, std.math.pi, 3.0 * std.math.pi / 2.0) catch return;
-        ch_ctx.closePath() catch return;
-        ch_ctx.stroke() catch return;
+        ch_ctx.moveTo(ch_body_left + ch_body_r, ch_icon_top) catch return .normal;
+        ch_ctx.lineTo(ch_body_right - ch_body_r, ch_icon_top) catch return .normal;
+        ch_ctx.arc(ch_body_right - ch_body_r, ch_icon_top + ch_body_r, ch_body_r, 3.0 * std.math.pi / 2.0, 0.0) catch return .normal;
+        ch_ctx.lineTo(ch_body_right, ch_body_bottom - ch_body_r) catch return .normal;
+        ch_ctx.arc(ch_body_right - ch_body_r, ch_body_bottom - ch_body_r, ch_body_r, 0.0, std.math.pi / 2.0) catch return .normal;
+        ch_ctx.lineTo(ch_body_left + ch_body_r, ch_body_bottom) catch return .normal;
+        ch_ctx.arc(ch_body_left + ch_body_r, ch_body_bottom - ch_body_r, ch_body_r, std.math.pi / 2.0, std.math.pi) catch return .normal;
+        ch_ctx.lineTo(ch_body_left, ch_icon_top + ch_body_r) catch return .normal;
+        ch_ctx.arc(ch_body_left + ch_body_r, ch_icon_top + ch_body_r, ch_body_r, std.math.pi, 3.0 * std.math.pi / 2.0) catch return .normal;
+        ch_ctx.closePath() catch return .normal;
+        ch_ctx.stroke() catch return .normal;
 
         if (ch_pct > 0) {
             const ch_fill_w: f64 = (@as(f64, @floatFromInt(ch_pct)) / 100.0) * ch_body_w;
             ch_ctx.resetPath();
             ch_ctx.setSourceToPixel(.{ .argb = ch_fg_argb });
-            ch_ctx.moveTo(ch_body_left, ch_icon_top) catch return;
-            ch_ctx.lineTo(ch_body_left + ch_fill_w, ch_icon_top) catch return;
-            ch_ctx.lineTo(ch_body_left + ch_fill_w, ch_body_bottom) catch return;
-            ch_ctx.lineTo(ch_body_left, ch_body_bottom) catch return;
-            ch_ctx.closePath() catch return;
-            ch_ctx.fill() catch return;
+            ch_ctx.moveTo(ch_body_left, ch_icon_top) catch return .normal;
+            ch_ctx.lineTo(ch_body_left + ch_fill_w, ch_icon_top) catch return .normal;
+            ch_ctx.lineTo(ch_body_left + ch_fill_w, ch_body_bottom) catch return .normal;
+            ch_ctx.lineTo(ch_body_left, ch_body_bottom) catch return .normal;
+            ch_ctx.closePath() catch return .normal;
+            ch_ctx.fill() catch return .normal;
         }
 
         ch_ctx.resetPath();
         ch_ctx.setSourceToPixel(.{ .argb = ch_fg_argb });
-        ch_ctx.moveTo(ch_bolt_cx + 14.0, ch_bolt_top) catch return;
-        ch_ctx.lineTo(ch_bolt_cx - 12.0, ch_bolt_mid) catch return;
-        ch_ctx.lineTo(ch_bolt_cx + 12.0, ch_bolt_mid) catch return;
-        ch_ctx.lineTo(ch_bolt_cx - 14.0, ch_bolt_bot) catch return;
-        ch_ctx.closePath() catch return;
-        ch_ctx.fill() catch return;
+        ch_ctx.moveTo(ch_bolt_cx + 14.0, ch_bolt_top) catch return .normal;
+        ch_ctx.lineTo(ch_bolt_cx - 12.0, ch_bolt_mid) catch return .normal;
+        ch_ctx.lineTo(ch_bolt_cx + 12.0, ch_bolt_mid) catch return .normal;
+        ch_ctx.lineTo(ch_bolt_cx - 14.0, ch_bolt_bot) catch return .normal;
+        ch_ctx.closePath() catch return .normal;
+        ch_ctx.fill() catch return .normal;
 
         var ch_pct_buf: [8]u8 = undefined;
         const ch_pct_str = std.fmt.bufPrint(&ch_pct_buf, "{d}%", .{ch_pct}) catch "?%";
@@ -196,9 +204,21 @@ pub fn run(
         }
 
         if (!tmpfs.readCharging()) {
-            daemon.powerOff();
-            return;
+            try daemon.requestPowerOff();
+            return .poweroff_requested;
         }
         ch_pct = tmpfs.readBattery();
+    }
+
+    return .normal;
+}
+
+comptime {
+    const return_type = @typeInfo(@TypeOf(run)).@"fn".return_type.?;
+    switch (@typeInfo(return_type)) {
+        .error_union => |info| if (info.payload != RunResult) {
+            @compileError("charging screen must return RunResult");
+        },
+        else => @compileError("charging screen must propagate poweroff request errors"),
     }
 }
