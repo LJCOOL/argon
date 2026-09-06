@@ -5,6 +5,7 @@ LOG=${ARGON_SUPERVISOR_LOG:-$ROOT/.logs/argon-supervisor.log}
 BACKOFFS=${ARGON_BACKOFFS:-"1 2 4 8 16 30"}
 STABLE_SECONDS=${ARGON_STABLE_SECONDS:-60}
 SAFE_FAILURES=${ARGON_SAFE_FAILURES:-5}
+STOP_GRACE_SECONDS=${ARGON_STOP_GRACE_SECONDS:-5}
 LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib
 BIN=$ROOT/.bin/argon
 MARKER=$ROOT/.config/argon-disable-autostart
@@ -21,7 +22,7 @@ if [ -f "$MARKER" ]; then
     exit 0
 fi
 
-if [ ! -x "$BIN" ]; then
+if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
     log "fatal: Argon binary is not executable: $BIN"
     exit 1
 fi
@@ -40,7 +41,7 @@ signal_status=143
 terminate_child() {
     signal=$1
     if kill "-$signal" "$child_pid" 2>/dev/null; then
-        sleep 1
+        sleep "$STOP_GRACE_SECONDS"
         kill -KILL "$child_pid" 2>/dev/null || :
     fi
 }

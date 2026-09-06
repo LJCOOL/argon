@@ -59,6 +59,10 @@ case "${FAKE_MODE:-clean}" in
         trap 'echo term > "$FAKE_SIGNAL"; exit 143' TERM INT HUP
         while :; do sleep 1; done
         ;;
+    delayed-stop)
+        trap 'sleep 2; echo term > "$FAKE_SIGNAL"; exit 143' TERM INT HUP
+        while :; do sleep 1; done
+        ;;
     launch-ignore)
         echo "$$" > "$FAKE_PID"
         trap ':' TERM INT HUP
@@ -116,6 +120,19 @@ test_missing_binary() {
         status=$?
     fi
     [ "$status" -ne 0 ] || fail "missing binary unexpectedly succeeded"
+    assert_contains "not executable" "$fake_log"
+}
+
+test_non_regular_binary() {
+    prepare_case non-regular
+    mkdir "$case_root/.bin/argon"
+    chmod 755 "$case_root/.bin/argon"
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_BACKOFFS=0 ARGON_SAFE_FAILURES=1 run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    [ "$status" -ne 0 ] || fail "non-regular binary unexpectedly succeeded"
     assert_contains "not executable" "$fake_log"
 }
 
@@ -178,7 +195,7 @@ test_safe_mode() {
 test_signal_forwarding() {
     prepare_case signal
     write_fake
-    ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_SIGNAL="$fake_signal" FAKE_MODE=wait "$UPDATER" > "$case_root/output" 2>&1 &
+    ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=1 FAKE_COUNT="$fake_count" FAKE_SIGNAL="$fake_signal" FAKE_MODE=wait "$UPDATER" > "$case_root/output" 2>&1 &
     supervisor=$!
     ticks=0
     while [ ! -s "$fake_count" ]; do
@@ -195,7 +212,7 @@ test_launch_window_signal() {
     prepare_case launch-window
     write_fake
     fake_pid="$case_root/pid"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_PID="$fake_pid" FAKE_MODE=launch-ignore run_launch_bounded "$UPDATER"; then
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_PID="$fake_pid" FAKE_MODE=launch-ignore run_launch_bounded "$UPDATER"; then
         status=0
     else
         status=$?
@@ -204,6 +221,27 @@ test_launch_window_signal() {
         kill -KILL "$(cat "$fake_pid")" 2>/dev/null || true
     fi
     assert_equal 143 "$status"
+}
+
+test_configured_stop_grace() {
+    prepare_case configured-grace
+    write_fake
+    ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=3 FAKE_COUNT="$fake_count" FAKE_SIGNAL="$fake_signal" FAKE_MODE=delayed-stop "$UPDATER" > "$case_root/output" 2>&1 &
+    supervisor=$!
+    ticks=0
+    while [ ! -s "$fake_count" ]; do
+        [ "$ticks" -lt 5 ] || fail "fake Argon did not start"
+        sleep 1
+        ticks=$((ticks + 1))
+    done
+    kill -TERM "$supervisor"
+    if wait "$supervisor"; then
+        status=0
+    else
+        status=$?
+    fi
+    assert_equal 143 "$status"
+    [ -f "$fake_signal" ] || fail "configured grace killed delayed cleanup"
 }
 
 run_backoff_signal_case() {
@@ -226,11 +264,13 @@ test_signal_status_during_backoff() {
 }
 
 test_missing_binary
+test_non_regular_binary
 test_clean_exit
 test_fixed_library_path
 test_marker_bypass
 test_safe_mode
 test_signal_forwarding
 test_launch_window_signal
+test_configured_stop_grace
 test_signal_status_during_backoff
 echo "updater tests passed"
