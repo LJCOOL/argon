@@ -14,6 +14,9 @@ const LOCK_NB: usize = 4;
 const STOP_WAIT_LOOPS: u8 = 5;
 const READY_WAIT_LOOPS: u8 = 50;
 
+const WaitResult = enum { pending, reaped, failed };
+const WorkerWriteResult = enum { written, retry, closed, failed };
+
 fn syscallError(raw: usize) ?linux.E {
     const result: isize = @bitCast(raw);
     if (result >= 0) return null;
@@ -30,6 +33,25 @@ fn decodeWorkerEvent(byte: u8) ?lifecycle.WorkerEvent {
 
 fn classifyWaitStatus(status: u32) lifecycle.WaitKind {
     return lifecycle.classifyWaitStatus(status);
+}
+
+fn classifyWaitResult(result: isize, pid: linux.pid_t) WaitResult {
+    if (result == 0) return .pending;
+    if (result == @as(isize, @intCast(pid))) return .reaped;
+    return .failed;
+}
+
+fn classifyWorkerWrite(raw: usize) WorkerWriteResult {
+    const result: isize = @bitCast(raw);
+    if (result > 0) return .written;
+    if (result < 0) {
+        return switch (@as(linux.E, @enumFromInt(-result))) {
+            .INTR => .retry,
+            .PIPE => .closed,
+            else => .failed,
+        };
+    }
+    return .failed;
 }
 
 fn classifyLockFailure(err: linux.E) lifecycle.ExitKind {
@@ -50,13 +72,13 @@ fn closeFd(fd: *i32) void {
     fd.* = -1;
 }
 
-fn writeWorkerByte(fd: i32, byte: u8) void {
+fn writeWorkerByte(fd: i32, byte: u8) bool {
     while (true) {
-        const raw = linux.write(fd, @ptrCast(&byte), 1);
-        const result: isize = @bitCast(raw);
-        if (result >= 0) return;
-        if (@as(linux.E, @enumFromInt(-result)) == .INTR) continue;
-        return;
+        switch (classifyWorkerWrite(linux.write(fd, @ptrCast(&byte), 1))) {
+            .written => return true,
+            .retry => continue,
+            .closed, .failed => return false,
+        }
     }
 }
 
@@ -87,24 +109,32 @@ fn installParentDeathSignal(parent_pid: linux.pid_t) bool {
     return linux.getppid() == parent_pid;
 }
 
-fn waitChildNoHang(pid: linux.pid_t, status: *u32) bool {
+fn ignoreSigpipe() void {
+    if (comptime builtin.os.tag != .linux) return;
+    var action: linux.Sigaction = .{
+        .handler = .{ .handler = @ptrFromInt(1) },
+        .mask = linux.sigemptyset(),
+        .flags = 0,
+    };
+    _ = linux.sigaction(linux.SIG.PIPE, &action, null);
+}
+
+fn waitChildNoHang(pid: linux.pid_t, status: *u32) WaitResult {
     while (true) {
         const raw = linux.waitpid(pid, status, linux.W.NOHANG);
         const result: isize = @bitCast(raw);
-        if (result == 0) return false;
-        if (result == @as(isize, @intCast(pid))) return true;
         if (result < 0 and @as(linux.E, @enumFromInt(-result)) == .INTR) continue;
-        return true;
+        return classifyWaitResult(result, pid);
     }
 }
 
-fn waitChild(pid: linux.pid_t, status: *u32) void {
+fn waitChild(pid: linux.pid_t, status: *u32) bool {
     while (true) {
         const raw = linux.waitpid(pid, status, 0);
         const result: isize = @bitCast(raw);
-        if (result >= 0) return;
+        if (result == @as(isize, @intCast(pid))) return true;
         if (@as(linux.E, @enumFromInt(-result)) == .INTR) continue;
-        return;
+        return false;
     }
 }
 
@@ -158,10 +188,13 @@ pub const PowerWorker = struct {
 
     /// Starts the worker child after acquiring the singleton lock and readiness byte.
     pub fn start() !PowerWorker {
+        ignoreSigpipe();
         var lock_fd = try openWorkerLock();
         errdefer {
-            _ = linux.syscall2(.flock, @intCast(lock_fd), LOCK_UN);
-            closeFd(&lock_fd);
+            if (lock_fd >= 0) {
+                _ = linux.syscall2(.flock, @intCast(lock_fd), LOCK_UN);
+                closeFd(&lock_fd);
+            }
         }
 
         var command_pipe: [2]i32 = undefined;
@@ -202,11 +235,12 @@ pub const PowerWorker = struct {
         waitForReady(worker.status_fd) catch |err| {
             _ = linux.kill(child_pid, linux.SIG.KILL);
             var status: u32 = 0;
-            waitChild(child_pid, &status);
+            const reaped = waitChild(child_pid, &status);
+            worker.reaped = reaped;
             worker.closeOwned();
             command_pipe[1] = -1;
             status_pipe[0] = -1;
-            lock_fd = -1;
+            if (reaped) lock_fd = -1;
             return err;
         };
         return worker;
@@ -215,14 +249,13 @@ pub const PowerWorker = struct {
     /// Sends cooperative stop, escalates if needed, reaps the child, and releases resources.
     pub fn stopAndWait(self: *PowerWorker) void {
         if (!self.reaped) {
-            writeWorkerByte(self.command_fd, encodeWorkerEvent(.stop));
-            if (!self.waitBounded(STOP_WAIT_LOOPS)) {
+            _ = writeWorkerByte(self.command_fd, encodeWorkerEvent(.stop));
+            if (self.waitBounded(STOP_WAIT_LOOPS) != .reaped) {
                 _ = linux.kill(self.pid, linux.SIG.TERM);
-                if (!self.waitBounded(STOP_WAIT_LOOPS)) {
+                if (self.waitBounded(STOP_WAIT_LOOPS) != .reaped) {
                     _ = linux.kill(self.pid, linux.SIG.KILL);
                     var status: u32 = 0;
-                    waitChild(self.pid, &status);
-                    self.reaped = true;
+                    self.reaped = waitChild(self.pid, &status);
                 }
             }
         }
@@ -234,9 +267,16 @@ pub const PowerWorker = struct {
         while (!self.reaped) {
             drainWorkerStatus(self.status_fd);
             var status: u32 = 0;
-            if (waitChildNoHang(self.pid, &status)) {
-                self.reaped = true;
-                break;
+            switch (waitChildNoHang(self.pid, &status)) {
+                .pending => {},
+                .reaped => {
+                    self.reaped = true;
+                    break;
+                },
+                .failed => {
+                    power.daemonLog("waitForPoweroff: waitpid failed");
+                    break;
+                },
             }
             var poll_fd = linux.pollfd{ .fd = self.status_fd, .events = linux.POLL.IN | linux.POLL.HUP, .revents = 0 };
             _ = linux.poll(@ptrCast(&poll_fd), 1, 100);
@@ -245,22 +285,27 @@ pub const PowerWorker = struct {
         self.closeOwned();
     }
 
-    fn waitBounded(self: *PowerWorker, loops: u8) bool {
+    fn waitBounded(self: *PowerWorker, loops: u8) WaitResult {
         var index: u8 = 0;
         while (index < loops) : (index += 1) {
             var status: u32 = 0;
-            if (waitChildNoHang(self.pid, &status)) {
-                self.reaped = true;
-                return true;
+            switch (waitChildNoHang(self.pid, &status)) {
+                .pending => {},
+                .reaped => {
+                    self.reaped = true;
+                    return .reaped;
+                },
+                .failed => return .failed,
             }
             sleepWorkerInterval();
         }
-        return false;
+        return .pending;
     }
 
     fn closeOwned(self: *PowerWorker) void {
         closeFd(&self.command_fd);
         closeFd(&self.status_fd);
+        if (!self.reaped) return;
         if (self.lock_fd >= 0) {
             _ = linux.syscall2(.flock, @intCast(self.lock_fd), LOCK_UN);
             closeFd(&self.lock_fd);
@@ -331,7 +376,7 @@ fn daemonLoop(event0_fd: i32, command_fd: i32, status_fd: i32) void {
         writeTmpfsAudioMute(false);
     }
 
-    writeWorkerByte(status_fd, encodeWorkerEvent(.ready));
+    _ = writeWorkerByte(status_fd, encodeWorkerEvent(.ready));
 
     while (true) {
         var pfds = [_]linux.pollfd{
@@ -362,20 +407,22 @@ fn daemonLoop(event0_fd: i32, command_fd: i32, status_fd: i32) void {
             }
         }
 
-        checkHallSensor(&state, status_fd);
-        checkPowerTimer(&state, status_fd);
-        checkBatteryLevel(&state, status_fd);
+        if (checkHallSensor(&state, status_fd)) return;
+        if (checkPowerTimer(&state, status_fd)) return;
+        if (checkBatteryLevel(&state, status_fd)) return;
 
         if (power.readShutdownFlagContent()) |content| {
             if (std.mem.eql(u8, content, "1")) {
                 power.consumeShutdownFlag();
                 workerPowerOff(status_fd);
+                return;
             } else if (readPidFile() != 0) {
                 state.shutdown_in_progress = true;
             } else {
                 power.consumeShutdownFlag();
                 power.renderCrtShutdown();
                 workerPowerOff(status_fd);
+                return;
             }
         }
 
@@ -400,10 +447,10 @@ fn readHallValue() bool {
     return buf[0] == '0';
 }
 
-fn checkHallSensor(state: *DaemonState, status_fd: i32) void {
-    if (state.shutdown_in_progress) return;
+fn checkHallSensor(state: *DaemonState, status_fd: i32) bool {
+    if (state.shutdown_in_progress) return false;
     const closed = readHallValue();
-    if (closed == state.lid_closed) return;
+    if (closed == state.lid_closed) return false;
 
     if (closed) {
         state.lid_closed = true;
@@ -423,6 +470,7 @@ fn checkHallSensor(state: *DaemonState, status_fd: i32) void {
             power.renderCrtShutdown();
         }
         workerPowerOff(status_fd);
+        return true;
     } else {
         state.lid_closed = false;
 
@@ -440,6 +488,7 @@ fn checkHallSensor(state: *DaemonState, status_fd: i32) void {
         const sleep_req = linux.timespec{ .sec = 0, .nsec = 100_000_000 };
         _ = linux.nanosleep(&sleep_req, null);
     }
+    return false;
 }
 
 fn handleButtonEvent(ev: InputEvent, state: *DaemonState) void {
@@ -464,10 +513,10 @@ fn handleButtonEvent(ev: InputEvent, state: *DaemonState) void {
     }
 }
 
-fn checkPowerTimer(state: *DaemonState, status_fd: i32) void {
-    if (state.shutdown_in_progress) return;
-    if (state.power_down_mono_ns == 0) return;
-    if (vol_brt.currentMonoNs() - state.power_down_mono_ns < 2_000_000_000) return;
+fn checkPowerTimer(state: *DaemonState, status_fd: i32) bool {
+    if (state.shutdown_in_progress) return false;
+    if (state.power_down_mono_ns == 0) return false;
+    if (vol_brt.currentMonoNs() - state.power_down_mono_ns < 2_000_000_000) return false;
 
     state.power_down_mono_ns = 0;
     power.daemonLog("checkPowerTimer: 2s elapsed");
@@ -482,6 +531,7 @@ fn checkPowerTimer(state: *DaemonState, status_fd: i32) void {
         power.renderCrtShutdown();
     }
     workerPowerOff(status_fd);
+    return true;
 }
 
 fn writeTmpfsAudioMute(muted: bool) void {
@@ -546,18 +596,18 @@ fn writeTmpfsCharging(charging: bool) void {
     _ = linux.close(fd);
 }
 
-fn checkBatteryLevel(state: *DaemonState, status_fd: i32) void {
-    if (state.shutdown_in_progress) return;
-    const reading = readAxpTest() orelse return;
+fn checkBatteryLevel(state: *DaemonState, status_fd: i32) bool {
+    if (state.shutdown_in_progress) return false;
+    const reading = readAxpTest() orelse return false;
     const pct = reading.pct;
 
     writeTmpfsBattery(pct);
     writeTmpfsCharging(reading.charging);
 
-    if (state.critical_battery_triggered) return;
-    if (pct > 5) return;
+    if (state.critical_battery_triggered) return false;
+    if (pct > 5) return false;
 
-    if (reading.charging) return;
+    if (reading.charging) return false;
 
     state.critical_battery_triggered = true;
     power.daemonLog("checkBatteryLevel: critical battery - powering off");
@@ -570,12 +620,13 @@ fn checkBatteryLevel(state: *DaemonState, status_fd: i32) void {
         power.renderCrtShutdown();
     }
     workerPowerOff(status_fd);
+    return true;
 }
 
 fn workerPowerOff(status_fd: i32) void {
-    writeWorkerByte(status_fd, encodeWorkerEvent(.poweroff_started));
+    _ = writeWorkerByte(status_fd, encodeWorkerEvent(.poweroff_started));
     power.powerOff();
-    writeWorkerByte(status_fd, encodeWorkerEvent(.poweroff_complete));
+    _ = writeWorkerByte(status_fd, encodeWorkerEvent(.poweroff_complete));
 }
 
 fn checkGpio45(state: *DaemonState) void {
@@ -668,4 +719,15 @@ test "worker wait status classification uses lifecycle policy" {
 test "duplicate lock failure maps to already-running lifecycle policy" {
     try std.testing.expectEqual(.already_running, classifyLockFailure(.AGAIN));
     try std.testing.expectEqual(.already_running, classifyLockFailure(.ACCES));
+}
+
+test "waitpid result distinguishes pending, reaped, and failed" {
+    try std.testing.expectEqual(.pending, classifyWaitResult(0, 42));
+    try std.testing.expectEqual(.reaped, classifyWaitResult(42, 42));
+    try std.testing.expectEqual(.failed, classifyWaitResult(@bitCast(@as(isize, -@as(isize, @intFromEnum(linux.E.CHILD)))), 42));
+}
+
+test "closed worker command writes are recoverable" {
+    const epipe = @as(usize, @bitCast(-@as(isize, @intFromEnum(linux.E.PIPE))));
+    try std.testing.expectEqual(.closed, classifyWorkerWrite(epipe));
 }
