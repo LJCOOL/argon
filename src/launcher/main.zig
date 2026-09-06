@@ -102,6 +102,22 @@ fn pollPoweroffWithError(worker: *daemon.PowerWorker) !bool {
     };
 }
 
+fn shouldRequestRunnerPoweroff(result: daemon.PowerWorkerPollResult) bool {
+    return result == .running;
+}
+
+fn ensureRunnerPoweroff(worker: *daemon.PowerWorker) !void {
+    if (shouldRequestRunnerPoweroff(try worker.pollPoweroff())) {
+        try daemon.requestPowerOff();
+    }
+    try waitForPoweroffWithError(worker);
+}
+
+test "runner shutdown requests poweroff only while the worker is running" {
+    try std.testing.expect(shouldRequestRunnerPoweroff(.running));
+    try std.testing.expect(!shouldRequestRunnerPoweroff(.poweroff_started));
+}
+
 fn launcherPoll(context: ?*anyopaque, timeout_ms: i32) input_mod.LauncherPollResult {
     const drain_context = launcherDrainContext(context);
     const poll_result = input_mod.pollInput(drain_context.in_fd, timeout_ms);
@@ -908,7 +924,7 @@ pub fn main(init: std.process.Init) !void {
 
     ctx.bg_pixels = if (screenshot.loadScreenshotBg(ctx.allocator, bg_pixels_buf, device.last_screenshot_path, ctx.theme.background)) bg_pixels_buf else null;
 
-    const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, buf_size);
+    const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, buf_size, &power_worker);
     if (charging_result == .poweroff_requested) {
         try waitForPoweroffWithError(&power_worker);
         poweroff_waited = true;
@@ -1116,7 +1132,7 @@ pub fn main(init: std.process.Init) !void {
         if (fast.active) ctx.bg_pixels = null;
 
         if (runner.wasShutdownRequested()) {
-            try waitForPoweroffWithError(&power_worker);
+            try ensureRunnerPoweroff(&power_worker);
             poweroff_waited = true;
             return;
         }

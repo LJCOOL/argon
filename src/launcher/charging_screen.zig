@@ -33,6 +33,19 @@ fn requestChargingPowerOff() daemon.PowerOffRequestError!RunResult {
     return .poweroff_requested;
 }
 
+const RunError = daemon.PowerOffRequestError || daemon.PoweroffWaitError;
+
+fn chargingPoweroffResult(result: daemon.PowerWorkerPollResult) ?RunResult {
+    return switch (result) {
+        .running => null,
+        .poweroff_started => .poweroff_requested,
+    };
+}
+
+fn pollPoweroff(worker: *daemon.PowerWorker) RunError!?RunResult {
+    return chargingPoweroffResult(try worker.pollPoweroff());
+}
+
 /// Runs charging UI and updates framebuffer.
 pub fn run(
     allocator: std.mem.Allocator,
@@ -46,7 +59,8 @@ pub fn run(
     theme_bg: u32,
     theme_fg: u32,
     buf_size: u64,
-) daemon.PowerOffRequestError!RunResult {
+    power_worker: *daemon.PowerWorker,
+) RunError!RunResult {
     if (!tmpfs.readCharging()) return .normal;
 
     const ch_body_w: f64 = 80.0;
@@ -73,6 +87,7 @@ pub fn run(
     idle_last_activity_ns = @as(i64, @intCast(monotonicNs()));
 
     while (true) {
+        if (try pollPoweroff(power_worker)) |result| return result;
         const now: i64 = @as(i64, @intCast(monotonicNs()));
 
         var ch_ctx = z2d.Context.init(io, allocator, sfc);
@@ -212,6 +227,11 @@ pub fn run(
     }
 
     return .normal;
+}
+
+test "charging worker completion becomes a waitable result" {
+    try std.testing.expectEqual(RunResult.poweroff_requested, chargingPoweroffResult(.poweroff_started).?);
+    try std.testing.expect(chargingPoweroffResult(.running) == null);
 }
 
 comptime {
