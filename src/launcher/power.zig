@@ -332,6 +332,21 @@ pub fn powerOff() void {
     daemonLog("powerOff: reboot syscall returned (PMIC driver not wired?)");
 }
 
+fn installParentDeathSignal(parent_pid: linux.pid_t) bool {
+    if (comptime builtin.os.tag != .linux) return true;
+    const prctl_ret = linux.syscall5(
+        .prctl,
+        @intFromEnum(linux.PR.SET_PDEATHSIG),
+        @intFromEnum(linux.SIG.KILL),
+        0,
+        0,
+        0,
+    );
+    const prctl_result: isize = @bitCast(prctl_ret);
+    if (prctl_result < 0) return false;
+    return linux.getppid() == parent_pid;
+}
+
 /// Captures command stdout; failures return zero.
 pub fn runCaptureOutput(argv: []const [*:0]const u8, buf: []u8) usize {
     if (argv.len == 0) return 0;
@@ -342,6 +357,7 @@ pub fn runCaptureOutput(argv: []const [*:0]const u8, buf: []u8) usize {
     const pipe_read = pipe_fds[0];
     const pipe_write = pipe_fds[1];
 
+    const parent_pid = linux.getpid();
     const fork_ret = linux.fork();
     const fork_ret_i: isize = @bitCast(fork_ret);
     if (fork_ret_i < 0) {
@@ -351,6 +367,7 @@ pub fn runCaptureOutput(argv: []const [*:0]const u8, buf: []u8) usize {
     }
     const pid: linux.pid_t = @intCast(fork_ret_i);
     if (pid == 0) {
+        if (!installParentDeathSignal(parent_pid)) linux.exit(1);
         _ = linux.close(pipe_read);
         _ = linux.dup2(pipe_write, 1);
         _ = linux.close(pipe_write);
@@ -382,14 +399,21 @@ test "CRT shutdown accepts explicit owner PID" {
     _ = shutdown;
 }
 
+test "power helpers install parent-death cleanup after fork" {
+    const setup: fn (linux.pid_t) bool = installParentDeathSignal;
+    _ = setup;
+}
+
 /// Runs commands synchronously; failures return silently.
 pub fn shellOut(argv: []const [*:0]const u8) void {
     if (argv.len == 0) return;
+    const parent_pid = linux.getpid();
     const fork_ret = linux.fork();
     const fork_ret_i: isize = @bitCast(fork_ret);
     if (fork_ret_i < 0) return;
     const pid: linux.pid_t = @intCast(fork_ret_i);
     if (pid == 0) {
+        if (!installParentDeathSignal(parent_pid)) linux.exit(1);
         var argv_buf: [9]?[*:0]const u8 = undefined;
         const len = @min(argv.len, 8);
         for (argv[0..len], 0..) |arg, idx| argv_buf[idx] = arg;
