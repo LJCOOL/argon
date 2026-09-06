@@ -284,6 +284,18 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run all host-side tests");
 
+    const lifecycle_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/lifecycle.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_lifecycle_tests = b.addRunArtifact(lifecycle_tests);
+    test_step.dependOn(&run_lifecycle_tests.step);
+    const lifecycle_tests_step = b.step("lifecycle-tests", "Run launcher lifecycle policy tests");
+    lifecycle_tests_step.dependOn(&run_lifecycle_tests.step);
+
     const host_display_effect_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/display_effect.zig"),
         .target = b.graph.host,
