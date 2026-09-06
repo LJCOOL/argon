@@ -5,7 +5,7 @@ LOG=${ARGON_SUPERVISOR_LOG:-$ROOT/.logs/argon-supervisor.log}
 BACKOFFS=${ARGON_BACKOFFS:-"1 2 4 8 16 30"}
 STABLE_SECONDS=${ARGON_STABLE_SECONDS:-60}
 SAFE_FAILURES=${ARGON_SAFE_FAILURES:-5}
-LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-/lib:/config/lib:/customer/lib}
+LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib
 BIN=$ROOT/.bin/argon
 MARKER=$ROOT/.config/argon-disable-autostart
 
@@ -34,13 +34,28 @@ cd "$ROOT" || {
 
 child_pid=
 stopping=0
+pending_signal=TERM
+signal_status=143
+
+terminate_child() {
+    signal=$1
+    if kill "-$signal" "$child_pid" 2>/dev/null; then
+        sleep 1
+        kill -KILL "$child_pid" 2>/dev/null || :
+    fi
+}
 
 forward_signal() {
     signal=$1
     stopping=1
+    pending_signal=$signal
+    case "$signal" in
+        INT) signal_status=130 ;;
+        HUP) signal_status=129 ;;
+        *) signal_status=143 ;;
+    esac
     if [ -n "$child_pid" ]; then
-        kill "-$signal" "$child_pid" 2>/dev/null || :
-        wait "$child_pid" 2>/dev/null || :
+        terminate_child "$signal"
     fi
 }
 
@@ -68,12 +83,15 @@ while :; do
     started=$(date +%s)
     "$BIN" >> "$LOG" 2>&1 &
     child_pid=$!
+    if [ "$stopping" -ne 0 ]; then
+        terminate_child "$pending_signal"
+    fi
     wait "$child_pid"
     status=$?
     child_pid=
 
     if [ "$stopping" -ne 0 ]; then
-        exit "$status"
+        exit "$signal_status"
     fi
 
     finished=$(date +%s)

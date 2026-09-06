@@ -48,11 +48,21 @@ case "${FAKE_MODE:-clean}" in
     clean)
         exit 0
         ;;
+    library)
+        printf '%s\n' "$LD_LIBRARY_PATH" > "$FAKE_LIBRARY_PATH"
+        exit 0
+        ;;
     fail)
         exit 1
         ;;
     wait)
         trap 'echo term > "$FAKE_SIGNAL"; exit 143' TERM INT HUP
+        while :; do sleep 1; done
+        ;;
+    launch-ignore)
+        echo "$$" > "$FAKE_PID"
+        trap ':' TERM INT HUP
+        kill -TERM "$PPID"
         while :; do sleep 1; done
         ;;
 esac
@@ -68,6 +78,22 @@ run_bounded() {
     while kill -0 "$process" 2>/dev/null; do
         if [ "$ticks" -ge 5 ]; then
             kill -TERM "$process" 2>/dev/null || true
+            wait "$process" 2>/dev/null || true
+            return 124
+        fi
+        sleep 1
+        ticks=$((ticks + 1))
+    done
+    wait "$process"
+}
+
+run_launch_bounded() {
+    "$@" > "$case_root/output" 2>&1 &
+    process=$!
+    ticks=0
+    while kill -0 "$process" 2>/dev/null; do
+        if [ "$ticks" -ge 5 ]; then
+            kill -KILL "$process" 2>/dev/null || true
             wait "$process" 2>/dev/null || true
             return 124
         fi
@@ -99,6 +125,19 @@ test_clean_exit() {
     assert_equal 0 "$status"
     assert_equal 1 "$(cat "$fake_count")"
     assert_contains "exit 0" "$fake_log"
+}
+
+test_fixed_library_path() {
+    prepare_case library
+    write_fake
+    fake_library_path="$case_root/library-path"
+    if LD_LIBRARY_PATH=/tmp/inherited ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_LIBRARY_PATH="$fake_library_path" FAKE_MODE=library run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    assert_equal 0 "$status"
+    assert_equal "/lib:/config/lib:/customer/lib" "$(cat "$fake_library_path")"
 }
 
 test_marker_bypass() {
@@ -147,9 +186,26 @@ test_signal_forwarding() {
     [ -f "$fake_signal" ] || fail "supervisor did not forward TERM"
 }
 
+test_launch_window_signal() {
+    prepare_case launch-window
+    write_fake
+    fake_pid="$case_root/pid"
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_PID="$fake_pid" FAKE_MODE=launch-ignore run_launch_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    if [ -s "$fake_pid" ]; then
+        kill -KILL "$(cat "$fake_pid")" 2>/dev/null || true
+    fi
+    assert_equal 143 "$status"
+}
+
 test_missing_binary
 test_clean_exit
+test_fixed_library_path
 test_marker_bypass
 test_safe_mode
 test_signal_forwarding
+test_launch_window_signal
 echo "updater tests passed"
