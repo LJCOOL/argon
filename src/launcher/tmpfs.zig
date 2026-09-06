@@ -14,7 +14,7 @@ pub const readBattery = shared.readBattery;
 pub const readCharging = shared.readCharging;
 /// Reads the persisted mute state.
 pub const readMute = shared.readMute;
-/// Persists the shutdown request flag.
+/// Publishes the shutdown request flag and reports whether publication succeeded.
 pub const writeShutdownRequested = shared.writeShutdownRequested;
 
 /// Sleeps forever on Linux; returns elsewhere.

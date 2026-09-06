@@ -56,6 +56,8 @@ pub const system_path = sdcard_path ++ "/.system";
 pub const emulator_pid_file = "/tmp/argon-emulator.pid";
 /// Identifies the host-test launcher singleton lock.
 pub const launcher_lock_path = "/tmp/argon-launcher.lock";
+/// Identifies the host-test shutdown-request publication lock.
+pub const shutdown_request_lock_path = "/tmp/argon-shutdown-request.lock";
 /// Identifies transient host-test brightness state.
 pub const brightness_tmpfs_path = "/tmp/argon-brightness";
 /// Identifies transient host-test volume state.
@@ -66,6 +68,10 @@ pub const battery_tmpfs_path = "/tmp/argon-battery";
 pub const charging_tmpfs_path = "/tmp/argon-charging";
 /// Identifies transient host-test internal-mute state.
 pub const internal_audio_mute_tmpfs_path = "/tmp/argon-internal-audio-mute";
+/// Identifies the host-test shutdown request.
+pub const shutdown_requested_tmpfs_path = "/tmp/argon-shutdown-requested";
+/// Identifies the host-test shutdown staging path.
+pub const shutdown_requested_staging_tmpfs_path = "/tmp/argon-shutdown-requested.tmp";
 /// Identifies persistent host-test brightness state.
 pub const brightness_persist_path = data_path ++ "/brightness";
 /// Identifies persistent host-test volume state.

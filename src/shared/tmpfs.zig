@@ -5,6 +5,40 @@ const builtin = @import("builtin");
 const linux = std.os.linux;
 const device = @import("device");
 
+const LOCK_EX: usize = 2;
+const LOCK_UN: usize = 8;
+
+fn syscallError(raw: usize) ?linux.E {
+    const result: isize = @bitCast(raw);
+    if (result >= 0) return null;
+    return @enumFromInt(-result);
+}
+
+fn openShutdownRequestLock() ?i32 {
+    const raw = linux.open(device.shutdown_request_lock_path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, 0o644);
+    const fd_result: isize = @bitCast(raw);
+    if (fd_result < 0) return null;
+    const fd: i32 = @intCast(fd_result);
+    if (syscallError(linux.syscall2(.flock, @intCast(fd), LOCK_EX)) != null) {
+        _ = linux.close(fd);
+        return null;
+    }
+    return fd;
+}
+
+fn closeShutdownRequestLock(fd: *i32) void {
+    if (fd.* < 0) return;
+    _ = linux.syscall2(.flock, @intCast(fd.*), LOCK_UN);
+    _ = linux.close(fd.*);
+    fd.* = -1;
+}
+
+fn cleanupShutdownStaging() bool {
+    const raw = linux.unlinkat(linux.AT.FDCWD, device.shutdown_requested_staging_tmpfs_path, 0);
+    if (syscallError(raw)) |err| return err == .NOENT;
+    return true;
+}
+
 fn readText(path: [*:0]const u8, buf: []u8) ?[]const u8 {
     if (comptime builtin.os.tag != .linux) return null;
     const fd_raw = linux.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
@@ -55,15 +89,18 @@ pub fn readMute() bool {
     return std.mem.eql(u8, text, "1");
 }
 
-/// Writes the rendered-CRT shutdown request flag.
-pub fn writeShutdownRequested(rendered_crt: bool) void {
-    if (comptime builtin.os.tag != .linux) return;
+/// Publishes the rendered-CRT shutdown request and reports whether publication succeeded.
+pub fn writeShutdownRequested(rendered_crt: bool) bool {
+    if (comptime builtin.os.tag != .linux) return true;
     const content: []const u8 = if (rendered_crt) "1\n" else "0\n";
-    const staging_path: [*:0]const u8 = device.shutdown_requested_tmpfs_path ++ ".tmp";
+    var lock_fd = openShutdownRequestLock() orelse return false;
+    defer closeShutdownRequestLock(&lock_fd);
+
+    const staging_path: [*:0]const u8 = device.shutdown_requested_staging_tmpfs_path;
     const consumed_path: [*:0]const u8 = device.shutdown_requested_tmpfs_path;
     const fd_raw = linux.open(staging_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
     const fd_i: isize = @bitCast(fd_raw);
-    if (fd_i < 0) return;
+    if (fd_i < 0) return false;
     const fd: i32 = @intCast(fd_i);
 
     var offset: usize = 0;
@@ -83,10 +120,12 @@ pub fn writeShutdownRequested(rendered_crt: bool) void {
 
     const close_result: isize = @bitCast(linux.close(fd));
     if (!write_ok or close_result < 0) {
-        _ = linux.unlinkat(linux.AT.FDCWD, staging_path, 0);
-        return;
+        if (!cleanupShutdownStaging()) return false;
+        return false;
     }
     if (@as(isize, @bitCast(linux.renameat(linux.AT.FDCWD, staging_path, linux.AT.FDCWD, consumed_path))) < 0) {
-        _ = linux.unlinkat(linux.AT.FDCWD, staging_path, 0);
+        if (!cleanupShutdownStaging()) return false;
+        return false;
     }
+    return true;
 }

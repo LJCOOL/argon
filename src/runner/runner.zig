@@ -785,7 +785,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
     }
 
     if (signal_mod.isShutdownRequested()) {
-        tmpfs.writeShutdownRequested(false);
+        if (!tmpfs.writeShutdownRequested(false)) argonrun_log.err("runner: failed to publish shutdown request");
     }
 
     if (should_exit or signal_mod.isShutdownRequested()) {
@@ -827,7 +827,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
     }
 
     if (signal_mod.isShutdownRequested()) {
-        tmpfs.writeShutdownRequested(true);
+        if (!tmpfs.writeShutdownRequested(true)) argonrun_log.err("runner: failed to publish shutdown request");
     }
 
     libretro.g_core_options = &.{};

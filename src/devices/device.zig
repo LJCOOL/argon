@@ -34,6 +34,8 @@ pub const system_path = _shared.system_path;
 pub const emulator_pid_file = _shared.emulator_pid_file;
 /// Re-exports the launcher singleton lock path.
 pub const launcher_lock_path = _shared.launcher_lock_path;
+/// Re-exports the shutdown-request publication lock path.
+pub const shutdown_request_lock_path = _shared.shutdown_request_lock_path;
 /// Re-exports the transient brightness value path.
 pub const brightness_tmpfs_path = _shared.brightness_tmpfs_path;
 /// Re-exports the transient volume value path.
@@ -46,6 +48,8 @@ pub const charging_tmpfs_path = _shared.charging_tmpfs_path;
 pub const internal_audio_mute_tmpfs_path = _shared.internal_audio_mute_tmpfs_path;
 /// Re-exports the transient shutdown-request path.
 pub const shutdown_requested_tmpfs_path = _shared.shutdown_requested_tmpfs_path;
+/// Re-exports the shutdown-request staging path.
+pub const shutdown_requested_staging_tmpfs_path = _shared.shutdown_requested_staging_tmpfs_path;
 /// Re-exports the persistent brightness value path.
 pub const brightness_persist_path = _shared.brightness_persist_path;
 /// Re-exports the persistent volume value path.

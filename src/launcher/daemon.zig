@@ -168,8 +168,13 @@ fn drainWorkerStatus(fd: i32, sequence: *PoweroffSequence) StatusDrainResult {
 
 fn clearTransientWorkerState() !void {
     if (comptime builtin.os.tag != .linux) return;
+    var request_lock_fd = try openShutdownRequestLock();
+    defer closeShutdownRequestLock(&request_lock_fd);
     if (classifyTransientCleanup(linux.unlinkat(linux.AT.FDCWD, device.shutdown_requested_tmpfs_path, 0)) == .failed) {
         return error.ShutdownStateCleanupFailed;
+    }
+    if (classifyTransientCleanup(linux.unlinkat(linux.AT.FDCWD, device.shutdown_requested_staging_tmpfs_path, 0)) == .failed) {
+        return error.ShutdownStagingCleanupFailed;
     }
     if (classifyTransientCleanup(linux.unlinkat(linux.AT.FDCWD, device.emulator_pid_file, 0)) == .failed) {
         return error.EmulatorPidCleanupFailed;
@@ -248,6 +253,25 @@ fn openWorkerLock() !i32 {
         return if (classifyLockFailure(err) == .already_running) error.AlreadyRunning else error.LockFailed;
     }
     return fd;
+}
+
+fn openShutdownRequestLock() !i32 {
+    const raw = linux.open(device.shutdown_request_lock_path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, 0o644);
+    const result: isize = @bitCast(raw);
+    if (result < 0) return error.ShutdownRequestLockOpenFailed;
+    const fd: i32 = @intCast(result);
+    if (syscallError(linux.syscall2(.flock, @intCast(fd), LOCK_EX)) != null) {
+        _ = linux.close(fd);
+        return error.ShutdownRequestLockFailed;
+    }
+    return fd;
+}
+
+fn closeShutdownRequestLock(fd: *i32) void {
+    if (fd.* < 0) return;
+    _ = linux.syscall2(.flock, @intCast(fd.*), LOCK_UN);
+    _ = linux.close(fd.*);
+    fd.* = -1;
 }
 
 fn createWorkerPipe(fds: *[2]i32) !void {
@@ -504,6 +528,8 @@ var compatibility_worker: ?PowerWorker = null;
 /// Describes why a worker poweroff request could not be delivered.
 pub const PowerOffRequestError = error{
     UnsupportedPlatform,
+    ShutdownRequestLockOpenFailed,
+    ShutdownRequestLockFailed,
     OpenFailed,
     WriteFailed,
     CloseFailed,
@@ -526,8 +552,11 @@ pub fn requestPowerOff() PowerOffRequestError!void {
     if (comptime builtin.os.tag != .linux) return error.UnsupportedPlatform;
 
     const consumed_path: [*:0]const u8 = device.shutdown_requested_tmpfs_path;
-    const staging_path: [*:0]const u8 = device.shutdown_requested_tmpfs_path ++ ".tmp";
+    const staging_path: [*:0]const u8 = device.shutdown_requested_staging_tmpfs_path;
     if (!isAtomicShutdownPublicationPath(std.mem.span(consumed_path), std.mem.span(staging_path))) return error.PublishFailed;
+
+    var request_lock_fd = try openShutdownRequestLock();
+    defer closeShutdownRequestLock(&request_lock_fd);
 
     const fd_raw = linux.open(staging_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
     const fd_i: isize = @bitCast(fd_raw);
@@ -1060,13 +1089,12 @@ test "poll wait failure is returned without owner-side escalation" {
 
 test "shutdown publication requires a separate staging path" {
     try std.testing.expect(isAtomicShutdownPublicationPath(
-        "/tmp/argon-shutdown-requested",
-        "/tmp/argon-shutdown-requested.tmp",
+        device.shutdown_requested_tmpfs_path,
+        device.shutdown_requested_staging_tmpfs_path,
     ));
-    try std.testing.expect(!isAtomicShutdownPublicationPath(
-        "/tmp/argon-shutdown-requested",
-        "/tmp/argon-shutdown-requested",
-    ));
+    try std.testing.expect(!std.mem.eql(u8, device.shutdown_requested_tmpfs_path, device.shutdown_requested_staging_tmpfs_path));
+    try std.testing.expect(!std.mem.eql(u8, device.shutdown_requested_tmpfs_path, device.shutdown_request_lock_path));
+    try std.testing.expect(!std.mem.eql(u8, device.shutdown_requested_staging_tmpfs_path, device.shutdown_request_lock_path));
 }
 
 test "power worker exposes the nonblocking polling API" {
