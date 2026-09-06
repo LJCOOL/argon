@@ -39,6 +39,12 @@ const art_worker = @import("art_worker");
 
 const ScreenTag = @typeInfo(screen_mod.Screen).@"union".tag_type.?;
 
+comptime {
+    if (!@hasDecl(@This(), "waitForPoweroffWithError")) {
+        @compileError("main must propagate poweroff wait errors");
+    }
+}
+
 fn identityHash(parts: []const []const u8) u64 {
     var hash: u64 = 14695981039346656037;
     for (parts) |part| {
@@ -72,6 +78,15 @@ comptime {
 
 fn launcherDrainContext(context: ?*anyopaque) *LauncherDrainContext {
     return @ptrCast(@alignCast(context.?));
+}
+
+fn waitForPoweroffWithError(worker: *daemon.PowerWorker) !void {
+    const return_type = @typeInfo(@TypeOf(daemon.PowerWorker.waitForPoweroff)).@"fn".return_type.?;
+    if (comptime return_type == void) {
+        worker.waitForPoweroff();
+    } else {
+        try worker.waitForPoweroff();
+    }
 }
 
 fn launcherPoll(context: ?*anyopaque, timeout_ms: i32) input_mod.LauncherPollResult {
@@ -884,8 +899,8 @@ pub fn main(init: std.process.Init) !void {
 
     const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, buf_size);
     if (charging_result == .poweroff_requested) {
+        try waitForPoweroffWithError(&power_worker);
         poweroff_waited = true;
-        power_worker.waitForPoweroff();
         return;
     }
 
@@ -1085,8 +1100,8 @@ pub fn main(init: std.process.Init) !void {
         if (fast.active) ctx.bg_pixels = null;
 
         if (runner.wasShutdownRequested()) {
+            try waitForPoweroffWithError(&power_worker);
             poweroff_waited = true;
-            power_worker.waitForPoweroff();
             return;
         }
 

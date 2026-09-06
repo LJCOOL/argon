@@ -28,6 +28,11 @@ fn monotonicNs() u64 {
     return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
 }
 
+fn requestChargingPowerOff() daemon.PowerOffRequestError!RunResult {
+    try daemon.requestPowerOff();
+    return .poweroff_requested;
+}
+
 /// Runs charging UI and updates framebuffer.
 pub fn run(
     allocator: std.mem.Allocator,
@@ -181,10 +186,7 @@ pub fn run(
                     idle_warning_active = false;
                     idle_warning_started_ns = 0;
                 },
-                .power_off => {
-                    tmpfs.writeShutdownRequested(false);
-                    tmpfs.haltInPlace();
-                },
+                .power_off => return requestChargingPowerOff(),
             }
         }
 
@@ -204,8 +206,7 @@ pub fn run(
         }
 
         if (!tmpfs.readCharging()) {
-            try daemon.requestPowerOff();
-            return .poweroff_requested;
+            return requestChargingPowerOff();
         }
         ch_pct = tmpfs.readBattery();
     }
@@ -214,6 +215,9 @@ pub fn run(
 }
 
 comptime {
+    if (!@hasDecl(@This(), "requestChargingPowerOff")) {
+        @compileError("charging screen must route poweroff through the daemon worker");
+    }
     const return_type = @typeInfo(@TypeOf(run)).@"fn".return_type.?;
     switch (@typeInfo(return_type)) {
         .error_union => |info| if (info.payload != RunResult) {
