@@ -74,6 +74,12 @@ fn classifyShutdownRequestContent(content: []const u8) ShutdownRequestKind {
         .invalid;
 }
 
+fn isAtomicShutdownPublicationPath(consumed_path: []const u8, staging_path: []const u8) bool {
+    return !std.mem.eql(u8, consumed_path, staging_path) and
+        std.mem.startsWith(u8, staging_path, consumed_path) and
+        std.mem.endsWith(u8, staging_path, ".tmp");
+}
+
 fn classifyWaitResult(result: isize, pid: linux.pid_t) WaitResult {
     if (result == 0) return .pending;
     if (result == @as(isize, @intCast(pid))) return .reaped;
@@ -279,6 +285,10 @@ pub const PoweroffWaitError = error{
     PoweroffWaitFailed,
 };
 
+fn classifyPoweroffPollWait(result: WaitResult) ?PoweroffWaitError {
+    return if (result == .failed) error.PoweroffWaitFailed else null;
+}
+
 /// Reports a nonblocking observation of the retained worker.
 pub const PowerWorkerPollResult = enum {
     /// The child remains active without a poweroff-start event.
@@ -415,8 +425,7 @@ pub const PowerWorker = struct {
             },
             .failed => {
                 power.daemonLog("pollPoweroff: waitpid failed");
-                self.escalateAndReap();
-                return error.PoweroffWaitFailed;
+                return classifyPoweroffPollWait(.failed).?;
             },
         }
         return classifyPoweroffPoll(self.poweroff_sequence);
@@ -497,6 +506,9 @@ pub const PowerOffRequestError = error{
     UnsupportedPlatform,
     OpenFailed,
     WriteFailed,
+    CloseFailed,
+    PublishFailed,
+    CleanupFailed,
 };
 
 /// Starts the owned worker while preserving the legacy daemon launch result API.
@@ -512,16 +524,35 @@ pub fn forkDaemon() linux.E {
 /// Requests retained worker poweroff; callers must handle errors before waiting for completion.
 pub fn requestPowerOff() PowerOffRequestError!void {
     if (comptime builtin.os.tag != .linux) return error.UnsupportedPlatform;
-    const fd_raw = linux.open(device.shutdown_requested_tmpfs_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+
+    const consumed_path: [*:0]const u8 = device.shutdown_requested_tmpfs_path;
+    const staging_path: [*:0]const u8 = device.shutdown_requested_tmpfs_path ++ ".tmp";
+    if (!isAtomicShutdownPublicationPath(std.mem.span(consumed_path), std.mem.span(staging_path))) return error.PublishFailed;
+
+    const fd_raw = linux.open(staging_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
     const fd_i: isize = @bitCast(fd_raw);
     if (fd_i < 0) return error.OpenFailed;
     const fd: i32 = @intCast(fd_i);
-    defer _ = linux.close(fd);
     const content = shutdownRequestContent();
-    if (!writeShutdownRequest(fd, content)) {
-        _ = linux.unlinkat(linux.AT.FDCWD, device.shutdown_requested_tmpfs_path, 0);
+
+    const write_ok = writeShutdownRequest(fd, content);
+    const close_result = syscallError(linux.close(fd));
+    if (!write_ok) {
+        if (!cleanupShutdownRequestStaging(staging_path)) return error.CleanupFailed;
         return error.WriteFailed;
     }
+    if (close_result != null) {
+        if (!cleanupShutdownRequestStaging(staging_path)) return error.CleanupFailed;
+        return error.CloseFailed;
+    }
+    if (syscallError(linux.renameat(linux.AT.FDCWD, staging_path, linux.AT.FDCWD, consumed_path)) != null) {
+        if (!cleanupShutdownRequestStaging(staging_path)) return error.CleanupFailed;
+        return error.PublishFailed;
+    }
+}
+
+fn cleanupShutdownRequestStaging(staging_path: [*:0]const u8) bool {
+    return classifyTransientCleanup(linux.unlinkat(linux.AT.FDCWD, staging_path, 0)) != .failed;
 }
 
 const InputEvent = extern struct {
@@ -1020,6 +1051,22 @@ test "power worker polling latches the poweroff start state" {
     try std.testing.expectEqual(.running, classifyPoweroffPoll(.waiting_started));
     try std.testing.expectEqual(.poweroff_started, classifyPoweroffPoll(.waiting_complete));
     try std.testing.expectEqual(.poweroff_started, classifyPoweroffPoll(.complete));
+}
+
+test "poll wait failure is returned without owner-side escalation" {
+    try std.testing.expectEqual(error.PoweroffWaitFailed, classifyPoweroffPollWait(.failed).?);
+    try std.testing.expectEqual(@as(?PoweroffWaitError, null), classifyPoweroffPollWait(.pending));
+}
+
+test "shutdown publication requires a separate staging path" {
+    try std.testing.expect(isAtomicShutdownPublicationPath(
+        "/tmp/argon-shutdown-requested",
+        "/tmp/argon-shutdown-requested.tmp",
+    ));
+    try std.testing.expect(!isAtomicShutdownPublicationPath(
+        "/tmp/argon-shutdown-requested",
+        "/tmp/argon-shutdown-requested",
+    ));
 }
 
 test "power worker exposes the nonblocking polling API" {

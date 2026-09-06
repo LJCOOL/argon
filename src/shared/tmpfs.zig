@@ -59,10 +59,34 @@ pub fn readMute() bool {
 pub fn writeShutdownRequested(rendered_crt: bool) void {
     if (comptime builtin.os.tag != .linux) return;
     const content: []const u8 = if (rendered_crt) "1\n" else "0\n";
-    const fd_raw = linux.open(device.shutdown_requested_tmpfs_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    const staging_path: [*:0]const u8 = device.shutdown_requested_tmpfs_path ++ ".tmp";
+    const consumed_path: [*:0]const u8 = device.shutdown_requested_tmpfs_path;
+    const fd_raw = linux.open(staging_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
     const fd_i: isize = @bitCast(fd_raw);
     if (fd_i < 0) return;
     const fd: i32 = @intCast(fd_i);
-    _ = linux.write(fd, content.ptr, content.len);
-    _ = linux.close(fd);
+
+    var offset: usize = 0;
+    var write_ok = true;
+    while (offset < content.len) {
+        const raw = linux.write(fd, content.ptr + offset, content.len - offset);
+        const result: isize = @bitCast(raw);
+        if (result > 0) {
+            offset += @intCast(result);
+        } else if (result < 0 and @as(linux.E, @enumFromInt(-result)) == .INTR) {
+            continue;
+        } else {
+            write_ok = false;
+            break;
+        }
+    }
+
+    const close_result: isize = @bitCast(linux.close(fd));
+    if (!write_ok or close_result < 0) {
+        _ = linux.unlinkat(linux.AT.FDCWD, staging_path, 0);
+        return;
+    }
+    if (@as(isize, @bitCast(linux.renameat(linux.AT.FDCWD, staging_path, linux.AT.FDCWD, consumed_path))) < 0) {
+        _ = linux.unlinkat(linux.AT.FDCWD, staging_path, 0);
+    }
 }
