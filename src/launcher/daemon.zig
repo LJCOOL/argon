@@ -221,7 +221,7 @@ pub const PowerWorker = struct {
             _ = linux.close(command_pipe[1]);
             _ = linux.close(status_pipe[0]);
             _ = linux.close(lock_fd);
-            runDaemon(command_pipe[0], status_pipe[1]);
+            runDaemon(parent_pid, command_pipe[0], status_pipe[1]);
         }
 
         closeFd(&command_pipe[0]);
@@ -336,6 +336,7 @@ const InputEvent = extern struct {
 const EV_KEY: u16 = 0x01;
 
 const DaemonState = struct {
+    owner_pid: linux.pid_t,
     lid_closed: bool = false,
 
     power_down_mono_ns: i64 = 0,
@@ -348,22 +349,22 @@ const DaemonState = struct {
     shutdown_in_progress: bool = false,
 };
 
-fn runDaemon(command_fd: i32, status_fd: i32) noreturn {
+fn runDaemon(owner_pid: linux.pid_t, command_fd: i32, status_fd: i32) noreturn {
     power.daemonLog("daemon started");
 
     const event0_raw = linux.open(device.config.input_device, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
     const event0_i: isize = @bitCast(event0_raw);
     const event0_fd: i32 = if (event0_i >= 0) @intCast(event0_i) else -1;
 
-    daemonLoop(event0_fd, command_fd, status_fd);
+    daemonLoop(owner_pid, event0_fd, command_fd, status_fd);
     if (event0_fd >= 0) _ = linux.close(event0_fd);
     _ = linux.close(command_fd);
     _ = linux.close(status_fd);
     linux.exit(0);
 }
 
-fn daemonLoop(event0_fd: i32, command_fd: i32, status_fd: i32) void {
-    var state = DaemonState{};
+fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd: i32) void {
+    var state = DaemonState{ .owner_pid = owner_pid };
 
     state.lid_closed = readHallValue();
 
@@ -420,7 +421,7 @@ fn daemonLoop(event0_fd: i32, command_fd: i32, status_fd: i32) void {
                 state.shutdown_in_progress = true;
             } else {
                 power.consumeShutdownFlag();
-                power.renderCrtShutdown();
+                power.renderCrtShutdown(state.owner_pid);
                 workerPowerOff(status_fd);
                 return;
             }
@@ -467,7 +468,7 @@ fn checkHallSensor(state: *DaemonState, status_fd: i32) bool {
             _ = linux.kill(emu_pid, linux.SIG.TERM);
             power.waitForRunnerExit(emu_pid);
         } else {
-            power.renderCrtShutdown();
+            power.renderCrtShutdown(state.owner_pid);
         }
         workerPowerOff(status_fd);
         return true;
@@ -528,7 +529,7 @@ fn checkPowerTimer(state: *DaemonState, status_fd: i32) bool {
 
         power.waitForRunnerExit(emu_pid);
     } else {
-        power.renderCrtShutdown();
+        power.renderCrtShutdown(state.owner_pid);
     }
     workerPowerOff(status_fd);
     return true;
@@ -617,7 +618,7 @@ fn checkBatteryLevel(state: *DaemonState, status_fd: i32) bool {
         _ = linux.kill(emu_pid, linux.SIG.TERM);
         power.waitForRunnerExit(emu_pid);
     } else {
-        power.renderCrtShutdown();
+        power.renderCrtShutdown(state.owner_pid);
     }
     workerPowerOff(status_fd);
     return true;

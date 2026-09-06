@@ -640,7 +640,12 @@ pub fn main(init: std.process.Init) !void {
     const boot_start_ns = screen_mod.getMonotonicNs();
     var boot_log_buf: [96]u8 = undefined;
 
-    _ = daemon.forkDaemon();
+    var power_worker = daemon.PowerWorker.start() catch |err| switch (err) {
+        error.AlreadyRunning => std.process.exit(75),
+        else => return err,
+    };
+    var poweroff_waited = false;
+    defer if (!poweroff_waited) power_worker.stopAndWait();
 
     vol_brt.loadVolumePersist();
     vol_brt.refreshVolumeTmpfs();
@@ -1074,7 +1079,11 @@ pub fn main(init: std.process.Init) !void {
         }
         if (fast.active) ctx.bg_pixels = null;
 
-        if (runner.wasShutdownRequested()) return;
+        if (runner.wasShutdownRequested()) {
+            poweroff_waited = true;
+            power_worker.waitForPoweroff();
+            return;
+        }
 
         var zctx = z2d.Context.init(ctx.io, ctx.allocator, &sfc);
         defer zctx.deinit();

@@ -660,6 +660,23 @@ pub fn build(b: *std.Build) void {
     const daemon_tests_step = b.step("daemon-tests", "Run power worker host tests");
     daemon_tests_step.dependOn(&run_daemon_tests.step);
 
+    const power_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/power.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "fb", .module = test_fb_mod },
+                .{ .name = "vol_brt", .module = host_vol_brt_mod },
+            },
+        }),
+    });
+    const run_power_tests = b.addRunArtifact(power_tests);
+    test_step.dependOn(&run_power_tests.step);
+    const power_tests_step = b.step("power-tests", "Run CRT shutdown host tests");
+    power_tests_step.dependOn(&run_power_tests.step);
+
     const argonrun_input_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/runner/input.zig"),

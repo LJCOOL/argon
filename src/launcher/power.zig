@@ -250,14 +250,14 @@ pub fn renderCrtFadeFrame(t: f32, src: *const [fb_size]u8, dest: *[fb_size]u8) v
     }
 }
 
-/// Animates shutdown; failures return silently.
-pub fn renderCrtShutdown() void {
-    _ = linux.kill(linux.getppid(), linux.SIG.STOP);
+/// Animates shutdown for owner; resumes it on every return path.
+pub fn renderCrtShutdown(owner_pid: linux.pid_t) void {
+    _ = linux.kill(owner_pid, linux.SIG.STOP);
+    defer _ = linux.kill(owner_pid, linux.SIG.CONT);
 
     const fd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
     const fd_i: isize = @bitCast(fd_raw);
     if (fd_i < 0) {
-        _ = linux.kill(linux.getppid(), linux.SIG.CONT);
         return;
     }
     const fd: i32 = @intCast(fd_i);
@@ -266,7 +266,6 @@ pub fn renderCrtShutdown() void {
     {
         const n: isize = @bitCast(linux.read(fd, &fb_anim_src, fb_size));
         if (n != @as(isize, @intCast(fb_size))) {
-            _ = linux.kill(linux.getppid(), linux.SIG.CONT);
             return;
         }
     }
@@ -376,6 +375,11 @@ pub fn runCaptureOutput(argv: []const [*:0]const u8, buf: []u8) usize {
     var status: u32 = 0;
     _ = linux.waitpid(pid, &status, 0);
     return total;
+}
+
+test "CRT shutdown accepts explicit owner PID" {
+    const shutdown: fn (linux.pid_t) void = renderCrtShutdown;
+    _ = shutdown;
 }
 
 /// Runs commands synchronously; failures return silently.
