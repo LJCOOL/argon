@@ -13,10 +13,10 @@ const LOCK_UN: usize = 8;
 const LOCK_NB: usize = 4;
 const STOP_WAIT_LOOPS: u8 = 5;
 const READY_WAIT_LOOPS: u8 = 50;
-const shutdown_requested_path: [*:0]const u8 = "/tmp/argon-shutdown-requested";
 
 const WaitResult = enum { pending, reaped, failed };
 const WorkerWriteResult = enum { written, retry, closed, failed };
+const ShutdownWriteResult = enum { progress, retry, failed };
 
 fn syscallError(raw: usize) ?linux.E {
     const result: isize = @bitCast(raw);
@@ -52,6 +52,13 @@ fn classifyWorkerWrite(raw: usize) WorkerWriteResult {
             else => .failed,
         };
     }
+    return .failed;
+}
+
+fn classifyShutdownWrite(raw: usize) ShutdownWriteResult {
+    const result: isize = @bitCast(raw);
+    if (result > 0) return .progress;
+    if (result < 0 and @as(linux.E, @enumFromInt(-result)) == .INTR) return .retry;
     return .failed;
 }
 
@@ -108,6 +115,20 @@ fn drainWorkerStatus(fd: i32) void {
 
 fn shutdownRequestContent() []const u8 {
     return "0\n";
+}
+
+fn writeShutdownRequest(fd: i32, content: []const u8) bool {
+    var offset: usize = 0;
+    while (offset < content.len) {
+        const raw = linux.write(fd, content.ptr + offset, content.len - offset);
+        const result: isize = @bitCast(raw);
+        switch (classifyShutdownWrite(raw)) {
+            .progress => offset += @intCast(result),
+            .retry => continue,
+            .failed => return false,
+        }
+    }
+    return true;
 }
 
 fn installParentDeathSignal(parent_pid: linux.pid_t) bool {
@@ -341,6 +362,13 @@ pub const PowerWorker = struct {
 
 var compatibility_worker: ?PowerWorker = null;
 
+/// Describes why a worker poweroff request could not be delivered.
+pub const PowerOffRequestError = error{
+    UnsupportedPlatform,
+    OpenFailed,
+    WriteFailed,
+};
+
 /// Starts the owned worker while preserving the legacy daemon launch result API.
 pub fn forkDaemon() linux.E {
     const worker = PowerWorker.start() catch |err| return switch (err) {
@@ -351,16 +379,16 @@ pub fn forkDaemon() linux.E {
     return .SUCCESS;
 }
 
-/// Requests the retained worker to perform poweroff through the existing transient shutdown flag.
-pub fn requestPowerOff() void {
-    if (comptime builtin.os.tag != .linux) return;
-    const fd_raw = linux.open(shutdown_requested_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+/// Requests retained worker poweroff; callers must handle errors before waiting for completion.
+pub fn requestPowerOff() PowerOffRequestError!void {
+    if (comptime builtin.os.tag != .linux) return error.UnsupportedPlatform;
+    const fd_raw = linux.open(device.shutdown_requested_tmpfs_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
     const fd_i: isize = @bitCast(fd_raw);
-    if (fd_i < 0) return;
+    if (fd_i < 0) return error.OpenFailed;
     const fd: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd);
     const content = shutdownRequestContent();
-    _ = linux.write(fd, content.ptr, content.len);
-    _ = linux.close(fd);
+    if (!writeShutdownRequest(fd, content)) return error.WriteFailed;
 }
 
 const InputEvent = extern struct {
@@ -795,4 +823,19 @@ test "failed poweroff wait requests escalation before cleanup" {
 
 test "worker poweroff request uses the unrendered shutdown flag" {
     try std.testing.expectEqualSlices(u8, "0\n", shutdownRequestContent());
+}
+
+test "poweroff request reports unsupported platforms explicitly" {
+    if (comptime builtin.os.tag != .linux) {
+        try std.testing.expectError(error.UnsupportedPlatform, requestPowerOff());
+    }
+}
+
+test "poweroff request write classifies progress, interruption, and failure" {
+    const interrupted = @as(usize, @bitCast(-@as(isize, @intFromEnum(linux.E.INTR))));
+    const failed = @as(usize, @bitCast(-@as(isize, @intFromEnum(linux.E.PIPE))));
+    try std.testing.expectEqual(.progress, classifyShutdownWrite(@as(usize, @bitCast(@as(isize, 2)))));
+    try std.testing.expectEqual(.retry, classifyShutdownWrite(interrupted));
+    try std.testing.expectEqual(.failed, classifyShutdownWrite(failed));
+    try std.testing.expectEqual(.failed, classifyShutdownWrite(0));
 }
