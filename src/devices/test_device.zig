@@ -54,6 +54,8 @@ pub const data_path = sdcard_path ++ "/.data";
 pub const system_path = sdcard_path ++ "/.system";
 /// Identifies the host-test emulator PID file.
 pub const emulator_pid_file = "/tmp/argon-emulator.pid";
+/// Identifies the host-test launcher singleton lock.
+pub const launcher_lock_path = "/tmp/argon-launcher.lock";
 /// Identifies transient host-test brightness state.
 pub const brightness_tmpfs_path = "/tmp/argon-brightness";
 /// Identifies transient host-test volume state.

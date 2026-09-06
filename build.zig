@@ -640,18 +640,25 @@ pub fn build(b: *std.Build) void {
 
     const daemon_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/power.zig"),
+            .root_source_file = b.path("src/launcher/daemon.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "fb", .module = test_fb_mod },
                 .{ .name = "vol_brt", .module = host_vol_brt_mod },
+                .{ .name = "lifecycle", .module = b.createModule(.{
+                    .root_source_file = b.path("src/launcher/lifecycle.zig"),
+                    .target = b.graph.host,
+                    .optimize = optimize,
+                }) },
             },
         }),
     });
     const run_daemon_tests = b.addRunArtifact(daemon_tests);
     test_step.dependOn(&run_daemon_tests.step);
+    const daemon_tests_step = b.step("daemon-tests", "Run power worker host tests");
+    daemon_tests_step.dependOn(&run_daemon_tests.step);
 
     const argonrun_input_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1333,6 +1340,11 @@ pub fn build(b: *std.Build) void {
     daemon_mod.addImport("device", device_mod);
     daemon_mod.addImport("vol_brt", vol_brt_mod);
     daemon_mod.addImport("power", power_mod);
+    daemon_mod.addImport("lifecycle", b.createModule(.{
+        .root_source_file = b.path("src/launcher/lifecycle.zig"),
+        .target = target,
+        .optimize = optimize,
+    }));
 
     daemon_mod.addImport("log", log_mod);
     exe.root_module.addImport("daemon", daemon_mod);

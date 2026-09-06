@@ -32,6 +32,8 @@ pub const data_path = _shared.data_path;
 pub const system_path = _shared.system_path;
 /// Re-exports the emulator PID file path.
 pub const emulator_pid_file = _shared.emulator_pid_file;
+/// Re-exports the launcher singleton lock path.
+pub const launcher_lock_path = _shared.launcher_lock_path;
 /// Re-exports the transient brightness value path.
 pub const brightness_tmpfs_path = _shared.brightness_tmpfs_path;
 /// Re-exports the transient volume value path.

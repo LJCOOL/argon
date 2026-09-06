@@ -21,6 +21,8 @@ pub const system_path = sdcard_path ++ "/.system";
 
 /// Identifies the transient emulator PID file.
 pub const emulator_pid_file = "/tmp/argon-emulator.pid";
+/// Identifies the transient launcher singleton lock.
+pub const launcher_lock_path = "/tmp/argon-launcher.lock";
 /// Identifies transient brightness state.
 pub const brightness_tmpfs_path = "/tmp/argon-brightness";
 /// Identifies transient volume state.
