@@ -65,6 +65,11 @@ case "${FAKE_MODE:-clean}" in
         kill -TERM "$PPID"
         while :; do sleep 1; done
         ;;
+    backoff-signal)
+        parent_pid=$PPID
+        (sleep 1; kill "-$FAKE_SIGNAL_NAME" "$parent_pid" 2>/dev/null || :) &
+        exit 1
+        ;;
 esac
 exit 2
 EOF
@@ -201,6 +206,25 @@ test_launch_window_signal() {
     assert_equal 143 "$status"
 }
 
+run_backoff_signal_case() {
+    signal=$1
+    expected=$2
+    case_name=$3
+    prepare_case "$case_name"
+    write_fake
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_BACKOFFS=3 ARGON_SAFE_FAILURES=2 FAKE_COUNT="$fake_count" FAKE_SIGNAL_NAME="$signal" FAKE_MODE=backoff-signal "$UPDATER" > "$case_root/output" 2>&1; then
+        status=0
+    else
+        status=$?
+    fi
+    assert_equal "$expected" "$status"
+}
+
+test_signal_status_during_backoff() {
+    run_backoff_signal_case INT 130 interrupt-backoff
+    run_backoff_signal_case HUP 129 hup-backoff
+}
+
 test_missing_binary
 test_clean_exit
 test_fixed_library_path
@@ -208,4 +232,5 @@ test_marker_bypass
 test_safe_mode
 test_signal_forwarding
 test_launch_window_signal
+test_signal_status_during_backoff
 echo "updater tests passed"
