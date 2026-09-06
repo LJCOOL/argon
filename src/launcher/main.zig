@@ -43,6 +43,9 @@ comptime {
     if (!@hasDecl(@This(), "waitForPoweroffWithError")) {
         @compileError("main must propagate poweroff wait errors");
     }
+    if (!@hasDecl(@This(), "pollPoweroffWithError")) {
+        @compileError("main must poll retained power worker before frame work");
+    }
 }
 
 fn identityHash(parts: []const []const u8) u64 {
@@ -87,6 +90,16 @@ fn waitForPoweroffWithError(worker: *daemon.PowerWorker) !void {
     } else {
         try worker.waitForPoweroff();
     }
+}
+
+fn pollPoweroffWithError(worker: *daemon.PowerWorker) !bool {
+    return switch (try worker.pollPoweroff()) {
+        .running => false,
+        .poweroff_started => {
+            try waitForPoweroffWithError(worker);
+            return true;
+        },
+    };
 }
 
 fn launcherPoll(context: ?*anyopaque, timeout_ms: i32) input_mod.LauncherPollResult {
@@ -650,8 +663,6 @@ fn showFatalError(sfc: *z2d.Surface, io: std.Io, alloc: std.mem.Allocator, fd_in
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
 
-    var shutdown_requested: bool = false;
-
     const boot_start_ns = screen_mod.getMonotonicNs();
     var boot_log_buf: [96]u8 = undefined;
 
@@ -1085,6 +1096,11 @@ pub fn main(init: std.process.Init) !void {
     };
 
     while (true) {
+        if (try pollPoweroffWithError(&power_worker)) {
+            poweroff_waited = true;
+            return;
+        }
+
         const frame_start_ns = screen_mod.getMonotonicNs();
 
         if (fast.settle(frame_start_ns)) {
@@ -1406,36 +1422,35 @@ pub fn main(init: std.process.Init) !void {
                     osd.startDismissal(idle_now);
                 },
                 .power_off => {
-                    shutdown_requested = true;
-                    tmpfs.writeShutdownRequested(false);
-                    tmpfs.haltInPlace();
+                    try daemon.requestPowerOff();
+                    try waitForPoweroffWithError(&power_worker);
+                    poweroff_waited = true;
+                    return;
                 },
             }
         }
 
-        if (!shutdown_requested) {
-            const raw_bytes = std.mem.sliceAsBytes(sfc.image_surface_argb.buf);
-            const back: u1 = if (db_enabled) db_page ^ 1 else 0;
-            const page_offset: u64 = @as(u64, back) * @as(u64, buf_size);
-            if (!db_enabled) input_mod.waitForVsync(fd_int);
-            const written = write_loop: while (true) {
-                const w = linux.pwrite(fd_int, raw_bytes.ptr, buf_size, @intCast(page_offset));
-                const w_i: isize = @bitCast(w);
-                if (w_i < 0) {
-                    const werr: linux.E = @enumFromInt(-w_i);
-                    if (werr == linux.E.INTR) continue :write_loop;
-                }
-                break :write_loop w;
-            };
-            const written_i: isize = @bitCast(written);
-            if (written_i < 0 or @as(usize, @bitCast(written_i)) != buf_size) {
-                log.err("fb write failed");
-                return error.FramebufferWriteFailed;
+        const raw_bytes = std.mem.sliceAsBytes(sfc.image_surface_argb.buf);
+        const back: u1 = if (db_enabled) db_page ^ 1 else 0;
+        const page_offset: u64 = @as(u64, back) * @as(u64, buf_size);
+        if (!db_enabled) input_mod.waitForVsync(fd_int);
+        const written = write_loop: while (true) {
+            const w = linux.pwrite(fd_int, raw_bytes.ptr, buf_size, @intCast(page_offset));
+            const w_i: isize = @bitCast(w);
+            if (w_i < 0) {
+                const werr: linux.E = @enumFromInt(-w_i);
+                if (werr == linux.E.INTR) continue :write_loop;
             }
-            if (db_enabled) {
-                fb_mod.panToPage(fd_int, &db_var_info, back);
-                db_page = back;
-            }
+            break :write_loop w;
+        };
+        const written_i: isize = @bitCast(written);
+        if (written_i < 0 or @as(usize, @bitCast(written_i)) != buf_size) {
+            log.err("fb write failed");
+            return error.FramebufferWriteFailed;
+        }
+        if (db_enabled) {
+            fb_mod.panToPage(fd_int, &db_var_info, back);
+            db_page = back;
         }
 
         const frame_end_ns = screen_mod.getMonotonicNs();
