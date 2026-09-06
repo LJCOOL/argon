@@ -13,6 +13,7 @@ const LOCK_UN: usize = 8;
 const LOCK_NB: usize = 4;
 const STOP_WAIT_LOOPS: u8 = 5;
 const READY_WAIT_LOOPS: u8 = 50;
+const shutdown_requested_path: [*:0]const u8 = "/tmp/argon-shutdown-requested";
 
 const WaitResult = enum { pending, reaped, failed };
 const WorkerWriteResult = enum { written, retry, closed, failed };
@@ -54,6 +55,16 @@ fn classifyWorkerWrite(raw: usize) WorkerWriteResult {
     return .failed;
 }
 
+fn commandStopStatus(read_result: isize, event: ?lifecycle.WorkerEvent) ?lifecycle.WorkerEvent {
+    if (read_result == 0) return .stop;
+    if (read_result != 1) return null;
+    return if (event == .stop) .stop else null;
+}
+
+fn shouldEscalateWait(result: WaitResult) bool {
+    return result == .failed;
+}
+
 fn classifyLockFailure(err: linux.E) lifecycle.ExitKind {
     return switch (err) {
         .AGAIN, .ACCES => .already_running,
@@ -93,6 +104,10 @@ fn drainWorkerStatus(fd: i32) void {
         }
         _ = decodeWorkerEvent(byte);
     }
+}
+
+fn shutdownRequestContent() []const u8 {
+    return "0\n";
 }
 
 fn installParentDeathSignal(parent_pid: linux.pid_t) bool {
@@ -240,7 +255,8 @@ pub const PowerWorker = struct {
             worker.closeOwned();
             command_pipe[1] = -1;
             status_pipe[0] = -1;
-            if (reaped) lock_fd = -1;
+            if (!reaped) power.daemonLog("PowerWorker.start: retaining lock after reap failure");
+            lock_fd = -1;
             return err;
         };
         return worker;
@@ -267,7 +283,8 @@ pub const PowerWorker = struct {
         while (!self.reaped) {
             drainWorkerStatus(self.status_fd);
             var status: u32 = 0;
-            switch (waitChildNoHang(self.pid, &status)) {
+            const wait_result = waitChildNoHang(self.pid, &status);
+            switch (wait_result) {
                 .pending => {},
                 .reaped => {
                     self.reaped = true;
@@ -275,6 +292,7 @@ pub const PowerWorker = struct {
                 },
                 .failed => {
                     power.daemonLog("waitForPoweroff: waitpid failed");
+                    if (shouldEscalateWait(wait_result)) self.escalateAndReap();
                     break;
                 },
             }
@@ -283,6 +301,14 @@ pub const PowerWorker = struct {
         }
         drainWorkerStatus(self.status_fd);
         self.closeOwned();
+    }
+
+    fn escalateAndReap(self: *PowerWorker) void {
+        _ = linux.kill(self.pid, linux.SIG.TERM);
+        if (self.waitBounded(STOP_WAIT_LOOPS) == .reaped) return;
+        _ = linux.kill(self.pid, linux.SIG.KILL);
+        var status: u32 = 0;
+        self.reaped = waitChild(self.pid, &status);
     }
 
     fn waitBounded(self: *PowerWorker, loops: u8) WaitResult {
@@ -323,6 +349,18 @@ pub fn forkDaemon() linux.E {
     };
     compatibility_worker = worker;
     return .SUCCESS;
+}
+
+/// Requests the retained worker to perform poweroff through the existing transient shutdown flag.
+pub fn requestPowerOff() void {
+    if (comptime builtin.os.tag != .linux) return;
+    const fd_raw = linux.open(shutdown_requested_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) return;
+    const fd: i32 = @intCast(fd_i);
+    const content = shutdownRequestContent();
+    _ = linux.write(fd, content.ptr, content.len);
+    _ = linux.close(fd);
 }
 
 const InputEvent = extern struct {
@@ -395,8 +433,11 @@ fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd
                 var command: u8 = undefined;
                 const command_raw = linux.read(command_fd, @ptrCast(&command), 1);
                 const command_result: isize = @bitCast(command_raw);
-                if (command_result == 0) return;
-                if (command_result == 1 and decodeWorkerEvent(command) == .stop) return;
+                const command_event = if (command_result == 1) decodeWorkerEvent(command) else null;
+                if (commandStopStatus(command_result, command_event)) |status| {
+                    _ = writeWorkerByte(status_fd, encodeWorkerEvent(status));
+                    return;
+                }
             }
             if (event0_fd >= 0 and pfds[0].revents & linux.POLL.IN != 0) {
                 var ev: InputEvent = undefined;
@@ -414,15 +455,17 @@ fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd
 
         if (power.readShutdownFlagContent()) |content| {
             if (std.mem.eql(u8, content, "1")) {
+                beginWorkerPowerOff(status_fd);
                 power.consumeShutdownFlag();
-                workerPowerOff(status_fd);
+                completeWorkerPowerOff(status_fd);
                 return;
             } else if (readPidFile() != 0) {
                 state.shutdown_in_progress = true;
             } else {
+                beginWorkerPowerOff(status_fd);
                 power.consumeShutdownFlag();
                 power.renderCrtShutdown(state.owner_pid);
-                workerPowerOff(status_fd);
+                completeWorkerPowerOff(status_fd);
                 return;
             }
         }
@@ -456,6 +499,7 @@ fn checkHallSensor(state: *DaemonState, status_fd: i32) bool {
     if (closed) {
         state.lid_closed = true;
 
+        beginWorkerPowerOff(status_fd);
         const emu_pid = readPidFile();
         if (emu_pid != 0) {
             const bfd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
@@ -470,7 +514,7 @@ fn checkHallSensor(state: *DaemonState, status_fd: i32) bool {
         } else {
             power.renderCrtShutdown(state.owner_pid);
         }
-        workerPowerOff(status_fd);
+        completeWorkerPowerOff(status_fd);
         return true;
     } else {
         state.lid_closed = false;
@@ -519,6 +563,7 @@ fn checkPowerTimer(state: *DaemonState, status_fd: i32) bool {
     if (state.power_down_mono_ns == 0) return false;
     if (vol_brt.currentMonoNs() - state.power_down_mono_ns < 2_000_000_000) return false;
 
+    beginWorkerPowerOff(status_fd);
     state.power_down_mono_ns = 0;
     power.daemonLog("checkPowerTimer: 2s elapsed");
 
@@ -531,7 +576,7 @@ fn checkPowerTimer(state: *DaemonState, status_fd: i32) bool {
     } else {
         power.renderCrtShutdown(state.owner_pid);
     }
-    workerPowerOff(status_fd);
+    completeWorkerPowerOff(status_fd);
     return true;
 }
 
@@ -610,6 +655,7 @@ fn checkBatteryLevel(state: *DaemonState, status_fd: i32) bool {
 
     if (reading.charging) return false;
 
+    beginWorkerPowerOff(status_fd);
     state.critical_battery_triggered = true;
     power.daemonLog("checkBatteryLevel: critical battery - powering off");
 
@@ -620,12 +666,15 @@ fn checkBatteryLevel(state: *DaemonState, status_fd: i32) bool {
     } else {
         power.renderCrtShutdown(state.owner_pid);
     }
-    workerPowerOff(status_fd);
+    completeWorkerPowerOff(status_fd);
     return true;
 }
 
-fn workerPowerOff(status_fd: i32) void {
+fn beginWorkerPowerOff(status_fd: i32) void {
     _ = writeWorkerByte(status_fd, encodeWorkerEvent(.poweroff_started));
+}
+
+fn completeWorkerPowerOff(status_fd: i32) void {
     power.powerOff();
     _ = writeWorkerByte(status_fd, encodeWorkerEvent(.poweroff_complete));
 }
@@ -731,4 +780,19 @@ test "waitpid result distinguishes pending, reaped, and failed" {
 test "closed worker command writes are recoverable" {
     const epipe = @as(usize, @bitCast(-@as(isize, @intFromEnum(linux.E.PIPE))));
     try std.testing.expectEqual(.closed, classifyWorkerWrite(epipe));
+}
+
+test "stop status covers cooperative command and command hangup" {
+    try std.testing.expectEqual(.stop, commandStopStatus(0, null).?);
+    try std.testing.expectEqual(.stop, commandStopStatus(1, .stop).?);
+    try std.testing.expectEqual(@as(?lifecycle.WorkerEvent, null), commandStopStatus(1, .ready));
+}
+
+test "failed poweroff wait requests escalation before cleanup" {
+    try std.testing.expect(shouldEscalateWait(.failed));
+    try std.testing.expect(!shouldEscalateWait(.pending));
+}
+
+test "worker poweroff request uses the unrendered shutdown flag" {
+    try std.testing.expectEqualSlices(u8, "0\n", shutdownRequestContent());
 }
