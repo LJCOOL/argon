@@ -17,6 +17,9 @@ const READY_WAIT_LOOPS: u8 = 50;
 const WaitResult = enum { pending, reaped, failed };
 const WorkerWriteResult = enum { written, retry, closed, failed };
 const ShutdownWriteResult = enum { progress, retry, failed };
+const PoweroffSequence = enum { waiting_started, waiting_complete, complete };
+const PoweroffResult = enum { complete, incomplete, signaled };
+const StatusDrainResult = enum { empty, closed, protocol_failed, read_failed };
 
 fn syscallError(raw: usize) ?linux.E {
     const result: isize = @bitCast(raw);
@@ -34,6 +37,26 @@ fn decodeWorkerEvent(byte: u8) ?lifecycle.WorkerEvent {
 
 fn classifyWaitStatus(status: u32) lifecycle.WaitKind {
     return lifecycle.classifyWaitStatus(status);
+}
+
+fn advancePoweroffSequence(sequence: *PoweroffSequence, event: lifecycle.WorkerEvent) bool {
+    switch (sequence.*) {
+        .waiting_started => {
+            if (event != .poweroff_started) return false;
+            sequence.* = .waiting_complete;
+        },
+        .waiting_complete => {
+            if (event != .poweroff_complete) return false;
+            sequence.* = .complete;
+        },
+        .complete => return false,
+    }
+    return true;
+}
+
+fn classifyPoweroffResult(status: lifecycle.WaitKind, sequence: PoweroffSequence) PoweroffResult {
+    if (status == .signaled) return .signaled;
+    return if (sequence == .complete) .complete else .incomplete;
 }
 
 fn classifyWaitResult(result: isize, pid: linux.pid_t) WaitResult {
@@ -100,17 +123,28 @@ fn writeWorkerByte(fd: i32, byte: u8) bool {
     }
 }
 
-fn drainWorkerStatus(fd: i32) void {
+fn drainWorkerStatus(fd: i32, sequence: *PoweroffSequence) StatusDrainResult {
     var byte: u8 = undefined;
     while (true) {
         const raw = linux.read(fd, @ptrCast(&byte), 1);
         const result: isize = @bitCast(raw);
-        if (result <= 0) {
-            if (result < 0 and @as(linux.E, @enumFromInt(-result)) == .INTR) continue;
-            return;
+        if (result > 0) {
+            const event = decodeWorkerEvent(byte) orelse return .protocol_failed;
+            if (!advancePoweroffSequence(sequence, event)) return .protocol_failed;
+            continue;
         }
-        _ = decodeWorkerEvent(byte);
+        if (result == 0) return .closed;
+        const err = @as(linux.E, @enumFromInt(-result));
+        if (err == .INTR) continue;
+        if (err == .AGAIN) return .empty;
+        return .read_failed;
     }
+}
+
+fn clearTransientWorkerState() void {
+    if (comptime builtin.os.tag != .linux) return;
+    _ = linux.unlinkat(linux.AT.FDCWD, device.shutdown_requested_tmpfs_path, 0);
+    _ = linux.unlinkat(linux.AT.FDCWD, device.emulator_pid_file, 0);
 }
 
 fn shutdownRequestContent() []const u8 {
@@ -213,6 +247,15 @@ fn waitForReady(status_fd: i32) !void {
     return error.ReadinessTimeout;
 }
 
+/// Describes why the retained worker did not complete a normal poweroff protocol.
+pub const PoweroffWaitError = error{
+    PoweroffIncomplete,
+    PoweroffProtocolFailed,
+    PoweroffStatusReadFailed,
+    PoweroffSignaled,
+    PoweroffWaitFailed,
+};
+
 /// Owns the power worker process, its protocol descriptors, and singleton lock.
 pub const PowerWorker = struct {
     lock_fd: i32,
@@ -232,6 +275,7 @@ pub const PowerWorker = struct {
                 closeFd(&lock_fd);
             }
         }
+        clearTransientWorkerState();
 
         var command_pipe: [2]i32 = undefined;
         createWorkerPipe(&command_pipe) catch return error.PipeFailed;
@@ -299,29 +343,45 @@ pub const PowerWorker = struct {
         self.closeOwned();
     }
 
-    /// Drains worker status events and waits for natural poweroff exit without sending stop.
-    pub fn waitForPoweroff(self: *PowerWorker) void {
+    /// Waits for normal poweroff; errors leave unreaped ownership for stopAndWait to finish.
+    pub fn waitForPoweroff(self: *PowerWorker) PoweroffWaitError!void {
+        defer self.closeOwned();
+        var sequence: PoweroffSequence = .waiting_started;
+        var status_closed = false;
         while (!self.reaped) {
-            drainWorkerStatus(self.status_fd);
+            switch (drainWorkerStatus(self.status_fd, &sequence)) {
+                .empty => {},
+                .closed => status_closed = true,
+                .protocol_failed => return error.PoweroffProtocolFailed,
+                .read_failed => return error.PoweroffStatusReadFailed,
+            }
             var status: u32 = 0;
             const wait_result = waitChildNoHang(self.pid, &status);
             switch (wait_result) {
-                .pending => {},
+                .pending => {
+                    if (status_closed and sequence != .complete) return error.PoweroffIncomplete;
+                },
                 .reaped => {
                     self.reaped = true;
-                    break;
+                    return switch (classifyPoweroffResult(classifyWaitStatus(status), sequence)) {
+                        .complete => {},
+                        .incomplete => error.PoweroffIncomplete,
+                        .signaled => error.PoweroffSignaled,
+                    };
                 },
                 .failed => {
                     power.daemonLog("waitForPoweroff: waitpid failed");
                     if (shouldEscalateWait(wait_result)) self.escalateAndReap();
-                    break;
+                    return error.PoweroffWaitFailed;
                 },
             }
-            var poll_fd = linux.pollfd{ .fd = self.status_fd, .events = linux.POLL.IN | linux.POLL.HUP, .revents = 0 };
-            _ = linux.poll(@ptrCast(&poll_fd), 1, 100);
+            if (status_closed) {
+                sleepWorkerInterval();
+            } else {
+                var poll_fd = linux.pollfd{ .fd = self.status_fd, .events = linux.POLL.IN | linux.POLL.HUP, .revents = 0 };
+                _ = linux.poll(@ptrCast(&poll_fd), 1, 100);
+            }
         }
-        drainWorkerStatus(self.status_fd);
-        self.closeOwned();
     }
 
     fn escalateAndReap(self: *PowerWorker) void {
@@ -838,4 +898,23 @@ test "poweroff request write classifies progress, interruption, and failure" {
     try std.testing.expectEqual(.retry, classifyShutdownWrite(interrupted));
     try std.testing.expectEqual(.failed, classifyShutdownWrite(failed));
     try std.testing.expectEqual(.failed, classifyShutdownWrite(0));
+}
+
+test "poweroff status sequence requires start before completion" {
+    var sequence: PoweroffSequence = .waiting_started;
+    try std.testing.expect(!advancePoweroffSequence(&sequence, .poweroff_complete));
+    try std.testing.expect(advancePoweroffSequence(&sequence, .poweroff_started));
+    try std.testing.expect(!advancePoweroffSequence(&sequence, .poweroff_started));
+    try std.testing.expect(advancePoweroffSequence(&sequence, .poweroff_complete));
+    try std.testing.expectEqual(.complete, sequence);
+}
+
+test "poweroff wait classification requires normal exit and complete status" {
+    try std.testing.expectEqual(.complete, classifyPoweroffResult(.exited, .complete));
+    try std.testing.expectEqual(.incomplete, classifyPoweroffResult(.exited, .waiting_complete));
+    try std.testing.expectEqual(.signaled, classifyPoweroffResult(.signaled, .complete));
+}
+
+test "startup state cleanup is safe for host tests" {
+    if (comptime builtin.os.tag != .linux) clearTransientWorkerState();
 }
