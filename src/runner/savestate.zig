@@ -46,27 +46,38 @@ fn writeAll(fd: i32, buf: []const u8) bool {
     return true;
 }
 
+fn fileSizeWithSeek(fd: i32, seek: anytype) ?u64 {
+    var size: u64 = 0;
+    const end_raw = seek(fd, &size, 2);
+    const end: isize = @bitCast(end_raw);
+    if (end < 0) return null;
+
+    var reset_position: u64 = 0;
+    const reset_raw = seek(fd, &reset_position, 0);
+    const reset: isize = @bitCast(reset_raw);
+    if (reset < 0) return null;
+    return size;
+}
+
 fn fileSize(fd: i32) ?u64 {
     if (comptime @bitSizeOf(usize) == 32) {
-        var size: u64 = 0;
-        const end_raw = linux.llseek(fd, 0, &size, 2);
-        const end: isize = @bitCast(end_raw);
-        if (end < 0) return null;
-
-        const reset_raw = linux.llseek(fd, 0, null, 0);
-        const reset: isize = @bitCast(reset_raw);
-        if (reset < 0) return null;
-        return size;
-    } else {
-        const end_raw = linux.lseek(fd, 0, 2);
-        const end: isize = @bitCast(end_raw);
-        if (end < 0) return null;
-
-        const reset_raw = linux.lseek(fd, 0, 0);
-        const reset: isize = @bitCast(reset_raw);
-        if (reset < 0) return null;
-        return @intCast(end);
+        const Seek = struct {
+            fn call(seek_fd: i32, result: *u64, whence: usize) usize {
+                return linux.llseek(seek_fd, 0, result, whence);
+            }
+        };
+        return fileSizeWithSeek(fd, Seek.call);
     }
+
+    const Seek = struct {
+        fn call(seek_fd: i32, result: *u64, whence: usize) usize {
+            const raw = linux.lseek(seek_fd, 0, whence);
+            const status: isize = @bitCast(raw);
+            if (status >= 0) result.* = @intCast(status);
+            return raw;
+        }
+    };
+    return fileSizeWithSeek(fd, Seek.call);
 }
 
 /// Serializes state and optionally writes.
@@ -395,4 +406,13 @@ test "parseSlotFilename: non-padded returns slot (no 2-digit enforcement)" {
     const result = parseSlotFilename("manual_1.state");
     try std.testing.expect(result != null);
     try std.testing.expectEqual(@as(u8, 1), result.?);
+}
+
+fn testSeek(_: i32, result: *u64, whence: usize) usize {
+    result.* = if (whence == 2) 10 else 0;
+    return 0;
+}
+
+test "fileSize resets a state file position through a result pointer" {
+    try std.testing.expectEqual(@as(?u64, 10), fileSizeWithSeek(0, testSeek));
 }
