@@ -2,9 +2,10 @@
 
 const std = @import("std");
 const atlas = @import("atlas");
+const art_mod = @import("art");
 
-const CARD_WIDTH: u32 = 240;
-const CARD_HEIGHT: u32 = 360;
+const CARD_WIDTH: u32 = art_mod.CARD_SEL_W;
+const CARD_HEIGHT: u32 = art_mod.CARD_SEL_H;
 const BORDER: u32 = 3;
 const TITLE_WIDTH: f32 = 214.0;
 const LINE_HEIGHT: f32 = 32.0;
@@ -21,15 +22,23 @@ pub const Style = struct {
     accent: u32,
 };
 
-fn appendEllipsis(buffer: []u8, len: usize) usize {
+fn appendEllipsis(buffer: []u8, len: usize, font: *const atlas.Atlas) usize {
     const suffix = "...";
-    if (len + suffix.len <= buffer.len) {
-        @memcpy(buffer[len .. len + suffix.len], suffix);
-        return len + suffix.len;
+    var end = @min(len, buffer.len);
+    while (true) {
+        if (end + suffix.len <= buffer.len) {
+            @memcpy(buffer[end .. end + suffix.len], suffix);
+            const candidate_len = end + suffix.len;
+            if (atlas.measureText(font, buffer[0..candidate_len]) <= TITLE_WIDTH) return candidate_len;
+        }
+        if (end == 0) break;
+        end -= 1;
+        while (end > 0 and (buffer[end - 1] & 0xc0) == 0x80) end -= 1;
     }
+
     if (buffer.len < suffix.len) return buffer.len;
-    @memcpy(buffer[buffer.len - suffix.len ..], suffix);
-    return buffer.len;
+    @memcpy(buffer[0..suffix.len], suffix);
+    return suffix.len;
 }
 
 fn copyTruncated(buffer: []u8, source: []const u8, font: *const atlas.Atlas) usize {
@@ -44,13 +53,13 @@ fn copyTruncated(buffer: []u8, source: []const u8, font: *const atlas.Atlas) usi
         const candidate = source[0..end];
         var candidate_len = end;
         @memcpy(buffer[0..candidate_len], candidate);
-        candidate_len = appendEllipsis(buffer, candidate_len);
+        candidate_len = appendEllipsis(buffer, candidate_len, font);
         if (@as(f32, atlas.measureText(font, buffer[0..candidate_len])) <= TITLE_WIDTH) return candidate_len;
         end -= 1;
         while (end > 0 and (source[end - 1] & 0xc0) == 0x80) end -= 1;
     }
 
-    return appendEllipsis(buffer, 0);
+    return appendEllipsis(buffer, 0, font);
 }
 
 fn layoutTitle(
@@ -72,13 +81,20 @@ fn layoutTitle(
             const word = source[word_start..source_pos];
             const separator_width = if (line_len == 0) 0.0 else atlas.measureText(font, " ");
             const word_width = atlas.measureText(font, word);
+            const current_width = if (line_len == 0) 0.0 else atlas.measureText(font, line_buffers[line_count][0..line_len]);
+            const separator_len: usize = if (line_len == 0) 0 else 1;
+            const candidate_len = line_len + separator_len + word.len;
 
             if (line_len == 0 and word_width > TITLE_WIDTH) {
                 line_len = copyTruncated(&line_buffers[line_count], word, font);
                 break;
             }
-            if (line_len + word.len > MAX_LINE_BYTES or separator_width + @as(f32, atlas.measureText(font, line_buffers[line_count][0..line_len])) + word_width > TITLE_WIDTH) {
-                if (line_len == 0) line_len = copyTruncated(&line_buffers[line_count], word, font);
+            if (candidate_len > MAX_LINE_BYTES or separator_width + current_width + word_width > TITLE_WIDTH) {
+                if (line_len == 0) {
+                    line_len = copyTruncated(&line_buffers[line_count], word, font);
+                } else {
+                    source_pos = word_start;
+                }
                 break;
             }
 
@@ -98,7 +114,7 @@ fn layoutTitle(
 
     if (source_pos < source.len and line_count != 0) {
         var len = lines[line_count - 1].len;
-        len = appendEllipsis(&line_buffers[line_count - 1], len);
+        len = appendEllipsis(&line_buffers[line_count - 1], len, font);
         lines[line_count - 1] = line_buffers[line_count - 1][0..len];
     }
     return line_count;
@@ -186,7 +202,40 @@ test "placeholder draws centered title and wraps long names" {
     try std.testing.expect(title_pixels > 20);
 }
 
-test "placeholder bounds oversized names without allocation" {
+test "placeholder wrapping preserves words moved to later lines" {
+    const font = atlas.getAtlas(.bold, 28.0);
+    var lines: [MAX_LINES][]const u8 = undefined;
+    var line_buffers: [MAX_LINES][MAX_LINE_BYTES]u8 = undefined;
+    const line_count = layoutTitle("One Two Three Four Five Six Seven Eight", font, &lines, &line_buffers);
+    const words = [_][]const u8{ "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight" };
+
+    try std.testing.expect(line_count > 1);
+    for (words) |word| {
+        var found = false;
+        for (lines[0..line_count]) |line| {
+            if (std.mem.indexOf(u8, line, word) != null) {
+                found = true;
+                break;
+            }
+        }
+        try std.testing.expect(found);
+    }
+}
+
+test "placeholder wrapping respects fixed line capacity" {
+    const font = atlas.getAtlas(.bold, 28.0);
+    var source: [65]u8 = undefined;
+    @memset(source[0..63], 1);
+    source[63] = ' ';
+    source[64] = 'X';
+    var lines: [MAX_LINES][]const u8 = undefined;
+    var line_buffers: [MAX_LINES][MAX_LINE_BYTES]u8 = undefined;
+
+    const line_count = layoutTitle(&source, font, &lines, &line_buffers);
+    try std.testing.expect(line_count > 0);
+}
+
+test "placeholder bounds oversized names within the card" {
     const width: u32 = 752;
     const height: u32 = 560;
     const pixels = try std.testing.allocator.alloc(u32, width * height);

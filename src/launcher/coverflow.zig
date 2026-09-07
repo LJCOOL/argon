@@ -2,6 +2,7 @@
 
 const z2d = @import("z2d");
 const art_mod = @import("art");
+const art_placeholder = @import("art_placeholder");
 
 const SCREEN_W: u32 = 752;
 const SCREEN_H: u32 = 560;
@@ -93,10 +94,13 @@ fn blitCard(
 /// Renders neighboring artwork around selected ROM.
 pub fn renderVerticalCoverPanel(
     sfc: *z2d.Surface,
+    pixels: []u32,
+    screen_width: u32,
     roms: anytype,
     current_pos: f32,
     selected: usize,
-    art_cache: *const art_mod.ArtCache,
+    art_cache: ?*const art_mod.ArtCache,
+    placeholder_style: art_placeholder.Style,
 ) void {
     if (roms.len == 0) return;
     const sel: usize = @min(selected, roms.len - 1);
@@ -109,25 +113,40 @@ pub fn renderVerticalCoverPanel(
     if (sel > 0) {
         const above_idx = sel - 1;
         const dest_y = VERT_ABOVE_Y - pixel_offset_y;
-        if (art_cache.getPixels(above_idx, roms[above_idx].file_path)) |pixels| {
-            blitCard(sfc, pixels, VERT_CARD_W, VERT_CARD_H, dest_x, dest_y);
-        }
+        renderVerticalCard(sfc, pixels, screen_width, roms[above_idx], above_idx, dest_x, dest_y, art_cache, placeholder_style);
     }
 
     if (sel + 1 < roms.len) {
         const below_idx = sel + 1;
         const dest_y = VERT_BELOW_Y - pixel_offset_y;
-        if (art_cache.getPixels(below_idx, roms[below_idx].file_path)) |pixels| {
-            blitCard(sfc, pixels, VERT_CARD_W, VERT_CARD_H, dest_x, dest_y);
-        }
+        renderVerticalCard(sfc, pixels, screen_width, roms[below_idx], below_idx, dest_x, dest_y, art_cache, placeholder_style);
     }
 
     {
         const dest_y = VERT_SEL_Y - pixel_offset_y;
-        if (art_cache.getPixels(sel, roms[sel].file_path)) |pixels| {
-            blitCard(sfc, pixels, VERT_CARD_W, VERT_CARD_H, dest_x, dest_y);
+        renderVerticalCard(sfc, pixels, screen_width, roms[sel], sel, dest_x, dest_y, art_cache, placeholder_style);
+    }
+}
+
+fn renderVerticalCard(
+    sfc: *z2d.Surface,
+    pixels: []u32,
+    screen_width: u32,
+    rom: anytype,
+    rom_index: usize,
+    dest_x: i32,
+    dest_y: i32,
+    art_cache: ?*const art_mod.ArtCache,
+    placeholder_style: art_placeholder.Style,
+) void {
+    if (art_cache) |cache| {
+        if (cache.getPixels(rom_index, rom.file_path)) |art_pixels| {
+            blitCard(sfc, art_pixels, VERT_CARD_W, VERT_CARD_H, dest_x, dest_y);
+            return;
         }
     }
+
+    art_placeholder.render(pixels, screen_width, SCREEN_H, rom.display_name, dest_x, dest_y, placeholder_style);
 }
 
 /// Renders neighboring screenshot cards around selection.
