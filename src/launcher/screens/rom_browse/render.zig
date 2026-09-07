@@ -173,6 +173,122 @@ test "rom browser fast mode keeps cards visible with a lagging artwork snapshot"
     try std.testing.expect(card_pixels > 0);
 }
 
+test "rom browser freezes coverflow during fast mode and animates otherwise" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First ROM"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Second ROM"), .file_path = @constCast("/roms/second.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Third ROM"), .file_path = @constCast("/roms/third.gb"), .system = undefined, .is_bundle = false },
+    };
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{ .background = 0, .foreground = 0, .accent = 0 },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .show_art = true,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 1,
+            .scroll = 0,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+
+    var cache = art_mod.ArtCache.init(allocator);
+    defer cache.deinit();
+    const art_paths = [_][]const u8{ "/roms/first.gb", "/roms/second.gb", "/roms/third.gb" };
+    for (&cache.entries, 0..) |*entry, art_idx| {
+        const pixels = try allocator.alloc(u8, art_mod.CARD_SEL_W * art_mod.CARD_SEL_H * 4);
+        const argb = @as([*]z2d.pixel.ARGB, @ptrCast(@alignCast(pixels.ptr)))[0 .. pixels.len / @sizeOf(z2d.pixel.ARGB)];
+        const shade: u8 = @intCast(0x11 + art_idx * 0x11);
+        @memset(argb, .{ .r = shade, .g = shade, .b = shade, .a = 0xff });
+        entry.* = .{
+            .rom_index = art_idx,
+            .pixels = pixels,
+            .width = art_mod.CARD_SEL_W,
+            .height = art_mod.CARD_SEL_H,
+            .loaded = true,
+            .path = std.mem.zeroes([512:0]u8),
+            .path_valid = true,
+        };
+        @memcpy(entry.path[0..art_paths[art_idx].len], art_paths[art_idx]);
+    }
+
+    frame_mod.frame = undefined;
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.art_snap = &cache;
+    frame_mod.frame.art_snap_valid = true;
+    frame_mod.frame.art_identity = .{};
+    frame_mod.frame.art_snapshot_identity = .{};
+    ctx.current_pos = 1.25;
+
+    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+    frame_mod.frame.fast_mode = true;
+    try render(&ctx, &ctx.screen.rom_browse);
+    var fast_top: ?usize = null;
+    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
+        if (i % 752 != 250) continue;
+        if (pixel.r == 0x22) {
+            fast_top = i / 752;
+            break;
+        }
+    }
+
+    ctx.current_pos = 1.75;
+    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+    var fast_later_top: ?usize = null;
+    try render(&ctx, &ctx.screen.rom_browse);
+    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
+        if (i % 752 != 250) continue;
+        if (pixel.r == 0x22) {
+            fast_later_top = i / 752;
+            break;
+        }
+    }
+
+    ctx.current_pos = 1.25;
+    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+    frame_mod.frame.fast_mode = false;
+    try render(&ctx, &ctx.screen.rom_browse);
+    var normal_top: ?usize = null;
+    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
+        if (i % 752 != 250) continue;
+        if (pixel.r == 0x22) {
+            normal_top = i / 752;
+            break;
+        }
+    }
+
+    try std.testing.expect(fast_top != null);
+    try std.testing.expect(fast_later_top != null);
+    try std.testing.expect(normal_top != null);
+    try std.testing.expectEqual(@as(usize, 100), fast_top.?);
+    try std.testing.expectEqual(@as(usize, 100), fast_later_top.?);
+    try std.testing.expectEqual(@as(usize, 194), normal_top.?);
+}
+
 /// Consumes ROM-browser payload, writes list and optional art through caller-owned launcher frame, and fills absent background pixels.
 pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     const f = &frame_mod.frame;
@@ -242,7 +358,8 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     if (ctx.show_art and state.roms.len > 0 and f.art_snap_valid and
         (f.fast_mode or f.art_snapshot_identity.eql(f.art_identity)))
     {
-        coverflow_mod.renderVerticalCoverPanel(f.sfc, state.roms, ctx.current_pos, state.selected, f.art_snap);
+        const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(state.selected) else ctx.current_pos;
+        coverflow_mod.renderVerticalCoverPanel(f.sfc, state.roms, coverflow_pos, state.selected, f.art_snap);
     }
 }
 
