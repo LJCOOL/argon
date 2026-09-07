@@ -143,6 +143,65 @@ fn expectTilePixel(tile: []const z2d.pixel.ARGB, expected: z2d.pixel.ARGB) !void
     return error.ExpectedTilePixelNotFound;
 }
 
+fn hasOpaqueSettingsPixel(x_start: u32, x_end: u32, y_start: u32, y_end: u32) bool {
+    var y = y_start;
+    while (y < y_end) : (y += 1) {
+        var x = x_start;
+        while (x < x_end) : (x += 1) {
+            if (settings_card_tile[@as(usize, y) * SETTINGS_CARD_TILE_W + x].a == 0xff) return true;
+        }
+    }
+    return false;
+}
+
+fn expectNoOpaqueSettingsPixel(x_start: u32, x_end: u32, y_start: u32, y_end: u32) !void {
+    var y = y_start;
+    while (y < y_end) : (y += 1) {
+        var x = x_start;
+        while (x < x_end) : (x += 1) {
+            try std.testing.expect(settings_card_tile[@as(usize, y) * SETTINGS_CARD_TILE_W + x].a != 0xff);
+        }
+    }
+}
+
+const SettingsOpaqueBounds = struct {
+    left: u32,
+    top: u32,
+    right: u32,
+    bottom: u32,
+};
+
+fn findOpaqueSettingsBounds(x_start: u32, x_end: u32, y_start: u32, y_end: u32) ?SettingsOpaqueBounds {
+    var bounds: ?SettingsOpaqueBounds = null;
+    var y = y_start;
+    while (y < y_end) : (y += 1) {
+        var x = x_start;
+        while (x < x_end) : (x += 1) {
+            if (settings_card_tile[@as(usize, y) * SETTINGS_CARD_TILE_W + x].a != 0xff) continue;
+            if (bounds) |*value| {
+                value.left = @min(value.left, x);
+                value.top = @min(value.top, y);
+                value.right = @max(value.right, x);
+                value.bottom = @max(value.bottom, y);
+            } else {
+                bounds = .{ .left = x, .top = y, .right = x, .bottom = y };
+            }
+        }
+    }
+    return bounds;
+}
+
+fn hasSettingsPixelColor(color: z2d.pixel.ARGB, x_start: u32, x_end: u32, y_start: u32, y_end: u32) bool {
+    var y = y_start;
+    while (y < y_end) : (y += 1) {
+        var x = x_start;
+        while (x < x_end) : (x += 1) {
+            if (std.meta.eql(settings_card_tile[@as(usize, y) * SETTINGS_CARD_TILE_W + x], color)) return true;
+        }
+    }
+    return false;
+}
+
 test "runner OSD tiles render supplied accent pixels" {
     const bg = 0xff101010;
     const fg = 0xfff0f0f0;
@@ -339,6 +398,154 @@ test "disabled settings text uses opaque readable colors" {
 test "settings card layout leaves room for footer controls" {
     try std.testing.expect(SETTINGS_ROW_3_Y + SETTINGS_ROW_H < SETTINGS_FOOTER_BASELINE);
     try std.testing.expect(SETTINGS_FOOTER_BASELINE + 34.0 <= @as(f64, @floatFromInt(SETTINGS_CARD_H)));
+}
+
+test "settings card keeps unselected row content inside each row" {
+    const old_focus = settings_focus;
+    const old_scale = settings_scale_mode;
+    const old_effect = settings_display_effect;
+    const old_label = settings_overlay_label;
+    const old_ready = settings_card_tile_ready;
+    defer {
+        settings_focus = old_focus;
+        settings_scale_mode = old_scale;
+        settings_display_effect = old_effect;
+        settings_overlay_label = old_label;
+        settings_card_tile_ready = old_ready;
+    }
+
+    settings_focus = .effect;
+    settings_scale_mode = .fit;
+    settings_display_effect = .off;
+    settings_overlay_label = "None";
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+
+    try std.testing.expect(hasOpaqueSettingsPixel(0, SETTINGS_CARD_TILE_W, @intFromFloat(SETTINGS_ROW_1_Y), @intFromFloat(SETTINGS_ROW_1_Y + SETTINGS_ROW_H)));
+    try std.testing.expect(hasOpaqueSettingsPixel(0, SETTINGS_CARD_TILE_W, @intFromFloat(SETTINGS_ROW_2_Y), @intFromFloat(SETTINGS_ROW_2_Y + SETTINGS_ROW_H)));
+    try expectNoOpaqueSettingsPixel(0, SETTINGS_CARD_TILE_W, @intFromFloat(SETTINGS_ROW_1_Y + SETTINGS_ROW_H), @intFromFloat(SETTINGS_ROW_2_Y));
+    try expectNoOpaqueSettingsPixel(0, SETTINGS_CARD_TILE_W, @intFromFloat(SETTINGS_ROW_2_Y + SETTINGS_ROW_H), @intFromFloat(SETTINGS_ROW_3_Y));
+}
+
+test "settings card keeps display heading in the header band" {
+    const old_focus = settings_focus;
+    const old_scale = settings_scale_mode;
+    const old_effect = settings_display_effect;
+    const old_label = settings_overlay_label;
+    const old_ready = settings_card_tile_ready;
+    defer {
+        settings_focus = old_focus;
+        settings_scale_mode = old_scale;
+        settings_display_effect = old_effect;
+        settings_overlay_label = old_label;
+        settings_card_tile_ready = old_ready;
+    }
+
+    settings_focus = .scaling;
+    settings_scale_mode = .fit;
+    settings_display_effect = .off;
+    settings_overlay_label = "None";
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+
+    try std.testing.expect(hasOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, 0, @intFromFloat(SETTINGS_ROW_1_Y)));
+}
+
+test "settings card reserves top padding above the display heading" {
+    const old_focus = settings_focus;
+    const old_scale = settings_scale_mode;
+    const old_effect = settings_display_effect;
+    const old_label = settings_overlay_label;
+    const old_ready = settings_card_tile_ready;
+    defer {
+        settings_focus = old_focus;
+        settings_scale_mode = old_scale;
+        settings_display_effect = old_effect;
+        settings_overlay_label = old_label;
+        settings_card_tile_ready = old_ready;
+    }
+
+    settings_focus = .effect;
+    settings_scale_mode = .fit;
+    settings_display_effect = .off;
+    settings_overlay_label = "None";
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+
+    try expectNoOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, 0, 8);
+    try std.testing.expect(findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, 8, 38) != null);
+}
+
+test "settings card leaves breathing room below the display heading" {
+    const old_focus = settings_focus;
+    const old_scale = settings_scale_mode;
+    const old_effect = settings_display_effect;
+    const old_label = settings_overlay_label;
+    const old_ready = settings_card_tile_ready;
+    defer {
+        settings_focus = old_focus;
+        settings_scale_mode = old_scale;
+        settings_display_effect = old_effect;
+        settings_overlay_label = old_label;
+        settings_card_tile_ready = old_ready;
+    }
+
+    settings_focus = .effect;
+    settings_scale_mode = .fit;
+    settings_display_effect = .off;
+    settings_overlay_label = "None";
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+
+    const heading = findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, 8, @intFromFloat(SETTINGS_ROW_1_Y)) orelse return error.ExpectedDisplayHeading;
+    const row_top: u32 = @intFromFloat(SETTINGS_ROW_1_Y);
+    try std.testing.expect(row_top > heading.bottom + 8);
+}
+
+test "settings display heading matches the volume typography scale" {
+    const old_focus = settings_focus;
+    const old_scale = settings_scale_mode;
+    const old_effect = settings_display_effect;
+    const old_label = settings_overlay_label;
+    const old_ready = settings_card_tile_ready;
+    defer {
+        settings_focus = old_focus;
+        settings_scale_mode = old_scale;
+        settings_display_effect = old_effect;
+        settings_overlay_label = old_label;
+        settings_card_tile_ready = old_ready;
+    }
+
+    settings_focus = .effect;
+    settings_scale_mode = .fit;
+    settings_display_effect = .off;
+    settings_overlay_label = "None";
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+
+    const bounds = findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, 8, 38) orelse return error.ExpectedDisplayHeading;
+    try std.testing.expect(bounds.right - bounds.left + 1 >= 118);
+}
+
+test "settings card places cancel left of apply" {
+    const old_focus = settings_focus;
+    const old_scale = settings_scale_mode;
+    const old_effect = settings_display_effect;
+    const old_label = settings_overlay_label;
+    const old_ready = settings_card_tile_ready;
+    defer {
+        settings_focus = old_focus;
+        settings_scale_mode = old_scale;
+        settings_display_effect = old_effect;
+        settings_overlay_label = old_label;
+        settings_card_tile_ready = old_ready;
+    }
+
+    settings_focus = .effect;
+    settings_scale_mode = .fit;
+    settings_display_effect = .off;
+    settings_overlay_label = "None";
+    const accent = 0xffe94560;
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
+
+    const footer_y: u32 = @intFromFloat(SETTINGS_FOOTER_BASELINE);
+    try std.testing.expect(hasSettingsPixelColor(ui.argbFromU32(accent), 180, SETTINGS_CARD_TILE_W, footer_y, SETTINGS_CARD_TILE_H));
+    try std.testing.expect(!hasSettingsPixelColor(ui.argbFromU32(accent), 0, 180, footer_y, SETTINGS_CARD_TILE_H));
 }
 
 test "settings card opens focused on scaling" {
@@ -760,12 +967,14 @@ const SETTINGS_ROW_X: f64 = 12.0;
 const SETTINGS_ROW_W: f64 = @as(f64, @floatFromInt(CARD_W)) - 24.0;
 const SETTINGS_ROW_H: f64 = 32.0;
 const SETTINGS_ROW_R: f64 = 6.0;
-const SETTINGS_ROW_1_Y: f64 = 30.0;
-const SETTINGS_ROW_2_Y: f64 = 66.0;
-const SETTINGS_ROW_3_Y: f64 = 102.0;
-const SETTINGS_ROW_BASELINE_OFFSET: f64 = 23.0;
+const SETTINGS_TOP_PADDING: f64 = 8.0;
+const SETTINGS_HEADER_H: f64 = 30.0;
+const SETTINGS_HEADER_ROW_GAP: f64 = 6.0;
+const SETTINGS_ROW_GAP: f64 = 4.0;
+const SETTINGS_ROW_1_Y: f64 = SETTINGS_TOP_PADDING + SETTINGS_HEADER_H + SETTINGS_HEADER_ROW_GAP;
+const SETTINGS_ROW_2_Y: f64 = SETTINGS_ROW_1_Y + SETTINGS_ROW_H + SETTINGS_ROW_GAP;
+const SETTINGS_ROW_3_Y: f64 = SETTINGS_ROW_2_Y + SETTINGS_ROW_H + SETTINGS_ROW_GAP;
 const SETTINGS_HEADER_X: f64 = 20.0;
-const SETTINGS_HEADER_BASELINE: f64 = 24.0;
 const SETTINGS_LABEL_X: f64 = 28.0;
 const SETTINGS_VALUE_TEXT_X: f64 = 198.0;
 const SETTINGS_VALUE_TEXT_W: f64 = 114.0;
@@ -773,7 +982,7 @@ const SETTINGS_LEFT_ARROW_CX: f64 = 188.0;
 const SETTINGS_RIGHT_ARROW_CX: f64 = 322.0;
 const SETTINGS_ARROW_W: f64 = 12.0;
 const SETTINGS_ARROW_H: f64 = 12.0;
-const SETTINGS_FOOTER_BASELINE: f64 = 146.0;
+const SETTINGS_FOOTER_BASELINE: f64 = 152.0;
 
 fn mutedSettingsTextColour(color: u32, background: u32) u32 {
     const red = (((color >> 16) & 0xff) * 3 + ((background >> 16) & 0xff) * 2) / 5;
@@ -816,6 +1025,34 @@ fn settingsOverlayValue(mode: ScaleMode, label: []const u8) []const u8 {
     if (mode == .stretch) return "Unavailable";
     if (std.ascii.eqlIgnoreCase(label, "none")) return "None";
     return label;
+}
+
+fn centeredSettingsTextY(atl: *const atlas.Atlas, text: []const u8, box_y: f64, box_h: f64) f64 {
+    var min_top: f64 = 0.0;
+    var max_bottom: f64 = 0.0;
+    var found_glyph = false;
+    var i: usize = 0;
+    while (i < text.len) {
+        const seq_len = std.unicode.utf8ByteSequenceLength(text[i]) catch break;
+        if (i + seq_len > text.len) break;
+        const codepoint = std.unicode.utf8Decode(text[i .. i + seq_len]) catch break;
+        i += seq_len;
+
+        const glyph = atlas.getGlyph(atl, codepoint) orelse continue;
+        if (glyph.bitmap_w == 0 or glyph.bitmap_h == 0) continue;
+        const glyph_top: f64 = -@as(f64, @floatCast(glyph.bearing_y));
+        const glyph_bottom = glyph_top + @as(f64, @floatFromInt(glyph.bitmap_h));
+        if (!found_glyph) {
+            min_top = glyph_top;
+            max_bottom = glyph_bottom;
+            found_glyph = true;
+        } else {
+            min_top = @min(min_top, glyph_top);
+            max_bottom = @max(max_bottom, glyph_bottom);
+        }
+    }
+    if (!found_glyph) return box_y;
+    return box_y + (box_h - (max_bottom - min_top)) / 2.0 - min_top;
 }
 
 /// Renders a module-owned strip tile from supplied colors and level; successful drawing marks it ready.
@@ -1001,10 +1238,9 @@ pub fn renderCardTile(
         widgets.drawCard(&settings_ctx, 0.0, 0.0, settings_card_w, settings_card_h, CARD_R, bg, CARD_ALPHA) catch {};
 
         const atl = atlas.getAtlas(.regular, 28.0);
+        const header_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE);
         const selected_text = ui.accentTextColour(accent, bg, fg);
         const overlay_disabled = settings_scale_mode == .stretch;
-
-        atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, "DISPLAY", @floatCast(SETTINGS_HEADER_X), @floatCast(SETTINGS_HEADER_BASELINE), fg);
 
         const row_y = [_]f64{ SETTINGS_ROW_1_Y, SETTINGS_ROW_2_Y, SETTINGS_ROW_3_Y };
         const row_labels = [_][]const u8{ "Scaling", "Overlay", "Effect" };
@@ -1015,9 +1251,14 @@ pub fn renderCardTile(
         const effect_value = display_effect.label(settings_display_effect);
         const row_values = [_][]const u8{ mode_value, overlay_value, effect_value };
 
-        for (row_y, row_labels, row_selected, row_disabled, row_values) |y, label, selected, disabled, value| {
+        for (row_y, row_selected) |y, selected| {
             if (selected) widgets.drawSelectedRow(&settings_ctx, SETTINGS_ROW_X, y, SETTINGS_ROW_W, SETTINGS_ROW_H, SETTINGS_ROW_R, accent) catch {};
+        }
 
+        const header_y = centeredSettingsTextY(header_atl, "DISPLAY", SETTINGS_TOP_PADDING, SETTINGS_HEADER_H);
+        atlas.drawTextUpright(header_atl, settings_pixels, settings_card_pixels_width, "DISPLAY", @floatCast(SETTINGS_HEADER_X), @floatCast(header_y), fg);
+
+        for (row_y, row_labels, row_selected, row_disabled, row_values) |y, label, selected, disabled, value| {
             const text_color = if (disabled)
                 mutedSettingsTextColour(if (selected) selected_text else fg, if (selected) accent else bg)
             else if (selected)
@@ -1025,14 +1266,15 @@ pub fn renderCardTile(
             else
                 fg;
             const arrow_color = if (selected) selected_text else accent;
-            const baseline = y + SETTINGS_ROW_BASELINE_OFFSET;
-            atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, label, @floatCast(SETTINGS_LABEL_X), @floatCast(baseline), text_color);
+            const text_y = centeredSettingsTextY(atl, label, y, SETTINGS_ROW_H);
+            atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, label, @floatCast(SETTINGS_LABEL_X), @floatCast(text_y), text_color);
 
             var value_buf: [96]u8 = undefined;
             const display_value = fitSettingsValueText(atl, value, SETTINGS_VALUE_TEXT_W, &value_buf);
             const value_width = @as(f64, atlas.measureText(atl, display_value));
             const value_x = SETTINGS_VALUE_TEXT_X + (SETTINGS_VALUE_TEXT_W - value_width) / 2.0;
-            atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, display_value, @floatCast(value_x), @floatCast(baseline), text_color);
+            const value_y = centeredSettingsTextY(atl, display_value, y, SETTINGS_ROW_H);
+            atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, display_value, @floatCast(value_x), @floatCast(value_y), text_color);
 
             const arrow_cy = y + SETTINGS_ROW_H / 2.0;
             if (!disabled) {
@@ -1054,11 +1296,11 @@ pub fn renderCardTile(
             const hints_total_w = group_a_w + desc_gap + group_b_w;
             const hints_x_start = settings_card_w - margin_r - hints_total_w;
 
-            const b_cx = hints_x_start + group_a_w + desc_gap + circle_r;
+            const b_cx = hints_x_start + circle_r;
             const b_cy = SETTINGS_FOOTER_BASELINE + 18.0;
             widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, "B", "Cancel", .circle, .outlined, .tile, 14.0, 0.0, fg, bg) catch {};
 
-            const a_cx = hints_x_start + circle_r;
+            const a_cx = hints_x_start + group_b_w + desc_gap + circle_r;
             const a_cy = SETTINGS_FOOTER_BASELINE + 18.0;
             widgets.drawControllerHint(
                 &settings_ctx,
