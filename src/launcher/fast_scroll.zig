@@ -29,11 +29,29 @@ pub const State = struct {
         return true;
     }
 
+    /// Reports whether artwork may load now or must remain satisfied by cache.
+    pub fn allowsArtLoad(self: State, already_cached: bool) bool {
+        return already_cached or !self.active;
+    }
+
     /// Clears rapid-navigation state after screen or input transitions.
     pub fn reset(self: *State) void {
         self.* = .{};
     }
 };
+
+/// Reports whether a changed artwork window may be requested during current scroll state.
+pub fn shouldRequestArt(
+    state: State,
+    already_cached: bool,
+    roms_ptr: usize,
+    selected: usize,
+    last_roms_ptr: usize,
+    last_selected: usize,
+) bool {
+    return state.allowsArtLoad(already_cached) and
+        (roms_ptr != last_roms_ptr or selected != last_selected);
+}
 
 test "idle navigation does not settle or enter" {
     var state = State{};
@@ -116,4 +134,27 @@ test "reset clears active deadline and direction" {
     try std.testing.expect(!state.active);
     try std.testing.expectEqual(@as(i64, 0), state.quiet_deadline_ns);
     try std.testing.expect(state.direction == null);
+}
+
+test "art loading waits for quiet time unless pixels are cached" {
+    var state = State{};
+    state.enter(0, .down);
+
+    try std.testing.expect(state.allowsArtLoad(true));
+    try std.testing.expect(!state.allowsArtLoad(false));
+
+    try std.testing.expect(state.settle(QUIET_DEBOUNCE_NS));
+    try std.testing.expect(state.allowsArtLoad(false));
+}
+
+test "art requests defer misses and resume after the quiet deadline" {
+    var state = State{};
+    state.enter(0, .down);
+
+    try std.testing.expect(!shouldRequestArt(state, false, 10, 4, 10, 3));
+    try std.testing.expect(shouldRequestArt(state, true, 10, 4, 10, 3));
+
+    try std.testing.expect(state.settle(QUIET_DEBOUNCE_NS));
+    try std.testing.expect(shouldRequestArt(state, false, 10, 4, 10, 3));
+    try std.testing.expect(!shouldRequestArt(state, false, 10, 4, 10, 4));
 }

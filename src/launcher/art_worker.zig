@@ -73,6 +73,9 @@ pub const ArtWorker = struct {
 
     running: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 
+    /// Controls whether cache misses may decode artwork.
+    art_loading_enabled: std.atomic.Value(bool) = std.atomic.Value(bool).init(true),
+
     pending: std.atomic.Value(i32) = std.atomic.Value(i32).init(-1),
 
     ring: [3]Request = undefined,
@@ -84,7 +87,6 @@ pub const ArtWorker = struct {
     newest_ready: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
 
     win_identity: [2]ArtIdentity = .{ .{}, .{} },
-    published_art_request_id: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
 
     win0: art_mod.ArtCache = undefined,
     win1: art_mod.ArtCache = undefined,
@@ -148,6 +150,11 @@ pub const ArtWorker = struct {
             return false;
         };
         return true;
+    }
+
+    /// Enables or defers artwork cache-miss decoding without dropping requests.
+    pub fn setArtLoadingEnabled(self: *ArtWorker, enabled: bool) void {
+        self.art_loading_enabled.store(enabled, .release);
     }
 
     /// Stops processing and joins worker thread.
@@ -235,9 +242,7 @@ pub const ArtWorker = struct {
     /// Returns the identity published with the current artwork window.
     pub fn frontArtIdentity(self: *const ArtWorker) ArtIdentity {
         const idx = self.newest_ready.load(.acquire);
-        var identity = self.win_identity[idx];
-        identity.request_id = self.published_art_request_id.load(.acquire);
-        return identity;
+        return self.win_identity[idx];
     }
 
     /// Returns the identity published with the current screenshot window.
@@ -297,7 +302,6 @@ pub const ArtWorker = struct {
         const front_idx = self.newest_ready.load(.acquire);
         const back_idx: u8 = if (front_idx == 0) 1 else 0;
         const before = self.window(back_idx).decode_count.load(.monotonic);
-        self.published_art_request_id.store(@truncate(self.request.art.identity.request_id), .release);
 
         var misses: usize = 0;
         var any_valid = false;
@@ -307,26 +311,43 @@ pub const ArtWorker = struct {
             if (self.findSlotByPath(front_idx, reqPath(req)) == null) misses += 1;
         }
 
-        if (any_valid and misses > 0) {
+        const identity_changed = !self.win_identity[front_idx].eql(self.request.art.identity);
+        if (any_valid and misses > 0 and !self.art_loading_enabled.load(.acquire)) return;
+
+        if (any_valid and (misses > 0 or identity_changed)) {
             self.resetWindow(back_idx);
             const front = self.windowPtr(front_idx);
             const back = self.windowPtr(back_idx);
+            var hit_slots: [art_mod.CACHE_SIZE]?usize = .{ null, null, null };
             var next_free: usize = 0;
             for (&self.request.art.entries) |*req| {
                 if (!req.valid) continue;
                 if (self.findSlotByPath(front_idx, reqPath(req))) |hit_slot| {
                     back.entries[next_free] = front.entries[hit_slot];
                     self.win_paths[back_idx][next_free] = self.win_paths[front_idx][hit_slot];
-                    self.win_path_valid[back_idx][next_free] = true;
-                    self.win_path_valid[front_idx][hit_slot] = false;
+                    hit_slots[next_free] = hit_slot;
                 } else {
+                    if (!self.art_loading_enabled.load(.acquire)) {
+                        self.resetWindow(back_idx);
+                        return;
+                    }
                     back.loadArt(&back.entries[next_free], req.rom_index, reqPath(req));
                     self.win_paths[back_idx][next_free] = req.path;
                     self.win_path_valid[back_idx][next_free] = true;
+                    if (!self.art_loading_enabled.load(.acquire)) {
+                        self.resetWindow(back_idx);
+                        return;
+                    }
                 }
                 next_free += 1;
             }
 
+            for (0..next_free) |slot| {
+                if (hit_slots[slot]) |hit_slot| {
+                    self.win_path_valid[back_idx][slot] = true;
+                    self.win_path_valid[front_idx][hit_slot] = false;
+                }
+            }
             self.win_identity[back_idx] = self.request.art.identity;
             self.newest_ready.store(back_idx, .release);
         }
@@ -1239,6 +1260,68 @@ test "art worker: cache-hit publication advances identity without replacing pixe
     try testing.expect(!old_identity.eql(worker.frontArtIdentity()));
     try testing.expectEqual(@as(u64, 11), worker.frontArtIdentity().request_id);
     try testing.expect(worker.frontWindow().getPixels(1, fixture.paths[1]) != null);
+}
+
+test "art worker: resident final slide publishes its selection identity" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+
+    var first = makeWindowRequest(1, fixture.roms);
+    first.art.identity = .{ .request_id = 20, .caller_id = 30, .selected = 1, .neighborhood_id = 40 };
+    worker.post(first);
+    processPosted(&worker);
+    const decode_count = totalDecodes(&worker);
+
+    var final = makeWindowRequest(2, fixture.roms);
+    final.art.identity = .{ .request_id = 21, .caller_id = 30, .selected = 2, .neighborhood_id = 41 };
+    worker.post(final);
+    processPosted(&worker);
+
+    try testing.expectEqual(decode_count, totalDecodes(&worker));
+    try testing.expectEqual(@as(usize, 2), worker.frontArtIdentity().selected);
+    try testing.expectEqual(@as(u64, 41), worker.frontArtIdentity().neighborhood_id);
+    try testing.expect(worker.frontWindow().getPixels(2, fixture.paths[2]) != null);
+}
+
+test "art worker: disabled loading defers cache misses until re-enabled" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+
+    worker.post(makeWindowRequest(1, fixture.roms));
+    processPosted(&worker);
+    const decode_count = totalDecodes(&worker);
+
+    worker.post(makeWindowRequest(2, fixture.roms));
+    worker.setArtLoadingEnabled(false);
+    processPosted(&worker);
+    try testing.expectEqual(decode_count, totalDecodes(&worker));
+    try testing.expect(worker.frontWindow().getPixels(3, fixture.paths[3]) == null);
+
+    worker.setArtLoadingEnabled(true);
+    worker.post(makeWindowRequest(2, fixture.roms));
+    processPosted(&worker);
+    try testing.expectEqual(decode_count + 1, totalDecodes(&worker));
+    try testing.expect(worker.frontWindow().getPixels(3, fixture.paths[3]) != null);
 }
 
 test "screenshot worker: delayed identity rejects reused old selection" {

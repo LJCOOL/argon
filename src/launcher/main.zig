@@ -61,6 +61,17 @@ fn identityHash(parts: []const []const u8) u64 {
     return hash;
 }
 
+fn artWindowHasPixels(cache: anytype, roms: []const browse.RomEntry, selected: usize) bool {
+    if (roms.len == 0 or selected >= roms.len) return false;
+    const start: usize = if (selected >= 1) selected - 1 else 0;
+    const end: usize = @min(selected + 2, roms.len);
+    var idx = start;
+    while (idx < end) : (idx += 1) {
+        if (cache.getPixels(idx, roms[idx].file_path) == null) return false;
+    }
+    return true;
+}
+
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 
 const LauncherDrainContext = struct {
@@ -171,6 +182,7 @@ fn isFastScrollScreen(screen: screen_mod.Screen) bool {
 fn resetLauncherTransientState(context: *LauncherDrainContext) void {
     context.ramp.* = .{};
     context.fast.reset();
+    art_worker.art_worker.setArtLoadingEnabled(true);
     context.release_edge_pending.* = false;
 }
 
@@ -597,6 +609,7 @@ fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
         (drain_context.fast.active or drain_context.ctx.animating);
     if (rapid_navigation) {
         const direction: fast_scroll.Direction = if (event.code == device.config.KEY_DOWN) .down else .up;
+        art_worker.art_worker.setArtLoadingEnabled(false);
         drain_context.fast.enter(screen_mod.getMonotonicNs(), direction);
         drain_context.ctx.bg_pixels = null;
     }
@@ -1122,6 +1135,8 @@ pub fn main(init: std.process.Init) !void {
         if (fast.settle(frame_start_ns)) {
             ctx.bg_pixels = null;
             ctx.last_ss_idx = std.math.maxInt(usize);
+            last_art_roms_ptr = 0;
+            last_art_selected = std.math.maxInt(usize);
             last_ss_posted = false;
             last_ss_selected = std.math.maxInt(usize);
             last_ss_occ = std.math.maxInt(u64);
@@ -1129,6 +1144,7 @@ pub fn main(init: std.process.Init) !void {
             bg_source = .none;
             release_edge_pending = true;
         }
+        art_worker.art_worker.setArtLoadingEnabled(!fast.active);
         if (fast.active) ctx.bg_pixels = null;
 
         if (runner.wasShutdownRequested()) {
@@ -1163,7 +1179,15 @@ pub fn main(init: std.process.Init) !void {
 
                 if (state.roms.len > 0) {
                     const roms_ptr: usize = @intFromPtr(state.roms.ptr);
-                    if (roms_ptr != last_art_roms_ptr or state.selected != last_art_selected) {
+                    const cached = artWindowHasPixels(art_worker.art_worker.frontWindow(), state.roms, state.selected);
+                    if (fast_scroll.shouldRequestArt(
+                        fast,
+                        cached,
+                        roms_ptr,
+                        state.selected,
+                        last_art_roms_ptr,
+                        last_art_selected,
+                    )) {
                         last_art_roms_ptr = roms_ptr;
                         last_art_selected = state.selected;
                         next_request_id +%= 1;

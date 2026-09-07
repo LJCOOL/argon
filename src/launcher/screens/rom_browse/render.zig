@@ -95,7 +95,7 @@ test "rom browser fast mode replaces stale screenshot background with theme fill
     try std.testing.expectEqual(@as(u8, 0x56), surface.image_surface_argb.buf[200 * 752 + 100].b);
 }
 
-test "rom browser fast mode keeps cards visible with a lagging artwork snapshot" {
+test "rom browser keeps cards visible with a lagging artwork snapshot" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -158,19 +158,21 @@ test "rom browser fast mode keeps cards visible with a lagging artwork snapshot"
     frame_mod.frame.line_height = 50;
     frame_mod.frame.art_snap = &cache;
     frame_mod.frame.art_snap_valid = true;
-    frame_mod.frame.fast_mode = true;
     frame_mod.frame.art_identity = .{ .request_id = 2, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
     frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
 
-    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
-    try render(&ctx, &ctx.screen.rom_browse);
+    for ([_]bool{ true, false }) |fast_mode| {
+        frame_mod.frame.fast_mode = fast_mode;
+        @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+        try render(&ctx, &ctx.screen.rom_browse);
 
-    var card_pixels: usize = 0;
-    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
-        const x = i % 752;
-        if (x >= 452 and pixel.r != 0) card_pixels += 1;
+        var card_pixels: usize = 0;
+        for (surface.image_surface_argb.buf, 0..) |pixel, i| {
+            const x = i % 752;
+            if (x >= 30 and x < 270 and pixel.r == 0xff) card_pixels += 1;
+        }
+        try std.testing.expect(card_pixels > 0);
     }
-    try std.testing.expect(card_pixels > 0);
 }
 
 test "rom browser freezes coverflow during fast mode and animates otherwise" {
@@ -355,9 +357,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         }
     }
 
-    if (ctx.show_art and state.roms.len > 0 and f.art_snap_valid and
-        (f.fast_mode or f.art_snapshot_identity.eql(f.art_identity)))
-    {
+    if (ctx.show_art and state.roms.len > 0 and f.art_snap_valid) {
         const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(state.selected) else ctx.current_pos;
         coverflow_mod.renderVerticalCoverPanel(f.sfc, state.roms, coverflow_pos, state.selected, f.art_snap);
     }
