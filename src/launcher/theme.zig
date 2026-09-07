@@ -177,6 +177,37 @@ test "bundled Argon themes use spectral violet accents" {
     try std.testing.expectEqual(@as(usize, 2), argon_theme_count);
 }
 
+test "bundled Nord themes use official dark and light palette roles" {
+    const content = try std.Io.Dir.cwd().readFileAlloc(
+        std.testing.io,
+        "src/shared/assets/themes.toml",
+        std.testing.allocator,
+        std.Io.Limit.limited(4096),
+    );
+    defer std.testing.allocator.free(content);
+    const themes = try platform.parseThemesArray(std.testing.allocator, content);
+    defer platform.freeThemes(std.testing.allocator, themes);
+
+    var nord_dark_found = false;
+    var nord_light_found = false;
+    for (themes) |theme| {
+        if (std.mem.eql(u8, theme.name, "Nord Dark")) {
+            nord_dark_found = true;
+            try std.testing.expectEqual(@as(u32, 0xff2e3440), theme.background);
+            try std.testing.expectEqual(@as(u32, 0xffeceff4), theme.foreground);
+            try std.testing.expectEqual(@as(u32, 0xff88c0d0), theme.accent);
+        } else if (std.mem.eql(u8, theme.name, "Nord Light")) {
+            nord_light_found = true;
+            try std.testing.expectEqual(@as(u32, 0xffeceff4), theme.background);
+            try std.testing.expectEqual(@as(u32, 0xff2e3440), theme.foreground);
+            try std.testing.expectEqual(@as(u32, 0xff5e81ac), theme.accent);
+        }
+    }
+
+    try std.testing.expect(nord_dark_found);
+    try std.testing.expect(nord_light_found);
+}
+
 test "parseThemesArray entry missing background" {
     const allocator = std.testing.allocator;
     const content =
