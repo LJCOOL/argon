@@ -146,6 +146,14 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("atlas", atlas_mod);
 
+    const art_placeholder_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/art_placeholder.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "atlas", .module = atlas_mod }},
+    });
+    exe.root_module.addImport("art_placeholder", art_placeholder_mod);
+
     const widgets_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/widgets.zig"),
         .target = target,
@@ -275,6 +283,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/launcher/coverflow.zig"),
         .imports = &.{
             .{ .name = "art", .module = art_mod },
+            .{ .name = "art_placeholder", .module = art_placeholder_mod },
             .{ .name = "z2d", .module = z2d_mod },
         },
     });
@@ -448,6 +457,18 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .optimize = optimize,
     });
+
+    const host_art_placeholder_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/art_placeholder.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "atlas", .module = host_atlas_mod }},
+    });
+    const art_placeholder_tests = b.addTest(.{ .root_module = host_art_placeholder_mod });
+    const run_art_placeholder_tests = b.addRunArtifact(art_placeholder_tests);
+    test_step.dependOn(&run_art_placeholder_tests.step);
+    const art_placeholder_tests_step = b.step("art-placeholder-tests", "Run placeholder art tests");
+    art_placeholder_tests_step.dependOn(&run_art_placeholder_tests.step);
 
     const host_widgets_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/widgets.zig"),
@@ -1031,6 +1052,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "art", .module = host_art_mod },
+            .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
         },
     });
@@ -1103,6 +1125,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "screen", .module = host_screen_mod },
         .{ .name = "browse", .module = host_browse_mod },
         .{ .name = "atlas", .module = host_atlas_mod },
+        .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
         .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
         .{ .name = "widgets", .module = host_widgets_mod },
         .{ .name = "render_frame", .module = host_render_frame_mod },
