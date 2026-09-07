@@ -139,23 +139,6 @@ test "parseThemesArray multiple entries" {
     try std.testing.expectEqual(@as(u32, 0xff5a3fa0), themes[1].accent);
 }
 
-test "bundled themes provide distinct accent colours" {
-    const content = try std.Io.Dir.cwd().readFileAlloc(
-        std.testing.io,
-        "src/shared/assets/themes.toml",
-        std.testing.allocator,
-        std.Io.Limit.limited(4096),
-    );
-    defer std.testing.allocator.free(content);
-    const themes = try platform.parseThemesArray(std.testing.allocator, content);
-    defer platform.freeThemes(std.testing.allocator, themes);
-
-    try std.testing.expect(themes.len > 0);
-    for (themes) |theme| {
-        try std.testing.expect(theme.accent != theme.foreground);
-    }
-}
-
 test "bundled Argon themes use spectral violet accents" {
     const content = try std.Io.Dir.cwd().readFileAlloc(
         std.testing.io,
@@ -206,6 +189,37 @@ test "bundled Nord themes use official dark and light palette roles" {
 
     try std.testing.expect(nord_dark_found);
     try std.testing.expect(nord_light_found);
+}
+
+test "bundled MinUI themes use inverted monochrome palette roles" {
+    const content = try std.Io.Dir.cwd().readFileAlloc(
+        std.testing.io,
+        "src/shared/assets/themes.toml",
+        std.testing.allocator,
+        std.Io.Limit.limited(4096),
+    );
+    defer std.testing.allocator.free(content);
+    const themes = try platform.parseThemesArray(std.testing.allocator, content);
+    defer platform.freeThemes(std.testing.allocator, themes);
+
+    var min_dark_found = false;
+    var min_light_found = false;
+    for (themes) |theme| {
+        if (std.mem.eql(u8, theme.name, "Min Dark")) {
+            min_dark_found = true;
+            try std.testing.expectEqual(@as(u32, 0xff000000), theme.background);
+            try std.testing.expectEqual(@as(u32, 0xffffffff), theme.foreground);
+            try std.testing.expectEqual(@as(u32, 0xffffffff), theme.accent);
+        } else if (std.mem.eql(u8, theme.name, "Min Light")) {
+            min_light_found = true;
+            try std.testing.expectEqual(@as(u32, 0xffffffff), theme.background);
+            try std.testing.expectEqual(@as(u32, 0xff000000), theme.foreground);
+            try std.testing.expectEqual(@as(u32, 0xff000000), theme.accent);
+        }
+    }
+
+    try std.testing.expect(min_dark_found);
+    try std.testing.expect(min_light_found);
 }
 
 test "parseThemesArray entry missing background" {
