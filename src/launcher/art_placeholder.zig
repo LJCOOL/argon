@@ -22,9 +22,15 @@ pub const Style = struct {
     accent: u32,
 };
 
+fn previousUtf8Boundary(bytes: []const u8, end: usize) usize {
+    var candidate = @min(end, bytes.len);
+    while (candidate > 0 and !std.unicode.utf8ValidateSlice(bytes[0..candidate])) candidate -= 1;
+    return candidate;
+}
+
 fn appendEllipsis(buffer: []u8, len: usize, font: *const atlas.Atlas) usize {
     const suffix = "...";
-    var end = @min(len, buffer.len);
+    var end = previousUtf8Boundary(buffer, len);
     while (true) {
         if (end + suffix.len <= buffer.len) {
             @memcpy(buffer[end .. end + suffix.len], suffix);
@@ -32,8 +38,7 @@ fn appendEllipsis(buffer: []u8, len: usize, font: *const atlas.Atlas) usize {
             if (atlas.measureText(font, buffer[0..candidate_len]) <= TITLE_WIDTH) return candidate_len;
         }
         if (end == 0) break;
-        end -= 1;
-        while (end > 0 and (buffer[end - 1] & 0xc0) == 0x80) end -= 1;
+        end = previousUtf8Boundary(buffer, end - 1);
     }
 
     if (buffer.len < suffix.len) return buffer.len;
@@ -47,16 +52,15 @@ fn copyTruncated(buffer: []u8, source: []const u8, font: *const atlas.Atlas) usi
         return source.len;
     }
 
-    var end = @min(source.len, buffer.len -| 3);
-    while (end > 0 and (source[end - 1] & 0xc0) == 0x80) end -= 1;
+    var end = previousUtf8Boundary(source, @min(source.len, buffer.len -| 3));
     while (end > 0) {
         const candidate = source[0..end];
         var candidate_len = end;
         @memcpy(buffer[0..candidate_len], candidate);
         candidate_len = appendEllipsis(buffer, candidate_len, font);
         if (@as(f32, atlas.measureText(font, buffer[0..candidate_len])) <= TITLE_WIDTH) return candidate_len;
-        end -= 1;
-        while (end > 0 and (source[end - 1] & 0xc0) == 0x80) end -= 1;
+        if (end == 0) break;
+        end = previousUtf8Boundary(source, end - 1);
     }
 
     return appendEllipsis(buffer, 0, font);
@@ -233,6 +237,26 @@ test "placeholder wrapping respects fixed line capacity" {
 
     const line_count = layoutTitle(&source, font, &lines, &line_buffers);
     try std.testing.expect(line_count > 0);
+}
+
+test "placeholder truncation preserves UTF-8 boundaries" {
+    var source: [80]u8 = undefined;
+    var source_len: usize = 0;
+    for (0..40) |_| {
+        source[source_len] = 0xc3;
+        source[source_len + 1] = 0xa9;
+        source_len += 2;
+    }
+
+    const font = atlas.getAtlas(.bold, 28.0);
+    var lines: [MAX_LINES][]const u8 = undefined;
+    var line_buffers: [MAX_LINES][MAX_LINE_BYTES]u8 = undefined;
+    const line_count = layoutTitle(source[0..source_len], font, &lines, &line_buffers);
+
+    try std.testing.expect(line_count > 0);
+    for (lines[0..line_count]) |line| {
+        try std.testing.expect(std.unicode.utf8ValidateSlice(line));
+    }
 }
 
 test "placeholder bounds oversized names within the card" {
