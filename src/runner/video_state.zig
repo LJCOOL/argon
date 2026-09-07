@@ -105,30 +105,14 @@ pub const ScaleState = struct {
     base_h: u32 = 0,
 };
 
-/// Owns LCD response history and the geometry identity that produced it.
+/// Owns display-effect selection and phase lookup tables.
 pub const DisplayEffectState = struct {
-    /// Owns the previous response frame without initialization overhead.
-    response_history: [BUF_SIZE]u8 align(64) = undefined,
     /// Maps destination columns to LCD phase values.
     col_phase_lut: [device.config.screen_width]u8 = undefined,
     /// Maps destination rows to scanline phase values.
     row_phase_lut: [device.config.screen_height]u8 = undefined,
-    /// Reports whether response history contains a usable previous frame.
-    history_valid: bool = false,
     /// Stores the selected display effect.
     active: display_effect.DisplayEffect = .off,
-    /// Stores the source frame width used by the history.
-    source_w: u32 = 0,
-    /// Stores the source frame height used by the history.
-    source_h: u32 = 0,
-    /// Stores the viewport draw width used by the history.
-    draw_w: u32 = 0,
-    /// Stores the viewport draw height used by the history.
-    draw_h: u32 = 0,
-    /// Stores the horizontal viewport offset used by the history.
-    x_off: u32 = 0,
-    /// Stores the vertical viewport offset used by the history.
-    y_off: u32 = 0,
 };
 
 /// Owns raw frames and OSD state.
@@ -164,58 +148,30 @@ pub const TransitionState = struct {};
 pub var framebuffer: FramebufferState = .{};
 /// Owns current scaling geometry and caches.
 pub var scale: ScaleState = .{};
-/// Owns display-effect selection, response history, and geometry identity.
+/// Owns display-effect selection and phase lookup tables.
 pub var effect: DisplayEffectState = .{};
 /// Owns current OSD frame and levels.
 pub var osd_state: OsdState = .{};
 /// Owns transition lifecycle state.
 pub var transition: TransitionState = .{};
 
-test "reset clears display effect history and retained preview identity" {
-    const old_history_valid = effect.history_valid;
+test "reset clears selected display effect and phase lookup readiness" {
     const old_active = effect.active;
-    const old_source_w = effect.source_w;
-    const old_source_h = effect.source_h;
-    const old_draw_w = effect.draw_w;
-    const old_draw_h = effect.draw_h;
-    const old_x_off = effect.x_off;
-    const old_y_off = effect.y_off;
     const old_raw_effect = osd_state.raw_display_effect;
     const old_phase_luts_ready = scale.phase_luts_ready;
     defer {
-        effect.history_valid = old_history_valid;
         effect.active = old_active;
-        effect.source_w = old_source_w;
-        effect.source_h = old_source_h;
-        effect.draw_w = old_draw_w;
-        effect.draw_h = old_draw_h;
-        effect.x_off = old_x_off;
-        effect.y_off = old_y_off;
         osd_state.raw_display_effect = old_raw_effect;
         scale.phase_luts_ready = old_phase_luts_ready;
     }
 
-    effect.history_valid = true;
     effect.active = .lcd;
-    effect.source_w = 320;
-    effect.source_h = 240;
-    effect.draw_w = 640;
-    effect.draw_h = 480;
-    effect.x_off = 12;
-    effect.y_off = 18;
     osd_state.raw_display_effect = .scanlines;
     scale.phase_luts_ready = true;
 
     resetState();
 
-    try std.testing.expect(!effect.history_valid);
     try std.testing.expectEqual(display_effect.DisplayEffect.off, effect.active);
-    try std.testing.expectEqual(@as(u32, 0), effect.source_w);
-    try std.testing.expectEqual(@as(u32, 0), effect.source_h);
-    try std.testing.expectEqual(@as(u32, 0), effect.draw_w);
-    try std.testing.expectEqual(@as(u32, 0), effect.draw_h);
-    try std.testing.expectEqual(@as(u32, 0), effect.x_off);
-    try std.testing.expectEqual(@as(u32, 0), effect.y_off);
     try std.testing.expectEqual(display_effect.DisplayEffect.off, osd_state.raw_display_effect);
     try std.testing.expect(!scale.phase_luts_ready);
 }
@@ -226,14 +182,7 @@ pub fn resetState() void {
     scale.phase_luts_ready = false;
     scale.base_w = 0;
     scale.base_h = 0;
-    effect.history_valid = false;
     effect.active = .off;
-    effect.source_w = 0;
-    effect.source_h = 0;
-    effect.draw_w = 0;
-    effect.draw_h = 0;
-    effect.x_off = 0;
-    effect.y_off = 0;
     osd_state.osd_clear_frames = 0;
     osd_state.osd_level = 0;
     osd_state.brt_osd_level = 0;

@@ -56,11 +56,6 @@ pub fn previous(effect: DisplayEffect) DisplayEffect {
     };
 }
 
-/// Blends a current channel toward the previous channel with rounded quarter response.
-pub fn blendChannel(current: u8, previous_value: u8) u8 {
-    return @intCast((@as(u16, current) * 3 + previous_value + 2) / 4);
-}
-
 /// Describes framebuffer storage and source-aware viewport geometry.
 pub const Geometry = struct {
     /// Gives the full framebuffer width in pixels.
@@ -97,14 +92,11 @@ pub fn sourcePhase(destination: u32, source: u32, source_extent: u32, draw_exten
     return destination -| @as(u32, @intCast(start));
 }
 
-/// Applies an effect inside the validated viewport and optionally updates caller-owned history.
+/// Applies an effect inside the validated viewport.
 pub fn apply(
     effect: DisplayEffect,
     frame: []u8,
-    history: []u8,
     geometry: Geometry,
-    history_valid: bool,
-    update_history: bool,
 ) void {
     if (effect == .off) return;
     const required = @as(usize, geometry.frame_width) * geometry.frame_height * 4;
@@ -114,7 +106,7 @@ pub fn apply(
         geometry.y_offset + geometry.draw_height > geometry.frame_height or
         geometry.col_lut.len < geometry.draw_width or geometry.row_lut.len < geometry.draw_height or
         geometry.source_width == 0 or geometry.source_height == 0 or
-        frame.len < required or history.len < required) return;
+        frame.len < required) return;
 
     if (effect == .lcd) {
         var row: u32 = 0;
@@ -128,17 +120,6 @@ pub fn apply(
                 var g = frame[index + 1];
                 var r = frame[index + 2];
 
-                if (history_valid) {
-                    b = blendChannel(b, history[index + 0]);
-                    g = blendChannel(g, history[index + 1]);
-                    r = blendChannel(r, history[index + 2]);
-                }
-                if (update_history) {
-                    history[index + 0] = b;
-                    history[index + 1] = g;
-                    history[index + 2] = r;
-                    history[index + 3] = 0xff;
-                }
                 const lcd_phase = if (geometry.col_phase_lut.len >= geometry.draw_width)
                     geometry.col_phase_lut[col]
                 else
@@ -187,12 +168,6 @@ test "display effect strings expose only the supported modes" {
     try std.testing.expectEqualStrings("LCD", label(.lcd));
 }
 
-test "response blending rounds and clamps each channel" {
-    try std.testing.expectEqual(@as(u8, 75), blendChannel(100, 0));
-    try std.testing.expectEqual(@as(u8, 50), blendChannel(0, 200));
-    try std.testing.expectEqual(@as(u8, 255), blendChannel(255, 255));
-}
-
 test "effect values cycle off lcd scanlines" {
     try std.testing.expectEqual(DisplayEffect.lcd, next(.off));
     try std.testing.expectEqual(DisplayEffect.scanlines, next(.lcd));
@@ -216,10 +191,9 @@ test "source phase uses source parity when destination is not larger" {
 
 test "scanlines changes only active viewport pixels" {
     var frame = [_]u8{0x40} ** (8 * 8 * 4);
-    var history = [_]u8{0x99} ** (8 * 8 * 4);
     const cols = [_]u32{ 0, 0, 1, 1 };
     const rows = [_]u32{ 0, 0, 1, 1 };
-    apply(.scanlines, &frame, &history, .{
+    apply(.scanlines, &frame, .{
         .frame_width = 8,
         .frame_height = 8,
         .x_offset = 2,
@@ -230,7 +204,7 @@ test "scanlines changes only active viewport pixels" {
         .source_height = 2,
         .col_lut = &cols,
         .row_lut = &rows,
-    }, false, false);
+    });
     try std.testing.expectEqual(@as(u8, 0x40), frame[0]);
     try std.testing.expect(frame[(2 * 8 + 2) * 4] != 0x40 or frame[(2 * 8 + 2) * 4 + 1] != 0x40);
 }
@@ -244,9 +218,8 @@ test "source phase follows non-integer source sample boundaries" {
     try std.testing.expectEqual(@as(u32, 1), sourcePhase(7, 2, 3, 8));
 }
 
-test "LCD first frame dims alternating columns and records raw response" {
+test "LCD dims alternating columns without frame response" {
     var frame = [_]u8{0} ** (4 * 4 * 4);
-    var history = [_]u8{0x99} ** (4 * 4 * 4);
     const cols = [_]u32{ 0, 1 };
     const rows = [_]u32{0};
     const geometry: Geometry = .{
@@ -270,7 +243,7 @@ test "LCD first frame dims alternating columns and records raw response" {
         frame[index + 3] = 0x12;
     }
 
-    apply(.lcd, &frame, &history, geometry, false, true);
+    apply(.lcd, &frame, geometry);
 
     try std.testing.expectEqual(@as(u8, 100), frame[first_pixel + 0]);
     try std.testing.expectEqual(@as(u8, 80), frame[first_pixel + 1]);
@@ -280,15 +253,10 @@ test "LCD first frame dims alternating columns and records raw response" {
     try std.testing.expectEqual(@as(u8, 70), frame[second_pixel + 1]);
     try std.testing.expectEqual(@as(u8, 52), frame[second_pixel + 2]);
     try std.testing.expectEqual(@as(u8, 0xff), frame[second_pixel + 3]);
-    try std.testing.expectEqual(@as(u8, 100), history[second_pixel + 0]);
-    try std.testing.expectEqual(@as(u8, 80), history[second_pixel + 1]);
-    try std.testing.expectEqual(@as(u8, 60), history[second_pixel + 2]);
-    try std.testing.expectEqual(@as(u8, 0xff), history[second_pixel + 3]);
 }
 
-test "LCD subsequent frame blends toward valid history" {
+test "LCD applies current colors on every frame" {
     var frame = [_]u8{0} ** (4 * 4 * 4);
-    var history = [_]u8{0} ** (4 * 4 * 4);
     const cols = [_]u32{0};
     const rows = [_]u32{0};
     const geometry: Geometry = .{
@@ -308,60 +276,27 @@ test "LCD subsequent frame blends toward valid history" {
     frame[index + 1] = 40;
     frame[index + 2] = 80;
     frame[index + 3] = 0x12;
-    history[index + 0] = 200;
-    history[index + 1] = 100;
-    history[index + 2] = 60;
-    history[index + 3] = 0x34;
 
-    apply(.lcd, &frame, &history, geometry, true, true);
+    apply(.lcd, &frame, geometry);
 
-    try std.testing.expectEqual(@as(u8, 50), frame[index + 0]);
-    try std.testing.expectEqual(@as(u8, 55), frame[index + 1]);
-    try std.testing.expectEqual(@as(u8, 75), frame[index + 2]);
+    try std.testing.expectEqual(@as(u8, 0), frame[index + 0]);
+    try std.testing.expectEqual(@as(u8, 40), frame[index + 1]);
+    try std.testing.expectEqual(@as(u8, 80), frame[index + 2]);
     try std.testing.expectEqual(@as(u8, 0xff), frame[index + 3]);
-    try std.testing.expectEqualSlices(u8, frame[index .. index + 4], history[index .. index + 4]);
-}
 
-test "LCD preview leaves history untouched" {
-    var frame = [_]u8{0} ** (4 * 4 * 4);
-    var history = [_]u8{0} ** (4 * 4 * 4);
-    const cols = [_]u32{0};
-    const rows = [_]u32{0};
-    const geometry: Geometry = .{
-        .frame_width = 4,
-        .frame_height = 4,
-        .x_offset = 0,
-        .y_offset = 0,
-        .draw_width = 1,
-        .draw_height = 1,
-        .source_width = 1,
-        .source_height = 1,
-        .col_lut = &cols,
-        .row_lut = &rows,
-    };
-    const index = (3 * 4 + 3) * 4;
-    frame[index + 0] = 0;
-    frame[index + 1] = 40;
-    frame[index + 2] = 80;
-    frame[index + 3] = 0xff;
-    history[index + 0] = 200;
-    history[index + 1] = 100;
-    history[index + 2] = 60;
-    history[index + 3] = 0x34;
-    const history_before = history;
+    frame[index + 0] = 200;
+    frame[index + 1] = 100;
+    frame[index + 2] = 60;
+    apply(.lcd, &frame, geometry);
 
-    apply(.lcd, &frame, &history, geometry, true, false);
-
-    try std.testing.expectEqual(@as(u8, 50), frame[index + 0]);
-    try std.testing.expectEqual(@as(u8, 55), frame[index + 1]);
-    try std.testing.expectEqual(@as(u8, 75), frame[index + 2]);
+    try std.testing.expectEqual(@as(u8, 200), frame[index + 0]);
+    try std.testing.expectEqual(@as(u8, 100), frame[index + 1]);
+    try std.testing.expectEqual(@as(u8, 60), frame[index + 2]);
     try std.testing.expectEqual(@as(u8, 0xff), frame[index + 3]);
-    try std.testing.expectEqualSlices(u8, &history_before, &history);
 }
 
 test "display effects preserve opaque alpha in the active viewport" {
     var frame = [_]u8{0} ** (4 * 4 * 4);
-    var history = [_]u8{0} ** (4 * 4 * 4);
     const cols = [_]u32{0};
     const rows = [_]u32{0};
     const geometry: Geometry = .{
@@ -382,20 +317,18 @@ test "display effects preserve opaque alpha in the active viewport" {
     frame[index + 2] = 60;
     frame[index + 3] = 0xff;
 
-    apply(.scanlines, &frame, &history, geometry, false, false);
+    apply(.scanlines, &frame, geometry);
 
     try std.testing.expectEqual(@as(u8, 0xff), frame[index + 3]);
 }
 
-test "invalid geometry leaves frame and history unchanged" {
+test "invalid geometry leaves frame unchanged" {
     var frame = [_]u8{0x40} ** (4 * 4 * 4);
-    var history = [_]u8{0x99} ** (4 * 4 * 4);
     const frame_before = frame;
-    const history_before = history;
     const cols = [_]u32{ 0, 1 };
     const rows = [_]u32{0};
 
-    apply(.scanlines, &frame, &history, .{
+    apply(.scanlines, &frame, .{
         .frame_width = 4,
         .frame_height = 4,
         .x_offset = 3,
@@ -406,18 +339,16 @@ test "invalid geometry leaves frame and history unchanged" {
         .source_height = 1,
         .col_lut = &cols,
         .row_lut = &rows,
-    }, false, true);
+    });
 
     try std.testing.expectEqualSlices(u8, &frame_before, &frame);
-    try std.testing.expectEqualSlices(u8, &history_before, &history);
 }
 
 test "overlay written after effects remains an exact opaque pixel" {
     var frame = [_]u8{0x40} ** (8 * 8 * 4);
-    var history = [_]u8{0x99} ** (8 * 8 * 4);
     const cols = [_]u32{ 0, 0, 1, 1 };
     const rows = [_]u32{ 0, 0, 1, 1 };
-    apply(.scanlines, &frame, &history, .{
+    apply(.scanlines, &frame, .{
         .frame_width = 8,
         .frame_height = 8,
         .x_offset = 2,
@@ -428,42 +359,12 @@ test "overlay written after effects remains an exact opaque pixel" {
         .source_height = 2,
         .col_lut = &cols,
         .row_lut = &rows,
-    }, false, false);
+    });
 
     const overlay = [_]u8{ 0x12, 0x34, 0x56, 0xff };
     frame[0..4].* = overlay;
 
     try std.testing.expectEqualSlices(u8, &overlay, frame[0..4]);
-}
-
-test "lcd first frame has no stale response and second frame uses history" {
-    var frame = [_]u8{100} ** (4 * 4 * 4);
-    var history = [_]u8{10} ** (4 * 4 * 4);
-    const lut = [_]u32{ 0, 1, 2, 3 };
-    const geometry = Geometry{
-        .frame_width = 4, .frame_height = 4, .x_offset = 0, .y_offset = 0,
-        .draw_width = 4, .draw_height = 4, .source_width = 4, .source_height = 4,
-        .col_lut = &lut, .row_lut = &lut,
-    };
-    const first_pixel = (3 * 4 + 3) * 4;
-    apply(.lcd, &frame, &history, geometry, false, true);
-    try std.testing.expectEqual(@as(u8, 100), frame[first_pixel]);
-    frame[first_pixel] = 200;
-    apply(.lcd, &frame, &history, geometry, true, true);
-    try std.testing.expectEqual(@as(u8, 175), frame[first_pixel]);
-}
-
-test "preview application does not advance response history" {
-    var frame = [_]u8{200} ** (4 * 4 * 4);
-    var history = [_]u8{40} ** (4 * 4 * 4);
-    const lut = [_]u32{ 0, 1, 2, 3 };
-    const before = history;
-    apply(.lcd, &frame, &history, .{
-        .frame_width = 4, .frame_height = 4, .x_offset = 0, .y_offset = 0,
-        .draw_width = 4, .draw_height = 4, .source_width = 4, .source_height = 4,
-        .col_lut = &lut, .row_lut = &lut,
-    }, true, false);
-    try std.testing.expectEqualSlices(u8, &before, &history);
 }
 
 test "geometry exposes precomputed display-effect phase lookup tables" {
@@ -473,12 +374,11 @@ test "geometry exposes precomputed display-effect phase lookup tables" {
 
 test "LCD uses supplied column phases instead of recomputing them per pixel" {
     var frame = [_]u8{100} ** (4 * 4 * 4);
-    var history = [_]u8{0} ** (4 * 4 * 4);
     const cols = [_]u32{ 0, 0 };
     const rows = [_]u32{0};
     const col_phases = [_]u8{ 0, 1 };
     const row_phases = [_]u8{0};
-    apply(.lcd, &frame, &history, .{
+    apply(.lcd, &frame, .{
         .frame_width = 4,
         .frame_height = 4,
         .x_offset = 0,
@@ -491,7 +391,7 @@ test "LCD uses supplied column phases instead of recomputing them per pixel" {
         .row_lut = &rows,
         .col_phase_lut = &col_phases,
         .row_phase_lut = &row_phases,
-    }, false, false);
+    });
 
     const first_pixel = (3 * 4 + 3) * 4;
     const second_pixel = (3 * 4 + 2) * 4;
@@ -502,16 +402,10 @@ test "LCD uses supplied column phases instead of recomputing them per pixel" {
 test "precomputed phases preserve fallback output for scaled clipped geometry" {
     var fallback_frame = [_]u8{0} ** (8 * 8 * 4);
     var lookup_frame = [_]u8{0} ** (8 * 8 * 4);
-    var fallback_history = [_]u8{0} ** (8 * 8 * 4);
-    var lookup_history = [_]u8{0} ** (8 * 8 * 4);
     for (&fallback_frame, 0..) |*value, index| {
         value.* = @intCast((index * 37 + 11) & 0xff);
     }
     lookup_frame = fallback_frame;
-    for (&fallback_history, 0..) |*value, index| {
-        value.* = @intCast((index * 19 + 7) & 0xff);
-    }
-    lookup_history = fallback_history;
 
     const cols = [_]u32{ 0, 0, 1, 1 };
     const rows = [_]u32{ 0, 0, 1, 1 };
@@ -545,9 +439,8 @@ test "precomputed phases preserve fallback output for scaled clipped geometry" {
     };
 
     for ([_]DisplayEffect{ .lcd, .scanlines }) |mode| {
-        apply(mode, &fallback_frame, &fallback_history, base_geometry, true, true);
-        apply(mode, &lookup_frame, &lookup_history, lookup_geometry, true, true);
+        apply(mode, &fallback_frame, base_geometry);
+        apply(mode, &lookup_frame, lookup_geometry);
         try std.testing.expectEqualSlices(u8, &fallback_frame, &lookup_frame);
-        try std.testing.expectEqualSlices(u8, &fallback_history, &lookup_history);
     }
 }
