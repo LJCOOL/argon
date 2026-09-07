@@ -97,6 +97,8 @@ pub const ScaleState = struct {
     last_src_h: u32 = 0,
     /// Reports whether scale geometry is valid.
     scale_ready: bool = false,
+    /// Reports whether phase lookup tables match the current scale geometry.
+    phase_luts_ready: bool = false,
     /// Stores unscaled source width in pixels.
     base_w: u32 = 0,
     /// Stores unscaled source height in pixels.
@@ -107,6 +109,10 @@ pub const ScaleState = struct {
 pub const DisplayEffectState = struct {
     /// Owns the previous response frame without initialization overhead.
     response_history: [BUF_SIZE]u8 align(64) = undefined,
+    /// Maps destination columns to LCD phase values.
+    col_phase_lut: [device.config.screen_width]u8 = undefined,
+    /// Maps destination rows to scanline phase values.
+    row_phase_lut: [device.config.screen_height]u8 = undefined,
     /// Reports whether response history contains a usable previous frame.
     history_valid: bool = false,
     /// Stores the selected display effect.
@@ -175,6 +181,7 @@ test "reset clears display effect history and retained preview identity" {
     const old_x_off = effect.x_off;
     const old_y_off = effect.y_off;
     const old_raw_effect = osd_state.raw_display_effect;
+    const old_phase_luts_ready = scale.phase_luts_ready;
     defer {
         effect.history_valid = old_history_valid;
         effect.active = old_active;
@@ -185,6 +192,7 @@ test "reset clears display effect history and retained preview identity" {
         effect.x_off = old_x_off;
         effect.y_off = old_y_off;
         osd_state.raw_display_effect = old_raw_effect;
+        scale.phase_luts_ready = old_phase_luts_ready;
     }
 
     effect.history_valid = true;
@@ -196,6 +204,7 @@ test "reset clears display effect history and retained preview identity" {
     effect.x_off = 12;
     effect.y_off = 18;
     osd_state.raw_display_effect = .scanlines;
+    scale.phase_luts_ready = true;
 
     resetState();
 
@@ -208,11 +217,13 @@ test "reset clears display effect history and retained preview identity" {
     try std.testing.expectEqual(@as(u32, 0), effect.x_off);
     try std.testing.expectEqual(@as(u32, 0), effect.y_off);
     try std.testing.expectEqual(display_effect.DisplayEffect.off, osd_state.raw_display_effect);
+    try std.testing.expect(!scale.phase_luts_ready);
 }
 
 /// Resets scale, OSD, and screenshot state.
 pub fn resetState() void {
     scale.scale_ready = false;
+    scale.phase_luts_ready = false;
     scale.base_w = 0;
     scale.base_h = 0;
     effect.history_valid = false;

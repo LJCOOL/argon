@@ -691,7 +691,36 @@ fn currentDisplayEffectGeometry() display_effect.Geometry {
         .source_height = scale_state.last_src_h,
         .col_lut = &scale_state.col_lut,
         .row_lut = &scale_state.row_lut,
+        .col_phase_lut = &video_state.effect.col_phase_lut,
+        .row_phase_lut = &video_state.effect.row_phase_lut,
     };
+}
+
+fn refreshDisplayEffectPhaseLuts() void {
+    if (scale_state.phase_luts_ready) return;
+
+    var col: u32 = 0;
+    while (col < scale_state.scale_draw_w) : (col += 1) {
+        const phase = display_effect.sourcePhase(
+            col,
+            scale_state.col_lut[col],
+            scale_state.last_src_w,
+            scale_state.scale_draw_w,
+        );
+        video_state.effect.col_phase_lut[col] = @intCast(phase & 1);
+    }
+
+    var row: u32 = 0;
+    while (row < scale_state.scale_draw_h) : (row += 1) {
+        const phase = display_effect.sourcePhase(
+            row,
+            scale_state.row_lut[row],
+            scale_state.last_src_h,
+            scale_state.scale_draw_h,
+        );
+        video_state.effect.row_phase_lut[row] = @intCast(phase & 1);
+    }
+    scale_state.phase_luts_ready = true;
 }
 
 fn validDisplayEffectGeometry(frame: []u8, geometry: display_effect.Geometry) bool {
@@ -718,6 +747,7 @@ pub fn applyDisplayEffectToFrame(frame: []u8, update_history: bool) void {
     }
 
     const start_ns = nowNs();
+    refreshDisplayEffectPhaseLuts();
     display_effect.apply(active, frame, &video_state.effect.response_history, geometry, video_state.effect.history_valid, update_history);
     effect_ns_total += nowNs() -| start_ns;
     effect_frames += 1;

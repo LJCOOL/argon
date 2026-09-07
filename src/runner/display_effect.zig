@@ -83,6 +83,10 @@ pub const Geometry = struct {
     col_lut: []const u32,
     /// Maps destination rows to source rows.
     row_lut: []const u32,
+    /// Maps destination columns to precomputed source phases.
+    col_phase_lut: []const u8 = &.{},
+    /// Maps destination rows to precomputed source phases.
+    row_phase_lut: []const u8 = &.{},
 };
 
 /// Returns the alternating phase within a source sample at a destination coordinate.
@@ -112,18 +116,18 @@ pub fn apply(
         geometry.source_width == 0 or geometry.source_height == 0 or
         frame.len < required or history.len < required) return;
 
-    var row: u32 = 0;
-    while (row < geometry.draw_height) : (row += 1) {
-        var col: u32 = 0;
-        while (col < geometry.draw_width) : (col += 1) {
-            const physical_x = geometry.frame_width - 1 - (geometry.x_offset + col);
-            const physical_y = geometry.frame_height - 1 - (geometry.y_offset + row);
-            const index = (@as(usize, physical_y) * geometry.frame_width + physical_x) * 4;
-            var b = frame[index + 0];
-            var g = frame[index + 1];
-            var r = frame[index + 2];
+    if (effect == .lcd) {
+        var row: u32 = 0;
+        while (row < geometry.draw_height) : (row += 1) {
+            var col: u32 = 0;
+            while (col < geometry.draw_width) : (col += 1) {
+                const physical_x = geometry.frame_width - 1 - (geometry.x_offset + col);
+                const physical_y = geometry.frame_height - 1 - (geometry.y_offset + row);
+                const index = (@as(usize, physical_y) * geometry.frame_width + physical_x) * 4;
+                var b = frame[index + 0];
+                var g = frame[index + 1];
+                var r = frame[index + 2];
 
-            if (effect == .lcd) {
                 if (history_valid) {
                     b = blendChannel(b, history[index + 0]);
                     g = blendChannel(g, history[index + 1]);
@@ -135,24 +139,40 @@ pub fn apply(
                     history[index + 2] = r;
                     history[index + 3] = 0xff;
                 }
-                const lcd_phase = sourcePhase(col, geometry.col_lut[col], geometry.source_width, geometry.draw_width);
-                if ((lcd_phase & 1) != 0) {
+                const lcd_phase = if (geometry.col_phase_lut.len >= geometry.draw_width)
+                    geometry.col_phase_lut[col]
+                else
+                    @as(u8, @intCast(sourcePhase(col, geometry.col_lut[col], geometry.source_width, geometry.draw_width) & 1));
+                if (lcd_phase != 0) {
                     b = @intCast(@as(u16, b) * LCD_GRID_NUM / LCD_GRID_DEN);
                     g = @intCast(@as(u16, g) * LCD_GRID_NUM / LCD_GRID_DEN);
                     r = @intCast(@as(u16, r) * LCD_GRID_NUM / LCD_GRID_DEN);
                 }
-            } else {
-                const scan_phase = sourcePhase(row, geometry.row_lut[row], geometry.source_height, geometry.draw_height);
-                if ((scan_phase & 1) != 0) {
-                    b = @intCast(@as(u16, b) * SCANLINE_NUM / SCANLINE_DEN);
-                    g = @intCast(@as(u16, g) * SCANLINE_NUM / SCANLINE_DEN);
-                    r = @intCast(@as(u16, r) * SCANLINE_NUM / SCANLINE_DEN);
-                }
+                frame[index + 0] = b;
+                frame[index + 1] = g;
+                frame[index + 2] = r;
+                frame[index + 3] = 0xff;
             }
-            frame[index + 0] = b;
-            frame[index + 1] = g;
-            frame[index + 2] = r;
-            frame[index + 3] = 0xff;
+        }
+    } else {
+        var row: u32 = 0;
+        while (row < geometry.draw_height) : (row += 1) {
+            const scan_phase = if (geometry.row_phase_lut.len >= geometry.draw_height)
+                geometry.row_phase_lut[row]
+            else
+                @as(u8, @intCast(sourcePhase(row, geometry.row_lut[row], geometry.source_height, geometry.draw_height) & 1));
+            var col: u32 = 0;
+            while (col < geometry.draw_width) : (col += 1) {
+                const physical_x = geometry.frame_width - 1 - (geometry.x_offset + col);
+                const physical_y = geometry.frame_height - 1 - (geometry.y_offset + row);
+                const index = (@as(usize, physical_y) * geometry.frame_width + physical_x) * 4;
+                if (scan_phase != 0) {
+                    frame[index + 0] = @intCast(@as(u16, frame[index + 0]) * SCANLINE_NUM / SCANLINE_DEN);
+                    frame[index + 1] = @intCast(@as(u16, frame[index + 1]) * SCANLINE_NUM / SCANLINE_DEN);
+                    frame[index + 2] = @intCast(@as(u16, frame[index + 2]) * SCANLINE_NUM / SCANLINE_DEN);
+                }
+                frame[index + 3] = 0xff;
+            }
         }
     }
 }
@@ -444,4 +464,90 @@ test "preview application does not advance response history" {
         .col_lut = &lut, .row_lut = &lut,
     }, true, false);
     try std.testing.expectEqualSlices(u8, &before, &history);
+}
+
+test "geometry exposes precomputed display-effect phase lookup tables" {
+    try std.testing.expect(@hasField(Geometry, "col_phase_lut"));
+    try std.testing.expect(@hasField(Geometry, "row_phase_lut"));
+}
+
+test "LCD uses supplied column phases instead of recomputing them per pixel" {
+    var frame = [_]u8{100} ** (4 * 4 * 4);
+    var history = [_]u8{0} ** (4 * 4 * 4);
+    const cols = [_]u32{ 0, 0 };
+    const rows = [_]u32{0};
+    const col_phases = [_]u8{ 0, 1 };
+    const row_phases = [_]u8{0};
+    apply(.lcd, &frame, &history, .{
+        .frame_width = 4,
+        .frame_height = 4,
+        .x_offset = 0,
+        .y_offset = 0,
+        .draw_width = 2,
+        .draw_height = 1,
+        .source_width = 2,
+        .source_height = 1,
+        .col_lut = &cols,
+        .row_lut = &rows,
+        .col_phase_lut = &col_phases,
+        .row_phase_lut = &row_phases,
+    }, false, false);
+
+    const first_pixel = (3 * 4 + 3) * 4;
+    const second_pixel = (3 * 4 + 2) * 4;
+    try std.testing.expectEqual(@as(u8, 100), frame[first_pixel]);
+    try std.testing.expectEqual(@as(u8, 87), frame[second_pixel]);
+}
+
+test "precomputed phases preserve fallback output for scaled clipped geometry" {
+    var fallback_frame = [_]u8{0} ** (8 * 8 * 4);
+    var lookup_frame = [_]u8{0} ** (8 * 8 * 4);
+    var fallback_history = [_]u8{0} ** (8 * 8 * 4);
+    var lookup_history = [_]u8{0} ** (8 * 8 * 4);
+    for (&fallback_frame, 0..) |*value, index| {
+        value.* = @intCast((index * 37 + 11) & 0xff);
+    }
+    lookup_frame = fallback_frame;
+    for (&fallback_history, 0..) |*value, index| {
+        value.* = @intCast((index * 19 + 7) & 0xff);
+    }
+    lookup_history = fallback_history;
+
+    const cols = [_]u32{ 0, 0, 1, 1 };
+    const rows = [_]u32{ 0, 0, 1, 1 };
+    const col_phases = [_]u8{ 0, 1, 0, 1 };
+    const row_phases = [_]u8{ 0, 1, 0, 1 };
+    const base_geometry: Geometry = .{
+        .frame_width = 8,
+        .frame_height = 8,
+        .x_offset = 2,
+        .y_offset = 1,
+        .draw_width = 4,
+        .draw_height = 4,
+        .source_width = 2,
+        .source_height = 2,
+        .col_lut = &cols,
+        .row_lut = &rows,
+    };
+    const lookup_geometry: Geometry = .{
+        .frame_width = 8,
+        .frame_height = 8,
+        .x_offset = 2,
+        .y_offset = 1,
+        .draw_width = 4,
+        .draw_height = 4,
+        .source_width = 2,
+        .source_height = 2,
+        .col_lut = &cols,
+        .row_lut = &rows,
+        .col_phase_lut = &col_phases,
+        .row_phase_lut = &row_phases,
+    };
+
+    for ([_]DisplayEffect{ .lcd, .scanlines }) |mode| {
+        apply(mode, &fallback_frame, &fallback_history, base_geometry, true, true);
+        apply(mode, &lookup_frame, &lookup_history, lookup_geometry, true, true);
+        try std.testing.expectEqualSlices(u8, &fallback_frame, &lookup_frame);
+        try std.testing.expectEqualSlices(u8, &fallback_history, &lookup_history);
+    }
 }
