@@ -548,6 +548,58 @@ test "settings card places cancel left of apply" {
     try std.testing.expect(!hasSettingsPixelColor(ui.argbFromU32(accent), 0, 180, footer_y, SETTINGS_CARD_TILE_H));
 }
 
+test "settings card renders cancel hint filled" {
+    const old_focus = settings_focus;
+    const old_scale = settings_scale_mode;
+    const old_effect = settings_display_effect;
+    const old_label = settings_overlay_label;
+    const old_ready = settings_card_tile_ready;
+    defer {
+        settings_focus = old_focus;
+        settings_scale_mode = old_scale;
+        settings_display_effect = old_effect;
+        settings_overlay_label = old_label;
+        settings_card_tile_ready = old_ready;
+    }
+
+    const bg = 0xff101010;
+    const fg = 0xfff0f0f0;
+    const accent = 0xffe94560;
+    settings_focus = .effect;
+    settings_scale_mode = .fit;
+    settings_display_effect = .off;
+    settings_overlay_label = "None";
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
+
+    const atl = atlas.getAtlas(.regular, 28.0);
+    const circle_r: f64 = 16.0;
+    const circle_d: f64 = 32.0;
+    const circle_gap: f64 = 6.0;
+    const desc_gap: f64 = 18.0;
+    const margin_r: f64 = 12.0;
+    const cancel_w = atlas.measureText(atl, "Cancel");
+    const apply_w = atlas.measureText(atl, "Apply");
+    const group_b_w = circle_d + circle_gap + cancel_w;
+    const group_a_w = circle_d + circle_gap + apply_w;
+    const hints_total_w = group_a_w + desc_gap + group_b_w;
+    const hints_x_start = @as(f64, @floatFromInt(SETTINGS_CARD_TILE_W)) - margin_r - hints_total_w;
+    const cancel_center_x: usize = @intFromFloat(hints_x_start + circle_r);
+    const cancel_center_y: usize = @intFromFloat(SETTINGS_FOOTER_BASELINE + 18.0);
+
+    var foreground_pixels: usize = 0;
+    for (0..33) |y_offset| {
+        for (0..33) |x_offset| {
+            const dx = @as(i32, @intCast(x_offset)) - 16;
+            const dy = @as(i32, @intCast(y_offset)) - 16;
+            if (dx * dx + dy * dy > 16 * 16) continue;
+            const x = cancel_center_x + x_offset - 16;
+            const y = cancel_center_y + y_offset - 16;
+            if (std.meta.eql(settings_card_tile[y * SETTINGS_CARD_TILE_W + x], ui.argbFromU32(fg))) foreground_pixels += 1;
+        }
+    }
+    try std.testing.expect(foreground_pixels > 500);
+}
+
 test "settings card opens focused on scaling" {
     const old_focus = settings_focus;
     const old_ready = settings_card_tile_ready;
@@ -1298,7 +1350,7 @@ pub fn renderCardTile(
 
             const b_cx = hints_x_start + circle_r;
             const b_cy = SETTINGS_FOOTER_BASELINE + 18.0;
-            widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, "B", "Cancel", .circle, .outlined, .tile, 14.0, 0.0, fg, bg) catch {};
+            widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, "B", "Cancel", .circle, .filled, .tile, 14.0, 0.0, fg, bg) catch {};
 
             const a_cx = hints_x_start + group_b_w + desc_gap + circle_r;
             const a_cy = SETTINGS_FOOTER_BASELINE + 18.0;

@@ -1079,6 +1079,11 @@ pub fn build(b: *std.Build) void {
             .{ .name = "ui", .module = host_ui_mod },
         },
     });
+    const footer_tests = b.addTest(.{ .root_module = host_footer_mod });
+    const run_footer_tests = b.addRunArtifact(footer_tests);
+    test_step.dependOn(&run_footer_tests.step);
+    const footer_tests_step = b.step("footer-tests", "Run launcher footer tests");
+    footer_tests_step.dependOn(&run_footer_tests.step);
     const host_render_frame_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/render_frame.zig"),
         .target = b.graph.host,

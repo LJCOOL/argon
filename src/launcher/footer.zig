@@ -46,6 +46,43 @@ test "footer primary controls use accent and contrast text" {
     try std.testing.expectEqual(theme.background, footerButtonTextColour(theme, false));
 }
 
+test "secondary footer hints render filled controls" {
+    const theme: theme_mod.Theme = .{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
+    var pixels: [752 * 560]z2d.pixel.ARGB = undefined;
+    @memset(&pixels, ui.argbFromU32(theme.background));
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 752, .height = 560 } };
+    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer ctx.deinit();
+
+    const hints = getFooterHints(.console_list, true);
+    const atl = atlas.getAtlas(.regular, FONT_SIZE);
+    var total_w: f64 = 0.0;
+    var i: usize = hints.len;
+    while (i > 0) {
+        i -= 1;
+        total_w += CIRCLE_D + CIRCLE_GAP + @as(f64, atlas.measureText(atl, hints[i].description)) + DESC_GAP;
+    }
+    const first_hint_x = @as(f64, @floatFromInt(device.config.screen_width)) - MARGIN_R - total_w;
+    const secondary_center_x: usize = @intFromFloat(first_hint_x + CIRCLE_R + CIRCLE_ADJ);
+    const secondary_center_y: usize = @intFromFloat(@as(f64, @floatFromInt(device.config.screen_height - FOOTER_HEIGHT)) + @as(f64, @floatFromInt(FOOTER_HEIGHT)) / 2.0);
+    const packed_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels));
+
+    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true);
+
+    var foreground_pixels: usize = 0;
+    for (0..33) |y_offset| {
+        for (0..33) |x_offset| {
+            const dx = @as(i32, @intCast(x_offset)) - 16;
+            const dy = @as(i32, @intCast(y_offset)) - 16;
+            if (dx * dx + dy * dy > 16 * 16) continue;
+            const x = secondary_center_x + x_offset - 16;
+            const y = secondary_center_y + y_offset - 16;
+            if (std.meta.eql(pixels[y * 752 + x], ui.argbFromU32(theme.foreground))) foreground_pixels += 1;
+        }
+    }
+    try std.testing.expect(foreground_pixels > 500);
+}
+
 /// Identifies the screen whose controls are shown.
 pub const ScreenKind = enum {
     console_list,
@@ -153,13 +190,13 @@ pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: S
         const label_color = footerButtonTextColour(theme, hint.primary);
 
         if (hint.shape == .circle) {
-            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .circle, if (hint.primary) .filled else .outlined, .launcher, 14.0, 0.0, button_color, label_color);
+            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .circle, .filled, .launcher, 14.0, 0.0, button_color, label_color);
 
             x += CIRCLE_D + CIRCLE_GAP + desc_w + DESC_GAP;
         } else {
             const label_w = @as(f64, atlas.measureText(atl, hint.label));
             const rr_w: f64 = label_w + RR_PAD;
-            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .rounded_rect, .outlined, .launcher, RR_PAD, 4.0, button_color, label_color);
+            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .rounded_rect, .filled, .launcher, RR_PAD, 4.0, button_color, label_color);
 
             x += rr_w + RR_GAP + desc_w + DESC_GAP;
         }
