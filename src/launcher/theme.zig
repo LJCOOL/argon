@@ -156,6 +156,27 @@ test "bundled themes provide distinct accent colours" {
     }
 }
 
+test "bundled Argon themes use spectral violet accents" {
+    const content = try std.Io.Dir.cwd().readFileAlloc(
+        std.testing.io,
+        "src/shared/assets/themes.toml",
+        std.testing.allocator,
+        std.Io.Limit.limited(4096),
+    );
+    defer std.testing.allocator.free(content);
+    const themes = try platform.parseThemesArray(std.testing.allocator, content);
+    defer platform.freeThemes(std.testing.allocator, themes);
+
+    var argon_theme_count: usize = 0;
+    for (themes) |theme| {
+        if (!std.mem.eql(u8, theme.name, "Argon Dark") and
+            !std.mem.eql(u8, theme.name, "Argon Light")) continue;
+        argon_theme_count += 1;
+        try std.testing.expectEqual(@as(u32, 0xff8f00ff), theme.accent);
+    }
+    try std.testing.expectEqual(@as(usize, 2), argon_theme_count);
+}
+
 test "parseThemesArray entry missing background" {
     const allocator = std.testing.allocator;
     const content =
