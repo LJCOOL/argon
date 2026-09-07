@@ -56,7 +56,7 @@ pub const FramebufferState = struct {
     /// Stores the OSD background color.
     g_osd_bg: u32 = 0xff12101a,
     /// Stores the OSD foreground color.
-    g_osd_fg: u32 = 0xffc9d8ff,
+    g_osd_fg: u32 = 0xffc5a8ff,
     /// Stores the OSD accent color.
     g_osd_accent: u32 = 0xffe14b58,
 };

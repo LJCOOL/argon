@@ -72,8 +72,8 @@ pub fn resolveTheme(io: std.Io, allocator: std.mem.Allocator) Theme {
 test "parseTheme defaults on empty content" {
     const result = platform.parseTheme("");
     try std.testing.expectEqual(@as(u32, 0xff12101a), result.background);
-    try std.testing.expectEqual(@as(u32, 0xffc9d8ff), result.foreground);
-    try std.testing.expectEqual(@as(u32, 0xffc9d8ff), result.accent);
+    try std.testing.expectEqual(@as(u32, 0xffc5a8ff), result.foreground);
+    try std.testing.expectEqual(@as(u32, 0xffc5a8ff), result.accent);
 }
 
 test "parseSettings returns null on empty content" {
@@ -156,7 +156,7 @@ test "bundled Argon themes use spectrum-separated palette roles" {
         if (std.mem.eql(u8, theme.name, "Argon Dark")) {
             argon_theme_count += 1;
             try std.testing.expectEqual(@as(u32, 0xff12101a), theme.background);
-            try std.testing.expectEqual(@as(u32, 0xffc9d8ff), theme.foreground);
+            try std.testing.expectEqual(@as(u32, 0xffc5a8ff), theme.foreground);
             try std.testing.expectEqual(@as(u32, 0xffe14b58), theme.accent);
         } else if (std.mem.eql(u8, theme.name, "Argon Light")) {
             argon_theme_count += 1;
@@ -249,8 +249,8 @@ test "parseThemesArray entry missing background" {
 test "parseTheme defaults via platform module" {
     const result = platform.parseTheme("");
     try std.testing.expectEqual(@as(u32, 0xff12101a), result.background);
-    try std.testing.expectEqual(@as(u32, 0xffc9d8ff), result.foreground);
-    try std.testing.expectEqual(@as(u32, 0xffc9d8ff), result.accent);
+    try std.testing.expectEqual(@as(u32, 0xffc5a8ff), result.foreground);
+    try std.testing.expectEqual(@as(u32, 0xffc5a8ff), result.accent);
 }
 
 test "parseTheme parses background via platform module" {
@@ -347,7 +347,7 @@ test "resolveTheme chain: empty array returns struct defaults" {
 
     const m = resolveByName(theme_name, &.{});
     try std.testing.expectEqual(@as(u32, 0xff12101a), m.theme.background);
-    try std.testing.expectEqual(@as(u32, 0xffc9d8ff), m.theme.foreground);
+    try std.testing.expectEqual(@as(u32, 0xffc5a8ff), m.theme.foreground);
     try std.testing.expectEqual(@as(u32, 0xffe14b58), m.theme.accent);
     try std.testing.expectEqual(@as(usize, 0), m.index);
 }
@@ -395,13 +395,13 @@ test "resolveByName: no Argon Dark entry falls back to themes[0] (link 3)" {
 test "resolveByName: empty array returns struct defaults and index 0 (link 4)" {
     const m_null = resolveByName(null, &.{});
     try std.testing.expectEqual(@as(u32, 0xff12101a), m_null.theme.background);
-    try std.testing.expectEqual(@as(u32, 0xffc9d8ff), m_null.theme.foreground);
+    try std.testing.expectEqual(@as(u32, 0xffc5a8ff), m_null.theme.foreground);
     try std.testing.expectEqual(@as(u32, 0xffe14b58), m_null.theme.accent);
     try std.testing.expectEqual(@as(usize, 0), m_null.index);
 
     const m_unknown = resolveByName("anything", &.{});
     try std.testing.expectEqual(@as(u32, 0xff12101a), m_unknown.theme.background);
-    try std.testing.expectEqual(@as(u32, 0xffc9d8ff), m_unknown.theme.foreground);
+    try std.testing.expectEqual(@as(u32, 0xffc5a8ff), m_unknown.theme.foreground);
     try std.testing.expectEqual(@as(u32, 0xffe14b58), m_unknown.theme.accent);
     try std.testing.expectEqual(@as(usize, 0), m_unknown.index);
 }

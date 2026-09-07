@@ -18,7 +18,7 @@ var overlay_count: u32 = 0;
 var previous_buttons: u32 = 0;
 var system_tag: []const u8 = undefined;
 var theme_background: u32 = 0xff12101a;
-var theme_foreground: u32 = 0xffc9d8ff;
+var theme_foreground: u32 = 0xffc5a8ff;
 var theme_accent: u32 = 0xffe14b58;
 
 fn monotonicNs() u64 {
