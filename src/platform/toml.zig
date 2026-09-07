@@ -10,9 +10,9 @@ pub const ThemeResult = struct {
     /// Stores the background ARGB color.
     background: u32 = 0xff12101a,
     /// Stores the foreground ARGB color.
-    foreground: u32 = 0xff9d7fe8,
+    foreground: u32 = 0xffc9d8ff,
     /// Stores the accent ARGB color.
-    accent: u32 = 0xff9d7fe8,
+    accent: u32 = 0xffe14b58,
 };
 
 /// Stores allocated system values.
@@ -660,8 +660,8 @@ test "parse no core_options section yields empty slice" {
 test "parseTheme defaults" {
     const result = parseTheme("");
     try std.testing.expectEqual(@as(u32, 0xff12101a), result.background);
-    try std.testing.expectEqual(@as(u32, 0xff9d7fe8), result.foreground);
-    try expectThemeAccent(result, 0xff9d7fe8);
+    try std.testing.expectEqual(@as(u32, 0xffc9d8ff), result.foreground);
+    try expectThemeAccent(result, 0xffc9d8ff);
 }
 
 fn expectThemeAccent(result: anytype, expected: u32) !void {
@@ -695,8 +695,8 @@ test "parseTheme falls back to final foreground regardless of field order" {
 
 test "parseTheme invalid foreground leaves accent at default foreground" {
     const result = parseTheme("foreground = \"invalid\"\naccent = \"invalid\"");
-    try std.testing.expectEqual(@as(u32, 0xff9d7fe8), result.foreground);
-    try expectThemeAccent(result, 0xff9d7fe8);
+    try std.testing.expectEqual(@as(u32, 0xffc9d8ff), result.foreground);
+    try expectThemeAccent(result, 0xffc9d8ff);
 }
 
 test "parseTheme parses background" {
