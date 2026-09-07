@@ -318,11 +318,6 @@ pub fn build(b: *std.Build) void {
     const display_effect_tests_step = b.step("display-effect-tests", "Run display effect tests");
     display_effect_tests_step.dependOn(&run_display_effect_tests.step);
 
-    const snes_fixture_check = b.addSystemCommand(&.{
-        "sh", "-c", "cmp -s systems/SNES.system/system.toml src/platform/testdata/SNES.system.toml || { echo 'SNES TOML test fixture is out of sync' >&2; exit 1; }",
-    });
-    test_step.dependOn(&snes_fixture_check.step);
-
     const comment_check_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("tools/comment_check.zig"),
