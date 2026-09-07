@@ -139,6 +139,23 @@ test "parseThemesArray multiple entries" {
     try std.testing.expectEqual(@as(u32, 0xff5a3fa0), themes[1].accent);
 }
 
+test "bundled themes provide distinct accent colours" {
+    const content = try std.Io.Dir.cwd().readFileAlloc(
+        std.testing.io,
+        "src/shared/assets/themes.toml",
+        std.testing.allocator,
+        std.Io.Limit.limited(4096),
+    );
+    defer std.testing.allocator.free(content);
+    const themes = try platform.parseThemesArray(std.testing.allocator, content);
+    defer platform.freeThemes(std.testing.allocator, themes);
+
+    try std.testing.expect(themes.len > 0);
+    for (themes) |theme| {
+        try std.testing.expect(theme.accent != theme.foreground);
+    }
+}
+
 test "parseThemesArray entry missing background" {
     const allocator = std.testing.allocator;
     const content =
