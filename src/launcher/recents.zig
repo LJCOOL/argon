@@ -384,10 +384,10 @@ test "recents: buildRecentsList caps at MAX_RECENTS = 20 (D-07)" {
     defer std.testing.allocator.free(recents_path);
     var content: std.ArrayList(u8) = .empty;
     defer content.deinit(std.testing.allocator);
-    var line_buf: [128]u8 = undefined;
     var i: usize = 0;
     while (i < 25) : (i += 1) {
-        const line = try std.fmt.bufPrint(&line_buf, "GB\t{s}/BundleDir/f{d}.m3u\n", .{ abs, i });
+        const line = try std.fmt.allocPrint(std.testing.allocator, "GB\t{s}/BundleDir/f{d}.m3u\n", .{ abs, i });
+        defer std.testing.allocator.free(line);
         try content.appendSlice(std.testing.allocator, line);
     }
     try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "recents", .data = content.items });
@@ -427,10 +427,10 @@ test "recents: recordRecent applies no cap — 25 entries stay 26 (D-07, Pitfall
     defer std.testing.allocator.free(recents_path);
     var content: std.ArrayList(u8) = .empty;
     defer content.deinit(std.testing.allocator);
-    var line_buf: [128]u8 = undefined;
     var i: usize = 0;
     while (i < 25) : (i += 1) {
-        const line = try std.fmt.bufPrint(&line_buf, "GB\t{s}/f{d}.gb\n", .{ abs, i });
+        const line = try std.fmt.allocPrint(std.testing.allocator, "GB\t{s}/f{d}.gb\n", .{ abs, i });
+        defer std.testing.allocator.free(line);
         try content.appendSlice(std.testing.allocator, line);
     }
     try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "recents", .data = content.items });

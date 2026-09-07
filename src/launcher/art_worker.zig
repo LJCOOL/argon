@@ -611,7 +611,10 @@ fn writeSsRawFixture(tmp: *std.testing.TmpDir, sub_dir: []const u8, slot_number:
         data[i + 1] = hi;
     }
     var name_buf: [128]u8 = undefined;
-    const name = try std.fmt.bufPrint(&name_buf, "{s}/manual_{d:0>2}.screenshot.raw", .{ sub_dir, slot_number });
+    const name = if (slot_number == 0)
+        try std.fmt.bufPrint(&name_buf, "{s}/restore.screenshot.raw", .{sub_dir})
+    else
+        try std.fmt.bufPrint(&name_buf, "{s}/manual_{d:0>2}.screenshot.raw", .{ sub_dir, slot_number });
     try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = name, .data = data });
 }
 
@@ -1071,6 +1074,28 @@ test "screenshot arm: seed decodes the full window and flips" {
     try testing.expect(front.getPixels(1) != null);
     try testing.expect(front.getPixels(2) != null);
     try testing.expectEqual(@as(u8, 1), worker.ss_newest_ready.load(.acquire));
+}
+
+test "screenshot arm: Restore uses the restore screenshot path" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeSsRawFixture(&tmp, "GBA/GameC", 0, 0x001F);
+    const root = try tmpDirRoot(&tmp);
+    defer std.testing.allocator.free(root);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    worker.ss_win0.root_path = root;
+    worker.ss_win1.root_path = root;
+
+    const slots = [_]TestSlot{.{ .slot_index = 0, .slot_number = 0, .is_occupied = true }};
+    worker.post(makeSsRequest("GBA", "GameC", 0, &slots, 0));
+    processPosted(&worker);
+
+    try testing.expectEqual(@as(u32, 1), ssDecodes(&worker));
+    const pixels = worker.screenshotFrontWindow().getPixels(0) orelse return error.TestUnexpectedResult;
+    try testing.expectEqualSlices(u8, &blue_bgra, pixels[0..4]);
 }
 
 test "screenshot arm: single-step slide decodes exactly one new slot" {

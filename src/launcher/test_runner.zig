@@ -1,6 +1,9 @@
 //! Provides scripted runner seams for tests.
 const std = @import("std");
 
+/// Matches the production Restore bitmap position.
+pub const restore_slot_bit: u7 = 99;
+
 /// Supplies the canned manual-slot bitmap.
 pub var canned_slots_bitmap: u128 = 0;
 

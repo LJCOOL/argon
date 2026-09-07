@@ -766,6 +766,7 @@ test "rom_browse: KEY_Y emits Launch with autoload false" {
         .is_recents = false,
     } };
     test_game_launch.next_banner = null;
+    test_game_launch.restore_save_calls = 0;
 
     var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y), &bg_pixels_buf) orelse return error.ExpectedIntent;
@@ -774,6 +775,7 @@ test "rom_browse: KEY_Y emits Launch with autoload false" {
     try testing.expectEqual(@as(bool, false), intent.launch.autoload);
     try testing.expectEqual(&ctx.screen.rom_browse.roms[0], intent.launch.entry);
     try testing.expect(ctx.banner_msg == null);
+    try testing.expectEqual(@as(usize, 1), test_game_launch.restore_save_calls);
 }
 
 test "rom_browse: KEY_A with M3U failure sets banner, emits no Launch" {
@@ -837,7 +839,7 @@ test "rom_browse: KEY_B restores console_list" {
     defer browse.freeConsoleList(allocator, consoles);
 }
 
-test "rom_browse: KEY_X enumerates manual slots" {
+test "rom_browse: KEY_X adds Restore before manual slots" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -853,7 +855,7 @@ test "rom_browse: KEY_X enumerates manual slots" {
         .scroll = 0,
         .is_recents = false,
     } };
-    test_runner.canned_slots_bitmap = 0b101;
+    test_runner.canned_slots_bitmap = (@as(u128, 1) << 99) | 0b101;
     test_runner.last_save_result = true;
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_X), undefined) orelse return error.ExpectedIntent;
@@ -861,10 +863,12 @@ test "rom_browse: KEY_X enumerates manual slots" {
     try testing.expect(intent == .navigate);
     try testing.expect(intent.navigate == .save_browser);
     const slots = intent.navigate.save_browser.slots;
-    try testing.expectEqual(@as(usize, 10), slots.len);
+    try testing.expectEqual(@as(usize, 11), slots.len);
+    try testing.expectEqual(@as(u8, 0), slots[0].slot_number);
     try testing.expect(slots[0].is_occupied);
-    try testing.expect(!slots[1].is_occupied);
-    try testing.expect(slots[2].is_occupied);
+    try testing.expect(slots[1].is_occupied);
+    try testing.expect(!slots[2].is_occupied);
+    try testing.expect(slots[3].is_occupied);
     try testing.expectEqual(@as(usize, 0), intent.navigate.save_browser.selected_slot);
 
     defer {
@@ -1337,6 +1341,7 @@ test "save_browser: KEY_Y emits Launch with manual-load decision" {
         .slots = slots,
     } };
     test_game_launch.next_banner = null;
+    test_game_launch.restore_save_calls = 0;
 
     var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y), &bg_pixels_buf) orelse return error.ExpectedIntent;
@@ -1347,8 +1352,120 @@ test "save_browser: KEY_Y emits Launch with manual-load decision" {
     try testing.expectEqual(&ctx.screen.rom_browse.roms[0], intent.launch.entry);
     try testing.expect(ctx.screen == .rom_browse);
     try testing.expect(ctx.banner_msg == null);
+    try testing.expectEqual(@as(usize, 1), test_game_launch.restore_save_calls);
 
     defer browse.freeRomList(allocator, ctx.screen.rom_browse.roms);
+}
+
+test "save_browser: KEY_Y loads Restore without replacing it" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
+    const slots = try allocator.alloc(screen_mod.SlotEntry, 1);
+    slots[0] = .{ .slot_number = 0, .is_occupied = true, .is_restore = true };
+    ctx.screen = .{ .save_browser = .{
+        .caller = .{
+            .screen = .rom_browse,
+            .consoles = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = roms,
+            .current_pos = 0.0,
+            .target_pos = 0.0,
+            .animating = false,
+        },
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = slots,
+    } };
+    test_game_launch.next_banner = null;
+    test_game_launch.restore_save_calls = 0;
+    test_game_launch.last_manual_load_is_restore = false;
+
+    var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y), &bg_pixels_buf) orelse return error.ExpectedIntent;
+
+    try testing.expect(intent == .launch);
+    try testing.expectEqual(@as(usize, 0), test_game_launch.restore_save_calls);
+    try testing.expect(test_game_launch.last_manual_load_is_restore);
+
+    defer browse.freeRomList(allocator, ctx.screen.rom_browse.roms);
+}
+
+test "save_browser: KEY_A does not save into Restore" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
+    const slots = try allocator.alloc(screen_mod.SlotEntry, 1);
+    slots[0] = .{ .slot_number = 0, .is_occupied = false, .is_restore = true };
+    ctx.screen = .{ .save_browser = .{
+        .caller = .{
+            .screen = .rom_browse,
+            .consoles = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = roms,
+            .current_pos = 0.0,
+            .target_pos = 0.0,
+            .animating = false,
+        },
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = slots,
+    } };
+    test_runner.last_save_result = true;
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined);
+
+    try testing.expect(!ctx.screen.save_browser.slots[0].is_occupied);
+
+    defer allocator.free(slots);
+    defer browse.freeRomList(allocator, ctx.screen.save_browser.caller.roms);
+}
+
+test "save_browser: KEY_X does not delete Restore" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
+    const slots = try allocator.alloc(screen_mod.SlotEntry, 1);
+    slots[0] = .{ .slot_number = 0, .is_occupied = true, .is_restore = true };
+    ctx.screen = .{ .save_browser = .{
+        .caller = .{
+            .screen = .rom_browse,
+            .consoles = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = roms,
+            .current_pos = 0.0,
+            .target_pos = 0.0,
+            .animating = false,
+        },
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = slots,
+    } };
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_X), undefined);
+
+    try testing.expect(ctx.screen.save_browser.slots[0].is_occupied);
+
+    defer allocator.free(slots);
+    defer browse.freeRomList(allocator, ctx.screen.save_browser.caller.roms);
 }
 
 test "save_browser: KEY_Y M3U failure sets banner, stays in save_browser" {

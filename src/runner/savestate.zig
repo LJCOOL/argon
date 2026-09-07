@@ -15,8 +15,14 @@ pub const manual_screenshot_suffix: []const u8 = ".screenshot.raw";
 pub const manual_slot_fmt: []const u8 = "manual_{d:0>2}.state";
 /// Formats manual screenshot filenames.
 pub const manual_ss_fmt: []const u8 = "manual_{d:0>2}.screenshot.raw";
+/// Names the automatically maintained restore state.
+pub const restore_state_filename: []const u8 = "restore.state";
+/// Names the automatically maintained restore screenshot.
+pub const restore_screenshot_filename: []const u8 = "restore.screenshot.raw";
 /// Limits manual slots to ninety-nine.
 pub const max_slots: u8 = 99;
+/// Reserves the bitmap bit immediately after the manual slots for Restore.
+pub const restore_slot_bit: u7 = @intCast(max_slots);
 
 /// Parses valid one-based manual slot names.
 pub fn parseSlotFilename(filename: []const u8) ?u8 {
@@ -38,6 +44,29 @@ fn writeAll(fd: i32, buf: []const u8) bool {
         written += @intCast(n);
     }
     return true;
+}
+
+fn fileSize(fd: i32) ?u64 {
+    if (comptime @bitSizeOf(usize) == 32) {
+        var size: u64 = 0;
+        const end_raw = linux.llseek(fd, 0, &size, 2);
+        const end: isize = @bitCast(end_raw);
+        if (end < 0) return null;
+
+        const reset_raw = linux.llseek(fd, 0, null, 0);
+        const reset: isize = @bitCast(reset_raw);
+        if (reset < 0) return null;
+        return size;
+    } else {
+        const end_raw = linux.lseek(fd, 0, 2);
+        const end: isize = @bitCast(end_raw);
+        if (end < 0) return null;
+
+        const reset_raw = linux.lseek(fd, 0, 0);
+        const reset: isize = @bitCast(reset_raw);
+        if (reset < 0) return null;
+        return @intCast(end);
+    }
 }
 
 /// Serializes state and optionally writes.
@@ -90,9 +119,7 @@ pub fn load(
     const fd: i32 = @intCast(fd_raw);
     defer _ = linux.close(fd);
 
-    var file_size_u64: u64 = 0;
-    _ = linux.llseek(fd, 0, &file_size_u64, 2);
-    _ = linux.llseek(fd, 0, null, 0);
+    const file_size_u64 = fileSize(fd) orelse return false;
     if (file_size_u64 == 0 or file_size_u64 > 16 * 1024 * 1024) return false;
     const file_size: usize = @intCast(file_size_u64);
     if (file_size == 0 or file_size > 16 * 1024 * 1024) return false;
@@ -141,9 +168,7 @@ pub fn loadSram(
     const fd: i32 = @intCast(fd_raw);
     defer _ = linux.close(fd);
 
-    var file_size_u64: u64 = 0;
-    _ = linux.llseek(fd, 0, &file_size_u64, 2);
-    _ = linux.llseek(fd, 0, null, 0);
+    const file_size_u64 = fileSize(fd) orelse return;
     if (file_size_u64 == 0) return;
 
     const read_size: usize = @intCast(@min(file_size_u64, sram_size));
@@ -184,7 +209,7 @@ pub fn writeSram(
     _ = linux.syscall1(.fsync, @intCast(fd));
 }
 
-/// Scans and returns manual-slot occupancy bits.
+/// Scans and returns manual-slot and Restore occupancy bits.
 pub fn enumerateManualSlots(slot_dir_path: [:0]const u8) u128 {
     const fd_raw = linux.open(slot_dir_path.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
     const fd_i: isize = @bitCast(fd_raw);
@@ -214,6 +239,8 @@ pub fn enumerateManualSlots(slot_dir_path: [:0]const u8) u128 {
                     const bit_idx: u7 = @intCast(slot_num - 1);
                     bitmap |= @as(u128, 1) << @intCast(bit_idx);
                 }
+            } else if (std.mem.eql(u8, name, restore_state_filename)) {
+                bitmap |= @as(u128, 1) << restore_slot_bit;
             }
             offset += reclen;
         }
@@ -233,14 +260,18 @@ pub fn copyToManualSlot(
 
     var state_buf: [512]u8 = undefined;
     var ss_buf: [512]u8 = undefined;
-    const state_dest = std.fmt.bufPrintZ(&state_buf, "{s}manual_{d:0>2}.state", .{ slot_dir_path, slot_num }) catch return false;
-    const ss_dest = std.fmt.bufPrintZ(&ss_buf, "{s}manual_{d:0>2}.screenshot.raw", .{ slot_dir_path, slot_num }) catch return false;
+    const state_dest = if (slot_num == 0)
+        std.fmt.bufPrintZ(&state_buf, "{s}{s}", .{ slot_dir_path, restore_state_filename }) catch return false
+    else
+        std.fmt.bufPrintZ(&state_buf, "{s}manual_{d:0>2}.state", .{ slot_dir_path, slot_num }) catch return false;
+    const ss_dest = if (slot_num == 0)
+        std.fmt.bufPrintZ(&ss_buf, "{s}{s}", .{ slot_dir_path, restore_screenshot_filename }) catch return false
+    else
+        std.fmt.bufPrintZ(&ss_buf, "{s}manual_{d:0>2}.screenshot.raw", .{ slot_dir_path, slot_num }) catch return false;
 
     const copyFile = struct {
         fn copy(fd_src: i32, fd_dst: i32, copy_alloc: std.mem.Allocator) bool {
-            var file_size_u64: u64 = 0;
-            _ = linux.llseek(fd_src, 0, &file_size_u64, 2);
-            _ = linux.llseek(fd_src, 0, null, 0);
+            const file_size_u64 = fileSize(fd_src) orelse return false;
             if (file_size_u64 == 0) return false;
             const file_size: usize = @intCast(file_size_u64);
 
@@ -287,6 +318,16 @@ pub fn copyToManualSlot(
 
     _ = copyFile(ss_src, ss_dst, allocator);
     return true;
+}
+
+/// Copies the current autosave and screenshot into Restore.
+pub fn copyToRestoreSlot(
+    allocator: std.mem.Allocator,
+    src_auto_path: [:0]const u8,
+    src_ss_path: [:0]const u8,
+    slot_dir_path: [:0]const u8,
+) bool {
+    return copyToManualSlot(allocator, src_auto_path, src_ss_path, slot_dir_path, 0);
 }
 
 /// Removes slot state and screenshot files.

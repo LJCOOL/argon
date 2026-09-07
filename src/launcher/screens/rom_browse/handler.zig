@@ -90,6 +90,7 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
                 .rom_path = entry.file_path,
                 .autoload = false,
                 .manual_load_path = null,
+                .capture_restore = true,
             } }) != null) {
                 return .{ .launch = .{ .entry = &payload.roms[payload.selected], .autoload = false } };
             }
@@ -102,8 +103,13 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
             var slot_dir_buf: [512]u8 = undefined;
             const slot_dir = std.fmt.bufPrintZ(&slot_dir_buf, "{s}/{s}/{s}/", .{ device.savestates_path, system_tag, stem }) catch return null;
             const bitmap = runner.enumerateManualSlots(slot_dir);
-            const slots = ctx.allocator.alloc(screen_mod.SlotEntry, 10) catch return null;
-            for (slots, 0..) |*s, i| {
+            const slots = ctx.allocator.alloc(screen_mod.SlotEntry, 11) catch return null;
+            slots[0] = .{
+                .slot_number = 0,
+                .is_occupied = ((bitmap >> runner.restore_slot_bit) & 1) != 0,
+                .is_restore = true,
+            };
+            for (slots[1..], 0..) |*s, i| {
                 const slot_num: u7 = @intCast(i + 1);
                 s.* = .{ .slot_number = slot_num, .is_occupied = ((bitmap >> @as(u7, @intCast(i))) & 1) != 0 };
             }

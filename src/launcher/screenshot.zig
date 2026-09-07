@@ -109,8 +109,11 @@ pub fn decideSlotBg(is_occupied: bool, current: BgSource) BgAction {
     return .load_autosave;
 }
 
-/// Formats manual paths.
+/// Formats save-slot screenshot paths.
 pub fn slotScreenshotPath(path_buf: *[512]u8, tag: []const u8, stem: []const u8, slot_number: u8) ?[:0]const u8 {
+    if (slot_number == 0) {
+        return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}/restore.screenshot.raw", .{ device.savestates_path, tag, stem }) catch null;
+    }
     return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}/manual_{d:0>2}.screenshot.raw", .{ device.savestates_path, tag, stem, slot_number }) catch null;
 }
 
@@ -178,6 +181,14 @@ test "slotScreenshotPath: manual_{d:0>2} format with 1-based slot_number (Pitfal
     const path10 = slotScreenshotPath(&path_buf, "NES", "super-mario-bros", 10);
     const expected10 = std.fmt.bufPrint(&expected_buf, "{s}/NES/super-mario-bros/manual_10.screenshot.raw", .{device.savestates_path}) catch unreachable;
     try std.testing.expectEqualStrings(expected10, path10 orelse "");
+}
+
+test "slotScreenshotPath: zero slot formats the Restore screenshot" {
+    var path_buf: [512]u8 = undefined;
+    var expected_buf: [512]u8 = undefined;
+    const path = slotScreenshotPath(&path_buf, "NES", "super-mario-bros", 0);
+    const expected = std.fmt.bufPrint(&expected_buf, "{s}/NES/super-mario-bros/restore.screenshot.raw", .{device.savestates_path}) catch unreachable;
+    try std.testing.expectEqualStrings(expected, path orelse "");
 }
 
 test "autosaveScreenshotPath: matches loadScreenshotForEntry format (screenshot.zig:104)" {

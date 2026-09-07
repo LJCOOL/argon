@@ -61,10 +61,12 @@ pub const CallerSnapshot = struct {
 
 /// Describes one save-state slot.
 pub const SlotEntry = struct {
-    /// One-based slot number.
+    /// One-based manual slot number, or zero for the Restore slot.
     slot_number: u8,
     /// Slot occupancy flag.
     is_occupied: bool,
+    /// Identifies the automatically maintained Restore slot.
+    is_restore: bool = false,
 };
 
 /// Owns slots and borrows caller screen data.

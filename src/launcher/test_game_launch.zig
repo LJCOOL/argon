@@ -14,6 +14,8 @@ pub const LaunchSpec = union(enum) {
         autoload: bool,
         /// Optional manual core path.
         manual_load_path: ?[]const u8 = null,
+        /// Preserves the current autosave in Restore before launching.
+        capture_restore: bool = false,
     },
     /// Carries validated marker launch input.
     from_marker: ValidatedMarker,
@@ -35,6 +37,11 @@ pub var next_validated: ?ValidatedMarker = null;
 
 /// Captures the latest theme accent passed through the launch seam.
 pub var last_theme_accent: ?u32 = null;
+
+/// Counts requested Restore snapshots.
+pub var restore_save_calls: usize = 0;
+/// Records whether the last launch used the Restore state path.
+pub var last_manual_load_is_restore: bool = false;
 
 /// Returns queued marker slices backed by caller buffers; rejects absent or oversized values.
 pub fn readValidatedMarker(_: []const @import("argon").System, tag_buf: []u8, rom_buf: []u8) ?ValidatedMarker {
@@ -68,7 +75,13 @@ pub fn launchGame(
     last_theme_accent = theme_accent;
     _ = bg_pixels;
     _ = bg_pixels_buf;
-    _ = spec;
+    switch (spec) {
+        .explicit => |e| {
+            if (e.capture_restore) restore_save_calls += 1;
+            last_manual_load_is_restore = if (e.manual_load_path) |path| std.mem.endsWith(u8, path, "restore.state") else false;
+        },
+        .from_marker => {},
+    }
 
     banner_out.* = next_banner;
 

@@ -129,7 +129,7 @@ pub const ScreenshotCache = struct {
         return null;
     }
 
-/// Loads and scales a manual screenshot.
+    /// Loads and scales a save-slot screenshot.
     pub fn loadScreenshot(
         self: *ScreenshotCache,
         io: std.Io,
@@ -139,15 +139,21 @@ pub const ScreenshotCache = struct {
         caller: CallerInfo,
     ) void {
         var path_buf: [512]u8 = undefined;
-        const ss_path = std.fmt.bufPrintZ(&path_buf, "{s}/{s}/{s}/manual_{d:0>2}.screenshot.raw", .{
-            self.root_path,
-            caller.system_tag,
-            caller.stem,
-            slot_number,
-        }) catch {
-            slot.* = .{ .slot_index = slot_index, .pixels = null, .width = 0, .height = 0, .loaded = true };
-            return;
-        };
+        const ss_path = if (slot_number == 0)
+            std.fmt.bufPrintZ(&path_buf, "{s}/{s}/{s}/restore.screenshot.raw", .{ self.root_path, caller.system_tag, caller.stem }) catch {
+                slot.* = .{ .slot_index = slot_index, .pixels = null, .width = 0, .height = 0, .loaded = true };
+                return;
+            }
+        else
+            std.fmt.bufPrintZ(&path_buf, "{s}/{s}/{s}/manual_{d:0>2}.screenshot.raw", .{
+                self.root_path,
+                caller.system_tag,
+                caller.stem,
+                slot_number,
+            }) catch {
+                slot.* = .{ .slot_index = slot_index, .pixels = null, .width = 0, .height = 0, .loaded = true };
+                return;
+            };
 
         const file = std.Io.Dir.openFileAbsolute(io, ss_path, .{}) catch {
             slot.* = .{ .slot_index = slot_index, .pixels = null, .width = 0, .height = 0, .loaded = true };
@@ -420,4 +426,28 @@ test "bilinearRgb565ToBgra: 4-corner interpolation mix" {
     try std.testing.expectEqual(@as(u8, 64), result.r);
     try std.testing.expectEqual(@as(u8, 64), result.g);
     try std.testing.expectEqual(@as(u8, 64), result.b);
+}
+
+test "loadScreenshot: Restore slot reads restore screenshot" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "GBA/Game");
+
+    const raw_len: usize = 752 * 560 * 2;
+    const raw = try std.testing.allocator.alloc(u8, raw_len);
+    defer std.testing.allocator.free(raw);
+    @memset(raw, 0);
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "GBA/Game/restore.screenshot.raw", .data = raw });
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var cache = ScreenshotCache.init(std.testing.allocator);
+    defer cache.deinit();
+    cache.root_path = root_buf[0..root_len];
+
+    var entry: ScreenshotEntry = undefined;
+    cache.loadScreenshot(std.testing.io, &entry, 0, 0, .{ .system_tag = "GBA", .stem = "Game" });
+    defer if (entry.pixels) |pixels| std.testing.allocator.free(pixels);
+    try std.testing.expect(entry.loaded);
+    try std.testing.expect(entry.pixels != null);
 }

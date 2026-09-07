@@ -25,10 +25,21 @@ fn selectedRowTextColour(theme: anytype) u32 {
     return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
 }
 
+fn slotLabel(entry: screen_mod.SlotEntry, buf: *[16]u8) []const u8 {
+    if (entry.is_restore) return "Restore";
+    return std.fmt.bufPrint(buf, "{d:0>2}", .{entry.slot_number}) catch "??";
+}
+
 test "save-state selected row uses accent and readable text" {
     const theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff404040 };
     try std.testing.expectEqual(@as(u32, 0xff404040), selectedRowFill(theme));
     try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
+}
+
+test "save-state Restore row uses its named label" {
+    var label_buf: [16]u8 = undefined;
+    const label = slotLabel(.{ .slot_number = 0, .is_occupied = true, .is_restore = true }, &label_buf);
+    try std.testing.expectEqualStrings("Restore", label);
 }
 
 fn frameSsPixels(slot_idx: usize) ?[]const u8 {
@@ -173,7 +184,7 @@ pub fn render(ctx: *Ctx, payload: *SaveBrowserState) !void {
         const sb_atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
 
         var sb_label_buf: [16]u8 = undefined;
-        const sb_label = std.fmt.bufPrint(&sb_label_buf, "{d:0>2}", .{sb_entry.slot_number}) catch "??";
+        const sb_label = slotLabel(sb_entry, &sb_label_buf);
         atlas.drawText(sb_atl, f.pixels, f.screen_width, sb_label, frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS, @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg);
 
         const sb_status = if (sb_entry.is_occupied) "Save" else "Empty";

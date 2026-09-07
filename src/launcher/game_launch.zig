@@ -35,6 +35,17 @@ pub fn clearLastGame() void {
     _ = linux.unlinkat(linux.AT.FDCWD, device.last_game_path, 0);
 }
 
+/// Copies the current per-game autosave into the automatically maintained Restore slot.
+pub fn saveRestore(allocator: std.mem.Allocator, system_tag: []const u8, stem: []const u8) bool {
+    var auto_buf: [512]u8 = undefined;
+    var screenshot_buf: [512]u8 = undefined;
+    var slot_dir_buf: [512]u8 = undefined;
+    const auto_path = std.fmt.bufPrintZ(&auto_buf, "{s}/{s}/{s}.auto", .{ device.savestates_path, system_tag, stem }) catch return false;
+    const screenshot_path = std.fmt.bufPrintZ(&screenshot_buf, "{s}/{s}/{s}.screenshot.raw", .{ device.savestates_path, system_tag, stem }) catch return false;
+    const slot_dir = std.fmt.bufPrintZ(&slot_dir_buf, "{s}/{s}/{s}/", .{ device.savestates_path, system_tag, stem }) catch return false;
+    return runner.saveRestoreSlot(allocator, auto_path, screenshot_path, slot_dir);
+}
+
 /// Returns optional overlay path; disabled or invalid requests return null.
 pub fn selectOverlayPath(buf: []u8, system: *const argon_mod.System, scale_mode: osd.ScaleMode, overlay_index: usize) ?[:0]const u8 {
     if (scale_mode == .stretch) return null;
@@ -121,6 +132,8 @@ pub const LaunchSpec = union(enum) {
         autoload: bool,
         /// Optional manual core path.
         manual_load_path: ?[]const u8 = null,
+        /// Preserves the current autosave in Restore before launching.
+        capture_restore: bool = false,
     },
     /// Selects validated marker launch.
     from_marker: ValidatedMarker,
@@ -195,6 +208,7 @@ pub fn launchGame(
     var target_rom: []const u8 = &.{};
     var target_autoload = false;
     var target_manual_load: ?[]const u8 = null;
+    var target_capture_restore = false;
     var target_is_bundle = false;
     var marker_arm = false;
 
@@ -204,6 +218,7 @@ pub fn launchGame(
             target_rom = e.rom_path;
             target_autoload = e.autoload;
             target_manual_load = e.manual_load_path;
+            target_capture_restore = e.capture_restore;
 
             target_is_bundle = blk: {
                 var d = std.Io.Dir.openDirAbsolute(io, e.rom_path, .{}) catch break :blk false;
@@ -308,6 +323,10 @@ pub fn launchGame(
             return null;
         };
         rom_z = m3u_path_z;
+    }
+
+    if (target_capture_restore and !saveRestore(allocator, system.tag, stem)) {
+        log.warn("restore snapshot unavailable; continuing launch");
     }
 
     // Resume launch requires both ROM and savestate files.

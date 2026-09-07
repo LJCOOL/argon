@@ -20,6 +20,9 @@ const platform = @import("platform");
 const vol_brt = @import("vol_brt");
 const tmpfs = @import("tmpfs");
 
+/// Identifies the Restore bit in the save-slot bitmap.
+pub const restore_slot_bit = savestate.restore_slot_bit;
+
 /// Starts asynchronous audio priming.
 pub fn primeAudioAsync(sample_rate: u32) void {
     audio.primeAsync(sample_rate);
@@ -54,6 +57,16 @@ pub fn saveManualSlot(
     slot_num: u8,
 ) bool {
     return savestate.copyToManualSlot(allocator, src_auto_path, src_ss_path, slot_dir_path, slot_num);
+}
+
+/// Copies the current autosave into the Restore slot.
+pub fn saveRestoreSlot(
+    allocator: std.mem.Allocator,
+    src_auto_path: [:0]const u8,
+    src_ss_path: [:0]const u8,
+    slot_dir_path: [:0]const u8,
+) bool {
+    return savestate.copyToRestoreSlot(allocator, src_auto_path, src_ss_path, slot_dir_path);
 }
 
 /// Removes state and screenshot for slot.
