@@ -2,50 +2,55 @@
 const std = @import("std");
 const scale_xrgb = @import("scale_xrgb");
 
-test "XRGB scaling applies LCD bands through reversed output addressing" {
+test "XRGB scaling applies source-row scanlines through reversed output addressing" {
     const source = [_]u8{
-        100, 80, 60, 0x12,
+        100, 80,  60,  0x12,
         200, 150, 100, 0x34,
+        200, 150, 100, 0x56,
+        200, 150, 100, 0x78,
     };
-    var destination = [_]u8{0xA5} ** (6 * 2 * 4);
+    var destination = [_]u8{0xA5} ** (6 * 3 * 4);
     const col_lut = [_]u32{ 0, 0, 1, 1 };
-    const row_lut = [_]u32{0};
+    const row_lut = [_]u32{ 0, 1 };
 
     scale_xrgb.scaleXrgb8888(source[0..], 8, destination[0..], .{
         .frame_width = 6,
-        .frame_height = 2,
+        .frame_height = 3,
         .source_width = 2,
-        .source_height = 1,
+        .source_height = 2,
         .draw_width = 4,
-        .draw_height = 1,
+        .draw_height = 2,
         .x_offset = 1,
         .y_offset = 0,
         .col_lut = col_lut[0..],
         .row_lut = row_lut[0..],
-        .effect = .lcd,
+        .effect = .scanlines,
     });
 
-    try std.testing.expectEqualSlices(u8, &[_]u8{ 100, 80, 60, 0xFF }, destination[40..44]);
-    try std.testing.expectEqualSlices(u8, &[_]u8{ 100, 80, 60, 0xFF }, destination[36..40]);
-    try std.testing.expectEqualSlices(u8, &[_]u8{ 175, 131, 87, 0xFF }, destination[32..36]);
-    try std.testing.expectEqualSlices(u8, &[_]u8{ 175, 131, 87, 0xFF }, destination[28..32]);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 100, 80, 60, 0xFF }, destination[64..68]);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 100, 80, 60, 0xFF }, destination[60..64]);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 200, 150, 100, 0xFF }, destination[56..60]);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 200, 150, 100, 0xFF }, destination[52..56]);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 150, 112, 75, 0xFF }, destination[40..44]);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 150, 112, 75, 0xFF }, destination[36..40]);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 150, 112, 75, 0xFF }, destination[32..36]);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 150, 112, 75, 0xFF }, destination[28..32]);
 
     try std.testing.expectEqual(@as(u8, 0xA5), destination[24]);
-    try std.testing.expectEqual(@as(u8, 0xA5), destination[44]);
     try std.testing.expectEqual(@as(u8, 0xA5), destination[0]);
 }
 
 test "normal and preview scaling share noninteger scanline output" {
     const source = [_]u8{
-        100, 80, 60, 0x11,
-        101, 81, 61, 0x12,
-        102, 82, 62, 0x13,
+        100, 80,  60,  0x11,
+        101, 81,  61,  0x12,
+        102, 82,  62,  0x13,
         200, 160, 120, 0x21,
         201, 161, 121, 0x22,
         202, 162, 122, 0x23,
-        40, 32, 24, 0x31,
-        41, 33, 25, 0x32,
-        42, 34, 26, 0x33,
+        40,  32,  24,  0x31,
+        41,  33,  25,  0x32,
+        42,  34,  26,  0x33,
     };
     var normal = [_]u8{0xA5} ** (7 * 7 * 4);
     var preview = [_]u8{0x5A} ** (7 * 7 * 4);

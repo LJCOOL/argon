@@ -5,8 +5,7 @@
 
 enum {
     SCALE_EFFECT_OFF = 0,
-    SCALE_EFFECT_LCD = 1,
-    SCALE_EFFECT_SCANLINES = 2,
+    SCALE_EFFECT_SCANLINES = 1,
 };
 
 

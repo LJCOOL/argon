@@ -2,12 +2,8 @@
 const std = @import("std");
 
 /// Selects one supported display effect for the active viewport.
-pub const DisplayEffect = enum(u32) { off = 0, lcd = 1, scanlines = 2 };
+pub const DisplayEffect = enum(u32) { off = 0, scanlines = 1 };
 
-/// Gives the LCD grid dimming numerator.
-pub const LCD_GRID_NUM: u16 = 7;
-/// Gives the LCD grid dimming denominator.
-pub const LCD_GRID_DEN: u16 = 8;
 /// Gives the scanline dimming numerator.
 pub const SCANLINE_NUM: u16 = 3;
 /// Gives the scanline dimming denominator.
@@ -22,7 +18,6 @@ pub fn sourceBandDimmed(source_index: u32) bool {
 pub fn attenuateChannel(effect: DisplayEffect, value: u8) u8 {
     return switch (effect) {
         .off => value,
-        .lcd => @intCast(@as(u16, value) * LCD_GRID_NUM / LCD_GRID_DEN),
         .scanlines => @intCast(@as(u16, value) * SCANLINE_NUM / SCANLINE_DEN),
     };
 }
@@ -72,32 +67,19 @@ test "source-space parity follows native noninteger and downscaled mappings" {
     }
 }
 
-test "reversed LCD lookup keeps physical source parity" {
-    const col_lut_rev = [_]u32{ 3, 2, 1, 0 };
-    const expected = [_]bool{ true, false, true, false };
-
-    for (col_lut_rev, expected) |source_index, want_dimmed| {
-        try std.testing.expectEqual(want_dimmed, sourceBandDimmed(source_index));
-    }
-}
-
 test "attenuation preserves exact integer ratios" {
     try std.testing.expectEqual(@as(u8, 100), attenuateChannel(.off, 100));
-    try std.testing.expectEqual(@as(u8, 87), attenuateChannel(.lcd, 100));
     try std.testing.expectEqual(@as(u8, 75), attenuateChannel(.scanlines, 100));
-    try std.testing.expectEqual(@as(u8, 6), attenuateChannel(.lcd, 7));
     try std.testing.expectEqual(@as(u8, 5), attenuateChannel(.scanlines, 7));
 }
 
 test "display effect mode values match the scaler ABI" {
     try std.testing.expectEqual(@as(u32, 0), @intFromEnum(DisplayEffect.off));
-    try std.testing.expectEqual(@as(u32, 1), @intFromEnum(DisplayEffect.lcd));
-    try std.testing.expectEqual(@as(u32, 2), @intFromEnum(DisplayEffect.scanlines));
+    try std.testing.expectEqual(@as(u32, 1), @intFromEnum(DisplayEffect.scanlines));
 }
 
 /// Parses a persisted effect name, mapping every unsupported value to off.
 pub fn fromString(value: []const u8) DisplayEffect {
-    if (std.mem.eql(u8, value, "lcd")) return .lcd;
     if (std.mem.eql(u8, value, "scanlines")) return .scanlines;
     return .off;
 }
@@ -106,7 +88,6 @@ pub fn fromString(value: []const u8) DisplayEffect {
 pub fn toString(effect: DisplayEffect) []const u8 {
     return switch (effect) {
         .off => "off",
-        .lcd => "lcd",
         .scanlines => "scanlines",
     };
 }
@@ -115,42 +96,41 @@ pub fn toString(effect: DisplayEffect) []const u8 {
 pub fn label(effect: DisplayEffect) []const u8 {
     return switch (effect) {
         .off => "Off",
-        .lcd => "LCD",
         .scanlines => "Scanlines",
     };
 }
 
-/// Advances through off, lcd, and scanlines cyclically.
+/// Advances through off and scanlines cyclically.
 pub fn next(effect: DisplayEffect) DisplayEffect {
     return switch (effect) {
-        .off => .lcd,
-        .lcd => .scanlines,
+        .off => .scanlines,
         .scanlines => .off,
     };
 }
 
-/// Moves backward through off, lcd, and scanlines cyclically.
+/// Moves backward through off and scanlines cyclically.
 pub fn previous(effect: DisplayEffect) DisplayEffect {
     return switch (effect) {
         .off => .scanlines,
-        .lcd => .off,
-        .scanlines => .lcd,
+        .scanlines => .off,
     };
 }
 
 test "display effect strings expose only the supported modes" {
     try std.testing.expectEqual(DisplayEffect.off, fromString("off"));
-    try std.testing.expectEqual(DisplayEffect.lcd, fromString("lcd"));
+    try std.testing.expectEqual(DisplayEffect.off, fromString("lcd"));
     try std.testing.expectEqual(DisplayEffect.scanlines, fromString("scanlines"));
     try std.testing.expectEqual(DisplayEffect.off, fromString("unsupported"));
     try std.testing.expectEqual(DisplayEffect.off, fromString("unknown"));
-    try std.testing.expectEqualStrings("lcd", toString(.lcd));
-    try std.testing.expectEqualStrings("LCD", label(.lcd));
+    try std.testing.expectEqualStrings("off", toString(.off));
+    try std.testing.expectEqualStrings("scanlines", toString(.scanlines));
+    try std.testing.expectEqualStrings("Off", label(.off));
+    try std.testing.expectEqualStrings("Scanlines", label(.scanlines));
 }
 
-test "effect values cycle off lcd scanlines" {
-    try std.testing.expectEqual(DisplayEffect.lcd, next(.off));
-    try std.testing.expectEqual(DisplayEffect.scanlines, next(.lcd));
+test "effect values cycle off and scanlines" {
+    try std.testing.expectEqual(DisplayEffect.scanlines, next(.off));
     try std.testing.expectEqual(DisplayEffect.off, next(.scanlines));
     try std.testing.expectEqual(DisplayEffect.scanlines, previous(.off));
+    try std.testing.expectEqual(DisplayEffect.off, previous(.scanlines));
 }
