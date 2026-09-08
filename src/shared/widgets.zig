@@ -85,6 +85,43 @@ pub fn drawControllerHint(
     foreground: u32,
     background: u32,
 ) !void {
+    return drawControllerHintWithDescriptionColor(
+        ctx,
+        pixels,
+        screen_width,
+        x,
+        cy,
+        label,
+        description,
+        shape,
+        variant,
+        orientation,
+        rounded_padding,
+        rounded_label_inset,
+        foreground,
+        background,
+        foreground,
+    );
+}
+
+/// Draws a controller hint while allowing the description to use a distinct theme color.
+pub fn drawControllerHintWithDescriptionColor(
+    ctx: *z2d.Context,
+    pixels: []u32,
+    screen_width: u32,
+    x: f64,
+    cy: f64,
+    label: []const u8,
+    description: []const u8,
+    shape: HintShape,
+    variant: ButtonVariant,
+    orientation: TextOrientation,
+    rounded_padding: f64,
+    rounded_label_inset: f64,
+    foreground: u32,
+    background: u32,
+    description_foreground: u32,
+) !void {
     const atl = atlas.getAtlas(.regular, 28.0);
     const fg = ui.argbFromU32(foreground);
     const label_width = @as(f64, atlas.measureText(atl, label));
@@ -111,7 +148,7 @@ pub fn drawControllerHint(
 
     const label_color = if (variant == .filled) background else foreground;
     drawText(atl, pixels, screen_width, label, label_x, label_y, label_color, orientation);
-    drawText(atl, pixels, screen_width, description, description_x, label_y, foreground, orientation);
+    drawText(atl, pixels, screen_width, description, description_x, label_y, description_foreground, orientation);
 }
 
 /// Draws a filled selected-row shape into a caller-owned context using explicit geometry.

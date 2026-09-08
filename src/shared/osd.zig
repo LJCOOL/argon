@@ -59,10 +59,12 @@ fn ffBadgeNeedsRender(glyph: []const u8) bool {
     return !ff_badge_tile_ready or !std.mem.eql(u8, glyph, ff_badge_last_glyph);
 }
 
+/// Hints card width (pixels).
+pub const HINTS_CARD_W: u32 = 400;
 /// Hints card height (pixels).
-pub const HINTS_CARD_H: u32 = 240;
+pub const HINTS_CARD_H: u32 = 272;
 /// Hints card tile width (pixels).
-pub const HINTS_CARD_TILE_W: u32 = CARD_W;
+pub const HINTS_CARD_TILE_W: u32 = HINTS_CARD_W;
 /// Hints card tile height (pixels).
 pub const HINTS_CARD_TILE_H: u32 = HINTS_CARD_H;
 /// Module-owned hints card pixels for compositing.
@@ -153,6 +155,82 @@ fn expectTilePixel(tile: []const z2d.pixel.ARGB, expected: z2d.pixel.ARGB) !void
         if (std.meta.eql(pixel, expected)) return;
     }
     return error.ExpectedTilePixelNotFound;
+}
+
+fn hasOpaqueHintsPixel(x_start: u32, x_end: u32, y_start: u32, y_end: u32) bool {
+    var y = y_start;
+    while (y < y_end) : (y += 1) {
+        var x = x_start;
+        while (x < x_end) : (x += 1) {
+            if (hints_card_tile[@as(usize, y) * HINTS_CARD_TILE_W + x].a == 0xff) return true;
+        }
+    }
+    return false;
+}
+
+fn expectNoOpaqueHintsPixel(x_start: u32, x_end: u32, y_start: u32, y_end: u32) !void {
+    var y = y_start;
+    while (y < y_end) : (y += 1) {
+        var x = x_start;
+        while (x < x_end) : (x += 1) {
+            try std.testing.expect(hints_card_tile[@as(usize, y) * HINTS_CARD_TILE_W + x].a != 0xff);
+        }
+    }
+}
+
+fn hasHintsPixelColor(color: z2d.pixel.ARGB, x_start: u32, x_end: u32, y_start: u32, y_end: u32) bool {
+    var y = y_start;
+    while (y < y_end) : (y += 1) {
+        var x = x_start;
+        while (x < x_end) : (x += 1) {
+            if (std.meta.eql(hints_card_tile[@as(usize, y) * HINTS_CARD_TILE_W + x], color)) return true;
+        }
+    }
+    return false;
+}
+
+test "hints card uses the approved tile dimensions" {
+    try std.testing.expectEqual(@as(u32, 400), HINTS_CARD_TILE_W);
+    try std.testing.expectEqual(@as(u32, 272), HINTS_CARD_TILE_H);
+}
+
+test "hints card renders heading and five separated static rows" {
+    renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+
+    const row_y: u32 = 44;
+    const row_h: u32 = 40;
+    const row_gap: u32 = 4;
+    try std.testing.expectEqual(@as(f64, 40.0), HINTS_ROW_H);
+    try std.testing.expect(hasOpaqueHintsPixel(20, 220, 8, 38));
+    var row: u32 = 0;
+    while (row < 5) : (row += 1) {
+        const y = row_y + row * (row_h + row_gap);
+        try std.testing.expect(hasOpaqueHintsPixel(0, HINTS_CARD_TILE_W, y, y + row_h));
+        if (row > 0) {
+            const gap_start = y - row_gap;
+            try expectNoOpaqueHintsPixel(0, HINTS_CARD_TILE_W, gap_start, y);
+        }
+    }
+    try expectNoOpaqueHintsPixel(0, HINTS_CARD_TILE_W, 38, row_y);
+
+    const last_row_bottom = row_y + 4 * (row_h + row_gap) + row_h;
+    try std.testing.expectEqual(@as(u32, 12), HINTS_CARD_TILE_H - last_row_bottom);
+}
+
+test "hints card fills controller badges with the accent colour" {
+    const accent = 0xffe94560;
+    renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, accent);
+
+    try std.testing.expectEqual(ui.argbFromU32(accent), hints_card_tile[60 * HINTS_CARD_TILE_W + 16]);
+}
+
+test "hints card renders descriptions with the supplied foreground colour" {
+    const foreground = 0xfff0f0f0;
+    const accent = 0xffe94560;
+    renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, foreground, accent);
+
+    try std.testing.expect(hasHintsPixelColor(ui.argbFromU32(foreground), 70, 300, 44, 84));
+    try std.testing.expectEqual(ui.argbFromU32(accent), hints_card_tile[60 * HINTS_CARD_TILE_W + 16]);
 }
 
 fn hasOpaqueSettingsPixel(x_start: u32, x_end: u32, y_start: u32, y_end: u32) bool {
@@ -1051,6 +1129,16 @@ const SETTINGS_ARROW_W: f64 = 12.0;
 const SETTINGS_ARROW_H: f64 = 12.0;
 const SETTINGS_FOOTER_BASELINE: f64 = 184.0;
 
+const HINTS_ROW_X: f64 = SETTINGS_ROW_X;
+const HINTS_ROW_W: f64 = @as(f64, @floatFromInt(HINTS_CARD_W)) - 24.0;
+const HINTS_ROW_H: f64 = 40.0;
+const HINTS_TOP_PADDING: f64 = SETTINGS_TOP_PADDING;
+const HINTS_HEADER_H: f64 = SETTINGS_HEADER_H;
+const HINTS_HEADER_ROW_GAP: f64 = SETTINGS_HEADER_ROW_GAP;
+const HINTS_ROW_GAP: f64 = SETTINGS_ROW_GAP;
+const HINTS_HEADER_X: f64 = SETTINGS_HEADER_X;
+const HINTS_ROW_1_Y: f64 = HINTS_TOP_PADDING + HINTS_HEADER_H + HINTS_HEADER_ROW_GAP;
+
 fn mutedSettingsTextColour(color: u32, background: u32) u32 {
     const red = (((color >> 16) & 0xff) * 3 + ((background >> 16) & 0xff) * 2) / 5;
     const green = (((color >> 8) & 0xff) * 3 + ((background >> 8) & 0xff) * 2) / 5;
@@ -1254,6 +1342,7 @@ pub fn renderCardTile(
         @memset(&hints_card_tile, .{ .b = 0x00, .g = 0x00, .r = 0x00, .a = 0x00 });
         const hints_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&hints_card_tile));
         const hints_card_pixels_width = HINTS_CARD_TILE_W;
+        var drew_ok = true;
 
         var hints_sfc = z2d.Surface{ .image_surface_argb = .{
             .buf = &hints_card_tile,
@@ -1264,7 +1353,9 @@ pub fn renderCardTile(
         defer hints_ctx.deinit();
 
         const hints_card_h: f64 = @floatFromInt(HINTS_CARD_TILE_H);
-        widgets.drawCard(&hints_ctx, 0.0, 0.0, @floatFromInt(HINTS_CARD_TILE_W), hints_card_h, CARD_R, bg, CARD_ALPHA) catch {};
+        widgets.drawCard(&hints_ctx, 0.0, 0.0, @floatFromInt(HINTS_CARD_TILE_W), hints_card_h, CARD_R, bg, CARD_ALPHA) catch {
+            drew_ok = false;
+        };
 
         const entries = [_]struct { icon: []const u8, label: []const u8 }{
             .{ .icon = "VOL", .label = "Volume" },
@@ -1275,18 +1366,24 @@ pub fn renderCardTile(
         };
 
         const RR_PAD: f64 = 10.0;
-        const entry_h: f64 = hints_card_h / 5.0;
-        const entry_left_pad: f64 = 12.0;
-        const y_offset: f64 = 6.0;
+        const header_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE);
+        const badge_label_color = ui.accentTextColour(accent, bg, fg);
+        const header_y = centeredSettingsTextY(header_atl, "HOTKEYS", HINTS_TOP_PADDING, HINTS_HEADER_H);
+        atlas.drawTextUpright(header_atl, hints_pixels, hints_card_pixels_width, "HOTKEYS", @floatCast(HINTS_HEADER_X), @floatCast(header_y), fg);
 
         for (entries, 0..) |entry, i| {
-            const y_center: f64 = entry_h * @as(f64, @floatFromInt(i)) + entry_h / 2.0 + y_offset;
-            const badge_x = entry_left_pad;
-            widgets.drawControllerHint(&hints_ctx, hints_pixels, hints_card_pixels_width, badge_x, y_center + 4.0, entry.icon, entry.label, .rounded_rect, .outlined, .tile, RR_PAD, 5.0, accent, bg) catch {};
+            const row_y = HINTS_ROW_1_Y + @as(f64, @floatFromInt(i)) * (HINTS_ROW_H + HINTS_ROW_GAP);
+            const y_center = row_y + HINTS_ROW_H / 2.0;
+            const badge_x = HINTS_ROW_X;
+            if (row_y + HINTS_ROW_H > hints_card_h) drew_ok = false;
+            if (HINTS_ROW_W <= 0.0) drew_ok = false;
+            widgets.drawControllerHintWithDescriptionColor(&hints_ctx, hints_pixels, hints_card_pixels_width, badge_x, y_center, entry.icon, entry.label, .rounded_rect, .filled, .tile, RR_PAD, 5.0, accent, badge_label_color, fg) catch {
+                drew_ok = false;
+            };
         }
 
         // Publish readiness only after drawing completes.
-        hints_card_tile_ready = true;
+        hints_card_tile_ready = drew_ok;
     } else if (card_type == .settings) {
         @memset(&settings_card_tile, .{ .b = 0x00, .g = 0x00, .r = 0x00, .a = 0x00 });
         const settings_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&settings_card_tile));
