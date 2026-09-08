@@ -983,6 +983,7 @@ pub fn videoRefreshCallback(
 
 
 
+    video_osd.clearOutsideViewport(&framebuffer.pixel_bufs[back], x_offset, y_offset, safe_w, safe_h);
     applyDisplayEffectToFrame(&framebuffer.pixel_bufs[back]);
     osd_state.raw_scale_mode = osd.settings_scale_mode;
     osd_state.raw_display_effect = video_state.effect.active;
@@ -1364,43 +1365,13 @@ pub fn compositeAndSubmitSettingsFrame() void {
 
 
     if (scale_state.scale_ready) {
-        const fb_w = device.config.screen_width;
-        const fb_h = device.config.screen_height;
-        const row_stride = fb_w * 4;
-        const x_off: u32 = scale_state.scale_x_off;
-        const y_off: u32 = scale_state.scale_y_off;
-        const draw_w: u32 = scale_state.scale_draw_w;
-        const draw_h: u32 = scale_state.scale_draw_h;
-
-
-        if (y_off > 0) {
-            @memset(composite_buf[0 .. y_off * row_stride], 0);
-        }
-
-
-        const bottom_start: u32 = y_off + draw_h;
-        if (bottom_start < fb_h) {
-            @memset(composite_buf[bottom_start * row_stride .. composite_buf.len], 0);
-        }
-
-
-
-        if (x_off > 0 or (x_off + draw_w) < fb_w) {
-            const end_row: u32 = @min(bottom_start, fb_h);
-            var r: u32 = y_off;
-            while (r < end_row) : (r += 1) {
-                const rbase: usize = @as(usize, r) * row_stride;
-
-                if (x_off > 0) {
-                    @memset(composite_buf[rbase .. rbase + @as(usize, x_off) * 4], 0);
-                }
-
-                const right_col: u32 = x_off + draw_w;
-                if (right_col < fb_w) {
-                    @memset(composite_buf[rbase + @as(usize, right_col) * 4 .. rbase + row_stride], 0);
-                }
-            }
-        }
+        video_osd.clearOutsideViewport(
+            composite_buf,
+            scale_state.scale_x_off,
+            scale_state.scale_y_off,
+            scale_state.scale_draw_w,
+            scale_state.scale_draw_h,
+        );
     }
 
 

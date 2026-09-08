@@ -418,6 +418,22 @@ pub fn build(b: *std.Build) void {
     });
     test_dev_mod.addImport("build_options", build_options.createModule());
 
+    const video_osd_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/video_osd.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "z2d", .module = host_z2d_mod },
+            },
+        }),
+    });
+    const run_video_osd_tests = b.addRunArtifact(video_osd_tests);
+    test_step.dependOn(&run_video_osd_tests.step);
+    const video_osd_tests_step = b.step("video-osd-tests", "Run runner OSD composition tests");
+    video_osd_tests_step.dependOn(&run_video_osd_tests.step);
+
     const test_backend_mod = b.createModule(.{
         .root_source_file = b.path("src/devices/test_backend.zig"),
         .target = b.graph.host,
