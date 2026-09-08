@@ -44,7 +44,6 @@ pub fn refreshLutsForSourceDimensions(src_w: u32, src_h: u32) bool {
     }
     state.last_src_w = src_w;
     state.last_src_h = src_h;
-    state.phase_luts_ready = false;
     return true;
 }
 
@@ -68,7 +67,6 @@ pub fn computeIntegerRect(src_w: u32, src_h: u32) struct { draw_w: u32, draw_h: 
 
 /// Applies geometry, mode, and lookup tables.
 pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, geo: libretro.c.retro_game_geometry) void {
-    state.phase_luts_ready = false;
     state.base_w = geo.base_width;
     state.base_h = geo.base_height;
     var ar: f32 = 0.0;

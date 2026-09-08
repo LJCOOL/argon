@@ -61,10 +61,10 @@ pub var blit_frames: u32 = 0;
 pub var pan_ns_total: u64 = 0;
 /// Counts pages included in pan timing.
 pub var pan_frames: u32 = 0;
-/// Accumulates enabled display-effect time in nanoseconds.
-pub var effect_ns_total: u64 = 0;
-/// Counts frames processed by enabled display effects.
-pub var effect_frames: u32 = 0;
+/// Accumulates scaled output production time in nanoseconds.
+pub var scale_ns_total: u64 = 0;
+/// Counts frames included in scaled output timing.
+pub var scale_frames: u32 = 0;
 
 
 
@@ -643,8 +643,8 @@ pub fn resetState() void {
     idle_warning_active = false;
     skip_frame = false;
     ff_suppress_present = false;
-    effect_ns_total = 0;
-    effect_frames = 0;
+    scale_ns_total = 0;
+    scale_frames = 0;
     framebuffer.screenshot_buf_valid = false;
     scale_state.base_w = 0;
     scale_state.base_h = 0;
@@ -654,6 +654,22 @@ pub fn resetState() void {
     osd.ff_badge_tile_ready = false;
     osd.ff_badge_last_glyph = "";
     osd.resetAnimState();
+}
+
+test "reset clears scaler timing counters" {
+    const old_scale_ns_total = scale_ns_total;
+    const old_scale_frames = scale_frames;
+    defer {
+        scale_ns_total = old_scale_ns_total;
+        scale_frames = old_scale_frames;
+    }
+
+    scale_ns_total = 123;
+    scale_frames = 7;
+    resetState();
+
+    try std.testing.expectEqual(@as(u64, 0), scale_ns_total);
+    try std.testing.expectEqual(@as(u32, 0), scale_frames);
 }
 
 
@@ -698,84 +714,6 @@ pub fn setDisplayEffect(effect: display_effect.DisplayEffect) void {
     if (video_state.effect.active == effect) return;
     video_state.effect.active = effect;
 }
-
-fn currentDisplayEffectGeometry() display_effect.Geometry {
-    return .{
-        .frame_width = device.config.screen_width,
-        .frame_height = device.config.screen_height,
-        .x_offset = scale_state.scale_x_off,
-        .y_offset = scale_state.scale_y_off,
-        .draw_width = scale_state.scale_draw_w,
-        .draw_height = scale_state.scale_draw_h,
-        .source_width = scale_state.last_src_w,
-        .source_height = scale_state.last_src_h,
-        .col_lut = &scale_state.col_lut,
-        .row_lut = &scale_state.row_lut,
-        .col_phase_lut = &video_state.effect.col_phase_lut,
-        .row_phase_lut = &video_state.effect.row_phase_lut,
-    };
-}
-
-fn refreshDisplayEffectPhaseLuts() void {
-    if (scale_state.phase_luts_ready) return;
-
-    var col: u32 = 0;
-    while (col < scale_state.scale_draw_w) : (col += 1) {
-        const phase = display_effect.sourcePhase(
-            col,
-            scale_state.col_lut[col],
-            scale_state.last_src_w,
-            scale_state.scale_draw_w,
-        );
-        video_state.effect.col_phase_lut[col] = @intCast(phase & 1);
-    }
-
-    var row: u32 = 0;
-    while (row < scale_state.scale_draw_h) : (row += 1) {
-        const phase = display_effect.sourcePhase(
-            row,
-            scale_state.row_lut[row],
-            scale_state.last_src_h,
-            scale_state.scale_draw_h,
-        );
-        video_state.effect.row_phase_lut[row] = @intCast(phase & 1);
-    }
-    scale_state.phase_luts_ready = true;
-}
-
-fn validDisplayEffectGeometry(frame: []u8, geometry: display_effect.Geometry) bool {
-    const required = @as(usize, geometry.frame_width) * geometry.frame_height * 4;
-    if (geometry.frame_width == 0 or geometry.frame_height == 0 or
-        geometry.draw_width == 0 or geometry.draw_height == 0 or
-        geometry.x_offset > geometry.frame_width or geometry.y_offset > geometry.frame_height or
-        geometry.draw_width > geometry.frame_width - geometry.x_offset or
-        geometry.draw_height > geometry.frame_height - geometry.y_offset or
-        geometry.col_lut.len < geometry.draw_width or geometry.row_lut.len < geometry.draw_height or
-        geometry.source_width == 0 or geometry.source_height == 0 or frame.len < required) return false;
-    return true;
-}
-
-/// Applies the active display effect to one scaled frame.
-pub fn applyDisplayEffectToFrame(frame: []u8) void {
-    const active = video_state.effect.active;
-    if (active == .off) return;
-
-    const geometry = currentDisplayEffectGeometry();
-    if (!validDisplayEffectGeometry(frame, geometry)) {
-        return;
-    }
-
-    const start_ns = nowNs();
-    refreshDisplayEffectPhaseLuts();
-    display_effect.apply(active, frame, geometry);
-    effect_ns_total += nowNs() -| start_ns;
-    effect_frames += 1;
-}
-
-
-
-
-
 
 /// Copies core frames into owned buffers.
 pub fn videoRefreshCallback(
@@ -883,7 +821,13 @@ pub fn videoRefreshCallback(
                 }
             }
         }
-        if (scale_state.scale_ready) {
+        {
+            const scale_start_ns = nowNs();
+            defer {
+                scale_ns_total += nowNs() -| scale_start_ns;
+                scale_frames += 1;
+            }
+            if (scale_state.scale_ready) {
 
 
 
@@ -924,7 +868,7 @@ pub fn videoRefreshCallback(
                     }
                 }
             }
-        } else {
+            } else {
 
 
             var row: u32 = safe_h;
@@ -948,6 +892,7 @@ pub fn videoRefreshCallback(
                     dst_buf[dst_idx + 3] = 0xFF;
                 }
             }
+            }
         }
     } else {
 
@@ -970,7 +915,13 @@ pub fn videoRefreshCallback(
                 }
             }
         }
-        if (scale_state.scale_ready) {
+        {
+            const scale_start_ns = nowNs();
+            defer {
+                scale_ns_total += nowNs() -| scale_start_ns;
+                scale_frames += 1;
+            }
+            if (scale_state.scale_ready) {
 
 
 
@@ -996,7 +947,7 @@ pub fn videoRefreshCallback(
                 y_offset,
                 @intFromEnum(video_state.effect.active),
             );
-        } else {
+            } else {
 
 
 
@@ -1018,6 +969,7 @@ pub fn videoRefreshCallback(
 
                     std.mem.writeInt(u32, scalar_dst[dst_idx..][0..4], packed_bgra, .little);
                 }
+            }
             }
         }
     }
