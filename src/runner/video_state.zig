@@ -97,20 +97,14 @@ pub const ScaleState = struct {
     last_src_h: u32 = 0,
     /// Reports whether scale geometry is valid.
     scale_ready: bool = false,
-    /// Reports whether phase lookup tables match the current scale geometry.
-    phase_luts_ready: bool = false,
     /// Stores unscaled source width in pixels.
     base_w: u32 = 0,
     /// Stores unscaled source height in pixels.
     base_h: u32 = 0,
 };
 
-/// Owns display-effect selection and phase lookup tables.
+/// Owns the selected display effect.
 pub const DisplayEffectState = struct {
-    /// Maps destination columns to LCD phase values.
-    col_phase_lut: [device.config.screen_width]u8 = undefined,
-    /// Maps destination rows to scanline phase values.
-    row_phase_lut: [device.config.screen_height]u8 = undefined,
     /// Stores the selected display effect.
     active: display_effect.DisplayEffect = .off,
 };
@@ -146,40 +140,35 @@ pub const TransitionState = struct {};
 
 /// Owns framebuffer resources and pages.
 pub var framebuffer: FramebufferState = .{};
-/// Owns current scaling geometry and caches.
+/// Owns current scaling geometry and lookup tables.
 pub var scale: ScaleState = .{};
-/// Owns display-effect selection and phase lookup tables.
+/// Owns the selected display effect.
 pub var effect: DisplayEffectState = .{};
 /// Owns current OSD frame and levels.
 pub var osd_state: OsdState = .{};
 /// Owns transition lifecycle state.
 pub var transition: TransitionState = .{};
 
-test "reset clears selected display effect and phase lookup readiness" {
+test "reset clears selected display effect without phase state" {
     const old_active = effect.active;
     const old_raw_effect = osd_state.raw_display_effect;
-    const old_phase_luts_ready = scale.phase_luts_ready;
     defer {
         effect.active = old_active;
         osd_state.raw_display_effect = old_raw_effect;
-        scale.phase_luts_ready = old_phase_luts_ready;
     }
 
     effect.active = .lcd;
     osd_state.raw_display_effect = .scanlines;
-    scale.phase_luts_ready = true;
 
     resetState();
 
     try std.testing.expectEqual(display_effect.DisplayEffect.off, effect.active);
     try std.testing.expectEqual(display_effect.DisplayEffect.off, osd_state.raw_display_effect);
-    try std.testing.expect(!scale.phase_luts_ready);
 }
 
 /// Resets scale, OSD, and screenshot state.
 pub fn resetState() void {
     scale.scale_ready = false;
-    scale.phase_luts_ready = false;
     scale.base_w = 0;
     scale.base_h = 0;
     effect.active = .off;

@@ -173,6 +173,13 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const scale_xrgb_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/scale_xrgb.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "display_effect", .module = display_effect_mod }},
+    });
+
     const osd_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/osd.zig"),
         .target = target,
@@ -316,6 +323,13 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const host_scale_xrgb_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/scale_xrgb.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "display_effect", .module = host_display_effect_mod }},
+    });
+
     const display_effect_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/runner/display_effect.zig"),
@@ -327,6 +341,19 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_display_effect_tests.step);
     const display_effect_tests_step = b.step("display-effect-tests", "Run display effect tests");
     display_effect_tests_step.dependOn(&run_display_effect_tests.step);
+
+    const scale_xrgb_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/scale_xrgb_test.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "scale_xrgb", .module = host_scale_xrgb_mod }},
+        }),
+    });
+    const run_scale_xrgb_tests = b.addRunArtifact(scale_xrgb_tests);
+    test_step.dependOn(&run_scale_xrgb_tests.step);
+    const scale_xrgb_tests_step = b.step("scale-xrgb-tests", "Run host XRGB scaler tests");
+    scale_xrgb_tests_step.dependOn(&run_scale_xrgb_tests.step);
 
     const comment_check_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1223,6 +1250,7 @@ pub fn build(b: *std.Build) void {
     runner_mod.addImport("atlas", atlas_mod);
     runner_mod.addImport("osd", osd_mod);
     runner_mod.addImport("display_effect", display_effect_mod);
+    runner_mod.addImport("scale_xrgb", scale_xrgb_mod);
     runner_mod.addImport("widgets", widgets_mod);
     runner_mod.addImport("idle", idle_mod);
     runner_mod.addImport("vol_brt", vol_brt_mod);
@@ -1239,6 +1267,23 @@ pub fn build(b: *std.Build) void {
         .flags = &[_][]const u8{ "-std=c11", "-mfpu=neon-vfpv4", "-mfloat-abi=hard", "-marm", "-O3" },
     });
     runner_mod.addIncludePath(b.path("src/runner"));
+
+    const scale_neon_harness = b.addExecutable(.{
+        .name = "scale_neon_harness",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/scale_neon_harness.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    scale_neon_harness.root_module.addCSourceFile(.{
+        .file = b.path("src/runner/scale_neon.c"),
+        .flags = &[_][]const u8{ "-std=c11", "-mfpu=neon-vfpv4", "-mfloat-abi=hard", "-marm", "-O3" },
+    });
+    scale_neon_harness.root_module.addIncludePath(b.path("src/runner"));
+    const scale_neon_target_test = b.step("scale-neon-target-test", "Compile the ARM NEON scaler comparison harness");
+    scale_neon_target_test.dependOn(&scale_neon_harness.step);
 
     runner_mod.addIncludePath(b.path("src/launcher"));
 

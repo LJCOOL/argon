@@ -729,8 +729,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
                     video.blit_ns_total / video.blit_frames / 1000
                 else
                     0;
-                const effect_avg_us: u64 = if (video.effect_frames > 0)
-                    video.effect_ns_total / video.effect_frames / 1000
+                const scale_avg_us: u64 = if (video.scale_frames > 0)
+                    video.scale_ns_total / video.scale_frames / 1000
                 else
                     0;
                 const pan_avg_us: u64 = if (video.pan_frames > 0)
@@ -739,7 +739,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
                     0;
                 const period_avg_us: u64 = (work_end_ns -| window_start_ns) / 600 / 1000;
                 var pb: [256]u8 = undefined;
-                const pm = std.fmt.bufPrint(&pb, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} effect_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d}", .{ perf_work_ns / 600 / 1000, perf_max_ns / 1000, frame_target_ns / 1000, perf_over, perf_skips, blit_avg_us, effect_avg_us, pan_avg_us, video.pan_frames, period_avg_us }) catch "frame: stats";
+                const pm = std.fmt.bufPrint(&pb, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d}", .{ perf_work_ns / 600 / 1000, perf_max_ns / 1000, frame_target_ns / 1000, perf_over, perf_skips, blit_avg_us, scale_avg_us, pan_avg_us, video.pan_frames, period_avg_us }) catch "frame: stats";
                 argonrun_log.info(pm);
             }
             perf_work_ns = 0;
@@ -749,8 +749,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
             perf_frames = 0;
             video.blit_ns_total = 0;
             video.blit_frames = 0;
-            video.effect_ns_total = 0;
-            video.effect_frames = 0;
+            video.scale_ns_total = 0;
+            video.scale_frames = 0;
             window_start_ns = 0;
         }
 

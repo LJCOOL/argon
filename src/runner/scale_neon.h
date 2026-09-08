@@ -3,6 +3,12 @@
 
 #include <stdint.h>
 
+enum {
+    SCALE_EFFECT_OFF = 0,
+    SCALE_EFFECT_LCD = 1,
+    SCALE_EFFECT_SCANLINES = 2,
+};
+
 
 
 
@@ -42,6 +48,7 @@ void scale_neon_rgb565_to_bgra32(
     const uint32_t *col_lut_rev,
     const uint32_t *row_lut,
     uint32_t        dst_col0,
-    uint32_t        y_off);
+    uint32_t        y_off,
+    uint32_t        effect_mode);
 
 #endif
