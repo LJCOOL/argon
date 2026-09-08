@@ -103,9 +103,7 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
                     .manual_load_path = manual_path,
                     .capture_restore = !slot_entry.is_restore,
                 } }) != null) {
-                    const savestate_slots_to_free = payload.slots;
-                    ctx.restoreCaller(payload.caller);
-                    ctx.allocator.free(savestate_slots_to_free);
+                    ctx.popScreen();
 
                     return .{ .launch = .{ .entry = caller_rom_entry, .autoload = true } };
                 }
@@ -142,12 +140,9 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
             }
         },
         device.config.KEY_B => {
-            const slots_to_free = payload.slots;
-
             ctx.bg_pixels = null;
             ctx.last_ss_idx = std.math.maxInt(usize);
-            ctx.restoreCaller(payload.caller);
-            ctx.allocator.free(slots_to_free);
+            return .{ .pop = {} };
         },
         else => {},
     }

@@ -229,7 +229,9 @@ pub const Ctx = struct {
 /// Represents ownership-aware navigation, launch, or refresh handler output.
 pub const Intent = union(enum) {
     navigate: screen_mod.Screen,
+    /// Saves the active screen before entering a complete replacement payload.
     push: screen_mod.Screen,
+    /// Restores the most recently saved screen payload and navigation state.
     pop: void,
     launch: struct {
         entry: ?*const browse_mod.RomEntry,

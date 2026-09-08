@@ -984,6 +984,7 @@ pub fn build(b: *std.Build) void {
     dispatch_tests.root_module.addIncludePath(b.path("src/launcher"));
     const run_dispatch_tests = b.addRunArtifact(dispatch_tests);
     run_dispatch_tests.step.name = "run dispatch_tests";
+    test_step.dependOn(&run_dispatch_tests.step);
 
     const art_worker_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1141,6 +1142,7 @@ pub fn build(b: *std.Build) void {
     });
     const run_scheduler_tests = b.addRunArtifact(scheduler_tests);
     run_scheduler_tests.step.name = "run scheduler_tests";
+    test_step.dependOn(&run_scheduler_tests.step);
     const run_scheduler_tests_tls = b.step("run-scheduler_tests", "Run launcher scheduler host tests");
     run_scheduler_tests_tls.dependOn(&run_scheduler_tests.step);
     const host_footer_mod = b.createModule(.{
@@ -1216,6 +1218,7 @@ pub fn build(b: *std.Build) void {
     run_rom_renderer_tests.step.name = "run rom_renderer_tests";
     run_save_renderer_tests.step.name = "run save_renderer_tests";
     test_step.dependOn(&run_rom_renderer_tests.step);
+    test_step.dependOn(&run_save_renderer_tests.step);
     const run_renderer_tests_tls = b.step("run-renderer_tests", "Run launcher renderer host tests");
     run_renderer_tests_tls.dependOn(&run_rom_renderer_tests.step);
     run_renderer_tests_tls.dependOn(&run_save_renderer_tests.step);

@@ -58,15 +58,19 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
                     ctx.current_pos = 0.0;
                     ctx.target_pos = 0.0;
 
+                    const parent_roms_owned = payload.roms_owned;
+                    payload.roms_owned = false;
                     return .{ .navigate = screen_mod.Screen{ .rom_browse = .{
                         .consoles = &.{},
                         .console_selected = 0,
                         .console_scroll = 0,
                         .roms = roms,
+                        .roms_owned = true,
                         .selected = 0,
                         .scroll = 0,
                         .is_recents = false,
                         .root_roms = payload.roms,
+                        .root_roms_owned = parent_roms_owned,
                         .root_selected = payload.selected,
                         .root_scroll = payload.scroll,
                     } } };
@@ -136,22 +140,23 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
                 .scroll = 0,
                 .slots = slots,
             } };
-            ctx.current_pos = 0.0;
-            ctx.target_pos = 0.0;
-            ctx.animating = false;
-            return .{ .navigate = nav };
+            return .{ .push = nav };
         },
         device.config.KEY_B => {
             if (payload.root_roms) |root_roms| {
                 const root_selected = payload.root_selected;
                 const root_scroll = payload.root_scroll;
-                browse.freeRomList(ctx.allocator, payload.roms);
+                const root_roms_owned = payload.root_roms_owned;
+                payload.roms_owned = false;
+                payload.root_roms = null;
+                payload.root_roms_owned = false;
 
                 return .{ .navigate = screen_mod.Screen{ .rom_browse = .{
                     .consoles = &.{},
                     .console_selected = 0,
                     .console_scroll = 0,
                     .roms = root_roms,
+                    .roms_owned = root_roms_owned,
                     .selected = root_selected,
                     .scroll = root_scroll,
                     .is_recents = false,
@@ -162,7 +167,6 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
                 const saved_consoles = payload.consoles;
                 const saved_selected = payload.console_selected;
                 const saved_scroll = payload.console_scroll;
-                browse.freeRomList(ctx.allocator, payload.roms);
 
                 return .{ .navigate = screen_mod.Screen{ .console_list = .{
                     .consoles = saved_consoles,
@@ -177,25 +181,9 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
             settings.writeSetting(ctx.io, ctx.allocator, "show_art", val_str, log.info);
         },
         device.config.KEY_MENU => {
-            return .{ .navigate = screen_mod.Screen{ .system_settings = .{
+            return .{ .push = screen_mod.Screen{ .system_settings = .{
                 .selected = 0,
                 .scroll = 0,
-                .caller = .{
-                    .screen = .rom_browse,
-                    .consoles = payload.consoles,
-                    .selected = payload.selected,
-                    .scroll = payload.scroll,
-                    .console_selected = payload.console_selected,
-                    .console_scroll = payload.console_scroll,
-                    .roms = payload.roms,
-                    .current_pos = ctx.current_pos,
-                    .target_pos = ctx.target_pos,
-                    .animating = ctx.animating,
-                    .is_recents = payload.is_recents,
-                    .root_roms = payload.root_roms,
-                    .root_selected = payload.root_selected,
-                    .root_scroll = payload.root_scroll,
-                },
             } } };
         },
         else => {},

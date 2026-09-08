@@ -62,7 +62,8 @@ test "save browser render draws valid coverflow cards during fast mode" {
     @memset(pixels, 0xff);
     @field(cache, "entries")[0] = .{ .slot_index = 0, .pixels = pixels, .width = 412, .height = 307, .loaded = true };
 
-    var slots = [_]screen_mod.SlotEntry{.{ .slot_number = 1, .is_occupied = true }};
+    const slots = try allocator.alloc(screen_mod.SlotEntry, 1);
+    slots[0] = .{ .slot_number = 1, .is_occupied = true };
     var ctx = Ctx.init(.{
         .allocator = allocator,
         .io = std.testing.io,
@@ -79,7 +80,7 @@ test "save browser render draws valid coverflow cards during fast mode" {
             .caller = undefined,
             .selected_slot = 0,
             .scroll = 0,
-            .slots = &slots,
+            .slots = slots,
         } },
     });
     defer ctx.deinit();
@@ -121,7 +122,8 @@ test "save browser render rejects invalid and caller-mismatched snapshots" {
     const pixels = try allocator.alloc(u8, 412 * 307 * 4);
     @memset(pixels, 0xff);
     @field(cache, "entries")[0] = .{ .slot_index = 0, .pixels = pixels, .width = 412, .height = 307, .loaded = true };
-    var slots = [_]screen_mod.SlotEntry{.{ .slot_number = 1, .is_occupied = true }};
+    const slots = try allocator.alloc(screen_mod.SlotEntry, 1);
+    slots[0] = .{ .slot_number = 1, .is_occupied = true };
     var ctx = Ctx.init(.{
         .allocator = allocator,
         .io = std.testing.io,
@@ -134,7 +136,7 @@ test "save browser render rejects invalid and caller-mismatched snapshots" {
         .show_art = true,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
-        .screen = .{ .save_browser = .{ .caller = undefined, .selected_slot = 0, .scroll = 0, .slots = &slots } },
+        .screen = .{ .save_browser = .{ .caller = undefined, .selected_slot = 0, .scroll = 0, .slots = slots } },
     });
     defer ctx.deinit();
     frame_mod.frame = undefined;
