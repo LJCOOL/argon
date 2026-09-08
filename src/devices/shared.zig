@@ -51,7 +51,5 @@ pub const browse_mode_path = data_path ++ "/browse_mode";
 pub const last_game_path = data_path ++ "/last_game";
 /// Identifies the latest-autosave persistence file.
 pub const last_autosave_path = data_path ++ "/last_autosave";
-/// Identifies the persisted raw screenshot file.
-pub const last_screenshot_path = data_path ++ "/last_screenshot.raw";
 /// Identifies the recents persistence file.
 pub const recents_path = data_path ++ "/recents";

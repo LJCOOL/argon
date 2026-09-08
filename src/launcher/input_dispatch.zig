@@ -22,8 +22,7 @@ pub const Intent = ctx_mod.Intent;
 pub const applyIntent = ctx_mod.Ctx.applyIntent;
 
 fn resumeLatest(ctx: *Ctx) ?Intent {
-    const latest = ctx.latest_autosave orelse return null;
-    const identity = latest.borrowed();
+    const identity = ctx.latestAutosave() orelse return null;
     if (!autosave.isResumableAt(ctx.io, ctx.autosave_state_path, identity)) return null;
 
     var launch_banner: ?[]const u8 = null;
@@ -1246,7 +1245,8 @@ test "save_browser: KEY_A saves manual slot" {
     } };
     test_runner.last_save_result = true;
     const save_epoch = screenshot.save_epoch;
-    ctx.bg_pixels = null;
+    var background: [1]z2d.pixel.ARGB = undefined;
+    ctx.bg_pixels = background[0..];
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined);
 
@@ -1254,7 +1254,7 @@ test "save_browser: KEY_A saves manual slot" {
     try testing.expect(ctx.screen.save_browser.slots[0].is_occupied);
     try testing.expectEqual(save_epoch +% 1, screenshot.save_epoch);
 
-    try testing.expect(ctx.bg_pixels == null);
+    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
     defer browse.freeRomList(allocator, roms);
 }
 
@@ -1284,12 +1284,14 @@ test "save_browser: KEY_A failed save does not mark slot occupied" {
         .slots = slots,
     } };
     test_runner.last_save_result = false;
-    ctx.bg_pixels = null;
+    var background: [1]z2d.pixel.ARGB = undefined;
+    ctx.bg_pixels = background[0..];
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined);
 
     try testing.expect(intent == null);
     try testing.expect(!ctx.screen.save_browser.slots[0].is_occupied);
+    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
     defer browse.freeRomList(allocator, roms);
 }
 
@@ -1319,13 +1321,14 @@ test "save_browser: KEY_X deletes slot" {
         .scroll = 0,
         .slots = slots,
     } };
-    ctx.bg_pixels = null;
+    var background: [1]z2d.pixel.ARGB = undefined;
+    ctx.bg_pixels = background[0..];
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_X), undefined);
 
     try testing.expect(intent == null);
     try testing.expect(!ctx.screen.save_browser.slots[0].is_occupied);
-    try testing.expect(ctx.bg_pixels == null);
+    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
     defer browse.freeRomList(allocator, roms);
 }
 
@@ -1574,8 +1577,8 @@ test "save_browser: KEY_B emits pop and preserves caller with teardown" {
         .scroll = 0,
         .is_recents = false,
     } };
-    ctx.bg_pixels = null;
-    ctx.last_ss_idx = 5;
+    var background: [1]z2d.pixel.ARGB = undefined;
+    ctx.bg_pixels = background[0..];
     ctx.current_pos = 1.0;
     ctx.target_pos = 1.0;
     ctx.animating = true;
@@ -1585,8 +1588,7 @@ test "save_browser: KEY_B emits pop and preserves caller with teardown" {
 
     try testing.expect(intent == .pop);
     ctx.applyIntent(intent);
-    try testing.expect(ctx.bg_pixels == null);
-    try testing.expectEqual(@as(usize, 5), ctx.last_ss_idx);
+    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
     try testing.expect(ctx.screen == .rom_browse);
     try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
     try testing.expectEqual(@as(f32, 1.0), ctx.current_pos);

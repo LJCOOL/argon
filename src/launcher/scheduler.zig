@@ -36,7 +36,6 @@ pub fn dispatchDueRepeats(
         ctx.banner_msg = null;
         if (isFastScrollScreen(ctx.screen)) {
             fast.enter(now_ns, if (held_dir == .down) .down else .up);
-            ctx.bg_pixels = null;
         }
         dispatch(dispatch_context, .{
             .time_sec = 0,

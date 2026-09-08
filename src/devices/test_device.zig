@@ -82,8 +82,6 @@ pub const browse_mode_path = data_path ++ "/browse_mode";
 pub const last_game_path = data_path ++ "/last_game";
 /// Identifies the host-test latest-autosave file.
 pub const last_autosave_path = data_path ++ "/last_autosave";
-/// Identifies the host-test raw screenshot file.
-pub const last_screenshot_path = data_path ++ "/last_screenshot.raw";
 /// Identifies the host-test recents file.
 pub const recents_path = data_path ++ "/recents";
 /// Identifies the host-test hall-sensor node.

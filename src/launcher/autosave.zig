@@ -90,8 +90,11 @@ pub fn parseRecord(
     };
 }
 
-fn pathExists(io: std.Io, path: []const u8) bool {
-    var file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch return false;
+fn pathExists(io: std.Io, path: []const u8) !bool {
+    var file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch |err| switch (err) {
+        error.FileNotFound => return false,
+        else => return err,
+    };
     file.close(io);
     return true;
 }
@@ -110,14 +113,14 @@ pub fn readOwned(
         else => return err,
     };
     defer record.close(io);
-    const n = record.readPositionalAll(io, &content_buf, 0) catch return null;
+    const n = record.readPositionalAll(io, &content_buf, 0) catch |err| return err;
     if (n == content_buf.len) return null;
 
     var tag_buf: [MAX_TAG_BYTES]u8 = undefined;
     var rom_buf: [MAX_ROM_BYTES]u8 = undefined;
     const parsed = parseRecord(content_buf[0..n], systems, &tag_buf, &rom_buf) orelse return null;
     if (!validCanonicalRomPath(parsed.rom_path)) return null;
-    if (!isResumableAt(io, savestates_path, parsed)) return null;
+    if (!(try isResumableAtResult(io, savestates_path, parsed))) return null;
 
     const owned_tag = try allocator.dupe(u8, parsed.system_tag);
     errdefer allocator.free(owned_tag);
@@ -165,8 +168,12 @@ pub fn isResumable(io: std.Io, identity: Identity) bool {
 
 /// Checks ROM and automatic state existence under an injected savestate root.
 pub fn isResumableAt(io: std.Io, savestates_path: []const u8, identity: Identity) bool {
+    return isResumableAtResult(io, savestates_path, identity) catch false;
+}
+
+fn isResumableAtResult(io: std.Io, savestates_path: []const u8, identity: Identity) !bool {
     if (!validField(identity.system_tag) or !validCanonicalRomPath(identity.rom_path)) return false;
-    if (!pathExists(io, identity.rom_path)) return false;
+    if (!(try pathExists(io, identity.rom_path))) return false;
 
     var path_buf: [PATH_BUF_BYTES]u8 = undefined;
     const state_path = statePath(&path_buf, savestates_path, identity) orelse return false;

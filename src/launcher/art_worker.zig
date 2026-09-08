@@ -1,4 +1,4 @@
-//! Coordinates asynchronous artwork and screenshot loading.
+//! Coordinates asynchronous artwork and foreground screenshot-card loading.
 
 const std = @import("std");
 const builtin = @import("builtin");

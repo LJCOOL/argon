@@ -7,6 +7,7 @@ const z2d = @import("z2d");
 const browse_mod = @import("browse");
 const argon_mod = @import("argon");
 const autosave = @import("autosave");
+const device = @import("device");
 const toml = @import("platform");
 const theme_mod = @import("theme");
 const osd = @import("osd");
@@ -38,7 +39,6 @@ pub const Ctx = struct {
     frame_deadline: i64,
     banner_msg: ?[]const u8,
     bg_pixels: ?[]z2d.pixel.ARGB,
-    last_ss_idx: usize,
 
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -79,7 +79,7 @@ pub const Ctx = struct {
 
         recents_path: []const u8 = "",
         /// Supplies the savestate root used by autosave validation.
-        autosave_state_path: []const u8 = "",
+        autosave_state_path: []const u8 = device.savestates_path,
         screen: screen_mod.Screen,
     };
 
@@ -96,7 +96,6 @@ pub const Ctx = struct {
             .frame_deadline = screen_mod.getMonotonicNs(),
             .banner_msg = null,
             .bg_pixels = null,
-            .last_ss_idx = std.math.maxInt(usize),
             .allocator = boot.allocator,
             .io = boot.io,
             .in_fd_int = boot.in_fd_int,
@@ -114,6 +113,35 @@ pub const Ctx = struct {
             .autosave_state_path = boot.autosave_state_path,
             .return_stack = .empty,
         };
+    }
+
+    /// Returns a borrowed latest-autosave identity while the context remains alive.
+    pub fn latestAutosave(ctx: *const Ctx) ?autosave.Identity {
+        const latest = ctx.latest_autosave orelse return null;
+        return latest.borrowed();
+    }
+
+    /// Reloads latest-autosave metadata; transient read failures preserve the current identity.
+    pub fn refreshLatestAutosave(ctx: *Ctx) void {
+        ctx.refreshLatestAutosaveAt(device.last_autosave_path);
+    }
+
+    fn refreshLatestAutosaveAt(ctx: *Ctx, record_path: []const u8) void {
+        const next = autosave.readOwned(
+            ctx.allocator,
+            ctx.io,
+            record_path,
+            ctx.autosave_state_path,
+            ctx.systems,
+        ) catch |err| {
+            var err_buf: [128]u8 = undefined;
+            const err_msg = std.fmt.bufPrint(&err_buf, "latest autosave refresh failed: {}", .{err}) catch "latest autosave refresh failed";
+            log.warn(err_msg);
+            return;
+        };
+
+        if (ctx.latest_autosave) |*identity| identity.deinit(ctx.allocator);
+        ctx.latest_autosave = next;
     }
 
     /// Frees active and stacked screen resources, then releases recent entries.
@@ -212,6 +240,7 @@ pub const Ctx = struct {
                 osd.resetAnimState();
                 ctx.osd_last_read = tmpfs.readVolume();
                 ctx.brt_osd_last_read = tmpfs.readBrightness();
+                ctx.refreshLatestAutosave();
 
                 if (ctx.recents_path.len == 0) break :launch_blk;
 
@@ -281,6 +310,39 @@ fn testSystem() argon_mod.System {
         .core_options = &.{},
         .requires_bios = false,
     };
+}
+
+const AutosaveFixture = struct {
+    allocator: std.mem.Allocator,
+    record_path: []u8,
+    rom_path: []u8,
+    state_root: []u8,
+
+    fn deinit(self: *AutosaveFixture) void {
+        self.allocator.free(self.record_path);
+        self.allocator.free(self.rom_path);
+        self.allocator.free(self.state_root);
+    }
+};
+
+fn makeAutosaveFixture(allocator: std.mem.Allocator, tmp: anytype) !AutosaveFixture {
+    try std.Io.Dir.createDirPath(tmp.dir, testing.io, "Roms/GB");
+    try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = "Roms/GB/Metroid.gb", .data = "rom" });
+    try std.Io.Dir.createDirPath(tmp.dir, testing.io, "states/GB");
+    try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = "states/GB/Metroid.auto", .data = "state" });
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(testing.io, &root_buf);
+    const root = root_buf[0..root_len];
+    const record_path = try std.fmt.allocPrint(allocator, "{s}/last_autosave", .{root});
+    errdefer allocator.free(record_path);
+    const rom_path = try std.fmt.allocPrint(allocator, "{s}/Roms/GB/Metroid.gb", .{root});
+    errdefer allocator.free(rom_path);
+    const state_root = try std.fmt.allocPrint(allocator, "{s}/states", .{root});
+    errdefer allocator.free(state_root);
+
+    if (!autosave.writeRecord(testing.io, record_path, .{ .system_tag = "GB", .rom_path = rom_path })) return error.WriteFailed;
+    return .{ .allocator = allocator, .record_path = record_path, .rom_path = rom_path, .state_root = state_root };
 }
 
 fn ownedRomList(allocator: std.mem.Allocator, system: *const argon_mod.System, name: []const u8, path: []const u8) ![]browse_mod.RomEntry {
@@ -406,6 +468,112 @@ test "Ctx init preserves the injected autosave state root" {
     defer ctx.deinit();
 
     try testing.expectEqualStrings("/tmp/autosaves", ctx.autosave_state_path);
+}
+
+test "Ctx BootArgs defaults autosave validation to the device state root" {
+    var ctx = Ctx.init(.{
+        .allocator = testing.allocator,
+        .io = testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{},
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .show_art = true,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } },
+    });
+    defer ctx.deinit();
+
+    try testing.expectEqualStrings(device.savestates_path, ctx.autosave_state_path);
+}
+
+test "Ctx refresh loads and exposes the owned latest autosave identity" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try makeAutosaveFixture(testing.allocator, &tmp);
+    defer fixture.deinit();
+
+    const system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    var ctx = initTestCtx(testing.allocator, &systems, fixture.state_root);
+    defer ctx.deinit();
+
+    ctx.refreshLatestAutosaveAt(fixture.record_path);
+
+    const identity = ctx.latestAutosave() orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("GB", identity.system_tag);
+    try testing.expectEqualStrings(fixture.rom_path, identity.rom_path);
+}
+
+test "Ctx refresh clears an identity after a definitive invalid record" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try makeAutosaveFixture(testing.allocator, &tmp);
+    defer fixture.deinit();
+
+    const system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    var ctx = initTestCtx(testing.allocator, &systems, fixture.state_root);
+    defer ctx.deinit();
+    ctx.refreshLatestAutosaveAt(fixture.record_path);
+    try testing.expect(ctx.latestAutosave() != null);
+
+    try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = "last_autosave", .data = "invalid\n" });
+    ctx.refreshLatestAutosaveAt(fixture.record_path);
+
+    try testing.expect(ctx.latestAutosave() == null);
+}
+
+test "Ctx refresh retains the current identity when replacement allocation fails" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try makeAutosaveFixture(testing.allocator, &tmp);
+    defer fixture.deinit();
+
+    const system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    var ctx = initTestCtx(testing.allocator, &systems, fixture.state_root);
+    defer ctx.deinit();
+    ctx.refreshLatestAutosaveAt(fixture.record_path);
+    const old_identity = ctx.latestAutosave() orelse return error.TestUnexpectedResult;
+    const old_rom_path = old_identity.rom_path;
+
+    var failing_state = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
+    const normal_allocator = ctx.allocator;
+    ctx.allocator = failing_state.allocator();
+    ctx.refreshLatestAutosaveAt(fixture.record_path);
+    ctx.allocator = normal_allocator;
+
+    const retained = ctx.latestAutosave() orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings(old_rom_path, retained.rom_path);
+}
+
+test "Ctx refresh retains the current identity when the record read fails" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try makeAutosaveFixture(testing.allocator, &tmp);
+    defer fixture.deinit();
+
+    const system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    var ctx = initTestCtx(testing.allocator, &systems, fixture.state_root);
+    defer ctx.deinit();
+    ctx.refreshLatestAutosaveAt(fixture.record_path);
+    const old_identity = ctx.latestAutosave() orelse return error.TestUnexpectedResult;
+    const old_rom_path = old_identity.rom_path;
+
+    try std.Io.Dir.createDirPath(tmp.dir, testing.io, "broken_record");
+    var broken_path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(testing.io, &broken_path_buf);
+    const broken_path = try std.fmt.allocPrint(testing.allocator, "{s}/broken_record", .{broken_path_buf[0..root_len]});
+    defer testing.allocator.free(broken_path);
+    ctx.refreshLatestAutosaveAt(broken_path);
+
+    const retained = ctx.latestAutosave() orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings(old_rom_path, retained.rom_path);
 }
 
 test "Ctx deinit releases its owned autosave identity" {
@@ -699,7 +867,7 @@ test "applyIntent: navigate swaps screen and re-arms deadline" {
     try testing.expect(ctx.frame_deadline >= 1000);
 }
 
-test "applyIntent: launch re-arms OSD and tmpfs reads without resetting screenshot index" {
+test "applyIntent: launch re-arms OSD and refreshes tmpfs reads" {
     var ctx = testCtx(&.{});
     defer ctx.deinit();
 
@@ -714,8 +882,6 @@ test "applyIntent: launch re-arms OSD and tmpfs reads without resetting screensh
 
     ctx.osd_last_read = 42;
     ctx.brt_osd_last_read = 42;
-    ctx.last_ss_idx = 7;
-
     ctx.applyIntent(.{ .launch = .{ .entry = null, .autoload = true } });
 
     try testing.expectEqual(osd.OsdType.none, osd.active_osd);
@@ -728,7 +894,6 @@ test "applyIntent: launch re-arms OSD and tmpfs reads without resetting screensh
 
     try testing.expectEqual(tmpfs.readVolume(), ctx.osd_last_read);
     try testing.expectEqual(tmpfs.readBrightness(), ctx.brt_osd_last_read);
-    try testing.expectEqual(@as(usize, 7), ctx.last_ss_idx);
 }
 
 test "applyIntent: refresh is a no-op" {

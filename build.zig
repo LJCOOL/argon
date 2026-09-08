@@ -922,6 +922,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "browse", .module = host_browse_mod },
                 .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "autosave", .module = host_autosave_mod },
                 .{ .name = "theme", .module = host_theme_mod },
                 .{ .name = "osd", .module = host_osd_mod },
@@ -1019,7 +1020,6 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
-                .{ .name = "browse", .module = host_browse_mod },
                 .{ .name = "log", .module = test_log_mod },
                 .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
             },
