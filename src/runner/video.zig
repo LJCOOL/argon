@@ -1111,6 +1111,33 @@ test "settings card compositor centers and clears its independent bounds" {
     try std.testing.expect(SETTINGS_CARD_X_LOGICAL != CARD_X_LOGICAL);
 }
 
+test "settings card clearing covers the widened right edge" {
+    const old_active_osd = osd.active_osd;
+    const old_clear_frames = osd_state.osd_clear_frames;
+    defer {
+        osd.active_osd = old_active_osd;
+        osd_state.osd_clear_frames = old_clear_frames;
+    }
+
+    var buf: [buf_size]u8 = undefined;
+    @memset(&buf, 0x7f);
+    osd.active_osd = .none;
+    osd_state.osd_clear_frames = 1;
+
+    const logical_x = SETTINGS_CARD_X_LOGICAL + osd.SETTINGS_CARD_W - 4;
+    const logical_y = osd.SETTINGS_CARD_Y_FINAL + osd.SETTINGS_CARD_H / 2;
+    const pixel_x = device.config.screen_width - 1 - logical_x;
+    const pixel_y = device.config.screen_height - 1 - logical_y;
+    const pixel_index = (@as(usize, pixel_y) * device.config.screen_width + pixel_x) * 4;
+
+    compositeSettingsCardOsd(&buf, 0, 0, 0, 0);
+
+    try std.testing.expectEqual(@as(u8, 0x00), buf[pixel_index + 0]);
+    try std.testing.expectEqual(@as(u8, 0x00), buf[pixel_index + 1]);
+    try std.testing.expectEqual(@as(u8, 0x00), buf[pixel_index + 2]);
+    try std.testing.expectEqual(@as(u8, 0xff), buf[pixel_index + 3]);
+}
+
 
 
 /// Advances active OSD animation state.
