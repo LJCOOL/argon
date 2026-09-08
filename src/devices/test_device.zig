@@ -80,6 +80,8 @@ pub const volume_persist_path = data_path ++ "/volume";
 pub const browse_mode_path = data_path ++ "/browse_mode";
 /// Identifies the host-test last-game file.
 pub const last_game_path = data_path ++ "/last_game";
+/// Identifies the host-test latest-autosave file.
+pub const last_autosave_path = data_path ++ "/last_autosave";
 /// Identifies the host-test raw screenshot file.
 pub const last_screenshot_path = data_path ++ "/last_screenshot.raw";
 /// Identifies the host-test recents file.

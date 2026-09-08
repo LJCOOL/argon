@@ -862,6 +862,21 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    const host_autosave_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/autosave.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "screenshot", .module = host_screenshot_mod },
+        },
+    });
+    const autosave_tests = b.addTest(.{ .root_module = host_autosave_mod });
+    const run_autosave_tests = b.addRunArtifact(autosave_tests);
+    run_autosave_tests.step.name = "run autosave_tests";
+    test_step.dependOn(&run_autosave_tests.step);
+
     const host_console_settings_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/console_settings.zig"),
         .target = b.graph.host,
@@ -1294,6 +1309,16 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe.root_module.addImport("screenshot", screenshot_mod);
+
+    const autosave_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/autosave.zig"),
+        .imports = &.{
+            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "screenshot", .module = screenshot_mod },
+        },
+    });
+    exe.root_module.addImport("autosave", autosave_mod);
 
     const console_settings_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/console_settings.zig"),

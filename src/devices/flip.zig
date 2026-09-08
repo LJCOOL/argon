@@ -129,6 +129,8 @@ pub const volume_persist_path = _shared.volume_persist_path;
 pub const browse_mode_path = _shared.browse_mode_path;
 /// Re-exports the last-game persistence path.
 pub const last_game_path = _shared.last_game_path;
+/// Re-exports the latest-autosave persistence path.
+pub const last_autosave_path = _shared.last_autosave_path;
 /// Re-exports the last-screenshot persistence path.
 pub const last_screenshot_path = _shared.last_screenshot_path;
 /// Re-exports the recents persistence path.
