@@ -92,12 +92,14 @@ test "parseConsoleOverrides: overlay_index parsed correctly" {
     try std.testing.expectEqual(@as(usize, 3), result.overlay_index);
 }
 
-test "parseConsoleOverrides reads lcd and scanlines" {
+test "parseConsoleOverrides maps lcd to off" {
     const content =
         "[GBA]\n" ++
         "display_effect = \"lcd\"\n";
-    try std.testing.expectEqual(display_effect.DisplayEffect.lcd, parseConsoleOverridesFromContent(content, "GBA", null).display_effect);
+    try std.testing.expectEqual(display_effect.DisplayEffect.off, parseConsoleOverridesFromContent(content, "GBA", null).display_effect);
+}
 
+test "parseConsoleOverrides reads scanlines" {
     const scanlines = parseConsoleOverridesFromContent("[NES]\ndisplay_effect = \"scanlines\"\n", "NES", null);
     try std.testing.expectEqual(display_effect.DisplayEffect.scanlines, scanlines.display_effect);
 }

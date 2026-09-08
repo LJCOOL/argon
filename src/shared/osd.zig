@@ -277,7 +277,7 @@ test "settings focus includes effect and clamps at both ends" {
     try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.scaling, .up));
 }
 
-test "settings input cycles only the focused effect value" {
+test "settings input cycles only supported effect values" {
     const result = applySettingsInput(.{
         .focus = .effect,
         .scale_mode = .fit,
@@ -287,7 +287,7 @@ test "settings input cycles only the focused effect value" {
     }, .right);
     try std.testing.expectEqual(ScaleMode.fit, result.scale_mode);
     try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
-    try std.testing.expectEqual(DisplayEffect.lcd, result.effect);
+    try std.testing.expectEqual(DisplayEffect.scanlines, result.effect);
 }
 
 test "overlay index cycling wraps and handles empty choices" {
