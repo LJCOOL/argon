@@ -1,5 +1,6 @@
 //! Owns shared frame inputs for renderers.
 
+const std = @import("std");
 const z2d = @import("z2d");
 const ui = @import("ui");
 const art_mod = @import("art");
@@ -14,6 +15,12 @@ pub const FONT_ASCENT_OFFSET: f64 = 12.0;
 pub const BAR_MARGIN_X: f64 = 8.0;
 /// Reuses the shared bar radius.
 pub const BAR_RADIUS: f64 = ui.BAR_RADIUS;
+/// Sets the vertical pitch for launcher row-based lists in pixels.
+pub const LIST_PITCH: u32 = 44;
+
+test "launcher list pitch uses the shared 44 pixel contract" {
+    try std.testing.expectEqual(@as(u32, 44), LIST_PITCH);
+}
 
 /// Groups caller surfaces and snapshots.
 pub const Frame = struct {
