@@ -66,6 +66,42 @@ pub fn compositeCardTileBgra(buf: *[BUF_SIZE]u8, tile: []const z2d.pixel.ARGB, t
     }
 }
 
+/// Clears a card region while stale OSD frames remain eligible for cleanup.
+pub fn clearCardRegion(
+    buf: *[BUF_SIZE]u8,
+    clear_frames: u32,
+    x_offset: u32,
+    y_offset: u32,
+    draw_w: u32,
+    draw_h: u32,
+    card_x_logical: u32,
+    card_w: u32,
+    card_y_final: u32,
+    card_h: u32,
+) void {
+    if (clear_frames == 0) return;
+    const card_x_end = card_x_logical + card_w;
+    const card_y_end = card_y_final + card_h;
+    const covers_x = x_offset <= card_x_logical and (x_offset + draw_w) >= card_x_end;
+    const covers_y = y_offset <= card_y_final and (y_offset + draw_h) >= card_y_end;
+    if (covers_x and covers_y) return;
+    var row: u32 = 0;
+    while (row < card_h) : (row += 1) {
+        var col: u32 = 0;
+        while (col < card_w) : (col += 1) {
+            const px: u32 = (device.config.screen_width - 1) - (card_x_logical + col);
+            const py: u32 = (device.config.screen_height - 1) - (card_y_final + row);
+            if (px >= device.config.screen_width or py >= device.config.screen_height) continue;
+            const idx: usize = (@as(usize, py) * device.config.screen_width + @as(usize, px)) * 4;
+            if (idx + 3 >= BUF_SIZE) continue;
+            buf[idx + 0] = 0x00;
+            buf[idx + 1] = 0x00;
+            buf[idx + 2] = 0x00;
+            buf[idx + 3] = 0xFF;
+        }
+    }
+}
+
 test "clearOutsideViewport clears unrendered bars and preserves game pixels" {
     var frame: [BUF_SIZE]u8 = undefined;
     @memset(&frame, 0x7b);
@@ -81,4 +117,27 @@ test "clearOutsideViewport clears unrendered bars and preserves game pixels" {
     try std.testing.expectEqualSlices(u8, &sentinel, frame[inside_index..][0..4]);
     try std.testing.expectEqualSlices(u8, &black, frame[side_index..][0..4]);
     try std.testing.expectEqualSlices(u8, &black, frame[bottom_index..][0..4]);
+}
+
+test "settings card clear covers the widened right edge" {
+    const settings_card_w: u32 = 400;
+    const settings_card_h: u32 = 224;
+    const settings_card_x: u32 = (device.config.screen_width - settings_card_w) / 2;
+    const settings_card_y: u32 = device.config.screen_height - 80 - settings_card_h;
+
+    var frame: [BUF_SIZE]u8 = undefined;
+    @memset(&frame, 0x7f);
+
+    const logical_x = settings_card_x + settings_card_w - 4;
+    const logical_y = settings_card_y + settings_card_h / 2;
+    const pixel_x = device.config.screen_width - 1 - logical_x;
+    const pixel_y = device.config.screen_height - 1 - logical_y;
+    const pixel_index = (@as(usize, pixel_y) * device.config.screen_width + pixel_x) * 4;
+
+    clearCardRegion(&frame, 1, 0, 0, 0, 0, settings_card_x, settings_card_w, settings_card_y, settings_card_h);
+
+    try std.testing.expectEqual(@as(u8, 0x00), frame[pixel_index + 0]);
+    try std.testing.expectEqual(@as(u8, 0x00), frame[pixel_index + 1]);
+    try std.testing.expectEqual(@as(u8, 0x00), frame[pixel_index + 2]);
+    try std.testing.expectEqual(@as(u8, 0xff), frame[pixel_index + 3]);
 }

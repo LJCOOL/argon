@@ -457,6 +457,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const run_video_osd_tests = b.addRunArtifact(video_osd_tests);
+    run_video_osd_tests.step.name = "run video_osd_tests";
     test_step.dependOn(&run_video_osd_tests.step);
     const video_osd_tests_step = b.step("video-osd-tests", "Run runner OSD composition tests");
     video_osd_tests_step.dependOn(&run_video_osd_tests.step);
