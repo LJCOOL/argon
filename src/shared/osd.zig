@@ -166,6 +166,17 @@ fn expectNoOpaqueHintsPixel(x_start: u32, x_end: u32, y_start: u32, y_end: u32) 
     }
 }
 
+fn hasHintsPixelColor(color: z2d.pixel.ARGB, x_start: u32, x_end: u32, y_start: u32, y_end: u32) bool {
+    var y = y_start;
+    while (y < y_end) : (y += 1) {
+        var x = x_start;
+        while (x < x_end) : (x += 1) {
+            if (std.meta.eql(hints_card_tile[@as(usize, y) * HINTS_CARD_TILE_W + x], color)) return true;
+        }
+    }
+    return false;
+}
+
 test "hints card uses the approved tile dimensions" {
     try std.testing.expectEqual(@as(u32, 400), HINTS_CARD_TILE_W);
     try std.testing.expectEqual(@as(u32, 272), HINTS_CARD_TILE_H);
@@ -198,6 +209,15 @@ test "hints card fills controller badges with the accent colour" {
     const accent = 0xffe94560;
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, accent);
 
+    try std.testing.expectEqual(ui.argbFromU32(accent), hints_card_tile[60 * HINTS_CARD_TILE_W + 16]);
+}
+
+test "hints card renders descriptions with the supplied foreground colour" {
+    const foreground = 0xfff0f0f0;
+    const accent = 0xffe94560;
+    renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, foreground, accent);
+
+    try std.testing.expect(hasHintsPixelColor(ui.argbFromU32(foreground), 70, 300, 44, 84));
     try std.testing.expectEqual(ui.argbFromU32(accent), hints_card_tile[60 * HINTS_CARD_TILE_W + 16]);
 }
 
@@ -1342,7 +1362,7 @@ pub fn renderCardTile(
             const badge_x = HINTS_ROW_X;
             if (row_y + HINTS_ROW_H > hints_card_h) drew_ok = false;
             if (HINTS_ROW_W <= 0.0) drew_ok = false;
-            widgets.drawControllerHint(&hints_ctx, hints_pixels, hints_card_pixels_width, badge_x, y_center, entry.icon, entry.label, .rounded_rect, .filled, .tile, RR_PAD, 5.0, accent, badge_label_color) catch {
+            widgets.drawControllerHintWithDescriptionColor(&hints_ctx, hints_pixels, hints_card_pixels_width, badge_x, y_center, entry.icon, entry.label, .rounded_rect, .filled, .tile, RR_PAD, 5.0, accent, badge_label_color, fg) catch {
                 drew_ok = false;
             };
         }
