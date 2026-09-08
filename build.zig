@@ -1207,6 +1207,11 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art_worker", .module = host_art_worker_mod },
         },
     });
+    const render_frame_tests = b.addTest(.{ .root_module = host_render_frame_mod });
+    const run_render_frame_tests = b.addRunArtifact(render_frame_tests);
+    test_step.dependOn(&run_render_frame_tests.step);
+    const render_frame_tests_step = b.step("render-frame-tests", "Run launcher render frame tests");
+    render_frame_tests_step.dependOn(&run_render_frame_tests.step);
     const renderer_test_imports = &[_]std.Build.Module.Import{
         .{ .name = "device", .module = test_dev_mod },
         .{ .name = "art", .module = host_art_mod },
