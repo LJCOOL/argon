@@ -188,6 +188,30 @@ pub fn readValidatedMarker(systems: []const argon_mod.System, tag_buf: []u8, rom
     return .{ .tag = tag_buf[0..tag.len], .rom = rom_buf[0..rom.len] };
 }
 
+const PersistencePaths = struct {
+    stem: []const u8,
+    save_path: [:0]const u8,
+    savestate_path: [:0]const u8,
+    screenshot_path: [:0]const u8,
+};
+
+/// Formats per-game persistence paths from the finalized runner ROM path.
+fn persistencePaths(
+    system_tag: []const u8,
+    rom_z: [:0]const u8,
+    save_path_buf: []u8,
+    savestate_path_buf: []u8,
+    screenshot_path_buf: []u8,
+) ?PersistencePaths {
+    const stem = autosave.stemForRom(rom_z);
+    return .{
+        .stem = stem,
+        .save_path = std.fmt.bufPrintZ(save_path_buf, "{s}/{s}/{s}.srm", .{ device.saves_path, system_tag, stem }) catch return null,
+        .savestate_path = std.fmt.bufPrintZ(savestate_path_buf, "{s}/{s}/{s}.auto", .{ device.savestates_path, system_tag, stem }) catch return null,
+        .screenshot_path = std.fmt.bufPrintZ(screenshot_path_buf, "{s}/{s}/{s}.screenshot.raw", .{ device.savestates_path, system_tag, stem }) catch return null,
+    };
+}
+
 /// Runs selected ROM, publishes successful autosaves, and returns marker data.
 pub fn launchGame(
     allocator: std.mem.Allocator,
@@ -321,22 +345,17 @@ pub fn launchGame(
         rom_z = m3u_path_z;
     }
 
-    const stem = autosave.stemForRom(rom_z);
     var save_path_buf: [512]u8 = undefined;
-    const save_path = std.fmt.bufPrintZ(&save_path_buf, "{s}/{s}/{s}.srm", .{ device.saves_path, system.tag, stem }) catch {
-        if (marker_arm) clearLastGame();
-        return null;
-    };
     var savestate_path_buf: [512]u8 = undefined;
-    const savestate_path = std.fmt.bufPrintZ(&savestate_path_buf, "{s}/{s}/{s}.auto", .{ device.savestates_path, system.tag, stem }) catch {
-        if (marker_arm) clearLastGame();
-        return null;
-    };
     var screenshot_path_buf: [512]u8 = undefined;
-    const screenshot_path = std.fmt.bufPrintZ(&screenshot_path_buf, "{s}/{s}/{s}.screenshot.raw", .{ device.savestates_path, system.tag, stem }) catch {
+    const paths = persistencePaths(system.tag, rom_z, &save_path_buf, &savestate_path_buf, &screenshot_path_buf) orelse {
         if (marker_arm) clearLastGame();
         return null;
     };
+    const stem = paths.stem;
+    const save_path = paths.save_path;
+    const savestate_path = paths.savestate_path;
+    const screenshot_path = paths.screenshot_path;
 
     if (target_capture_restore and !saveRestore(allocator, system.tag, stem)) {
         log.warn("restore snapshot unavailable; continuing launch");
@@ -427,4 +446,53 @@ pub fn launchGame(
         return .{ .tag = marker_tag, .rom = marker_rom };
     }
     return .{ .tag = system.tag, .rom = target_rom };
+}
+
+test "game launch uses an existing playlist basename for persistence paths" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "Final Fantasy VII");
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
+        .sub_path = "Final Fantasy VII/Disc Collection.m3u",
+        .data = "disc-one.chd\n",
+    });
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const root = root_buf[0..root_len];
+    var bundle_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const bundle_path = try std.fmt.bufPrint(&bundle_buf, "{s}/Final Fantasy VII", .{root});
+    var m3u_path_buf: [512]u8 = undefined;
+    var system = argon_mod.System{
+        .tag = @constCast("PS1"),
+        .name = @constCast("PlayStation"),
+        .core = @constCast("core"),
+        .extensions = &.{},
+        .aspect_ratio = null,
+        .scale_mode = null,
+        .overlays_fit = &.{},
+        .overlays_integer = &.{},
+        .core_options = &.{},
+        .requires_bios = false,
+    };
+
+    const rom_z = generateM3u(std.testing.allocator, std.testing.io, bundle_path, "Final Fantasy VII", &system, &m3u_path_buf) orelse return error.TestUnexpectedResult;
+    var expected_m3u_buf: [512]u8 = undefined;
+    const expected_m3u = try std.fmt.bufPrint(&expected_m3u_buf, "{s}/Final Fantasy VII/Disc Collection.m3u", .{root});
+    try std.testing.expectEqualStrings(expected_m3u, rom_z);
+
+    var save_path_buf: [512]u8 = undefined;
+    var savestate_path_buf: [512]u8 = undefined;
+    var screenshot_path_buf: [512]u8 = undefined;
+    const paths = persistencePaths(system.tag, rom_z, &save_path_buf, &savestate_path_buf, &screenshot_path_buf) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("Disc Collection", paths.stem);
+
+    var expected_path_buf: [512]u8 = undefined;
+    const expected_save = try std.fmt.bufPrint(&expected_path_buf, "{s}/{s}/Disc Collection.srm", .{ device.saves_path, system.tag });
+    try std.testing.expectEqualStrings(expected_save, paths.save_path);
+    const expected_state = try std.fmt.bufPrint(&expected_path_buf, "{s}/{s}/Disc Collection.auto", .{ device.savestates_path, system.tag });
+    try std.testing.expectEqualStrings(expected_state, paths.savestate_path);
+    const expected_screenshot = try std.fmt.bufPrint(&expected_path_buf, "{s}/{s}/Disc Collection.screenshot.raw", .{ device.savestates_path, system.tag });
+    try std.testing.expectEqualStrings(expected_screenshot, paths.screenshot_path);
 }

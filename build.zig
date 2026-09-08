@@ -1039,6 +1039,36 @@ pub fn build(b: *std.Build) void {
             .{ .name = "log", .module = test_log_mod },
         },
     });
+
+    const game_launch_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/game_launch.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "autosave", .module = host_autosave_mod },
+                .{ .name = "browse", .module = host_browse_mod },
+                .{ .name = "runner", .module = test_runner_mod },
+                .{ .name = "theme", .module = host_theme_mod },
+                .{ .name = "input", .module = host_input_mod },
+                .{ .name = "console_settings", .module = host_console_settings_mod },
+                .{ .name = "tmpfs", .module = host_tmpfs_mod },
+                .{ .name = "osd", .module = host_osd_mod },
+                .{ .name = "log", .module = test_log_mod },
+                .{ .name = "recents", .module = host_recents_mod },
+                .{ .name = "art_worker", .module = host_art_worker_mod },
+            },
+        }),
+    });
+    const run_game_launch_tests = b.addRunArtifact(game_launch_tests);
+    run_game_launch_tests.step.name = "run game_launch_tests";
+    const game_launch_tests_step = b.step("game-launch-tests", "Run production game-launch host tests");
+    game_launch_tests_step.dependOn(&run_game_launch_tests.step);
+    test_step.dependOn(&run_game_launch_tests.step);
+
     const host_input_dispatch_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/input_dispatch.zig"),
         .target = b.graph.host,
