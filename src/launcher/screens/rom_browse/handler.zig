@@ -10,7 +10,6 @@ const runner = @import("runner");
 const settings = @import("settings");
 const game_launch = @import("game_launch");
 const log = @import("log");
-const z2d = @import("z2d");
 const ctx_mod = @import("../../ctx.zig");
 
 const Ctx = ctx_mod.Ctx;
@@ -18,8 +17,8 @@ const Intent = ctx_mod.Intent;
 
 const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
 
-/// Maps ROM-browser input to existing navigation or launch intents, bounds selection, and returns null for invalid or unhandled events.
-pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, bg_pixels_buf: []z2d.pixel.ARGB) ?Intent {
+/// Maps ROM-browser input to navigation or launch intents; invalid events return null.
+pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) ?Intent {
     switch (event.code) {
         device.config.KEY_UP => {
             if (payload.selected > 0) {
@@ -57,22 +56,26 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
                     ctx.current_pos = 0.0;
                     ctx.target_pos = 0.0;
 
+                    const parent_roms_owned = payload.roms_owned;
+                    payload.roms_owned = false;
                     return .{ .navigate = screen_mod.Screen{ .rom_browse = .{
                         .consoles = &.{},
                         .console_selected = 0,
                         .console_scroll = 0,
                         .roms = roms,
+                        .roms_owned = true,
                         .selected = 0,
                         .scroll = 0,
                         .is_recents = false,
                         .root_roms = payload.roms,
+                        .root_roms_owned = parent_roms_owned,
                         .root_selected = payload.selected,
                         .root_scroll = payload.scroll,
                     } } };
                 }
             }
 
-            if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.bg_pixels, bg_pixels_buf, &ctx.banner_msg, .{ .explicit = .{
+            if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .explicit = .{
                 .system = entry.system,
                 .rom_path = entry.file_path,
                 .autoload = true,
@@ -85,7 +88,7 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
             if (payload.selected >= payload.roms.len) break :launch_gl_y;
             const entry = payload.roms[payload.selected];
 
-            if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.bg_pixels, bg_pixels_buf, &ctx.banner_msg, .{ .explicit = .{
+            if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .explicit = .{
                 .system = entry.system,
                 .rom_path = entry.file_path,
                 .autoload = false,
@@ -135,22 +138,22 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
                 .scroll = 0,
                 .slots = slots,
             } };
-            ctx.current_pos = 0.0;
-            ctx.target_pos = 0.0;
-            ctx.animating = false;
-            return .{ .navigate = nav };
+            return .{ .push = nav };
         },
         device.config.KEY_B => {
             if (payload.root_roms) |root_roms| {
                 const root_selected = payload.root_selected;
                 const root_scroll = payload.root_scroll;
-                browse.freeRomList(ctx.allocator, payload.roms);
+                const root_roms_owned = payload.root_roms_owned;
+                payload.root_roms = null;
+                payload.root_roms_owned = false;
 
                 return .{ .navigate = screen_mod.Screen{ .rom_browse = .{
                     .consoles = &.{},
                     .console_selected = 0,
                     .console_scroll = 0,
                     .roms = root_roms,
+                    .roms_owned = root_roms_owned,
                     .selected = root_selected,
                     .scroll = root_scroll,
                     .is_recents = false,
@@ -161,7 +164,6 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
                 const saved_consoles = payload.consoles;
                 const saved_selected = payload.console_selected;
                 const saved_scroll = payload.console_scroll;
-                browse.freeRomList(ctx.allocator, payload.roms);
 
                 return .{ .navigate = screen_mod.Screen{ .console_list = .{
                     .consoles = saved_consoles,
@@ -174,28 +176,6 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
             ctx.show_art = !ctx.show_art;
             const val_str = if (ctx.show_art) "true" else "false";
             settings.writeSetting(ctx.io, ctx.allocator, "show_art", val_str, log.info);
-        },
-        device.config.KEY_MENU => {
-            return .{ .navigate = screen_mod.Screen{ .system_settings = .{
-                .selected = 0,
-                .scroll = 0,
-                .caller = .{
-                    .screen = .rom_browse,
-                    .consoles = payload.consoles,
-                    .selected = payload.selected,
-                    .scroll = payload.scroll,
-                    .console_selected = payload.console_selected,
-                    .console_scroll = payload.console_scroll,
-                    .roms = payload.roms,
-                    .current_pos = ctx.current_pos,
-                    .target_pos = ctx.target_pos,
-                    .animating = ctx.animating,
-                    .is_recents = payload.is_recents,
-                    .root_roms = payload.root_roms,
-                    .root_selected = payload.root_selected,
-                    .root_scroll = payload.root_scroll,
-                },
-            } } };
         },
         else => {},
     }

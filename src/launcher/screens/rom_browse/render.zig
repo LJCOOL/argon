@@ -358,7 +358,7 @@ test "rom browser keeps placeholders visible while fast-scroll artwork settles" 
     try std.testing.expect(settled_border_pixels > 0);
 }
 
-test "rom browser fast mode replaces stale screenshot background with theme fill" {
+test "rom browser fast mode preserves the global screenshot background" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -416,9 +416,9 @@ test "rom browser fast mode replaces stale screenshot background with theme fill
     @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
     try render(&ctx, &ctx.screen.rom_browse);
 
-    try std.testing.expectEqual(@as(u8, 0x12), surface.image_surface_argb.buf[200 * 752 + 100].r);
-    try std.testing.expectEqual(@as(u8, 0x34), surface.image_surface_argb.buf[200 * 752 + 100].g);
-    try std.testing.expectEqual(@as(u8, 0x56), surface.image_surface_argb.buf[200 * 752 + 100].b);
+    try std.testing.expectEqual(@as(u8, 0xee), surface.image_surface_argb.buf[200 * 752 + 285].r);
+    try std.testing.expectEqual(@as(u8, 0x11), surface.image_surface_argb.buf[200 * 752 + 285].g);
+    try std.testing.expectEqual(@as(u8, 0x22), surface.image_surface_argb.buf[200 * 752 + 285].b);
 }
 
 test "rom browser keeps cards visible with a lagging artwork snapshot" {
@@ -651,25 +651,12 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     if (ctx.show_art) {
         const right_w_i = device.config.screen_width - @as(u32, @intFromFloat(PANEL_W));
         if (ctx.bg_pixels) |px| {
-            if (f.fast_mode) {
-                const bg_fill: z2d.pixel.ARGB = .{
-                    .b = @truncate(ctx.theme.background),
-                    .g = @truncate(ctx.theme.background >> 8),
-                    .r = @truncate(ctx.theme.background >> 16),
-                    .a = @truncate(ctx.theme.background >> 24),
-                };
-                for (0..device.config.screen_height) |row| {
-                    const base = row * device.config.screen_width;
-                    @memset(f.sfc.image_surface_argb.buf[base .. base + right_w_i], bg_fill);
-                }
-            } else {
-                for (0..device.config.screen_height) |row| {
-                    const base = row * device.config.screen_width;
-                    @memcpy(
-                        f.sfc.image_surface_argb.buf[base .. base + right_w_i],
-                        px[base .. base + right_w_i],
-                    );
-                }
+            for (0..device.config.screen_height) |row| {
+                const base = row * device.config.screen_width;
+                @memcpy(
+                    f.sfc.image_surface_argb.buf[base .. base + right_w_i],
+                    px[base .. base + right_w_i],
+                );
             }
         } else {
             const bg_fill: z2d.pixel.ARGB = .{

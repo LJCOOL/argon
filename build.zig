@@ -899,11 +899,27 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
-            .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "log", .module = test_log_mod },
-            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
         },
     });
+
+    const host_autosave_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/autosave.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "screenshot", .module = host_screenshot_mod },
+            .{ .name = "log", .module = test_log_mod },
+        },
+    });
+    const autosave_tests = b.addTest(.{ .root_module = host_autosave_mod });
+    const run_autosave_tests = b.addRunArtifact(autosave_tests);
+    run_autosave_tests.step.name = "run autosave_tests";
+    const autosave_tests_step = b.step("autosave-tests", "Run latest autosave host tests");
+    autosave_tests_step.dependOn(&run_autosave_tests.step);
+    test_step.dependOn(&run_autosave_tests.step);
 
     const host_console_settings_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/console_settings.zig"),
@@ -924,7 +940,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "argon", .module = host_argon_mod },
-            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "autosave", .module = host_autosave_mod },
             .{ .name = "osd", .module = host_osd_mod },
             .{ .name = "display_effect", .module = host_display_effect_mod },
         },
@@ -948,12 +964,15 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "browse", .module = host_browse_mod },
                 .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "autosave", .module = host_autosave_mod },
                 .{ .name = "theme", .module = host_theme_mod },
                 .{ .name = "osd", .module = host_osd_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "tmpfs", .module = host_tmpfs_mod },
                 .{ .name = "log", .module = test_log_mod },
                 .{ .name = "recents", .module = host_recents_mod },
+                .{ .name = "platform", .module = platform_mod },
             },
         }),
     });
@@ -965,6 +984,8 @@ pub fn build(b: *std.Build) void {
     ctx_tests.root_module.addIncludePath(b.path("src/launcher"));
     const run_ctx_tests = b.addRunArtifact(ctx_tests);
     run_ctx_tests.step.name = "run ctx_tests";
+    const ctx_tests_step = b.step("ctx-tests", "Run launcher context ownership tests");
+    ctx_tests_step.dependOn(&run_ctx_tests.step);
     test_step.dependOn(&run_ctx_tests.step);
 
     const dispatch_tests = b.addTest(.{
@@ -979,6 +1000,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "screen", .module = host_screen_mod },
                 .{ .name = "browse", .module = host_browse_mod },
                 .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "autosave", .module = host_autosave_mod },
                 .{ .name = "art", .module = host_art_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "osd", .module = host_osd_mod },
@@ -1040,9 +1062,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
-                .{ .name = "browse", .module = host_browse_mod },
                 .{ .name = "log", .module = test_log_mod },
-                .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
             },
         }),
     });
@@ -1065,6 +1085,36 @@ pub fn build(b: *std.Build) void {
             .{ .name = "log", .module = test_log_mod },
         },
     });
+
+    const game_launch_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/game_launch.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "autosave", .module = host_autosave_mod },
+                .{ .name = "browse", .module = host_browse_mod },
+                .{ .name = "runner", .module = test_runner_mod },
+                .{ .name = "theme", .module = host_theme_mod },
+                .{ .name = "input", .module = host_input_mod },
+                .{ .name = "console_settings", .module = host_console_settings_mod },
+                .{ .name = "tmpfs", .module = host_tmpfs_mod },
+                .{ .name = "osd", .module = host_osd_mod },
+                .{ .name = "log", .module = test_log_mod },
+                .{ .name = "recents", .module = host_recents_mod },
+                .{ .name = "art_worker", .module = host_art_worker_mod },
+            },
+        }),
+    });
+    const run_game_launch_tests = b.addRunArtifact(game_launch_tests);
+    run_game_launch_tests.step.name = "run game_launch_tests";
+    const game_launch_tests_step = b.step("game-launch-tests", "Run production game-launch host tests");
+    game_launch_tests_step.dependOn(&run_game_launch_tests.step);
+    test_step.dependOn(&run_game_launch_tests.step);
+
     const host_input_dispatch_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/input_dispatch.zig"),
         .target = b.graph.host,
@@ -1076,6 +1126,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "autosave", .module = host_autosave_mod },
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "osd", .module = host_osd_mod },
@@ -1349,12 +1400,21 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
-            .{ .name = "browse", .module = browse_mod },
             .{ .name = "log", .module = log_mod },
-            .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
         },
     });
     exe.root_module.addImport("screenshot", screenshot_mod);
+
+    const autosave_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/autosave.zig"),
+        .imports = &.{
+            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "screenshot", .module = screenshot_mod },
+        },
+    });
+    exe.root_module.addImport("autosave", autosave_mod);
+    autosave_mod.addImport("log", log_mod);
 
     const console_settings_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/console_settings.zig"),
@@ -1374,15 +1434,14 @@ pub fn build(b: *std.Build) void {
             .{ .name = "device", .module = device_mod },
             .{ .name = "argon", .module = argon_named_mod },
             .{ .name = "browse", .module = browse_mod },
+            .{ .name = "autosave", .module = autosave_mod },
             .{ .name = "runner", .module = runner_mod },
             .{ .name = "theme", .module = theme_mod },
             .{ .name = "tmpfs", .module = tmpfs_mod },
             .{ .name = "input", .module = input_mod },
-            .{ .name = "screenshot", .module = screenshot_mod },
             .{ .name = "console_settings", .module = console_settings_mod },
             .{ .name = "osd", .module = osd_mod },
             .{ .name = "log", .module = log_mod },
-            .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "recents", .module = recents_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
         },
@@ -1399,6 +1458,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "browse", .module = browse_mod },
             .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "autosave", .module = autosave_mod },
             .{ .name = "art", .module = art_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "osd", .module = osd_mod },

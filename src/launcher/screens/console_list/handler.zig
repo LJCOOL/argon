@@ -54,6 +54,7 @@ pub fn handle(ctx: *Ctx, payload: *ConsoleListState, event: input_mod.InputEvent
                             .console_selected = payload.selected,
                             .console_scroll = payload.scroll,
                             .roms = roms,
+                            .roms_owned = true,
                             .selected = 0,
                             .scroll = 0,
                             .is_recents = false,
@@ -83,6 +84,7 @@ pub fn handle(ctx: *Ctx, payload: *ConsoleListState, event: input_mod.InputEvent
                         .console_selected = payload.selected,
                         .console_scroll = payload.scroll,
                         .roms = recents_copy,
+                        .roms_owned = true,
                         .selected = 0,
                         .scroll = 0,
                         .is_recents = true,
@@ -91,29 +93,6 @@ pub fn handle(ctx: *Ctx, payload: *ConsoleListState, event: input_mod.InputEvent
             };
         },
         device.config.KEY_B => {},
-        device.config.KEY_MENU => {
-            return .{
-                .navigate = screen_mod.Screen{
-                    .system_settings = .{
-                        .selected = 0,
-                        .scroll = 0,
-                        .caller = .{
-                            .screen = .console_list,
-                            .consoles = payload.consoles,
-                            .selected = payload.selected,
-                            .scroll = payload.scroll,
-                            .console_selected = 0,
-                            .console_scroll = 0,
-                            .roms = &.{},
-                            .current_pos = ctx.current_pos,
-                            .target_pos = ctx.target_pos,
-                            .animating = ctx.animating,
-                            .is_recents = false,
-                        },
-                    },
-                },
-            };
-        },
         else => {},
     }
     return null;

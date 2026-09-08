@@ -89,7 +89,7 @@ pub fn saveAndDiscard(
     const state_size = fns.retro_serialize_size();
     var size_msg_buf: [64]u8 = undefined;
     argonrun_log.info(std.fmt.bufPrint(&size_msg_buf, "savestate: retro_serialize_size returned {d}", .{state_size}) catch "savestate: retro_serialize_size returned (fmt err)");
-    if (state_size == 0) return true;
+    if (state_size == 0) return false;
 
     const buf = allocator.alloc(u8, state_size) catch {
         argonrun_log.err("savestate: alloc failed");
@@ -415,4 +415,37 @@ fn testSeek(_: i32, result: *u64, whence: usize) usize {
 
 test "fileSize resets a state file position through a result pointer" {
     try std.testing.expectEqual(@as(?u64, 10), fileSizeWithSeek(0, testSeek));
+}
+
+fn zeroSerializeSize() u32 {
+    return 0;
+}
+
+fn unexpectedSerialize(_: [*]u8, _: u32) bool {
+    @panic("retro_serialize must not run for zero-size state");
+}
+
+test "saveAndDiscard rejects cores with no serializable state" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var state_path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const state_path = try std.fmt.bufPrintZ(&state_path_buf, "{s}/state.auto", .{root_buf[0..root_len]});
+    const fns = libretro.CoreFns{
+        .retro_serialize_size = zeroSerializeSize,
+        .retro_serialize = unexpectedSerialize,
+    };
+
+    try std.testing.expect(!saveAndDiscard(&fns, std.testing.allocator, state_path));
+
+    const state = std.Io.Dir.openFileAbsolute(std.testing.io, state_path, .{}) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => return err,
+    };
+    if (state) |file| {
+        file.close(std.testing.io);
+        return error.TestUnexpectedResult;
+    }
 }

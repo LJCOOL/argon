@@ -8,14 +8,13 @@ const browse = @import("browse");
 const screenshot = @import("screenshot");
 const runner = @import("runner");
 const game_launch = @import("game_launch");
-const z2d = @import("z2d");
 const ctx_mod = @import("../../ctx.zig");
 
 const Ctx = ctx_mod.Ctx;
 const Intent = ctx_mod.Intent;
 
-/// Handles slots; ignored events return null.
-pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputEvent, bg_pixels_buf: []z2d.pixel.ARGB) ?Intent {
+/// Handles save slots and returns null for ignored or invalid events.
+pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputEvent) ?Intent {
     switch (event.code) {
         device.config.KEY_UP => {
             if (payload.selected_slot > 0) {
@@ -62,7 +61,6 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
 
                 if (runner.saveManualSlot(ctx.allocator, sa_auto_path, sa_ss_path, sa_slot_dir, @intCast(sa_slot_num))) {
                     payload.slots[payload.selected_slot].is_occupied = true;
-                    ctx.bg_pixels = null;
 
                     screenshot.save_epoch +%= 1;
                 }
@@ -95,16 +93,14 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
                 else
                     std.fmt.bufPrintZ(&manual_path_buf, "{s}/{s}/{s}/manual_{d:0>2}.state", .{ device.savestates_path, caller_system_tag, caller_stem, slot_entry.slot_number }) catch return null;
 
-                if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.bg_pixels, bg_pixels_buf, &ctx.banner_msg, .{ .explicit = .{
+                if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .explicit = .{
                     .system = caller_rom_entry.system,
                     .rom_path = caller_rom_entry.file_path,
                     .autoload = true,
                     .manual_load_path = manual_path,
                     .capture_restore = !slot_entry.is_restore,
                 } }) != null) {
-                    const savestate_slots_to_free = payload.slots;
-                    ctx.restoreCaller(payload.caller);
-                    ctx.allocator.free(savestate_slots_to_free);
+                    ctx.popScreen();
 
                     return .{ .launch = .{ .entry = caller_rom_entry, .autoload = true } };
                 }
@@ -137,16 +133,10 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
                 runner.deleteManualSlot(del_slot_dir, del_slot_num);
 
                 payload.slots[payload.selected_slot].is_occupied = false;
-                ctx.bg_pixels = null;
             }
         },
         device.config.KEY_B => {
-            const slots_to_free = payload.slots;
-
-            ctx.bg_pixels = null;
-            ctx.last_ss_idx = std.math.maxInt(usize);
-            ctx.restoreCaller(payload.caller);
-            ctx.allocator.free(slots_to_free);
+            return .{ .pop = {} };
         },
         else => {},
     }

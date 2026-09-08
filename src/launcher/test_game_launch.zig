@@ -1,8 +1,9 @@
 //! Provides scripted launcher seams for tests.
 const std = @import("std");
+const autosave = @import("autosave");
 const osd = @import("osd");
 
-/// Describes explicit or validated-marker launch input.
+/// Describes explicit, marker, or autosave launch input.
 pub const LaunchSpec = union(enum) {
     /// Carries explicit system and ROM inputs.
     explicit: struct {
@@ -19,6 +20,8 @@ pub const LaunchSpec = union(enum) {
     },
     /// Carries validated marker launch input.
     from_marker: ValidatedMarker,
+    /// Carries a validated latest-autosave identity.
+    from_autosave: autosave.Identity,
 };
 
 /// Contains a validated system tag and ROM path.
@@ -29,11 +32,29 @@ pub const ValidatedMarker = struct {
     rom: []const u8,
 };
 
+/// Classifies the latest scripted launch request.
+pub const LaunchKind = enum {
+    explicit,
+    marker,
+    autosave,
+};
+
+/// Captures launch classification and its requested identity.
+pub const LaunchCall = struct {
+    /// Identifies whether the request was explicit, marker, or autosave.
+    kind: LaunchKind,
+    /// Identifies the requested system and ROM paths.
+    identity: autosave.Identity,
+};
+
 /// Next scripted banner result.
 pub var next_banner: ?[]const u8 = null;
 
 /// Next scripted marker result.
 pub var next_validated: ?ValidatedMarker = null;
+
+/// Captures the latest scripted launch request.
+pub var last_launch_call: ?LaunchCall = null;
 
 /// Captures the latest theme accent passed through the launch seam.
 pub var last_theme_accent: ?u32 = null;
@@ -61,8 +82,6 @@ pub fn launchGame(
     theme_bg: u32,
     theme_fg: u32,
     theme_accent: u32,
-    bg_pixels: *?[]@import("z2d").pixel.ARGB,
-    bg_pixels_buf: []@import("z2d").pixel.ARGB,
     banner_out: *?[]const u8,
     spec: LaunchSpec,
 ) ?ValidatedMarker {
@@ -73,14 +92,18 @@ pub fn launchGame(
     _ = theme_bg;
     _ = theme_fg;
     last_theme_accent = theme_accent;
-    _ = bg_pixels;
-    _ = bg_pixels_buf;
     switch (spec) {
         .explicit => |e| {
+            last_launch_call = .{ .kind = .explicit, .identity = .{ .system_tag = e.system.tag, .rom_path = e.rom_path } };
             if (e.capture_restore) restore_save_calls += 1;
             last_manual_load_is_restore = if (e.manual_load_path) |path| std.mem.endsWith(u8, path, "restore.state") else false;
         },
-        .from_marker => {},
+        .from_marker => |marker| {
+            last_launch_call = .{ .kind = .marker, .identity = .{ .system_tag = marker.tag, .rom_path = marker.rom } };
+        },
+        .from_autosave => |identity| {
+            last_launch_call = .{ .kind = .autosave, .identity = identity };
+        },
     }
 
     banner_out.* = next_banner;
@@ -126,3 +149,27 @@ pub fn writeLastGame(system_tag: []const u8, rom_path: []const u8) void {
 
 /// Does nothing and performs no I/O.
 pub fn clearLastGame() void {}
+
+test "scripted launch captures autosave identity" {
+    var banner: ?[]const u8 = null;
+    const result = launchGame(
+        std.testing.allocator,
+        std.testing.io,
+        &.{},
+        -1,
+        0,
+        0,
+        0,
+        &banner,
+        .{ .from_autosave = .{
+            .system_tag = "GB",
+            .rom_path = "/mnt/SDCARD/Roms/Metroid.gb",
+        } },
+    );
+
+    try std.testing.expect(result != null);
+    const call = last_launch_call orelse return error.MissingLaunchCapture;
+    try std.testing.expect(call.kind == .autosave);
+    try std.testing.expectEqualStrings("GB", call.identity.system_tag);
+    try std.testing.expectEqualStrings("/mnt/SDCARD/Roms/Metroid.gb", call.identity.rom_path);
+}

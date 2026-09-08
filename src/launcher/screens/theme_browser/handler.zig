@@ -4,7 +4,6 @@ const device = @import("device");
 const input_mod = @import("input");
 const screen_mod = @import("screen");
 const settings = @import("settings");
-const toml = @import("platform");
 const osd = @import("osd");
 const log = @import("log");
 const ctx_mod = @import("../../ctx.zig");
@@ -56,26 +55,14 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
                 if (ctx.current_theme_name) |old| ctx.allocator.free(old);
                 ctx.current_theme_name = ctx.allocator.dupe(u8, chosen.name) catch @panic("OOM");
 
-                ctx.saved_theme = ctx.theme;
                 invalidateThemedOsdTiles();
             }
-            toml.freeThemes(ctx.allocator, payload.themes);
-            return .{ .navigate = screen_mod.Screen{ .system_settings = .{
-                .selected = 0,
-                .scroll = 0,
-                .caller = payload.caller,
-            } } };
+            return .{ .pop = {} };
         },
         device.config.KEY_B => {
-            toml.freeThemes(ctx.allocator, payload.themes);
-
             ctx.theme = ctx.saved_theme;
             invalidateThemedOsdTiles();
-            return .{ .navigate = screen_mod.Screen{ .system_settings = .{
-                .selected = 0,
-                .scroll = 0,
-                .caller = payload.caller,
-            } } };
+            return .{ .pop = {} };
         },
         else => {},
     }

@@ -36,6 +36,7 @@ const chrome = @import("chrome");
 const idle = @import("idle");
 const vol_brt = @import("vol_brt");
 const art_worker = @import("art_worker");
+const autosave = @import("autosave");
 
 const ScreenTag = @typeInfo(screen_mod.Screen).@"union".tag_type.?;
 
@@ -59,6 +60,16 @@ fn identityHash(parts: []const []const u8) u64 {
         hash *%= 1099511628211;
     }
     return hash;
+}
+
+fn reloadLatestBackground(ctx: *input_dispatch.Ctx, bg_pixels_buf: []z2d.pixel.ARGB) void {
+    ctx.bg_pixels = null;
+    const identity = ctx.latestAutosave() orelse return;
+    var path_buf: [512]u8 = undefined;
+    const path = autosave.screenshotPath(&path_buf, ctx.autosave_state_path, identity) orelse return;
+    if (screenshot.loadScreenshotBg(ctx.allocator, bg_pixels_buf, path, ctx.theme.background)) {
+        ctx.bg_pixels = bg_pixels_buf;
+    }
 }
 
 fn artWindowHasPixels(cache: anytype, roms: []const browse.RomEntry, selected: usize) bool {
@@ -216,6 +227,39 @@ fn testLauncherContext(screen: screen_mod.Screen) input_dispatch.Ctx {
         .brt_osd_last_read = 0,
         .screen = screen,
     });
+}
+
+fn initialLauncherScreen() screen_mod.Screen {
+    return .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } };
+}
+
+fn consoleResumeScreen(
+    consoles: []const browse.ConsoleEntry,
+    console_index: usize,
+    roms: []browse.RomEntry,
+    rom_index: usize,
+) screen_mod.Screen {
+    return .{ .rom_browse = .{
+        .consoles = consoles,
+        .console_selected = console_index,
+        .console_scroll = 0,
+        .roms = roms,
+        .roms_owned = true,
+        .selected = rom_index,
+        .scroll = rom_index,
+        .is_recents = false,
+    } };
+}
+
+test "boot context can deinitialize its initial screen" {
+    var ctx = testLauncherContext(initialLauncherScreen());
+    ctx.deinit();
+}
+
+test "console resume screen retains recovered ROM ownership" {
+    const screen = consoleResumeScreen(&.{}, 0, &.{}, 0);
+    try std.testing.expect(screen == .rom_browse);
+    try std.testing.expect(screen.rom_browse.roms_owned);
 }
 
 fn testLauncherSystem() argon_mod.System {
@@ -611,10 +655,9 @@ fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
         const direction: fast_scroll.Direction = if (event.code == device.config.KEY_DOWN) .down else .up;
         art_worker.art_worker.setArtLoadingEnabled(false);
         drain_context.fast.enter(screen_mod.getMonotonicNs(), direction);
-        drain_context.ctx.bg_pixels = null;
     }
     drain_context.ctx.banner_msg = null;
-    const intent = input_dispatch.dispatch(drain_context.ctx, event, drain_context.bg_pixels_buf);
+    const intent = input_dispatch.dispatch(drain_context.ctx, event);
     applyLauncherIntent(drain_context, intent, screen_before, rapid_navigation);
     if (intent) |i| {
         if (i == .launch) {
@@ -625,6 +668,9 @@ fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
 
 fn applyLauncherIntent(context: *LauncherDrainContext, intent: ?input_dispatch.Intent, screen_before: ScreenTag, rapid_navigation: bool) void {
     input_dispatch.applyIntent(context.ctx, intent);
+    if (intent) |i| {
+        if (i == .launch) reloadLatestBackground(context.ctx, context.bg_pixels_buf);
+    }
     if (!rapid_navigation and ((intent != null and (intent.? == .navigate or intent.? == .launch)) or
         std.meta.activeTag(context.ctx.screen) != screen_before))
     {
@@ -659,8 +705,6 @@ fn syncLauncherKeyState(drain_context: *LauncherDrainContext) input_mod.Launcher
 fn launcherOnInputLost(context: ?*anyopaque, state: input_mod.LauncherEventState) input_mod.LauncherEventState {
     const drain_context = launcherDrainContext(context);
     resetLauncherTransientState(drain_context);
-    drain_context.ctx.bg_pixels = null;
-    drain_context.ctx.last_ss_idx = std.math.maxInt(usize);
     drain_context.release_edge_pending.* = false;
     _ = state;
     return .{};
@@ -921,9 +965,11 @@ pub fn main(init: std.process.Init) !void {
         .osd_last_read = osd_last_read,
         .brt_osd_last_read = brt_osd_last_read,
         .recents_path = device.recents_path,
-        .screen = undefined,
+        .screen = initialLauncherScreen(),
     });
     defer ctx.deinit();
+
+    ctx.refreshLatestAutosave();
 
     current_theme_name = null;
     defer if (ctx.current_theme_name) |name| ctx.allocator.free(name);
@@ -935,7 +981,7 @@ pub fn main(init: std.process.Init) !void {
         break :recents_boot_blk ctx.allocator.dupe(browse.RomEntry, &.{}) catch &.{};
     };
 
-    ctx.bg_pixels = if (screenshot.loadScreenshotBg(ctx.allocator, bg_pixels_buf, device.last_screenshot_path, ctx.theme.background)) bg_pixels_buf else null;
+    reloadLatestBackground(&ctx, bg_pixels_buf);
 
     const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, buf_size, &power_worker);
     if (charging_result == .poweroff_requested) {
@@ -999,42 +1045,42 @@ pub fn main(init: std.process.Init) !void {
 
     var resume_action: browse.RestoreAction = .noop;
     var resume_marker: ?game_launch.ValidatedMarker = null;
-    if (ctx.bg_pixels == null) {
-        if (game_launch.readValidatedMarker(ctx.systems, &resume_tag_buf, &resume_rom_buf)) |marker| {
-            resume_tag_len = marker.tag.len;
-            resume_rom_len = marker.rom.len;
-            if (mode == .console_folder) {
-                if (browse.findConsoleIndexByTag(consoles, marker.tag)) |console_index| {
-                    if (browse.buildRomList(ctx.allocator, ctx.io, consoles[console_index].rom_path, ctx.systems, consoles[console_index].system)) |built_roms| {
-                        rc_roms = built_roms;
-                        rc_roms_owned = true;
-                    } else |_| {
-                        game_launch.clearLastGame();
-                    }
+    if (game_launch.readValidatedMarker(ctx.systems, &resume_tag_buf, &resume_rom_buf)) |marker| {
+        resume_tag_len = marker.tag.len;
+        resume_rom_len = marker.rom.len;
+        if (mode == .console_folder) {
+            if (browse.findConsoleIndexByTag(consoles, marker.tag)) |console_index| {
+                if (browse.buildRomList(ctx.allocator, ctx.io, consoles[console_index].rom_path, ctx.systems, consoles[console_index].system)) |built_roms| {
+                    rc_roms = built_roms;
+                    rc_roms_owned = true;
+                } else |_| {
+                    game_launch.clearLastGame();
                 }
             }
-            resume_action = browse.preflightResume(.{
-                .mode = mode,
-                .consoles = consoles,
-                .flat_roms = flat_roms,
-                .resume_tag = marker.tag,
-                .resume_rom = marker.rom,
-                .console_roms = if (mode == .console_folder) rc_roms else null,
-            }, .{ .tag = marker.tag, .rom = marker.rom });
-            switch (resume_action) {
-                .flat, .console => resume_marker = marker,
-                .clear_marker, .free_then_clear_marker => game_launch.clearLastGame(),
-                .noop => {},
-            }
+        }
+        resume_action = browse.preflightResume(.{
+            .mode = mode,
+            .consoles = consoles,
+            .flat_roms = flat_roms,
+            .resume_tag = marker.tag,
+            .resume_rom = marker.rom,
+            .console_roms = if (mode == .console_folder) rc_roms else null,
+        }, .{ .tag = marker.tag, .rom = marker.rom });
+        switch (resume_action) {
+            .flat, .console => resume_marker = marker,
+            .clear_marker, .free_then_clear_marker => game_launch.clearLastGame(),
+            .noop => {},
         }
     }
 
     var did_resume = false;
     if (resume_marker) |marker| {
-        if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.bg_pixels, bg_pixels_buf, &ctx.banner_msg, .{ .from_marker = marker })) |v| {
+        if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .from_marker = marker })) |v| {
             did_resume = true;
             resume_tag_len = v.tag.len;
             resume_rom_len = v.rom.len;
+            ctx.refreshLatestAutosave();
+            reloadLatestBackground(&ctx, bg_pixels_buf);
         }
     }
 
@@ -1047,15 +1093,7 @@ pub fn main(init: std.process.Init) !void {
             ctx.animating = false;
         },
         .console => |match| {
-            ctx.screen = screen_mod.Screen{ .rom_browse = .{
-                .consoles = consoles,
-                .console_selected = match.console_index,
-                .console_scroll = 0,
-                .roms = rc_roms,
-                .selected = match.rom_index,
-                .scroll = match.rom_index,
-                .is_recents = false,
-            } };
+            ctx.screen = consoleResumeScreen(consoles, match.console_index, rc_roms, match.rom_index);
             rc_roms_owned = false;
         },
         .clear_marker, .free_then_clear_marker, .noop => {},
@@ -1089,7 +1127,7 @@ pub fn main(init: std.process.Init) !void {
     var last_ss_occ: u64 = std.math.maxInt(u64);
     var last_ss_epoch: u64 = std.math.maxInt(u64);
 
-    var bg_source: screenshot.BgSource = .none;
+    var last_rendered_theme = ctx.theme;
 
     var frame_ss_tag: []const u8 = "";
     var frame_ss_stem: []const u8 = "";
@@ -1140,19 +1178,15 @@ pub fn main(init: std.process.Init) !void {
                 else => {},
             }
             art_settle_grace = true;
-            ctx.bg_pixels = null;
-            ctx.last_ss_idx = std.math.maxInt(usize);
             last_art_roms_ptr = 0;
             last_art_selected = std.math.maxInt(usize);
             last_ss_posted = false;
             last_ss_selected = std.math.maxInt(usize);
             last_ss_occ = std.math.maxInt(u64);
             last_ss_epoch = std.math.maxInt(u64);
-            bg_source = .none;
             release_edge_pending = true;
         }
         art_worker.art_worker.setArtLoadingEnabled(!fast.active);
-        if (fast.active) ctx.bg_pixels = null;
 
         if (runner.wasShutdownRequested()) {
             try ensureRunnerPoweroff(&power_worker);
@@ -1171,19 +1205,17 @@ pub fn main(init: std.process.Init) !void {
         const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(sfc.image_surface_argb.buf));
         const screen_width = device.config.screen_width;
 
-        switch (ctx.screen) {
-            .console_list => {
-                ctx.bg_pixels = null;
-                ctx.last_ss_idx = std.math.maxInt(usize);
-            },
-            .rom_browse => |state| {
-                if (!fast.active and state.roms.len > 0 and state.selected < state.roms.len and
-                    (ctx.last_ss_idx == std.math.maxInt(usize) or state.selected != ctx.last_ss_idx))
-                {
-                    screenshot.loadScreenshotForEntry(ctx.allocator, bg_pixels_buf, &ctx.bg_pixels, state.roms[state.selected], ctx.theme.background);
-                    ctx.last_ss_idx = state.selected;
-                }
+        if (ctx.theme.background != last_rendered_theme.background or
+            ctx.theme.foreground != last_rendered_theme.foreground or
+            ctx.theme.accent != last_rendered_theme.accent)
+        {
+            reloadLatestBackground(&ctx, bg_pixels_buf);
+            last_rendered_theme = ctx.theme;
+        }
 
+        switch (ctx.screen) {
+            .console_list, .system_settings, .theme_browser => {},
+            .rom_browse => |state| {
                 if (state.roms.len > 0) {
                     const roms_ptr: usize = @intFromPtr(state.roms.ptr);
                     const cached = artWindowHasPixels(art_worker.art_worker.frontWindow(), state.roms, state.selected);
@@ -1231,10 +1263,6 @@ pub fn main(init: std.process.Init) !void {
                     last_art_roms_ptr = 0;
                     last_art_selected = std.math.maxInt(usize);
                 }
-            },
-            .system_settings, .theme_browser => {
-                ctx.bg_pixels = null;
-                ctx.last_ss_idx = std.math.maxInt(usize);
             },
             .save_browser => |state| {
                 var caller_system_tag: []const u8 = "";
@@ -1323,23 +1351,6 @@ pub fn main(init: std.process.Init) !void {
                             art_worker.art_worker.post(req);
                         }
                     }
-
-                    const holding_nav = ramp.held != null;
-
-                    if (!fast.active and !holding_nav and (tuple_changed or release_edge_pending)) {
-                        release_edge_pending = false;
-                        const slot_entry = state.slots[state.selected_slot];
-                        const bg_action = screenshot.decideSlotBg(slot_entry.is_occupied, bg_source);
-                        switch (bg_action) {
-                            .keep => {},
-                            .load_manual => {
-                                bg_source = if (screenshot.loadSlotScreenshotBg(ctx.allocator, bg_pixels_buf, &ctx.bg_pixels, caller_system_tag, caller_stem, slot_entry.slot_number, ctx.theme.background)) .manual else .none;
-                            },
-                            .load_autosave => {
-                                bg_source = if (screenshot.loadAutosaveScreenshotBg(ctx.allocator, bg_pixels_buf, &ctx.bg_pixels, caller_system_tag, caller_stem, ctx.theme.background)) .autosave else .none;
-                            },
-                        }
-                    }
                 }
             },
         }
@@ -1354,7 +1365,6 @@ pub fn main(init: std.process.Init) !void {
             last_ss_posted = false;
             last_ss_selected = std.math.maxInt(usize);
 
-            bg_source = .none;
             release_edge_pending = false;
         }
 
@@ -1372,12 +1382,8 @@ pub fn main(init: std.process.Init) !void {
             .r = @truncate(ctx.theme.background >> 16),
             .a = @truncate(ctx.theme.background >> 24),
         };
-        if (!fast.active) {
-            if (ctx.bg_pixels) |px| {
-                @memcpy(sfc.image_surface_argb.buf, px);
-            } else {
-                @memset(sfc.image_surface_argb.buf, @bitCast(bg_argb));
-            }
+        if (ctx.bg_pixels) |px| {
+            @memcpy(sfc.image_surface_argb.buf, px);
         } else {
             @memset(sfc.image_surface_argb.buf, @bitCast(bg_argb));
         }

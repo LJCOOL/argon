@@ -1,30 +1,5 @@
 //! Streams core frames and composes video.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 const std = @import("std");
 const linux = std.os.linux;
 const device = @import("device");
@@ -67,65 +42,12 @@ pub var scale_ns_total: u64 = 0;
 /// Counts frames included in scaled output timing.
 pub var scale_frames: u32 = 0;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 const NUM_PAGES: u32 = 3;
-
-
-
-
-
-
-
-
 
 const buf_size: usize = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 const buf_size_pixels: usize = buf_size / @sizeOf(z2d.pixel.ARGB);
 
-
-
 const screenshot_buf_size: usize = device.config.screen_width * device.config.screen_height * 2;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 inline fn rgb565ToBgra(px16: u16) u32 {
     const r5: u32 = (px16 >> 11) & 0x1F;
@@ -138,98 +60,14 @@ inline fn rgb565ToBgra(px16: u16) u32 {
     return b | (g << 8) | (r << 16) | (@as(u32, 0xFF) << 24);
 }
 
-
-
-
-
-
 var idle_warning_active: bool = false;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 const CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.CARD_W) / 2;
 const SETTINGS_CARD_X_LOGICAL: u32 = CARD_X_LOGICAL;
 const CARD_Y_LOGICAL: u32 = device.config.screen_height - osd.CARD_MARGIN_BOTTOM - osd.CARD_H;
 
-
-
 const FF_BADGE_X: u32 = 664;
 const FF_BADGE_Y: u32 = 8;
-
-
-
-
-
-
-
-
-
-
-
 
 fn nowNs() u64 {
     var ts: linux.timespec = undefined;
@@ -237,19 +75,13 @@ fn nowNs() u64 {
     return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
 }
 
-
-
 inline fn easeOutCubic(t: f32) f32 {
     return transition.easeOutCubic(t);
 }
 
-
 inline fn easeInCubic(t: f32) f32 {
     return transition.easeInCubic(t);
 }
-
-
-
 
 fn presentFrame() void {
     if (framebuffer.fb_fd < 0) return;
@@ -270,14 +102,6 @@ fn presentFrame() void {
         }
     }
 }
-
-
-
-
-
-
-
-
 
 fn refreshFbLineLength() void {
     const FbFixScreenInfo = extern struct {
@@ -307,12 +131,6 @@ fn refreshFbLineLength() void {
         device.config.screen_width * device.config.bytes_per_pixel;
 }
 
-
-
-
-
-
-
 /// Opens framebuffer resources and loads overlays.
 pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u8) !void {
     framebuffer.g_io = io;
@@ -334,7 +152,6 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
     if (fd_i < 0) return error.FramebufferOpenFailed;
     framebuffer.fb_fd = @intCast(fd_i);
 
-
     for (&framebuffer.pixel_bufs) |*buf| {
         var i: usize = 0;
         while (i < buf_size) : (i += 4) {
@@ -345,19 +162,9 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
         }
     }
 
-
-
-
-
-
-
-
-
     const fb_multi_ok = fb_mod.setupMultiBuffer(framebuffer.fb_fd, &framebuffer.db_var_info, framebuffer.active_pages);
 
-
     refreshFbLineLength();
-
 
     {
         const mmap_total: usize = @as(usize, framebuffer.db_var_info.yres_virtual) * @as(usize, framebuffer.fb_line_length);
@@ -378,16 +185,12 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
         framebuffer.blit_thread.mmap_page_stride = framebuffer.mmap_page_stride;
     }
 
-
-
     framebuffer.blit_thread.cpu_pin = 1;
     {
         var pin_buf: [64]u8 = undefined;
         const pin_msg = std.fmt.bufPrint(&pin_buf, "video: flip thread pinned to CPU{d}", .{framebuffer.blit_thread.cpu_pin}) catch "video: flip thread pinned to CPU?";
         argonrun_log.info(pin_msg);
     }
-
-
 
     if (fb_multi_ok) {
         if (framebuffer.blit_thread.start(framebuffer.fb_fd, framebuffer.db_var_info, framebuffer.g_io)) {
@@ -396,9 +199,6 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
     }
 
     if (!framebuffer.db_enabled) {
-
-
-
         var vinfo: fb_mod.FbVarScreenInfo = undefined;
         if (@as(isize, @bitCast(linux.ioctl(framebuffer.fb_fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo)))) >= 0) {
             if (vinfo.yoffset != 0) {
@@ -409,8 +209,6 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
         }
     }
     framebuffer.db_page = 0;
-
-
 
     const path = overlay_path orelse return;
     var w: c_int = 0;
@@ -445,7 +243,6 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
     };
     @memset(mask, 0);
 
-
     var screen_row: u32 = 0;
     while (screen_row < device.config.screen_height) : (screen_row += 1) {
         const staging_row: u32 = (device.config.screen_height - 1) - screen_row;
@@ -463,7 +260,6 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
                 rgb565[stg_idx] = px;
                 mask[stg_idx / 8] |= @as(u8, 1) << @intCast(stg_idx % 8);
             }
-
         }
     }
     c_stbi.stbi_image_free(data);
@@ -472,13 +268,8 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
     argonrun_log.info("video: overlay loaded 752x560");
 }
 
-
-
-
-
 /// Replaces decoded overlay pixels from path.
 pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
-
     if (framebuffer.overlay_rgb565_buf) |buf| {
         allocator.free(buf);
         framebuffer.overlay_rgb565_buf = null;
@@ -488,9 +279,7 @@ pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
         framebuffer.overlay_mask_buf = null;
     }
 
-
     if (path.len == 0) return;
-
 
     var w: c_int = 0;
     var h: c_int = 0;
@@ -524,7 +313,6 @@ pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
     };
     @memset(mask, 0);
 
-
     var screen_row: u32 = 0;
     while (screen_row < device.config.screen_height) : (screen_row += 1) {
         const staging_row: u32 = (device.config.screen_height - 1) - screen_row;
@@ -549,15 +337,10 @@ pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
     framebuffer.overlay_mask_buf = mask;
 }
 
-
-
-
 /// Returns core dimensions in pixels.
 pub fn getBaseDimensions() struct { w: u32, h: u32 } {
     return .{ .w = scale_state.base_w, .h = scale_state.base_h };
 }
-
-
 
 /// Stops blitting and releases mapped pages.
 pub fn releaseMmaBuffers() void {
@@ -572,8 +355,6 @@ pub fn releaseMmaBuffers() void {
         framebuffer.mmap_page_stride = 0;
     }
 }
-
-
 
 /// Releases framebuffer, overlay, and mapping resources.
 pub fn deinit() void {
@@ -592,9 +373,6 @@ pub fn deinit() void {
         framebuffer.fb_fd = -1;
     }
 }
-
-
-
 
 /// Resets scale, OSD, and frame state.
 pub fn resetState() void {
@@ -615,8 +393,6 @@ pub fn resetState() void {
     framebuffer.screenshot_buf_valid = false;
     scale_state.base_w = 0;
     scale_state.base_h = 0;
-
-
 
     osd.ff_badge_tile_ready = false;
     osd.ff_badge_last_glyph = "";
@@ -639,11 +415,6 @@ test "reset clears scaler timing counters" {
     try std.testing.expectEqual(@as(u32, 0), scale_frames);
 }
 
-
-
-
-
-
 /// Samples and resets page-pan timing counters.
 pub fn samplePanStats() void {
     if (!framebuffer.db_enabled) {
@@ -655,11 +426,6 @@ pub fn samplePanStats() void {
     pan_frames = framebuffer.blit_thread.pan_count;
     framebuffer.blit_thread.resetStats();
 }
-
-
-
-
-
 
 /// Returns fit geometry for aspect.
 pub fn computeFitRect(ar: f32) struct { draw_w: u32, draw_h: u32, x_off: u32, y_off: u32 } {
@@ -691,20 +457,7 @@ pub fn videoRefreshCallback(
 ) callconv(.c) void {
     if (framebuffer.fb_fd < 0) return;
 
-
-
-
     if (skip_frame) return;
-
-
-
-
-
-
-
-
-
-
 
     if (ff_suppress_present) return;
 
@@ -714,17 +467,9 @@ pub fn videoRefreshCallback(
         blit_frames += 1;
     }
 
-
-
-
     if (data == null) return;
 
-
-
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
-
-
-
 
     if (framebuffer.mmap_ptr != null and !framebuffer.mmap_pages_inited[back]) {
         @memset((framebuffer.mmap_ptr.? + back * framebuffer.mmap_page_stride)[0..buf_size], 0x00);
@@ -734,43 +479,25 @@ pub fn videoRefreshCallback(
     const w: u32 = @intCast(width);
     const h: u32 = @intCast(height);
 
-
-
-
-
-
     if (w == 0 or h == 0 or w > device.config.screen_width * 4 or h > device.config.screen_height * 4) return;
 
     _ = scale_mod.refreshLutsForSourceDimensions(w, h);
-
-
 
     const x_offset: u32 = if (scale_state.scale_ready) scale_state.scale_x_off else (if (w < device.config.screen_width) (device.config.screen_width - w) / 2 else 0);
     const y_offset: u32 = if (scale_state.scale_ready) scale_state.scale_y_off else (if (h < device.config.screen_height) (device.config.screen_height - h) / 2 else 0);
     const draw_w: u32 = if (scale_state.scale_ready) scale_state.scale_draw_w else @min(w, device.config.screen_width);
     const draw_h: u32 = if (scale_state.scale_ready) scale_state.scale_draw_h else @min(h, device.config.screen_height);
 
-
-
-
-
-
     const safe_h: u32 = @min(draw_h, @as(u32, device.config.screen_height) -| y_offset);
     const safe_w: u32 = @min(draw_w, @as(u32, device.config.screen_width) -| x_offset);
-
 
     osd_state.raw_core_w = @min(@as(u32, @intCast(width)), device.config.screen_width);
     osd_state.raw_core_h = @min(@as(u32, @intCast(height)), device.config.screen_height);
 
-
     const fmt = libretro.env_state.pixel_format;
 
     if (fmt == libretro.RETRO_PIXEL_FORMAT_XRGB8888) {
-
-
         const src_ptr: [*]const u8 = @ptrCast(data.?);
-
-
 
         const dst_buf: [*]u8 = &framebuffer.pixel_bufs[back];
 
@@ -814,34 +541,30 @@ pub fn videoRefreshCallback(
                     },
                 );
             } else {
-
-
-            var row: u32 = safe_h;
-            while (row > 0) {
-                row -= 1;
-                const py: u32 = (device.config.screen_height - 1) - (y_offset + row);
-                const row_base: usize = @as(usize, py) * device.config.screen_width * 4;
-                const src_row_base: usize = @as(usize, row) * pitch;
-                var col: u32 = safe_w;
-                while (col > 0) {
-                    col -= 1;
-                    const src_off = src_row_base + col * 4;
-                    const b = src_ptr[src_off + 0];
-                    const g = src_ptr[src_off + 1];
-                    const r = src_ptr[src_off + 2];
-                    const px: u32 = (device.config.screen_width - 1) - (x_offset + col);
-                    const dst_idx = row_base + @as(usize, px) * 4;
-                    dst_buf[dst_idx + 0] = b;
-                    dst_buf[dst_idx + 1] = g;
-                    dst_buf[dst_idx + 2] = r;
-                    dst_buf[dst_idx + 3] = 0xFF;
+                var row: u32 = safe_h;
+                while (row > 0) {
+                    row -= 1;
+                    const py: u32 = (device.config.screen_height - 1) - (y_offset + row);
+                    const row_base: usize = @as(usize, py) * device.config.screen_width * 4;
+                    const src_row_base: usize = @as(usize, row) * pitch;
+                    var col: u32 = safe_w;
+                    while (col > 0) {
+                        col -= 1;
+                        const src_off = src_row_base + col * 4;
+                        const b = src_ptr[src_off + 0];
+                        const g = src_ptr[src_off + 1];
+                        const r = src_ptr[src_off + 2];
+                        const px: u32 = (device.config.screen_width - 1) - (x_offset + col);
+                        const dst_idx = row_base + @as(usize, px) * 4;
+                        dst_buf[dst_idx + 0] = b;
+                        dst_buf[dst_idx + 1] = g;
+                        dst_buf[dst_idx + 2] = r;
+                        dst_buf[dst_idx + 3] = 0xFF;
+                    }
                 }
-            }
             }
         }
     } else {
-
-
         const src_ptr16: [*]const u16 = @ptrCast(@alignCast(data.?));
 
         const stride_u16: usize = pitch / 2;
@@ -860,6 +583,7 @@ pub fn videoRefreshCallback(
                 }
             }
         }
+
         {
             const scale_start_ns = nowNs();
             defer {
@@ -867,90 +591,59 @@ pub fn videoRefreshCallback(
                 scale_frames += 1;
             }
             if (scale_state.scale_ready) {
+                scale_state.dst_col0_cache = device.config.screen_width - x_offset - safe_w;
 
-
-
-
-
-
-
-
-            scale_state.dst_col0_cache = device.config.screen_width - x_offset - safe_w;
-
-            const neon_dst: [*]u32 = @ptrCast(@alignCast(&framebuffer.pixel_bufs[back]));
-            c_neon.scale_neon_rgb565_to_bgra32(
-                src_ptr16,
-                stride_u16_u32,
-                neon_dst,
-                device.config.screen_width,
-                device.config.screen_height,
-                safe_w,
-                safe_h,
-                &scale_state.col_lut_rev,
-                &scale_state.row_lut,
-                scale_state.dst_col0_cache,
-                y_offset,
-                @intFromEnum(video_state.effect.active),
-            );
+                const neon_dst: [*]u32 = @ptrCast(@alignCast(&framebuffer.pixel_bufs[back]));
+                c_neon.scale_neon_rgb565_to_bgra32(
+                    src_ptr16,
+                    stride_u16_u32,
+                    neon_dst,
+                    device.config.screen_width,
+                    device.config.screen_height,
+                    safe_w,
+                    safe_h,
+                    &scale_state.col_lut_rev,
+                    &scale_state.row_lut,
+                    scale_state.dst_col0_cache,
+                    y_offset,
+                    @intFromEnum(video_state.effect.active),
+                );
             } else {
+                const scalar_dst: [*]u8 = &framebuffer.pixel_bufs[back];
+                var row: u32 = safe_h;
+                while (row > 0) {
+                    row -= 1;
+                    const py: u32 = (device.config.screen_height - 1) - (y_offset + row);
+                    const row_base: usize = @as(usize, py) * device.config.screen_width * 4;
+                    const src_row_base: usize = @as(usize, row) * stride_u16;
+                    var col: u32 = safe_w;
+                    while (col > 0) {
+                        col -= 1;
+                        const px16: u16 = src_ptr16[src_row_base + col];
+                        const packed_bgra: u32 = rgb565ToBgra(px16);
+                        const px: u32 = (device.config.screen_width - 1) - (x_offset + col);
+                        const dst_idx = row_base + @as(usize, px) * 4;
 
-
-
-
-            const scalar_dst: [*]u8 = &framebuffer.pixel_bufs[back];
-            var row: u32 = safe_h;
-            while (row > 0) {
-                row -= 1;
-                const py: u32 = (device.config.screen_height - 1) - (y_offset + row);
-                const row_base: usize = @as(usize, py) * device.config.screen_width * 4;
-                const src_row_base: usize = @as(usize, row) * stride_u16;
-                var col: u32 = safe_w;
-                while (col > 0) {
-                    col -= 1;
-                    const px16: u16 = src_ptr16[src_row_base + col];
-                    const packed_bgra: u32 = rgb565ToBgra(px16);
-                    const px: u32 = (device.config.screen_width - 1) - (x_offset + col);
-                    const dst_idx = row_base + @as(usize, px) * 4;
-
-                    std.mem.writeInt(u32, scalar_dst[dst_idx..][0..4], packed_bgra, .little);
+                        std.mem.writeInt(u32, scalar_dst[dst_idx..][0..4], packed_bgra, .little);
+                    }
                 }
-            }
             }
         }
     }
-
-
-
-
-
-
-
-
 
     video_osd.clearOutsideViewport(&framebuffer.pixel_bufs[back], x_offset, y_offset, safe_w, safe_h);
     osd_state.raw_scale_mode = osd.settings_scale_mode;
     osd_state.raw_display_effect = video_state.effect.active;
     @memcpy(&osd_state.last_clean_frame, &framebuffer.pixel_bufs[back]);
 
-
     const composite_buf: *[buf_size]u8 = &framebuffer.pixel_bufs[back];
     compositeOverlayIntoBuf(composite_buf);
-
-
-
-
 
     compositeStripOsd(composite_buf, x_offset, y_offset, safe_w, safe_h);
 
     compositeHintsCardOsd(composite_buf, x_offset, y_offset, safe_w, safe_h);
 
     compositeSettingsCardOsd(composite_buf, x_offset, y_offset, safe_w, safe_h);
-
-
-
-
-
-
 
     if (ff.ff_active) {
         const glyph = ff.ffBadgeGlyph(ff.ff_mode);
@@ -959,19 +652,6 @@ pub fn videoRefreshCallback(
         }
         compositeCardTileBgra(composite_buf, &osd.ff_badge_tile, osd.FF_BADGE_W, osd.BADGE_H, FF_BADGE_X, FF_BADGE_Y);
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     if (framebuffer.mmap_ptr != null and framebuffer.db_enabled) {
         asm volatile ("dsb sy" ::: .{ .memory = true });
@@ -984,10 +664,6 @@ pub fn videoRefreshCallback(
         framebuffer.db_page = back;
     }
 }
-
-
-
-
 
 fn compositeOverlayIntoBuf(buf: *[buf_size]u8) void {
     const rgb565 = framebuffer.overlay_rgb565_buf orelse return;
@@ -1002,17 +678,11 @@ fn compositeOverlayIntoBuf(buf: *[buf_size]u8) void {
     }
 }
 
-
-
-
 /// Shows volume level for one second.
 pub fn notifyVolumeChange(level: u8) void {
     osd_state.osd_level = level;
     osd.triggerOsd(.volume, level, 0, 1_000_000_000, @as(i64, @intCast(nowNs())));
 }
-
-
-
 
 /// Shows active disc for one second.
 pub fn notifyDiscSwap(disc_num: u8) void {
@@ -1020,34 +690,21 @@ pub fn notifyDiscSwap(disc_num: u8) void {
     osd.triggerOsd(.disc, 0, disc_num, 1_000_000_000, @as(i64, @intCast(nowNs())));
 }
 
-
-
-
-
-
-
 /// Shows brightness level for one second.
 pub fn notifyBrightnessChange(level: u8) void {
     osd_state.brt_osd_level = level;
     osd.triggerOsd(.brightness, level, 0, 1_000_000_000, @as(i64, @intCast(nowNs())));
 }
 
-
-
 /// Shows the hints OSD without timeout.
 pub fn notifyHintOsd() void {
     osd.triggerOsd(.hints, 0, 0, 0, @as(i64, @intCast(nowNs())));
 }
 
-
-
-
 /// Shows idle warning for ten seconds.
 pub fn notifyIdleWarning() void {
     osd.triggerOsd(.warning, 10, 0, 10_000_000_000, @as(i64, @intCast(nowNs())));
 }
-
-
 
 /// Dismisses the visible idle warning.
 pub fn dismissIdleWarning() void {
@@ -1055,7 +712,6 @@ pub fn dismissIdleWarning() void {
         osd.startDismissal(@as(i64, @intCast(nowNs())));
     }
 }
-
 
 /// Updates OSD colors using packed values.
 pub fn setOsdThemeColours(bg: u32, fg: u32, accent: u32) void {
@@ -1101,29 +757,14 @@ test "OSD theme update stores accent and invalidates changed tile colours" {
     try std.testing.expect(!osd.strip_tile_ready);
 }
 
-
-
 /// Advances active OSD animation state.
 pub fn renderBrightnessOsdIfActive() void {
     renderOsdAnimState();
 }
 
-
-
-
-
-
 fn compositeCardTileBgra(buf: *[buf_size]u8, tile: []const z2d.pixel.ARGB, tile_w: u32, tile_h: u32, card_x_logical: u32, card_y_logical: u32) void {
     video_osd.compositeCardTileBgra(buf, tile, tile_w, tile_h, card_x_logical, card_y_logical);
 }
-
-
-
-
-
-
-
-
 
 fn clearCardRegion(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, draw_w: u32, draw_h: u32, card_x_logical: u32, card_w: u32, card_y_final: u32, card_h: u32) void {
     if (osd_state.osd_clear_frames == 0) return;
@@ -1149,23 +790,9 @@ fn clearCardRegion(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, draw_w: u32
     }
 }
 
-
-
-
-
-
-
-
-
 fn compositeStripOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_w: u32, safe_h: u32) void {
     if (osd.activeOsdIsStrip()) {
-
         if (!osd.strip_tile_ready) {
-
-
-
-
-
             const ct = osd.getActiveCardType();
             const level = if (ct == .disc) osd.disc_num_cache else osd.osd_level_cache;
             osd.renderStripTile(framebuffer.g_io, framebuffer.g_allocator, ct, level, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
@@ -1175,22 +802,13 @@ fn compositeStripOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_w: u
             compositeCardTileBgra(buf, &osd.strip_tile, osd.STRIP_W, osd.STRIP_H, 0, animated_y);
         }
     } else {
-
-
         clearCardRegion(buf, x_offset, y_offset, safe_w, safe_h, 0, osd.STRIP_W, osd.STRIP_Y_FINAL, osd.STRIP_H);
     }
 }
 
-
-
-
-
-
 /// Advances OSD animation once per frame.
 pub fn renderOsdAnimState() void {
     const now_ns = nowNs();
-
-
 
     const now_frame = now_ns / 16_666_667;
     if (now_frame == osd_state.osd_anim_last_frame) return;
@@ -1206,25 +824,18 @@ pub fn renderOsdAnimState() void {
     if (osd_state.osd_clear_frames > 0) osd_state.osd_clear_frames -= 1;
 }
 
-
-
 /// Advances the active OSD animation.
 pub fn renderOsdIfActive() void {
     renderOsdAnimState();
 }
-
-
 
 /// Advances the disc OSD animation.
 pub fn renderDiscOsdIfActive() void {
     renderOsdAnimState();
 }
 
-
-
 fn compositeHintsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_w: u32, safe_h: u32) void {
     if (osd.active_osd == .hints) {
-
         if (!osd.hints_card_tile_ready) {
             osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .hints, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
@@ -1235,11 +846,8 @@ fn compositeHintsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_
     }
 }
 
-
-
 fn compositeSettingsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_w: u32, safe_h: u32) void {
     if (osd.active_osd == .settings) {
-
         if (!osd.settings_card_tile_ready) {
             osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .settings, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
@@ -1250,20 +858,14 @@ fn compositeSettingsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, sa
     }
 }
 
-
-
-
 /// Composites and submits the settings frame.
 pub fn compositeAndSubmitSettingsFrame() void {
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     const composite_buf: *[buf_size]u8 = &framebuffer.pixel_bufs[back];
 
-
     if (osd.settings_scale_mode != osd_state.raw_scale_mode or
         osd.settings_display_effect != osd_state.raw_display_effect)
     {
-
-
         @memset(composite_buf[0..buf_size], 0);
         if (osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0 and scale_state.scale_ready) {
             const src_pitch: usize = osd_state.raw_core_w * 4;
@@ -1287,18 +889,12 @@ pub fn compositeAndSubmitSettingsFrame() void {
             );
         }
 
-
         osd_state.raw_scale_mode = osd.settings_scale_mode;
         @memcpy(&osd_state.last_clean_frame, composite_buf);
         osd_state.raw_display_effect = video_state.effect.active;
     } else {
-
         @memcpy(composite_buf, &osd_state.last_clean_frame);
     }
-
-
-
-
 
     if (scale_state.scale_ready) {
         video_osd.clearOutsideViewport(
@@ -1310,16 +906,9 @@ pub fn compositeAndSubmitSettingsFrame() void {
         );
     }
 
-
     compositeOverlayIntoBuf(composite_buf);
 
-
     compositeSettingsCardOsd(composite_buf, 0, 0, device.config.screen_width, device.config.screen_height);
-
-
-
-
-
 
     if (ff.ff_active) {
         const glyph = ff.ffBadgeGlyph(ff.ff_mode);
@@ -1329,7 +918,6 @@ pub fn compositeAndSubmitSettingsFrame() void {
         compositeCardTileBgra(composite_buf, &osd.ff_badge_tile, osd.FF_BADGE_W, osd.BADGE_H, FF_BADGE_X, FF_BADGE_Y);
     }
 
-
     if (framebuffer.mmap_ptr != null and framebuffer.db_enabled) {
         asm volatile ("dsb sy" ::: .{ .memory = true });
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
@@ -1338,14 +926,6 @@ pub fn compositeAndSubmitSettingsFrame() void {
         framebuffer.db_page = back;
     }
 }
-
-
-
-
-
-
-
-
 
 fn renderSqueezeFrame(t: f32) void {
     const center_y = device.config.screen_height / 2;
@@ -1363,11 +943,9 @@ fn renderSqueezeFrame(t: f32) void {
         const dest_row = @as(u32, y) * row_stride;
 
         if (source_y_f < 0.0 or source_y_f >= @as(f32, @floatFromInt(device.config.screen_height))) {
-
             @memset(dest[dest_row .. dest_row + row_stride], 0);
             continue;
         }
-
 
         const row_floor = @as(u32, @intFromFloat(@floor(source_y_f)));
         const frac = source_y_f - @floor(source_y_f);
@@ -1377,7 +955,6 @@ fn renderSqueezeFrame(t: f32) void {
 
         var x: u32 = 0;
         while (x < row_stride) : (x += 4) {
-
             const b_f = @as(u32, framebuffer.anim_source[src_floor_row + x + 0]);
             const g_f = @as(u32, framebuffer.anim_source[src_floor_row + x + 1]);
             const r_f = @as(u32, framebuffer.anim_source[src_floor_row + x + 2]);
@@ -1386,11 +963,9 @@ fn renderSqueezeFrame(t: f32) void {
             const r_c = @as(u32, framebuffer.anim_source[src_ceil_row + x + 2]);
             const a = framebuffer.anim_source[src_floor_row + x + 3];
 
-
             const b_lerp = @as(f32, @floatFromInt(b_f)) * (1.0 - frac) + @as(f32, @floatFromInt(b_c)) * frac;
             const g_lerp = @as(f32, @floatFromInt(g_f)) * (1.0 - frac) + @as(f32, @floatFromInt(g_c)) * frac;
             const r_lerp = @as(f32, @floatFromInt(r_f)) * (1.0 - frac) + @as(f32, @floatFromInt(r_c)) * frac;
-
 
             dest[dest_row + x + 0] = @as(u8, @intCast(@min(@as(u32, @intFromFloat(b_lerp * amp)), 255)));
             dest[dest_row + x + 1] = @as(u8, @intCast(@min(@as(u32, @intFromFloat(g_lerp * amp)), 255)));
@@ -1400,9 +975,6 @@ fn renderSqueezeFrame(t: f32) void {
     }
 }
 
-
-
-
 fn renderFadeFrame(t: f32) void {
     const center_y = device.config.screen_height / 2;
     const eased = easeInCubic(t);
@@ -1410,7 +982,6 @@ fn renderFadeFrame(t: f32) void {
     const spread: f32 = 2.0 + eased * 2.0;
     const dest = &framebuffer.pixel_bufs[0];
     const row_stride = device.config.screen_width * 4;
-
 
     const center_row = @as(u32, center_y) * row_stride;
 
@@ -1428,7 +999,6 @@ fn renderFadeFrame(t: f32) void {
 
         var x: u32 = 0;
         while (x < row_stride) : (x += 4) {
-
             const b = @as(u32, framebuffer.anim_source[center_row + x + 0]);
             const g = @as(u32, framebuffer.anim_source[center_row + x + 1]);
             const r = @as(u32, framebuffer.anim_source[center_row + x + 2]);
@@ -1441,35 +1011,16 @@ fn renderFadeFrame(t: f32) void {
     }
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /// Runs the timed CRT shutdown transition.
 pub fn renderCrtShutdown() void {
     if (framebuffer.fb_fd < 0) return;
-
 
     if (framebuffer.db_enabled) {
         framebuffer.blit_thread.stop();
         framebuffer.db_enabled = false;
     }
 
-
     @memcpy(&framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
-
-
-
 
     {
         var i: usize = 0;
@@ -1487,7 +1038,6 @@ pub fn renderCrtShutdown() void {
         framebuffer.screenshot_buf_valid = true;
     }
 
-
     const t0 = nowNs();
     const SQUEEZE_NS: u64 = 300_000_000;
     while (true) {
@@ -1497,7 +1047,6 @@ pub fn renderCrtShutdown() void {
         renderSqueezeFrame(t);
         presentFrame();
     }
-
 
     const fade_t0 = nowNs();
     const FADE_NS: u64 = 200_000_000;
@@ -1509,39 +1058,9 @@ pub fn renderCrtShutdown() void {
         presentFrame();
     }
 
-
     @memset(&framebuffer.pixel_bufs[0], 0);
     presentFrame();
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /// Saves captured or mapped pixels.
 pub fn saveScreenshot(path: [:0]const u8) void {
@@ -1558,9 +1077,6 @@ pub fn saveScreenshot(path: [:0]const u8) void {
             return true;
         }
     }.call;
-
-
-
 
     if (framebuffer.screenshot_buf_valid) {
         const data = framebuffer.screenshot_buf[0..TOTAL_BYTES];
@@ -1580,16 +1096,11 @@ pub fn saveScreenshot(path: [:0]const u8) void {
         return;
     }
 
-
     const base = framebuffer.mmap_ptr orelse {
         argonrun_log.err("video: saveScreenshot: framebuffer.mmap_ptr is null");
         return;
     };
     const src = base[@as(usize, framebuffer.db_page) * framebuffer.mmap_page_stride ..][0..buf_size];
-
-
-
-
 
     var i: usize = 0;
     while (i < device.config.screen_width * device.config.screen_height) : (i += 1) {
@@ -1605,7 +1116,6 @@ pub fn saveScreenshot(path: [:0]const u8) void {
     }
     const data = framebuffer.screenshot_buf[0..TOTAL_BYTES];
 
-
     const fd_raw: isize = @bitCast(linux.open(path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644));
     if (fd_raw < 0) {
         argonrun_log.err("video: saveScreenshot: open failed");
@@ -1618,11 +1128,6 @@ pub fn saveScreenshot(path: [:0]const u8) void {
         argonrun_log.err("video: saveScreenshot: write failed");
         return;
     }
-
-
-
-
-
 
     _ = linux.syscall1(.fsync, @intCast(fd));
 

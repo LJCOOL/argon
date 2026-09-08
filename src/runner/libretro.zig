@@ -149,7 +149,7 @@ pub const env_state = struct {
     /// Stores the selected core pixel format.
     pub var pixel_format: u32 = RETRO_PIXEL_FORMAT_0RGB1555;
 
-/// Stores optional disk-control callback.
+    /// Stores optional disk-control callback.
     pub var disk_control_callback: ?c.retro_disk_control_callback = null;
 };
 

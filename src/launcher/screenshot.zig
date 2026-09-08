@@ -1,20 +1,13 @@
-//! Loads and selects launcher screenshot backgrounds.
+//! Loads raw screenshots for launcher backgrounds and foreground cards.
 
 const std = @import("std");
 const device = @import("device");
 const z2d = @import("z2d");
-const browse = @import("browse");
 const log = @import("log");
 const linux = std.os.linux;
 
-/// Tracks screenshot-selection changes for cache invalidation.
+/// Tracks foreground screenshot changes for cache invalidation.
 pub var save_epoch: u64 = 0;
-
-/// Removes autosave; clears the caller buffer.
-pub fn clearScreenshot(bg_pixels: *?[]z2d.pixel.ARGB) void {
-    _ = linux.unlinkat(linux.AT.FDCWD, device.last_screenshot_path, 0);
-    bg_pixels.* = null;
-}
 
 /// Loads RGB565 into caller-owned ARGB storage.
 pub fn loadScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, path: [:0]const u8, background: u32) bool {
@@ -81,32 +74,10 @@ pub fn loadScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, pat
     return true;
 }
 
-/// Loads entry autosave and updates `bg`.
-pub fn loadScreenshotForEntry(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, bg: *?[]z2d.pixel.ARGB, entry: browse.RomEntry, background: u32) void {
-    var ss_buf: [512]u8 = undefined;
-    const stem = romStem(std.fs.path.basename(entry.file_path));
-    if (std.fmt.bufPrintZ(&ss_buf, "{s}/{s}/{s}.screenshot.raw", .{ device.savestates_path, entry.system.tag, stem })) |ss_path| {
-        bg.* = if (loadScreenshotBg(allocator, buf, ss_path, background)) buf else null;
-    } else |_| {}
-}
-
 /// Returns `name` without its final extension.
 pub fn romStem(name: []const u8) []const u8 {
     const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return name;
     return name[0..dot];
-}
-
-/// Identifies the displayed slot screenshot.
-pub const BgSource = enum { none, autosave, manual };
-
-/// Selects the next slot-background operation.
-pub const BgAction = enum { keep, load_manual, load_autosave };
-
-/// Chooses manual, autosave, or unchanged loading.
-pub fn decideSlotBg(is_occupied: bool, current: BgSource) BgAction {
-    if (is_occupied) return .load_manual;
-    if (current == .autosave) return .keep;
-    return .load_autosave;
 }
 
 /// Formats save-slot screenshot paths.
@@ -122,55 +93,7 @@ pub fn autosaveScreenshotPath(path_buf: *[512]u8, tag: []const u8, stem: []const
     return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}.screenshot.raw", .{ device.savestates_path, tag, stem }) catch null;
 }
 
-/// Loads manual screenshot into caller storage.
-pub fn loadSlotScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, bg: *?[]z2d.pixel.ARGB, tag: []const u8, stem: []const u8, slot_number: u8, background: u32) bool {
-    var path_buf: [512]u8 = undefined;
-    const path = slotScreenshotPath(&path_buf, tag, stem, slot_number) orelse {
-        bg.* = null;
-        return false;
-    };
-    const ok = loadScreenshotBg(allocator, buf, path, background);
-    bg.* = if (ok) buf else null;
-    return ok;
-}
-
-/// Loads autosave into caller storage.
-pub fn loadAutosaveScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, bg: *?[]z2d.pixel.ARGB, tag: []const u8, stem: []const u8, background: u32) bool {
-    var path_buf: [512]u8 = undefined;
-    const path = autosaveScreenshotPath(&path_buf, tag, stem) orelse {
-        bg.* = null;
-        return false;
-    };
-    const ok = loadScreenshotBg(allocator, buf, path, background);
-    bg.* = if (ok) buf else null;
-    return ok;
-}
-
-test "decideSlotBg: occupied slot with none current loads the manual screenshot (D-04)" {
-    try std.testing.expectEqual(BgAction.load_manual, decideSlotBg(true, .none));
-}
-
-test "decideSlotBg: occupied slot always reloads manual even when manual is current (overwrite refresh, D-04)" {
-    try std.testing.expectEqual(BgAction.load_manual, decideSlotBg(true, .manual));
-}
-
-test "decideSlotBg: occupied slot never trusts an autosave source (Pitfall 7)" {
-    try std.testing.expectEqual(BgAction.load_manual, decideSlotBg(true, .autosave));
-}
-
-test "decideSlotBg: empty slot with autosave current keeps it (intra-session no-op, D-05/D-06)" {
-    try std.testing.expectEqual(BgAction.keep, decideSlotBg(false, .autosave));
-}
-
-test "decideSlotBg: empty slot with stale manual current loads the autosave (D-05)" {
-    try std.testing.expectEqual(BgAction.load_autosave, decideSlotBg(false, .manual));
-}
-
-test "decideSlotBg: empty slot with none current loads the autosave (entry-frame re-decision, D-08)" {
-    try std.testing.expectEqual(BgAction.load_autosave, decideSlotBg(false, .none));
-}
-
-test "slotScreenshotPath: manual_{d:0>2} format with 1-based slot_number (Pitfall 3)" {
+test "slotScreenshotPath: formats 1-based manual slots" {
     var path_buf: [512]u8 = undefined;
     var expected_buf: [512]u8 = undefined;
 
@@ -191,7 +114,7 @@ test "slotScreenshotPath: zero slot formats the Restore screenshot" {
     try std.testing.expectEqualStrings(expected, path orelse "");
 }
 
-test "autosaveScreenshotPath: matches loadScreenshotForEntry format (screenshot.zig:104)" {
+test "autosaveScreenshotPath: formats the foreground autosave card path" {
     var path_buf: [512]u8 = undefined;
     var expected_buf: [512]u8 = undefined;
     const path = autosaveScreenshotPath(&path_buf, "GBA", "metroid-fusion");
