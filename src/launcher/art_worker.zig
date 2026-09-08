@@ -341,6 +341,7 @@ pub const ArtWorker = struct {
         var hit_slots: [art_mod.CACHE_SIZE]?usize = .{ null, null, null };
         var next_free: usize = 0;
         var phase_valid = false;
+        var decoded_miss = false;
 
         for (&self.request.art.entries) |*req| {
             if (!req.valid) continue;
@@ -357,6 +358,7 @@ pub const ArtWorker = struct {
                 self.win_paths[back_idx][next_free] = self.win_paths[front_idx][hit_slot];
                 hit_slots[next_free] = hit_slot;
             } else {
+                decoded_miss = true;
                 if (!self.art_loading_enabled.load(.acquire)) {
                     self.resetWindow(back_idx);
                     return false;
@@ -376,7 +378,7 @@ pub const ArtWorker = struct {
             self.resetWindow(back_idx);
             return false;
         }
-        if (!self.art_loading_enabled.load(.acquire)) {
+        if (decoded_miss and !self.art_loading_enabled.load(.acquire)) {
             self.resetWindow(back_idx);
             return false;
         }
@@ -1467,6 +1469,36 @@ test "art worker: disabled loading defers cache misses until re-enabled" {
     processPosted(&worker);
     try testing.expectEqual(decode_count + 1, totalDecodes(&worker));
     try testing.expect(worker.frontWindow().getPixels(3, fixture.paths[3]) != null);
+}
+
+test "art worker: disabled loading publishes cache-only identity updates" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+
+    var first = makeWindowRequest(1, fixture.roms);
+    first.art.identity = .{ .request_id = 1, .caller_id = 2, .selected = 1, .neighborhood_id = 3 };
+    worker.post(first);
+    processPosted(&worker);
+    const decodes = totalDecodes(&worker);
+
+    worker.setArtLoadingEnabled(false);
+    var repeat = makeWindowRequest(1, fixture.roms);
+    repeat.art.identity = .{ .request_id = 4, .caller_id = 2, .selected = 1, .neighborhood_id = 3 };
+    worker.post(repeat);
+    processPosted(&worker);
+
+    try testing.expectEqual(decodes, totalDecodes(&worker));
+    try testing.expectEqual(@as(u64, 4), worker.frontArtIdentity().request_id);
 }
 
 test "screenshot worker: delayed identity rejects reused old selection" {
