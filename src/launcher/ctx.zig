@@ -23,6 +23,7 @@ const ReturnFrame = struct {
     anim_start_pos: f32,
     animating: bool,
     frame_deadline: i64,
+    saved_theme: theme_mod.Theme,
 };
 
 /// Owns launcher state, recent-entry lists, and return-stack screen payloads.
@@ -169,6 +170,7 @@ pub const Ctx = struct {
             .anim_start_pos = ctx.anim_start_pos,
             .animating = ctx.animating,
             .frame_deadline = ctx.frame_deadline,
+            .saved_theme = ctx.saved_theme,
         };
         ctx.return_stack.append(ctx.allocator, frame) catch {
             var rejected = next;
@@ -191,6 +193,7 @@ pub const Ctx = struct {
         ctx.anim_start_pos = frame.anim_start_pos;
         ctx.animating = frame.animating;
         ctx.frame_deadline = frame.frame_deadline;
+        ctx.saved_theme = frame.saved_theme;
         discarded.deinitOwned(ctx.allocator);
     }
 

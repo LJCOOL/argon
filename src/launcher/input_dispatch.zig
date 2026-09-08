@@ -1900,6 +1900,47 @@ test "theme Select detour preserves preview and nested theme payload" {
     try testing.expectEqual(@as(u32, 0xffe94560), ctx.theme.accent);
 }
 
+test "nested theme detour restores each cancellation snapshot" {
+    const allocator = testing.allocator;
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    const themes = try makeThemes(allocator, &.{ "Dark", "Light" }, 0xff101010, 0xffeeeeee, &.{ 0xffe94560, 0xff0099cc });
+    ctx.theme = .{ .background = 0xffeeeeee, .foreground = 0xff101010, .accent = 0xff0099cc };
+    const outer_preview = ctx.theme;
+    ctx.saved_theme = .{ .background = 0xff111111, .foreground = 0xff222222, .accent = 0xff333333 };
+    const original = ctx.saved_theme;
+    ctx.screen = .{ .theme_browser = .{
+        .selected = 1,
+        .scroll = 1,
+        .themes = themes,
+        .themes_owned = true,
+        .load_result = .loaded,
+    } };
+
+    const open_settings = dispatch(&ctx, keyEvent(device.config.KEY_SELECT), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(open_settings);
+    try testing.expect(ctx.screen == .system_settings);
+
+    const open_inner_theme = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(open_inner_theme);
+    try testing.expect(ctx.screen == .theme_browser);
+
+    const close_inner_theme = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(close_inner_theme);
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expectEqual(outer_preview, ctx.theme);
+
+    const close_inner_settings = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(close_inner_settings);
+    try testing.expect(ctx.screen == .theme_browser);
+    try testing.expectEqual(original, ctx.saved_theme);
+
+    const close_outer_theme = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(close_outer_theme);
+    try testing.expectEqual(original, ctx.theme);
+    try testing.expectEqual(@as(usize, 0), ctx.return_stack.items.len);
+}
+
 test "ROM browser Save States push retains owned ROM lists" {
     const allocator = testing.allocator;
     var system = testSystem();
