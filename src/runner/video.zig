@@ -826,6 +826,7 @@ pub fn videoRefreshCallback(
 
 
     const fmt = libretro.env_state.pixel_format;
+    var effect_integrated = false;
 
     if (fmt == libretro.RETRO_PIXEL_FORMAT_XRGB8888) {
 
@@ -933,6 +934,7 @@ pub fn videoRefreshCallback(
 
 
 
+            effect_integrated = true;
             scale_state.dst_col0_cache = device.config.screen_width - x_offset - safe_w;
 
             const neon_dst: [*]u32 = @ptrCast(@alignCast(&framebuffer.pixel_bufs[back]));
@@ -948,6 +950,7 @@ pub fn videoRefreshCallback(
                 &scale_state.row_lut,
                 scale_state.dst_col0_cache,
                 y_offset,
+                @intFromEnum(video_state.effect.active),
             );
         } else {
 
@@ -984,7 +987,9 @@ pub fn videoRefreshCallback(
 
 
     video_osd.clearOutsideViewport(&framebuffer.pixel_bufs[back], x_offset, y_offset, safe_w, safe_h);
-    applyDisplayEffectToFrame(&framebuffer.pixel_bufs[back]);
+    if (!effect_integrated) {
+        applyDisplayEffectToFrame(&framebuffer.pixel_bufs[back]);
+    }
     osd_state.raw_scale_mode = osd.settings_scale_mode;
     osd_state.raw_display_effect = video_state.effect.active;
     @memcpy(&osd_state.last_clean_frame, &framebuffer.pixel_bufs[back]);
