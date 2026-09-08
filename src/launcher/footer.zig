@@ -60,7 +60,7 @@ test "secondary footer hints render filled controls" {
     var i: usize = hints.len;
     while (i > 0) {
         i -= 1;
-        total_w += CIRCLE_D + CIRCLE_GAP + @as(f64, atlas.measureText(atl, hints[i].description)) + DESC_GAP;
+        total_w += CIRCLE_D + CIRCLE_GAP + @as(f64, atlas.measureText(atl, hints[i].description)) + if (i == 0) 0.0 else DESC_GAP;
     }
     const first_hint_x = @as(f64, @floatFromInt(device.config.screen_width)) - MARGIN_R - total_w;
     const secondary_center_x: usize = @intFromFloat(first_hint_x + CIRCLE_R + CIRCLE_ADJ);
@@ -170,12 +170,13 @@ pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: S
         i -= 1;
         const hint = hints[i];
         const desc_w = @as(f64, atlas.measureText(atl, hint.description));
+        const gap_after_hint: f64 = if (i == 0) 0.0 else DESC_GAP;
         if (hint.shape == .circle) {
-            total_w += CIRCLE_D + CIRCLE_GAP + desc_w + DESC_GAP;
+            total_w += CIRCLE_D + CIRCLE_GAP + desc_w + gap_after_hint;
         } else {
             const label_w = @as(f64, atlas.measureText(atl, hint.label));
             const rr_w: f64 = label_w + RR_PAD;
-            total_w += rr_w + RR_GAP + desc_w + DESC_GAP;
+            total_w += rr_w + RR_GAP + desc_w + gap_after_hint;
         }
     }
 
@@ -188,17 +189,18 @@ pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: S
         const desc_w = @as(f64, atlas.measureText(atl, hint.description));
         const button_color = footerButtonColour(theme, hint.primary);
         const label_color = footerButtonTextColour(theme, hint.primary);
+        const gap_after_hint: f64 = if (i == 0) 0.0 else DESC_GAP;
 
         if (hint.shape == .circle) {
             try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .circle, .filled, .launcher, 14.0, 0.0, button_color, label_color);
 
-            x += CIRCLE_D + CIRCLE_GAP + desc_w + DESC_GAP;
+            x += CIRCLE_D + CIRCLE_GAP + desc_w + gap_after_hint;
         } else {
             const label_w = @as(f64, atlas.measureText(atl, hint.label));
             const rr_w: f64 = label_w + RR_PAD;
             try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .rounded_rect, .filled, .launcher, RR_PAD, 4.0, button_color, label_color);
 
-            x += rr_w + RR_GAP + desc_w + DESC_GAP;
+            x += rr_w + RR_GAP + desc_w + gap_after_hint;
         }
     }
 }
