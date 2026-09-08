@@ -2,7 +2,7 @@
 const std = @import("std");
 
 /// Selects one supported display effect for the active viewport.
-pub const DisplayEffect = enum { off, lcd, scanlines };
+pub const DisplayEffect = enum(u32) { off = 0, lcd = 1, scanlines = 2 };
 
 /// Gives the LCD grid dimming numerator.
 pub const LCD_GRID_NUM: u16 = 7;
@@ -12,6 +12,43 @@ pub const LCD_GRID_DEN: u16 = 8;
 pub const SCANLINE_NUM: u16 = 3;
 /// Gives the scanline dimming denominator.
 pub const SCANLINE_DEN: u16 = 4;
+
+/// Reports whether a source-space band uses effect attenuation.
+pub fn sourceBandDimmed(source_index: u32) bool {
+    return (source_index & 1) != 0;
+}
+
+/// Applies the selected effect's exact integer channel attenuation.
+pub fn attenuateChannel(effect: DisplayEffect, value: u8) u8 {
+    return switch (effect) {
+        .off => value,
+        .lcd => @intCast(@as(u16, value) * LCD_GRID_NUM / LCD_GRID_DEN),
+        .scanlines => @intCast(@as(u16, value) * SCANLINE_NUM / SCANLINE_DEN),
+    };
+}
+
+test "source parity keeps repeated destination bands together" {
+    const source_indices = [_]u32{ 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3 };
+    const expected = [_]bool{ false, false, false, true, true, true, false, false, false, true, true, true };
+
+    for (source_indices, expected) |source_index, want_dimmed| {
+        try std.testing.expectEqual(want_dimmed, sourceBandDimmed(source_index));
+    }
+}
+
+test "attenuation preserves exact integer ratios" {
+    try std.testing.expectEqual(@as(u8, 100), attenuateChannel(.off, 100));
+    try std.testing.expectEqual(@as(u8, 87), attenuateChannel(.lcd, 100));
+    try std.testing.expectEqual(@as(u8, 75), attenuateChannel(.scanlines, 100));
+    try std.testing.expectEqual(@as(u8, 6), attenuateChannel(.lcd, 7));
+    try std.testing.expectEqual(@as(u8, 5), attenuateChannel(.scanlines, 7));
+}
+
+test "display effect mode values match the scaler ABI" {
+    try std.testing.expectEqual(@as(u32, 0), @intFromEnum(DisplayEffect.off));
+    try std.testing.expectEqual(@as(u32, 1), @intFromEnum(DisplayEffect.lcd));
+    try std.testing.expectEqual(@as(u32, 2), @intFromEnum(DisplayEffect.scanlines));
+}
 
 /// Parses a persisted effect name, mapping every unsupported value to off.
 pub fn fromString(value: []const u8) DisplayEffect {
