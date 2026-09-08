@@ -36,6 +36,51 @@ test "source parity keeps repeated destination bands together" {
     }
 }
 
+test "source-space scanline bands stay constant across threefold expansion" {
+    const mapped_rows = [_]u32{ 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3 };
+    var dimmed_bands: u32 = 0;
+    var previous_dimmed = false;
+
+    for (mapped_rows, 0..) |source_row, index| {
+        const dimmed = sourceBandDimmed(source_row);
+        if (dimmed and !previous_dimmed) dimmed_bands += 1;
+        previous_dimmed = dimmed;
+        if (index == 3 or index == 4 or index == 5 or index == 9 or index == 10 or index == 11) {
+            try std.testing.expect(dimmed);
+        }
+    }
+
+    try std.testing.expectEqual(@as(u32, 2), dimmed_bands);
+}
+
+test "source-space parity follows native noninteger and downscaled mappings" {
+    const native = [_]u32{ 0, 1, 2, 3 };
+    const native_expected = [_]bool{ false, true, false, true };
+    const non_integer = [_]u32{ 0, 0, 1, 2, 2, 3 };
+    const non_integer_expected = [_]bool{ false, false, true, false, false, true };
+    const downscaled = [_]u32{ 0, 1, 3, 4, 6 };
+    const downscaled_expected = [_]bool{ false, true, true, false, false };
+
+    for (native, native_expected) |source_index, want_dimmed| {
+        try std.testing.expectEqual(want_dimmed, sourceBandDimmed(source_index));
+    }
+    for (non_integer, non_integer_expected) |source_index, want_dimmed| {
+        try std.testing.expectEqual(want_dimmed, sourceBandDimmed(source_index));
+    }
+    for (downscaled, downscaled_expected) |source_index, want_dimmed| {
+        try std.testing.expectEqual(want_dimmed, sourceBandDimmed(source_index));
+    }
+}
+
+test "reversed LCD lookup keeps physical source parity" {
+    const col_lut_rev = [_]u32{ 3, 2, 1, 0 };
+    const expected = [_]bool{ true, false, true, false };
+
+    for (col_lut_rev, expected) |source_index, want_dimmed| {
+        try std.testing.expectEqual(want_dimmed, sourceBandDimmed(source_index));
+    }
+}
+
 test "attenuation preserves exact integer ratios" {
     try std.testing.expectEqual(@as(u8, 100), attenuateChannel(.off, 100));
     try std.testing.expectEqual(@as(u8, 87), attenuateChannel(.lcd, 100));
