@@ -33,7 +33,7 @@ test "ROM selected row uses accent and readable text" {
     try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
 }
 
-test "rom browser renders title placeholders while artwork loads or is missing" {
+test "rom browser renders title placeholders after missing artwork is confirmed" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -84,27 +84,109 @@ test "rom browser renders title placeholders while artwork loads or is missing" 
     frame_mod.frame.line_height = 50;
     frame_mod.frame.art_snap = &cache;
     frame_mod.frame.fast_mode = false;
-    frame_mod.frame.art_identity = .{};
-    frame_mod.frame.art_snapshot_identity = .{};
+    frame_mod.frame.art_snap_valid = true;
+    frame_mod.frame.art_identity = .{ .request_id = 1, .caller_id = 2, .selected = 0, .neighborhood_id = 3 };
+    frame_mod.frame.art_snapshot_identity = frame_mod.frame.art_identity;
 
-    for ([_]bool{ false, true }) |snapshot_valid| {
-        frame_mod.frame.art_snap_valid = snapshot_valid;
-        @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
-        try render(&ctx, &ctx.screen.rom_browse);
+    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
+    try render(&ctx, &ctx.screen.rom_browse);
 
-        var border_pixels: usize = 0;
-        var title_pixels: usize = 0;
-        for (surface.image_surface_argb.buf, 0..) |pixel, i| {
-            const x = i % 752;
-            const y = i / 752;
-            if (x < 30 or x >= 270 or y < 100 or y >= 460) continue;
-            if (pixel.r == 0x44 and pixel.g == 0x77 and pixel.b == 0xaa) border_pixels += 1;
-            if (x >= 50 and x < 250 and y >= 180 and y < 380 and pixel.r > 0x80 and pixel.g > 0x80 and pixel.b > 0x80) title_pixels += 1;
-        }
-
-        try std.testing.expect(border_pixels > 0);
-        try std.testing.expect(title_pixels > 0);
+    var border_pixels: usize = 0;
+    var title_pixels: usize = 0;
+    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
+        const x = i % 752;
+        const y = i / 752;
+        if (x < 30 or x >= 270 or y < 100 or y >= 460) continue;
+        if (pixel.r == 0x44 and pixel.g == 0x77 and pixel.b == 0xaa) border_pixels += 1;
+        if (x >= 50 and x < 250 and y >= 180 and y < 380 and pixel.r > 0x80 and pixel.g > 0x80 and pixel.b > 0x80) title_pixels += 1;
     }
+
+    try std.testing.expect(border_pixels > 0);
+    try std.testing.expect(title_pixels > 0);
+}
+
+test "rom browser suppresses placeholders until artwork snapshot is current" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+
+    var roms = [_]browse.RomEntry{.{
+        .display_name = @constCast("Art Game"),
+        .file_path = @constCast("/roms/art-game.gb"),
+        .system = undefined,
+        .is_bundle = false,
+    }};
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .show_art = true,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 0,
+            .scroll = 0,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+
+    var cache = art_mod.ArtCache.init(allocator);
+    defer cache.deinit();
+
+    frame_mod.frame = undefined;
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.art_snap = &cache;
+    frame_mod.frame.art_snap_valid = true;
+    frame_mod.frame.fast_mode = false;
+    frame_mod.frame.art_identity = .{ .request_id = 2, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
+    frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 3 };
+
+    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
+    try render(&ctx, &ctx.screen.rom_browse);
+
+    var border_pixels: usize = 0;
+    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
+        const x = i % 752;
+        const y = i / 752;
+        if (x < 30 or x >= 270 or y < 100 or y >= 460) continue;
+        if (pixel.r == 0x44 and pixel.g == 0x77 and pixel.b == 0xaa) border_pixels += 1;
+    }
+
+    try std.testing.expectEqual(@as(usize, 0), border_pixels);
+
+    frame_mod.frame.art_snap_valid = false;
+    frame_mod.frame.art_snapshot_identity = frame_mod.frame.art_identity;
+    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
+    try render(&ctx, &ctx.screen.rom_browse);
+
+    border_pixels = 0;
+    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
+        const x = i % 752;
+        const y = i / 752;
+        if (x < 30 or x >= 270 or y < 100 or y >= 460) continue;
+        if (pixel.r == 0x44 and pixel.g == 0x77 and pixel.b == 0xaa) border_pixels += 1;
+    }
+
+    try std.testing.expectEqual(@as(usize, 0), border_pixels);
 }
 
 test "rom browser fast mode replaces stale screenshot background with theme fill" {
@@ -434,6 +516,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     if (ctx.show_art and state.roms.len > 0) {
         const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(state.selected) else ctx.current_pos;
         const art_cache = if (f.art_snap_valid) f.art_snap else null;
+        const allow_placeholders = f.art_snap_valid and (f.fast_mode or f.art_snapshot_identity.eql(f.art_identity));
         coverflow_mod.renderVerticalCoverPanel(
             f.sfc,
             f.pixels,
@@ -447,6 +530,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                 .foreground = ctx.theme.foreground,
                 .accent = ctx.theme.accent,
             },
+            allow_placeholders,
         );
     }
 }

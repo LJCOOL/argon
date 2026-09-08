@@ -91,7 +91,7 @@ fn blitCard(
     dst_sfc.composite(&art_sfc, .src_over, rx, ry, .{});
 }
 
-/// Renders neighboring artwork around selected ROM.
+/// Renders artwork and optionally fills cache misses with title placeholders.
 pub fn renderVerticalCoverPanel(
     sfc: *z2d.Surface,
     pixels: []u32,
@@ -101,6 +101,7 @@ pub fn renderVerticalCoverPanel(
     selected: usize,
     art_cache: ?*const art_mod.ArtCache,
     placeholder_style: art_placeholder.Style,
+    allow_placeholders: bool,
 ) void {
     if (roms.len == 0) return;
     const sel: usize = @min(selected, roms.len - 1);
@@ -113,18 +114,18 @@ pub fn renderVerticalCoverPanel(
     if (sel > 0) {
         const above_idx = sel - 1;
         const dest_y = VERT_ABOVE_Y - pixel_offset_y;
-        renderVerticalCard(sfc, pixels, screen_width, roms[above_idx], above_idx, dest_x, dest_y, art_cache, placeholder_style);
+        renderVerticalCard(sfc, pixels, screen_width, roms[above_idx], above_idx, dest_x, dest_y, art_cache, placeholder_style, allow_placeholders);
     }
 
     if (sel + 1 < roms.len) {
         const below_idx = sel + 1;
         const dest_y = VERT_BELOW_Y - pixel_offset_y;
-        renderVerticalCard(sfc, pixels, screen_width, roms[below_idx], below_idx, dest_x, dest_y, art_cache, placeholder_style);
+        renderVerticalCard(sfc, pixels, screen_width, roms[below_idx], below_idx, dest_x, dest_y, art_cache, placeholder_style, allow_placeholders);
     }
 
     {
         const dest_y = VERT_SEL_Y - pixel_offset_y;
-        renderVerticalCard(sfc, pixels, screen_width, roms[sel], sel, dest_x, dest_y, art_cache, placeholder_style);
+        renderVerticalCard(sfc, pixels, screen_width, roms[sel], sel, dest_x, dest_y, art_cache, placeholder_style, allow_placeholders);
     }
 }
 
@@ -138,6 +139,7 @@ fn renderVerticalCard(
     dest_y: i32,
     art_cache: ?*const art_mod.ArtCache,
     placeholder_style: art_placeholder.Style,
+    allow_placeholder: bool,
 ) void {
     if (art_cache) |cache| {
         if (cache.getPixels(rom_index, rom.file_path)) |art_pixels| {
@@ -146,7 +148,9 @@ fn renderVerticalCard(
         }
     }
 
-    art_placeholder.render(pixels, screen_width, SCREEN_H, rom.display_name, dest_x, dest_y, placeholder_style);
+    if (allow_placeholder) {
+        art_placeholder.render(pixels, screen_width, SCREEN_H, rom.display_name, dest_x, dest_y, placeholder_style);
+    }
 }
 
 /// Renders neighboring screenshot cards around selection.
