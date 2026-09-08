@@ -175,8 +175,9 @@ test "hints card renders heading and five separated static rows" {
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     const row_y: u32 = 44;
-    const row_h: u32 = 32;
+    const row_h: u32 = 40;
     const row_gap: u32 = 4;
+    try std.testing.expectEqual(@as(f64, 40.0), HINTS_ROW_H);
     try std.testing.expect(hasOpaqueHintsPixel(20, 220, 8, 38));
     var row: u32 = 0;
     while (row < 5) : (row += 1) {
@@ -188,6 +189,9 @@ test "hints card renders heading and five separated static rows" {
         }
     }
     try expectNoOpaqueHintsPixel(0, HINTS_CARD_TILE_W, 38, row_y);
+
+    const last_row_bottom = row_y + 4 * (row_h + row_gap) + row_h;
+    try std.testing.expectEqual(@as(u32, 12), HINTS_CARD_TILE_H - last_row_bottom);
 }
 
 test "hints card fills controller badges with the accent colour" {
@@ -1092,7 +1096,7 @@ const SETTINGS_FOOTER_BASELINE: f64 = 152.0;
 
 const HINTS_ROW_X: f64 = SETTINGS_ROW_X;
 const HINTS_ROW_W: f64 = @as(f64, @floatFromInt(HINTS_CARD_W)) - 24.0;
-const HINTS_ROW_H: f64 = SETTINGS_ROW_H;
+const HINTS_ROW_H: f64 = 40.0;
 const HINTS_TOP_PADDING: f64 = SETTINGS_TOP_PADDING;
 const HINTS_HEADER_H: f64 = SETTINGS_HEADER_H;
 const HINTS_HEADER_ROW_GAP: f64 = SETTINGS_HEADER_ROW_GAP;
