@@ -3,6 +3,7 @@
 const std = @import("std");
 const device = @import("device");
 const argon_mod = @import("argon");
+const autosave = @import("autosave");
 const browse = @import("browse");
 const runner = @import("runner");
 const theme_mod = @import("theme");
@@ -12,7 +13,6 @@ const console_settings = @import("console_settings");
 const tmpfs = @import("tmpfs");
 const osd = @import("osd");
 const log = @import("log");
-const z2d = @import("z2d");
 const recents = @import("recents");
 const art_worker = @import("art_worker");
 const linux = std.os.linux;
@@ -121,7 +121,7 @@ pub fn generateM3u(
     return m3u_path;
 }
 
-/// Selects explicit launch or validated resume.
+/// Selects explicit, marker, or autosave launch input.
 pub const LaunchSpec = union(enum) {
     explicit: struct {
         /// Target system metadata.
@@ -137,6 +137,8 @@ pub const LaunchSpec = union(enum) {
     },
     /// Selects validated marker launch.
     from_marker: ValidatedMarker,
+    /// Selects a validated latest-autosave identity.
+    from_autosave: autosave.Identity,
 };
 
 /// Borrows validated marker data.
@@ -187,7 +189,7 @@ pub fn readValidatedMarker(systems: []const argon_mod.System, tag_buf: []u8, rom
     return .{ .tag = tag_buf[0..tag.len], .rom = rom_buf[0..rom.len] };
 }
 
-/// Runs selected ROM, manages persistence, and returns marker data.
+/// Runs selected ROM, publishes successful autosaves, and returns marker data.
 pub fn launchGame(
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -196,8 +198,6 @@ pub fn launchGame(
     theme_bg: u32,
     theme_fg: u32,
     theme_accent: u32,
-    bg_pixels: *?[]z2d.pixel.ARGB,
-    bg_pixels_buf: []z2d.pixel.ARGB,
     banner_out: *?[]const u8,
     spec: LaunchSpec,
 ) ?ValidatedMarker {
@@ -235,6 +235,19 @@ pub fn launchGame(
             target_autoload = true;
             marker_tag = marker.tag;
             marker_rom = marker.rom;
+        },
+        .from_autosave => |identity| {
+            target_system = for (systems) |*candidate| {
+                if (std.ascii.eqlIgnoreCase(identity.system_tag, candidate.tag)) break candidate;
+            } else return null;
+
+            const canonical_identity = autosave.Identity{
+                .system_tag = target_system.tag,
+                .rom_path = identity.rom_path,
+            };
+            if (!autosave.isResumable(io, canonical_identity)) return null;
+            target_rom = identity.rom_path;
+            target_autoload = true;
         },
     }
     const system = target_system;
@@ -349,8 +362,6 @@ pub fn launchGame(
         }
     }
 
-    screenshot.clearScreenshot(bg_pixels);
-
     if (!marker_arm) {
         writeLastGame(system.tag, rom_z);
         recents.recordRecent(io, device.recents_path, system.tag, rom_z);
@@ -369,7 +380,7 @@ pub fn launchGame(
     const overlay_path = selectOverlayPath(&overlay_path_buf, system, overrides.scale_mode, overrides.overlay_index);
 
     art_worker.art_worker.park();
-    runner.runGame(allocator, .{
+    const run_result = runner.runGame(allocator, .{
         .core_name = core_name,
         .rom_path = rom_z,
         .core_so_path = core_so_path,
@@ -396,6 +407,11 @@ pub fn launchGame(
         .io = io,
     });
 
+    if (run_result.autosave_saved) {
+        const identity = autosave.Identity{ .system_tag = system.tag, .rom_path = rom_z };
+        if (!autosave.writeLatest(io, identity)) log.warn("latest autosave record unavailable");
+    }
+
     if (!art_worker.art_worker.@"resume"()) log.err("art worker resume failed");
     input.drainInput(in_fd_int);
 
@@ -405,8 +421,6 @@ pub fn launchGame(
 
     if (!runner.wasShutdownRequested()) {
         clearLastGame();
-        const post_game_ss: [:0]const u8 = if (marker_arm) device.last_screenshot_path else screenshot_path;
-        bg_pixels.* = if (screenshot.loadScreenshotBg(allocator, bg_pixels_buf, post_game_ss, theme_bg)) bg_pixels_buf else null;
     }
 
     if (marker_arm) {

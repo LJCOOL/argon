@@ -126,6 +126,12 @@ pub const GameParams = struct {
     manual_load_path: ?[:0]const u8 = null,
 };
 
+/// Reports whether the automatic savestate was written successfully.
+pub const RunResult = struct {
+    /// Indicates that the automatic savestate exists after shutdown.
+    autosave_saved: bool = false,
+};
+
 fn monotonicNs() u64 {
     var ts: linux.timespec = undefined;
     _ = linux.clock_gettime(.MONOTONIC, &ts);
@@ -187,8 +193,8 @@ fn checkBiosDir(bios_dir: [:0]const u8) void {
     }
 }
 
-/// Runs one core session through shutdown.
-pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
+/// Runs one core session through shutdown and reports automatic-save success.
+pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     const run_start_ns = monotonicNs();
 
     argonrun_log.open(device.logs_path ++ "/argon.log");
@@ -248,7 +254,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
         var buf: [512]u8 = undefined;
         const msg = std.fmt.bufPrint(&buf, "runner: DynLib.open failed: {s}: {s}", .{ @errorName(err), dl_msg }) catch "runner: DynLib.open failed";
         argonrun_log.err(msg);
-        return;
+        return .{};
     };
     defer core_lib.close();
 
@@ -263,7 +269,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
         var buf: [128]u8 = undefined;
         const msg = std.fmt.bufPrint(&buf, "runner: resolveCore failed: {s}", .{@errorName(err)}) catch "runner: resolveCore failed";
         argonrun_log.err(msg);
-        return;
+        return .{};
     };
 
     cpu_ctl.writePidFile(linux.getpid());
@@ -285,7 +291,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
         var buf: [128]u8 = undefined;
         const msg = std.fmt.bufPrint(&buf, "runner: video.init failed: {s}", .{@errorName(err)}) catch "runner: video.init failed";
         argonrun_log.err(msg);
-        return;
+        return .{};
     };
     defer video.deinit();
 
@@ -333,7 +339,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
             if (rom_fd_raw < 0) {
                 argonrun_log.err("runner: RomOpenFailed");
                 fns.retro_deinit();
-                return;
+                return .{};
             }
             const rom_fd: i32 = @intCast(rom_fd_raw);
             defer _ = linux.close(rom_fd);
@@ -345,13 +351,13 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
             if (rom_size_u64 == 0 or rom_size_u64 > 0x1000_0000) {
                 argonrun_log.err("runner: RomStatFailed");
                 fns.retro_deinit();
-                return;
+                return .{};
             }
             const rom_size: usize = @intCast(rom_size_u64);
             const rom_data = allocator.alloc(u8, rom_size) catch {
                 argonrun_log.err("runner: OutOfMemory");
                 fns.retro_deinit();
-                return;
+                return .{};
             };
             var total: usize = 0;
             while (total < rom_size) {
@@ -360,7 +366,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
                     argonrun_log.err("runner: RomReadFailed");
                     allocator.free(rom_data);
                     fns.retro_deinit();
-                    return;
+                    return .{};
                 }
                 total += @intCast(n);
             }
@@ -378,7 +384,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
     if (!loaded) {
         argonrun_log.err("runner: retro_load_game returned false");
         fns.retro_deinit();
-        return;
+        return .{};
     }
 
     {
@@ -855,4 +861,5 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) void {
     }
 
     argonrun_log.info("runner: game session complete");
+    return .{ .autosave_saved = save_ok };
 }

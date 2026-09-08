@@ -16,6 +16,7 @@ const Intent = ctx_mod.Intent;
 
 /// Handles slots; ignored events return null.
 pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputEvent, bg_pixels_buf: []z2d.pixel.ARGB) ?Intent {
+    _ = bg_pixels_buf;
     switch (event.code) {
         device.config.KEY_UP => {
             if (payload.selected_slot > 0) {
@@ -95,7 +96,7 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
                 else
                     std.fmt.bufPrintZ(&manual_path_buf, "{s}/{s}/{s}/manual_{d:0>2}.state", .{ device.savestates_path, caller_system_tag, caller_stem, slot_entry.slot_number }) catch return null;
 
-                if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.bg_pixels, bg_pixels_buf, &ctx.banner_msg, .{ .explicit = .{
+                if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .explicit = .{
                     .system = caller_rom_entry.system,
                     .rom_path = caller_rom_entry.file_path,
                     .autoload = true,
