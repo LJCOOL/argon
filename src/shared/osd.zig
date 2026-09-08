@@ -76,10 +76,12 @@ pub const HINTS_CARD_Y_OFFSCREEN: u32 = 560 + SLIDE_OFFSET;
 /// Hints-card slide distance (pixels).
 pub const HINTS_SLIDE_DISTANCE: u32 = HINTS_CARD_Y_OFFSCREEN - HINTS_CARD_Y_FINAL;
 
+/// Settings card width (pixels).
+pub const SETTINGS_CARD_W: u32 = 400;
 /// Settings card height (pixels).
-pub const SETTINGS_CARD_H: u32 = 190;
+pub const SETTINGS_CARD_H: u32 = 224;
 /// Settings card tile width (pixels).
-pub const SETTINGS_CARD_TILE_W: u32 = CARD_W;
+pub const SETTINGS_CARD_TILE_W: u32 = SETTINGS_CARD_W;
 /// Settings card tile height (pixels).
 pub const SETTINGS_CARD_TILE_H: u32 = SETTINGS_CARD_H;
 /// Module-owned settings card pixels for compositing.
@@ -134,6 +136,16 @@ test "theme invalidation clears every themed tile cache" {
     try std.testing.expect(!hints_card_tile_ready);
     try std.testing.expect(!settings_card_tile_ready);
     try std.testing.expect(!strip_tile_ready);
+}
+
+test "settings card uses the approved expanded geometry" {
+    try std.testing.expectEqual(@as(u32, 400), SETTINGS_CARD_TILE_W);
+    try std.testing.expectEqual(@as(u32, 224), SETTINGS_CARD_TILE_H);
+    try std.testing.expectEqual(@as(f64, 40.0), SETTINGS_ROW_H);
+    try std.testing.expectEqual(@as(f64, 4.0), SETTINGS_ROW_GAP);
+    try std.testing.expectEqual(@as(f64, 184.0), SETTINGS_FOOTER_BASELINE);
+    try std.testing.expectEqual(CARD_W, @as(u32, 360));
+    try std.testing.expectEqual(CARD_H, @as(u32, 120));
 }
 
 fn expectTilePixel(tile: []const z2d.pixel.ARGB, expected: z2d.pixel.ARGB) !void {
@@ -343,30 +355,33 @@ test "settings card highlights exactly the focused row" {
 
     settings_focus = .scaling;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
-    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[48 * SETTINGS_CARD_TILE_W + 180]);
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[84 * SETTINGS_CARD_TILE_W + 180]));
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[120 * SETTINGS_CARD_TILE_W + 180]));
+    const row_1_center: usize = @intFromFloat(SETTINGS_ROW_1_Y + SETTINGS_ROW_H / 2.0);
+    const row_2_center: usize = @intFromFloat(SETTINGS_ROW_2_Y + SETTINGS_ROW_H / 2.0);
+    const row_3_center: usize = @intFromFloat(SETTINGS_ROW_3_Y + SETTINGS_ROW_H / 2.0);
+    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[row_1_center * SETTINGS_CARD_TILE_W + 180]);
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[row_2_center * SETTINGS_CARD_TILE_W + 180]));
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[row_3_center * SETTINGS_CARD_TILE_W + 180]));
 
     settings_focus = .overlay;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[48 * SETTINGS_CARD_TILE_W + 180]));
-    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[84 * SETTINGS_CARD_TILE_W + 180]);
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[120 * SETTINGS_CARD_TILE_W + 180]));
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[row_1_center * SETTINGS_CARD_TILE_W + 180]));
+    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[row_2_center * SETTINGS_CARD_TILE_W + 180]);
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[row_3_center * SETTINGS_CARD_TILE_W + 180]));
 
     settings_focus = .effect;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[48 * SETTINGS_CARD_TILE_W + 180]));
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[84 * SETTINGS_CARD_TILE_W + 180]));
-    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[120 * SETTINGS_CARD_TILE_W + 180]);
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[row_1_center * SETTINGS_CARD_TILE_W + 180]));
+    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), settings_card_tile[row_2_center * SETTINGS_CARD_TILE_W + 180]));
+    try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[row_3_center * SETTINGS_CARD_TILE_W + 180]);
 }
 
 test "settings card truncates long values within the value region" {
     const atl = atlas.getAtlas(.regular, 28.0);
     var buffer: [96]u8 = undefined;
-    const value = fitSettingsValueText(atl, "an-overlay-name-that-does-not-fit", 114.0, &buffer);
+    const value = fitSettingsValueText(atl, "an-overlay-name-that-does-not-fit", SETTINGS_VALUE_TEXT_W, &buffer);
 
     try std.testing.expect(std.mem.endsWith(u8, value, "..."));
-    try std.testing.expect(@as(f64, atlas.measureText(atl, value)) <= 114.0);
+    try std.testing.expect(@as(f64, atlas.measureText(atl, value)) <= SETTINGS_VALUE_TEXT_W);
     try std.testing.expectEqualStrings("Fit", fitSettingsValueText(atl, "Fit", 114.0, &buffer));
 }
 
@@ -1016,8 +1031,8 @@ pub fn stripFilledSegments(level: u8) u8 {
 }
 
 const SETTINGS_ROW_X: f64 = 12.0;
-const SETTINGS_ROW_W: f64 = @as(f64, @floatFromInt(CARD_W)) - 24.0;
-const SETTINGS_ROW_H: f64 = 32.0;
+const SETTINGS_ROW_W: f64 = @as(f64, @floatFromInt(SETTINGS_CARD_W)) - 24.0;
+const SETTINGS_ROW_H: f64 = 40.0;
 const SETTINGS_ROW_R: f64 = 6.0;
 const SETTINGS_TOP_PADDING: f64 = 8.0;
 const SETTINGS_HEADER_H: f64 = 30.0;
@@ -1029,12 +1044,12 @@ const SETTINGS_ROW_3_Y: f64 = SETTINGS_ROW_2_Y + SETTINGS_ROW_H + SETTINGS_ROW_G
 const SETTINGS_HEADER_X: f64 = 20.0;
 const SETTINGS_LABEL_X: f64 = 28.0;
 const SETTINGS_VALUE_TEXT_X: f64 = 198.0;
-const SETTINGS_VALUE_TEXT_W: f64 = 114.0;
+const SETTINGS_VALUE_TEXT_W: f64 = 154.0;
 const SETTINGS_LEFT_ARROW_CX: f64 = 188.0;
-const SETTINGS_RIGHT_ARROW_CX: f64 = 322.0;
+const SETTINGS_RIGHT_ARROW_CX: f64 = 362.0;
 const SETTINGS_ARROW_W: f64 = 12.0;
 const SETTINGS_ARROW_H: f64 = 12.0;
-const SETTINGS_FOOTER_BASELINE: f64 = 152.0;
+const SETTINGS_FOOTER_BASELINE: f64 = 184.0;
 
 fn mutedSettingsTextColour(color: u32, background: u32) u32 {
     const red = (((color >> 16) & 0xff) * 3 + ((background >> 16) & 0xff) * 2) / 5;

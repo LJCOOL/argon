@@ -63,7 +63,7 @@ inline fn rgb565ToBgra(px16: u16) u32 {
 var idle_warning_active: bool = false;
 
 const CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.CARD_W) / 2;
-const SETTINGS_CARD_X_LOGICAL: u32 = CARD_X_LOGICAL;
+const SETTINGS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.SETTINGS_CARD_W) / 2;
 const CARD_Y_LOGICAL: u32 = device.config.screen_height - osd.CARD_MARGIN_BOTTOM - osd.CARD_H;
 
 const FF_BADGE_X: u32 = 664;
@@ -757,6 +757,18 @@ test "OSD theme update stores accent and invalidates changed tile colours" {
     try std.testing.expect(!osd.strip_tile_ready);
 }
 
+test "settings card compositor centers and clears its independent bounds" {
+    try std.testing.expectEqual(@as(u32, 400), osd.SETTINGS_CARD_TILE_W);
+    try std.testing.expectEqual(@as(u32, 224), osd.SETTINGS_CARD_TILE_H);
+    try std.testing.expectEqual(
+        (device.config.screen_width - osd.SETTINGS_CARD_TILE_W) / 2,
+        SETTINGS_CARD_X_LOGICAL,
+    );
+    try std.testing.expect(SETTINGS_CARD_X_LOGICAL != CARD_X_LOGICAL);
+}
+
+
+
 /// Advances active OSD animation state.
 pub fn renderBrightnessOsdIfActive() void {
     renderOsdAnimState();
@@ -767,27 +779,7 @@ fn compositeCardTileBgra(buf: *[buf_size]u8, tile: []const z2d.pixel.ARGB, tile_
 }
 
 fn clearCardRegion(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, draw_w: u32, draw_h: u32, card_x_logical: u32, card_w: u32, card_y_final: u32, card_h: u32) void {
-    if (osd_state.osd_clear_frames == 0) return;
-    const card_x_end = card_x_logical + card_w;
-    const card_y_end = card_y_final + card_h;
-    const covers_x = x_offset <= card_x_logical and (x_offset + draw_w) >= card_x_end;
-    const covers_y = y_offset <= card_y_final and (y_offset + draw_h) >= card_y_end;
-    if (covers_x and covers_y) return;
-    var row: u32 = 0;
-    while (row < card_h) : (row += 1) {
-        var col: u32 = 0;
-        while (col < card_w) : (col += 1) {
-            const px: u32 = (device.config.screen_width - 1) - (card_x_logical + col);
-            const py: u32 = (device.config.screen_height - 1) - (card_y_final + row);
-            if (px >= device.config.screen_width or py >= device.config.screen_height) continue;
-            const idx: usize = (@as(usize, py) * device.config.screen_width + @as(usize, px)) * 4;
-            if (idx + 3 >= buf_size) continue;
-            buf[idx + 0] = 0x00;
-            buf[idx + 1] = 0x00;
-            buf[idx + 2] = 0x00;
-            buf[idx + 3] = 0xFF;
-        }
-    }
+    video_osd.clearCardRegion(buf, osd_state.osd_clear_frames, x_offset, y_offset, draw_w, draw_h, card_x_logical, card_w, card_y_final, card_h);
 }
 
 fn compositeStripOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_w: u32, safe_h: u32) void {
@@ -847,15 +839,41 @@ fn compositeHintsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_
 }
 
 fn compositeSettingsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_w: u32, safe_h: u32) void {
-    if (osd.active_osd == .settings) {
+    const active = osd.active_osd == .settings;
+    var animated_y: u32 = 0;
+    if (active) {
         if (!osd.settings_card_tile_ready) {
             osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .settings, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
-        const animated_y = osd.getAnimatedSettingsCardY(osd.anim_t, osd.anim_state != .dismissing);
-        compositeCardTileBgra(buf, &osd.settings_card_tile, osd.SETTINGS_CARD_TILE_W, osd.SETTINGS_CARD_TILE_H, CARD_X_LOGICAL, animated_y);
-    } else {
-        clearCardRegion(buf, x_offset, y_offset, safe_w, safe_h, CARD_X_LOGICAL, osd.CARD_W, osd.SETTINGS_CARD_Y_FINAL, osd.SETTINGS_CARD_H);
+        animated_y = osd.getAnimatedSettingsCardY(osd.anim_t, osd.anim_state != .dismissing);
     }
+    video_osd.compositeSettingsCard(buf, &osd.settings_card_tile, active, animated_y, osd_state.osd_clear_frames, x_offset, y_offset, safe_w, safe_h);
+}
+
+test "settings caller clears the widened right edge" {
+    const old_active_osd = osd.active_osd;
+    const old_clear_frames = osd_state.osd_clear_frames;
+    defer {
+        osd.active_osd = old_active_osd;
+        osd_state.osd_clear_frames = old_clear_frames;
+    }
+
+    osd.active_osd = .none;
+    osd_state.osd_clear_frames = 1;
+
+    var frame: [buf_size]u8 = undefined;
+    @memset(&frame, 0x7f);
+
+    const logical_x = SETTINGS_CARD_X_LOGICAL + osd.SETTINGS_CARD_W - 4;
+    const logical_y = osd.SETTINGS_CARD_Y_FINAL + osd.SETTINGS_CARD_H / 2;
+    const pixel_x = device.config.screen_width - 1 - logical_x;
+    const pixel_y = device.config.screen_height - 1 - logical_y;
+    const pixel_index = (@as(usize, pixel_y) * device.config.screen_width + pixel_x) * 4;
+    const expected = [_]u8{ 0x00, 0x00, 0x00, 0xff };
+
+    compositeSettingsCardOsd(&frame, 0, 0, 0, 0);
+
+    try std.testing.expectEqualSlices(u8, &expected, frame[pixel_index..][0..4]);
 }
 
 /// Composites and submits the settings frame.

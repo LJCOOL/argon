@@ -32,6 +32,7 @@ const console_settings = @import("console_settings");
 const charging_screen = @import("charging_screen");
 const recents = @import("recents");
 const render_mod = @import("render_mod");
+const render_frame = @import("render_frame");
 const chrome = @import("chrome");
 const idle = @import("idle");
 const vol_brt = @import("vol_brt");
@@ -862,7 +863,7 @@ pub fn main(init: std.process.Init) !void {
         log.info(msg);
     }
 
-    const line_height: u32 = 36;
+    const line_height = render_frame.LIST_PITCH;
 
     var saved_theme: toml.ThemeResult = .{};
     var current_theme_name: ?[]const u8 = null;

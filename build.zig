@@ -445,22 +445,6 @@ pub fn build(b: *std.Build) void {
     });
     test_dev_mod.addImport("build_options", build_options.createModule());
 
-    const video_osd_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/video_osd.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = &.{
-                .{ .name = "device", .module = test_dev_mod },
-                .{ .name = "z2d", .module = host_z2d_mod },
-            },
-        }),
-    });
-    const run_video_osd_tests = b.addRunArtifact(video_osd_tests);
-    test_step.dependOn(&run_video_osd_tests.step);
-    const video_osd_tests_step = b.step("video-osd-tests", "Run runner OSD composition tests");
-    video_osd_tests_step.dependOn(&run_video_osd_tests.step);
-
     const test_backend_mod = b.createModule(.{
         .root_source_file = b.path("src/devices/test_backend.zig"),
         .target = b.graph.host,
@@ -502,6 +486,19 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const host_fb_mod = b.createModule(.{
+        .root_source_file = b.path("src/platform/fb.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    const host_blur_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/blur.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "z2d", .module = host_z2d_mod }},
+    });
+
     const host_widgets_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/widgets.zig"),
         .target = b.graph.host,
@@ -537,6 +534,51 @@ pub fn build(b: *std.Build) void {
             .{ .name = "display_effect", .module = host_display_effect_mod },
         },
     });
+
+    const video_osd_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/video_osd.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "z2d", .module = host_z2d_mod },
+                .{ .name = "osd", .module = host_osd_mod },
+            },
+        }),
+    });
+    const run_video_osd_tests = b.addRunArtifact(video_osd_tests);
+    run_video_osd_tests.step.name = "run video_osd_tests";
+    test_step.dependOn(&run_video_osd_tests.step);
+    const video_osd_tests_step = b.step("video-osd-tests", "Run runner OSD composition tests");
+    video_osd_tests_step.dependOn(&run_video_osd_tests.step);
+
+    const video_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/video.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "fb", .module = host_fb_mod },
+                .{ .name = "z2d", .module = host_z2d_mod },
+                .{ .name = "osd", .module = host_osd_mod },
+                .{ .name = "blur", .module = host_blur_mod },
+                .{ .name = "atlas", .module = host_atlas_mod },
+                .{ .name = "display_effect", .module = host_display_effect_mod },
+                .{ .name = "scale_xrgb", .module = host_scale_xrgb_mod },
+            },
+        }),
+    });
+    video_tests.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
+    video_tests.root_module.addIncludePath(b.path("src/runner"));
+    video_tests.root_module.addIncludePath(b.path("src/launcher"));
+    const run_video_tests = b.addRunArtifact(video_tests);
+    run_video_tests.step.name = "run video_tests";
+    test_step.dependOn(&run_video_tests.step);
+    const video_tests_step = b.step("video-tests", "Run runner video host tests");
+    video_tests_step.dependOn(&run_video_tests.step);
 
     host_settings_mod.addImport("osd", host_osd_mod);
     host_settings_mod.addImport("display_effect", host_display_effect_mod);
@@ -1216,6 +1258,11 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art_worker", .module = host_art_worker_mod },
         },
     });
+    const render_frame_tests = b.addTest(.{ .root_module = host_render_frame_mod });
+    const run_render_frame_tests = b.addRunArtifact(render_frame_tests);
+    test_step.dependOn(&run_render_frame_tests.step);
+    const render_frame_tests_step = b.step("render-frame-tests", "Run launcher render frame tests");
+    render_frame_tests_step.dependOn(&run_render_frame_tests.step);
     const renderer_test_imports = &[_]std.Build.Module.Import{
         .{ .name = "device", .module = test_dev_mod },
         .{ .name = "art", .module = host_art_mod },
