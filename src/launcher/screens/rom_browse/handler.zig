@@ -10,7 +10,6 @@ const runner = @import("runner");
 const settings = @import("settings");
 const game_launch = @import("game_launch");
 const log = @import("log");
-const z2d = @import("z2d");
 const ctx_mod = @import("../../ctx.zig");
 
 const Ctx = ctx_mod.Ctx;
@@ -18,9 +17,8 @@ const Intent = ctx_mod.Intent;
 
 const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
 
-/// Maps ROM-browser input to existing navigation or launch intents, bounds selection, and returns null for invalid or unhandled events.
-pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, bg_pixels_buf: []z2d.pixel.ARGB) ?Intent {
-    _ = bg_pixels_buf;
+/// Maps ROM-browser input to navigation or launch intents; invalid events return null.
+pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) ?Intent {
     switch (event.code) {
         device.config.KEY_UP => {
             if (payload.selected > 0) {

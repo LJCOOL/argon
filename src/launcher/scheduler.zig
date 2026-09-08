@@ -55,7 +55,7 @@ test "scheduler emits fixed repeats through a launcher list handler" {
 
         fn dispatch(raw: ?*anyopaque, event: input.InputEvent) void {
             const self: *@This() = @ptrCast(@alignCast(raw.?));
-            const intent = input_dispatch.dispatch(self.ctx, event, &.{});
+            const intent = input_dispatch.dispatch(self.ctx, event);
             input_dispatch.applyIntent(self.ctx, intent);
         }
     };

@@ -856,9 +856,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
-            .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "log", .module = test_log_mod },
-            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
         },
     });
 
@@ -870,6 +868,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "argon", .module = host_argon_mod },
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "screenshot", .module = host_screenshot_mod },
+            .{ .name = "log", .module = test_log_mod },
         },
     });
     const autosave_tests = b.addTest(.{ .root_module = host_autosave_mod });
@@ -1021,7 +1020,6 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "log", .module = test_log_mod },
-                .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
             },
         }),
     });
@@ -1341,9 +1339,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
-            .{ .name = "browse", .module = browse_mod },
             .{ .name = "log", .module = log_mod },
-            .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
         },
     });
     exe.root_module.addImport("screenshot", screenshot_mod);
@@ -1357,6 +1353,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe.root_module.addImport("autosave", autosave_mod);
+    autosave_mod.addImport("log", log_mod);
 
     const console_settings_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/console_settings.zig"),

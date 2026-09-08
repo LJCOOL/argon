@@ -8,15 +8,13 @@ const browse = @import("browse");
 const screenshot = @import("screenshot");
 const runner = @import("runner");
 const game_launch = @import("game_launch");
-const z2d = @import("z2d");
 const ctx_mod = @import("../../ctx.zig");
 
 const Ctx = ctx_mod.Ctx;
 const Intent = ctx_mod.Intent;
 
-/// Handles slots; ignored events return null.
-pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputEvent, bg_pixels_buf: []z2d.pixel.ARGB) ?Intent {
-    _ = bg_pixels_buf;
+/// Handles save slots and returns null for ignored or invalid events.
+pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputEvent) ?Intent {
     switch (event.code) {
         device.config.KEY_UP => {
             if (payload.selected_slot > 0) {

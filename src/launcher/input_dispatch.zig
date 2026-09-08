@@ -42,7 +42,7 @@ fn resumeLatest(ctx: *Ctx) ?Intent {
 }
 
 /// Routes global shortcuts before forwarding unhandled events to the active screen.
-pub fn dispatch(ctx: *Ctx, event: input_mod.InputEvent, bg_pixels_buf: []z2d.pixel.ARGB) ?Intent {
+pub fn dispatch(ctx: *Ctx, event: input_mod.InputEvent) ?Intent {
     if (event.code == device.config.KEY_MENU) return resumeLatest(ctx);
     if (event.code == device.config.KEY_SELECT) {
         switch (ctx.screen) {
@@ -54,10 +54,10 @@ pub fn dispatch(ctx: *Ctx, event: input_mod.InputEvent, bg_pixels_buf: []z2d.pix
 
     return switch (ctx.screen) {
         .console_list => |*s| handler_console_list.handle(ctx, s, event),
-        .rom_browse => |*s| handler_rom_browse.handle(ctx, s, event, bg_pixels_buf),
+        .rom_browse => |*s| handler_rom_browse.handle(ctx, s, event),
         .system_settings => |*s| handler_system_settings.handle(ctx, s, event),
         .theme_browser => |*s| handler_theme_browser.handle(ctx, s, event),
-        .save_browser => |*s| handler_save_browser.handle(ctx, s, event, bg_pixels_buf),
+        .save_browser => |*s| handler_save_browser.handle(ctx, s, event),
     };
 }
 
@@ -205,7 +205,7 @@ fn resetLaunchSeam() void {
 fn expectLatestResume(ctx: *Ctx, expected_rom_path: []const u8) !void {
     resetLaunchSeam();
     const screen_before = std.meta.activeTag(ctx.screen);
-    const intent = dispatch(ctx, keyEvent(device.config.KEY_MENU), undefined) orelse return error.ExpectedIntent;
+    const intent = dispatch(ctx, keyEvent(device.config.KEY_MENU)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
     try testing.expect(intent.launch.entry == null);
@@ -226,10 +226,10 @@ test "empty console list keeps guarded actions inert" {
     ctx.screen = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } };
 
     for ([_]u16{ device.config.KEY_UP, device.config.KEY_DOWN, device.config.KEY_A, device.config.KEY_B, device.config.KEY_Y }) |key| {
-        try testing.expect(dispatch(&ctx, keyEvent(key), undefined) == null);
+        try testing.expect(dispatch(&ctx, keyEvent(key)) == null);
         try testing.expectEqual(@as(usize, 0), ctx.screen.console_list.selected);
     }
-    try testing.expect(dispatch(&ctx, keyEvent(device.config.KEY_MENU), undefined) == null);
+    try testing.expect(dispatch(&ctx, keyEvent(device.config.KEY_MENU)) == null);
 }
 
 test "console_list: KEY_UP resets marquee" {
@@ -243,7 +243,7 @@ test "console_list: KEY_UP resets marquee" {
     ctx.screen = .{ .console_list = .{ .consoles = consoles, .selected = 1, .scroll = 0 } };
     ctx.marquee_start_ns = 0;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_UP), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_UP));
 
     try testing.expect(intent == null);
     try testing.expectEqual(@as(usize, 0), ctx.screen.console_list.selected);
@@ -262,7 +262,7 @@ test "console_list: KEY_DOWN resets marquee" {
     ctx.screen = .{ .console_list = .{ .consoles = consoles, .selected = 0, .scroll = 0 } };
     ctx.marquee_start_ns = 0;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
 
     try testing.expect(intent == null);
     try testing.expectEqual(@as(usize, 1), ctx.screen.console_list.selected);
@@ -296,7 +296,7 @@ test "console_list: KEY_A drill-in emits Navigate with built rom list" {
     defer browse.freeConsoleList(allocator, consoles);
     ctx.screen = .{ .console_list = .{ .consoles = consoles, .selected = 0, .scroll = 0 } };
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .navigate);
     try testing.expectEqual(@as(usize, 1), intent.navigate.rom_browse.roms.len);
@@ -335,7 +335,7 @@ test "console_list: KEY_A with empty roms still emits Navigate" {
     defer browse.freeConsoleList(allocator, consoles);
     ctx.screen = .{ .console_list = .{ .consoles = consoles, .selected = 0, .scroll = 0 } };
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .navigate);
     try testing.expectEqual(@as(usize, 0), intent.navigate.rom_browse.roms.len);
@@ -354,7 +354,7 @@ test "console_list: KEY_B at root" {
     ctx.screen = .{ .console_list = .{ .consoles = consoles, .selected = 1, .scroll = 0 } };
     ctx.marquee_start_ns = 0;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B));
 
     try testing.expect(intent == null);
     try testing.expectEqual(@as(usize, 1), ctx.screen.console_list.selected);
@@ -372,7 +372,7 @@ test "console_list: unknown keycode yields null intent" {
     ctx.screen = .{ .console_list = .{ .consoles = consoles, .selected = 1, .scroll = 0 } };
     ctx.marquee_start_ns = 0;
 
-    const intent = dispatch(&ctx, keyEvent(0xFFFF), undefined);
+    const intent = dispatch(&ctx, keyEvent(0xFFFF));
 
     try testing.expect(intent == null);
     try testing.expectEqual(@as(usize, 1), ctx.screen.console_list.selected);
@@ -391,7 +391,7 @@ test "console_list: KEY_Y emits Navigate with recents copy" {
 
     ctx.recents_roms = try makeRoms(allocator, &systems[0], &.{ "Sonic.gb", "Zelda.gb" });
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y), undefined) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .navigate);
     try testing.expect(intent.navigate.rom_browse.is_recents);
@@ -424,7 +424,7 @@ test "console_list: KEY_Y with empty recents_roms is a no-op" {
     ctx.recents_roms = &.{};
     ctx.banner_msg = null;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y));
 
     try testing.expect(intent == null);
     try testing.expect(ctx.banner_msg == null);
@@ -451,7 +451,7 @@ test "rom_browse: KEY_B from recents restores console_list verbatim" {
         .is_recents = true,
     } };
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .navigate);
     try testing.expect(intent.navigate == .console_list);
@@ -481,13 +481,13 @@ test "rom_browse: KEY_X push and pop preserve recents" {
         .is_recents = true,
     } };
 
-    const x_intent = dispatch(&ctx, keyEvent(device.config.KEY_X), undefined) orelse return error.ExpectedIntent;
+    const x_intent = dispatch(&ctx, keyEvent(device.config.KEY_X)) orelse return error.ExpectedIntent;
     try testing.expect(x_intent == .push);
     try testing.expect(x_intent.push == .save_browser);
     try testing.expect(x_intent.push.save_browser.caller.is_recents);
     ctx.applyIntent(x_intent);
 
-    const x_back = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const x_back = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     try testing.expect(x_back == .pop);
     ctx.applyIntent(x_back);
     try testing.expect(ctx.screen == .rom_browse);
@@ -516,7 +516,7 @@ test "rom_browse: KEY_X pushes save browser and preserves coverflow position" {
     ctx.target_pos = 2.0;
     ctx.animating = true;
 
-    const x_intent = dispatch(&ctx, keyEvent(device.config.KEY_X), undefined) orelse return error.ExpectedIntent;
+    const x_intent = dispatch(&ctx, keyEvent(device.config.KEY_X)) orelse return error.ExpectedIntent;
     try testing.expect(x_intent == .push);
     try testing.expect(x_intent.push == .save_browser);
 
@@ -527,7 +527,7 @@ test "rom_browse: KEY_X pushes save browser and preserves coverflow position" {
     try testing.expect(ctx.animating);
     try testing.expectEqual(@as(usize, 0), ctx.screen.save_browser.selected_slot);
 
-    const back = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const back = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     try testing.expect(back == .pop);
     ctx.applyIntent(back);
     try testing.expect(ctx.screen == .rom_browse);
@@ -556,7 +556,7 @@ test "rom_browse: KEY_B from recents with empty consoles still restores" {
         .is_recents = true,
     } };
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .navigate);
     try testing.expect(intent.navigate == .console_list);
@@ -586,7 +586,7 @@ test "rom_browse: KEY_UP starts lerp" {
     ctx.frame_deadline = 1000;
     ctx.marquee_start_ns = 0;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_UP), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_UP));
 
     try testing.expect(intent == null);
     try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
@@ -619,7 +619,7 @@ test "rom_browse: KEY_DOWN starts lerp + marquee" {
     ctx.current_pos = 0.0;
     ctx.marquee_start_ns = 0;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
 
     try testing.expect(intent == null);
     try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.selected);
@@ -652,7 +652,7 @@ test "rom_browse: KEY_UP while animating snaps to target (D-03)" {
     ctx.anim_t = 0.5;
     ctx.frame_deadline = 1000;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_UP), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_UP));
 
     try testing.expect(intent == null);
     try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
@@ -685,7 +685,7 @@ test "rom_browse: value==2 KEY_DOWN identical to value==1 (dispatch cannot disti
     } };
     ctx_one.animating = false;
     ctx_one.current_pos = 0.0;
-    const intent_one = dispatch(&ctx_one, keyEvent(device.config.KEY_DOWN), undefined);
+    const intent_one = dispatch(&ctx_one, keyEvent(device.config.KEY_DOWN));
 
     var ctx_two = testCtx(&systems);
     defer ctx_two.deinit();
@@ -707,7 +707,7 @@ test "rom_browse: value==2 KEY_DOWN identical to value==1 (dispatch cannot disti
         .code = device.config.KEY_DOWN,
         .value = 2,
     };
-    const intent_two = dispatch(&ctx_two, repeat_ev, undefined);
+    const intent_two = dispatch(&ctx_two, repeat_ev);
 
     try testing.expect(intent_one == null);
     try testing.expect(intent_two == null);
@@ -740,8 +740,7 @@ test "rom_browse: KEY_A emits Launch after stubbed launch" {
     test_game_launch.next_banner = null;
     test_game_launch.last_theme_accent = null;
 
-    var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), &bg_pixels_buf) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
     try testing.expectEqual(@as(bool, true), intent.launch.autoload);
@@ -792,8 +791,7 @@ test "save_browser: resume launch transfers theme accent" {
     test_game_launch.next_banner = null;
     test_game_launch.last_theme_accent = null;
 
-    var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y), &bg_pixels_buf) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
     try testing.expectEqual(@as(?u32, 0xffe94560), test_game_launch.last_theme_accent);
@@ -832,8 +830,7 @@ test "rom_browse: flat tagged root entries launch directly" {
     } };
     test_game_launch.next_banner = null;
 
-    var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
-    const enter = dispatch(&ctx, keyEvent(device.config.KEY_A), &bg_pixels_buf) orelse return error.ExpectedIntent;
+    const enter = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
     try testing.expect(enter == .launch);
     try testing.expectEqual(&ctx.screen.rom_browse.roms[0], enter.launch.entry);
 }
@@ -858,8 +855,7 @@ test "rom_browse: KEY_Y emits Launch with autoload false" {
     test_game_launch.next_banner = null;
     test_game_launch.restore_save_calls = 0;
 
-    var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y), &bg_pixels_buf) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
     try testing.expectEqual(@as(bool, false), intent.launch.autoload);
@@ -888,8 +884,7 @@ test "rom_browse: KEY_A with M3U failure sets banner, emits no Launch" {
     test_game_launch.next_banner = "M3U path too long or no discs found";
     test_game_launch.next_validated = null;
 
-    var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), &bg_pixels_buf);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A));
 
     try testing.expectEqualStrings("M3U path too long or no discs found", ctx.banner_msg.?);
     try testing.expect(intent == null);
@@ -917,7 +912,7 @@ test "rom_browse: KEY_B restores console_list" {
         .is_recents = false,
     } };
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .navigate);
     try testing.expect(intent.navigate == .console_list);
@@ -949,7 +944,7 @@ test "rom_browse: KEY_X adds Restore before manual slots" {
     test_runner.canned_slots_bitmap = (@as(u128, 1) << 99) | 0b101;
     test_runner.last_save_result = true;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_X), undefined) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_X)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .push);
     try testing.expect(intent.push == .save_browser);
@@ -978,7 +973,7 @@ test "system_settings: KEY_A drill-in reads themes (missing branch)" {
     defer browse.freeConsoleList(allocator, consoles);
     ctx.screen = .{ .system_settings = .{ .selected = 0, .scroll = 0 } };
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .push);
     try testing.expect(intent.push == .theme_browser);
@@ -995,7 +990,7 @@ test "system_settings: KEY_B emits pop" {
     const consoles = try makeConsoles(allocator, &systems[0], 1);
     ctx.screen = .{ .system_settings = .{ .selected = 0, .scroll = 0 } };
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B));
 
     try testing.expect(intent != null);
     try testing.expect(intent.? == .pop);
@@ -1028,7 +1023,7 @@ test "theme_browser: KEY_UP/DOWN previews theme into ctx.theme" {
     osd.hints_card_tile_ready = true;
     osd.settings_card_tile_ready = true;
 
-    const up_intent = dispatch(&ctx, keyEvent(device.config.KEY_UP), undefined);
+    const up_intent = dispatch(&ctx, keyEvent(device.config.KEY_UP));
     try testing.expect(up_intent == null);
     try testing.expectEqual(@as(usize, 0), ctx.screen.theme_browser.selected);
     try testing.expectEqual(@as(u32, 0xff12101a), ctx.theme.background);
@@ -1045,7 +1040,7 @@ test "theme_browser: KEY_UP/DOWN previews theme into ctx.theme" {
     osd.strip_tile_ready = true;
     osd.hints_card_tile_ready = true;
     osd.settings_card_tile_ready = true;
-    const down_intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN), undefined);
+    const down_intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     try testing.expect(down_intent == null);
     try testing.expectEqual(@as(usize, 1), ctx.screen.theme_browser.selected);
     try testing.expectEqual(@as(u32, 0xff12101a), ctx.theme.background);
@@ -1080,7 +1075,7 @@ test "theme_browser: KEY_A persists selection" {
     osd.hints_card_tile_ready = true;
     osd.settings_card_tile_ready = true;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
     defer allocator.free(ctx.current_theme_name.?);
 
     try testing.expect(intent == .pop);
@@ -1118,7 +1113,7 @@ test "theme_browser: KEY_B reverts saved theme" {
     osd.hints_card_tile_ready = true;
     osd.settings_card_tile_ready = true;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .pop);
 
@@ -1160,7 +1155,7 @@ test "save_browser: KEY_UP/DOWN start lerp" {
     ctx.anim_t = 0.5;
     ctx.frame_deadline = 1000;
 
-    const up_intent = dispatch(&ctx, keyEvent(device.config.KEY_UP), undefined);
+    const up_intent = dispatch(&ctx, keyEvent(device.config.KEY_UP));
     try testing.expect(up_intent == null);
     try testing.expectEqual(@as(usize, 0), ctx.screen.save_browser.selected_slot);
     try testing.expectEqual(@as(f32, 1.0), ctx.anim_start_pos);
@@ -1168,7 +1163,7 @@ test "save_browser: KEY_UP/DOWN start lerp" {
     try testing.expect(ctx.animating);
     try testing.expect(ctx.frame_deadline >= 1000);
 
-    const down_intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN), undefined);
+    const down_intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     try testing.expect(down_intent == null);
     try testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
     try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
@@ -1205,7 +1200,7 @@ test "save_browser: KEY_DOWN while animating snaps to target (D-03)" {
     ctx.anim_t = 0.5;
     ctx.frame_deadline = 1000;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
 
     try testing.expect(intent == null);
     try testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
@@ -1248,7 +1243,7 @@ test "save_browser: KEY_A saves manual slot" {
     var background: [1]z2d.pixel.ARGB = undefined;
     ctx.bg_pixels = background[0..];
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A));
 
     try testing.expect(intent == null);
     try testing.expect(ctx.screen.save_browser.slots[0].is_occupied);
@@ -1287,7 +1282,7 @@ test "save_browser: KEY_A failed save does not mark slot occupied" {
     var background: [1]z2d.pixel.ARGB = undefined;
     ctx.bg_pixels = background[0..];
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A));
 
     try testing.expect(intent == null);
     try testing.expect(!ctx.screen.save_browser.slots[0].is_occupied);
@@ -1324,7 +1319,7 @@ test "save_browser: KEY_X deletes slot" {
     var background: [1]z2d.pixel.ARGB = undefined;
     ctx.bg_pixels = background[0..];
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_X), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_X));
 
     try testing.expect(intent == null);
     try testing.expect(!ctx.screen.save_browser.slots[0].is_occupied);
@@ -1370,8 +1365,7 @@ test "save_browser: KEY_Y emits Launch with manual-load decision" {
     test_game_launch.next_banner = null;
     test_game_launch.restore_save_calls = 0;
 
-    var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y), &bg_pixels_buf) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
     try testing.expectEqual(@as(bool, true), intent.launch.autoload);
@@ -1424,8 +1418,7 @@ test "save_browser: KEY_Y loads Restore without replacing it" {
     test_game_launch.restore_save_calls = 0;
     test_game_launch.last_manual_load_is_restore = false;
 
-    var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y), &bg_pixels_buf) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
     try testing.expectEqual(@as(usize, 0), test_game_launch.restore_save_calls);
@@ -1462,7 +1455,7 @@ test "save_browser: KEY_A does not save into Restore" {
     } };
     test_runner.last_save_result = true;
 
-    _ = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_A));
 
     try testing.expect(!ctx.screen.save_browser.slots[0].is_occupied);
 
@@ -1496,7 +1489,7 @@ test "save_browser: KEY_X does not delete Restore" {
         .slots = slots,
     } };
 
-    _ = dispatch(&ctx, keyEvent(device.config.KEY_X), undefined);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_X));
 
     try testing.expect(ctx.screen.save_browser.slots[0].is_occupied);
 
@@ -1532,8 +1525,7 @@ test "save_browser: KEY_Y M3U failure sets banner, stays in save_browser" {
     test_game_launch.next_banner = "M3U path too long or no discs found";
     test_game_launch.next_validated = null;
 
-    var bg_pixels_buf: [8]z2d.pixel.ARGB = undefined;
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y), &bg_pixels_buf);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y));
 
     try testing.expectEqualStrings("M3U path too long or no discs found", ctx.banner_msg.?);
     try testing.expect(intent == null);
@@ -1584,7 +1576,7 @@ test "save_browser: KEY_B emits pop and preserves caller with teardown" {
     ctx.animating = true;
     ctx.applyIntent(.{ .push = save_screen });
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .pop);
     ctx.applyIntent(intent);
@@ -1649,7 +1641,7 @@ test "global Menu is a silent no-op without an autosave identity" {
     ctx.banner_msg = "preserved";
 
     resetLaunchSeam();
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU));
 
     try testing.expect(intent == null);
     try testing.expect(ctx.screen == .console_list);
@@ -1678,7 +1670,7 @@ test "global Menu rejects malformed or stale autosave identities silently" {
         .rom_path = try testing.allocator.dupe(u8, fixture.rom_path),
     };
     resetLaunchSeam();
-    try testing.expect(dispatch(&ctx, keyEvent(device.config.KEY_MENU), undefined) == null);
+    try testing.expect(dispatch(&ctx, keyEvent(device.config.KEY_MENU)) == null);
     try testing.expect(ctx.return_stack.items.len == 0);
     try testing.expectEqualStrings("preserved", ctx.banner_msg.?);
     try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
@@ -1702,7 +1694,7 @@ test "global Menu rejects a missing autosave state silently" {
     ctx.banner_msg = "preserved";
     resetLaunchSeam();
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU));
 
     try testing.expect(intent == null);
     try testing.expect(ctx.return_stack.items.len == 0);
@@ -1725,7 +1717,7 @@ test "global Menu suppresses failed launch banners and transitions" {
     resetLaunchSeam();
     test_game_launch.next_banner = "launch failed";
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU));
 
     try testing.expect(intent == null);
     try testing.expect(ctx.screen == .console_list);
@@ -1766,7 +1758,7 @@ test "global Select pushes settings from every non-settings screen" {
         ctx.screen = initial_screen;
         const before = std.meta.activeTag(ctx.screen);
 
-        const intent = dispatch(&ctx, keyEvent(device.config.KEY_SELECT), undefined) orelse return error.ExpectedIntent;
+        const intent = dispatch(&ctx, keyEvent(device.config.KEY_SELECT)) orelse return error.ExpectedIntent;
         try testing.expect(intent == .push);
         try testing.expect(intent.push == .system_settings);
         try testing.expectEqual(@as(usize, 0), intent.push.system_settings.selected);
@@ -1777,7 +1769,7 @@ test "global Select pushes settings from every non-settings screen" {
         try testing.expect(ctx.screen == .system_settings);
         try testing.expectEqual(@as(usize, 1), ctx.return_stack.items.len);
 
-        const back = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+        const back = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
         try testing.expect(back == .pop);
         ctx.applyIntent(back);
         try testing.expectEqual(before, std.meta.activeTag(ctx.screen));
@@ -1789,7 +1781,7 @@ test "global Select is inert while system settings is active" {
     defer ctx.deinit();
     ctx.screen = .{ .system_settings = .{ .selected = 0, .scroll = 0 } };
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_SELECT), undefined);
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_SELECT));
 
     try testing.expect(intent == null);
     try testing.expect(ctx.screen == .system_settings);
@@ -1820,9 +1812,9 @@ test "global Select and Back restore the exact ROM browser frame" {
     ctx.anim_start_pos = 0.5;
     ctx.animating = true;
 
-    const select = dispatch(&ctx, keyEvent(device.config.KEY_SELECT), undefined) orelse return error.ExpectedIntent;
+    const select = dispatch(&ctx, keyEvent(device.config.KEY_SELECT)) orelse return error.ExpectedIntent;
     ctx.applyIntent(select);
-    const back = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const back = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     ctx.applyIntent(back);
 
     try testing.expect(ctx.screen == .rom_browse);
@@ -1847,9 +1839,9 @@ test "settings to theme uses nested stack restoration" {
     ctx.theme = .{ .background = 0xff101010, .foreground = 0xffeeeeee, .accent = 0xffe94560 };
     ctx.screen = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } };
 
-    const enter_settings = dispatch(&ctx, keyEvent(device.config.KEY_SELECT), undefined) orelse return error.ExpectedIntent;
+    const enter_settings = dispatch(&ctx, keyEvent(device.config.KEY_SELECT)) orelse return error.ExpectedIntent;
     ctx.applyIntent(enter_settings);
-    const enter_theme = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined) orelse return error.ExpectedIntent;
+    const enter_theme = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
     try testing.expect(enter_theme == .push);
     try testing.expect(enter_theme.push == .theme_browser);
     try testing.expectEqual(screen_mod.ThemeLoadResult.missing, enter_theme.push.theme_browser.load_result);
@@ -1860,10 +1852,10 @@ test "settings to theme uses nested stack restoration" {
     ctx.applyIntent(enter_theme);
     try testing.expectEqual(@as(usize, 2), ctx.return_stack.items.len);
 
-    const leave_theme = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const leave_theme = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     ctx.applyIntent(leave_theme);
     try testing.expect(ctx.screen == .system_settings);
-    const leave_settings = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const leave_settings = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     ctx.applyIntent(leave_settings);
     try testing.expect(ctx.screen == .console_list);
 }
@@ -1884,9 +1876,9 @@ test "theme Select detour preserves preview and nested theme payload" {
         .load_result = .loaded,
     } } });
 
-    const detour = dispatch(&ctx, keyEvent(device.config.KEY_SELECT), undefined) orelse return error.ExpectedIntent;
+    const detour = dispatch(&ctx, keyEvent(device.config.KEY_SELECT)) orelse return error.ExpectedIntent;
     ctx.applyIntent(detour);
-    const detour_back = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const detour_back = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     ctx.applyIntent(detour_back);
     try testing.expect(ctx.screen == .theme_browser);
     try testing.expect(ctx.screen.theme_browser.themes.ptr == themes.ptr);
@@ -1894,7 +1886,7 @@ test "theme Select detour preserves preview and nested theme payload" {
     try testing.expectEqual(@as(usize, 1), ctx.screen.theme_browser.scroll);
     try testing.expectEqual(@as(u32, 0xffeeeeee), ctx.theme.background);
 
-    const leave_theme = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const leave_theme = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     ctx.applyIntent(leave_theme);
     try testing.expect(ctx.screen == .system_settings);
     try testing.expectEqual(@as(u32, 0xff101010), ctx.theme.background);
@@ -1919,25 +1911,25 @@ test "nested theme detour restores each cancellation snapshot" {
         .load_result = .loaded,
     } };
 
-    const open_settings = dispatch(&ctx, keyEvent(device.config.KEY_SELECT), undefined) orelse return error.ExpectedIntent;
+    const open_settings = dispatch(&ctx, keyEvent(device.config.KEY_SELECT)) orelse return error.ExpectedIntent;
     ctx.applyIntent(open_settings);
     try testing.expect(ctx.screen == .system_settings);
 
-    const open_inner_theme = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined) orelse return error.ExpectedIntent;
+    const open_inner_theme = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
     ctx.applyIntent(open_inner_theme);
     try testing.expect(ctx.screen == .theme_browser);
 
-    const close_inner_theme = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const close_inner_theme = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     ctx.applyIntent(close_inner_theme);
     try testing.expect(ctx.screen == .system_settings);
     try testing.expectEqual(outer_preview, ctx.theme);
 
-    const close_inner_settings = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const close_inner_settings = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     ctx.applyIntent(close_inner_settings);
     try testing.expect(ctx.screen == .theme_browser);
     try testing.expectEqual(original, ctx.saved_theme);
 
-    const close_outer_theme = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const close_outer_theme = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     ctx.applyIntent(close_outer_theme);
     try testing.expectEqual(original, ctx.theme);
     try testing.expectEqual(@as(usize, 0), ctx.return_stack.items.len);
@@ -1960,7 +1952,7 @@ test "ROM browser Save States push retains owned ROM lists" {
         .scroll = 0,
     } };
 
-    const enter = dispatch(&ctx, keyEvent(device.config.KEY_X), undefined) orelse return error.ExpectedIntent;
+    const enter = dispatch(&ctx, keyEvent(device.config.KEY_X)) orelse return error.ExpectedIntent;
     try testing.expect(enter == .push);
     try testing.expectEqual(@as(usize, 0), enter.push.save_browser.selected_slot);
     try testing.expectEqual(@as(usize, 11), enter.push.save_browser.slots.len);
@@ -1972,7 +1964,7 @@ test "ROM browser Save States push retains owned ROM lists" {
     try testing.expect(ctx.return_stack.items[0].screen.rom_browse.roms.ptr == roms.ptr);
     try testing.expect(ctx.return_stack.items[0].screen.rom_browse.roms_owned);
     try testing.expect(ctx.screen.save_browser.caller.roms.ptr == roms.ptr);
-    const leave = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const leave = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     ctx.applyIntent(leave);
     try testing.expect(ctx.screen == .rom_browse);
     try testing.expect(ctx.screen.rom_browse.roms.ptr == roms.ptr);
@@ -2016,7 +2008,7 @@ test "ROM browser bundle navigation transfers list ownership" {
     } };
     roms_owned_by_ctx = true;
 
-    const enter = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined) orelse return error.ExpectedIntent;
+    const enter = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
     ctx.applyIntent(enter);
     try testing.expect(ctx.screen == .rom_browse);
     try testing.expect(ctx.screen.rom_browse.roms_owned);
@@ -2025,7 +2017,7 @@ test "ROM browser bundle navigation transfers list ownership" {
     try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.roms.len);
     try testing.expectEqualStrings("Sonic", ctx.screen.rom_browse.roms[0].display_name);
 
-    const leave = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const leave = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     ctx.applyIntent(leave);
     try testing.expect(ctx.screen == .rom_browse);
     try testing.expect(ctx.screen.rom_browse.roms.ptr == roms.ptr);
@@ -2064,11 +2056,11 @@ test "Save States actions do not clear the shared background" {
     ctx.bg_pixels = background[0..];
     test_runner.last_save_result = true;
 
-    _ = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_A));
     try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
-    _ = dispatch(&ctx, keyEvent(device.config.KEY_X), undefined);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_X));
     try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
-    const back = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    const back = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
     try testing.expect(back == .pop);
     try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
 }

@@ -624,7 +624,7 @@ fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
         drain_context.fast.enter(screen_mod.getMonotonicNs(), direction);
     }
     drain_context.ctx.banner_msg = null;
-    const intent = input_dispatch.dispatch(drain_context.ctx, event, drain_context.bg_pixels_buf);
+    const intent = input_dispatch.dispatch(drain_context.ctx, event);
     applyLauncherIntent(drain_context, intent, screen_before, rapid_navigation);
     if (intent) |i| {
         if (i == .launch) {
