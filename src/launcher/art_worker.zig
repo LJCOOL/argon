@@ -69,6 +69,8 @@ pub const Request = union(enum) {
 
 /// Owns worker state and double-buffered caches.
 pub const ArtWorker = struct {
+    const ArtPhase = enum { selected, preceding, following };
+
     thread: ?std.Thread = null,
 
     running: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -299,64 +301,95 @@ pub const ArtWorker = struct {
 
     fn processArtRequest(self: *ArtWorker) void {
         const t0 = art_mod.monotonicNs();
-        const front_idx = self.newest_ready.load(.acquire);
-        const back_idx: u8 = if (front_idx == 0) 1 else 0;
-        const before = self.window(back_idx).decode_count.load(.monotonic);
+        const before = self.win0.decode_count.load(.monotonic) +% self.win1.decode_count.load(.monotonic);
 
         var misses: usize = 0;
         var any_valid = false;
         for (&self.request.art.entries) |*req| {
             if (!req.valid) continue;
             any_valid = true;
+            const front_idx = self.newest_ready.load(.acquire);
             if (self.findSlotByPath(front_idx, reqPath(req)) == null) misses += 1;
         }
 
+        const front_idx = self.newest_ready.load(.acquire);
         const identity_changed = !self.win_identity[front_idx].eql(self.request.art.identity);
         if (any_valid and misses > 0 and !self.art_loading_enabled.load(.acquire)) return;
 
         if (any_valid and (misses > 0 or identity_changed)) {
-            self.resetWindow(back_idx);
-            const front = self.windowPtr(front_idx);
-            const back = self.windowPtr(back_idx);
-            var hit_slots: [art_mod.CACHE_SIZE]?usize = .{ null, null, null };
-            var next_free: usize = 0;
-            for (&self.request.art.entries) |*req| {
-                if (!req.valid) continue;
-                if (self.findSlotByPath(front_idx, reqPath(req))) |hit_slot| {
-                    back.entries[next_free] = front.entries[hit_slot];
-                    self.win_paths[back_idx][next_free] = self.win_paths[front_idx][hit_slot];
-                    hit_slots[next_free] = hit_slot;
-                } else {
-                    if (!self.art_loading_enabled.load(.acquire)) {
-                        self.resetWindow(back_idx);
-                        return;
-                    }
-                    back.loadArt(&back.entries[next_free], req.rom_index, reqPath(req));
-                    self.win_paths[back_idx][next_free] = req.path;
-                    self.win_path_valid[back_idx][next_free] = true;
-                    if (!self.art_loading_enabled.load(.acquire)) {
-                        self.resetWindow(back_idx);
-                        return;
-                    }
-                }
-                next_free += 1;
+            inline for (.{ ArtPhase.selected, ArtPhase.preceding, ArtPhase.following }) |phase| {
+                if (self.pending.load(.acquire) >= 0) return;
+                if (!self.processArtPhase(phase)) return;
             }
-
-            for (0..next_free) |slot| {
-                if (hit_slots[slot]) |hit_slot| {
-                    self.win_path_valid[back_idx][slot] = true;
-                    self.win_path_valid[front_idx][hit_slot] = false;
-                }
-            }
-            self.win_identity[back_idx] = self.request.art.identity;
-            self.newest_ready.store(back_idx, .release);
         }
 
-        const decodes = self.window(back_idx).decode_count.load(.monotonic) - before;
+        const decodes = (self.win0.decode_count.load(.monotonic) +% self.win1.decode_count.load(.monotonic)) -% before;
         const ms = @divTrunc(art_mod.monotonicNs() - t0, 1_000_000);
         var lb: [128]u8 = undefined;
         const lm = std.fmt.bufPrint(&lb, "art cache: selected={d} decodes={d} ms={d}", .{ self.request.art.selected, decodes, ms }) catch "art cache: stats";
         log.info(lm);
+    }
+
+    fn processArtPhase(self: *ArtWorker, phase: ArtPhase) bool {
+        if (self.pending.load(.acquire) >= 0) return false;
+
+        const front_idx = self.newest_ready.load(.acquire);
+        const back_idx: u8 = if (front_idx == 0) 1 else 0;
+        const front = self.windowPtr(front_idx);
+        self.resetWindow(back_idx);
+        const back = self.windowPtr(back_idx);
+        var hit_slots: [art_mod.CACHE_SIZE]?usize = .{ null, null, null };
+        var next_free: usize = 0;
+        var phase_valid = false;
+
+        for (&self.request.art.entries) |*req| {
+            if (!req.valid) continue;
+            const phase_include = switch (phase) {
+                .selected => req.rom_index == self.request.art.selected,
+                .preceding => req.rom_index <= self.request.art.selected,
+                .following => true,
+            };
+            const include = phase_include or self.findSlotByPath(front_idx, reqPath(req)) != null;
+            if (!include) continue;
+            phase_valid = true;
+            if (self.findSlotByPath(front_idx, reqPath(req))) |hit_slot| {
+                back.entries[next_free] = front.entries[hit_slot];
+                self.win_paths[back_idx][next_free] = self.win_paths[front_idx][hit_slot];
+                hit_slots[next_free] = hit_slot;
+            } else {
+                if (!self.art_loading_enabled.load(.acquire)) {
+                    self.resetWindow(back_idx);
+                    return false;
+                }
+                back.loadArt(&back.entries[next_free], req.rom_index, reqPath(req));
+                self.win_paths[back_idx][next_free] = req.path;
+                self.win_path_valid[back_idx][next_free] = true;
+            }
+            next_free += 1;
+        }
+
+        if (!phase_valid) {
+            self.resetWindow(back_idx);
+            return true;
+        }
+        if (self.pending.load(.acquire) >= 0) {
+            self.resetWindow(back_idx);
+            return false;
+        }
+        if (!self.art_loading_enabled.load(.acquire)) {
+            self.resetWindow(back_idx);
+            return false;
+        }
+
+        for (0..next_free) |slot| {
+            if (hit_slots[slot]) |hit_slot| {
+                self.win_path_valid[back_idx][slot] = true;
+                self.win_path_valid[front_idx][hit_slot] = false;
+            }
+        }
+        self.win_identity[back_idx] = self.request.art.identity;
+        self.newest_ready.store(back_idx, .release);
+        return true;
     }
 
     fn processScreenshotRequest(self: *ArtWorker) void {
@@ -669,6 +702,7 @@ fn initWorker(worker: *ArtWorker) void {
 
 fn processPosted(worker: *ArtWorker) void {
     const idx = worker.pending.load(.acquire);
+    worker.pending.store(-1, .release);
     worker.request = worker.ring[@intCast(idx)];
     worker.processRequest();
 }
@@ -701,6 +735,15 @@ fn waitForSsFlip(worker: *ArtWorker, timeout_ns: i64) bool {
     return false;
 }
 
+fn waitForDecodes(worker: *const ArtWorker, expected: u32, timeout_ns: i64) bool {
+    const deadline = art_mod.monotonicNs() + timeout_ns;
+    while (art_mod.monotonicNs() < deadline) {
+        if (totalDecodes(worker) >= expected) return true;
+        std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(1), .awake) catch {};
+    }
+    return false;
+}
+
 test "art worker: seed fills the back window with 3 decodes and flips" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -719,6 +762,82 @@ test "art worker: seed fills the back window with 3 decodes and flips" {
     processPosted(&worker);
     try testing.expectEqual(@as(u32, 3), totalDecodes(&worker));
     try testing.expectEqual(@as(u8, 1), worker.newest_ready.load(.acquire));
+}
+
+test "art worker: selected artwork publishes before neighboring misses" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+
+    worker.request = makeWindowRequest(1, fixture.roms);
+    worker.pending.store(-1, .release);
+    _ = worker.processArtPhase(.selected);
+    try testing.expectEqual(@as(u32, 1), totalDecodes(&worker));
+    try testing.expect(worker.frontWindow().getPixels(1, fixture.paths[1]) != null);
+    try testing.expect(worker.frontWindow().getPixels(0, fixture.paths[0]) == null);
+    try testing.expect(worker.frontWindow().getPixels(2, fixture.paths[2]) == null);
+}
+
+test "art worker: neighbor phases preserve selected artwork in order" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+
+    worker.request = makeWindowRequest(1, fixture.roms);
+    worker.pending.store(-1, .release);
+    _ = worker.processArtPhase(.selected);
+    const selected = worker.frontWindow().getPixels(1, fixture.paths[1]) orelse return error.TestUnexpectedResult;
+    _ = worker.processArtPhase(.preceding);
+    try testing.expectEqual(@as(u32, 2), totalDecodes(&worker));
+    try testing.expect(worker.frontWindow().getPixels(0, fixture.paths[0]) != null);
+    try testing.expectEqualSlices(u8, selected, worker.frontWindow().getPixels(1, fixture.paths[1]).?);
+    _ = worker.processArtPhase(.following);
+    try testing.expectEqual(@as(u32, 3), totalDecodes(&worker));
+    try testing.expect(worker.frontWindow().getPixels(2, fixture.paths[2]) != null);
+    try testing.expectEqualSlices(u8, selected, worker.frontWindow().getPixels(1, fixture.paths[1]).?);
+}
+
+test "art worker: pending request stops stale neighbor publication" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+
+    worker.request = makeWindowRequest(1, fixture.roms);
+    worker.pending.store(-1, .release);
+    _ = worker.processArtPhase(.selected);
+    const before = worker.newest_ready.load(.acquire);
+    worker.request = makeWindowRequest(2, fixture.roms);
+    worker.pending.store(0, .release);
+    try testing.expect(!worker.processArtPhase(.preceding));
+    try testing.expectEqual(before, worker.newest_ready.load(.acquire));
+    try testing.expectEqual(@as(u32, 1), totalDecodes(&worker));
 }
 
 test "art worker: single-step slide decodes exactly one new entry" {
@@ -1002,6 +1121,7 @@ test "art worker: real-thread post -> decode -> flip -> park -> resume -> stop" 
 
     worker.post(makeWindowRequest(2, fixture.roms));
     try testing.expect(waitForFlip(&worker, 2 * std.time.ns_per_s));
+    try testing.expect(waitForDecodes(&worker, 3, 2 * std.time.ns_per_s));
     try testing.expectEqual(@as(u32, 3), totalDecodes(&worker));
 
     worker.park();
