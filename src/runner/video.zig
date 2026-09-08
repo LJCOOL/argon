@@ -1228,16 +1228,15 @@ fn compositeHintsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_
 
 
 fn compositeSettingsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_w: u32, safe_h: u32) void {
-    if (osd.active_osd == .settings) {
-
+    const active = osd.active_osd == .settings;
+    var animated_y: u32 = 0;
+    if (active) {
         if (!osd.settings_card_tile_ready) {
             osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .settings, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
-        const animated_y = osd.getAnimatedSettingsCardY(osd.anim_t, osd.anim_state != .dismissing);
-        compositeCardTileBgra(buf, &osd.settings_card_tile, osd.SETTINGS_CARD_TILE_W, osd.SETTINGS_CARD_TILE_H, SETTINGS_CARD_X_LOGICAL, animated_y);
-    } else {
-        video_osd.clearSettingsCardRegion(buf, osd_state.osd_clear_frames, x_offset, y_offset, safe_w, safe_h);
+        animated_y = osd.getAnimatedSettingsCardY(osd.anim_t, osd.anim_state != .dismissing);
     }
+    video_osd.compositeSettingsCard(buf, &osd.settings_card_tile, active, animated_y, osd_state.osd_clear_frames, x_offset, y_offset, safe_w, safe_h);
 }
 
 

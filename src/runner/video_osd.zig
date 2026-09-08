@@ -109,6 +109,26 @@ pub fn clearSettingsCardRegion(buf: *[BUF_SIZE]u8, clear_frames: u32, x_offset: 
     clearCardRegion(buf, clear_frames, x_offset, y_offset, draw_w, draw_h, card_x_logical, osd.SETTINGS_CARD_W, osd.SETTINGS_CARD_Y_FINAL, osd.SETTINGS_CARD_H);
 }
 
+/// Composites the settings card or clears its stale region.
+pub fn compositeSettingsCard(
+    buf: *[BUF_SIZE]u8,
+    tile: []const z2d.pixel.ARGB,
+    active: bool,
+    animated_y: u32,
+    clear_frames: u32,
+    x_offset: u32,
+    y_offset: u32,
+    draw_w: u32,
+    draw_h: u32,
+) void {
+    const card_x_logical = (device.config.screen_width - osd.SETTINGS_CARD_W) / 2;
+    if (active) {
+        compositeCardTileBgra(buf, tile, osd.SETTINGS_CARD_TILE_W, osd.SETTINGS_CARD_TILE_H, card_x_logical, animated_y);
+    } else {
+        clearSettingsCardRegion(buf, clear_frames, x_offset, y_offset, draw_w, draw_h);
+    }
+}
+
 test "clearOutsideViewport clears unrendered bars and preserves game pixels" {
     var frame: [BUF_SIZE]u8 = undefined;
     @memset(&frame, 0x7b);
@@ -126,9 +146,9 @@ test "clearOutsideViewport clears unrendered bars and preserves game pixels" {
     try std.testing.expectEqualSlices(u8, &black, frame[bottom_index..][0..4]);
 }
 
-test "settings card clear covers the widened right edge" {
-    const settings_card_w: u32 = 400;
-    const settings_card_h: u32 = 224;
+test "settings card compositor clears the widened right edge" {
+    const settings_card_w = osd.SETTINGS_CARD_W;
+    const settings_card_h = osd.SETTINGS_CARD_H;
     const settings_card_x: u32 = (device.config.screen_width - settings_card_w) / 2;
     const settings_card_y: u32 = device.config.screen_height - 80 - settings_card_h;
 
@@ -141,7 +161,7 @@ test "settings card clear covers the widened right edge" {
     const pixel_y = device.config.screen_height - 1 - logical_y;
     const pixel_index = (@as(usize, pixel_y) * device.config.screen_width + pixel_x) * 4;
 
-    clearSettingsCardRegion(&frame, 1, 0, 0, 0, 0);
+    compositeSettingsCard(&frame, &[_]z2d.pixel.ARGB{}, false, 0, 1, 0, 0, 0, 0);
 
     try std.testing.expectEqual(@as(u8, 0x00), frame[pixel_index + 0]);
     try std.testing.expectEqual(@as(u8, 0x00), frame[pixel_index + 1]);
