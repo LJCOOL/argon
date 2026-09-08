@@ -2,6 +2,7 @@
 const std = @import("std");
 const device = @import("device");
 const z2d = @import("z2d");
+const osd = @import("osd");
 
 /// Gives framebuffer storage bytes.
 pub const BUF_SIZE: usize = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
@@ -102,6 +103,12 @@ pub fn clearCardRegion(
     }
 }
 
+/// Clears the settings card using its production width, position, and bottom margin.
+pub fn clearSettingsCardRegion(buf: *[BUF_SIZE]u8, clear_frames: u32, x_offset: u32, y_offset: u32, draw_w: u32, draw_h: u32) void {
+    const card_x_logical = (device.config.screen_width - osd.SETTINGS_CARD_W) / 2;
+    clearCardRegion(buf, clear_frames, x_offset, y_offset, draw_w, draw_h, card_x_logical, osd.SETTINGS_CARD_W, osd.SETTINGS_CARD_Y_FINAL, osd.SETTINGS_CARD_H);
+}
+
 test "clearOutsideViewport clears unrendered bars and preserves game pixels" {
     var frame: [BUF_SIZE]u8 = undefined;
     @memset(&frame, 0x7b);
@@ -134,7 +141,7 @@ test "settings card clear covers the widened right edge" {
     const pixel_y = device.config.screen_height - 1 - logical_y;
     const pixel_index = (@as(usize, pixel_y) * device.config.screen_width + pixel_x) * 4;
 
-    clearCardRegion(&frame, 1, 0, 0, 0, 0, settings_card_x, settings_card_w, settings_card_y, settings_card_h);
+    clearSettingsCardRegion(&frame, 1, 0, 0, 0, 0);
 
     try std.testing.expectEqual(@as(u8, 0x00), frame[pixel_index + 0]);
     try std.testing.expectEqual(@as(u8, 0x00), frame[pixel_index + 1]);

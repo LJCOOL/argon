@@ -1236,7 +1236,7 @@ fn compositeSettingsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, sa
         const animated_y = osd.getAnimatedSettingsCardY(osd.anim_t, osd.anim_state != .dismissing);
         compositeCardTileBgra(buf, &osd.settings_card_tile, osd.SETTINGS_CARD_TILE_W, osd.SETTINGS_CARD_TILE_H, SETTINGS_CARD_X_LOGICAL, animated_y);
     } else {
-        clearCardRegion(buf, x_offset, y_offset, safe_w, safe_h, SETTINGS_CARD_X_LOGICAL, osd.SETTINGS_CARD_W, osd.SETTINGS_CARD_Y_FINAL, osd.SETTINGS_CARD_H);
+        video_osd.clearSettingsCardRegion(buf, osd_state.osd_clear_frames, x_offset, y_offset, safe_w, safe_h);
     }
 }
 
