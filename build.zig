@@ -1400,6 +1400,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "browse", .module = browse_mod },
             .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "autosave", .module = autosave_mod },
             .{ .name = "art", .module = art_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "osd", .module = osd_mod },

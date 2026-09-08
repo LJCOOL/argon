@@ -63,7 +63,6 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
 
                 if (runner.saveManualSlot(ctx.allocator, sa_auto_path, sa_ss_path, sa_slot_dir, @intCast(sa_slot_num))) {
                     payload.slots[payload.selected_slot].is_occupied = true;
-                    ctx.bg_pixels = null;
 
                     screenshot.save_epoch +%= 1;
                 }
@@ -136,12 +135,9 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
                 runner.deleteManualSlot(del_slot_dir, del_slot_num);
 
                 payload.slots[payload.selected_slot].is_occupied = false;
-                ctx.bg_pixels = null;
             }
         },
         device.config.KEY_B => {
-            ctx.bg_pixels = null;
-            ctx.last_ss_idx = std.math.maxInt(usize);
             return .{ .pop = {} };
         },
         else => {},

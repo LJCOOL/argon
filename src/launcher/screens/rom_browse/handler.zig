@@ -147,7 +147,6 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
                 const root_selected = payload.root_selected;
                 const root_scroll = payload.root_scroll;
                 const root_roms_owned = payload.root_roms_owned;
-                payload.roms_owned = false;
                 payload.root_roms = null;
                 payload.root_roms_owned = false;
 
@@ -179,12 +178,6 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent, 
             ctx.show_art = !ctx.show_art;
             const val_str = if (ctx.show_art) "true" else "false";
             settings.writeSetting(ctx.io, ctx.allocator, "show_art", val_str, log.info);
-        },
-        device.config.KEY_MENU => {
-            return .{ .push = screen_mod.Screen{ .system_settings = .{
-                .selected = 0,
-                .scroll = 0,
-            } } };
         },
         else => {},
     }

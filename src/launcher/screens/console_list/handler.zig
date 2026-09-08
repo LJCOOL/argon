@@ -93,16 +93,6 @@ pub fn handle(ctx: *Ctx, payload: *ConsoleListState, event: input_mod.InputEvent
             };
         },
         device.config.KEY_B => {},
-        device.config.KEY_MENU => {
-            return .{
-                .push = screen_mod.Screen{
-                    .system_settings = .{
-                        .selected = 0,
-                        .scroll = 0,
-                    },
-                },
-            };
-        },
         else => {},
     }
     return null;

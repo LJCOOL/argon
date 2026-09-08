@@ -55,7 +55,6 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
                 if (ctx.current_theme_name) |old| ctx.allocator.free(old);
                 ctx.current_theme_name = ctx.allocator.dupe(u8, chosen.name) catch @panic("OOM");
 
-                ctx.saved_theme = ctx.theme;
                 invalidateThemedOsdTiles();
             }
             return .{ .pop = {} };

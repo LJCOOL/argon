@@ -1,8 +1,11 @@
 //! Routes input and applies launcher intents.
 
 const ctx_mod = @import("ctx.zig");
+const device = @import("device");
 const input_mod = @import("input");
 const z2d = @import("z2d");
+const autosave = @import("autosave");
+const game_launch = @import("game_launch");
 
 const handler_console_list = @import("screens/console_list/handler.zig");
 const handler_rom_browse = @import("screens/rom_browse/handler.zig");
@@ -18,8 +21,38 @@ pub const Intent = ctx_mod.Intent;
 /// Applies one intent to launcher state and performs its associated transition.
 pub const applyIntent = ctx_mod.Ctx.applyIntent;
 
-/// Routes one event to the active screen; Menu transitions may defer until release.
+fn resumeLatest(ctx: *Ctx) ?Intent {
+    const latest = ctx.latest_autosave orelse return null;
+    const identity = latest.borrowed();
+    if (!autosave.isResumableAt(ctx.io, ctx.autosave_state_path, identity)) return null;
+
+    var launch_banner: ?[]const u8 = null;
+    if (game_launch.launchGame(
+        ctx.allocator,
+        ctx.io,
+        ctx.systems,
+        ctx.in_fd_int,
+        ctx.theme.background,
+        ctx.theme.foreground,
+        ctx.theme.accent,
+        &launch_banner,
+        .{ .from_autosave = identity },
+    ) == null) return null;
+
+    return .{ .launch = .{ .entry = null, .autoload = true } };
+}
+
+/// Routes global shortcuts before forwarding unhandled events to the active screen.
 pub fn dispatch(ctx: *Ctx, event: input_mod.InputEvent, bg_pixels_buf: []z2d.pixel.ARGB) ?Intent {
+    if (event.code == device.config.KEY_MENU) return resumeLatest(ctx);
+    if (event.code == device.config.KEY_SELECT) {
+        switch (ctx.screen) {
+            .system_settings => return null,
+            else => {},
+        }
+        return .{ .push = .{ .system_settings = .{ .selected = 0, .scroll = 0 } } };
+    }
+
     return switch (ctx.screen) {
         .console_list => |*s| handler_console_list.handle(ctx, s, event),
         .rom_browse => |*s| handler_rom_browse.handle(ctx, s, event, bg_pixels_buf),
@@ -32,7 +65,6 @@ pub fn dispatch(ctx: *Ctx, event: input_mod.InputEvent, bg_pixels_buf: []z2d.pix
 const std = @import("std");
 const testing = std.testing;
 
-const device = @import("device");
 const argon_mod = @import("argon");
 const browse = @import("browse");
 const screen_mod = @import("screen");
@@ -132,7 +164,62 @@ fn keyEvent(code: u16) input_mod.InputEvent {
     };
 }
 
-test "empty console list keeps guarded actions inert and Menu available" {
+const AutosaveFixture = struct {
+    allocator: std.mem.Allocator,
+    rom_path: []u8,
+    state_root: []u8,
+
+    fn deinit(self: *AutosaveFixture) void {
+        self.allocator.free(self.rom_path);
+        self.allocator.free(self.state_root);
+    }
+};
+
+fn makeResumableAutosave(allocator: std.mem.Allocator, tmp: anytype) !AutosaveFixture {
+    try std.Io.Dir.createDirPath(tmp.dir, testing.io, "Roms");
+    try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = "Roms/Metroid.gb", .data = "rom" });
+    try std.Io.Dir.createDirPath(tmp.dir, testing.io, "states/GB");
+    try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = "states/GB/Metroid.auto", .data = "state" });
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(testing.io, &root_buf);
+    const rom_path = try std.fmt.allocPrint(allocator, "{s}/Roms/Metroid.gb", .{root_buf[0..root_len]});
+    errdefer allocator.free(rom_path);
+    const state_root = try std.fmt.allocPrint(allocator, "{s}/states", .{root_buf[0..root_len]});
+    return .{ .allocator = allocator, .rom_path = rom_path, .state_root = state_root };
+}
+
+fn installResumableAutosave(ctx: *Ctx, allocator: std.mem.Allocator, fixture: AutosaveFixture) !void {
+    ctx.autosave_state_path = fixture.state_root;
+    ctx.latest_autosave = .{
+        .system_tag = try allocator.dupe(u8, "GB"),
+        .rom_path = try allocator.dupe(u8, fixture.rom_path),
+    };
+}
+
+fn resetLaunchSeam() void {
+    test_game_launch.next_banner = null;
+    test_game_launch.next_validated = null;
+    test_game_launch.last_launch_call = null;
+}
+
+fn expectLatestResume(ctx: *Ctx, expected_rom_path: []const u8) !void {
+    resetLaunchSeam();
+    const screen_before = std.meta.activeTag(ctx.screen);
+    const intent = dispatch(ctx, keyEvent(device.config.KEY_MENU), undefined) orelse return error.ExpectedIntent;
+
+    try testing.expect(intent == .launch);
+    try testing.expect(intent.launch.entry == null);
+    try testing.expect(intent.launch.autoload);
+    try testing.expectEqual(screen_before, std.meta.activeTag(ctx.screen));
+
+    const call = test_game_launch.last_launch_call orelse return error.MissingLaunchCall;
+    try testing.expect(call.kind == .autosave);
+    try testing.expectEqualStrings("GB", call.identity.system_tag);
+    try testing.expectEqualStrings(expected_rom_path, call.identity.rom_path);
+}
+
+test "empty console list keeps guarded actions inert" {
     const system = testSystem();
     const systems = [_]argon_mod.System{system};
     var ctx = testCtx(&systems);
@@ -143,9 +230,7 @@ test "empty console list keeps guarded actions inert and Menu available" {
         try testing.expect(dispatch(&ctx, keyEvent(key), undefined) == null);
         try testing.expectEqual(@as(usize, 0), ctx.screen.console_list.selected);
     }
-    const menu = dispatch(&ctx, keyEvent(device.config.KEY_MENU), undefined) orelse return error.ExpectedIntent;
-    try testing.expect(menu == .push);
-    try testing.expect(menu.push == .system_settings);
+    try testing.expect(dispatch(&ctx, keyEvent(device.config.KEY_MENU), undefined) == null);
 }
 
 test "console_list: KEY_UP resets marquee" {
@@ -380,7 +465,7 @@ test "rom_browse: KEY_B from recents restores console_list verbatim" {
     defer browse.freeConsoleList(allocator, consoles);
 }
 
-test "rom_browse: KEY_X/KEY_MENU push and pop preserve recents" {
+test "rom_browse: KEY_X push and pop preserve recents" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -406,16 +491,6 @@ test "rom_browse: KEY_X/KEY_MENU push and pop preserve recents" {
     const x_back = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
     try testing.expect(x_back == .pop);
     ctx.applyIntent(x_back);
-    try testing.expect(ctx.screen == .rom_browse);
-    try testing.expect(ctx.screen.rom_browse.is_recents);
-
-    const m_intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU), undefined) orelse return error.ExpectedIntent;
-    try testing.expect(m_intent == .push);
-    try testing.expect(m_intent.push == .system_settings);
-    ctx.applyIntent(m_intent);
-    const m_back = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
-    try testing.expect(m_back == .pop);
-    ctx.applyIntent(m_back);
     try testing.expect(ctx.screen == .rom_browse);
     try testing.expect(ctx.screen.rom_browse.is_recents);
 
@@ -1012,8 +1087,8 @@ test "theme_browser: KEY_A persists selection" {
     try testing.expect(intent == .pop);
     try testing.expectEqualStrings("Argon Dark", ctx.current_theme_name.?);
     try testing.expectEqual(@as(u32, 0xff12101a), ctx.saved_theme.background);
-    try testing.expectEqual(@as(u32, 0xff9d7fe8), ctx.saved_theme.foreground);
-    try testing.expectEqual(@as(u32, 0xff445566), ctx.saved_theme.accent);
+    try testing.expectEqual(@as(u32, 0xffc5a8ff), ctx.saved_theme.foreground);
+    try testing.expectEqual(@as(u32, 0xffe14b58), ctx.saved_theme.accent);
     try testing.expect(!osd.card_tile_ready);
     try testing.expect(!osd.ff_badge_tile_ready);
     try testing.expect(!osd.strip_tile_ready);
@@ -1170,12 +1245,14 @@ test "save_browser: KEY_A saves manual slot" {
         .slots = slots,
     } };
     test_runner.last_save_result = true;
+    const save_epoch = screenshot.save_epoch;
     ctx.bg_pixels = null;
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined);
 
     try testing.expect(intent == null);
     try testing.expect(ctx.screen.save_browser.slots[0].is_occupied);
+    try testing.expectEqual(save_epoch +% 1, screenshot.save_epoch);
 
     try testing.expect(ctx.bg_pixels == null);
     defer browse.freeRomList(allocator, roms);
@@ -1298,6 +1375,7 @@ test "save_browser: KEY_Y emits Launch with manual-load decision" {
 
     try testing.expectEqual(&ctx.screen.rom_browse.roms[0], intent.launch.entry);
     try testing.expect(ctx.screen == .rom_browse);
+    try testing.expectEqual(@as(usize, 0), ctx.return_stack.items.len);
     try testing.expect(ctx.banner_msg == null);
     try testing.expectEqual(@as(usize, 1), test_game_launch.restore_save_calls);
 
@@ -1508,11 +1586,446 @@ test "save_browser: KEY_B emits pop and preserves caller with teardown" {
     try testing.expect(intent == .pop);
     ctx.applyIntent(intent);
     try testing.expect(ctx.bg_pixels == null);
-    try testing.expectEqual(std.math.maxInt(usize), ctx.last_ss_idx);
+    try testing.expectEqual(@as(usize, 5), ctx.last_ss_idx);
     try testing.expect(ctx.screen == .rom_browse);
     try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
     try testing.expectEqual(@as(f32, 1.0), ctx.current_pos);
     try testing.expect(ctx.animating);
 
     defer browse.freeRomList(allocator, roms);
+}
+
+test "global Menu resumes the latest autosave from every launcher screen" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try makeResumableAutosave(testing.allocator, &tmp);
+    defer fixture.deinit();
+
+    const system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    const screens = [_]screen_mod.Screen{
+        .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } },
+        .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &.{},
+            .selected = 0,
+            .scroll = 0,
+        } },
+        .{ .system_settings = .{ .selected = 0, .scroll = 0 } },
+        .{ .theme_browser = .{
+            .selected = 0,
+            .scroll = 0,
+            .themes = &.{},
+            .load_result = .missing,
+        } },
+        .{ .save_browser = .{
+            .caller = undefined,
+            .selected_slot = 0,
+            .scroll = 0,
+            .slots = &.{},
+        } },
+    };
+
+    for (screens) |initial_screen| {
+        var ctx = testCtx(&systems);
+        defer ctx.deinit();
+        try installResumableAutosave(&ctx, testing.allocator, fixture);
+        ctx.screen = initial_screen;
+        try expectLatestResume(&ctx, fixture.rom_path);
+    }
+}
+
+test "global Menu is a silent no-op without an autosave identity" {
+    const system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    var background: [1]z2d.pixel.ARGB = undefined;
+    ctx.bg_pixels = background[0..];
+    ctx.banner_msg = "preserved";
+
+    resetLaunchSeam();
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU), undefined);
+
+    try testing.expect(intent == null);
+    try testing.expect(ctx.screen == .console_list);
+    try testing.expect(ctx.return_stack.items.len == 0);
+    try testing.expectEqualStrings("preserved", ctx.banner_msg.?);
+    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
+    try testing.expect(test_game_launch.last_launch_call == null);
+}
+
+test "global Menu rejects malformed or stale autosave identities silently" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try makeResumableAutosave(testing.allocator, &tmp);
+    defer fixture.deinit();
+
+    const system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    var background: [1]z2d.pixel.ARGB = undefined;
+    ctx.bg_pixels = background[0..];
+    ctx.banner_msg = "preserved";
+
+    ctx.latest_autosave = .{
+        .system_tag = try testing.allocator.dupe(u8, "GB\n"),
+        .rom_path = try testing.allocator.dupe(u8, fixture.rom_path),
+    };
+    resetLaunchSeam();
+    try testing.expect(dispatch(&ctx, keyEvent(device.config.KEY_MENU), undefined) == null);
+    try testing.expect(ctx.return_stack.items.len == 0);
+    try testing.expectEqualStrings("preserved", ctx.banner_msg.?);
+    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
+    try testing.expect(test_game_launch.last_launch_call == null);
+}
+
+test "global Menu rejects a missing autosave state silently" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try makeResumableAutosave(testing.allocator, &tmp);
+    defer fixture.deinit();
+
+    const system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    try installResumableAutosave(&ctx, testing.allocator, fixture);
+    const missing_root = try std.fmt.allocPrint(testing.allocator, "{s}/missing", .{fixture.state_root});
+    defer testing.allocator.free(missing_root);
+    ctx.autosave_state_path = missing_root;
+    ctx.banner_msg = "preserved";
+    resetLaunchSeam();
+
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU), undefined);
+
+    try testing.expect(intent == null);
+    try testing.expect(ctx.return_stack.items.len == 0);
+    try testing.expectEqualStrings("preserved", ctx.banner_msg.?);
+    try testing.expect(test_game_launch.last_launch_call == null);
+}
+
+test "global Menu suppresses failed launch banners and transitions" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try makeResumableAutosave(testing.allocator, &tmp);
+    defer fixture.deinit();
+
+    const system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    try installResumableAutosave(&ctx, testing.allocator, fixture);
+    ctx.banner_msg = "preserved";
+    resetLaunchSeam();
+    test_game_launch.next_banner = "launch failed";
+
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU), undefined);
+
+    try testing.expect(intent == null);
+    try testing.expect(ctx.screen == .console_list);
+    try testing.expect(ctx.return_stack.items.len == 0);
+    try testing.expectEqualStrings("preserved", ctx.banner_msg.?);
+    const call = test_game_launch.last_launch_call orelse return error.MissingLaunchCall;
+    try testing.expect(call.kind == .autosave);
+}
+
+test "global Select pushes settings from every non-settings screen" {
+    const screens = [_]screen_mod.Screen{
+        .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } },
+        .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &.{},
+            .selected = 0,
+            .scroll = 0,
+        } },
+        .{ .theme_browser = .{
+            .selected = 0,
+            .scroll = 0,
+            .themes = &.{},
+            .load_result = .empty,
+        } },
+        .{ .save_browser = .{
+            .caller = undefined,
+            .selected_slot = 0,
+            .scroll = 0,
+            .slots = &.{},
+        } },
+    };
+
+    for (screens) |initial_screen| {
+        var ctx = testCtx(&.{});
+        defer ctx.deinit();
+        ctx.screen = initial_screen;
+        const before = std.meta.activeTag(ctx.screen);
+
+        const intent = dispatch(&ctx, keyEvent(device.config.KEY_SELECT), undefined) orelse return error.ExpectedIntent;
+        try testing.expect(intent == .push);
+        try testing.expect(intent.push == .system_settings);
+        try testing.expectEqual(@as(usize, 0), intent.push.system_settings.selected);
+        try testing.expectEqual(@as(usize, 0), intent.push.system_settings.scroll);
+        try testing.expectEqual(before, std.meta.activeTag(ctx.screen));
+
+        ctx.applyIntent(intent);
+        try testing.expect(ctx.screen == .system_settings);
+        try testing.expectEqual(@as(usize, 1), ctx.return_stack.items.len);
+
+        const back = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+        try testing.expect(back == .pop);
+        ctx.applyIntent(back);
+        try testing.expectEqual(before, std.meta.activeTag(ctx.screen));
+    }
+}
+
+test "global Select is inert while system settings is active" {
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.screen = .{ .system_settings = .{ .selected = 0, .scroll = 0 } };
+
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_SELECT), undefined);
+
+    try testing.expect(intent == null);
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expect(ctx.return_stack.items.len == 0);
+}
+
+test "global Select and Back restore the exact ROM browser frame" {
+    const allocator = testing.allocator;
+    var system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const roms = try makeRoms(allocator, &system, &.{ "Sonic.gb", "Zelda.gb" });
+    ctx.screen = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 2,
+        .console_scroll = 1,
+        .roms = roms,
+        .roms_owned = true,
+        .selected = 1,
+        .scroll = 1,
+        .is_recents = true,
+    } };
+    ctx.marquee_start_ns = 11;
+    ctx.current_pos = 1.5;
+    ctx.target_pos = 2.5;
+    ctx.anim_t = 0.25;
+    ctx.anim_start_pos = 0.5;
+    ctx.animating = true;
+
+    const select = dispatch(&ctx, keyEvent(device.config.KEY_SELECT), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(select);
+    const back = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(back);
+
+    try testing.expect(ctx.screen == .rom_browse);
+    try testing.expect(ctx.screen.rom_browse.roms.ptr == roms.ptr);
+    try testing.expect(ctx.screen.rom_browse.roms_owned);
+    try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.console_selected);
+    try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.console_scroll);
+    try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.selected);
+    try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.scroll);
+    try testing.expect(ctx.screen.rom_browse.is_recents);
+    try testing.expectEqual(@as(i64, 11), ctx.marquee_start_ns);
+    try testing.expectEqual(@as(f32, 1.5), ctx.current_pos);
+    try testing.expectEqual(@as(f32, 2.5), ctx.target_pos);
+    try testing.expectEqual(@as(f32, 0.25), ctx.anim_t);
+    try testing.expectEqual(@as(f32, 0.5), ctx.anim_start_pos);
+    try testing.expect(ctx.animating);
+}
+
+test "settings to theme uses nested stack restoration" {
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.theme = .{ .background = 0xff101010, .foreground = 0xffeeeeee, .accent = 0xffe94560 };
+    ctx.screen = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } };
+
+    const enter_settings = dispatch(&ctx, keyEvent(device.config.KEY_SELECT), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(enter_settings);
+    const enter_theme = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined) orelse return error.ExpectedIntent;
+    try testing.expect(enter_theme == .push);
+    try testing.expect(enter_theme.push == .theme_browser);
+    try testing.expectEqual(screen_mod.ThemeLoadResult.missing, enter_theme.push.theme_browser.load_result);
+    try testing.expect(!enter_theme.push.theme_browser.themes_owned);
+    try testing.expectEqual(ctx.theme.background, ctx.saved_theme.background);
+    try testing.expectEqual(ctx.theme.foreground, ctx.saved_theme.foreground);
+    try testing.expectEqual(ctx.theme.accent, ctx.saved_theme.accent);
+    ctx.applyIntent(enter_theme);
+    try testing.expectEqual(@as(usize, 2), ctx.return_stack.items.len);
+
+    const leave_theme = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(leave_theme);
+    try testing.expect(ctx.screen == .system_settings);
+    const leave_settings = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(leave_settings);
+    try testing.expect(ctx.screen == .console_list);
+}
+
+test "theme Select detour preserves preview and nested theme payload" {
+    const allocator = testing.allocator;
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.screen = .{ .system_settings = .{ .selected = 0, .scroll = 0 } };
+    const themes = try makeThemes(allocator, &.{ "Dark", "Light" }, 0xff101010, 0xffeeeeee, &.{ 0xffe94560, 0xff0099cc });
+    ctx.theme = .{ .background = 0xffeeeeee, .foreground = 0xff101010, .accent = 0xff0099cc };
+    ctx.saved_theme = .{ .background = 0xff101010, .foreground = 0xffeeeeee, .accent = 0xffe94560 };
+    ctx.applyIntent(.{ .push = .{ .theme_browser = .{
+        .selected = 1,
+        .scroll = 1,
+        .themes = themes,
+        .themes_owned = true,
+        .load_result = .loaded,
+    } } });
+
+    const detour = dispatch(&ctx, keyEvent(device.config.KEY_SELECT), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(detour);
+    const detour_back = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(detour_back);
+    try testing.expect(ctx.screen == .theme_browser);
+    try testing.expect(ctx.screen.theme_browser.themes.ptr == themes.ptr);
+    try testing.expectEqual(@as(usize, 1), ctx.screen.theme_browser.selected);
+    try testing.expectEqual(@as(usize, 1), ctx.screen.theme_browser.scroll);
+    try testing.expectEqual(@as(u32, 0xffeeeeee), ctx.theme.background);
+
+    const leave_theme = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(leave_theme);
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expectEqual(@as(u32, 0xff101010), ctx.theme.background);
+    try testing.expectEqual(@as(u32, 0xffeeeeee), ctx.theme.foreground);
+    try testing.expectEqual(@as(u32, 0xffe94560), ctx.theme.accent);
+}
+
+test "ROM browser Save States push retains owned ROM lists" {
+    const allocator = testing.allocator;
+    var system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const roms = try makeRoms(allocator, &system, &.{"Sonic.gb"});
+    ctx.screen = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = roms,
+        .roms_owned = true,
+        .selected = 0,
+        .scroll = 0,
+    } };
+
+    const enter = dispatch(&ctx, keyEvent(device.config.KEY_X), undefined) orelse return error.ExpectedIntent;
+    try testing.expect(enter == .push);
+    try testing.expectEqual(@as(usize, 0), enter.push.save_browser.selected_slot);
+    try testing.expectEqual(@as(usize, 11), enter.push.save_browser.slots.len);
+    try testing.expect(enter.push.save_browser.slots[0].is_restore);
+    ctx.applyIntent(enter);
+    try testing.expectEqual(@as(usize, 0), ctx.screen.save_browser.selected_slot);
+    try testing.expectEqual(@as(usize, 11), ctx.screen.save_browser.slots.len);
+    try testing.expect(ctx.screen.save_browser.slots[0].is_restore);
+    try testing.expect(ctx.return_stack.items[0].screen.rom_browse.roms.ptr == roms.ptr);
+    try testing.expect(ctx.return_stack.items[0].screen.rom_browse.roms_owned);
+    try testing.expect(ctx.screen.save_browser.caller.roms.ptr == roms.ptr);
+    const leave = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(leave);
+    try testing.expect(ctx.screen == .rom_browse);
+    try testing.expect(ctx.screen.rom_browse.roms.ptr == roms.ptr);
+    try testing.expect(ctx.screen.rom_browse.roms_owned);
+}
+
+test "ROM browser bundle navigation transfers list ownership" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "Game Boy (GB)");
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
+        .sub_path = "Game Boy (GB)/Sonic.gb",
+        .data = "rom",
+    });
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+
+    var system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const roms = try makeRoms(testing.allocator, &system, &.{"Game Boy (GB)"});
+    var roms_owned_by_ctx = false;
+    errdefer if (!roms_owned_by_ctx) browse.freeRomList(testing.allocator, roms);
+    const bundle_path = try std.fmt.allocPrint(testing.allocator, "{s}/Game Boy (GB)", .{root_buf[0..root_len]});
+    var bundle_path_owned = true;
+    errdefer if (bundle_path_owned) testing.allocator.free(bundle_path);
+    testing.allocator.free(roms[0].file_path);
+    roms[0].file_path = bundle_path;
+    bundle_path_owned = false;
+    roms[0].is_bundle = true;
+    ctx.screen = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = roms,
+        .roms_owned = true,
+        .selected = 0,
+        .scroll = 0,
+    } };
+    roms_owned_by_ctx = true;
+
+    const enter = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(enter);
+    try testing.expect(ctx.screen == .rom_browse);
+    try testing.expect(ctx.screen.rom_browse.roms_owned);
+    try testing.expect(ctx.screen.rom_browse.root_roms.?.ptr == roms.ptr);
+    try testing.expect(ctx.screen.rom_browse.root_roms_owned);
+    try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.roms.len);
+    try testing.expectEqualStrings("Sonic", ctx.screen.rom_browse.roms[0].display_name);
+
+    const leave = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    ctx.applyIntent(leave);
+    try testing.expect(ctx.screen == .rom_browse);
+    try testing.expect(ctx.screen.rom_browse.roms.ptr == roms.ptr);
+    try testing.expect(ctx.screen.rom_browse.roms_owned);
+    try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
+}
+
+test "Save States actions do not clear the shared background" {
+    const allocator = testing.allocator;
+    var system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const roms = try makeRoms(allocator, &system, &.{"Sonic.gb"});
+    defer browse.freeRomList(allocator, roms);
+    const slots = try makeSlots(allocator);
+    slots[0].is_occupied = true;
+    ctx.screen = .{ .save_browser = .{
+        .caller = .{
+            .screen = .rom_browse,
+            .consoles = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = roms,
+            .current_pos = 0,
+            .target_pos = 0,
+            .animating = false,
+        },
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = slots,
+    } };
+    var background: [1]z2d.pixel.ARGB = undefined;
+    ctx.bg_pixels = background[0..];
+    test_runner.last_save_result = true;
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_A), undefined);
+    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_X), undefined);
+    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
+    const back = dispatch(&ctx, keyEvent(device.config.KEY_B), undefined) orelse return error.ExpectedIntent;
+    try testing.expect(back == .pop);
+    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
 }
