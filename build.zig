@@ -1345,7 +1345,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "theme", .module = theme_mod },
             .{ .name = "tmpfs", .module = tmpfs_mod },
             .{ .name = "input", .module = input_mod },
-            .{ .name = "screenshot", .module = screenshot_mod },
             .{ .name = "console_settings", .module = console_settings_mod },
             .{ .name = "osd", .module = osd_mod },
             .{ .name = "log", .module = log_mod },

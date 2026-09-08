@@ -8,7 +8,6 @@ const browse = @import("browse");
 const runner = @import("runner");
 const theme_mod = @import("theme");
 const input = @import("input");
-const screenshot = @import("screenshot");
 const console_settings = @import("console_settings");
 const tmpfs = @import("tmpfs");
 const osd = @import("osd");
@@ -270,7 +269,6 @@ pub fn launchGame(
     };
 
     const folder_name = std.fs.path.basename(target_rom);
-    const stem = screenshot.romStem(folder_name);
 
     var core_buf: [512]u8 = undefined;
     const core_so_path = std.fmt.bufPrintZ(&core_buf, "{s}/{s}.system/lib/{s}_libretro.so", .{ device.systems_path, system.tag, lower_core }) catch {
@@ -282,11 +280,6 @@ pub fn launchGame(
         if (marker_arm) clearLastGame();
         return null;
     };
-    var save_path_buf: [512]u8 = undefined;
-    const save_path = std.fmt.bufPrintZ(&save_path_buf, "{s}/{s}/{s}.srm", .{ device.saves_path, system.tag, stem }) catch {
-        if (marker_arm) clearLastGame();
-        return null;
-    };
     var saves_dir_buf: [512]u8 = undefined;
     const saves_dir = std.fmt.bufPrintZ(&saves_dir_buf, "{s}/{s}/", .{ device.saves_path, system.tag }) catch {
         if (marker_arm) clearLastGame();
@@ -294,16 +287,6 @@ pub fn launchGame(
     };
     var bios_dir_buf: [512]u8 = undefined;
     const bios_dir = std.fmt.bufPrintZ(&bios_dir_buf, "{s}/{s}/", .{ device.bios_path, system.tag }) catch {
-        if (marker_arm) clearLastGame();
-        return null;
-    };
-    var savestate_path_buf: [512]u8 = undefined;
-    const savestate_path = std.fmt.bufPrintZ(&savestate_path_buf, "{s}/{s}/{s}.auto", .{ device.savestates_path, system.tag, stem }) catch {
-        if (marker_arm) clearLastGame();
-        return null;
-    };
-    var screenshot_path_buf: [512]u8 = undefined;
-    const screenshot_path = std.fmt.bufPrintZ(&screenshot_path_buf, "{s}/{s}/{s}.screenshot.raw", .{ device.savestates_path, system.tag, stem }) catch {
         if (marker_arm) clearLastGame();
         return null;
     };
@@ -337,6 +320,23 @@ pub fn launchGame(
         };
         rom_z = m3u_path_z;
     }
+
+    const stem = autosave.stemForRom(rom_z);
+    var save_path_buf: [512]u8 = undefined;
+    const save_path = std.fmt.bufPrintZ(&save_path_buf, "{s}/{s}/{s}.srm", .{ device.saves_path, system.tag, stem }) catch {
+        if (marker_arm) clearLastGame();
+        return null;
+    };
+    var savestate_path_buf: [512]u8 = undefined;
+    const savestate_path = std.fmt.bufPrintZ(&savestate_path_buf, "{s}/{s}/{s}.auto", .{ device.savestates_path, system.tag, stem }) catch {
+        if (marker_arm) clearLastGame();
+        return null;
+    };
+    var screenshot_path_buf: [512]u8 = undefined;
+    const screenshot_path = std.fmt.bufPrintZ(&screenshot_path_buf, "{s}/{s}/{s}.screenshot.raw", .{ device.savestates_path, system.tag, stem }) catch {
+        if (marker_arm) clearLastGame();
+        return null;
+    };
 
     if (target_capture_restore and !saveRestore(allocator, system.tag, stem)) {
         log.warn("restore snapshot unavailable; continuing launch");

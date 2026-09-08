@@ -51,6 +51,11 @@ fn validCanonicalRomPath(value: []const u8) bool {
     return validField(value) and std.fs.path.isAbsolute(value);
 }
 
+/// Returns the filename stem used by persistence paths for a runner ROM path.
+pub fn stemForRom(rom_path: []const u8) []const u8 {
+    return screenshot.romStem(std.fs.path.basename(rom_path));
+}
+
 /// Parses exactly two newline-terminated fields and canonicalizes known tags.
 pub fn parseRecord(
     content: []const u8,
@@ -171,14 +176,14 @@ pub fn isResumableAt(io: std.Io, savestates_path: []const u8, identity: Identity
 /// Formats the automatic savestate path for an identity.
 pub fn statePath(path_buf: []u8, savestates_path: []const u8, identity: Identity) ?[:0]const u8 {
     if (!validCanonicalRomPath(identity.rom_path)) return null;
-    const stem = screenshot.romStem(std.fs.path.basename(identity.rom_path));
+    const stem = stemForRom(identity.rom_path);
     return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}.auto", .{ savestates_path, identity.system_tag, stem }) catch null;
 }
 
 /// Formats the automatic screenshot path for an identity.
 pub fn screenshotPath(path_buf: []u8, savestates_path: []const u8, identity: Identity) ?[:0]const u8 {
     if (!validCanonicalRomPath(identity.rom_path)) return null;
-    const stem = screenshot.romStem(std.fs.path.basename(identity.rom_path));
+    const stem = stemForRom(identity.rom_path);
     return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}.screenshot.raw", .{ savestates_path, identity.system_tag, stem }) catch null;
 }
 
@@ -347,17 +352,18 @@ test "autosave: fields larger than caller buffers are rejected" {
     try std.testing.expect(parseRecord("GB\n/mnt/SDCARD/Roms/Metroid.gb\n", &systems, &tag_buf, &short_rom) == null);
 }
 
-test "autosave: path helpers derive the runner stem from a generated playlist" {
+test "autosave: path helpers derive the runner stem from an existing playlist" {
     const identity = Identity{
         .system_tag = "PS1",
-        .rom_path = "/mnt/SDCARD/Roms/PS1/Final Fantasy VII.m3u",
+        .rom_path = "/mnt/SDCARD/Roms/PS1/Final Fantasy VII/Disc Collection.m3u",
     };
     var state_buf: [512]u8 = undefined;
     var screenshot_buf: [512]u8 = undefined;
+    try std.testing.expectEqualStrings("Disc Collection", stemForRom(identity.rom_path));
     const state = statePath(&state_buf, "/tmp/savestates", identity) orelse return error.TestUnexpectedResult;
     const screenshot_path = screenshotPath(&screenshot_buf, "/tmp/savestates", identity) orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqualStrings("/tmp/savestates/PS1/Final Fantasy VII.auto", state);
-    try std.testing.expectEqualStrings("/tmp/savestates/PS1/Final Fantasy VII.screenshot.raw", screenshot_path);
+    try std.testing.expectEqualStrings("/tmp/savestates/PS1/Disc Collection.auto", state);
+    try std.testing.expectEqualStrings("/tmp/savestates/PS1/Disc Collection.screenshot.raw", screenshot_path);
 }
 
 test "autosave: missing ROM or state prevents an owned identity" {
