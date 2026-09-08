@@ -229,6 +229,39 @@ fn testLauncherContext(screen: screen_mod.Screen) input_dispatch.Ctx {
     });
 }
 
+fn initialLauncherScreen() screen_mod.Screen {
+    return .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } };
+}
+
+fn consoleResumeScreen(
+    consoles: []const browse.ConsoleEntry,
+    console_index: usize,
+    roms: []browse.RomEntry,
+    rom_index: usize,
+) screen_mod.Screen {
+    return .{ .rom_browse = .{
+        .consoles = consoles,
+        .console_selected = console_index,
+        .console_scroll = 0,
+        .roms = roms,
+        .roms_owned = true,
+        .selected = rom_index,
+        .scroll = rom_index,
+        .is_recents = false,
+    } };
+}
+
+test "boot context can deinitialize its initial screen" {
+    var ctx = testLauncherContext(initialLauncherScreen());
+    ctx.deinit();
+}
+
+test "console resume screen retains recovered ROM ownership" {
+    const screen = consoleResumeScreen(&.{}, 0, &.{}, 0);
+    try std.testing.expect(screen == .rom_browse);
+    try std.testing.expect(screen.rom_browse.roms_owned);
+}
+
 fn testLauncherSystem() argon_mod.System {
     return .{
         .tag = @constCast("GB"),
@@ -932,7 +965,7 @@ pub fn main(init: std.process.Init) !void {
         .osd_last_read = osd_last_read,
         .brt_osd_last_read = brt_osd_last_read,
         .recents_path = device.recents_path,
-        .screen = undefined,
+        .screen = initialLauncherScreen(),
     });
     defer ctx.deinit();
 
@@ -1060,15 +1093,7 @@ pub fn main(init: std.process.Init) !void {
             ctx.animating = false;
         },
         .console => |match| {
-            ctx.screen = screen_mod.Screen{ .rom_browse = .{
-                .consoles = consoles,
-                .console_selected = match.console_index,
-                .console_scroll = 0,
-                .roms = rc_roms,
-                .selected = match.rom_index,
-                .scroll = match.rom_index,
-                .is_recents = false,
-            } };
+            ctx.screen = consoleResumeScreen(consoles, match.console_index, rc_roms, match.rom_index);
             rc_roms_owned = false;
         },
         .clear_marker, .free_then_clear_marker, .noop => {},

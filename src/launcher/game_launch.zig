@@ -212,6 +212,11 @@ fn persistencePaths(
     };
 }
 
+fn publishAutosave(io: std.Io, record_path: []const u8, save_ok: bool, identity: autosave.Identity) void {
+    if (!save_ok) return;
+    if (!autosave.writeRecord(io, record_path, identity)) log.warn("latest autosave record unavailable");
+}
+
 /// Runs selected ROM, publishes successful autosaves, and returns marker data.
 pub fn launchGame(
     allocator: std.mem.Allocator,
@@ -426,10 +431,7 @@ pub fn launchGame(
         .io = io,
     });
 
-    if (run_result.autosave_saved) {
-        const identity = autosave.Identity{ .system_tag = system.tag, .rom_path = rom_z };
-        if (!autosave.writeLatest(io, identity)) log.warn("latest autosave record unavailable");
-    }
+    publishAutosave(io, device.last_autosave_path, run_result.autosave_saved, .{ .system_tag = system.tag, .rom_path = rom_z });
 
     if (!art_worker.art_worker.@"resume"()) log.err("art worker resume failed");
     input.drainInput(in_fd_int);
@@ -495,4 +497,32 @@ test "game launch uses an existing playlist basename for persistence paths" {
     try std.testing.expectEqualStrings(expected_state, paths.savestate_path);
     const expected_screenshot = try std.fmt.bufPrint(&expected_path_buf, "{s}/{s}/Disc Collection.screenshot.raw", .{ device.savestates_path, system.tag });
     try std.testing.expectEqualStrings(expected_screenshot, paths.screenshot_path);
+}
+
+test "game launch publishes autosave only after a successful save" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var record_path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const record_path = try std.fmt.bufPrint(&record_path_buf, "{s}/last_autosave", .{root_buf[0..root_len]});
+    const identity = autosave.Identity{ .system_tag = "GB", .rom_path = "/mnt/SDCARD/Roms/Metroid.gb" };
+
+    publishAutosave(std.testing.io, record_path, false, identity);
+    const missing = std.Io.Dir.openFileAbsolute(std.testing.io, record_path, .{}) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => return err,
+    };
+    if (missing) |file| {
+        file.close(std.testing.io);
+        return error.TestUnexpectedResult;
+    }
+
+    publishAutosave(std.testing.io, record_path, true, identity);
+    var record = try std.Io.Dir.openFileAbsolute(std.testing.io, record_path, .{});
+    defer record.close(std.testing.io);
+    var content_buf: [128]u8 = undefined;
+    const content_len = try record.readPositionalAll(std.testing.io, &content_buf, 0);
+    try std.testing.expectEqualStrings("GB\n/mnt/SDCARD/Roms/Metroid.gb\n", content_buf[0..content_len]);
 }
