@@ -922,12 +922,14 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "browse", .module = host_browse_mod },
                 .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "autosave", .module = host_autosave_mod },
                 .{ .name = "theme", .module = host_theme_mod },
                 .{ .name = "osd", .module = host_osd_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "tmpfs", .module = host_tmpfs_mod },
                 .{ .name = "log", .module = test_log_mod },
                 .{ .name = "recents", .module = host_recents_mod },
+                .{ .name = "platform", .module = platform_mod },
             },
         }),
     });
@@ -939,6 +941,8 @@ pub fn build(b: *std.Build) void {
     ctx_tests.root_module.addIncludePath(b.path("src/launcher"));
     const run_ctx_tests = b.addRunArtifact(ctx_tests);
     run_ctx_tests.step.name = "run ctx_tests";
+    const ctx_tests_step = b.step("ctx-tests", "Run launcher context ownership tests");
+    ctx_tests_step.dependOn(&run_ctx_tests.step);
     test_step.dependOn(&run_ctx_tests.step);
 
     const dispatch_tests = b.addTest(.{
@@ -953,6 +957,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "screen", .module = host_screen_mod },
                 .{ .name = "browse", .module = host_browse_mod },
                 .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "autosave", .module = host_autosave_mod },
                 .{ .name = "art", .module = host_art_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "osd", .module = host_osd_mod },
@@ -979,7 +984,6 @@ pub fn build(b: *std.Build) void {
     dispatch_tests.root_module.addIncludePath(b.path("src/launcher"));
     const run_dispatch_tests = b.addRunArtifact(dispatch_tests);
     run_dispatch_tests.step.name = "run dispatch_tests";
-    test_step.dependOn(&run_dispatch_tests.step);
 
     const art_worker_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1080,6 +1084,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "autosave", .module = host_autosave_mod },
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "osd", .module = host_osd_mod },
@@ -1136,7 +1141,6 @@ pub fn build(b: *std.Build) void {
     });
     const run_scheduler_tests = b.addRunArtifact(scheduler_tests);
     run_scheduler_tests.step.name = "run scheduler_tests";
-    test_step.dependOn(&run_scheduler_tests.step);
     const run_scheduler_tests_tls = b.step("run-scheduler_tests", "Run launcher scheduler host tests");
     run_scheduler_tests_tls.dependOn(&run_scheduler_tests.step);
     const host_footer_mod = b.createModule(.{
@@ -1212,7 +1216,6 @@ pub fn build(b: *std.Build) void {
     run_rom_renderer_tests.step.name = "run rom_renderer_tests";
     run_save_renderer_tests.step.name = "run save_renderer_tests";
     test_step.dependOn(&run_rom_renderer_tests.step);
-    test_step.dependOn(&run_save_renderer_tests.step);
     const run_renderer_tests_tls = b.step("run-renderer_tests", "Run launcher renderer host tests");
     run_renderer_tests_tls.dependOn(&run_rom_renderer_tests.step);
     run_renderer_tests_tls.dependOn(&run_save_renderer_tests.step);

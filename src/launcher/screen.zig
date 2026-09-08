@@ -26,7 +26,7 @@ pub const ThemeLoadResult = enum(u2) {
     empty,
 };
 
-/// Borrows caller screen data for restoration.
+/// Borrows source screen data for Save States operations.
 pub const CallerSnapshot = struct {
     /// Caller screen kind.
     screen: enum { console_list, rom_browse },
@@ -69,7 +69,7 @@ pub const SlotEntry = struct {
     is_restore: bool = false,
 };
 
-/// Owns slots and borrows caller screen data.
+/// Owns slots and borrows source screen data.
 pub const SaveState = struct {
     /// Caller screen snapshot.
     caller: CallerSnapshot,
@@ -82,7 +82,7 @@ pub const SaveState = struct {
     slots: []SlotEntry,
 };
 
-/// Represents active screen and caller-owned collections.
+/// Holds screen payloads; deinitOwned releases only explicitly owned allocations.
 pub const Screen = union(enum) {
     console_list: struct {
         /// Borrowed console projection.
@@ -99,16 +99,20 @@ pub const Screen = union(enum) {
         console_selected: usize,
         /// Console-list scroll position.
         console_scroll: usize,
-        /// Borrowed ROM projection.
+        /// ROM projection; ownership follows roms_owned.
         roms: []browse.RomEntry,
+        /// Whether the ROM projection is allocator-owned.
+        roms_owned: bool = false,
         /// Selected ROM index.
         selected: usize,
         /// ROM-list scroll position.
         scroll: usize,
         /// Recent-list selection flag.
         is_recents: bool = false,
-        /// Borrowed flat-root ROM projection.
+        /// Flat-root ROM projection; ownership follows root_roms_owned.
         root_roms: ?[]browse.RomEntry = null,
+        /// Whether the flat-root ROM projection is allocator-owned.
+        root_roms_owned: bool = false,
         /// Flat-root selection index.
         root_selected: usize = 0,
         /// Flat-root scroll position.
@@ -119,23 +123,51 @@ pub const Screen = union(enum) {
         selected: usize,
         /// Settings-list scroll position.
         scroll: usize,
-        /// Caller screen snapshot.
-        caller: CallerSnapshot,
     },
     theme_browser: struct {
         /// Selected theme index.
         selected: usize,
         /// Theme-list scroll position.
         scroll: usize,
-        /// Allocated theme entries.
+        /// Allocated theme entries; ownership follows themes_owned.
         themes: []toml.Theme,
+        /// Whether the theme entries are allocator-owned.
+        themes_owned: bool = false,
         /// Theme loading result.
         load_result: ThemeLoadResult,
-        /// Caller screen snapshot.
-        caller: CallerSnapshot,
     },
     /// Save-state browser payload.
     save_browser: SaveState,
+
+    /// Releases owned screen resources while preserving borrowed projections.
+    pub fn deinitOwned(self: *Screen, allocator: std.mem.Allocator) void {
+        switch (self.*) {
+            .console_list, .system_settings => {},
+            .rom_browse => |*state| {
+                if (state.roms_owned) {
+                    browse.freeRomList(allocator, state.roms);
+                    state.roms = &.{};
+                    state.roms_owned = false;
+                }
+                if (state.root_roms_owned) {
+                    if (state.root_roms) |root_roms| browse.freeRomList(allocator, root_roms);
+                    state.root_roms = null;
+                    state.root_roms_owned = false;
+                }
+            },
+            .theme_browser => |*state| {
+                if (state.themes_owned) {
+                    toml.freeThemes(allocator, state.themes);
+                    state.themes = &.{};
+                    state.themes_owned = false;
+                }
+            },
+            .save_browser => |*state| {
+                allocator.free(state.slots);
+                state.slots = &.{};
+            },
+        }
+    }
 };
 
 /// Returns monotonic nanoseconds for frame scheduling.

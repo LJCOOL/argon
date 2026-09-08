@@ -6,13 +6,26 @@ const screen_mod = @import("screen");
 const z2d = @import("z2d");
 const browse_mod = @import("browse");
 const argon_mod = @import("argon");
+const autosave = @import("autosave");
+const toml = @import("platform");
 const theme_mod = @import("theme");
 const osd = @import("osd");
 const tmpfs = @import("tmpfs");
 const log = @import("log");
 const recents = @import("recents");
 
-/// Owns launcher state and allocated recent-entry lists.
+const ReturnFrame = struct {
+    screen: screen_mod.Screen,
+    marquee_start_ns: i64,
+    current_pos: f32,
+    target_pos: f32,
+    anim_t: f32,
+    anim_start_pos: f32,
+    animating: bool,
+    frame_deadline: i64,
+};
+
+/// Owns launcher state, recent-entry lists, and return-stack screen payloads.
 pub const Ctx = struct {
     screen: screen_mod.Screen,
     marquee_start_ns: i64,
@@ -40,7 +53,14 @@ pub const Ctx = struct {
 
     recents_roms: []browse_mod.RomEntry,
 
+    /// Owns the latest validated autosave identity when one is loaded.
+    latest_autosave: ?autosave.OwnedIdentity,
     recents_path: []const u8,
+    /// Supplies the savestate root used by autosave validation.
+    autosave_state_path: []const u8,
+
+    /// Owns complete screens saved for one-level return navigation.
+    return_stack: std.ArrayListUnmanaged(ReturnFrame),
 
     /// Supplies initial state and borrowed dependencies.
     pub const BootArgs = struct {
@@ -57,6 +77,8 @@ pub const Ctx = struct {
         brt_osd_last_read: u8,
 
         recents_path: []const u8 = "",
+        /// Supplies the savestate root used by autosave validation.
+        autosave_state_path: []const u8 = "",
         screen: screen_mod.Screen,
     };
 
@@ -86,13 +108,27 @@ pub const Ctx = struct {
             .osd_last_read = boot.osd_last_read,
             .brt_osd_last_read = boot.brt_osd_last_read,
             .recents_roms = &.{},
+            .latest_autosave = null,
             .recents_path = boot.recents_path,
+            .autosave_state_path = boot.autosave_state_path,
+            .return_stack = .empty,
         };
     }
 
-    /// Frees recent entries owned by launcher state.
+    /// Frees active and stacked screen resources, then releases recent entries.
     pub fn deinit(ctx: *Ctx) void {
-        if (ctx.recents_roms.len != 0) browse_mod.freeRomList(ctx.allocator, ctx.recents_roms);
+        ctx.screen.deinitOwned(ctx.allocator);
+        for (ctx.return_stack.items) |*frame| frame.screen.deinitOwned(ctx.allocator);
+        ctx.return_stack.deinit(ctx.allocator);
+        ctx.return_stack = .empty;
+        if (ctx.recents_roms.len != 0) {
+            browse_mod.freeRomList(ctx.allocator, ctx.recents_roms);
+            ctx.recents_roms = &.{};
+        }
+        if (ctx.latest_autosave) |*identity| {
+            identity.deinit(ctx.allocator);
+            ctx.latest_autosave = null;
+        }
     }
 
     /// Starts interpolation from the current position to an index.
@@ -122,48 +158,57 @@ pub const Ctx = struct {
         ctx.marquee_start_ns = screen_mod.getMonotonicNs();
     }
 
-    /// Restores caller screen, selections, and animation without taking ownership.
-    pub fn restoreCaller(ctx: *Ctx, caller: screen_mod.CallerSnapshot) void {
-        switch (caller.screen) {
-            .console_list => {
-                ctx.screen = screen_mod.Screen{ .console_list = .{
-                    .consoles = caller.consoles,
-                    .selected = caller.selected,
-                    .scroll = caller.scroll,
-                } };
-            },
-            .rom_browse => {
-                ctx.screen = screen_mod.Screen{ .rom_browse = .{
-                    .consoles = caller.consoles,
-                    .console_selected = caller.console_selected,
-                    .console_scroll = caller.console_scroll,
-                    .roms = caller.roms,
-                    .selected = caller.selected,
-                    .scroll = caller.scroll,
-                    .is_recents = caller.is_recents,
-                    .root_roms = caller.root_roms,
-                    .root_selected = caller.root_selected,
-                    .root_scroll = caller.root_scroll,
-                } };
-            },
-        }
-        ctx.current_pos = caller.current_pos;
-        ctx.target_pos = caller.target_pos;
-        ctx.animating = caller.animating;
+    /// Pushes the active screen and transfers ownership of the replacement payload.
+    pub fn pushScreen(ctx: *Ctx, next: screen_mod.Screen) void {
+        const frame = ReturnFrame{
+            .screen = ctx.screen,
+            .marquee_start_ns = ctx.marquee_start_ns,
+            .current_pos = ctx.current_pos,
+            .target_pos = ctx.target_pos,
+            .anim_t = ctx.anim_t,
+            .anim_start_pos = ctx.anim_start_pos,
+            .animating = ctx.animating,
+            .frame_deadline = ctx.frame_deadline,
+        };
+        ctx.return_stack.append(ctx.allocator, frame) catch {
+            var rejected = next;
+            rejected.deinitOwned(ctx.allocator);
+            return;
+        };
+        ctx.screen = next;
+        ctx.frame_deadline = screen_mod.getMonotonicNs();
     }
 
-    /// Applies navigation and launch side effects; refresh is inert.
+    /// Pops one saved screen and restores its complete launcher navigation state.
+    pub fn popScreen(ctx: *Ctx) void {
+        const frame = ctx.return_stack.pop() orelse return;
+        var discarded = ctx.screen;
+        ctx.screen = frame.screen;
+        ctx.marquee_start_ns = frame.marquee_start_ns;
+        ctx.current_pos = frame.current_pos;
+        ctx.target_pos = frame.target_pos;
+        ctx.anim_t = frame.anim_t;
+        ctx.anim_start_pos = frame.anim_start_pos;
+        ctx.animating = frame.animating;
+        ctx.frame_deadline = frame.frame_deadline;
+        discarded.deinitOwned(ctx.allocator);
+    }
+
+    /// Applies ownership-aware navigation, launch side effects, or an inert refresh.
     pub fn applyIntent(ctx: *Ctx, intent: ?Intent) void {
         if (intent) |i| switch (i) {
             .navigate => |s| {
+                var discarded = ctx.screen;
                 ctx.screen = s;
+                discarded.deinitOwned(ctx.allocator);
                 ctx.frame_deadline = screen_mod.getMonotonicNs();
             },
+            .push => |s| ctx.pushScreen(s),
+            .pop => ctx.popScreen(),
             .launch => launch_blk: {
                 osd.resetAnimState();
                 ctx.osd_last_read = tmpfs.readVolume();
                 ctx.brt_osd_last_read = tmpfs.readBrightness();
-                ctx.last_ss_idx = std.math.maxInt(usize);
 
                 if (ctx.recents_path.len == 0) break :launch_blk;
 
@@ -181,11 +226,13 @@ pub const Ctx = struct {
     }
 };
 
-/// Represents navigation, launch, or refresh handler output.
+/// Represents ownership-aware navigation, launch, or refresh handler output.
 pub const Intent = union(enum) {
     navigate: screen_mod.Screen,
+    push: screen_mod.Screen,
+    pop: void,
     launch: struct {
-        entry: *const browse_mod.RomEntry,
+        entry: ?*const browse_mod.RomEntry,
         autoload: bool,
     },
     refresh: void,
@@ -193,9 +240,9 @@ pub const Intent = union(enum) {
 
 const testing = @import("std").testing;
 
-fn testCtx(systems: []const argon_mod.System) Ctx {
+fn initTestCtx(allocator: std.mem.Allocator, systems: []const argon_mod.System, autosave_state_path: []const u8) Ctx {
     return Ctx.init(.{
-        .allocator = testing.allocator,
+        .allocator = allocator,
         .io = testing.io,
         .in_fd_int = 0,
         .systems = systems,
@@ -207,8 +254,13 @@ fn testCtx(systems: []const argon_mod.System) Ctx {
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .recents_path = "",
+        .autosave_state_path = autosave_state_path,
         .screen = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } },
     });
+}
+
+fn testCtx(systems: []const argon_mod.System) Ctx {
+    return initTestCtx(testing.allocator, systems, "");
 }
 
 fn testSystem() argon_mod.System {
@@ -224,6 +276,35 @@ fn testSystem() argon_mod.System {
         .core_options = &.{},
         .requires_bios = false,
     };
+}
+
+fn ownedRomList(allocator: std.mem.Allocator, system: *const argon_mod.System, name: []const u8, path: []const u8) ![]browse_mod.RomEntry {
+    const display_name = try allocator.dupe(u8, name);
+    errdefer allocator.free(display_name);
+    const file_path = try allocator.dupe(u8, path);
+    errdefer allocator.free(file_path);
+    const roms = try allocator.alloc(browse_mod.RomEntry, 1);
+    roms[0] = .{ .display_name = display_name, .file_path = file_path, .system = system, .is_bundle = false };
+    return roms;
+}
+
+fn ownedThemes(allocator: std.mem.Allocator) ![]toml.Theme {
+    const themes = try allocator.alloc(toml.Theme, 2);
+    errdefer allocator.free(themes);
+    themes[0] = .{
+        .name = try allocator.dupe(u8, "Dark"),
+        .background = 0xff101010,
+        .foreground = 0xffeeeeee,
+        .accent = 0xffe94560,
+    };
+    errdefer allocator.free(themes[0].name);
+    themes[1] = .{
+        .name = try allocator.dupe(u8, "Light"),
+        .background = 0xffeeeeee,
+        .foreground = 0xff101010,
+        .accent = 0xff0099cc,
+    };
+    return themes;
 }
 
 test "startLerp: sets anim fields and re-arms deadline" {
@@ -306,115 +387,296 @@ test "noteMarquee: stamps a non-zero monotonic timestamp" {
     try testing.expect(ctx.marquee_start_ns > 0);
 }
 
-test "restoreCaller: console_list restores state without any art reset" {
-    try testing.expect(!@hasField(Ctx, "art_cache"));
-    var ctx = testCtx(&.{});
+test "screen payloads keep caller snapshots only for Save States" {
+    const settings_state = @FieldType(screen_mod.Screen, "system_settings");
+    const theme_state = @FieldType(screen_mod.Screen, "theme_browser");
+
+    try testing.expect(!@hasField(settings_state, "caller"));
+    try testing.expect(!@hasField(theme_state, "caller"));
+    try testing.expect(@hasField(screen_mod.SaveState, "caller"));
+}
+
+test "Ctx init preserves the injected autosave state root" {
+    var ctx = initTestCtx(testing.allocator, &.{}, "/tmp/autosaves");
     defer ctx.deinit();
+
+    try testing.expectEqualStrings("/tmp/autosaves", ctx.autosave_state_path);
+}
+
+test "Ctx deinit releases its owned autosave identity" {
+    const allocator = testing.allocator;
+    var ctx = testCtx(&.{});
+    ctx.latest_autosave = .{
+        .system_tag = try allocator.dupe(u8, "GB"),
+        .rom_path = try allocator.dupe(u8, "/Roms/Game.gb"),
+    };
+
+    ctx.deinit();
+}
+
+test "push and pop restore nested payloads and every navigation field" {
     const allocator = testing.allocator;
     var system = testSystem();
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
 
-    var consoles = try allocator.alloc(browse_mod.ConsoleEntry, 1);
-    consoles[0] = .{
-        .display_name = try allocator.dupe(u8, "Game Boy"),
-        .system = &system,
-        .rom_path = try allocator.dupe(u8, "/Roms/GB (Game Boy)"),
-    };
-    defer browse_mod.freeConsoleList(allocator, consoles);
-
-    const caller = screen_mod.CallerSnapshot{
-        .screen = .console_list,
-        .consoles = consoles,
+    const roms = try ownedRomList(allocator, &system, "Sonic", "/Roms/Sonic.gb");
+    const root_roms = try ownedRomList(allocator, &system, "Root", "/Roms/Root.gb");
+    ctx.screen = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 4,
+        .console_scroll = 3,
+        .roms = roms,
+        .roms_owned = true,
         .selected = 2,
         .scroll = 1,
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = &.{},
-        .current_pos = 3.5,
-        .target_pos = 4.0,
-        .animating = true,
-        .is_recents = false,
-    };
-    ctx.screen = .{ .system_settings = .{ .selected = 0, .scroll = 0, .caller = caller } };
-    ctx.current_pos = 0.0;
-    ctx.target_pos = 0.0;
+        .is_recents = true,
+        .root_roms = root_roms,
+        .root_roms_owned = true,
+        .root_selected = 6,
+        .root_scroll = 5,
+    } };
+    ctx.marquee_start_ns = 11;
+    ctx.current_pos = 2.5;
+    ctx.target_pos = 7.5;
+    ctx.anim_t = 0.25;
+    ctx.anim_start_pos = 1.5;
+    ctx.animating = true;
+    ctx.frame_deadline = 99;
+
+    ctx.applyIntent(.{ .push = .{ .system_settings = .{ .selected = 3, .scroll = 2 } } });
+    try testing.expectEqual(@as(usize, 1), ctx.return_stack.items.len);
+    try testing.expect(ctx.return_stack.items[0].screen.rom_browse.roms.ptr == roms.ptr);
+    try testing.expect(ctx.return_stack.items[0].screen.rom_browse.root_roms.?.ptr == root_roms.ptr);
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expectEqual(@as(usize, 3), ctx.screen.system_settings.selected);
+    try testing.expectEqual(@as(usize, 2), ctx.screen.system_settings.scroll);
+
+    ctx.marquee_start_ns = 22;
+    ctx.current_pos = 4.5;
+    ctx.target_pos = 5.5;
+    ctx.anim_t = 0.75;
+    ctx.anim_start_pos = 3.5;
     ctx.animating = false;
+    ctx.frame_deadline = 199;
 
-    ctx.restoreCaller(caller);
+    const themes = try ownedThemes(allocator);
+    ctx.applyIntent(.{ .push = .{ .theme_browser = .{
+        .selected = 1,
+        .scroll = 1,
+        .themes = themes,
+        .themes_owned = true,
+        .load_result = .loaded,
+    } } });
+    try testing.expectEqual(@as(usize, 2), ctx.return_stack.items.len);
+    try testing.expectEqual(@as(usize, 1), ctx.screen.theme_browser.selected);
+    try testing.expectEqual(@as(usize, 1), ctx.screen.theme_browser.scroll);
+    try testing.expect(ctx.screen.theme_browser.themes.ptr == themes.ptr);
 
-    try testing.expect(ctx.screen == .console_list);
-    try testing.expectEqual(@as(usize, 2), ctx.screen.console_list.selected);
-    try testing.expectEqual(@as(usize, 1), ctx.screen.console_list.scroll);
-    try testing.expectEqual(@as(f32, 3.5), ctx.current_pos);
-    try testing.expectEqual(@as(f32, 4.0), ctx.target_pos);
+    ctx.marquee_start_ns = 33;
+    ctx.current_pos = 8.5;
+    ctx.target_pos = 9.5;
+    ctx.anim_t = 0.5;
+    ctx.anim_start_pos = 7.5;
+    ctx.animating = true;
+    ctx.frame_deadline = 299;
+    ctx.applyIntent(.pop);
+
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expectEqual(@as(usize, 3), ctx.screen.system_settings.selected);
+    try testing.expectEqual(@as(usize, 2), ctx.screen.system_settings.scroll);
+    try testing.expectEqual(@as(i64, 22), ctx.marquee_start_ns);
+    try testing.expectEqual(@as(f32, 4.5), ctx.current_pos);
+    try testing.expectEqual(@as(f32, 5.5), ctx.target_pos);
+    try testing.expectEqual(@as(f32, 0.75), ctx.anim_t);
+    try testing.expectEqual(@as(f32, 3.5), ctx.anim_start_pos);
+    try testing.expect(!ctx.animating);
+    try testing.expectEqual(@as(i64, 199), ctx.frame_deadline);
+
+    ctx.applyIntent(.pop);
+
+    try testing.expect(ctx.return_stack.items.len == 0);
+    try testing.expect(ctx.screen == .rom_browse);
+    try testing.expectEqual(@as(usize, 4), ctx.screen.rom_browse.console_selected);
+    try testing.expectEqual(@as(usize, 3), ctx.screen.rom_browse.console_scroll);
+    try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.selected);
+    try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.scroll);
+    try testing.expect(ctx.screen.rom_browse.is_recents);
+    try testing.expect(ctx.screen.rom_browse.roms.ptr == roms.ptr);
+    try testing.expect(ctx.screen.rom_browse.root_roms.?.ptr == root_roms.ptr);
+    try testing.expectEqual(@as(usize, 6), ctx.screen.rom_browse.root_selected);
+    try testing.expectEqual(@as(usize, 5), ctx.screen.rom_browse.root_scroll);
+    try testing.expectEqual(@as(i64, 11), ctx.marquee_start_ns);
+    try testing.expectEqual(@as(f32, 2.5), ctx.current_pos);
+    try testing.expectEqual(@as(f32, 7.5), ctx.target_pos);
+    try testing.expectEqual(@as(f32, 0.25), ctx.anim_t);
+    try testing.expectEqual(@as(f32, 1.5), ctx.anim_start_pos);
     try testing.expect(ctx.animating);
-
-    try testing.expectEqual(@as(usize, 1), ctx.screen.console_list.consoles.len);
+    try testing.expectEqual(@as(i64, 99), ctx.frame_deadline);
 }
 
-test "restoreCaller: console_list with empty consoles still restores" {
-    var ctx = testCtx(&.{});
-    defer ctx.deinit();
-
-    const caller = screen_mod.CallerSnapshot{
-        .screen = .console_list,
-        .consoles = &.{},
-        .selected = 0,
-        .scroll = 0,
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = &.{},
-        .current_pos = 0.0,
-        .target_pos = 0.0,
-        .animating = false,
-        .is_recents = false,
-    };
-    ctx.screen = .{ .system_settings = .{ .selected = 0, .scroll = 0, .caller = caller } };
-
-    ctx.restoreCaller(caller);
-
-    try testing.expect(ctx.screen == .console_list);
-    try testing.expectEqual(@as(usize, 0), ctx.screen.console_list.consoles.len);
-}
-
-test "restoreCaller: rom_browse restores state with no art state to touch" {
-    var ctx = testCtx(&.{});
-    defer ctx.deinit();
+test "pop restores a borrowed Save States caller and frees only its slots" {
     const allocator = testing.allocator;
     var system = testSystem();
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
 
-    var roms = try allocator.alloc(browse_mod.RomEntry, 1);
-    roms[0] = .{
-        .display_name = try allocator.dupe(u8, "Sonic"),
-        .file_path = try allocator.dupe(u8, "/Roms/GB (Game Boy)/Sonic.gb"),
-        .system = &system,
-        .is_bundle = false,
-    };
-    defer browse_mod.freeRomList(allocator, roms);
-
+    const roms = try ownedRomList(allocator, &system, "Metroid", "/Roms/Metroid.gb");
+    ctx.screen = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 2,
+        .console_scroll = 1,
+        .roms = roms,
+        .roms_owned = true,
+        .selected = 3,
+        .scroll = 2,
+        .is_recents = false,
+    } };
+    ctx.current_pos = 3.25;
+    ctx.target_pos = 4.25;
+    ctx.animating = true;
     const caller = screen_mod.CallerSnapshot{
         .screen = .rom_browse,
         .consoles = &.{},
-        .selected = 1,
-        .scroll = 0,
-        .console_selected = 0,
-        .console_scroll = 0,
+        .selected = 3,
+        .scroll = 2,
+        .console_selected = 2,
+        .console_scroll = 1,
         .roms = roms,
-        .current_pos = 1.0,
-        .target_pos = 1.0,
+        .current_pos = 3.25,
+        .target_pos = 4.25,
         .animating = true,
-        .is_recents = false,
     };
-    ctx.screen = .{ .system_settings = .{ .selected = 0, .scroll = 0, .caller = caller } };
+    const slots = try allocator.alloc(screen_mod.SlotEntry, 2);
+    slots[0] = .{ .slot_number = 0, .is_occupied = true, .is_restore = true };
+    slots[1] = .{ .slot_number = 1, .is_occupied = false };
 
-    ctx.restoreCaller(caller);
+    ctx.applyIntent(.{ .push = .{ .save_browser = .{
+        .caller = caller,
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = slots,
+    } } });
+    ctx.screen.save_browser.selected_slot = 1;
+    ctx.screen.save_browser.scroll = 1;
+    ctx.applyIntent(.pop);
 
     try testing.expect(ctx.screen == .rom_browse);
-    try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.selected);
-    try testing.expectEqual(@as(f32, 1.0), ctx.current_pos);
-    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+    try testing.expectEqual(@as(usize, 3), ctx.screen.rom_browse.selected);
+    try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.scroll);
+    try testing.expect(ctx.screen.rom_browse.roms.ptr == roms.ptr);
+    try testing.expectEqual(@as(f32, 3.25), ctx.current_pos);
+    try testing.expectEqual(@as(f32, 4.25), ctx.target_pos);
     try testing.expect(ctx.animating);
+}
 
-    try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.roms.len);
+test "navigate discards owned payloads without freeing borrowed boot lists" {
+    const allocator = testing.allocator;
+    var system = testSystem();
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+
+    const owned_roms = try ownedRomList(allocator, &system, "Owned", "/Roms/Owned.gb");
+    ctx.screen = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = owned_roms,
+        .roms_owned = true,
+        .selected = 0,
+        .scroll = 0,
+    } };
+    const themes = try ownedThemes(allocator);
+    ctx.applyIntent(.{ .navigate = .{ .theme_browser = .{
+        .selected = 0,
+        .scroll = 0,
+        .themes = themes,
+        .themes_owned = true,
+        .load_result = .loaded,
+    } } });
+    try testing.expect(ctx.screen == .theme_browser);
+
+    const boot_roms = try ownedRomList(allocator, &system, "Boot", "/Roms/Boot.gb");
+    ctx.applyIntent(.{ .navigate = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = boot_roms,
+        .roms_owned = false,
+        .selected = 0,
+        .scroll = 0,
+    } } });
+    try testing.expect(ctx.screen.rom_browse.roms.ptr == boot_roms.ptr);
+    browse_mod.freeRomList(allocator, boot_roms);
+}
+
+test "push failure deinitializes the rejected owned screen" {
+    var failing_state = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
+    const failing_allocator = failing_state.allocator();
+    var ctx = initTestCtx(failing_allocator, &.{}, "");
+    defer ctx.deinit();
+
+    const themes = try ownedThemes(testing.allocator);
+    ctx.pushScreen(.{ .theme_browser = .{
+        .selected = 0,
+        .scroll = 0,
+        .themes = themes,
+        .themes_owned = true,
+        .load_result = .loaded,
+    } });
+
+    try testing.expect(ctx.screen == .console_list);
+    try testing.expectEqual(@as(usize, 0), ctx.return_stack.items.len);
+}
+
+test "empty pop leaves the active screen and navigation state unchanged" {
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.marquee_start_ns = 44;
+    ctx.current_pos = 1.25;
+    ctx.target_pos = 2.25;
+    ctx.anim_t = 0.5;
+    ctx.anim_start_pos = 0.75;
+    ctx.animating = true;
+    ctx.frame_deadline = 404;
+
+    ctx.applyIntent(.pop);
+
+    try testing.expect(ctx.screen == .console_list);
+    try testing.expectEqual(@as(i64, 44), ctx.marquee_start_ns);
+    try testing.expectEqual(@as(f32, 1.25), ctx.current_pos);
+    try testing.expectEqual(@as(f32, 2.25), ctx.target_pos);
+    try testing.expectEqual(@as(f32, 0.5), ctx.anim_t);
+    try testing.expectEqual(@as(f32, 0.75), ctx.anim_start_pos);
+    try testing.expect(ctx.animating);
+    try testing.expectEqual(@as(i64, 404), ctx.frame_deadline);
+}
+
+test "deinit releases active and stacked owned screens" {
+    const allocator = testing.allocator;
+    var system = testSystem();
+    var ctx = testCtx(&.{});
+    errdefer ctx.deinit();
+
+    ctx.screen = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = try ownedRomList(allocator, &system, "Active", "/Roms/Active.gb"),
+        .roms_owned = true,
+        .selected = 0,
+        .scroll = 0,
+    } };
+    const themes = try ownedThemes(allocator);
+    ctx.pushScreen(.{ .theme_browser = .{
+        .selected = 0,
+        .scroll = 0,
+        .themes = themes,
+        .themes_owned = true,
+        .load_result = .loaded,
+    } });
+
+    ctx.deinit();
 }
 
 test "applyIntent: navigate swaps screen and re-arms deadline" {
@@ -432,7 +694,7 @@ test "applyIntent: navigate swaps screen and re-arms deadline" {
     try testing.expect(ctx.frame_deadline >= 1000);
 }
 
-test "applyIntent: launch re-arms OSD, tmpfs reads, and ss index" {
+test "applyIntent: launch re-arms OSD and tmpfs reads without resetting screenshot index" {
     var ctx = testCtx(&.{});
     defer ctx.deinit();
 
@@ -449,7 +711,7 @@ test "applyIntent: launch re-arms OSD, tmpfs reads, and ss index" {
     ctx.brt_osd_last_read = 42;
     ctx.last_ss_idx = 7;
 
-    ctx.applyIntent(.{ .launch = .{ .entry = undefined, .autoload = true } });
+    ctx.applyIntent(.{ .launch = .{ .entry = null, .autoload = true } });
 
     try testing.expectEqual(osd.OsdType.none, osd.active_osd);
     try testing.expectEqual(osd.OsdAnimState.idle, osd.anim_state);
@@ -461,7 +723,7 @@ test "applyIntent: launch re-arms OSD, tmpfs reads, and ss index" {
 
     try testing.expectEqual(tmpfs.readVolume(), ctx.osd_last_read);
     try testing.expectEqual(tmpfs.readBrightness(), ctx.brt_osd_last_read);
-    try testing.expectEqual(std.math.maxInt(usize), ctx.last_ss_idx);
+    try testing.expectEqual(@as(usize, 7), ctx.last_ss_idx);
 }
 
 test "applyIntent: refresh is a no-op" {
@@ -484,31 +746,6 @@ test "applyIntent: null intent is a no-op" {
 
     try testing.expect(ctx.screen == .console_list);
     try testing.expectEqual(@as(i64, 1000), ctx.frame_deadline);
-}
-
-test "restoreCaller: rom_browse forwards is_recents" {
-    var ctx = testCtx(&.{});
-    defer ctx.deinit();
-
-    const caller = screen_mod.CallerSnapshot{
-        .screen = .rom_browse,
-        .consoles = &.{},
-        .selected = 0,
-        .scroll = 0,
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = &.{},
-        .current_pos = 0.0,
-        .target_pos = 0.0,
-        .animating = false,
-        .is_recents = true,
-    };
-    ctx.screen = .{ .system_settings = .{ .selected = 0, .scroll = 0, .caller = caller } };
-
-    ctx.restoreCaller(caller);
-
-    try testing.expect(ctx.screen == .rom_browse);
-    try testing.expect(ctx.screen.rom_browse.is_recents);
 }
 
 test "applyIntent: launch refreshes recents_roms from fixture" {
