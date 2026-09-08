@@ -1239,6 +1239,32 @@ fn compositeSettingsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, sa
     video_osd.compositeSettingsCard(buf, &osd.settings_card_tile, active, animated_y, osd_state.osd_clear_frames, x_offset, y_offset, safe_w, safe_h);
 }
 
+test "settings caller clears the widened right edge" {
+    const old_active_osd = osd.active_osd;
+    const old_clear_frames = osd_state.osd_clear_frames;
+    defer {
+        osd.active_osd = old_active_osd;
+        osd_state.osd_clear_frames = old_clear_frames;
+    }
+
+    osd.active_osd = .none;
+    osd_state.osd_clear_frames = 1;
+
+    var frame: [buf_size]u8 = undefined;
+    @memset(&frame, 0x7f);
+
+    const logical_x = SETTINGS_CARD_X_LOGICAL + osd.SETTINGS_CARD_W - 4;
+    const logical_y = osd.SETTINGS_CARD_Y_FINAL + osd.SETTINGS_CARD_H / 2;
+    const pixel_x = device.config.screen_width - 1 - logical_x;
+    const pixel_y = device.config.screen_height - 1 - logical_y;
+    const pixel_index = (@as(usize, pixel_y) * device.config.screen_width + pixel_x) * 4;
+    const expected = [_]u8{ 0x00, 0x00, 0x00, 0xff };
+
+    compositeSettingsCardOsd(&frame, 0, 0, 0, 0);
+
+    try std.testing.expectEqualSlices(u8, &expected, frame[pixel_index..][0..4]);
+}
+
 
 
 
