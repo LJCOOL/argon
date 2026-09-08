@@ -63,7 +63,8 @@ inline fn rgb565ToBgra(px16: u16) u32 {
 var idle_warning_active: bool = false;
 
 const CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.CARD_W) / 2;
-const SETTINGS_CARD_X_LOGICAL: u32 = CARD_X_LOGICAL;
+const HINTS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.HINTS_CARD_TILE_W) / 2;
+const SETTINGS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.SETTINGS_CARD_TILE_W) / 2;
 const CARD_Y_LOGICAL: u32 = device.config.screen_height - osd.CARD_MARGIN_BOTTOM - osd.CARD_H;
 
 const FF_BADGE_X: u32 = 664;
@@ -840,9 +841,9 @@ fn compositeHintsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_
             osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .hints, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
         const animated_y = osd.getAnimatedHintsCardY(osd.anim_t, osd.anim_state != .dismissing);
-        compositeCardTileBgra(buf, &osd.hints_card_tile, osd.HINTS_CARD_TILE_W, osd.HINTS_CARD_TILE_H, CARD_X_LOGICAL, animated_y);
+        compositeCardTileBgra(buf, &osd.hints_card_tile, osd.HINTS_CARD_TILE_W, osd.HINTS_CARD_TILE_H, HINTS_CARD_X_LOGICAL, animated_y);
     } else {
-        clearCardRegion(buf, x_offset, y_offset, safe_w, safe_h, CARD_X_LOGICAL, osd.CARD_W, osd.HINTS_CARD_Y_FINAL, osd.HINTS_CARD_H);
+        clearCardRegion(buf, x_offset, y_offset, safe_w, safe_h, HINTS_CARD_X_LOGICAL, osd.HINTS_CARD_TILE_W, osd.HINTS_CARD_Y_FINAL, osd.HINTS_CARD_H);
     }
 }
 
@@ -852,9 +853,9 @@ fn compositeSettingsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, sa
             osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .settings, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
         const animated_y = osd.getAnimatedSettingsCardY(osd.anim_t, osd.anim_state != .dismissing);
-        compositeCardTileBgra(buf, &osd.settings_card_tile, osd.SETTINGS_CARD_TILE_W, osd.SETTINGS_CARD_TILE_H, CARD_X_LOGICAL, animated_y);
+        compositeCardTileBgra(buf, &osd.settings_card_tile, osd.SETTINGS_CARD_TILE_W, osd.SETTINGS_CARD_TILE_H, SETTINGS_CARD_X_LOGICAL, animated_y);
     } else {
-        clearCardRegion(buf, x_offset, y_offset, safe_w, safe_h, CARD_X_LOGICAL, osd.CARD_W, osd.SETTINGS_CARD_Y_FINAL, osd.SETTINGS_CARD_H);
+        clearCardRegion(buf, x_offset, y_offset, safe_w, safe_h, SETTINGS_CARD_X_LOGICAL, osd.SETTINGS_CARD_TILE_W, osd.SETTINGS_CARD_Y_FINAL, osd.SETTINGS_CARD_H);
     }
 }
 
