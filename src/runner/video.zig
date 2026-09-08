@@ -42,6 +42,7 @@ const ff = @import("ff.zig");
 const video_state = @import("video_state.zig");
 const display_effect = @import("display_effect");
 const scale_mod = @import("scale.zig");
+const scale_xrgb = @import("scale_xrgb");
 const video_osd = @import("video_osd.zig");
 const transition = @import("transition.zig");
 
@@ -135,40 +136,6 @@ inline fn rgb565ToBgra(px16: u16) u32 {
     const g: u32 = (g6 << 2) | (g6 >> 4);
     const b: u32 = (b5 << 3) | (b5 >> 2);
     return b | (g << 8) | (r << 16) | (@as(u32, 0xFF) << 24);
-}
-
-inline fn writeEffectedXrgbPixel(
-    dst: [*]u8,
-    dst_idx: usize,
-    src: [*]const u8,
-    src_idx: usize,
-    effect: display_effect.DisplayEffect,
-    effect_source_index: u32,
-) void {
-    var b = src[src_idx + 0];
-    var g = src[src_idx + 1];
-    var r = src[src_idx + 2];
-    if (effect != .off and display_effect.sourceBandDimmed(effect_source_index)) {
-        b = display_effect.attenuateChannel(effect, b);
-        g = display_effect.attenuateChannel(effect, g);
-        r = display_effect.attenuateChannel(effect, r);
-    }
-    dst[dst_idx + 0] = b;
-    dst[dst_idx + 1] = g;
-    dst[dst_idx + 2] = r;
-    dst[dst_idx + 3] = 0xFF;
-}
-
-test "XRGB effect helper attenuates dimmed source bands" {
-    var src = [_]u8{ 100, 80, 60, 0x12 };
-    var dst = [_]u8{0} ** 4;
-
-    writeEffectedXrgbPixel(&dst, 0, &src, 0, .lcd, 1);
-
-    try std.testing.expectEqual(@as(u8, 87), dst[0]);
-    try std.testing.expectEqual(@as(u8, 70), dst[1]);
-    try std.testing.expectEqual(@as(u8, 52), dst[2]);
-    try std.testing.expectEqual(@as(u8, 0xFF), dst[3]);
 }
 
 
@@ -828,46 +795,24 @@ pub fn videoRefreshCallback(
                 scale_frames += 1;
             }
             if (scale_state.scale_ready) {
-
-
-
-
-            var dst_row: u32 = safe_h;
-            while (dst_row > 0) {
-                dst_row -= 1;
-                const src_row = scale_state.row_lut[dst_row];
-                const py: u32 = (device.config.screen_height - 1) - (y_offset + dst_row);
-                const row_base: usize = @as(usize, py) * device.config.screen_width * 4;
-                const src_row_base: usize = @as(usize, src_row) * pitch;
-                if (video_state.effect.active == .off) {
-                    var dst_col: u32 = safe_w;
-                    while (dst_col > 0) {
-                        dst_col -= 1;
-                        const src_col = scale_state.col_lut[dst_col];
-                        const src_off = src_row_base + src_col * 4;
-                        const b = src_ptr[src_off + 0];
-                        const g = src_ptr[src_off + 1];
-                        const r = src_ptr[src_off + 2];
-                        const px: u32 = (device.config.screen_width - 1) - (x_offset + dst_col);
-                        const dst_idx = row_base + @as(usize, px) * 4;
-                        dst_buf[dst_idx + 0] = b;
-                        dst_buf[dst_idx + 1] = g;
-                        dst_buf[dst_idx + 2] = r;
-                        dst_buf[dst_idx + 3] = 0xFF;
-                    }
-                } else {
-                    var dst_col: u32 = safe_w;
-                    while (dst_col > 0) {
-                        dst_col -= 1;
-                        const src_col = scale_state.col_lut[dst_col];
-                        const src_off = src_row_base + src_col * 4;
-                        const px: u32 = (device.config.screen_width - 1) - (x_offset + dst_col);
-                        const dst_idx = row_base + @as(usize, px) * 4;
-                        const effect_source_index = if (video_state.effect.active == .lcd) src_col else src_row;
-                        writeEffectedXrgbPixel(dst_buf, dst_idx, src_ptr, src_off, video_state.effect.active, effect_source_index);
-                    }
-                }
-            }
+                scale_xrgb.scaleXrgb8888(
+                    src_ptr[0 .. pitch * @as(usize, h)],
+                    pitch,
+                    framebuffer.pixel_bufs[back][0..],
+                    .{
+                        .frame_width = device.config.screen_width,
+                        .frame_height = device.config.screen_height,
+                        .source_width = w,
+                        .source_height = h,
+                        .draw_width = safe_w,
+                        .draw_height = safe_h,
+                        .x_offset = x_offset,
+                        .y_offset = y_offset,
+                        .col_lut = scale_state.col_lut[0..],
+                        .row_lut = scale_state.row_lut[0..],
+                        .effect = video_state.effect.active,
+                    },
+                );
             } else {
 
 
@@ -1321,45 +1266,25 @@ pub fn compositeAndSubmitSettingsFrame() void {
 
         @memset(composite_buf[0..buf_size], 0);
         if (osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0 and scale_state.scale_ready) {
-            const src: [*]const u8 = &osd_state.raw_core_buf;
-            const dst: [*]u8 = composite_buf;
             const src_pitch: usize = osd_state.raw_core_w * 4;
-            var dst_row: u32 = scale_state.scale_draw_h;
-            while (dst_row > 0) {
-                dst_row -= 1;
-                const src_row = @min(scale_state.row_lut[dst_row], osd_state.raw_core_h - 1);
-                const py: u32 = (device.config.screen_height - 1) - (scale_state.scale_y_off + dst_row);
-                const row_base: usize = @as(usize, py) * device.config.screen_width * 4;
-                const src_row_base: usize = @as(usize, src_row) * src_pitch;
-                if (video_state.effect.active == .off) {
-                    var dst_col: u32 = scale_state.scale_draw_w;
-                    while (dst_col > 0) {
-                        dst_col -= 1;
-                        const src_col = @min(scale_state.col_lut[dst_col], osd_state.raw_core_w - 1);
-                        const src_off = src_row_base + @as(usize, src_col) * 4;
-                        const b = src[src_off + 0];
-                        const g = src[src_off + 1];
-                        const r = src[src_off + 2];
-                        const px: u32 = (device.config.screen_width - 1) - (scale_state.scale_x_off + dst_col);
-                        const dst_idx = row_base + @as(usize, px) * 4;
-                        dst[dst_idx + 0] = b;
-                        dst[dst_idx + 1] = g;
-                        dst[dst_idx + 2] = r;
-                        dst[dst_idx + 3] = 0xFF;
-                    }
-                } else {
-                    var dst_col: u32 = scale_state.scale_draw_w;
-                    while (dst_col > 0) {
-                        dst_col -= 1;
-                        const src_col = @min(scale_state.col_lut[dst_col], osd_state.raw_core_w - 1);
-                        const src_off = src_row_base + @as(usize, src_col) * 4;
-                        const px: u32 = (device.config.screen_width - 1) - (scale_state.scale_x_off + dst_col);
-                        const dst_idx = row_base + @as(usize, px) * 4;
-                        const effect_source_index = if (video_state.effect.active == .lcd) src_col else src_row;
-                        writeEffectedXrgbPixel(dst, dst_idx, src, src_off, video_state.effect.active, effect_source_index);
-                    }
-                }
-            }
+            scale_xrgb.scaleXrgb8888(
+                osd_state.raw_core_buf[0 .. @as(usize, osd_state.raw_core_w) * @as(usize, osd_state.raw_core_h) * 4],
+                src_pitch,
+                composite_buf[0..],
+                .{
+                    .frame_width = device.config.screen_width,
+                    .frame_height = device.config.screen_height,
+                    .source_width = osd_state.raw_core_w,
+                    .source_height = osd_state.raw_core_h,
+                    .draw_width = scale_state.scale_draw_w,
+                    .draw_height = scale_state.scale_draw_h,
+                    .x_offset = scale_state.scale_x_off,
+                    .y_offset = scale_state.scale_y_off,
+                    .col_lut = scale_state.col_lut[0..],
+                    .row_lut = scale_state.row_lut[0..],
+                    .effect = video_state.effect.active,
+                },
+            );
         }
 
 
