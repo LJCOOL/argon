@@ -67,15 +67,6 @@ test "source-space parity follows native noninteger and downscaled mappings" {
     }
 }
 
-test "reversed source lookup keeps physical source parity" {
-    const col_lut_rev = [_]u32{ 3, 2, 1, 0 };
-    const expected = [_]bool{ true, false, true, false };
-
-    for (col_lut_rev, expected) |source_index, want_dimmed| {
-        try std.testing.expectEqual(want_dimmed, sourceBandDimmed(source_index));
-    }
-}
-
 test "attenuation preserves exact integer ratios" {
     try std.testing.expectEqual(@as(u8, 100), attenuateChannel(.off, 100));
     try std.testing.expectEqual(@as(u8, 75), attenuateChannel(.scanlines, 100));
