@@ -875,6 +875,8 @@ pub fn build(b: *std.Build) void {
     const autosave_tests = b.addTest(.{ .root_module = host_autosave_mod });
     const run_autosave_tests = b.addRunArtifact(autosave_tests);
     run_autosave_tests.step.name = "run autosave_tests";
+    const autosave_tests_step = b.step("autosave-tests", "Run latest autosave host tests");
+    autosave_tests_step.dependOn(&run_autosave_tests.step);
     test_step.dependOn(&run_autosave_tests.step);
 
     const host_console_settings_mod = b.createModule(.{

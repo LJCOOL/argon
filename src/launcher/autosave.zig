@@ -47,6 +47,10 @@ fn validField(value: []const u8) bool {
     return value.len > 0 and !containsNul(value) and std.mem.indexOfScalar(u8, value, '\n') == null;
 }
 
+fn validCanonicalRomPath(value: []const u8) bool {
+    return validField(value) and std.fs.path.isAbsolute(value);
+}
+
 /// Parses exactly two newline-terminated fields and canonicalizes known tags.
 pub fn parseRecord(
     content: []const u8,
@@ -65,7 +69,7 @@ pub fn parseRecord(
 
     const raw_tag = content[0..first_nl];
     const raw_rom = content[rom_start..second_nl];
-    if (!validField(raw_tag) or !validField(raw_rom)) return null;
+    if (!validField(raw_tag) or !validCanonicalRomPath(raw_rom)) return null;
     if (raw_tag.len > tag_buf.len or raw_rom.len > rom_buf.len) return null;
 
     const system = for (systems) |*candidate| {
@@ -107,6 +111,7 @@ pub fn readOwned(
     var tag_buf: [MAX_TAG_BYTES]u8 = undefined;
     var rom_buf: [MAX_ROM_BYTES]u8 = undefined;
     const parsed = parseRecord(content_buf[0..n], systems, &tag_buf, &rom_buf) orelse return null;
+    if (!validCanonicalRomPath(parsed.rom_path)) return null;
     if (!isResumableAt(io, savestates_path, parsed)) return null;
 
     const owned_tag = try allocator.dupe(u8, parsed.system_tag);
@@ -118,7 +123,7 @@ pub fn readOwned(
 /// Atomically replaces a latest-autosave record at an absolute path.
 pub fn writeRecord(io: std.Io, record_path: []const u8, identity: Identity) bool {
     if (!std.fs.path.isAbsolute(record_path) or containsNul(record_path)) return false;
-    if (!validField(identity.system_tag) or !validField(identity.rom_path)) return false;
+    if (!validField(identity.system_tag) or !validCanonicalRomPath(identity.rom_path)) return false;
     if (identity.system_tag.len > MAX_TAG_BYTES or identity.rom_path.len > MAX_ROM_BYTES) return false;
 
     var temp_path_buf: [std.fs.max_path_bytes + TEMP_SUFFIX.len]u8 = undefined;
@@ -155,7 +160,7 @@ pub fn isResumable(io: std.Io, identity: Identity) bool {
 
 /// Checks ROM and automatic state existence under an injected savestate root.
 pub fn isResumableAt(io: std.Io, savestates_path: []const u8, identity: Identity) bool {
-    if (!validField(identity.system_tag) or !validField(identity.rom_path)) return false;
+    if (!validField(identity.system_tag) or !validCanonicalRomPath(identity.rom_path)) return false;
     if (!pathExists(io, identity.rom_path)) return false;
 
     var path_buf: [PATH_BUF_BYTES]u8 = undefined;
@@ -165,12 +170,14 @@ pub fn isResumableAt(io: std.Io, savestates_path: []const u8, identity: Identity
 
 /// Formats the automatic savestate path for an identity.
 pub fn statePath(path_buf: []u8, savestates_path: []const u8, identity: Identity) ?[:0]const u8 {
+    if (!validCanonicalRomPath(identity.rom_path)) return null;
     const stem = screenshot.romStem(std.fs.path.basename(identity.rom_path));
     return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}.auto", .{ savestates_path, identity.system_tag, stem }) catch null;
 }
 
 /// Formats the automatic screenshot path for an identity.
 pub fn screenshotPath(path_buf: []u8, savestates_path: []const u8, identity: Identity) ?[:0]const u8 {
+    if (!validCanonicalRomPath(identity.rom_path)) return null;
     const stem = screenshot.romStem(std.fs.path.basename(identity.rom_path));
     return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}.screenshot.raw", .{ savestates_path, identity.system_tag, stem }) catch null;
 }
@@ -210,6 +217,57 @@ test "autosave: parseRecord canonicalizes a known system tag" {
     const identity = parseRecord("gb\n/mnt/SDCARD/Roms/Metroid.gb\n", &systems, &tag_buf, &rom_buf) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("GB", identity.system_tag);
     try std.testing.expectEqualStrings("/mnt/SDCARD/Roms/Metroid.gb", identity.rom_path);
+}
+
+test "autosave: parseRecord rejects relative ROM paths" {
+    const systems = [_]argon_mod.System{testSystem()};
+    var tag_buf: [16]u8 = undefined;
+    var rom_buf: [128]u8 = undefined;
+
+    try std.testing.expect(parseRecord("GB\nRoms/Metroid.gb\n", &systems, &tag_buf, &rom_buf) == null);
+}
+
+test "autosave: writeRecord rejects relative ROM paths" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = try tmpRoot(&tmp, &root_buf);
+    var record_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const record_path = try std.fmt.bufPrint(&record_buf, "{s}/last_autosave", .{root});
+
+    try std.testing.expect(!writeRecord(std.testing.io, record_path, .{
+        .system_tag = "GB",
+        .rom_path = "Roms/Metroid.gb",
+    }));
+}
+
+test "autosave: readOwned ignores relative ROM records" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
+        .sub_path = "last_autosave",
+        .data = "GB\nRoms/Metroid.gb\n",
+    });
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = try tmpRoot(&tmp, &root_buf);
+    var record_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const record_path = try std.fmt.bufPrint(&record_buf, "{s}/last_autosave", .{root});
+    const systems = [_]argon_mod.System{testSystem()};
+
+    try std.testing.expect((try readOwned(std.testing.allocator, std.testing.io, record_path, root, &systems)) == null);
+}
+
+test "autosave: direct persistence checks reject relative ROM paths" {
+    const identity = Identity{ .system_tag = "GB", .rom_path = "Roms/Metroid.gb" };
+    try std.testing.expect(!isResumableAt(std.testing.io, "/tmp/savestates", identity));
+
+    var state_buf: [256]u8 = undefined;
+    var screenshot_buf: [256]u8 = undefined;
+    try std.testing.expect(statePath(&state_buf, "/tmp/savestates", identity) == null);
+    try std.testing.expect(screenshotPath(&screenshot_buf, "/tmp/savestates", identity) == null);
 }
 
 test "autosave: record round trip returns an owned validated identity" {
