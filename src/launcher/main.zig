@@ -1134,6 +1134,11 @@ pub fn main(init: std.process.Init) !void {
         const frame_start_ns = screen_mod.getMonotonicNs();
 
         if (fast.settle(frame_start_ns)) {
+            switch (ctx.screen) {
+                .rom_browse => |state| ctx.settleTo(state.selected),
+                .save_browser => |state| ctx.settleTo(state.selected_slot),
+                else => {},
+            }
             art_settle_grace = true;
             ctx.bg_pixels = null;
             ctx.last_ss_idx = std.math.maxInt(usize);

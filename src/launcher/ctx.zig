@@ -117,6 +117,16 @@ pub const Ctx = struct {
         }
     }
 
+    /// Aligns interpolation state with a settled selection.
+    pub fn settleTo(ctx: *Ctx, target_idx: usize) void {
+        const target: f32 = @floatFromInt(target_idx);
+        ctx.current_pos = target;
+        ctx.target_pos = target;
+        ctx.anim_start_pos = target;
+        ctx.anim_t = 1.0;
+        ctx.animating = false;
+    }
+
     /// Resets marquee timing using the monotonic clock.
     pub fn noteMarquee(ctx: *Ctx) void {
         ctx.marquee_start_ns = screen_mod.getMonotonicNs();
@@ -275,6 +285,25 @@ test "snapTo: mid-animation press jumps to target without re-arming deadline" {
     try testing.expectEqual(@as(f32, 1.0), ctx.anim_t);
     try testing.expect(!ctx.animating);
     try testing.expectEqual(@as(i64, 1000), ctx.frame_deadline);
+}
+
+test "settleTo: aligns active lerp with the selected item" {
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+
+    ctx.current_pos = 0.6;
+    ctx.target_pos = 1.0;
+    ctx.anim_start_pos = 0.0;
+    ctx.anim_t = 0.5;
+    ctx.animating = true;
+
+    ctx.settleTo(1);
+
+    try testing.expectEqual(@as(f32, 1.0), ctx.current_pos);
+    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+    try testing.expectEqual(@as(f32, 1.0), ctx.anim_start_pos);
+    try testing.expectEqual(@as(f32, 1.0), ctx.anim_t);
+    try testing.expect(!ctx.animating);
 }
 
 test "snapTo: idle press delegates to startLerp" {
