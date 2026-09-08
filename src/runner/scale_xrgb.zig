@@ -41,7 +41,7 @@ pub fn scaleXrgb8888(
 
     switch (request.effect) {
         .off => scaleUnmodified(source, source_pitch, destination, request),
-        .lcd, .scanlines => scaleWithEffect(source, source_pitch, destination, request),
+        .scanlines => scaleWithEffect(source, source_pitch, destination, request),
     }
 }
 
@@ -89,11 +89,7 @@ fn scaleWithEffect(
             const source_index = source_row_base + @as(usize, source_col) * 4;
             const physical_x = request.frame_width - 1 - (request.x_offset + dst_col);
             const destination_index = destination_row_base + @as(usize, physical_x) * 4;
-            const dimmed = if (request.effect == .lcd)
-                display_effect.sourceBandDimmed(source_col)
-            else
-                dimmed_row;
-            writeEffectedPixel(destination, destination_index, source, source_index, request.effect, dimmed);
+            writeEffectedPixel(destination, destination_index, source, source_index, request.effect, dimmed_row);
         }
     }
 }

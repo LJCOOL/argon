@@ -20,9 +20,13 @@ const source = [_]u16{
     0x2222, 0x4444, 0x6666, 0x8888, 0xAAAA, 0xCCCC, 0xAAAA, 0x5555,
 };
 
+const effect_off: u32 = @intCast(c_neon.SCALE_EFFECT_OFF);
+const effect_scanlines: u32 = @intCast(c_neon.SCALE_EFFECT_SCANLINES);
+
 /// Compares every supported effect mode against the scalar reference.
 pub fn main() !void {
-    const modes = [_]u32{ 0, 1, 2, 99 };
+    if (effect_off != 0 or effect_scanlines != 1) return error.InvalidEffectAbi;
+    const modes = [_]u32{ effect_off, effect_scanlines };
     var expected = [_]u32{0} ** (frame_width * frame_height);
     var actual = [_]u32{0} ** (frame_width * frame_height);
 
@@ -64,9 +68,7 @@ fn referenceScale(source_pixels: []const u16, destination: []u32, effect_mode: u
             const source_col = column_lut_rev[dst_col];
             const source_pixel = source_pixels[@as(usize, source_row) * source_stride + source_col];
             var pixel = rgb565ToBgra(source_pixel);
-            if (effect_mode == 1 and (source_col & 1) != 0) {
-                pixel = attenuateRgb(pixel, 7, 8);
-            } else if (effect_mode == 2 and (source_row & 1) != 0) {
+            if (effect_mode == effect_scanlines and (source_row & 1) != 0) {
                 pixel = attenuateRgb(pixel, 3, 4);
             }
             const physical_x = destination_column + dst_col;

@@ -157,7 +157,7 @@ test "reset clears selected display effect without phase state" {
         osd_state.raw_display_effect = old_raw_effect;
     }
 
-    effect.active = .lcd;
+    effect.active = .scanlines;
     osd_state.raw_display_effect = .scanlines;
 
     resetState();
