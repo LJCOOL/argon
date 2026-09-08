@@ -29,6 +29,8 @@ pub const Frame = struct {
     ss_caller_tag: []const u8,
     ss_caller_stem: []const u8,
     fast_mode: bool,
+    /// Allows placeholders during post-scroll artwork loading.
+    art_settle_grace: bool,
     art_identity: art_worker.ArtIdentity,
     ss_identity: screenshot_cache_mod.ScreenshotIdentity,
     art_snapshot_identity: art_worker.ArtIdentity,

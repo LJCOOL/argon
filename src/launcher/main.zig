@@ -1101,6 +1101,7 @@ pub fn main(init: std.process.Init) !void {
 
     var ramp: dar.RampState = .{};
     var fast = fast_scroll.State{};
+    var art_settle_grace = false;
     var release_edge_pending = false;
 
     var launcher_drain_context = LauncherDrainContext{
@@ -1133,6 +1134,7 @@ pub fn main(init: std.process.Init) !void {
         const frame_start_ns = screen_mod.getMonotonicNs();
 
         if (fast.settle(frame_start_ns)) {
+            art_settle_grace = true;
             ctx.bg_pixels = null;
             ctx.last_ss_idx = std.math.maxInt(usize);
             last_art_roms_ptr = 0;
@@ -1338,6 +1340,7 @@ pub fn main(init: std.process.Init) !void {
         }
 
         if (ctx.screen != .rom_browse) {
+            art_settle_grace = false;
             last_art_roms_ptr = 0;
             last_art_selected = std.math.maxInt(usize);
         }
@@ -1351,6 +1354,10 @@ pub fn main(init: std.process.Init) !void {
         }
 
         const art_snap = art_worker.art_worker.frontWindow();
+        const art_snapshot_identity = art_worker.art_worker.frontArtIdentity();
+        if (art_settle_grace and art_snapshot_identity.eql(current_art_identity)) {
+            art_settle_grace = false;
+        }
 
         const ss_snap = art_worker.art_worker.screenshotFrontWindow();
 
@@ -1383,9 +1390,10 @@ pub fn main(init: std.process.Init) !void {
             .ss_caller_tag = frame_ss_tag,
             .ss_caller_stem = frame_ss_stem,
             .fast_mode = fast.active,
+            .art_settle_grace = art_settle_grace,
             .art_identity = current_art_identity,
             .ss_identity = current_ss_identity,
-            .art_snapshot_identity = art_worker.art_worker.frontArtIdentity(),
+            .art_snapshot_identity = art_snapshot_identity,
             .ss_snapshot_identity = art_worker.art_worker.frontScreenshotIdentity(),
         };
 

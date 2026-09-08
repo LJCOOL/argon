@@ -146,6 +146,10 @@ fn renderVerticalCard(
             blitCard(sfc, art_pixels, VERT_CARD_W, VERT_CARD_H, dest_x, dest_y);
             return;
         }
+        if (cache.hasEntry(rom_index, rom.file_path)) {
+            art_placeholder.render(pixels, screen_width, SCREEN_H, rom.display_name, dest_x, dest_y, placeholder_style);
+            return;
+        }
     }
 
     if (allow_placeholder) {

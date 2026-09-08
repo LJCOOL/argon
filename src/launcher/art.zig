@@ -87,6 +87,19 @@ pub const ArtCache = struct {
         return null;
     }
 
+    /// Reports whether artwork loading completed for the matching ROM path.
+    pub fn hasEntry(self: *const ArtCache, rom_index: usize, file_path: []const u8) bool {
+        for (&self.entries) |*entry| {
+            if (entry.loaded and entry.rom_index == rom_index and entry.path_valid and
+                std.mem.eql(u8, std.mem.sliceTo(&entry.path, 0), file_path))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// Returns cached dimensions, or zero dimensions.
     pub fn getDimensions(self: *const ArtCache, rom_index: usize) struct { w: u32, h: u32 } {
         for (&self.entries) |*entry| {
