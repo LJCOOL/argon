@@ -42,6 +42,20 @@ pub var pan_frames: u32 = 0;
 pub var scale_ns_total: u64 = 0;
 /// Counts frames included in scaled output timing.
 pub var scale_frames: u32 = 0;
+/// Enables opt-in callback stage timing.
+pub var blit_stage_timing_enabled: bool = false;
+/// Accumulates raw core frame capture time in nanoseconds.
+pub var raw_capture_ns_total: u64 = 0;
+/// Accumulates mapped-page clean-frame work in nanoseconds.
+pub var clean_frame_ns_total: u64 = 0;
+/// Accumulates viewport clear time in nanoseconds.
+pub var viewport_clear_ns_total: u64 = 0;
+/// Accumulates overlay composition time in nanoseconds.
+pub var overlay_ns_total: u64 = 0;
+/// Accumulates OSD composition time in nanoseconds.
+pub var osd_ns_total: u64 = 0;
+/// Accumulates framebuffer submission time in nanoseconds.
+pub var submission_ns_total: u64 = 0;
 
 const NUM_PAGES: u32 = 3;
 
@@ -231,6 +245,7 @@ test "preprocessOverlay packs opaque runs in reversed staging order and preserve
 
 var idle_warning_active: bool = false;
 var test_now_ns: ?u64 = null;
+var test_now_ns_calls: u32 = 0;
 
 const CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.CARD_W) / 2;
 const HINTS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.HINTS_CARD_TILE_W) / 2;
@@ -241,7 +256,10 @@ const FF_BADGE_X: u32 = 664;
 const FF_BADGE_Y: u32 = 8;
 
 fn nowNs() u64 {
-    if (test_now_ns) |value| return value;
+    if (test_now_ns) |value| {
+        test_now_ns_calls += 1;
+        return value;
+    }
     var ts: linux.timespec = undefined;
     _ = linux.clock_gettime(.MONOTONIC, &ts);
     return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
@@ -307,6 +325,7 @@ fn refreshFbLineLength() void {
 pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u8) !void {
     framebuffer.g_io = io;
     framebuffer.g_allocator = allocator;
+    blit_stage_timing_enabled = if (std.c.getenv("ARGON_BLIT_PROFILE")) |value| std.mem.len(value) > 0 else false;
 
     if (std.c.getenv("ARGON_PAGES")) |pages_env_z| {
         const pages_env = std.mem.span(pages_env_z);
@@ -499,8 +518,16 @@ pub fn resetState() void {
     idle_warning_active = false;
     skip_frame = false;
     ff_suppress_present = false;
+    blit_ns_total = 0;
+    blit_frames = 0;
     scale_ns_total = 0;
     scale_frames = 0;
+    raw_capture_ns_total = 0;
+    clean_frame_ns_total = 0;
+    viewport_clear_ns_total = 0;
+    overlay_ns_total = 0;
+    osd_ns_total = 0;
+    submission_ns_total = 0;
     framebuffer.screenshot_buf_valid = false;
     scale_state.base_w = 0;
     scale_state.base_h = 0;
@@ -524,6 +551,82 @@ test "reset clears scaler timing counters" {
 
     try std.testing.expectEqual(@as(u64, 0), scale_ns_total);
     try std.testing.expectEqual(@as(u32, 0), scale_frames);
+}
+
+test "reset clears opt-in blit stage timing counters" {
+    const old_raw_capture_ns_total = raw_capture_ns_total;
+    const old_viewport_clear_ns_total = viewport_clear_ns_total;
+    const old_clean_frame_ns_total = clean_frame_ns_total;
+    const old_overlay_ns_total = overlay_ns_total;
+    const old_osd_ns_total = osd_ns_total;
+    const old_submission_ns_total = submission_ns_total;
+    defer {
+        raw_capture_ns_total = old_raw_capture_ns_total;
+        viewport_clear_ns_total = old_viewport_clear_ns_total;
+        clean_frame_ns_total = old_clean_frame_ns_total;
+        overlay_ns_total = old_overlay_ns_total;
+        osd_ns_total = old_osd_ns_total;
+        submission_ns_total = old_submission_ns_total;
+    }
+
+    raw_capture_ns_total = 1;
+    viewport_clear_ns_total = 2;
+    clean_frame_ns_total = 3;
+    overlay_ns_total = 4;
+    osd_ns_total = 5;
+    submission_ns_total = 6;
+    resetState();
+
+    try std.testing.expectEqual(@as(u64, 0), raw_capture_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), viewport_clear_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), clean_frame_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), overlay_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), osd_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), submission_ns_total);
+}
+
+test "stage timing is disabled by default without extra callback clocks" {
+    const old_blit_stage_timing_enabled = blit_stage_timing_enabled;
+    const old_test_now_ns = test_now_ns;
+    const old_test_now_ns_calls = test_now_ns_calls;
+    const old_fb_fd = framebuffer.fb_fd;
+    const old_db_enabled = framebuffer.db_enabled;
+    const old_mmap_ptr = framebuffer.mmap_ptr;
+    const old_pixel_format = libretro.env_state.pixel_format;
+    const old_skip_frame = skip_frame;
+    const old_ff_suppress_present = ff_suppress_present;
+    const old_ff_active = ff.ff_active;
+    const old_active_osd = osd.active_osd;
+    defer {
+        blit_stage_timing_enabled = old_blit_stage_timing_enabled;
+        test_now_ns = old_test_now_ns;
+        test_now_ns_calls = old_test_now_ns_calls;
+        framebuffer.fb_fd = old_fb_fd;
+        framebuffer.db_enabled = old_db_enabled;
+        framebuffer.mmap_ptr = old_mmap_ptr;
+        libretro.env_state.pixel_format = old_pixel_format;
+        skip_frame = old_skip_frame;
+        ff_suppress_present = old_ff_suppress_present;
+        ff.ff_active = old_ff_active;
+        osd.active_osd = old_active_osd;
+    }
+
+    try std.testing.expect(!blit_stage_timing_enabled);
+    test_now_ns = 0;
+    test_now_ns_calls = 0;
+    framebuffer.fb_fd = 0;
+    framebuffer.db_enabled = false;
+    framebuffer.mmap_ptr = null;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
+    skip_frame = false;
+    ff_suppress_present = false;
+    ff.ff_active = false;
+    osd.active_osd = .none;
+
+    const pixel: u16 = 0;
+    videoRefreshCallback(&pixel, 1, 1, @sizeOf(@TypeOf(pixel)));
+
+    try std.testing.expectEqual(@as(u32, 4), test_now_ns_calls);
 }
 
 /// Samples and resets page-pan timing counters.
@@ -582,10 +685,12 @@ pub fn videoRefreshCallback(
 
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
 
+    const clean_frame_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     if (framebuffer.mmap_ptr != null and !framebuffer.mmap_pages_inited[back]) {
         @memset((framebuffer.mmap_ptr.? + back * framebuffer.mmap_page_stride)[0..buf_size], 0x00);
         framebuffer.mmap_pages_inited[back] = true;
     }
+    if (clean_frame_start_ns) |start| clean_frame_ns_total += nowNs() -| start;
 
     const w: u32 = @intCast(width);
     const h: u32 = @intCast(height);
@@ -614,6 +719,7 @@ pub fn videoRefreshCallback(
 
         osd_state.raw_core_format = .xrgb8888;
         osd_state.raw_core_pitch = @as(usize, osd_state.raw_core_w) * 4;
+        const raw_capture_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
         copyRawCoreFrame(
             osd_state.raw_core_buf[0..],
             src_ptr[0 .. pitch * @as(usize, h)],
@@ -622,6 +728,7 @@ pub fn videoRefreshCallback(
             osd_state.raw_core_h,
             4,
         );
+        if (raw_capture_start_ns) |start| raw_capture_ns_total += nowNs() -| start;
         {
             const scale_start_ns = nowNs();
             defer {
@@ -681,6 +788,7 @@ pub fn videoRefreshCallback(
 
         osd_state.raw_core_format = .rgb565;
         osd_state.raw_core_pitch = @as(usize, osd_state.raw_core_w) * 2;
+        const raw_capture_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
         copyRawCoreFrame(
             osd_state.raw_core_buf[0..],
             src_ptr[0 .. pitch * @as(usize, h)],
@@ -689,6 +797,7 @@ pub fn videoRefreshCallback(
             osd_state.raw_core_h,
             2,
         );
+        if (raw_capture_start_ns) |start| raw_capture_ns_total += nowNs() -| start;
 
         {
             const scale_start_ns = nowNs();
@@ -737,11 +846,16 @@ pub fn videoRefreshCallback(
         }
     }
 
+    const viewport_clear_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     video_osd.clearOutsideViewport(&framebuffer.pixel_bufs[back], x_offset, y_offset, safe_w, safe_h);
+    if (viewport_clear_start_ns) |start| viewport_clear_ns_total += nowNs() -| start;
 
     const composite_buf: *[buf_size]u8 = &framebuffer.pixel_bufs[back];
+    const overlay_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     compositeOverlayIntoBuf(composite_buf);
+    if (overlay_start_ns) |start| overlay_ns_total += nowNs() -| start;
 
+    const osd_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     compositeStripOsd(composite_buf, x_offset, y_offset, safe_w, safe_h);
 
     compositeHintsCardOsd(composite_buf, x_offset, y_offset, safe_w, safe_h);
@@ -755,7 +869,9 @@ pub fn videoRefreshCallback(
         }
         compositeCardTileBgra(composite_buf, &osd.ff_badge_tile, osd.FF_BADGE_W, osd.BADGE_H, FF_BADGE_X, FF_BADGE_Y);
     }
+    if (osd_start_ns) |start| osd_ns_total += nowNs() -| start;
 
+    const submission_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     if (framebuffer.mmap_ptr != null and framebuffer.db_enabled) {
         asm volatile ("dsb sy" ::: .{ .memory = true });
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
@@ -766,6 +882,7 @@ pub fn videoRefreshCallback(
         });
         framebuffer.db_page = back;
     }
+    if (submission_start_ns) |start| submission_ns_total += nowNs() -| start;
 }
 
 fn compositeOverlayIntoBuf(buf: *[buf_size]u8) void {
