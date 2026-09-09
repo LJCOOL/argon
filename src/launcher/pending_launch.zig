@@ -200,6 +200,7 @@ test "PendingLaunch stores the canonical bundle playlist path" {
 
     try std.testing.expectEqualStrings("Disc Collection.m3u", std.fs.path.basename(pending.romPath()));
     try std.testing.expect(std.mem.endsWith(u8, pending.romPath(), "/Disc Collection.m3u"));
+    try std.testing.expectEqualStrings(pending.romPath(), pending.identity().rom_path);
 }
 
 test "PendingLaunch copies autosave identities into fixed storage" {

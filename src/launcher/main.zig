@@ -82,6 +82,20 @@ fn reloadLatestBackground(ctx: *input_dispatch.Ctx, bg_pixels_buf: []z2d.pixel.A
     reloadBackground(ctx, identity, bg_pixels_buf);
 }
 
+fn canonicalResumeIdentity(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    systems: []const argon_mod.System,
+    marker: game_launch.ValidatedMarker,
+    rom_path_buf: []u8,
+) autosave.Identity {
+    const system = for (systems) |*candidate| {
+        if (std.ascii.eqlIgnoreCase(marker.tag, candidate.tag)) break candidate;
+    } else return .{ .system_tag = marker.tag, .rom_path = marker.rom };
+    const rom_path = game_launch.resolveRunnerRomPath(allocator, io, system, marker.rom, rom_path_buf) orelse marker.rom;
+    return .{ .system_tag = system.tag, .rom_path = rom_path };
+}
+
 fn artWindowHasPixels(cache: anytype, roms: []const browse.RomEntry, selected: usize) bool {
     if (roms.len == 0 or selected >= roms.len) return false;
     const start: usize = if (selected >= 1) selected - 1 else 0;
@@ -1049,6 +1063,7 @@ pub fn main(init: std.process.Init) !void {
     var resume_tag_len: usize = 0;
     var resume_rom_buf: [512]u8 = undefined;
     var resume_rom_len: usize = 0;
+    var resume_canonical_rom_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
 
     const mode = browse.detectMode(ctx.allocator, ctx.io, device.roms_path, ctx.systems);
 
@@ -1131,7 +1146,7 @@ pub fn main(init: std.process.Init) !void {
             did_resume = true;
             resume_tag_len = v.tag.len;
             resume_rom_len = v.rom.len;
-            resume_identity = .{ .system_tag = v.tag, .rom_path = v.rom };
+            resume_identity = canonicalResumeIdentity(ctx.allocator, ctx.io, ctx.systems, v, &resume_canonical_rom_buf);
         }
     }
 
@@ -1257,6 +1272,7 @@ pub fn main(init: std.process.Init) !void {
 
         const now_ns = screen_mod.getMonotonicNs();
         const transition_offsets = transition_state.offsets(now_ns, render_mod.transitionLayout(&ctx));
+        const transition_frame_complete = transition_state.isComplete(now_ns);
 
         var zctx = z2d.Context.init(ctx.io, ctx.allocator, &sfc);
         defer zctx.deinit();
@@ -1578,7 +1594,7 @@ pub fn main(init: std.process.Init) !void {
         }
 
         const frame_end_ns = screen_mod.getMonotonicNs();
-        if (transition_state.phase == .leaving and transition_state.isComplete(frame_end_ns)) {
+        if (transition_state.phase == .leaving and transition_frame_complete) {
             const pending = pending_launch orelse return error.MissingPendingLaunch;
             pending_launch = null;
             var manual_path_buf: [512]u8 = undefined;
@@ -1608,7 +1624,7 @@ pub fn main(init: std.process.Init) !void {
             ctx.finishLaunch();
             reloadBackground(&ctx, pending.identity(), bg_pixels_buf);
             transition_state.begin(.returning, screen_mod.getMonotonicNs());
-        } else if (transition_state.phase == .returning and transition_state.isComplete(frame_end_ns)) {
+        } else if (transition_state.phase == .returning and transition_frame_complete) {
             transition_state.finish();
             launcher_event_state = syncLauncherKeyState(&launcher_drain_context);
         }
