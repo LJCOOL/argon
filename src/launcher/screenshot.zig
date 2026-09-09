@@ -4,40 +4,37 @@ const std = @import("std");
 const device = @import("device");
 const z2d = @import("z2d");
 const log = @import("log");
-const linux = std.os.linux;
 
 /// Tracks foreground screenshot changes for cache invalidation.
 pub var save_epoch: u64 = 0;
 
 /// Loads RGB565 into caller-owned ARGB storage.
 pub fn loadScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, path: [:0]const u8, background: u32) bool {
-    const EXPECTED_BYTES: usize = device.config.screen_width * device.config.screen_height * 2;
-
-    const fd_raw = linux.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-    const fd_i: isize = @bitCast(fd_raw);
-    if (fd_i < 0) {
-        log.err("loadScreenshotBg: open failed");
+    const pixel_count: usize = @as(usize, device.config.screen_width) * @as(usize, device.config.screen_height);
+    const expected_bytes = pixel_count * 2;
+    if (buf.len != pixel_count) {
+        log.err("loadScreenshotBg: pixel buffer size mismatch");
         return false;
     }
-    const fd: i32 = @intCast(fd_i);
-    defer _ = linux.close(fd);
 
-    const raw = allocator.alloc(u8, EXPECTED_BYTES) catch {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch {
+        log.err("loadScreenshotBg: open failed");
+        return false;
+    };
+    defer file.close(io);
+
+    const raw = allocator.alloc(u8, expected_bytes + 1) catch {
         log.err("loadScreenshotBg: alloc failed");
         return false;
     };
     defer allocator.free(raw);
 
-    var total: usize = 0;
-    while (total < EXPECTED_BYTES) {
-        const n: isize = @bitCast(linux.read(fd, raw.ptr + total, EXPECTED_BYTES - total));
-        if (n <= 0) {
-            log.err("loadScreenshotBg: short read or I/O error");
-            return false;
-        }
-        total += @intCast(n);
-    }
-    if (total != EXPECTED_BYTES) {
+    const total = file.readPositionalAll(io, raw, 0) catch {
+        log.err("loadScreenshotBg: short read or I/O error");
+        return false;
+    };
+    if (total != expected_bytes) {
         log.err("loadScreenshotBg: size mismatch");
         return false;
     }
@@ -91,6 +88,73 @@ pub fn slotScreenshotPath(path_buf: *[512]u8, tag: []const u8, stem: []const u8,
 /// Formats autosave paths.
 pub fn autosaveScreenshotPath(path_buf: *[512]u8, tag: []const u8, stem: []const u8) ?[:0]const u8 {
     return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}.screenshot.raw", .{ device.savestates_path, tag, stem }) catch null;
+}
+
+fn tempScreenshotPath(tmp: *std.testing.TmpDir, path_buf: []u8, name: []const u8) ![:0]const u8 {
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    return std.fmt.bufPrintZ(path_buf, "{s}/{s}", .{ root_buf[0..root_len], name });
+}
+
+fn expectUnchangedInvalidScreenshot(data: []const u8) !void {
+    const pixel_count: usize = @as(usize, device.config.screen_width) * @as(usize, device.config.screen_height);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "invalid.raw", .data = data });
+
+    var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const path = try tempScreenshotPath(&tmp, &path_buf, "invalid.raw");
+    const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(pixels);
+    const sentinel = z2d.pixel.ARGB{ .r = 0x12, .g = 0x34, .b = 0x56, .a = 0x78 };
+    @memset(pixels, sentinel);
+
+    try std.testing.expect(!loadScreenshotBg(std.testing.allocator, pixels, path, 0xFFFFFFFF));
+    for (pixels) |pixel| try std.testing.expectEqual(sentinel, pixel);
+}
+
+test "loadScreenshotBg: loads a complete raw screenshot" {
+    const pixel_count: usize = @as(usize, device.config.screen_width) * @as(usize, device.config.screen_height);
+    const expected_bytes = pixel_count * 2;
+    const raw = try std.testing.allocator.alloc(u8, expected_bytes);
+    defer std.testing.allocator.free(raw);
+    @memset(raw, 0xFF);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "valid.raw", .data = raw });
+    var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const path = try tempScreenshotPath(&tmp, &path_buf, "valid.raw");
+    const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(pixels);
+
+    try std.testing.expect(loadScreenshotBg(std.testing.allocator, pixels, path, 0xFFFFFFFF));
+    for (pixels) |pixel| {
+        try std.testing.expectEqual(z2d.pixel.ARGB{ .r = 0xFF, .g = 0xFF, .b = 0xFF, .a = 0xFF }, pixel);
+    }
+}
+
+test "loadScreenshotBg: rejects a missing raw screenshot" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const path = try tempScreenshotPath(&tmp, &path_buf, "missing.raw");
+
+    var pixels = [_]z2d.pixel.ARGB{.{ .r = 1, .g = 2, .b = 3, .a = 4 }};
+    try std.testing.expect(!loadScreenshotBg(std.testing.allocator, pixels[0..], path, 0xFFFFFFFF));
+    try std.testing.expectEqual(z2d.pixel.ARGB{ .r = 1, .g = 2, .b = 3, .a = 4 }, pixels[0]);
+}
+
+test "loadScreenshotBg: rejects a truncated raw screenshot" {
+    try expectUnchangedInvalidScreenshot(&[_]u8{0xFF});
+}
+
+test "loadScreenshotBg: rejects an oversized raw screenshot" {
+    const pixel_count: usize = @as(usize, device.config.screen_width) * @as(usize, device.config.screen_height);
+    const raw = try std.testing.allocator.alloc(u8, pixel_count * 2 + 1);
+    defer std.testing.allocator.free(raw);
+    @memset(raw, 0xFF);
+    try expectUnchangedInvalidScreenshot(raw);
 }
 
 test "slotScreenshotPath: formats 1-based manual slots" {

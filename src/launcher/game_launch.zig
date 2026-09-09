@@ -195,6 +195,91 @@ const PersistencePaths = struct {
     screenshot_path: [:0]const u8,
 };
 
+/// Resolves direct ROMs and bundle directories into the path consumed by the runner.
+pub fn resolveRunnerRomPath(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    system: *const argon_mod.System,
+    rom_path: []const u8,
+    path_buf: []u8,
+) ?[:0]const u8 {
+    var dir = std.Io.Dir.openDirAbsolute(io, rom_path, .{}) catch {
+        return std.fmt.bufPrintZ(path_buf, "{s}", .{rom_path}) catch null;
+    };
+    dir.close(io);
+    return generateM3u(allocator, io, rom_path, std.fs.path.basename(rom_path), system, path_buf);
+}
+
+test "resolveRunnerRomPath: preserves a direct ROM path" {
+    var system = argon_mod.System{
+        .tag = @constCast("GB"),
+        .name = @constCast("Game Boy"),
+        .core = @constCast("core"),
+        .extensions = &.{},
+        .aspect_ratio = null,
+        .scale_mode = null,
+        .overlays_fit = &.{},
+        .overlays_integer = &.{},
+        .core_options = &.{},
+        .requires_bios = false,
+    };
+    var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+
+    const resolved = resolveRunnerRomPath(
+        std.testing.allocator,
+        std.testing.io,
+        &system,
+        "/roms/Metroid.gb",
+        &path_buf,
+    ) orelse return error.TestUnexpectedResult;
+
+    try std.testing.expectEqualStrings("/roms/Metroid.gb", resolved);
+}
+
+test "resolveRunnerRomPath: reuses a bundle playlist" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "Disc Collection");
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
+        .sub_path = "Disc Collection/disc-one.chd",
+        .data = "disc",
+    });
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
+        .sub_path = "Disc Collection/Disc Collection.m3u",
+        .data = "disc-one.chd\n",
+    });
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var bundle_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const bundle_path = try std.fmt.bufPrint(&bundle_buf, "{s}/Disc Collection", .{root_buf[0..root_len]});
+    var extensions = [_][]u8{@constCast(".chd")};
+    var system = argon_mod.System{
+        .tag = @constCast("PS1"),
+        .name = @constCast("PlayStation"),
+        .core = @constCast("core"),
+        .extensions = &extensions,
+        .aspect_ratio = null,
+        .scale_mode = null,
+        .overlays_fit = &.{},
+        .overlays_integer = &.{},
+        .core_options = &.{},
+        .requires_bios = false,
+    };
+    var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+
+    const resolved = resolveRunnerRomPath(
+        std.testing.allocator,
+        std.testing.io,
+        &system,
+        bundle_path,
+        &path_buf,
+    ) orelse return error.TestUnexpectedResult;
+
+    try std.testing.expect(std.mem.endsWith(u8, resolved, "/Disc Collection.m3u"));
+}
+
 /// Formats per-game persistence paths from the finalized runner ROM path.
 fn persistencePaths(
     system_tag: []const u8,
@@ -237,7 +322,6 @@ pub fn launchGame(
     var target_autoload = false;
     var target_manual_load: ?[]const u8 = null;
     var target_capture_restore = false;
-    var target_is_bundle = false;
     var marker_arm = false;
 
     switch (spec) {
@@ -247,12 +331,6 @@ pub fn launchGame(
             target_autoload = e.autoload;
             target_manual_load = e.manual_load_path;
             target_capture_restore = e.capture_restore;
-
-            target_is_bundle = blk: {
-                var d = std.Io.Dir.openDirAbsolute(io, e.rom_path, .{}) catch break :blk false;
-                d.close(io);
-                break :blk true;
-            };
         },
         .from_marker => |marker| {
             marker_arm = true;
@@ -297,15 +375,8 @@ pub fn launchGame(
         return null;
     };
 
-    const folder_name = std.fs.path.basename(target_rom);
-
     var core_buf: [512]u8 = undefined;
     const core_so_path = std.fmt.bufPrintZ(&core_buf, "{s}/{s}.system/lib/{s}_libretro.so", .{ device.systems_path, system.tag, lower_core }) catch {
-        if (marker_arm) clearLastGame();
-        return null;
-    };
-    var rom_path_buf: [512]u8 = undefined;
-    const rom_path_z = std.fmt.bufPrintZ(&rom_path_buf, "{s}", .{target_rom}) catch {
         if (marker_arm) clearLastGame();
         return null;
     };
@@ -327,8 +398,6 @@ pub fn launchGame(
             return null;
         };
     };
-    var m3u_path_buf: [1024]u8 = undefined;
-
     {
         var save_dir_buf: [512]u8 = undefined;
         const save_dir = std.fmt.bufPrintZ(&save_dir_buf, "{s}/{s}", .{ device.saves_path, system.tag }) catch "";
@@ -341,14 +410,12 @@ pub fn launchGame(
         if (ss_dir.len > 0) std.Io.Dir.createDirAbsolute(io, ss_dir, .default_dir) catch {};
     }
 
-    var rom_z: [:0]const u8 = rom_path_z;
-    if (target_is_bundle) {
-        const m3u_path_z = generateM3u(allocator, io, target_rom, folder_name, system, &m3u_path_buf) orelse {
-            banner_out.* = "M3U path too long or no discs found";
-            return null;
-        };
-        rom_z = m3u_path_z;
-    }
+    var rom_path_buf: [1024]u8 = undefined;
+    const rom_z = resolveRunnerRomPath(allocator, io, system, target_rom, &rom_path_buf) orelse {
+        if (marker_arm) clearLastGame();
+        banner_out.* = "M3U path too long or no discs found";
+        return null;
+    };
 
     var save_path_buf: [512]u8 = undefined;
     var savestate_path_buf: [512]u8 = undefined;
@@ -369,7 +436,7 @@ pub fn launchGame(
     // Resume launch requires both ROM and savestate files.
     if (marker_arm) {
         const rc_rom_ok: bool = blk: {
-            const fd_r: isize = @bitCast(linux.open(rom_path_z.ptr, .{ .ACCMODE = .RDONLY }, 0));
+            const fd_r: isize = @bitCast(linux.open(rom_z.ptr, .{ .ACCMODE = .RDONLY }, 0));
             if (fd_r < 0) break :blk false;
             _ = linux.close(@intCast(fd_r));
             break :blk true;
