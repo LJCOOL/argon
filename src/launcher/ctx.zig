@@ -280,6 +280,7 @@ pub const Ctx = struct {
 
 /// Describes explicit or autosave gameplay requests without launching immediately.
 pub const LaunchRequest = union(enum) {
+    /// Carries a directly selected ROM and optional save-slot metadata.
     explicit: struct {
         /// Identifies the selected system metadata.
         system: *const argon_mod.System,

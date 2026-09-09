@@ -720,7 +720,7 @@ test "rom_browse: KEY_A emits explicit launch request" {
     try testing.expect(ctx.banner_msg == null);
 }
 
-test "save_browser: A load transfers theme accent" {
+test "save_browser: A load emits an explicit request" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -804,7 +804,7 @@ test "rom_browse: flat tagged root entries launch directly" {
     try testing.expect(std.mem.endsWith(u8, enter.launch.explicit.rom_path, "/Sonic.gb"));
 }
 
-test "rom_browse: KEY_Y emits Launch with autoload false" {
+test "rom_browse: KEY_Y emits explicit request with Restore capture" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -831,14 +831,15 @@ test "rom_browse: KEY_Y emits Launch with autoload false" {
     try testing.expect(ctx.banner_msg == null);
 }
 
-test "rom_browse: KEY_A emits bundle path launch request" {
+test "rom_browse: KEY_A emits a bundle path launch request" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
     var ctx = testCtx(&systems);
     defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{ "Sonic.gb", "Zelda.gb" });
+    const roms = try makeRoms(allocator, &systems[0], &.{ "/Roms/PSX/Final Fantasy.m3u", "Zelda.gb" });
     defer browse.freeRomList(allocator, roms);
+    roms[0].is_bundle = true;
     ctx.screen = .{ .rom_browse = .{
         .consoles = &.{},
         .console_selected = 0,
@@ -851,7 +852,8 @@ test "rom_browse: KEY_A emits bundle path launch request" {
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
-    try testing.expectEqualStrings("Sonic.gb", intent.launch.explicit.rom_path);
+    try testing.expectEqualStrings("/Roms/PSX/Final Fantasy.m3u", intent.launch.explicit.rom_path);
+    try testing.expect(intent.launch.explicit.autoload);
 }
 
 test "rom_browse: KEY_B restores console_list" {
@@ -1288,7 +1290,7 @@ test "save_browser: KEY_X deletes slot" {
     defer browse.freeRomList(allocator, roms);
 }
 
-test "save_browser: KEY_A emits Launch with manual-load decision" {
+test "save_browser: KEY_A emits manual slot request" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -1487,14 +1489,15 @@ test "save_browser: KEY_X does not delete Restore" {
     defer browse.freeRomList(allocator, roms);
 }
 
-test "save_browser: KEY_A emits request and stays in save_browser" {
+test "save_browser: KEY_A emits bundle request and stays in save_browser" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
     var ctx = testCtx(&systems);
     defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
+    const roms = try makeRoms(allocator, &systems[0], &.{"/Roms/PSX/Final Fantasy.m3u"});
     const slots = try makeSlots(allocator);
+    roms[0].is_bundle = true;
     slots[0].is_occupied = true;
     ctx.screen = .{ .save_browser = .{
         .caller = .{
@@ -1515,7 +1518,8 @@ test "save_browser: KEY_A emits request and stays in save_browser" {
     } };
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
     try testing.expect(intent == .launch);
-    try testing.expectEqualStrings("Sonic.gb", intent.launch.explicit.rom_path);
+    try testing.expectEqualStrings("/Roms/PSX/Final Fantasy.m3u", intent.launch.explicit.rom_path);
+    try testing.expect(intent.launch.explicit.autoload);
     try testing.expect(ctx.screen == .save_browser);
 
     defer browse.freeRomList(allocator, roms);
