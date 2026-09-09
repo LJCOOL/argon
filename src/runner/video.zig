@@ -60,6 +60,56 @@ inline fn rgb565ToBgra(px16: u16) u32 {
     return b | (g << 8) | (r << 16) | (@as(u32, 0xFF) << 24);
 }
 
+fn copyRawCoreFrame(
+    destination: []u8,
+    source: []const u8,
+    source_pitch: usize,
+    width: u32,
+    height: u32,
+    bytes_per_pixel: usize,
+) void {
+    if (width == 0 or height == 0) return;
+
+    const row_bytes = @as(usize, width) * bytes_per_pixel;
+    var row: u32 = 0;
+    while (row < height) : (row += 1) {
+        const source_offset = @as(usize, row) * source_pitch;
+        const destination_offset = @as(usize, row) * row_bytes;
+        @memcpy(
+            destination[destination_offset..][0..row_bytes],
+            source[source_offset..][0..row_bytes],
+        );
+    }
+}
+
+test "copyRawCoreFrame packs active rows without source padding" {
+    const source = [_]u8{
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0xee, 0xef,
+        0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0xfe, 0xff,
+    };
+    var destination = [_]u8{0xa5} ** 20;
+    const expected = [_]u8{
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+        0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+        0xa5, 0xa5, 0xa5, 0xa5,
+    };
+
+    copyRawCoreFrame(destination[0..], source[0..], 10, 2, 2, 4);
+
+    try std.testing.expectEqualSlices(u8, &expected, &destination);
+}
+
+test "copyRawCoreFrame leaves the destination unchanged for empty dimensions" {
+    const source = [_]u8{ 0x01, 0x02, 0x03, 0x04 };
+    const expected = [_]u8{0xa5} ** 8;
+    var destination = expected;
+
+    copyRawCoreFrame(destination[0..], source[0..], 4, 0, 1, 4);
+    copyRawCoreFrame(destination[0..], source[0..], 4, 1, 0, 4);
+
+    try std.testing.expectEqualSlices(u8, &expected, &destination);
+}
+
 var idle_warning_active: bool = false;
 var test_now_ns: ?u64 = null;
 
@@ -505,20 +555,16 @@ pub fn videoRefreshCallback(
 
         const dst_buf: [*]u8 = &framebuffer.pixel_bufs[back];
 
-        if (osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0) {
-            var cap_row: u32 = 0;
-            while (cap_row < osd_state.raw_core_h) : (cap_row += 1) {
-                var cap_col: u32 = 0;
-                while (cap_col < osd_state.raw_core_w) : (cap_col += 1) {
-                    const cap_off = @as(usize, cap_row) * pitch + @as(usize, cap_col) * 4;
-                    const dst_off = (@as(usize, cap_row) * osd_state.raw_core_w + cap_col) * 4;
-                    osd_state.raw_core_buf[dst_off + 0] = src_ptr[cap_off + 0];
-                    osd_state.raw_core_buf[dst_off + 1] = src_ptr[cap_off + 1];
-                    osd_state.raw_core_buf[dst_off + 2] = src_ptr[cap_off + 2];
-                    osd_state.raw_core_buf[dst_off + 3] = 0xFF;
-                }
-            }
-        }
+        osd_state.raw_core_format = .xrgb8888;
+        osd_state.raw_core_pitch = @as(usize, osd_state.raw_core_w) * 4;
+        copyRawCoreFrame(
+            osd_state.raw_core_buf[0..],
+            src_ptr[0 .. pitch * @as(usize, h)],
+            pitch,
+            osd_state.raw_core_w,
+            osd_state.raw_core_h,
+            4,
+        );
         {
             const scale_start_ns = nowNs();
             defer {
@@ -570,24 +616,22 @@ pub fn videoRefreshCallback(
             }
         }
     } else {
+        const src_ptr: [*]const u8 = @ptrCast(data.?);
         const src_ptr16: [*]const u16 = @ptrCast(@alignCast(data.?));
 
         const stride_u16: usize = pitch / 2;
         const stride_u16_u32: u32 = @intCast(stride_u16);
 
-        if (osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0) {
-            const cap_stride: usize = pitch / 2;
-            var cap_row: u32 = 0;
-            while (cap_row < osd_state.raw_core_h) : (cap_row += 1) {
-                var cap_col: u32 = 0;
-                while (cap_col < osd_state.raw_core_w) : (cap_col += 1) {
-                    const px16 = src_ptr16[cap_row * cap_stride + cap_col];
-                    const bgra = rgb565ToBgra(px16);
-                    const dst_off = (@as(usize, cap_row) * osd_state.raw_core_w + cap_col) * 4;
-                    std.mem.writeInt(u32, osd_state.raw_core_buf[dst_off..][0..4], bgra, .little);
-                }
-            }
-        }
+        osd_state.raw_core_format = .rgb565;
+        osd_state.raw_core_pitch = @as(usize, osd_state.raw_core_w) * 2;
+        copyRawCoreFrame(
+            osd_state.raw_core_buf[0..],
+            src_ptr[0 .. pitch * @as(usize, h)],
+            pitch,
+            osd_state.raw_core_w,
+            osd_state.raw_core_h,
+            2,
+        );
 
         {
             const scale_start_ns = nowNs();
@@ -637,9 +681,6 @@ pub fn videoRefreshCallback(
     }
 
     video_osd.clearOutsideViewport(&framebuffer.pixel_bufs[back], x_offset, y_offset, safe_w, safe_h);
-    osd_state.raw_scale_mode = osd.settings_scale_mode;
-    osd_state.raw_display_effect = video_state.effect.active;
-    @memcpy(&osd_state.last_clean_frame, &framebuffer.pixel_bufs[back]);
 
     const composite_buf: *[buf_size]u8 = &framebuffer.pixel_bufs[back];
     compositeOverlayIntoBuf(composite_buf);
@@ -969,15 +1010,12 @@ pub fn compositeAndSubmitSettingsFrame() void {
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     const composite_buf: *[buf_size]u8 = &framebuffer.pixel_bufs[back];
 
-    if (osd.settings_scale_mode != osd_state.raw_scale_mode or
-        osd.settings_display_effect != osd_state.raw_display_effect)
-    {
-        @memset(composite_buf[0..buf_size], 0);
-        if (osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0 and scale_state.scale_ready) {
-            const src_pitch: usize = osd_state.raw_core_w * 4;
-            scale_xrgb.scaleXrgb8888(
-                osd_state.raw_core_buf[0 .. @as(usize, osd_state.raw_core_w) * @as(usize, osd_state.raw_core_h) * 4],
-                src_pitch,
+    @memset(composite_buf[0..buf_size], 0);
+    if (osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0 and scale_state.scale_ready) {
+        switch (osd_state.raw_core_format) {
+            .xrgb8888 => scale_xrgb.scaleXrgb8888(
+                osd_state.raw_core_buf[0 .. osd_state.raw_core_pitch * @as(usize, osd_state.raw_core_h)],
+                osd_state.raw_core_pitch,
                 composite_buf[0..],
                 .{
                     .frame_width = device.config.screen_width,
@@ -993,14 +1031,27 @@ pub fn compositeAndSubmitSettingsFrame() void {
                     .row_lut = scale_state.row_lut[0..],
                     .effect = video_state.effect.active,
                 },
-            );
+            ),
+            .rgb565 => {
+                scale_state.dst_col0_cache = device.config.screen_width - scale_state.scale_x_off - scale_state.scale_draw_w;
+                const raw_src: [*]const u16 = @ptrCast(@alignCast(&osd_state.raw_core_buf));
+                const neon_dst: [*]u32 = @ptrCast(@alignCast(composite_buf));
+                c_neon.scale_neon_rgb565_to_bgra32(
+                    raw_src,
+                    @intCast(osd_state.raw_core_pitch / 2),
+                    neon_dst,
+                    device.config.screen_width,
+                    device.config.screen_height,
+                    scale_state.scale_draw_w,
+                    scale_state.scale_draw_h,
+                    &scale_state.col_lut_rev,
+                    &scale_state.row_lut,
+                    scale_state.dst_col0_cache,
+                    scale_state.scale_y_off,
+                    @intFromEnum(video_state.effect.active),
+                );
+            },
         }
-
-        osd_state.raw_scale_mode = osd.settings_scale_mode;
-        @memcpy(&osd_state.last_clean_frame, composite_buf);
-        osd_state.raw_display_effect = video_state.effect.active;
-    } else {
-        @memcpy(composite_buf, &osd_state.last_clean_frame);
     }
 
     if (scale_state.scale_ready) {
