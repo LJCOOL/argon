@@ -751,7 +751,7 @@ test "rom_browse: KEY_A emits Launch after stubbed launch" {
     try testing.expect(ctx.banner_msg == null);
 }
 
-test "save_browser: resume launch transfers theme accent" {
+test "save_browser: A load transfers theme accent" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -791,7 +791,7 @@ test "save_browser: resume launch transfers theme accent" {
     test_game_launch.next_banner = null;
     test_game_launch.last_theme_accent = null;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y)) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
     try testing.expectEqual(@as(?u32, 0xffe94560), test_game_launch.last_theme_accent);
@@ -1213,7 +1213,7 @@ test "save_browser: KEY_DOWN while animating snaps to target (D-03)" {
     try testing.expectEqual(@as(i64, 1000), ctx.frame_deadline);
 }
 
-test "save_browser: KEY_A saves manual slot" {
+test "save_browser: KEY_Y saves manual slot" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -1243,7 +1243,7 @@ test "save_browser: KEY_A saves manual slot" {
     var background: [1]z2d.pixel.ARGB = undefined;
     ctx.bg_pixels = background[0..];
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A));
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y));
 
     try testing.expect(intent == null);
     try testing.expect(ctx.screen.save_browser.slots[0].is_occupied);
@@ -1253,7 +1253,7 @@ test "save_browser: KEY_A saves manual slot" {
     defer browse.freeRomList(allocator, roms);
 }
 
-test "save_browser: KEY_A failed save does not mark slot occupied" {
+test "save_browser: KEY_Y failed save does not mark slot occupied" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -1282,7 +1282,7 @@ test "save_browser: KEY_A failed save does not mark slot occupied" {
     var background: [1]z2d.pixel.ARGB = undefined;
     ctx.bg_pixels = background[0..];
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A));
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y));
 
     try testing.expect(intent == null);
     try testing.expect(!ctx.screen.save_browser.slots[0].is_occupied);
@@ -1327,7 +1327,7 @@ test "save_browser: KEY_X deletes slot" {
     defer browse.freeRomList(allocator, roms);
 }
 
-test "save_browser: KEY_Y emits Launch with manual-load decision" {
+test "save_browser: KEY_A emits Launch with manual-load decision" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -1365,7 +1365,7 @@ test "save_browser: KEY_Y emits Launch with manual-load decision" {
     test_game_launch.next_banner = null;
     test_game_launch.restore_save_calls = 0;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y)) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
     try testing.expectEqual(@as(bool, true), intent.launch.autoload);
@@ -1379,7 +1379,7 @@ test "save_browser: KEY_Y emits Launch with manual-load decision" {
     defer browse.freeRomList(allocator, roms);
 }
 
-test "save_browser: KEY_Y loads Restore without replacing it" {
+test "save_browser: KEY_A loads Restore without replacing it" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -1418,7 +1418,7 @@ test "save_browser: KEY_Y loads Restore without replacing it" {
     test_game_launch.restore_save_calls = 0;
     test_game_launch.last_manual_load_is_restore = false;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y)) orelse return error.ExpectedIntent;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
     try testing.expectEqual(@as(usize, 0), test_game_launch.restore_save_calls);
@@ -1427,7 +1427,43 @@ test "save_browser: KEY_Y loads Restore without replacing it" {
     defer browse.freeRomList(allocator, roms);
 }
 
-test "save_browser: KEY_A does not save into Restore" {
+test "save_browser: KEY_A does not load an empty slot" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
+    const slots = try makeSlots(allocator);
+    ctx.screen = .{ .save_browser = .{
+        .caller = .{
+            .screen = .rom_browse,
+            .consoles = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = roms,
+            .current_pos = 0.0,
+            .target_pos = 0.0,
+            .animating = false,
+        },
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = slots,
+    } };
+    test_game_launch.next_banner = null;
+    test_game_launch.restore_save_calls = 0;
+
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A));
+
+    try testing.expect(intent == null);
+    try testing.expectEqual(@as(usize, 0), test_game_launch.restore_save_calls);
+
+    defer browse.freeRomList(allocator, roms);
+}
+
+test "save_browser: KEY_Y does not save into Restore" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -1455,7 +1491,7 @@ test "save_browser: KEY_A does not save into Restore" {
     } };
     test_runner.last_save_result = true;
 
-    _ = dispatch(&ctx, keyEvent(device.config.KEY_A));
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_Y));
 
     try testing.expect(!ctx.screen.save_browser.slots[0].is_occupied);
 
@@ -1496,7 +1532,7 @@ test "save_browser: KEY_X does not delete Restore" {
     defer browse.freeRomList(allocator, roms);
 }
 
-test "save_browser: KEY_Y M3U failure sets banner, stays in save_browser" {
+test "save_browser: KEY_A M3U failure sets banner, stays in save_browser" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -1525,7 +1561,7 @@ test "save_browser: KEY_Y M3U failure sets banner, stays in save_browser" {
     test_game_launch.next_banner = "M3U path too long or no discs found";
     test_game_launch.next_validated = null;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y));
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A));
 
     try testing.expectEqualStrings("M3U path too long or no discs found", ctx.banner_msg.?);
     try testing.expect(intent == null);

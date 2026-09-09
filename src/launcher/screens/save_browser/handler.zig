@@ -30,7 +30,7 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
                 ctx.snapTo(payload.selected_slot);
             }
         },
-        device.config.KEY_A => {
+        device.config.KEY_Y => {
             if (payload.slots.len > 0 and payload.selected_slot < payload.slots.len and !payload.slots[payload.selected_slot].is_restore) {
                 const sa_entry = payload.slots[payload.selected_slot];
 
@@ -66,7 +66,7 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
                 }
             }
         },
-        device.config.KEY_Y => {
+        device.config.KEY_A => {
             if (payload.selected_slot < payload.slots.len and payload.slots[payload.selected_slot].is_occupied) {
                 const slot_entry = payload.slots[payload.selected_slot];
 

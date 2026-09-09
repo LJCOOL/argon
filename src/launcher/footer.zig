@@ -145,8 +145,8 @@ pub fn getFooterHints(screen: ScreenKind, recents_exist: bool) []const ButtonHin
             .{ .label = "B", .description = "Back", .shape = .circle },
         },
         .save_browser => return &.{
-            .{ .label = "A", .description = "Save", .shape = .circle, .primary = true },
-            .{ .label = "Y", .description = "Load", .shape = .circle },
+            .{ .label = "A", .description = "Load", .shape = .circle, .primary = true },
+            .{ .label = "Y", .description = "Save", .shape = .circle },
             .{ .label = "B", .description = "Back", .shape = .circle },
             .{ .label = "X", .description = "Delete", .shape = .circle },
         },
@@ -222,4 +222,20 @@ test "flat rom browser omits back hint" {
     for (hints) |hint| {
         try std.testing.expect(!std.mem.eql(u8, hint.description, "Back"));
     }
+}
+
+test "save browser footer binds A to Load and Y to Save" {
+    const hints = getFooterHints(.save_browser, false);
+
+    try std.testing.expectEqual(@as(usize, 4), hints.len);
+    try std.testing.expectEqualStrings("A", hints[0].label);
+    try std.testing.expectEqualStrings("Load", hints[0].description);
+    try std.testing.expect(hints[0].primary);
+    try std.testing.expectEqualStrings("Y", hints[1].label);
+    try std.testing.expectEqualStrings("Save", hints[1].description);
+    try std.testing.expect(!hints[1].primary);
+    try std.testing.expectEqualStrings("B", hints[2].label);
+    try std.testing.expectEqualStrings("Back", hints[2].description);
+    try std.testing.expectEqualStrings("X", hints[3].label);
+    try std.testing.expectEqualStrings("Delete", hints[3].description);
 }
