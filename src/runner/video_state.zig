@@ -115,6 +115,8 @@ pub const OsdState = struct {
     osd_level: u8 = 0,
     /// Counts frames reserved for OSD clearing.
     osd_clear_frames: u32 = 0,
+    /// Identifies the OSD whose dismissal reserved cleanup frames.
+    osd_clear_type: osd.OsdType = .none,
     /// Stores the last OSD animation frame.
     osd_anim_last_frame: u64 = 0,
     /// Owns the clean compositing frame.
@@ -173,6 +175,7 @@ pub fn resetState() void {
     scale.base_h = 0;
     effect.active = .off;
     osd_state.osd_clear_frames = 0;
+    osd_state.osd_clear_type = .none;
     osd_state.osd_level = 0;
     osd_state.brt_osd_level = 0;
     osd_state.disc_osd_disc_num = 0;

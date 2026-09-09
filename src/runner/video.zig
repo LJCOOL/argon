@@ -382,6 +382,7 @@ pub fn resetState() void {
     scale_state.last_src_w = 0;
     scale_state.last_src_h = 0;
     osd_state.osd_clear_frames = 0;
+    osd_state.osd_clear_type = .none;
     osd_state.osd_level = 0;
     osd_state.brt_osd_level = 0;
     osd_state.disc_osd_disc_num = 0;
@@ -794,7 +795,10 @@ fn compositeStripOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_w: u
         if (animated_y < device.config.screen_height) {
             compositeCardTileBgra(buf, &osd.strip_tile, osd.STRIP_W, osd.STRIP_H, 0, animated_y);
         }
-    } else {
+    } else if (switch (osd_state.osd_clear_type) {
+        .volume, .brightness, .disc, .warning => true,
+        else => false,
+    }) {
         clearCardRegion(buf, x_offset, y_offset, safe_w, safe_h, 0, osd.STRIP_W, osd.STRIP_Y_FINAL, osd.STRIP_H);
     }
 }
@@ -808,10 +812,12 @@ pub fn renderOsdAnimState() void {
     osd_state.osd_anim_last_frame = now_frame;
 
     const prev_anim_state = osd.anim_state;
+    const dismissed_type = osd.active_osd;
     osd.updateAnimState(@as(i64, @intCast(now_ns)));
 
     if (prev_anim_state == .dismissing and osd.anim_state == .idle) {
         osd_state.osd_clear_frames = 3;
+        osd_state.osd_clear_type = dismissed_type;
     }
 
     if (osd_state.osd_clear_frames > 0) osd_state.osd_clear_frames -= 1;
@@ -834,7 +840,7 @@ fn compositeHintsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_
         }
         const animated_y = osd.getAnimatedHintsCardY(osd.anim_t, osd.anim_state != .dismissing);
         compositeCardTileBgra(buf, &osd.hints_card_tile, osd.HINTS_CARD_TILE_W, osd.HINTS_CARD_TILE_H, HINTS_CARD_X_LOGICAL, animated_y);
-    } else {
+    } else if (osd_state.osd_clear_type == .hints) {
         clearCardRegion(buf, x_offset, y_offset, safe_w, safe_h, HINTS_CARD_X_LOGICAL, osd.HINTS_CARD_TILE_W, osd.HINTS_CARD_Y_FINAL, osd.HINTS_CARD_H);
     }
 }
@@ -848,19 +854,23 @@ fn compositeSettingsCardOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, sa
         }
         animated_y = osd.getAnimatedSettingsCardY(osd.anim_t, osd.anim_state != .dismissing);
     }
-    video_osd.compositeSettingsCard(buf, &osd.settings_card_tile, active, animated_y, osd_state.osd_clear_frames, x_offset, y_offset, safe_w, safe_h);
+    const clear_frames = if (osd_state.osd_clear_type == .settings) osd_state.osd_clear_frames else 0;
+    video_osd.compositeSettingsCard(buf, &osd.settings_card_tile, active, animated_y, clear_frames, x_offset, y_offset, safe_w, safe_h);
 }
 
 test "settings caller clears the widened right edge" {
     const old_active_osd = osd.active_osd;
     const old_clear_frames = osd_state.osd_clear_frames;
+    const old_clear_type = osd_state.osd_clear_type;
     defer {
         osd.active_osd = old_active_osd;
         osd_state.osd_clear_frames = old_clear_frames;
+        osd_state.osd_clear_type = old_clear_type;
     }
 
     osd.active_osd = .none;
     osd_state.osd_clear_frames = 1;
+    osd_state.osd_clear_type = .settings;
 
     var frame: [buf_size]u8 = undefined;
     @memset(&frame, 0x7f);
@@ -875,6 +885,59 @@ test "settings caller clears the widened right edge" {
     compositeSettingsCardOsd(&frame, 0, 0, 0, 0);
 
     try std.testing.expectEqualSlices(u8, &expected, frame[pixel_index..][0..4]);
+}
+
+test "dismissal cleanup only clears the dismissed OSD region" {
+    const old_clear_frames = osd_state.osd_clear_frames;
+    const old_clear_type = osd_state.osd_clear_type;
+    const old_active_osd = osd.active_osd;
+    const old_anim_state = osd.anim_state;
+    const old_anim_t = osd.anim_t;
+    const old_anim_start_ns = osd.anim_start_ns;
+    defer {
+        osd_state.osd_clear_frames = old_clear_frames;
+        osd_state.osd_clear_type = old_clear_type;
+        osd.active_osd = old_active_osd;
+        osd.anim_state = old_anim_state;
+        osd.anim_t = old_anim_t;
+        osd.anim_start_ns = old_anim_start_ns;
+    }
+
+    const sentinel = [_]u8{ 0x7f, 0x7f, 0x7f, 0x7f };
+    const black = [_]u8{ 0x00, 0x00, 0x00, 0xff };
+    const strip_pixel_x = device.config.screen_width - 1 - 100;
+    const strip_pixel_y = device.config.screen_height - 1 - (osd.STRIP_Y_FINAL + 10);
+    const strip_pixel_index = (@as(usize, strip_pixel_y) * device.config.screen_width + strip_pixel_x) * 4;
+    const card_pixel_x = HINTS_CARD_X_LOGICAL + osd.HINTS_CARD_TILE_W / 2;
+    const card_pixel_y = osd.HINTS_CARD_Y_FINAL + osd.HINTS_CARD_H / 2;
+    const card_pixel_index = (@as(usize, device.config.screen_height - 1 - card_pixel_y) * device.config.screen_width + (device.config.screen_width - 1 - card_pixel_x)) * 4;
+
+    const dismissAndComposite = struct {
+        fn run(osd_type: osd.OsdType, frame: *[buf_size]u8) void {
+            osd_state.osd_clear_frames = 1;
+            osd_state.osd_clear_type = osd_type;
+            osd.active_osd = .none;
+            compositeStripOsd(frame, 0, 0, 0, 0);
+        }
+    }.run;
+
+    var frame: [buf_size]u8 = undefined;
+    @memset(&frame, 0x7f);
+    dismissAndComposite(.hints, &frame);
+    try std.testing.expectEqualSlices(u8, &sentinel, frame[strip_pixel_index..][0..4]);
+
+    @memset(&frame, 0x7f);
+    dismissAndComposite(.settings, &frame);
+    try std.testing.expectEqualSlices(u8, &sentinel, frame[strip_pixel_index..][0..4]);
+
+    @memset(&frame, 0x7f);
+    dismissAndComposite(.volume, &frame);
+    try std.testing.expectEqualSlices(u8, &black, frame[strip_pixel_index..][0..4]);
+
+    @memset(&frame, 0x7f);
+    dismissAndComposite(.hints, &frame);
+    compositeHintsCardOsd(&frame, 0, 0, 0, 0);
+    try std.testing.expectEqualSlices(u8, &black, frame[card_pixel_index..][0..4]);
 }
 
 /// Composites and submits the settings frame.
