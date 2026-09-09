@@ -67,7 +67,7 @@ test "secondary footer hints render filled controls" {
     const secondary_center_y: usize = @intFromFloat(@as(f64, @floatFromInt(device.config.screen_height - FOOTER_HEIGHT)) + @as(f64, @floatFromInt(FOOTER_HEIGHT)) / 2.0);
     const packed_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels));
 
-    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true);
+    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true, 0.0);
 
     var foreground_pixels: usize = 0;
     for (0..33) |y_offset| {
@@ -81,6 +81,60 @@ test "secondary footer hints render filled controls" {
         }
     }
     try std.testing.expect(foreground_pixels > 500);
+}
+
+const FooterVisualBounds = struct {
+    min_y: usize,
+    max_y: usize,
+};
+
+fn footerVisualBounds(pixels: []const z2d.pixel.ARGB, color: z2d.pixel.ARGB, center_x: usize) ?FooterVisualBounds {
+    var bounds: ?FooterVisualBounds = null;
+    for (pixels, 0..) |pixel, i| {
+        if (!std.meta.eql(pixel, color)) continue;
+        const logical_x = i % 752;
+        if (logical_x < center_x - 20 or logical_x > center_x + 20) continue;
+        const logical_y = i / 752;
+        const visual_y = 559 - logical_y;
+        if (bounds) |*current| {
+            current.min_y = @min(current.min_y, visual_y);
+            current.max_y = @max(current.max_y, visual_y);
+        } else {
+            bounds = .{ .min_y = visual_y, .max_y = visual_y };
+        }
+    }
+    return bounds;
+}
+
+test "footer transition shifts controls down in visual space" {
+    const allocator = std.testing.allocator;
+    const theme: theme_mod.Theme = .{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
+    var pixels: [752 * 560]z2d.pixel.ARGB = undefined;
+    @memset(&pixels, ui.argbFromU32(theme.background));
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 752, .height = 560 } };
+    var ctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer ctx.deinit();
+    const packed_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels));
+    const hints = getFooterHints(.console_list, true);
+    const atl = atlas.getAtlas(.regular, FONT_SIZE);
+    var total_w: f64 = 0.0;
+    var i: usize = hints.len;
+    while (i > 0) {
+        i -= 1;
+        total_w += CIRCLE_D + CIRCLE_GAP + @as(f64, atlas.measureText(atl, hints[i].description)) + if (i == 0) 0.0 else DESC_GAP;
+    }
+    const first_hint_x = @as(f64, @floatFromInt(device.config.screen_width)) - MARGIN_R - total_w;
+    const secondary_center_x: usize = @intFromFloat(first_hint_x + CIRCLE_R + CIRCLE_ADJ);
+
+    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true, 0.0);
+    const zero_bounds = footerVisualBounds(&pixels, ui.argbFromU32(theme.foreground), secondary_center_x) orelse return error.ExpectedFooterControls;
+
+    @memset(&pixels, ui.argbFromU32(theme.background));
+    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true, 20.0);
+    const displaced_bounds = footerVisualBounds(&pixels, ui.argbFromU32(theme.foreground), secondary_center_x) orelse return error.ExpectedFooterControls;
+
+    try std.testing.expectEqual(zero_bounds.min_y + 20, displaced_bounds.min_y);
+    try std.testing.expectEqual(zero_bounds.max_y + 20, displaced_bounds.max_y);
 }
 
 /// Identifies the screen whose controls are shown.
@@ -154,11 +208,11 @@ pub fn getFooterHints(screen: ScreenKind, recents_exist: bool) []const ButtonHin
 }
 
 /// Draws themed controls in framebuffer coordinates.
-pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: ScreenKind, theme: theme_mod.Theme, recents_exist: bool) !void {
+pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: ScreenKind, theme: theme_mod.Theme, recents_exist: bool, footer_y_offset: f64) !void {
     const atl = atlas.getAtlas(.regular, FONT_SIZE);
 
     // Convert framebuffer dimensions into footer coordinates.
-    const footer_y: f64 = @as(f64, @floatFromInt(device.config.screen_height - FOOTER_HEIGHT));
+    const footer_y: f64 = @as(f64, @floatFromInt(device.config.screen_height - FOOTER_HEIGHT)) - footer_y_offset;
     const screen_width_f: f64 = @as(f64, @floatFromInt(device.config.screen_width));
 
     const hints = getFooterHints(screen, recents_exist);

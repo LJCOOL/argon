@@ -33,6 +33,87 @@ test "ROM selected row uses accent and readable text" {
     try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
 }
 
+const RowBounds = struct {
+    min_x: usize,
+    max_x: usize,
+};
+
+fn selectedRowBounds(pixels: []const z2d.pixel.ARGB, color: z2d.pixel.ARGB) ?RowBounds {
+    var bounds: ?RowBounds = null;
+    for (pixels, 0..) |pixel, i| {
+        if (!std.meta.eql(pixel, color)) continue;
+        const x = 751 - (i % 752);
+        if (bounds) |*current| {
+            current.min_x = @min(current.min_x, x);
+            current.max_x = @max(current.max_x, x);
+        } else {
+            bounds = .{ .min_x = x, .max_x = x };
+        }
+    }
+    return bounds;
+}
+
+test "rom browser list transition shifts selected row left in visual space" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+
+    var roms = [_]browse.RomEntry{.{
+        .display_name = @constCast("Transition Game"),
+        .file_path = @constCast("/roms/transition.gb"),
+        .system = undefined,
+        .is_bundle = false,
+    }};
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .show_art = false,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 0,
+            .scroll = 0,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+
+    frame_mod.frame = undefined;
+    frame_mod.frame.transition = .{};
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.art_snap_valid = false;
+    frame_mod.frame.fast_mode = false;
+
+    var bounds: [2]RowBounds = undefined;
+    for ([_]f64{ 0.0, -40.0 }, 0..) |list_x, i| {
+        @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+        frame_mod.frame.transition = .{ .list_x = list_x };
+        try render(&ctx, &ctx.screen.rom_browse);
+        bounds[i] = selectedRowBounds(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.accent)) orelse return error.ExpectedSelectedRow;
+    }
+
+    try std.testing.expectEqual(bounds[0].max_x - 40, bounds[1].max_x);
+}
+
 test "rom browser renders title placeholders after missing artwork is confirmed" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
@@ -77,6 +158,7 @@ test "rom browser renders title placeholders after missing artwork is confirmed"
     defer cache.deinit();
 
     frame_mod.frame = undefined;
+    frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
     frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
@@ -150,6 +232,7 @@ test "rom browser suppresses placeholders until artwork snapshot is current" {
     defer cache.deinit();
 
     frame_mod.frame = undefined;
+    frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
     frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
@@ -248,6 +331,7 @@ test "rom browser keeps known placeholders visible while selecting adjacent ROM"
     }
 
     frame_mod.frame = undefined;
+    frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
     frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
@@ -318,6 +402,7 @@ test "rom browser keeps placeholders visible while fast-scroll artwork settles" 
     defer cache.deinit();
 
     frame_mod.frame = undefined;
+    frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
     frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
@@ -404,6 +489,7 @@ test "rom browser fast mode preserves the global screenshot background" {
     ctx.bg_pixels = stale_bg;
 
     frame_mod.frame = undefined;
+    frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
     frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
@@ -477,6 +563,7 @@ test "rom browser keeps cards visible with a lagging artwork snapshot" {
     @memcpy(cache.entries[0].path[0..14], "/roms/first.gb");
 
     frame_mod.frame = undefined;
+    frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
     frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
@@ -562,6 +649,7 @@ test "rom browser freezes coverflow during fast mode and animates otherwise" {
     }
 
     frame_mod.frame = undefined;
+    frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
     frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
@@ -623,6 +711,7 @@ test "rom browser freezes coverflow during fast mode and animates otherwise" {
 pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     const f = &frame_mod.frame;
     const state = payload;
+    const list_x = f.transition.list_x;
 
     const PANEL_W: f64 = if (ctx.show_art) 452.0 else @as(f64, @floatFromInt(device.config.screen_width));
     var visible: usize = 0;
@@ -635,7 +724,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         if (is_sel) {
             const bar_y: u32 = frame_mod.selectionBarY(y, f.line_height);
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), PANEL_W - frame_mod.BAR_MARGIN_X, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X - list_x, @floatFromInt(bar_y), PANEL_W - frame_mod.BAR_MARGIN_X, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
 
         const atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
@@ -645,7 +734,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         } else 0.0;
 
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        atlas.drawText(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg);
+        atlas.drawText(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset - list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg);
     }
 
     if (ctx.show_art) {
@@ -691,6 +780,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                 .accent = ctx.theme.accent,
             },
             allow_placeholders,
+            f.transition.media_x,
         );
     }
 }
@@ -709,5 +799,5 @@ pub fn renderRomBrowseBreadcrumb(ctx: *Ctx, payload: *RomBrowseState) !void {
         std.fmt.bufPrint(&bread_buf, "{s} - {s}", .{ device.config.device_display_name, state.roms[state.selected].system.tag }) catch "MINI FLIP"
     else
         std.fmt.bufPrint(&bread_buf, "{s}", .{device.config.device_display_name}) catch "MINI FLIP";
-    atlas.drawText(atlas.getAtlas(.bold, 36.0), f.pixels, f.screen_width, bread_text_gl, @floatCast(footer.MARGIN_R), 4.0, ctx.theme.foreground);
+    atlas.drawText(atlas.getAtlas(.bold, 36.0), f.pixels, f.screen_width, bread_text_gl, @floatCast(footer.MARGIN_R), @floatCast(4.0 - f.transition.header_y), ctx.theme.foreground);
 }

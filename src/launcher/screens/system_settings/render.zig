@@ -30,6 +30,7 @@ test "system-settings selected row uses accent and readable text" {
 /// Consumes system-settings payload, bounds visible entries, and writes setting labels through caller-owned launcher frame.
 pub fn render(ctx: *Ctx, payload: *SystemSettingsState) !void {
     const f = &frame_mod.frame;
+    const list_x = f.transition.list_x;
 
     var ss_visible: usize = 0;
     while (ss_visible < ctx.max_visible and payload.scroll + ss_visible < screen_mod.system_settings_entries.len) : (ss_visible += 1) {
@@ -42,14 +43,14 @@ pub fn render(ctx: *Ctx, payload: *SystemSettingsState) !void {
             const bar_y: u32 = frame_mod.selectionBarY(ss_y, f.line_height);
             const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X - list_x, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
 
         const ss_fg = if (ss_is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         const ss_atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
         var ss_label_buf: [128]u8 = undefined;
         const ss_label = std.fmt.bufPrint(&ss_label_buf, "{s}", .{ss_entry.name}) catch ss_entry.name;
-        atlas.drawText(ss_atl, f.pixels, f.screen_width, ss_label, frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS, @floatCast(@as(f64, @floatFromInt(ss_y)) + frame_mod.FONT_ASCENT_OFFSET), ss_fg);
+        atlas.drawText(ss_atl, f.pixels, f.screen_width, ss_label, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - list_x), @floatCast(@as(f64, @floatFromInt(ss_y)) + frame_mod.FONT_ASCENT_OFFSET), ss_fg);
     }
 }
 
@@ -58,5 +59,5 @@ pub fn renderSystemSettingsBreadcrumb(ctx: *Ctx, payload: *SystemSettingsState) 
     _ = payload;
     const f = &frame_mod.frame;
     const bread_atl = atlas.getAtlas(.bold, 36.0);
-    atlas.drawText(bread_atl, f.pixels, f.screen_width, "SYSTEM SETTINGS", @floatCast(footer.MARGIN_R), 4.0, ctx.theme.foreground);
+    atlas.drawText(bread_atl, f.pixels, f.screen_width, "SYSTEM SETTINGS", @floatCast(footer.MARGIN_R), @floatCast(4.0 - f.transition.header_y), ctx.theme.foreground);
 }

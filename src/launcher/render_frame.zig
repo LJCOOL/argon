@@ -6,6 +6,7 @@ const ui = @import("ui");
 const art_mod = @import("art");
 const screenshot_cache_mod = @import("screenshot_cache");
 const art_worker = @import("art_worker");
+const launcher_transition = @import("launcher_transition");
 
 /// Gives launcher font size in pixels.
 pub const FONT_SIZE: f32 = 32.0;
@@ -51,6 +52,8 @@ pub const Frame = struct {
     ss_identity: screenshot_cache_mod.ScreenshotIdentity,
     art_snapshot_identity: art_worker.ArtIdentity,
     ss_snapshot_identity: screenshot_cache_mod.ScreenshotIdentity,
+    /// Carries visual-space launcher layer displacement for the current frame.
+    transition: launcher_transition.Offsets = .{},
 };
 
 /// Stores the active frame and buffers.

@@ -1269,6 +1269,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
             .{ .name = "art_worker", .module = host_art_worker_mod },
+            .{ .name = "launcher_transition", .module = host_launcher_transition_mod },
         },
     });
     const render_frame_tests = b.addTest(.{ .root_module = host_render_frame_mod });
@@ -1451,6 +1452,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art", .module = art_mod },
             .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
+            .{ .name = "launcher_transition", .module = launcher_transition_mod },
         },
     });
     exe.root_module.addImport("render_frame", render_frame_mod);
@@ -1633,6 +1635,7 @@ pub fn build(b: *std.Build) void {
 
             .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
             .{ .name = "render_frame", .module = render_frame_mod },
+            .{ .name = "launcher_transition", .module = launcher_transition_mod },
         },
     });
     exe.root_module.addImport("render_mod", render_mod);

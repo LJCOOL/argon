@@ -31,6 +31,7 @@ test "theme-browser selected row uses accent and readable text" {
 /// Consumes theme-browser payload, draws themes through caller-owned launcher frame, and shows load-result fallback text when none exist.
 pub fn render(ctx: *Ctx, payload: *ThemeBrowserState) !void {
     const f = &frame_mod.frame;
+    const list_x = f.transition.list_x;
 
     var tb_visible: usize = 0;
     while (tb_visible < ctx.max_visible and payload.scroll + tb_visible < payload.themes.len) : (tb_visible += 1) {
@@ -43,12 +44,12 @@ pub fn render(ctx: *Ctx, payload: *ThemeBrowserState) !void {
             const bar_y: u32 = frame_mod.selectionBarY(tb_y, f.line_height);
             const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X - list_x, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
 
         const tb_fg = if (tb_is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         const tb_atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
-        atlas.drawText(tb_atl, f.pixels, f.screen_width, tb_theme_entry.name, frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS, @floatCast(@as(f64, @floatFromInt(tb_y)) + frame_mod.FONT_ASCENT_OFFSET), tb_fg);
+        atlas.drawText(tb_atl, f.pixels, f.screen_width, tb_theme_entry.name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - list_x), @floatCast(@as(f64, @floatFromInt(tb_y)) + frame_mod.FONT_ASCENT_OFFSET), tb_fg);
     }
 
     if (payload.themes.len == 0) {
@@ -60,7 +61,7 @@ pub fn render(ctx: *Ctx, payload: *ThemeBrowserState) !void {
         const tb_msg_atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
         const tb_msg_width = atlas.measureText(tb_msg_atl, tb_msg);
         const tb_center_x = (@as(f64, @floatFromInt(f.screen_width)) - tb_msg_width) / 2.0;
-        atlas.drawText(tb_msg_atl, f.pixels, f.screen_width, tb_msg, @floatCast(tb_center_x), @floatCast(@as(f64, @floatFromInt(55)) + frame_mod.FONT_ASCENT_OFFSET), ctx.theme.foreground);
+        atlas.drawText(tb_msg_atl, f.pixels, f.screen_width, tb_msg, @floatCast(tb_center_x - list_x), @floatCast(@as(f64, @floatFromInt(55)) + frame_mod.FONT_ASCENT_OFFSET), ctx.theme.foreground);
     }
 }
 
@@ -69,5 +70,5 @@ pub fn renderThemeBrowserBreadcrumb(ctx: *Ctx, payload: *ThemeBrowserState) !voi
     _ = payload;
     const f = &frame_mod.frame;
     const bread_atl = atlas.getAtlas(.bold, 36.0);
-    atlas.drawText(bread_atl, f.pixels, f.screen_width, "THEME BROWSER", @floatCast(footer.MARGIN_R), 4.0, ctx.theme.foreground);
+    atlas.drawText(bread_atl, f.pixels, f.screen_width, "THEME BROWSER", @floatCast(footer.MARGIN_R), @floatCast(4.0 - f.transition.header_y), ctx.theme.foreground);
 }

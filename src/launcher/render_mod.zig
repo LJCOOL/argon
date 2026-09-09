@@ -9,6 +9,7 @@ const render_rom_browse = @import("screens/rom_browse/render.zig");
 const footer = @import("footer");
 const ctx_mod = @import("input_dispatch");
 const browse = @import("browse");
+const launcher_transition = @import("launcher_transition");
 
 const Ctx = ctx_mod.Ctx;
 
@@ -25,6 +26,18 @@ pub const FONT_ASCENT_OFFSET = render_frame.FONT_ASCENT_OFFSET;
 pub const BAR_MARGIN_X = render_frame.BAR_MARGIN_X;
 /// Progress-bar corner radius in pixels.
 pub const BAR_RADIUS = render_frame.BAR_RADIUS;
+
+/// Maps the active screen to list and media travel widths.
+pub fn transitionLayout(ctx: *const Ctx) launcher_transition.Layout {
+    return switch (ctx.screen) {
+        .rom_browse => if (ctx.show_art)
+            .{ .list_width = 452.0, .media_width = 300.0 }
+        else
+            .{ .list_width = 752.0, .media_width = 0.0 },
+        .save_browser => .{ .list_width = 300.0, .media_width = 452.0 },
+        else => .{ .list_width = 752.0, .media_width = 0.0 },
+    };
+}
 
 /// Maps the active screen and browse projection to a footer rendering variant.
 pub fn screenKind(ctx: *Ctx) footer.ScreenKind {

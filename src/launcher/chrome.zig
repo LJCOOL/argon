@@ -38,9 +38,9 @@ pub fn drawTints(ctx: *Ctx, sfc: *z2d.Surface) void {
 }
 
 /// Skips footer during active strips.
-pub fn drawFooter(zctx: *z2d.Context, pixels: []u32, screen_width: u32, kind: footer.ScreenKind, theme: anytype, recents_exist: bool) !void {
+pub fn drawFooter(zctx: *z2d.Context, pixels: []u32, screen_width: u32, kind: footer.ScreenKind, theme: anytype, recents_exist: bool, footer_y_offset: f64) !void {
     if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {
-        try footer.drawFooter(zctx, pixels, screen_width, kind, theme, recents_exist);
+        try footer.drawFooter(zctx, pixels, screen_width, kind, theme, recents_exist, footer_y_offset);
     }
 }
 
@@ -53,7 +53,7 @@ pub fn drawBanner(ctx: *Ctx, pixels: []u32, screen_width: u32) void {
 }
 
 /// Draws battery, charging, and headphone indicators.
-pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool) !void {
+pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_y_offset: f64) !void {
     const batt_pct = tmpfs.readBattery();
     const charging = tmpfs.readCharging();
 
@@ -61,7 +61,7 @@ pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool) !void {
 
     const screen_width_f: f64 = @as(f64, @floatFromInt(device.config.screen_width));
     const icon_right: f64 = screen_width_f - footer.MARGIN_R;
-    const icon_top: f64 = 8.0;
+    const icon_top: f64 = 8.0 - header_y_offset;
     const body_w: f64 = 56.0;
     const body_h: f64 = 32.0;
     const body_r: f64 = 4.0;
