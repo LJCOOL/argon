@@ -39,7 +39,7 @@ pub fn render(ctx: *Ctx, payload: *SystemSettingsState) !void {
         const ss_is_sel = idx == payload.selected;
 
         if (ss_is_sel) {
-            const bar_y: u32 = ss_y + f.line_height / 2 - 2;
+            const bar_y: u32 = frame_mod.selectionBarY(ss_y, f.line_height);
             const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
             try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));

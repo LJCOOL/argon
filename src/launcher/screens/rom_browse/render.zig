@@ -633,7 +633,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         const is_sel = idx == state.selected;
 
         if (is_sel) {
-            const bar_y: u32 = y + f.line_height / 2 - 2;
+            const bar_y: u32 = frame_mod.selectionBarY(y, f.line_height);
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
             try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X, @floatFromInt(bar_y), PANEL_W - frame_mod.BAR_MARGIN_X, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
