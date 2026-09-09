@@ -246,6 +246,8 @@ test "preprocessOverlay packs opaque runs in reversed staging order and preserve
 var idle_warning_active: bool = false;
 var test_now_ns: ?u64 = null;
 var test_now_ns_calls: u32 = 0;
+var test_now_ns_sequence: ?[]const u64 = null;
+var test_now_ns_sequence_index: usize = 0;
 
 const CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.CARD_W) / 2;
 const HINTS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.HINTS_CARD_TILE_W) / 2;
@@ -256,6 +258,13 @@ const FF_BADGE_X: u32 = 664;
 const FF_BADGE_Y: u32 = 8;
 
 fn nowNs() u64 {
+    if (test_now_ns_sequence) |sequence| {
+        std.debug.assert(test_now_ns_sequence_index < sequence.len);
+        const value = sequence[test_now_ns_sequence_index];
+        test_now_ns_sequence_index += 1;
+        test_now_ns_calls += 1;
+        return value;
+    }
     if (test_now_ns) |value| {
         test_now_ns_calls += 1;
         return value;
@@ -263,6 +272,35 @@ fn nowNs() u64 {
     var ts: linux.timespec = undefined;
     _ = linux.clock_gettime(.MONOTONIC, &ts);
     return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
+}
+
+/// Carries a 600-frame performance log window.
+pub const FramePerformanceLog = struct {
+    avg_us: u64,
+    max_us: u64,
+    budget_us: u64,
+    over_budget: u32,
+    skip_frames: u32,
+    blit_avg_us: u64,
+    scale_avg_us: u64,
+    pan_avg_us: u64,
+    pan_frames: u32,
+    period_avg_us: u64,
+    profile_enabled: bool,
+    raw_capture_avg_us: u64 = 0,
+    clean_frame_avg_us: u64 = 0,
+    viewport_clear_avg_us: u64 = 0,
+    overlay_avg_us: u64 = 0,
+    osd_avg_us: u64 = 0,
+    submission_avg_us: u64 = 0,
+};
+
+/// Formats one 600-frame performance log line.
+pub fn formatFramePerformanceLog(buffer: []u8, stats: FramePerformanceLog) []const u8 {
+    if (stats.profile_enabled) {
+        return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d} raw_capture_avg_us={d} clean_frame_avg_us={d} viewport_clear_avg_us={d} overlay_avg_us={d} osd_avg_us={d} submission_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us, stats.raw_capture_avg_us, stats.clean_frame_avg_us, stats.viewport_clear_avg_us, stats.overlay_avg_us, stats.osd_avg_us, stats.submission_avg_us }) catch "frame: stats";
+    }
+    return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us }) catch "frame: stats";
 }
 
 inline fn easeOutCubic(t: f32) f32 {
@@ -627,6 +665,122 @@ test "stage timing is disabled by default without extra callback clocks" {
     videoRefreshCallback(&pixel, 1, 1, @sizeOf(@TypeOf(pixel)));
 
     try std.testing.expectEqual(@as(u32, 4), test_now_ns_calls);
+}
+
+test "enabled stage timing accumulates every callback stage" {
+    const timestamps = [_]u64{ 0, 10, 20, 30, 50, 60, 90, 100, 140, 150, 200, 210, 270, 280, 350, 400 };
+    const old_blit_stage_timing_enabled = blit_stage_timing_enabled;
+    const old_test_now_ns = test_now_ns;
+    const old_test_now_ns_calls = test_now_ns_calls;
+    const old_test_now_ns_sequence = test_now_ns_sequence;
+    const old_test_now_ns_sequence_index = test_now_ns_sequence_index;
+    const old_fb_fd = framebuffer.fb_fd;
+    const old_db_enabled = framebuffer.db_enabled;
+    const old_mmap_ptr = framebuffer.mmap_ptr;
+    const old_pixel_format = libretro.env_state.pixel_format;
+    const old_skip_frame = skip_frame;
+    const old_ff_suppress_present = ff_suppress_present;
+    const old_ff_active = ff.ff_active;
+    const old_active_osd = osd.active_osd;
+    const old_blit_ns_total = blit_ns_total;
+    const old_blit_frames = blit_frames;
+    const old_scale_ns_total = scale_ns_total;
+    const old_scale_frames = scale_frames;
+    const old_raw_capture_ns_total = raw_capture_ns_total;
+    const old_clean_frame_ns_total = clean_frame_ns_total;
+    const old_viewport_clear_ns_total = viewport_clear_ns_total;
+    const old_overlay_ns_total = overlay_ns_total;
+    const old_osd_ns_total = osd_ns_total;
+    const old_submission_ns_total = submission_ns_total;
+    defer {
+        blit_stage_timing_enabled = old_blit_stage_timing_enabled;
+        test_now_ns = old_test_now_ns;
+        test_now_ns_calls = old_test_now_ns_calls;
+        test_now_ns_sequence = old_test_now_ns_sequence;
+        test_now_ns_sequence_index = old_test_now_ns_sequence_index;
+        framebuffer.fb_fd = old_fb_fd;
+        framebuffer.db_enabled = old_db_enabled;
+        framebuffer.mmap_ptr = old_mmap_ptr;
+        libretro.env_state.pixel_format = old_pixel_format;
+        skip_frame = old_skip_frame;
+        ff_suppress_present = old_ff_suppress_present;
+        ff.ff_active = old_ff_active;
+        osd.active_osd = old_active_osd;
+        blit_ns_total = old_blit_ns_total;
+        blit_frames = old_blit_frames;
+        scale_ns_total = old_scale_ns_total;
+        scale_frames = old_scale_frames;
+        raw_capture_ns_total = old_raw_capture_ns_total;
+        clean_frame_ns_total = old_clean_frame_ns_total;
+        viewport_clear_ns_total = old_viewport_clear_ns_total;
+        overlay_ns_total = old_overlay_ns_total;
+        osd_ns_total = old_osd_ns_total;
+        submission_ns_total = old_submission_ns_total;
+    }
+
+    blit_stage_timing_enabled = true;
+    test_now_ns = null;
+    test_now_ns_calls = 0;
+    test_now_ns_sequence = &timestamps;
+    test_now_ns_sequence_index = 0;
+    framebuffer.fb_fd = 0;
+    framebuffer.db_enabled = false;
+    framebuffer.mmap_ptr = null;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
+    skip_frame = false;
+    ff_suppress_present = false;
+    ff.ff_active = false;
+    osd.active_osd = .none;
+    blit_ns_total = 0;
+    blit_frames = 0;
+    scale_ns_total = 0;
+    scale_frames = 0;
+    raw_capture_ns_total = 0;
+    clean_frame_ns_total = 0;
+    viewport_clear_ns_total = 0;
+    overlay_ns_total = 0;
+    osd_ns_total = 0;
+    submission_ns_total = 0;
+
+    const pixel: u16 = 0;
+    videoRefreshCallback(&pixel, 1, 1, @sizeOf(@TypeOf(pixel)));
+
+    try std.testing.expectEqual(@as(u64, 400), blit_ns_total);
+    try std.testing.expectEqual(@as(u64, 30), scale_ns_total);
+    try std.testing.expectEqual(@as(u64, 20), raw_capture_ns_total);
+    try std.testing.expectEqual(@as(u64, 10), clean_frame_ns_total);
+    try std.testing.expectEqual(@as(u64, 40), viewport_clear_ns_total);
+    try std.testing.expectEqual(@as(u64, 50), overlay_ns_total);
+    try std.testing.expectEqual(@as(u64, 60), osd_ns_total);
+    try std.testing.expectEqual(@as(u64, 70), submission_ns_total);
+    try std.testing.expectEqual(@as(u32, 1), blit_frames);
+    try std.testing.expectEqual(@as(u32, 1), scale_frames);
+    try std.testing.expectEqual(@as(u32, 16), test_now_ns_calls);
+}
+
+test "profiled frame log appends every stage average" {
+    var buffer: [512]u8 = undefined;
+    const line = formatFramePerformanceLog(&buffer, .{
+        .avg_us = 1,
+        .max_us = 2,
+        .budget_us = 3,
+        .over_budget = 4,
+        .skip_frames = 5,
+        .blit_avg_us = 6,
+        .scale_avg_us = 7,
+        .pan_avg_us = 8,
+        .pan_frames = 9,
+        .period_avg_us = 10,
+        .profile_enabled = true,
+        .raw_capture_avg_us = 11,
+        .clean_frame_avg_us = 12,
+        .viewport_clear_avg_us = 13,
+        .overlay_avg_us = 14,
+        .osd_avg_us = 15,
+        .submission_avg_us = 16,
+    });
+
+    try std.testing.expectEqualStrings("frame: avg_us=1 max_us=2 budget_us=3 over_budget=4/600 skip_frames=5/600 blit_avg_us=6 scale_avg_us=7 pan_avg_us=8 pan_frames=9 period_avg_us=10 raw_capture_avg_us=11 clean_frame_avg_us=12 viewport_clear_avg_us=13 overlay_avg_us=14 osd_avg_us=15 submission_avg_us=16", line);
 }
 
 /// Samples and resets page-pan timing counters.
