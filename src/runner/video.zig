@@ -61,6 +61,7 @@ inline fn rgb565ToBgra(px16: u16) u32 {
 }
 
 var idle_warning_active: bool = false;
+var test_now_ns: ?u64 = null;
 
 const CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.CARD_W) / 2;
 const HINTS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.HINTS_CARD_TILE_W) / 2;
@@ -71,6 +72,7 @@ const FF_BADGE_X: u32 = 664;
 const FF_BADGE_Y: u32 = 8;
 
 fn nowNs() u64 {
+    if (test_now_ns) |value| return value;
     var ts: linux.timespec = undefined;
     _ = linux.clock_gettime(.MONOTONIC, &ts);
     return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
@@ -890,10 +892,12 @@ test "settings caller clears the widened right edge" {
 test "dismissal cleanup only clears the dismissed OSD region" {
     const old_clear_frames = osd_state.osd_clear_frames;
     const old_clear_type = osd_state.osd_clear_type;
+    const old_anim_last_frame = osd_state.osd_anim_last_frame;
     const old_active_osd = osd.active_osd;
     const old_anim_state = osd.anim_state;
     const old_anim_t = osd.anim_t;
     const old_anim_start_ns = osd.anim_start_ns;
+    const old_test_now_ns = test_now_ns;
     defer {
         osd_state.osd_clear_frames = old_clear_frames;
         osd_state.osd_clear_type = old_clear_type;
@@ -901,38 +905,57 @@ test "dismissal cleanup only clears the dismissed OSD region" {
         osd.anim_state = old_anim_state;
         osd.anim_t = old_anim_t;
         osd.anim_start_ns = old_anim_start_ns;
+        osd_state.osd_anim_last_frame = old_anim_last_frame;
+        test_now_ns = old_test_now_ns;
     }
 
+    test_now_ns = 200_000_000;
     const sentinel = [_]u8{ 0x7f, 0x7f, 0x7f, 0x7f };
     const black = [_]u8{ 0x00, 0x00, 0x00, 0xff };
-    const strip_pixel_x = device.config.screen_width - 1 - 100;
-    const strip_pixel_y = device.config.screen_height - 1 - (osd.STRIP_Y_FINAL + 10);
-    const strip_pixel_index = (@as(usize, strip_pixel_y) * device.config.screen_width + strip_pixel_x) * 4;
     const card_pixel_x = HINTS_CARD_X_LOGICAL + osd.HINTS_CARD_TILE_W / 2;
     const card_pixel_y = osd.HINTS_CARD_Y_FINAL + osd.HINTS_CARD_H / 2;
     const card_pixel_index = (@as(usize, device.config.screen_height - 1 - card_pixel_y) * device.config.screen_width + (device.config.screen_width - 1 - card_pixel_x)) * 4;
 
     const dismissAndComposite = struct {
         fn run(osd_type: osd.OsdType, frame: *[buf_size]u8) void {
-            osd_state.osd_clear_frames = 1;
-            osd_state.osd_clear_type = osd_type;
-            osd.active_osd = .none;
+            osd_state.osd_anim_last_frame = 0;
+            osd.active_osd = osd_type;
+            osd.anim_state = .dismissing;
+            osd.anim_t = 0.0;
+            osd.anim_start_ns = 0;
+            renderOsdAnimState();
+            std.debug.assert(osd.active_osd == .none);
+            std.debug.assert(osd_state.osd_clear_type == osd_type);
             compositeStripOsd(frame, 0, 0, 0, 0);
+        }
+    }.run;
+    const expectStrip = struct {
+        fn run(frame: *const [buf_size]u8, expected: []const u8) !void {
+            var logical_y = osd.STRIP_Y_FINAL;
+            while (logical_y < osd.STRIP_Y_FINAL + osd.STRIP_H) : (logical_y += 1) {
+                var logical_x: u32 = 0;
+                while (logical_x < osd.STRIP_W) : (logical_x += 1) {
+                    const pixel_x = device.config.screen_width - 1 - logical_x;
+                    const pixel_y = device.config.screen_height - 1 - logical_y;
+                    const pixel_index = (@as(usize, pixel_y) * device.config.screen_width + pixel_x) * 4;
+                    try std.testing.expectEqualSlices(u8, expected, frame[pixel_index..][0..4]);
+                }
+            }
         }
     }.run;
 
     var frame: [buf_size]u8 = undefined;
     @memset(&frame, 0x7f);
     dismissAndComposite(.hints, &frame);
-    try std.testing.expectEqualSlices(u8, &sentinel, frame[strip_pixel_index..][0..4]);
+    try expectStrip(&frame, &sentinel);
 
     @memset(&frame, 0x7f);
     dismissAndComposite(.settings, &frame);
-    try std.testing.expectEqualSlices(u8, &sentinel, frame[strip_pixel_index..][0..4]);
+    try expectStrip(&frame, &sentinel);
 
     @memset(&frame, 0x7f);
     dismissAndComposite(.volume, &frame);
-    try std.testing.expectEqualSlices(u8, &black, frame[strip_pixel_index..][0..4]);
+    try expectStrip(&frame, &black);
 
     @memset(&frame, 0x7f);
     dismissAndComposite(.hints, &frame);
