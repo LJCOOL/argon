@@ -272,6 +272,13 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("input", input_mod);
 
+    const launcher_transition_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/transition.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    exe.root_module.addImport("launcher_transition", launcher_transition_mod);
+
     const marquee_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/marquee.zig"),
     });
@@ -312,6 +319,20 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_lifecycle_tests.step);
     const lifecycle_tests_step = b.step("lifecycle-tests", "Run launcher lifecycle policy tests");
     lifecycle_tests_step.dependOn(&run_lifecycle_tests.step);
+
+    const host_launcher_transition_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/transition.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    const transition_tests = b.addTest(.{
+        .root_module = host_launcher_transition_mod,
+    });
+    const run_transition_tests = b.addRunArtifact(transition_tests);
+    test_step.dependOn(&run_transition_tests.step);
+    const transition_tests_step = b.step("transition-tests", "Run launcher transition timing tests");
+    transition_tests_step.dependOn(&run_transition_tests.step);
 
     const updater_tests = b.addSystemCommand(&.{ "sh", "bootstrap/updater_test.sh" });
     const updater_tests_step = b.step("updater-tests", "Run bootstrap supervisor shell tests");
