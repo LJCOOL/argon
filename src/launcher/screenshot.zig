@@ -135,14 +135,18 @@ test "loadScreenshotBg: loads a complete raw screenshot" {
 }
 
 test "loadScreenshotBg: rejects a missing raw screenshot" {
+    const pixel_count: usize = @as(usize, device.config.screen_width) * @as(usize, device.config.screen_height);
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
     const path = try tempScreenshotPath(&tmp, &path_buf, "missing.raw");
 
-    var pixels = [_]z2d.pixel.ARGB{.{ .r = 1, .g = 2, .b = 3, .a = 4 }};
-    try std.testing.expect(!loadScreenshotBg(std.testing.allocator, pixels[0..], path, 0xFFFFFFFF));
-    try std.testing.expectEqual(z2d.pixel.ARGB{ .r = 1, .g = 2, .b = 3, .a = 4 }, pixels[0]);
+    const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(pixels);
+    const sentinel = z2d.pixel.ARGB{ .r = 1, .g = 2, .b = 3, .a = 4 };
+    @memset(pixels, sentinel);
+    try std.testing.expect(!loadScreenshotBg(std.testing.allocator, pixels, path, 0xFFFFFFFF));
+    for (pixels) |pixel| try std.testing.expectEqual(sentinel, pixel);
 }
 
 test "loadScreenshotBg: rejects a truncated raw screenshot" {
