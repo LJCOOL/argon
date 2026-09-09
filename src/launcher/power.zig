@@ -20,7 +20,9 @@ pub var fb_anim_scratch: [fb_size]u8 = undefined;
 
 /// Tracks whether a launcher process remains stopped for shutdown.
 pub const OwnerHold = struct {
+    /// Identifies the launcher process held stopped during shutdown.
     pid: linux.pid_t,
+    /// Indicates whether release must resume the launcher process.
     active: bool,
 
     /// Resumes the launcher once and marks this hold inactive.
