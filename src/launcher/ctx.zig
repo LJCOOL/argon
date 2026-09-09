@@ -235,6 +235,29 @@ pub const Ctx = struct {
         discarded.deinitOwned(ctx.allocator);
     }
 
+    /// Resets launch-boundary OSD state and refreshes device readings.
+    pub fn beginLaunch(ctx: *Ctx) void {
+        osd.resetAnimState();
+        ctx.osd_last_read = tmpfs.readVolume();
+        ctx.brt_osd_last_read = tmpfs.readBrightness();
+    }
+
+    /// Refreshes autosave metadata and the recents list after a game returns.
+    pub fn finishLaunch(ctx: *Ctx) void {
+        ctx.refreshLatestAutosave();
+
+        if (ctx.recents_path.len == 0) return;
+
+        if (ctx.recents_roms.len != 0) browse_mod.freeRomList(ctx.allocator, ctx.recents_roms);
+
+        ctx.recents_roms = recents.buildRecentsList(ctx.allocator, ctx.io, ctx.recents_path, ctx.systems) catch |err| err_blk: {
+            var err_buf: [128]u8 = undefined;
+            const err_msg = std.fmt.bufPrint(&err_buf, "recents refresh failed: {}", .{err}) catch @constCast("recents refresh failed");
+            log.err(err_msg);
+            break :err_blk ctx.allocator.dupe(browse_mod.RomEntry, &.{}) catch &.{};
+        };
+    }
+
     /// Applies ownership-aware navigation, launch side effects, or an inert refresh.
     pub fn applyIntent(ctx: *Ctx, intent: ?Intent) void {
         if (intent) |i| switch (i) {
@@ -246,26 +269,33 @@ pub const Ctx = struct {
             },
             .push => |s| ctx.pushScreen(s),
             .pop => ctx.popScreen(),
-            .launch => launch_blk: {
-                osd.resetAnimState();
-                ctx.osd_last_read = tmpfs.readVolume();
-                ctx.brt_osd_last_read = tmpfs.readBrightness();
-                ctx.refreshLatestAutosave();
-
-                if (ctx.recents_path.len == 0) break :launch_blk;
-
-                if (ctx.recents_roms.len != 0) browse_mod.freeRomList(ctx.allocator, ctx.recents_roms);
-
-                ctx.recents_roms = recents.buildRecentsList(ctx.allocator, ctx.io, ctx.recents_path, ctx.systems) catch |err| err_blk: {
-                    var err_buf: [128]u8 = undefined;
-                    const err_msg = std.fmt.bufPrint(&err_buf, "recents refresh failed: {}", .{err}) catch @constCast("recents refresh failed");
-                    log.err(err_msg);
-                    break :err_blk ctx.allocator.dupe(browse_mod.RomEntry, &.{}) catch &.{};
-                };
+            .launch => {
+                ctx.beginLaunch();
+                ctx.finishLaunch();
             },
             .refresh => {},
         };
     }
+};
+
+/// Describes explicit or autosave gameplay requests without launching immediately.
+pub const LaunchRequest = union(enum) {
+    explicit: struct {
+        /// Identifies the selected system metadata.
+        system: *const argon_mod.System,
+        /// Identifies the selected ROM or bundle path.
+        rom_path: []const u8,
+        /// Requests automatic core loading.
+        autoload: bool,
+        /// Selects an optional manual save slot.
+        manual_slot: ?u8 = null,
+        /// Requests preserving the current autosave in Restore.
+        capture_restore: bool = false,
+        /// Requests popping back to the caller after materialization.
+        return_to_caller: bool = false,
+    },
+    /// Identifies a validated latest autosave to resume.
+    autosave: autosave.Identity,
 };
 
 /// Represents ownership-aware navigation, launch, or refresh handler output.
@@ -275,10 +305,8 @@ pub const Intent = union(enum) {
     push: screen_mod.Screen,
     /// Restores the most recently saved screen payload and navigation state.
     pop: void,
-    launch: struct {
-        entry: ?*const browse_mod.RomEntry,
-        autoload: bool,
-    },
+    /// Carries a deferred gameplay launch request.
+    launch: LaunchRequest,
     refresh: void,
 };
 
@@ -911,7 +939,7 @@ test "applyIntent: launch re-arms OSD and refreshes tmpfs reads" {
 
     ctx.osd_last_read = 42;
     ctx.brt_osd_last_read = 42;
-    ctx.applyIntent(.{ .launch = .{ .entry = null, .autoload = true } });
+    ctx.applyIntent(.{ .launch = .{ .autosave = .{ .system_tag = "GB", .rom_path = "x" } } });
 
     try testing.expectEqual(osd.OsdType.none, osd.active_osd);
     try testing.expectEqual(osd.OsdAnimState.idle, osd.anim_state);
@@ -966,7 +994,7 @@ test "applyIntent: launch refreshes recents_roms from fixture" {
     defer ctx.deinit();
     ctx.recents_path = recents_path;
 
-    ctx.applyIntent(.{ .launch = .{ .entry = undefined, .autoload = true } });
+    ctx.applyIntent(.{ .launch = .{ .autosave = .{ .system_tag = "GB", .rom_path = "x" } } });
 
     try testing.expectEqual(@as(usize, 1), ctx.recents_roms.len);
     try testing.expect(std.mem.endsWith(u8, ctx.recents_roms[0].file_path, "Sonic.gb"));

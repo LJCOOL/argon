@@ -1001,18 +1001,6 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    const test_game_launch_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/test_game_launch.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "argon", .module = host_argon_mod },
-            .{ .name = "autosave", .module = host_autosave_mod },
-            .{ .name = "osd", .module = host_osd_mod },
-            .{ .name = "display_effect", .module = host_display_effect_mod },
-        },
-    });
-
     const test_runner_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/test_runner.zig"),
         .target = b.graph.host,
@@ -1078,7 +1066,6 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "theme", .module = host_theme_mod },
                 .{ .name = "settings", .module = host_settings_mod },
                 .{ .name = "console_settings", .module = host_console_settings_mod },
-                .{ .name = "game_launch", .module = test_game_launch_mod },
                 .{ .name = "runner", .module = test_runner_mod },
                 .{ .name = "platform", .module = platform_mod },
                 .{ .name = "log", .module = test_log_mod },
@@ -1094,6 +1081,8 @@ pub fn build(b: *std.Build) void {
     dispatch_tests.root_module.addIncludePath(b.path("src/launcher"));
     const run_dispatch_tests = b.addRunArtifact(dispatch_tests);
     run_dispatch_tests.step.name = "run dispatch_tests";
+    const dispatch_tests_step = b.step("dispatch-tests", "Run launcher input dispatch host tests");
+    dispatch_tests_step.dependOn(&run_dispatch_tests.step);
     test_step.dependOn(&run_dispatch_tests.step);
 
     const art_worker_tests = b.addTest(.{
@@ -1204,7 +1193,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "settings", .module = host_settings_mod },
             .{ .name = "console_settings", .module = host_console_settings_mod },
-            .{ .name = "game_launch", .module = test_game_launch_mod },
             .{ .name = "runner", .module = test_runner_mod },
             .{ .name = "platform", .module = platform_mod },
             .{ .name = "log", .module = test_log_mod },

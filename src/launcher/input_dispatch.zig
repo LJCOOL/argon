@@ -5,7 +5,6 @@ const device = @import("device");
 const input_mod = @import("input");
 const z2d = @import("z2d");
 const autosave = @import("autosave");
-const game_launch = @import("game_launch");
 
 const handler_console_list = @import("screens/console_list/handler.zig");
 const handler_rom_browse = @import("screens/rom_browse/handler.zig");
@@ -25,20 +24,7 @@ fn resumeLatest(ctx: *Ctx) ?Intent {
     const identity = ctx.latestAutosave() orelse return null;
     if (!autosave.isResumableAt(ctx.io, ctx.autosave_state_path, identity)) return null;
 
-    var launch_banner: ?[]const u8 = null;
-    if (game_launch.launchGame(
-        ctx.allocator,
-        ctx.io,
-        ctx.systems,
-        ctx.in_fd_int,
-        ctx.theme.background,
-        ctx.theme.foreground,
-        ctx.theme.accent,
-        &launch_banner,
-        .{ .from_autosave = identity },
-    ) == null) return null;
-
-    return .{ .launch = .{ .entry = null, .autoload = true } };
+    return .{ .launch = .{ .autosave = identity } };
 }
 
 /// Routes global shortcuts before forwarding unhandled events to the active screen.
@@ -72,7 +58,6 @@ const toml = @import("platform");
 const osd = @import("osd");
 
 const test_runner = @import("runner");
-const test_game_launch = @import("game_launch");
 
 fn testCtx(systems: []const argon_mod.System) Ctx {
     return Ctx.init(.{
@@ -196,26 +181,14 @@ fn installResumableAutosave(ctx: *Ctx, allocator: std.mem.Allocator, fixture: Au
     };
 }
 
-fn resetLaunchSeam() void {
-    test_game_launch.next_banner = null;
-    test_game_launch.next_validated = null;
-    test_game_launch.last_launch_call = null;
-}
-
 fn expectLatestResume(ctx: *Ctx, expected_rom_path: []const u8) !void {
-    resetLaunchSeam();
     const screen_before = std.meta.activeTag(ctx.screen);
     const intent = dispatch(ctx, keyEvent(device.config.KEY_MENU)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
-    try testing.expect(intent.launch.entry == null);
-    try testing.expect(intent.launch.autoload);
+    try testing.expectEqualStrings("GB", intent.launch.autosave.system_tag);
+    try testing.expectEqualStrings(expected_rom_path, intent.launch.autosave.rom_path);
     try testing.expectEqual(screen_before, std.meta.activeTag(ctx.screen));
-
-    const call = test_game_launch.last_launch_call orelse return error.MissingLaunchCall;
-    try testing.expect(call.kind == .autosave);
-    try testing.expectEqualStrings("GB", call.identity.system_tag);
-    try testing.expectEqualStrings(expected_rom_path, call.identity.rom_path);
 }
 
 test "empty console list keeps guarded actions inert" {
@@ -719,7 +692,7 @@ test "rom_browse: value==2 KEY_DOWN identical to value==1 (dispatch cannot disti
     try testing.expectEqual(ctx_one.animating, ctx_two.animating);
 }
 
-test "rom_browse: KEY_A emits Launch after stubbed launch" {
+test "rom_browse: KEY_A emits explicit launch request" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -737,16 +710,12 @@ test "rom_browse: KEY_A emits Launch after stubbed launch" {
         .scroll = 0,
         .is_recents = false,
     } };
-    test_game_launch.next_banner = null;
-    test_game_launch.last_theme_accent = null;
-
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
-    try testing.expectEqual(@as(bool, true), intent.launch.autoload);
-
-    try testing.expectEqual(&ctx.screen.rom_browse.roms[1], intent.launch.entry);
-    try testing.expectEqual(@as(?u32, 0xffe94560), test_game_launch.last_theme_accent);
+    try testing.expectEqual(&systems[0], intent.launch.explicit.system);
+    try testing.expectEqualStrings("Zelda.gb", intent.launch.explicit.rom_path);
+    try testing.expect(intent.launch.explicit.autoload);
 
     try testing.expect(ctx.banner_msg == null);
 }
@@ -788,13 +757,14 @@ test "save_browser: A load transfers theme accent" {
     } };
     ctx.applyIntent(.{ .push = save_screen });
     defer browse.freeRomList(allocator, roms);
-    test_game_launch.next_banner = null;
-    test_game_launch.last_theme_accent = null;
-
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
-    try testing.expectEqual(@as(?u32, 0xffe94560), test_game_launch.last_theme_accent);
+    try testing.expectEqual(&systems[0], intent.launch.explicit.system);
+    try testing.expectEqualStrings("Sonic.gb", intent.launch.explicit.rom_path);
+    try testing.expect(intent.launch.explicit.autoload);
+    try testing.expectEqual(@as(?u8, 1), intent.launch.explicit.manual_slot);
+    try testing.expect(intent.launch.explicit.return_to_caller);
 }
 
 test "rom_browse: flat tagged root entries launch directly" {
@@ -828,11 +798,10 @@ test "rom_browse: flat tagged root entries launch directly" {
         .scroll = 0,
         .is_recents = false,
     } };
-    test_game_launch.next_banner = null;
-
     const enter = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
     try testing.expect(enter == .launch);
-    try testing.expectEqual(&ctx.screen.rom_browse.roms[0], enter.launch.entry);
+    try testing.expectEqual(&systems[0], enter.launch.explicit.system);
+    try testing.expect(std.mem.endsWith(u8, enter.launch.explicit.rom_path, "/Sonic.gb"));
 }
 
 test "rom_browse: KEY_Y emits Launch with autoload false" {
@@ -852,19 +821,17 @@ test "rom_browse: KEY_Y emits Launch with autoload false" {
         .scroll = 0,
         .is_recents = false,
     } };
-    test_game_launch.next_banner = null;
-    test_game_launch.restore_save_calls = 0;
-
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
-    try testing.expectEqual(@as(bool, false), intent.launch.autoload);
-    try testing.expectEqual(&ctx.screen.rom_browse.roms[0], intent.launch.entry);
+    try testing.expectEqual(&systems[0], intent.launch.explicit.system);
+    try testing.expectEqualStrings("Sonic.gb", intent.launch.explicit.rom_path);
+    try testing.expect(!intent.launch.explicit.autoload);
+    try testing.expect(intent.launch.explicit.capture_restore);
     try testing.expect(ctx.banner_msg == null);
-    try testing.expectEqual(@as(usize, 1), test_game_launch.restore_save_calls);
 }
 
-test "rom_browse: KEY_A with M3U failure sets banner, emits no Launch" {
+test "rom_browse: KEY_A emits bundle path launch request" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -881,16 +848,10 @@ test "rom_browse: KEY_A with M3U failure sets banner, emits no Launch" {
         .scroll = 0,
         .is_recents = false,
     } };
-    test_game_launch.next_banner = "M3U path too long or no discs found";
-    test_game_launch.next_validated = null;
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A));
-
-    try testing.expectEqualStrings("M3U path too long or no discs found", ctx.banner_msg.?);
-    try testing.expect(intent == null);
-
-    try testing.expect(ctx.screen == .rom_browse);
-    try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
+    try testing.expect(intent == .launch);
+    try testing.expectEqualStrings("Sonic.gb", intent.launch.explicit.rom_path);
 }
 
 test "rom_browse: KEY_B restores console_list" {
@@ -1362,19 +1323,17 @@ test "save_browser: KEY_A emits Launch with manual-load decision" {
         .scroll = 0,
     } };
     ctx.applyIntent(.{ .push = save_screen });
-    test_game_launch.next_banner = null;
-    test_game_launch.restore_save_calls = 0;
-
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
-    try testing.expectEqual(@as(bool, true), intent.launch.autoload);
-
-    try testing.expectEqual(&ctx.screen.rom_browse.roms[0], intent.launch.entry);
-    try testing.expect(ctx.screen == .rom_browse);
-    try testing.expectEqual(@as(usize, 0), ctx.return_stack.items.len);
-    try testing.expect(ctx.banner_msg == null);
-    try testing.expectEqual(@as(usize, 1), test_game_launch.restore_save_calls);
+    try testing.expectEqual(&systems[0], intent.launch.explicit.system);
+    try testing.expectEqualStrings("Sonic.gb", intent.launch.explicit.rom_path);
+    try testing.expect(intent.launch.explicit.autoload);
+    try testing.expectEqual(@as(?u8, 1), intent.launch.explicit.manual_slot);
+    try testing.expect(intent.launch.explicit.capture_restore);
+    try testing.expect(intent.launch.explicit.return_to_caller);
+    try testing.expect(ctx.screen == .save_browser);
+    try testing.expectEqual(@as(usize, 1), ctx.return_stack.items.len);
 
     defer browse.freeRomList(allocator, roms);
 }
@@ -1414,15 +1373,15 @@ test "save_browser: KEY_A loads Restore without replacing it" {
         .scroll = 0,
     } };
     ctx.applyIntent(.{ .push = save_screen });
-    test_game_launch.next_banner = null;
-    test_game_launch.restore_save_calls = 0;
-    test_game_launch.last_manual_load_is_restore = false;
-
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
-    try testing.expectEqual(@as(usize, 0), test_game_launch.restore_save_calls);
-    try testing.expect(test_game_launch.last_manual_load_is_restore);
+    try testing.expectEqual(&systems[0], intent.launch.explicit.system);
+    try testing.expectEqualStrings("Sonic.gb", intent.launch.explicit.rom_path);
+    try testing.expectEqual(@as(?u8, 0), intent.launch.explicit.manual_slot);
+    try testing.expect(!intent.launch.explicit.capture_restore);
+    try testing.expect(intent.launch.explicit.return_to_caller);
+    try testing.expect(ctx.screen == .save_browser);
 
     defer browse.freeRomList(allocator, roms);
 }
@@ -1452,13 +1411,9 @@ test "save_browser: KEY_A does not load an empty slot" {
         .scroll = 0,
         .slots = slots,
     } };
-    test_game_launch.next_banner = null;
-    test_game_launch.restore_save_calls = 0;
-
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A));
 
     try testing.expect(intent == null);
-    try testing.expectEqual(@as(usize, 0), test_game_launch.restore_save_calls);
 
     defer browse.freeRomList(allocator, roms);
 }
@@ -1532,7 +1487,7 @@ test "save_browser: KEY_X does not delete Restore" {
     defer browse.freeRomList(allocator, roms);
 }
 
-test "save_browser: KEY_A M3U failure sets banner, stays in save_browser" {
+test "save_browser: KEY_A emits request and stays in save_browser" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -1558,14 +1513,9 @@ test "save_browser: KEY_A M3U failure sets banner, stays in save_browser" {
         .scroll = 0,
         .slots = slots,
     } };
-    test_game_launch.next_banner = "M3U path too long or no discs found";
-    test_game_launch.next_validated = null;
-
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A));
-
-    try testing.expectEqualStrings("M3U path too long or no discs found", ctx.banner_msg.?);
-    try testing.expect(intent == null);
-
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
+    try testing.expect(intent == .launch);
+    try testing.expectEqualStrings("Sonic.gb", intent.launch.explicit.rom_path);
     try testing.expect(ctx.screen == .save_browser);
 
     defer browse.freeRomList(allocator, roms);
@@ -1676,7 +1626,6 @@ test "global Menu is a silent no-op without an autosave identity" {
     ctx.bg_pixels = background[0..];
     ctx.banner_msg = "preserved";
 
-    resetLaunchSeam();
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU));
 
     try testing.expect(intent == null);
@@ -1684,7 +1633,6 @@ test "global Menu is a silent no-op without an autosave identity" {
     try testing.expect(ctx.return_stack.items.len == 0);
     try testing.expectEqualStrings("preserved", ctx.banner_msg.?);
     try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
-    try testing.expect(test_game_launch.last_launch_call == null);
 }
 
 test "global Menu rejects malformed or stale autosave identities silently" {
@@ -1705,12 +1653,10 @@ test "global Menu rejects malformed or stale autosave identities silently" {
         .system_tag = try testing.allocator.dupe(u8, "GB\n"),
         .rom_path = try testing.allocator.dupe(u8, fixture.rom_path),
     };
-    resetLaunchSeam();
     try testing.expect(dispatch(&ctx, keyEvent(device.config.KEY_MENU)) == null);
     try testing.expect(ctx.return_stack.items.len == 0);
     try testing.expectEqualStrings("preserved", ctx.banner_msg.?);
     try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
-    try testing.expect(test_game_launch.last_launch_call == null);
 }
 
 test "global Menu rejects a missing autosave state silently" {
@@ -1728,39 +1674,11 @@ test "global Menu rejects a missing autosave state silently" {
     defer testing.allocator.free(missing_root);
     ctx.autosave_state_path = missing_root;
     ctx.banner_msg = "preserved";
-    resetLaunchSeam();
-
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU));
 
     try testing.expect(intent == null);
     try testing.expect(ctx.return_stack.items.len == 0);
     try testing.expectEqualStrings("preserved", ctx.banner_msg.?);
-    try testing.expect(test_game_launch.last_launch_call == null);
-}
-
-test "global Menu suppresses failed launch banners and transitions" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var fixture = try makeResumableAutosave(testing.allocator, &tmp);
-    defer fixture.deinit();
-
-    const system = testSystem();
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    try installResumableAutosave(&ctx, testing.allocator, fixture);
-    ctx.banner_msg = "preserved";
-    resetLaunchSeam();
-    test_game_launch.next_banner = "launch failed";
-
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_MENU));
-
-    try testing.expect(intent == null);
-    try testing.expect(ctx.screen == .console_list);
-    try testing.expect(ctx.return_stack.items.len == 0);
-    try testing.expectEqualStrings("preserved", ctx.banner_msg.?);
-    const call = test_game_launch.last_launch_call orelse return error.MissingLaunchCall;
-    try testing.expect(call.kind == .autosave);
 }
 
 test "global Select pushes settings from every non-settings screen" {

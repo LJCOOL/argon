@@ -7,7 +7,6 @@ const screen_mod = @import("screen");
 const browse = @import("browse");
 const screenshot = @import("screenshot");
 const runner = @import("runner");
-const game_launch = @import("game_launch");
 const ctx_mod = @import("../../ctx.zig");
 
 const Ctx = ctx_mod.Ctx;
@@ -70,16 +69,12 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
             if (payload.selected_slot < payload.slots.len and payload.slots[payload.selected_slot].is_occupied) {
                 const slot_entry = payload.slots[payload.selected_slot];
 
-                var caller_system_tag: []const u8 = undefined;
-                var caller_stem: []const u8 = undefined;
                 var caller_rom_entry: *const browse.RomEntry = undefined;
                 var found = false;
                 switch (payload.caller.screen) {
                     .rom_browse => {
                         if (payload.caller.roms.len > 0 and payload.caller.selected < payload.caller.roms.len) {
                             caller_rom_entry = &payload.caller.roms[payload.caller.selected];
-                            caller_system_tag = caller_rom_entry.system.tag;
-                            caller_stem = screenshot.romStem(std.fs.path.basename(caller_rom_entry.file_path));
                             found = true;
                         }
                     },
@@ -87,23 +82,14 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
                 }
                 if (!found) return null;
 
-                var manual_path_buf: [512]u8 = undefined;
-                const manual_path = if (slot_entry.is_restore)
-                    std.fmt.bufPrintZ(&manual_path_buf, "{s}/{s}/{s}/restore.state", .{ device.savestates_path, caller_system_tag, caller_stem }) catch return null
-                else
-                    std.fmt.bufPrintZ(&manual_path_buf, "{s}/{s}/{s}/manual_{d:0>2}.state", .{ device.savestates_path, caller_system_tag, caller_stem, slot_entry.slot_number }) catch return null;
-
-                if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .explicit = .{
+                return .{ .launch = .{ .explicit = .{
                     .system = caller_rom_entry.system,
                     .rom_path = caller_rom_entry.file_path,
                     .autoload = true,
-                    .manual_load_path = manual_path,
+                    .manual_slot = slot_entry.slot_number,
                     .capture_restore = !slot_entry.is_restore,
-                } }) != null) {
-                    ctx.popScreen();
-
-                    return .{ .launch = .{ .entry = caller_rom_entry, .autoload = true } };
-                }
+                    .return_to_caller = true,
+                } } };
             }
         },
         device.config.KEY_X => {

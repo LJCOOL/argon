@@ -8,7 +8,6 @@ const browse = @import("browse");
 const screenshot = @import("screenshot");
 const runner = @import("runner");
 const settings = @import("settings");
-const game_launch = @import("game_launch");
 const log = @import("log");
 const ctx_mod = @import("../../ctx.zig");
 
@@ -75,28 +74,22 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
                 }
             }
 
-            if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .explicit = .{
+            return .{ .launch = .{ .explicit = .{
                 .system = entry.system,
                 .rom_path = entry.file_path,
                 .autoload = true,
-                .manual_load_path = null,
-            } }) != null) {
-                return .{ .launch = .{ .entry = &payload.roms[payload.selected], .autoload = true } };
-            }
+            } } };
         },
         device.config.KEY_Y => launch_gl_y: {
             if (payload.selected >= payload.roms.len) break :launch_gl_y;
             const entry = payload.roms[payload.selected];
 
-            if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .explicit = .{
+            return .{ .launch = .{ .explicit = .{
                 .system = entry.system,
                 .rom_path = entry.file_path,
                 .autoload = false,
-                .manual_load_path = null,
                 .capture_restore = true,
-            } }) != null) {
-                return .{ .launch = .{ .entry = &payload.roms[payload.selected], .autoload = false } };
-            }
+            } } };
         },
         device.config.KEY_X => {
             if (payload.selected >= payload.roms.len) return null;
