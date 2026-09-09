@@ -1171,6 +1171,28 @@ pub fn build(b: *std.Build) void {
     game_launch_tests_step.dependOn(&run_game_launch_tests.step);
     test_step.dependOn(&run_game_launch_tests.step);
 
+    const host_game_launch_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/game_launch.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "autosave", .module = host_autosave_mod },
+            .{ .name = "browse", .module = host_browse_mod },
+            .{ .name = "runner", .module = test_runner_mod },
+            .{ .name = "theme", .module = host_theme_mod },
+            .{ .name = "input", .module = host_input_mod },
+            .{ .name = "console_settings", .module = host_console_settings_mod },
+            .{ .name = "tmpfs", .module = host_tmpfs_mod },
+            .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "log", .module = test_log_mod },
+            .{ .name = "recents", .module = host_recents_mod },
+            .{ .name = "art_worker", .module = host_art_worker_mod },
+        },
+    });
+
     const host_input_dispatch_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/input_dispatch.zig"),
         .target = b.graph.host,
@@ -1199,6 +1221,36 @@ pub fn build(b: *std.Build) void {
             .{ .name = "recents", .module = host_recents_mod },
         },
     });
+
+    const host_pending_launch_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/pending_launch.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "autosave", .module = host_autosave_mod },
+            .{ .name = "browse", .module = host_browse_mod },
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "game_launch", .module = host_game_launch_mod },
+            .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
+            .{ .name = "screen", .module = host_screen_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "theme", .module = host_theme_mod },
+            .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "tmpfs", .module = host_tmpfs_mod },
+            .{ .name = "log", .module = test_log_mod },
+            .{ .name = "recents", .module = host_recents_mod },
+        },
+    });
+    const pending_launch_tests = b.addTest(.{ .root_module = host_pending_launch_mod });
+    const run_pending_launch_tests = b.addRunArtifact(pending_launch_tests);
+    run_pending_launch_tests.step.name = "run pending_launch_tests";
+    const pending_launch_tests_step = b.step("pending-launch-tests", "Run pending launcher request tests");
+    pending_launch_tests_step.dependOn(&run_pending_launch_tests.step);
+    test_step.dependOn(&run_pending_launch_tests.step);
+
     const host_coverflow_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/coverflow.zig"),
         .target = b.graph.host,
@@ -1539,6 +1591,29 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe.root_module.addImport("input_dispatch", dispatch_mod);
+
+    const pending_launch_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/pending_launch.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "autosave", .module = autosave_mod },
+            .{ .name = "browse", .module = browse_mod },
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "game_launch", .module = game_launch_mod },
+            .{ .name = "input_dispatch", .module = dispatch_mod },
+            .{ .name = "screen", .module = screen_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "theme", .module = theme_mod },
+            .{ .name = "osd", .module = osd_mod },
+            .{ .name = "tmpfs", .module = tmpfs_mod },
+            .{ .name = "log", .module = log_mod },
+            .{ .name = "recents", .module = recents_mod },
+        },
+    });
+    exe.root_module.addImport("pending_launch", pending_launch_mod);
 
     const scheduler_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/scheduler.zig"),

@@ -38,6 +38,8 @@ const idle = @import("idle");
 const vol_brt = @import("vol_brt");
 const art_worker = @import("art_worker");
 const autosave = @import("autosave");
+const transition = @import("launcher_transition");
+const pending_launch_mod = @import("pending_launch");
 
 const ScreenTag = @typeInfo(screen_mod.Screen).@"union".tag_type.?;
 
@@ -63,14 +65,21 @@ fn identityHash(parts: []const []const u8) u64 {
     return hash;
 }
 
-fn reloadLatestBackground(ctx: *input_dispatch.Ctx, bg_pixels_buf: []z2d.pixel.ARGB) void {
+fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, bg_pixels_buf: []z2d.pixel.ARGB) void {
     ctx.bg_pixels = null;
-    const identity = ctx.latestAutosave() orelse return;
     var path_buf: [512]u8 = undefined;
     const path = autosave.screenshotPath(&path_buf, ctx.autosave_state_path, identity) orelse return;
     if (screenshot.loadScreenshotBg(ctx.allocator, bg_pixels_buf, path, ctx.theme.background)) {
         ctx.bg_pixels = bg_pixels_buf;
     }
+}
+
+fn reloadLatestBackground(ctx: *input_dispatch.Ctx, bg_pixels_buf: []z2d.pixel.ARGB) void {
+    const identity = ctx.latestAutosave() orelse {
+        ctx.bg_pixels = null;
+        return;
+    };
+    reloadBackground(ctx, identity, bg_pixels_buf);
 }
 
 fn artWindowHasPixels(cache: anytype, roms: []const browse.RomEntry, selected: usize) bool {
@@ -94,6 +103,8 @@ const LauncherDrainContext = struct {
     fast: *fast_scroll.State,
     release_edge_pending: *bool,
     idle_last_activity_ns: *i64,
+    pending_launch: ?*?pending_launch_mod.PendingLaunch = null,
+    transition_state: ?*transition.State = null,
 };
 
 const EVIOCGKEY = linux.IOCTL.IOR('E', 0x18, [input_mod.EVIOCGKEY_BITMAP_BYTES]u8);
@@ -647,6 +658,12 @@ fn launcherOnVolume(context: ?*anyopaque, delta: i32) void {
 
 fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
     const drain_context = launcherDrainContext(context);
+    if (drain_context.transition_state) |state| {
+        if (state.phase != .idle) return;
+    }
+    if (drain_context.pending_launch) |pending| {
+        if (pending.* != null) return;
+    }
     const screen_before = std.meta.activeTag(drain_context.ctx.screen);
     const is_directional = event.code == device.config.KEY_UP or event.code == device.config.KEY_DOWN;
     const rapid_navigation = event.value == input_mod.EV_KEY_DOWN and is_directional and
@@ -668,9 +685,39 @@ fn launcherOnDispatch(context: ?*anyopaque, event: input_mod.InputEvent) void {
 }
 
 fn applyLauncherIntent(context: *LauncherDrainContext, intent: ?input_dispatch.Intent, screen_before: ScreenTag, rapid_navigation: bool) void {
-    input_dispatch.applyIntent(context.ctx, intent);
     if (intent) |i| {
-        if (i == .launch) reloadLatestBackground(context.ctx, context.bg_pixels_buf);
+        if (i == .launch) {
+            const pending_slot = context.pending_launch orelse {
+                context.ctx.banner_msg = "Unable to prepare game launch";
+                resetLauncherTransientState(context);
+                return;
+            };
+            const transition_state = context.transition_state orelse {
+                context.ctx.banner_msg = "Unable to prepare game launch";
+                resetLauncherTransientState(context);
+                return;
+            };
+            const pending = pending_launch_mod.PendingLaunch.fromRequest(
+                context.ctx.allocator,
+                context.ctx.io,
+                context.ctx.systems,
+                i.launch,
+            ) orelse {
+                pending_slot.* = null;
+                transition_state.finish();
+                context.ctx.banner_msg = "Unable to prepare game launch";
+                resetLauncherTransientState(context);
+                return;
+            };
+            if (pending.return_to_caller) context.ctx.popScreen();
+            pending_slot.* = pending;
+            context.ctx.beginLaunch();
+            reloadBackground(context.ctx, pending.identity(), context.bg_pixels_buf);
+            resetLauncherTransientState(context);
+            transition_state.begin(.leaving, screen_mod.getMonotonicNs());
+        } else {
+            input_dispatch.applyIntent(context.ctx, intent);
+        }
     }
     if (!rapid_navigation and ((intent != null and (intent.? == .navigate or intent.? == .launch)) or
         std.meta.activeTag(context.ctx.screen) != screen_before))
@@ -970,6 +1017,9 @@ pub fn main(init: std.process.Init) !void {
     });
     defer ctx.deinit();
 
+    var transition_state = transition.State{};
+    var pending_launch: ?pending_launch_mod.PendingLaunch = null;
+
     ctx.refreshLatestAutosave();
 
     current_theme_name = null;
@@ -1075,13 +1125,13 @@ pub fn main(init: std.process.Init) !void {
     }
 
     var did_resume = false;
+    var resume_identity: ?autosave.Identity = null;
     if (resume_marker) |marker| {
         if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .from_marker = marker })) |v| {
             did_resume = true;
             resume_tag_len = v.tag.len;
             resume_rom_len = v.rom.len;
-            ctx.refreshLatestAutosave();
-            reloadLatestBackground(&ctx, bg_pixels_buf);
+            resume_identity = .{ .system_tag = v.tag, .rom_path = v.rom };
         }
     }
 
@@ -1099,6 +1149,14 @@ pub fn main(init: std.process.Init) !void {
         },
         .clear_marker, .free_then_clear_marker, .noop => {},
     };
+
+    if (resume_identity) |identity| {
+        ctx.finishLaunch();
+        reloadBackground(&ctx, identity, bg_pixels_buf);
+        if (!runner.wasShutdownRequested()) {
+            transition_state.begin(.returning, screen_mod.getMonotonicNs());
+        }
+    }
 
     {
         const ms = @divTrunc(screen_mod.getMonotonicNs() - boot_start_ns, 1_000_000);
@@ -1151,6 +1209,8 @@ pub fn main(init: std.process.Init) !void {
         .fast = &fast,
         .release_edge_pending = &release_edge_pending,
         .idle_last_activity_ns = &idle_last_activity_ns,
+        .pending_launch = &pending_launch,
+        .transition_state = &transition_state,
     };
     const launcher_drain_ops = input_mod.LauncherDrainOps{
         .context = &launcher_drain_context,
@@ -1194,6 +1254,9 @@ pub fn main(init: std.process.Init) !void {
             poweroff_waited = true;
             return;
         }
+
+        const now_ns = screen_mod.getMonotonicNs();
+        const transition_offsets = transition_state.offsets(now_ns, render_mod.transitionLayout(&ctx));
 
         var zctx = z2d.Context.init(ctx.io, ctx.allocator, &sfc);
         defer zctx.deinit();
@@ -1407,6 +1470,7 @@ pub fn main(init: std.process.Init) !void {
             .ss_identity = current_ss_identity,
             .art_snapshot_identity = art_snapshot_identity,
             .ss_snapshot_identity = art_worker.art_worker.frontScreenshotIdentity(),
+            .transition = transition_offsets,
         };
 
         switch (ctx.screen) {
@@ -1427,7 +1491,7 @@ pub fn main(init: std.process.Init) !void {
             .save_browser => |*st| try render_mod.renderSaveBrowserBreadcrumb(&ctx, st),
         }
 
-        try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(&ctx), ctx.theme, ctx.recents_roms.len > 0, 0.0);
+        try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(&ctx), ctx.theme, ctx.recents_roms.len > 0, transition_offsets.footer_y);
 
         chrome.drawBanner(&ctx, pixels, screen_width);
 
@@ -1460,7 +1524,7 @@ pub fn main(init: std.process.Init) !void {
 
         vol_brt.setHeadphone(headphone_plugged);
 
-        try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged, 0.0);
+        try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y);
 
         chrome.drawOsd(&ctx, &sfc);
 
@@ -1514,6 +1578,40 @@ pub fn main(init: std.process.Init) !void {
         }
 
         const frame_end_ns = screen_mod.getMonotonicNs();
+        if (transition_state.phase == .leaving and transition_state.isComplete(frame_end_ns)) {
+            const pending = pending_launch orelse return error.MissingPendingLaunch;
+            pending_launch = null;
+            var manual_path_buf: [512]u8 = undefined;
+
+            switch (pending.source) {
+                .explicit => {
+                    _ = game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .explicit = .{
+                        .system = pending.system,
+                        .rom_path = pending.romPath(),
+                        .autoload = pending.autoload,
+                        .manual_load_path = pending.manualLoadPath(&manual_path_buf),
+                        .capture_restore = pending.capture_restore,
+                    } });
+                },
+                .autosave => {
+                    _ = game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .from_autosave = pending.identity() });
+                },
+            }
+
+            if (runner.wasShutdownRequested()) {
+                transition_state.finish();
+                try ensureRunnerPoweroff(&power_worker);
+                poweroff_waited = true;
+                return;
+            }
+
+            ctx.finishLaunch();
+            reloadBackground(&ctx, pending.identity(), bg_pixels_buf);
+            transition_state.begin(.returning, screen_mod.getMonotonicNs());
+        } else if (transition_state.phase == .returning and transition_state.isComplete(frame_end_ns)) {
+            transition_state.finish();
+            launcher_event_state = syncLauncherKeyState(&launcher_drain_context);
+        }
         const frame_elapsed_ns = frame_end_ns -| frame_start_ns;
         const screen_kind: ?[]const u8 = switch (ctx.screen) {
             .rom_browse => "rom_browse",
@@ -1545,7 +1643,8 @@ pub fn main(init: std.process.Init) !void {
         const marquee_is_active = ctx.marquee_start_ns != 0;
 
         const dar_active = ramp.held != null;
-        const poll_timeout_ms: i32 = if (ctx.animating or osd.osdShouldRender() or marquee_is_active or dar_active or fast.active) blk: {
+        const transition_active = transition_state.phase != .idle;
+        const poll_timeout_ms: i32 = if (ctx.animating or osd.osdShouldRender() or marquee_is_active or dar_active or fast.active or transition_active) blk: {
             var remaining_ms: i64 = std.math.maxInt(i64);
             if (ctx.animating or osd.osdShouldRender() or marquee_is_active) {
                 remaining_ms = @min(remaining_ms, ctx.frame_deadline - screen_mod.getMonotonicNs());
@@ -1557,6 +1656,10 @@ pub fn main(init: std.process.Init) !void {
             if (fast.active) {
                 const now = screen_mod.getMonotonicNs();
                 remaining_ms = @min(remaining_ms, fast.quiet_deadline_ns - now);
+            }
+            if (transition_active) {
+                const now = screen_mod.getMonotonicNs();
+                remaining_ms = @min(remaining_ms, transition_state.deadlineNs() - now);
             }
             break :blk @intCast(@max(0, @divTrunc(remaining_ms, 1_000_000)));
         } else 2000;
