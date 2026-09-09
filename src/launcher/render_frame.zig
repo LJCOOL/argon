@@ -24,11 +24,11 @@ test "launcher list pitch uses the shared 44 pixel contract" {
 
 /// Computes the top edge of a selected launcher row bar.
 pub fn selectionBarY(row_y: u32, line_height: u32) u32 {
-    return row_y + line_height / 2 - 4;
+    return row_y + line_height / 2 - 6;
 }
 
-test "launcher selection bar sits four pixels above row midpoint" {
-    try std.testing.expectEqual(@as(u32, 71), selectionBarY(55, 40));
+test "launcher selection bar sits six pixels above row midpoint" {
+    try std.testing.expectEqual(@as(u32, 69), selectionBarY(55, 40));
 }
 
 /// Groups caller surfaces and snapshots.
