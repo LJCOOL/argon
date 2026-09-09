@@ -897,6 +897,7 @@ test "dismissal cleanup only clears the dismissed OSD region" {
     const old_anim_state = osd.anim_state;
     const old_anim_t = osd.anim_t;
     const old_anim_start_ns = osd.anim_start_ns;
+    const old_hide_at_ns = osd.hide_at_ns;
     const old_test_now_ns = test_now_ns;
     defer {
         osd_state.osd_clear_frames = old_clear_frames;
@@ -905,6 +906,7 @@ test "dismissal cleanup only clears the dismissed OSD region" {
         osd.anim_state = old_anim_state;
         osd.anim_t = old_anim_t;
         osd.anim_start_ns = old_anim_start_ns;
+        osd.hide_at_ns = old_hide_at_ns;
         osd_state.osd_anim_last_frame = old_anim_last_frame;
         test_now_ns = old_test_now_ns;
     }
@@ -917,15 +919,15 @@ test "dismissal cleanup only clears the dismissed OSD region" {
     const card_pixel_index = (@as(usize, device.config.screen_height - 1 - card_pixel_y) * device.config.screen_width + (device.config.screen_width - 1 - card_pixel_x)) * 4;
 
     const dismissAndComposite = struct {
-        fn run(osd_type: osd.OsdType, frame: *[buf_size]u8) void {
+        fn run(osd_type: osd.OsdType, frame: *[buf_size]u8) !void {
             osd_state.osd_anim_last_frame = 0;
             osd.active_osd = osd_type;
             osd.anim_state = .dismissing;
             osd.anim_t = 0.0;
             osd.anim_start_ns = 0;
             renderOsdAnimState();
-            std.debug.assert(osd.active_osd == .none);
-            std.debug.assert(osd_state.osd_clear_type == osd_type);
+            try std.testing.expectEqual(osd.OsdType.none, osd.active_osd);
+            try std.testing.expectEqual(osd_type, osd_state.osd_clear_type);
             compositeStripOsd(frame, 0, 0, 0, 0);
         }
     }.run;
@@ -946,19 +948,19 @@ test "dismissal cleanup only clears the dismissed OSD region" {
 
     var frame: [buf_size]u8 = undefined;
     @memset(&frame, 0x7f);
-    dismissAndComposite(.hints, &frame);
+    try dismissAndComposite(.hints, &frame);
     try expectStrip(&frame, &sentinel);
 
     @memset(&frame, 0x7f);
-    dismissAndComposite(.settings, &frame);
+    try dismissAndComposite(.settings, &frame);
     try expectStrip(&frame, &sentinel);
 
     @memset(&frame, 0x7f);
-    dismissAndComposite(.volume, &frame);
+    try dismissAndComposite(.volume, &frame);
     try expectStrip(&frame, &black);
 
     @memset(&frame, 0x7f);
-    dismissAndComposite(.hints, &frame);
+    try dismissAndComposite(.hints, &frame);
     compositeHintsCardOsd(&frame, 0, 0, 0, 0);
     try std.testing.expectEqualSlices(u8, &black, frame[card_pixel_index..][0..4]);
 }
