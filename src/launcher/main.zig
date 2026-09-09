@@ -1273,6 +1273,7 @@ pub fn main(init: std.process.Init) !void {
         const now_ns = screen_mod.getMonotonicNs();
         const transition_offsets = transition_state.offsets(now_ns, render_mod.transitionLayout(&ctx));
         const transition_frame_complete = transition_state.isComplete(now_ns);
+        var returning_frame_complete = false;
 
         var zctx = z2d.Context.init(ctx.io, ctx.allocator, &sfc);
         defer zctx.deinit();
@@ -1625,8 +1626,7 @@ pub fn main(init: std.process.Init) !void {
             reloadBackground(&ctx, pending.identity(), bg_pixels_buf);
             transition_state.begin(.returning, screen_mod.getMonotonicNs());
         } else if (transition_state.phase == .returning and transition_frame_complete) {
-            transition_state.finish();
-            launcher_event_state = syncLauncherKeyState(&launcher_drain_context);
+            returning_frame_complete = true;
         }
         const frame_elapsed_ns = frame_end_ns -| frame_start_ns;
         const screen_kind: ?[]const u8 = switch (ctx.screen) {
@@ -1679,8 +1679,14 @@ pub fn main(init: std.process.Init) !void {
             }
             break :blk @intCast(@max(0, @divTrunc(remaining_ms, 1_000_000)));
         } else 2000;
-        const drain_result = input_mod.drainLauncherEvents(&launcher_drain_ops, launcher_event_state, poll_timeout_ms);
+        var drain_result = input_mod.drainLauncherEvents(&launcher_drain_ops, launcher_event_state, poll_timeout_ms);
         launcher_event_state = drain_result.state;
+        if (returning_frame_complete) {
+            while (drain_result.status == .stopped_after_dispatch) {
+                drain_result = input_mod.drainLauncherEvents(&launcher_drain_ops, launcher_event_state, 0);
+                launcher_event_state = drain_result.state;
+            }
+        }
         switch (drain_result.status) {
             .idle, .drained, .stopped_after_dispatch => {},
             .read_failure => {
@@ -1699,6 +1705,11 @@ pub fn main(init: std.process.Init) !void {
                 log.err("launcher input short read");
                 return error.InputShortRead;
             },
+        }
+
+        if (returning_frame_complete) {
+            transition_state.finish();
+            launcher_event_state = syncLauncherKeyState(&launcher_drain_context);
         }
 
         _ = scheduler.dispatchDueRepeats(

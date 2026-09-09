@@ -917,3 +917,16 @@ test "drainLauncherEvents uses the production launcher call site" {
     try std.testing.expect(std.mem.indexOf(u8, main_source, "linux.read(ctx.in_fd_int") == null);
     try std.testing.expect(std.mem.indexOf(u8, main_source, "input_mod.pollInput(ctx.in_fd_int, 0)") == null);
 }
+
+test "main drains returning input before completing the transition" {
+    const main_source = @embedFile("main.zig");
+    const terminal_frame = std.mem.indexOf(u8, main_source, "returning_frame_complete = true;") orelse return error.TestUnexpectedResult;
+    const drain = std.mem.indexOf(u8, main_source, "var drain_result = input_mod.drainLauncherEvents") orelse return error.TestUnexpectedResult;
+    const finish = std.mem.indexOf(u8, main_source, "transition_state.finish();\n            launcher_event_state = syncLauncherKeyState") orelse return error.TestUnexpectedResult;
+    const scheduler = std.mem.indexOf(u8, main_source, "scheduler.dispatchDueRepeats") orelse return error.TestUnexpectedResult;
+
+    try std.testing.expect(terminal_frame < drain);
+    try std.testing.expect(drain < finish);
+    try std.testing.expect(std.mem.indexOf(u8, main_source, "while (drain_result.status == .stopped_after_dispatch)") != null);
+    try std.testing.expect(finish < scheduler);
+}
