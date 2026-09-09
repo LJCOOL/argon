@@ -1010,7 +1010,7 @@ pub fn compositeAndSubmitSettingsFrame() void {
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     const composite_buf: *[buf_size]u8 = &framebuffer.pixel_bufs[back];
 
-    @memset(composite_buf[0..buf_size], 0);
+    @memset(std.mem.bytesAsSlice(u32, composite_buf), 0xff000000);
     if (osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0 and scale_state.scale_ready) {
         switch (osd_state.raw_core_format) {
             .xrgb8888 => scale_xrgb.scaleXrgb8888(
@@ -1034,6 +1034,16 @@ pub fn compositeAndSubmitSettingsFrame() void {
             ),
             .rgb565 => {
                 scale_state.dst_col0_cache = device.config.screen_width - scale_state.scale_x_off - scale_state.scale_draw_w;
+                var preview_col_lut_rev: [device.config.screen_width]u32 = undefined;
+                var preview_row_lut: [device.config.screen_height]u32 = undefined;
+                var dst_col: u32 = 0;
+                while (dst_col < scale_state.scale_draw_w) : (dst_col += 1) {
+                    preview_col_lut_rev[dst_col] = @min(scale_state.col_lut_rev[dst_col], osd_state.raw_core_w - 1);
+                }
+                var dst_row: u32 = 0;
+                while (dst_row < scale_state.scale_draw_h) : (dst_row += 1) {
+                    preview_row_lut[dst_row] = @min(scale_state.row_lut[dst_row], osd_state.raw_core_h - 1);
+                }
                 const raw_src: [*]const u16 = @ptrCast(@alignCast(&osd_state.raw_core_buf));
                 const neon_dst: [*]u32 = @ptrCast(@alignCast(composite_buf));
                 c_neon.scale_neon_rgb565_to_bgra32(
@@ -1044,8 +1054,8 @@ pub fn compositeAndSubmitSettingsFrame() void {
                     device.config.screen_height,
                     scale_state.scale_draw_w,
                     scale_state.scale_draw_h,
-                    &scale_state.col_lut_rev,
-                    &scale_state.row_lut,
+                    &preview_col_lut_rev,
+                    &preview_row_lut,
                     scale_state.dst_col0_cache,
                     scale_state.scale_y_off,
                     @intFromEnum(video_state.effect.active),
@@ -1083,6 +1093,123 @@ pub fn compositeAndSubmitSettingsFrame() void {
         framebuffer.blit_thread.submit(back, .{ .ptr = &framebuffer.pixel_bufs[back], .len = buf_size });
         framebuffer.db_page = back;
     }
+}
+
+test "settings XRGB preview preserves reversed columns and source scanline parity" {
+    resetState();
+    ff.resetState();
+    defer {
+        resetState();
+        ff.resetState();
+    }
+
+    scale_state.scale_ready = true;
+    scale_state.scale_draw_w = device.config.screen_width;
+    scale_state.scale_draw_h = device.config.screen_height;
+    scale_state.scale_x_off = 0;
+    scale_state.scale_y_off = 0;
+    var col: u32 = 0;
+    while (col < device.config.screen_width) : (col += 1) {
+        scale_state.col_lut[col] = 0;
+        scale_state.col_lut_rev[col] = 0;
+    }
+    scale_state.col_lut_rev[0] = 1;
+    scale_state.col_lut_rev[1] = 0;
+    var row: u32 = 0;
+    while (row < device.config.screen_height) : (row += 1) scale_state.row_lut[row] = 0;
+    scale_state.row_lut[1] = 1;
+    video_state.effect.active = .scanlines;
+    osd_state.raw_core_format = .xrgb8888;
+    osd_state.raw_core_w = 2;
+    osd_state.raw_core_h = 2;
+    osd_state.raw_core_pitch = 8;
+
+    const source = [_]u8{
+        10, 20,  30,  0, 40,  50,  60,  0,
+        80, 100, 120, 0, 160, 200, 240, 0,
+    };
+    @memcpy(osd_state.raw_core_buf[0..source.len], &source);
+
+    compositeAndSubmitSettingsFrame();
+
+    const frame = &framebuffer.pixel_bufs[0];
+    const row0 = @as(usize, device.config.screen_height - 1) * device.config.screen_width * 4;
+    const row1 = @as(usize, device.config.screen_height - 2) * device.config.screen_width * 4;
+    const source_row0_col1 = [_]u8{ 40, 50, 60, 0xff };
+    const source_row0_col0 = [_]u8{ 10, 20, 30, 0xff };
+    const source_row1_col1_dimmed = [_]u8{ 120, 150, 180, 0xff };
+    const source_row1_col0_dimmed = [_]u8{ 60, 75, 90, 0xff };
+
+    try std.testing.expectEqualSlices(u8, &source_row0_col1, frame[row0..][0..4]);
+    try std.testing.expectEqualSlices(u8, &source_row0_col0, frame[row0 + 4 ..][0..4]);
+    try std.testing.expectEqualSlices(u8, &source_row1_col1_dimmed, frame[row1..][0..4]);
+    try std.testing.expectEqualSlices(u8, &source_row1_col0_dimmed, frame[row1 + 4 ..][0..4]);
+}
+
+test "settings RGB565 preview bounds oversized source lookup mappings" {
+    resetState();
+    ff.resetState();
+    defer {
+        resetState();
+        ff.resetState();
+    }
+
+    scale_state.scale_ready = true;
+    scale_state.scale_draw_w = device.config.screen_width;
+    scale_state.scale_draw_h = device.config.screen_height;
+    scale_state.scale_x_off = 0;
+    scale_state.scale_y_off = 0;
+    _ = scale_mod.refreshLutsForSourceDimensions(device.config.screen_width * 2, device.config.screen_height * 2);
+    video_state.effect.active = .scanlines;
+    osd_state.raw_core_format = .rgb565;
+    osd_state.raw_core_w = 2;
+    osd_state.raw_core_h = 2;
+    osd_state.raw_core_pitch = 4;
+
+    const source = std.mem.bytesAsSlice(u16, osd_state.raw_core_buf[0..]);
+    @memset(source, 0xaaaa);
+    source[0] = 0xf800;
+    source[1] = 0x07e0;
+    source[2] = 0x001f;
+    source[3] = 0xffff;
+
+    compositeAndSubmitSettingsFrame();
+
+    const frame = &framebuffer.pixel_bufs[0];
+    const row0 = @as(usize, device.config.screen_height - 1) * device.config.screen_width * 4;
+    const row1 = @as(usize, device.config.screen_height - 2) * device.config.screen_width * 4;
+    const col0 = @as(usize, device.config.screen_width - 2) * 4;
+    const source_row0_col1 = [_]u8{ 0, 255, 0, 0xff };
+    const source_row0_col0 = [_]u8{ 0, 0, 255, 0xff };
+    const source_row1_col1_dimmed = [_]u8{ 191, 191, 191, 0xff };
+    const source_row1_col0_dimmed = [_]u8{ 191, 0, 0, 0xff };
+
+    try std.testing.expectEqualSlices(u8, &source_row0_col1, frame[row0 + col0 ..][0..4]);
+    try std.testing.expectEqualSlices(u8, &source_row0_col0, frame[row0 + col0 + 4 ..][0..4]);
+    try std.testing.expectEqualSlices(u8, &source_row1_col1_dimmed, frame[row1 + col0 ..][0..4]);
+    try std.testing.expectEqualSlices(u8, &source_row1_col0_dimmed, frame[row1 + col0 + 4 ..][0..4]);
+}
+
+test "settings preview clears an empty viewport to opaque black" {
+    resetState();
+    ff.resetState();
+    defer {
+        resetState();
+        ff.resetState();
+    }
+
+    scale_state.scale_ready = true;
+    scale_state.scale_draw_w = 2;
+    scale_state.scale_draw_h = 2;
+    scale_state.scale_x_off = 0;
+    scale_state.scale_y_off = 0;
+
+    compositeAndSubmitSettingsFrame();
+
+    const frame = &framebuffer.pixel_bufs[0];
+    const viewport_pixel: usize = 0;
+    const black = [_]u8{ 0, 0, 0, 0xff };
+    try std.testing.expectEqualSlices(u8, &black, frame[viewport_pixel..][0..4]);
 }
 
 fn renderSqueezeFrame(t: f32) void {
