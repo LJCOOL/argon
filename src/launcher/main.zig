@@ -1427,7 +1427,7 @@ pub fn main(init: std.process.Init) !void {
             .save_browser => |*st| try render_mod.renderSaveBrowserBreadcrumb(&ctx, st),
         }
 
-        try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(&ctx), ctx.theme, ctx.recents_roms.len > 0);
+        try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(&ctx), ctx.theme, ctx.recents_roms.len > 0, 0.0);
 
         chrome.drawBanner(&ctx, pixels, screen_width);
 
@@ -1460,7 +1460,7 @@ pub fn main(init: std.process.Init) !void {
 
         vol_brt.setHeadphone(headphone_plugged);
 
-        try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged);
+        try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged, 0.0);
 
         chrome.drawOsd(&ctx, &sfc);
 
