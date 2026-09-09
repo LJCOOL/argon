@@ -540,6 +540,7 @@ pub fn videoRefreshCallback(
                         .x_offset = x_offset,
                         .y_offset = y_offset,
                         .col_lut = scale_state.col_lut[0..],
+                        .col_lut_rev = scale_state.col_lut_rev[0..],
                         .row_lut = scale_state.row_lut[0..],
                         .effect = video_state.effect.active,
                     },
@@ -771,8 +772,6 @@ test "settings card compositor centers and clears its independent bounds" {
     try std.testing.expect(SETTINGS_CARD_X_LOGICAL != CARD_X_LOGICAL);
 }
 
-
-
 /// Advances active OSD animation state.
 pub fn renderBrightnessOsdIfActive() void {
     renderOsdAnimState();
@@ -990,6 +989,7 @@ pub fn compositeAndSubmitSettingsFrame() void {
                     .x_offset = scale_state.scale_x_off,
                     .y_offset = scale_state.scale_y_off,
                     .col_lut = scale_state.col_lut[0..],
+                    .col_lut_rev = scale_state.col_lut_rev[0..],
                     .row_lut = scale_state.row_lut[0..],
                     .effect = video_state.effect.active,
                 },
