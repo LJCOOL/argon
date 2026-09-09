@@ -13,6 +13,14 @@ pub const BUF_SIZE: usize = device.config.screen_width * device.config.screen_he
 /// Gives RGB565 screenshot bytes.
 pub const SCREENSHOT_BUF_SIZE: usize = device.config.screen_width * device.config.screen_height * 2;
 
+/// Identifies a contiguous opaque overlay run in framebuffer pixels.
+pub const OverlaySpan = struct {
+    /// Stores the destination pixel offset.
+    dst_offset: u32,
+    /// Stores the contiguous run length in pixels.
+    len: u32,
+};
+
 /// Owns framebuffer pages and mappings.
 pub const FramebufferState = struct {
     /// Stores the open framebuffer descriptor.
@@ -45,10 +53,10 @@ pub const FramebufferState = struct {
     mmap_page_stride: usize = 0,
     /// Tracks initialized mapped pages.
     mmap_pages_inited: [NUM_PAGES]bool = .{false} ** NUM_PAGES,
-    /// Owns decoded overlay RGB565 pixels.
-    overlay_rgb565_buf: ?[]u16 = null,
-    /// Owns decoded overlay transparency bits.
-    overlay_mask_buf: ?[]u8 = null,
+    /// Owns decoded opaque overlay runs.
+    overlay_spans: ?[]OverlaySpan = null,
+    /// Owns decoded packed BGRA overlay pixels, ordered by span.
+    overlay_pixels: ?[]u32 = null,
     /// Stores the active I/O interface.
     g_io: std.Io = undefined,
     /// Stores the active allocation interface.
@@ -109,6 +117,12 @@ pub const DisplayEffectState = struct {
     active: display_effect.DisplayEffect = .off,
 };
 
+/// Identifies the native pixel format of a cached core frame.
+pub const RawCoreFormat = enum {
+    xrgb8888,
+    rgb565,
+};
+
 /// Owns raw frames and OSD state.
 pub const OsdState = struct {
     /// Stores the current OSD level.
@@ -119,18 +133,16 @@ pub const OsdState = struct {
     osd_clear_type: osd.OsdType = .none,
     /// Stores the last OSD animation frame.
     osd_anim_last_frame: u64 = 0,
-    /// Owns the clean compositing frame.
-    last_clean_frame: [BUF_SIZE]u8 align(64) = undefined,
     /// Owns the latest raw core frame.
     raw_core_buf: [BUF_SIZE]u8 align(64) = undefined,
     /// Stores raw core width in pixels.
     raw_core_w: u32 = 0,
     /// Stores raw core height in pixels.
     raw_core_h: u32 = 0,
-    /// Stores the last raw scale mode.
-    raw_scale_mode: osd.ScaleMode = .fit,
-    /// Stores the last raw display effect.
-    raw_display_effect: display_effect.DisplayEffect = .off,
+    /// Stores the native raw core pixel format.
+    raw_core_format: RawCoreFormat = .xrgb8888,
+    /// Stores the packed raw core row stride in bytes.
+    raw_core_pitch: usize = 0,
     /// Stores the current disc OSD number.
     disc_osd_disc_num: u8 = 0,
     /// Stores the current brightness OSD level.
@@ -151,21 +163,33 @@ pub var osd_state: OsdState = .{};
 /// Owns transition lifecycle state.
 pub var transition: TransitionState = .{};
 
-test "reset clears selected display effect without phase state" {
+test "reset clears selected display effect and raw snapshot metadata" {
     const old_active = effect.active;
-    const old_raw_effect = osd_state.raw_display_effect;
+    const old_raw_core_w = osd_state.raw_core_w;
+    const old_raw_core_h = osd_state.raw_core_h;
+    const old_raw_core_format = osd_state.raw_core_format;
+    const old_raw_core_pitch = osd_state.raw_core_pitch;
     defer {
         effect.active = old_active;
-        osd_state.raw_display_effect = old_raw_effect;
+        osd_state.raw_core_w = old_raw_core_w;
+        osd_state.raw_core_h = old_raw_core_h;
+        osd_state.raw_core_format = old_raw_core_format;
+        osd_state.raw_core_pitch = old_raw_core_pitch;
     }
 
     effect.active = .scanlines;
-    osd_state.raw_display_effect = .scanlines;
+    osd_state.raw_core_w = 320;
+    osd_state.raw_core_h = 240;
+    osd_state.raw_core_format = .rgb565;
+    osd_state.raw_core_pitch = 640;
 
     resetState();
 
     try std.testing.expectEqual(display_effect.DisplayEffect.off, effect.active);
-    try std.testing.expectEqual(display_effect.DisplayEffect.off, osd_state.raw_display_effect);
+    try std.testing.expectEqual(@as(u32, 0), osd_state.raw_core_w);
+    try std.testing.expectEqual(@as(u32, 0), osd_state.raw_core_h);
+    try std.testing.expectEqual(RawCoreFormat.xrgb8888, osd_state.raw_core_format);
+    try std.testing.expectEqual(@as(usize, 0), osd_state.raw_core_pitch);
 }
 
 /// Resets scale, OSD, and screenshot state.
@@ -179,6 +203,9 @@ pub fn resetState() void {
     osd_state.osd_level = 0;
     osd_state.brt_osd_level = 0;
     osd_state.disc_osd_disc_num = 0;
-    osd_state.raw_display_effect = .off;
+    osd_state.raw_core_w = 0;
+    osd_state.raw_core_h = 0;
+    osd_state.raw_core_format = .xrgb8888;
+    osd_state.raw_core_pitch = 0;
     framebuffer.screenshot_buf_valid = false;
 }

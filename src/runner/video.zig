@@ -24,6 +24,7 @@ const transition = @import("transition.zig");
 const framebuffer = &video_state.framebuffer;
 const scale_state = &video_state.scale;
 const osd_state = &video_state.osd_state;
+const OverlaySpan = video_state.OverlaySpan;
 
 /// Requests skipping the next video frame.
 pub var skip_frame: bool = false;
@@ -41,6 +42,20 @@ pub var pan_frames: u32 = 0;
 pub var scale_ns_total: u64 = 0;
 /// Counts frames included in scaled output timing.
 pub var scale_frames: u32 = 0;
+/// Enables opt-in callback stage timing.
+pub var blit_stage_timing_enabled: bool = false;
+/// Accumulates raw core frame capture time in nanoseconds.
+pub var raw_capture_ns_total: u64 = 0;
+/// Accumulates mapped-page clean-frame work in nanoseconds.
+pub var clean_frame_ns_total: u64 = 0;
+/// Accumulates viewport clear time in nanoseconds.
+pub var viewport_clear_ns_total: u64 = 0;
+/// Accumulates overlay composition time in nanoseconds.
+pub var overlay_ns_total: u64 = 0;
+/// Accumulates OSD composition time in nanoseconds.
+pub var osd_ns_total: u64 = 0;
+/// Accumulates framebuffer submission time in nanoseconds.
+pub var submission_ns_total: u64 = 0;
 
 const NUM_PAGES: u32 = 3;
 
@@ -60,8 +75,179 @@ inline fn rgb565ToBgra(px16: u16) u32 {
     return b | (g << 8) | (r << 16) | (@as(u32, 0xFF) << 24);
 }
 
+const OverlayData = struct {
+    spans: []OverlaySpan,
+    pixels: []u32,
+};
+
+fn preprocessOverlay(allocator: std.mem.Allocator, rgba: []const u8, width: u32, height: u32) !OverlayData {
+    const pixel_count = @as(usize, width) * height;
+    std.debug.assert(rgba.len == pixel_count * 4);
+
+    var span_count: usize = 0;
+    var opaque_count: usize = 0;
+    var staging_row: u32 = 0;
+    while (staging_row < height) : (staging_row += 1) {
+        const screen_row = height - 1 - staging_row;
+        var staging_col: u32 = 0;
+        while (staging_col < width) {
+            const screen_col = width - 1 - staging_col;
+            const source_index = (@as(usize, screen_row) * width + screen_col) * 4;
+            if (rgba[source_index + 3] == 0) {
+                staging_col += 1;
+                continue;
+            }
+
+            span_count += 1;
+            while (staging_col < width) : (staging_col += 1) {
+                const run_screen_col = width - 1 - staging_col;
+                const run_source_index = (@as(usize, screen_row) * width + run_screen_col) * 4;
+                if (rgba[run_source_index + 3] == 0) break;
+                opaque_count += 1;
+            }
+        }
+    }
+
+    const spans = try allocator.alloc(OverlaySpan, span_count);
+    errdefer allocator.free(spans);
+    const pixels = try allocator.alloc(u32, opaque_count);
+    errdefer allocator.free(pixels);
+
+    var span_index: usize = 0;
+    var pixel_index: usize = 0;
+    staging_row = 0;
+    while (staging_row < height) : (staging_row += 1) {
+        const screen_row = height - 1 - staging_row;
+        var staging_col: u32 = 0;
+        while (staging_col < width) {
+            const screen_col = width - 1 - staging_col;
+            const source_index = (@as(usize, screen_row) * width + screen_col) * 4;
+            if (rgba[source_index + 3] == 0) {
+                staging_col += 1;
+                continue;
+            }
+
+            const run_start = staging_col;
+            while (staging_col < width) : (staging_col += 1) {
+                const run_screen_col = width - 1 - staging_col;
+                const run_source_index = (@as(usize, screen_row) * width + run_screen_col) * 4;
+                if (rgba[run_source_index + 3] == 0) break;
+                pixels[pixel_index] = @as(u32, rgba[run_source_index + 2]) |
+                    (@as(u32, rgba[run_source_index + 1]) << 8) |
+                    (@as(u32, rgba[run_source_index]) << 16) |
+                    0xff000000;
+                pixel_index += 1;
+            }
+            spans[span_index] = .{
+                .dst_offset = staging_row * width + run_start,
+                .len = staging_col - run_start,
+            };
+            span_index += 1;
+        }
+    }
+
+    return .{ .spans = spans, .pixels = pixels };
+}
+
+fn releaseOverlay(allocator: std.mem.Allocator) void {
+    if (framebuffer.overlay_spans) |spans| {
+        allocator.free(spans);
+        framebuffer.overlay_spans = null;
+    }
+    if (framebuffer.overlay_pixels) |pixels| {
+        allocator.free(pixels);
+        framebuffer.overlay_pixels = null;
+    }
+}
+
+fn compositeOverlaySpans(destination: []align(1) u32, overlay: OverlayData) void {
+    var source_offset: usize = 0;
+    for (overlay.spans) |span| {
+        const destination_offset: usize = span.dst_offset;
+        const len: usize = span.len;
+        @memcpy(destination[destination_offset..][0..len], overlay.pixels[source_offset..][0..len]);
+        source_offset += len;
+    }
+}
+
+fn copyRawCoreFrame(
+    destination: []u8,
+    source: []const u8,
+    source_pitch: usize,
+    width: u32,
+    height: u32,
+    bytes_per_pixel: usize,
+) void {
+    if (width == 0 or height == 0) return;
+
+    const row_bytes = @as(usize, width) * bytes_per_pixel;
+    var row: u32 = 0;
+    while (row < height) : (row += 1) {
+        const source_offset = @as(usize, row) * source_pitch;
+        const destination_offset = @as(usize, row) * row_bytes;
+        @memcpy(
+            destination[destination_offset..][0..row_bytes],
+            source[source_offset..][0..row_bytes],
+        );
+    }
+}
+
+test "copyRawCoreFrame packs active rows without source padding" {
+    const source = [_]u8{
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0xee, 0xef,
+        0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0xfe, 0xff,
+    };
+    var destination = [_]u8{0xa5} ** 20;
+    const expected = [_]u8{
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+        0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+        0xa5, 0xa5, 0xa5, 0xa5,
+    };
+
+    copyRawCoreFrame(destination[0..], source[0..], 10, 2, 2, 4);
+
+    try std.testing.expectEqualSlices(u8, &expected, &destination);
+}
+
+test "copyRawCoreFrame leaves the destination unchanged for empty dimensions" {
+    const source = [_]u8{ 0x01, 0x02, 0x03, 0x04 };
+    const expected = [_]u8{0xa5} ** 8;
+    var destination = expected;
+
+    copyRawCoreFrame(destination[0..], source[0..], 4, 0, 1, 4);
+    copyRawCoreFrame(destination[0..], source[0..], 4, 1, 0, 4);
+
+    try std.testing.expectEqualSlices(u8, &expected, &destination);
+}
+
+test "preprocessOverlay packs opaque runs in reversed staging order and preserves transparent holes" {
+    const rgba = [_]u8{
+        0xff, 0x00, 0x00, 0xff,
+        0x00, 0xff, 0x00, 0x00,
+        0x00, 0x00, 0xff, 0x01,
+    };
+    const overlay = try preprocessOverlay(std.testing.allocator, &rgba, 3, 1);
+    defer {
+        std.testing.allocator.free(overlay.spans);
+        std.testing.allocator.free(overlay.pixels);
+    }
+
+    try std.testing.expectEqual(@as(usize, 2), overlay.spans.len);
+    try std.testing.expectEqual(OverlaySpan{ .dst_offset = 0, .len = 1 }, overlay.spans[0]);
+    try std.testing.expectEqual(OverlaySpan{ .dst_offset = 2, .len = 1 }, overlay.spans[1]);
+    try std.testing.expectEqualSlices(u32, &[_]u32{ 0xff0000ff, 0xffff0000 }, overlay.pixels);
+
+    var destination = [_]u32{0x44332211} ** 3;
+    compositeOverlaySpans(destination[0..], overlay);
+
+    try std.testing.expectEqualSlices(u32, &[_]u32{ 0xff0000ff, 0x44332211, 0xffff0000 }, &destination);
+}
+
 var idle_warning_active: bool = false;
 var test_now_ns: ?u64 = null;
+var test_now_ns_calls: u32 = 0;
+var test_now_ns_sequence: ?[]const u64 = null;
+var test_now_ns_sequence_index: usize = 0;
 
 const CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.CARD_W) / 2;
 const HINTS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.HINTS_CARD_TILE_W) / 2;
@@ -72,10 +258,49 @@ const FF_BADGE_X: u32 = 664;
 const FF_BADGE_Y: u32 = 8;
 
 fn nowNs() u64 {
-    if (test_now_ns) |value| return value;
+    if (test_now_ns_sequence) |sequence| {
+        std.debug.assert(test_now_ns_sequence_index < sequence.len);
+        const value = sequence[test_now_ns_sequence_index];
+        test_now_ns_sequence_index += 1;
+        test_now_ns_calls += 1;
+        return value;
+    }
+    if (test_now_ns) |value| {
+        test_now_ns_calls += 1;
+        return value;
+    }
     var ts: linux.timespec = undefined;
     _ = linux.clock_gettime(.MONOTONIC, &ts);
     return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
+}
+
+/// Carries a 600-frame performance log window.
+pub const FramePerformanceLog = struct {
+    avg_us: u64,
+    max_us: u64,
+    budget_us: u64,
+    over_budget: u32,
+    skip_frames: u32,
+    blit_avg_us: u64,
+    scale_avg_us: u64,
+    pan_avg_us: u64,
+    pan_frames: u32,
+    period_avg_us: u64,
+    profile_enabled: bool,
+    raw_capture_avg_us: u64 = 0,
+    clean_frame_avg_us: u64 = 0,
+    viewport_clear_avg_us: u64 = 0,
+    overlay_avg_us: u64 = 0,
+    osd_avg_us: u64 = 0,
+    submission_avg_us: u64 = 0,
+};
+
+/// Formats one 600-frame performance log line.
+pub fn formatFramePerformanceLog(buffer: []u8, stats: FramePerformanceLog) []const u8 {
+    if (stats.profile_enabled) {
+        return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d} raw_capture_avg_us={d} clean_frame_avg_us={d} viewport_clear_avg_us={d} overlay_avg_us={d} osd_avg_us={d} submission_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us, stats.raw_capture_avg_us, stats.clean_frame_avg_us, stats.viewport_clear_avg_us, stats.overlay_avg_us, stats.osd_avg_us, stats.submission_avg_us }) catch "frame: stats";
+    }
+    return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us }) catch "frame: stats";
 }
 
 inline fn easeOutCubic(t: f32) f32 {
@@ -138,6 +363,7 @@ fn refreshFbLineLength() void {
 pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u8) !void {
     framebuffer.g_io = io;
     framebuffer.g_allocator = allocator;
+    blit_stage_timing_enabled = if (std.c.getenv("ARGON_BLIT_PROFILE")) |value| std.mem.len(value) > 0 else false;
 
     if (std.c.getenv("ARGON_PAGES")) |pages_env_z| {
         const pages_env = std.mem.span(pages_env_z);
@@ -231,56 +457,25 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
         return;
     }
 
-    const rgb565 = framebuffer.g_allocator.alloc(u16, device.config.screen_width * device.config.screen_height) catch {
-        argonrun_log.info("video: overlay alloc failed (rgb565 buf)");
+    const overlay = preprocessOverlay(
+        framebuffer.g_allocator,
+        data[0 .. device.config.screen_width * device.config.screen_height * 4],
+        device.config.screen_width,
+        device.config.screen_height,
+    ) catch {
+        argonrun_log.info("video: overlay alloc failed");
         c_stbi.stbi_image_free(data);
         return;
     };
-    errdefer framebuffer.g_allocator.free(rgb565);
-    const mask_len = (device.config.screen_width * device.config.screen_height + 7) / 8;
-    const mask = framebuffer.g_allocator.alloc(u8, mask_len) catch {
-        argonrun_log.info("video: overlay alloc failed (mask buf)");
-        framebuffer.g_allocator.free(rgb565);
-        c_stbi.stbi_image_free(data);
-        return;
-    };
-    @memset(mask, 0);
-
-    var screen_row: u32 = 0;
-    while (screen_row < device.config.screen_height) : (screen_row += 1) {
-        const staging_row: u32 = (device.config.screen_height - 1) - screen_row;
-        var screen_col: u32 = 0;
-        while (screen_col < device.config.screen_width) : (screen_col += 1) {
-            const staging_col: u32 = (device.config.screen_width - 1) - screen_col;
-            const sidx: usize = @as(usize, screen_row) * device.config.screen_width + screen_col;
-            const stg_idx: usize = @as(usize, staging_row) * device.config.screen_width + staging_col;
-            const r = data[sidx * 4 + 0];
-            const g = data[sidx * 4 + 1];
-            const b = data[sidx * 4 + 2];
-            const a = data[sidx * 4 + 3];
-            if (a > 0) {
-                const px: u16 = (@as(u16, r >> 3) << 11) | (@as(u16, g >> 2) << 5) | (b >> 3);
-                rgb565[stg_idx] = px;
-                mask[stg_idx / 8] |= @as(u8, 1) << @intCast(stg_idx % 8);
-            }
-        }
-    }
     c_stbi.stbi_image_free(data);
-    framebuffer.overlay_rgb565_buf = rgb565;
-    framebuffer.overlay_mask_buf = mask;
+    framebuffer.overlay_spans = overlay.spans;
+    framebuffer.overlay_pixels = overlay.pixels;
     argonrun_log.info("video: overlay loaded 752x560");
 }
 
 /// Replaces decoded overlay pixels from path.
 pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
-    if (framebuffer.overlay_rgb565_buf) |buf| {
-        allocator.free(buf);
-        framebuffer.overlay_rgb565_buf = null;
-    }
-    if (framebuffer.overlay_mask_buf) |buf| {
-        allocator.free(buf);
-        framebuffer.overlay_mask_buf = null;
-    }
+    releaseOverlay(allocator);
 
     if (path.len == 0) return;
 
@@ -301,43 +496,19 @@ pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
         return;
     }
 
-    const rgb565 = allocator.alloc(u16, device.config.screen_width * device.config.screen_height) catch {
-        argonrun_log.warn("reloadOverlay: rgb565 alloc failed");
+    const overlay = preprocessOverlay(
+        allocator,
+        data[0 .. device.config.screen_width * device.config.screen_height * 4],
+        device.config.screen_width,
+        device.config.screen_height,
+    ) catch {
+        argonrun_log.warn("reloadOverlay: overlay alloc failed");
         c_stbi.stbi_image_free(data);
         return;
     };
-    errdefer allocator.free(rgb565);
-    const mask_len = (device.config.screen_width * device.config.screen_height + 7) / 8;
-    const mask = allocator.alloc(u8, mask_len) catch {
-        argonrun_log.warn("reloadOverlay: mask alloc failed");
-        allocator.free(rgb565);
-        c_stbi.stbi_image_free(data);
-        return;
-    };
-    @memset(mask, 0);
-
-    var screen_row: u32 = 0;
-    while (screen_row < device.config.screen_height) : (screen_row += 1) {
-        const staging_row: u32 = (device.config.screen_height - 1) - screen_row;
-        var screen_col: u32 = 0;
-        while (screen_col < device.config.screen_width) : (screen_col += 1) {
-            const staging_col: u32 = (device.config.screen_width - 1) - screen_col;
-            const sidx: usize = @as(usize, screen_row) * device.config.screen_width + screen_col;
-            const stg_idx: usize = @as(usize, staging_row) * device.config.screen_width + staging_col;
-            const r = data[sidx * 4 + 0];
-            const g = data[sidx * 4 + 1];
-            const b = data[sidx * 4 + 2];
-            const a = data[sidx * 4 + 3];
-            if (a > 0) {
-                const px: u16 = (@as(u16, r >> 3) << 11) | (@as(u16, g >> 2) << 5) | (b >> 3);
-                rgb565[stg_idx] = px;
-                mask[stg_idx / 8] |= @as(u8, 1) << @intCast(stg_idx % 8);
-            }
-        }
-    }
     c_stbi.stbi_image_free(data);
-    framebuffer.overlay_rgb565_buf = rgb565;
-    framebuffer.overlay_mask_buf = mask;
+    framebuffer.overlay_spans = overlay.spans;
+    framebuffer.overlay_pixels = overlay.pixels;
 }
 
 /// Returns core dimensions in pixels.
@@ -363,14 +534,7 @@ pub fn releaseMmaBuffers() void {
 pub fn deinit() void {
     releaseMmaBuffers();
 
-    if (framebuffer.overlay_rgb565_buf) |buf| {
-        framebuffer.g_allocator.free(buf);
-        framebuffer.overlay_rgb565_buf = null;
-    }
-    if (framebuffer.overlay_mask_buf) |buf| {
-        framebuffer.g_allocator.free(buf);
-        framebuffer.overlay_mask_buf = null;
-    }
+    releaseOverlay(framebuffer.g_allocator);
     if (framebuffer.fb_fd >= 0) {
         _ = linux.close(framebuffer.fb_fd);
         framebuffer.fb_fd = -1;
@@ -392,8 +556,16 @@ pub fn resetState() void {
     idle_warning_active = false;
     skip_frame = false;
     ff_suppress_present = false;
+    blit_ns_total = 0;
+    blit_frames = 0;
     scale_ns_total = 0;
     scale_frames = 0;
+    raw_capture_ns_total = 0;
+    clean_frame_ns_total = 0;
+    viewport_clear_ns_total = 0;
+    overlay_ns_total = 0;
+    osd_ns_total = 0;
+    submission_ns_total = 0;
     framebuffer.screenshot_buf_valid = false;
     scale_state.base_w = 0;
     scale_state.base_h = 0;
@@ -417,6 +589,198 @@ test "reset clears scaler timing counters" {
 
     try std.testing.expectEqual(@as(u64, 0), scale_ns_total);
     try std.testing.expectEqual(@as(u32, 0), scale_frames);
+}
+
+test "reset clears opt-in blit stage timing counters" {
+    const old_raw_capture_ns_total = raw_capture_ns_total;
+    const old_viewport_clear_ns_total = viewport_clear_ns_total;
+    const old_clean_frame_ns_total = clean_frame_ns_total;
+    const old_overlay_ns_total = overlay_ns_total;
+    const old_osd_ns_total = osd_ns_total;
+    const old_submission_ns_total = submission_ns_total;
+    defer {
+        raw_capture_ns_total = old_raw_capture_ns_total;
+        viewport_clear_ns_total = old_viewport_clear_ns_total;
+        clean_frame_ns_total = old_clean_frame_ns_total;
+        overlay_ns_total = old_overlay_ns_total;
+        osd_ns_total = old_osd_ns_total;
+        submission_ns_total = old_submission_ns_total;
+    }
+
+    raw_capture_ns_total = 1;
+    viewport_clear_ns_total = 2;
+    clean_frame_ns_total = 3;
+    overlay_ns_total = 4;
+    osd_ns_total = 5;
+    submission_ns_total = 6;
+    resetState();
+
+    try std.testing.expectEqual(@as(u64, 0), raw_capture_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), viewport_clear_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), clean_frame_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), overlay_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), osd_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), submission_ns_total);
+}
+
+test "stage timing is disabled by default without extra callback clocks" {
+    const old_blit_stage_timing_enabled = blit_stage_timing_enabled;
+    const old_test_now_ns = test_now_ns;
+    const old_test_now_ns_calls = test_now_ns_calls;
+    const old_fb_fd = framebuffer.fb_fd;
+    const old_db_enabled = framebuffer.db_enabled;
+    const old_mmap_ptr = framebuffer.mmap_ptr;
+    const old_pixel_format = libretro.env_state.pixel_format;
+    const old_skip_frame = skip_frame;
+    const old_ff_suppress_present = ff_suppress_present;
+    const old_ff_active = ff.ff_active;
+    const old_active_osd = osd.active_osd;
+    defer {
+        blit_stage_timing_enabled = old_blit_stage_timing_enabled;
+        test_now_ns = old_test_now_ns;
+        test_now_ns_calls = old_test_now_ns_calls;
+        framebuffer.fb_fd = old_fb_fd;
+        framebuffer.db_enabled = old_db_enabled;
+        framebuffer.mmap_ptr = old_mmap_ptr;
+        libretro.env_state.pixel_format = old_pixel_format;
+        skip_frame = old_skip_frame;
+        ff_suppress_present = old_ff_suppress_present;
+        ff.ff_active = old_ff_active;
+        osd.active_osd = old_active_osd;
+    }
+
+    try std.testing.expect(!blit_stage_timing_enabled);
+    test_now_ns = 0;
+    test_now_ns_calls = 0;
+    framebuffer.fb_fd = 0;
+    framebuffer.db_enabled = false;
+    framebuffer.mmap_ptr = null;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
+    skip_frame = false;
+    ff_suppress_present = false;
+    ff.ff_active = false;
+    osd.active_osd = .none;
+
+    const pixel: u16 = 0;
+    videoRefreshCallback(&pixel, 1, 1, @sizeOf(@TypeOf(pixel)));
+
+    try std.testing.expectEqual(@as(u32, 4), test_now_ns_calls);
+}
+
+test "enabled stage timing accumulates every callback stage" {
+    const timestamps = [_]u64{ 0, 10, 20, 30, 50, 60, 90, 100, 140, 150, 200, 210, 270, 280, 350, 400 };
+    const old_blit_stage_timing_enabled = blit_stage_timing_enabled;
+    const old_test_now_ns = test_now_ns;
+    const old_test_now_ns_calls = test_now_ns_calls;
+    const old_test_now_ns_sequence = test_now_ns_sequence;
+    const old_test_now_ns_sequence_index = test_now_ns_sequence_index;
+    const old_fb_fd = framebuffer.fb_fd;
+    const old_db_enabled = framebuffer.db_enabled;
+    const old_mmap_ptr = framebuffer.mmap_ptr;
+    const old_pixel_format = libretro.env_state.pixel_format;
+    const old_skip_frame = skip_frame;
+    const old_ff_suppress_present = ff_suppress_present;
+    const old_ff_active = ff.ff_active;
+    const old_active_osd = osd.active_osd;
+    const old_blit_ns_total = blit_ns_total;
+    const old_blit_frames = blit_frames;
+    const old_scale_ns_total = scale_ns_total;
+    const old_scale_frames = scale_frames;
+    const old_raw_capture_ns_total = raw_capture_ns_total;
+    const old_clean_frame_ns_total = clean_frame_ns_total;
+    const old_viewport_clear_ns_total = viewport_clear_ns_total;
+    const old_overlay_ns_total = overlay_ns_total;
+    const old_osd_ns_total = osd_ns_total;
+    const old_submission_ns_total = submission_ns_total;
+    defer {
+        blit_stage_timing_enabled = old_blit_stage_timing_enabled;
+        test_now_ns = old_test_now_ns;
+        test_now_ns_calls = old_test_now_ns_calls;
+        test_now_ns_sequence = old_test_now_ns_sequence;
+        test_now_ns_sequence_index = old_test_now_ns_sequence_index;
+        framebuffer.fb_fd = old_fb_fd;
+        framebuffer.db_enabled = old_db_enabled;
+        framebuffer.mmap_ptr = old_mmap_ptr;
+        libretro.env_state.pixel_format = old_pixel_format;
+        skip_frame = old_skip_frame;
+        ff_suppress_present = old_ff_suppress_present;
+        ff.ff_active = old_ff_active;
+        osd.active_osd = old_active_osd;
+        blit_ns_total = old_blit_ns_total;
+        blit_frames = old_blit_frames;
+        scale_ns_total = old_scale_ns_total;
+        scale_frames = old_scale_frames;
+        raw_capture_ns_total = old_raw_capture_ns_total;
+        clean_frame_ns_total = old_clean_frame_ns_total;
+        viewport_clear_ns_total = old_viewport_clear_ns_total;
+        overlay_ns_total = old_overlay_ns_total;
+        osd_ns_total = old_osd_ns_total;
+        submission_ns_total = old_submission_ns_total;
+    }
+
+    blit_stage_timing_enabled = true;
+    test_now_ns = null;
+    test_now_ns_calls = 0;
+    test_now_ns_sequence = &timestamps;
+    test_now_ns_sequence_index = 0;
+    framebuffer.fb_fd = 0;
+    framebuffer.db_enabled = false;
+    framebuffer.mmap_ptr = null;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
+    skip_frame = false;
+    ff_suppress_present = false;
+    ff.ff_active = false;
+    osd.active_osd = .none;
+    blit_ns_total = 0;
+    blit_frames = 0;
+    scale_ns_total = 0;
+    scale_frames = 0;
+    raw_capture_ns_total = 0;
+    clean_frame_ns_total = 0;
+    viewport_clear_ns_total = 0;
+    overlay_ns_total = 0;
+    osd_ns_total = 0;
+    submission_ns_total = 0;
+
+    const pixel: u16 = 0;
+    videoRefreshCallback(&pixel, 1, 1, @sizeOf(@TypeOf(pixel)));
+
+    try std.testing.expectEqual(@as(u64, 400), blit_ns_total);
+    try std.testing.expectEqual(@as(u64, 30), scale_ns_total);
+    try std.testing.expectEqual(@as(u64, 20), raw_capture_ns_total);
+    try std.testing.expectEqual(@as(u64, 10), clean_frame_ns_total);
+    try std.testing.expectEqual(@as(u64, 40), viewport_clear_ns_total);
+    try std.testing.expectEqual(@as(u64, 50), overlay_ns_total);
+    try std.testing.expectEqual(@as(u64, 60), osd_ns_total);
+    try std.testing.expectEqual(@as(u64, 70), submission_ns_total);
+    try std.testing.expectEqual(@as(u32, 1), blit_frames);
+    try std.testing.expectEqual(@as(u32, 1), scale_frames);
+    try std.testing.expectEqual(@as(u32, 16), test_now_ns_calls);
+}
+
+test "profiled frame log appends every stage average" {
+    var buffer: [512]u8 = undefined;
+    const line = formatFramePerformanceLog(&buffer, .{
+        .avg_us = 1,
+        .max_us = 2,
+        .budget_us = 3,
+        .over_budget = 4,
+        .skip_frames = 5,
+        .blit_avg_us = 6,
+        .scale_avg_us = 7,
+        .pan_avg_us = 8,
+        .pan_frames = 9,
+        .period_avg_us = 10,
+        .profile_enabled = true,
+        .raw_capture_avg_us = 11,
+        .clean_frame_avg_us = 12,
+        .viewport_clear_avg_us = 13,
+        .overlay_avg_us = 14,
+        .osd_avg_us = 15,
+        .submission_avg_us = 16,
+    });
+
+    try std.testing.expectEqualStrings("frame: avg_us=1 max_us=2 budget_us=3 over_budget=4/600 skip_frames=5/600 blit_avg_us=6 scale_avg_us=7 pan_avg_us=8 pan_frames=9 period_avg_us=10 raw_capture_avg_us=11 clean_frame_avg_us=12 viewport_clear_avg_us=13 overlay_avg_us=14 osd_avg_us=15 submission_avg_us=16", line);
 }
 
 /// Samples and resets page-pan timing counters.
@@ -475,10 +839,12 @@ pub fn videoRefreshCallback(
 
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
 
+    const clean_frame_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     if (framebuffer.mmap_ptr != null and !framebuffer.mmap_pages_inited[back]) {
         @memset((framebuffer.mmap_ptr.? + back * framebuffer.mmap_page_stride)[0..buf_size], 0x00);
         framebuffer.mmap_pages_inited[back] = true;
     }
+    if (clean_frame_start_ns) |start| clean_frame_ns_total += nowNs() -| start;
 
     const w: u32 = @intCast(width);
     const h: u32 = @intCast(height);
@@ -505,20 +871,18 @@ pub fn videoRefreshCallback(
 
         const dst_buf: [*]u8 = &framebuffer.pixel_bufs[back];
 
-        if (osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0) {
-            var cap_row: u32 = 0;
-            while (cap_row < osd_state.raw_core_h) : (cap_row += 1) {
-                var cap_col: u32 = 0;
-                while (cap_col < osd_state.raw_core_w) : (cap_col += 1) {
-                    const cap_off = @as(usize, cap_row) * pitch + @as(usize, cap_col) * 4;
-                    const dst_off = (@as(usize, cap_row) * osd_state.raw_core_w + cap_col) * 4;
-                    osd_state.raw_core_buf[dst_off + 0] = src_ptr[cap_off + 0];
-                    osd_state.raw_core_buf[dst_off + 1] = src_ptr[cap_off + 1];
-                    osd_state.raw_core_buf[dst_off + 2] = src_ptr[cap_off + 2];
-                    osd_state.raw_core_buf[dst_off + 3] = 0xFF;
-                }
-            }
-        }
+        osd_state.raw_core_format = .xrgb8888;
+        osd_state.raw_core_pitch = @as(usize, osd_state.raw_core_w) * 4;
+        const raw_capture_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
+        copyRawCoreFrame(
+            osd_state.raw_core_buf[0..],
+            src_ptr[0 .. pitch * @as(usize, h)],
+            pitch,
+            osd_state.raw_core_w,
+            osd_state.raw_core_h,
+            4,
+        );
+        if (raw_capture_start_ns) |start| raw_capture_ns_total += nowNs() -| start;
         {
             const scale_start_ns = nowNs();
             defer {
@@ -540,6 +904,7 @@ pub fn videoRefreshCallback(
                         .x_offset = x_offset,
                         .y_offset = y_offset,
                         .col_lut = scale_state.col_lut[0..],
+                        .col_lut_rev = scale_state.col_lut_rev[0..],
                         .row_lut = scale_state.row_lut[0..],
                         .effect = video_state.effect.active,
                     },
@@ -569,24 +934,24 @@ pub fn videoRefreshCallback(
             }
         }
     } else {
+        const src_ptr: [*]const u8 = @ptrCast(data.?);
         const src_ptr16: [*]const u16 = @ptrCast(@alignCast(data.?));
 
         const stride_u16: usize = pitch / 2;
         const stride_u16_u32: u32 = @intCast(stride_u16);
 
-        if (osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0) {
-            const cap_stride: usize = pitch / 2;
-            var cap_row: u32 = 0;
-            while (cap_row < osd_state.raw_core_h) : (cap_row += 1) {
-                var cap_col: u32 = 0;
-                while (cap_col < osd_state.raw_core_w) : (cap_col += 1) {
-                    const px16 = src_ptr16[cap_row * cap_stride + cap_col];
-                    const bgra = rgb565ToBgra(px16);
-                    const dst_off = (@as(usize, cap_row) * osd_state.raw_core_w + cap_col) * 4;
-                    std.mem.writeInt(u32, osd_state.raw_core_buf[dst_off..][0..4], bgra, .little);
-                }
-            }
-        }
+        osd_state.raw_core_format = .rgb565;
+        osd_state.raw_core_pitch = @as(usize, osd_state.raw_core_w) * 2;
+        const raw_capture_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
+        copyRawCoreFrame(
+            osd_state.raw_core_buf[0..],
+            src_ptr[0 .. pitch * @as(usize, h)],
+            pitch,
+            osd_state.raw_core_w,
+            osd_state.raw_core_h,
+            2,
+        );
+        if (raw_capture_start_ns) |start| raw_capture_ns_total += nowNs() -| start;
 
         {
             const scale_start_ns = nowNs();
@@ -635,14 +1000,16 @@ pub fn videoRefreshCallback(
         }
     }
 
+    const viewport_clear_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     video_osd.clearOutsideViewport(&framebuffer.pixel_bufs[back], x_offset, y_offset, safe_w, safe_h);
-    osd_state.raw_scale_mode = osd.settings_scale_mode;
-    osd_state.raw_display_effect = video_state.effect.active;
-    @memcpy(&osd_state.last_clean_frame, &framebuffer.pixel_bufs[back]);
+    if (viewport_clear_start_ns) |start| viewport_clear_ns_total += nowNs() -| start;
 
     const composite_buf: *[buf_size]u8 = &framebuffer.pixel_bufs[back];
+    const overlay_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     compositeOverlayIntoBuf(composite_buf);
+    if (overlay_start_ns) |start| overlay_ns_total += nowNs() -| start;
 
+    const osd_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     compositeStripOsd(composite_buf, x_offset, y_offset, safe_w, safe_h);
 
     compositeHintsCardOsd(composite_buf, x_offset, y_offset, safe_w, safe_h);
@@ -656,7 +1023,9 @@ pub fn videoRefreshCallback(
         }
         compositeCardTileBgra(composite_buf, &osd.ff_badge_tile, osd.FF_BADGE_W, osd.BADGE_H, FF_BADGE_X, FF_BADGE_Y);
     }
+    if (osd_start_ns) |start| osd_ns_total += nowNs() -| start;
 
+    const submission_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     if (framebuffer.mmap_ptr != null and framebuffer.db_enabled) {
         asm volatile ("dsb sy" ::: .{ .memory = true });
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
@@ -667,19 +1036,14 @@ pub fn videoRefreshCallback(
         });
         framebuffer.db_page = back;
     }
+    if (submission_start_ns) |start| submission_ns_total += nowNs() -| start;
 }
 
 fn compositeOverlayIntoBuf(buf: *[buf_size]u8) void {
-    const rgb565 = framebuffer.overlay_rgb565_buf orelse return;
-    const mask = framebuffer.overlay_mask_buf orelse return;
-    const total: usize = @as(usize, device.config.screen_height) * @as(usize, device.config.screen_width);
-    var i: usize = 0;
-    while (i < total) : (i += 1) {
-        const is_opaque = (mask[i / 8] >> @intCast(i % 8)) & 1 != 0;
-        if (!is_opaque) continue;
-        const bgra = rgb565ToBgra(rgb565[i]);
-        std.mem.writeInt(u32, buf[i * 4 ..][0..4], bgra, .little);
-    }
+    const spans = framebuffer.overlay_spans orelse return;
+    const pixels = framebuffer.overlay_pixels orelse return;
+    const destination = std.mem.bytesAsSlice(u32, buf);
+    compositeOverlaySpans(destination, .{ .spans = spans, .pixels = pixels });
 }
 
 /// Shows volume level for one second.
@@ -770,8 +1134,6 @@ test "settings card compositor centers and clears its independent bounds" {
     );
     try std.testing.expect(SETTINGS_CARD_X_LOGICAL != CARD_X_LOGICAL);
 }
-
-
 
 /// Advances active OSD animation state.
 pub fn renderBrightnessOsdIfActive() void {
@@ -970,15 +1332,12 @@ pub fn compositeAndSubmitSettingsFrame() void {
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     const composite_buf: *[buf_size]u8 = &framebuffer.pixel_bufs[back];
 
-    if (osd.settings_scale_mode != osd_state.raw_scale_mode or
-        osd.settings_display_effect != osd_state.raw_display_effect)
-    {
-        @memset(composite_buf[0..buf_size], 0);
-        if (osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0 and scale_state.scale_ready) {
-            const src_pitch: usize = osd_state.raw_core_w * 4;
-            scale_xrgb.scaleXrgb8888(
-                osd_state.raw_core_buf[0 .. @as(usize, osd_state.raw_core_w) * @as(usize, osd_state.raw_core_h) * 4],
-                src_pitch,
+    @memset(std.mem.bytesAsSlice(u32, composite_buf), 0xff000000);
+    if (osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0 and scale_state.scale_ready) {
+        switch (osd_state.raw_core_format) {
+            .xrgb8888 => scale_xrgb.scaleXrgb8888(
+                osd_state.raw_core_buf[0 .. osd_state.raw_core_pitch * @as(usize, osd_state.raw_core_h)],
+                osd_state.raw_core_pitch,
                 composite_buf[0..],
                 .{
                     .frame_width = device.config.screen_width,
@@ -990,17 +1349,41 @@ pub fn compositeAndSubmitSettingsFrame() void {
                     .x_offset = scale_state.scale_x_off,
                     .y_offset = scale_state.scale_y_off,
                     .col_lut = scale_state.col_lut[0..],
+                    .col_lut_rev = scale_state.col_lut_rev[0..],
                     .row_lut = scale_state.row_lut[0..],
                     .effect = video_state.effect.active,
                 },
-            );
+            ),
+            .rgb565 => {
+                scale_state.dst_col0_cache = device.config.screen_width - scale_state.scale_x_off - scale_state.scale_draw_w;
+                var preview_col_lut_rev: [device.config.screen_width]u32 = undefined;
+                var preview_row_lut: [device.config.screen_height]u32 = undefined;
+                var dst_col: u32 = 0;
+                while (dst_col < scale_state.scale_draw_w) : (dst_col += 1) {
+                    preview_col_lut_rev[dst_col] = @min(scale_state.col_lut_rev[dst_col], osd_state.raw_core_w - 1);
+                }
+                var dst_row: u32 = 0;
+                while (dst_row < scale_state.scale_draw_h) : (dst_row += 1) {
+                    preview_row_lut[dst_row] = @min(scale_state.row_lut[dst_row], osd_state.raw_core_h - 1);
+                }
+                const raw_src: [*]const u16 = @ptrCast(@alignCast(&osd_state.raw_core_buf));
+                const neon_dst: [*]u32 = @ptrCast(@alignCast(composite_buf));
+                c_neon.scale_neon_rgb565_to_bgra32(
+                    raw_src,
+                    @intCast(osd_state.raw_core_pitch / 2),
+                    neon_dst,
+                    device.config.screen_width,
+                    device.config.screen_height,
+                    scale_state.scale_draw_w,
+                    scale_state.scale_draw_h,
+                    &preview_col_lut_rev,
+                    &preview_row_lut,
+                    scale_state.dst_col0_cache,
+                    scale_state.scale_y_off,
+                    @intFromEnum(video_state.effect.active),
+                );
+            },
         }
-
-        osd_state.raw_scale_mode = osd.settings_scale_mode;
-        @memcpy(&osd_state.last_clean_frame, composite_buf);
-        osd_state.raw_display_effect = video_state.effect.active;
-    } else {
-        @memcpy(composite_buf, &osd_state.last_clean_frame);
     }
 
     if (scale_state.scale_ready) {
@@ -1032,6 +1415,123 @@ pub fn compositeAndSubmitSettingsFrame() void {
         framebuffer.blit_thread.submit(back, .{ .ptr = &framebuffer.pixel_bufs[back], .len = buf_size });
         framebuffer.db_page = back;
     }
+}
+
+test "settings XRGB preview preserves reversed columns and source scanline parity" {
+    resetState();
+    ff.resetState();
+    defer {
+        resetState();
+        ff.resetState();
+    }
+
+    scale_state.scale_ready = true;
+    scale_state.scale_draw_w = device.config.screen_width;
+    scale_state.scale_draw_h = device.config.screen_height;
+    scale_state.scale_x_off = 0;
+    scale_state.scale_y_off = 0;
+    var col: u32 = 0;
+    while (col < device.config.screen_width) : (col += 1) {
+        scale_state.col_lut[col] = 0;
+        scale_state.col_lut_rev[col] = 0;
+    }
+    scale_state.col_lut_rev[0] = 1;
+    scale_state.col_lut_rev[1] = 0;
+    var row: u32 = 0;
+    while (row < device.config.screen_height) : (row += 1) scale_state.row_lut[row] = 0;
+    scale_state.row_lut[1] = 1;
+    video_state.effect.active = .scanlines;
+    osd_state.raw_core_format = .xrgb8888;
+    osd_state.raw_core_w = 2;
+    osd_state.raw_core_h = 2;
+    osd_state.raw_core_pitch = 8;
+
+    const source = [_]u8{
+        10, 20,  30,  0, 40,  50,  60,  0,
+        80, 100, 120, 0, 160, 200, 240, 0,
+    };
+    @memcpy(osd_state.raw_core_buf[0..source.len], &source);
+
+    compositeAndSubmitSettingsFrame();
+
+    const frame = &framebuffer.pixel_bufs[0];
+    const row0 = @as(usize, device.config.screen_height - 1) * device.config.screen_width * 4;
+    const row1 = @as(usize, device.config.screen_height - 2) * device.config.screen_width * 4;
+    const source_row0_col1 = [_]u8{ 40, 50, 60, 0xff };
+    const source_row0_col0 = [_]u8{ 10, 20, 30, 0xff };
+    const source_row1_col1_dimmed = [_]u8{ 120, 150, 180, 0xff };
+    const source_row1_col0_dimmed = [_]u8{ 60, 75, 90, 0xff };
+
+    try std.testing.expectEqualSlices(u8, &source_row0_col1, frame[row0..][0..4]);
+    try std.testing.expectEqualSlices(u8, &source_row0_col0, frame[row0 + 4 ..][0..4]);
+    try std.testing.expectEqualSlices(u8, &source_row1_col1_dimmed, frame[row1..][0..4]);
+    try std.testing.expectEqualSlices(u8, &source_row1_col0_dimmed, frame[row1 + 4 ..][0..4]);
+}
+
+test "settings RGB565 preview bounds oversized source lookup mappings" {
+    resetState();
+    ff.resetState();
+    defer {
+        resetState();
+        ff.resetState();
+    }
+
+    scale_state.scale_ready = true;
+    scale_state.scale_draw_w = device.config.screen_width;
+    scale_state.scale_draw_h = device.config.screen_height;
+    scale_state.scale_x_off = 0;
+    scale_state.scale_y_off = 0;
+    _ = scale_mod.refreshLutsForSourceDimensions(device.config.screen_width * 2, device.config.screen_height * 2);
+    video_state.effect.active = .scanlines;
+    osd_state.raw_core_format = .rgb565;
+    osd_state.raw_core_w = 2;
+    osd_state.raw_core_h = 2;
+    osd_state.raw_core_pitch = 4;
+
+    const source = std.mem.bytesAsSlice(u16, osd_state.raw_core_buf[0..]);
+    @memset(source, 0xaaaa);
+    source[0] = 0xf800;
+    source[1] = 0x07e0;
+    source[2] = 0x001f;
+    source[3] = 0xffff;
+
+    compositeAndSubmitSettingsFrame();
+
+    const frame = &framebuffer.pixel_bufs[0];
+    const row0 = @as(usize, device.config.screen_height - 1) * device.config.screen_width * 4;
+    const row1 = @as(usize, device.config.screen_height - 2) * device.config.screen_width * 4;
+    const col0 = @as(usize, device.config.screen_width - 2) * 4;
+    const source_row0_col1 = [_]u8{ 0, 255, 0, 0xff };
+    const source_row0_col0 = [_]u8{ 0, 0, 255, 0xff };
+    const source_row1_col1_dimmed = [_]u8{ 191, 191, 191, 0xff };
+    const source_row1_col0_dimmed = [_]u8{ 191, 0, 0, 0xff };
+
+    try std.testing.expectEqualSlices(u8, &source_row0_col1, frame[row0 + col0 ..][0..4]);
+    try std.testing.expectEqualSlices(u8, &source_row0_col0, frame[row0 + col0 + 4 ..][0..4]);
+    try std.testing.expectEqualSlices(u8, &source_row1_col1_dimmed, frame[row1 + col0 ..][0..4]);
+    try std.testing.expectEqualSlices(u8, &source_row1_col0_dimmed, frame[row1 + col0 + 4 ..][0..4]);
+}
+
+test "settings preview clears an empty viewport to opaque black" {
+    resetState();
+    ff.resetState();
+    defer {
+        resetState();
+        ff.resetState();
+    }
+
+    scale_state.scale_ready = true;
+    scale_state.scale_draw_w = 2;
+    scale_state.scale_draw_h = 2;
+    scale_state.scale_x_off = 0;
+    scale_state.scale_y_off = 0;
+
+    compositeAndSubmitSettingsFrame();
+
+    const frame = &framebuffer.pixel_bufs[0];
+    const viewport_pixel: usize = 0;
+    const black = [_]u8{ 0, 0, 0, 0xff };
+    try std.testing.expectEqualSlices(u8, &black, frame[viewport_pixel..][0..4]);
 }
 
 fn renderSqueezeFrame(t: f32) void {

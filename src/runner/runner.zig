@@ -490,7 +490,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     const SKIP_CAP: u32 = 1;
     var skip_count: u32 = 0;
 
-    const perf_log_enabled: bool = perf_log_startup;
+    const perf_log_enabled: bool = perf_log_startup or video.blit_stage_timing_enabled;
 
     const SPIN_NS: u64 = 2_000_000;
     var window_start_ns: u64 = 0;
@@ -744,8 +744,47 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 else
                     0;
                 const period_avg_us: u64 = (work_end_ns -| window_start_ns) / 600 / 1000;
-                var pb: [256]u8 = undefined;
-                const pm = std.fmt.bufPrint(&pb, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d}", .{ perf_work_ns / 600 / 1000, perf_max_ns / 1000, frame_target_ns / 1000, perf_over, perf_skips, blit_avg_us, scale_avg_us, pan_avg_us, video.pan_frames, period_avg_us }) catch "frame: stats";
+                var pb: [512]u8 = undefined;
+                const pm = if (video.blit_stage_timing_enabled) blk: {
+                    const stage_frames = video.scale_frames;
+                    const raw_capture_avg_us: u64 = if (stage_frames > 0) video.raw_capture_ns_total / stage_frames / 1000 else 0;
+                    const clean_frame_avg_us: u64 = if (stage_frames > 0) video.clean_frame_ns_total / stage_frames / 1000 else 0;
+                    const viewport_clear_avg_us: u64 = if (stage_frames > 0) video.viewport_clear_ns_total / stage_frames / 1000 else 0;
+                    const overlay_avg_us: u64 = if (stage_frames > 0) video.overlay_ns_total / stage_frames / 1000 else 0;
+                    const osd_avg_us: u64 = if (stage_frames > 0) video.osd_ns_total / stage_frames / 1000 else 0;
+                    const submission_avg_us: u64 = if (stage_frames > 0) video.submission_ns_total / stage_frames / 1000 else 0;
+                    break :blk video.formatFramePerformanceLog(&pb, .{
+                        .avg_us = perf_work_ns / 600 / 1000,
+                        .max_us = perf_max_ns / 1000,
+                        .budget_us = frame_target_ns / 1000,
+                        .over_budget = perf_over,
+                        .skip_frames = perf_skips,
+                        .blit_avg_us = blit_avg_us,
+                        .scale_avg_us = scale_avg_us,
+                        .pan_avg_us = pan_avg_us,
+                        .pan_frames = video.pan_frames,
+                        .period_avg_us = period_avg_us,
+                        .profile_enabled = true,
+                        .raw_capture_avg_us = raw_capture_avg_us,
+                        .clean_frame_avg_us = clean_frame_avg_us,
+                        .viewport_clear_avg_us = viewport_clear_avg_us,
+                        .overlay_avg_us = overlay_avg_us,
+                        .osd_avg_us = osd_avg_us,
+                        .submission_avg_us = submission_avg_us,
+                    });
+                } else video.formatFramePerformanceLog(&pb, .{
+                    .avg_us = perf_work_ns / 600 / 1000,
+                    .max_us = perf_max_ns / 1000,
+                    .budget_us = frame_target_ns / 1000,
+                    .over_budget = perf_over,
+                    .skip_frames = perf_skips,
+                    .blit_avg_us = blit_avg_us,
+                    .scale_avg_us = scale_avg_us,
+                    .pan_avg_us = pan_avg_us,
+                    .pan_frames = video.pan_frames,
+                    .period_avg_us = period_avg_us,
+                    .profile_enabled = false,
+                });
                 argonrun_log.info(pm);
             }
             perf_work_ns = 0;
@@ -757,6 +796,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             video.blit_frames = 0;
             video.scale_ns_total = 0;
             video.scale_frames = 0;
+            video.raw_capture_ns_total = 0;
+            video.clean_frame_ns_total = 0;
+            video.viewport_clear_ns_total = 0;
+            video.overlay_ns_total = 0;
+            video.osd_ns_total = 0;
+            video.submission_ns_total = 0;
             window_start_ns = 0;
         }
 

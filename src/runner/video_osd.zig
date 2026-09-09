@@ -8,9 +8,8 @@ const osd = @import("osd");
 pub const BUF_SIZE: usize = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 
 fn clearOpaqueBlack(bytes: []u8) void {
-    @memset(bytes, 0);
-    var alpha_index: usize = 3;
-    while (alpha_index < bytes.len) : (alpha_index += 4) bytes[alpha_index] = 0xff;
+    const pixels = std.mem.bytesAsSlice(u32, bytes);
+    @memset(pixels, 0xff000000);
 }
 
 /// Clears framebuffer border pixels outside the rendered viewport.
@@ -144,6 +143,16 @@ test "clearOutsideViewport clears unrendered bars and preserves game pixels" {
     try std.testing.expectEqualSlices(u8, &sentinel, frame[inside_index..][0..4]);
     try std.testing.expectEqualSlices(u8, &black, frame[side_index..][0..4]);
     try std.testing.expectEqualSlices(u8, &black, frame[bottom_index..][0..4]);
+
+    var y: u32 = 0;
+    while (y < device.config.screen_height) : (y += 1) {
+        var x: u32 = 0;
+        while (x < device.config.screen_width) : (x += 1) {
+            const index = (@as(usize, y) * device.config.screen_width + x) * 4;
+            const expected = if (x < 56 or x >= 696 or y < 40 or y >= 520) &black else &sentinel;
+            try std.testing.expectEqualSlices(u8, expected, frame[index..][0..4]);
+        }
+    }
 }
 
 test "settings card compositor clears the widened right edge" {

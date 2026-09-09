@@ -2,6 +2,41 @@
 const std = @import("std");
 const scale_xrgb = @import("scale_xrgb");
 
+test "effect-off scaling fills only a reversed offset viewport" {
+    const source = [_]u8{
+        10, 20, 30, 0x11,
+        40, 50, 60, 0x22,
+    };
+    var destination = [_]u8{0xA5} ** (5 * 3 * 4);
+    const col_lut = [_]u32{ 0, 0, 1 };
+    const col_lut_rev = [_]u32{ 1, 0, 0 };
+    const row_lut = [_]u32{0};
+
+    scale_xrgb.scaleXrgb8888(source[0..], 8, destination[0..], .{
+        .frame_width = 5,
+        .frame_height = 3,
+        .source_width = 2,
+        .source_height = 1,
+        .draw_width = 3,
+        .draw_height = 1,
+        .x_offset = 1,
+        .y_offset = 1,
+        .col_lut = col_lut[0..],
+        .col_lut_rev = col_lut_rev[0..],
+        .row_lut = row_lut[0..],
+        .effect = .off,
+    });
+
+    try std.testing.expectEqualSlices(u8, &[_]u8{
+        0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5,
+        0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5,
+        0xA5, 0xA5, 0xA5, 0xA5, 40,   50,   60,   0xFF, 10,   20,
+        30,   0xFF, 10,   20,   30,   0xFF, 0xA5, 0xA5, 0xA5, 0xA5,
+        0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5,
+        0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5,
+    }, destination[0..]);
+}
+
 test "XRGB scaling applies source-row scanlines through reversed output addressing" {
     const source = [_]u8{
         100, 80,  60,  0x12,
@@ -11,6 +46,7 @@ test "XRGB scaling applies source-row scanlines through reversed output addressi
     };
     var destination = [_]u8{0xA5} ** (6 * 3 * 4);
     const col_lut = [_]u32{ 0, 0, 1, 1 };
+    const col_lut_rev = [_]u32{ 1, 1, 0, 0 };
     const row_lut = [_]u32{ 0, 1 };
 
     scale_xrgb.scaleXrgb8888(source[0..], 8, destination[0..], .{
@@ -23,6 +59,7 @@ test "XRGB scaling applies source-row scanlines through reversed output addressi
         .x_offset = 1,
         .y_offset = 0,
         .col_lut = col_lut[0..],
+        .col_lut_rev = col_lut_rev[0..],
         .row_lut = row_lut[0..],
         .effect = .scanlines,
     });
@@ -55,6 +92,7 @@ test "normal and preview scaling share noninteger scanline output" {
     var normal = [_]u8{0xA5} ** (7 * 7 * 4);
     var preview = [_]u8{0x5A} ** (7 * 7 * 4);
     const col_lut = [_]u32{ 0, 0, 1, 1, 2 };
+    const col_lut_rev = [_]u32{ 2, 1, 1, 0, 0 };
     const row_lut = [_]u32{ 0, 0, 1, 1, 2 };
     const request = scale_xrgb.ScaleRequest{
         .frame_width = 7,
@@ -66,6 +104,7 @@ test "normal and preview scaling share noninteger scanline output" {
         .x_offset = 1,
         .y_offset = 1,
         .col_lut = col_lut[0..],
+        .col_lut_rev = col_lut_rev[0..],
         .row_lut = row_lut[0..],
         .effect = .scanlines,
     };
@@ -96,6 +135,7 @@ test "effect-off scaling preserves source RGB and writes opaque alpha" {
     const source = [_]u8{ 12, 34, 56, 0x09 };
     var destination = [_]u8{0xCC} ** (3 * 3 * 4);
     const col_lut = [_]u32{0};
+    const col_lut_rev = [_]u32{0};
     const row_lut = [_]u32{0};
 
     scale_xrgb.scaleXrgb8888(source[0..], 4, destination[0..], .{
@@ -108,6 +148,7 @@ test "effect-off scaling preserves source RGB and writes opaque alpha" {
         .x_offset = 1,
         .y_offset = 1,
         .col_lut = col_lut[0..],
+        .col_lut_rev = col_lut_rev[0..],
         .row_lut = row_lut[0..],
         .effect = .off,
     });

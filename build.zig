@@ -574,6 +574,10 @@ pub fn build(b: *std.Build) void {
     video_tests.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
     video_tests.root_module.addIncludePath(b.path("src/runner"));
     video_tests.root_module.addIncludePath(b.path("src/launcher"));
+    video_tests.root_module.addCSourceFile(.{
+        .file = b.path("src/runner/scale_neon.c"),
+        .flags = &.{ "-std=c11", "-O3" },
+    });
     const run_video_tests = b.addRunArtifact(video_tests);
     run_video_tests.step.name = "run video_tests";
     test_step.dependOn(&run_video_tests.step);
