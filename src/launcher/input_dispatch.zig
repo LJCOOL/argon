@@ -802,6 +802,7 @@ test "rom_browse: flat tagged root entries launch directly" {
     try testing.expect(enter == .launch);
     try testing.expectEqual(&systems[0], enter.launch.explicit.system);
     try testing.expect(std.mem.endsWith(u8, enter.launch.explicit.rom_path, "/Sonic.gb"));
+    try testing.expect(enter.launch.explicit.autoload);
 }
 
 test "rom_browse: KEY_Y emits explicit request with Restore capture" {
@@ -852,6 +853,7 @@ test "rom_browse: KEY_A emits a bundle path launch request" {
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
     try testing.expect(intent == .launch);
+    try testing.expectEqual(&systems[0], intent.launch.explicit.system);
     try testing.expectEqualStrings("/Roms/PSX/Final Fantasy.m3u", intent.launch.explicit.rom_path);
     try testing.expect(intent.launch.explicit.autoload);
 }
