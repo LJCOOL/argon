@@ -286,7 +286,7 @@ test "flat rom browser omits back hint" {
     }
 }
 
-test "save browser footer binds A to Load and Y to Save" {
+test "save browser footer stores logical actions for Load and Save" {
     const hints = getFooterHints(.save_browser, false);
 
     try std.testing.expectEqual(@as(usize, 4), hints.len);

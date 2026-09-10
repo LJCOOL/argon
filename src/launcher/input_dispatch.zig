@@ -120,10 +120,11 @@ test "PlayStation bottom and right buttons retain confirm and back actions" {
     var ctx = testCtx(&.{});
     defer ctx.deinit();
     ctx.button_layout = .playstation;
-    ctx.screen = .{ .button_layout = .{ .selected = 1, .scroll = 0 } };
+    ctx.screen = .{ .system_settings = .{ .selected = 1, .scroll = 0 } };
 
     const confirm = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
-    try testing.expect(confirm == .pop);
+    try testing.expect(confirm == .push);
+    try testing.expect(confirm.push == .button_layout);
 
     const back = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
     try testing.expect(back == .pop);
