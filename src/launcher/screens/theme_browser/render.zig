@@ -49,7 +49,7 @@ pub fn render(ctx: *Ctx, payload: *ThemeBrowserState) !void {
 
         const tb_fg = if (tb_is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         const tb_atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
-        atlas.drawText(tb_atl, f.pixels, f.screen_width, tb_theme_entry.name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(tb_y)) + frame_mod.FONT_ASCENT_OFFSET), tb_fg);
+        atlas.drawTextClipped(tb_atl, f.pixels, f.screen_width, tb_theme_entry.name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(tb_y)) + frame_mod.FONT_ASCENT_OFFSET), tb_fg, @floatCast(list_x), @floatCast(@as(f64, @floatFromInt(f.screen_width)) + list_x));
     }
 
     if (payload.themes.len == 0) {

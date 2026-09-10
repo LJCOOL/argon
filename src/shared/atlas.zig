@@ -222,6 +222,8 @@ fn drawTextCore(
     x: f32,
     y: f32,
     color: u32,
+    clip_min_x: ?f32,
+    clip_max_x: ?f32,
     comptime rotate_coords_180: bool,
 ) void {
     if (screen_width == 0 or pixels.len == 0) return;
@@ -263,6 +265,11 @@ fn drawTextCore(
                 const src_x = @as(u32, glyph.bitmap_x) + gx;
                 const alpha = atlas.pixels[@as(usize, src_y) * atlas_w + src_x];
                 if (alpha == 0) continue;
+
+                const logical_x = cursor_x + glyph.bearing_x + @as(f32, @floatFromInt(gx));
+                if (clip_min_x) |min_x| {
+                    if (logical_x < min_x or logical_x >= clip_max_x.?) continue;
+                }
 
                 const px, const py = if (rotate_coords_180) .{
                     @as(i32, @intFromFloat(@as(f32, @floatFromInt(screen_width)) - cursor_x)) -
@@ -314,7 +321,24 @@ pub fn drawText(
 ) void {
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
-    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, true);
+    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, true);
+}
+
+/// Draws rotated text while limiting glyph pixels to logical horizontal bounds.
+pub fn drawTextClipped(
+    atlas: *const Atlas,
+    pixels: []u32,
+    screen_width: u32,
+    text: []const u8,
+    x: f32,
+    y: f32,
+    color: u32,
+    min_x: f32,
+    max_x: f32,
+) void {
+    if (screen_width == 0 or pixels.len == 0) return;
+    const screen_height = @as(u32, @intCast(pixels.len / screen_width));
+    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, true);
 }
 
 /// Draws text upright in pixels.
@@ -329,7 +353,7 @@ pub fn drawTextUpright(
 ) void {
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
-    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, false);
+    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, false);
 }
 
 /// Measures glyph advances and kerning.

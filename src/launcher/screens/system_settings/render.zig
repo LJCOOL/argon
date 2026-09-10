@@ -50,7 +50,7 @@ pub fn render(ctx: *Ctx, payload: *SystemSettingsState) !void {
         const ss_atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
         var ss_label_buf: [128]u8 = undefined;
         const ss_label = std.fmt.bufPrint(&ss_label_buf, "{s}", .{ss_entry.name}) catch ss_entry.name;
-        atlas.drawText(ss_atl, f.pixels, f.screen_width, ss_label, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(ss_y)) + frame_mod.FONT_ASCENT_OFFSET), ss_fg);
+        atlas.drawTextClipped(ss_atl, f.pixels, f.screen_width, ss_label, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(ss_y)) + frame_mod.FONT_ASCENT_OFFSET), ss_fg, @floatCast(list_x), @floatCast(@as(f64, @floatFromInt(f.screen_width)) + list_x));
     }
 }
 

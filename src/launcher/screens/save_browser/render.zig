@@ -222,11 +222,11 @@ pub fn render(ctx: *Ctx, payload: *SaveBrowserState) !void {
 
         var sb_label_buf: [16]u8 = undefined;
         const sb_label = slotLabel(sb_entry, &sb_label_buf);
-        atlas.drawText(sb_atl, f.pixels, f.screen_width, sb_label, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg);
+        atlas.drawTextClipped(sb_atl, f.pixels, f.screen_width, sb_label, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg, @floatCast(list_x), @floatCast(LEFT_PANEL_W + list_x));
 
         const sb_status = if (sb_entry.is_occupied) "Save" else "Empty";
         const status_w = atlas.measureText(sb_atl, sb_status);
-        atlas.drawText(sb_atl, f.pixels, f.screen_width, sb_status, @floatCast(LEFT_PANEL_W - status_w - frame_mod.BAR_MARGIN_X - frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg);
+        atlas.drawTextClipped(sb_atl, f.pixels, f.screen_width, sb_status, @floatCast(LEFT_PANEL_W - status_w - frame_mod.BAR_MARGIN_X - frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg, @floatCast(list_x), @floatCast(LEFT_PANEL_W + list_x));
     }
 
     if (f.ss_snap_valid and (f.fast_mode or f.ss_snapshot_identity.eql(f.ss_identity))) {

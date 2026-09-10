@@ -33,6 +33,80 @@ test "ROM selected row uses accent and readable text" {
     try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
 }
 
+test "rom browser clips long list text to translated artwork panel" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752.0, 560.0);
+    zctx.rotate(std.math.pi);
+
+    var roms = [_]browse.RomEntry{.{
+        .display_name = @constCast("This is an intentionally overlong ROM title that must stay inside the moving artwork list panel and must not spill beyond its translated boundary"),
+        .file_path = @constCast("/roms/long.gb"),
+        .system = undefined,
+        .is_bundle = false,
+    }};
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .show_art = true,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 99,
+            .scroll = 0,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+
+    frame_mod.frame = undefined;
+    frame_mod.frame.transition = .{};
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.art_snap_valid = false;
+    frame_mod.frame.fast_mode = false;
+
+    for ([_]f64{ -100.0, -300.0 }) |list_x| {
+        @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+        frame_mod.frame.transition = .{ .list_x = list_x };
+        try render(&ctx, &ctx.screen.rom_browse);
+
+        var min_x: usize = 752;
+        var max_x: usize = 0;
+        var text_pixels: usize = 0;
+        for (surface.image_surface_argb.buf, 0..) |pixel, i| {
+            if (pixel.r == 0 or pixel.g == 0 or pixel.b == 0) continue;
+            const logical_x = 751 - (i % 752);
+            min_x = @min(min_x, logical_x);
+            max_x = @max(max_x, logical_x);
+            text_pixels += 1;
+        }
+
+        try std.testing.expect(text_pixels > 0);
+        try std.testing.expect(min_x >= @as(usize, @intFromFloat(@max(0.0, frame_mod.BAR_MARGIN_X + list_x))));
+        try std.testing.expect(max_x <= @as(usize, @intFromFloat(452.0 + list_x)));
+    }
+}
+
 const RowBounds = struct {
     min_x: usize,
     max_x: usize,
@@ -741,7 +815,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         } else 0.0;
 
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        atlas.drawText(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg);
+        atlas.drawTextClipped(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg, @floatCast(list_x), @floatCast(PANEL_W + list_x));
     }
 
     if (ctx.show_art) {

@@ -44,7 +44,7 @@ pub fn render(ctx: *Ctx, payload: *ButtonLayoutState) !void {
         }
         const fg = if (selected) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         const text_atlas = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
-        atlas.drawText(text_atlas, f.pixels, f.screen_width, screen_mod.button_layout_options[idx], @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg);
+        atlas.drawTextClipped(text_atlas, f.pixels, f.screen_width, screen_mod.button_layout_options[idx], @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg, @floatCast(list_x), @floatCast(@as(f64, @floatFromInt(f.screen_width)) + list_x));
     }
 }
 
