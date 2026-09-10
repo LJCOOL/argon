@@ -311,3 +311,18 @@ test "footer labels follow layout while descriptions stay fixed" {
     try std.testing.expectEqualStrings("A", input_map.label(.nintendo, hints[0].action));
     try std.testing.expectEqualStrings("Y", input_map.label(.nintendo, hints[1].action));
 }
+
+test "playstation glyphs have atlas metrics and bitmap dimensions" {
+    const glyphs = [_][]const u8{ "×", "○", "△", "□" };
+    const font_sizes = [_]f64{ 28.0, 32.0, 36.0 };
+
+    for (font_sizes) |font_size| {
+        const atl = atlas.getAtlas(.regular, font_size);
+        for (glyphs) |glyph| {
+            const codepoint = try std.unicode.utf8Decode(glyph);
+            const metric = atlas.getGlyph(atl, codepoint) orelse return error.MissingGlyph;
+            try std.testing.expect(metric.bitmap_w > 0);
+            try std.testing.expect(metric.bitmap_h > 0);
+        }
+    }
+}
