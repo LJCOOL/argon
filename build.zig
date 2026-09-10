@@ -375,6 +375,19 @@ pub fn build(b: *std.Build) void {
     const version_tests_step = b.step("version-tests", "Run updater version and path contract tests");
     version_tests_step.dependOn(&run_version_tests.step);
 
+    const zip_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/zip.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    zip_tests.root_module.addImport("device", test_dev_mod);
+    const run_zip_tests = b.addRunArtifact(zip_tests);
+    test_step.dependOn(&run_zip_tests.step);
+    const zip_tests_step = b.step("zip-tests", "Run streaming updater ZIP tests");
+    zip_tests_step.dependOn(&run_zip_tests.step);
+
     const host_display_effect_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/display_effect.zig"),
         .target = b.graph.host,
