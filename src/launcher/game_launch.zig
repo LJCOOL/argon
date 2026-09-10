@@ -15,6 +15,7 @@ const log = @import("log");
 const recents = @import("recents");
 const art_worker = @import("art_worker");
 const linux = std.os.linux;
+const input_map = @import("input_map");
 
 /// Writes resume marker; failures return silently.
 pub fn writeLastGame(system_tag: []const u8, rom_path: []const u8) void {
@@ -311,6 +312,7 @@ pub fn launchGame(
     theme_bg: u32,
     theme_fg: u32,
     theme_accent: u32,
+    button_layout: input_map.ButtonLayout,
     banner_out: *?[]const u8,
     spec: LaunchSpec,
 ) ?ValidatedMarker {
@@ -483,6 +485,7 @@ pub fn launchGame(
         .theme_background = theme_bg,
         .theme_foreground = theme_fg,
         .theme_accent = theme_accent,
+        .button_layout = button_layout,
         .autoload = target_autoload,
         .scale_mode = overrides.scale_mode,
         .display_effect = overrides.display_effect,

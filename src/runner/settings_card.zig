@@ -102,6 +102,7 @@ fn applyScaleMode(params: anytype, allocator: std.mem.Allocator, new_mode: osd.S
 
 /// Loads settings and initializes display state.
 pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
+    osd.setSettingsButtonLayout(params.button_layout);
     const saved_scale = settings.readSectionString(
         params.io,
         allocator,

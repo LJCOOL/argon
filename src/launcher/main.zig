@@ -1146,7 +1146,7 @@ pub fn main(init: std.process.Init) !void {
     var did_resume = false;
     var resume_identity: ?autosave.Identity = null;
     if (resume_marker) |marker| {
-        if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .from_marker = marker })) |v| {
+        if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, ctx.button_layout, &ctx.banner_msg, .{ .from_marker = marker })) |v| {
             did_resume = true;
             resume_tag_len = v.tag.len;
             resume_rom_len = v.rom.len;
@@ -1608,7 +1608,7 @@ pub fn main(init: std.process.Init) !void {
 
             switch (pending.source) {
                 .explicit => {
-                    _ = game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .explicit = .{
+                    _ = game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, ctx.button_layout, &ctx.banner_msg, .{ .explicit = .{
                         .system = pending.system,
                         .rom_path = pending.romPath(),
                         .autoload = pending.autoload,
@@ -1617,7 +1617,7 @@ pub fn main(init: std.process.Init) !void {
                     } });
                 },
                 .autosave => {
-                    _ = game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &ctx.banner_msg, .{ .from_autosave = pending.identity() });
+                    _ = game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, ctx.button_layout, &ctx.banner_msg, .{ .from_autosave = pending.identity() });
                 },
             }
 

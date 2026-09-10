@@ -287,6 +287,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe.root_module.addImport("input_map", input_map_mod);
+    osd_mod.addImport("input_map", input_map_mod);
 
     const launcher_transition_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/transition.zig"),
@@ -933,6 +934,9 @@ pub fn build(b: *std.Build) void {
     const input_map_tests_step = b.step("input-map-tests", "Run button layout mapping tests");
     input_map_tests_step.dependOn(&run_input_map_tests.step);
 
+    host_osd_mod.addImport("input_map", host_input_map_mod);
+    osd_tests.root_module.addImport("input_map", host_input_map_mod);
+
     const host_art_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/art.zig"),
         .target = b.graph.host,
@@ -1202,6 +1206,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "log", .module = test_log_mod },
                 .{ .name = "recents", .module = host_recents_mod },
                 .{ .name = "art_worker", .module = host_art_worker_mod },
+                .{ .name = "input_map", .module = host_input_map_mod },
             },
         }),
     });
@@ -1230,6 +1235,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "log", .module = test_log_mod },
             .{ .name = "recents", .module = host_recents_mod },
             .{ .name = "art_worker", .module = host_art_worker_mod },
+            .{ .name = "input_map", .module = host_input_map_mod },
         },
     });
 
@@ -1475,6 +1481,7 @@ pub fn build(b: *std.Build) void {
     runner_mod.addImport("vol_brt", vol_brt_mod);
     runner_mod.addImport("tmpfs", shared_tmpfs_mod);
     runner_mod.addImport("settings", settings_mod);
+    runner_mod.addImport("input_map", input_map_mod);
 
     runner_mod.addImport("backend", flip_backend_mod);
 

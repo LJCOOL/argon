@@ -19,6 +19,7 @@ const device = @import("device");
 const platform = @import("platform");
 const vol_brt = @import("vol_brt");
 const tmpfs = @import("tmpfs");
+const input_map = @import("input_map");
 
 /// Identifies the Restore bit in the save-slot bitmap.
 pub const restore_slot_bit = savestate.restore_slot_bit;
@@ -96,6 +97,9 @@ pub const GameParams = struct {
 
     /// Carries the selected per-system display effect.
     display_effect: display_effect.DisplayEffect,
+
+    /// Carries the selected launcher face-button convention.
+    button_layout: input_map.ButtonLayout,
 
     aspect_ratio_override: ?[]const u8,
 

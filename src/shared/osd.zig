@@ -6,6 +6,7 @@ const atlas = @import("atlas");
 const ui = @import("ui");
 const widgets = @import("widgets");
 const display_effect = @import("display_effect");
+const input_map = @import("input_map");
 
 /// Selects one supported display effect for launcher-facing settings.
 pub const DisplayEffect = display_effect.DisplayEffect;
@@ -90,6 +91,7 @@ pub const SETTINGS_CARD_TILE_H: u32 = SETTINGS_CARD_H;
 pub var settings_card_tile: [SETTINGS_CARD_TILE_W * SETTINGS_CARD_TILE_H]z2d.pixel.ARGB = undefined;
 /// Settings card tile readiness flag for compositor use.
 pub var settings_card_tile_ready: bool = false;
+var settings_button_layout: input_map.ButtonLayout = .nintendo;
 /// Final settings-card top coordinate (pixels).
 pub const SETTINGS_CARD_Y_FINAL: u32 = 560 - CARD_MARGIN_BOTTOM - SETTINGS_CARD_H;
 /// Off-screen settings-card top coordinate (pixels).
@@ -124,6 +126,13 @@ pub fn invalidateThemeTiles() void {
     strip_tile_ready = false;
 }
 
+/// Selects the face-button convention shown by the settings card.
+pub fn setSettingsButtonLayout(layout: input_map.ButtonLayout) void {
+    if (settings_button_layout == layout) return;
+    settings_button_layout = layout;
+    settings_card_tile_ready = false;
+}
+
 test "theme invalidation clears every themed tile cache" {
     card_tile_ready = true;
     ff_badge_tile_ready = true;
@@ -155,6 +164,15 @@ fn expectTilePixel(tile: []const z2d.pixel.ARGB, expected: z2d.pixel.ARGB) !void
         if (std.meta.eql(pixel, expected)) return;
     }
     return error.ExpectedTilePixelNotFound;
+}
+
+fn playStationGlyph(action: input_map.Action) widgets.PlayStationGlyph {
+    return switch (action) {
+        .confirm => .cross,
+        .back => .circle,
+        .secondary => .triangle,
+        .auxiliary => .square,
+    };
 }
 
 fn hasOpaqueHintsPixel(x_start: u32, x_end: u32, y_start: u32, y_end: u32) bool {
@@ -316,6 +334,22 @@ test "runner OSD tiles render supplied accent pixels" {
 
 test "settings card exposes a three-row focus model" {
     try std.testing.expect(@hasDecl(@This(), "SettingsFocus"));
+}
+
+test "changing settings button layout invalidates its cached tile" {
+    const old_layout = settings_button_layout;
+    const old_ready = settings_card_tile_ready;
+    defer {
+        settings_button_layout = old_layout;
+        settings_card_tile_ready = old_ready;
+    }
+
+    settings_button_layout = .nintendo;
+    settings_card_tile_ready = true;
+    setSettingsButtonLayout(.playstation);
+
+    try std.testing.expectEqual(input_map.ButtonLayout.playstation, settings_button_layout);
+    try std.testing.expect(!settings_card_tile_ready);
 }
 
 test "settings focus moves vertically without wrapping" {
@@ -691,6 +725,43 @@ test "settings card renders cancel hint filled" {
         }
     }
     try std.testing.expect(foreground_pixels > 500);
+}
+
+test "settings card renders PlayStation glyphs for apply and cancel" {
+    const old_layout = settings_button_layout;
+    defer setSettingsButtonLayout(old_layout);
+
+    const bg = 0xff101010;
+    const fg = 0xfff0f0f0;
+    const accent = 0xffe94560;
+    setSettingsButtonLayout(.playstation);
+    settings_focus = .effect;
+    settings_scale_mode = .fit;
+    settings_display_effect = .off;
+    settings_overlay_label = "None";
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
+
+    const atl = atlas.getAtlas(.regular, 28.0);
+    const circle_r: f64 = 16.0;
+    const circle_d: f64 = 32.0;
+    const circle_gap: f64 = 6.0;
+    const desc_gap: f64 = 18.0;
+    const margin_r: f64 = 12.0;
+    const cancel_w = atlas.measureText(atl, "Cancel");
+    const apply_w = atlas.measureText(atl, "Apply");
+    const group_b_w = circle_d + circle_gap + cancel_w;
+    const group_a_w = circle_d + circle_gap + apply_w;
+    const hints_total_w = group_a_w + desc_gap + group_b_w;
+    const hints_x_start = @as(f64, @floatFromInt(SETTINGS_CARD_TILE_W)) - margin_r - hints_total_w;
+    const cancel_center_x: usize = @intFromFloat(hints_x_start + circle_r);
+    const apply_center_x: usize = @intFromFloat(hints_x_start + group_b_w + desc_gap + circle_r);
+    const center_y: usize = @intFromFloat(SETTINGS_FOOTER_BASELINE + 18.0);
+
+    try std.testing.expectEqual(ui.argbFromU32(fg), settings_card_tile[center_y * SETTINGS_CARD_TILE_W + cancel_center_x]);
+    try std.testing.expectEqual(
+        ui.argbFromU32(ui.accentTextColour(accent, bg, fg)),
+        settings_card_tile[center_y * SETTINGS_CARD_TILE_W + apply_center_x],
+    );
 }
 
 test "settings card opens focused on scaling" {
@@ -1462,26 +1533,19 @@ pub fn renderCardTile(
 
             const b_cx = hints_x_start + circle_r;
             const b_cy = SETTINGS_FOOTER_BASELINE + 18.0;
-            widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, "B", "Cancel", .circle, .filled, .tile, 14.0, 0.0, fg, bg) catch {};
+            if (settings_button_layout == .playstation) {
+                widgets.drawPlayStationControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, playStationGlyph(.back), "Cancel", .circle, .filled, .tile, 14.0, 0.0, fg, bg, fg) catch {};
+            } else {
+                widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, input_map.label(settings_button_layout, .back), "Cancel", .circle, .filled, .tile, 14.0, 0.0, fg, bg) catch {};
+            }
 
             const a_cx = hints_x_start + group_b_w + desc_gap + circle_r;
             const a_cy = SETTINGS_FOOTER_BASELINE + 18.0;
-            widgets.drawControllerHint(
-                &settings_ctx,
-                settings_pixels,
-                settings_card_pixels_width,
-                a_cx - circle_r - (-1.0),
-                a_cy,
-                "A",
-                "Apply",
-                .circle,
-                .filled,
-                .tile,
-                14.0,
-                0.0,
-                accent,
-                selected_text,
-            ) catch {};
+            if (settings_button_layout == .playstation) {
+                widgets.drawPlayStationControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, a_cx - circle_r - (-1.0), a_cy, playStationGlyph(.confirm), "Apply", .circle, .filled, .tile, 14.0, 0.0, accent, selected_text, accent) catch {};
+            } else {
+                widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, a_cx - circle_r - (-1.0), a_cy, input_map.label(settings_button_layout, .confirm), "Apply", .circle, .filled, .tile, 14.0, 0.0, accent, selected_text) catch {};
+            }
         }
 
         settings_card_tile_ready = true;
