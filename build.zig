@@ -489,6 +489,17 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    const host_power_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/power.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "fb", .module = test_fb_mod },
+            .{ .name = "vol_brt", .module = host_vol_brt_mod },
+        },
+    });
+
     const theme_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/launcher/theme.zig"),
@@ -762,6 +773,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "fb", .module = test_fb_mod },
                 .{ .name = "vol_brt", .module = host_vol_brt_mod },
+                .{ .name = "power", .module = host_power_mod },
                 .{ .name = "lifecycle", .module = b.createModule(.{
                     .root_source_file = b.path("src/launcher/lifecycle.zig"),
                     .target = b.graph.host,

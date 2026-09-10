@@ -22,6 +22,11 @@ const PoweroffResult = enum { complete, incomplete, signaled };
 const StatusDrainResult = enum { empty, closed, protocol_failed, read_failed };
 const ShutdownRequestKind = enum { rendered, unrendered, invalid };
 const TransientCleanupResult = enum { cleared, absent, failed };
+const PoweroffOps = struct {
+    power_off: *const fn () void,
+    release_owner: *const fn (*power.OwnerHold) void,
+    publish_complete: *const fn (i32) void,
+};
 
 fn syscallError(raw: usize) ?linux.E {
     const result: isize = @bitCast(raw);
@@ -679,7 +684,7 @@ fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd
                 .rendered => {
                     beginWorkerPowerOff(status_fd);
                     power.consumeShutdownFlag();
-                    completeWorkerPowerOff(status_fd);
+                    completeWorkerPowerOff(status_fd, null);
                     return;
                 },
                 .unrendered => {
@@ -688,8 +693,8 @@ fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd
                     } else {
                         beginWorkerPowerOff(status_fd);
                         power.consumeShutdownFlag();
-                        power.renderCrtShutdown(state.owner_pid);
-                        completeWorkerPowerOff(status_fd);
+                        var owner_hold = power.renderCrtShutdown(state.owner_pid);
+                        completeWorkerPowerOff(status_fd, &owner_hold);
                         return;
                     }
                 },
@@ -742,9 +747,11 @@ fn checkHallSensor(state: *DaemonState, status_fd: i32) bool {
             _ = linux.kill(emu_pid, linux.SIG.TERM);
             power.waitForRunnerExit(emu_pid);
         } else {
-            power.renderCrtShutdown(state.owner_pid);
+            var owner_hold = power.renderCrtShutdown(state.owner_pid);
+            completeWorkerPowerOff(status_fd, &owner_hold);
+            return true;
         }
-        completeWorkerPowerOff(status_fd);
+        completeWorkerPowerOff(status_fd, null);
         return true;
     } else {
         state.lid_closed = false;
@@ -804,9 +811,11 @@ fn checkPowerTimer(state: *DaemonState, status_fd: i32) bool {
 
         power.waitForRunnerExit(emu_pid);
     } else {
-        power.renderCrtShutdown(state.owner_pid);
+        var owner_hold = power.renderCrtShutdown(state.owner_pid);
+        completeWorkerPowerOff(status_fd, &owner_hold);
+        return true;
     }
-    completeWorkerPowerOff(status_fd);
+    completeWorkerPowerOff(status_fd, null);
     return true;
 }
 
@@ -894,9 +903,11 @@ fn checkBatteryLevel(state: *DaemonState, status_fd: i32) bool {
         _ = linux.kill(emu_pid, linux.SIG.TERM);
         power.waitForRunnerExit(emu_pid);
     } else {
-        power.renderCrtShutdown(state.owner_pid);
+        var owner_hold = power.renderCrtShutdown(state.owner_pid);
+        completeWorkerPowerOff(status_fd, &owner_hold);
+        return true;
     }
-    completeWorkerPowerOff(status_fd);
+    completeWorkerPowerOff(status_fd, null);
     return true;
 }
 
@@ -904,9 +915,26 @@ fn beginWorkerPowerOff(status_fd: i32) void {
     _ = writeWorkerByte(status_fd, encodeWorkerEvent(.poweroff_started));
 }
 
-fn completeWorkerPowerOff(status_fd: i32) void {
-    power.powerOff();
+fn releaseOwnerHold(owner_hold: *power.OwnerHold) void {
+    owner_hold.release();
+}
+
+fn publishWorkerPowerOffComplete(status_fd: i32) void {
     _ = writeWorkerByte(status_fd, encodeWorkerEvent(.poweroff_complete));
+}
+
+fn completeWorkerPowerOffWithOps(status_fd: i32, owner_hold: ?*power.OwnerHold, ops: PoweroffOps) void {
+    ops.power_off();
+    if (owner_hold) |hold| ops.release_owner(hold);
+    ops.publish_complete(status_fd);
+}
+
+fn completeWorkerPowerOff(status_fd: i32, owner_hold: ?*power.OwnerHold) void {
+    completeWorkerPowerOffWithOps(status_fd, owner_hold, .{
+        .power_off = power.powerOff,
+        .release_owner = releaseOwnerHold,
+        .publish_complete = publishWorkerPowerOffComplete,
+    });
 }
 
 fn checkGpio45(state: *DaemonState) void {
@@ -978,6 +1006,53 @@ fn initBattery() void {
 
 /// Re-exports the platform power-off operation.
 pub const powerOff = power.powerOff;
+
+var completion_trace: struct {
+    bytes: [3]u8 = undefined,
+    len: usize = 0,
+} = .{};
+
+fn tracePowerOff() void {
+    completion_trace.bytes[completion_trace.len] = 'P';
+    completion_trace.len += 1;
+}
+
+fn traceReleaseOwner(owner_hold: *power.OwnerHold) void {
+    completion_trace.bytes[completion_trace.len] = 'R';
+    completion_trace.len += 1;
+    owner_hold.active = false;
+}
+
+fn tracePublishComplete(status_fd: i32) void {
+    _ = status_fd;
+    completion_trace.bytes[completion_trace.len] = 'C';
+    completion_trace.len += 1;
+}
+
+test "launcher owner releases after poweroff and before completion" {
+    completion_trace = .{};
+    var hold = power.OwnerHold{ .pid = 123, .active = true };
+
+    completeWorkerPowerOffWithOps(-1, &hold, .{
+        .power_off = tracePowerOff,
+        .release_owner = traceReleaseOwner,
+        .publish_complete = tracePublishComplete,
+    });
+
+    try std.testing.expectEqualStrings("PRC", completion_trace.bytes[0..completion_trace.len]);
+    try std.testing.expect(!hold.active);
+}
+
+test "rendered shutdown completes without an owner hold" {
+    completion_trace = .{};
+    completeWorkerPowerOffWithOps(-1, null, .{
+        .power_off = tracePowerOff,
+        .release_owner = traceReleaseOwner,
+        .publish_complete = tracePublishComplete,
+    });
+
+    try std.testing.expectEqualStrings("PC", completion_trace.bytes[0..completion_trace.len]);
+}
 
 test "worker protocol bytes round trip through lifecycle policy" {
     const events = [_]lifecycle.WorkerEvent{ .ready, .poweroff_started, .poweroff_complete, .stop };

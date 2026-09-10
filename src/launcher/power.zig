@@ -18,6 +18,21 @@ pub var fb_anim_src: [fb_size]u8 = undefined;
 /// Holds the shutdown animation scratch frame.
 pub var fb_anim_scratch: [fb_size]u8 = undefined;
 
+/// Tracks whether a launcher process remains stopped for shutdown.
+pub const OwnerHold = struct {
+    /// Identifies the launcher process held stopped during shutdown.
+    pid: linux.pid_t,
+    /// Indicates whether release must resume the launcher process.
+    active: bool,
+
+    /// Resumes the launcher once and marks this hold inactive.
+    pub fn release(self: *OwnerHold) void {
+        if (!self.active) return;
+        _ = linux.kill(self.pid, linux.SIG.CONT);
+        self.active = false;
+    }
+};
+
 /// Waits for exit; kills after five.
 pub fn waitForRunnerExit(emu_pid: linux.pid_t) void {
     var i: u32 = 0;
@@ -250,15 +265,17 @@ pub fn renderCrtFadeFrame(t: f32, src: *const [fb_size]u8, dest: *[fb_size]u8) v
     }
 }
 
-/// Animates shutdown for owner; resumes it on every return path.
-pub fn renderCrtShutdown(owner_pid: linux.pid_t) void {
-    _ = linux.kill(owner_pid, linux.SIG.STOP);
-    defer _ = linux.kill(owner_pid, linux.SIG.CONT);
+/// Animates shutdown for owner and returns resume ownership to the caller.
+pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
+    const stop_ret = linux.kill(owner_pid, linux.SIG.STOP);
+    const stop_ret_i: isize = @bitCast(stop_ret);
+    if (stop_ret_i < 0) return .{ .pid = owner_pid, .active = false };
+    const hold = OwnerHold{ .pid = owner_pid, .active = true };
 
     const fd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
     const fd_i: isize = @bitCast(fd_raw);
     if (fd_i < 0) {
-        return;
+        return hold;
     }
     const fd: i32 = @intCast(fd_i);
     defer _ = linux.close(fd);
@@ -266,7 +283,7 @@ pub fn renderCrtShutdown(owner_pid: linux.pid_t) void {
     {
         const n: isize = @bitCast(linux.read(fd, &fb_anim_src, fb_size));
         if (n != @as(isize, @intCast(fb_size))) {
-            return;
+            return hold;
         }
     }
 
@@ -307,6 +324,7 @@ pub fn renderCrtShutdown(owner_pid: linux.pid_t) void {
     vinfo.yoffset = 0;
     vinfo.activate = fb_mod.FB_ACTIVATE_NOW;
     _ = linux.ioctl(fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(&vinfo));
+    return hold;
 }
 
 /// Syncs, attempts poweroff, then reboots.
@@ -394,9 +412,17 @@ pub fn runCaptureOutput(argv: []const [*:0]const u8, buf: []u8) usize {
     return total;
 }
 
-test "CRT shutdown accepts explicit owner PID" {
-    const shutdown: fn (linux.pid_t) void = renderCrtShutdown;
+test "CRT shutdown returns an explicit owner hold" {
+    const shutdown: fn (linux.pid_t) OwnerHold = renderCrtShutdown;
+    const release: *const fn (*OwnerHold) void = OwnerHold.release;
     _ = shutdown;
+    _ = release;
+}
+
+test "inactive owner hold release is idempotent" {
+    var hold = OwnerHold{ .pid = 0, .active = false };
+    hold.release();
+    try std.testing.expect(!hold.active);
 }
 
 test "power helpers install parent-death cleanup after fork" {
