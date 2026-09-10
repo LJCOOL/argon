@@ -6,15 +6,49 @@ const linux = std.os.linux;
 const device = @import("device");
 const platform = @import("platform");
 
+fn hasSettingKey(content: []const u8, key: []const u8) bool {
+    var in_section = false;
+    var lines = std.mem.splitScalar(u8, content, '\n');
+    while (lines.next()) |raw_line| {
+        const line = std.mem.trim(u8, raw_line, " \t\r");
+        if (line.len == 0 or line[0] == '#') continue;
+        if (line[0] == '[') {
+            in_section = true;
+            continue;
+        }
+        if (in_section) continue;
+        const eq_idx = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const existing_key = std.mem.trim(u8, line[0..eq_idx], " \t");
+        if (std.mem.eql(u8, existing_key, key)) return true;
+    }
+    return false;
+}
+
 /// Rewrites one setting into caller storage.
 pub fn writeSettingBuf(content: []const u8, key: []const u8, value: []const u8, out_buf: []u8) !usize {
-    var found = false;
+    const key_exists = hasSettingKey(content, key);
+    var inserted = false;
+    var in_section = false;
     var out_pos: usize = 0;
     var lines = std.mem.splitScalar(u8, content, '\n');
     while (lines.next()) |raw_line| {
         if (raw_line.len == 0 and lines.peek() == null) break;
         const line = std.mem.trim(u8, raw_line, " \t\r");
         if (line.len == 0 or line[0] == '#' or line[0] == '[') {
+            if (line.len > 0 and line[0] == '[' and !key_exists and !inserted and value.len > 0) {
+                const new_line = std.fmt.bufPrint(out_buf[out_pos..], "{s} = \"{s}\"\n", .{ key, value }) catch return error.Overflow;
+                out_pos += new_line.len;
+                inserted = true;
+            }
+            if (line.len > 0 and line[0] == '[') in_section = true;
+            if (out_pos + raw_line.len + 1 > out_buf.len) return error.Overflow;
+            @memcpy(out_buf[out_pos..][0..raw_line.len], raw_line);
+            out_pos += raw_line.len;
+            out_buf[out_pos] = '\n';
+            out_pos += 1;
+            continue;
+        }
+        if (in_section) {
             if (out_pos + raw_line.len + 1 > out_buf.len) return error.Overflow;
             @memcpy(out_buf[out_pos..][0..raw_line.len], raw_line);
             out_pos += raw_line.len;
@@ -33,12 +67,10 @@ pub fn writeSettingBuf(content: []const u8, key: []const u8, value: []const u8, 
         const existing_key = std.mem.trim(u8, line[0..eq_idx], " \t");
         if (std.mem.eql(u8, existing_key, key)) {
             if (value.len == 0) {
-                found = true;
                 continue;
             }
             const new_line = std.fmt.bufPrint(out_buf[out_pos..], "{s} = \"{s}\"\n", .{ key, value }) catch return error.Overflow;
             out_pos += new_line.len;
-            found = true;
         } else {
             if (out_pos + raw_line.len + 1 > out_buf.len) return error.Overflow;
             @memcpy(out_buf[out_pos..][0..raw_line.len], raw_line);
@@ -47,7 +79,7 @@ pub fn writeSettingBuf(content: []const u8, key: []const u8, value: []const u8, 
             out_pos += 1;
         }
     }
-    if (!found and value.len > 0) {
+    if (!key_exists and !inserted and value.len > 0) {
         const new_line = std.fmt.bufPrint(out_buf[out_pos..], "{s} = \"{s}\"\n", .{ key, value }) catch return error.Overflow;
         out_pos += new_line.len;
     }
@@ -261,22 +293,37 @@ pub fn writeSectionSetting(io: std.Io, allocator: std.mem.Allocator, section: []
     fsyncAndLog(file, io, logger);
 }
 
-/// Duplicates a value, or returns null.
-pub fn readSectionString(io: std.Io, allocator: std.mem.Allocator, path: []const u8, section: []const u8, key: []const u8) ?[]const u8 {
+/// Reads an absolute file into allocator-owned storage, or returns null.
+pub fn readFileAlloc(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
     const file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch return null;
     defer file.close(io);
 
     var content = allocator.alloc(u8, 4096) catch return null;
-    defer allocator.free(content);
     var n: usize = 0;
     while (true) {
         const remaining = content.len - n;
-        const amt = file.readPositionalAll(io, content[n..], n) catch return null;
-        n += amt;
-        if (amt < remaining) break;
-        content = allocator.realloc(content, content.len * 2) catch return null;
+        const amount = file.readPositionalAll(io, content[n..], n) catch {
+            allocator.free(content);
+            return null;
+        };
+        n += amount;
+        if (amount < remaining) break;
+        content = allocator.realloc(content, content.len * 2) catch {
+            allocator.free(content);
+            return null;
+        };
     }
-    const value = platform.parseSectionString(content[0..n], section, key) orelse return null;
+    return allocator.realloc(content, n) catch {
+        allocator.free(content);
+        return null;
+    };
+}
+
+/// Duplicates a value, or returns null.
+pub fn readSectionString(io: std.Io, allocator: std.mem.Allocator, path: []const u8, section: []const u8, key: []const u8) ?[]const u8 {
+    const content = readFileAlloc(io, allocator, path) orelse return null;
+    defer allocator.free(content);
+    const value = platform.parseSectionString(content, section, key) orelse return null;
     return allocator.dupe(u8, value) catch null;
 }
 
@@ -487,4 +534,47 @@ test "writeSettingBuf: empty content creates content from scratch (single top-le
     const written = try writeSettingBuf("", "show_art", "false", &buf);
     const result = buf[0..written];
     try std.testing.expect(std.mem.indexOf(u8, result, "show_art = \"false\"") != null);
+}
+
+test "writeSettingBuf: inserts new top-level key before sections" {
+    var buf: [256]u8 = undefined;
+    const content = "theme = \"Argon Dark\"\n\n[GBA]\nscale_mode = \"fit\"\n";
+    const written = try writeSettingBuf(content, "button_layout", "playstation", &buf);
+    const result = buf[0..written];
+    const key_pos = std.mem.indexOf(u8, result, "button_layout = \"playstation\"") orelse return error.TestUnexpectedResult;
+    const section_pos = std.mem.indexOf(u8, result, "[GBA]") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(key_pos < section_pos);
+}
+
+test "writeSettingBuf: preserves section keys when adding a global key" {
+    var buf: [256]u8 = undefined;
+    const content = "[GBA]\nshow_art = \"false\"\n";
+    const written = try writeSettingBuf(content, "show_art", "true", &buf);
+    const result = buf[0..written];
+    const global_pos = std.mem.indexOf(u8, result, "show_art = \"true\"") orelse return error.TestUnexpectedResult;
+    const section_pos = std.mem.indexOf(u8, result, "[GBA]") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(global_pos < section_pos);
+    try std.testing.expect(std.mem.indexOf(u8, result, "show_art = \"false\"") != null);
+}
+
+test "readFileAlloc: reads settings beyond the legacy boot buffer size" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var fixture: std.ArrayList(u8) = .empty;
+    defer fixture.deinit(std.testing.allocator);
+    try fixture.appendNTimes(std.testing.allocator, '#', 600);
+    try fixture.append(std.testing.allocator, '\n');
+    try fixture.appendSlice(std.testing.allocator, "button_layout = \"playstation\"\n");
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "settings.toml", .data = fixture.items });
+
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path_len = try tmp.dir.realPath(std.testing.io, &path_buf);
+    const path = try std.fmt.allocPrint(std.testing.allocator, "{s}/settings.toml", .{path_buf[0..path_len]});
+    defer std.testing.allocator.free(path);
+
+    const content = readFileAlloc(std.testing.io, std.testing.allocator, path) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(content);
+    try std.testing.expect(content.len > 512);
+    try std.testing.expectEqualStrings("playstation", platform.parseStringSetting(content, "button_layout").?);
 }

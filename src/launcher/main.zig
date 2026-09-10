@@ -16,6 +16,7 @@ const daemon = @import("daemon");
 const footer = @import("footer");
 const blur = @import("blur");
 const osd = @import("osd");
+const settings = @import("settings");
 const atlas = @import("atlas");
 const toml = @import("platform");
 const screen_mod = @import("screen");
@@ -934,13 +935,11 @@ pub fn main(init: std.process.Init) !void {
 
     {
         const settings_path = device.data_path ++ "/settings.toml";
-        const settings_file = std.Io.Dir.openFileAbsolute(io, settings_path, .{}) catch null;
-        if (settings_file) |sf| {
-            defer sf.close(io);
-            var settings_buf: [512]u8 = undefined;
-            const n = sf.readPositionalAll(io, &settings_buf, 0) catch 0;
-            if (n > 0) {
-                const theme_name = toml.parseSettings(settings_buf[0..n]);
+        const settings_content = settings.readFileAlloc(io, allocator, settings_path);
+        if (settings_content) |content| {
+            defer allocator.free(content);
+            if (content.len > 0) {
+                const theme_name = toml.parseSettings(content);
                 if (theme_name) |name| {
                     current_theme_name = allocator.dupe(u8, name) catch @panic("OOM");
 
@@ -961,9 +960,9 @@ pub fn main(init: std.process.Init) !void {
                         }
                     }
                 }
-                const show_art_val = toml.parseBoolSetting(settings_buf[0..n], "show_art");
+                const show_art_val = toml.parseBoolSetting(content, "show_art");
                 show_art = show_art_val orelse true;
-                button_layout = input_map.parseSetting(settings_buf[0..n]);
+                button_layout = input_map.parseSetting(content);
             }
         }
     }

@@ -40,9 +40,25 @@ pub fn toString(layout: ButtonLayout) []const u8 {
     };
 }
 
+fn parseLegacySetting(content: []const u8, key: []const u8) ?[]const u8 {
+    var lines = std.mem.splitScalar(u8, content, '\n');
+    while (lines.next()) |raw_line| {
+        const line = std.mem.trim(u8, raw_line, " \t\r");
+        if (line.len == 0 or line[0] == '#' or line[0] == '[') continue;
+        const eq_idx = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const existing_key = std.mem.trim(u8, line[0..eq_idx], " \t");
+        if (!std.mem.eql(u8, existing_key, key)) continue;
+        const value = std.mem.trim(u8, line[eq_idx + 1 ..], " \t\r");
+        const unquoted = if (value.len >= 2 and value[0] == '"' and value[value.len - 1] == '"') value[1 .. value.len - 1] else value;
+        return if (unquoted.len == 0) null else unquoted;
+    }
+    return null;
+}
+
 /// Parses the optional button layout setting from configuration content.
 pub fn parseSetting(content: []const u8) ButtonLayout {
-    return fromString(platform.parseStringSetting(content, "button_layout") orelse "nintendo");
+    const value = platform.parseStringSetting(content, "button_layout") orelse parseLegacySetting(content, "button_layout") orelse "nintendo";
+    return fromString(value);
 }
 
 /// Normalizes a physical event to the launcher’s Nintendo face-button convention.
@@ -123,6 +139,11 @@ test "button layout assigns physical face buttons to actions" {
     try std.testing.expectEqual(.a, buttonForAction(.playstation, .back));
     try std.testing.expectEqual(.x, buttonForAction(.playstation, .secondary));
     try std.testing.expectEqual(.y, buttonForAction(.playstation, .auxiliary));
+}
+
+test "button layout parser accepts a legacy value after a system section" {
+    const content = "[GBA]\nscale_mode = \"fit\"\nbutton_layout = \"playstation\"\n";
+    try std.testing.expectEqual(ButtonLayout.playstation, parseSetting(content));
 }
 
 fn event(code: u16, value: i32) input.InputEvent {
