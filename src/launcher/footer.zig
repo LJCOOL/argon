@@ -39,6 +39,15 @@ fn footerButtonTextColour(theme: theme_mod.Theme, primary: bool) u32 {
     return if (primary) ui.accentTextColour(theme.accent, theme.background, theme.foreground) else theme.background;
 }
 
+fn playStationGlyph(action: input_map.Action) widgets.PlayStationGlyph {
+    return switch (action) {
+        .confirm => .cross,
+        .back => .circle,
+        .secondary => .triangle,
+        .auxiliary => .square,
+    };
+}
+
 test "footer primary controls use accent and contrast text" {
     const theme: theme_mod.Theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff404040 };
     try std.testing.expectEqual(@as(u32, 0xff404040), footerButtonColour(theme, true));
@@ -256,7 +265,11 @@ pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: S
         const gap_after_hint: f64 = if (i == 0) 0.0 else DESC_GAP;
 
         if (hint.shape == .circle) {
-            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, label, hint.description, .circle, .filled, .launcher, 14.0, 0.0, button_color, label_color);
+            if (layout == .playstation) {
+                try widgets.drawPlayStationControllerHint(ctx, pixels, screen_width, x, cy, playStationGlyph(hint.action), hint.description, .circle, .filled, .launcher, 14.0, 0.0, button_color, label_color, button_color);
+            } else {
+                try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, label, hint.description, .circle, .filled, .launcher, 14.0, 0.0, button_color, label_color);
+            }
 
             x += CIRCLE_D + CIRCLE_GAP + desc_w + gap_after_hint;
         } else {
@@ -314,17 +327,61 @@ test "footer labels follow layout while descriptions stay fixed" {
     try std.testing.expectEqualStrings("Y", input_map.label(.nintendo, hints[1].action));
 }
 
-test "playstation glyphs have atlas metrics and bitmap dimensions" {
-    const glyphs = [_][]const u8{ "×", "○", "△", "□" };
-    const font_sizes = [_]f64{ 28.0, 32.0, 36.0 };
+test "PlayStation footer renders vector face symbols" {
+    const theme: theme_mod.Theme = .{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
+    var pixels: [752 * 560]z2d.pixel.ARGB = undefined;
+    @memset(&pixels, ui.argbFromU32(theme.background));
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 752, .height = 560 } };
+    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer ctx.deinit();
 
-    for (font_sizes) |font_size| {
-        const atl = atlas.getAtlas(.regular, font_size);
-        for (glyphs) |glyph| {
-            const codepoint = try std.unicode.utf8Decode(glyph);
-            const metric = atlas.getGlyph(atl, codepoint) orelse return error.MissingGlyph;
-            try std.testing.expect(metric.bitmap_w > 0);
-            try std.testing.expect(metric.bitmap_h > 0);
+    try drawFooter(&ctx, std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels)), 752, .save_browser, theme, false, .playstation, 0.0);
+
+    const hints = getFooterHints(.save_browser, false);
+    const center_xs = [_]usize{ 283, 421, 538, 655 };
+    const glyph_color = ui.argbFromU32(theme.background);
+    for (hints, center_xs) |hint, center_x| {
+        _ = playStationGlyph(hint.action);
+        var glyph_pixels: usize = 0;
+        for (524..541) |y| {
+            for (center_x - 10..center_x + 11) |x| glyph_pixels += @intFromBool(std.meta.eql(glyph_color, pixels[y * 752 + x]));
+        }
+        try std.testing.expect(glyph_pixels > 2);
+    }
+}
+
+test "PlayStation footer maps every semantic action to its glyph" {
+    const actions = [_]input_map.Action{ .confirm, .back, .secondary, .auxiliary };
+    const glyphs = [_]widgets.PlayStationGlyph{ .cross, .circle, .triangle, .square };
+    for (actions, glyphs) |action, glyph| try std.testing.expectEqual(glyph, playStationGlyph(action));
+}
+
+test "Nintendo footer renders atlas labels inside filled buttons" {
+    const theme: theme_mod.Theme = .{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
+    var pixels: [752 * 560]z2d.pixel.ARGB = undefined;
+    @memset(&pixels, ui.argbFromU32(theme.background));
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 752, .height = 560 } };
+    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer ctx.deinit();
+
+    try drawFooter(&ctx, std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels)), 752, .save_browser, theme, false, .nintendo, 0.0);
+
+    const atl = atlas.getAtlas(.regular, FONT_SIZE);
+    const hints = getFooterHints(.save_browser, false);
+    var total_w: f64 = 0.0;
+    var i: usize = hints.len;
+    while (i > 0) {
+        i -= 1;
+        total_w += CIRCLE_D + CIRCLE_GAP + @as(f64, atlas.measureText(atl, hints[i].description)) + if (i == 0) 0.0 else DESC_GAP;
+    }
+    const first_center_x: usize = @intFromFloat(@as(f64, @floatFromInt(device.config.screen_width)) - MARGIN_R - total_w + CIRCLE_R + CIRCLE_ADJ);
+    const center_y: usize = FOOTER_HEIGHT / 2;
+    const label_color = ui.argbFromU32(footerButtonTextColour(theme, true));
+    var label_pixels: usize = 0;
+    for (center_y - 8..center_y + 9) |y| {
+        for (first_center_x - 8..first_center_x + 9) |x| {
+            if (std.meta.eql(label_color, pixels[y * 752 + x])) label_pixels += 1;
         }
     }
+    try std.testing.expect(label_pixels > 0);
 }

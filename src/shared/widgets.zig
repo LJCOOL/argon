@@ -20,6 +20,9 @@ pub const TriangleDirection = enum { down, up, left, right };
 /// Triangle fill or outline style selection.
 pub const TriangleStyle = enum { filled, outlined };
 
+/// Selects a PlayStation face-button symbol.
+pub const PlayStationGlyph = enum { cross, circle, triangle, square };
+
 const CIRCLE_R: f64 = 16.0;
 const CIRCLE_D: f64 = 32.0;
 const CIRCLE_ADJ: f64 = -1.0;
@@ -66,6 +69,93 @@ fn drawRoundedButton(ctx: *z2d.Context, x: f64, y: f64, width: f64, variant: But
         .filled => .fill,
         .outlined => .stroke,
     }, LINE_W);
+}
+
+fn drawPlayStationGlyph(ctx: *z2d.Context, cx: f64, cy: f64, glyph: PlayStationGlyph, color: u32) !void {
+    const argb = ui.argbFromU32(color);
+    ctx.setSourceToPixel(.{ .argb = argb });
+    ctx.setLineWidth(3.0);
+    ctx.resetPath();
+    switch (glyph) {
+        .cross => {
+            try ctx.moveTo(cx - 7.0, cy - 7.0);
+            try ctx.lineTo(cx + 7.0, cy + 7.0);
+            try ctx.moveTo(cx + 7.0, cy - 7.0);
+            try ctx.lineTo(cx - 7.0, cy + 7.0);
+            try ctx.stroke();
+        },
+        .circle => {
+            try ctx.arc(cx, cy, 8.0, 0.0, 2.0 * std.math.pi);
+            try ctx.closePath();
+            try ctx.stroke();
+        },
+        .triangle => {
+            try ctx.moveTo(cx, cy - 8.0);
+            try ctx.lineTo(cx + 8.0, cy + 7.0);
+            try ctx.lineTo(cx - 8.0, cy + 7.0);
+            try ctx.closePath();
+            try ctx.stroke();
+        },
+        .square => {
+            try ctx.moveTo(cx - 7.0, cy - 7.0);
+            try ctx.lineTo(cx + 7.0, cy - 7.0);
+            try ctx.lineTo(cx + 7.0, cy + 7.0);
+            try ctx.lineTo(cx - 7.0, cy + 7.0);
+            try ctx.closePath();
+            try ctx.stroke();
+        },
+    }
+}
+
+fn drawControllerHintImpl(
+    ctx: *z2d.Context,
+    pixels: []u32,
+    screen_width: u32,
+    x: f64,
+    cy: f64,
+    label: ?[]const u8,
+    glyph: ?PlayStationGlyph,
+    description: []const u8,
+    shape: HintShape,
+    variant: ButtonVariant,
+    orientation: TextOrientation,
+    rounded_padding: f64,
+    rounded_label_inset: f64,
+    foreground: u32,
+    background: u32,
+    description_foreground: u32,
+) !void {
+    const atl = atlas.getAtlas(.regular, 28.0);
+    const fg = ui.argbFromU32(foreground);
+    const label_width = if (label) |value| @as(f64, atlas.measureText(atl, value)) else 0.0;
+    const button_width = switch (shape) {
+        .circle => CIRCLE_D,
+        .rounded_rect => label_width + rounded_padding,
+    };
+    const button_y = cy - switch (shape) {
+        .circle => CIRCLE_R,
+        .rounded_rect => RR_H / 2.0,
+    };
+    const button_cx = x + CIRCLE_R + CIRCLE_ADJ;
+    const label_x = switch (shape) {
+        .circle => button_cx - label_width / 2.0,
+        .rounded_rect => x + rounded_label_inset,
+    };
+    const label_y = cy + TEXT_Y;
+    const description_x = x + button_width + CIRCLE_GAP + if (shape == .circle) CIRCLE_ADJ else 0.0;
+
+    switch (shape) {
+        .circle => try drawCircle(ctx, button_cx, cy, variant, fg),
+        .rounded_rect => try drawRoundedButton(ctx, x, button_y, button_width, variant, fg),
+    }
+
+    const label_color = if (variant == .filled) background else foreground;
+    if (glyph) |value| {
+        try drawPlayStationGlyph(ctx, button_cx, cy, value, label_color);
+    } else if (label) |value| {
+        drawText(atl, pixels, screen_width, value, label_x, label_y, label_color, orientation);
+    }
+    drawText(atl, pixels, screen_width, description, description_x, label_y, description_foreground, orientation);
 }
 
 /// Draws a controller hint into caller-owned context and pixels using shape, style, geometry, colors, and launcher/tile orientation.
@@ -122,33 +212,47 @@ pub fn drawControllerHintWithDescriptionColor(
     background: u32,
     description_foreground: u32,
 ) !void {
-    const atl = atlas.getAtlas(.regular, 28.0);
-    const fg = ui.argbFromU32(foreground);
-    const label_width = @as(f64, atlas.measureText(atl, label));
-    const button_width = switch (shape) {
-        .circle => CIRCLE_D,
-        .rounded_rect => label_width + rounded_padding,
-    };
-    const button_x = x;
-    const button_y = cy - switch (shape) {
-        .circle => CIRCLE_R,
-        .rounded_rect => RR_H / 2.0,
-    };
-    const label_x = switch (shape) {
-        .circle => button_x + CIRCLE_R + CIRCLE_ADJ - label_width / 2.0,
-        .rounded_rect => button_x + rounded_label_inset,
-    };
-    const label_y = cy + TEXT_Y;
-    const description_x = button_x + button_width + CIRCLE_GAP + if (shape == .circle) CIRCLE_ADJ else 0.0;
+    return drawControllerHintImpl(ctx, pixels, screen_width, x, cy, label, null, description, shape, variant, orientation, rounded_padding, rounded_label_inset, foreground, background, description_foreground);
+}
 
-    switch (shape) {
-        .circle => try drawCircle(ctx, button_x + CIRCLE_R + CIRCLE_ADJ, cy, variant, fg),
-        .rounded_rect => try drawRoundedButton(ctx, button_x, button_y, button_width, variant, fg),
+/// Draws a PlayStation controller hint with a vector face-button symbol.
+pub fn drawPlayStationControllerHint(
+    ctx: *z2d.Context,
+    pixels: []u32,
+    screen_width: u32,
+    x: f64,
+    cy: f64,
+    glyph: PlayStationGlyph,
+    description: []const u8,
+    shape: HintShape,
+    variant: ButtonVariant,
+    orientation: TextOrientation,
+    rounded_padding: f64,
+    rounded_label_inset: f64,
+    foreground: u32,
+    background: u32,
+    description_foreground: u32,
+) !void {
+    return drawControllerHintImpl(ctx, pixels, screen_width, x, cy, null, glyph, description, shape, variant, orientation, rounded_padding, rounded_label_inset, foreground, background, description_foreground);
+}
+
+test "PlayStation glyph pixels distinguish each vector symbol" {
+    const symbols = [_]PlayStationGlyph{ .cross, .circle, .triangle, .square };
+    for (symbols) |symbol| {
+        var pixels: [48 * 48]z2d.pixel.ARGB = undefined;
+        @memset(&pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+        var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 48, .height = 48 } };
+        var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+        defer ctx.deinit();
+
+        try drawPlayStationGlyph(&ctx, 24.0, 24.0, symbol, 0xffffffff);
+        var colored: usize = 0;
+        for (pixels) |pixel| colored += @intFromBool(pixel.a != 0);
+        try std.testing.expect(colored > 20);
+        try std.testing.expect((pixels[24 * 48 + 24].a != 0) == (symbol == .cross));
+        try std.testing.expect((pixels[16 * 48 + 24].a != 0) == (symbol == .circle or symbol == .triangle or symbol == .square));
+        try std.testing.expect((pixels[24 * 48 + 16].a != 0) == (symbol == .square));
     }
-
-    const label_color = if (variant == .filled) background else foreground;
-    drawText(atl, pixels, screen_width, label, label_x, label_y, label_color, orientation);
-    drawText(atl, pixels, screen_width, description, description_x, label_y, description_foreground, orientation);
 }
 
 /// Draws a filled selected-row shape into a caller-owned context using explicit geometry.
