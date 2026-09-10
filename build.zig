@@ -1333,6 +1333,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "widgets", .module = host_widgets_mod },
             .{ .name = "ui", .module = host_ui_mod },
+            .{ .name = "input_map", .module = host_input_map_mod },
         },
     });
     const footer_tests = b.addTest(.{ .root_module = host_footer_mod });
@@ -1770,6 +1771,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "blur", .module = blur_mod },
             .{ .name = "footer", .module = footer_mod },
+            .{ .name = "input_map", .module = input_map_mod },
             .{ .name = "osd", .module = osd_mod },
             .{ .name = "tmpfs", .module = tmpfs_mod },
             .{ .name = "theme", .module = theme_mod },

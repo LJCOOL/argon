@@ -3,6 +3,7 @@
 const ctx_mod = @import("ctx.zig");
 const device = @import("device");
 const input_mod = @import("input");
+const input_map = @import("input_map");
 const z2d = @import("z2d");
 const autosave = @import("autosave");
 
@@ -39,13 +40,14 @@ pub fn dispatch(ctx: *Ctx, event: input_mod.InputEvent) ?Intent {
         return .{ .push = .{ .system_settings = .{ .selected = 0, .scroll = 0 } } };
     }
 
+    const mapped_event = input_map.normalizeEvent(ctx.button_layout, event);
     return switch (ctx.screen) {
-        .console_list => |*s| handler_console_list.handle(ctx, s, event),
-        .rom_browse => |*s| handler_rom_browse.handle(ctx, s, event),
-        .system_settings => |*s| handler_system_settings.handle(ctx, s, event),
-        .theme_browser => |*s| handler_theme_browser.handle(ctx, s, event),
-        .button_layout => |*s| handler_button_layout.handle(ctx, s, event),
-        .save_browser => |*s| handler_save_browser.handle(ctx, s, event),
+        .console_list => |*s| handler_console_list.handle(ctx, s, mapped_event),
+        .rom_browse => |*s| handler_rom_browse.handle(ctx, s, mapped_event),
+        .system_settings => |*s| handler_system_settings.handle(ctx, s, mapped_event),
+        .theme_browser => |*s| handler_theme_browser.handle(ctx, s, mapped_event),
+        .button_layout => |*s| handler_button_layout.handle(ctx, s, mapped_event),
+        .save_browser => |*s| handler_save_browser.handle(ctx, s, mapped_event),
     };
 }
 
@@ -58,7 +60,6 @@ const screen_mod = @import("screen");
 const screenshot = @import("screenshot");
 const toml = @import("platform");
 const osd = @import("osd");
-const input_map = @import("input_map");
 
 const test_runner = @import("runner");
 
@@ -102,16 +103,57 @@ test "button layout settings screen previews, applies, and cancels layouts" {
     try testing.expectEqual(input_map.ButtonLayout.nintendo, ctx.button_layout);
 
     _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
-    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
     try testing.expect(ctx.screen == .system_settings);
     try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.button_layout);
 
-    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    ctx.saved_button_layout = .playstation;
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
     try testing.expect(ctx.screen == .button_layout);
     _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
     try testing.expect(ctx.screen == .system_settings);
     try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.button_layout);
+}
+
+test "PlayStation bottom and right buttons retain confirm and back actions" {
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.button_layout = .playstation;
+    ctx.screen = .{ .button_layout = .{ .selected = 1, .scroll = 0 } };
+
+    const confirm = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
+    try testing.expect(confirm == .pop);
+
+    const back = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
+    try testing.expect(back == .pop);
+}
+
+test "PlayStation top and left buttons retain secondary and auxiliary actions" {
+    const system = testSystem();
+    const systems = [_]argon_mod.System{system};
+    const roms = try makeRoms(testing.allocator, &systems[0], &.{"Metroid.gb"});
+    defer browse.freeRomList(testing.allocator, roms);
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    ctx.button_layout = .playstation;
+    ctx.screen = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = roms,
+        .selected = 0,
+        .scroll = 0,
+        .is_recents = false,
+    } };
+
+    const secondary = dispatch(&ctx, keyEvent(device.config.KEY_X)) orelse return error.ExpectedIntent;
+    try testing.expect(secondary == .launch);
+    try testing.expect(!secondary.launch.explicit.autoload);
+
+    const auxiliary = dispatch(&ctx, keyEvent(device.config.KEY_Y)) orelse return error.ExpectedIntent;
+    try testing.expect(auxiliary == .push);
+    ctx.applyIntent(auxiliary);
 }
 
 var gb_ext_backing = [_][]u8{@constCast(".gb")};

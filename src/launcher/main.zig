@@ -1514,7 +1514,7 @@ pub fn main(init: std.process.Init) !void {
             .save_browser => |*st| try render_mod.renderSaveBrowserBreadcrumb(&ctx, st),
         }
 
-        try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(&ctx), ctx.theme, ctx.recents_roms.len > 0, transition_offsets.footer_y);
+        try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(&ctx), ctx.theme, ctx.recents_roms.len > 0, ctx.button_layout, transition_offsets.footer_y);
 
         chrome.drawBanner(&ctx, pixels, screen_width);
 

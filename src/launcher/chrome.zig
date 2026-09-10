@@ -12,6 +12,7 @@ const tmpfs = @import("tmpfs");
 const screen_mod = @import("screen");
 const ctx_mod = @import("input_dispatch");
 const render_mod = @import("render_mod");
+const input_map = @import("input_map");
 
 const Ctx = ctx_mod.Ctx;
 
@@ -38,9 +39,9 @@ pub fn drawTints(ctx: *Ctx, sfc: *z2d.Surface) void {
 }
 
 /// Skips footer during active strips.
-pub fn drawFooter(zctx: *z2d.Context, pixels: []u32, screen_width: u32, kind: footer.ScreenKind, theme: anytype, recents_exist: bool, footer_y_offset: f64) !void {
+pub fn drawFooter(zctx: *z2d.Context, pixels: []u32, screen_width: u32, kind: footer.ScreenKind, theme: anytype, recents_exist: bool, layout: input_map.ButtonLayout, footer_y_offset: f64) !void {
     if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {
-        try footer.drawFooter(zctx, pixels, screen_width, kind, theme, recents_exist, footer_y_offset);
+        try footer.drawFooter(zctx, pixels, screen_width, kind, theme, recents_exist, layout, footer_y_offset);
     }
 }
 

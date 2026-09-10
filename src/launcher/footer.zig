@@ -7,6 +7,7 @@ const theme_mod = @import("theme");
 const atlas = @import("atlas");
 const widgets = @import("widgets");
 const ui = @import("ui");
+const input_map = @import("input_map");
 
 /// Footer height in framebuffer pixels.
 pub const FOOTER_HEIGHT: u32 = 56;
@@ -67,7 +68,7 @@ test "secondary footer hints render filled controls" {
     const secondary_center_y: usize = @intFromFloat(@as(f64, @floatFromInt(device.config.screen_height - FOOTER_HEIGHT)) + @as(f64, @floatFromInt(FOOTER_HEIGHT)) / 2.0);
     const packed_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels));
 
-    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true, 0.0);
+    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true, .nintendo, 0.0);
 
     var foreground_pixels: usize = 0;
     for (0..33) |y_offset| {
@@ -126,11 +127,11 @@ test "footer transition shifts controls down in visual space" {
     const first_hint_x = @as(f64, @floatFromInt(device.config.screen_width)) - MARGIN_R - total_w;
     const secondary_center_x: usize = @intFromFloat(first_hint_x + CIRCLE_R + CIRCLE_ADJ);
 
-    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true, 0.0);
+    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true, .nintendo, 0.0);
     const zero_bounds = footerVisualBounds(&pixels, ui.argbFromU32(theme.foreground), secondary_center_x) orelse return error.ExpectedFooterControls;
 
     @memset(&pixels, ui.argbFromU32(theme.background));
-    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true, 20.0);
+    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true, .nintendo, 20.0);
     const displaced_bounds = footerVisualBounds(&pixels, ui.argbFromU32(theme.foreground), secondary_center_x) orelse return error.ExpectedFooterControls;
 
     try std.testing.expectEqual(zero_bounds.min_y + 20, displaced_bounds.min_y);
@@ -153,10 +154,10 @@ pub const ScreenKind = enum {
 /// Selects footer button geometry.
 pub const ButtonShape = enum { circle, rounded_rect };
 
-/// Describes one footer button label and action.
+/// Describes one footer button action and its presentation.
 pub const ButtonHint = struct {
-    /// Button label glyphs.
-    label: []const u8,
+    /// Logical launcher action represented by the button.
+    action: input_map.Action,
     /// Action description text.
     description: []const u8,
     /// Button geometry.
@@ -169,51 +170,51 @@ pub const ButtonHint = struct {
 pub fn getFooterHints(screen: ScreenKind, recents_exist: bool) []const ButtonHint {
     switch (screen) {
         .console_list => return if (recents_exist) &.{
-            .{ .label = "A", .description = "Open", .shape = .circle, .primary = true },
-            .{ .label = "Y", .description = "Recents", .shape = .circle },
+            .{ .action = .confirm, .description = "Open", .shape = .circle, .primary = true },
+            .{ .action = .secondary, .description = "Recents", .shape = .circle },
         } else &.{
-            .{ .label = "A", .description = "Open", .shape = .circle, .primary = true },
+            .{ .action = .confirm, .description = "Open", .shape = .circle, .primary = true },
         },
         .flat_console_list => return &.{
-            .{ .label = "A", .description = "Open", .shape = .circle, .primary = true },
-            .{ .label = "Y", .description = "Reset", .shape = .circle },
-            .{ .label = "B", .description = "Back", .shape = .circle },
-            .{ .label = "X", .description = "Save States", .shape = .circle },
+            .{ .action = .confirm, .description = "Open", .shape = .circle, .primary = true },
+            .{ .action = .secondary, .description = "Reset", .shape = .circle },
+            .{ .action = .back, .description = "Back", .shape = .circle },
+            .{ .action = .auxiliary, .description = "Save States", .shape = .circle },
         },
         .flat_rom_browse => return &.{
-            .{ .label = "A", .description = "Play", .shape = .circle, .primary = true },
-            .{ .label = "Y", .description = "Reset", .shape = .circle },
-            .{ .label = "X", .description = "Save States", .shape = .circle },
+            .{ .action = .confirm, .description = "Play", .shape = .circle, .primary = true },
+            .{ .action = .secondary, .description = "Reset", .shape = .circle },
+            .{ .action = .auxiliary, .description = "Save States", .shape = .circle },
         },
         .rom_browse => return &.{
-            .{ .label = "A", .description = "Play", .shape = .circle, .primary = true },
-            .{ .label = "Y", .description = "Reset", .shape = .circle },
-            .{ .label = "B", .description = "Back", .shape = .circle },
-            .{ .label = "X", .description = "Save States", .shape = .circle },
+            .{ .action = .confirm, .description = "Play", .shape = .circle, .primary = true },
+            .{ .action = .secondary, .description = "Reset", .shape = .circle },
+            .{ .action = .back, .description = "Back", .shape = .circle },
+            .{ .action = .auxiliary, .description = "Save States", .shape = .circle },
         },
         .system_settings => return &.{
-            .{ .label = "A", .description = "Select", .shape = .circle, .primary = true },
-            .{ .label = "B", .description = "Back", .shape = .circle },
+            .{ .action = .confirm, .description = "Select", .shape = .circle, .primary = true },
+            .{ .action = .back, .description = "Back", .shape = .circle },
         },
         .theme_browser => return &.{
-            .{ .label = "A", .description = "Apply", .shape = .circle, .primary = true },
-            .{ .label = "B", .description = "Back", .shape = .circle },
+            .{ .action = .confirm, .description = "Apply", .shape = .circle, .primary = true },
+            .{ .action = .back, .description = "Back", .shape = .circle },
         },
         .button_layout => return &.{
-            .{ .label = "A", .description = "Select", .shape = .circle, .primary = true },
-            .{ .label = "B", .description = "Back", .shape = .circle },
+            .{ .action = .confirm, .description = "Select", .shape = .circle, .primary = true },
+            .{ .action = .back, .description = "Back", .shape = .circle },
         },
         .save_browser => return &.{
-            .{ .label = "A", .description = "Load", .shape = .circle, .primary = true },
-            .{ .label = "Y", .description = "Save", .shape = .circle },
-            .{ .label = "B", .description = "Back", .shape = .circle },
-            .{ .label = "X", .description = "Delete", .shape = .circle },
+            .{ .action = .confirm, .description = "Load", .shape = .circle, .primary = true },
+            .{ .action = .secondary, .description = "Save", .shape = .circle },
+            .{ .action = .back, .description = "Back", .shape = .circle },
+            .{ .action = .auxiliary, .description = "Delete", .shape = .circle },
         },
     }
 }
 
 /// Draws themed controls in framebuffer coordinates.
-pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: ScreenKind, theme: theme_mod.Theme, recents_exist: bool, footer_y_offset: f64) !void {
+pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: ScreenKind, theme: theme_mod.Theme, recents_exist: bool, layout: input_map.ButtonLayout, footer_y_offset: f64) !void {
     const atl = atlas.getAtlas(.regular, FONT_SIZE);
 
     // Convert framebuffer dimensions into footer coordinates.
@@ -228,12 +229,13 @@ pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: S
     while (i > 0) {
         i -= 1;
         const hint = hints[i];
+        const label = input_map.label(layout, hint.action);
         const desc_w = @as(f64, atlas.measureText(atl, hint.description));
         const gap_after_hint: f64 = if (i == 0) 0.0 else DESC_GAP;
         if (hint.shape == .circle) {
             total_w += CIRCLE_D + CIRCLE_GAP + desc_w + gap_after_hint;
         } else {
-            const label_w = @as(f64, atlas.measureText(atl, hint.label));
+            const label_w = @as(f64, atlas.measureText(atl, label));
             const rr_w: f64 = label_w + RR_PAD;
             total_w += rr_w + RR_GAP + desc_w + gap_after_hint;
         }
@@ -245,19 +247,20 @@ pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: S
     while (i > 0) {
         i -= 1;
         const hint = hints[i];
+        const label = input_map.label(layout, hint.action);
         const desc_w = @as(f64, atlas.measureText(atl, hint.description));
         const button_color = footerButtonColour(theme, hint.primary);
         const label_color = footerButtonTextColour(theme, hint.primary);
         const gap_after_hint: f64 = if (i == 0) 0.0 else DESC_GAP;
 
         if (hint.shape == .circle) {
-            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .circle, .filled, .launcher, 14.0, 0.0, button_color, label_color);
+            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, label, hint.description, .circle, .filled, .launcher, 14.0, 0.0, button_color, label_color);
 
             x += CIRCLE_D + CIRCLE_GAP + desc_w + gap_after_hint;
         } else {
-            const label_w = @as(f64, atlas.measureText(atl, hint.label));
+            const label_w = @as(f64, atlas.measureText(atl, label));
             const rr_w: f64 = label_w + RR_PAD;
-            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, hint.label, hint.description, .rounded_rect, .filled, .launcher, RR_PAD, 4.0, button_color, label_color);
+            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, label, hint.description, .rounded_rect, .filled, .launcher, RR_PAD, 4.0, button_color, label_color);
 
             x += rr_w + RR_GAP + desc_w + gap_after_hint;
         }
@@ -287,14 +290,24 @@ test "save browser footer binds A to Load and Y to Save" {
     const hints = getFooterHints(.save_browser, false);
 
     try std.testing.expectEqual(@as(usize, 4), hints.len);
-    try std.testing.expectEqualStrings("A", hints[0].label);
+    try std.testing.expectEqual(input_map.Action.confirm, hints[0].action);
     try std.testing.expectEqualStrings("Load", hints[0].description);
     try std.testing.expect(hints[0].primary);
-    try std.testing.expectEqualStrings("Y", hints[1].label);
+    try std.testing.expectEqual(input_map.Action.secondary, hints[1].action);
     try std.testing.expectEqualStrings("Save", hints[1].description);
     try std.testing.expect(!hints[1].primary);
-    try std.testing.expectEqualStrings("B", hints[2].label);
+    try std.testing.expectEqual(input_map.Action.back, hints[2].action);
     try std.testing.expectEqualStrings("Back", hints[2].description);
-    try std.testing.expectEqualStrings("X", hints[3].label);
+    try std.testing.expectEqual(input_map.Action.auxiliary, hints[3].action);
     try std.testing.expectEqualStrings("Delete", hints[3].description);
+}
+
+test "footer labels follow layout while descriptions stay fixed" {
+    const hints = getFooterHints(.save_browser, false);
+    try std.testing.expectEqualStrings("Load", hints[0].description);
+    try std.testing.expectEqualStrings("Save", hints[1].description);
+    try std.testing.expectEqualStrings("×", input_map.label(.playstation, hints[0].action));
+    try std.testing.expectEqualStrings("△", input_map.label(.playstation, hints[1].action));
+    try std.testing.expectEqualStrings("A", input_map.label(.nintendo, hints[0].action));
+    try std.testing.expectEqualStrings("Y", input_map.label(.nintendo, hints[1].action));
 }
