@@ -322,7 +322,7 @@ fn validateName(name: []const u8, external_attributes: u32) !void {
     const payload_name = canonicalPayloadPath(name);
     var components = std.mem.splitScalar(u8, payload_name, '/');
     while (components.next()) |component| {
-        if (std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return error.UnsafePath;
+        if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return error.UnsafePath;
     }
     if (!paths.isAllowedPayloadPath(payload_name)) return error.UnsafePath;
 }
@@ -367,6 +367,7 @@ const FixtureKind = enum {
     strong_encryption,
     unsupported_flags,
     unsupported_version,
+    repeated_separator,
 };
 
 const ZipFixture = struct {
@@ -414,6 +415,7 @@ const ZipFixture = struct {
             .absolute => "/.bin/argon",
             .traversal => "../.bin/argon",
             .dot_traversal => "payload/.system/./theme.dat",
+            .repeated_separator => "payload/.system//theme.dat",
             .directory => "payload/.system/",
             .special => "payload/.system/special",
             else => "payload/.bin/argon",
@@ -571,6 +573,10 @@ test "zip rejects logical duplicate payload aliases" {
 
 test "zip rejects dot traversal components" {
     try ZipFixture.expectReject(.dot_traversal, error.UnsafePath);
+}
+
+test "zip rejects repeated separator components" {
+    try ZipFixture.expectReject(.repeated_separator, error.UnsafePath);
 }
 
 test "zip rejects deflate trailing compressed bytes" {

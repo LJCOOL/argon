@@ -40,6 +40,11 @@ test "payload allowlist rejects dot traversal components" {
     try std.testing.expect(!paths.isAllowedPayloadPath(".systems/Game/../core.so"));
 }
 
+test "payload allowlist rejects repeated separators" {
+    try std.testing.expect(!paths.isAllowedPayloadPath(".system//theme.dat"));
+    try std.testing.expect(!paths.isAllowedPayloadPath(".systems/Game//core.so"));
+}
+
 test "boot acknowledgement tolerates an existing absolute update directory" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

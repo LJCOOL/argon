@@ -33,7 +33,7 @@ pub fn isAllowedPayloadPath(path: []const u8) bool {
     if (std.mem.indexOf(u8, path, "/../") != null or std.mem.endsWith(u8, path, "/..")) return false;
     var components = std.mem.splitScalar(u8, path, '/');
     while (components.next()) |component| {
-        if (std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return false;
+        if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return false;
     }
     for (release_paths) |owned| {
         if (std.mem.eql(u8, path, owned)) return true;
