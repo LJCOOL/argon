@@ -257,7 +257,7 @@ test "PlayStation glyph pixels distinguish each vector symbol" {
 
 /// Draws a filled selected-row shape into a caller-owned context using explicit geometry.
 pub fn drawSelectedRow(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, radius: f64, color: u32) !void {
-    try ui.roundedRect(ctx, x, y, width, height, radius, ui.argbFromU32(color), .fill, 0.0);
+    try ui.roundedRectClipped(ctx, x, y, width, height, radius, ui.argbFromU32(color), .fill, 0.0);
 }
 
 /// Draws a filled rounded card into a caller-owned context using explicit geometry, color, and alpha.
@@ -292,8 +292,8 @@ pub fn drawSegmentedBar(ctx: *z2d.Context, x: f64, y: f64, segment_width: f64, s
 pub fn drawBattery(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, radius: f64, fraction: f64, color: u32) !void {
     if (!std.math.isFinite(fraction) or fraction < 0.0) return error.InvalidGeometry;
     const argb = ui.argbFromU32(color);
-    try ui.roundedRect(ctx, x, y, width, height, radius, argb, .stroke, 2.0);
-    try ui.bar(ctx, x, y, width, height, 0.0, fraction, argb);
+    try ui.roundedRectClipped(ctx, x, y, width, height, radius, argb, .stroke, 2.0);
+    try ui.barClipped(ctx, x, y, width, height, 0.0, fraction, argb);
 }
 
 /// Draws a charging bolt into a caller-owned context using explicit geometry and color.

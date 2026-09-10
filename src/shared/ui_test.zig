@@ -2205,6 +2205,16 @@ test "battery rejects invalid fractions before drawing" {
     }
 }
 
+test "battery widgets clip offscreen transition origins" {
+    var pixels: [32 * 24]z2d.pixel.ARGB = undefined;
+    @memset(&pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 32, .height = 24 } };
+    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer ctx.deinit();
+
+    try widgets.drawBattery(&ctx, 2.0, -20.0, 20.0, 12.0, 2.0, 0.5, 0xffffffff);
+}
+
 test "controller hint fixtures preserve launcher and tile pixels" {
     var expected: [160 * 64]z2d.pixel.ARGB = undefined;
     var actual: [160 * 64]z2d.pixel.ARGB = undefined;

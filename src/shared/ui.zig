@@ -74,8 +74,10 @@ fn validNumber(value: f64) bool {
     return std.math.isFinite(value) and value >= 0.0;
 }
 
-fn validateGeometry(x: f64, y: f64, width: f64, height: f64, radius: f64) Error!void {
-    if (!validNumber(x) or !validNumber(y) or !validNumber(width) or !validNumber(height) or !validNumber(radius)) {
+fn validateGeometry(x: f64, y: f64, width: f64, height: f64, radius: f64, allow_offscreen_origin: bool) Error!void {
+    const valid_origin = std.math.isFinite(x) and std.math.isFinite(y) and
+        (allow_offscreen_origin or (x >= 0.0 and y >= 0.0));
+    if (!valid_origin or !validNumber(width) or !validNumber(height) or !validNumber(radius)) {
         return error.InvalidGeometry;
     }
     if (radius > @min(width, height) / 2.0) return error.InvalidGeometry;
@@ -96,9 +98,19 @@ fn pathRoundedRect(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, r
     try ctx.closePath();
 }
 
-/// Draws rounded rectangles; invalid geometry errors.
-pub fn roundedRect(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, radius: f64, color: z2d.pixel.ARGB, mode: DrawMode, line_width: f64) !void {
-    try validateGeometry(x, y, width, height, radius);
+fn roundedRectImpl(
+    ctx: *z2d.Context,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
+    color: z2d.pixel.ARGB,
+    mode: DrawMode,
+    line_width: f64,
+    allow_offscreen_origin: bool,
+) !void {
+    try validateGeometry(x, y, width, height, radius, allow_offscreen_origin);
     if (!validNumber(line_width)) return error.InvalidGeometry;
     try pathRoundedRect(ctx, x, y, width, height, radius);
     if (width == 0.0 or height == 0.0) return;
@@ -112,18 +124,37 @@ pub fn roundedRect(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, r
     }
 }
 
-/// Draws a clamped fractional progress bar.
-pub fn bar(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, radius: f64, fraction: f64, color: z2d.pixel.ARGB) !void {
-    try validateGeometry(x, y, width, height, radius);
+/// Draws rounded rectangles; invalid geometry errors.
+pub fn roundedRect(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, radius: f64, color: z2d.pixel.ARGB, mode: DrawMode, line_width: f64) !void {
+    return roundedRectImpl(ctx, x, y, width, height, radius, color, mode, line_width, false);
+}
+
+/// Draws a rounded rectangle whose origin may lie outside the surface for clipped transitions.
+pub fn roundedRectClipped(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, radius: f64, color: z2d.pixel.ARGB, mode: DrawMode, line_width: f64) !void {
+    return roundedRectImpl(ctx, x, y, width, height, radius, color, mode, line_width, true);
+}
+
+fn barImpl(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, radius: f64, fraction: f64, color: z2d.pixel.ARGB, allow_offscreen_origin: bool) !void {
+    try validateGeometry(x, y, width, height, radius, allow_offscreen_origin);
     if (!std.math.isFinite(fraction) or fraction < 0.0) return error.InvalidGeometry;
     const clamped = @min(fraction, 1.0);
     if (clamped == 0.0 or width == 0.0 or height == 0.0) return;
-    try roundedRect(ctx, x, y, width * clamped, height, @min(radius, width * clamped / 2.0), color, .fill, 0.0);
+    try roundedRectImpl(ctx, x, y, width * clamped, height, @min(radius, width * clamped / 2.0), color, .fill, 0.0, allow_offscreen_origin);
+}
+
+/// Draws a clamped fractional progress bar.
+pub fn bar(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, radius: f64, fraction: f64, color: z2d.pixel.ARGB) !void {
+    return barImpl(ctx, x, y, width, height, radius, fraction, color, false);
+}
+
+/// Draws a clamped fractional progress bar whose origin may lie outside the surface.
+pub fn barClipped(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, radius: f64, fraction: f64, color: z2d.pixel.ARGB) !void {
+    return barImpl(ctx, x, y, width, height, radius, fraction, color, true);
 }
 
 /// Draws a filled rounded chip.
 pub fn chip(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, color: z2d.pixel.ARGB) !void {
-    try validateGeometry(x, y, width, height, @min(width, height) / 2.0);
+    try validateGeometry(x, y, width, height, @min(width, height) / 2.0, false);
     try roundedRect(ctx, x, y, width, height, @min(width, height) / 2.0, color, .fill, 0.0);
 }
 

@@ -68,14 +68,14 @@ pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_
     const body_r: f64 = 4.0;
     const body_left: f64 = icon_right - body_w;
 
-    try ui.roundedRect(zctx, body_left, icon_top, body_w, body_h, body_r, batt_fg, .stroke, 2.0);
+    try ui.roundedRectClipped(zctx, body_left, icon_top, body_w, body_h, body_r, batt_fg, .stroke, 2.0);
 
     const fill_color: z2d.pixel.ARGB = if (batt_pct < 15)
         .{ .b = 0x44, .g = 0x44, .r = 0xFF, .a = 0xFF }
     else
         batt_fg;
     if (batt_pct > 0) {
-        try ui.bar(zctx, body_left, icon_top, body_w, body_h, 0.0, @as(f64, @floatFromInt(batt_pct)) / 100.0, fill_color);
+        try ui.barClipped(zctx, body_left, icon_top, body_w, body_h, 0.0, @as(f64, @floatFromInt(batt_pct)) / 100.0, fill_color);
     }
 
     if (charging) {

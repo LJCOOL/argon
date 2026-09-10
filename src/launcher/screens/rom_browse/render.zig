@@ -115,6 +115,10 @@ test "rom browser list transition shifts selected row left in visual space" {
 
     try std.testing.expectEqual(bounds[0].min_x - 4, bounds[1].min_x);
     try std.testing.expectEqual(bounds[0].max_x - 4, bounds[1].max_x);
+
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    frame_mod.frame.transition = .{ .list_x = -500.0 };
+    try render(&ctx, &ctx.screen.rom_browse);
 }
 
 test "rom browser renders title placeholders after missing artwork is confirmed" {
