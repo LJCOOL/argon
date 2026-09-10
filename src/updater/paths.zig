@@ -33,7 +33,8 @@ pub fn isAllowedPayloadPath(path: []const u8) bool {
     if (std.mem.indexOf(u8, path, "/../") != null or std.mem.endsWith(u8, path, "/..")) return false;
     for (release_paths) |owned| {
         if (std.mem.eql(u8, path, owned)) return true;
-        if (std.mem.startsWith(u8, path, owned) and path.len > owned.len and path[owned.len] == '/') return true;
+        const directory_owned = std.mem.eql(u8, owned, ".system") or std.mem.eql(u8, owned, ".systems");
+        if (directory_owned and std.mem.startsWith(u8, path, owned) and path.len > owned.len and path[owned.len] == '/') return true;
     }
     return false;
 }

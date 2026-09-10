@@ -29,6 +29,30 @@ test "payload allowlist accepts only release-owned paths" {
     try std.testing.expect(!paths.isAllowedPayloadPath("/.bin/argon"));
 }
 
+test "payload allowlist rejects descendants of file-owned paths" {
+    try std.testing.expect(!paths.isAllowedPayloadPath(".bin/argon/extra"));
+    try std.testing.expect(!paths.isAllowedPayloadPath(".tmp_update/updater/extra"));
+    try std.testing.expect(!paths.isAllowedPayloadPath(".tmp_update/argon-update/extra"));
+}
+
+test "boot acknowledgement tolerates an existing absolute update directory" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(std.testing.allocator, "/private/tmp/argon-update-{s}", .{tmp.sub_path});
+    defer std.testing.allocator.free(root);
+    const update_dir = try std.fmt.allocPrint(std.testing.allocator, "{s}/.updates", .{root});
+    defer std.testing.allocator.free(update_dir);
+    const marker = try std.fmt.allocPrint(std.testing.allocator, "{s}/boot-ok", .{update_dir});
+    defer std.testing.allocator.free(marker);
+    defer std.Io.Dir.deleteFileAbsolute(std.testing.io, marker) catch {};
+    defer std.Io.Dir.deleteDirAbsolute(std.testing.io, update_dir) catch {};
+    defer std.Io.Dir.deleteDirAbsolute(std.testing.io, root) catch {};
+
+    try std.Io.Dir.createDirAbsolute(std.testing.io, root, .default_dir);
+    try std.Io.Dir.createDirAbsolute(std.testing.io, update_dir, .default_dir);
+    try std.testing.expect(update.acknowledgeBootAt(std.testing.io, marker));
+}
+
 test "boot acknowledgement creates a marker atomically" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

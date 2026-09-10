@@ -7,7 +7,10 @@ const device = @import("device");
 pub fn acknowledgeBootAt(io: std.Io, marker_path: []const u8) bool {
     const parent = std.fs.path.dirname(marker_path) orelse return false;
     if (std.fs.path.isAbsolute(marker_path)) {
-        std.Io.Dir.createDirAbsolute(io, parent, .default_dir) catch return false;
+        std.Io.Dir.createDirAbsolute(io, parent, .default_dir) catch |err| switch (err) {
+            error.PathAlreadyExists => {},
+            else => return false,
+        };
     } else {
         std.Io.Dir.createDirPath(.cwd(), io, parent) catch return false;
     }
