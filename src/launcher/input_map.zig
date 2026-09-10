@@ -74,8 +74,12 @@ test "playstation normalizes physical face buttons to launcher actions" {
     try std.testing.expectEqual(device.config.KEY_A, normalizeEvent(.playstation, event(device.config.KEY_B, 1)).code);
     try std.testing.expectEqual(device.config.KEY_Y, normalizeEvent(.playstation, event(device.config.KEY_X, 1)).code);
     try std.testing.expectEqual(device.config.KEY_X, normalizeEvent(.playstation, event(device.config.KEY_Y, 1)).code);
-    try std.testing.expectEqual(device.config.KEY_B, normalizeEvent(.playstation, event(device.config.KEY_A, 0)).code);
-    try std.testing.expectEqual(device.config.KEY_B, normalizeEvent(.playstation, event(device.config.KEY_A, 2)).code);
+    const key_up = normalizeEvent(.playstation, event(device.config.KEY_A, 0));
+    try std.testing.expectEqual(device.config.KEY_B, key_up.code);
+    try std.testing.expectEqual(@as(i32, 0), key_up.value);
+    const repeat = normalizeEvent(.playstation, event(device.config.KEY_A, 2));
+    try std.testing.expectEqual(device.config.KEY_B, repeat.code);
+    try std.testing.expectEqual(@as(i32, 2), repeat.value);
 }
 
 test "nintendo preserves every event code and value" {
