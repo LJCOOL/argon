@@ -355,6 +355,26 @@ pub fn build(b: *std.Build) void {
     const updater_tests_step = b.step("updater-tests", "Run bootstrap supervisor shell tests");
     updater_tests_step.dependOn(&updater_tests.step);
 
+    const version_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/version_tests.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    version_tests.root_module.addImport("device", test_dev_mod);
+    const update_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/update.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "device", .module = test_dev_mod }},
+    });
+    version_tests.root_module.addImport("update", update_mod);
+    const run_version_tests = b.addRunArtifact(version_tests);
+    test_step.dependOn(&run_version_tests.step);
+    const version_tests_step = b.step("version-tests", "Run updater version and path contract tests");
+    version_tests_step.dependOn(&run_version_tests.step);
+
     const host_display_effect_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/display_effect.zig"),
         .target = b.graph.host,

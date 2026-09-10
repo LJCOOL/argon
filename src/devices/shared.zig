@@ -53,3 +53,22 @@ pub const last_game_path = data_path ++ "/last_game";
 pub const last_autosave_path = data_path ++ "/last_autosave";
 /// Identifies the recents persistence file.
 pub const recents_path = data_path ++ "/recents";
+
+/// Identifies the root-level update archive.
+pub const update_archive_path = sdcard_path ++ "/argon.zip";
+/// Identifies durable update transaction state.
+pub const update_dir_path = sdcard_path ++ "/.updates";
+/// Identifies the update staging directory.
+pub const update_staging_path = update_dir_path ++ "/staging";
+/// Identifies the update rollback directory.
+pub const update_rollback_path = update_dir_path ++ "/rollback";
+/// Identifies quarantined update archives.
+pub const update_rejected_path = update_dir_path ++ "/rejected";
+/// Identifies the update transaction journal.
+pub const update_transaction_path = update_dir_path ++ "/transaction";
+/// Identifies the installed release version record.
+pub const update_installed_version_path = update_dir_path ++ "/installed-version";
+/// Identifies the successful-boot marker.
+pub const update_boot_ok_path = update_dir_path ++ "/boot-ok";
+/// Identifies the update status record.
+pub const update_status_path = update_dir_path ++ "/status";

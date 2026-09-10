@@ -84,6 +84,24 @@ pub const last_game_path = data_path ++ "/last_game";
 pub const last_autosave_path = data_path ++ "/last_autosave";
 /// Identifies the host-test recents file.
 pub const recents_path = data_path ++ "/recents";
+/// Identifies the host-test update archive.
+pub const update_archive_path = sdcard_path ++ "/argon.zip";
+/// Identifies host-test update state.
+pub const update_dir_path = sdcard_path ++ "/.updates";
+/// Identifies host-test update staging.
+pub const update_staging_path = update_dir_path ++ "/staging";
+/// Identifies host-test update rollback.
+pub const update_rollback_path = update_dir_path ++ "/rollback";
+/// Identifies host-test rejected archives.
+pub const update_rejected_path = update_dir_path ++ "/rejected";
+/// Identifies host-test transaction state.
+pub const update_transaction_path = update_dir_path ++ "/transaction";
+/// Identifies host-test installed version state.
+pub const update_installed_version_path = update_dir_path ++ "/installed-version";
+/// Identifies host-test boot acknowledgement.
+pub const update_boot_ok_path = update_dir_path ++ "/boot-ok";
+/// Identifies host-test update status.
+pub const update_status_path = update_dir_path ++ "/status";
 /// Identifies the host-test hall-sensor node.
 pub const hall_sensor_sysfs = "/sys/devices/soc0/soc/soc:hall-mh248/hallvalue";
 /// Identifies the host-test brightness control node.

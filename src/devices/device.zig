@@ -62,6 +62,24 @@ pub const last_game_path = _shared.last_game_path;
 pub const last_autosave_path = _shared.last_autosave_path;
 /// Re-exports the recents persistence path.
 pub const recents_path = _shared.recents_path;
+/// Re-exports the root-level update archive path.
+pub const update_archive_path = _shared.update_archive_path;
+/// Re-exports durable update transaction state.
+pub const update_dir_path = _shared.update_dir_path;
+/// Re-exports the update staging directory.
+pub const update_staging_path = _shared.update_staging_path;
+/// Re-exports the update rollback directory.
+pub const update_rollback_path = _shared.update_rollback_path;
+/// Re-exports quarantined update archives.
+pub const update_rejected_path = _shared.update_rejected_path;
+/// Re-exports the update transaction journal.
+pub const update_transaction_path = _shared.update_transaction_path;
+/// Re-exports the installed release version record.
+pub const update_installed_version_path = _shared.update_installed_version_path;
+/// Re-exports the successful-boot marker.
+pub const update_boot_ok_path = _shared.update_boot_ok_path;
+/// Re-exports the update status record.
+pub const update_status_path = _shared.update_status_path;
 
 const _hw = switch (build_ops.device) {
     .flip => @import("flip.zig"),
