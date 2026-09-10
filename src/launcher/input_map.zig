@@ -19,6 +19,14 @@ pub const Action = enum {
     auxiliary,
 };
 
+/// Names physical face buttons used by runner settings actions.
+pub const FaceButton = enum {
+    a,
+    b,
+    x,
+    y,
+};
+
 /// Converts a setting value, defaulting unknown values to Nintendo.
 pub fn fromString(value: []const u8) ButtonLayout {
     return if (std.mem.eql(u8, value, "playstation")) .playstation else .nintendo;
@@ -69,6 +77,24 @@ pub fn label(layout: ButtonLayout, action: Action) []const u8 {
     };
 }
 
+/// Returns the physical face button assigned to a logical action.
+pub fn buttonForAction(layout: ButtonLayout, action: Action) FaceButton {
+    return switch (layout) {
+        .nintendo => switch (action) {
+            .confirm => .a,
+            .back => .b,
+            .secondary => .y,
+            .auxiliary => .x,
+        },
+        .playstation => switch (action) {
+            .confirm => .b,
+            .back => .a,
+            .secondary => .x,
+            .auxiliary => .y,
+        },
+    };
+}
+
 test "playstation normalizes physical face buttons to launcher actions" {
     try std.testing.expectEqual(device.config.KEY_B, normalizeEvent(.playstation, event(device.config.KEY_A, 1)).code);
     try std.testing.expectEqual(device.config.KEY_A, normalizeEvent(.playstation, event(device.config.KEY_B, 1)).code);
@@ -86,6 +112,17 @@ test "nintendo preserves every event code and value" {
     const source = event(device.config.KEY_X, 2);
     try std.testing.expectEqual(source.code, normalizeEvent(.nintendo, source).code);
     try std.testing.expectEqual(source.value, normalizeEvent(.nintendo, source).value);
+}
+
+test "button layout assigns physical face buttons to actions" {
+    try std.testing.expectEqual(.a, buttonForAction(.nintendo, .confirm));
+    try std.testing.expectEqual(.b, buttonForAction(.nintendo, .back));
+    try std.testing.expectEqual(.y, buttonForAction(.nintendo, .secondary));
+    try std.testing.expectEqual(.x, buttonForAction(.nintendo, .auxiliary));
+    try std.testing.expectEqual(.b, buttonForAction(.playstation, .confirm));
+    try std.testing.expectEqual(.a, buttonForAction(.playstation, .back));
+    try std.testing.expectEqual(.x, buttonForAction(.playstation, .secondary));
+    try std.testing.expectEqual(.y, buttonForAction(.playstation, .auxiliary));
 }
 
 fn event(code: u16, value: i32) input.InputEvent {

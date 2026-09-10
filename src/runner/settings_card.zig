@@ -10,6 +10,7 @@ const input = @import("input.zig");
 const device = @import("device");
 const settings = @import("settings");
 const log = @import("log.zig");
+const input_map = @import("input_map");
 
 var scale_mode: osd.ScaleMode = .fit;
 var display_effect: osd.DisplayEffect = .off;
@@ -25,6 +26,16 @@ fn monotonicNs() u64 {
     var ts: linux.timespec = undefined;
     _ = linux.clock_gettime(.MONOTONIC, &ts);
     return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
+}
+
+fn buttonBit(button: input_map.FaceButton) u32 {
+    const id: u16 = switch (button) {
+        .a => libretro.RETRO_DEVICE_ID_JOYPAD_A,
+        .b => libretro.RETRO_DEVICE_ID_JOYPAD_B,
+        .x => libretro.RETRO_DEVICE_ID_JOYPAD_X,
+        .y => libretro.RETRO_DEVICE_ID_JOYPAD_Y,
+    };
+    return @as(u32, 1) << @as(u5, @intCast(id));
 }
 
 /// Applies theme colors to settings card.
@@ -161,8 +172,8 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
         const down_bit: u32 = @as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN));
         const left_bit: u32 = @as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT));
         const right_bit: u32 = @as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT));
-        const a_bit: u32 = @as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_A));
-        const b_bit: u32 = @as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_B));
+        const apply_bit = buttonBit(input_map.buttonForAction(params.button_layout, .confirm));
+        const cancel_bit = buttonBit(input_map.buttonForAction(params.button_layout, .back));
         const direction: ?osd.SettingsInput = if (pressed & up_bit != 0)
             .up
         else if (pressed & down_bit != 0)
@@ -196,7 +207,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
                 osd.settings_card_tile_ready = false;
             }
         }
-        if (pressed & a_bit != 0) {
+        if (pressed & apply_bit != 0) {
             settings.writeSectionSetting(params.io, allocator, system_tag, "scale_mode", osd.scaleModeToString(scale_mode), log.info);
             var index_buf: [4]u8 = undefined;
             const index_text = std.fmt.bufPrint(&index_buf, "{}", .{overlay_index}) catch "0";
@@ -204,7 +215,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
             settings.writeSectionSetting(params.io, allocator, system_tag, "display_effect", display_effect_mod.toString(display_effect), log.info);
             osd.startDismissal(now);
         }
-        if (pressed & b_bit != 0) {
+        if (pressed & cancel_bit != 0) {
             const saved_scale = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "scale_mode");
             defer if (saved_scale) |value| allocator.free(value);
             scale_mode = if (saved_scale) |value| osd.scaleModeFromString(value) else params.scale_mode;
