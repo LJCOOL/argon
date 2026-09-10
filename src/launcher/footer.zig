@@ -93,8 +93,8 @@ fn footerVisualBounds(pixels: []const z2d.pixel.ARGB, color: z2d.pixel.ARGB, cen
     var bounds: ?FooterVisualBounds = null;
     for (pixels, 0..) |pixel, i| {
         if (!std.meta.eql(pixel, color)) continue;
-        const logical_x = i % 752;
-        if (logical_x < center_x - 20 or logical_x > center_x + 20) continue;
+        const visual_x = 751 - (i % 752);
+        if (visual_x < center_x - 20 or visual_x > center_x + 20) continue;
         const logical_y = i / 752;
         const visual_y = 559 - logical_y;
         if (bounds) |*current| {
@@ -115,6 +115,8 @@ test "footer transition shifts controls down in visual space" {
     var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 752, .height = 560 } };
     var ctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer ctx.deinit();
+    ctx.translate(752.0, 560.0);
+    ctx.rotate(std.math.pi);
     const packed_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels));
     const hints = getFooterHints(.console_list, true);
     const atl = atlas.getAtlas(.regular, FONT_SIZE);
@@ -131,11 +133,11 @@ test "footer transition shifts controls down in visual space" {
     const zero_bounds = footerVisualBounds(&pixels, ui.argbFromU32(theme.foreground), secondary_center_x) orelse return error.ExpectedFooterControls;
 
     @memset(&pixels, ui.argbFromU32(theme.background));
-    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true, .nintendo, 20.0);
+    try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true, .nintendo, 8.0);
     const displaced_bounds = footerVisualBounds(&pixels, ui.argbFromU32(theme.foreground), secondary_center_x) orelse return error.ExpectedFooterControls;
 
-    try std.testing.expectEqual(zero_bounds.min_y + 20, displaced_bounds.min_y);
-    try std.testing.expectEqual(zero_bounds.max_y + 20, displaced_bounds.max_y);
+    try std.testing.expectEqual(zero_bounds.min_y + 8, displaced_bounds.min_y);
+    try std.testing.expectEqual(zero_bounds.max_y + 8, displaced_bounds.max_y);
 }
 
 /// Identifies the screen whose controls are shown.
@@ -218,7 +220,7 @@ pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: S
     const atl = atlas.getAtlas(.regular, FONT_SIZE);
 
     // Convert framebuffer dimensions into footer coordinates.
-    const footer_y: f64 = @as(f64, @floatFromInt(device.config.screen_height - FOOTER_HEIGHT)) - footer_y_offset;
+    const footer_y: f64 = @as(f64, @floatFromInt(device.config.screen_height - FOOTER_HEIGHT)) + footer_y_offset;
     const screen_width_f: f64 = @as(f64, @floatFromInt(device.config.screen_width));
 
     const hints = getFooterHints(screen, recents_exist);

@@ -45,7 +45,7 @@ pub fn render(ctx: *Ctx, payload: *ConsoleListState) !void {
             const bar_y: u32 = frame_mod.selectionBarY(y, f.line_height);
             const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X - list_x, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
 
         const atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
@@ -56,7 +56,7 @@ pub fn render(ctx: *Ctx, payload: *ConsoleListState) !void {
         } else 0.0;
 
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        atlas.drawText(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset - list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg);
+        atlas.drawText(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg);
     }
 }
 
@@ -66,5 +66,5 @@ pub fn renderConsoleListBreadcrumb(ctx: *Ctx, payload: *ConsoleListState) !void 
     const f = &frame_mod.frame;
     var bread_buf: [64]u8 = undefined;
     const bread_text = std.fmt.bufPrint(&bread_buf, "{s} - LIBRARY", .{device.config.device_display_name}) catch "MINI FLIP - LIBRARY";
-    atlas.drawText(atlas.getAtlas(.bold, 36.0), f.pixels, f.screen_width, bread_text, @floatCast(footer.MARGIN_R), @floatCast(4.0 - f.transition.header_y), ctx.theme.foreground);
+    atlas.drawText(atlas.getAtlas(.bold, 36.0), f.pixels, f.screen_width, bread_text, @floatCast(footer.MARGIN_R), @floatCast(4.0 + f.transition.header_y), ctx.theme.foreground);
 }

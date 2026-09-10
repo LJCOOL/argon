@@ -74,6 +74,8 @@ test "save browser render draws valid coverflow cards during fast mode" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
+    zctx.translate(752.0, 560.0);
+    zctx.rotate(std.math.pi);
 
     var cache = screenshot_cache_mod.ScreenshotCache.init(allocator);
     defer cache.deinit();
@@ -127,12 +129,12 @@ test "save browser render draws valid coverflow cards during fast mode" {
 
     try std.testing.expect(surface.image_surface_argb.buf[200 * 752 + 100].r != 0);
 
-    frame_mod.frame.transition = .{ .media_x = 40.0 };
+    frame_mod.frame.transition = .{ .media_x = 8.0 };
     @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
     try render(&ctx, &ctx.screen.save_browser);
     const displaced_bounds = screenshotCardBounds(surface.image_surface_argb.buf) orelse return error.ExpectedScreenshotCard;
-    try std.testing.expectEqual(zero_bounds.min_x + 40, displaced_bounds.min_x);
-    try std.testing.expectEqual(zero_bounds.max_x + 40, displaced_bounds.max_x);
+    try std.testing.expectEqual(@as(i32, @intCast(zero_bounds.min_x)) - 8, @as(i32, @intCast(displaced_bounds.min_x)));
+    try std.testing.expectEqual(@as(i32, @intCast(zero_bounds.max_x)) - 8, @as(i32, @intCast(displaced_bounds.max_x)));
 
     frame_mod.frame.transition = .{};
     frame_mod.frame.fast_mode = false;
@@ -212,7 +214,7 @@ pub fn render(ctx: *Ctx, payload: *SaveBrowserState) !void {
         if (sb_is_sel) {
             const bar_y: u32 = frame_mod.selectionBarY(sb_y, f.line_height);
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X - list_x, @floatFromInt(bar_y), LEFT_PANEL_W, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, @floatFromInt(bar_y), LEFT_PANEL_W, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
 
         const sb_fg = if (sb_is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
@@ -220,11 +222,11 @@ pub fn render(ctx: *Ctx, payload: *SaveBrowserState) !void {
 
         var sb_label_buf: [16]u8 = undefined;
         const sb_label = slotLabel(sb_entry, &sb_label_buf);
-        atlas.drawText(sb_atl, f.pixels, f.screen_width, sb_label, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - list_x), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg);
+        atlas.drawText(sb_atl, f.pixels, f.screen_width, sb_label, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg);
 
         const sb_status = if (sb_entry.is_occupied) "Save" else "Empty";
         const status_w = atlas.measureText(sb_atl, sb_status);
-        atlas.drawText(sb_atl, f.pixels, f.screen_width, sb_status, @floatCast(LEFT_PANEL_W - status_w - frame_mod.BAR_MARGIN_X - frame_mod.BAR_RADIUS - list_x), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg);
+        atlas.drawText(sb_atl, f.pixels, f.screen_width, sb_status, @floatCast(LEFT_PANEL_W - status_w - frame_mod.BAR_MARGIN_X - frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg);
     }
 
     if (f.ss_snap_valid and (f.fast_mode or f.ss_snapshot_identity.eql(f.ss_identity))) {
@@ -237,5 +239,5 @@ pub fn renderSaveBrowserBreadcrumb(ctx: *Ctx, payload: *SaveBrowserState) !void 
     _ = payload;
     const f = &frame_mod.frame;
     const bread_atl = atlas.getAtlas(.bold, 36.0);
-    atlas.drawText(bread_atl, f.pixels, f.screen_width, "SAVE STATES", @floatCast(footer.MARGIN_R), @floatCast(4.0 - f.transition.header_y), ctx.theme.foreground);
+    atlas.drawText(bread_atl, f.pixels, f.screen_width, "SAVE STATES", @floatCast(footer.MARGIN_R), @floatCast(4.0 + f.transition.header_y), ctx.theme.foreground);
 }

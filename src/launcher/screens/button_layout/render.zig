@@ -40,11 +40,11 @@ pub fn render(ctx: *Ctx, payload: *ButtonLayoutState) !void {
             const bar_y: u32 = frame_mod.selectionBarY(y, f.line_height);
             const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X - list_x, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
         const fg = if (selected) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         const text_atlas = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
-        atlas.drawText(text_atlas, f.pixels, f.screen_width, screen_mod.button_layout_options[idx], @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg);
+        atlas.drawText(text_atlas, f.pixels, f.screen_width, screen_mod.button_layout_options[idx], @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg);
     }
 }
 
@@ -53,5 +53,5 @@ pub fn renderButtonLayoutBreadcrumb(ctx: *Ctx, payload: *ButtonLayoutState) !voi
     _ = payload;
     const f = &frame_mod.frame;
     const bread_atl = atlas.getAtlas(.bold, 36.0);
-    atlas.drawText(bread_atl, f.pixels, f.screen_width, "BUTTON LAYOUT", @floatCast(footer.MARGIN_R), @floatCast(4.0 - f.transition.header_y), ctx.theme.foreground);
+    atlas.drawText(bread_atl, f.pixels, f.screen_width, "BUTTON LAYOUT", @floatCast(footer.MARGIN_R), @floatCast(4.0 + f.transition.header_y), ctx.theme.foreground);
 }

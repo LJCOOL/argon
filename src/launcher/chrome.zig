@@ -62,7 +62,7 @@ pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_
 
     const screen_width_f: f64 = @as(f64, @floatFromInt(device.config.screen_width));
     const icon_right: f64 = screen_width_f - footer.MARGIN_R;
-    const icon_top: f64 = 8.0 - header_y_offset;
+    const icon_top: f64 = 8.0 + header_y_offset;
     const body_w: f64 = 56.0;
     const body_h: f64 = 32.0;
     const body_r: f64 = 4.0;

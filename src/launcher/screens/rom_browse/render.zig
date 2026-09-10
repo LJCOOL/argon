@@ -59,6 +59,8 @@ test "rom browser list transition shifts selected row left in visual space" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
+    zctx.translate(752.0, 560.0);
+    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{.{
         .display_name = @constCast("Transition Game"),
@@ -104,14 +106,15 @@ test "rom browser list transition shifts selected row left in visual space" {
     frame_mod.frame.fast_mode = false;
 
     var bounds: [2]RowBounds = undefined;
-    for ([_]f64{ 0.0, -40.0 }, 0..) |list_x, i| {
+    for ([_]f64{ 0.0, -4.0 }, 0..) |list_x, i| {
         @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
         frame_mod.frame.transition = .{ .list_x = list_x };
         try render(&ctx, &ctx.screen.rom_browse);
         bounds[i] = selectedRowBounds(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.accent)) orelse return error.ExpectedSelectedRow;
     }
 
-    try std.testing.expectEqual(bounds[0].max_x - 40, bounds[1].max_x);
+    try std.testing.expectEqual(bounds[0].min_x - 4, bounds[1].min_x);
+    try std.testing.expectEqual(bounds[0].max_x - 4, bounds[1].max_x);
 }
 
 test "rom browser renders title placeholders after missing artwork is confirmed" {
@@ -724,7 +727,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         if (is_sel) {
             const bar_y: u32 = frame_mod.selectionBarY(y, f.line_height);
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X - list_x, @floatFromInt(bar_y), PANEL_W - frame_mod.BAR_MARGIN_X, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, @floatFromInt(bar_y), PANEL_W - frame_mod.BAR_MARGIN_X, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
 
         const atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
@@ -734,7 +737,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         } else 0.0;
 
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        atlas.drawText(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset - list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg);
+        atlas.drawText(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg);
     }
 
     if (ctx.show_art) {
@@ -799,5 +802,5 @@ pub fn renderRomBrowseBreadcrumb(ctx: *Ctx, payload: *RomBrowseState) !void {
         std.fmt.bufPrint(&bread_buf, "{s} - {s}", .{ device.config.device_display_name, state.roms[state.selected].system.tag }) catch "MINI FLIP"
     else
         std.fmt.bufPrint(&bread_buf, "{s}", .{device.config.device_display_name}) catch "MINI FLIP";
-    atlas.drawText(atlas.getAtlas(.bold, 36.0), f.pixels, f.screen_width, bread_text_gl, @floatCast(footer.MARGIN_R), @floatCast(4.0 - f.transition.header_y), ctx.theme.foreground);
+    atlas.drawText(atlas.getAtlas(.bold, 36.0), f.pixels, f.screen_width, bread_text_gl, @floatCast(footer.MARGIN_R), @floatCast(4.0 + f.transition.header_y), ctx.theme.foreground);
 }

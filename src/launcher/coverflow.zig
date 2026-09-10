@@ -110,7 +110,7 @@ pub fn renderVerticalCoverPanel(
     const offset: f32 = current_pos - @as(f32, @floatFromInt(sel));
     const pixel_offset_y: i32 = @intFromFloat(offset * @as(f32, @floatFromInt(VERT_CARD_STEP)));
 
-    const dest_x: i32 = @intFromFloat(@as(f64, @floatFromInt(VERT_PANEL_X + @as(i32, @intCast((VERT_PANEL_W - VERT_CARD_W) / 2)))) - media_x);
+    const dest_x: i32 = @intFromFloat(@as(f64, @floatFromInt(VERT_PANEL_X + @as(i32, @intCast((VERT_PANEL_W - VERT_CARD_W) / 2)))) + media_x);
 
     if (sel > 0) {
         const above_idx = sel - 1;
@@ -173,7 +173,7 @@ pub fn renderSaveBrowserCoverflow(
     const offset: f32 = current_pos - @as(f32, @floatFromInt(sel));
     const pixel_offset_y: i32 = @intFromFloat(offset * @as(f32, @floatFromInt(SS_CARD_STEP)));
 
-    const dest_x: i32 = @intFromFloat(@as(f64, @floatFromInt(SS_PANEL_X + @as(i32, @intCast((SS_PANEL_W - SS_CARD_W) / 2)))) - media_x);
+    const dest_x: i32 = @intFromFloat(@as(f64, @floatFromInt(SS_PANEL_X + @as(i32, @intCast((SS_PANEL_W - SS_CARD_W) / 2)))) + media_x);
 
     if (sel > 0) {
         const dest_y = SS_ABOVE_Y - pixel_offset_y;

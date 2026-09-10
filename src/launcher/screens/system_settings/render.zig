@@ -43,14 +43,14 @@ pub fn render(ctx: *Ctx, payload: *SystemSettingsState) !void {
             const bar_y: u32 = frame_mod.selectionBarY(ss_y, f.line_height);
             const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X - list_x, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
 
         const ss_fg = if (ss_is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         const ss_atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
         var ss_label_buf: [128]u8 = undefined;
         const ss_label = std.fmt.bufPrint(&ss_label_buf, "{s}", .{ss_entry.name}) catch ss_entry.name;
-        atlas.drawText(ss_atl, f.pixels, f.screen_width, ss_label, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - list_x), @floatCast(@as(f64, @floatFromInt(ss_y)) + frame_mod.FONT_ASCENT_OFFSET), ss_fg);
+        atlas.drawText(ss_atl, f.pixels, f.screen_width, ss_label, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(ss_y)) + frame_mod.FONT_ASCENT_OFFSET), ss_fg);
     }
 }
 
@@ -59,5 +59,5 @@ pub fn renderSystemSettingsBreadcrumb(ctx: *Ctx, payload: *SystemSettingsState) 
     _ = payload;
     const f = &frame_mod.frame;
     const bread_atl = atlas.getAtlas(.bold, 36.0);
-    atlas.drawText(bread_atl, f.pixels, f.screen_width, "SYSTEM SETTINGS", @floatCast(footer.MARGIN_R), @floatCast(4.0 - f.transition.header_y), ctx.theme.foreground);
+    atlas.drawText(bread_atl, f.pixels, f.screen_width, "SYSTEM SETTINGS", @floatCast(footer.MARGIN_R), @floatCast(4.0 + f.transition.header_y), ctx.theme.foreground);
 }
