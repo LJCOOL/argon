@@ -465,25 +465,6 @@ pub fn build(b: *std.Build) void {
     const run_toml_tests = b.addRunArtifact(toml_tests);
     test_step.dependOn(&run_toml_tests.step);
 
-    const host_input_map_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/input_map.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "device", .module = test_dev_mod },
-            .{ .name = "input", .module = b.createModule(.{
-                .root_source_file = b.path("src/launcher/input.zig"),
-                .target = b.graph.host,
-                .optimize = optimize,
-            }) },
-            .{ .name = "platform", .module = platform_mod },
-        },
-    });
-    const input_map_tests = b.addTest(.{ .root_module = host_input_map_mod });
-    const run_input_map_tests = b.addRunArtifact(input_map_tests);
-    const input_map_tests_step = b.step("input-map-tests", "Run button layout mapping tests");
-    input_map_tests_step.dependOn(&run_input_map_tests.step);
-
     const display_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/launcher/display.zig"),
@@ -925,6 +906,21 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const host_input_map_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/input_map.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "input", .module = host_input_mod },
+            .{ .name = "platform", .module = platform_mod },
+        },
+    });
+    const input_map_tests = b.addTest(.{ .root_module = host_input_map_mod });
+    const run_input_map_tests = b.addRunArtifact(input_map_tests);
+    const input_map_tests_step = b.step("input-map-tests", "Run button layout mapping tests");
+    input_map_tests_step.dependOn(&run_input_map_tests.step);
+
     const host_art_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/art.zig"),
         .target = b.graph.host,
@@ -1058,6 +1054,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "log", .module = test_log_mod },
                 .{ .name = "recents", .module = host_recents_mod },
                 .{ .name = "platform", .module = platform_mod },
+                .{ .name = "input_map", .module = host_input_map_mod },
             },
         }),
     });
@@ -1100,6 +1097,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "platform", .module = platform_mod },
                 .{ .name = "log", .module = test_log_mod },
                 .{ .name = "recents", .module = host_recents_mod },
+                .{ .name = "input_map", .module = host_input_map_mod },
             },
         }),
     });
@@ -1249,6 +1247,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "platform", .module = platform_mod },
             .{ .name = "log", .module = test_log_mod },
             .{ .name = "recents", .module = host_recents_mod },
+            .{ .name = "input_map", .module = host_input_map_mod },
         },
     });
 
@@ -1397,15 +1396,28 @@ pub fn build(b: *std.Build) void {
             .imports = renderer_test_imports,
         }),
     });
+    const button_layout_renderer_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/screens/button_layout/render.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = renderer_test_imports,
+        }),
+    });
     const run_rom_renderer_tests = b.addRunArtifact(rom_renderer_tests);
     const run_save_renderer_tests = b.addRunArtifact(save_renderer_tests);
+    const run_button_layout_renderer_tests = b.addRunArtifact(button_layout_renderer_tests);
     run_rom_renderer_tests.step.name = "run rom_renderer_tests";
     run_save_renderer_tests.step.name = "run save_renderer_tests";
+    run_button_layout_renderer_tests.step.name = "run button_layout_renderer_tests";
     test_step.dependOn(&run_rom_renderer_tests.step);
     test_step.dependOn(&run_save_renderer_tests.step);
+    test_step.dependOn(&run_button_layout_renderer_tests.step);
     const run_renderer_tests_tls = b.step("run-renderer_tests", "Run launcher renderer host tests");
     run_renderer_tests_tls.dependOn(&run_rom_renderer_tests.step);
     run_renderer_tests_tls.dependOn(&run_save_renderer_tests.step);
+    run_renderer_tests_tls.dependOn(&run_button_layout_renderer_tests.step);
 
     const run_msg = b.addSystemCommand(&.{ "sh", "-c", "echo 'argon is an ARM binary and cannot run on the host. Build with: zig build -Doptimize=ReleaseFast, then copy zig-out/bin/argon to the device (e.g. /mnt/SDCARD/argon) and launch it there.'; exit 1" });
     const run_step = b.step("run", "Explain how to copy the build to the device (cannot run on host)");
@@ -1588,6 +1600,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "log", .module = log_mod },
             .{ .name = "recents", .module = recents_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
+            .{ .name = "input_map", .module = input_map_mod },
         },
     });
     exe.root_module.addImport("game_launch", game_launch_mod);
@@ -1618,6 +1631,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "log", .module = log_mod },
             .{ .name = "recents", .module = recents_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
+            .{ .name = "input_map", .module = input_map_mod },
         },
     });
     exe.root_module.addImport("input_dispatch", dispatch_mod);

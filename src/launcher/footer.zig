@@ -146,6 +146,7 @@ pub const ScreenKind = enum {
 
     system_settings,
     theme_browser,
+    button_layout,
     save_browser,
 };
 
@@ -196,6 +197,10 @@ pub fn getFooterHints(screen: ScreenKind, recents_exist: bool) []const ButtonHin
         },
         .theme_browser => return &.{
             .{ .label = "A", .description = "Apply", .shape = .circle, .primary = true },
+            .{ .label = "B", .description = "Back", .shape = .circle },
+        },
+        .button_layout => return &.{
+            .{ .label = "A", .description = "Select", .shape = .circle, .primary = true },
             .{ .label = "B", .description = "Back", .shape = .circle },
         },
         .save_browser => return &.{

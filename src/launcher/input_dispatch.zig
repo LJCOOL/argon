@@ -11,6 +11,7 @@ const handler_rom_browse = @import("screens/rom_browse/handler.zig");
 const handler_system_settings = @import("screens/system_settings/handler.zig");
 const handler_theme_browser = @import("screens/theme_browser/handler.zig");
 const handler_save_browser = @import("screens/save_browser/handler.zig");
+const handler_button_layout = @import("screens/button_layout/handler.zig");
 
 /// Mutable launcher state shared with input handlers.
 pub const Ctx = ctx_mod.Ctx;
@@ -43,6 +44,7 @@ pub fn dispatch(ctx: *Ctx, event: input_mod.InputEvent) ?Intent {
         .rom_browse => |*s| handler_rom_browse.handle(ctx, s, event),
         .system_settings => |*s| handler_system_settings.handle(ctx, s, event),
         .theme_browser => |*s| handler_theme_browser.handle(ctx, s, event),
+        .button_layout => |*s| handler_button_layout.handle(ctx, s, event),
         .save_browser => |*s| handler_save_browser.handle(ctx, s, event),
     };
 }
@@ -56,6 +58,7 @@ const screen_mod = @import("screen");
 const screenshot = @import("screenshot");
 const toml = @import("platform");
 const osd = @import("osd");
+const input_map = @import("input_map");
 
 const test_runner = @import("runner");
 
@@ -74,6 +77,41 @@ fn testCtx(systems: []const argon_mod.System) Ctx {
         .brt_osd_last_read = 0,
         .screen = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } },
     });
+}
+
+test "button layout settings screen previews, applies, and cancels layouts" {
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_SELECT)));
+    try testing.expect(ctx.screen == .system_settings);
+
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
+    try testing.expectEqual(@as(usize, 1), ctx.screen.system_settings.selected);
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    try testing.expect(ctx.screen == .button_layout);
+    try testing.expectEqual(@as(usize, 0), ctx.screen.button_layout.selected);
+    try testing.expectEqual(input_map.ButtonLayout.nintendo, ctx.button_layout);
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    try testing.expectEqual(@as(usize, 1), ctx.screen.button_layout.selected);
+    try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.button_layout);
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
+    try testing.expectEqual(@as(usize, 0), ctx.screen.button_layout.selected);
+    try testing.expectEqual(input_map.ButtonLayout.nintendo, ctx.button_layout);
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.button_layout);
+
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    try testing.expect(ctx.screen == .button_layout);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.button_layout);
 }
 
 var gb_ext_backing = [_][]u8{@constCast(".gb")};
