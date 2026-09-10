@@ -1,0 +1,89 @@
+//! Maps physical face buttons to launcher actions.
+
+const std = @import("std");
+const device = @import("device");
+const input = @import("input");
+const platform = @import("platform");
+
+/// Selects the physical face-button convention.
+pub const ButtonLayout = enum {
+    nintendo,
+    playstation,
+};
+
+/// Names the launcher action represented by a face button.
+pub const Action = enum {
+    confirm,
+    back,
+    secondary,
+    auxiliary,
+};
+
+/// Converts a setting value, defaulting unknown values to Nintendo.
+pub fn fromString(value: []const u8) ButtonLayout {
+    return if (std.mem.eql(u8, value, "playstation")) .playstation else .nintendo;
+}
+
+/// Returns the configuration spelling for a button layout.
+pub fn toString(layout: ButtonLayout) []const u8 {
+    return switch (layout) {
+        .nintendo => "nintendo",
+        .playstation => "playstation",
+    };
+}
+
+/// Parses the optional button layout setting from configuration content.
+pub fn parseSetting(content: []const u8) ButtonLayout {
+    return fromString(platform.parseStringSetting(content, "button_layout") orelse "nintendo");
+}
+
+/// Normalizes a physical event to the launcher’s Nintendo face-button convention.
+pub fn normalizeEvent(layout: ButtonLayout, event_value: input.InputEvent) input.InputEvent {
+    if (layout == .nintendo or event_value.type != input.EV_KEY) return event_value;
+    var result = event_value;
+    result.code = switch (event_value.code) {
+        device.config.KEY_A => device.config.KEY_B,
+        device.config.KEY_B => device.config.KEY_A,
+        device.config.KEY_X => device.config.KEY_Y,
+        device.config.KEY_Y => device.config.KEY_X,
+        else => event_value.code,
+    };
+    return result;
+}
+
+/// Returns the visible face-button label for a launcher action.
+pub fn label(layout: ButtonLayout, action: Action) []const u8 {
+    return switch (layout) {
+        .nintendo => switch (action) {
+            .confirm => "A",
+            .back => "B",
+            .secondary => "Y",
+            .auxiliary => "X",
+        },
+        .playstation => switch (action) {
+            .confirm => "×",
+            .back => "○",
+            .secondary => "△",
+            .auxiliary => "□",
+        },
+    };
+}
+
+test "playstation normalizes physical face buttons to launcher actions" {
+    try std.testing.expectEqual(device.config.KEY_B, normalizeEvent(.playstation, event(device.config.KEY_A, 1)).code);
+    try std.testing.expectEqual(device.config.KEY_A, normalizeEvent(.playstation, event(device.config.KEY_B, 1)).code);
+    try std.testing.expectEqual(device.config.KEY_Y, normalizeEvent(.playstation, event(device.config.KEY_X, 1)).code);
+    try std.testing.expectEqual(device.config.KEY_X, normalizeEvent(.playstation, event(device.config.KEY_Y, 1)).code);
+    try std.testing.expectEqual(device.config.KEY_B, normalizeEvent(.playstation, event(device.config.KEY_A, 0)).code);
+    try std.testing.expectEqual(device.config.KEY_B, normalizeEvent(.playstation, event(device.config.KEY_A, 2)).code);
+}
+
+test "nintendo preserves every event code and value" {
+    const source = event(device.config.KEY_X, 2);
+    try std.testing.expectEqual(source.code, normalizeEvent(.nintendo, source).code);
+    try std.testing.expectEqual(source.value, normalizeEvent(.nintendo, source).value);
+}
+
+fn event(code: u16, value: i32) input.InputEvent {
+    return .{ .time_sec = 0, .time_usec = 0, .type = input.EV_KEY, .code = code, .value = value };
+}

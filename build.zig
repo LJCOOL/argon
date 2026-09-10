@@ -272,6 +272,22 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("input", input_mod);
 
+    const test_dev_mod = b.createModule(.{
+        .root_source_file = b.path("src/devices/test_device.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    const input_map_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/input_map.zig"),
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "input", .module = input_mod },
+            .{ .name = "platform", .module = platform_mod },
+        },
+    });
+    exe.root_module.addImport("input_map", input_map_mod);
+
     const launcher_transition_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/transition.zig"),
         .target = target,
@@ -449,6 +465,25 @@ pub fn build(b: *std.Build) void {
     const run_toml_tests = b.addRunArtifact(toml_tests);
     test_step.dependOn(&run_toml_tests.step);
 
+    const host_input_map_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/input_map.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "input", .module = b.createModule(.{
+                .root_source_file = b.path("src/launcher/input.zig"),
+                .target = b.graph.host,
+                .optimize = optimize,
+            }) },
+            .{ .name = "platform", .module = platform_mod },
+        },
+    });
+    const input_map_tests = b.addTest(.{ .root_module = host_input_map_mod });
+    const run_input_map_tests = b.addRunArtifact(input_map_tests);
+    const input_map_tests_step = b.step("input-map-tests", "Run button layout mapping tests");
+    input_map_tests_step.dependOn(&run_input_map_tests.step);
+
     const display_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/launcher/display.zig"),
@@ -459,11 +494,6 @@ pub fn build(b: *std.Build) void {
     const run_display_tests = b.addRunArtifact(display_tests);
     test_step.dependOn(&run_display_tests.step);
 
-    const test_dev_mod = b.createModule(.{
-        .root_source_file = b.path("src/devices/test_device.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-    });
     test_dev_mod.addImport("build_options", build_options.createModule());
 
     const test_backend_mod = b.createModule(.{

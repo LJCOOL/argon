@@ -9,6 +9,8 @@ pub const parseTheme = _toml.parseTheme;
 pub const parseThemesArray = _toml.parseThemesArray;
 /// Re-exports launcher settings parsing.
 pub const parseSettings = _toml.parseSettings;
+/// Re-exports generic top-level string parsing.
+pub const parseStringSetting = _toml.parseStringSetting;
 /// Re-exports top-level boolean parsing.
 pub const parseBoolSetting = _toml.parseBoolSetting;
 /// Re-exports section boolean parsing.
