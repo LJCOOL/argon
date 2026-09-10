@@ -388,6 +388,19 @@ pub fn build(b: *std.Build) void {
     const zip_tests_step = b.step("zip-tests", "Run streaming updater ZIP tests");
     zip_tests_step.dependOn(&run_zip_tests.step);
 
+    const manifest_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/manifest.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    manifest_tests.root_module.addImport("device", test_dev_mod);
+    const run_manifest_tests = b.addRunArtifact(manifest_tests);
+    test_step.dependOn(&run_manifest_tests.step);
+    const manifest_tests_step = b.step("manifest-tests", "Run updater manifest validation tests");
+    manifest_tests_step.dependOn(&run_manifest_tests.step);
+
     const host_display_effect_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/display_effect.zig"),
         .target = b.graph.host,

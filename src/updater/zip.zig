@@ -35,6 +35,8 @@ pub const CompressionMethod = enum(u16) {
 
 /// Describes one validated regular file in an archive.
 pub const Entry = struct {
+    /// Stores the Unix permission bits advertised by the archive.
+    mode: u32,
     name: []const u8,
     compression: CompressionMethod,
     crc32: u32,
@@ -146,6 +148,7 @@ pub const Archive = struct {
             }
 
             entries.append(allocator, .{
+                .mode = @as(u32, @truncate(external_attributes >> 16)) & 0x0fff,
                 .name = name,
                 .compression = compression,
                 .crc32 = crc32,
@@ -175,7 +178,7 @@ pub const Archive = struct {
     }
 
     /// Streams one entry into a caller-owned writer while checking its CRC.
-    pub fn copyEntry(self: *Archive, io: std.Io, entry: Entry, writer: *std.Io.Writer) !void {
+    pub fn copyEntry(self: *const Archive, io: std.Io, entry: Entry, writer: *std.Io.Writer) !void {
         var local_header: [local_header_size]u8 = undefined;
         try readExact(self.file, io, &local_header, entry.local_header_offset);
         if (!std.mem.eql(u8, local_header[0..4], "PK\x03\x04")) return error.InvalidEntry;
@@ -324,7 +327,9 @@ fn validateName(name: []const u8, external_attributes: u32) !void {
     while (components.next()) |component| {
         if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return error.UnsafePath;
     }
-    if (!paths.isAllowedPayloadPath(payload_name)) return error.UnsafePath;
+    if (!std.mem.eql(u8, name, "manifest.toml") and !paths.isAllowedPayloadPath(payload_name)) {
+        return error.UnsafePath;
+    }
 }
 
 fn canonicalPayloadPath(name: []const u8) []const u8 {
