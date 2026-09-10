@@ -49,7 +49,9 @@ pub const Ctx = struct {
     theme: theme_mod.Theme,
     current_theme_name: ?[]const u8,
     saved_theme: theme_mod.Theme,
+    /// Stores the active launcher face-button layout.
     button_layout: input_map.ButtonLayout,
+    /// Stores the layout restored when preview selection is cancelled.
     saved_button_layout: input_map.ButtonLayout,
     show_art: bool,
     osd_last_read: u8,

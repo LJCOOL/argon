@@ -1720,6 +1720,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "widgets", .module = widgets_mod },
             .{ .name = "ui", .module = ui_mod },
+            .{ .name = "input_map", .module = input_map_mod },
         },
     });
     exe.root_module.addImport("footer", footer_mod);
