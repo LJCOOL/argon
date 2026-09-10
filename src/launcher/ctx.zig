@@ -14,6 +14,7 @@ const osd = @import("osd");
 const tmpfs = @import("tmpfs");
 const log = @import("log");
 const recents = @import("recents");
+const input_map = @import("input_map");
 
 const ReturnFrame = struct {
     screen: screen_mod.Screen,
@@ -48,6 +49,10 @@ pub const Ctx = struct {
     theme: theme_mod.Theme,
     current_theme_name: ?[]const u8,
     saved_theme: theme_mod.Theme,
+    /// Stores the active launcher face-button layout.
+    button_layout: input_map.ButtonLayout,
+    /// Stores the layout restored when preview selection is cancelled.
+    saved_button_layout: input_map.ButtonLayout,
     show_art: bool,
     osd_last_read: u8,
     brt_osd_last_read: u8,
@@ -73,6 +78,8 @@ pub const Ctx = struct {
         theme: theme_mod.Theme,
         current_theme_name: ?[]const u8,
         saved_theme: theme_mod.Theme,
+        /// Sets the initial face-button layout.
+        button_layout: input_map.ButtonLayout = .nintendo,
         show_art: bool,
         osd_last_read: u8,
         brt_osd_last_read: u8,
@@ -104,6 +111,8 @@ pub const Ctx = struct {
             .theme = boot.theme,
             .current_theme_name = boot.current_theme_name,
             .saved_theme = boot.saved_theme,
+            .button_layout = boot.button_layout,
+            .saved_button_layout = boot.button_layout,
             .show_art = boot.show_art,
             .osd_last_read = boot.osd_last_read,
             .brt_osd_last_read = boot.brt_osd_last_read,
@@ -526,6 +535,28 @@ test "Ctx init preserves the injected autosave state root" {
     defer ctx.deinit();
 
     try testing.expectEqualStrings("/tmp/autosaves", ctx.autosave_state_path);
+}
+
+test "Ctx init preserves the boot button layout and saved layout" {
+    var ctx = Ctx.init(.{
+        .allocator = testing.allocator,
+        .io = testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{},
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .show_art = true,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .button_layout = .playstation,
+        .screen = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } },
+    });
+    defer ctx.deinit();
+
+    try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.button_layout);
+    try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.saved_button_layout);
 }
 
 test "Ctx BootArgs defaults autosave validation to the device state root" {

@@ -2,7 +2,8 @@
 const std = @import("std");
 const z2d = @import("z2d");
 
-const GLYPH_COUNT = 191;
+const EXTRA_CODEPOINTS = [_]u32{ 0x25A1, 0x25B3, 0x25CB };
+const GLYPH_COUNT = 191 + EXTRA_CODEPOINTS.len;
 const FONT_SIZES = [_]u8{ 36, 32, 28 };
 const TEMP_SIZE = 256;
 const TEMP_PAD = 64;
@@ -125,6 +126,10 @@ fn generateAtlas(
     cp = 0xA0;
     while (cp <= 0xFF) : (cp += 1) {
         codepoints[idx] = cp;
+        idx += 1;
+    }
+    for (EXTRA_CODEPOINTS) |extra_codepoint| {
+        codepoints[idx] = extra_codepoint;
         idx += 1;
     }
     std.debug.assert(idx == GLYPH_COUNT);

@@ -6,6 +6,7 @@ const render_system_settings = @import("screens/system_settings/render.zig");
 const render_console_list = @import("screens/console_list/render.zig");
 const render_save_browser = @import("screens/save_browser/render.zig");
 const render_rom_browse = @import("screens/rom_browse/render.zig");
+const render_button_layout = @import("screens/button_layout/render.zig");
 const footer = @import("footer");
 const ctx_mod = @import("input_dispatch");
 const browse = @import("browse");
@@ -51,6 +52,7 @@ pub fn screenKind(ctx: *Ctx) footer.ScreenKind {
             .rom_browse,
         .system_settings => .system_settings,
         .theme_browser => .theme_browser,
+        .button_layout => .button_layout,
         .save_browser => .save_browser,
     };
 }
@@ -63,6 +65,10 @@ pub const renderThemeBrowserBreadcrumb = render_theme_browser.renderThemeBrowser
 pub const renderSystemSettings = render_system_settings.render;
 /// Renders the system-settings breadcrumb into the shared frame.
 pub const renderSystemSettingsBreadcrumb = render_system_settings.renderSystemSettingsBreadcrumb;
+/// Renders button-layout payload into the shared frame.
+pub const renderButtonLayout = render_button_layout.render;
+/// Renders the button-layout breadcrumb into the shared frame.
+pub const renderButtonLayoutBreadcrumb = render_button_layout.renderButtonLayoutBreadcrumb;
 /// Renders console-list payload into the shared frame.
 pub const renderConsoleList = render_console_list.render;
 /// Renders the console-list breadcrumb into the shared frame.

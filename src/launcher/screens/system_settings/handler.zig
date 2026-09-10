@@ -69,6 +69,12 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
                         .load_result = .loaded,
                     } } };
                 }
+            } else if (std.mem.eql(u8, screen_mod.system_settings_entries[payload.selected].name, "Button Layout")) {
+                ctx.saved_button_layout = ctx.button_layout;
+                return .{ .push = .{ .button_layout = .{
+                    .selected = if (ctx.button_layout == .playstation) 1 else 0,
+                    .scroll = 0,
+                } } };
             }
         },
         device.config.KEY_B => {

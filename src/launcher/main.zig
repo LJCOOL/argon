@@ -40,6 +40,7 @@ const art_worker = @import("art_worker");
 const autosave = @import("autosave");
 const transition = @import("launcher_transition");
 const pending_launch_mod = @import("pending_launch");
+const input_map = @import("input_map");
 
 const ScreenTag = @typeInfo(screen_mod.Screen).@"union".tag_type.?;
 
@@ -929,6 +930,7 @@ pub fn main(init: std.process.Init) !void {
     var saved_theme: toml.ThemeResult = .{};
     var current_theme_name: ?[]const u8 = null;
     var show_art: bool = true;
+    var button_layout = input_map.ButtonLayout.nintendo;
 
     {
         const settings_path = device.data_path ++ "/settings.toml";
@@ -961,6 +963,7 @@ pub fn main(init: std.process.Init) !void {
                 }
                 const show_art_val = toml.parseBoolSetting(settings_buf[0..n], "show_art");
                 show_art = show_art_val orelse true;
+                button_layout = input_map.parseSetting(settings_buf[0..n]);
             }
         }
     }
@@ -1023,6 +1026,7 @@ pub fn main(init: std.process.Init) !void {
         .theme = theme,
         .current_theme_name = current_theme_name,
         .saved_theme = saved_theme,
+        .button_layout = button_layout,
         .show_art = show_art,
         .osd_last_read = osd_last_read,
         .brt_osd_last_read = brt_osd_last_read,
@@ -1295,7 +1299,7 @@ pub fn main(init: std.process.Init) !void {
         }
 
         switch (ctx.screen) {
-            .console_list, .system_settings, .theme_browser => {},
+            .console_list, .system_settings, .theme_browser, .button_layout => {},
             .rom_browse => |state| {
                 if (state.roms.len > 0) {
                     const roms_ptr: usize = @intFromPtr(state.roms.ptr);
@@ -1494,6 +1498,7 @@ pub fn main(init: std.process.Init) !void {
             .console_list => |*st| try render_mod.renderConsoleList(&ctx, st),
             .rom_browse => |*st| try render_mod.renderRomBrowse(&ctx, st),
             .system_settings => |*st| try render_mod.renderSystemSettings(&ctx, st),
+            .button_layout => |*st| try render_mod.renderButtonLayout(&ctx, st),
             .theme_browser => |*st| try render_mod.renderThemeBrowser(&ctx, st),
             .save_browser => |*st| try render_mod.renderSaveBrowser(&ctx, st),
         }
@@ -1504,11 +1509,12 @@ pub fn main(init: std.process.Init) !void {
             .console_list => |*st| try render_mod.renderConsoleListBreadcrumb(&ctx, st),
             .rom_browse => |*st| try render_mod.renderRomBrowseBreadcrumb(&ctx, st),
             .system_settings => |*st| try render_mod.renderSystemSettingsBreadcrumb(&ctx, st),
+            .button_layout => |*st| try render_mod.renderButtonLayoutBreadcrumb(&ctx, st),
             .theme_browser => |*st| try render_mod.renderThemeBrowserBreadcrumb(&ctx, st),
             .save_browser => |*st| try render_mod.renderSaveBrowserBreadcrumb(&ctx, st),
         }
 
-        try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(&ctx), ctx.theme, ctx.recents_roms.len > 0, transition_offsets.footer_y);
+        try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(&ctx), ctx.theme, ctx.recents_roms.len > 0, ctx.button_layout, transition_offsets.footer_y);
 
         chrome.drawBanner(&ctx, pixels, screen_width);
 

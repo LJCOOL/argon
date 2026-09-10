@@ -335,6 +335,27 @@ pub fn parseSettings(content: []const u8) ?[]const u8 {
     return null;
 }
 
+/// Returns a borrowed top-level string setting, or null when absent or empty.
+pub fn parseStringSetting(content: []const u8, key: []const u8) ?[]const u8 {
+    var inside_section = false;
+    var lines = std.mem.splitScalar(u8, content, '\n');
+    while (lines.next()) |raw_line| {
+        const line = std.mem.trim(u8, raw_line, " \t\r");
+        if (line.len == 0 or line[0] == '#') continue;
+        if (line[0] == '[') {
+            inside_section = true;
+            continue;
+        }
+        if (inside_section) continue;
+        const eq_idx = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const existing_key = std.mem.trim(u8, line[0..eq_idx], " \t");
+        if (!std.mem.eql(u8, existing_key, key)) continue;
+        const value = stripQuotes(std.mem.trim(u8, line[eq_idx + 1 ..], " \t"));
+        return if (value.len == 0) null else value;
+    }
+    return null;
+}
+
 fn stripQuotes(val: []const u8) []const u8 {
     const trimmed = std.mem.trim(u8, val, " \t\r");
     if (trimmed.len >= 2 and trimmed[0] == '"' and trimmed[trimmed.len - 1] == '"') {
@@ -662,6 +683,25 @@ test "parseTheme defaults" {
     try std.testing.expectEqual(@as(u32, 0xff12101a), result.background);
     try std.testing.expectEqual(@as(u32, 0xffc5a8ff), result.foreground);
     try expectThemeAccent(result, 0xffc5a8ff);
+}
+
+test "parseStringSetting reads a top-level string key" {
+    try std.testing.expectEqualStrings("playstation", parseStringSetting("button_layout = \"playstation\"", "button_layout").?);
+}
+
+test "parseStringSetting strips quotes and skips comments" {
+    const content = "# button_layout = \"nintendo\"\n\nbutton_layout = \"playstation\"";
+    try std.testing.expectEqualStrings("playstation", parseStringSetting(content, "button_layout").?);
+}
+
+test "parseStringSetting returns null for missing or empty keys" {
+    try std.testing.expect(parseStringSetting("theme = \"dark\"", "button_layout") == null);
+    try std.testing.expect(parseStringSetting("button_layout = \"\"", "button_layout") == null);
+}
+
+test "parseStringSetting ignores values inside sections" {
+    const content = "[settings]\nbutton_layout = \"playstation\"";
+    try std.testing.expect(parseStringSetting(content, "button_layout") == null);
 }
 
 fn expectThemeAccent(result: anytype, expected: u32) !void {
