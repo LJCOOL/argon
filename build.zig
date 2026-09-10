@@ -401,6 +401,18 @@ pub fn build(b: *std.Build) void {
     const manifest_tests_step = b.step("manifest-tests", "Run updater manifest validation tests");
     manifest_tests_step.dependOn(&run_manifest_tests.step);
 
+    const transaction_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/transaction.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_transaction_tests = b.addRunArtifact(transaction_tests);
+    test_step.dependOn(&run_transaction_tests.step);
+    const transaction_tests_step = b.step("transaction-tests", "Run transactional updater tests");
+    transaction_tests_step.dependOn(&run_transaction_tests.step);
+
     const host_display_effect_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/display_effect.zig"),
         .target = b.graph.host,
