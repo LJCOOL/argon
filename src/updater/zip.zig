@@ -16,6 +16,8 @@ pub const Error = error{
     MultiDiskArchive,
     EncryptedEntry,
     DataDescriptor,
+    UnsupportedFlags,
+    UnsupportedVersion,
     UnsupportedCompression,
     DuplicateEntry,
     UnsafePath,
@@ -94,7 +96,6 @@ pub const Archive = struct {
             try readExact(file, io, &header, cursor);
             if (!std.mem.eql(u8, header[0..4], "PK\x01\x02")) return error.InvalidEntry;
 
-            const version_made_by = readU16(header[4..6]);
             const version_needed = readU16(header[6..8]);
             const flags = readU16(header[8..10]);
             const method_value = readU16(header[10..12]);
@@ -111,8 +112,10 @@ pub const Archive = struct {
             const local_header_offset = readU32(header[42..46]);
 
             if (disk_number != 0) return error.MultiDiskArchive;
-            if ((flags & 0x0001) != 0) return error.EncryptedEntry;
+            if ((flags & 0x0041) != 0) return error.EncryptedEntry;
             if ((flags & 0x0008) != 0) return error.DataDescriptor;
+            if (version_needed < 10 or version_needed > 20) return error.UnsupportedVersion;
+            if ((flags & ~@as(u16, 0x0800)) != 0) return error.UnsupportedFlags;
             const compression: CompressionMethod = switch (method_value) {
                 0 => .stored,
                 8 => .deflate,
@@ -134,11 +137,12 @@ pub const Archive = struct {
             var name = try allocator.alloc(u8, name_length);
             errdefer allocator.free(name);
             try readExact(file, io, name, variable_start);
-            try validateName(name, external_attributes, version_made_by);
+            try validateName(name, external_attributes);
             try validateExtraFields(file, io, variable_start + name_length, extra_length);
 
+            const canonical_name = canonicalPayloadPath(name);
             for (entries.items) |existing| {
-                if (std.mem.eql(u8, existing.name, name)) return error.DuplicateEntry;
+                if (std.mem.eql(u8, canonicalPayloadPath(existing.name), canonical_name)) return error.DuplicateEntry;
             }
 
             entries.append(allocator, .{
@@ -177,6 +181,7 @@ pub const Archive = struct {
         if (!std.mem.eql(u8, local_header[0..4], "PK\x03\x04")) return error.InvalidEntry;
 
         const local_flags = readU16(local_header[6..8]);
+        const local_version_needed = readU16(local_header[4..6]);
         const local_method_value = readU16(local_header[8..10]);
         const local_crc32 = readU32(local_header[14..18]);
         const local_compressed_size = readU32(local_header[18..22]);
@@ -184,9 +189,12 @@ pub const Archive = struct {
         const local_name_length = readU16(local_header[26..28]);
         const local_extra_length = readU16(local_header[28..30]);
 
-        if ((local_flags & 0x0001) != 0) return error.EncryptedEntry;
+        if ((local_flags & 0x0041) != 0) return error.EncryptedEntry;
         if ((local_flags & 0x0008) != 0) return error.DataDescriptor;
-        if (local_flags != entry.flags or local_method_value != @intFromEnum(entry.compression)) {
+        if ((local_flags & ~@as(u16, 0x0800)) != 0) return error.UnsupportedFlags;
+        if (local_version_needed != entry.version_needed or local_flags != entry.flags or
+            local_method_value != @intFromEnum(entry.compression))
+        {
             return error.InvalidEntry;
         }
         if (local_crc32 != entry.crc32) return error.CrcMismatch;
@@ -232,7 +240,11 @@ pub const Archive = struct {
                     error.EndOfStream => {},
                     error.ReadFailed => return error.InvalidEntry,
                 };
-                if (limited.remaining != .nothing) return error.SizeMismatch;
+                if (limited.interface.bufferedLen() != 0 or limited.remaining != .nothing or
+                    input_reader.logicalPos() != data_end)
+                {
+                    return error.SizeMismatch;
+                }
             },
         }
 
@@ -301,15 +313,22 @@ fn readU32(bytes: []const u8) u32 {
     return std.mem.readInt(u32, bytes[0..4], .little);
 }
 
-fn validateName(name: []const u8, external_attributes: u32, version_made_by: u16) !void {
+fn validateName(name: []const u8, external_attributes: u32) !void {
     if (name.len == 0 or name[name.len - 1] == '/' or std.mem.indexOfScalar(u8, name, 0) != null) return error.SpecialEntry;
     const mode = @as(u16, @truncate(external_attributes >> 16));
     const file_type = mode & 0xf000;
     if ((external_attributes & 0x10) != 0 or (file_type != 0 and file_type != 0x8000)) return error.SpecialEntry;
 
-    const payload_name = if (std.mem.startsWith(u8, name, "payload/")) name[8..] else name;
+    const payload_name = canonicalPayloadPath(name);
+    var components = std.mem.splitScalar(u8, payload_name, '/');
+    while (components.next()) |component| {
+        if (std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return error.UnsafePath;
+    }
     if (!paths.isAllowedPayloadPath(payload_name)) return error.UnsafePath;
-    _ = version_made_by;
+}
+
+fn canonicalPayloadPath(name: []const u8) []const u8 {
+    return if (std.mem.startsWith(u8, name, "payload/")) name[8..] else name;
 }
 
 fn validateExtraFields(file: std.Io.File, io: std.Io, start: u64, length: u16) !void {
@@ -342,6 +361,12 @@ const FixtureKind = enum {
     bad_size,
     truncated_directory,
     special,
+    logical_duplicate,
+    dot_traversal,
+    deflate_trailing,
+    strong_encryption,
+    unsupported_flags,
+    unsupported_version,
 };
 
 const ZipFixture = struct {
@@ -388,6 +413,7 @@ const ZipFixture = struct {
         const name = switch (kind) {
             .absolute => "/.bin/argon",
             .traversal => "../.bin/argon",
+            .dot_traversal => "payload/.system/./theme.dat",
             .directory => "payload/.system/",
             .special => "payload/.system/special",
             else => "payload/.bin/argon",
@@ -420,23 +446,33 @@ fn appendArchive(archive: *std.ArrayList(u8), kind: FixtureKind, name: []const u
     defer central.deinit(std.testing.allocator);
 
     const entry_data = if (kind == .directory) "" else data;
-    const compression: CompressionMethod = if (kind == .deflate) .deflate else .stored;
-    const compressed_data = if (compression == .deflate) "\x2b\xc9\x48\xcd\x4d\x05\x00" else entry_data;
+    const compression: CompressionMethod = if (kind == .deflate or kind == .deflate_trailing) .deflate else .stored;
+    const compressed_data = if (compression == .deflate)
+        (if (kind == .deflate_trailing) "\x2b\xc9\x48\xcd\x4d\x05\x00\xaa" else "\x2b\xc9\x48\xcd\x4d\x05\x00")
+    else
+        entry_data;
     const crc32 = std.hash.Crc32.hash(entry_data);
     const central_crc32 = if (kind == .bad_crc) crc32 ^ 1 else crc32;
     const central_uncompressed_size = if (kind == .bad_size) entry_data.len + 1 else entry_data.len;
-    const flags: u16 = if (kind == .encrypted) 1 else 0;
+    const flags: u16 = switch (kind) {
+        .encrypted => 1,
+        .strong_encryption => 0x0040,
+        .unsupported_flags => 2,
+        else => 0,
+    };
+    const version_needed: u16 = if (kind == .unsupported_version) 21 else 20;
     const external_attributes: u32 = if (kind == .special) 0xa0000000 else 0;
 
     const local_offset = archive.items.len;
-    try appendLocal(archive, name, compressed_data, entry_data, compression, crc32, flags);
-    try appendCentral(&central, name, compressed_data.len, central_uncompressed_size, compression, central_crc32, flags, external_attributes, local_offset);
+    try appendLocal(archive, name, compressed_data, entry_data, compression, crc32, flags, version_needed);
+    try appendCentral(&central, name, compressed_data.len, central_uncompressed_size, compression, central_crc32, flags, external_attributes, local_offset, version_needed);
 
     var entry_count: u16 = 1;
-    if (kind == .duplicate) {
+    if (kind == .duplicate or kind == .logical_duplicate) {
         const duplicate_offset = archive.items.len;
-        try appendLocal(archive, name, compressed_data, entry_data, compression, crc32, flags);
-        try appendCentral(&central, name, compressed_data.len, entry_data.len, compression, crc32, flags, external_attributes, duplicate_offset);
+        const duplicate_name = if (kind == .logical_duplicate) name[8..] else name;
+        try appendLocal(archive, duplicate_name, compressed_data, entry_data, compression, crc32, flags, version_needed);
+        try appendCentral(&central, duplicate_name, compressed_data.len, entry_data.len, compression, crc32, flags, external_attributes, duplicate_offset, version_needed);
         entry_count = 2;
     }
 
@@ -454,10 +490,10 @@ fn appendArchive(archive: *std.ArrayList(u8), kind: FixtureKind, name: []const u
     }
 }
 
-fn appendLocal(archive: *std.ArrayList(u8), name: []const u8, compressed: []const u8, data: []const u8, compression: CompressionMethod, crc32: u32, flags: u16) !void {
+fn appendLocal(archive: *std.ArrayList(u8), name: []const u8, compressed: []const u8, data: []const u8, compression: CompressionMethod, crc32: u32, flags: u16, version_needed: u16) !void {
     var header: [local_header_size]u8 = @splat(0);
     @memcpy(header[0..4], "PK\x03\x04");
-    writeU16(header[4..6], 20);
+    writeU16(header[4..6], version_needed);
     writeU16(header[6..8], flags);
     writeU16(header[8..10], @intFromEnum(compression));
     writeU32(header[14..18], crc32);
@@ -469,11 +505,11 @@ fn appendLocal(archive: *std.ArrayList(u8), name: []const u8, compressed: []cons
     try archive.appendSlice(std.testing.allocator, compressed);
 }
 
-fn appendCentral(central: *std.ArrayList(u8), name: []const u8, compressed_size: usize, uncompressed_size: usize, compression: CompressionMethod, crc32: u32, flags: u16, external_attributes: u32, local_offset: usize) !void {
+fn appendCentral(central: *std.ArrayList(u8), name: []const u8, compressed_size: usize, uncompressed_size: usize, compression: CompressionMethod, crc32: u32, flags: u16, external_attributes: u32, local_offset: usize, version_needed: u16) !void {
     var header: [central_header_size]u8 = @splat(0);
     @memcpy(header[0..4], "PK\x01\x02");
     writeU16(header[4..6], 20);
-    writeU16(header[6..8], 20);
+    writeU16(header[6..8], version_needed);
     writeU16(header[8..10], flags);
     writeU16(header[10..12], @intFromEnum(compression));
     writeU32(header[16..20], crc32);
@@ -527,6 +563,24 @@ test "zip rejects duplicate absolute and traversal names" {
     try ZipFixture.expectReject(.traversal, error.UnsafePath);
     try ZipFixture.expectReject(.directory, error.SpecialEntry);
     try ZipFixture.expectReject(.special, error.SpecialEntry);
+}
+
+test "zip rejects logical duplicate payload aliases" {
+    try ZipFixture.expectReject(.logical_duplicate, error.DuplicateEntry);
+}
+
+test "zip rejects dot traversal components" {
+    try ZipFixture.expectReject(.dot_traversal, error.UnsafePath);
+}
+
+test "zip rejects deflate trailing compressed bytes" {
+    try ZipFixture.expectReject(.deflate_trailing, error.SizeMismatch);
+}
+
+test "zip rejects strong encryption unsupported flags and versions" {
+    try ZipFixture.expectReject(.strong_encryption, error.EncryptedEntry);
+    try ZipFixture.expectReject(.unsupported_flags, error.UnsupportedFlags);
+    try ZipFixture.expectReject(.unsupported_version, error.UnsupportedVersion);
 }
 
 test "zip rejects CRC and size mismatches" {
