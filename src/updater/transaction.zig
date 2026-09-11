@@ -149,18 +149,19 @@ pub const Engine = struct {
         try self.removeTreeIfExists(root, ".updates/rollback");
         try self.ensureSafePath(root, ".updates/rollback");
         try root.createDirPath(self.io, ".updates/rollback");
-        try self.writeJournal(root, .activating, version, 0, false);
+        const created = try self.findCreatedPaths(root);
+        try self.writeJournal(root, .activating, version, 0, false, created);
 
         for (paths.release_paths, 0..) |release_path, index| {
             const stage_path = try prefixedPath(self.allocator, ".updates/staging", release_path);
             defer self.allocator.free(stage_path);
             const has_candidate = (try pathKind(root, self.io, stage_path)) != null;
             if (!has_candidate) {
-                try self.writeJournal(root, .activating, version, index + 1, false);
+                try self.writeJournal(root, .activating, version, index + 1, false, created);
                 continue;
             }
             try self.ensureActiveKind(root, release_path);
-            try self.writeJournal(root, .activating, version, index, false);
+            try self.writeJournal(root, .activating, version, index, false, created);
             const rollback_path = try prefixedPath(self.allocator, ".updates/rollback", release_path);
             defer self.allocator.free(rollback_path);
             var current_written = false;
@@ -168,20 +169,34 @@ pub const Engine = struct {
                 if (expectedKind(release_path) == .file) {
                     try self.copyIfExists(root, release_path, rollback_path);
                 } else {
-                    try self.writeJournal(root, .activating, version, index, true);
+                    try self.writeJournal(root, .activating, version, index, true, created);
                     current_written = true;
                     try self.moveIfExists(root, release_path, rollback_path);
                 }
             }
             if (!current_written) {
-                try self.writeJournal(root, .activating, version, index, true);
+                try self.writeJournal(root, .activating, version, index, true, created);
             }
             try self.moveIfExists(root, stage_path, release_path);
-            try self.writeJournal(root, .activating, version, index + 1, false);
+            try self.writeJournal(root, .activating, version, index + 1, false, created);
         }
 
-        try self.writeJournal(root, .activated_pending, version, paths.release_paths.len, false);
+        try self.writeJournal(root, .activated_pending, version, paths.release_paths.len, false, created);
         return .activated_pending;
+    }
+
+    fn findCreatedPaths(self: *Engine, root: std.Io.Dir) !usize {
+        var created: usize = 0;
+        for (paths.release_paths, 0..) |release_path, index| {
+            const stage_path = try prefixedPath(self.allocator, ".updates/staging", release_path);
+            defer self.allocator.free(stage_path);
+            if ((try pathKind(root, self.io, stage_path)) != null and
+                (try pathKind(root, self.io, release_path)) == null)
+            {
+                created |= @as(usize, 1) << @intCast(index);
+            }
+        }
+        return created;
     }
 
     fn recover(self: *Engine, root: std.Io.Dir, journal: Journal) !RunResult {
@@ -191,7 +206,7 @@ pub const Engine = struct {
             .activated_pending => if (try self.pathExists(root, ".updates/boot-ok"))
                 self.commit(root, journal.version)
             else
-                self.rollbackPending(root),
+                self.rollbackPending(root, journal),
             .committing => self.commit(root, journal.version),
         };
     }
@@ -201,39 +216,53 @@ pub const Engine = struct {
             const rollback_path = try prefixedPath(self.allocator, ".updates/rollback", release_path);
             defer self.allocator.free(rollback_path);
             const should_restore = index < journal.completed or (index == journal.completed and journal.current);
-            if ((try pathKind(root, self.io, rollback_path)) != null and should_restore) {
-                try self.removeOwned(root, release_path);
-                try self.moveIfExists(root, rollback_path, release_path);
-            } else if (!should_restore) {
-                try self.removeOwned(root, rollback_path);
-            }
+            try self.rollbackReleasePath(root, release_path, rollback_path, should_restore, journal.created & (@as(usize, 1) << @intCast(index)) != 0);
         }
+        try self.quarantineArchive(root);
         try self.removeTreeIfExists(root, ".updates/staging");
         try self.removeTreeIfExists(root, ".updates/rollback");
+        try self.removeFileIfExists(root, ".updates/boot-ok");
         try self.removeFileIfExists(root, ".updates/transaction");
-        try self.quarantineArchive(root);
         return .rolled_back;
     }
 
-    fn rollbackPending(self: *Engine, root: std.Io.Dir) !RunResult {
-        for (paths.release_paths) |release_path| {
+    fn rollbackPending(self: *Engine, root: std.Io.Dir, journal: Journal) !RunResult {
+        for (paths.release_paths, 0..) |release_path, index| {
             const rollback_path = try prefixedPath(self.allocator, ".updates/rollback", release_path);
             defer self.allocator.free(rollback_path);
-            if ((try pathKind(root, self.io, rollback_path)) != null) {
-                try self.removeOwned(root, release_path);
-                try self.moveIfExists(root, rollback_path, release_path);
-            }
+            try self.rollbackReleasePath(root, release_path, rollback_path, true, journal.created & (@as(usize, 1) << @intCast(index)) != 0);
         }
+        try self.quarantineArchive(root);
         try self.removeTreeIfExists(root, ".updates/staging");
         try self.removeTreeIfExists(root, ".updates/rollback");
-        try self.removeFileIfExists(root, ".updates/transaction");
         try self.removeFileIfExists(root, ".updates/boot-ok");
-        try self.quarantineArchive(root);
+        try self.removeFileIfExists(root, ".updates/transaction");
         return .rolled_back;
+    }
+
+    fn rollbackReleasePath(
+        self: *Engine,
+        root: std.Io.Dir,
+        release_path: []const u8,
+        rollback_path: []const u8,
+        should_restore: bool,
+        was_created: bool,
+    ) !void {
+        const has_rollback = (try pathKind(root, self.io, rollback_path)) != null;
+        if (should_restore) {
+            if (has_rollback) {
+                if (expectedKind(release_path) == .directory) try self.removeOwned(root, release_path);
+                try self.moveIfExists(root, rollback_path, release_path);
+            } else if (was_created) {
+                try self.removeOwned(root, release_path);
+            }
+        } else if (has_rollback) {
+            try self.removeOwned(root, rollback_path);
+        }
     }
 
     fn commit(self: *Engine, root: std.Io.Dir, version: Version) !RunResult {
-        try self.writeJournal(root, .committing, version, paths.release_paths.len, false);
+        try self.writeJournal(root, .committing, version, paths.release_paths.len, false, 0);
         var version_buffer: [64]u8 = undefined;
         const version_text = try std.fmt.bufPrint(&version_buffer, "{d}.{d}.{d}\n", .{ version.major, version.minor, version.patch });
         try self.writeAtomic(root, ".updates/installed-version", version_text);
@@ -295,10 +324,10 @@ pub const Engine = struct {
         return try parseJournal(bytes);
     }
 
-    fn writeJournal(self: *Engine, root: std.Io.Dir, phase: Phase, version: Version, completed: usize, current: bool) !void {
+    fn writeJournal(self: *Engine, root: std.Io.Dir, phase: Phase, version: Version, completed: usize, current: bool, created: usize) !void {
         var buffer: [256]u8 = undefined;
-        const text = try std.fmt.bufPrint(&buffer, "phase={s}\nversion={d}.{d}.{d}\ncompleted={d}\ncurrent={d}\n", .{
-            @tagName(phase), version.major, version.minor, version.patch, completed, @intFromBool(current),
+        const text = try std.fmt.bufPrint(&buffer, "phase={s}\nversion={d}.{d}.{d}\ncompleted={d}\ncurrent={d}\ncreated={d}\n", .{
+            @tagName(phase), version.major, version.minor, version.patch, completed, @intFromBool(current), created,
         });
         try self.writeAtomic(root, ".updates/transaction", text);
     }
@@ -470,6 +499,25 @@ test "transaction installs a release into an empty root" {
     try fixture.expectMissing("Roms/Game.gb");
 }
 
+test "transaction rolls back a first install without leaving release paths active" {
+    var fixture = try TransactionFixture.withFirstInstallCandidate();
+    defer fixture.deinit();
+    try std.testing.expectEqual(.activated_pending, try fixture.run());
+    try fixture.expectReleaseFile(".bin/argon", "new-argon");
+    try fixture.expectReleaseFile(".system/theme", "new-system");
+    try fixture.expectReleaseFile(".systems/game", "new-systems");
+    try fixture.expectReleaseFile(".tmp_update/updater", "new-updater");
+    try fixture.expectReleaseFile(".tmp_update/argon-update", "new-helper");
+    try std.testing.expectEqual(.rolled_back, try fixture.run());
+    try fixture.expectAbsent(".bin/argon");
+    try fixture.expectAbsent(".system");
+    try fixture.expectAbsent(".systems");
+    try fixture.expectAbsent(".tmp_update/updater");
+    try fixture.expectAbsent(".tmp_update/argon-update");
+    try fixture.expectRejectedArchive();
+    try fixture.expectUserDataUnchanged();
+}
+
 test "transaction upgrades release paths without touching user data" {
     var fixture = try TransactionFixture.withInstalledRelease();
     defer fixture.deinit();
@@ -513,6 +561,26 @@ test "transaction restores the helper seed after an interrupted boundary" {
     try fixture.expectMissing("argon.zip");
 }
 
+test "transaction keeps both boot seeds present across an interrupted pending rollback" {
+    const seeds = [_]struct { path: []const u8, active: []const u8 }{
+        .{ .path = ".tmp_update/updater", .active = "new-updater" },
+        .{ .path = ".tmp_update/argon-update", .active = "new-helper" },
+    };
+    for (seeds) |seed| {
+        var fixture = try TransactionFixture.withPendingActivationAndSeeds();
+        defer fixture.deinit();
+        var interrupted_io = InterruptedRestoreIo.init(std.testing.io, seed.path);
+        try std.testing.expectError(error.RecoveryFailed, fixture.runWithIo(interrupted_io.io()));
+        try fixture.expectReleaseFile(".tmp_update/updater", if (std.mem.eql(u8, seed.path, ".tmp_update/updater")) seed.active else "old-updater");
+        try fixture.expectReleaseFile(".tmp_update/argon-update", "new-helper");
+        try fixture.expectPresent(".updates/transaction");
+        try std.testing.expectEqual(.rolled_back, try fixture.run());
+        try fixture.expectReleaseFile(".tmp_update/updater", "old-updater");
+        try fixture.expectReleaseFile(".tmp_update/argon-update", "old-helper");
+        try fixture.expectRejectedArchive();
+    }
+}
+
 test "transaction commits after boot-ok and removes archive last" {
     var fixture = try TransactionFixture.withPendingActivation();
     defer fixture.deinit();
@@ -530,6 +598,22 @@ test "transaction rolls back a pending release without boot-ok" {
     try fixture.expectMissing("argon.zip");
     try fixture.expectRejectedArchive();
     try fixture.expectUserDataUnchanged();
+    try std.testing.expectEqual(.no_update, try fixture.run());
+}
+
+test "transaction retains pending journal when rollback quarantine fails" {
+    var fixture = try TransactionFixture.withPendingActivation();
+    defer fixture.deinit();
+    try fixture.writeRelative(".updates/rejected", "blocking-file");
+    try std.testing.expectError(error.RecoveryFailed, fixture.run());
+    try fixture.expectArchivePresent();
+    try fixture.expectPresent(".updates/transaction");
+    try fixture.expectReleaseFile(".bin/argon", "old-argon");
+    try fixture.removeRelative(".updates/rejected");
+    try std.testing.expectEqual(.rolled_back, try fixture.run());
+    try fixture.expectMissing("argon.zip");
+    try fixture.expectRejectedArchive();
+    try fixture.expectAbsent(".updates/transaction");
     try std.testing.expectEqual(.no_update, try fixture.run());
 }
 
@@ -568,7 +652,7 @@ test "transaction validates every recovery entry before mutation" {
     var fixture = try TransactionFixture.withInstalledRelease();
     defer fixture.deinit();
     try fixture.writeRelative(".updates/staging/Roms/Game.gb", "recovery-attack");
-    try fixture.writeRelative(".updates/transaction", "phase=activating\nversion=2.0.0\ncompleted=0\ncurrent=0\n");
+    try fixture.writeRelative(".updates/transaction", "phase=activating\nversion=2.0.0\ncompleted=0\ncurrent=0\ncreated=0\n");
     try std.testing.expectError(error.RecoveryFailed, fixture.run());
     try fixture.expectReleaseFile(".bin/argon", "old-argon");
     try fixture.expectReleaseFile(".updates/staging/Roms/Game.gb", "recovery-attack");
@@ -601,7 +685,7 @@ test "transaction retries commit cleanup from a committing journal" {
 test "transaction fails closed on an incomplete journal" {
     var fixture = try TransactionFixture.empty();
     defer fixture.deinit();
-    try fixture.writeRelative(".updates/transaction", "phase=activating\nversion=2.0.0\ncompleted=0\n");
+    try fixture.writeRelative(".updates/transaction", "phase=activating\nversion=2.0.0\ncompleted=0\ncreated=0\n");
     try std.testing.expectError(error.RecoveryFailed, fixture.run());
     try fixture.expectReleaseFile(".config/argon-disable-autostart", "disabled\n");
 }
@@ -609,7 +693,7 @@ test "transaction fails closed on an incomplete journal" {
 test "transaction fails closed on duplicate journal fields" {
     var fixture = try TransactionFixture.empty();
     defer fixture.deinit();
-    try fixture.writeRelative(".updates/transaction", "phase=activating\nversion=2.0.0\ncompleted=0\ncurrent=0\ncurrent=1\n");
+    try fixture.writeRelative(".updates/transaction", "phase=activating\nversion=2.0.0\ncompleted=0\ncurrent=0\ncreated=0\ncurrent=1\n");
     try std.testing.expectError(error.RecoveryFailed, fixture.run());
     try fixture.expectReleaseFile(".config/argon-disable-autostart", "disabled\n");
 }
@@ -617,7 +701,7 @@ test "transaction fails closed on duplicate journal fields" {
 test "transaction fails closed on an inconsistent pending journal" {
     var fixture = try TransactionFixture.empty();
     defer fixture.deinit();
-    try fixture.writeRelative(".updates/transaction", "phase=activated_pending\nversion=2.0.0\ncompleted=0\ncurrent=0\n");
+    try fixture.writeRelative(".updates/transaction", "phase=activated_pending\nversion=2.0.0\ncompleted=0\ncurrent=0\ncreated=0\n");
     try std.testing.expectError(error.RecoveryFailed, fixture.run());
     try fixture.expectReleaseFile(".config/argon-disable-autostart", "disabled\n");
 }
@@ -656,6 +740,12 @@ test "transaction synchronizes actual containing directories" {
     }
 }
 
+const ArchiveRecord = struct {
+    path: []const u8,
+    data: []const u8,
+    mode: u32,
+};
+
 const TransactionFixture = struct {
     tmp: std.testing.TmpDir,
     root: []u8,
@@ -692,6 +782,22 @@ const TransactionFixture = struct {
         return fixture;
     }
 
+    fn withFirstInstallCandidate() !TransactionFixture {
+        var fixture = try empty();
+        errdefer fixture.deinit();
+        try fixture.seedUserData();
+        try fixture.writeCompleteCandidateArchive();
+        return fixture;
+    }
+
+    fn withPendingActivationAndSeeds() !TransactionFixture {
+        var fixture = try withInstalledReleaseAndSeeds();
+        errdefer fixture.deinit();
+        try fixture.writeSeedCandidateArchive();
+        _ = try fixture.run();
+        return fixture;
+    }
+
     fn withPendingActivation() !TransactionFixture {
         var fixture = try withInstalledRelease();
         errdefer fixture.deinit();
@@ -705,7 +811,7 @@ const TransactionFixture = struct {
         try fixture.writeRelative(".updates/staging/.bin/argon", "new-argon");
         try fixture.writeRelative(".updates/rollback/.bin/argon", "old-argon");
         try fixture.removeRelative(".bin/argon");
-        try fixture.writeRelative(".updates/transaction", "phase=activating\nversion=2.0.0\ncompleted=1\ncurrent=0\n");
+        try fixture.writeRelative(".updates/transaction", "phase=activating\nversion=2.0.0\ncompleted=1\ncurrent=0\ncreated=0\n");
         return fixture;
     }
 
@@ -717,7 +823,7 @@ const TransactionFixture = struct {
         const rollback_path = try std.fmt.allocPrint(std.testing.allocator, ".updates/rollback/{s}", .{seed_path});
         defer std.testing.allocator.free(rollback_path);
         try fixture.writeRelative(rollback_path, seed_data);
-        const journal = try std.fmt.allocPrint(std.testing.allocator, "phase=activating\nversion=2.0.0\ncompleted={d}\ncurrent=1\n", .{completed});
+        const journal = try std.fmt.allocPrint(std.testing.allocator, "phase=activating\nversion=2.0.0\ncompleted={d}\ncurrent=1\ncreated=0\n", .{completed});
         defer std.testing.allocator.free(journal);
         try fixture.writeRelative(".updates/transaction", journal);
         return fixture;
@@ -764,14 +870,18 @@ const TransactionFixture = struct {
     fn withCommittingState() !TransactionFixture {
         var fixture = try withPendingActivation();
         errdefer fixture.deinit();
-        try fixture.writeRelative(".updates/transaction", "phase=committing\nversion=2.0.0\ncompleted=5\ncurrent=0\n");
+        try fixture.writeRelative(".updates/transaction", "phase=committing\nversion=2.0.0\ncompleted=5\ncurrent=0\ncreated=0\n");
         return fixture;
     }
 
     fn run(self: *TransactionFixture) !RunResult {
+        return self.runWithIo(std.testing.io);
+    }
+
+    fn runWithIo(self: *TransactionFixture, io: std.Io) !RunResult {
         var engine = Engine{
             .allocator = std.testing.allocator,
-            .io = std.testing.io,
+            .io = io,
             .layout = paths.Layout.init(self.root),
             .target = "flip",
             .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
@@ -790,6 +900,38 @@ const TransactionFixture = struct {
         try self.writeArchive("argon.zip", "payload/.bin/argon", "new-argon", "aed530ac5b8be700f16e5e23758304ba42689a71708389d31e7293fc09bff577");
     }
 
+    fn writeCompleteCandidateArchive(self: *TransactionFixture) !void {
+        const manifest_text =
+            "format = 1\nversion = \"2.0.0\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n\n" ++
+            "[[file]]\npath = \".bin/argon\"\nsize = 9\nmode = 493\nsha256 = \"aed530ac5b8be700f16e5e23758304ba42689a71708389d31e7293fc09bff577\"\n\n" ++
+            "[[file]]\npath = \".system/theme\"\nsize = 10\nmode = 420\nsha256 = \"a1b3eaf4ef9fe6e782762265a92e05ccf72b16a5c6553ba57bef4e3cbdaa624f\"\n\n" ++
+            "[[file]]\npath = \".systems/game\"\nsize = 11\nmode = 420\nsha256 = \"e3438e8b081d4df8b545d972db7e5fb51fa6828ad9660881b30b487eb185fb33\"\n\n" ++
+            "[[file]]\npath = \".tmp_update/updater\"\nsize = 11\nmode = 493\nsha256 = \"d33d60e46ae53d271cd00ed34d317fed3be2688c6495c0a974e051d97fcee3fb\"\n\n" ++
+            "[[file]]\npath = \".tmp_update/argon-update\"\nsize = 10\nmode = 493\nsha256 = \"8e3f6064a633980de89186dd15860e57427fc80c7c6c5438b802f5e72c24afc3\"\n";
+        const records = [_]ArchiveRecord{
+            .{ .path = ".bin/argon", .data = "new-argon", .mode = 0o100755 },
+            .{ .path = ".system/theme", .data = "new-system", .mode = 0o100644 },
+            .{ .path = ".systems/game", .data = "new-systems", .mode = 0o100644 },
+            .{ .path = ".tmp_update/updater", .data = "new-updater", .mode = 0o100755 },
+            .{ .path = ".tmp_update/argon-update", .data = "new-helper", .mode = 0o100755 },
+        };
+        try self.writeArchiveRecords("argon.zip", manifest_text, &records);
+    }
+
+    fn writeSeedCandidateArchive(self: *TransactionFixture) !void {
+        const manifest_text =
+            "format = 1\nversion = \"2.0.0\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n\n" ++
+            "[[file]]\npath = \".bin/argon\"\nsize = 9\nmode = 493\nsha256 = \"aed530ac5b8be700f16e5e23758304ba42689a71708389d31e7293fc09bff577\"\n\n" ++
+            "[[file]]\npath = \".tmp_update/updater\"\nsize = 11\nmode = 493\nsha256 = \"d33d60e46ae53d271cd00ed34d317fed3be2688c6495c0a974e051d97fcee3fb\"\n\n" ++
+            "[[file]]\npath = \".tmp_update/argon-update\"\nsize = 10\nmode = 493\nsha256 = \"8e3f6064a633980de89186dd15860e57427fc80c7c6c5438b802f5e72c24afc3\"\n";
+        const records = [_]ArchiveRecord{
+            .{ .path = ".bin/argon", .data = "new-argon", .mode = 0o100755 },
+            .{ .path = ".tmp_update/updater", .data = "new-updater", .mode = 0o100755 },
+            .{ .path = ".tmp_update/argon-update", .data = "new-helper", .mode = 0o100755 },
+        };
+        try self.writeArchiveRecords("argon.zip", manifest_text, &records);
+    }
+
     fn writeMaliciousArchive(self: *TransactionFixture) !void {
         try self.writeArchive("argon.zip", "payload/.system/../Roms/Game.gb", "attack", "");
     }
@@ -801,18 +943,27 @@ const TransactionFixture = struct {
             .{digest},
         );
         defer std.testing.allocator.free(manifest_text);
+        const records = [_]ArchiveRecord{.{ .path = payload_name["payload/".len..], .data = payload, .mode = 0o100755 }};
+        try self.writeArchiveRecords(name, manifest_text, &records);
+    }
+
+    fn writeArchiveRecords(self: *TransactionFixture, name: []const u8, manifest_text: []const u8, records: []const ArchiveRecord) !void {
         var archive: std.ArrayList(u8) = .empty;
         defer archive.deinit(std.testing.allocator);
         var central: std.ArrayList(u8) = .empty;
         defer central.deinit(std.testing.allocator);
         try appendStored(&archive, &central, "manifest.toml", manifest_text, 0o100644);
-        try appendStored(&archive, &central, payload_name, payload, 0o100755);
+        for (records) |record| {
+            const archive_name = try std.fmt.allocPrint(std.testing.allocator, "payload/{s}", .{record.path});
+            defer std.testing.allocator.free(archive_name);
+            try appendStored(&archive, &central, archive_name, record.data, record.mode);
+        }
         const central_offset = archive.items.len;
         try archive.appendSlice(std.testing.allocator, central.items);
         var end: [22]u8 = @splat(0);
         @memcpy(end[0..4], "PK\x05\x06");
-        std.mem.writeInt(u16, end[8..10], 2, .little);
-        std.mem.writeInt(u16, end[10..12], 2, .little);
+        std.mem.writeInt(u16, end[8..10], @intCast(records.len + 1), .little);
+        std.mem.writeInt(u16, end[10..12], @intCast(records.len + 1), .little);
         std.mem.writeInt(u32, end[12..16], @intCast(central.items.len), .little);
         std.mem.writeInt(u32, end[16..20], @intCast(central_offset), .little);
         try archive.appendSlice(std.testing.allocator, &end);
@@ -842,6 +993,14 @@ const TransactionFixture = struct {
 
     fn expectMissing(self: *TransactionFixture, relative: []const u8) !void {
         try std.testing.expectError(error.FileNotFound, self.tmp.dir.openFile(std.testing.io, relative, .{}));
+    }
+
+    fn expectAbsent(self: *TransactionFixture, relative: []const u8) !void {
+        try std.testing.expectError(error.FileNotFound, self.tmp.dir.statFile(std.testing.io, relative, .{ .follow_symlinks = false }));
+    }
+
+    fn expectPresent(self: *TransactionFixture, relative: []const u8) !void {
+        _ = try self.tmp.dir.statFile(std.testing.io, relative, .{ .follow_symlinks = false });
     }
 
     fn expectArchivePresent(self: *TransactionFixture) !void {
@@ -904,11 +1063,50 @@ const Phase = enum {
     committing,
 };
 
+const InterruptedRestoreIo = struct {
+    base: std.Io,
+    vtable: std.Io.VTable,
+    seed_path: []const u8,
+
+    fn init(base: std.Io, seed_path: []const u8) InterruptedRestoreIo {
+        var result = InterruptedRestoreIo{
+            .base = base,
+            .vtable = base.vtable.*,
+            .seed_path = seed_path,
+        };
+        result.vtable.dirRename = dirRename;
+        return result;
+    }
+
+    fn io(self: *InterruptedRestoreIo) std.Io {
+        return .{ .userdata = self, .vtable = &self.vtable };
+    }
+
+    fn dirRename(
+        userdata: ?*anyopaque,
+        old_dir: std.Io.Dir,
+        old_sub_path: []const u8,
+        new_dir: std.Io.Dir,
+        new_sub_path: []const u8,
+    ) std.Io.Dir.RenameError!void {
+        const self: *InterruptedRestoreIo = @ptrCast(@alignCast(userdata.?));
+        const rollback_prefix = ".updates/rollback/";
+        if (std.mem.startsWith(u8, old_sub_path, rollback_prefix) and
+            std.mem.eql(u8, old_sub_path[rollback_prefix.len..], self.seed_path) and
+            std.mem.eql(u8, new_sub_path, self.seed_path))
+        {
+            return error.AccessDenied;
+        }
+        return self.base.vtable.dirRename(self.base.userdata, old_dir, old_sub_path, new_dir, new_sub_path);
+    }
+};
+
 const Journal = struct {
     phase: Phase,
     version: Version,
     completed: usize,
     current: bool,
+    created: usize,
 };
 
 fn parseJournal(bytes: []const u8) !Journal {
@@ -917,6 +1115,7 @@ fn parseJournal(bytes: []const u8) !Journal {
     var completed: ?usize = null;
     var has_current = false;
     var current = false;
+    var created: ?usize = null;
     var lines = std.mem.splitScalar(u8, bytes, '\n');
     while (lines.next()) |line| {
         if (line.len == 0) continue;
@@ -937,15 +1136,23 @@ fn parseJournal(bytes: []const u8) !Journal {
             if (value.len != 1 or (value[0] != '0' and value[0] != '1')) return error.InvalidJournal;
             has_current = true;
             current = value[0] == '1';
+        } else if (std.mem.eql(u8, key, "created")) {
+            if (created != null) return error.InvalidJournal;
+            created = std.fmt.parseInt(usize, value, 10) catch return error.InvalidJournal;
         } else {
             return error.InvalidJournal;
         }
     }
-    if (phase == null or version == null or completed == null or !has_current or completed.? > paths.release_paths.len) return error.InvalidJournal;
+    const release_path_mask = (@as(usize, 1) << @intCast(paths.release_paths.len)) - 1;
+    if (phase == null or version == null or completed == null or !has_current or created == null or
+        completed.? > paths.release_paths.len or created.? & ~release_path_mask != 0)
+    {
+        return error.InvalidJournal;
+    }
     if (phase.? == .activated_pending and (completed.? != paths.release_paths.len or current)) return error.InvalidJournal;
     if (phase.? == .committing and (completed.? != paths.release_paths.len or current)) return error.InvalidJournal;
     if (phase.? == .activating and current and completed.? == paths.release_paths.len) return error.InvalidJournal;
-    return .{ .phase = phase.?, .version = version.?, .completed = completed.?, .current = current };
+    return .{ .phase = phase.?, .version = version.?, .completed = completed.?, .current = current, .created = created.? };
 }
 
 fn prefixedPath(allocator: std.mem.Allocator, prefix: []const u8, path: []const u8) ![]u8 {

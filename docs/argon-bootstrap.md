@@ -71,10 +71,12 @@ Successful and rollback phases are represented by `transaction` and
 `installed-version`; they are not currently duplicated in `status`.
 
 The archive is retained while a release is pending. If the boot marker is absent
-on the next helper run, the candidate is rolled back and the archive is quarantined
-under `.updates/rejected/`, preventing automatic reactivation. If the marker exists,
-the helper commits, removes rollback and staging state, clears the marker and journal,
-and deletes `argon.zip` last.
+on the next helper run, rollback restores replaced release paths, removes paths that
+did not exist before activation, and quarantines the archive under `.updates/rejected/`.
+Quarantine completes before staging, rollback, the boot marker, or the transaction
+journal is removed. If quarantine fails, the root archive and journal remain available
+for the next recovery attempt; once quarantine succeeds, the failed archive is no
+longer retried. If the marker exists, the helper commits and removes `argon.zip` last.
 
 ## Recovery
 

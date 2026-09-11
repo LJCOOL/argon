@@ -195,6 +195,12 @@ const IntegrationFixture = struct {
         archive.close(std.testing.io);
     }
 
+    fn expectAbsent(self: *IntegrationFixture, base: []const u8, path: []const u8) !void {
+        const relative = try std.fmt.allocPrint(std.testing.allocator, "{s}/{s}", .{ base, path });
+        defer std.testing.allocator.free(relative);
+        try std.testing.expectError(error.FileNotFound, self.tmp.dir.statFile(std.testing.io, relative, .{ .follow_symlinks = false }));
+    }
+
     fn expectRejectedArchive(self: *IntegrationFixture) !void {
         var archive = try self.tmp.dir.openFile(std.testing.io, "card/.updates/rejected/argon.zip", .{});
         archive.close(std.testing.io);
@@ -289,6 +295,34 @@ test "end-to-end package install commit preserves user data" {
     try fixture.expectReleaseInstalled();
     try fixture.expectUserDataUnchanged();
     try fixture.expectArchiveRemoved();
+}
+
+test "native helper rolls back a first install before launch" {
+    var fixture = try IntegrationFixture.create();
+    defer fixture.deinit();
+
+    try fixture.buildPackage("1.2.3");
+    try fixture.copyArchiveAndSeedFiles();
+    const first = try fixture.runNativeHelper();
+    defer std.testing.allocator.free(first.stdout);
+    try std.testing.expectEqual(@as(u8, 2), first.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "result: activated_pending") != null);
+
+    const second = try fixture.runNativeHelper();
+    defer std.testing.allocator.free(second.stdout);
+    try std.testing.expectEqual(@as(u8, 0), second.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, second.stdout, "result: rolled_back") != null);
+    for (release_files) |file| {
+        if (std.mem.eql(u8, file.path, ".tmp_update/updater") or
+            std.mem.eql(u8, file.path, ".tmp_update/argon-update"))
+        {
+            try fixture.expectRelative("card", file.path, file.data);
+        } else {
+            try fixture.expectAbsent("card", file.path);
+        }
+    }
+    try fixture.expectRejectedArchive();
+    try fixture.expectUserDataUnchanged();
 }
 
 test "native helper and supervisor enforce the update boundary" {

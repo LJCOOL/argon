@@ -385,11 +385,17 @@ const FixtureKind = enum {
     logical_duplicate,
     dot_traversal,
     deflate_trailing,
+    deflate_truncated,
     deflate_extra_output,
     strong_encryption,
     unsupported_flags,
     unsupported_version,
     repeated_separator,
+};
+
+const RejectPhase = enum {
+    open,
+    copy_entry,
 };
 
 const ZipFixture = struct {
@@ -432,7 +438,7 @@ const ZipFixture = struct {
         try std.testing.expectEqualStrings(expected, actual);
     }
 
-    fn expectReject(kind: FixtureKind, expected: anyerror) !void {
+    fn expectReject(kind: FixtureKind, phase: RejectPhase, expected: anyerror) !void {
         const name = switch (kind) {
             .absolute => "/.bin/argon",
             .traversal => "../.bin/argon",
@@ -446,18 +452,27 @@ const ZipFixture = struct {
         defer fixture.deinit();
 
         const input = try fixture.tmp.dir.openFile(std.testing.io, "argon.zip", .{});
-        var archive = Archive.open(std.testing.allocator, std.testing.io, input) catch |err| {
-            try std.testing.expectEqual(expected, err);
-            return;
-        };
-        defer archive.deinit();
+        switch (phase) {
+            .open => {
+                var archive = Archive.open(std.testing.allocator, std.testing.io, input) catch |err| {
+                    try std.testing.expectEqual(expected, err);
+                    return;
+                };
+                archive.deinit();
+                return error.TestExpectedError;
+            },
+            .copy_entry => {
+                var archive = try Archive.open(std.testing.allocator, std.testing.io, input);
+                defer archive.deinit();
 
-        const entry = archive.find(name) orelse return error.TestUnexpectedResult;
-        const output = try fixture.tmp.dir.createFile(std.testing.io, "output", .{});
-        defer output.close(std.testing.io);
-        var output_buffer: [64]u8 = undefined;
-        var output_writer = output.writer(std.testing.io, &output_buffer);
-        try std.testing.expectError(expected, archive.copyEntry(std.testing.io, entry, &output_writer.interface));
+                const entry = archive.find(name) orelse return error.TestUnexpectedResult;
+                const output = try fixture.tmp.dir.createFile(std.testing.io, "output", .{});
+                defer output.close(std.testing.io);
+                var output_buffer: [64]u8 = undefined;
+                var output_writer = output.writer(std.testing.io, &output_buffer);
+                try std.testing.expectError(expected, archive.copyEntry(std.testing.io, entry, &output_writer.interface));
+            },
+        }
     }
 
     fn deinit(self: *ZipFixture) void {
@@ -470,10 +485,11 @@ fn appendArchive(archive: *std.ArrayList(u8), kind: FixtureKind, name: []const u
     defer central.deinit(std.testing.allocator);
 
     const entry_data = if (kind == .directory) "" else data;
-    const compression: CompressionMethod = if (kind == .deflate or kind == .deflate_trailing or kind == .deflate_extra_output) .deflate else .stored;
+    const compression: CompressionMethod = if (kind == .deflate or kind == .deflate_trailing or kind == .deflate_truncated or kind == .deflate_extra_output) .deflate else .stored;
     const compressed_data = if (compression == .deflate)
         (switch (kind) {
             .deflate_trailing => "\x2b\xc9\x48\xcd\x4d\x05\x00\xaa",
+            .deflate_truncated => "\x2b\xc9\x48\xcd\x4d\x05",
             .deflate_extra_output => "\x4b\x2c\x4a\xcf\xcf\x8b\x00\x00",
             else => "\x2b\xc9\x48\xcd\x4d\x05\x00",
         })
@@ -581,49 +597,53 @@ test "zip opens and streams a deflate entry" {
 }
 
 test "zip rejects encrypted and zip64 entries" {
-    try ZipFixture.expectReject(.encrypted, error.EncryptedEntry);
-    try ZipFixture.expectReject(.zip64, error.UnsupportedZip64);
+    try ZipFixture.expectReject(.encrypted, .open, error.EncryptedEntry);
+    try ZipFixture.expectReject(.zip64, .open, error.UnsupportedZip64);
 }
 
 test "zip rejects duplicate absolute and traversal names" {
-    try ZipFixture.expectReject(.duplicate, error.DuplicateEntry);
-    try ZipFixture.expectReject(.absolute, error.UnsafePath);
-    try ZipFixture.expectReject(.traversal, error.UnsafePath);
-    try ZipFixture.expectReject(.directory, error.SpecialEntry);
-    try ZipFixture.expectReject(.special, error.SpecialEntry);
+    try ZipFixture.expectReject(.duplicate, .open, error.DuplicateEntry);
+    try ZipFixture.expectReject(.absolute, .open, error.UnsafePath);
+    try ZipFixture.expectReject(.traversal, .open, error.UnsafePath);
+    try ZipFixture.expectReject(.directory, .open, error.SpecialEntry);
+    try ZipFixture.expectReject(.special, .open, error.SpecialEntry);
 }
 
 test "zip rejects logical duplicate payload aliases" {
-    try ZipFixture.expectReject(.logical_duplicate, error.DuplicateEntry);
+    try ZipFixture.expectReject(.logical_duplicate, .open, error.DuplicateEntry);
 }
 
 test "zip rejects dot traversal components" {
-    try ZipFixture.expectReject(.dot_traversal, error.UnsafePath);
+    try ZipFixture.expectReject(.dot_traversal, .open, error.UnsafePath);
 }
 
 test "zip rejects repeated separator components" {
-    try ZipFixture.expectReject(.repeated_separator, error.UnsafePath);
+    try ZipFixture.expectReject(.repeated_separator, .open, error.UnsafePath);
 }
 
 test "zip rejects deflate trailing compressed bytes" {
-    try ZipFixture.expectReject(.deflate_trailing, error.SizeMismatch);
+    try ZipFixture.expectReject(.deflate_trailing, .copy_entry, error.SizeMismatch);
+}
+
+test "zip rejects a truncated deflate stream during copying" {
+    try ZipFixture.expectReject(.deflate_truncated, .copy_entry, error.TruncatedArchive);
 }
 
 test "zip rejects deflate output beyond the declared size" {
-    try ZipFixture.expectReject(.deflate_extra_output, error.SizeMismatch);
+    try ZipFixture.expectReject(.deflate_extra_output, .copy_entry, error.SizeMismatch);
 }
 
 test "zip rejects strong encryption unsupported flags and versions" {
-    try ZipFixture.expectReject(.strong_encryption, error.EncryptedEntry);
-    try ZipFixture.expectReject(.unsupported_flags, error.UnsupportedFlags);
-    try ZipFixture.expectReject(.unsupported_version, error.UnsupportedVersion);
+    try ZipFixture.expectReject(.strong_encryption, .open, error.EncryptedEntry);
+    try ZipFixture.expectReject(.unsupported_flags, .open, error.UnsupportedFlags);
+    try ZipFixture.expectReject(.unsupported_version, .open, error.UnsupportedVersion);
 }
 
 test "zip rejects CRC and size mismatches" {
-    try ZipFixture.expectReject(.bad_crc, error.CrcMismatch);
-    try ZipFixture.expectReject(.bad_size, error.SizeMismatch);
+    try ZipFixture.expectReject(.bad_crc, .copy_entry, error.CrcMismatch);
+    try ZipFixture.expectReject(.bad_size, .copy_entry, error.SizeMismatch);
 }
 
 test "zip rejects a truncated central directory" {
-    try ZipFixture.expectReject(.truncated_directory, error.TruncatedArchive);
+    try ZipFixture.expectReject(.truncated_directory, .open, error.TruncatedArchive);
 }
