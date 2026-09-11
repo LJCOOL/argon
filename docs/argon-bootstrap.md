@@ -17,11 +17,71 @@ The supervisor forwards `TERM`, `INT`, and `HUP` to the child, waits five second
 by default for cleanup, then escalates to `KILL` before reaping the child.
 Its append-only default log is `.logs/argon-supervisor.log` under the SD-card root.
 
+## Update card layout
+
+An initial card contains the archive at the root and both standalone boot files:
+
+```text
+/argon.zip
+/.tmp_update/updater
+/.tmp_update/argon-update
+```
+
+The archive contains the release-owned payload and its manifest. The standalone
+files bootstrap the first installation; later archives include replacement copies.
+
+To upgrade an installed card, copy the new `argon.zip` to the SD-card root and
+reboot. The bootstrap starts the native helper when the archive is present. The
+helper validates, stages, and activates the release before returning status `2`
+(`activated_pending`). After Argon acknowledges a successful boot, the next helper
+run commits the transaction and returns status `0` (`committed`).
+
+When `argon.zip` is absent, the bootstrap takes the normal fast path: it does not
+start the helper or inspect `.updates`, and launches the existing Argon binary.
+
+## Ownership and persistent state
+
+Updates may replace only these release-owned paths:
+
+```text
+/.bin/argon
+/.system/
+/.systems/
+/.tmp_update/updater
+/.tmp_update/argon-update
+```
+
+User data remains outside that boundary and is preserved byte-for-byte:
+`/Roms/`, `/Saves/`, `/.data/`, and `/.logs/`.
+
+The helper stores transaction state under `/.updates/`:
+
+- `status` records the latest accepted, committed, rolled-back, or rejected outcome.
+- `transaction` is the durable activation and commit journal.
+- `boot-ok` is the pending-release boot acknowledgement marker.
+- `installed-version` records the committed release version.
+- `staging/` holds verified candidate files before activation.
+- `rollback/` holds the previous release until commit succeeds.
+- `rejected/` contains archives quarantined after validation failure.
+
+The archive is retained while a release is pending. If the boot marker is absent
+on the next helper run, the candidate is rolled back and the archive remains for
+inspection or retry. If the marker exists, the helper commits, removes rollback
+and staging state, clears the marker and journal, and deletes `argon.zip` last.
+
 ## Recovery
 
-Inspect `.logs/argon-supervisor.log`, correct the Argon binary or its data, and
-remove `.config/argon-disable-autostart` from the SD card. The bootstrap never
-removes this marker automatically. Reboot to restore normal autostart.
+For a failed boot or interrupted transaction, inspect `/.updates/status`,
+`/.updates/transaction`, `/.updates/rejected/`, and `/.logs/argon-supervisor.log`.
+Correct the release files or replace the archive, then remove
+`/.config/argon-disable-autostart` and reboot. Removing the disable marker is the
+recovery action only after the underlying release or update problem is corrected;
+the bootstrap never removes it automatically.
+
+The manifest is unsigned and contains SHA-256 hashes, sizes, modes, target, and
+version metadata. These checks detect corruption and incomplete copies, but they
+do not authenticate a release: anyone who can replace the writable bootstrap or
+helper can also replace the verifier and bypass the manifest checks.
 
 The environment overrides `ARGON_ROOT`, `ARGON_SUPERVISOR_LOG`,
 `ARGON_BACKOFFS`, `ARGON_STABLE_SECONDS`, `ARGON_SAFE_FAILURES`, and

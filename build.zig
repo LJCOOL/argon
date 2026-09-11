@@ -2253,4 +2253,30 @@ pub fn build(b: *std.Build) void {
     run_package.step.dependOn(dist_step);
     const package_step = b.step("package", "Assemble deterministic Argon update archive");
     package_step.dependOn(&run_package.step);
+
+    const install_package_exe = b.addInstallArtifact(package_exe, .{});
+    const updater_integration_update_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/update.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "device", .module = test_dev_mod }},
+    });
+    const updater_integration_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/integration_test.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "update", .module = updater_integration_update_mod }},
+        }),
+    });
+    const run_updater_integration_tests = b.addRunArtifact(updater_integration_tests);
+    run_updater_integration_tests.step.dependOn(&install_package_exe.step);
+    run_updater_integration_tests.setEnvironmentVariable("ARGON_PACKAGE_GENERATOR", "zig-out/bin/make_update_package");
+    test_step.dependOn(&run_updater_integration_tests.step);
+    const updater_integration_tests_step = b.step(
+        "updater-integration-tests",
+        "Run end-to-end package installation tests",
+    );
+    updater_integration_tests_step.dependOn(&run_updater_integration_tests.step);
 }

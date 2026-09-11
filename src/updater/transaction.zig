@@ -344,6 +344,8 @@ pub const Engine = struct {
 
     fn hasExistingRelease(self: *Engine, root: std.Io.Dir) !bool {
         for (paths.release_paths) |release_path| {
+            if (std.mem.eql(u8, release_path, ".tmp_update/updater") or
+                std.mem.eql(u8, release_path, ".tmp_update/argon-update")) continue;
             if ((try pathKind(root, self.io, release_path)) != null) return true;
         }
         return false;
