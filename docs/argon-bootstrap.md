@@ -56,13 +56,16 @@ User data remains outside that boundary and is preserved byte-for-byte:
 
 The helper stores transaction state under `/.updates/`:
 
-- `status` records the latest accepted, committed, rolled-back, or rejected outcome.
+- `status` records validation failures and rejected archives.
 - `transaction` is the durable activation and commit journal.
 - `boot-ok` is the pending-release boot acknowledgement marker.
 - `installed-version` records the committed release version.
 - `staging/` holds verified candidate files before activation.
 - `rollback/` holds the previous release until commit succeeds.
 - `rejected/` contains archives quarantined after validation failure.
+
+Successful and rollback phases are represented by `transaction` and
+`installed-version`; they are not currently duplicated in `status`.
 
 The archive is retained while a release is pending. If the boot marker is absent
 on the next helper run, the candidate is rolled back and the archive remains for

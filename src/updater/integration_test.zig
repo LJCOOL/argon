@@ -31,6 +31,11 @@ const user_files = [_]UserFile{
     .{ .path = ".logs/argon.log", .data = "log-bytes-unchanged" },
 };
 
+const HelperRun = struct {
+    result: transaction.RunResult,
+    exit_code: u8,
+};
+
 const IntegrationFixture = struct {
     tmp: std.testing.TmpDir,
     root: []u8,
@@ -88,7 +93,7 @@ const IntegrationFixture = struct {
         try self.copyRelative("dist/.tmp_update/argon-update", "card/.tmp_update/argon-update");
     }
 
-    fn runHelper(self: *IntegrationFixture) !u8 {
+    fn runHelper(self: *IntegrationFixture) !HelperRun {
         var engine = transaction.Engine{
             .allocator = std.testing.allocator,
             .io = std.testing.io,
@@ -97,12 +102,12 @@ const IntegrationFixture = struct {
             .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
         };
         const result = try engine.run();
-        const code: u8 = switch (result) {
+        const exit_code: u8 = switch (result) {
             .activated_pending => 2,
             .committed, .rolled_back, .rejected, .no_update => 0,
         };
-        if (code == 2) try self.expectArchivePresent();
-        return code;
+        if (exit_code == 2) try self.expectArchivePresent();
+        return .{ .result = result, .exit_code = exit_code };
     }
 
     fn writeBootOk(self: *IntegrationFixture) !void {
@@ -193,9 +198,12 @@ test "end-to-end package install commit preserves user data" {
     defer fixture.deinit();
     try fixture.buildPackage("1.2.3");
     try fixture.copyArchiveAndSeedFiles();
-    try std.testing.expectEqual(@as(u8, 2), try fixture.runHelper());
+    const first_run = try fixture.runHelper();
+    try std.testing.expectEqual(@as(u8, 2), first_run.exit_code);
     try fixture.writeBootOk();
-    try std.testing.expectEqual(@as(u8, 0), try fixture.runHelper());
+    const second_run = try fixture.runHelper();
+    try std.testing.expectEqual(@as(u8, 0), second_run.exit_code);
+    try std.testing.expectEqual(transaction.RunResult.committed, second_run.result);
     try fixture.expectReleaseInstalled();
     try fixture.expectUserDataUnchanged();
     try fixture.expectArchiveRemoved();
