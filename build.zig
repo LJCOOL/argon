@@ -111,6 +111,14 @@ pub fn build(b: *std.Build) void {
     });
     device_mod.addImport("build_options", build_options.createModule());
 
+    const launcher_update_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/update.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "device", .module = device_mod }},
+    });
+    exe.root_module.addImport("update", launcher_update_mod);
+
     const flip_backend_mod = b.createModule(.{
         .root_source_file = b.path("src/devices/flip_backend.zig"),
         .target = target,
@@ -395,13 +403,13 @@ pub fn build(b: *std.Build) void {
         }),
     });
     version_tests.root_module.addImport("device", test_dev_mod);
-    const update_mod = b.createModule(.{
+    const version_update_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/update.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{.{ .name = "device", .module = test_dev_mod }},
     });
-    version_tests.root_module.addImport("update", update_mod);
+    version_tests.root_module.addImport("update", version_update_mod);
     const run_version_tests = b.addRunArtifact(version_tests);
     test_step.dependOn(&run_version_tests.step);
     const version_tests_step = b.step("version-tests", "Run updater version and path contract tests");

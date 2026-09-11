@@ -16,6 +16,7 @@ const daemon = @import("daemon");
 const footer = @import("footer");
 const blur = @import("blur");
 const osd = @import("osd");
+const update = @import("update");
 const settings = @import("settings");
 const atlas = @import("atlas");
 const toml = @import("platform");
@@ -1177,6 +1178,11 @@ pub fn main(init: std.process.Init) !void {
     }
 
     {
+        if (std.c.getenv("ARGON_UPDATE_PENDING")) |pending| {
+            if (std.mem.len(pending) > 0 and !update.acknowledgeBoot(io)) {
+                log.err("update boot acknowledgement failed");
+            }
+        }
         const ms = @divTrunc(screen_mod.getMonotonicNs() - boot_start_ns, 1_000_000);
         const msg = std.fmt.bufPrint(&boot_log_buf, "boot: entering main loop +{d} ms", .{ms}) catch "boot: entering main loop";
         log.info(msg);

@@ -8,6 +8,8 @@ SAFE_FAILURES=${ARGON_SAFE_FAILURES:-5}
 STOP_GRACE_SECONDS=${ARGON_STOP_GRACE_SECONDS:-5}
 LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib
 BIN=$ROOT/.bin/argon
+UPDATE_ARCHIVE=$ROOT/argon.zip
+UPDATE_HELPER=$ROOT/.tmp_update/argon-update
 MARKER=$ROOT/.config/argon-disable-autostart
 
 mkdir -p "$ROOT/.logs" "$(dirname "$LOG")" || exit 1
@@ -20,6 +22,26 @@ log() {
 if [ -f "$MARKER" ]; then
     log "autostart disabled by marker: $MARKER"
     exit 0
+fi
+
+update_pending=0
+unset ARGON_UPDATE_PENDING
+if [ -f "$UPDATE_ARCHIVE" ]; then
+    "$UPDATE_HELPER"
+    update_status=$?
+    case "$update_status" in
+        0)
+            ;;
+        2)
+            update_pending=1
+            ;;
+        1)
+            log "update helper reported an unrecoverable failure"
+            ;;
+        *)
+            log "update helper exited with unexpected status $update_status"
+            ;;
+    esac
 fi
 
 if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
@@ -82,7 +104,11 @@ while :; do
     [ "$stopping" -eq 0 ] || exit "$signal_status"
 
     started=$(date +%s)
-    "$BIN" >> "$LOG" 2>&1 &
+    if [ "$update_pending" -eq 1 ]; then
+        ARGON_UPDATE_PENDING=1 "$BIN" >> "$LOG" 2>&1 &
+    else
+        "$BIN" >> "$LOG" 2>&1 &
+    fi
     child_pid=$!
     if [ "$stopping" -ne 0 ]; then
         terminate_child "$pending_signal"

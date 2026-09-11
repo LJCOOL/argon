@@ -32,10 +32,12 @@ prepare_case() {
     case_root="$TEST_ROOT/$case_name"
     mkdir -p "$case_root/.bin" "$case_root/.logs"
     fake_count="$case_root/count"
+    fake_helper_marker="$case_root/helper-invoked"
     fake_signal="$case_root/signal"
     fake_log="$case_root/supervisor.log"
+    fake_update_env="$case_root/update-env"
     : > "$fake_count"
-    rm -f "$fake_signal"
+    rm -f "$fake_helper_marker" "$fake_signal" "$fake_update_env"
 }
 
 write_fake() {
@@ -50,6 +52,10 @@ case "${FAKE_MODE:-clean}" in
         ;;
     library)
         printf '%s\n' "$LD_LIBRARY_PATH" > "$FAKE_LIBRARY_PATH"
+        exit 0
+        ;;
+    pending)
+        printf '%s\n' "${ARGON_UPDATE_PENDING:-}" > "$FAKE_UPDATE_ENV"
         exit 0
         ;;
     fail)
@@ -78,6 +84,23 @@ esac
 exit 2
 EOF
     chmod 755 "$case_root/.bin/argon"
+}
+
+write_fake_helper() {
+    mkdir -p "$case_root/.tmp_update"
+    cat > "$case_root/.tmp_update/argon-update" <<'EOF'
+#!/bin/sh
+: > "$FAKE_HELPER_MARKER"
+if [ "${FAKE_HELPER_CREATE_BINARY:-0}" -eq 1 ]; then
+    cat > "$FAKE_BINARY" <<'ARGON_EOF'
+#!/bin/sh
+exit 0
+ARGON_EOF
+    chmod 755 "$FAKE_BINARY"
+fi
+exit "${FAKE_HELPER_STATUS:-0}"
+EOF
+    chmod 755 "$case_root/.tmp_update/argon-update"
 }
 
 run_bounded() {
@@ -263,6 +286,83 @@ test_signal_status_during_backoff() {
     run_backoff_signal_case HUP 129 hup-backoff
 }
 
+test_no_archive_skips_helper() {
+    prepare_case no-archive
+    write_fake
+    write_fake_helper
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=clean run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    assert_equal 0 "$status"
+    assert_equal 1 "$(cat "$fake_count")"
+    [ ! -f "$fake_helper_marker" ] || fail "helper ran without an archive"
+}
+
+test_initial_install_runs_helper_before_binary_check() {
+    prepare_case initial-install
+    write_fake_helper
+    : > "$case_root/argon.zip"
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_CREATE_BINARY=1 FAKE_HELPER_STATUS=0 run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    assert_equal 0 "$status"
+    [ -f "$fake_helper_marker" ] || fail "initial install helper did not run"
+    [ -x "$case_root/.bin/argon" ] || fail "initial install helper did not create Argon"
+}
+
+test_pending_helper_exports_update_environment() {
+    prepare_case pending
+    write_fake
+    write_fake_helper
+    : > "$case_root/argon.zip"
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_UPDATE_ENV="$fake_update_env" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=2 FAKE_MODE=pending run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    assert_equal 0 "$status"
+    assert_equal 1 "$(cat "$fake_count")"
+    assert_equal 1 "$(cat "$fake_update_env")"
+}
+
+test_rejected_update_keeps_existing_argon_bootable() {
+    prepare_case rejected
+    write_fake
+    write_fake_helper
+    : > "$case_root/argon.zip"
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=0 FAKE_MODE=clean run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    assert_equal 0 "$status"
+    assert_equal 1 "$(cat "$fake_count")"
+    [ -f "$fake_helper_marker" ] || fail "rejected update helper did not run"
+}
+
+test_unrecoverable_update_stops_without_argon() {
+    prepare_case unrecoverable
+    write_fake_helper
+    : > "$case_root/argon.zip"
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    [ "$status" -ne 0 ] || fail "unrecoverable update unexpectedly succeeded"
+    [ -f "$fake_helper_marker" ] || fail "unrecoverable update helper did not run"
+    assert_equal 0 "$(wc -c < "$fake_count" | tr -d ' ')"
+}
+
+test_no_archive_skips_helper
+test_initial_install_runs_helper_before_binary_check
+test_pending_helper_exports_update_environment
+test_rejected_update_keeps_existing_argon_bootable
+test_unrecoverable_update_stops_without_argon
 test_missing_binary
 test_non_regular_binary
 test_clean_exit
