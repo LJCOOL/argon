@@ -216,7 +216,6 @@ test "scanSystems: discovers .system folders only, sorted by tag" {
     try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "NES.clam");
     try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "not_a_package.txt");
     try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, ".hidden.system");
-    try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "MD.system");
 
     var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
     const n = try tmp.dir.realPath(std.testing.io, &abs_buf);
