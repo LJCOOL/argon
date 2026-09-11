@@ -44,6 +44,14 @@ pub const ArtIdentity = struct {
     }
 };
 
+/// Pairs one artwork cache window with the identity it represents.
+pub const ArtSnapshot = struct {
+    /// Supplies the cache window held for one render frame.
+    cache: *const art_mod.ArtCache,
+    /// Supplies the identity paired with `cache`.
+    identity: ArtIdentity,
+};
+
 /// Reuses the screenshot cache identity contract.
 pub const ScreenshotIdentity = screenshot_cache_mod.ScreenshotIdentity;
 
@@ -85,6 +93,7 @@ pub const ArtWorker = struct {
     io: std.Io = undefined,
     mutex: std.Io.Mutex = .init,
     cond: std.Io.Condition = .init,
+    art_frame_mutex: std.Io.Mutex = .init,
 
     newest_ready: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
 
@@ -229,6 +238,21 @@ pub const ArtWorker = struct {
         self.post_index = (i + 1) % 3;
     }
 
+    /// Acquires the published artwork window for one render frame.
+    pub fn beginArtFrame(self: *ArtWorker) ArtSnapshot {
+        self.art_frame_mutex.lockUncancelable(self.io);
+        const idx = self.newest_ready.load(.acquire);
+        return .{
+            .cache = self.window(idx),
+            .identity = self.win_identity[idx],
+        };
+    }
+
+    /// Releases the artwork window acquired for one render frame.
+    pub fn endArtFrame(self: *ArtWorker) void {
+        self.art_frame_mutex.unlock(self.io);
+    }
+
     /// Returns the published artwork cache.
     pub fn frontWindow(self: *const ArtWorker) *const art_mod.ArtCache {
         const idx = self.newest_ready.load(.acquire);
@@ -336,7 +360,13 @@ pub const ArtWorker = struct {
         const front_idx = self.newest_ready.load(.acquire);
         const back_idx: u8 = if (front_idx == 0) 1 else 0;
         const front = self.windowPtr(front_idx);
-        self.resetWindow(back_idx);
+        if (phase == .selected) {
+            self.resetWindow(back_idx);
+        } else {
+            self.art_frame_mutex.lockUncancelable(self.io);
+            self.resetWindow(back_idx);
+            self.art_frame_mutex.unlock(self.io);
+        }
         const back = self.windowPtr(back_idx);
         var hit_slots: [art_mod.CACHE_SIZE]?usize = .{ null, null, null };
         var next_free: usize = 0;
@@ -379,6 +409,14 @@ pub const ArtWorker = struct {
             return false;
         }
         if (decoded_miss and !self.art_loading_enabled.load(.acquire)) {
+            self.resetWindow(back_idx);
+            return false;
+        }
+
+        self.art_frame_mutex.lockUncancelable(self.io);
+        defer self.art_frame_mutex.unlock(self.io);
+
+        if (self.pending.load(.acquire) >= 0) {
             self.resetWindow(back_idx);
             return false;
         }
@@ -1136,6 +1174,57 @@ test "art worker: real-thread post -> decode -> flip -> park -> resume -> stop" 
     worker.post(makeWindowRequest(3, fixture.roms));
     try testing.expect(waitForFlip(&worker, 2 * std.time.ns_per_s));
     try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
+}
+
+test "art worker: frame lease keeps prior cache readable during publication" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    defer worker.stop();
+    initWorker(&worker);
+    worker.request = makeWindowRequest(2, fixture.roms);
+    worker.processRequest();
+
+    const RequestThread = struct {
+        worker: *ArtWorker,
+        request: Request,
+
+        fn run(ctx: *@This()) void {
+            ctx.worker.request = ctx.request;
+            ctx.worker.processRequest();
+        }
+    };
+    var request_thread: ?std.Thread = null;
+    defer {
+        if (request_thread) |thread| thread.join();
+    }
+
+    const before = worker.newest_ready.load(.acquire);
+    {
+        const snapshot = worker.beginArtFrame();
+        defer worker.endArtFrame();
+        try testing.expect(snapshot.cache.getPixels(1, fixture.paths[1]) != null);
+
+        var request_context = RequestThread{ .worker = &worker, .request = makeWindowRequest(4, fixture.roms) };
+        request_thread = try std.Thread.spawn(.{}, RequestThread.run, .{&request_context});
+        try testing.expect(waitForDecodes(&worker, 4, 2 * std.time.ns_per_s));
+        std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+
+        try testing.expectEqual(before, worker.newest_ready.load(.acquire));
+        try testing.expect(snapshot.cache.getPixels(1, fixture.paths[1]) != null);
+    }
+    if (request_thread) |thread| {
+        thread.join();
+        request_thread = null;
+    }
+    try testing.expect(worker.frontWindow().getPixels(4, fixture.paths[4]) != null);
 }
 
 test "art worker: park twice and resume do not double-spawn" {
