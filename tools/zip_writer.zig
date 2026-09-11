@@ -72,7 +72,7 @@ pub const Writer = struct {
         });
     }
 
-    /// Adds a seekable regular file without buffering its stored contents.
+    /// Streams a seekable regular file into the archive.
     pub fn addFile(self: *Writer, name: []const u8, file: std.Io.File, info: FileInfo) !void {
         var input_buffer: [64 * 1024]u8 = undefined;
         var input = file.reader(self.io, &input_buffer);
@@ -116,37 +116,29 @@ pub const Writer = struct {
         }
         if (info.size > std.math.maxInt(u32)) return error.ArchiveTooLarge;
 
-        var compressed: ?[]u8 = null;
-        var compressed_reader: std.Io.Reader = undefined;
-        var data_reader = reader;
-        defer if (compressed) |bytes| self.allocator.free(bytes);
         var compressed_size = info.size;
-        if (info.compression == .deflate) {
-            var compressed_writer: std.Io.Writer.Allocating = .init(self.allocator);
-            defer compressed_writer.deinit();
+
+        const local_offset = self.output.logicalPos();
+        const initial_compressed_size = if (info.compression == .stored) compressed_size else 0;
+        try self.writeLocal(name, info, initial_compressed_size);
+        if (info.compression == .stored) {
+            try reader.streamExact64(&self.output.interface, info.size);
+        } else {
+            try self.output.interface.flush();
+            const data_offset = self.output.logicalPos();
             var flate_buffer: [std.compress.flate.max_window_len]u8 = undefined;
             var compressor = try std.compress.flate.Compress.init(
-                &compressed_writer.writer,
+                &self.output.interface,
                 &flate_buffer,
                 .raw,
                 .default,
             );
-            _ = try data_reader.streamRemaining(&compressor.writer);
+            _ = try reader.streamRemaining(&compressor.writer);
             try compressor.finish();
-            compressed = try compressed_writer.toOwnedSlice();
-            compressed_size = compressed.?.len;
-            compressed_reader = std.Io.Reader.fixed(compressed.?);
-            data_reader = &compressed_reader;
-            if (compressed_size > std.math.maxInt(u32)) return error.ArchiveTooLarge;
+            try self.output.interface.flush();
+            compressed_size = self.output.logicalPos() - data_offset;
         }
-
-        const local_offset = self.output.logicalPos();
-        try self.writeLocal(name, info, compressed_size);
-        if (info.compression == .stored) {
-            try data_reader.streamExact64(&self.output.interface, info.size);
-        } else {
-            try data_reader.streamExact64(&self.output.interface, compressed_size);
-        }
+        if (compressed_size > std.math.maxInt(u32)) return error.ArchiveTooLarge;
         try self.output.interface.flush();
         const end_offset = self.output.logicalPos();
         try self.patchLocal(local_offset, info, compressed_size);
@@ -220,6 +212,7 @@ fn validateName(name: []const u8) !void {
 fn isAllowedPayloadPath(path: []const u8) bool {
     if (path.len == 0 or path[0] == '/' or std.mem.indexOfScalar(u8, path, '\\') != null) return false;
     if (std.mem.eql(u8, path, ".") or std.mem.eql(u8, path, "..")) return false;
+    if (std.mem.eql(u8, path, ".system") or std.mem.eql(u8, path, ".systems")) return false;
     if (std.mem.startsWith(u8, path, "./") or std.mem.startsWith(u8, path, "../")) return false;
     if (std.mem.indexOf(u8, path, "/../") != null or std.mem.endsWith(u8, path, "/..")) return false;
     var components = std.mem.splitScalar(u8, path, '/');

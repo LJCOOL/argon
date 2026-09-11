@@ -92,6 +92,7 @@ fn collectFiles(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir) ![]P
 
     while (try walker.next(io)) |entry| {
         if (entry.kind != .file or !isAllowedPayloadPath(entry.path)) continue;
+        try validateManifestPath(entry.path);
         const file = try dist.openFile(io, entry.path, .{});
         defer file.close(io);
         const stat = try file.stat(io);
@@ -131,6 +132,7 @@ fn lessPackageFile(_: void, lhs: PackageFile, rhs: PackageFile) bool {
 fn isAllowedPayloadPath(path: []const u8) bool {
     if (path.len == 0 or path[0] == '/' or std.mem.indexOfScalar(u8, path, '\\') != null) return false;
     if (std.mem.eql(u8, path, ".") or std.mem.eql(u8, path, "..")) return false;
+    if (std.mem.eql(u8, path, ".system") or std.mem.eql(u8, path, ".systems")) return false;
     if (std.mem.startsWith(u8, path, "./") or std.mem.startsWith(u8, path, "../")) return false;
     if (std.mem.indexOf(u8, path, "/../") != null or std.mem.endsWith(u8, path, "/..")) return false;
     var components = std.mem.splitScalar(u8, path, '/');
@@ -167,10 +169,32 @@ fn writeManifest(writer: *std.Io.Writer, version: PackageVersion, files: []const
     );
     for (files) |file| {
         const digest_text = std.fmt.bytesToHex(file.sha256, .lower);
-        try writer.print(
-            "\n[[file]]\npath = \"{s}\"\nsize = {d}\nmode = {d}\nsha256 = \"{s}\"\n",
-            .{ file.path, file.size, file.mode, digest_text },
-        );
+        try writer.writeAll("\n[[file]]\npath = \"");
+        try writeTomlBasicString(writer, file.path);
+        try writer.print("\"\nsize = {d}\nmode = {d}\nsha256 = \"{s}\"\n", .{ file.size, file.mode, digest_text });
+    }
+}
+
+fn validateManifestPath(path: []const u8) !void {
+    if (!std.unicode.utf8ValidateSlice(path)) return error.InvalidManifestPath;
+    for (path) |character| {
+        if (character < 0x20 and character != '\n' and character != '\r' and character != '\t') {
+            return error.InvalidManifestPath;
+        }
+        if (character == 0x7f) return error.InvalidManifestPath;
+    }
+}
+
+fn writeTomlBasicString(writer: *std.Io.Writer, value: []const u8) !void {
+    for (value, 0..) |character, index| {
+        switch (character) {
+            '\\' => try writer.writeAll("\\\\"),
+            '"' => try writer.writeAll("\\\""),
+            '\n' => try writer.writeAll("\\n"),
+            '\r' => try writer.writeAll("\\r"),
+            '\t' => try writer.writeAll("\\t"),
+            else => try writer.writeAll(value[index .. index + 1]),
+        }
     }
 }
 
@@ -233,6 +257,24 @@ const PackageFixture = struct {
         return NativeArchive.open(std.testing.allocator, std.testing.io, input);
     }
 
+    fn makeDeflatedArchive(self: *PackageFixture) !NativeArchive {
+        const output = try self.tmp.dir.createFile(std.testing.io, "deflated.zip", .{});
+        defer output.close(std.testing.io);
+        var writer = zip_writer.Writer.init(std.testing.allocator, std.testing.io, output);
+        defer writer.deinit();
+        const source = try self.tmp.dir.openFile(std.testing.io, ".bin/argon", .{});
+        defer source.close(std.testing.io);
+        try writer.addFile("payload/.bin/argon", source, .{
+            .size = "argon-binary".len,
+            .crc32 = std.hash.Crc32.hash("argon-binary"),
+            .mode = 0o755,
+            .compression = .deflate,
+        });
+        try writer.finish();
+        const input = try self.tmp.dir.openFile(std.testing.io, "deflated.zip", .{});
+        return NativeArchive.open(std.testing.allocator, std.testing.io, input);
+    }
+
     fn releasePaths(_: *const PackageFixture) []const []const u8 {
         return &.{
             ".bin/argon",
@@ -254,6 +296,19 @@ const PackageFixture = struct {
         _ = self;
         try std.testing.expectEqual(expected.len, parsed.files.len);
         for (expected, parsed.files) |path, record| try std.testing.expectEqualStrings(path, record.path);
+    }
+
+    fn expectManifestPath(_: *const PackageFixture, archive: NativeArchive, expected: []const u8) !void {
+        const entry = archive.find("manifest.toml") orelse return error.TestUnexpectedResult;
+        var bytes: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer bytes.deinit();
+        try archive.copyEntry(std.testing.io, entry, &bytes.writer);
+        var parsed = try manifest.parseManifest(std.testing.allocator, bytes.written());
+        defer parsed.deinit(std.testing.allocator);
+        for (parsed.files) |record| {
+            if (std.mem.eql(u8, expected, record.path)) return;
+        }
+        return error.TestUnexpectedResult;
     }
 
     fn expectNoEntry(_: *const PackageFixture, archive: NativeArchive, name: []const u8) !void {
@@ -337,4 +392,29 @@ test "package preserves executable mode for argon and helper files" {
     defer archive.deinit();
     try fixture.expectMode(archive, "payload/.bin/argon", 0o755);
     try fixture.expectMode(archive, "payload/.tmp_update/argon-update", 0o755);
+}
+
+test "package escapes quote and newline filenames for native parser" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.write(".system/theme\"quoted.toml", "quoted", 0o644);
+    try fixture.write(".system/theme\ncontrol.toml", "newline", 0o644);
+    var archive = try fixture.makeArchive("1.2.3");
+    defer archive.deinit();
+    try fixture.expectManifestPath(archive, ".system/theme\"quoted.toml");
+    try fixture.expectManifestPath(archive, ".system/theme\ncontrol.toml");
+    try fixture.expectReadableByUpdateReader(archive);
+}
+
+test "zip writer streams readable raw-deflate entries" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    var archive = try fixture.makeDeflatedArchive();
+    defer archive.deinit();
+    const entry = archive.find("payload/.bin/argon") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(.deflate, entry.compression);
+    var bytes: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer bytes.deinit();
+    try archive.copyEntry(std.testing.io, entry, &bytes.writer);
+    try std.testing.expectEqualStrings("argon-binary", bytes.written());
 }
