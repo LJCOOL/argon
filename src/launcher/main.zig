@@ -1302,12 +1302,18 @@ pub fn main(init: std.process.Init) !void {
             last_rendered_theme = ctx.theme;
         }
 
+        const art_frame = art_worker.art_worker.beginArtFrame();
+        var art_frame_held = true;
+        defer {
+            if (art_frame_held) art_worker.art_worker.endArtFrame();
+        }
+
         switch (ctx.screen) {
             .console_list, .system_settings, .theme_browser, .button_layout => {},
             .rom_browse => |state| {
                 if (state.roms.len > 0) {
                     const roms_ptr: usize = @intFromPtr(state.roms.ptr);
-                    const cached = artWindowHasPixels(art_worker.art_worker.frontWindow(), state.roms, state.selected);
+                    const cached = artWindowHasPixels(art_frame.cache, state.roms, state.selected);
                     if (fast_scroll.shouldRequestArt(
                         fast,
                         cached,
@@ -1456,12 +1462,10 @@ pub fn main(init: std.process.Init) !void {
             release_edge_pending = false;
         }
 
-        const art_snap = art_worker.art_worker.frontWindow();
-        const art_snapshot_identity = art_worker.art_worker.frontArtIdentity();
-        if (art_refresh.pending and art_snapshot_identity.eql(current_art_identity)) {
+        if (art_refresh.pending and art_frame.identity.eql(current_art_identity)) {
             art_refresh.pending = false;
         }
-        if (art_settle_grace and art_snapshot_identity.eql(current_art_identity)) {
+        if (art_settle_grace and art_frame.identity.eql(current_art_identity)) {
             art_settle_grace = false;
         }
 
@@ -1485,9 +1489,9 @@ pub fn main(init: std.process.Init) !void {
             .pixels = pixels,
             .screen_width = screen_width,
             .line_height = line_height,
-            .art_snap = art_snap,
+            .art_snap = art_frame.cache,
             .ss_snap = ss_snap,
-            .art_snap_valid = art_worker.art_worker.frontWindow() == art_snap,
+            .art_snap_valid = true,
             .ss_snap_valid = art_worker.art_worker.screenshotFrontWindow() == ss_snap,
             .ss_caller_tag = frame_ss_tag,
             .ss_caller_stem = frame_ss_stem,
@@ -1495,7 +1499,7 @@ pub fn main(init: std.process.Init) !void {
             .art_settle_grace = art_settle_grace,
             .art_identity = current_art_identity,
             .ss_identity = current_ss_identity,
-            .art_snapshot_identity = art_snapshot_identity,
+            .art_snapshot_identity = art_frame.identity,
             .ss_snapshot_identity = art_worker.art_worker.frontScreenshotIdentity(),
             .transition = transition_offsets,
         };
@@ -1508,6 +1512,8 @@ pub fn main(init: std.process.Init) !void {
             .theme_browser => |*st| try render_mod.renderThemeBrowser(&ctx, st),
             .save_browser => |*st| try render_mod.renderSaveBrowser(&ctx, st),
         }
+        art_worker.art_worker.endArtFrame();
+        art_frame_held = false;
 
         chrome.drawTints(&ctx, &sfc);
 
