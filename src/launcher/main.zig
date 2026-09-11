@@ -1198,8 +1198,7 @@ pub fn main(init: std.process.Init) !void {
     var idle_warning_started_ns: i64 = 0;
     idle_last_activity_ns = screen_mod.getMonotonicNs();
 
-    var last_art_roms_ptr: usize = 0;
-    var last_art_selected: usize = std.math.maxInt(usize);
+    var art_refresh = scheduler.ArtRefreshState{};
 
     var last_ss_posted: bool = false;
     var last_ss_tag_buf: [128]u8 = undefined;
@@ -1263,8 +1262,8 @@ pub fn main(init: std.process.Init) !void {
                 else => {},
             }
             art_settle_grace = true;
-            last_art_roms_ptr = 0;
-            last_art_selected = std.math.maxInt(usize);
+            art_refresh.last_roms_ptr = 0;
+            art_refresh.last_selected = std.math.maxInt(usize);
             last_ss_posted = false;
             last_ss_selected = std.math.maxInt(usize);
             last_ss_occ = std.math.maxInt(u64);
@@ -1314,11 +1313,11 @@ pub fn main(init: std.process.Init) !void {
                         cached,
                         roms_ptr,
                         state.selected,
-                        last_art_roms_ptr,
-                        last_art_selected,
+                        art_refresh.last_roms_ptr,
+                        art_refresh.last_selected,
                     )) {
-                        last_art_roms_ptr = roms_ptr;
-                        last_art_selected = state.selected;
+                        art_refresh.last_roms_ptr = roms_ptr;
+                        art_refresh.last_selected = state.selected;
                         next_request_id +%= 1;
                         var neighborhood_hash: u64 = 14695981039346656037;
                         const start: usize = if (state.selected >= 1) state.selected - 1 else 0;
@@ -1348,10 +1347,10 @@ pub fn main(init: std.process.Init) !void {
                             slot += 1;
                         }
                         art_worker.art_worker.post(req);
+                        art_refresh.pending = true;
                     }
                 } else {
-                    last_art_roms_ptr = 0;
-                    last_art_selected = std.math.maxInt(usize);
+                    art_refresh.reset();
                 }
             },
             .save_browser => |state| {
@@ -1447,8 +1446,7 @@ pub fn main(init: std.process.Init) !void {
 
         if (ctx.screen != .rom_browse) {
             art_settle_grace = false;
-            last_art_roms_ptr = 0;
-            last_art_selected = std.math.maxInt(usize);
+            art_refresh.reset();
         }
 
         if (ctx.screen != .save_browser) {
@@ -1460,6 +1458,9 @@ pub fn main(init: std.process.Init) !void {
 
         const art_snap = art_worker.art_worker.frontWindow();
         const art_snapshot_identity = art_worker.art_worker.frontArtIdentity();
+        if (art_refresh.pending and art_snapshot_identity.eql(current_art_identity)) {
+            art_refresh.pending = false;
+        }
         if (art_settle_grace and art_snapshot_identity.eql(current_art_identity)) {
             art_settle_grace = false;
         }
@@ -1634,6 +1635,7 @@ pub fn main(init: std.process.Init) !void {
             }
 
             ctx.finishLaunch();
+            art_refresh.reset();
             reloadBackground(&ctx, pending.identity(), bg_pixels_buf);
             transition_state.begin(.returning, screen_mod.getMonotonicNs());
         } else if (transition_state.phase == .returning and transition_frame_complete) {
@@ -1671,7 +1673,7 @@ pub fn main(init: std.process.Init) !void {
 
         const dar_active = ramp.held != null;
         const transition_active = transition_state.phase != .idle;
-        const poll_timeout_ms: i32 = if (ctx.animating or osd.osdShouldRender() or marquee_is_active or dar_active or fast.active or transition_active) blk: {
+        const base_poll_timeout_ms: i32 = if (ctx.animating or osd.osdShouldRender() or marquee_is_active or dar_active or fast.active or transition_active) blk: {
             var remaining_ms: i64 = std.math.maxInt(i64);
             if (ctx.animating or osd.osdShouldRender() or marquee_is_active) {
                 remaining_ms = @min(remaining_ms, ctx.frame_deadline - screen_mod.getMonotonicNs());
@@ -1690,6 +1692,7 @@ pub fn main(init: std.process.Init) !void {
             }
             break :blk @intCast(@max(0, @divTrunc(remaining_ms, 1_000_000)));
         } else 2000;
+        const poll_timeout_ms = scheduler.artRefreshPollTimeout(base_poll_timeout_ms, art_refresh.pending);
         var drain_result = input_mod.drainLauncherEvents(&launcher_drain_ops, launcher_event_state, poll_timeout_ms);
         launcher_event_state = drain_result.state;
         if (returning_frame_complete) {

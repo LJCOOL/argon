@@ -10,12 +10,34 @@ const input_dispatch = @import("input_dispatch");
 const dar = @import("dar");
 const fast_scroll = @import("fast_scroll");
 
+const ART_REFRESH_POLL_MS: i32 = 16;
+
+/// Tracks the latest ROM artwork request and whether its publication needs a repaint.
+pub const ArtRefreshState = struct {
+    /// Identifies the ROM list last submitted to the artwork worker.
+    last_roms_ptr: usize = 0,
+    /// Identifies the selected ROM last submitted to the artwork worker.
+    last_selected: usize = std.math.maxInt(usize),
+    /// Keeps frame polling active until the requested artwork identity is published.
+    pending: bool = false,
+
+    /// Clears request tracking so the next browse frame posts a fresh request.
+    pub fn reset(self: *ArtRefreshState) void {
+        self.* = .{};
+    }
+};
+
 /// Reports whether a screen uses rapid coverflow behavior.
 pub fn isFastScrollScreen(active: screen.Screen) bool {
     return switch (active) {
         .rom_browse, .save_browser => true,
         else => false,
     };
+}
+
+/// Caps input polling while artwork is pending so asynchronous publication can trigger a frame.
+pub fn artRefreshPollTimeout(base_timeout_ms: i32, artwork_pending: bool) i32 {
+    return if (artwork_pending) @min(base_timeout_ms, ART_REFRESH_POLL_MS) else base_timeout_ms;
 }
 
 /// Dispatches all due repeats and returns the number emitted.
@@ -95,4 +117,24 @@ test "scheduler emits fixed repeats through a launcher list handler" {
     try std.testing.expect(!fast.settle(200_000_999));
     try std.testing.expect(fast.settle(200_001_000));
     try std.testing.expect(!fast.settle(200_002_000));
+}
+
+test "artwork refresh keeps the launcher awake until publication" {
+    try std.testing.expectEqual(@as(i32, 16), artRefreshPollTimeout(2_000, true));
+    try std.testing.expectEqual(@as(i32, 0), artRefreshPollTimeout(0, true));
+    try std.testing.expectEqual(@as(i32, 2_000), artRefreshPollTimeout(2_000, false));
+}
+
+test "artwork requests restart after the worker lifecycle boundary" {
+    var state = ArtRefreshState{
+        .last_roms_ptr = 42,
+        .last_selected = 3,
+        .pending = true,
+    };
+    state.reset();
+
+    try std.testing.expectEqual(@as(usize, 0), state.last_roms_ptr);
+    try std.testing.expectEqual(std.math.maxInt(usize), state.last_selected);
+    try std.testing.expect(!state.pending);
+    try std.testing.expect(fast_scroll.shouldRequestArt(.{}, false, 42, 3, state.last_roms_ptr, state.last_selected));
 }
