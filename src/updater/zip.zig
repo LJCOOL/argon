@@ -137,6 +137,7 @@ pub const Archive = struct {
                 8 => .deflate,
                 else => return error.UnsupportedCompression,
             };
+            if (compression == .deflate and compressed_size == 0) return error.TruncatedArchive;
             if (compressed_size == std.math.maxInt(u32) or
                 uncompressed_size == std.math.maxInt(u32) or
                 local_header_offset == std.math.maxInt(u32))
@@ -386,6 +387,7 @@ const FixtureKind = enum {
     dot_traversal,
     deflate_trailing,
     deflate_truncated,
+    deflate_empty,
     deflate_extra_output,
     strong_encryption,
     unsupported_flags,
@@ -448,7 +450,8 @@ const ZipFixture = struct {
             .special => "payload/.system/special",
             else => "payload/.bin/argon",
         };
-        var fixture = try init(kind, name, "argon");
+        const data = if (kind == .deflate_empty) "" else "argon";
+        var fixture = try init(kind, name, data);
         defer fixture.deinit();
 
         const input = try fixture.tmp.dir.openFile(std.testing.io, "argon.zip", .{});
@@ -485,11 +488,12 @@ fn appendArchive(archive: *std.ArrayList(u8), kind: FixtureKind, name: []const u
     defer central.deinit(std.testing.allocator);
 
     const entry_data = if (kind == .directory) "" else data;
-    const compression: CompressionMethod = if (kind == .deflate or kind == .deflate_trailing or kind == .deflate_truncated or kind == .deflate_extra_output) .deflate else .stored;
+    const compression: CompressionMethod = if (kind == .deflate or kind == .deflate_trailing or kind == .deflate_truncated or kind == .deflate_empty or kind == .deflate_extra_output) .deflate else .stored;
     const compressed_data = if (compression == .deflate)
         (switch (kind) {
             .deflate_trailing => "\x2b\xc9\x48\xcd\x4d\x05\x00\xaa",
             .deflate_truncated => "\x2b\xc9\x48\xcd\x4d\x05",
+            .deflate_empty => "",
             .deflate_extra_output => "\x4b\x2c\x4a\xcf\xcf\x8b\x00\x00",
             else => "\x2b\xc9\x48\xcd\x4d\x05\x00",
         })
@@ -627,6 +631,10 @@ test "zip rejects deflate trailing compressed bytes" {
 
 test "zip rejects a truncated deflate stream during copying" {
     try ZipFixture.expectReject(.deflate_truncated, .copy_entry, error.TruncatedArchive);
+}
+
+test "zip rejects a zero-byte deflate entry while opening" {
+    try ZipFixture.expectReject(.deflate_empty, .open, error.TruncatedArchive);
 }
 
 test "zip rejects deflate output beyond the declared size" {
