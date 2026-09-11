@@ -16,6 +16,7 @@ The SD-card bootstrap entrypoint is `bootstrap/updater`. It starts one
 The supervisor forwards `TERM`, `INT`, and `HUP` to the child, waits five seconds
 by default for cleanup, then escalates to `KILL` before reaping the child.
 Its append-only default log is `.logs/argon-supervisor.log` under the SD-card root.
+Native helper phase, result, and error diagnostics are appended to this log.
 
 ## Update card layout
 
@@ -38,6 +39,8 @@ run commits the transaction and returns status `0` (`committed`).
 
 When `argon.zip` is absent, the bootstrap takes the normal fast path: it does not
 start the helper or inspect `.updates`, and launches the existing Argon binary.
+When the helper returns `2`, Argon receives `ARGON_UPDATE_PENDING=1`; helper
+errors or unknown statuses stop boot before any existing Argon binary is launched.
 
 ## Ownership and persistent state
 
@@ -68,15 +71,17 @@ Successful and rollback phases are represented by `transaction` and
 `installed-version`; they are not currently duplicated in `status`.
 
 The archive is retained while a release is pending. If the boot marker is absent
-on the next helper run, the candidate is rolled back and the archive remains for
-inspection or retry. If the marker exists, the helper commits, removes rollback
-and staging state, clears the marker and journal, and deletes `argon.zip` last.
+on the next helper run, the candidate is rolled back and the archive is quarantined
+under `.updates/rejected/`, preventing automatic reactivation. If the marker exists,
+the helper commits, removes rollback and staging state, clears the marker and journal,
+and deletes `argon.zip` last.
 
 ## Recovery
 
-For a failed boot or interrupted transaction, inspect `/.updates/status`,
-`/.updates/transaction`, `/.updates/rejected/`, and `/.logs/argon-supervisor.log`.
-Correct the release files or replace the archive, then remove
+For a validation failure, inspect `/.updates/status` and `/.updates/rejected/`.
+For a failed boot or interrupted transaction, inspect `/.updates/transaction` when
+present, `/.updates/rejected/`, and `/.logs/argon-supervisor.log`. Correct the
+release files or replace the archive, then remove
 `/.config/argon-disable-autostart` and reboot. Removing the disable marker is the
 recovery action only after the underlying release or update problem is corrected;
 the bootstrap never removes it automatically.

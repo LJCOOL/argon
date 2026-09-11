@@ -41,7 +41,7 @@ const CentralEntry = struct {
     local_offset: u64,
 };
 
-/// Streams files into a deterministic ZIP32 archive.
+/// Streams files into a deterministic ZIP32 archive when callers provide stable entry ordering.
 pub const Writer = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -61,7 +61,7 @@ pub const Writer = struct {
         return writer;
     }
 
-    /// Adds a byte slice as a regular archive entry.
+    /// Adds a byte slice as a regular archive entry in call order.
     pub fn addBytes(self: *Writer, name: []const u8, bytes: []const u8, mode: u32, compression: Compression) !void {
         var input = std.Io.Reader.fixed(bytes);
         try self.addReader(name, &input, .{
@@ -72,7 +72,7 @@ pub const Writer = struct {
         });
     }
 
-    /// Streams a seekable regular file into the archive.
+    /// Streams a seekable regular file into the archive in call order.
     pub fn addFile(self: *Writer, name: []const u8, file: std.Io.File, info: FileInfo) !void {
         var input_buffer: [64 * 1024]u8 = undefined;
         var input = file.reader(self.io, &input_buffer);

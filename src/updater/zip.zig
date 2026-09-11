@@ -33,27 +33,41 @@ pub const CompressionMethod = enum(u16) {
     deflate = 8,
 };
 
-/// Describes one validated regular file in an archive.
+/// Describes one validated regular file; `name` borrows storage owned by its Archive.
 pub const Entry = struct {
     /// Stores the Unix permission bits advertised by the archive.
     mode: u32,
+    /// Borrows the archive-owned entry name.
     name: []const u8,
+    /// Identifies the supported payload compression.
     compression: CompressionMethod,
+    /// Stores the archive CRC for uncompressed bytes.
     crc32: u32,
+    /// Stores the compressed payload size.
     compressed_size: u64,
+    /// Stores the declared uncompressed payload size.
     uncompressed_size: u64,
+    /// Stores the local-header byte offset.
     local_header_offset: u64,
+    /// Stores the ZIP version required by the entry.
     version_needed: u16,
+    /// Stores the entry flags validated during archive opening.
     flags: u16,
+    /// Stores the archive modification time.
     modification_time: u16,
+    /// Stores the archive modification date.
     modification_date: u16,
 };
 
-/// Owns validated entry metadata and the input file used for extraction.
+/// Owns validated entry metadata and the input file; deinit releases names and closes the file.
 pub const Archive = struct {
+    /// Allocates entry names and metadata.
     allocator: std.mem.Allocator,
+    /// Provides filesystem operations for archive reads.
     io: std.Io,
+    /// Owns the open archive input file.
     file: std.Io.File,
+    /// Owns all validated entries and their names.
     entries: []Entry,
 
     /// Opens an archive and validates every central-directory entry.
@@ -239,10 +253,12 @@ pub const Archive = struct {
                     error.WriteFailed => return error.WriteFailed,
                 };
                 var extra_output: [1]u8 = undefined;
-                decompressor.reader.readSliceAll(&extra_output) catch |err| switch (err) {
+                if (decompressor.reader.readSliceAll(&extra_output)) |_| {
+                    return error.SizeMismatch;
+                } else |err| switch (err) {
                     error.EndOfStream => {},
                     error.ReadFailed => return error.InvalidEntry,
-                };
+                }
                 if (limited.interface.bufferedLen() != 0 or limited.remaining != .nothing or
                     input_reader.logicalPos() != data_end)
                 {
@@ -369,6 +385,7 @@ const FixtureKind = enum {
     logical_duplicate,
     dot_traversal,
     deflate_trailing,
+    deflate_extra_output,
     strong_encryption,
     unsupported_flags,
     unsupported_version,
@@ -453,9 +470,13 @@ fn appendArchive(archive: *std.ArrayList(u8), kind: FixtureKind, name: []const u
     defer central.deinit(std.testing.allocator);
 
     const entry_data = if (kind == .directory) "" else data;
-    const compression: CompressionMethod = if (kind == .deflate or kind == .deflate_trailing) .deflate else .stored;
+    const compression: CompressionMethod = if (kind == .deflate or kind == .deflate_trailing or kind == .deflate_extra_output) .deflate else .stored;
     const compressed_data = if (compression == .deflate)
-        (if (kind == .deflate_trailing) "\x2b\xc9\x48\xcd\x4d\x05\x00\xaa" else "\x2b\xc9\x48\xcd\x4d\x05\x00")
+        (switch (kind) {
+            .deflate_trailing => "\x2b\xc9\x48\xcd\x4d\x05\x00\xaa",
+            .deflate_extra_output => "\x4b\x2c\x4a\xcf\xcf\x8b\x00\x00",
+            else => "\x2b\xc9\x48\xcd\x4d\x05\x00",
+        })
     else
         entry_data;
     const crc32 = std.hash.Crc32.hash(entry_data);
@@ -586,6 +607,10 @@ test "zip rejects repeated separator components" {
 
 test "zip rejects deflate trailing compressed bytes" {
     try ZipFixture.expectReject(.deflate_trailing, error.SizeMismatch);
+}
+
+test "zip rejects deflate output beyond the declared size" {
+    try ZipFixture.expectReject(.deflate_extra_output, error.SizeMismatch);
 }
 
 test "zip rejects strong encryption unsupported flags and versions" {

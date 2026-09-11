@@ -36,6 +36,11 @@ const HelperRun = struct {
     exit_code: u8,
 };
 
+const NativeHelperRun = struct {
+    exit_code: u8,
+    stdout: []u8,
+};
+
 const IntegrationFixture = struct {
     tmp: std.testing.TmpDir,
     root: []u8,
@@ -110,6 +115,59 @@ const IntegrationFixture = struct {
         return .{ .result = result, .exit_code = exit_code };
     }
 
+    fn runNativeHelper(self: *IntegrationFixture) !NativeHelperRun {
+        const helper = std.mem.span(std.c.getenv("ARGON_HOST_UPDATE_HELPER") orelse return error.MissingHostHelper);
+        var environment = try self.childEnvironment(null);
+        defer environment.deinit();
+        const process = try std.process.run(std.testing.allocator, std.testing.io, .{
+            .argv = &.{helper},
+            .environ_map = &environment,
+        });
+        defer std.testing.allocator.free(process.stderr);
+        const exit_code = switch (process.term) {
+            .exited => |code| code,
+            else => {
+                std.testing.allocator.free(process.stdout);
+                return error.NativeHelperDidNotExit;
+            },
+        };
+        return .{ .exit_code = exit_code, .stdout = process.stdout };
+    }
+
+    fn runSupervisor(self: *IntegrationFixture) !u8 {
+        const log_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/card/.logs/supervisor.log", .{self.root});
+        defer std.testing.allocator.free(log_path);
+        var environment = try self.childEnvironment(log_path);
+        defer environment.deinit();
+        try environment.put("ARGON_BACKOFFS", "0");
+        const process = try std.process.run(std.testing.allocator, std.testing.io, .{
+            .argv = &.{ "sh", "bootstrap/updater" },
+            .environ_map = &environment,
+        });
+        defer std.testing.allocator.free(process.stdout);
+        defer std.testing.allocator.free(process.stderr);
+        return switch (process.term) {
+            .exited => |code| code,
+            else => error.SupervisorDidNotExit,
+        };
+    }
+
+    fn childEnvironment(self: *IntegrationFixture, supervisor_log: ?[]const u8) !std.process.Environ.Map {
+        var environment = std.process.Environ.Map.init(std.testing.allocator);
+        errdefer environment.deinit();
+        try environment.put("ARGON_ROOT", self.card);
+        try environment.put("PATH", std.mem.span(std.c.getenv("PATH") orelse "/usr/bin:/bin"));
+        if (supervisor_log) |log_path| try environment.put("ARGON_SUPERVISOR_LOG", log_path);
+        return environment;
+    }
+
+    fn prepareSupervisor(self: *IntegrationFixture) !void {
+        const helper = std.mem.span(std.c.getenv("ARGON_HOST_UPDATE_HELPER") orelse return error.MissingHostHelper);
+        try self.copyAbsolute(helper, "card/.tmp_update/argon-update");
+        try self.writeRelative("card", ".bin/argon", "#!/bin/sh\nexit 0\n", 0o755);
+        try self.writeRelative("card", "argon.zip", "not-a-zip", 0o644);
+    }
+
     fn writeBootOk(self: *IntegrationFixture) !void {
         const marker = try std.fmt.allocPrint(std.testing.allocator, "{s}/.updates/boot-ok", .{self.card});
         defer std.testing.allocator.free(marker);
@@ -134,6 +192,11 @@ const IntegrationFixture = struct {
 
     fn expectArchivePresent(self: *IntegrationFixture) !void {
         var archive = try self.tmp.dir.openFile(std.testing.io, "card/argon.zip", .{});
+        archive.close(std.testing.io);
+    }
+
+    fn expectRejectedArchive(self: *IntegrationFixture) !void {
+        var archive = try self.tmp.dir.openFile(std.testing.io, "card/.updates/rejected/argon.zip", .{});
         archive.close(std.testing.io);
     }
 
@@ -186,6 +249,25 @@ const IntegrationFixture = struct {
         try output.interface.flush();
     }
 
+    fn copyAbsolute(self: *IntegrationFixture, source_path: []const u8, destination_path: []const u8) !void {
+        const source = try std.Io.Dir.openFileAbsolute(std.testing.io, source_path, .{});
+        defer source.close(std.testing.io);
+        const stat = try source.stat(std.testing.io);
+        if (stat.kind != .file) return error.InvalidSource;
+        if (std.fs.path.dirname(destination_path)) |parent| {
+            try self.tmp.dir.createDirPath(std.testing.io, parent);
+        }
+        var destination = try self.tmp.dir.createFile(std.testing.io, destination_path, .{ .permissions = stat.permissions });
+        defer destination.close(std.testing.io);
+        try destination.setPermissions(std.testing.io, stat.permissions);
+        var input_buffer: [4096]u8 = undefined;
+        var input = source.reader(std.testing.io, &input_buffer);
+        var output_buffer: [4096]u8 = undefined;
+        var output = destination.writer(std.testing.io, &output_buffer);
+        _ = try input.interface.streamRemaining(&output.interface);
+        try output.interface.flush();
+    }
+
     fn deinit(self: *IntegrationFixture) void {
         std.testing.allocator.free(self.card);
         std.testing.allocator.free(self.root);
@@ -207,4 +289,33 @@ test "end-to-end package install commit preserves user data" {
     try fixture.expectReleaseInstalled();
     try fixture.expectUserDataUnchanged();
     try fixture.expectArchiveRemoved();
+}
+
+test "native helper and supervisor enforce the update boundary" {
+    var fixture = try IntegrationFixture.create();
+    defer fixture.deinit();
+
+    try fixture.buildPackage("1.2.3");
+    try fixture.copyArchiveAndSeedFiles();
+    const host_helper = std.mem.span(std.c.getenv("ARGON_HOST_UPDATE_HELPER") orelse return error.MissingHostHelper);
+    try fixture.copyAbsolute(host_helper, "card/.tmp_update/argon-update");
+    const first = try fixture.runNativeHelper();
+    defer std.testing.allocator.free(first.stdout);
+    try std.testing.expectEqual(@as(u8, 2), first.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "result: activated_pending") != null);
+    try fixture.writeBootOk();
+    const second = try fixture.runNativeHelper();
+    defer std.testing.allocator.free(second.stdout);
+    try std.testing.expectEqual(@as(u8, 0), second.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, second.stdout, "result: committed") != null);
+
+    try fixture.prepareSupervisor();
+    try std.testing.expectEqual(@as(u8, 0), try fixture.runSupervisor());
+    try fixture.expectRejectedArchive();
+    const log_path = try std.fmt.allocPrint(std.testing.allocator, "card/.logs/supervisor.log", .{});
+    defer std.testing.allocator.free(log_path);
+    const log = try fixture.tmp.dir.readFileAlloc(std.testing.io, log_path, std.testing.allocator, std.Io.Limit.limited(4096));
+    defer std.testing.allocator.free(log);
+    try std.testing.expect(std.mem.indexOf(u8, log, "phase: run") != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "result: rejected") != null);
 }

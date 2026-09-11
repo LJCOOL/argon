@@ -6,46 +6,31 @@ const device = @import("device");
 /// Atomically writes a boot-success marker at an absolute path.
 pub fn acknowledgeBootAt(io: std.Io, marker_path: []const u8) bool {
     const parent = std.fs.path.dirname(marker_path) orelse return false;
-    if (std.fs.path.isAbsolute(marker_path)) {
-        std.Io.Dir.createDirAbsolute(io, parent, .default_dir) catch |err| switch (err) {
-            error.PathAlreadyExists => {},
-            else => return false,
-        };
-    } else {
-        std.Io.Dir.createDirPath(.cwd(), io, parent) catch return false;
-    }
+    const basename = std.fs.path.basename(marker_path);
+    if (basename.len == 0) return false;
+    var parent_dir = std.Io.Dir.cwd().createDirPathOpen(io, parent, .{
+        .open_options = .{ .follow_symlinks = false },
+    }) catch return false;
+    defer parent_dir.close(io);
 
-    var temporary_path: [std.fs.max_path_bytes + 4]u8 = undefined;
-    const temporary = std.fmt.bufPrint(&temporary_path, "{s}.tmp", .{marker_path}) catch return false;
-    var file = if (std.fs.path.isAbsolute(marker_path))
-        std.Io.Dir.createFileAbsolute(io, temporary, .{}) catch return false
-    else
-        std.Io.Dir.createFile(.cwd(), io, temporary, .{}) catch return false;
-    var closed = false;
-    var renamed = false;
-    defer {
-        if (!closed) file.close(io);
-        if (!renamed) {
-            if (std.fs.path.isAbsolute(marker_path)) {
-                std.Io.Dir.deleteFileAbsolute(io, temporary) catch {};
-            } else {
-                std.Io.Dir.deleteFile(.cwd(), io, temporary) catch {};
-            }
-        }
-    }
-    file.writeStreamingAll(io, "ok\n") catch return false;
-    file.close(io);
-    closed = true;
-    if (std.fs.path.isAbsolute(marker_path)) {
-        std.Io.Dir.renameAbsolute(temporary, marker_path, io) catch return false;
-    } else {
-        std.Io.Dir.rename(.cwd(), temporary, .cwd(), marker_path, io) catch return false;
-    }
-    renamed = true;
+    var atomic_file = parent_dir.createFileAtomic(io, basename, .{ .replace = true }) catch return false;
+    defer atomic_file.deinit(io);
+    var output_buffer: [16]u8 = undefined;
+    var output = atomic_file.file.writer(io, &output_buffer);
+    output.interface.writeAll("ok\n") catch return false;
+    output.interface.flush() catch return false;
+    atomic_file.file.sync(io) catch return false;
+    atomic_file.replace(io) catch return false;
+    syncDirectory(parent_dir, io) catch return false;
     return true;
 }
 
 /// Atomically writes the boot-success marker at the active device path.
 pub fn acknowledgeBoot(io: std.Io) bool {
     return acknowledgeBootAt(io, device.update_boot_ok_path);
+}
+
+fn syncDirectory(directory: std.Io.Dir, io: std.Io) !void {
+    const file = std.Io.File{ .handle = directory.handle, .flags = .{ .nonblocking = false } };
+    try file.sync(io);
 }

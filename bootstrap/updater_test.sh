@@ -102,6 +102,11 @@ if [ "${FAKE_HELPER_MODE:-}" = signal-parent ]; then
     : > "$FAKE_HELPER_COMPLETE"
     exit 0
 fi
+if [ "${FAKE_HELPER_MODE:-}" = reject ]; then
+    mkdir -p "$ARGON_ROOT/.updates/rejected"
+    mv "$ARGON_ROOT/argon.zip" "$ARGON_ROOT/.updates/rejected/argon.zip"
+    exit 0
+fi
 if [ "${FAKE_HELPER_CREATE_BINARY:-0}" -eq 1 ]; then
     cat > "$FAKE_BINARY" <<'ARGON_EOF'
 #!/bin/sh
@@ -375,7 +380,7 @@ test_rejected_update_keeps_existing_argon_bootable() {
     write_fake
     write_fake_helper
     : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=0 FAKE_MODE=clean run_bounded "$UPDATER"; then
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_MODE=reject FAKE_MODE=clean run_bounded "$UPDATER"; then
         status=0
     else
         status=$?
@@ -383,6 +388,8 @@ test_rejected_update_keeps_existing_argon_bootable() {
     assert_equal 0 "$status"
     assert_equal 1 "$(cat "$fake_count")"
     [ -f "$fake_helper_marker" ] || fail "rejected update helper did not run"
+    [ ! -f "$case_root/argon.zip" ] || fail "rejected archive remained active"
+    [ -f "$case_root/.updates/rejected/argon.zip" ] || fail "rejected archive was not quarantined"
 }
 
 test_unrecoverable_update_stops_without_argon() {
@@ -399,11 +406,41 @@ test_unrecoverable_update_stops_without_argon() {
     assert_equal 0 "$(wc -c < "$fake_count" | tr -d ' ')"
 }
 
+test_unrecoverable_update_stops_with_existing_argon() {
+    prepare_case unrecoverable-existing
+    write_fake
+    write_fake_helper
+    : > "$case_root/argon.zip"
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    [ "$status" -ne 0 ] || fail "unrecoverable update launched existing Argon"
+    assert_equal 0 "$(wc -c < "$fake_count" | tr -d ' ')"
+}
+
+test_unknown_update_status_stops_with_existing_argon() {
+    prepare_case unknown-status
+    write_fake
+    write_fake_helper
+    : > "$case_root/argon.zip"
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=99 run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    [ "$status" -ne 0 ] || fail "unknown update status launched existing Argon"
+    assert_equal 0 "$(wc -c < "$fake_count" | tr -d ' ')"
+}
+
 test_no_archive_skips_helper
 test_initial_install_runs_helper_before_binary_check
 test_pending_helper_exports_update_environment
 test_rejected_update_keeps_existing_argon_bootable
 test_unrecoverable_update_stops_without_argon
+test_unrecoverable_update_stops_with_existing_argon
+test_unknown_update_status_stops_with_existing_argon
 test_missing_binary
 test_non_regular_binary
 test_clean_exit

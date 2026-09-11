@@ -58,7 +58,7 @@ trap 'forward_signal HUP' HUP
 update_pending=0
 unset ARGON_UPDATE_PENDING
 if [ -f "$UPDATE_ARCHIVE" ]; then
-    "$UPDATE_HELPER"
+    "$UPDATE_HELPER" >> "$LOG" 2>&1
     update_status=$?
     case "$update_status" in
         0)
@@ -68,9 +68,13 @@ if [ -f "$UPDATE_ARCHIVE" ]; then
             ;;
         1)
             log "update helper reported an unrecoverable failure"
+            [ "$stopping" -eq 0 ] || exit "$signal_status"
+            exit 1
             ;;
         *)
             log "update helper exited with unexpected status $update_status"
+            [ "$stopping" -eq 0 ] || exit "$signal_status"
+            exit 1
             ;;
     esac
 fi

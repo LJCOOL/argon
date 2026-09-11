@@ -377,6 +377,18 @@ pub fn build(b: *std.Build) void {
     updater_exe.root_module.addImport("device", updater_device_mod);
     b.installArtifact(updater_exe);
 
+    const host_updater_exe = b.addExecutable(.{
+        .name = "argon-update-host",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/main.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "device", .module = test_dev_mod }},
+        }),
+    });
+    const install_host_updater = b.addInstallArtifact(host_updater_exe, .{});
+
     const test_step = b.step("test", "Run all host-side tests");
 
     const updater_cli_tests = b.addTest(.{
@@ -2272,7 +2284,9 @@ pub fn build(b: *std.Build) void {
     });
     const run_updater_integration_tests = b.addRunArtifact(updater_integration_tests);
     run_updater_integration_tests.step.dependOn(&install_package_exe.step);
+    run_updater_integration_tests.step.dependOn(&install_host_updater.step);
     run_updater_integration_tests.setEnvironmentVariable("ARGON_PACKAGE_GENERATOR", "zig-out/bin/make_update_package");
+    run_updater_integration_tests.setEnvironmentVariable("ARGON_HOST_UPDATE_HELPER", b.getInstallPath(.bin, "argon-update-host"));
     test_step.dependOn(&run_updater_integration_tests.step);
     const updater_integration_tests_step = b.step(
         "updater-integration-tests",

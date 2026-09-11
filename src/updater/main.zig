@@ -28,7 +28,7 @@ pub fn main(init: std.process.Init) void {
     var engine = transaction.Engine{
         .allocator = std.heap.c_allocator,
         .io = io,
-        .layout = paths.Layout.init(device.sdcard_path),
+        .layout = paths.Layout.init(init.environ_map.get("ARGON_ROOT") orelse device.sdcard_path),
         .target = "flip",
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };

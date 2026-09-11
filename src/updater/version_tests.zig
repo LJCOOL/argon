@@ -74,3 +74,74 @@ test "boot acknowledgement creates a marker atomically" {
     defer std.testing.allocator.free(content);
     try std.testing.expectEqualStrings("ok\n", content);
 }
+
+test "boot acknowledgement refuses a symlinked update directory" {
+    var root_tmp = std.testing.tmpDir(.{});
+    defer root_tmp.cleanup();
+    var outside_tmp = std.testing.tmpDir(.{});
+    defer outside_tmp.cleanup();
+
+    var root_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const root_path_len = try root_tmp.dir.realPath(std.testing.io, &root_buffer);
+    var outside_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const outside_path_len = try outside_tmp.dir.realPath(std.testing.io, &outside_buffer);
+    try root_tmp.dir.symLink(std.testing.io, outside_buffer[0..outside_path_len], ".updates", .{ .is_directory = true });
+
+    const marker = try std.fmt.allocPrint(std.testing.allocator, "{s}/.updates/boot-ok", .{root_buffer[0..root_path_len]});
+    defer std.testing.allocator.free(marker);
+    try std.testing.expect(!update.acknowledgeBootAt(std.testing.io, marker));
+    try std.testing.expectError(error.FileNotFound, outside_tmp.dir.openFile(std.testing.io, "boot-ok", .{}));
+}
+
+test "boot acknowledgement replaces a marker symlink without following it" {
+    var root_tmp = std.testing.tmpDir(.{});
+    defer root_tmp.cleanup();
+    var outside_tmp = std.testing.tmpDir(.{});
+    defer outside_tmp.cleanup();
+
+    try root_tmp.dir.createDir(std.testing.io, ".updates", .default_dir);
+    try std.Io.Dir.writeFile(outside_tmp.dir, std.testing.io, .{ .sub_path = "sentinel", .data = "untouched" });
+    var outside_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const outside_path_len = try outside_tmp.dir.realPath(std.testing.io, &outside_buffer);
+    const outside_marker = try std.fmt.allocPrint(std.testing.allocator, "{s}/sentinel", .{outside_buffer[0..outside_path_len]});
+    defer std.testing.allocator.free(outside_marker);
+    try root_tmp.dir.symLink(std.testing.io, outside_marker, ".updates/boot-ok", .{});
+
+    var root_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const root_path_len = try root_tmp.dir.realPath(std.testing.io, &root_buffer);
+    const marker = try std.fmt.allocPrint(std.testing.allocator, "{s}/.updates/boot-ok", .{root_buffer[0..root_path_len]});
+    defer std.testing.allocator.free(marker);
+    try std.testing.expect(update.acknowledgeBootAt(std.testing.io, marker));
+
+    const content = try root_tmp.dir.readFileAlloc(std.testing.io, ".updates/boot-ok", std.testing.allocator, std.Io.Limit.limited(16));
+    defer std.testing.allocator.free(content);
+    try std.testing.expectEqualStrings("ok\n", content);
+    const outside_content = try outside_tmp.dir.readFileAlloc(std.testing.io, "sentinel", std.testing.allocator, std.Io.Limit.limited(16));
+    defer std.testing.allocator.free(outside_content);
+    try std.testing.expectEqualStrings("untouched", outside_content);
+}
+
+test "boot acknowledgement does not follow a temporary marker symlink" {
+    var root_tmp = std.testing.tmpDir(.{});
+    defer root_tmp.cleanup();
+    var outside_tmp = std.testing.tmpDir(.{});
+    defer outside_tmp.cleanup();
+
+    try root_tmp.dir.createDir(std.testing.io, ".updates", .default_dir);
+    try std.Io.Dir.writeFile(outside_tmp.dir, std.testing.io, .{ .sub_path = "sentinel", .data = "untouched" });
+    var outside_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const outside_path_len = try outside_tmp.dir.realPath(std.testing.io, &outside_buffer);
+    const outside_marker = try std.fmt.allocPrint(std.testing.allocator, "{s}/sentinel", .{outside_buffer[0..outside_path_len]});
+    defer std.testing.allocator.free(outside_marker);
+    try root_tmp.dir.symLink(std.testing.io, outside_marker, ".updates/boot-ok.tmp", .{});
+
+    var root_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const root_path_len = try root_tmp.dir.realPath(std.testing.io, &root_buffer);
+    const marker = try std.fmt.allocPrint(std.testing.allocator, "{s}/.updates/boot-ok", .{root_buffer[0..root_path_len]});
+    defer std.testing.allocator.free(marker);
+    try std.testing.expect(update.acknowledgeBootAt(std.testing.io, marker));
+
+    const content = try outside_tmp.dir.readFileAlloc(std.testing.io, "sentinel", std.testing.allocator, std.Io.Limit.limited(16));
+    defer std.testing.allocator.free(content);
+    try std.testing.expectEqualStrings("untouched", content);
+}

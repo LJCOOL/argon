@@ -504,8 +504,7 @@ fn validateFixture(text: []const u8, current_version: ?Version) !Manifest {
     return validateArchive(std.testing.allocator, std.testing.io, &archive, "flip", updater_version, current_version);
 }
 
-fn expectValidArchive(text: []const u8, checks: struct { size: bool, mode: bool, sha256: bool }) !void {
-    _ = checks;
+fn expectValidArchive(text: []const u8) !void {
     var manifest = try validateFixture(text, null);
     defer manifest.deinit(std.testing.allocator);
 }
@@ -550,7 +549,7 @@ test "manifest accepts any compatible version for initial install" {
 }
 
 test "manifest validates payload set sizes modes and sha256 hashes" {
-    try expectValidArchive(validManifestText, .{ .size = true, .mode = true, .sha256 = true });
+    try expectValidArchive(validManifestText);
     try expectValidationError(wrongSizeText, null, error.SizeMismatch);
     try expectValidationError(wrongModeText, null, error.ModeMismatch);
     try expectValidationError(wrongHashText, null, error.HashMismatch);

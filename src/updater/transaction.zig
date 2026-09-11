@@ -96,6 +96,10 @@ pub const Engine = struct {
                 return error.RecoveryFailed;
             };
             if (journal_state) |state| {
+                self.validateRecoveryState(root, state) catch {
+                    self.disableAutostart(root) catch {};
+                    return error.RecoveryFailed;
+                };
                 _ = self.rollbackInterrupted(root, state) catch {
                     self.disableAutostart(root) catch {};
                     return error.RecoveryFailed;
@@ -129,6 +133,7 @@ pub const Engine = struct {
             try output_writer.end();
             try output.setPermissions(self.io, std.Io.File.Permissions.fromMode(@intCast(record.mode)));
             try output.sync(self.io);
+            try self.syncContainingDir(root, destination);
         }
 
         for (paths.release_paths) |release_path| {
@@ -150,13 +155,28 @@ pub const Engine = struct {
             const stage_path = try prefixedPath(self.allocator, ".updates/staging", release_path);
             defer self.allocator.free(stage_path);
             const has_candidate = (try pathKind(root, self.io, stage_path)) != null;
+            if (!has_candidate) {
+                try self.writeJournal(root, .activating, version, index + 1, false);
+                continue;
+            }
             try self.ensureActiveKind(root, release_path);
             try self.writeJournal(root, .activating, version, index, false);
             const rollback_path = try prefixedPath(self.allocator, ".updates/rollback", release_path);
             defer self.allocator.free(rollback_path);
-            try self.moveIfExists(root, release_path, rollback_path);
-            try self.writeJournal(root, .activating, version, index, true);
-            if (has_candidate) try self.moveIfExists(root, stage_path, release_path);
+            var current_written = false;
+            if ((try pathKind(root, self.io, release_path)) != null) {
+                if (expectedKind(release_path) == .file) {
+                    try self.copyIfExists(root, release_path, rollback_path);
+                } else {
+                    try self.writeJournal(root, .activating, version, index, true);
+                    current_written = true;
+                    try self.moveIfExists(root, release_path, rollback_path);
+                }
+            }
+            if (!current_written) {
+                try self.writeJournal(root, .activating, version, index, true);
+            }
+            try self.moveIfExists(root, stage_path, release_path);
             try self.writeJournal(root, .activating, version, index + 1, false);
         }
 
@@ -180,16 +200,18 @@ pub const Engine = struct {
         for (paths.release_paths, 0..) |release_path, index| {
             const rollback_path = try prefixedPath(self.allocator, ".updates/rollback", release_path);
             defer self.allocator.free(rollback_path);
-            if ((try pathKind(root, self.io, rollback_path)) != null) {
+            const should_restore = index < journal.completed or (index == journal.completed and journal.current);
+            if ((try pathKind(root, self.io, rollback_path)) != null and should_restore) {
                 try self.removeOwned(root, release_path);
                 try self.moveIfExists(root, rollback_path, release_path);
-            } else if (index < journal.completed or (index == journal.completed and journal.current)) {
-                try self.removeOwned(root, release_path);
+            } else if (!should_restore) {
+                try self.removeOwned(root, rollback_path);
             }
         }
         try self.removeTreeIfExists(root, ".updates/staging");
         try self.removeTreeIfExists(root, ".updates/rollback");
         try self.removeFileIfExists(root, ".updates/transaction");
+        try self.quarantineArchive(root);
         return .rolled_back;
     }
 
@@ -200,14 +222,13 @@ pub const Engine = struct {
             if ((try pathKind(root, self.io, rollback_path)) != null) {
                 try self.removeOwned(root, release_path);
                 try self.moveIfExists(root, rollback_path, release_path);
-            } else {
-                try self.removeOwned(root, release_path);
             }
         }
         try self.removeTreeIfExists(root, ".updates/staging");
         try self.removeTreeIfExists(root, ".updates/rollback");
         try self.removeFileIfExists(root, ".updates/transaction");
         try self.removeFileIfExists(root, ".updates/boot-ok");
+        try self.quarantineArchive(root);
         return .rolled_back;
     }
 
@@ -225,6 +246,15 @@ pub const Engine = struct {
     }
 
     fn reject(self: *Engine, root: std.Io.Dir, reason: anyerror) !RunResult {
+        try self.quarantineArchive(root);
+        var status_buffer: [128]u8 = undefined;
+        const status = try std.fmt.bufPrint(&status_buffer, "rejected: {s}\n", .{@errorName(reason)});
+        try self.writeAtomic(root, ".updates/status", status);
+        return .rejected;
+    }
+
+    fn quarantineArchive(self: *Engine, root: std.Io.Dir) !void {
+        if ((try pathKind(root, self.io, paths.archive_name)) == null) return;
         try self.ensureSafePath(root, ".updates/rejected");
         try root.createDirPath(self.io, ".updates/rejected");
         var destination_buffer: [std.fs.max_path_bytes]u8 = undefined;
@@ -243,10 +273,6 @@ pub const Engine = struct {
                 break;
             }
         }
-        var status_buffer: [128]u8 = undefined;
-        const status = try std.fmt.bufPrint(&status_buffer, "rejected: {s}\n", .{@errorName(reason)});
-        try self.writeAtomic(root, ".updates/status", status);
-        return .rejected;
     }
 
     fn readInstalledVersion(self: *Engine, root: std.Io.Dir) !?Version {
@@ -320,6 +346,20 @@ pub const Engine = struct {
         try self.syncContainingDir(root, destination);
     }
 
+    fn copyIfExists(self: *Engine, root: std.Io.Dir, source: []const u8, destination: []const u8) !void {
+        if ((try pathKind(root, self.io, source)) == null) return;
+        try self.ensureSafePath(root, destination);
+        if (std.fs.path.dirname(destination)) |parent| {
+            try self.ensureSafePath(root, parent);
+            try root.createDirPath(self.io, parent);
+        }
+        try std.Io.Dir.copyFile(root, source, root, destination, self.io, .{ .replace = true });
+        var copied = try root.openFile(self.io, destination, .{});
+        defer copied.close(self.io);
+        try copied.sync(self.io);
+        try self.syncContainingDir(root, destination);
+    }
+
     fn removeOwned(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
         if ((try pathKind(root, self.io, path)) == null) return;
         try root.deleteTree(self.io, path);
@@ -360,11 +400,29 @@ pub const Engine = struct {
             .activating, .activated_pending => {
                 try self.requireDirectory(root, ".updates/staging");
                 try self.requireDirectory(root, ".updates/rollback");
+                try self.validateRecoveryTree(root, ".updates/staging");
+                try self.validateRecoveryTree(root, ".updates/rollback");
             },
             .committing => {
                 try self.validateOptionalDirectory(root, ".updates/staging");
                 try self.validateOptionalDirectory(root, ".updates/rollback");
+                if ((try pathKind(root, self.io, ".updates/staging")) != null) {
+                    try self.validateRecoveryTree(root, ".updates/staging");
+                }
+                if ((try pathKind(root, self.io, ".updates/rollback")) != null) {
+                    try self.validateRecoveryTree(root, ".updates/rollback");
+                }
             },
+        }
+    }
+
+    fn validateRecoveryTree(self: *Engine, root: std.Io.Dir, container: []const u8) !void {
+        var directory = try root.openDir(self.io, container, .{ .iterate = true, .follow_symlinks = false });
+        defer directory.close(self.io);
+        var walker = try directory.walk(self.allocator);
+        defer walker.deinit();
+        while (try walker.next(self.io)) |entry| {
+            if (!isAllowedRecoveryEntry(entry.path, entry.kind)) return error.InvalidJournal;
         }
     }
 
@@ -420,6 +478,41 @@ test "transaction upgrades release paths without touching user data" {
     try fixture.expectReleaseFile(".bin/argon", "new-argon");
 }
 
+test "transaction preserves omitted release paths and boot seeds" {
+    var fixture = try TransactionFixture.withInstalledReleaseAndSeeds();
+    defer fixture.deinit();
+    try std.testing.expectEqual(.activated_pending, try fixture.run());
+    try fixture.expectReleaseFile(".bin/argon", "new-argon");
+    try fixture.expectReleaseFile(".system/config", "old-system");
+    try fixture.expectReleaseFile(".systems/game", "old-systems");
+    try fixture.expectReleaseFile(".tmp_update/updater", "old-updater");
+    try fixture.expectReleaseFile(".tmp_update/argon-update", "old-helper");
+    try fixture.expectUserDataUnchanged();
+    try fixture.writeBootOk();
+    try std.testing.expectEqual(.committed, try fixture.run());
+    try fixture.expectReleaseFile(".system/config", "old-system");
+    try fixture.expectReleaseFile(".systems/game", "old-systems");
+    try fixture.expectReleaseFile(".tmp_update/updater", "old-updater");
+    try fixture.expectReleaseFile(".tmp_update/argon-update", "old-helper");
+    try fixture.expectUserDataUnchanged();
+}
+
+test "transaction restores the updater seed after an interrupted boundary" {
+    var fixture = try TransactionFixture.withInterruptedSeedActivation(".tmp_update/updater", "old-updater", 3);
+    defer fixture.deinit();
+    try std.testing.expectEqual(.rolled_back, try fixture.run());
+    try fixture.expectReleaseFile(".tmp_update/updater", "old-updater");
+    try fixture.expectMissing("argon.zip");
+}
+
+test "transaction restores the helper seed after an interrupted boundary" {
+    var fixture = try TransactionFixture.withInterruptedSeedActivation(".tmp_update/argon-update", "old-helper", 4);
+    defer fixture.deinit();
+    try std.testing.expectEqual(.rolled_back, try fixture.run());
+    try fixture.expectReleaseFile(".tmp_update/argon-update", "old-helper");
+    try fixture.expectMissing("argon.zip");
+}
+
 test "transaction commits after boot-ok and removes archive last" {
     var fixture = try TransactionFixture.withPendingActivation();
     defer fixture.deinit();
@@ -434,7 +527,10 @@ test "transaction rolls back a pending release without boot-ok" {
     defer fixture.deinit();
     try std.testing.expectEqual(.rolled_back, try fixture.run());
     try fixture.expectReleaseFile(".bin/argon", "old-argon");
-    try fixture.expectArchivePresent();
+    try fixture.expectMissing("argon.zip");
+    try fixture.expectRejectedArchive();
+    try fixture.expectUserDataUnchanged();
+    try std.testing.expectEqual(.no_update, try fixture.run());
 }
 
 test "transaction recovers an interrupted activation from its journal" {
@@ -442,6 +538,9 @@ test "transaction recovers an interrupted activation from its journal" {
     defer fixture.deinit();
     try std.testing.expectEqual(.rolled_back, try fixture.run());
     try fixture.expectConsistentInstalledRelease();
+    try fixture.expectMissing("argon.zip");
+    try fixture.expectRejectedArchive();
+    try fixture.expectUserDataUnchanged();
 }
 
 test "transaction quarantines a rejected archive without overwriting prior diagnostics" {
@@ -462,6 +561,17 @@ test "transaction rejects symlinked update state without touching user data" {
     var fixture = try TransactionFixture.withSymlinkedUpdateState();
     defer fixture.deinit();
     try std.testing.expectError(error.RecoveryFailed, fixture.run());
+    try fixture.expectUserDataUnchanged();
+}
+
+test "transaction validates every recovery entry before mutation" {
+    var fixture = try TransactionFixture.withInstalledRelease();
+    defer fixture.deinit();
+    try fixture.writeRelative(".updates/staging/Roms/Game.gb", "recovery-attack");
+    try fixture.writeRelative(".updates/transaction", "phase=activating\nversion=2.0.0\ncompleted=0\ncurrent=0\n");
+    try std.testing.expectError(error.RecoveryFailed, fixture.run());
+    try fixture.expectReleaseFile(".bin/argon", "old-argon");
+    try fixture.expectReleaseFile(".updates/staging/Roms/Game.gb", "recovery-attack");
     try fixture.expectUserDataUnchanged();
 }
 
@@ -572,6 +682,16 @@ const TransactionFixture = struct {
         return fixture;
     }
 
+    fn withInstalledReleaseAndSeeds() !TransactionFixture {
+        var fixture = try withInstalledRelease();
+        errdefer fixture.deinit();
+        try fixture.writeRelative(".system/config", "old-system");
+        try fixture.writeRelative(".systems/game", "old-systems");
+        try fixture.writeRelative(".tmp_update/updater", "old-updater");
+        try fixture.writeRelative(".tmp_update/argon-update", "old-helper");
+        return fixture;
+    }
+
     fn withPendingActivation() !TransactionFixture {
         var fixture = try withInstalledRelease();
         errdefer fixture.deinit();
@@ -586,6 +706,20 @@ const TransactionFixture = struct {
         try fixture.writeRelative(".updates/rollback/.bin/argon", "old-argon");
         try fixture.removeRelative(".bin/argon");
         try fixture.writeRelative(".updates/transaction", "phase=activating\nversion=2.0.0\ncompleted=1\ncurrent=0\n");
+        return fixture;
+    }
+
+    fn withInterruptedSeedActivation(seed_path: []const u8, seed_data: []const u8, completed: usize) !TransactionFixture {
+        var fixture = try withInstalledReleaseAndSeeds();
+        errdefer fixture.deinit();
+        try fixture.writeRelative(".updates/staging/.bin/argon", "new-argon");
+        try fixture.removeRelative(seed_path);
+        const rollback_path = try std.fmt.allocPrint(std.testing.allocator, ".updates/rollback/{s}", .{seed_path});
+        defer std.testing.allocator.free(rollback_path);
+        try fixture.writeRelative(rollback_path, seed_data);
+        const journal = try std.fmt.allocPrint(std.testing.allocator, "phase=activating\nversion=2.0.0\ncompleted={d}\ncurrent=1\n", .{completed});
+        defer std.testing.allocator.free(journal);
+        try fixture.writeRelative(".updates/transaction", journal);
         return fixture;
     }
 
@@ -661,10 +795,12 @@ const TransactionFixture = struct {
     }
 
     fn writeArchive(self: *TransactionFixture, name: []const u8, payload_name: []const u8, payload: []const u8, digest: []const u8) !void {
-        const manifest_text = if (digest.len == 0)
-            "format = 1\nversion = \"2.0.0\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n\n[[file]]\npath = \".bin/argon\"\nsize = 9\nmode = 493\nsha256 = \"aed530ac5b8be700f16e5e23758304ba42689a71708389d31e7293fc09bff577\"\n"
-        else
-            "format = 1\nversion = \"2.0.0\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n\n[[file]]\npath = \".bin/argon\"\nsize = 9\nmode = 493\nsha256 = \"aed530ac5b8be700f16e5e23758304ba42689a71708389d31e7293fc09bff577\"\n";
+        const manifest_text = try std.fmt.allocPrint(
+            std.testing.allocator,
+            "format = 1\nversion = \"2.0.0\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n\n[[file]]\npath = \".bin/argon\"\nsize = 9\nmode = 493\nsha256 = \"{s}\"\n",
+            .{digest},
+        );
+        defer std.testing.allocator.free(manifest_text);
         var archive: std.ArrayList(u8) = .empty;
         defer archive.deinit(std.testing.allocator);
         var central: std.ArrayList(u8) = .empty;
@@ -710,6 +846,11 @@ const TransactionFixture = struct {
 
     fn expectArchivePresent(self: *TransactionFixture) !void {
         var archive = try self.tmp.dir.openFile(std.testing.io, "argon.zip", .{});
+        archive.close(std.testing.io);
+    }
+
+    fn expectRejectedArchive(self: *TransactionFixture) !void {
+        var archive = try self.tmp.dir.openFile(std.testing.io, ".updates/rejected/argon.zip", .{});
         archive.close(std.testing.io);
     }
 
@@ -814,6 +955,31 @@ fn prefixedPath(allocator: std.mem.Allocator, prefix: []const u8, path: []const 
 fn expectedKind(path: []const u8) std.Io.File.Kind {
     if (std.mem.eql(u8, path, ".system") or std.mem.eql(u8, path, ".systems")) return .directory;
     return .file;
+}
+
+fn isAllowedRecoveryEntry(path: []const u8, kind: std.Io.File.Kind) bool {
+    if (!isNormalizedRecoveryPath(path) or (kind != .file and kind != .directory)) return false;
+    for (paths.release_paths) |release_path| {
+        if (std.mem.eql(u8, path, release_path)) return kind == expectedKind(release_path);
+        if (isDescendant(path, release_path)) return expectedKind(release_path) == .directory;
+        if (isDescendant(release_path, path)) return kind == .directory;
+    }
+    return false;
+}
+
+fn isNormalizedRecoveryPath(path: []const u8) bool {
+    if (path.len == 0 or path[0] == '/' or std.mem.indexOfScalar(u8, path, '\\') != null) return false;
+    var components = std.mem.splitScalar(u8, path, '/');
+    while (components.next()) |component| {
+        if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return false;
+    }
+    return true;
+}
+
+fn isDescendant(path: []const u8, parent: []const u8) bool {
+    return path.len > parent.len and
+        std.mem.startsWith(u8, path, parent) and
+        path[parent.len] == '/';
 }
 
 fn pathKind(dir: std.Io.Dir, io: std.Io, path: []const u8) !?std.Io.File.Kind {
