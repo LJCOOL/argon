@@ -323,7 +323,39 @@ pub fn build(b: *std.Build) void {
 
     b.installArtifact(exe);
 
+    const updater_exe = b.addExecutable(.{
+        .name = "argon-update",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+
+    const updater_device_mod = b.createModule(.{
+        .root_source_file = b.path("src/devices/device.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    updater_device_mod.addImport("build_options", build_options.createModule());
+    updater_exe.root_module.addImport("device", updater_device_mod);
+    b.installArtifact(updater_exe);
+
     const test_step = b.step("test", "Run all host-side tests");
+
+    const updater_cli_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/main.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "device", .module = test_dev_mod }},
+        }),
+    });
+    const run_updater_cli_tests = b.addRunArtifact(updater_cli_tests);
+    test_step.dependOn(&run_updater_cli_tests.step);
+    const updater_cli_tests_step = b.step("updater-cli-tests", "Run native updater CLI mapping tests");
+    updater_cli_tests_step.dependOn(&run_updater_cli_tests.step);
 
     const lifecycle_tests = b.addTest(.{
         .root_module = b.createModule(.{
