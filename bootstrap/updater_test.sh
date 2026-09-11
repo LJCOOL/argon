@@ -91,6 +91,17 @@ write_fake_helper() {
     cat > "$case_root/.tmp_update/argon-update" <<'EOF'
 #!/bin/sh
 : > "$FAKE_HELPER_MARKER"
+if [ "${FAKE_HELPER_MODE:-}" = signal-parent ]; then
+    parent_pid=$PPID
+    echo "$$" > "$FAKE_HELPER_PID"
+    (
+        sleep 1
+        kill -TERM "$parent_pid" 2>/dev/null || :
+    ) &
+    sleep "${FAKE_HELPER_DELAY:-3}"
+    : > "$FAKE_HELPER_COMPLETE"
+    exit 0
+fi
 if [ "${FAKE_HELPER_CREATE_BINARY:-0}" -eq 1 ]; then
     cat > "$FAKE_BINARY" <<'ARGON_EOF'
 #!/bin/sh
@@ -286,6 +297,36 @@ test_signal_status_during_backoff() {
     run_backoff_signal_case HUP 129 hup-backoff
 }
 
+test_helper_phase_signal_handling() {
+    prepare_case helper-signal
+    write_fake
+    write_fake_helper
+    : > "$case_root/argon.zip"
+    fake_helper_pid="$case_root/helper-pid"
+    fake_helper_complete="$case_root/helper-complete"
+    ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_PID="$fake_helper_pid" FAKE_HELPER_COMPLETE="$fake_helper_complete" FAKE_HELPER_MODE=signal-parent FAKE_HELPER_DELAY=3 FAKE_MODE=clean "$UPDATER" > "$case_root/output" 2>&1 &
+    supervisor=$!
+    ticks=0
+    while [ ! -s "$fake_helper_pid" ]; do
+        [ "$ticks" -lt 5 ] || fail "fake update helper did not start"
+        sleep 1
+        ticks=$((ticks + 1))
+    done
+    sleep 1
+    kill -0 "$supervisor" 2>/dev/null || fail "supervisor exited during helper phase"
+    if wait "$supervisor"; then
+        status=0
+    else
+        status=$?
+    fi
+    if [ -s "$fake_helper_pid" ]; then
+        kill -KILL "$(cat "$fake_helper_pid")" 2>/dev/null || true
+    fi
+    assert_equal 143 "$status"
+    [ -f "$fake_helper_complete" ] || fail "helper cleanup did not complete"
+    assert_equal 0 "$(wc -c < "$fake_count" | tr -d ' ')"
+}
+
 test_no_archive_skips_helper() {
     prepare_case no-archive
     write_fake
@@ -373,4 +414,5 @@ test_signal_forwarding
 test_launch_window_signal
 test_configured_stop_grace
 test_signal_status_during_backoff
+test_helper_phase_signal_handling
 echo "updater tests passed"

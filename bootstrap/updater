@@ -24,37 +24,6 @@ if [ -f "$MARKER" ]; then
     exit 0
 fi
 
-update_pending=0
-unset ARGON_UPDATE_PENDING
-if [ -f "$UPDATE_ARCHIVE" ]; then
-    "$UPDATE_HELPER"
-    update_status=$?
-    case "$update_status" in
-        0)
-            ;;
-        2)
-            update_pending=1
-            ;;
-        1)
-            log "update helper reported an unrecoverable failure"
-            ;;
-        *)
-            log "update helper exited with unexpected status $update_status"
-            ;;
-    esac
-fi
-
-if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
-    log "fatal: Argon binary is not executable: $BIN"
-    exit 1
-fi
-
-export ROOT LD_LIBRARY_PATH
-cd "$ROOT" || {
-    log "fatal: could not change directory to $ROOT"
-    exit 1
-}
-
 child_pid=
 stopping=0
 pending_signal=TERM
@@ -85,6 +54,39 @@ forward_signal() {
 trap 'forward_signal TERM' TERM
 trap 'forward_signal INT' INT
 trap 'forward_signal HUP' HUP
+
+update_pending=0
+unset ARGON_UPDATE_PENDING
+if [ -f "$UPDATE_ARCHIVE" ]; then
+    "$UPDATE_HELPER"
+    update_status=$?
+    case "$update_status" in
+        0)
+            ;;
+        2)
+            update_pending=1
+            ;;
+        1)
+            log "update helper reported an unrecoverable failure"
+            ;;
+        *)
+            log "update helper exited with unexpected status $update_status"
+            ;;
+    esac
+fi
+
+[ "$stopping" -eq 0 ] || exit "$signal_status"
+
+if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
+    log "fatal: Argon binary is not executable: $BIN"
+    exit 1
+fi
+
+export ROOT LD_LIBRARY_PATH
+cd "$ROOT" || {
+    log "fatal: could not change directory to $ROOT"
+    exit 1
+}
 
 backoff_for_failure() {
     wanted=$1
