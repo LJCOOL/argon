@@ -60,6 +60,16 @@ pub const Engine = struct {
             archive.deinit();
             return self.reject(root, err);
         };
+        if (current_version == null) {
+            const has_release = self.hasExistingRelease(root) catch |err| {
+                archive.deinit();
+                return self.reject(root, err);
+            };
+            if (has_release) {
+                archive.deinit();
+                return self.reject(root, error.MissingInstalledVersion);
+            }
+        }
         var candidate = manifest_mod.validateArchive(
             self.allocator,
             self.io,
@@ -71,7 +81,7 @@ pub const Engine = struct {
             archive.deinit();
             return self.reject(root, err);
         };
-        errdefer candidate.deinit(self.allocator);
+        defer candidate.deinit(self.allocator);
 
         self.stage(root, &archive, candidate) catch |err| {
             archive.deinit();
@@ -79,7 +89,6 @@ pub const Engine = struct {
             return self.reject(root, err);
         };
         const candidate_version = candidate.version;
-        candidate.deinit(self.allocator);
         archive.deinit();
         return self.activate(root, candidate_version) catch |err| {
             const journal_state = self.readJournal(root) catch {
@@ -100,13 +109,18 @@ pub const Engine = struct {
 
     fn stage(self: *Engine, root: std.Io.Dir, archive: *const zip.Archive, candidate: manifest_mod.Manifest) !void {
         try self.removeTreeIfExists(root, ".updates/staging");
+        try self.ensureSafePath(root, ".updates/staging");
         try root.createDirPath(self.io, ".updates/staging");
 
         for (candidate.files) |record| {
             const entry = findPayloadEntry(archive, record.path) orelse return error.MissingPayload;
             var destination_buffer: [std.fs.max_path_bytes]u8 = undefined;
             const destination = try std.fmt.bufPrint(&destination_buffer, ".updates/staging/{s}", .{record.path});
-            if (std.fs.path.dirname(destination)) |parent| try root.createDirPath(self.io, parent);
+            if (std.fs.path.dirname(destination)) |parent| {
+                try self.ensureSafePath(root, parent);
+                try root.createDirPath(self.io, parent);
+            }
+            try self.ensureSafePath(root, destination);
             var output = try root.createFile(self.io, destination, .{});
             defer output.close(self.io);
             var output_buffer: [256]u8 = undefined;
@@ -128,17 +142,20 @@ pub const Engine = struct {
 
     fn activate(self: *Engine, root: std.Io.Dir, version: Version) !RunResult {
         try self.removeTreeIfExists(root, ".updates/rollback");
+        try self.ensureSafePath(root, ".updates/rollback");
+        try root.createDirPath(self.io, ".updates/rollback");
         try self.writeJournal(root, .activating, version, 0, false);
 
         for (paths.release_paths, 0..) |release_path, index| {
             const stage_path = try prefixedPath(self.allocator, ".updates/staging", release_path);
             defer self.allocator.free(stage_path);
             const has_candidate = (try pathKind(root, self.io, stage_path)) != null;
-            try self.writeJournal(root, .activating, version, index, true);
             try self.ensureActiveKind(root, release_path);
+            try self.writeJournal(root, .activating, version, index, false);
             const rollback_path = try prefixedPath(self.allocator, ".updates/rollback", release_path);
             defer self.allocator.free(rollback_path);
             try self.moveIfExists(root, release_path, rollback_path);
+            try self.writeJournal(root, .activating, version, index, true);
             if (has_candidate) try self.moveIfExists(root, stage_path, release_path);
             try self.writeJournal(root, .activating, version, index + 1, false);
         }
@@ -148,12 +165,14 @@ pub const Engine = struct {
     }
 
     fn recover(self: *Engine, root: std.Io.Dir, journal: Journal) !RunResult {
+        try self.validateRecoveryState(root, journal);
         return switch (journal.phase) {
             .activating => self.rollbackInterrupted(root, journal),
             .activated_pending => if (try self.pathExists(root, ".updates/boot-ok"))
                 self.commit(root, journal.version)
             else
                 self.rollbackPending(root),
+            .committing => self.commit(root, journal.version),
         };
     }
 
@@ -193,18 +212,20 @@ pub const Engine = struct {
     }
 
     fn commit(self: *Engine, root: std.Io.Dir, version: Version) !RunResult {
+        try self.writeJournal(root, .committing, version, paths.release_paths.len, false);
         var version_buffer: [64]u8 = undefined;
         const version_text = try std.fmt.bufPrint(&version_buffer, "{d}.{d}.{d}\n", .{ version.major, version.minor, version.patch });
         try self.writeAtomic(root, ".updates/installed-version", version_text);
         try self.removeTreeIfExists(root, ".updates/rollback");
         try self.removeTreeIfExists(root, ".updates/staging");
-        try self.removeFileIfExists(root, ".updates/transaction");
         try self.removeFileIfExists(root, ".updates/boot-ok");
         try self.removeFileIfExists(root, paths.archive_name);
+        try self.removeFileIfExists(root, ".updates/transaction");
         return .committed;
     }
 
     fn reject(self: *Engine, root: std.Io.Dir, reason: anyerror) !RunResult {
+        try self.ensureSafePath(root, ".updates/rejected");
         try root.createDirPath(self.io, ".updates/rejected");
         var destination_buffer: [std.fs.max_path_bytes]u8 = undefined;
         var name_buffer: [64]u8 = undefined;
@@ -217,6 +238,7 @@ pub const Engine = struct {
             const destination = try std.fmt.bufPrint(&destination_buffer, ".updates/rejected/{s}", .{name});
             if (!(try self.pathExists(root, destination))) {
                 try root.rename(paths.archive_name, root, destination, self.io);
+                try self.syncRoot(root);
                 break;
             }
         }
@@ -227,6 +249,7 @@ pub const Engine = struct {
     }
 
     fn readInstalledVersion(self: *Engine, root: std.Io.Dir) !?Version {
+        try self.ensureSafePath(root, ".updates/installed-version");
         const bytes = root.readFileAlloc(self.io, ".updates/installed-version", self.allocator, std.Io.Limit.limited(128)) catch |err| switch (err) {
             error.FileNotFound => return null,
             else => return err,
@@ -236,6 +259,7 @@ pub const Engine = struct {
     }
 
     fn readJournal(self: *Engine, root: std.Io.Dir) !?Journal {
+        try self.ensureSafePath(root, ".updates/transaction");
         const bytes = root.readFileAlloc(self.io, ".updates/transaction", self.allocator, std.Io.Limit.limited(512)) catch |err| switch (err) {
             error.FileNotFound => return null,
             else => return err,
@@ -255,7 +279,12 @@ pub const Engine = struct {
     fn writeAtomic(self: *Engine, root: std.Io.Dir, destination: []const u8, data: []const u8) !void {
         const temporary = try std.fmt.allocPrint(self.allocator, "{s}.tmp", .{destination});
         defer self.allocator.free(temporary);
-        if (std.fs.path.dirname(temporary)) |parent| try root.createDirPath(self.io, parent);
+        if (std.fs.path.dirname(temporary)) |parent| {
+            try self.ensureSafePath(root, parent);
+            try root.createDirPath(self.io, parent);
+        }
+        try self.ensureSafePath(root, temporary);
+        try self.ensureSafePath(root, destination);
         var file = try root.createFile(self.io, temporary, .{});
         var closed = false;
         var renamed = false;
@@ -269,6 +298,7 @@ pub const Engine = struct {
         closed = true;
         try root.rename(temporary, root, destination, self.io);
         renamed = true;
+        try self.syncRoot(root);
     }
 
     fn ensureActiveKind(self: *Engine, root: std.Io.Dir, release_path: []const u8) !void {
@@ -279,25 +309,74 @@ pub const Engine = struct {
 
     fn moveIfExists(self: *Engine, root: std.Io.Dir, source: []const u8, destination: []const u8) !void {
         if ((try pathKind(root, self.io, source)) == null) return;
-        if (std.fs.path.dirname(destination)) |parent| try root.createDirPath(self.io, parent);
+        try self.ensureSafePath(root, destination);
+        if (std.fs.path.dirname(destination)) |parent| {
+            try self.ensureSafePath(root, parent);
+            try root.createDirPath(self.io, parent);
+        }
         try root.rename(source, root, destination, self.io);
+        try self.syncRoot(root);
     }
 
     fn removeOwned(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
         if ((try pathKind(root, self.io, path)) == null) return;
         try root.deleteTree(self.io, path);
+        try self.syncRoot(root);
     }
 
     fn removeTreeIfExists(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
-        if ((try pathKind(root, self.io, path)) != null) try root.deleteTree(self.io, path);
+        if ((try pathKind(root, self.io, path)) == null) return;
+        try root.deleteTree(self.io, path);
+        try self.syncRoot(root);
     }
 
     fn removeFileIfExists(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
-        if ((try pathKind(root, self.io, path)) != null) try root.deleteFile(self.io, path);
+        if ((try pathKind(root, self.io, path)) == null) return;
+        try root.deleteFile(self.io, path);
+        try self.syncRoot(root);
     }
 
     fn pathExists(self: *Engine, root: std.Io.Dir, path: []const u8) !bool {
         return (try pathKind(root, self.io, path)) != null;
+    }
+
+    fn hasExistingRelease(self: *Engine, root: std.Io.Dir) !bool {
+        for (paths.release_paths) |release_path| {
+            if ((try pathKind(root, self.io, release_path)) != null) return true;
+        }
+        return false;
+    }
+
+    fn ensureSafePath(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
+        _ = try pathKind(root, self.io, path);
+    }
+
+    fn validateRecoveryState(self: *Engine, root: std.Io.Dir, journal: Journal) !void {
+        switch (journal.phase) {
+            .activating, .activated_pending => {
+                try self.requireDirectory(root, ".updates/staging");
+                try self.requireDirectory(root, ".updates/rollback");
+            },
+            .committing => {
+                try self.validateOptionalDirectory(root, ".updates/staging");
+                try self.validateOptionalDirectory(root, ".updates/rollback");
+            },
+        }
+    }
+
+    fn requireDirectory(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
+        if ((try pathKind(root, self.io, path)) != .directory) return error.InvalidJournal;
+    }
+
+    fn validateOptionalDirectory(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
+        if (try pathKind(root, self.io, path)) |kind| {
+            if (kind != .directory) return error.InvalidJournal;
+        }
+    }
+
+    fn syncRoot(self: *Engine, root: std.Io.Dir) !void {
+        const directory = std.Io.File{ .handle = root.handle, .flags = .{ .nonblocking = false } };
+        try directory.sync(self.io);
     }
 
     fn disableAutostart(self: *Engine, root: std.Io.Dir) !void {
@@ -359,6 +438,60 @@ test "transaction never traverses user data paths" {
     try fixture.expectUserDataUnchanged();
 }
 
+test "transaction rejects symlinked update state without touching user data" {
+    var fixture = try TransactionFixture.withSymlinkedUpdateState();
+    defer fixture.deinit();
+    try std.testing.expectError(error.RecoveryFailed, fixture.run());
+    try fixture.expectUserDataUnchanged();
+}
+
+test "transaction rejects a release with a missing installed version" {
+    var fixture = try TransactionFixture.withMissingInstalledVersion();
+    defer fixture.deinit();
+    try std.testing.expectEqual(.rejected, try fixture.run());
+    try fixture.expectReleaseFile(".bin/argon", "old-argon");
+    try fixture.expectUserDataUnchanged();
+}
+
+test "transaction preserves an active path when its type precondition fails" {
+    var fixture = try TransactionFixture.withWrongReleaseKind();
+    defer fixture.deinit();
+    try std.testing.expectEqual(.rejected, try fixture.run());
+    try fixture.expectReleaseFile(".bin/argon/keep", "old-release");
+}
+
+test "transaction retries commit cleanup from a committing journal" {
+    var fixture = try TransactionFixture.withCommittingState();
+    defer fixture.deinit();
+    try std.testing.expectEqual(.committed, try fixture.run());
+    try fixture.expectMissing("argon.zip");
+    try fixture.expectNoRollback();
+}
+
+test "transaction fails closed on an incomplete journal" {
+    var fixture = try TransactionFixture.empty();
+    defer fixture.deinit();
+    try fixture.writeRelative(".updates/transaction", "phase=activating\nversion=2.0.0\ncompleted=0\n");
+    try std.testing.expectError(error.RecoveryFailed, fixture.run());
+    try fixture.expectReleaseFile(".config/argon-disable-autostart", "disabled\n");
+}
+
+test "transaction fails closed on duplicate journal fields" {
+    var fixture = try TransactionFixture.empty();
+    defer fixture.deinit();
+    try fixture.writeRelative(".updates/transaction", "phase=activating\nversion=2.0.0\ncompleted=0\ncurrent=0\ncurrent=1\n");
+    try std.testing.expectError(error.RecoveryFailed, fixture.run());
+    try fixture.expectReleaseFile(".config/argon-disable-autostart", "disabled\n");
+}
+
+test "transaction fails closed on an inconsistent pending journal" {
+    var fixture = try TransactionFixture.empty();
+    defer fixture.deinit();
+    try fixture.writeRelative(".updates/transaction", "phase=activated_pending\nversion=2.0.0\ncompleted=0\ncurrent=0\n");
+    try std.testing.expectError(error.RecoveryFailed, fixture.run());
+    try fixture.expectReleaseFile(".config/argon-disable-autostart", "disabled\n");
+}
+
 const TransactionFixture = struct {
     tmp: std.testing.TmpDir,
     root: []u8,
@@ -414,6 +547,36 @@ const TransactionFixture = struct {
         errdefer fixture.deinit();
         try fixture.seedUserData();
         try fixture.writeMaliciousArchive();
+        return fixture;
+    }
+
+    fn withSymlinkedUpdateState() !TransactionFixture {
+        var fixture = try empty();
+        errdefer fixture.deinit();
+        try fixture.seedUserData();
+        try fixture.tmp.dir.symLink(std.testing.io, ".data", ".updates", .{ .is_directory = true });
+        return fixture;
+    }
+
+    fn withMissingInstalledVersion() !TransactionFixture {
+        var fixture = try withInstalledRelease();
+        errdefer fixture.deinit();
+        try fixture.removeRelative(".updates/installed-version");
+        return fixture;
+    }
+
+    fn withWrongReleaseKind() !TransactionFixture {
+        var fixture = try withInstalledRelease();
+        errdefer fixture.deinit();
+        try fixture.removeRelative(".bin/argon");
+        try fixture.writeRelative(".bin/argon/keep", "old-release");
+        return fixture;
+    }
+
+    fn withCommittingState() !TransactionFixture {
+        var fixture = try withPendingActivation();
+        errdefer fixture.deinit();
+        try fixture.writeRelative(".updates/transaction", "phase=committing\nversion=2.0.0\ncompleted=5\ncurrent=0\n");
         return fixture;
     }
 
@@ -543,6 +706,7 @@ const TransactionFixture = struct {
 const Phase = enum {
     activating,
     activated_pending,
+    committing,
 };
 
 const Journal = struct {
@@ -556,6 +720,7 @@ fn parseJournal(bytes: []const u8) !Journal {
     var phase: ?Phase = null;
     var version: ?Version = null;
     var completed: ?usize = null;
+    var has_current = false;
     var current = false;
     var lines = std.mem.splitScalar(u8, bytes, '\n');
     while (lines.next()) |line| {
@@ -565,7 +730,7 @@ fn parseJournal(bytes: []const u8) !Journal {
         const value = line[separator + 1 ..];
         if (std.mem.eql(u8, key, "phase")) {
             if (phase != null) return error.InvalidJournal;
-            phase = if (std.mem.eql(u8, value, "activating")) .activating else if (std.mem.eql(u8, value, "activated_pending")) .activated_pending else return error.InvalidJournal;
+            phase = if (std.mem.eql(u8, value, "activating")) .activating else if (std.mem.eql(u8, value, "activated_pending")) .activated_pending else if (std.mem.eql(u8, value, "committing")) .committing else return error.InvalidJournal;
         } else if (std.mem.eql(u8, key, "version")) {
             if (version != null) return error.InvalidJournal;
             version = Version.parse(value) catch return error.InvalidJournal;
@@ -573,13 +738,18 @@ fn parseJournal(bytes: []const u8) !Journal {
             if (completed != null) return error.InvalidJournal;
             completed = std.fmt.parseInt(usize, value, 10) catch return error.InvalidJournal;
         } else if (std.mem.eql(u8, key, "current")) {
+            if (has_current) return error.InvalidJournal;
             if (value.len != 1 or (value[0] != '0' and value[0] != '1')) return error.InvalidJournal;
+            has_current = true;
             current = value[0] == '1';
         } else {
             return error.InvalidJournal;
         }
     }
-    if (phase == null or version == null or completed == null or completed.? > paths.release_paths.len) return error.InvalidJournal;
+    if (phase == null or version == null or completed == null or !has_current or completed.? > paths.release_paths.len) return error.InvalidJournal;
+    if (phase.? == .activated_pending and (completed.? != paths.release_paths.len or current)) return error.InvalidJournal;
+    if (phase.? == .committing and (completed.? != paths.release_paths.len or current)) return error.InvalidJournal;
+    if (phase.? == .activating and current and completed.? == paths.release_paths.len) return error.InvalidJournal;
     return .{ .phase = phase.?, .version = version.?, .completed = completed.?, .current = current };
 }
 
@@ -593,11 +763,21 @@ fn expectedKind(path: []const u8) std.Io.File.Kind {
 }
 
 fn pathKind(dir: std.Io.Dir, io: std.Io, path: []const u8) !?std.Io.File.Kind {
-    const stat = dir.statFile(io, path, .{}) catch |err| switch (err) {
-        error.FileNotFound => return null,
-        else => return err,
-    };
-    return stat.kind;
+    if (path.len == 0) return error.BadPathName;
+    var start: usize = 0;
+    while (true) {
+        var end = start;
+        while (end < path.len and path[end] != '/') : (end += 1) {}
+        if (end == start) return error.BadPathName;
+        const stat = dir.statFile(io, path[0..end], .{ .follow_symlinks = false }) catch |err| switch (err) {
+            error.FileNotFound => return null,
+            else => return err,
+        };
+        if (stat.kind == .sym_link) return error.UnsafePath;
+        if (end == path.len) return stat.kind;
+        if (stat.kind != .directory) return error.NotDir;
+        start = end + 1;
+    }
 }
 
 fn findPayloadEntry(archive: *const zip.Archive, path: []const u8) ?zip.Entry {
