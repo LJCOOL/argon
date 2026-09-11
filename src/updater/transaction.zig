@@ -238,7 +238,8 @@ pub const Engine = struct {
             const destination = try std.fmt.bufPrint(&destination_buffer, ".updates/rejected/{s}", .{name});
             if (!(try self.pathExists(root, destination))) {
                 try root.rename(paths.archive_name, root, destination, self.io);
-                try self.syncRoot(root);
+                try self.syncContainingDir(root, paths.archive_name);
+                try self.syncContainingDir(root, destination);
                 break;
             }
         }
@@ -298,7 +299,7 @@ pub const Engine = struct {
         closed = true;
         try root.rename(temporary, root, destination, self.io);
         renamed = true;
-        try self.syncRoot(root);
+        try self.syncContainingDir(root, destination);
     }
 
     fn ensureActiveKind(self: *Engine, root: std.Io.Dir, release_path: []const u8) !void {
@@ -315,25 +316,26 @@ pub const Engine = struct {
             try root.createDirPath(self.io, parent);
         }
         try root.rename(source, root, destination, self.io);
-        try self.syncRoot(root);
+        try self.syncContainingDir(root, source);
+        try self.syncContainingDir(root, destination);
     }
 
     fn removeOwned(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
         if ((try pathKind(root, self.io, path)) == null) return;
         try root.deleteTree(self.io, path);
-        try self.syncRoot(root);
+        try self.syncContainingDir(root, path);
     }
 
     fn removeTreeIfExists(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
         if ((try pathKind(root, self.io, path)) == null) return;
         try root.deleteTree(self.io, path);
-        try self.syncRoot(root);
+        try self.syncContainingDir(root, path);
     }
 
     fn removeFileIfExists(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
         if ((try pathKind(root, self.io, path)) == null) return;
         try root.deleteFile(self.io, path);
-        try self.syncRoot(root);
+        try self.syncContainingDir(root, path);
     }
 
     fn pathExists(self: *Engine, root: std.Io.Dir, path: []const u8) !bool {
@@ -374,15 +376,31 @@ pub const Engine = struct {
         }
     }
 
-    fn syncRoot(self: *Engine, root: std.Io.Dir) !void {
-        const directory = std.Io.File{ .handle = root.handle, .flags = .{ .nonblocking = false } };
-        try directory.sync(self.io);
+    fn syncContainingDir(self: *Engine, root: std.Io.Dir, entry_path: []const u8) !void {
+        const parent = containingPath(entry_path);
+        if (!std.mem.eql(u8, parent, ".") and parent.len != 0) {
+            try self.ensureSafePath(root, parent);
+            var directory = try root.openDir(self.io, parent, .{ .follow_symlinks = false });
+            defer directory.close(self.io);
+            try syncDirectory(directory, self.io);
+            return;
+        }
+        try syncDirectory(root, self.io);
     }
 
     fn disableAutostart(self: *Engine, root: std.Io.Dir) !void {
         try self.writeAtomic(root, ".config/argon-disable-autostart", "disabled\n");
     }
 };
+
+fn syncDirectory(directory: std.Io.Dir, io: std.Io) !void {
+    const file = std.Io.File{ .handle = directory.handle, .flags = .{ .nonblocking = false } };
+    try file.sync(io);
+}
+
+fn containingPath(entry_path: []const u8) []const u8 {
+    return std.fs.path.dirname(entry_path) orelse ".";
+}
 
 test "transaction installs a release into an empty root" {
     var fixture = try TransactionFixture.empty();
@@ -490,6 +508,40 @@ test "transaction fails closed on an inconsistent pending journal" {
     try fixture.writeRelative(".updates/transaction", "phase=activated_pending\nversion=2.0.0\ncompleted=0\ncurrent=0\n");
     try std.testing.expectError(error.RecoveryFailed, fixture.run());
     try fixture.expectReleaseFile(".config/argon-disable-autostart", "disabled\n");
+}
+
+test "transaction synchronizes actual containing directories" {
+    var fixture = try TransactionFixture.withPendingActivation();
+    defer fixture.deinit();
+    try fixture.writeRelative(".system/old", "old-system");
+    try fixture.writeRelative(".systems/old", "old-systems");
+    try fixture.writeRelative(".tmp_update/updater", "old-updater");
+    try fixture.writeRelative(".updates/rejected/argon.zip", "old-rejected");
+
+    var engine = Engine{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .layout = paths.Layout.init(fixture.root),
+        .target = "flip",
+        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+    };
+    var root = try std.Io.Dir.openDirAbsolute(std.testing.io, fixture.root, .{});
+    defer root.close(std.testing.io);
+
+    const cases = [_]struct { entry: []const u8, parent: []const u8 }{
+        .{ .entry = ".bin/argon", .parent = ".bin" },
+        .{ .entry = ".system", .parent = "." },
+        .{ .entry = ".systems", .parent = "." },
+        .{ .entry = ".tmp_update/updater", .parent = ".tmp_update" },
+        .{ .entry = ".updates/transaction", .parent = ".updates" },
+        .{ .entry = ".updates/staging/.bin/argon", .parent = ".updates/staging/.bin" },
+        .{ .entry = ".updates/rollback/.bin/argon", .parent = ".updates/rollback/.bin" },
+        .{ .entry = ".updates/rejected/argon.zip", .parent = ".updates/rejected" },
+    };
+    for (cases) |case| {
+        try std.testing.expectEqualStrings(case.parent, containingPath(case.entry));
+        try engine.syncContainingDir(root, case.entry);
+    }
 }
 
 const TransactionFixture = struct {
