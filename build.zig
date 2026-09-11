@@ -6,6 +6,7 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const Device = enum { flip };
     const device = b.option(Device, "device", "Target device") orelse .flip;
+    const version = b.option([]const u8, "version", "Release version") orelse "0.0.0";
 
     const build_options = b.addOptions();
     build_options.addOption(Device, "device", device);
@@ -19,6 +20,32 @@ pub fn build(b: *std.Build) void {
     });
 
     const optimize = b.standardOptimizeOption(.{});
+
+    const package_manifest_mod = b.createModule(.{
+        .root_source_file = b.path("src/updater/manifest.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const package_writer_mod = b.createModule(.{
+        .root_source_file = b.path("tools/zip_writer.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const package_module = b.createModule(.{
+        .root_source_file = b.path("tools/make_update_package.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "manifest", .module = package_manifest_mod },
+            .{ .name = "zip_writer", .module = package_writer_mod },
+        },
+    });
+    const package_tests = b.addTest(.{
+        .root_module = package_module,
+    });
+    const run_package_tests = b.addRunArtifact(package_tests);
+    const package_tests_step = b.step("package-tests", "Run release package tests");
+    package_tests_step.dependOn(&run_package_tests.step);
 
     const comment_check = b.addExecutable(.{
         .name = "comment_check",
@@ -2215,4 +2242,15 @@ pub fn build(b: *std.Build) void {
     });
     cp_updater.step.dependOn(&mk_tmp_update.step);
     dist_step.dependOn(&cp_updater.step);
+
+    const package_exe = b.addExecutable(.{
+        .name = "make_update_package",
+        .root_module = package_module,
+    });
+    const run_package = b.addRunArtifact(package_exe);
+    run_package.addArgs(&.{ "dist", "dist/argon.zip", version });
+    run_package.addFileArg(updater_exe.getEmittedBin());
+    run_package.step.dependOn(dist_step);
+    const package_step = b.step("package", "Assemble deterministic Argon update archive");
+    package_step.dependOn(&run_package.step);
 }
