@@ -298,6 +298,7 @@ pub fn main(init: std.process.Init) !void {
         },
         .console => |match| {
             ctx.screen = boot.consoleResumeScreen(consoles, match.console_index, resume_plan.console_roms, match.rom_index);
+            ctx.settleTo(match.rom_index);
             resume_plan.console_roms_owned = false;
         },
         .clear_marker, .free_then_clear_marker, .noop => {},
