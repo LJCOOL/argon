@@ -2,6 +2,7 @@
 const std = @import("std");
 const autosave = @import("autosave");
 const osd = @import("osd");
+const input_map = @import("input_map");
 
 /// Describes explicit, marker, or autosave launch input.
 pub const LaunchSpec = union(enum) {
@@ -82,6 +83,7 @@ pub fn launchGame(
     theme_bg: u32,
     theme_fg: u32,
     theme_accent: u32,
+    button_layout: input_map.ButtonLayout,
     banner_out: *?[]const u8,
     spec: LaunchSpec,
 ) ?ValidatedMarker {
@@ -91,6 +93,7 @@ pub fn launchGame(
     _ = in_fd_int;
     _ = theme_bg;
     _ = theme_fg;
+    _ = button_layout;
     last_theme_accent = theme_accent;
     switch (spec) {
         .explicit => |e| {
@@ -160,6 +163,7 @@ test "scripted launch captures autosave identity" {
         0,
         0,
         0,
+        .nintendo,
         &banner,
         .{ .from_autosave = .{
             .system_tag = "GB",

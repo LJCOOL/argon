@@ -1,0 +1,546 @@
+//! Coordinates launcher frame preparation, presentation, and input scheduling.
+
+const std = @import("std");
+const linux = std.os.linux;
+const device = @import("device");
+const fb_mod = @import("fb");
+const z2d = @import("z2d");
+const input_mod = @import("input");
+const input_dispatch = @import("input_dispatch");
+const screen_mod = @import("screen");
+const render_mod = @import("render_mod");
+const render_frame = @import("render_frame");
+const chrome = @import("chrome");
+const footer = @import("footer");
+const osd = @import("osd");
+const idle = @import("idle");
+const runner = @import("runner");
+const scheduler = @import("scheduler");
+const input_runtime = @import("input_runtime");
+const launch_runtime = @import("launch_runtime");
+const art_schedule = @import("art_schedule");
+const art_worker_mod = @import("art_worker");
+const boot = @import("boot");
+const daemon = @import("daemon");
+const tmpfs = @import("tmpfs");
+const vol_brt = @import("vol_brt");
+const log = @import("log");
+
+const FRAME_NS: i64 = 16_666_667;
+const ANIM_DURATION: f32 = 0.12;
+const PERF_WINDOW: u32 = 60;
+const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
+
+comptime {
+    if (!@hasDecl(@This(), "waitForPoweroffWithError")) {
+        @compileError("frame loop must propagate poweroff wait errors");
+    }
+    if (!@hasDecl(@This(), "pollPoweroffWithError")) {
+        @compileError("frame loop must poll retained power worker before frame work");
+    }
+}
+
+/// Carries active frame deadlines and artwork polling state.
+pub const PollInputs = struct {
+    /// Gives the timestamp used for deadline subtraction.
+    now_ns: i64,
+    /// Requests a wakeup for animation, OSD, or marquee work.
+    frame_deadline_ns: ?i64 = null,
+    /// Requests a wakeup for a held directional key.
+    repeat_deadline_ns: ?i64 = null,
+    /// Requests a wakeup while rapid scrolling remains active.
+    fast_deadline_ns: ?i64 = null,
+    /// Requests a wakeup while a launcher transition remains active.
+    transition_deadline_ns: ?i64 = null,
+    /// Requests periodic wakeups while artwork publication remains pending.
+    artwork_pending: bool = false,
+};
+
+/// Computes the next input poll timeout from active frame deadlines.
+pub fn pollTimeoutMs(inputs: PollInputs) i32 {
+    var earliest_deadline_ns: i64 = std.math.maxInt(i64);
+    var has_deadline = false;
+
+    if (inputs.frame_deadline_ns) |deadline_ns| {
+        earliest_deadline_ns = @min(earliest_deadline_ns, deadline_ns);
+        has_deadline = true;
+    }
+    if (inputs.repeat_deadline_ns) |deadline_ns| {
+        earliest_deadline_ns = @min(earliest_deadline_ns, deadline_ns);
+        has_deadline = true;
+    }
+    if (inputs.fast_deadline_ns) |deadline_ns| {
+        earliest_deadline_ns = @min(earliest_deadline_ns, deadline_ns);
+        has_deadline = true;
+    }
+    if (inputs.transition_deadline_ns) |deadline_ns| {
+        earliest_deadline_ns = @min(earliest_deadline_ns, deadline_ns);
+        has_deadline = true;
+    }
+
+    const base_timeout_ms: i32 = if (has_deadline) blk: {
+        const remaining_ns = earliest_deadline_ns - inputs.now_ns;
+        const remaining_ms = @max(0, @divTrunc(remaining_ns, 1_000_000));
+        break :blk @intCast(remaining_ms);
+    } else 2_000;
+    return scheduler.artRefreshPollTimeout(base_timeout_ms, inputs.artwork_pending);
+}
+
+/// Borrows launcher resources required to run one frame loop.
+pub const Dependencies = struct {
+    /// Borrows the existing launcher context for screen state and input-facing data.
+    ctx: *input_dispatch.Ctx,
+    /// Stores the completed launcher frame.
+    surface: *z2d.Surface,
+    /// Receives the current background pixels.
+    bg_pixels_buf: []z2d.pixel.ARGB,
+    /// Identifies the open framebuffer descriptor.
+    fd_int: i32,
+    /// Reports whether framebuffer double buffering is active.
+    db_enabled: bool,
+    /// Stores the currently displayed framebuffer page.
+    db_page: *u1,
+    /// Stores framebuffer geometry for page panning.
+    db_var_info: *fb_mod.FbVarScreenInfo,
+    /// Runs retained poweroff monitoring and shutdown synchronization.
+    power_worker: *daemon.PowerWorker,
+    /// Marks whether the power worker has already been waited.
+    poweroff_waited: *bool,
+    /// Runs asynchronous artwork publication.
+    art_worker: *art_worker_mod.ArtWorker,
+    /// Enables periodic frame performance logging.
+    perf_log_enabled: bool,
+};
+
+/// Coordinates rendering, framebuffer presentation, launch boundaries, and input scheduling.
+pub const FrameLoop = struct {
+    /// Borrows process resources and framebuffer state.
+    deps: Dependencies,
+    /// Borrows input state and dispatch policy.
+    input: *input_runtime.InputRuntime,
+    /// Borrows launch state and transition policy.
+    launch: *launch_runtime.LaunchRuntime,
+    /// Borrows artwork request and publication state.
+    art: *art_schedule.ArtSchedule,
+    /// Tracks whether the idle warning is visible.
+    idle_warning_active: bool = false,
+    /// Stores when the idle warning began.
+    idle_warning_started_ns: i64 = 0,
+    /// Counts performance samples for the active screen.
+    perf_frame_count: u32 = 0,
+    /// Accumulates performance duration for the active screen.
+    perf_total_ns: u64 = 0,
+    /// Identifies the screen represented by performance samples.
+    perf_screen_kind: ?[]const u8 = null,
+    /// Stores the last rendered background color.
+    last_rendered_background: u32,
+    /// Stores the last rendered foreground color.
+    last_rendered_foreground: u32,
+    /// Stores the last rendered accent color.
+    last_rendered_accent: u32,
+
+    /// Creates a coordinator borrowing all launcher-owned services.
+    pub fn init(deps: Dependencies, input: *input_runtime.InputRuntime, launch: *launch_runtime.LaunchRuntime, art: *art_schedule.ArtSchedule) FrameLoop {
+        return .{
+            .deps = deps,
+            .input = input,
+            .launch = launch,
+            .art = art,
+            .last_rendered_background = deps.ctx.theme.background,
+            .last_rendered_foreground = deps.ctx.theme.foreground,
+            .last_rendered_accent = deps.ctx.theme.accent,
+        };
+    }
+
+    /// Runs launcher frames until shutdown or a propagated runtime failure.
+    pub fn run(self: *FrameLoop) !void {
+        const ctx = self.deps.ctx;
+        const fast = self.input.fastState();
+        const line_height = render_frame.LIST_PITCH;
+
+        while (true) {
+            if (try pollPoweroffWithError(self.deps.power_worker)) {
+                self.deps.poweroff_waited.* = true;
+                return;
+            }
+
+            const frame_start_ns = screen_mod.getMonotonicNs();
+
+            if (fast.settle(frame_start_ns)) {
+                switch (ctx.screen) {
+                    .rom_browse => |state| ctx.settleTo(state.selected),
+                    .save_browser => |state| ctx.settleTo(state.selected_slot),
+                    else => {},
+                }
+                self.art.resetAfterFastScroll();
+                self.input.markReleaseEdgePending();
+            }
+            self.deps.art_worker.setArtLoadingEnabled(!fast.active);
+
+            if (runner.wasShutdownRequested()) {
+                try ensureRunnerPoweroff(self.deps.power_worker);
+                self.deps.poweroff_waited.* = true;
+                return;
+            }
+
+            const now_ns = screen_mod.getMonotonicNs();
+            const transition_offsets = self.launch.transitionState().offsets(now_ns, render_mod.transitionLayout(ctx));
+            const transition_frame_complete = self.launch.transitionState().isComplete(now_ns);
+            var returning_frame_complete = false;
+
+            var zctx = z2d.Context.init(ctx.io, ctx.allocator, self.deps.surface);
+            defer zctx.deinit();
+            zctx.translate(
+                @as(f64, @floatFromInt(device.config.screen_width)),
+                @as(f64, @floatFromInt(device.config.screen_height)),
+            );
+            zctx.rotate(std.math.pi);
+
+            const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(self.deps.surface.image_surface_argb.buf));
+            const screen_width = device.config.screen_width;
+
+            if (ctx.theme.background != self.last_rendered_background or
+                ctx.theme.foreground != self.last_rendered_foreground or
+                ctx.theme.accent != self.last_rendered_accent)
+            {
+                boot.reloadLatestBackground(ctx, self.deps.bg_pixels_buf);
+                self.last_rendered_background = ctx.theme.background;
+                self.last_rendered_foreground = ctx.theme.foreground;
+                self.last_rendered_accent = ctx.theme.accent;
+            }
+
+            const art_frame = self.deps.art_worker.beginArtFrame();
+            var art_frame_held = true;
+            defer {
+                if (art_frame_held) self.deps.art_worker.endArtFrame();
+            }
+
+            self.art.prepare(ctx, fast.*, self.deps.art_worker, art_frame);
+            self.art.resetForScreen(ctx.screen);
+            if (ctx.screen != .save_browser) self.input.clearReleaseEdge();
+
+            const frame_data = self.art.frameData(self.deps.art_worker, fast.active, art_frame);
+
+            const bg_argb: z2d.pixel.ARGB = .{
+                .b = @truncate(ctx.theme.background),
+                .g = @truncate(ctx.theme.background >> 8),
+                .r = @truncate(ctx.theme.background >> 16),
+                .a = @truncate(ctx.theme.background >> 24),
+            };
+            if (ctx.bg_pixels) |px| {
+                @memcpy(self.deps.surface.image_surface_argb.buf, px);
+            } else {
+                @memset(self.deps.surface.image_surface_argb.buf, @bitCast(bg_argb));
+            }
+
+            render_mod.frame.* = .{
+                .zctx = &zctx,
+                .sfc = self.deps.surface,
+                .pixels = pixels,
+                .screen_width = screen_width,
+                .line_height = line_height,
+                .art_snap = frame_data.art_snap,
+                .ss_snap = frame_data.ss_snap,
+                .art_snap_valid = frame_data.art_snap_valid,
+                .ss_snap_valid = frame_data.ss_snap_valid,
+                .ss_caller_tag = frame_data.ss_caller_tag,
+                .ss_caller_stem = frame_data.ss_caller_stem,
+                .fast_mode = fast.active,
+                .art_settle_grace = frame_data.art_settle_grace,
+                .art_identity = frame_data.art_identity,
+                .ss_identity = frame_data.ss_identity,
+                .art_snapshot_identity = frame_data.art_snapshot_identity,
+                .ss_snapshot_identity = frame_data.ss_snapshot_identity,
+                .transition = transition_offsets,
+            };
+
+            switch (ctx.screen) {
+                .console_list => |*st| try render_mod.renderConsoleList(ctx, st),
+                .rom_browse => |*st| try render_mod.renderRomBrowse(ctx, st),
+                .system_settings => |*st| try render_mod.renderSystemSettings(ctx, st),
+                .button_layout => |*st| try render_mod.renderButtonLayout(ctx, st),
+                .theme_browser => |*st| try render_mod.renderThemeBrowser(ctx, st),
+                .save_browser => |*st| try render_mod.renderSaveBrowser(ctx, st),
+            }
+
+            self.deps.art_worker.endArtFrame();
+            art_frame_held = false;
+
+            chrome.drawTints(ctx, self.deps.surface);
+
+            switch (ctx.screen) {
+                .console_list => |*st| try render_mod.renderConsoleListBreadcrumb(ctx, st),
+                .rom_browse => |*st| try render_mod.renderRomBrowseBreadcrumb(ctx, st),
+                .system_settings => |*st| try render_mod.renderSystemSettingsBreadcrumb(ctx, st),
+                .button_layout => |*st| try render_mod.renderButtonLayoutBreadcrumb(ctx, st),
+                .theme_browser => |*st| try render_mod.renderThemeBrowserBreadcrumb(ctx, st),
+                .save_browser => |*st| try render_mod.renderSaveBrowserBreadcrumb(ctx, st),
+            }
+
+            try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(ctx), ctx.theme, ctx.recents_roms.len > 0, ctx.button_layout, transition_offsets.footer_y);
+            chrome.drawBanner(ctx, pixels, screen_width);
+
+            self.updateStatus(ctx);
+            const headphone_plugged = tmpfs.readMute();
+            runner.setInternalAudioMute(headphone_plugged);
+            vol_brt.setHeadphone(headphone_plugged);
+            try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y);
+            chrome.drawOsd(ctx, self.deps.surface);
+
+            if (try self.processIdle(ctx)) return;
+
+            const frame_end_ns = try self.present(pixels);
+            if (self.launch.transitionState().phase == .leaving and transition_frame_complete) {
+                self.art.resetAfterLaunch();
+                const outcome = try self.launch.executePending(screen_mod.getMonotonicNs());
+                if (outcome == .poweroff_requested) {
+                    try ensureRunnerPoweroff(self.deps.power_worker);
+                    self.deps.poweroff_waited.* = true;
+                    return;
+                }
+            } else if (self.launch.transitionState().phase == .returning and transition_frame_complete) {
+                returning_frame_complete = true;
+            }
+            self.accountPerformance(frame_start_ns, frame_end_ns, ctx);
+
+            const poll_timeout_ms = pollTimeoutMs(.{
+                .now_ns = screen_mod.getMonotonicNs(),
+                .frame_deadline_ns = if (ctx.animating or osd.osdShouldRender() or ctx.marquee_start_ns != 0) ctx.frame_deadline else null,
+                .repeat_deadline_ns = if (self.input.repeatActive()) self.input.repeatDeadlineNs() else null,
+                .fast_deadline_ns = if (fast.active) fast.quiet_deadline_ns else null,
+                .transition_deadline_ns = if (self.launch.transitionState().phase != .idle) self.launch.transitionState().deadlineNs() else null,
+                .artwork_pending = self.art.pending(),
+            });
+            var drain_result = self.input.drain(poll_timeout_ms);
+            if (returning_frame_complete) {
+                while (drain_result.status == .stopped_after_dispatch) {
+                    drain_result = self.input.drain(0);
+                }
+            }
+            switch (drain_result.status) {
+                .idle, .drained, .stopped_after_dispatch => {},
+                .read_failure => {
+                    log.err("launcher input read failed");
+                    return error.ReadFailed;
+                },
+                .poll_failure => {
+                    log.err("launcher input poll failed");
+                    return error.PollFailed;
+                },
+                .eof => {
+                    log.err("launcher input closed");
+                    return error.InputClosed;
+                },
+                .short_read => {
+                    log.err("launcher input short read");
+                    return error.InputShortRead;
+                },
+            }
+
+            if (returning_frame_complete) {
+                self.launch.finishReturn();
+                _ = self.input.syncKeyState();
+            }
+
+            _ = self.input.dispatchDueRepeats(screen_mod.getMonotonicNs());
+            self.advanceAnimation(ctx);
+        }
+    }
+
+    fn updateStatus(self: *FrameLoop, ctx: *input_dispatch.Ctx) void {
+        _ = self;
+        const vol_now = tmpfs.readVolume();
+        if (vol_now != ctx.osd_last_read) {
+            ctx.osd_last_read = vol_now;
+            osd.triggerOsd(.volume, vol_now, 0, 1_000_000_000, screen_mod.getMonotonicNs());
+            ctx.frame_deadline = screen_mod.getMonotonicNs();
+        }
+
+        const brt_now = tmpfs.readBrightness();
+        if (brt_now != ctx.brt_osd_last_read) {
+            ctx.brt_osd_last_read = brt_now;
+            osd.triggerOsd(.brightness, brt_now, 0, 1_000_000_000, screen_mod.getMonotonicNs());
+            ctx.frame_deadline = screen_mod.getMonotonicNs();
+        }
+
+        vol_brt.checkVolumePersist();
+        vol_brt.checkBrightnessPersist();
+    }
+
+    fn processIdle(self: *FrameLoop, ctx: *input_dispatch.Ctx) !bool {
+        const idle_now = screen_mod.getMonotonicNs();
+        const idle_action = idle.checkIdleTimerState(self.input.idleLastActivityNs(), self.idle_warning_active, self.idle_warning_started_ns, idle_now);
+        switch (idle_action) {
+            .noop => {},
+            .enter_warning => {
+                self.idle_warning_active = true;
+                self.idle_warning_started_ns = idle_now;
+                osd.triggerOsd(.warning, 10, 0, 10_000_000_000, idle_now);
+                ctx.frame_deadline = idle_now;
+            },
+            .cancel_warning => {
+                self.idle_warning_active = false;
+                self.idle_warning_started_ns = 0;
+                osd.startDismissal(idle_now);
+            },
+            .power_off => {
+                try daemon.requestPowerOff();
+                try waitForPoweroffWithError(self.deps.power_worker);
+                self.deps.poweroff_waited.* = true;
+                return true;
+            },
+        }
+        return false;
+    }
+
+    fn present(self: *FrameLoop, pixels: []u32) !i64 {
+        const raw_bytes = std.mem.sliceAsBytes(pixels);
+        const back: u1 = if (self.deps.db_enabled) self.deps.db_page.* ^ 1 else 0;
+        const page_offset: u64 = @as(u64, back) * @as(u64, buf_size);
+        if (!self.deps.db_enabled) input_mod.waitForVsync(self.deps.fd_int);
+        const written = write_loop: while (true) {
+            const w = linux.pwrite(self.deps.fd_int, raw_bytes.ptr, buf_size, @intCast(page_offset));
+            const w_i: isize = @bitCast(w);
+            if (w_i < 0) {
+                const werr: linux.E = @enumFromInt(-w_i);
+                if (werr == linux.E.INTR) continue :write_loop;
+            }
+            break :write_loop w;
+        };
+        const written_i: isize = @bitCast(written);
+        if (written_i < 0 or @as(usize, @bitCast(written_i)) != buf_size) {
+            log.err("fb write failed");
+            return error.FramebufferWriteFailed;
+        }
+        if (self.deps.db_enabled) {
+            fb_mod.panToPage(self.deps.fd_int, self.deps.db_var_info, back);
+            self.deps.db_page.* = back;
+        }
+        return screen_mod.getMonotonicNs();
+    }
+
+    fn accountPerformance(self: *FrameLoop, frame_start_ns: i64, frame_end_ns: i64, ctx: *input_dispatch.Ctx) void {
+        const frame_elapsed_ns = frame_end_ns -| frame_start_ns;
+        const screen_kind: ?[]const u8 = switch (ctx.screen) {
+            .rom_browse => "rom_browse",
+            .save_browser => "save_browser",
+            else => null,
+        };
+        if (screen_kind) |kind| {
+            if (self.perf_screen_kind == null or !std.mem.eql(u8, self.perf_screen_kind.?, kind)) {
+                self.perf_screen_kind = kind;
+                self.perf_frame_count = 0;
+                self.perf_total_ns = 0;
+            }
+            self.perf_total_ns += @intCast(frame_elapsed_ns);
+            self.perf_frame_count += 1;
+            if (self.deps.perf_log_enabled and self.perf_frame_count == PERF_WINDOW) {
+                const avg_us = self.perf_total_ns / PERF_WINDOW / 1000;
+                var pb: [128]u8 = undefined;
+                const pm = std.fmt.bufPrint(&pb, "launcher frame: screen={s} avg_us={d} samples={d}", .{ kind, avg_us, PERF_WINDOW }) catch "launcher frame: stats";
+                log.info(pm);
+                self.perf_frame_count = 0;
+                self.perf_total_ns = 0;
+            }
+        } else {
+            self.perf_screen_kind = null;
+            self.perf_frame_count = 0;
+            self.perf_total_ns = 0;
+        }
+    }
+
+    fn advanceAnimation(self: *FrameLoop, ctx: *input_dispatch.Ctx) void {
+        _ = self;
+        if (ctx.animating) {
+            if (ctx.anim_t >= 1.0) {
+                ctx.current_pos = ctx.target_pos;
+                ctx.animating = false;
+            } else {
+                const dt: f32 = @as(f32, @floatFromInt(FRAME_NS)) / 1_000_000_000.0;
+                ctx.anim_t += dt / ANIM_DURATION;
+                if (ctx.anim_t >= 1.0) {
+                    ctx.current_pos = ctx.target_pos;
+                    ctx.animating = false;
+                } else {
+                    const eased = 1.0 - std.math.pow(f32, 1.0 - ctx.anim_t, 3.0);
+                    ctx.current_pos = ctx.anim_start_pos + (ctx.target_pos - ctx.anim_start_pos) * eased;
+                }
+            }
+            ctx.frame_deadline += FRAME_NS;
+            const now = screen_mod.getMonotonicNs();
+            if (ctx.frame_deadline < now) ctx.frame_deadline = now;
+        } else if (osd.osdShouldRender()) {
+            ctx.frame_deadline += FRAME_NS;
+            const deadline_now = screen_mod.getMonotonicNs();
+            if (ctx.frame_deadline < deadline_now) ctx.frame_deadline = deadline_now;
+        }
+    }
+};
+
+fn waitForPoweroffWithError(worker: *daemon.PowerWorker) !void {
+    const return_type = @typeInfo(@TypeOf(daemon.PowerWorker.waitForPoweroff)).@"fn".return_type.?;
+    if (comptime return_type == void) {
+        worker.waitForPoweroff();
+    } else {
+        try worker.waitForPoweroff();
+    }
+}
+
+fn pollPoweroffWithError(worker: *daemon.PowerWorker) !bool {
+    return switch (try worker.pollPoweroff()) {
+        .running => false,
+        .poweroff_started => {
+            try waitForPoweroffWithError(worker);
+            return true;
+        },
+    };
+}
+
+fn shouldRequestRunnerPoweroff(result: daemon.PowerWorkerPollResult) bool {
+    return result == .running;
+}
+
+fn ensureRunnerPoweroff(worker: *daemon.PowerWorker) !void {
+    if (shouldRequestRunnerPoweroff(try worker.pollPoweroff())) {
+        try daemon.requestPowerOff();
+    }
+    try waitForPoweroffWithError(worker);
+}
+
+test "runner shutdown requests poweroff only while the worker is running" {
+    try std.testing.expect(shouldRequestRunnerPoweroff(.running));
+    try std.testing.expect(!shouldRequestRunnerPoweroff(.poweroff_started));
+}
+
+test "poll timeout selects the earliest active deadline" {
+    try std.testing.expectEqual(@as(i32, 5), pollTimeoutMs(.{
+        .now_ns = 100_000_000,
+        .frame_deadline_ns = 105_000_000,
+        .repeat_deadline_ns = 120_000_000,
+    }));
+}
+
+test "poll timeout defaults to two seconds when idle" {
+    try std.testing.expectEqual(@as(i32, 2_000), pollTimeoutMs(.{ .now_ns = 0 }));
+}
+
+test "poll timeout clamps expired deadlines to zero" {
+    try std.testing.expectEqual(@as(i32, 0), pollTimeoutMs(.{
+        .now_ns = 100_000_000,
+        .frame_deadline_ns = 99_000_000,
+    }));
+}
+
+test "poll timeout includes the transition deadline" {
+    try std.testing.expectEqual(@as(i32, 12), pollTimeoutMs(.{
+        .now_ns = 100_000_000,
+        .transition_deadline_ns = 112_000_000,
+    }));
+}
+
+test "pending artwork caps the poll timeout at the refresh interval" {
+    try std.testing.expectEqual(@as(i32, 16), pollTimeoutMs(.{
+        .now_ns = 0,
+        .artwork_pending = true,
+    }));
+}
