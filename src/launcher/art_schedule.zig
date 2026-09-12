@@ -40,22 +40,37 @@ pub const FrameData = struct {
 
 /// Owns artwork and screenshot request policy while borrowing launcher resources.
 pub const ArtSchedule = struct {
+    /// Tracks the latest ROM artwork request and pending publication state.
     art_refresh: scheduler.ArtRefreshState = .{},
 
+    /// Records whether the latest screenshot tuple was posted to the worker.
     last_ss_posted: bool = false,
+    /// Stores the truncated system tag used by the latest screenshot tuple.
     last_ss_tag_buf: [128]u8 = undefined,
+    /// Gives the valid length of the latest screenshot system tag.
     last_ss_tag_len: usize = 0,
+    /// Stores the truncated ROM stem used by the latest screenshot tuple.
     last_ss_stem_buf: [256]u8 = undefined,
+    /// Gives the valid length of the latest screenshot ROM stem.
     last_ss_stem_len: usize = 0,
+    /// Identifies the selected save slot in the latest screenshot tuple.
     last_ss_selected: usize = std.math.maxInt(usize),
+    /// Stores occupancy bits from the latest screenshot tuple.
     last_ss_occ: u64 = std.math.maxInt(u64),
+    /// Stores the save epoch from the latest screenshot tuple.
     last_ss_epoch: u64 = std.math.maxInt(u64),
 
+    /// Borrows the current screenshot caller system tag for frame metadata.
     frame_ss_tag: []const u8 = "",
+    /// Borrows the current screenshot caller ROM stem for frame metadata.
     frame_ss_stem: []const u8 = "",
+    /// Monotonically identifies posted artwork and screenshot requests with wrapping arithmetic.
     next_request_id: u64 = 0,
+    /// Identifies the artwork window currently requested by the launcher.
     current_art_identity: art_worker_mod.ArtIdentity = .{},
+    /// Identifies the screenshot window currently requested by the launcher.
     current_ss_identity: art_worker_mod.ScreenshotIdentity = .{},
+    /// Allows artwork placeholders while rapid-navigation requests settle.
     art_settle_grace: bool = false,
 
     /// Prepares the current screen's artwork and screenshot requests.

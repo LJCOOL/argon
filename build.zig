@@ -1632,6 +1632,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "screenshot", .module = host_screenshot_mod },
             .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
             .{ .name = "settings", .module = host_settings_mod },
+            .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "tmpfs", .module = host_tmpfs_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
         },
