@@ -1606,6 +1606,43 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    const host_art_schedule_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/art_schedule.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "art", .module = host_art_mod },
+            .{ .name = "art_worker", .module = host_art_worker_mod },
+            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "autosave", .module = host_autosave_mod },
+            .{ .name = "browse", .module = host_browse_mod },
+            .{ .name = "console_settings", .module = host_console_settings_mod },
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "dar", .module = host_dar_mod },
+            .{ .name = "fast_scroll", .module = host_fast_scroll_mod },
+            .{ .name = "game_launch", .module = host_game_launch_mod },
+            .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
+            .{ .name = "input_map", .module = host_input_map_mod },
+            .{ .name = "log", .module = test_log_mod },
+            .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "scheduler", .module = host_scheduler_mod },
+            .{ .name = "screen", .module = host_screen_mod },
+            .{ .name = "screenshot", .module = host_screenshot_mod },
+            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
+            .{ .name = "settings", .module = host_settings_mod },
+            .{ .name = "tmpfs", .module = host_tmpfs_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+        },
+    });
+    const art_schedule_tests = b.addTest(.{ .root_module = host_art_schedule_mod });
+    const run_art_schedule_tests = b.addRunArtifact(art_schedule_tests);
+    run_art_schedule_tests.step.name = "run art_schedule_tests";
+    const art_schedule_tests_step = b.step("art-schedule-tests", "Run launcher artwork scheduling host tests");
+    art_schedule_tests_step.dependOn(&run_art_schedule_tests.step);
+    test_step.dependOn(&run_art_schedule_tests.step);
+
     const host_input_runtime_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/input_runtime.zig"),
         .target = b.graph.host,
@@ -2016,6 +2053,26 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe.root_module.addImport("scheduler", scheduler_mod);
+
+    const art_schedule_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/art_schedule.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "art", .module = art_mod },
+            .{ .name = "art_worker", .module = art_worker_mod },
+            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "browse", .module = browse_mod },
+            .{ .name = "fast_scroll", .module = fast_scroll_mod },
+            .{ .name = "input_dispatch", .module = dispatch_mod },
+            .{ .name = "scheduler", .module = scheduler_mod },
+            .{ .name = "screen", .module = screen_mod },
+            .{ .name = "screenshot", .module = screenshot_mod },
+            .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
+        },
+    });
+    exe.root_module.addImport("art_schedule", art_schedule_mod);
 
     const input_runtime_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/input_runtime.zig"),

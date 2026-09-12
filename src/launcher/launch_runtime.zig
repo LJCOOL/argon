@@ -175,7 +175,7 @@ test "executePending starts returning at the execution boundary" {
 
 test "main resets artwork before executing a completed launch" {
     const main_source = @embedFile("main.zig");
-    const reset = std.mem.lastIndexOf(u8, main_source, "            art_refresh.reset();") orelse return error.TestUnexpectedResult;
+    const reset = std.mem.lastIndexOf(u8, main_source, "            art_schedule.resetAfterLaunch();") orelse return error.TestUnexpectedResult;
     const execute = std.mem.indexOf(u8, main_source, "const outcome = try launch_runtime.executePending") orelse return error.TestUnexpectedResult;
     try std.testing.expect(reset < execute);
 }

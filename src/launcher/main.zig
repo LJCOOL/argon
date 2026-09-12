@@ -21,9 +21,7 @@ const screen_mod = @import("screen");
 const tmpfs = @import("tmpfs");
 const input_mod = @import("input");
 const marquee = @import("marquee");
-const fast_scroll = @import("fast_scroll");
 const scheduler = @import("scheduler");
-const screenshot = @import("screenshot");
 const game_launch = @import("game_launch");
 const input_dispatch = @import("input_dispatch");
 const console_settings = @import("console_settings");
@@ -38,6 +36,7 @@ const art_worker = @import("art_worker");
 const autosave = @import("autosave");
 const launch_runtime_mod = @import("launch_runtime");
 const input_runtime_mod = @import("input_runtime");
+const art_schedule_mod = @import("art_schedule");
 const input_map = @import("input_map");
 const boot = @import("boot");
 
@@ -48,30 +47,6 @@ comptime {
     if (!@hasDecl(@This(), "pollPoweroffWithError")) {
         @compileError("main must poll retained power worker before frame work");
     }
-}
-
-fn identityHash(parts: []const []const u8) u64 {
-    var hash: u64 = 14695981039346656037;
-    for (parts) |part| {
-        for (part) |byte| {
-            hash ^= byte;
-            hash *%= 1099511628211;
-        }
-        hash ^= 0xff;
-        hash *%= 1099511628211;
-    }
-    return hash;
-}
-
-fn artWindowHasPixels(cache: anytype, roms: []const browse.RomEntry, selected: usize) bool {
-    if (roms.len == 0 or selected >= roms.len) return false;
-    const start: usize = if (selected >= 1) selected - 1 else 0;
-    const end: usize = @min(selected + 2, roms.len);
-    var idx = start;
-    while (idx < end) : (idx += 1) {
-        if (cache.getPixels(idx, roms[idx].file_path) == null) return false;
-    }
-    return true;
 }
 
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
@@ -416,27 +391,9 @@ pub fn main(init: std.process.Init) !void {
         .idle_last_activity_ns = screen_mod.getMonotonicNs(),
     });
     const fast = input_runtime.fastState();
-
-    var art_refresh = scheduler.ArtRefreshState{};
-
-    var last_ss_posted: bool = false;
-    var last_ss_tag_buf: [128]u8 = undefined;
-    var last_ss_tag_len: usize = 0;
-    var last_ss_stem_buf: [256]u8 = undefined;
-    var last_ss_stem_len: usize = 0;
-    var last_ss_selected: usize = std.math.maxInt(usize);
-    var last_ss_occ: u64 = std.math.maxInt(u64);
-    var last_ss_epoch: u64 = std.math.maxInt(u64);
+    var art_schedule = art_schedule_mod.ArtSchedule{};
 
     var last_rendered_theme = ctx.theme;
-
-    var frame_ss_tag: []const u8 = "";
-    var frame_ss_stem: []const u8 = "";
-    var next_request_id: u64 = 0;
-    var current_art_identity: art_worker.ArtIdentity = .{};
-    var current_ss_identity: art_worker.ScreenshotIdentity = .{};
-
-    var art_settle_grace = false;
 
     while (true) {
         if (try pollPoweroffWithError(&power_worker)) {
@@ -452,13 +409,7 @@ pub fn main(init: std.process.Init) !void {
                 .save_browser => |state| ctx.settleTo(state.selected_slot),
                 else => {},
             }
-            art_settle_grace = true;
-            art_refresh.last_roms_ptr = 0;
-            art_refresh.last_selected = std.math.maxInt(usize);
-            last_ss_posted = false;
-            last_ss_selected = std.math.maxInt(usize);
-            last_ss_occ = std.math.maxInt(u64);
-            last_ss_epoch = std.math.maxInt(u64);
+            art_schedule.resetAfterFastScroll();
             input_runtime.markReleaseEdgePending();
         }
         art_worker.art_worker.setArtLoadingEnabled(!fast.active);
@@ -493,170 +444,11 @@ pub fn main(init: std.process.Init) !void {
             last_rendered_theme = ctx.theme;
         }
 
-        switch (ctx.screen) {
-            .console_list, .system_settings, .theme_browser, .button_layout => {},
-            .rom_browse => |state| {
-                if (state.roms.len > 0) {
-                    const roms_ptr: usize = @intFromPtr(state.roms.ptr);
-                    const cached = artWindowHasPixels(art_worker.art_worker.frontWindow(), state.roms, state.selected);
-                    if (fast_scroll.shouldRequestArt(
-                        fast.*,
-                        cached,
-                        roms_ptr,
-                        state.selected,
-                        art_refresh.last_roms_ptr,
-                        art_refresh.last_selected,
-                    )) {
-                        art_refresh.last_roms_ptr = roms_ptr;
-                        art_refresh.last_selected = state.selected;
-                        next_request_id +%= 1;
-                        var neighborhood_hash: u64 = 14695981039346656037;
-                        const start: usize = if (state.selected >= 1) state.selected - 1 else 0;
-                        const end: usize = @min(state.selected + 2, state.roms.len);
-                        var hash_idx = start;
-                        while (hash_idx < end) : (hash_idx += 1) {
-                            neighborhood_hash = neighborhood_hash *% 1099511628211 ^ identityHash(&.{state.roms[hash_idx].file_path});
-                            neighborhood_hash +%= hash_idx;
-                        }
-                        current_art_identity = .{ .request_id = next_request_id, .caller_id = roms_ptr, .selected = state.selected, .neighborhood_id = neighborhood_hash };
-                        var req: art_worker.Request = .{
-                            .art = .{
-                                .selected = state.selected,
-                                .entries = std.mem.zeroes([3]art_worker.ArtSlotReq),
-                                .identity = current_art_identity,
-                            },
-                        };
-                        var slot: usize = 0;
-                        var idx = start;
-                        while (idx < end and slot < 3) : (idx += 1) {
-                            const fp = state.roms[idx].file_path;
-                            const n = @min(fp.len, 511);
-                            @memcpy(req.art.entries[slot].path[0..n], fp[0..n]);
-                            req.art.entries[slot].path[n] = 0;
-                            req.art.entries[slot].rom_index = idx;
-                            req.art.entries[slot].valid = true;
-                            slot += 1;
-                        }
-                        art_worker.art_worker.post(req);
-                        art_refresh.pending = true;
-                    }
-                } else {
-                    art_refresh.reset();
-                }
-            },
-            .save_browser => |state| {
-                var caller_system_tag: []const u8 = "";
-                var caller_stem: []const u8 = "";
-                switch (state.caller.screen) {
-                    .rom_browse => {
-                        if (state.caller.roms.len > 0 and state.caller.selected < state.caller.roms.len) {
-                            const rom_entry = state.caller.roms[state.caller.selected];
-                            caller_system_tag = rom_entry.system.tag;
-                            caller_stem = screenshot.romStem(std.fs.path.basename(rom_entry.file_path));
-                        }
-                    },
-                    else => {},
-                }
+        art_schedule.prepare(&ctx, fast.*, &art_worker.art_worker);
+        art_schedule.resetForScreen(ctx.screen);
+        if (ctx.screen != .save_browser) input_runtime.clearReleaseEdge();
 
-                frame_ss_tag = caller_system_tag;
-                frame_ss_stem = caller_stem;
-                if (caller_system_tag.len > 0 and state.slots.len > 0 and state.selected_slot < state.slots.len) {
-                    var occ: u64 = 0;
-                    for (state.slots, 0..) |s, i| {
-                        if (i < 64 and s.is_occupied) occ |= @as(u64, 1) << @intCast(i);
-                    }
-                    const tag_ok = last_ss_posted and
-                        last_ss_tag_len == caller_system_tag.len and
-                        std.mem.eql(u8, last_ss_tag_buf[0..last_ss_tag_len], caller_system_tag);
-                    const stem_ok = last_ss_posted and
-                        last_ss_stem_len == caller_stem.len and
-                        std.mem.eql(u8, last_ss_stem_buf[0..last_ss_stem_len], caller_stem);
-                    const epoch = screenshot.save_epoch;
-                    const tuple_changed = !tag_ok or !stem_ok or
-                        state.selected_slot != last_ss_selected or
-                        occ != last_ss_occ or
-                        epoch != last_ss_epoch;
-                    if (tuple_changed) {
-                        const tag_n = @min(caller_system_tag.len, 128);
-                        const stem_n = @min(caller_stem.len, 256);
-                        next_request_id +%= 1;
-                        var neighborhood_hash: u64 = occ ^ (@as(u64, state.selected_slot) *% 1099511628211);
-                        for (state.slots) |slot_entry| {
-                            neighborhood_hash = neighborhood_hash *% 1099511628211 +% slot_entry.slot_number;
-                            if (slot_entry.is_occupied) neighborhood_hash +%= 1;
-                        }
-                        current_ss_identity = .{
-                            .request_id = next_request_id,
-                            .caller_id = identityHash(&.{ caller_system_tag, caller_stem }),
-                            .selected_slot = state.selected_slot,
-                            .neighborhood_id = neighborhood_hash,
-                            .save_generation = @truncate(epoch),
-                        };
-                        @memcpy(last_ss_tag_buf[0..tag_n], caller_system_tag[0..tag_n]);
-                        last_ss_tag_len = tag_n;
-                        @memcpy(last_ss_stem_buf[0..stem_n], caller_stem[0..stem_n]);
-                        last_ss_stem_len = stem_n;
-                        last_ss_selected = state.selected_slot;
-                        last_ss_occ = occ;
-                        last_ss_epoch = epoch;
-                        last_ss_posted = !fast.active;
-                        if (!fast.active) {
-                            var req: art_worker.Request = .{
-                                .screenshot = .{
-                                    .caller_tag = std.mem.zeroes([128]u8),
-                                    .tag_len = @intCast(tag_n),
-                                    .caller_stem = std.mem.zeroes([256]u8),
-                                    .stem_len = @intCast(stem_n),
-                                    .selected_slot = state.selected_slot,
-                                    .slots = std.mem.zeroes([3]art_worker.SsSlotReq),
-                                    .save_generation = @truncate(epoch),
-                                    .identity = current_ss_identity,
-                                },
-                            };
-                            @memcpy(req.screenshot.caller_tag[0..tag_n], caller_system_tag[0..tag_n]);
-                            @memcpy(req.screenshot.caller_stem[0..stem_n], caller_stem[0..stem_n]);
-                            const start: usize = if (state.selected_slot >= 1) state.selected_slot - 1 else 0;
-                            const end: usize = @min(state.selected_slot + 2, state.slots.len);
-                            var slot: usize = 0;
-                            var idx = start;
-                            while (idx < end and slot < 3) : (idx += 1) {
-                                req.screenshot.slots[slot] = .{
-                                    .slot_index = idx,
-                                    .slot_number = state.slots[idx].slot_number,
-                                    .is_occupied = state.slots[idx].is_occupied,
-                                    .valid = true,
-                                };
-                                slot += 1;
-                            }
-                            art_worker.art_worker.post(req);
-                        }
-                    }
-                }
-            },
-        }
-
-        if (ctx.screen != .rom_browse) {
-            art_settle_grace = false;
-            art_refresh.reset();
-        }
-
-        if (ctx.screen != .save_browser) {
-            last_ss_posted = false;
-            last_ss_selected = std.math.maxInt(usize);
-
-            input_runtime.clearReleaseEdge();
-        }
-
-        const art_snap = art_worker.art_worker.frontWindow();
-        const art_snapshot_identity = art_worker.art_worker.frontArtIdentity();
-        if (art_refresh.pending and art_snapshot_identity.eql(current_art_identity)) {
-            art_refresh.pending = false;
-        }
-        if (art_settle_grace and art_snapshot_identity.eql(current_art_identity)) {
-            art_settle_grace = false;
-        }
-
-        const ss_snap = art_worker.art_worker.screenshotFrontWindow();
+        const frame_data = art_schedule.frameData(&art_worker.art_worker, fast.active);
 
         const bg_argb: z2d.pixel.ARGB = .{
             .b = @truncate(ctx.theme.background),
@@ -676,18 +468,18 @@ pub fn main(init: std.process.Init) !void {
             .pixels = pixels,
             .screen_width = screen_width,
             .line_height = line_height,
-            .art_snap = art_snap,
-            .ss_snap = ss_snap,
-            .art_snap_valid = art_worker.art_worker.frontWindow() == art_snap,
-            .ss_snap_valid = art_worker.art_worker.screenshotFrontWindow() == ss_snap,
-            .ss_caller_tag = frame_ss_tag,
-            .ss_caller_stem = frame_ss_stem,
+            .art_snap = frame_data.art_snap,
+            .ss_snap = frame_data.ss_snap,
+            .art_snap_valid = frame_data.art_snap_valid,
+            .ss_snap_valid = frame_data.ss_snap_valid,
+            .ss_caller_tag = frame_data.ss_caller_tag,
+            .ss_caller_stem = frame_data.ss_caller_stem,
             .fast_mode = fast.active,
-            .art_settle_grace = art_settle_grace,
-            .art_identity = current_art_identity,
-            .ss_identity = current_ss_identity,
-            .art_snapshot_identity = art_snapshot_identity,
-            .ss_snapshot_identity = art_worker.art_worker.frontScreenshotIdentity(),
+            .art_settle_grace = frame_data.art_settle_grace,
+            .art_identity = frame_data.art_identity,
+            .ss_identity = frame_data.ss_identity,
+            .art_snapshot_identity = frame_data.art_snapshot_identity,
+            .ss_snapshot_identity = frame_data.ss_snapshot_identity,
             .transition = transition_offsets,
         };
 
@@ -799,7 +591,7 @@ pub fn main(init: std.process.Init) !void {
 
         const frame_end_ns = screen_mod.getMonotonicNs();
         if (launch_runtime.transitionState().phase == .leaving and transition_frame_complete) {
-            art_refresh.reset();
+            art_schedule.resetAfterLaunch();
             const outcome = try launch_runtime.executePending(screen_mod.getMonotonicNs());
             if (outcome == .poweroff_requested) {
                 try ensureRunnerPoweroff(&power_worker);
@@ -860,7 +652,7 @@ pub fn main(init: std.process.Init) !void {
             }
             break :blk @intCast(@max(0, @divTrunc(remaining_ms, 1_000_000)));
         } else 2000;
-        const poll_timeout_ms = scheduler.artRefreshPollTimeout(base_poll_timeout_ms, art_refresh.pending);
+        const poll_timeout_ms = scheduler.artRefreshPollTimeout(base_poll_timeout_ms, art_schedule.pending());
         var drain_result = input_runtime.drain(poll_timeout_ms);
         if (returning_frame_complete) {
             while (drain_result.status == .stopped_after_dispatch) {
