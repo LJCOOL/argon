@@ -1,7 +1,6 @@
 //! Starts the launcher process and loop.
 
 const std = @import("std");
-const math = std.math;
 const linux = std.os.linux;
 const device = @import("device");
 const fb_mod = @import("fb");
@@ -10,44 +9,25 @@ const argon_mod = @import("argon");
 const browse = @import("browse");
 const log = @import("log");
 const runner = @import("runner");
-const coverflow_mod = @import("coverflow");
 const daemon = @import("daemon");
 const footer = @import("footer");
-const blur = @import("blur");
-const osd = @import("osd");
 const update = @import("update");
 const atlas = @import("atlas");
 const screen_mod = @import("screen");
 const tmpfs = @import("tmpfs");
-const input_mod = @import("input");
-const marquee = @import("marquee");
-const scheduler = @import("scheduler");
 const game_launch = @import("game_launch");
 const input_dispatch = @import("input_dispatch");
-const console_settings = @import("console_settings");
 const charging_screen = @import("charging_screen");
 const recents = @import("recents");
-const render_mod = @import("render_mod");
 const render_frame = @import("render_frame");
-const chrome = @import("chrome");
-const idle = @import("idle");
 const vol_brt = @import("vol_brt");
 const art_worker = @import("art_worker");
 const autosave = @import("autosave");
 const launch_runtime_mod = @import("launch_runtime");
 const input_runtime_mod = @import("input_runtime");
 const art_schedule_mod = @import("art_schedule");
-const input_map = @import("input_map");
 const boot = @import("boot");
-
-comptime {
-    if (!@hasDecl(@This(), "waitForPoweroffWithError")) {
-        @compileError("main must propagate poweroff wait errors");
-    }
-    if (!@hasDecl(@This(), "pollPoweroffWithError")) {
-        @compileError("main must poll retained power worker before frame work");
-    }
-}
+const frame_loop_mod = @import("frame_loop");
 
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 
@@ -58,32 +38,6 @@ fn waitForPoweroffWithError(worker: *daemon.PowerWorker) !void {
     } else {
         try worker.waitForPoweroff();
     }
-}
-
-fn pollPoweroffWithError(worker: *daemon.PowerWorker) !bool {
-    return switch (try worker.pollPoweroff()) {
-        .running => false,
-        .poweroff_started => {
-            try waitForPoweroffWithError(worker);
-            return true;
-        },
-    };
-}
-
-fn shouldRequestRunnerPoweroff(result: daemon.PowerWorkerPollResult) bool {
-    return result == .running;
-}
-
-fn ensureRunnerPoweroff(worker: *daemon.PowerWorker) !void {
-    if (shouldRequestRunnerPoweroff(try worker.pollPoweroff())) {
-        try daemon.requestPowerOff();
-    }
-    try waitForPoweroffWithError(worker);
-}
-
-test "runner shutdown requests poweroff only while the worker is running" {
-    try std.testing.expect(shouldRequestRunnerPoweroff(.running));
-    try std.testing.expect(!shouldRequestRunnerPoweroff(.poweroff_started));
 }
 
 /// Initializes launcher resources, runs the frame loop, and propagates top-level failures.
@@ -261,9 +215,6 @@ pub fn main(init: std.process.Init) !void {
 
     const max_visible = (device.config.screen_height - 65 - footer.FOOTER_HEIGHT) / line_height;
 
-    const FRAME_NS: i64 = 16_666_667;
-    const ANIM_DURATION: f32 = 0.12;
-
     const osd_last_read: u8 = tmpfs.readVolume();
 
     const brt_osd_last_read: u8 = tmpfs.readBrightness();
@@ -375,13 +326,6 @@ pub fn main(init: std.process.Init) !void {
         log.info(msg);
     }
 
-    const PERF_WINDOW: u32 = 60;
-    var perf_frame_count: u32 = 0;
-    var perf_total_ns: u64 = 0;
-    var perf_screen_kind: ?[]const u8 = null;
-
-    var idle_warning_active = false;
-    var idle_warning_started_ns: i64 = 0;
     var input_runtime = input_runtime_mod.InputRuntime.init(.{
         .ctx = &ctx,
         .bg_pixels_buf = bg_pixels_buf,
@@ -390,324 +334,19 @@ pub fn main(init: std.process.Init) !void {
         .art_worker = &art_worker.art_worker,
         .idle_last_activity_ns = screen_mod.getMonotonicNs(),
     });
-    const fast = input_runtime.fastState();
     var art_schedule = art_schedule_mod.ArtSchedule{};
-
-    var last_rendered_theme = ctx.theme;
-
-    while (true) {
-        if (try pollPoweroffWithError(&power_worker)) {
-            poweroff_waited = true;
-            return;
-        }
-
-        const frame_start_ns = screen_mod.getMonotonicNs();
-
-        if (fast.settle(frame_start_ns)) {
-            switch (ctx.screen) {
-                .rom_browse => |state| ctx.settleTo(state.selected),
-                .save_browser => |state| ctx.settleTo(state.selected_slot),
-                else => {},
-            }
-            art_schedule.resetAfterFastScroll();
-            input_runtime.markReleaseEdgePending();
-        }
-        art_worker.art_worker.setArtLoadingEnabled(!fast.active);
-
-        if (runner.wasShutdownRequested()) {
-            try ensureRunnerPoweroff(&power_worker);
-            poweroff_waited = true;
-            return;
-        }
-
-        const now_ns = screen_mod.getMonotonicNs();
-        const transition_offsets = launch_runtime.transitionState().offsets(now_ns, render_mod.transitionLayout(&ctx));
-        const transition_frame_complete = launch_runtime.transitionState().isComplete(now_ns);
-        var returning_frame_complete = false;
-
-        var zctx = z2d.Context.init(ctx.io, ctx.allocator, &sfc);
-        defer zctx.deinit();
-        zctx.translate(
-            @as(f64, @floatFromInt(device.config.screen_width)),
-            @as(f64, @floatFromInt(device.config.screen_height)),
-        );
-        zctx.rotate(std.math.pi);
-
-        const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(sfc.image_surface_argb.buf));
-        const screen_width = device.config.screen_width;
-
-        if (ctx.theme.background != last_rendered_theme.background or
-            ctx.theme.foreground != last_rendered_theme.foreground or
-            ctx.theme.accent != last_rendered_theme.accent)
-        {
-            boot.reloadLatestBackground(&ctx, bg_pixels_buf);
-            last_rendered_theme = ctx.theme;
-        }
-
-        art_schedule.prepare(&ctx, fast.*, &art_worker.art_worker);
-        art_schedule.resetForScreen(ctx.screen);
-        if (ctx.screen != .save_browser) input_runtime.clearReleaseEdge();
-
-        const frame_data = art_schedule.frameData(&art_worker.art_worker, fast.active);
-
-        const bg_argb: z2d.pixel.ARGB = .{
-            .b = @truncate(ctx.theme.background),
-            .g = @truncate(ctx.theme.background >> 8),
-            .r = @truncate(ctx.theme.background >> 16),
-            .a = @truncate(ctx.theme.background >> 24),
-        };
-        if (ctx.bg_pixels) |px| {
-            @memcpy(sfc.image_surface_argb.buf, px);
-        } else {
-            @memset(sfc.image_surface_argb.buf, @bitCast(bg_argb));
-        }
-
-        render_mod.frame.* = .{
-            .zctx = &zctx,
-            .sfc = &sfc,
-            .pixels = pixels,
-            .screen_width = screen_width,
-            .line_height = line_height,
-            .art_snap = frame_data.art_snap,
-            .ss_snap = frame_data.ss_snap,
-            .art_snap_valid = frame_data.art_snap_valid,
-            .ss_snap_valid = frame_data.ss_snap_valid,
-            .ss_caller_tag = frame_data.ss_caller_tag,
-            .ss_caller_stem = frame_data.ss_caller_stem,
-            .fast_mode = fast.active,
-            .art_settle_grace = frame_data.art_settle_grace,
-            .art_identity = frame_data.art_identity,
-            .ss_identity = frame_data.ss_identity,
-            .art_snapshot_identity = frame_data.art_snapshot_identity,
-            .ss_snapshot_identity = frame_data.ss_snapshot_identity,
-            .transition = transition_offsets,
-        };
-
-        switch (ctx.screen) {
-            .console_list => |*st| try render_mod.renderConsoleList(&ctx, st),
-            .rom_browse => |*st| try render_mod.renderRomBrowse(&ctx, st),
-            .system_settings => |*st| try render_mod.renderSystemSettings(&ctx, st),
-            .button_layout => |*st| try render_mod.renderButtonLayout(&ctx, st),
-            .theme_browser => |*st| try render_mod.renderThemeBrowser(&ctx, st),
-            .save_browser => |*st| try render_mod.renderSaveBrowser(&ctx, st),
-        }
-
-        chrome.drawTints(&ctx, &sfc);
-
-        switch (ctx.screen) {
-            .console_list => |*st| try render_mod.renderConsoleListBreadcrumb(&ctx, st),
-            .rom_browse => |*st| try render_mod.renderRomBrowseBreadcrumb(&ctx, st),
-            .system_settings => |*st| try render_mod.renderSystemSettingsBreadcrumb(&ctx, st),
-            .button_layout => |*st| try render_mod.renderButtonLayoutBreadcrumb(&ctx, st),
-            .theme_browser => |*st| try render_mod.renderThemeBrowserBreadcrumb(&ctx, st),
-            .save_browser => |*st| try render_mod.renderSaveBrowserBreadcrumb(&ctx, st),
-        }
-
-        try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(&ctx), ctx.theme, ctx.recents_roms.len > 0, ctx.button_layout, transition_offsets.footer_y);
-
-        chrome.drawBanner(&ctx, pixels, screen_width);
-
-        {
-            const vol_now = tmpfs.readVolume();
-            if (vol_now != ctx.osd_last_read) {
-                ctx.osd_last_read = vol_now;
-                osd.triggerOsd(.volume, vol_now, 0, 1_000_000_000, screen_mod.getMonotonicNs());
-                ctx.frame_deadline = screen_mod.getMonotonicNs();
-            }
-        }
-
-        {
-            const brt_now = tmpfs.readBrightness();
-            if (brt_now != ctx.brt_osd_last_read) {
-                ctx.brt_osd_last_read = brt_now;
-                osd.triggerOsd(.brightness, brt_now, 0, 1_000_000_000, screen_mod.getMonotonicNs());
-                ctx.frame_deadline = screen_mod.getMonotonicNs();
-            }
-        }
-
-        vol_brt.checkVolumePersist();
-        vol_brt.checkBrightnessPersist();
-
-        var headphone_plugged: bool = false;
-        {
-            headphone_plugged = tmpfs.readMute();
-            runner.setInternalAudioMute(headphone_plugged);
-        }
-
-        vol_brt.setHeadphone(headphone_plugged);
-
-        try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y);
-
-        chrome.drawOsd(&ctx, &sfc);
-
-        {
-            const idle_now = screen_mod.getMonotonicNs();
-            const idle_action = idle.checkIdleTimerState(input_runtime.idleLastActivityNs(), idle_warning_active, idle_warning_started_ns, idle_now);
-            switch (idle_action) {
-                .noop => {},
-                .enter_warning => {
-                    idle_warning_active = true;
-                    idle_warning_started_ns = idle_now;
-
-                    osd.triggerOsd(.warning, 10, 0, 10_000_000_000, idle_now);
-                    ctx.frame_deadline = idle_now;
-                },
-                .cancel_warning => {
-                    idle_warning_active = false;
-                    idle_warning_started_ns = 0;
-                    osd.startDismissal(idle_now);
-                },
-                .power_off => {
-                    try daemon.requestPowerOff();
-                    try waitForPoweroffWithError(&power_worker);
-                    poweroff_waited = true;
-                    return;
-                },
-            }
-        }
-
-        const raw_bytes = std.mem.sliceAsBytes(sfc.image_surface_argb.buf);
-        const back: u1 = if (db_enabled) db_page ^ 1 else 0;
-        const page_offset: u64 = @as(u64, back) * @as(u64, buf_size);
-        if (!db_enabled) input_mod.waitForVsync(fd_int);
-        const written = write_loop: while (true) {
-            const w = linux.pwrite(fd_int, raw_bytes.ptr, buf_size, @intCast(page_offset));
-            const w_i: isize = @bitCast(w);
-            if (w_i < 0) {
-                const werr: linux.E = @enumFromInt(-w_i);
-                if (werr == linux.E.INTR) continue :write_loop;
-            }
-            break :write_loop w;
-        };
-        const written_i: isize = @bitCast(written);
-        if (written_i < 0 or @as(usize, @bitCast(written_i)) != buf_size) {
-            log.err("fb write failed");
-            return error.FramebufferWriteFailed;
-        }
-        if (db_enabled) {
-            fb_mod.panToPage(fd_int, &db_var_info, back);
-            db_page = back;
-        }
-
-        const frame_end_ns = screen_mod.getMonotonicNs();
-        if (launch_runtime.transitionState().phase == .leaving and transition_frame_complete) {
-            art_schedule.resetAfterLaunch();
-            const outcome = try launch_runtime.executePending(screen_mod.getMonotonicNs());
-            if (outcome == .poweroff_requested) {
-                try ensureRunnerPoweroff(&power_worker);
-                poweroff_waited = true;
-                return;
-            }
-        } else if (launch_runtime.transitionState().phase == .returning and transition_frame_complete) {
-            returning_frame_complete = true;
-        }
-        const frame_elapsed_ns = frame_end_ns -| frame_start_ns;
-        const screen_kind: ?[]const u8 = switch (ctx.screen) {
-            .rom_browse => "rom_browse",
-            .save_browser => "save_browser",
-            else => null,
-        };
-        if (screen_kind) |kind| {
-            if (perf_screen_kind == null or !std.mem.eql(u8, perf_screen_kind.?, kind)) {
-                perf_screen_kind = kind;
-                perf_frame_count = 0;
-                perf_total_ns = 0;
-            }
-            perf_total_ns += @intCast(frame_elapsed_ns);
-            perf_frame_count += 1;
-            if (perf_log_enabled and perf_frame_count == PERF_WINDOW) {
-                const avg_us = perf_total_ns / PERF_WINDOW / 1000;
-                var pb: [128]u8 = undefined;
-                const pm = std.fmt.bufPrint(&pb, "launcher frame: screen={s} avg_us={d} samples={d}", .{ kind, avg_us, PERF_WINDOW }) catch "launcher frame: stats";
-                log.info(pm);
-                perf_frame_count = 0;
-                perf_total_ns = 0;
-            }
-        } else {
-            perf_screen_kind = null;
-            perf_frame_count = 0;
-            perf_total_ns = 0;
-        }
-
-        const marquee_is_active = ctx.marquee_start_ns != 0;
-
-        const dar_active = input_runtime.repeatActive();
-        const transition_active = launch_runtime.transitionState().phase != .idle;
-        const base_poll_timeout_ms: i32 = if (ctx.animating or osd.osdShouldRender() or marquee_is_active or dar_active or fast.active or transition_active) blk: {
-            var remaining_ms: i64 = std.math.maxInt(i64);
-            if (ctx.animating or osd.osdShouldRender() or marquee_is_active) {
-                remaining_ms = @min(remaining_ms, ctx.frame_deadline - screen_mod.getMonotonicNs());
-            }
-            if (dar_active) {
-                const now = screen_mod.getMonotonicNs();
-                remaining_ms = @min(remaining_ms, input_runtime.repeatDeadlineNs().? - now);
-            }
-            if (fast.active) {
-                const now = screen_mod.getMonotonicNs();
-                remaining_ms = @min(remaining_ms, fast.quiet_deadline_ns - now);
-            }
-            if (transition_active) {
-                const now = screen_mod.getMonotonicNs();
-                remaining_ms = @min(remaining_ms, launch_runtime.transitionState().deadlineNs() - now);
-            }
-            break :blk @intCast(@max(0, @divTrunc(remaining_ms, 1_000_000)));
-        } else 2000;
-        const poll_timeout_ms = scheduler.artRefreshPollTimeout(base_poll_timeout_ms, art_schedule.pending());
-        var drain_result = input_runtime.drain(poll_timeout_ms);
-        if (returning_frame_complete) {
-            while (drain_result.status == .stopped_after_dispatch) {
-                drain_result = input_runtime.drain(0);
-            }
-        }
-        switch (drain_result.status) {
-            .idle, .drained, .stopped_after_dispatch => {},
-            .read_failure => {
-                log.err("launcher input read failed");
-                return error.ReadFailed;
-            },
-            .poll_failure => {
-                log.err("launcher input poll failed");
-                return error.PollFailed;
-            },
-            .eof => {
-                log.err("launcher input closed");
-                return error.InputClosed;
-            },
-            .short_read => {
-                log.err("launcher input short read");
-                return error.InputShortRead;
-            },
-        }
-
-        if (returning_frame_complete) {
-            launch_runtime.finishReturn();
-            _ = input_runtime.syncKeyState();
-        }
-
-        _ = input_runtime.dispatchDueRepeats(screen_mod.getMonotonicNs());
-
-        if (ctx.animating) {
-            if (ctx.anim_t >= 1.0) {
-                ctx.current_pos = ctx.target_pos;
-                ctx.animating = false;
-            } else {
-                const dt: f32 = @as(f32, @floatFromInt(FRAME_NS)) / 1_000_000_000.0;
-                ctx.anim_t += dt / ANIM_DURATION;
-                if (ctx.anim_t >= 1.0) {
-                    ctx.current_pos = ctx.target_pos;
-                    ctx.animating = false;
-                } else {
-                    const eased = 1.0 - std.math.pow(f32, 1.0 - ctx.anim_t, 3.0);
-                    ctx.current_pos = ctx.anim_start_pos + (ctx.target_pos - ctx.anim_start_pos) * eased;
-                }
-            }
-            ctx.frame_deadline += FRAME_NS;
-            const now = screen_mod.getMonotonicNs();
-            if (ctx.frame_deadline < now) ctx.frame_deadline = now;
-        } else if (osd.osdShouldRender()) {
-            ctx.frame_deadline += FRAME_NS;
-            const deadline_now = screen_mod.getMonotonicNs();
-            if (ctx.frame_deadline < deadline_now) ctx.frame_deadline = deadline_now;
-        }
-    }
+    var frame_loop = frame_loop_mod.FrameLoop.init(.{
+        .ctx = &ctx,
+        .surface = &sfc,
+        .bg_pixels_buf = bg_pixels_buf,
+        .fd_int = fd_int,
+        .db_enabled = db_enabled,
+        .db_page = &db_page,
+        .db_var_info = &db_var_info,
+        .power_worker = &power_worker,
+        .poweroff_waited = &poweroff_waited,
+        .art_worker = &art_worker.art_worker,
+        .perf_log_enabled = perf_log_enabled,
+    }, &input_runtime, &launch_runtime, &art_schedule);
+    try frame_loop.run();
 }

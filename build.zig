@@ -1688,6 +1688,118 @@ pub fn build(b: *std.Build) void {
     input_runtime_tests_step.dependOn(&run_input_runtime_tests.step);
     test_step.dependOn(&run_input_runtime_tests.step);
 
+    const host_marquee_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/marquee.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const host_idle_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/idle.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const host_render_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/render_mod.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "ui", .module = host_ui_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
+            .{ .name = "widgets", .module = host_widgets_mod },
+            .{ .name = "screen", .module = host_screen_mod },
+            .{ .name = "coverflow", .module = host_coverflow_mod },
+            .{ .name = "marquee", .module = host_marquee_mod },
+            .{ .name = "screenshot", .module = host_screenshot_mod },
+            .{ .name = "footer", .module = host_footer_mod },
+            .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
+            .{ .name = "browse", .module = host_browse_mod },
+            .{ .name = "art", .module = host_art_mod },
+            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
+            .{ .name = "render_frame", .module = host_render_frame_mod },
+            .{ .name = "launcher_transition", .module = host_launcher_transition_mod },
+        },
+    });
+    const host_chrome_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/chrome.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "ui", .module = host_ui_mod },
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
+            .{ .name = "blur", .module = host_blur_mod },
+            .{ .name = "footer", .module = host_footer_mod },
+            .{ .name = "input_map", .module = host_input_map_mod },
+            .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "tmpfs", .module = host_tmpfs_mod },
+            .{ .name = "theme", .module = host_theme_mod },
+            .{ .name = "screen", .module = host_screen_mod },
+            .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
+            .{ .name = "render_mod", .module = host_render_mod },
+        },
+    });
+    const host_lifecycle_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/lifecycle.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const host_daemon_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/daemon.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "fb", .module = test_fb_mod },
+            .{ .name = "vol_brt", .module = host_vol_brt_mod },
+            .{ .name = "power", .module = host_power_mod },
+            .{ .name = "lifecycle", .module = host_lifecycle_mod },
+            .{ .name = "log", .module = test_log_mod },
+        },
+    });
+
+    const frame_loop_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/frame_loop.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "fb", .module = host_fb_mod },
+                .{ .name = "z2d", .module = host_z2d_mod },
+                .{ .name = "input", .module = host_input_mod },
+                .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
+                .{ .name = "screen", .module = host_screen_mod },
+                .{ .name = "render_mod", .module = host_render_mod },
+                .{ .name = "render_frame", .module = host_render_frame_mod },
+                .{ .name = "chrome", .module = host_chrome_mod },
+                .{ .name = "footer", .module = host_footer_mod },
+                .{ .name = "osd", .module = host_osd_mod },
+                .{ .name = "idle", .module = host_idle_mod },
+                .{ .name = "runner", .module = test_runner_mod },
+                .{ .name = "scheduler", .module = host_scheduler_mod },
+                .{ .name = "input_runtime", .module = host_input_runtime_mod },
+                .{ .name = "launch_runtime", .module = host_launch_runtime_mod },
+                .{ .name = "art_schedule", .module = host_art_schedule_mod },
+                .{ .name = "art_worker", .module = host_art_worker_mod },
+                .{ .name = "boot", .module = host_boot_mod },
+                .{ .name = "daemon", .module = host_daemon_mod },
+                .{ .name = "tmpfs", .module = host_tmpfs_mod },
+                .{ .name = "vol_brt", .module = host_vol_brt_mod },
+                .{ .name = "log", .module = test_log_mod },
+            },
+        }),
+    });
+    const run_frame_loop_tests = b.addRunArtifact(frame_loop_tests);
+    run_frame_loop_tests.step.name = "run frame_loop_tests";
+    const frame_loop_tests_step = b.step("frame-loop-tests", "Run launcher frame loop host tests");
+    frame_loop_tests_step.dependOn(&run_frame_loop_tests.step);
+    test_step.dependOn(&run_frame_loop_tests.step);
+
     const renderer_test_imports = &[_]std.Build.Module.Import{
         .{ .name = "device", .module = test_dev_mod },
         .{ .name = "art", .module = host_art_mod },
@@ -2202,6 +2314,39 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe.root_module.addImport("chrome", chrome_mod);
+
+    const frame_loop_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/frame_loop.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "fb", .module = fb_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "input", .module = input_mod },
+            .{ .name = "input_dispatch", .module = dispatch_mod },
+            .{ .name = "screen", .module = screen_mod },
+            .{ .name = "render_mod", .module = render_mod },
+            .{ .name = "render_frame", .module = render_frame_mod },
+            .{ .name = "chrome", .module = chrome_mod },
+            .{ .name = "footer", .module = footer_mod },
+            .{ .name = "osd", .module = osd_mod },
+            .{ .name = "idle", .module = idle_mod },
+            .{ .name = "runner", .module = runner_mod },
+            .{ .name = "scheduler", .module = scheduler_mod },
+            .{ .name = "input_runtime", .module = input_runtime_mod },
+            .{ .name = "launch_runtime", .module = launch_runtime_mod },
+            .{ .name = "art_schedule", .module = art_schedule_mod },
+            .{ .name = "art_worker", .module = art_worker_mod },
+            .{ .name = "boot", .module = boot_mod },
+            .{ .name = "daemon", .module = daemon_mod },
+            .{ .name = "tmpfs", .module = tmpfs_mod },
+            .{ .name = "vol_brt", .module = vol_brt_mod },
+            .{ .name = "log", .module = log_mod },
+        },
+    });
+    exe.root_module.addImport("frame_loop", frame_loop_mod);
 
     exe.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
 

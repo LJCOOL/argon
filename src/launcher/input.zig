@@ -884,10 +884,10 @@ test "drainLauncherEvents traces recovery before the next routable key" {
     try std.testing.expectEqual(@as(u16, 44), spy.trace[4].code);
 }
 
-test "main handles every launcher drain terminal status" {
-    const main_source = @embedFile("main.zig");
+test "frame loop handles every launcher drain terminal status" {
+    const frame_loop_source = @embedFile("frame_loop.zig");
     for ([_][]const u8{
-        "var drain_result = input_runtime.drain(poll_timeout_ms)",
+        "var drain_result = self.input.drain(poll_timeout_ms)",
         "switch (drain_result.status)",
         ".read_failure =>",
         ".poll_failure =>",
@@ -898,7 +898,7 @@ test "main handles every launcher drain terminal status" {
         "error.InputClosed",
         "error.InputShortRead",
     }) |needle| {
-        try std.testing.expect(std.mem.indexOf(u8, main_source, needle) != null);
+        try std.testing.expect(std.mem.indexOf(u8, frame_loop_source, needle) != null);
     }
 }
 
@@ -908,27 +908,28 @@ test "EVIOCGKEY uses the Linux evdev request value" {
 }
 
 test "drainLauncherEvents uses the production launcher call site" {
+    const frame_loop_source = @embedFile("frame_loop.zig");
     const main_source = @embedFile("main.zig");
     const input_runtime_source = @embedFile("input_runtime.zig");
     try std.testing.expect(std.mem.indexOf(
         u8,
-        main_source,
-        "input_runtime.drain(poll_timeout_ms)",
+        frame_loop_source,
+        "self.input.drain(poll_timeout_ms)",
     ) != null);
     try std.testing.expect(std.mem.indexOf(u8, input_runtime_source, "input_mod.drainLauncherEvents(&ops, self.event_state, timeout_ms)") != null);
     try std.testing.expect(std.mem.indexOf(u8, main_source, "linux.read(ctx.in_fd_int") == null);
     try std.testing.expect(std.mem.indexOf(u8, main_source, "input_mod.pollInput(ctx.in_fd_int, 0)") == null);
 }
 
-test "main drains returning input before completing the transition" {
-    const main_source = @embedFile("main.zig");
-    const terminal_frame = std.mem.indexOf(u8, main_source, "returning_frame_complete = true;") orelse return error.TestUnexpectedResult;
-    const drain = std.mem.indexOf(u8, main_source, "var drain_result = input_runtime.drain") orelse return error.TestUnexpectedResult;
-    const finish = std.mem.indexOf(u8, main_source, "launch_runtime.finishReturn();\n            _ = input_runtime.syncKeyState()") orelse return error.TestUnexpectedResult;
-    const scheduler = std.mem.indexOf(u8, main_source, "input_runtime.dispatchDueRepeats") orelse return error.TestUnexpectedResult;
+test "frame loop drains returning input before completing the transition" {
+    const frame_loop_source = @embedFile("frame_loop.zig");
+    const terminal_frame = std.mem.indexOf(u8, frame_loop_source, "returning_frame_complete = true;") orelse return error.TestUnexpectedResult;
+    const drain = std.mem.indexOf(u8, frame_loop_source, "var drain_result = self.input.drain") orelse return error.TestUnexpectedResult;
+    const finish = std.mem.indexOf(u8, frame_loop_source, "self.launch.finishReturn();\n                _ = self.input.syncKeyState") orelse return error.TestUnexpectedResult;
+    const scheduler = std.mem.indexOf(u8, frame_loop_source, "self.input.dispatchDueRepeats") orelse return error.TestUnexpectedResult;
 
     try std.testing.expect(terminal_frame < drain);
     try std.testing.expect(drain < finish);
-    try std.testing.expect(std.mem.indexOf(u8, main_source, "while (drain_result.status == .stopped_after_dispatch)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, frame_loop_source, "while (drain_result.status == .stopped_after_dispatch)") != null);
     try std.testing.expect(finish < scheduler);
 }
