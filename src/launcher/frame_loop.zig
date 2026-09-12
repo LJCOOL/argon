@@ -31,6 +31,15 @@ const ANIM_DURATION: f32 = 0.12;
 const PERF_WINDOW: u32 = 60;
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 
+comptime {
+    if (!@hasDecl(@This(), "waitForPoweroffWithError")) {
+        @compileError("frame loop must propagate poweroff wait errors");
+    }
+    if (!@hasDecl(@This(), "pollPoweroffWithError")) {
+        @compileError("frame loop must poll retained power worker before frame work");
+    }
+}
+
 /// Carries active frame deadlines and artwork polling state.
 pub const PollInputs = struct {
     /// Gives the timestamp used for deadline subtraction.
@@ -79,7 +88,7 @@ pub fn pollTimeoutMs(inputs: PollInputs) i32 {
 
 /// Borrows launcher resources required to run one frame loop.
 pub const Dependencies = struct {
-    /// Owns launcher screen state and input-facing data.
+    /// Borrows the existing launcher context for screen state and input-facing data.
     ctx: *input_dispatch.Ctx,
     /// Stores the completed launcher frame.
     surface: *z2d.Surface,

@@ -911,6 +911,9 @@ test "drainLauncherEvents uses the production launcher call site" {
     const frame_loop_source = @embedFile("frame_loop.zig");
     const main_source = @embedFile("main.zig");
     const input_runtime_source = @embedFile("input_runtime.zig");
+    const frame_loop_init = std.mem.indexOf(u8, main_source, "var frame_loop = frame_loop_mod.FrameLoop.init") orelse return error.TestUnexpectedResult;
+    const frame_loop_run = std.mem.indexOf(u8, main_source, "try frame_loop.run();") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(frame_loop_init < frame_loop_run);
     try std.testing.expect(std.mem.indexOf(
         u8,
         frame_loop_source,
