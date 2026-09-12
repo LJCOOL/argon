@@ -1546,6 +1546,18 @@ pub fn build(b: *std.Build) void {
     boot_tests_step.dependOn(&run_boot_tests.step);
     test_step.dependOn(&run_boot_tests.step);
 
+    const host_test_game_launch_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/test_game_launch.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "autosave", .module = host_autosave_mod },
+            .{ .name = "input_map", .module = host_input_map_mod },
+            .{ .name = "osd", .module = host_osd_mod },
+        },
+    });
+
     const host_launch_runtime_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/launch_runtime.zig"),
         .target = b.graph.host,
@@ -1556,7 +1568,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "autosave", .module = host_autosave_mod },
             .{ .name = "boot", .module = host_boot_mod },
             .{ .name = "browse", .module = host_browse_mod },
-            .{ .name = "game_launch", .module = host_game_launch_mod },
+            .{ .name = "game_launch", .module = host_test_game_launch_mod },
             .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
             .{ .name = "input_map", .module = host_input_map_mod },
             .{ .name = "launcher_transition", .module = host_launcher_transition_mod },

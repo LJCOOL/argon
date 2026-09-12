@@ -1386,13 +1386,13 @@ pub fn main(init: std.process.Init) !void {
 
         const frame_end_ns = screen_mod.getMonotonicNs();
         if (launch_runtime.transitionState().phase == .leaving and transition_frame_complete) {
+            art_refresh.reset();
             const outcome = try launch_runtime.executePending(screen_mod.getMonotonicNs());
             if (outcome == .poweroff_requested) {
                 try ensureRunnerPoweroff(&power_worker);
                 poweroff_waited = true;
                 return;
             }
-            art_refresh.reset();
         } else if (launch_runtime.transitionState().phase == .returning and transition_frame_complete) {
             returning_frame_complete = true;
         }

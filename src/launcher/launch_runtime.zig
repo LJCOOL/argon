@@ -52,6 +52,7 @@ pub const LaunchRuntime = struct {
 
     /// Materializes a launch, resets transient launcher state, and starts leaving.
     pub fn accept(self: *LaunchRuntime, request: LaunchRequest, now_ns: i64) void {
+        _ = now_ns;
         const pending = pending_launch.PendingLaunch.fromRequest(
             self.ctx.allocator,
             self.ctx.io,
@@ -68,11 +69,12 @@ pub const LaunchRuntime = struct {
         self.pending = pending;
         self.ctx.beginLaunch();
         boot.reloadBackground(self.ctx, pending.identity(), self.bg_pixels_buf);
-        self.transition_state.begin(.leaving, now_ns);
+        self.transition_state.begin(.leaving, screen_mod.getMonotonicNs());
     }
 
     /// Executes the pending launch at the completed leaving-frame boundary.
     pub fn executePending(self: *LaunchRuntime, now_ns: i64) !LaunchOutcome {
+        _ = now_ns;
         const pending = self.pending orelse return error.MissingPendingLaunch;
         self.pending = null;
         var manual_path_buf: [512]u8 = undefined;
@@ -99,7 +101,7 @@ pub const LaunchRuntime = struct {
 
         self.ctx.finishLaunch();
         boot.reloadBackground(self.ctx, pending.identity(), self.bg_pixels_buf);
-        self.transition_state.begin(.returning, now_ns);
+        self.transition_state.begin(.returning, screen_mod.getMonotonicNs());
         return .returning;
     }
 
@@ -141,6 +143,41 @@ test "accept begins a leaving transition for a materialized request" {
 
     try std.testing.expect(runtime.isBusy());
     try std.testing.expectEqual(.leaving, runtime.transitionState().phase);
+    try std.testing.expect(runtime.transitionState().started_ns > 10);
+}
+
+test "executePending starts returning at the execution boundary" {
+    var system = testLauncherSystem();
+    var roms = testLauncherRoms(&system);
+    var ctx = testLauncherContext(.{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = &roms,
+        .selected = 0,
+        .scroll = 0,
+        .is_recents = false,
+    } });
+    defer ctx.deinit();
+    var runtime = LaunchRuntime.init(&ctx, &.{});
+
+    runtime.accept(.{ .explicit = .{
+        .system = &system,
+        .rom_path = "/roms/first.gb",
+        .autoload = true,
+    } }, 10);
+
+    const outcome = try runtime.executePending(10);
+
+    try std.testing.expectEqual(.returning, outcome);
+    try std.testing.expect(runtime.transitionState().started_ns > 10);
+}
+
+test "main resets artwork before executing a completed launch" {
+    const main_source = @embedFile("main.zig");
+    const reset = std.mem.lastIndexOf(u8, main_source, "            art_refresh.reset();") orelse return error.TestUnexpectedResult;
+    const execute = std.mem.indexOf(u8, main_source, "const outcome = try launch_runtime.executePending") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(reset < execute);
 }
 
 test "accept rejects an unresolvable request without leaving the screen" {
