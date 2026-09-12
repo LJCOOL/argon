@@ -415,7 +415,7 @@ pub fn consumeAnyEventSeen() bool {
     return seen;
 }
 
-/// C callback exposing port-zero joypad bits; unsupported ports, devices, and IDs return zero.
+/// C callback exposing port-zero joypad and pointer state; unsupported ports, devices, and IDs return zero.
 pub fn inputStateCallback(
     port: c_uint,
     dev_type: c_uint,
@@ -444,6 +444,15 @@ pub fn inputStateCallback(
 }
 
 test "pointer callback maps the centered stylus" {
+    const old_button_state = button_state;
+    const old_stylus_x = stylus_x;
+    const old_stylus_y = stylus_y;
+    defer {
+        button_state = old_button_state;
+        stylus_x = old_stylus_x;
+        stylus_y = old_stylus_y;
+    }
+
     stylus_x = 128;
     stylus_y = 96;
     button_state = 0;
@@ -452,7 +461,69 @@ test "pointer callback maps the centered stylus" {
     try std.testing.expectEqual(@as(i16, 0), pointerStateCallback(.pressed));
 }
 
+test "pointer callback maps stylus endpoints" {
+    const old_button_state = button_state;
+    const old_stylus_x = stylus_x;
+    const old_stylus_y = stylus_y;
+    defer {
+        button_state = old_button_state;
+        stylus_x = old_stylus_x;
+        stylus_y = old_stylus_y;
+    }
+
+    button_state = 0;
+    stylus_x = 0;
+    stylus_y = 0;
+    try std.testing.expectEqual(@as(i16, -0x7fff), pointerStateCallback(.x));
+    try std.testing.expectEqual(@as(i16, -0x7fff), pointerStateCallback(.y));
+
+    stylus_x = 255;
+    stylus_y = 191;
+    try std.testing.expectEqual(@as(i16, 0x7fff), pointerStateCallback(.x));
+    try std.testing.expectEqual(@as(i16, 0x7fff), pointerStateCallback(.y));
+}
+
+test "pointer callback rejects unsupported requests" {
+    const old_button_state = button_state;
+    const old_stylus_x = stylus_x;
+    const old_stylus_y = stylus_y;
+    defer {
+        button_state = old_button_state;
+        stylus_x = old_stylus_x;
+        stylus_y = old_stylus_y;
+    }
+
+    button_state = 0;
+    try std.testing.expectEqual(@as(i16, 0), inputStateCallback(
+        1,
+        libretro.RETRO_DEVICE_POINTER,
+        0,
+        libretro.RETRO_DEVICE_ID_POINTER_X,
+    ));
+    try std.testing.expectEqual(@as(i16, 0), inputStateCallback(
+        0,
+        libretro.RETRO_DEVICE_POINTER,
+        1,
+        libretro.RETRO_DEVICE_ID_POINTER_X,
+    ));
+    try std.testing.expectEqual(@as(i16, 0), inputStateCallback(
+        0,
+        libretro.RETRO_DEVICE_POINTER,
+        0,
+        99,
+    ));
+}
+
 test "stylus mode withholds dpad and exposes pen down" {
+    const old_button_state = button_state;
+    const old_stylus_x = stylus_x;
+    const old_stylus_y = stylus_y;
+    defer {
+        button_state = old_button_state;
+        stylus_x = old_stylus_x;
+        stylus_y = old_stylus_y;
+    }
+
     button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
         joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2) |
         joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT);
@@ -471,6 +542,15 @@ test "stylus mode withholds dpad and exposes pen down" {
 }
 
 test "stylus movement clamps at screen edges" {
+    const old_button_state = button_state;
+    const old_stylus_x = stylus_x;
+    const old_stylus_y = stylus_y;
+    defer {
+        button_state = old_button_state;
+        stylus_x = old_stylus_x;
+        stylus_y = old_stylus_y;
+    }
+
     stylus_x = 255;
     stylus_y = 0;
     button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
