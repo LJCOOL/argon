@@ -887,7 +887,7 @@ test "drainLauncherEvents traces recovery before the next routable key" {
 test "main handles every launcher drain terminal status" {
     const main_source = @embedFile("main.zig");
     for ([_][]const u8{
-        ".on_input_resync = launcherOnInputResync",
+        "var drain_result = input_runtime.drain(poll_timeout_ms)",
         "switch (drain_result.status)",
         ".read_failure =>",
         ".poll_failure =>",
@@ -903,17 +903,19 @@ test "main handles every launcher drain terminal status" {
 }
 
 test "EVIOCGKEY uses the Linux evdev request value" {
-    const main_source = @embedFile("main.zig");
-    try std.testing.expect(std.mem.indexOf(u8, main_source, "0x80604518") != null);
+    const input_runtime_source = @embedFile("input_runtime.zig");
+    try std.testing.expect(std.mem.indexOf(u8, input_runtime_source, "0x80604518") != null);
 }
 
 test "drainLauncherEvents uses the production launcher call site" {
     const main_source = @embedFile("main.zig");
+    const input_runtime_source = @embedFile("input_runtime.zig");
     try std.testing.expect(std.mem.indexOf(
         u8,
         main_source,
-        "input_mod.drainLauncherEvents(&launcher_drain_ops, launcher_event_state, poll_timeout_ms)",
+        "input_runtime.drain(poll_timeout_ms)",
     ) != null);
+    try std.testing.expect(std.mem.indexOf(u8, input_runtime_source, "input_mod.drainLauncherEvents(&ops, self.event_state, timeout_ms)") != null);
     try std.testing.expect(std.mem.indexOf(u8, main_source, "linux.read(ctx.in_fd_int") == null);
     try std.testing.expect(std.mem.indexOf(u8, main_source, "input_mod.pollInput(ctx.in_fd_int, 0)") == null);
 }
@@ -921,9 +923,9 @@ test "drainLauncherEvents uses the production launcher call site" {
 test "main drains returning input before completing the transition" {
     const main_source = @embedFile("main.zig");
     const terminal_frame = std.mem.indexOf(u8, main_source, "returning_frame_complete = true;") orelse return error.TestUnexpectedResult;
-    const drain = std.mem.indexOf(u8, main_source, "var drain_result = input_mod.drainLauncherEvents") orelse return error.TestUnexpectedResult;
-    const finish = std.mem.indexOf(u8, main_source, "launch_runtime.finishReturn();\n            launcher_event_state = syncLauncherKeyState") orelse return error.TestUnexpectedResult;
-    const scheduler = std.mem.indexOf(u8, main_source, "scheduler.dispatchDueRepeats") orelse return error.TestUnexpectedResult;
+    const drain = std.mem.indexOf(u8, main_source, "var drain_result = input_runtime.drain") orelse return error.TestUnexpectedResult;
+    const finish = std.mem.indexOf(u8, main_source, "launch_runtime.finishReturn();\n            _ = input_runtime.syncKeyState()") orelse return error.TestUnexpectedResult;
+    const scheduler = std.mem.indexOf(u8, main_source, "input_runtime.dispatchDueRepeats") orelse return error.TestUnexpectedResult;
 
     try std.testing.expect(terminal_frame < drain);
     try std.testing.expect(drain < finish);
