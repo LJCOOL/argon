@@ -17,13 +17,46 @@ const EV_KEY: u16 = 0x01;
 const EV_KEY_DOWN: i32 = 1;
 const EV_KEY_UP: i32 = 0;
 
-const RETRO_DEVICE_JOYPAD: c_uint = 1;
-
 /// Open nonblocking Linux input descriptor, or -1 when closed.
 pub var event_fd: i32 = -1;
 
 /// Mapped libretro joypad bits.
 pub var button_state: u32 = 0;
+
+var stylus_x: u8 = 128;
+var stylus_y: u8 = 96;
+
+fn joypadBit(id: c_uint) u32 {
+    return @as(u32, 1) << @as(u5, @intCast(id));
+}
+
+fn stylusMode() bool {
+    return button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) != 0;
+}
+
+const PointerQuery = enum { x, y, pressed };
+
+fn pointerCoordinate(value: u8, max: u8) i16 {
+    const scaled = @divTrunc(@as(i32, value) * 0xfffe, @as(i32, max));
+    return @intCast(-0x7fff + scaled);
+}
+
+fn pointerStateCallback(query: PointerQuery) i16 {
+    return switch (query) {
+        .x => pointerCoordinate(stylus_x, 255),
+        .y => pointerCoordinate(stylus_y, 191),
+        .pressed => if (stylusMode() and
+            button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2) != 0) 1 else 0,
+    };
+}
+
+fn advanceStylus() void {
+    if (!stylusMode()) return;
+    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT) != 0) stylus_x -|= 4;
+    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT) != 0) stylus_x +|= 4;
+    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP) != 0) stylus_y -|= 4;
+    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN) != 0) stylus_y +|= 4;
+}
 
 fn keycodeToJoypadId(code: u16) ?u5 {
     return switch (code) {
@@ -64,6 +97,8 @@ pub fn init() !void {
     event_fd = @intCast(fd_i);
 
     button_state = 0;
+    stylus_x = 128;
+    stylus_y = 96;
     menu_held = false;
     menu_down_seen = false;
     menu_down_ts_sec = 0;
@@ -363,6 +398,8 @@ pub fn inputPollCallback() callconv(.c) void {
         }
     }
 
+    advanceStylus();
+
     if (r_chord_live and !hold_edge_fired and menu_down_mono_ns != 0 and
         monotonicNs() - menu_down_mono_ns >= FF_TAP_THRESHOLD_US * 1_000)
     {
@@ -387,15 +424,61 @@ pub fn inputStateCallback(
 ) callconv(.c) i16 {
     if (port != 0) return 0;
 
-    _ = index;
+    if (dev_type == libretro.RETRO_DEVICE_JOYPAD) {
+        if (id >= 32) return 0;
+        if (stylusMode() and (id == libretro.RETRO_DEVICE_ID_JOYPAD_UP or
+            id == libretro.RETRO_DEVICE_ID_JOYPAD_DOWN or
+            id == libretro.RETRO_DEVICE_ID_JOYPAD_LEFT or
+            id == libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT)) return 0;
 
-    if (dev_type != RETRO_DEVICE_JOYPAD) return 0;
-    if (id >= 32) return 0;
+        return if ((button_state >> @as(u5, @intCast(id))) & 1 != 0) 1 else 0;
+    }
 
-    return if ((button_state >> @as(u5, @intCast(id))) & 1 != 0)
-        @as(i16, 1)
-    else
-        @as(i16, 0);
+    if (dev_type != libretro.RETRO_DEVICE_POINTER or index != 0) return 0;
+    return switch (id) {
+        libretro.RETRO_DEVICE_ID_POINTER_X => pointerStateCallback(.x),
+        libretro.RETRO_DEVICE_ID_POINTER_Y => pointerStateCallback(.y),
+        libretro.RETRO_DEVICE_ID_POINTER_PRESSED => pointerStateCallback(.pressed),
+        else => 0,
+    };
+}
+
+test "pointer callback maps the centered stylus" {
+    stylus_x = 128;
+    stylus_y = 96;
+    button_state = 0;
+    try std.testing.expect(@abs(pointerStateCallback(.x)) < 300);
+    try std.testing.expect(@abs(pointerStateCallback(.y)) < 300);
+    try std.testing.expectEqual(@as(i16, 0), pointerStateCallback(.pressed));
+}
+
+test "stylus mode withholds dpad and exposes pen down" {
+    button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
+        joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2) |
+        joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT);
+    try std.testing.expectEqual(@as(i16, 0), inputStateCallback(
+        0,
+        libretro.RETRO_DEVICE_JOYPAD,
+        0,
+        libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT,
+    ));
+    try std.testing.expectEqual(@as(i16, 1), inputStateCallback(
+        0,
+        libretro.RETRO_DEVICE_POINTER,
+        0,
+        libretro.RETRO_DEVICE_ID_POINTER_PRESSED,
+    ));
+}
+
+test "stylus movement clamps at screen edges" {
+    stylus_x = 255;
+    stylus_y = 0;
+    button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
+        joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT) |
+        joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP);
+    advanceStylus();
+    try std.testing.expectEqual(@as(u8, 255), stylus_x);
+    try std.testing.expectEqual(@as(u8, 0), stylus_y);
 }
 
 test "menuExitHolds: short press under 500ms exits" {

@@ -44,6 +44,15 @@ pub const RETRO_PIXEL_FORMAT_RGB565: u32 = 2;
 pub const RETRO_DEVICE_NONE: c_uint = 0;
 /// Identifies the joypad input device.
 pub const RETRO_DEVICE_JOYPAD: c_uint = 1;
+/// Identifies the pointer input device.
+pub const RETRO_DEVICE_POINTER: c_uint = 6;
+
+/// Identifies the pointer X-axis query.
+pub const RETRO_DEVICE_ID_POINTER_X: c_uint = 0;
+/// Identifies the pointer Y-axis query.
+pub const RETRO_DEVICE_ID_POINTER_Y: c_uint = 1;
+/// Identifies the pointer pressed query.
+pub const RETRO_DEVICE_ID_POINTER_PRESSED: c_uint = 2;
 
 /// Identifies the B joypad button.
 pub const RETRO_DEVICE_ID_JOYPAD_B: u16 = 0;
