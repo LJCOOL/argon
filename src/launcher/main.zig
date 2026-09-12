@@ -169,6 +169,7 @@ pub fn main(init: std.process.Init) !void {
     const show_art = loaded_settings.show_art;
     const button_layout = loaded_settings.button_layout;
     var current_theme_name = loaded_settings.takeThemeName();
+    defer if (current_theme_name) |name| allocator.free(name);
     const theme = saved_theme;
 
     const systems = boot.scanSystems(allocator, io, &sfc, fd_int) catch |e| return e;
@@ -303,7 +304,7 @@ pub fn main(init: std.process.Init) !void {
     };
 
     if (resume_identity) |identity| {
-        launch.beginResume(identity, screen_mod.getMonotonicNs());
+        launch.beginResume(identity);
     }
 
     {

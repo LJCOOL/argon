@@ -114,17 +114,29 @@ pub const Dependencies = struct {
 
 /// Coordinates rendering, framebuffer presentation, launch boundaries, and input scheduling.
 pub const FrameLoop = struct {
+    /// Borrows process resources and framebuffer state.
     deps: Dependencies,
+    /// Borrows input state and dispatch policy.
     input: *input_runtime.InputRuntime,
+    /// Borrows launch state and transition policy.
     launch: *launch_runtime.LaunchRuntime,
+    /// Borrows artwork request and publication state.
     art: *art_schedule.ArtSchedule,
+    /// Tracks whether the idle warning is visible.
     idle_warning_active: bool = false,
+    /// Stores when the idle warning began.
     idle_warning_started_ns: i64 = 0,
+    /// Counts performance samples for the active screen.
     perf_frame_count: u32 = 0,
+    /// Accumulates performance duration for the active screen.
     perf_total_ns: u64 = 0,
+    /// Identifies the screen represented by performance samples.
     perf_screen_kind: ?[]const u8 = null,
+    /// Stores the last rendered background color.
     last_rendered_background: u32,
+    /// Stores the last rendered foreground color.
     last_rendered_foreground: u32,
+    /// Stores the last rendered accent color.
     last_rendered_accent: u32,
 
     /// Creates a coordinator borrowing all launcher-owned services.

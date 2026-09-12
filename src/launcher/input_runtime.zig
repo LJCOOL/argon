@@ -42,15 +42,25 @@ pub const InputRuntime = struct {
         idle_last_activity_ns: i64,
     };
 
+    /// Borrows mutable launcher state for input dispatch.
     ctx: *input_dispatch.Ctx,
+    /// Borrows launcher-owned pixels for artwork callbacks.
     bg_pixels_buf: []z2d.pixel.ARGB,
+    /// Identifies the Linux input event descriptor.
     in_fd: i32,
+    /// Borrows the launch transition runtime.
     launch: *launch_runtime_mod.LaunchRuntime,
+    /// Borrows the artwork worker controlled by navigation speed.
     art_worker: *art_worker_mod.ArtWorker,
+    /// Owns deterministic directional repeat timing.
     ramp: dar.RampState = .{},
+    /// Owns fast-scroll state and its quiet deadline.
     fast: fast_scroll.State = .{},
+    /// Tracks a release edge pending for frame policy.
     release_edge_pending: bool = false,
+    /// Stores the last monotonic input-activity timestamp.
     idle_last_activity_ns: i64,
+    /// Retains Linux input state between drain calls.
     event_state: input_mod.LauncherEventState = .{},
 
     /// Initializes input state while borrowing launcher-owned resources.

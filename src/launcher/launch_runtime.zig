@@ -24,9 +24,13 @@ pub const LaunchOutcome = enum {
 
 /// Owns one pending launch and its leaving or returning transition.
 pub const LaunchRuntime = struct {
+    /// Borrows launcher state for transition and banner updates.
     ctx: *input_dispatch.Ctx,
+    /// Borrows launcher-owned pixels for background restoration.
     bg_pixels_buf: []z2d.pixel.ARGB,
+    /// Owns the materialized launch until execution begins.
     pending: ?pending_launch.PendingLaunch = null,
+    /// Stores the active leaving or returning transition.
     transition_state: transition.State = .{},
 
     /// Borrows launcher state and storage used to restore launch backgrounds.
@@ -50,7 +54,7 @@ pub const LaunchRuntime = struct {
         return null;
     }
 
-    /// Materializes a launch, resets transient launcher state, and starts leaving.
+    /// Materializes a launch and starts the leaving transition.
     pub fn accept(self: *LaunchRuntime, request: LaunchRequest, now_ns: i64) void {
         _ = now_ns;
         const pending = pending_launch.PendingLaunch.fromRequest(
@@ -105,12 +109,12 @@ pub const LaunchRuntime = struct {
         return .returning;
     }
 
-    /// Restores launcher state after startup resume and starts its returning transition.
-    pub fn beginResume(self: *LaunchRuntime, identity: autosave.Identity, now_ns: i64) void {
+    /// Restores launcher state and timestamps the returning transition after restore I/O.
+    pub fn beginResume(self: *LaunchRuntime, identity: autosave.Identity) void {
         self.ctx.finishLaunch();
         boot.reloadBackground(self.ctx, identity, self.bg_pixels_buf);
         if (!runner.wasShutdownRequested()) {
-            self.transition_state.begin(.returning, now_ns);
+            self.transition_state.begin(.returning, screen_mod.getMonotonicNs());
         }
     }
 
@@ -182,6 +186,28 @@ test "frame loop resets artwork before executing a completed launch" {
     const reset = std.mem.lastIndexOf(u8, frame_loop_source, "                self.art.resetAfterLaunch();") orelse return error.TestUnexpectedResult;
     const execute = std.mem.indexOf(u8, frame_loop_source, "const outcome = try self.launch.executePending") orelse return error.TestUnexpectedResult;
     try std.testing.expect(reset < execute);
+}
+
+test "startup resume starts returning after background restoration" {
+    const launch_source = @embedFile("launch_runtime.zig");
+    const begin_resume = std.mem.indexOf(u8, launch_source, "pub fn beginResume") orelse return error.TestUnexpectedResult;
+    const finish_return = std.mem.indexOf(u8, launch_source[begin_resume..], "pub fn finishReturn") orelse return error.TestUnexpectedResult;
+    const resume_source = launch_source[begin_resume .. begin_resume + finish_return];
+    const reload = std.mem.indexOf(u8, resume_source, "boot.reloadBackground(self.ctx, identity, self.bg_pixels_buf)") orelse return error.TestUnexpectedResult;
+    const timestamp = std.mem.indexOf(u8, resume_source, "screen_mod.getMonotonicNs()") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(reload < timestamp);
+
+    const main_source = @embedFile("main.zig");
+    try std.testing.expect(std.mem.indexOf(u8, main_source, "launch.beginResume(identity);") != null);
+}
+
+test "main protects transferred theme ownership before system scanning" {
+    const main_source = @embedFile("main.zig");
+    const transfer = std.mem.indexOf(u8, main_source, "var current_theme_name = loaded_settings.takeThemeName();") orelse return error.TestUnexpectedResult;
+    const cleanup = std.mem.indexOf(u8, main_source, "defer if (current_theme_name) |name| allocator.free(name);") orelse return error.TestUnexpectedResult;
+    const scan = std.mem.indexOf(u8, main_source, "const systems = boot.scanSystems") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(transfer < cleanup);
+    try std.testing.expect(cleanup < scan);
 }
 
 test "accept rejects an unresolvable request without leaving the screen" {

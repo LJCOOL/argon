@@ -21,9 +21,13 @@ const log = @import("log");
 
 /// Holds boot-loaded settings until the launcher context takes ownership.
 pub const Settings = struct {
+    /// Stores parsed theme colors and display settings.
     saved_theme: toml.ThemeResult = .{},
+    /// Owns the allocated current theme name until transferred.
     current_theme_name: ?[]u8 = null,
+    /// Enables artwork rendering when true.
     show_art: bool = true,
+    /// Selects the configured physical button arrangement.
     button_layout: input_map.ButtonLayout = .nintendo,
 
     /// Transfers the allocated theme name and clears this structure's ownership.
@@ -42,23 +46,33 @@ pub const Settings = struct {
 
 /// Contains the detected browse mode and launcher lists prepared at boot.
 pub const BrowseState = struct {
+    /// Selects console-folder or flat-list browsing.
     mode: browse.BrowseMode,
+    /// Owns console entries when console-folder mode is active.
     consoles: []browse.ConsoleEntry,
+    /// Owns ROM entries when flat-list mode is active.
     flat_roms: []browse.RomEntry,
 };
 
 /// Owns fixed buffers used while validating and canonicalizing a resume marker.
 pub const ResumeBuffers = struct {
+    /// Stores the persisted system tag during marker validation.
     tag_buf: [256]u8 = undefined,
+    /// Stores the persisted ROM path during marker validation.
     rom_buf: [512]u8 = undefined,
+    /// Stores a canonical ROM path during identity resolution.
     canonical_rom_buf: [std.fs.max_path_bytes + 1]u8 = undefined,
 };
 
 /// Describes resume selection and any console ROM list transferred to the caller.
 pub const ResumePlan = struct {
+    /// Selects the startup resume action.
     action: browse.RestoreAction = .noop,
+    /// Holds the validated marker when launch can resume.
     marker: ?game_launch.ValidatedMarker = null,
+    /// Holds the recovered console ROM list.
     console_roms: []browse.RomEntry = &.{},
+    /// Indicates whether the caller must free console_roms.
     console_roms_owned: bool = false,
 };
 
