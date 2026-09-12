@@ -1514,6 +1514,38 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_render_frame_tests.step);
     const render_frame_tests_step = b.step("render-frame-tests", "Run launcher render frame tests");
     render_frame_tests_step.dependOn(&run_render_frame_tests.step);
+
+    const host_boot_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/boot.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "settings", .module = host_settings_mod },
+            .{ .name = "theme", .module = host_theme_mod },
+            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "browse", .module = host_browse_mod },
+            .{ .name = "game_launch", .module = host_game_launch_mod },
+            .{ .name = "autosave", .module = host_autosave_mod },
+            .{ .name = "screenshot", .module = host_screenshot_mod },
+            .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
+            .{ .name = "screen", .module = host_screen_mod },
+            .{ .name = "input_map", .module = host_input_map_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
+            .{ .name = "render_frame", .module = host_render_frame_mod },
+            .{ .name = "log", .module = test_log_mod },
+        },
+    });
+    const boot_tests = b.addTest(.{ .root_module = host_boot_mod });
+    const run_boot_tests = b.addRunArtifact(boot_tests);
+    run_boot_tests.step.name = "run boot_tests";
+    const boot_tests_step = b.step("boot-tests", "Run launcher boot host tests");
+    boot_tests_step.dependOn(&run_boot_tests.step);
+    test_step.dependOn(&run_boot_tests.step);
+
     const renderer_test_imports = &[_]std.Build.Module.Import{
         .{ .name = "device", .module = test_dev_mod },
         .{ .name = "art", .module = host_art_mod },
@@ -1792,6 +1824,32 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe.root_module.addImport("input_dispatch", dispatch_mod);
+
+    const boot_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/boot.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "settings", .module = settings_mod },
+            .{ .name = "theme", .module = theme_mod },
+            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "browse", .module = browse_mod },
+            .{ .name = "game_launch", .module = game_launch_mod },
+            .{ .name = "autosave", .module = autosave_mod },
+            .{ .name = "screenshot", .module = screenshot_mod },
+            .{ .name = "input_dispatch", .module = dispatch_mod },
+            .{ .name = "screen", .module = screen_mod },
+            .{ .name = "input_map", .module = input_map_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "atlas", .module = atlas_mod },
+            .{ .name = "render_frame", .module = render_frame_mod },
+            .{ .name = "log", .module = log_mod },
+        },
+    });
+    exe.root_module.addImport("boot", boot_mod);
 
     const pending_launch_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/pending_launch.zig"),

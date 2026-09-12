@@ -11,15 +11,12 @@ const browse = @import("browse");
 const log = @import("log");
 const runner = @import("runner");
 const coverflow_mod = @import("coverflow");
-const theme_mod = @import("theme");
 const daemon = @import("daemon");
 const footer = @import("footer");
 const blur = @import("blur");
 const osd = @import("osd");
 const update = @import("update");
-const settings = @import("settings");
 const atlas = @import("atlas");
-const toml = @import("platform");
 const screen_mod = @import("screen");
 const tmpfs = @import("tmpfs");
 const input_mod = @import("input");
@@ -43,6 +40,7 @@ const autosave = @import("autosave");
 const transition = @import("launcher_transition");
 const pending_launch_mod = @import("pending_launch");
 const input_map = @import("input_map");
+const boot = @import("boot");
 
 const ScreenTag = @typeInfo(screen_mod.Screen).@"union".tag_type.?;
 
@@ -66,37 +64,6 @@ fn identityHash(parts: []const []const u8) u64 {
         hash *%= 1099511628211;
     }
     return hash;
-}
-
-fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, bg_pixels_buf: []z2d.pixel.ARGB) void {
-    ctx.bg_pixels = null;
-    var path_buf: [512]u8 = undefined;
-    const path = autosave.screenshotPath(&path_buf, ctx.autosave_state_path, identity) orelse return;
-    if (screenshot.loadScreenshotBg(ctx.allocator, bg_pixels_buf, path, ctx.theme.background)) {
-        ctx.bg_pixels = bg_pixels_buf;
-    }
-}
-
-fn reloadLatestBackground(ctx: *input_dispatch.Ctx, bg_pixels_buf: []z2d.pixel.ARGB) void {
-    const identity = ctx.latestAutosave() orelse {
-        ctx.bg_pixels = null;
-        return;
-    };
-    reloadBackground(ctx, identity, bg_pixels_buf);
-}
-
-fn canonicalResumeIdentity(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    systems: []const argon_mod.System,
-    marker: game_launch.ValidatedMarker,
-    rom_path_buf: []u8,
-) autosave.Identity {
-    const system = for (systems) |*candidate| {
-        if (std.ascii.eqlIgnoreCase(marker.tag, candidate.tag)) break candidate;
-    } else return .{ .system_tag = marker.tag, .rom_path = marker.rom };
-    const rom_path = game_launch.resolveRunnerRomPath(allocator, io, system, marker.rom, rom_path_buf) orelse marker.rom;
-    return .{ .system_tag = system.tag, .rom_path = rom_path };
 }
 
 fn artWindowHasPixels(cache: anytype, roms: []const browse.RomEntry, selected: usize) bool {
@@ -256,39 +223,6 @@ fn testLauncherContext(screen: screen_mod.Screen) input_dispatch.Ctx {
         .brt_osd_last_read = 0,
         .screen = screen,
     });
-}
-
-fn initialLauncherScreen() screen_mod.Screen {
-    return .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } };
-}
-
-fn consoleResumeScreen(
-    consoles: []const browse.ConsoleEntry,
-    console_index: usize,
-    roms: []browse.RomEntry,
-    rom_index: usize,
-) screen_mod.Screen {
-    return .{ .rom_browse = .{
-        .consoles = consoles,
-        .console_selected = console_index,
-        .console_scroll = 0,
-        .roms = roms,
-        .roms_owned = true,
-        .selected = rom_index,
-        .scroll = rom_index,
-        .is_recents = false,
-    } };
-}
-
-test "boot context can deinitialize its initial screen" {
-    var ctx = testLauncherContext(initialLauncherScreen());
-    ctx.deinit();
-}
-
-test "console resume screen retains recovered ROM ownership" {
-    const screen = consoleResumeScreen(&.{}, 0, &.{}, 0);
-    try std.testing.expect(screen == .rom_browse);
-    try std.testing.expect(screen.rom_browse.roms_owned);
 }
 
 fn testLauncherSystem() argon_mod.System {
@@ -729,7 +663,7 @@ fn applyLauncherIntent(context: *LauncherDrainContext, intent: ?input_dispatch.I
             if (pending.return_to_caller) context.ctx.popScreen();
             pending_slot.* = pending;
             context.ctx.beginLaunch();
-            reloadBackground(context.ctx, pending.identity(), context.bg_pixels_buf);
+            boot.reloadBackground(context.ctx, pending.identity(), context.bg_pixels_buf);
             resetLauncherTransientState(context);
             transition_state.begin(.leaving, screen_mod.getMonotonicNs());
         } else {
@@ -777,24 +711,6 @@ fn launcherOnInputLost(context: ?*anyopaque, state: input_mod.LauncherEventState
 
 fn launcherOnInputResync(context: ?*anyopaque) input_mod.LauncherEventState {
     return syncLauncherKeyState(launcherDrainContext(context));
-}
-
-fn showFatalError(sfc: *z2d.Surface, io: std.Io, alloc: std.mem.Allocator, fd_int: i32, msg: []const u8) void {
-    _ = io;
-    _ = alloc;
-
-    const err_bg: z2d.pixel.ARGB = .{ .b = 0x1a, .g = 0x1a, .r = 0x2e, .a = 0xff };
-    @memset(sfc.image_surface_argb.buf, @bitCast(err_bg));
-
-    const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(sfc.image_surface_argb.buf));
-    const screen_width = device.config.screen_width;
-    const atl = atlas.getAtlas(.regular, render_mod.FONT_SIZE);
-    atlas.drawText(atl, pixels, screen_width, "FATAL ERROR:", 20.0, @floatCast(20.0 + render_mod.FONT_ASCENT_OFFSET), 0xFF0000FF);
-    atlas.drawText(atl, pixels, screen_width, msg, 20.0, @floatCast(44.0 + render_mod.FONT_ASCENT_OFFSET), 0xFFFFFFFF);
-    const raw_bytes = std.mem.sliceAsBytes(sfc.image_surface_argb.buf);
-    _ = linux.pwrite(fd_int, raw_bytes.ptr, buf_size, 0);
-    const sleep_ts: linux.timespec = .{ .sec = 3, .nsec = 0 };
-    _ = linux.clock_nanosleep(.MONOTONIC, .{ .ABSTIME = false }, &sleep_ts, null);
 }
 
 /// Initializes launcher resources, runs the frame loop, and propagates top-level failures.
@@ -929,53 +845,15 @@ pub fn main(init: std.process.Init) !void {
 
     const line_height = render_frame.LIST_PITCH;
 
-    var saved_theme: toml.ThemeResult = .{};
-    var current_theme_name: ?[]const u8 = null;
-    var show_art: bool = true;
-    var button_layout = input_map.ButtonLayout.nintendo;
-
-    {
-        const settings_path = device.data_path ++ "/settings.toml";
-        const settings_content = settings.readFileAlloc(io, allocator, settings_path);
-        if (settings_content) |content| {
-            defer allocator.free(content);
-            if (content.len > 0) {
-                const theme_name = toml.parseSettings(content);
-                if (theme_name) |name| {
-                    current_theme_name = allocator.dupe(u8, name) catch @panic("OOM");
-
-                    const themes_path = device.system_path ++ "/themes.toml";
-                    var themes_buf: [4096]u8 = undefined;
-                    const themes_file = std.Io.Dir.openFileAbsolute(io, themes_path, .{}) catch null;
-                    if (themes_file) |tf| {
-                        defer tf.close(io);
-                        const tn = tf.readPositionalAll(io, &themes_buf, 0) catch 0;
-                        if (tn > 0) {
-                            const themes = toml.parseThemesArray(allocator, themes_buf[0..tn]) catch null;
-                            if (themes) |ts| {
-                                defer toml.freeThemes(allocator, ts);
-
-                                const m = theme_mod.resolveByName(name, ts);
-                                saved_theme = m.theme;
-                            }
-                        }
-                    }
-                }
-                const show_art_val = toml.parseBoolSetting(content, "show_art");
-                show_art = show_art_val orelse true;
-                button_layout = input_map.parseSetting(content);
-            }
-        }
-    }
+    var loaded_settings = boot.loadSettings(io, allocator);
+    defer loaded_settings.deinit(allocator);
+    const saved_theme = loaded_settings.saved_theme;
+    const show_art = loaded_settings.show_art;
+    const button_layout = loaded_settings.button_layout;
+    var current_theme_name = loaded_settings.takeThemeName();
     const theme = saved_theme;
 
-    defer if (current_theme_name) |name| allocator.free(name);
-
-    const systems = argon_mod.scanSystems(allocator, io, device.systems_path) catch |e| {
-        log.err("scanSystems failed");
-        showFatalError(&sfc, io, allocator, fd_int, "scanSystems failed");
-        return e;
-    };
+    const systems = boot.scanSystems(allocator, io, &sfc, fd_int) catch |e| return e;
     defer argon_mod.freeSystems(allocator, systems);
 
     var info_buf: [128]u8 = undefined;
@@ -1031,7 +909,7 @@ pub fn main(init: std.process.Init) !void {
         .osd_last_read = osd_last_read,
         .brt_osd_last_read = brt_osd_last_read,
         .recents_path = device.recents_path,
-        .screen = initialLauncherScreen(),
+        .screen = boot.initialScreen(),
     });
     defer ctx.deinit();
 
@@ -1050,7 +928,7 @@ pub fn main(init: std.process.Init) !void {
         break :recents_boot_blk ctx.allocator.dupe(browse.RomEntry, &.{}) catch &.{};
     };
 
-    reloadLatestBackground(&ctx, bg_pixels_buf);
+    boot.reloadLatestBackground(&ctx, bg_pixels_buf);
 
     const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, buf_size, &power_worker);
     if (charging_result == .poweroff_requested) {
@@ -1063,98 +941,39 @@ pub fn main(init: std.process.Init) !void {
 
     defer art_worker.art_worker.stop();
 
-    var resume_tag_buf: [256]u8 = undefined;
-    var resume_tag_len: usize = 0;
-    var resume_rom_buf: [512]u8 = undefined;
-    var resume_rom_len: usize = 0;
-    var resume_canonical_rom_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
-
-    const mode = browse.detectMode(ctx.allocator, ctx.io, device.roms_path, ctx.systems);
-
-    if (mode == .console_folder) {
-        log.info("browse mode: console_folder");
-    } else {
-        log.info("browse mode: flat_list");
-    }
-
-    var consoles: []browse.ConsoleEntry = &.{};
-    var flat_roms: []browse.RomEntry = &.{};
-
-    if (mode == .console_folder) {
-        consoles = browse.buildConsoleList(ctx.allocator, ctx.io, device.roms_path, ctx.systems) catch |e| {
-            log.err("buildConsoleList failed");
-            showFatalError(&sfc, ctx.io, ctx.allocator, fd_int, "buildConsoleList failed");
-            return e;
-        };
-        ctx.screen = screen_mod.Screen{ .console_list = .{ .consoles = consoles, .selected = 0, .scroll = 0 } };
-        log.info("console list built");
-    } else {
-        flat_roms = browse.buildRomList(ctx.allocator, ctx.io, device.roms_path, ctx.systems, null) catch |e| {
-            log.err("buildRomList failed");
-            showFatalError(&sfc, ctx.io, ctx.allocator, fd_int, "buildRomList failed");
-            return e;
-        };
-        ctx.screen = screen_mod.Screen{
-            .rom_browse = .{
-                .consoles = &.{},
-                .console_selected = 0,
-                .console_scroll = 0,
-                .roms = flat_roms,
-                .selected = 0,
-                .scroll = 0,
-                .is_recents = false,
-            },
-        };
-    }
+    var resume_buffers = boot.ResumeBuffers{};
+    const browse_state = boot.buildBrowseState(ctx.allocator, ctx.io, ctx.systems, &sfc, fd_int) catch |e| return e;
+    const mode = browse_state.mode;
+    const consoles = browse_state.consoles;
+    const flat_roms = browse_state.flat_roms;
+    ctx.screen = if (mode == .console_folder)
+        .{ .console_list = .{ .consoles = consoles, .selected = 0, .scroll = 0 } }
+    else
+        .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = flat_roms,
+            .selected = 0,
+            .scroll = 0,
+            .is_recents = false,
+        } };
     defer if (mode == .console_folder) browse.freeConsoleList(ctx.allocator, consoles);
     defer if (mode == .flat_list) browse.freeRomList(ctx.allocator, flat_roms);
 
-    var rc_roms: []browse.RomEntry = &.{};
-    var rc_roms_owned = false;
-    defer if (rc_roms_owned) browse.freeRomList(ctx.allocator, rc_roms);
-
-    var resume_action: browse.RestoreAction = .noop;
-    var resume_marker: ?game_launch.ValidatedMarker = null;
-    if (game_launch.readValidatedMarker(ctx.systems, &resume_tag_buf, &resume_rom_buf)) |marker| {
-        resume_tag_len = marker.tag.len;
-        resume_rom_len = marker.rom.len;
-        if (mode == .console_folder) {
-            if (browse.findConsoleIndexByTag(consoles, marker.tag)) |console_index| {
-                if (browse.buildRomList(ctx.allocator, ctx.io, consoles[console_index].rom_path, ctx.systems, consoles[console_index].system)) |built_roms| {
-                    rc_roms = built_roms;
-                    rc_roms_owned = true;
-                } else |_| {
-                    game_launch.clearLastGame();
-                }
-            }
-        }
-        resume_action = browse.preflightResume(.{
-            .mode = mode,
-            .consoles = consoles,
-            .flat_roms = flat_roms,
-            .resume_tag = marker.tag,
-            .resume_rom = marker.rom,
-            .console_roms = if (mode == .console_folder) rc_roms else null,
-        }, .{ .tag = marker.tag, .rom = marker.rom });
-        switch (resume_action) {
-            .flat, .console => resume_marker = marker,
-            .clear_marker, .free_then_clear_marker => game_launch.clearLastGame(),
-            .noop => {},
-        }
-    }
+    var resume_plan = boot.prepareResume(ctx.allocator, ctx.io, ctx.systems, mode, consoles, flat_roms, &resume_buffers);
+    defer if (resume_plan.console_roms_owned) browse.freeRomList(ctx.allocator, resume_plan.console_roms);
 
     var did_resume = false;
     var resume_identity: ?autosave.Identity = null;
-    if (resume_marker) |marker| {
+    if (resume_plan.marker) |marker| {
         if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, ctx.button_layout, &ctx.banner_msg, .{ .from_marker = marker })) |v| {
             did_resume = true;
-            resume_tag_len = v.tag.len;
-            resume_rom_len = v.rom.len;
-            resume_identity = canonicalResumeIdentity(ctx.allocator, ctx.io, ctx.systems, v, &resume_canonical_rom_buf);
+            resume_identity = boot.canonicalResumeIdentity(ctx.allocator, ctx.io, ctx.systems, v, &resume_buffers.canonical_rom_buf);
         }
     }
 
-    if (did_resume) switch (resume_action) {
+    if (did_resume) switch (resume_plan.action) {
         .flat => |idx| {
             ctx.screen.rom_browse.selected = idx;
             ctx.screen.rom_browse.scroll = idx;
@@ -1163,15 +982,15 @@ pub fn main(init: std.process.Init) !void {
             ctx.animating = false;
         },
         .console => |match| {
-            ctx.screen = consoleResumeScreen(consoles, match.console_index, rc_roms, match.rom_index);
-            rc_roms_owned = false;
+            ctx.screen = boot.consoleResumeScreen(consoles, match.console_index, resume_plan.console_roms, match.rom_index);
+            resume_plan.console_roms_owned = false;
         },
         .clear_marker, .free_then_clear_marker, .noop => {},
     };
 
     if (resume_identity) |identity| {
         ctx.finishLaunch();
-        reloadBackground(&ctx, identity, bg_pixels_buf);
+        boot.reloadBackground(&ctx, identity, bg_pixels_buf);
         if (!runner.wasShutdownRequested()) {
             transition_state.begin(.returning, screen_mod.getMonotonicNs());
         }
@@ -1298,7 +1117,7 @@ pub fn main(init: std.process.Init) !void {
             ctx.theme.foreground != last_rendered_theme.foreground or
             ctx.theme.accent != last_rendered_theme.accent)
         {
-            reloadLatestBackground(&ctx, bg_pixels_buf);
+            boot.reloadLatestBackground(&ctx, bg_pixels_buf);
             last_rendered_theme = ctx.theme;
         }
 
@@ -1636,7 +1455,7 @@ pub fn main(init: std.process.Init) !void {
 
             ctx.finishLaunch();
             art_refresh.reset();
-            reloadBackground(&ctx, pending.identity(), bg_pixels_buf);
+            boot.reloadBackground(&ctx, pending.identity(), bg_pixels_buf);
             transition_state.begin(.returning, screen_mod.getMonotonicNs());
         } else if (transition_state.phase == .returning and transition_frame_complete) {
             returning_frame_complete = true;
