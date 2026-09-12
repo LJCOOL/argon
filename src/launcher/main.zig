@@ -23,22 +23,13 @@ const render_frame = @import("render_frame");
 const vol_brt = @import("vol_brt");
 const art_worker = @import("art_worker");
 const autosave = @import("autosave");
-const launch_runtime_mod = @import("launch_runtime");
-const input_runtime_mod = @import("input_runtime");
-const art_schedule_mod = @import("art_schedule");
+const launch_runtime = @import("launch_runtime");
+const input_runtime = @import("input_runtime");
+const art_schedule = @import("art_schedule");
 const boot = @import("boot");
-const frame_loop_mod = @import("frame_loop");
+const frame_loop = @import("frame_loop");
 
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
-
-fn waitForPoweroffWithError(worker: *daemon.PowerWorker) !void {
-    const return_type = @typeInfo(@TypeOf(daemon.PowerWorker.waitForPoweroff)).@"fn".return_type.?;
-    if (comptime return_type == void) {
-        worker.waitForPoweroff();
-    } else {
-        try worker.waitForPoweroff();
-    }
-}
 
 /// Initializes launcher resources, runs the frame loop, and propagates top-level failures.
 pub fn main(init: std.process.Init) !void {
@@ -237,8 +228,6 @@ pub fn main(init: std.process.Init) !void {
     });
     defer ctx.deinit();
 
-    var launch_runtime = launch_runtime_mod.LaunchRuntime.init(&ctx, bg_pixels_buf);
-
     ctx.refreshLatestAutosave();
 
     current_theme_name = null;
@@ -255,7 +244,7 @@ pub fn main(init: std.process.Init) !void {
 
     const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, buf_size, &power_worker);
     if (charging_result == .poweroff_requested) {
-        try waitForPoweroffWithError(&power_worker);
+        try power_worker.waitForPoweroff();
         poweroff_waited = true;
         return;
     }
@@ -263,6 +252,8 @@ pub fn main(init: std.process.Init) !void {
     if (!art_worker.art_worker.start(allocator, io)) log.err("art worker start failed");
 
     defer art_worker.art_worker.stop();
+
+    var launch = launch_runtime.LaunchRuntime.init(&ctx, bg_pixels_buf);
 
     var resume_buffers = boot.ResumeBuffers{};
     const browse_state = boot.buildBrowseState(ctx.allocator, ctx.io, ctx.systems, &sfc, fd_int) catch |e| return e;
@@ -312,7 +303,7 @@ pub fn main(init: std.process.Init) !void {
     };
 
     if (resume_identity) |identity| {
-        launch_runtime.beginResume(identity, screen_mod.getMonotonicNs());
+        launch.beginResume(identity, screen_mod.getMonotonicNs());
     }
 
     {
@@ -326,16 +317,16 @@ pub fn main(init: std.process.Init) !void {
         log.info(msg);
     }
 
-    var input_runtime = input_runtime_mod.InputRuntime.init(.{
+    var input = input_runtime.InputRuntime.init(.{
         .ctx = &ctx,
         .bg_pixels_buf = bg_pixels_buf,
         .in_fd = in_fd_int,
-        .launch = &launch_runtime,
+        .launch = &launch,
         .art_worker = &art_worker.art_worker,
         .idle_last_activity_ns = screen_mod.getMonotonicNs(),
     });
-    var art_schedule = art_schedule_mod.ArtSchedule{};
-    var frame_loop = frame_loop_mod.FrameLoop.init(.{
+    var art = art_schedule.ArtSchedule{};
+    var loop = frame_loop.FrameLoop.init(.{
         .ctx = &ctx,
         .surface = &sfc,
         .bg_pixels_buf = bg_pixels_buf,
@@ -347,6 +338,6 @@ pub fn main(init: std.process.Init) !void {
         .poweroff_waited = &poweroff_waited,
         .art_worker = &art_worker.art_worker,
         .perf_log_enabled = perf_log_enabled,
-    }, &input_runtime, &launch_runtime, &art_schedule);
-    try frame_loop.run();
+    }, &input, &launch, &art);
+    try loop.run();
 }

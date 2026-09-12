@@ -1070,6 +1070,7 @@ pub fn build(b: *std.Build) void {
     const run_input_map_tests = b.addRunArtifact(input_map_tests);
     const input_map_tests_step = b.step("input-map-tests", "Run button layout mapping tests");
     input_map_tests_step.dependOn(&run_input_map_tests.step);
+    test_step.dependOn(&run_input_map_tests.step);
 
     host_osd_mod.addImport("input_map", host_input_map_mod);
     osd_tests.root_module.addImport("input_map", host_input_map_mod);
