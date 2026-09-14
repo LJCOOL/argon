@@ -41,7 +41,7 @@ pub fn statFile(file: std.Io.File) !Stat {
 /// Inspects every component, rejecting symlinks and non-directory intermediates.
 pub fn pathKind(io: std.Io, dir: std.Io.Dir, path: []const u8) !?std.Io.File.Kind {
     _ = io;
-    if (path.len == 0) return error.BadPathName;
+    try validateRelativePath(path);
     var start: usize = 0;
     while (true) {
         var end = start;
@@ -60,7 +60,7 @@ pub fn pathKind(io: std.Io, dir: std.Io.Dir, path: []const u8) !?std.Io.File.Kin
 
 /// Creates missing directory components while rejecting unsafe existing paths.
 pub fn createDirPath(io: std.Io, dir: std.Io.Dir, path: []const u8) !void {
-    if (path.len == 0) return error.BadPathName;
+    try validateRelativePath(path);
     var start: usize = 0;
     while (true) {
         var end = start;
@@ -120,6 +120,16 @@ fn pathZ(buffer: []u8, path: []const u8) ![*:0]const u8 {
     @memcpy(buffer[0..path.len], path);
     buffer[path.len] = 0;
     return @ptrCast(buffer.ptr);
+}
+
+fn validateRelativePath(path: []const u8) !void {
+    if (path.len == 0 or path[0] == '/') return error.BadPathName;
+    var components = std.mem.splitScalar(u8, path, '/');
+    while (components.next()) |component| {
+        if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) {
+            return error.BadPathName;
+        }
+    }
 }
 
 fn convertStat(stat: ShimStat) !Stat {
@@ -186,6 +196,16 @@ test "pathKind rejects symlinked components" {
     try std.testing.expectError(error.UnsafePath, pathKind(std.testing.io, tmp.dir, "alias/child"));
 }
 
+test "pathKind rejects absolute, empty, dot, and traversal components" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try std.testing.expectError(error.BadPathName, pathKind(std.testing.io, tmp.dir, "/absolute"));
+    try std.testing.expectError(error.BadPathName, pathKind(std.testing.io, tmp.dir, "repeated//component"));
+    try std.testing.expectError(error.BadPathName, pathKind(std.testing.io, tmp.dir, "dot/./component"));
+    try std.testing.expectError(error.BadPathName, pathKind(std.testing.io, tmp.dir, "traversal/../component"));
+}
+
 test "createDirPath creates missing parents and accepts existing directories" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -193,6 +213,16 @@ test "createDirPath creates missing parents and accepts existing directories" {
     try createDirPath(std.testing.io, tmp.dir, "one/two/three");
     try createDirPath(std.testing.io, tmp.dir, "one/two");
     try std.testing.expectEqual(std.Io.File.Kind.directory, (try pathKind(std.testing.io, tmp.dir, "one/two/three")).?);
+}
+
+test "createDirPath rejects absolute, empty, dot, and traversal components" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try std.testing.expectError(error.BadPathName, createDirPath(std.testing.io, tmp.dir, "/absolute"));
+    try std.testing.expectError(error.BadPathName, createDirPath(std.testing.io, tmp.dir, "repeated//component"));
+    try std.testing.expectError(error.BadPathName, createDirPath(std.testing.io, tmp.dir, "dot/./component"));
+    try std.testing.expectError(error.BadPathName, createDirPath(std.testing.io, tmp.dir, "traversal/../component"));
 }
 
 test "copyFile replaces destination while preserving contents and permissions" {
