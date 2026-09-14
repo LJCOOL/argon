@@ -16,3 +16,7 @@ vendor/cores/**/*.o
 vendor/cores/**/*.so
 vendor/cores/**/*.a
 vendor/cores/**/*.d
+
+# DSperate adapter build artifacts
+src/runner/dsperate/build/
+src/runner/dsperate/dsperate_libretro.so
