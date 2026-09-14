@@ -31,6 +31,8 @@ pub const FramebufferState = struct {
     db_var_info: fb_mod.FbVarScreenInfo = undefined,
     /// Stores framebuffer row stride in bytes.
     fb_line_length: u32 = 0,
+    /// Stores the physical framebuffer base address.
+    fb_phys_addr: u64 = 0,
     /// Reports whether page blitting is active.
     db_enabled: bool = false,
     /// Owns asynchronous page submission state.
@@ -53,6 +55,8 @@ pub const FramebufferState = struct {
     mmap_page_stride: usize = 0,
     /// Tracks initialized mapped pages.
     mmap_pages_inited: [NUM_PAGES]bool = .{false} ** NUM_PAGES,
+    /// Tracks pages cleared for hardware-only composition.
+    hardware_pages_ready: [NUM_PAGES]bool = .{false} ** NUM_PAGES,
     /// Owns decoded opaque overlay runs.
     overlay_spans: ?[]OverlaySpan = null,
     /// Owns decoded packed BGRA overlay pixels, ordered by span.
@@ -169,12 +173,14 @@ test "reset clears selected display effect and raw snapshot metadata" {
     const old_raw_core_h = osd_state.raw_core_h;
     const old_raw_core_format = osd_state.raw_core_format;
     const old_raw_core_pitch = osd_state.raw_core_pitch;
+    const old_hardware_pages_ready = framebuffer.hardware_pages_ready;
     defer {
         effect.active = old_active;
         osd_state.raw_core_w = old_raw_core_w;
         osd_state.raw_core_h = old_raw_core_h;
         osd_state.raw_core_format = old_raw_core_format;
         osd_state.raw_core_pitch = old_raw_core_pitch;
+        framebuffer.hardware_pages_ready = old_hardware_pages_ready;
     }
 
     effect.active = .scanlines;
@@ -182,6 +188,7 @@ test "reset clears selected display effect and raw snapshot metadata" {
     osd_state.raw_core_h = 240;
     osd_state.raw_core_format = .rgb565;
     osd_state.raw_core_pitch = 640;
+    framebuffer.hardware_pages_ready = .{true} ** NUM_PAGES;
 
     resetState();
 
@@ -190,6 +197,7 @@ test "reset clears selected display effect and raw snapshot metadata" {
     try std.testing.expectEqual(@as(u32, 0), osd_state.raw_core_h);
     try std.testing.expectEqual(RawCoreFormat.xrgb8888, osd_state.raw_core_format);
     try std.testing.expectEqual(@as(usize, 0), osd_state.raw_core_pitch);
+    try std.testing.expectEqual(.{false} ** NUM_PAGES, framebuffer.hardware_pages_ready);
 }
 
 /// Resets scale, OSD, and screenshot state.
@@ -208,4 +216,5 @@ pub fn resetState() void {
     osd_state.raw_core_format = .xrgb8888;
     osd_state.raw_core_pitch = 0;
     framebuffer.screenshot_buf_valid = false;
+    framebuffer.hardware_pages_ready = .{false} ** NUM_PAGES;
 }

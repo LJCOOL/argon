@@ -75,10 +75,60 @@ pub const FbVarScreenInfo = extern struct {
     reserved: [4]u32,
 };
 
+/// Mirrors Linux fixed-screen framebuffer information.
+pub const FbFixScreenInfo = extern struct {
+    /// Gives the framebuffer identifier.
+    id: [16]u8,
+    /// Gives the physical framebuffer base address.
+    smem_start: usize,
+    /// Gives the framebuffer memory length.
+    smem_len: u32,
+    /// Gives the framebuffer memory type.
+    _type: u32,
+    /// Gives auxiliary type data.
+    type_aux: u32,
+    /// Gives the framebuffer visual mode.
+    visual: u32,
+    /// Gives the horizontal pan step.
+    xpanstep: u16,
+    /// Gives the vertical pan step.
+    ypanstep: u16,
+    /// Gives the vertical wrap step.
+    ywrapstep: u16,
+    /// Aligns the following kernel word.
+    _pad: [2]u8,
+    /// Gives the framebuffer row stride.
+    line_length: u32,
+    /// Gives the memory-mapped I/O base address.
+    mmio_start: usize,
+    /// Gives the memory-mapped I/O length.
+    mmio_len: u32,
+    /// Gives framebuffer acceleration flags.
+    accel: u32,
+    /// Gives framebuffer capability flags.
+    capabilities: u16,
+    /// Preserves reserved kernel fields.
+    reserved: [2]u16,
+};
+
+comptime {
+    if (@sizeOf(usize) == 4) {
+        std.debug.assert(@offsetOf(FbFixScreenInfo, "smem_start") == 16);
+        std.debug.assert(@offsetOf(FbFixScreenInfo, "line_length") == 44);
+        std.debug.assert(@sizeOf(FbFixScreenInfo) == 68);
+    } else {
+        std.debug.assert(@offsetOf(FbFixScreenInfo, "smem_start") == 16);
+        std.debug.assert(@offsetOf(FbFixScreenInfo, "line_length") == 48);
+        std.debug.assert(@sizeOf(FbFixScreenInfo) == 80);
+    }
+}
+
 /// Requests current variable-screen information.
 pub const FBIOGET_VSCREENINFO: u32 = 0x4600;
 /// Applies variable-screen information.
 pub const FBIOPUT_VSCREENINFO: u32 = 0x4601;
+/// Requests fixed-screen framebuffer information.
+pub const FBIOGET_FSCREENINFO: u32 = 0x4602;
 /// Selects the displayed framebuffer page.
 pub const FBIOPAN_DISPLAY: u32 = 0x4606;
 
@@ -115,13 +165,181 @@ pub fn panToPage(fd: i32, info: *FbVarScreenInfo, page: u1) void {
     _ = linux.ioctl(fd, FBIOPAN_DISPLAY, @intFromPtr(info));
 }
 
-/// Describes one source copy.
+/// Submits one frame to a selected physical framebuffer page.
+pub const GfxSubmitFn = *const fn (
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+) callconv(.c) i32;
+
+/// Disables a failed optional hardware presenter.
+pub const GfxErrorFn = *const fn () callconv(.c) void;
+
+/// Releases resources owned by a completed or discarded hardware job.
+pub const GfxCompleteFn = *const fn () callconv(.c) void;
+
+/// Describes one software or hardware frame submission.
 pub const BlitJob = struct {
     /// Points to caller-owned source bytes.
     ptr: [*]const u8,
     /// Gives bytes to copy.
     len: usize,
+    /// Optionally submits the frame through a hardware blitter.
+    gfx_submit_to_addr: ?GfxSubmitFn = null,
+    /// Gives the destination physical framebuffer address.
+    gfx_dst_padd: u64 = 0,
+    /// Gives the staged source width.
+    gfx_src_w: u32 = 0,
+    /// Gives the staged source height.
+    gfx_src_h: u32 = 0,
+    /// Gives the staged source stride in bytes.
+    gfx_src_stride: u32 = 0,
+    /// Gives the destination rectangle’s left edge.
+    gfx_dst_x: u32 = 0,
+    /// Gives the destination rectangle’s top edge.
+    gfx_dst_y: u32 = 0,
+    /// Gives the destination rectangle’s width.
+    gfx_dst_w: u32 = 0,
+    /// Gives the destination rectangle’s height.
+    gfx_dst_h: u32 = 0,
+    /// Receives hardware submission failures.
+    gfx_on_error: ?GfxErrorFn = null,
+    /// Releases hardware resources after completion or replacement.
+    gfx_on_complete: ?GfxCompleteFn = null,
 };
+
+test "BlitJob defaults to the software copy path" {
+    const source = [_]u8{0};
+    const job = BlitJob{ .ptr = &source, .len = source.len };
+
+    try std.testing.expect(job.gfx_submit_to_addr == null);
+    try std.testing.expectEqual(@as(u64, 0), job.gfx_dst_padd);
+    try std.testing.expect(job.gfx_on_error == null);
+    try std.testing.expect(job.gfx_on_complete == null);
+}
+
+var test_gfx_submit_calls: u32 = 0;
+var test_gfx_complete_calls: u32 = 0;
+var test_gfx_error_calls: u32 = 0;
+
+fn testGfxSubmit(
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+) callconv(.c) i32 {
+    _ = dst_padd;
+    _ = src_w;
+    _ = src_h;
+    _ = src_stride_bytes;
+    _ = dst_x;
+    _ = dst_y;
+    _ = dst_w;
+    _ = dst_h;
+    test_gfx_submit_calls += 1;
+    return 0;
+}
+
+fn testGfxComplete() callconv(.c) void {
+    test_gfx_complete_calls += 1;
+}
+
+fn testGfxSubmitFailure(
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+) callconv(.c) i32 {
+    _ = dst_padd;
+    _ = src_w;
+    _ = src_h;
+    _ = src_stride_bytes;
+    _ = dst_x;
+    _ = dst_y;
+    _ = dst_w;
+    _ = dst_h;
+    return -1;
+}
+
+fn testGfxError() callconv(.c) void {
+    test_gfx_error_calls += 1;
+}
+
+test "BlitThread pans after a successful hardware submission" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var mapped = [_]u8{0xaa} ** source.len;
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+        .mmap_ptr = mapped[0..].ptr,
+        .mmap_page_stride = mapped.len,
+    };
+    test_gfx_submit_calls = 0;
+    test_gfx_complete_calls = 0;
+    defer {
+        test_gfx_submit_calls = 0;
+        test_gfx_complete_calls = 0;
+    }
+
+    worker.executeJob(.{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_to_addr = testGfxSubmit,
+        .gfx_on_complete = testGfxComplete,
+    }, 0);
+
+    try std.testing.expectEqual(@as(u32, 1), test_gfx_submit_calls);
+    try std.testing.expectEqual(@as(u32, 1), test_gfx_complete_calls);
+    try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
+}
+
+test "BlitThread does not pan an unrendered fallback after hardware failure" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var mapped = [_]u8{0xaa} ** source.len;
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+        .mmap_ptr = mapped[0..].ptr,
+        .mmap_page_stride = mapped.len,
+    };
+    test_gfx_error_calls = 0;
+    test_gfx_complete_calls = 0;
+    defer {
+        test_gfx_error_calls = 0;
+        test_gfx_complete_calls = 0;
+    }
+
+    worker.executeJob(.{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_to_addr = testGfxSubmitFailure,
+        .gfx_on_error = testGfxError,
+        .gfx_on_complete = testGfxComplete,
+    }, 0);
+
+    try std.testing.expectEqual(@as(u32, 1), test_gfx_error_calls);
+    try std.testing.expectEqual(@as(u32, 1), test_gfx_complete_calls);
+    try std.testing.expectEqual(@as(u32, 0), worker.pan_count);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
+}
 
 /// Coordinates asynchronous framebuffer blits.
 pub const BlitThread = struct {
@@ -164,7 +382,8 @@ pub const BlitThread = struct {
 
     fn nowNs() u64 {
         var ts: linux.timespec = undefined;
-        _ = linux.clock_gettime(.MONOTONIC, &ts);
+        const result = linux.clock_gettime(.MONOTONIC, &ts);
+        if (@as(isize, @bitCast(result)) < 0 or ts.sec < 0 or ts.nsec < 0) return 0;
         return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
     }
 
@@ -181,8 +400,35 @@ pub const BlitThread = struct {
     }
 
     fn executeJob(self: *BlitThread, job: BlitJob, page: u32) void {
-        if (self.mmap_ptr == null) return;
         const t0 = nowNs();
+
+        if (job.gfx_submit_to_addr) |gfx_submit| {
+            const rc = gfx_submit(
+                job.gfx_dst_padd,
+                job.gfx_src_w,
+                job.gfx_src_h,
+                job.gfx_src_stride,
+                job.gfx_dst_x,
+                job.gfx_dst_y,
+                job.gfx_dst_w,
+                job.gfx_dst_h,
+            );
+            if (rc == 0) {
+                self.panToPageIndex(page);
+                self.pan_ns_total += nowNs() - t0;
+                self.pan_count += 1;
+                if (job.gfx_on_complete) |on_complete| on_complete();
+                return;
+            }
+            if (job.gfx_on_error) |on_error| on_error();
+            if (job.gfx_on_complete) |on_complete| on_complete();
+            return;
+        }
+
+        if (self.mmap_ptr == null) {
+            if (job.gfx_on_complete) |on_complete| on_complete();
+            return;
+        }
 
         const mmap_base = self.mmap_ptr.?;
         const stride = self.mmap_page_stride;
@@ -193,27 +439,25 @@ pub const BlitThread = struct {
         self.panToPageIndex(page);
         self.pan_ns_total += nowNs() - t0;
         self.pan_count += 1;
+        if (job.gfx_on_complete) |on_complete| on_complete();
     }
 
     fn loop(self: *BlitThread) void {
         pinThreadToCpu(self.cpu_pin);
-        while (self.running.load(.acquire)) {
-            const page = self.pending_page.swap(-1, .acquire);
-            if (page >= 0) {
-                self.executeJob(self.jobs[@intCast(page)], @intCast(page));
-                continue;
-            }
-
+        while (true) {
             self.mutex.lockUncancelable(self.io);
-            const page2 = self.pending_page.swap(-1, .acquire);
-            if (page2 >= 0) {
-                self.mutex.unlock(self.io);
-                self.executeJob(self.jobs[@intCast(page2)], @intCast(page2));
-            } else if (self.running.load(.acquire)) {
+            while (self.pending_page.load(.acquire) < 0 and self.running.load(.acquire)) {
                 self.cond.waitUncancelable(self.io, &self.mutex);
+            }
+            const page = self.pending_page.swap(-1, .acq_rel);
+            const keep_running = self.running.load(.acquire);
+            if (page >= 0) {
+                const job = self.jobs[@intCast(page)];
                 self.mutex.unlock(self.io);
+                self.executeJob(job, @intCast(page));
             } else {
                 self.mutex.unlock(self.io);
+                if (!keep_running) break;
             }
         }
     }
@@ -237,11 +481,15 @@ pub const BlitThread = struct {
 
     /// Queues a page copy asynchronously.
     pub fn submit(self: *BlitThread, page: u32, job: BlitJob) void {
-        self.jobs[page] = job;
         self.mutex.lockUncancelable(self.io);
+        const old_page = self.pending_page.load(.acquire);
+        var old_complete: ?GfxCompleteFn = null;
+        if (old_page >= 0) old_complete = self.jobs[@intCast(old_page)].gfx_on_complete;
+        self.jobs[page] = job;
         self.pending_page.store(@intCast(page), .release);
         self.mutex.unlock(self.io);
 
+        if (old_complete) |on_complete| on_complete();
         self.cond.signal(self.io);
     }
 

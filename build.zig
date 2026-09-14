@@ -765,6 +765,20 @@ pub fn build(b: *std.Build) void {
     const video_tests_step = b.step("video-tests", "Run runner video host tests");
     video_tests_step.dependOn(&run_video_tests.step);
 
+    const mi_gfx_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/mi_gfx_test.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    const run_mi_gfx_tests = b.addRunArtifact(mi_gfx_tests);
+    run_mi_gfx_tests.step.name = "run mi_gfx_tests";
+    test_step.dependOn(&run_mi_gfx_tests.step);
+    const mi_gfx_tests_step = b.step("mi-gfx-tests", "Run MI_GFX ABI contract tests");
+    mi_gfx_tests_step.dependOn(&run_mi_gfx_tests.step);
+
     host_settings_mod.addImport("osd", host_osd_mod);
     host_settings_mod.addImport("display_effect", host_display_effect_mod);
 

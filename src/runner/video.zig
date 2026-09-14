@@ -14,6 +14,7 @@ const osd = @import("osd");
 const blur = @import("blur");
 const atlas = @import("atlas");
 const ff = @import("ff.zig");
+const mi_gfx = @import("mi_gfx.zig");
 const video_state = @import("video_state.zig");
 const display_effect = @import("display_effect");
 const scale_mod = @import("scale.zig");
@@ -25,6 +26,8 @@ const framebuffer = &video_state.framebuffer;
 const scale_state = &video_state.scale;
 const osd_state = &video_state.osd_state;
 const OverlaySpan = video_state.OverlaySpan;
+
+var mi_gfx_active = std.atomic.Value(bool).init(false);
 
 /// Requests skipping the next video frame.
 pub var skip_frame: bool = false;
@@ -192,6 +195,73 @@ fn copyRawCoreFrame(
     }
 }
 
+fn fillMiGfxStaging(
+    destination: [*]u16,
+    destination_stride_u16: u32,
+    source: [*]const u16,
+    source_stride_u16: usize,
+    draw_w: u32,
+    safe_w: u32,
+    safe_h: u32,
+    col_lut: []const u32,
+    row_lut: []const u32,
+) void {
+    if (safe_w == 0 or safe_h == 0 or safe_w > draw_w) return;
+    std.debug.assert(draw_w <= col_lut.len);
+    std.debug.assert(safe_h <= row_lut.len);
+
+    var destination_row: u32 = 0;
+    while (destination_row < safe_h) : (destination_row += 1) {
+        const source_row = row_lut[safe_h - 1 - destination_row];
+        var destination_col: u32 = 0;
+        while (destination_col < safe_w) : (destination_col += 1) {
+            const source_col = col_lut[draw_w - 1 - destination_col];
+            destination[@as(usize, destination_row) * destination_stride_u16 + destination_col] = source[@as(usize, source_row) * source_stride_u16 + source_col];
+        }
+    }
+}
+
+const MiGfxFrameInfo = struct {
+    hardware_available: bool,
+    present_ready: bool,
+    pixel_format: u32,
+    scale_ready: bool,
+    draw_w: u32,
+    draw_h: u32,
+    safe_w: u32,
+    safe_h: u32,
+    overlay_active: bool,
+    effect_active: bool,
+    osd_active: bool,
+    osd_cleanup_pending: bool,
+    fast_forward_active: bool,
+};
+
+fn miGfxFrameEligible(info: MiGfxFrameInfo) bool {
+    return info.hardware_available and info.present_ready and
+        info.pixel_format == libretro.RETRO_PIXEL_FORMAT_RGB565 and
+        info.scale_ready and info.draw_w > 0 and info.draw_h > 0 and
+        info.draw_w <= device.config.screen_width and info.draw_h <= device.config.screen_height and
+        info.safe_w > 0 and info.safe_h > 0 and info.safe_w <= info.draw_w and
+        info.safe_h <= info.draw_h and !info.overlay_active and
+        !info.effect_active and !info.osd_active and
+        !info.osd_cleanup_pending and !info.fast_forward_active;
+}
+
+fn disableMiGfx() callconv(.c) void {
+    mi_gfx_active.store(false, .release);
+    argonrun_log.warn("video: MI_GFX present failed; using software fallback");
+}
+
+fn miGfxPageAddress(page: u32) u64 {
+    return mi_gfx.pagePhysicalAddress(
+        framebuffer.fb_phys_addr,
+        page,
+        framebuffer.db_var_info.yres,
+        framebuffer.fb_line_length,
+    );
+}
+
 test "copyRawCoreFrame packs active rows without source padding" {
     const source = [_]u8{
         0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0xee, 0xef,
@@ -218,6 +288,76 @@ test "copyRawCoreFrame leaves the destination unchanged for empty dimensions" {
     copyRawCoreFrame(destination[0..], source[0..], 4, 1, 0, 4);
 
     try std.testing.expectEqualSlices(u8, &expected, &destination);
+}
+
+test "MI_GFX staging reverses source axes into a padded RGB565 surface" {
+    const source = [_]u16{
+        10, 11, 12, 13,
+        20, 21, 22, 23,
+    };
+    var staging = [_]u16{0xffff} ** 16;
+    const col_lut = [_]u32{ 0, 1, 2, 3 };
+    const row_lut = [_]u32{ 0, 1 };
+
+    fillMiGfxStaging(
+        staging[0..].ptr,
+        8,
+        &source,
+        4,
+        4,
+        4,
+        2,
+        &col_lut,
+        &row_lut,
+    );
+
+    try std.testing.expectEqualSlices(u16, &[_]u16{ 23, 22, 21, 20, 0xffff, 0xffff, 0xffff, 0xffff }, staging[0..8]);
+    try std.testing.expectEqualSlices(u16, &[_]u16{ 13, 12, 11, 10, 0xffff, 0xffff, 0xffff, 0xffff }, staging[8..16]);
+}
+
+test "MI_GFX eligibility excludes frames needing software composition" {
+    const eligible = MiGfxFrameInfo{
+        .hardware_available = true,
+        .present_ready = true,
+        .pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565,
+        .scale_ready = true,
+        .draw_w = 640,
+        .draw_h = 480,
+        .safe_w = 640,
+        .safe_h = 480,
+        .overlay_active = false,
+        .effect_active = false,
+        .osd_active = false,
+        .osd_cleanup_pending = false,
+        .fast_forward_active = false,
+    };
+
+    try std.testing.expect(miGfxFrameEligible(eligible));
+
+    var composited = eligible;
+    composited.osd_active = true;
+    try std.testing.expect(!miGfxFrameEligible(composited));
+}
+
+test "MI_GFX staging reverses around the fitted width when clipped" {
+    const source = [_]u16{ 10, 11, 12, 13, 14, 15 };
+    var staging = [_]u16{0xffff} ** 4;
+    const col_lut = [_]u32{ 0, 1, 2, 3, 4, 5 };
+    const row_lut = [_]u32{0};
+
+    fillMiGfxStaging(
+        staging[0..].ptr,
+        4,
+        &source,
+        6,
+        6,
+        4,
+        1,
+        &col_lut,
+        &row_lut,
+    );
+
+    try std.testing.expectEqualSlices(u16, &[_]u16{ 15, 14, 13, 12 }, staging[0..]);
 }
 
 test "preprocessOverlay packs opaque runs in reversed staging order and preserves transparent holes" {
@@ -332,37 +472,47 @@ fn presentFrame() void {
 }
 
 fn refreshFbLineLength() void {
-    const FbFixScreenInfo = extern struct {
-        id: [16]u8,
-        smem_start: u32,
-        smem_len: u32,
-        _type: u32,
-        type_aux: u32,
-        visual: u32,
-        xpanstep: u16,
-        ypanstep: u16,
-        ywrapstep: u16,
-        _pad: [2]u8,
-        line_length: u32,
-        mmio_start: u32,
-        mmio_len: u32,
-        accel: u32,
-        capabilities: u16,
-        reserved: [2]u16,
-    };
-    const FBIOGET_FSCREENINFO: u32 = 0x4602;
-    var finfo: FbFixScreenInfo = undefined;
-    const r_fix = linux.ioctl(framebuffer.fb_fd, FBIOGET_FSCREENINFO, @intFromPtr(&finfo));
-    framebuffer.fb_line_length = if (@as(isize, @bitCast(r_fix)) >= 0)
-        finfo.line_length
-    else
-        device.config.screen_width * device.config.bytes_per_pixel;
+    var finfo: fb_mod.FbFixScreenInfo = undefined;
+    const r_fix = linux.ioctl(framebuffer.fb_fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&finfo));
+    if (@as(isize, @bitCast(r_fix)) >= 0) {
+        framebuffer.fb_line_length = finfo.line_length;
+        framebuffer.fb_phys_addr = @intCast(finfo.smem_start);
+    } else {
+        framebuffer.fb_line_length = device.config.screen_width * device.config.bytes_per_pixel;
+        framebuffer.fb_phys_addr = 0;
+    }
+}
+
+fn initMiGfx() void {
+    mi_gfx.setLogger(argonrun_log.info);
+    if (std.c.getenv("ARGON_MI_GFX")) |value| {
+        if (std.mem.eql(u8, std.mem.span(value), "0")) {
+            argonrun_log.info("video: MI_GFX disabled by ARGON_MI_GFX=0");
+            return;
+        }
+    }
+    if (!framebuffer.db_enabled or framebuffer.mmap_ptr == null) return;
+    if (framebuffer.active_pages < 2 or framebuffer.fb_phys_addr == 0) return;
+    if (framebuffer.db_var_info.yres != device.config.screen_height) return;
+    if (framebuffer.fb_line_length != device.config.screen_width * device.config.bytes_per_pixel) {
+        argonrun_log.info("video: framebuffer stride mismatch; MI_GFX disabled");
+        return;
+    }
+    if (framebuffer.db_var_info.yres_virtual < framebuffer.db_var_info.yres * framebuffer.active_pages) return;
+    if (!mi_gfx.loadLibs() or !mi_gfx.initMma()) return;
+
+    mi_gfx_active.store(true, .release);
+    argonrun_log.info("video: MI_GFX present active");
 }
 
 /// Opens framebuffer resources and loads overlays.
 pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u8) !void {
     framebuffer.g_io = io;
     framebuffer.g_allocator = allocator;
+    framebuffer.fb_phys_addr = 0;
+    framebuffer.mmap_pages_inited = .{false} ** video_state.NUM_PAGES;
+    framebuffer.hardware_pages_ready = .{false} ** video_state.NUM_PAGES;
+    mi_gfx_active.store(false, .release);
     blit_stage_timing_enabled = if (std.c.getenv("ARGON_BLIT_PROFILE")) |value| std.mem.len(value) > 0 else false;
 
     if (std.c.getenv("ARGON_PAGES")) |pages_env_z| {
@@ -438,6 +588,7 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
         }
     }
     framebuffer.db_page = 0;
+    initMiGfx();
 
     const path = overlay_path orelse return;
     var w: c_int = 0;
@@ -476,6 +627,7 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
 /// Replaces decoded overlay pixels from path.
 pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
     releaseOverlay(allocator);
+    framebuffer.hardware_pages_ready = .{false} ** video_state.NUM_PAGES;
 
     if (path.len == 0) return;
 
@@ -522,12 +674,17 @@ pub fn releaseMmaBuffers() void {
         framebuffer.blit_thread.stop();
         framebuffer.db_enabled = false;
     }
+    mi_gfx_active.store(false, .release);
+    mi_gfx.deinitMma();
+    mi_gfx.closeDev();
     if (framebuffer.mmap_ptr) |p| {
         _ = linux.munmap(p, framebuffer.mmap_size);
         framebuffer.mmap_ptr = null;
         framebuffer.mmap_size = 0;
         framebuffer.mmap_page_stride = 0;
     }
+    framebuffer.fb_phys_addr = 0;
+    framebuffer.hardware_pages_ready = .{false} ** video_state.NUM_PAGES;
 }
 
 /// Releases framebuffer, overlay, and mapping resources.
@@ -805,9 +962,10 @@ pub fn computeIntegerRect(src_w: u32, src_h: u32) struct { draw_w: u32, draw_h: 
     return scale_mod.computeIntegerRect(src_w, src_h);
 }
 
-/// Updates scaling geometry from core metadata.
+/// Updates scaling geometry and invalidates hardware pages.
 pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, geo: libretro.c.retro_game_geometry) void {
     scale_mod.setScaleParams(scale_mode, aspect_override, geo);
+    framebuffer.hardware_pages_ready = .{false} ** video_state.NUM_PAGES;
 }
 
 /// Selects the display effect used by subsequent video frames.
@@ -865,6 +1023,25 @@ pub fn videoRefreshCallback(
     osd_state.raw_core_h = @min(@as(u32, @intCast(height)), device.config.screen_height);
 
     const fmt = libretro.env_state.pixel_format;
+    var use_mi_gfx = miGfxFrameEligible(.{
+        .hardware_available = mi_gfx_active.load(.acquire),
+        .present_ready = framebuffer.mmap_ptr != null and framebuffer.db_enabled and
+            framebuffer.active_pages >= 2 and framebuffer.fb_phys_addr != 0 and
+            framebuffer.fb_line_length == device.config.screen_width * device.config.bytes_per_pixel and
+            framebuffer.db_var_info.yres == device.config.screen_height,
+        .pixel_format = fmt,
+        .scale_ready = scale_state.scale_ready,
+        .draw_w = draw_w,
+        .draw_h = draw_h,
+        .safe_w = safe_w,
+        .safe_h = safe_h,
+        .overlay_active = framebuffer.overlay_spans != null or framebuffer.overlay_pixels != null,
+        .effect_active = video_state.effect.active != .off,
+        .osd_active = osd.active_osd != .none,
+        .osd_cleanup_pending = osd_state.osd_clear_frames != 0,
+        .fast_forward_active = ff.ff_active,
+    });
+    var mi_gfx_stride_bytes: u32 = 0;
 
     if (fmt == libretro.RETRO_PIXEL_FORMAT_XRGB8888) {
         const src_ptr: [*]const u8 = @ptrCast(data.?);
@@ -959,7 +1136,34 @@ pub fn videoRefreshCallback(
                 scale_ns_total += nowNs() -| scale_start_ns;
                 scale_frames += 1;
             }
-            if (scale_state.scale_ready) {
+            if (use_mi_gfx) {
+                if (pitch % 2 != 0 or stride_u16 < @as(usize, w)) {
+                    use_mi_gfx = false;
+                } else if (mi_gfx.stagingStrideBytes(safe_w)) |stride_bytes| {
+                    mi_gfx.acquireStaging();
+                    if (mi_gfx.stagingPtr()) |staging| {
+                        const staging_u16: [*]u16 = @ptrCast(@alignCast(staging));
+                        fillMiGfxStaging(
+                            staging_u16,
+                            stride_bytes / 2,
+                            src_ptr16,
+                            stride_u16,
+                            draw_w,
+                            safe_w,
+                            safe_h,
+                            scale_state.col_lut[0..],
+                            scale_state.row_lut[0..],
+                        );
+                        mi_gfx_stride_bytes = stride_bytes;
+                    } else {
+                        mi_gfx.releaseStaging();
+                        use_mi_gfx = false;
+                    }
+                } else {
+                    use_mi_gfx = false;
+                }
+            }
+            if (!use_mi_gfx and scale_state.scale_ready) {
                 scale_state.dst_col0_cache = device.config.screen_width - x_offset - safe_w;
 
                 const neon_dst: [*]u32 = @ptrCast(@alignCast(&framebuffer.pixel_bufs[back]));
@@ -977,7 +1181,7 @@ pub fn videoRefreshCallback(
                     y_offset,
                     @intFromEnum(video_state.effect.active),
                 );
-            } else {
+            } else if (!use_mi_gfx) {
                 const scalar_dst: [*]u8 = &framebuffer.pixel_bufs[back];
                 var row: u32 = safe_h;
                 while (row > 0) {
@@ -998,6 +1202,36 @@ pub fn videoRefreshCallback(
                 }
             }
         }
+    }
+
+    if (use_mi_gfx) {
+        const mapped = framebuffer.mmap_ptr.?;
+        if (!framebuffer.hardware_pages_ready[back]) {
+            @memset((mapped + back * framebuffer.mmap_page_stride)[0..buf_size], 0x00);
+            framebuffer.mmap_pages_inited[back] = true;
+            framebuffer.hardware_pages_ready[back] = true;
+        }
+
+        const submission_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
+        std.debug.assert(mi_gfx_stride_bytes != 0);
+        framebuffer.blit_thread.submit(back, .{
+            .ptr = &framebuffer.pixel_bufs[back],
+            .len = buf_size,
+            .gfx_submit_to_addr = mi_gfx.submitBlitToAddr,
+            .gfx_dst_padd = miGfxPageAddress(back),
+            .gfx_src_w = safe_w,
+            .gfx_src_h = safe_h,
+            .gfx_src_stride = mi_gfx_stride_bytes,
+            .gfx_dst_x = device.config.screen_width - x_offset - safe_w,
+            .gfx_dst_y = device.config.screen_height - y_offset - safe_h,
+            .gfx_dst_w = safe_w,
+            .gfx_dst_h = safe_h,
+            .gfx_on_error = disableMiGfx,
+            .gfx_on_complete = mi_gfx.releaseStaging,
+        });
+        framebuffer.db_page = back;
+        if (submission_start_ns) |start| submission_ns_total += nowNs() -| start;
+        return;
     }
 
     const viewport_clear_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
@@ -1026,6 +1260,7 @@ pub fn videoRefreshCallback(
     if (osd_start_ns) |start| osd_ns_total += nowNs() -| start;
 
     const submission_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
+    framebuffer.hardware_pages_ready[back] = false;
     if (framebuffer.mmap_ptr != null and framebuffer.db_enabled) {
         asm volatile ("dsb sy" ::: .{ .memory = true });
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
@@ -1408,6 +1643,7 @@ pub fn compositeAndSubmitSettingsFrame() void {
         compositeCardTileBgra(composite_buf, &osd.ff_badge_tile, osd.FF_BADGE_W, osd.BADGE_H, FF_BADGE_X, FF_BADGE_Y);
     }
 
+    framebuffer.hardware_pages_ready[back] = false;
     if (framebuffer.mmap_ptr != null and framebuffer.db_enabled) {
         asm volatile ("dsb sy" ::: .{ .memory = true });
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
