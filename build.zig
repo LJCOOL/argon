@@ -2509,6 +2509,14 @@ pub fn build(b: *std.Build) void {
         },
     };
 
+    const clean_step = b.step("clean", "Restore core sources changed by builds");
+    const clean_cmd = b.addSystemCommand(&.{ "sh", "tools/clean_build.sh" });
+    clean_step.dependOn(&clean_cmd.step);
+
+    const clean_tests_step = b.step("clean-tests", "Test build cleanup");
+    const clean_tests_cmd = b.addSystemCommand(&.{ "sh", "tools/clean_build_test.sh" });
+    clean_tests_step.dependOn(&clean_tests_cmd.step);
+
     inline for (core_configs) |core| {
         const shell_cmd = comptime blk: {
             var cmd: []const u8 = "";

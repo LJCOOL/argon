@@ -1,0 +1,87 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/argon-clean-test.XXXXXX")
+root_sentinel="$root/vendor/cores/dsperate/argon-clean-test-unrelated.$$"
+cleanup() {
+    rm -f "$root_sentinel"
+    rm -rf "$tmp_root"
+}
+trap cleanup EXIT HUP INT TERM
+
+make_fixture_repo() {
+    fixture_repo=$1
+    mkdir -p "$fixture_repo"
+    git init -q "$fixture_repo"
+    git -C "$fixture_repo" config user.name "Argon clean test"
+    git -C "$fixture_repo" config user.email "argon-clean-test@example.invalid"
+}
+
+copy_head_file() {
+    source_repo=$1
+    source_path=$2
+    fixture_repo=$3
+    fixture_path=$4
+    mkdir -p "$(dirname "$fixture_repo/$fixture_path")"
+    git -C "$source_repo" show "HEAD:$source_path" > "$fixture_repo/$fixture_path"
+}
+
+source_supafaust="$root/vendor/cores/beetle_supafaust"
+source_dsperate="$root/vendor/cores/dsperate"
+fixture_supafaust="$tmp_root/vendor/cores/beetle_supafaust"
+fixture_dsperate="$tmp_root/vendor/cores/dsperate"
+
+mkdir -p "$tmp_root/vendor/patches/supafaust" "$tmp_root/vendor/patches/dsperate"
+cp "$root/vendor/patches/supafaust/0001-drop-lto-flags.patch" "$tmp_root/vendor/patches/supafaust/"
+cp "$root/vendor/patches/supafaust/0002-honor-renderer-option.patch" "$tmp_root/vendor/patches/supafaust/"
+cp "$root/vendor/patches/dsperate/0001-zig-clang-compat.patch" "$tmp_root/vendor/patches/dsperate/"
+
+make_fixture_repo "$fixture_supafaust"
+copy_head_file "$source_supafaust" Makefile "$fixture_supafaust" Makefile
+copy_head_file "$source_supafaust" libretro.cpp "$fixture_supafaust" libretro.cpp
+git -C "$fixture_supafaust" add .
+git -C "$fixture_supafaust" commit -qm initial
+
+make_fixture_repo "$fixture_dsperate"
+copy_head_file "$source_dsperate" src/core/gpu/kernels_neon.cpp "$fixture_dsperate" src/core/gpu/kernels_neon.cpp
+copy_head_file "$source_dsperate" src/core/gpu/render3d.cpp "$fixture_dsperate" src/core/gpu/render3d.cpp
+git -C "$fixture_dsperate" add .
+git -C "$fixture_dsperate" commit -qm initial
+
+patch --batch -N -d "$fixture_supafaust" -p1 < "$tmp_root/vendor/patches/supafaust/0001-drop-lto-flags.patch" >/dev/null
+patch --batch -N -d "$fixture_supafaust" -p1 < "$tmp_root/vendor/patches/supafaust/0002-honor-renderer-option.patch" >/dev/null
+patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0001-zig-clang-compat.patch" >/dev/null
+cp "$fixture_dsperate/src/core/gpu/render3d.cpp" "$fixture_dsperate/src/core/gpu/render3d.cpp.orig"
+printf '%s\n' keep > "$fixture_dsperate/unrelated.txt"
+
+sh "$root/tools/clean_build.sh" "$tmp_root"
+sh "$root/tools/clean_build.sh" "$tmp_root"
+
+git -C "$fixture_supafaust" diff --quiet
+git -C "$fixture_dsperate" diff --quiet
+test ! -e "$fixture_dsperate/src/core/gpu/render3d.cpp.orig"
+test "$(git -C "$fixture_dsperate" status --porcelain)" = "?? unrelated.txt"
+test "$(cat "$fixture_dsperate/unrelated.txt")" = keep
+
+(cd "$root" && zig build clean)
+(test -z "$(git -C "$root/vendor/cores/beetle_supafaust" status --short)" &&
+ test -z "$(git -C "$root/vendor/cores/dsperate" status --short)" )
+
+patch --batch -N -d "$root/vendor/cores/beetle_supafaust" -p1 < "$root/vendor/patches/supafaust/0001-drop-lto-flags.patch" >/dev/null
+patch --batch -N -d "$root/vendor/cores/beetle_supafaust" -p1 < "$root/vendor/patches/supafaust/0002-honor-renderer-option.patch" >/dev/null
+patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0001-zig-clang-compat.patch" >/dev/null
+cp "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp" "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp.orig"
+printf '%s\n' keep > "$root_sentinel"
+
+(cd "$root" && zig build clean)
+test -z "$(git -C "$root/vendor/cores/beetle_supafaust" status --short)"
+test -z "$(git -C "$root/vendor/cores/dsperate" status --short | grep -v "$(basename "$root_sentinel")")"
+test ! -e "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp.orig"
+test -f "$root_sentinel"
+test "$(cat "$root_sentinel")" = keep
+rm -f "$root_sentinel"
+
+(cd "$root" && zig build clean)
+test -z "$(git -C "$root/vendor/cores/beetle_supafaust" status --short)"
+test -z "$(git -C "$root/vendor/cores/dsperate" status --short)"
