@@ -373,6 +373,7 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = optimize,
             .link_libc = true,
+            .strip = true,
         }),
     });
 
@@ -486,6 +487,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    addUpdaterFsCompat(manifest_tests.root_module, b);
     manifest_tests.root_module.addImport("device", test_dev_mod);
     const run_manifest_tests = b.addRunArtifact(manifest_tests);
     test_step.dependOn(&run_manifest_tests.step);
