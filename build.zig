@@ -33,6 +33,7 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .optimize = optimize,
     });
+    addUpdaterFsCompat(package_manifest_mod, b);
     const package_writer_mod = b.createModule(.{
         .root_source_file = b.path("tools/zip_writer.zig"),
         .target = b.graph.host,
