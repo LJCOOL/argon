@@ -2,6 +2,13 @@
 
 const std = @import("std");
 
+fn addUpdaterFsCompat(module: *std.Build.Module, b: *std.Build) void {
+    module.addCSourceFile(.{
+        .file = b.path("src/updater/fs_compat.c"),
+        .flags = &[_][]const u8{"-std=c99"},
+    });
+}
+
 /// Configures build, checks, and tests.
 pub fn build(b: *std.Build) void {
     const Device = enum { flip };
@@ -373,6 +380,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    addUpdaterFsCompat(updater_exe.root_module, b);
     updater_device_mod.addImport("build_options", build_options.createModule());
     updater_exe.root_module.addImport("device", updater_device_mod);
     b.installArtifact(updater_exe);
@@ -388,6 +396,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const install_host_updater = b.addInstallArtifact(host_updater_exe, .{});
+    addUpdaterFsCompat(host_updater_exe.root_module, b);
 
     const test_step = b.step("test", "Run all host-side tests");
 
@@ -399,6 +408,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "device", .module = test_dev_mod }},
         }),
     });
+    addUpdaterFsCompat(updater_cli_tests.root_module, b);
     const run_updater_cli_tests = b.addRunArtifact(updater_cli_tests);
     test_step.dependOn(&run_updater_cli_tests.step);
     const updater_cli_tests_step = b.step("updater-cli-tests", "Run native updater CLI mapping tests");
@@ -461,6 +471,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    addUpdaterFsCompat(zip_tests.root_module, b);
     zip_tests.root_module.addImport("device", test_dev_mod);
     const run_zip_tests = b.addRunArtifact(zip_tests);
     test_step.dependOn(&run_zip_tests.step);
@@ -487,10 +498,24 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    addUpdaterFsCompat(transaction_tests.root_module, b);
     const run_transaction_tests = b.addRunArtifact(transaction_tests);
     test_step.dependOn(&run_transaction_tests.step);
     const transaction_tests_step = b.step("transaction-tests", "Run transactional updater tests");
     transaction_tests_step.dependOn(&run_transaction_tests.step);
+
+    const updater_fs_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/fs_compat.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    addUpdaterFsCompat(updater_fs_tests.root_module, b);
+    const run_updater_fs_tests = b.addRunArtifact(updater_fs_tests);
+    test_step.dependOn(&run_updater_fs_tests.step);
+    const updater_fs_tests_step = b.step("updater-fs-tests", "Run updater filesystem compatibility tests");
+    updater_fs_tests_step.dependOn(&run_updater_fs_tests.step);
 
     const host_display_effect_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/display_effect.zig"),
@@ -2718,6 +2743,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "update", .module = updater_integration_update_mod }},
         }),
     });
+    addUpdaterFsCompat(updater_integration_tests.root_module, b);
     const run_updater_integration_tests = b.addRunArtifact(updater_integration_tests);
     run_updater_integration_tests.step.dependOn(&install_package_exe.step);
     run_updater_integration_tests.step.dependOn(&install_host_updater.step);
