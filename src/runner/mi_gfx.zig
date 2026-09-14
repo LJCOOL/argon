@@ -13,6 +13,7 @@ const MAX_STAGING_WIDTH: u32 = SCREEN_WIDTH;
 const MAX_STAGING_HEIGHT: u32 = SCREEN_HEIGHT;
 const STAGING_MAX_BYTES: u32 = SCREEN_HEIGHT * SCREEN_STRIDE_BYTES / 2;
 const STAGING_ALLOC_BYTES: u32 = (STAGING_MAX_BYTES + 4095) & ~@as(u32, 4095);
+const CACHE_PAGE_BYTES: u32 = 4096;
 const E_MI_GFX_FMT_RGB565: i32 = 0x06;
 const E_MI_GFX_FMT_ARGB8888: i32 = 0x0b;
 const E_MI_GFX_DFB_BLD_ONE: i32 = 1;
@@ -264,12 +265,15 @@ pub fn releaseStaging() callconv(.c) void {
     staging_mutex.unlock();
 }
 
-/// Flushes CPU writes before MI_GFX reads staging memory.
+/// Flushes CPU writes using a mapped-page-aligned range before MI_GFX reads staging memory.
 pub fn flushStaging(bytes: u32) void {
     const ptr = staging_vadd orelse return;
     const flush_fn = f_flush_inv_cache orelse return;
     const bounded = @min(bytes, STAGING_MAX_BYTES);
-    if (bounded > 0) _ = flush_fn(ptr, bounded);
+    if (bounded > 0) {
+        const aligned = (bounded + CACHE_PAGE_BYTES - 1) & ~(CACHE_PAGE_BYTES - 1);
+        _ = flush_fn(ptr, aligned);
+    }
 }
 
 /// Blits staging RGB565 pixels into an ARGB8888 framebuffer page.
@@ -350,6 +354,30 @@ pub fn closeDev() void {
 /// Reports whether vendor libraries loaded successfully.
 pub fn isLoaded() bool {
     return loaded;
+}
+
+var observed_flush_bytes: u32 = 0;
+
+fn recordFlush(_: *anyopaque, bytes: u32) callconv(.c) i32 {
+    observed_flush_bytes = bytes;
+    return 0;
+}
+
+test "MI_GFX flushes the full aligned PS1 and MD staging extent" {
+    var marker: u8 = 0;
+    const old_vadd = staging_vadd;
+    const old_flush = f_flush_inv_cache;
+    defer {
+        staging_vadd = old_vadd;
+        f_flush_inv_cache = old_flush;
+    }
+
+    staging_vadd = &marker;
+    f_flush_inv_cache = recordFlush;
+    observed_flush_bytes = 0;
+    flushStaging(560 * 1504);
+
+    try std.testing.expectEqual(@as(u32, 843776), observed_flush_bytes);
 }
 
 test "wrapper constants describe the recovered Flip surface" {
