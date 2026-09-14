@@ -2493,6 +2493,20 @@ pub fn build(b: *std.Build) void {
             .patches = &.{"vendor/patches/fake-08/0001-InitCart-savestate-fix.patch"},
             .patches_base = "vendor/cores/fake-08",
         },
+
+        .{
+            .name = "dsperate",
+            .dir = "src/runner/dsperate",
+            .makefile = "Makefile.libretro",
+            .output = "dsperate_libretro.so",
+            .tag = "DS",
+            .platform = "unix",
+            .uses_cxx = true,
+            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7 -O3 -DNDEBUG",
+            .extra_make_args = " shared DSPERATE_JIT=1 DSPERATE_NEON=1 DSPERATE_HOST_ARM32=1 DSPERATE_A32_SUBSET=1",
+            .patches = &.{"vendor/patches/dsperate/0001-zig-clang-compat.patch"},
+            .patches_base = "vendor/cores/dsperate",
+        },
     };
 
     inline for (core_configs) |core| {
@@ -2529,6 +2543,15 @@ pub fn build(b: *std.Build) void {
         cores_step.dependOn(&install_core.step);
     }
 
+    const dsperate_tests_cmd = b.addSystemCommand(&.{
+        "make", "-C", "src/runner/dsperate", "-f", "Makefile.libretro", "host-test",
+    });
+    dsperate_tests_cmd.setEnvironmentVariable("ARGON_ROOT", "../../..");
+    dsperate_tests_cmd.setEnvironmentVariable("HOST_CXX", "zig c++");
+    const dsperate_tests_step = b.step("dsperate-tests", "Run DSperate host adapter tests");
+    dsperate_tests_step.dependOn(&dsperate_tests_cmd.step);
+    test_step.dependOn(dsperate_tests_step);
+
     const dist_step = b.step("dist", "Assemble SD card deployment folder and update archive into dist/");
     const dist_tree_step = b.step("dist-tree", "Assemble loose SD card deployment folder into dist/");
 
@@ -2550,6 +2573,7 @@ pub fn build(b: *std.Build) void {
         .{ .tag = "SNES", .core = "mednafen_supafaust_libretro.so", .core_src_tag = "SNES" },
 
         .{ .tag = "PICO8", .core = "fake08_miyoomini_libretro.so", .core_src_tag = "PICO8" },
+        .{ .tag = "DS", .core = "dsperate_libretro.so", .core_src_tag = "DS" },
     };
 
     const err_msg = " || { echo 'Run `zig build` and `zig build cores` first, then re-run `zig build dist`' >&2; exit 1; }";
