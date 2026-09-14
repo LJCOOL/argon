@@ -35,7 +35,7 @@ pub fn makePackage(
     defer manifest_bytes.deinit();
     try writeManifest(&manifest_bytes.writer, version, files);
 
-    var writer = zip_writer.Writer.init(allocator, io, archive_file);
+    var writer = try zip_writer.Writer.init(allocator, io, archive_file);
     defer writer.deinit();
     try writer.addBytes("manifest.toml", manifest_bytes.written(), 0o644, .stored);
     for (files) |file| {
@@ -56,7 +56,7 @@ pub fn makePackage(
 /// Runs the host packager with `dist`, output archive, and version arguments.
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
-    const args = try init.minimal.args.toSlice(allocator);
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len != 5) return error.InvalidArguments;
 
     const io = init.io;
@@ -69,7 +69,10 @@ pub fn main(init: std.process.Init) !void {
 }
 
 fn copyHelper(io: std.Io, dist: std.Io.Dir, source_path: []const u8) !void {
-    const source = try std.Io.Dir.openFileAbsolute(io, source_path, .{});
+    const source = if (std.fs.path.isAbsolute(source_path))
+        try std.Io.Dir.openFileAbsolute(io, source_path, .{})
+    else
+        try std.Io.Dir.cwd().openFile(io, source_path, .{});
     defer source.close(io);
     const source_stat = try source.stat(io);
     if (source_stat.kind != .file) return error.InvalidHelper;
@@ -246,6 +249,23 @@ const PackageFixture = struct {
         try file.writeStreamingAll(std.testing.io, data);
     }
 
+    fn writeSized(self: *PackageFixture, path: []const u8, size: usize, mode: u32) !void {
+        if (std.mem.lastIndexOfScalar(u8, path, '/')) |separator| {
+            try self.tmp.dir.createDirPath(std.testing.io, path[0..separator]);
+        }
+        const file = try self.tmp.dir.createFile(std.testing.io, path, .{ .permissions = .fromMode(@intCast(mode)) });
+        defer file.close(std.testing.io);
+        try file.setPermissions(std.testing.io, .fromMode(@intCast(mode)));
+        var buffer: [4096]u8 = undefined;
+        @memset(&buffer, 'a');
+        var remaining = size;
+        while (remaining != 0) {
+            const count = @min(remaining, buffer.len);
+            try file.writeStreamingAll(std.testing.io, buffer[0..count]);
+            remaining -= count;
+        }
+    }
+
     fn makeArchive(self: *PackageFixture, version: []const u8) !NativeArchive {
         var name_buffer: [32]u8 = undefined;
         const name = try std.fmt.bufPrint(&name_buffer, "argon-{d}.zip", .{self.archive_index});
@@ -260,7 +280,7 @@ const PackageFixture = struct {
     fn makeDeflatedArchive(self: *PackageFixture) !NativeArchive {
         const output = try self.tmp.dir.createFile(std.testing.io, "deflated.zip", .{});
         defer output.close(std.testing.io);
-        var writer = zip_writer.Writer.init(std.testing.allocator, std.testing.io, output);
+        var writer = try zip_writer.Writer.init(std.testing.allocator, std.testing.io, output);
         defer writer.deinit();
         const source = try self.tmp.dir.openFile(std.testing.io, ".bin/argon", .{});
         defer source.close(std.testing.io);
@@ -417,4 +437,13 @@ test "zip writer streams readable raw-deflate entries" {
     defer bytes.deinit();
     try archive.copyEntry(std.testing.io, entry, &bytes.writer);
     try std.testing.expectEqualStrings("argon-binary", bytes.written());
+}
+
+test "package streams payloads larger than its buffers" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.writeSized(".bin/argon", 64 * 1024 + 1, 0o755);
+    var archive = try fixture.makeArchive("1.2.3");
+    defer archive.deinit();
+    try fixture.expectReadableByUpdateReader(archive);
 }

@@ -5,6 +5,7 @@ const std = @import("std");
 const local_header_size = 30;
 const central_header_size = 46;
 const end_record_size = 22;
+const output_buffer_size = 64 * 1024;
 const fixed_time: u16 = 0;
 const fixed_date: u16 = 33;
 
@@ -46,19 +47,20 @@ pub const Writer = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     output: std.Io.File.Writer,
-    output_buffer: [64 * 1024]u8 = undefined,
+    output_buffer: []u8,
     central: std.ArrayList(CentralEntry) = .empty,
     finished: bool = false,
 
     /// Initializes a writer over an already-created output file.
-    pub fn init(allocator: std.mem.Allocator, io: std.Io, file: std.Io.File) Writer {
-        var writer: Writer = .{
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, file: std.Io.File) !Writer {
+        const output_buffer = try allocator.alloc(u8, output_buffer_size);
+        errdefer allocator.free(output_buffer);
+        return .{
             .allocator = allocator,
             .io = io,
-            .output = undefined,
+            .output = file.writer(io, output_buffer),
+            .output_buffer = output_buffer,
         };
-        writer.output = file.writer(io, &writer.output_buffer);
-        return writer;
     }
 
     /// Adds a byte slice as a regular archive entry in call order.
@@ -105,6 +107,7 @@ pub const Writer = struct {
     pub fn deinit(self: *Writer) void {
         for (self.central.items) |entry| self.allocator.free(entry.name);
         self.central.deinit(self.allocator);
+        self.allocator.free(self.output_buffer);
         self.* = undefined;
     }
 
