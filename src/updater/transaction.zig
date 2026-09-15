@@ -133,7 +133,7 @@ pub const Engine = struct {
             try archive.copyEntry(self.io, entry, &output_writer.interface);
             try output_writer.end();
             try output.setPermissions(self.io, std.Io.File.Permissions.fromMode(@intCast(record.mode)));
-            try output.sync(self.io);
+            try fs_compat.syncFile(output);
             try self.syncContainingDir(root, destination);
         }
 
@@ -350,7 +350,7 @@ pub const Engine = struct {
             if (!renamed) root.deleteFile(self.io, temporary) catch {};
         }
         try file.writeStreamingAll(self.io, data);
-        try file.sync(self.io);
+        try fs_compat.syncFile(file);
         file.close(self.io);
         closed = true;
         try root.rename(temporary, root, destination, self.io);
@@ -386,7 +386,7 @@ pub const Engine = struct {
         try fs_compat.copyFile(self.io, root, source, root, destination);
         var copied = try root.openFile(self.io, destination, .{ .allow_directory = true });
         defer copied.close(self.io);
-        try copied.sync(self.io);
+        try fs_compat.syncFile(copied);
         try self.syncContainingDir(root, destination);
     }
 
@@ -489,14 +489,7 @@ fn syncDirectory(directory: std.Io.Dir, io: std.Io) !void {
 }
 
 fn directorySyncError(errno: c_int) ?anyerror {
-    return switch (errno) {
-        0, @intFromEnum(std.posix.E.NOSYS) => null,
-        @intFromEnum(std.posix.E.IO) => error.InputOutput,
-        @intFromEnum(std.posix.E.NOSPC) => error.NoSpaceLeft,
-        @intFromEnum(std.posix.E.DQUOT) => error.DiskQuota,
-        @intFromEnum(std.posix.E.ACCES), @intFromEnum(std.posix.E.PERM) => error.AccessDenied,
-        else => error.Unexpected,
-    };
+    return fs_compat.syncError(errno);
 }
 
 fn containingPath(entry_path: []const u8) []const u8 {
@@ -530,7 +523,7 @@ test "transaction rolls back a first install without leaving release paths activ
     try fixture.expectUserDataUnchanged();
 }
 
-test "transaction first install avoids standard metadata I/O" {
+test "transaction first install avoids standard metadata and file sync I/O" {
     var fixture = try TransactionFixture.withFirstInstallCandidate();
     defer fixture.deinit();
     var statless = StatlessIo.init(std.testing.io);
@@ -1143,6 +1136,7 @@ const StatlessIo = struct {
         result.vtable.fileStat = fileStat;
         result.vtable.fileLength = fileLength;
         result.vtable.dirCreateDirPath = dirCreateDirPath;
+        result.vtable.fileSync = fileSync;
         return result;
     }
 
@@ -1164,6 +1158,10 @@ const StatlessIo = struct {
     }
 
     fn fileLength(_: ?*anyopaque, _: std.Io.File) std.Io.File.LengthError!u64 {
+        return error.Unexpected;
+    }
+
+    fn fileSync(_: ?*anyopaque, _: std.Io.File) std.Io.File.SyncError!void {
         return error.Unexpected;
     }
 

@@ -44,6 +44,23 @@ pub fn syncDirectoryErrno(directory: std.Io.Dir) c_int {
     return argon_fsync(directory.handle);
 }
 
+/// Maps a raw `fsync` errno to the updater's durable-write error policy.
+pub fn syncError(errno: c_int) ?anyerror {
+    return switch (errno) {
+        0, @intFromEnum(std.posix.E.NOSYS) => null,
+        @intFromEnum(std.posix.E.IO) => error.InputOutput,
+        @intFromEnum(std.posix.E.NOSPC) => error.NoSpaceLeft,
+        @intFromEnum(std.posix.E.DQUOT) => error.DiskQuota,
+        @intFromEnum(std.posix.E.ACCES), @intFromEnum(std.posix.E.PERM) => error.AccessDenied,
+        else => error.Unexpected,
+    };
+}
+
+/// Runs `fsync` on an open regular file using the updater compatibility shim.
+pub fn syncFile(file: std.Io.File) !void {
+    if (syncError(argon_fsync(file.handle))) |err| return err;
+}
+
 /// Inspects every component, rejecting symlinks and non-directory intermediates.
 pub fn pathKind(io: std.Io, dir: std.Io.Dir, path: []const u8) !?std.Io.File.Kind {
     _ = io;
@@ -259,4 +276,15 @@ test "syncDirectoryErrno reports a successful directory fsync" {
     defer tmp.cleanup();
 
     try std.testing.expectEqual(@as(c_int, 0), syncDirectoryErrno(tmp.dir));
+}
+
+test "syncError maps fsync errno values" {
+    try std.testing.expectEqual(@as(?anyerror, null), syncError(0));
+    try std.testing.expectEqual(@as(?anyerror, null), syncError(@intFromEnum(std.posix.E.NOSYS)));
+    try std.testing.expectEqual(@as(?anyerror, error.InputOutput), syncError(@intFromEnum(std.posix.E.IO)));
+    try std.testing.expectEqual(@as(?anyerror, error.NoSpaceLeft), syncError(@intFromEnum(std.posix.E.NOSPC)));
+    try std.testing.expectEqual(@as(?anyerror, error.DiskQuota), syncError(@intFromEnum(std.posix.E.DQUOT)));
+    try std.testing.expectEqual(@as(?anyerror, error.AccessDenied), syncError(@intFromEnum(std.posix.E.ACCES)));
+    try std.testing.expectEqual(@as(?anyerror, error.AccessDenied), syncError(@intFromEnum(std.posix.E.PERM)));
+    try std.testing.expectEqual(@as(?anyerror, error.Unexpected), syncError(0x7fff));
 }
