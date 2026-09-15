@@ -1,0 +1,30 @@
+//! Tests the MI_GFX ABI wrapper’s pure validation helpers.
+
+const std = @import("std");
+const mi_gfx = @import("mi_gfx.zig");
+
+test "MI_GFX staging stride is aligned and padded" {
+    try std.testing.expectEqual(@as(?u32, 1248), mi_gfx.stagingStrideBytes(622));
+    try std.testing.expectEqual(@as(?u32, 1504), mi_gfx.stagingStrideBytes(746));
+    try std.testing.expectEqual(@as(?u32, 1504), mi_gfx.stagingStrideBytes(752));
+    try std.testing.expectEqual(@as(?u32, null), mi_gfx.stagingStrideBytes(0));
+}
+
+test "MI_GFX validates source and destination geometry" {
+    try std.testing.expect(mi_gfx.isValidBlit(752, 560, 1504, 0, 0, 752, 560));
+    try std.testing.expect(mi_gfx.isValidBlit(622, 560, 1248, 0, 0, 622, 560));
+    try std.testing.expect(!mi_gfx.isValidBlit(622, 560, 1244, 0, 0, 622, 560));
+    try std.testing.expect(!mi_gfx.isValidBlit(752, 560, 1500, 0, 0, 752, 560));
+    try std.testing.expect(!mi_gfx.isValidBlit(753, 560, 1504, 0, 0, 752, 560));
+    try std.testing.expect(!mi_gfx.isValidBlit(752, 560, 1504, 1, 0, 752, 560));
+    try std.testing.expect(!mi_gfx.isValidBlit(752, 560, std.math.maxInt(u32), 0, 0, 752, 560));
+}
+
+test "MI_GFX page addresses use the physical page stride" {
+    const base: u64 = 0x1_0000_0000;
+    const page_stride: u32 = 560 * 3008;
+    try std.testing.expectEqual(
+        base + @as(u64, page_stride) * 2,
+        mi_gfx.pagePhysicalAddress(base, 2, 560, 3008),
+    );
+}
