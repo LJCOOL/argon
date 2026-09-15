@@ -1,12 +1,13 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#ifndef AT_SYMLINK_NOFOLLOW
-#define AT_SYMLINK_NOFOLLOW 0x0020
+#if defined(__linux__)
+_Static_assert(AT_SYMLINK_NOFOLLOW == 0x0100, "Linux AT_SYMLINK_NOFOLLOW must match fcntl.h");
 #endif
 
 typedef struct {
