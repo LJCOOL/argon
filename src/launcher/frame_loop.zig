@@ -27,6 +27,7 @@ const vol_brt = @import("vol_brt");
 const log = @import("log");
 
 const FRAME_NS: i64 = 16_666_667;
+const FRAME_POLL_MS: i32 = 16;
 const ANIM_DURATION: f32 = 0.12;
 const PERF_WINDOW: u32 = 60;
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
@@ -60,6 +61,7 @@ pub const PollInputs = struct {
 pub fn pollTimeoutMs(inputs: PollInputs) i32 {
     var earliest_deadline_ns: i64 = std.math.maxInt(i64);
     var has_deadline = false;
+    var transition_active = false;
 
     if (inputs.frame_deadline_ns) |deadline_ns| {
         earliest_deadline_ns = @min(earliest_deadline_ns, deadline_ns);
@@ -76,6 +78,7 @@ pub fn pollTimeoutMs(inputs: PollInputs) i32 {
     if (inputs.transition_deadline_ns) |deadline_ns| {
         earliest_deadline_ns = @min(earliest_deadline_ns, deadline_ns);
         has_deadline = true;
+        transition_active = true;
     }
 
     const base_timeout_ms: i32 = if (has_deadline) blk: {
@@ -83,7 +86,8 @@ pub fn pollTimeoutMs(inputs: PollInputs) i32 {
         const remaining_ms = @max(0, @divTrunc(remaining_ns, 1_000_000));
         break :blk @intCast(remaining_ms);
     } else 2_000;
-    return scheduler.artRefreshPollTimeout(base_timeout_ms, inputs.artwork_pending);
+    const transition_timeout_ms = if (transition_active) @min(base_timeout_ms, FRAME_POLL_MS) else base_timeout_ms;
+    return scheduler.artRefreshPollTimeout(transition_timeout_ms, inputs.artwork_pending);
 }
 
 /// Borrows launcher resources required to run one frame loop.
@@ -535,6 +539,13 @@ test "poll timeout includes the transition deadline" {
     try std.testing.expectEqual(@as(i32, 12), pollTimeoutMs(.{
         .now_ns = 100_000_000,
         .transition_deadline_ns = 112_000_000,
+    }));
+}
+
+test "poll timeout keeps an active transition at frame cadence" {
+    try std.testing.expectEqual(@as(i32, 16), pollTimeoutMs(.{
+        .now_ns = 100_000_000,
+        .transition_deadline_ns = 300_000_000,
     }));
 }
 

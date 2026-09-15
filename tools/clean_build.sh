@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+
+root=${1:-$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)}
+
+clean_patch() {
+    patch_base=$1
+    patch_path=$2
+
+    if patch --dry-run --batch -N -d "$root/$patch_base" -p1 < "$root/$patch_path" >/dev/null 2>&1; then
+        :
+    elif patch --dry-run --batch -R -N -d "$root/$patch_base" -p1 < "$root/$patch_path" >/dev/null 2>&1; then
+        patch --batch -R -N -d "$root/$patch_base" -p1 < "$root/$patch_path" >/dev/null
+    else
+        echo "[clean] cannot reverse $patch_path" >&2
+        exit 1
+    fi
+}
+
+clean_patch vendor/cores/beetle_supafaust vendor/patches/supafaust/0001-drop-lto-flags.patch
+clean_patch vendor/cores/beetle_supafaust vendor/patches/supafaust/0002-honor-renderer-option.patch
+clean_patch vendor/cores/dsperate vendor/patches/dsperate/0001-zig-clang-compat.patch
+
+git -C "$root/vendor/cores/beetle_supafaust" clean -f -- Makefile.orig libretro.cpp.orig
+git -C "$root/vendor/cores/dsperate" clean -f -- src/core/gpu/kernels_neon.cpp.orig src/core/gpu/render3d.cpp.orig

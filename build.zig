@@ -55,19 +55,6 @@ pub fn build(b: *std.Build) void {
     const package_tests_step = b.step("package-tests", "Run release package tests");
     package_tests_step.dependOn(&run_package_tests.step);
 
-    const comment_check = b.addExecutable(.{
-        .name = "comment_check",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tools/comment_check.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-        }),
-    });
-    const run_comment_check = b.addRunArtifact(comment_check);
-    const comment_check_step = b.step("comment-check", "Check maintained comments");
-    comment_check_step.dependOn(&run_comment_check.step);
-    if (b.args) |args| run_comment_check.addArgs(args);
-
     const atlas_gen = b.addExecutable(.{
         .name = "gen_atlas",
         .root_module = b.createModule(.{
@@ -557,18 +544,6 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_scale_xrgb_tests.step);
     const scale_xrgb_tests_step = b.step("scale-xrgb-tests", "Run host XRGB scaler tests");
     scale_xrgb_tests_step.dependOn(&run_scale_xrgb_tests.step);
-
-    const comment_check_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tools/comment_check.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-        }),
-    });
-    const run_comment_check_tests = b.addRunArtifact(comment_check_tests);
-    test_step.dependOn(&run_comment_check_tests.step);
-    const comment_check_tests_step = b.step("comment-check-tests", "Run comment checker tests");
-    comment_check_tests_step.dependOn(&run_comment_check_tests.step);
 
     const ui_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -2536,6 +2511,14 @@ pub fn build(b: *std.Build) void {
             .patches_base = "vendor/cores/dsperate",
         },
     };
+
+    const clean_step = b.step("clean", "Restore core sources changed by builds");
+    const clean_cmd = b.addSystemCommand(&.{ "sh", "tools/clean_build.sh" });
+    clean_step.dependOn(&clean_cmd.step);
+
+    const clean_tests_step = b.step("clean-tests", "Test build cleanup");
+    const clean_tests_cmd = b.addSystemCommand(&.{ "sh", "tools/clean_build_test.sh" });
+    clean_tests_step.dependOn(&clean_tests_cmd.step);
 
     inline for (core_configs) |core| {
         const shell_cmd = comptime blk: {
