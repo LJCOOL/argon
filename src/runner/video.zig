@@ -221,6 +221,47 @@ fn fillMiGfxStaging(
     }
 }
 
+fn fillMiGfxFrame(
+    destination: [*]u16,
+    destination_stride_u16: u32,
+    frame_width: u32,
+    frame_height: u32,
+    source: [*]const u16,
+    source_stride_u16: usize,
+    draw_w: u32,
+    x_offset: u32,
+    y_offset: u32,
+    safe_w: u32,
+    safe_h: u32,
+    col_lut: []const u32,
+    row_lut: []const u32,
+) void {
+    if (frame_width == 0 or frame_height == 0 or destination_stride_u16 < frame_width) return;
+    if (safe_w == 0 or safe_h == 0 or safe_w > draw_w) return;
+    if (x_offset > frame_width or safe_w > frame_width - x_offset) return;
+    if (y_offset > frame_height or safe_h > frame_height - y_offset) return;
+    std.debug.assert(draw_w <= col_lut.len);
+    std.debug.assert(safe_h <= row_lut.len);
+
+    const dst_x = frame_width - x_offset - safe_w;
+    const dst_y = frame_height - y_offset - safe_h;
+    var destination_row: u32 = 0;
+    while (destination_row < frame_height) : (destination_row += 1) {
+        const destination_row_base = @as(usize, destination_row) * destination_stride_u16;
+        @memset(destination[destination_row_base..][0..destination_stride_u16], 0);
+
+        if (destination_row < dst_y or destination_row >= dst_y + safe_h) continue;
+
+        const game_row = destination_row - dst_y;
+        const source_row = row_lut[safe_h - 1 - game_row];
+        var destination_col: u32 = 0;
+        while (destination_col < safe_w) : (destination_col += 1) {
+            const source_col = col_lut[draw_w - 1 - destination_col];
+            destination[destination_row_base + dst_x + destination_col] = source[@as(usize, source_row) * source_stride_u16 + source_col];
+        }
+    }
+}
+
 const MiGfxFrameInfo = struct {
     hardware_available: bool,
     present_ready: bool,
@@ -358,6 +399,39 @@ test "MI_GFX staging reverses around the fitted width when clipped" {
     );
 
     try std.testing.expectEqualSlices(u16, &[_]u16{ 15, 14, 13, 12 }, staging[0..]);
+}
+
+test "MI_GFX full-frame staging clears borders and preserves 180 degree placement" {
+    const source = [_]u16{
+        10, 11, 12, 13,
+        20, 21, 22, 23,
+    };
+    var staging = [_]u16{0xffff} ** (8 * 6);
+    const col_lut = [_]u32{ 0, 1, 2, 3 };
+    const row_lut = [_]u32{ 0, 1 };
+
+    fillMiGfxFrame(
+        staging[0..].ptr,
+        8,
+        8,
+        6,
+        &source,
+        4,
+        4,
+        2,
+        2,
+        4,
+        2,
+        &col_lut,
+        &row_lut,
+    );
+
+    try std.testing.expectEqualSlices(u16, &[_]u16{ 0, 0, 0, 0, 0, 0, 0, 0 }, staging[0..8]);
+    try std.testing.expectEqualSlices(u16, &[_]u16{ 0, 0, 0, 0, 0, 0, 0, 0 }, staging[8..16]);
+    try std.testing.expectEqualSlices(u16, &[_]u16{ 0, 0, 23, 22, 21, 20, 0, 0 }, staging[16..24]);
+    try std.testing.expectEqualSlices(u16, &[_]u16{ 0, 0, 13, 12, 11, 10, 0, 0 }, staging[24..32]);
+    try std.testing.expectEqualSlices(u16, &[_]u16{ 0, 0, 0, 0, 0, 0, 0, 0 }, staging[32..40]);
+    try std.testing.expectEqualSlices(u16, &[_]u16{ 0, 0, 0, 0, 0, 0, 0, 0 }, staging[40..48]);
 }
 
 test "preprocessOverlay packs opaque runs in reversed staging order and preserves transparent holes" {
@@ -1139,16 +1213,20 @@ pub fn videoRefreshCallback(
             if (use_mi_gfx) {
                 if (pitch % 2 != 0 or stride_u16 < @as(usize, w)) {
                     use_mi_gfx = false;
-                } else if (mi_gfx.stagingStrideBytes(safe_w)) |stride_bytes| {
+                } else if (mi_gfx.stagingStrideBytes(device.config.screen_width)) |stride_bytes| {
                     mi_gfx.acquireStaging();
                     if (mi_gfx.stagingPtr()) |staging| {
                         const staging_u16: [*]u16 = @ptrCast(@alignCast(staging));
-                        fillMiGfxStaging(
+                        fillMiGfxFrame(
                             staging_u16,
                             stride_bytes / 2,
+                            device.config.screen_width,
+                            device.config.screen_height,
                             src_ptr16,
                             stride_u16,
                             draw_w,
+                            x_offset,
+                            y_offset,
                             safe_w,
                             safe_h,
                             scale_state.col_lut[0..],
@@ -1219,13 +1297,13 @@ pub fn videoRefreshCallback(
             .len = buf_size,
             .gfx_submit_to_addr = mi_gfx.submitBlitToAddr,
             .gfx_dst_padd = miGfxPageAddress(back),
-            .gfx_src_w = safe_w,
-            .gfx_src_h = safe_h,
+            .gfx_src_w = device.config.screen_width,
+            .gfx_src_h = device.config.screen_height,
             .gfx_src_stride = mi_gfx_stride_bytes,
-            .gfx_dst_x = device.config.screen_width - x_offset - safe_w,
-            .gfx_dst_y = device.config.screen_height - y_offset - safe_h,
-            .gfx_dst_w = safe_w,
-            .gfx_dst_h = safe_h,
+            .gfx_dst_x = 0,
+            .gfx_dst_y = 0,
+            .gfx_dst_w = device.config.screen_width,
+            .gfx_dst_h = device.config.screen_height,
             .gfx_on_error = disableMiGfx,
             .gfx_on_complete = mi_gfx.releaseStaging,
         });
