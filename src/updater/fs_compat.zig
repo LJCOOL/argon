@@ -9,6 +9,7 @@ const ShimStat = extern struct {
 
 extern fn argon_fstatat(dir_fd: std.posix.fd_t, path: [*:0]const u8, follow_symlinks: c_int, result: *ShimStat) c_int;
 extern fn argon_fstat(file_fd: std.posix.fd_t, result: *ShimStat) c_int;
+extern fn argon_fsync(file_fd: std.posix.fd_t) c_int;
 
 /// Contains the file kind, byte size, and permission bits returned by the shim.
 pub const Stat = struct {
@@ -36,6 +37,11 @@ pub fn statFile(file: std.Io.File) !Stat {
     const result = argon_fstat(file.handle, &shim_stat);
     if (result != 0) return mapErrno(result);
     return convertStat(shim_stat);
+}
+
+/// Runs `fsync` on an open directory and returns its raw errno, or zero on success.
+pub fn syncDirectoryErrno(directory: std.Io.Dir) c_int {
+    return argon_fsync(directory.handle);
 }
 
 /// Inspects every component, rejecting symlinks and non-directory intermediates.
@@ -246,4 +252,11 @@ test "copyFile replaces destination while preserving contents and permissions" {
     try std.testing.expectEqualStrings("replacement contents", contents);
     const stat = try statAt(tmp.dir, "destination", true);
     try std.testing.expectEqual(std.Io.File.Permissions.fromMode(0o751), stat.permissions);
+}
+
+test "syncDirectoryErrno reports a successful directory fsync" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try std.testing.expectEqual(@as(c_int, 0), syncDirectoryErrno(tmp.dir));
 }

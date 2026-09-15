@@ -30,3 +30,11 @@ int argon_fstat(int file_fd, argon_fs_stat *result) {
     result->mode = (uint32_t)value.st_mode;
     return 0;
 }
+
+int argon_fsync(int file_fd) {
+    while (fsync(file_fd) != 0) {
+        if (errno == EINTR) continue;
+        return errno;
+    }
+    return 0;
+}

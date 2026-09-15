@@ -484,8 +484,19 @@ pub const Engine = struct {
 };
 
 fn syncDirectory(directory: std.Io.Dir, io: std.Io) !void {
-    const file = std.Io.File{ .handle = directory.handle, .flags = .{ .nonblocking = false } };
-    try file.sync(io);
+    _ = io;
+    if (directorySyncError(fs_compat.syncDirectoryErrno(directory))) |err| return err;
+}
+
+fn directorySyncError(errno: c_int) ?anyerror {
+    return switch (errno) {
+        0, @intFromEnum(std.posix.E.NOSYS) => null,
+        @intFromEnum(std.posix.E.IO) => error.InputOutput,
+        @intFromEnum(std.posix.E.NOSPC) => error.NoSpaceLeft,
+        @intFromEnum(std.posix.E.DQUOT) => error.DiskQuota,
+        @intFromEnum(std.posix.E.ACCES), @intFromEnum(std.posix.E.PERM) => error.AccessDenied,
+        else => error.Unexpected,
+    };
 }
 
 fn containingPath(entry_path: []const u8) []const u8 {
@@ -746,6 +757,16 @@ test "transaction synchronizes actual containing directories" {
         try std.testing.expectEqualStrings(case.parent, containingPath(case.entry));
         try engine.syncContainingDir(root, case.entry);
     }
+}
+
+test "transaction tolerates unsupported directory fsync while preserving fsync errors" {
+    try std.testing.expectEqual(@as(?anyerror, null), directorySyncError(@intFromEnum(std.posix.E.NOSYS)));
+    try std.testing.expectEqual(@as(?anyerror, error.InputOutput), directorySyncError(@intFromEnum(std.posix.E.IO)));
+    try std.testing.expectEqual(@as(?anyerror, error.NoSpaceLeft), directorySyncError(@intFromEnum(std.posix.E.NOSPC)));
+    try std.testing.expectEqual(@as(?anyerror, error.DiskQuota), directorySyncError(@intFromEnum(std.posix.E.DQUOT)));
+    try std.testing.expectEqual(@as(?anyerror, error.AccessDenied), directorySyncError(@intFromEnum(std.posix.E.ACCES)));
+    try std.testing.expectEqual(@as(?anyerror, error.AccessDenied), directorySyncError(@intFromEnum(std.posix.E.PERM)));
+    try std.testing.expectEqual(@as(?anyerror, error.Unexpected), directorySyncError(0x7fff));
 }
 
 const ArchiveRecord = struct {
