@@ -2493,7 +2493,10 @@ pub fn build(b: *std.Build) void {
             .uses_cxx = true,
             .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7 -O3 -DNDEBUG",
             .extra_make_args = " shared DSPERATE_JIT=1 DSPERATE_NEON=1 DSPERATE_HOST_ARM32=1 DSPERATE_A32_SUBSET=1",
-            .patches = &.{"vendor/patches/dsperate/0001-zig-clang-compat.patch"},
+            .patches = &.{
+                "vendor/patches/dsperate/0001-zig-clang-compat.patch",
+                "vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch",
+            },
             .patches_base = "vendor/cores/dsperate",
         },
     };
