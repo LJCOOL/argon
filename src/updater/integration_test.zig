@@ -328,6 +328,30 @@ test "native helper rolls back a first install before launch" {
     try fixture.expectUserDataUnchanged();
 }
 
+test "native helper commits a first install after boot acknowledgement" {
+    var fixture = try IntegrationFixture.create();
+    defer fixture.deinit();
+
+    try fixture.buildPackage("1.2.3");
+    try fixture.copyArchiveAndSeedFiles();
+    const first = try fixture.runNativeHelper();
+    defer std.testing.allocator.free(first.stdout);
+    try std.testing.expectEqual(@as(u8, 2), first.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "display: progress unavailable") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "result: activated_pending") != null);
+    try fixture.expectReleaseInstalled();
+    try fixture.expectUserDataUnchanged();
+
+    try fixture.writeBootOk();
+    const second = try fixture.runNativeHelper();
+    defer std.testing.allocator.free(second.stdout);
+    try std.testing.expectEqual(@as(u8, 0), second.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, second.stdout, "result: committed") != null);
+    try fixture.expectReleaseInstalled();
+    try fixture.expectUserDataUnchanged();
+    try fixture.expectArchiveRemoved();
+}
+
 test "native helper and supervisor enforce the update boundary" {
     var fixture = try IntegrationFixture.create();
     defer fixture.deinit();
