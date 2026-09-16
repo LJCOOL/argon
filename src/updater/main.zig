@@ -31,6 +31,7 @@ pub fn main(init: std.process.Init) void {
         .layout = paths.Layout.init(init.environ_map.get("ARGON_ROOT") orelse device.sdcard_path),
         .target = "flip",
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .log_file = stdout,
     };
     const result = engine.run() catch |err| {
         var diagnostic: [128]u8 = undefined;

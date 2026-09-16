@@ -336,11 +336,20 @@ test "native helper and supervisor enforce the update boundary" {
     const first = try fixture.runNativeHelper();
     defer std.testing.allocator.free(first.stdout);
     try std.testing.expectEqual(@as(u8, 2), first.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "phase: engine.run root=") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "phase: archive opened entries=") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "phase: manifest validated version=1.2.3 files=") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "phase: stage file=.bin/argon") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "phase: sync-directory path=.updates/staging/.bin errno=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "phase: activation complete result=activated_pending") != null);
     try std.testing.expect(std.mem.indexOf(u8, first.stdout, "result: activated_pending") != null);
     try fixture.writeBootOk();
     const second = try fixture.runNativeHelper();
     defer std.testing.allocator.free(second.stdout);
     try std.testing.expectEqual(@as(u8, 0), second.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, second.stdout, "phase: recovery journal=activated_pending") != null);
+    try std.testing.expect(std.mem.indexOf(u8, second.stdout, "phase: commit begin version=1.2.3") != null);
+    try std.testing.expect(std.mem.indexOf(u8, second.stdout, "phase: commit complete version=1.2.3") != null);
     try std.testing.expect(std.mem.indexOf(u8, second.stdout, "result: committed") != null);
 
     try fixture.prepareSupervisor();

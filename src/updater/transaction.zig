@@ -28,49 +28,101 @@ pub const Engine = struct {
     target: []const u8,
     /// Identifies the updater release accepted by the candidate.
     updater_version: Version,
+    /// Receives best-effort diagnostic output without affecting transaction results.
+    log_file: ?std.Io.File = null,
 
     /// Runs recovery first, then stages and activates one newer archive.
     pub fn run(self: *Engine) !RunResult {
-        var root = try std.Io.Dir.openDirAbsolute(self.io, self.layout.root, .{});
+        self.log("phase: engine.run root={s} target={s} updater={d}.{d}.{d}", .{
+            self.layout.root,
+            self.target,
+            self.updater_version.major,
+            self.updater_version.minor,
+            self.updater_version.patch,
+        });
+        // Linux uses O_PATH for non-iterating directories, and O_PATH cannot be fsynced.
+        var root = std.Io.Dir.openDirAbsolute(self.io, self.layout.root, .{ .iterate = true }) catch |err| {
+            self.log("phase: root open error={s}", .{@errorName(err)});
+            return err;
+        };
         defer root.close(self.io);
+        self.log("phase: root opened", .{});
 
-        const journal = self.readJournal(root) catch {
-            self.disableAutostart(root) catch {};
+        const journal = self.readJournal(root) catch |err| {
+            self.log("phase: journal read error={s}", .{@errorName(err)});
+            self.disableAutostart(root) catch |disable_err| {
+                self.log("phase: disable-autostart error={s}", .{@errorName(disable_err)});
+            };
             return error.RecoveryFailed;
         };
         if (journal) |state| {
-            return self.recover(root, state) catch {
-                self.disableAutostart(root) catch {};
+            self.log("phase: recovery journal={s} version={d}.{d}.{d} completed={d} current={d} created={d}", .{
+                @tagName(state.phase),
+                state.version.major,
+                state.version.minor,
+                state.version.patch,
+                state.completed,
+                @intFromBool(state.current),
+                state.created,
+            });
+            const result = self.recover(root, state) catch |err| {
+                self.log("phase: recovery error={s}", .{@errorName(err)});
+                self.disableAutostart(root) catch |disable_err| {
+                    self.log("phase: disable-autostart error={s}", .{@errorName(disable_err)});
+                };
                 return error.RecoveryFailed;
             };
+            self.log("phase: recovery complete result={s}", .{@tagName(result)});
+            return result;
         }
+        self.log("phase: recovery journal=none", .{});
 
         var archive_file = root.openFile(self.io, paths.archive_name, .{ .allow_directory = true }) catch |err| switch (err) {
-            error.FileNotFound => return .no_update,
-            else => return err,
+            error.FileNotFound => {
+                self.log("phase: archive missing path={s}", .{paths.archive_name});
+                return .no_update;
+            },
+            else => {
+                self.log("phase: archive open error={s}", .{@errorName(err)});
+                return err;
+            },
         };
-        _ = fs_compat.statFile(archive_file) catch |err| {
+        const archive_stat = fs_compat.statFile(archive_file) catch |err| {
+            self.log("phase: archive stat error={s}", .{@errorName(err)});
             archive_file.close(self.io);
             return self.reject(root, err);
         };
+        self.log("phase: archive found path={s} size={d}", .{ paths.archive_name, archive_stat.size });
         var archive = zip.Archive.open(self.allocator, self.io, archive_file) catch |err| {
+            self.log("phase: archive parse error={s}", .{@errorName(err)});
             return self.reject(root, err);
         };
+        self.log("phase: archive opened entries={d}", .{archive.entries.len});
 
         const current_version = self.readInstalledVersion(root) catch |err| {
+            self.log("phase: installed version read error={s}", .{@errorName(err)});
             archive.deinit();
             return self.reject(root, err);
         };
+        if (current_version) |version| {
+            self.log("phase: installed version={d}.{d}.{d}", .{ version.major, version.minor, version.patch });
+        } else {
+            self.log("phase: installed version=none", .{});
+        }
         if (current_version == null) {
             const has_release = self.hasExistingRelease(root) catch |err| {
+                self.log("phase: existing release check error={s}", .{@errorName(err)});
                 archive.deinit();
                 return self.reject(root, err);
             };
+            self.log("phase: existing release={s}", .{if (has_release) "present" else "absent"});
             if (has_release) {
                 archive.deinit();
+                self.log("phase: validation error={s}", .{@errorName(error.MissingInstalledVersion)});
                 return self.reject(root, error.MissingInstalledVersion);
             }
         }
+        self.log("phase: manifest validation begin", .{});
         var candidate = manifest_mod.validateArchive(
             self.allocator,
             self.io,
@@ -79,35 +131,69 @@ pub const Engine = struct {
             self.updater_version,
             current_version,
         ) catch |err| {
+            self.log("phase: manifest validation error={s}", .{@errorName(err)});
             archive.deinit();
             return self.reject(root, err);
         };
         defer candidate.deinit(self.allocator);
+        self.log("phase: manifest validated version={d}.{d}.{d} files={d}", .{
+            candidate.version.major,
+            candidate.version.minor,
+            candidate.version.patch,
+            candidate.files.len,
+        });
 
+        self.log("phase: stage begin files={d}", .{candidate.files.len});
         self.stage(root, &archive, candidate) catch |err| {
+            self.log("phase: stage error={s}", .{@errorName(err)});
             archive.deinit();
             self.removeTreeIfExists(root, ".updates/staging") catch {};
             return self.reject(root, err);
         };
+        self.log("phase: stage complete", .{});
         const candidate_version = candidate.version;
         archive.deinit();
+        self.log("phase: activation begin version={d}.{d}.{d}", .{
+            candidate_version.major,
+            candidate_version.minor,
+            candidate_version.patch,
+        });
         return self.activate(root, candidate_version) catch |err| {
-            const journal_state = self.readJournal(root) catch {
-                self.disableAutostart(root) catch {};
+            self.log("phase: activation error={s}", .{@errorName(err)});
+            const journal_state = self.readJournal(root) catch |journal_err| {
+                self.log("phase: activation journal read error={s}", .{@errorName(journal_err)});
+                self.disableAutostart(root) catch |disable_err| {
+                    self.log("phase: disable-autostart error={s}", .{@errorName(disable_err)});
+                };
                 return error.RecoveryFailed;
             };
             if (journal_state) |state| {
-                self.validateRecoveryState(root, state) catch {
-                    self.disableAutostart(root) catch {};
+                self.log("phase: activation recovery journal={s} completed={d} current={d} created={d}", .{
+                    @tagName(state.phase),
+                    state.completed,
+                    @intFromBool(state.current),
+                    state.created,
+                });
+                self.validateRecoveryState(root, state) catch |recovery_err| {
+                    self.log("phase: activation recovery validation error={s}", .{@errorName(recovery_err)});
+                    self.disableAutostart(root) catch |disable_err| {
+                        self.log("phase: disable-autostart error={s}", .{@errorName(disable_err)});
+                    };
                     return error.RecoveryFailed;
                 };
-                _ = self.rollbackInterrupted(root, state) catch {
-                    self.disableAutostart(root) catch {};
+                _ = self.rollbackInterrupted(root, state) catch |rollback_err| {
+                    self.log("phase: activation rollback error={s}", .{@errorName(rollback_err)});
+                    self.disableAutostart(root) catch |disable_err| {
+                        self.log("phase: disable-autostart error={s}", .{@errorName(disable_err)});
+                    };
                     return error.RecoveryFailed;
                 };
                 return self.reject(root, err);
             }
-            self.disableAutostart(root) catch {};
+            self.log("phase: activation journal missing after error", .{});
+            self.disableAutostart(root) catch |disable_err| {
+                self.log("phase: disable-autostart error={s}", .{@errorName(disable_err)});
+            };
             return error.RecoveryFailed;
         };
     }
@@ -118,47 +204,91 @@ pub const Engine = struct {
         try fs_compat.createDirPath(self.io, root, ".updates/staging");
 
         for (candidate.files) |record| {
-            const entry = findPayloadEntry(archive, record.path) orelse return error.MissingPayload;
+            const entry = findPayloadEntry(archive, record.path) orelse {
+                self.log("phase: stage file={s} error={s}", .{ record.path, @errorName(error.MissingPayload) });
+                return error.MissingPayload;
+            };
+            self.log("phase: stage file={s} begin size={d} mode={d} compression={s}", .{
+                record.path,
+                record.size,
+                record.mode,
+                @tagName(entry.compression),
+            });
             var destination_buffer: [std.fs.max_path_bytes]u8 = undefined;
             const destination = try std.fmt.bufPrint(&destination_buffer, ".updates/staging/{s}", .{record.path});
             if (std.fs.path.dirname(destination)) |parent| {
-                try self.ensureSafePath(root, parent);
-                try fs_compat.createDirPath(self.io, root, parent);
+                self.ensureSafePath(root, parent) catch |err| {
+                    self.log("phase: stage file={s} operation=ensure-parent error={s}", .{ record.path, @errorName(err) });
+                    return err;
+                };
+                fs_compat.createDirPath(self.io, root, parent) catch |err| {
+                    self.log("phase: stage file={s} operation=create-parent error={s}", .{ record.path, @errorName(err) });
+                    return err;
+                };
             }
-            try self.ensureSafePath(root, destination);
-            var output = try root.createFile(self.io, destination, .{});
+            self.ensureSafePath(root, destination) catch |err| {
+                self.log("phase: stage file={s} operation=ensure-destination error={s}", .{ record.path, @errorName(err) });
+                return err;
+            };
+            var output = root.createFile(self.io, destination, .{}) catch |err| {
+                self.log("phase: stage file={s} operation=create-file error={s}", .{ record.path, @errorName(err) });
+                return err;
+            };
             defer output.close(self.io);
             var output_buffer: [256]u8 = undefined;
             var output_writer = output.writer(self.io, &output_buffer);
-            try archive.copyEntry(self.io, entry, &output_writer.interface);
-            try output_writer.end();
-            try output.setPermissions(self.io, std.Io.File.Permissions.fromMode(@intCast(record.mode)));
-            try fs_compat.syncFile(output);
-            try self.syncContainingDir(root, destination);
+            archive.copyEntry(self.io, entry, &output_writer.interface) catch |err| {
+                self.log("phase: stage file={s} operation=copy-payload error={s}", .{ record.path, @errorName(err) });
+                return err;
+            };
+            output_writer.end() catch |err| {
+                self.log("phase: stage file={s} operation=flush-payload error={s}", .{ record.path, @errorName(err) });
+                return err;
+            };
+            output.setPermissions(self.io, std.Io.File.Permissions.fromMode(@intCast(record.mode))) catch |err| {
+                self.log("phase: stage file={s} operation=set-permissions error={s}", .{ record.path, @errorName(err) });
+                return err;
+            };
+            fs_compat.syncFile(output) catch |err| {
+                self.log("phase: stage file={s} operation=sync-file error={s}", .{ record.path, @errorName(err) });
+                return err;
+            };
+            self.syncContainingDir(root, destination) catch |err| {
+                self.log("phase: stage file={s} operation=sync-directory error={s}", .{ record.path, @errorName(err) });
+                return err;
+            };
+            self.log("phase: stage file={s} complete", .{record.path});
         }
 
         for (paths.release_paths) |release_path| {
             const stage_path = try prefixedPath(self.allocator, ".updates/staging", release_path);
             defer self.allocator.free(stage_path);
             if (try fs_compat.pathKind(self.io, root, stage_path)) |kind| {
-                if (kind != expectedKind(release_path)) return error.InvalidRelease;
+                if (kind != expectedKind(release_path)) {
+                    self.log("phase: stage path={s} error={s}", .{ release_path, @errorName(error.InvalidRelease) });
+                    return error.InvalidRelease;
+                }
             }
         }
     }
 
     fn activate(self: *Engine, root: std.Io.Dir, version: Version) !RunResult {
+        self.log("phase: activation setup begin", .{});
         try self.removeTreeIfExists(root, ".updates/rollback");
         try self.ensureSafePath(root, ".updates/rollback");
         try fs_compat.createDirPath(self.io, root, ".updates/rollback");
         const created = try self.findCreatedPaths(root);
+        self.log("phase: activation setup created={d}", .{created});
         try self.writeJournal(root, .activating, version, 0, false, created);
 
         for (paths.release_paths, 0..) |release_path, index| {
+            self.log("phase: activation path={s} index={d} begin", .{ release_path, index });
             const stage_path = try prefixedPath(self.allocator, ".updates/staging", release_path);
             defer self.allocator.free(stage_path);
             const has_candidate = (try fs_compat.pathKind(self.io, root, stage_path)) != null;
             if (!has_candidate) {
                 try self.writeJournal(root, .activating, version, index + 1, false, created);
+                self.log("phase: activation path={s} skipped", .{release_path});
                 continue;
             }
             try self.ensureActiveKind(root, release_path);
@@ -168,21 +298,26 @@ pub const Engine = struct {
             var current_written = false;
             if ((try fs_compat.pathKind(self.io, root, release_path)) != null) {
                 if (expectedKind(release_path) == .file) {
+                    self.log("phase: activation path={s} operation=copy-rollback", .{release_path});
                     try self.copyIfExists(root, release_path, rollback_path);
                 } else {
                     try self.writeJournal(root, .activating, version, index, true, created);
                     current_written = true;
+                    self.log("phase: activation path={s} operation=move-rollback", .{release_path});
                     try self.moveIfExists(root, release_path, rollback_path);
                 }
             }
             if (!current_written) {
                 try self.writeJournal(root, .activating, version, index, true, created);
             }
+            self.log("phase: activation path={s} operation=move-staged", .{release_path});
             try self.moveIfExists(root, stage_path, release_path);
             try self.writeJournal(root, .activating, version, index + 1, false, created);
+            self.log("phase: activation path={s} complete", .{release_path});
         }
 
         try self.writeJournal(root, .activated_pending, version, paths.release_paths.len, false, created);
+        self.log("phase: activation complete result=activated_pending", .{});
         return .activated_pending;
     }
 
@@ -201,22 +336,43 @@ pub const Engine = struct {
     }
 
     fn recover(self: *Engine, root: std.Io.Dir, journal: Journal) !RunResult {
+        self.log("phase: recovery validation begin", .{});
         try self.validateRecoveryState(root, journal);
+        self.log("phase: recovery validation complete", .{});
         return switch (journal.phase) {
-            .activating => self.rollbackInterrupted(root, journal),
-            .activated_pending => if (try self.pathExists(root, ".updates/boot-ok"))
-                self.commit(root, journal.version)
-            else
-                self.rollbackPending(root, journal),
-            .committing => self.commit(root, journal.version),
+            .activating => blk: {
+                self.log("phase: recovery action=rollback-interrupted", .{});
+                break :blk self.rollbackInterrupted(root, journal);
+            },
+            .activated_pending => if (try self.pathExists(root, ".updates/boot-ok")) blk: {
+                self.log("phase: recovery action=commit boot-ok=present", .{});
+                break :blk self.commit(root, journal.version);
+            } else blk: {
+                self.log("phase: recovery action=rollback-pending boot-ok=absent", .{});
+                break :blk self.rollbackPending(root, journal);
+            },
+            .committing => blk: {
+                self.log("phase: recovery action=commit journal=committing", .{});
+                break :blk self.commit(root, journal.version);
+            },
         };
     }
 
     fn rollbackInterrupted(self: *Engine, root: std.Io.Dir, journal: Journal) !RunResult {
+        self.log("phase: rollback begin kind=interrupted completed={d} current={d} created={d}", .{
+            journal.completed,
+            @intFromBool(journal.current),
+            journal.created,
+        });
         for (paths.release_paths, 0..) |release_path, index| {
             const rollback_path = try prefixedPath(self.allocator, ".updates/rollback", release_path);
             defer self.allocator.free(rollback_path);
             const should_restore = index < journal.completed or (index == journal.completed and journal.current);
+            self.log("phase: rollback path={s} restore={d} created={d}", .{
+                release_path,
+                @intFromBool(should_restore),
+                @intFromBool(journal.created & (@as(usize, 1) << @intCast(index)) != 0),
+            });
             try self.rollbackReleasePath(root, release_path, rollback_path, should_restore, journal.created & (@as(usize, 1) << @intCast(index)) != 0);
         }
         try self.quarantineArchive(root);
@@ -224,12 +380,18 @@ pub const Engine = struct {
         try self.removeTreeIfExists(root, ".updates/rollback");
         try self.removeFileIfExists(root, ".updates/boot-ok");
         try self.removeFileIfExists(root, ".updates/transaction");
+        self.log("phase: rollback complete result=rolled_back", .{});
         return .rolled_back;
     }
 
     fn rollbackPending(self: *Engine, root: std.Io.Dir, journal: Journal) !RunResult {
+        self.log("phase: rollback begin kind=pending created={d}", .{journal.created});
         for (paths.release_paths, 0..) |release_path, index| {
             const rollback_path = try prefixedPath(self.allocator, ".updates/rollback", release_path);
+            self.log("phase: rollback path={s} restore=1 created={d}", .{
+                release_path,
+                @intFromBool(journal.created & (@as(usize, 1) << @intCast(index)) != 0),
+            });
             defer self.allocator.free(rollback_path);
             try self.rollbackReleasePath(root, release_path, rollback_path, true, journal.created & (@as(usize, 1) << @intCast(index)) != 0);
         }
@@ -238,6 +400,7 @@ pub const Engine = struct {
         try self.removeTreeIfExists(root, ".updates/rollback");
         try self.removeFileIfExists(root, ".updates/boot-ok");
         try self.removeFileIfExists(root, ".updates/transaction");
+        self.log("phase: rollback complete result=rolled_back", .{});
         return .rolled_back;
     }
 
@@ -250,19 +413,24 @@ pub const Engine = struct {
         was_created: bool,
     ) !void {
         const has_rollback = (try fs_compat.pathKind(self.io, root, rollback_path)) != null;
+        self.log("phase: rollback path={s} rollback-present={d}", .{ release_path, @intFromBool(has_rollback) });
         if (should_restore) {
             if (has_rollback) {
                 if (expectedKind(release_path) == .directory) try self.removeOwned(root, release_path);
                 try self.moveIfExists(root, rollback_path, release_path);
+                self.log("phase: rollback path={s} action=restore", .{release_path});
             } else if (was_created) {
                 try self.removeOwned(root, release_path);
+                self.log("phase: rollback path={s} action=remove-created", .{release_path});
             }
         } else if (has_rollback) {
             try self.removeOwned(root, rollback_path);
+            self.log("phase: rollback path={s} action=remove-unused-rollback", .{release_path});
         }
     }
 
     fn commit(self: *Engine, root: std.Io.Dir, version: Version) !RunResult {
+        self.log("phase: commit begin version={d}.{d}.{d}", .{ version.major, version.minor, version.patch });
         try self.writeJournal(root, .committing, version, paths.release_paths.len, false, 0);
         var version_buffer: [64]u8 = undefined;
         const version_text = try std.fmt.bufPrint(&version_buffer, "{d}.{d}.{d}\n", .{ version.major, version.minor, version.patch });
@@ -272,19 +440,26 @@ pub const Engine = struct {
         try self.removeFileIfExists(root, ".updates/boot-ok");
         try self.removeFileIfExists(root, paths.archive_name);
         try self.removeFileIfExists(root, ".updates/transaction");
+        self.log("phase: commit complete version={d}.{d}.{d}", .{ version.major, version.minor, version.patch });
         return .committed;
     }
 
     fn reject(self: *Engine, root: std.Io.Dir, reason: anyerror) !RunResult {
+        self.log("phase: reject begin reason={s}", .{@errorName(reason)});
         try self.quarantineArchive(root);
         var status_buffer: [128]u8 = undefined;
         const status = try std.fmt.bufPrint(&status_buffer, "rejected: {s}\n", .{@errorName(reason)});
         try self.writeAtomic(root, ".updates/status", status);
+        self.log("phase: reject complete reason={s}", .{@errorName(reason)});
         return .rejected;
     }
 
     fn quarantineArchive(self: *Engine, root: std.Io.Dir) !void {
-        if ((try fs_compat.pathKind(self.io, root, paths.archive_name)) == null) return;
+        if ((try fs_compat.pathKind(self.io, root, paths.archive_name)) == null) {
+            self.log("phase: quarantine archive=absent", .{});
+            return;
+        }
+        self.log("phase: quarantine begin archive={s}", .{paths.archive_name});
         try self.ensureSafePath(root, ".updates/rejected");
         try fs_compat.createDirPath(self.io, root, ".updates/rejected");
         var destination_buffer: [std.fs.max_path_bytes]u8 = undefined;
@@ -300,6 +475,7 @@ pub const Engine = struct {
                 try root.rename(paths.archive_name, root, destination, self.io);
                 try self.syncContainingDir(root, paths.archive_name);
                 try self.syncContainingDir(root, destination);
+                self.log("phase: quarantine complete destination={s}", .{destination});
                 break;
             }
         }
@@ -326,14 +502,27 @@ pub const Engine = struct {
     }
 
     fn writeJournal(self: *Engine, root: std.Io.Dir, phase: Phase, version: Version, completed: usize, current: bool, created: usize) !void {
+        self.log("phase: journal write phase={s} version={d}.{d}.{d} completed={d} current={d} created={d}", .{
+            @tagName(phase),
+            version.major,
+            version.minor,
+            version.patch,
+            completed,
+            @intFromBool(current),
+            created,
+        });
         var buffer: [256]u8 = undefined;
         const text = try std.fmt.bufPrint(&buffer, "phase={s}\nversion={d}.{d}.{d}\ncompleted={d}\ncurrent={d}\ncreated={d}\n", .{
             @tagName(phase), version.major, version.minor, version.patch, completed, @intFromBool(current), created,
         });
-        try self.writeAtomic(root, ".updates/transaction", text);
+        self.writeAtomic(root, ".updates/transaction", text) catch |err| {
+            self.log("phase: journal write error={s}", .{@errorName(err)});
+            return err;
+        };
     }
 
     fn writeAtomic(self: *Engine, root: std.Io.Dir, destination: []const u8, data: []const u8) !void {
+        self.log("phase: atomic write path={s} bytes={d} begin", .{ destination, data.len });
         const temporary = try std.fmt.allocPrint(self.allocator, "{s}.tmp", .{destination});
         defer self.allocator.free(temporary);
         if (std.fs.path.dirname(temporary)) |parent| {
@@ -356,6 +545,7 @@ pub const Engine = struct {
         try root.rename(temporary, root, destination, self.io);
         renamed = true;
         try self.syncContainingDir(root, destination);
+        self.log("phase: atomic write path={s} complete", .{destination});
     }
 
     fn ensureActiveKind(self: *Engine, root: std.Io.Dir, release_path: []const u8) !void {
@@ -365,7 +555,11 @@ pub const Engine = struct {
     }
 
     fn moveIfExists(self: *Engine, root: std.Io.Dir, source: []const u8, destination: []const u8) !void {
-        if ((try fs_compat.pathKind(self.io, root, source)) == null) return;
+        if ((try fs_compat.pathKind(self.io, root, source)) == null) {
+            self.log("phase: move source={s} destination={s} skipped=absent", .{ source, destination });
+            return;
+        }
+        self.log("phase: move source={s} destination={s} begin", .{ source, destination });
         try self.ensureSafePath(root, destination);
         if (std.fs.path.dirname(destination)) |parent| {
             try self.ensureSafePath(root, parent);
@@ -374,10 +568,15 @@ pub const Engine = struct {
         try root.rename(source, root, destination, self.io);
         try self.syncContainingDir(root, source);
         try self.syncContainingDir(root, destination);
+        self.log("phase: move source={s} destination={s} complete", .{ source, destination });
     }
 
     fn copyIfExists(self: *Engine, root: std.Io.Dir, source: []const u8, destination: []const u8) !void {
-        if ((try fs_compat.pathKind(self.io, root, source)) == null) return;
+        if ((try fs_compat.pathKind(self.io, root, source)) == null) {
+            self.log("phase: copy source={s} destination={s} skipped=absent", .{ source, destination });
+            return;
+        }
+        self.log("phase: copy source={s} destination={s} begin", .{ source, destination });
         try self.ensureSafePath(root, destination);
         if (std.fs.path.dirname(destination)) |parent| {
             try self.ensureSafePath(root, parent);
@@ -388,24 +587,40 @@ pub const Engine = struct {
         defer copied.close(self.io);
         try fs_compat.syncFile(copied);
         try self.syncContainingDir(root, destination);
+        self.log("phase: copy source={s} destination={s} complete", .{ source, destination });
     }
 
     fn removeOwned(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
-        if ((try fs_compat.pathKind(self.io, root, path)) == null) return;
+        if ((try fs_compat.pathKind(self.io, root, path)) == null) {
+            self.log("phase: remove path={s} skipped=absent", .{path});
+            return;
+        }
+        self.log("phase: remove path={s} begin", .{path});
         try root.deleteTree(self.io, path);
         try self.syncContainingDir(root, path);
+        self.log("phase: remove path={s} complete", .{path});
     }
 
     fn removeTreeIfExists(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
-        if ((try fs_compat.pathKind(self.io, root, path)) == null) return;
+        if ((try fs_compat.pathKind(self.io, root, path)) == null) {
+            self.log("phase: remove-tree path={s} skipped=absent", .{path});
+            return;
+        }
+        self.log("phase: remove-tree path={s} begin", .{path});
         try root.deleteTree(self.io, path);
         try self.syncContainingDir(root, path);
+        self.log("phase: remove-tree path={s} complete", .{path});
     }
 
     fn removeFileIfExists(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
-        if ((try fs_compat.pathKind(self.io, root, path)) == null) return;
+        if ((try fs_compat.pathKind(self.io, root, path)) == null) {
+            self.log("phase: remove-file path={s} skipped=absent", .{path});
+            return;
+        }
+        self.log("phase: remove-file path={s} begin", .{path});
         try root.deleteFile(self.io, path);
         try self.syncContainingDir(root, path);
+        self.log("phase: remove-file path={s} complete", .{path});
     }
 
     fn pathExists(self: *Engine, root: std.Io.Dir, path: []const u8) !bool {
@@ -413,10 +628,11 @@ pub const Engine = struct {
     }
 
     fn hasExistingRelease(self: *Engine, root: std.Io.Dir) !bool {
-        for (paths.release_paths) |release_path| {
-            if (std.mem.eql(u8, release_path, ".tmp_update/updater") or
-                std.mem.eql(u8, release_path, ".tmp_update/argon-update")) continue;
-            if ((try fs_compat.pathKind(self.io, root, release_path)) != null) return true;
+        // The stock firmware may create these directories before Argon is installed.
+        const argon_marker = ".bin/argon";
+        if ((try fs_compat.pathKind(self.io, root, argon_marker)) != null) {
+            self.log("phase: existing release path={s}", .{argon_marker});
+            return true;
         }
         return false;
     }
@@ -470,23 +686,36 @@ pub const Engine = struct {
         const parent = containingPath(entry_path);
         if (!std.mem.eql(u8, parent, ".") and parent.len != 0) {
             try self.ensureSafePath(root, parent);
-            var directory = try root.openDir(self.io, parent, .{ .follow_symlinks = false });
+            // Keep an actual directory descriptor for the fsync below.
+            var directory = try root.openDir(self.io, parent, .{ .iterate = true, .follow_symlinks = false });
             defer directory.close(self.io);
-            try syncDirectory(directory, self.io);
+            try self.syncDirectory(directory, parent);
             return;
         }
-        try syncDirectory(root, self.io);
+        try self.syncDirectory(root, ".");
     }
 
     fn disableAutostart(self: *Engine, root: std.Io.Dir) !void {
+        self.log("phase: disable-autostart begin", .{});
         try self.writeAtomic(root, ".config/argon-disable-autostart", "disabled\n");
+        self.log("phase: disable-autostart complete", .{});
+    }
+
+    fn log(self: *Engine, comptime format: []const u8, args: anytype) void {
+        if (self.log_file == null) return;
+        var buffer: [2048]u8 = undefined;
+        const message = std.fmt.bufPrint(&buffer, format ++ "\n", args) catch return;
+        self.log_file.?.writeStreamingAll(self.io, message) catch {};
+    }
+    fn syncDirectory(self: *Engine, directory: std.Io.Dir, path: []const u8) !void {
+        const errno = fs_compat.syncDirectoryErrno(directory);
+        if (directorySyncError(errno)) |err| {
+            self.log("phase: sync-directory path={s} errno={d} error={s}", .{ path, errno, @errorName(err) });
+            return err;
+        }
+        self.log("phase: sync-directory path={s} errno={d} result=ok", .{ path, errno });
     }
 };
-
-fn syncDirectory(directory: std.Io.Dir, io: std.Io) !void {
-    _ = io;
-    if (directorySyncError(fs_compat.syncDirectoryErrno(directory))) |err| return err;
-}
 
 fn directorySyncError(errno: c_int) ?anyerror {
     return fs_compat.syncError(errno);
@@ -502,6 +731,16 @@ test "transaction installs a release into an empty root" {
     try std.testing.expectEqual(.activated_pending, try fixture.run());
     try fixture.expectReleaseFile(".bin/argon", "new-argon");
     try fixture.expectMissing("Roms/Game.gb");
+}
+
+test "transaction accepts first install with pre-existing system directories" {
+    var fixture = try TransactionFixture.withFirstInstallCandidate();
+    defer fixture.deinit();
+    try fixture.writeRelative(".system/stock-theme", "stock-system");
+    try fixture.writeRelative(".systems/stock-console", "stock-systems");
+
+    try std.testing.expectEqual(.activated_pending, try fixture.run());
+    try fixture.expectReleaseFile(".bin/argon", "new-argon");
 }
 
 test "transaction rolls back a first install without leaving release paths active" {
@@ -733,7 +972,7 @@ test "transaction synchronizes actual containing directories" {
         .target = "flip",
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };
-    var root = try std.Io.Dir.openDirAbsolute(std.testing.io, fixture.root, .{});
+    var root = try std.Io.Dir.openDirAbsolute(std.testing.io, fixture.root, .{ .iterate = true });
     defer root.close(std.testing.io);
 
     const cases = [_]struct { entry: []const u8, parent: []const u8 }{
@@ -750,6 +989,16 @@ test "transaction synchronizes actual containing directories" {
         try std.testing.expectEqualStrings(case.parent, containingPath(case.entry));
         try engine.syncContainingDir(root, case.entry);
     }
+}
+
+test "transaction opens directory handles with iteration enabled before syncing" {
+    var fixture = try TransactionFixture.withFirstInstallCandidate();
+    defer fixture.deinit();
+    var tracking = OpenDirTrackingIo.init(std.testing.io);
+
+    try std.testing.expectEqual(.activated_pending, try fixture.runWithIo(tracking.io()));
+    try std.testing.expect(tracking.open_count > 0);
+    try std.testing.expectEqual(@as(usize, 0), tracking.non_iterating_open_count);
 }
 
 test "transaction tolerates unsupported directory fsync while preserving fsync errors" {
@@ -1172,6 +1421,38 @@ const StatlessIo = struct {
         _: std.Io.Dir.Permissions,
     ) std.Io.Dir.CreateDirPathError!std.Io.Dir.CreatePathStatus {
         return error.Unexpected;
+    }
+};
+
+const OpenDirTrackingIo = struct {
+    base: std.Io,
+    vtable: std.Io.VTable,
+    open_count: usize = 0,
+    non_iterating_open_count: usize = 0,
+
+    fn init(base: std.Io) OpenDirTrackingIo {
+        var result = OpenDirTrackingIo{
+            .base = base,
+            .vtable = base.vtable.*,
+        };
+        result.vtable.dirOpenDir = dirOpenDir;
+        return result;
+    }
+
+    fn io(self: *OpenDirTrackingIo) std.Io {
+        return .{ .userdata = self, .vtable = &self.vtable };
+    }
+
+    fn dirOpenDir(
+        userdata: ?*anyopaque,
+        dir: std.Io.Dir,
+        sub_path: []const u8,
+        options: std.Io.Dir.OpenOptions,
+    ) std.Io.Dir.OpenError!std.Io.Dir {
+        const self: *OpenDirTrackingIo = @ptrCast(@alignCast(userdata.?));
+        self.open_count += 1;
+        if (!options.iterate) self.non_iterating_open_count += 1;
+        return self.base.vtable.dirOpenDir(self.base.userdata, dir, sub_path, options);
     }
 };
 

@@ -188,6 +188,11 @@ test_clean_exit() {
     fi
     assert_equal 0 "$status"
     assert_equal 1 "$(cat "$fake_count")"
+    assert_contains "supervisor start: root=$case_root" "$fake_log"
+    assert_contains "no update archive: $case_root/argon.zip" "$fake_log"
+    assert_contains "starting Argon: path=$case_root/.bin/argon update_pending=0" "$fake_log"
+    assert_contains "Argon started: pid=" "$fake_log"
+    assert_contains "Argon exited: status=0 elapsed=" "$fake_log"
     assert_contains "exit 0" "$fake_log"
 }
 
