@@ -71,6 +71,10 @@ pub const Presenter = struct {
     fd: i32,
     /// Reports whether framebuffer setup enabled two pages.
     db_enabled: bool,
+    /// Stores the framebuffer byte stride for one row.
+    line_length: usize,
+    /// Stores the contiguous bytes occupied by one rendered row.
+    row_bytes: usize,
     /// Stores the framebuffer page geometry returned by setup.
     var_info: fb.FbVarScreenInfo = undefined,
     /// Identifies the page currently displayed when double buffering is active.
@@ -97,6 +101,14 @@ pub const Presenter = struct {
         const fd_i: isize = @bitCast(fd_raw);
         if (fd_i < 0) return error.OpenFailed;
         const fd: i32 = @intCast(fd_i);
+        errdefer _ = linux.close(fd);
+
+        var fixed_info: fb.FbFixScreenInfo = undefined;
+        const fixed_result = linux.ioctl(fd, fb.FBIOGET_FSCREENINFO, @intFromPtr(&fixed_info));
+        if (@as(isize, @bitCast(fixed_result)) < 0) return error.FramebufferInfoFailed;
+
+        const row_bytes: usize = @as(usize, device.config.screen_width) * @sizeOf(z2d.pixel.ARGB);
+        if (fixed_info.line_length < row_bytes) return error.UnsupportedFramebufferLayout;
 
         var presenter = Presenter{
             .allocator = allocator,
@@ -104,6 +116,8 @@ pub const Presenter = struct {
             .surface = surface,
             .fd = fd,
             .db_enabled = false,
+            .line_length = fixed_info.line_length,
+            .row_bytes = row_bytes,
         };
         presenter.db_enabled = fb.setupDoubleBuffer(fd, &presenter.var_info);
         return presenter;
@@ -118,14 +132,22 @@ pub const Presenter = struct {
         if (self.surface != .image_surface_argb) return error.UnsupportedSurface;
         const raw_bytes = std.mem.sliceAsBytes(self.surface.image_surface_argb.buf);
         const page_offset: u64 = if (self.db_enabled)
-            @as(u64, self.db_page ^ 1) * @as(u64, raw_bytes.len)
+            @as(u64, self.db_page ^ 1) * @as(u64, self.var_info.yres) * @as(u64, self.line_length)
         else
             0;
-        try writeAll(self.fd, raw_bytes, page_offset);
+        const height: usize = @intCast(self.surface.image_surface_argb.height);
+        for (0..height) |row| {
+            const row_start = row * self.row_bytes;
+            try writeAll(
+                self.fd,
+                raw_bytes[row_start .. row_start + self.row_bytes],
+                page_offset + @as(u64, @intCast(row)) * @as(u64, self.line_length),
+            );
+        }
 
         if (self.db_enabled) {
             const back: u1 = self.db_page ^ 1;
-            fb.panToPage(self.fd, &self.var_info, back);
+            if (!fb.panToPageChecked(self.fd, &self.var_info, back)) return error.FramebufferPanFailed;
             self.db_page = back;
         }
     }

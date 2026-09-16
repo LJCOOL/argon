@@ -159,10 +159,21 @@ pub fn setupMultiBuffer(fd: i32, info: *FbVarScreenInfo, pages: u32) bool {
 }
 
 /// Selects a page during vertical blank.
-pub fn panToPage(fd: i32, info: *FbVarScreenInfo, page: u1) void {
+pub fn panToPageChecked(fd: i32, info: *FbVarScreenInfo, page: u1) bool {
     info.yoffset = @as(u32, page) * info.yres;
     info.activate = FB_ACTIVATE_VBL;
-    _ = linux.ioctl(fd, FBIOPAN_DISPLAY, @intFromPtr(info));
+    const result = linux.ioctl(fd, FBIOPAN_DISPLAY, @intFromPtr(info));
+    return @as(isize, @bitCast(result)) >= 0;
+}
+
+/// Selects a page during vertical blank without reporting ioctl failure.
+pub fn panToPage(fd: i32, info: *FbVarScreenInfo, page: u1) void {
+    _ = panToPageChecked(fd, info, page);
+}
+
+test "checked page pan exposes an observable result" {
+    const pan_fn: *const fn (i32, *FbVarScreenInfo, u1) bool = panToPageChecked;
+    _ = pan_fn;
 }
 
 /// Submits one frame to a selected physical framebuffer page.
