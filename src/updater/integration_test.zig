@@ -306,7 +306,10 @@ test "native helper rolls back a first install before launch" {
     const first = try fixture.runNativeHelper();
     defer std.testing.allocator.free(first.stdout);
     try std.testing.expectEqual(@as(u8, 2), first.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "display: progress unavailable") != null);
     try std.testing.expect(std.mem.indexOf(u8, first.stdout, "result: activated_pending") != null);
+    try fixture.expectReleaseInstalled();
+    try fixture.expectUserDataUnchanged();
 
     const second = try fixture.runNativeHelper();
     defer std.testing.allocator.free(second.stdout);
