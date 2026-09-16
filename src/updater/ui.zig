@@ -103,12 +103,23 @@ pub const Presenter = struct {
         const fd: i32 = @intCast(fd_i);
         errdefer _ = linux.close(fd);
 
+        var var_info: fb.FbVarScreenInfo = undefined;
+        const variable_result = linux.ioctl(fd, fb.FBIOGET_VSCREENINFO, @intFromPtr(&var_info));
+        if (@as(isize, @bitCast(variable_result)) < 0) return error.FramebufferInfoFailed;
+
         var fixed_info: fb.FbFixScreenInfo = undefined;
         const fixed_result = linux.ioctl(fd, fb.FBIOGET_FSCREENINFO, @intFromPtr(&fixed_info));
         if (@as(isize, @bitCast(fixed_result)) < 0) return error.FramebufferInfoFailed;
 
         const row_bytes: usize = @as(usize, device.config.screen_width) * @sizeOf(z2d.pixel.ARGB);
-        if (fixed_info.line_length < row_bytes) return error.UnsupportedFramebufferLayout;
+        if (!fb.validateSurfaceLayout(
+            &var_info,
+            &fixed_info,
+            device.config.screen_width,
+            device.config.screen_height,
+            device.config.bytes_per_pixel,
+            1,
+        )) return error.UnsupportedFramebufferLayout;
 
         var presenter = Presenter{
             .allocator = allocator,
@@ -118,8 +129,25 @@ pub const Presenter = struct {
             .db_enabled = false,
             .line_length = fixed_info.line_length,
             .row_bytes = row_bytes,
+            .var_info = var_info,
         };
-        presenter.db_enabled = fb.setupDoubleBuffer(fd, &presenter.var_info);
+        var setup_info = var_info;
+        if (fb.setupDoubleBuffer(fd, &setup_info)) {
+            var setup_fixed_info: fb.FbFixScreenInfo = undefined;
+            const setup_fixed_result = linux.ioctl(fd, fb.FBIOGET_FSCREENINFO, @intFromPtr(&setup_fixed_info));
+            if (@as(isize, @bitCast(setup_fixed_result)) < 0) return error.FramebufferInfoFailed;
+            if (!fb.validateSurfaceLayout(
+                &setup_info,
+                &setup_fixed_info,
+                device.config.screen_width,
+                device.config.screen_height,
+                device.config.bytes_per_pixel,
+                2,
+            )) return error.UnsupportedFramebufferLayout;
+            presenter.db_enabled = true;
+            presenter.var_info = setup_info;
+            presenter.line_length = setup_fixed_info.line_length;
+        }
         return presenter;
     }
 

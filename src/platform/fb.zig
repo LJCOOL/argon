@@ -158,7 +158,7 @@ pub fn setupMultiBuffer(fd: i32, info: *FbVarScreenInfo, pages: u32) bool {
     return true;
 }
 
-/// Selects a page during vertical blank.
+/// Selects a page during vertical blank and reports whether the ioctl succeeded.
 pub fn panToPageChecked(fd: i32, info: *FbVarScreenInfo, page: u1) bool {
     info.yoffset = @as(u32, page) * info.yres;
     info.activate = FB_ACTIVATE_VBL;
@@ -171,9 +171,70 @@ pub fn panToPage(fd: i32, info: *FbVarScreenInfo, page: u1) void {
     _ = panToPageChecked(fd, info, page);
 }
 
+/// Reports whether a framebuffer can safely represent the requested ARGB surface and pages.
+pub fn validateSurfaceLayout(
+    var_info: *const FbVarScreenInfo,
+    fix_info: *const FbFixScreenInfo,
+    width: u32,
+    height: u32,
+    bytes_per_pixel: u32,
+    pages: u32,
+) bool {
+    if (width == 0 or height == 0 or bytes_per_pixel != 4 or pages == 0) return false;
+    if (var_info.xres != width or var_info.yres != height) return false;
+    if (var_info.xres_virtual < width) return false;
+    if (@as(u64, var_info.yres_virtual) < @as(u64, height) * pages) return false;
+    if (var_info.bits_per_pixel != 32) return false;
+    if (!isArgb32(var_info)) return false;
+
+    const row_bytes = @as(u64, width) * bytes_per_pixel;
+    if (@as(u64, fix_info.line_length) < row_bytes) return false;
+    const page_bytes = @as(u64, height) * fix_info.line_length;
+    const required_bytes = @as(u64, pages) * page_bytes;
+    return @as(u64, fix_info.smem_len) >= required_bytes;
+}
+
+fn isArgb32(info: *const FbVarScreenInfo) bool {
+    return info.red.offset == 16 and info.red.length == 8 and info.red.msb_right == 0 and
+        info.green.offset == 8 and info.green.length == 8 and info.green.msb_right == 0 and
+        info.blue.offset == 0 and info.blue.length == 8 and info.blue.msb_right == 0 and
+        info.transp.offset == 24 and info.transp.length == 8 and info.transp.msb_right == 0;
+}
+
 test "checked page pan exposes an observable result" {
     const pan_fn: *const fn (i32, *FbVarScreenInfo, u1) bool = panToPageChecked;
     _ = pan_fn;
+}
+
+test "surface layout validation rejects incompatible framebuffer geometry" {
+    var var_info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    var_info.xres = 752;
+    var_info.yres = 560;
+    var_info.xres_virtual = 752;
+    var_info.yres_virtual = 1120;
+    var_info.bits_per_pixel = 32;
+    var_info.red = .{ .offset = 16, .length = 8, .msb_right = 0 };
+    var_info.green = .{ .offset = 8, .length = 8, .msb_right = 0 };
+    var_info.blue = .{ .offset = 0, .length = 8, .msb_right = 0 };
+    var_info.transp = .{ .offset = 24, .length = 8, .msb_right = 0 };
+
+    var fixed_info: FbFixScreenInfo = std.mem.zeroes(FbFixScreenInfo);
+    fixed_info.line_length = 752 * 4;
+    fixed_info.smem_len = 560 * fixed_info.line_length * 2;
+
+    try std.testing.expect(validateSurfaceLayout(&var_info, &fixed_info, 752, 560, 4, 2));
+
+    var_info.bits_per_pixel = 24;
+    try std.testing.expect(!validateSurfaceLayout(&var_info, &fixed_info, 752, 560, 4, 2));
+    var_info.bits_per_pixel = 32;
+    var_info.yres_virtual = 560;
+    try std.testing.expect(!validateSurfaceLayout(&var_info, &fixed_info, 752, 560, 4, 2));
+    var_info.yres_virtual = 1120;
+    fixed_info.smem_len = 560 * fixed_info.line_length;
+    try std.testing.expect(!validateSurfaceLayout(&var_info, &fixed_info, 752, 560, 4, 2));
+    fixed_info.smem_len = 560 * fixed_info.line_length * 2;
+    fixed_info.line_length = 752 * 4 - 1;
+    try std.testing.expect(!validateSurfaceLayout(&var_info, &fixed_info, 752, 560, 4, 1));
 }
 
 /// Submits one frame to a selected physical framebuffer page.
