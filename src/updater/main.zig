@@ -3,7 +3,8 @@
 const std = @import("std");
 const device = @import("device");
 const paths = @import("paths.zig");
-const transaction = @import("transaction.zig");
+const transaction = @import("transaction");
+const updater_ui = @import("updater_ui");
 
 /// Maps transaction outcomes to the supervisor shell protocol.
 pub fn exitCode(result: transaction.RunResult) u8 {

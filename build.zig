@@ -369,9 +369,60 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    addUpdaterFsCompat(updater_exe.root_module, b);
     updater_device_mod.addImport("build_options", build_options.createModule());
+
+    const updater_paths_mod = b.createModule(.{
+        .root_source_file = b.path("src/updater/paths.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
+    const updater_transaction_mod = b.createModule(.{
+        .root_source_file = b.path("src/updater/transaction.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "paths.zig", .module = updater_paths_mod }},
+    });
+    addUpdaterFsCompat(updater_transaction_mod, b);
+
+    const updater_shared_ui_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/ui.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "z2d", .module = z2d_mod }},
+    });
+
+    const updater_atlas_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/atlas.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "z2d", .module = z2d_mod }},
+    });
+
+    const updater_fb_mod = b.createModule(.{
+        .root_source_file = b.path("src/platform/fb.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
+    const updater_ui_mod = b.createModule(.{
+        .root_source_file = b.path("src/updater/ui.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = updater_device_mod },
+            .{ .name = "transaction", .module = updater_transaction_mod },
+            .{ .name = "ui", .module = updater_shared_ui_mod },
+            .{ .name = "atlas", .module = updater_atlas_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "fb", .module = updater_fb_mod },
+        },
+    });
+
     updater_exe.root_module.addImport("device", updater_device_mod);
+    updater_exe.root_module.addImport("paths.zig", updater_paths_mod);
+    updater_exe.root_module.addImport("transaction", updater_transaction_mod);
+    updater_exe.root_module.addImport("updater_ui", updater_ui_mod);
     b.installArtifact(updater_exe);
 
     const host_updater_exe = b.addExecutable(.{
@@ -385,7 +436,6 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const install_host_updater = b.addInstallArtifact(host_updater_exe, .{});
-    addUpdaterFsCompat(host_updater_exe.root_module, b);
 
     const test_step = b.step("test", "Run all host-side tests");
 
@@ -397,7 +447,6 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "device", .module = test_dev_mod }},
         }),
     });
-    addUpdaterFsCompat(updater_cli_tests.root_module, b);
     const run_updater_cli_tests = b.addRunArtifact(updater_cli_tests);
     test_step.dependOn(&run_updater_cli_tests.step);
     const updater_cli_tests_step = b.step("updater-cli-tests", "Run native updater CLI mapping tests");
@@ -676,20 +725,27 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    const updater_transaction_mod = b.createModule(.{
-        .root_source_file = b.path("src/updater/transaction.zig"),
+    const host_updater_paths_mod = b.createModule(.{
+        .root_source_file = b.path("src/updater/paths.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
-    addUpdaterFsCompat(updater_transaction_mod, b);
 
-    const updater_ui_mod = b.createModule(.{
+    const host_updater_transaction_mod = b.createModule(.{
+        .root_source_file = b.path("src/updater/transaction.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "paths.zig", .module = host_updater_paths_mod }},
+    });
+    addUpdaterFsCompat(host_updater_transaction_mod, b);
+
+    const host_updater_ui_mod = b.createModule(.{
         .root_source_file = b.path("src/updater/ui.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
-            .{ .name = "transaction", .module = updater_transaction_mod },
+            .{ .name = "transaction", .module = host_updater_transaction_mod },
             .{ .name = "ui", .module = host_ui_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
@@ -703,8 +759,8 @@ pub fn build(b: *std.Build) void {
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
-                .{ .name = "updater_ui", .module = updater_ui_mod },
-                .{ .name = "updater_transaction", .module = updater_transaction_mod },
+                .{ .name = "updater_ui", .module = host_updater_ui_mod },
+                .{ .name = "updater_transaction", .module = host_updater_transaction_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
             },
         }),
@@ -713,6 +769,13 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_updater_ui_tests.step);
     const updater_ui_tests_step = b.step("updater-ui-tests", "Run updater progress UI tests");
     updater_ui_tests_step.dependOn(&run_updater_ui_tests.step);
+
+    host_updater_exe.root_module.addImport("transaction", host_updater_transaction_mod);
+    host_updater_exe.root_module.addImport("paths.zig", host_updater_paths_mod);
+    host_updater_exe.root_module.addImport("updater_ui", host_updater_ui_mod);
+    updater_cli_tests.root_module.addImport("transaction", host_updater_transaction_mod);
+    updater_cli_tests.root_module.addImport("paths.zig", host_updater_paths_mod);
+    updater_cli_tests.root_module.addImport("updater_ui", host_updater_ui_mod);
 
     const host_blur_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/blur.zig"),
