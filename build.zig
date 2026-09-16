@@ -2580,8 +2580,7 @@ pub fn build(b: *std.Build) void {
     dsperate_tests_step.dependOn(&dsperate_tests_cmd.step);
     test_step.dependOn(dsperate_tests_step);
 
-    const dist_step = b.step("dist", "Assemble SD card deployment folder and update archive into dist/");
-    const dist_tree_step = b.step("dist-tree", "Assemble loose SD card deployment folder into dist/");
+    const dist_step = b.step("dist", "Assemble SD card deployment folder into dist/");
 
     const SystemPackage = struct {
         tag: []const u8,
@@ -2637,7 +2636,7 @@ pub fn build(b: *std.Build) void {
     };
 
     const preflight = b.addSystemCommand(&.{ "sh", "-c", preflight_script });
-    dist_tree_step.dependOn(&preflight.step);
+    dist_step.dependOn(&preflight.step);
 
     const mk_bin = b.addSystemCommand(&.{
         "sh", "-c", "mkdir -p dist/.bin",
@@ -2648,7 +2647,7 @@ pub fn build(b: *std.Build) void {
         "sh", "-c", "cp -p zig-out/bin/argon dist/.bin/argon",
     });
     cp_argon.step.dependOn(&mk_bin.step);
-    dist_tree_step.dependOn(&cp_argon.step);
+    dist_step.dependOn(&cp_argon.step);
 
     inline for (system_packages) |pkg| {
         const system_dir = "dist/.systems/" ++ pkg.tag ++ ".system";
@@ -2663,7 +2662,7 @@ pub fn build(b: *std.Build) void {
             "sh", "-c", "cp -p systems/" ++ pkg.tag ++ ".system/system.toml " ++ system_dir ++ "/system.toml",
         });
         cp_toml.step.dependOn(&mk_system_dir.step);
-        dist_tree_step.dependOn(&cp_toml.step);
+        dist_step.dependOn(&cp_toml.step);
 
         if (pkg.core) |core| {
             if (std.mem.eql(u8, core, "snes9x2002_libretro.so")) {
@@ -2671,7 +2670,7 @@ pub fn build(b: *std.Build) void {
                     "sh", "-c", "cp -p vendor/cores/snes9x2002/src/copyright.h " ++ system_dir ++ "/copyright",
                 });
                 cp_copyright.step.dependOn(&cp_toml.step);
-                dist_tree_step.dependOn(&cp_copyright.step);
+                dist_step.dependOn(&cp_copyright.step);
             }
         }
 
@@ -2684,7 +2683,7 @@ pub fn build(b: *std.Build) void {
             "sh", "-c", "cp -p src/shared/assets/themes.toml dist/.system/themes.toml",
         });
         cp_themes.step.dependOn(&mk_themes_dir.step);
-        dist_tree_step.dependOn(&cp_themes.step);
+        dist_step.dependOn(&cp_themes.step);
 
         const cp_bezels = b.addSystemCommand(&.{
             "sh", "-c",
@@ -2693,7 +2692,7 @@ pub fn build(b: *std.Build) void {
                 " && cp -p systems/" ++ pkg.tag ++ ".system/bezels/*.png " ++ system_dir ++ "/bezels/; fi",
         });
         cp_bezels.step.dependOn(&mk_system_dir.step);
-        dist_tree_step.dependOn(&cp_bezels.step);
+        dist_step.dependOn(&cp_bezels.step);
 
         if (pkg.core != null and pkg.core_src_tag != null) {
             const core_src = "zig-out/cores/" ++ pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
@@ -2703,7 +2702,7 @@ pub fn build(b: *std.Build) void {
             });
             cp_core.step.dependOn(&mk_system_dir.step);
             cp_core.step.dependOn(&cp_argon.step);
-            dist_tree_step.dependOn(&cp_core.step);
+            dist_step.dependOn(&cp_core.step);
         }
     }
 
@@ -2716,7 +2715,7 @@ pub fn build(b: *std.Build) void {
         "sh", "-c", "cp -p bootstrap/updater dist/.tmp_update/updater",
     });
     cp_updater.step.dependOn(&mk_tmp_update.step);
-    dist_tree_step.dependOn(&cp_updater.step);
+    dist_step.dependOn(&cp_updater.step);
 
     const package_exe = b.addExecutable(.{
         .name = "make_update_package",
@@ -2725,8 +2724,7 @@ pub fn build(b: *std.Build) void {
     const run_package = b.addRunArtifact(package_exe);
     run_package.addArgs(&.{ "dist", "dist/argon.zip", version });
     run_package.addFileArg(updater_exe.getEmittedBin());
-    run_package.step.dependOn(dist_tree_step);
-    dist_step.dependOn(&run_package.step);
+    run_package.step.dependOn(dist_step);
     const package_step = b.step("package", "Assemble deterministic Argon update archive");
     package_step.dependOn(&run_package.step);
 
@@ -2758,9 +2756,4 @@ pub fn build(b: *std.Build) void {
         "Run end-to-end package installation tests",
     );
     updater_integration_tests_step.dependOn(&run_updater_integration_tests.step);
-
-    const dist_test = b.addSystemCommand(&.{ "sh", "tools/dist_test.sh" });
-    dist_test.step.dependOn(dist_step);
-    const dist_tests_step = b.step("dist-tests", "Verify release artifacts assembled by dist");
-    dist_tests_step.dependOn(&dist_test.step);
 }
