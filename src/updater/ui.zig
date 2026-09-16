@@ -2,9 +2,13 @@
 
 const std = @import("std");
 const atlas = @import("atlas");
+const builtin = @import("builtin");
+const device = @import("device");
+const fb = @import("fb");
 const shared_ui = @import("ui");
 const transaction = @import("transaction");
 const z2d = @import("z2d");
+const linux = std.os.linux;
 
 const background_color: u32 = 0xff11151d;
 const foreground_color: u32 = 0xfff4f7fb;
@@ -20,6 +24,139 @@ pub const FrameState = struct {
     /// Identifies a terminal failure, when the transaction cannot continue.
     failure: ?transaction.FailureKind = null,
 };
+
+/// Owns the fixed-value progress state shared by the transaction and presenter.
+pub const ProgressStore = struct {
+    /// Provides the scheduler used while locking the store.
+    io: std.Io,
+    /// Protects state updates and snapshots from concurrent access.
+    mutex: std.Io.Mutex = .init,
+    /// Holds only semantic progress values owned by the store.
+    state: FrameState = .{},
+
+    /// Creates an empty store whose callbacks use the supplied I/O scheduler.
+    pub fn init(io: std.Io) ProgressStore {
+        return .{ .io = io };
+    }
+
+    /// Returns a synchronous sink that applies events to this store.
+    pub fn sink(self: *ProgressStore) transaction.ProgressSink {
+        return .{ .context = self, .callback = receiveEvent };
+    }
+
+    /// Copies the current state while excluding borrowed transaction data.
+    pub fn snapshot(self: *ProgressStore) FrameState {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        return self.state;
+    }
+
+    fn receiveEvent(context: ?*anyopaque, event: transaction.ProgressEvent) void {
+        const self: *ProgressStore = @ptrCast(@alignCast(context.?));
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        applyEvent(&self.state, event);
+    }
+};
+
+/// Presents updater frames to a Linux framebuffer.
+pub const Presenter = struct {
+    /// Owns the allocator used by the rendering surface.
+    allocator: std.mem.Allocator,
+    /// Provides the scheduler used to create rendering contexts.
+    io: std.Io,
+    /// Owns the surface drawn before each framebuffer write.
+    surface: z2d.Surface,
+    /// Stores the opened framebuffer descriptor.
+    fd: i32,
+    /// Reports whether framebuffer setup enabled two pages.
+    db_enabled: bool,
+    /// Stores the framebuffer page geometry returned by setup.
+    var_info: fb.FbVarScreenInfo = undefined,
+    /// Identifies the page currently displayed when double buffering is active.
+    db_page: u1 = 0,
+
+    /// Opens the configured framebuffer and allocates the updater surface.
+    pub fn init(allocator: std.mem.Allocator, io: std.Io) !Presenter {
+        return initAt(allocator, io, device.config.fb_device);
+    }
+
+    /// Opens an explicit framebuffer path for production or deterministic tests.
+    pub fn initAt(allocator: std.mem.Allocator, io: std.Io, fb_path: [:0]const u8) !Presenter {
+        var surface = try z2d.Surface.init(
+            .image_surface_argb,
+            allocator,
+            @intCast(device.config.screen_width),
+            @intCast(device.config.screen_height),
+        );
+        errdefer surface.deinit(allocator);
+
+        if (comptime builtin.os.tag != .linux) return error.OpenFailed;
+
+        const fd_raw = linux.open(fb_path.ptr, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+        const fd_i: isize = @bitCast(fd_raw);
+        if (fd_i < 0) return error.OpenFailed;
+        const fd: i32 = @intCast(fd_i);
+
+        var presenter = Presenter{
+            .allocator = allocator,
+            .io = io,
+            .surface = surface,
+            .fd = fd,
+            .db_enabled = false,
+        };
+        presenter.db_enabled = fb.setupDoubleBuffer(fd, &presenter.var_info);
+        return presenter;
+    }
+
+    /// Draws one pure updater frame and presents every surface byte.
+    pub fn draw(self: *Presenter, state: FrameState, spinner_phase: f64) !void {
+        var ctx = z2d.Context.init(self.io, self.allocator, &self.surface);
+        defer ctx.deinit();
+        try renderFrame(&ctx, &self.surface, state, spinner_phase);
+
+        if (self.surface != .image_surface_argb) return error.UnsupportedSurface;
+        const raw_bytes = std.mem.sliceAsBytes(self.surface.image_surface_argb.buf);
+        const page_offset: u64 = if (self.db_enabled)
+            @as(u64, self.db_page ^ 1) * @as(u64, raw_bytes.len)
+        else
+            0;
+        try writeAll(self.fd, raw_bytes, page_offset);
+
+        if (self.db_enabled) {
+            const back: u1 = self.db_page ^ 1;
+            fb.panToPage(self.fd, &self.var_info, back);
+            self.db_page = back;
+        }
+    }
+
+    /// Closes the framebuffer and releases the owned rendering surface.
+    pub fn deinit(self: *Presenter) void {
+        if (comptime builtin.os.tag == .linux) {
+            if (self.fd >= 0) {
+                _ = linux.close(self.fd);
+                self.fd = -1;
+            }
+        }
+        self.surface.deinit(self.allocator);
+    }
+};
+
+fn writeAll(fd: i32, bytes: []const u8, offset: u64) !void {
+    var written: usize = 0;
+    while (written < bytes.len) {
+        const result = linux.pwrite(fd, bytes.ptr + written, bytes.len - written, @intCast(offset + written));
+        const result_i: isize = @bitCast(result);
+        if (result_i < 0) {
+            const err: linux.E = @enumFromInt(-result_i);
+            if (err == .INTR) continue;
+            return error.FramebufferWriteFailed;
+        }
+        const count: usize = @intCast(result_i);
+        if (count == 0) return error.FramebufferWriteFailed;
+        written += count;
+    }
+}
 
 fn summaryText(stage: ?transaction.ProgressStage, failure: ?transaction.FailureKind) []const u8 {
     if (failure) |kind| {

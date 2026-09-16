@@ -92,6 +92,23 @@ test "updater maps semantic progress events to approved copy" {
     }
 }
 
+test "progress store snapshots published operation and stage events" {
+    var store = ui.ProgressStore.init(std.testing.io);
+    const sink = store.sink();
+
+    sink.publish(.{ .operation = .update });
+    sink.publish(.{ .stage = .installing_files });
+
+    const state = store.snapshot();
+    try std.testing.expectEqual(transaction.OperationKind.update, state.operation.?);
+    try std.testing.expectEqual(transaction.ProgressStage.installing_files, state.stage.?);
+}
+
+test "presenter reports an unavailable framebuffer" {
+    const missing_path: [:0]const u8 = "/definitely/missing/argon-framebuffer";
+    try std.testing.expectError(error.OpenFailed, ui.Presenter.initAt(std.testing.allocator, std.testing.io, missing_path));
+}
+
 test "updater install frame fills the fixed palette and renders copy" {
     const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
     defer std.testing.allocator.free(pixels);
