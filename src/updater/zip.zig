@@ -1,6 +1,7 @@
 //! Provides secure streaming access to update ZIP archives.
 
 const std = @import("std");
+const fs_compat = @import("fs_compat.zig");
 const paths = @import("paths.zig");
 
 const max_name_length = std.fs.max_path_bytes;
@@ -72,7 +73,7 @@ pub const Archive = struct {
 
     /// Opens an archive and validates every central-directory entry.
     pub fn open(allocator: std.mem.Allocator, io: std.Io, file: std.Io.File) !Archive {
-        const stat = try file.stat(io);
+        const stat = try fs_compat.statFile(file);
         if (stat.kind != .file) return error.InvalidEntry;
 
         var archive = Archive{
@@ -230,7 +231,7 @@ pub const Archive = struct {
 
         const data_offset = std.math.add(u64, local_variable_start, local_name_length + local_extra_length) catch return error.TruncatedArchive;
         const data_end = std.math.add(u64, data_offset, entry.compressed_size) catch return error.TruncatedArchive;
-        const stat = try self.file.stat(io);
+        const stat = try fs_compat.statFile(self.file);
         if (data_end > stat.size) return error.TruncatedArchive;
         if (entry.compression == .stored and entry.compressed_size != entry.uncompressed_size) return error.SizeMismatch;
 

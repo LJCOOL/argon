@@ -1,6 +1,7 @@
 //! Tests and implementation for journaled updater transactions.
 
 const std = @import("std");
+const fs_compat = @import("fs_compat.zig");
 const zip = @import("zip.zig");
 const manifest_mod = @import("manifest.zig");
 const paths = @import("paths.zig");
@@ -44,11 +45,11 @@ pub const Engine = struct {
             };
         }
 
-        var archive_file = root.openFile(self.io, paths.archive_name, .{}) catch |err| switch (err) {
+        var archive_file = root.openFile(self.io, paths.archive_name, .{ .allow_directory = true }) catch |err| switch (err) {
             error.FileNotFound => return .no_update,
             else => return err,
         };
-        _ = archive_file.stat(self.io) catch |err| {
+        _ = fs_compat.statFile(archive_file) catch |err| {
             archive_file.close(self.io);
             return self.reject(root, err);
         };
@@ -114,7 +115,7 @@ pub const Engine = struct {
     fn stage(self: *Engine, root: std.Io.Dir, archive: *const zip.Archive, candidate: manifest_mod.Manifest) !void {
         try self.removeTreeIfExists(root, ".updates/staging");
         try self.ensureSafePath(root, ".updates/staging");
-        try root.createDirPath(self.io, ".updates/staging");
+        try fs_compat.createDirPath(self.io, root, ".updates/staging");
 
         for (candidate.files) |record| {
             const entry = findPayloadEntry(archive, record.path) orelse return error.MissingPayload;
@@ -122,7 +123,7 @@ pub const Engine = struct {
             const destination = try std.fmt.bufPrint(&destination_buffer, ".updates/staging/{s}", .{record.path});
             if (std.fs.path.dirname(destination)) |parent| {
                 try self.ensureSafePath(root, parent);
-                try root.createDirPath(self.io, parent);
+                try fs_compat.createDirPath(self.io, root, parent);
             }
             try self.ensureSafePath(root, destination);
             var output = try root.createFile(self.io, destination, .{});
@@ -132,14 +133,14 @@ pub const Engine = struct {
             try archive.copyEntry(self.io, entry, &output_writer.interface);
             try output_writer.end();
             try output.setPermissions(self.io, std.Io.File.Permissions.fromMode(@intCast(record.mode)));
-            try output.sync(self.io);
+            try fs_compat.syncFile(output);
             try self.syncContainingDir(root, destination);
         }
 
         for (paths.release_paths) |release_path| {
             const stage_path = try prefixedPath(self.allocator, ".updates/staging", release_path);
             defer self.allocator.free(stage_path);
-            if (try pathKind(root, self.io, stage_path)) |kind| {
+            if (try fs_compat.pathKind(self.io, root, stage_path)) |kind| {
                 if (kind != expectedKind(release_path)) return error.InvalidRelease;
             }
         }
@@ -148,14 +149,14 @@ pub const Engine = struct {
     fn activate(self: *Engine, root: std.Io.Dir, version: Version) !RunResult {
         try self.removeTreeIfExists(root, ".updates/rollback");
         try self.ensureSafePath(root, ".updates/rollback");
-        try root.createDirPath(self.io, ".updates/rollback");
+        try fs_compat.createDirPath(self.io, root, ".updates/rollback");
         const created = try self.findCreatedPaths(root);
         try self.writeJournal(root, .activating, version, 0, false, created);
 
         for (paths.release_paths, 0..) |release_path, index| {
             const stage_path = try prefixedPath(self.allocator, ".updates/staging", release_path);
             defer self.allocator.free(stage_path);
-            const has_candidate = (try pathKind(root, self.io, stage_path)) != null;
+            const has_candidate = (try fs_compat.pathKind(self.io, root, stage_path)) != null;
             if (!has_candidate) {
                 try self.writeJournal(root, .activating, version, index + 1, false, created);
                 continue;
@@ -165,7 +166,7 @@ pub const Engine = struct {
             const rollback_path = try prefixedPath(self.allocator, ".updates/rollback", release_path);
             defer self.allocator.free(rollback_path);
             var current_written = false;
-            if ((try pathKind(root, self.io, release_path)) != null) {
+            if ((try fs_compat.pathKind(self.io, root, release_path)) != null) {
                 if (expectedKind(release_path) == .file) {
                     try self.copyIfExists(root, release_path, rollback_path);
                 } else {
@@ -190,8 +191,8 @@ pub const Engine = struct {
         for (paths.release_paths, 0..) |release_path, index| {
             const stage_path = try prefixedPath(self.allocator, ".updates/staging", release_path);
             defer self.allocator.free(stage_path);
-            if ((try pathKind(root, self.io, stage_path)) != null and
-                (try pathKind(root, self.io, release_path)) == null)
+            if ((try fs_compat.pathKind(self.io, root, stage_path)) != null and
+                (try fs_compat.pathKind(self.io, root, release_path)) == null)
             {
                 created |= @as(usize, 1) << @intCast(index);
             }
@@ -248,7 +249,7 @@ pub const Engine = struct {
         should_restore: bool,
         was_created: bool,
     ) !void {
-        const has_rollback = (try pathKind(root, self.io, rollback_path)) != null;
+        const has_rollback = (try fs_compat.pathKind(self.io, root, rollback_path)) != null;
         if (should_restore) {
             if (has_rollback) {
                 if (expectedKind(release_path) == .directory) try self.removeOwned(root, release_path);
@@ -283,9 +284,9 @@ pub const Engine = struct {
     }
 
     fn quarantineArchive(self: *Engine, root: std.Io.Dir) !void {
-        if ((try pathKind(root, self.io, paths.archive_name)) == null) return;
+        if ((try fs_compat.pathKind(self.io, root, paths.archive_name)) == null) return;
         try self.ensureSafePath(root, ".updates/rejected");
-        try root.createDirPath(self.io, ".updates/rejected");
+        try fs_compat.createDirPath(self.io, root, ".updates/rejected");
         var destination_buffer: [std.fs.max_path_bytes]u8 = undefined;
         var name_buffer: [64]u8 = undefined;
         var suffix: usize = 0;
@@ -337,7 +338,7 @@ pub const Engine = struct {
         defer self.allocator.free(temporary);
         if (std.fs.path.dirname(temporary)) |parent| {
             try self.ensureSafePath(root, parent);
-            try root.createDirPath(self.io, parent);
+            try fs_compat.createDirPath(self.io, root, parent);
         }
         try self.ensureSafePath(root, temporary);
         try self.ensureSafePath(root, destination);
@@ -349,7 +350,7 @@ pub const Engine = struct {
             if (!renamed) root.deleteFile(self.io, temporary) catch {};
         }
         try file.writeStreamingAll(self.io, data);
-        try file.sync(self.io);
+        try fs_compat.syncFile(file);
         file.close(self.io);
         closed = true;
         try root.rename(temporary, root, destination, self.io);
@@ -358,17 +359,17 @@ pub const Engine = struct {
     }
 
     fn ensureActiveKind(self: *Engine, root: std.Io.Dir, release_path: []const u8) !void {
-        if (try pathKind(root, self.io, release_path)) |kind| {
+        if (try fs_compat.pathKind(self.io, root, release_path)) |kind| {
             if (kind != expectedKind(release_path)) return error.InvalidRelease;
         }
     }
 
     fn moveIfExists(self: *Engine, root: std.Io.Dir, source: []const u8, destination: []const u8) !void {
-        if ((try pathKind(root, self.io, source)) == null) return;
+        if ((try fs_compat.pathKind(self.io, root, source)) == null) return;
         try self.ensureSafePath(root, destination);
         if (std.fs.path.dirname(destination)) |parent| {
             try self.ensureSafePath(root, parent);
-            try root.createDirPath(self.io, parent);
+            try fs_compat.createDirPath(self.io, root, parent);
         }
         try root.rename(source, root, destination, self.io);
         try self.syncContainingDir(root, source);
@@ -376,52 +377,52 @@ pub const Engine = struct {
     }
 
     fn copyIfExists(self: *Engine, root: std.Io.Dir, source: []const u8, destination: []const u8) !void {
-        if ((try pathKind(root, self.io, source)) == null) return;
+        if ((try fs_compat.pathKind(self.io, root, source)) == null) return;
         try self.ensureSafePath(root, destination);
         if (std.fs.path.dirname(destination)) |parent| {
             try self.ensureSafePath(root, parent);
-            try root.createDirPath(self.io, parent);
+            try fs_compat.createDirPath(self.io, root, parent);
         }
-        try std.Io.Dir.copyFile(root, source, root, destination, self.io, .{ .replace = true });
-        var copied = try root.openFile(self.io, destination, .{});
+        try fs_compat.copyFile(self.io, root, source, root, destination);
+        var copied = try root.openFile(self.io, destination, .{ .allow_directory = true });
         defer copied.close(self.io);
-        try copied.sync(self.io);
+        try fs_compat.syncFile(copied);
         try self.syncContainingDir(root, destination);
     }
 
     fn removeOwned(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
-        if ((try pathKind(root, self.io, path)) == null) return;
+        if ((try fs_compat.pathKind(self.io, root, path)) == null) return;
         try root.deleteTree(self.io, path);
         try self.syncContainingDir(root, path);
     }
 
     fn removeTreeIfExists(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
-        if ((try pathKind(root, self.io, path)) == null) return;
+        if ((try fs_compat.pathKind(self.io, root, path)) == null) return;
         try root.deleteTree(self.io, path);
         try self.syncContainingDir(root, path);
     }
 
     fn removeFileIfExists(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
-        if ((try pathKind(root, self.io, path)) == null) return;
+        if ((try fs_compat.pathKind(self.io, root, path)) == null) return;
         try root.deleteFile(self.io, path);
         try self.syncContainingDir(root, path);
     }
 
     fn pathExists(self: *Engine, root: std.Io.Dir, path: []const u8) !bool {
-        return (try pathKind(root, self.io, path)) != null;
+        return (try fs_compat.pathKind(self.io, root, path)) != null;
     }
 
     fn hasExistingRelease(self: *Engine, root: std.Io.Dir) !bool {
         for (paths.release_paths) |release_path| {
             if (std.mem.eql(u8, release_path, ".tmp_update/updater") or
                 std.mem.eql(u8, release_path, ".tmp_update/argon-update")) continue;
-            if ((try pathKind(root, self.io, release_path)) != null) return true;
+            if ((try fs_compat.pathKind(self.io, root, release_path)) != null) return true;
         }
         return false;
     }
 
     fn ensureSafePath(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
-        _ = try pathKind(root, self.io, path);
+        _ = try fs_compat.pathKind(self.io, root, path);
     }
 
     fn validateRecoveryState(self: *Engine, root: std.Io.Dir, journal: Journal) !void {
@@ -435,10 +436,10 @@ pub const Engine = struct {
             .committing => {
                 try self.validateOptionalDirectory(root, ".updates/staging");
                 try self.validateOptionalDirectory(root, ".updates/rollback");
-                if ((try pathKind(root, self.io, ".updates/staging")) != null) {
+                if ((try fs_compat.pathKind(self.io, root, ".updates/staging")) != null) {
                     try self.validateRecoveryTree(root, ".updates/staging");
                 }
-                if ((try pathKind(root, self.io, ".updates/rollback")) != null) {
+                if ((try fs_compat.pathKind(self.io, root, ".updates/rollback")) != null) {
                     try self.validateRecoveryTree(root, ".updates/rollback");
                 }
             },
@@ -456,11 +457,11 @@ pub const Engine = struct {
     }
 
     fn requireDirectory(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
-        if ((try pathKind(root, self.io, path)) != .directory) return error.InvalidJournal;
+        if ((try fs_compat.pathKind(self.io, root, path)) != .directory) return error.InvalidJournal;
     }
 
     fn validateOptionalDirectory(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
-        if (try pathKind(root, self.io, path)) |kind| {
+        if (try fs_compat.pathKind(self.io, root, path)) |kind| {
             if (kind != .directory) return error.InvalidJournal;
         }
     }
@@ -483,8 +484,12 @@ pub const Engine = struct {
 };
 
 fn syncDirectory(directory: std.Io.Dir, io: std.Io) !void {
-    const file = std.Io.File{ .handle = directory.handle, .flags = .{ .nonblocking = false } };
-    try file.sync(io);
+    _ = io;
+    if (directorySyncError(fs_compat.syncDirectoryErrno(directory))) |err| return err;
+}
+
+fn directorySyncError(errno: c_int) ?anyerror {
+    return fs_compat.syncError(errno);
 }
 
 fn containingPath(entry_path: []const u8) []const u8 {
@@ -516,6 +521,13 @@ test "transaction rolls back a first install without leaving release paths activ
     try fixture.expectAbsent(".tmp_update/argon-update");
     try fixture.expectRejectedArchive();
     try fixture.expectUserDataUnchanged();
+}
+
+test "transaction first install avoids standard metadata and file sync I/O" {
+    var fixture = try TransactionFixture.withFirstInstallCandidate();
+    defer fixture.deinit();
+    var statless = StatlessIo.init(std.testing.io);
+    try std.testing.expectEqual(.activated_pending, try fixture.runWithIo(statless.io()));
 }
 
 test "transaction upgrades release paths without touching user data" {
@@ -738,6 +750,16 @@ test "transaction synchronizes actual containing directories" {
         try std.testing.expectEqualStrings(case.parent, containingPath(case.entry));
         try engine.syncContainingDir(root, case.entry);
     }
+}
+
+test "transaction tolerates unsupported directory fsync while preserving fsync errors" {
+    try std.testing.expectEqual(@as(?anyerror, null), directorySyncError(@intFromEnum(std.posix.E.NOSYS)));
+    try std.testing.expectEqual(@as(?anyerror, error.InputOutput), directorySyncError(@intFromEnum(std.posix.E.IO)));
+    try std.testing.expectEqual(@as(?anyerror, error.NoSpaceLeft), directorySyncError(@intFromEnum(std.posix.E.NOSPC)));
+    try std.testing.expectEqual(@as(?anyerror, error.DiskQuota), directorySyncError(@intFromEnum(std.posix.E.DQUOT)));
+    try std.testing.expectEqual(@as(?anyerror, error.AccessDenied), directorySyncError(@intFromEnum(std.posix.E.ACCES)));
+    try std.testing.expectEqual(@as(?anyerror, error.AccessDenied), directorySyncError(@intFromEnum(std.posix.E.PERM)));
+    try std.testing.expectEqual(@as(?anyerror, error.Unexpected), directorySyncError(0x7fff));
 }
 
 const ArchiveRecord = struct {
@@ -1101,6 +1123,58 @@ const InterruptedRestoreIo = struct {
     }
 };
 
+const StatlessIo = struct {
+    base: std.Io,
+    vtable: std.Io.VTable,
+
+    fn init(base: std.Io) StatlessIo {
+        var result = StatlessIo{
+            .base = base,
+            .vtable = base.vtable.*,
+        };
+        result.vtable.dirStatFile = dirStatFile;
+        result.vtable.fileStat = fileStat;
+        result.vtable.fileLength = fileLength;
+        result.vtable.dirCreateDirPath = dirCreateDirPath;
+        result.vtable.fileSync = fileSync;
+        return result;
+    }
+
+    fn io(self: *StatlessIo) std.Io {
+        return .{ .userdata = self, .vtable = &self.vtable };
+    }
+
+    fn dirStatFile(
+        _: ?*anyopaque,
+        _: std.Io.Dir,
+        _: []const u8,
+        _: std.Io.Dir.StatFileOptions,
+    ) std.Io.Dir.StatFileError!std.Io.File.Stat {
+        return error.Unexpected;
+    }
+
+    fn fileStat(_: ?*anyopaque, _: std.Io.File) std.Io.File.StatError!std.Io.File.Stat {
+        return error.Unexpected;
+    }
+
+    fn fileLength(_: ?*anyopaque, _: std.Io.File) std.Io.File.LengthError!u64 {
+        return error.Unexpected;
+    }
+
+    fn fileSync(_: ?*anyopaque, _: std.Io.File) std.Io.File.SyncError!void {
+        return error.Unexpected;
+    }
+
+    fn dirCreateDirPath(
+        _: ?*anyopaque,
+        _: std.Io.Dir,
+        _: []const u8,
+        _: std.Io.Dir.Permissions,
+    ) std.Io.Dir.CreateDirPathError!std.Io.Dir.CreatePathStatus {
+        return error.Unexpected;
+    }
+};
+
 const Journal = struct {
     phase: Phase,
     version: Version,
@@ -1187,24 +1261,6 @@ fn isDescendant(path: []const u8, parent: []const u8) bool {
     return path.len > parent.len and
         std.mem.startsWith(u8, path, parent) and
         path[parent.len] == '/';
-}
-
-fn pathKind(dir: std.Io.Dir, io: std.Io, path: []const u8) !?std.Io.File.Kind {
-    if (path.len == 0) return error.BadPathName;
-    var start: usize = 0;
-    while (true) {
-        var end = start;
-        while (end < path.len and path[end] != '/') : (end += 1) {}
-        if (end == start) return error.BadPathName;
-        const stat = dir.statFile(io, path[0..end], .{ .follow_symlinks = false }) catch |err| switch (err) {
-            error.FileNotFound => return null,
-            else => return err,
-        };
-        if (stat.kind == .sym_link) return error.UnsafePath;
-        if (end == path.len) return stat.kind;
-        if (stat.kind != .directory) return error.NotDir;
-        start = end + 1;
-    }
 }
 
 fn findPayloadEntry(archive: *const zip.Archive, path: []const u8) ?zip.Entry {
