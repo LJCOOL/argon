@@ -676,6 +676,44 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const updater_transaction_mod = b.createModule(.{
+        .root_source_file = b.path("src/updater/transaction.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    addUpdaterFsCompat(updater_transaction_mod, b);
+
+    const updater_ui_mod = b.createModule(.{
+        .root_source_file = b.path("src/updater/ui.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "transaction", .module = updater_transaction_mod },
+            .{ .name = "ui", .module = host_ui_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "fb", .module = host_fb_mod },
+        },
+    });
+
+    const updater_ui_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/ui_test.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "updater_ui", .module = updater_ui_mod },
+                .{ .name = "updater_transaction", .module = updater_transaction_mod },
+                .{ .name = "z2d", .module = host_z2d_mod },
+            },
+        }),
+    });
+    const run_updater_ui_tests = b.addRunArtifact(updater_ui_tests);
+    test_step.dependOn(&run_updater_ui_tests.step);
+    const updater_ui_tests_step = b.step("updater-ui-tests", "Run updater progress UI tests");
+    updater_ui_tests_step.dependOn(&run_updater_ui_tests.step);
+
     const host_blur_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/blur.zig"),
         .target = b.graph.host,
