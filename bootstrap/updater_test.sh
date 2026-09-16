@@ -50,6 +50,9 @@ case "${FAKE_MODE:-clean}" in
     clean)
         exit 0
         ;;
+    already-running)
+        exit 75
+        ;;
     library)
         printf '%s\n' "$LD_LIBRARY_PATH" > "$FAKE_LIBRARY_PATH"
         exit 0
@@ -392,55 +395,89 @@ test_rejected_update_keeps_existing_argon_bootable() {
     [ -f "$case_root/.updates/rejected/argon.zip" ] || fail "rejected archive was not quarantined"
 }
 
-test_unrecoverable_update_stops_without_argon() {
+test_unrecoverable_update_holds_without_argon() {
     prepare_case unrecoverable
     write_fake_helper
     : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 run_bounded "$UPDATER"; then
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 run_bounded "$UPDATER"; then
         status=0
     else
         status=$?
     fi
-    [ "$status" -ne 0 ] || fail "unrecoverable update unexpectedly succeeded"
+    assert_equal 124 "$status"
     [ -f "$fake_helper_marker" ] || fail "unrecoverable update helper did not run"
     assert_equal 0 "$(wc -c < "$fake_count" | tr -d ' ')"
 }
 
-test_unrecoverable_update_stops_with_existing_argon() {
+test_unrecoverable_update_falls_back_to_argon() {
     prepare_case unrecoverable-existing
     write_fake
     write_fake_helper
     : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 run_bounded "$UPDATER"; then
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_UPDATE_ENV="$fake_update_env" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=pending run_bounded "$UPDATER"; then
         status=0
     else
         status=$?
     fi
-    [ "$status" -ne 0 ] || fail "unrecoverable update launched existing Argon"
-    assert_equal 0 "$(wc -c < "$fake_count" | tr -d ' ')"
+    assert_equal 124 "$status"
+    assert_equal 1 "$(cat "$fake_count")"
+    assert_equal "" "$(cat "$fake_update_env")"
+    [ -d "$case_root/.tmp_update" ] || fail "failed update released bootstrap cleanup"
 }
 
-test_unknown_update_status_stops_with_existing_argon() {
+test_unknown_update_status_falls_back_to_argon() {
     prepare_case unknown-status
     write_fake
     write_fake_helper
     : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=99 run_bounded "$UPDATER"; then
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_UPDATE_ENV="$fake_update_env" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=99 FAKE_MODE=pending run_bounded "$UPDATER"; then
         status=0
     else
         status=$?
     fi
-    [ "$status" -ne 0 ] || fail "unknown update status launched existing Argon"
-    assert_equal 0 "$(wc -c < "$fake_count" | tr -d ' ')"
+    assert_equal 124 "$status"
+    assert_equal 1 "$(cat "$fake_count")"
+    assert_equal "" "$(cat "$fake_update_env")"
+}
+
+test_failed_update_holds_after_argon_reports_already_running() {
+    prepare_case already-running
+    write_fake
+    write_fake_helper
+    : > "$case_root/argon.zip"
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=already-running run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    assert_equal 124 "$status"
+    assert_equal 1 "$(cat "$fake_count")"
+}
+
+test_failed_update_holds_when_safe_mode_marker_cannot_be_created() {
+    prepare_case marker-failure
+    write_fake
+    write_fake_helper
+    : > "$case_root/argon.zip"
+    : > "$case_root/.config"
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_BACKOFFS=0 ARGON_SAFE_FAILURES=1 ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=fail run_bounded "$UPDATER"; then
+        status=0
+    else
+        status=$?
+    fi
+    assert_equal 124 "$status"
+    assert_equal 1 "$(cat "$fake_count")"
 }
 
 test_no_archive_skips_helper
 test_initial_install_runs_helper_before_binary_check
 test_pending_helper_exports_update_environment
 test_rejected_update_keeps_existing_argon_bootable
-test_unrecoverable_update_stops_without_argon
-test_unrecoverable_update_stops_with_existing_argon
-test_unknown_update_status_stops_with_existing_argon
+test_unrecoverable_update_holds_without_argon
+test_unrecoverable_update_falls_back_to_argon
+test_unknown_update_status_falls_back_to_argon
+test_failed_update_holds_after_argon_reports_already_running
+test_failed_update_holds_when_safe_mode_marker_cannot_be_created
 test_missing_binary
 test_non_regular_binary
 test_clean_exit

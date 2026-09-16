@@ -40,7 +40,11 @@ run commits the transaction and returns status `0` (`committed`).
 When `argon.zip` is absent, the bootstrap takes the normal fast path: it does not
 start the helper or inspect `.updates`, and launches the existing Argon binary.
 When the helper returns `2`, Argon receives `ARGON_UPDATE_PENDING=1`; helper
-errors or unknown statuses stop boot before any existing Argon binary is launched.
+errors or unknown statuses are logged, then the supervisor tries the existing
+Argon binary without the pending-update environment. If Argon is unavailable or
+returns a terminal status or exhausts its rapid-failure retries, the supervisor
+holds the boot process so the stock wrapper cannot remove the bootstrap files
+from `.tmp_update`.
 
 ## Ownership and persistent state
 

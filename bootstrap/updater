@@ -51,11 +51,20 @@ forward_signal() {
     fi
 }
 
+hold_boot_after_update_failure() {
+    log "boot held after update failure"
+    while [ "$stopping" -eq 0 ]; do
+        sleep 1 || :
+    done
+    exit "$signal_status"
+}
+
 trap 'forward_signal TERM' TERM
 trap 'forward_signal INT' INT
 trap 'forward_signal HUP' HUP
 
 update_pending=0
+update_failed=0
 unset ARGON_UPDATE_PENDING
 if [ -f "$UPDATE_ARCHIVE" ]; then
     "$UPDATE_HELPER" >> "$LOG" 2>&1
@@ -68,13 +77,11 @@ if [ -f "$UPDATE_ARCHIVE" ]; then
             ;;
         1)
             log "update helper reported an unrecoverable failure"
-            [ "$stopping" -eq 0 ] || exit "$signal_status"
-            exit 1
+            update_failed=1
             ;;
         *)
             log "update helper exited with unexpected status $update_status"
-            [ "$stopping" -eq 0 ] || exit "$signal_status"
-            exit 1
+            update_failed=1
             ;;
     esac
 fi
@@ -83,6 +90,7 @@ fi
 
 if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
     log "fatal: Argon binary is not executable: $BIN"
+    [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
     exit 1
 fi
 
@@ -130,10 +138,18 @@ while :; do
     finished=$(date +%s)
     elapsed=$((finished - started))
     if [ "$status" -eq 0 ]; then
+        if [ "$update_failed" -ne 0 ]; then
+            log "Argon exit 0 after update failure; holding boot"
+            hold_boot_after_update_failure
+        fi
         log "Argon exit 0; supervisor stopping"
         exit 0
     fi
     if [ "$status" -eq 75 ]; then
+        if [ "$update_failed" -ne 0 ]; then
+            log "Argon exit 75 after update failure; holding boot"
+            hold_boot_after_update_failure
+        fi
         log "Argon exit 75; another instance is running"
         exit 75
     fi
@@ -149,9 +165,16 @@ while :; do
     backoff=$(backoff_for_failure "$failure_count")
     log "retrying after backoff ${backoff}s"
     if [ "$failure_count" -ge "$SAFE_FAILURES" ]; then
-        mkdir -p "$ROOT/.config" || exit 1
-        : > "$MARKER" || exit 1
+        mkdir -p "$ROOT/.config" || {
+            [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
+            exit 1
+        }
+        : > "$MARKER" || {
+            [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
+            exit 1
+        }
         log "safe mode enabled after $failure_count rapid failures: $MARKER"
+        [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
         exit 0
     fi
 
