@@ -39,6 +39,36 @@ test "launcher accent controls render accent and contrast text pixels" {
     try expectPixelPresent(&pixels, ui.argbFromU32(label));
 }
 
+test "spinner renders the requested color and changes with phase" {
+    var first: [64 * 64]z2d.pixel.ARGB = undefined;
+    var second: [64 * 64]z2d.pixel.ARGB = undefined;
+    @memset(&first, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    @memset(&second, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    var first_surface = z2d.Surface{ .image_surface_argb = .{ .buf = &first, .width = 64, .height = 64 } };
+    var second_surface = z2d.Surface{ .image_surface_argb = .{ .buf = &second, .width = 64, .height = 64 } };
+    var first_ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &first_surface);
+    defer first_ctx.deinit();
+    var second_ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &second_surface);
+    defer second_ctx.deinit();
+    const color = ui.argbFromU32(0xff72d6ad);
+    try ui.spinner(&first_ctx, 32.0, 32.0, 16.0, 0.0, color);
+    try ui.spinner(&second_ctx, 32.0, 32.0, 16.0, 0.25, color);
+    try expectPixelPresent(&first, color);
+    try expectPixelPresent(&second, color);
+    try std.testing.expect(!std.mem.eql(z2d.pixel.ARGB, &first, &second));
+}
+
+test "spinner rejects invalid geometry" {
+    var pixels: [64 * 64]z2d.pixel.ARGB = undefined;
+    @memset(&pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 64, .height = 64 } };
+    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer ctx.deinit();
+    const color = ui.argbFromU32(0xff72d6ad);
+    try std.testing.expectError(error.InvalidGeometry, ui.spinner(&ctx, 32.0, 32.0, 0.0, 0.0, color));
+    try std.testing.expectError(error.InvalidGeometry, ui.spinner(&ctx, 32.0, 32.0, 16.0, std.math.nan(f64), color));
+}
+
 const icon_qualification_matrix = [_]struct {
     owner: []const u8,
     variant: []const u8,

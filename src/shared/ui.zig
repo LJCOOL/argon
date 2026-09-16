@@ -162,3 +162,20 @@ pub fn chip(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, color: z
 pub fn badge(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, color: z2d.pixel.ARGB) !void {
     try chip(ctx, x, y, width, height, color);
 }
+
+/// Draws a stroked spinner arc whose phase is measured in revolutions.
+/// Finite phases wrap around one revolution; non-positive or non-finite
+/// radii and non-finite phases return `error.InvalidGeometry`.
+pub fn spinner(ctx: *z2d.Context, cx: f64, cy: f64, radius: f64, phase: f64, color: z2d.pixel.ARGB) !void {
+    if (!std.math.isFinite(radius) or radius <= 0.0 or !std.math.isFinite(phase)) {
+        return error.InvalidGeometry;
+    }
+
+    const wrapped_phase = @mod(phase, 1.0);
+    const start_angle = wrapped_phase * 2.0 * std.math.pi;
+    ctx.resetPath();
+    try ctx.arc(cx, cy, radius, start_angle, start_angle + 1.5 * std.math.pi);
+    ctx.setSourceToPixel(.{ .argb = color });
+    ctx.setLineWidth(4.0);
+    try ctx.stroke();
+}
