@@ -16,6 +16,47 @@ pub const RunResult = enum {
     no_update,
 };
 
+/// Identifies whether a transaction installs Argon for the first time or updates an existing release.
+pub const OperationKind = enum { install, update };
+
+/// Identifies the transaction boundary currently shown to the user.
+pub const ProgressStage = enum {
+    checking_package,
+    verifying_release,
+    preparing_files,
+    installing_files,
+    activating_release,
+    recovering_transaction,
+    committing,
+    ready_to_launch,
+};
+
+/// Identifies why a transaction could not complete.
+pub const FailureKind = enum { validation, transaction, recovery };
+
+/// Describes an operation selection, transaction stage, or terminal failure.
+pub const ProgressEvent = union(enum) {
+    operation: OperationKind,
+    stage: ProgressStage,
+    failed: FailureKind,
+};
+
+/// Receives one progress event without changing transaction control flow.
+pub const ProgressCallback = *const fn (?*anyopaque, ProgressEvent) void;
+
+/// Publishes progress events to an optional caller-owned callback.
+pub const ProgressSink = struct {
+    /// Caller-owned state passed to the callback.
+    context: ?*anyopaque,
+    /// Callback invoked synchronously for each published event.
+    callback: ProgressCallback,
+
+    /// Publishes an event to the configured callback.
+    pub fn publish(self: ProgressSink, event: ProgressEvent) void {
+        self.callback(self.context, event);
+    }
+};
+
 /// Coordinates validation, staging, activation, recovery, and commit.
 pub const Engine = struct {
     /// Provides allocations for owned journal and manifest data.
@@ -30,9 +71,18 @@ pub const Engine = struct {
     updater_version: Version,
     /// Receives best-effort diagnostic output without affecting transaction results.
     log_file: ?std.Io.File = null,
+    /// Receives best-effort progress events without affecting transaction results.
+    progress: ?ProgressSink = null,
 
     /// Runs recovery first, then stages and activates one newer archive.
     pub fn run(self: *Engine) !RunResult {
+        return self.runImpl() catch |err| {
+            self.emit(.{ .failed = if (err == error.RecoveryFailed) .recovery else .transaction });
+            return err;
+        };
+    }
+
+    fn runImpl(self: *Engine) !RunResult {
         self.log("phase: engine.run root={s} target={s} updater={d}.{d}.{d}", .{
             self.layout.root,
             self.target,
@@ -47,6 +97,7 @@ pub const Engine = struct {
         };
         defer root.close(self.io);
         self.log("phase: root opened", .{});
+        self.emit(.{ .stage = .checking_package });
 
         const journal = self.readJournal(root) catch |err| {
             self.log("phase: journal read error={s}", .{@errorName(err)});
@@ -56,6 +107,8 @@ pub const Engine = struct {
             return error.RecoveryFailed;
         };
         if (journal) |state| {
+            self.emit(.{ .operation = .update });
+            self.emit(.{ .stage = .recovering_transaction });
             self.log("phase: recovery journal={s} version={d}.{d}.{d} completed={d} current={d} created={d}", .{
                 @tagName(state.phase),
                 state.version.major,
@@ -90,19 +143,19 @@ pub const Engine = struct {
         const archive_stat = fs_compat.statFile(archive_file) catch |err| {
             self.log("phase: archive stat error={s}", .{@errorName(err)});
             archive_file.close(self.io);
-            return self.reject(root, err);
+            return self.reject(root, err, .validation);
         };
         self.log("phase: archive found path={s} size={d}", .{ paths.archive_name, archive_stat.size });
         var archive = zip.Archive.open(self.allocator, self.io, archive_file) catch |err| {
             self.log("phase: archive parse error={s}", .{@errorName(err)});
-            return self.reject(root, err);
+            return self.reject(root, err, .validation);
         };
         self.log("phase: archive opened entries={d}", .{archive.entries.len});
 
         const current_version = self.readInstalledVersion(root) catch |err| {
             self.log("phase: installed version read error={s}", .{@errorName(err)});
             archive.deinit();
-            return self.reject(root, err);
+            return self.reject(root, err, .validation);
         };
         if (current_version) |version| {
             self.log("phase: installed version={d}.{d}.{d}", .{ version.major, version.minor, version.patch });
@@ -113,15 +166,18 @@ pub const Engine = struct {
             const has_release = self.hasExistingRelease(root) catch |err| {
                 self.log("phase: existing release check error={s}", .{@errorName(err)});
                 archive.deinit();
-                return self.reject(root, err);
+                return self.reject(root, err, .validation);
             };
             self.log("phase: existing release={s}", .{if (has_release) "present" else "absent"});
             if (has_release) {
+                self.emit(.{ .operation = .update });
                 archive.deinit();
                 self.log("phase: validation error={s}", .{@errorName(error.MissingInstalledVersion)});
-                return self.reject(root, error.MissingInstalledVersion);
+                return self.reject(root, error.MissingInstalledVersion, .validation);
             }
         }
+        self.emit(.{ .operation = if (current_version == null) .install else .update });
+        self.emit(.{ .stage = .verifying_release });
         self.log("phase: manifest validation begin", .{});
         var candidate = manifest_mod.validateArchive(
             self.allocator,
@@ -133,7 +189,7 @@ pub const Engine = struct {
         ) catch |err| {
             self.log("phase: manifest validation error={s}", .{@errorName(err)});
             archive.deinit();
-            return self.reject(root, err);
+            return self.reject(root, err, .validation);
         };
         defer candidate.deinit(self.allocator);
         self.log("phase: manifest validated version={d}.{d}.{d} files={d}", .{
@@ -148,7 +204,7 @@ pub const Engine = struct {
             self.log("phase: stage error={s}", .{@errorName(err)});
             archive.deinit();
             self.removeTreeIfExists(root, ".updates/staging") catch {};
-            return self.reject(root, err);
+            return self.reject(root, err, .validation);
         };
         self.log("phase: stage complete", .{});
         const candidate_version = candidate.version;
@@ -158,6 +214,7 @@ pub const Engine = struct {
             candidate_version.minor,
             candidate_version.patch,
         });
+        self.emit(.{ .stage = .activating_release });
         return self.activate(root, candidate_version) catch |err| {
             self.log("phase: activation error={s}", .{@errorName(err)});
             const journal_state = self.readJournal(root) catch |journal_err| {
@@ -188,7 +245,7 @@ pub const Engine = struct {
                     };
                     return error.RecoveryFailed;
                 };
-                return self.reject(root, err);
+                return self.reject(root, err, .transaction);
             }
             self.log("phase: activation journal missing after error", .{});
             self.disableAutostart(root) catch |disable_err| {
@@ -199,10 +256,12 @@ pub const Engine = struct {
     }
 
     fn stage(self: *Engine, root: std.Io.Dir, archive: *const zip.Archive, candidate: manifest_mod.Manifest) !void {
+        self.emit(.{ .stage = .preparing_files });
         try self.removeTreeIfExists(root, ".updates/staging");
         try self.ensureSafePath(root, ".updates/staging");
         try fs_compat.createDirPath(self.io, root, ".updates/staging");
 
+        self.emit(.{ .stage = .installing_files });
         for (candidate.files) |record| {
             const entry = findPayloadEntry(archive, record.path) orelse {
                 self.log("phase: stage file={s} error={s}", .{ record.path, @errorName(error.MissingPayload) });
@@ -346,6 +405,7 @@ pub const Engine = struct {
             },
             .activated_pending => if (try self.pathExists(root, ".updates/boot-ok")) blk: {
                 self.log("phase: recovery action=commit boot-ok=present", .{});
+                self.emit(.{ .stage = .committing });
                 break :blk self.commit(root, journal.version);
             } else blk: {
                 self.log("phase: recovery action=rollback-pending boot-ok=absent", .{});
@@ -353,6 +413,7 @@ pub const Engine = struct {
             },
             .committing => blk: {
                 self.log("phase: recovery action=commit journal=committing", .{});
+                self.emit(.{ .stage = .committing });
                 break :blk self.commit(root, journal.version);
             },
         };
@@ -444,13 +505,14 @@ pub const Engine = struct {
         return .committed;
     }
 
-    fn reject(self: *Engine, root: std.Io.Dir, reason: anyerror) !RunResult {
+    fn reject(self: *Engine, root: std.Io.Dir, reason: anyerror, failure: FailureKind) !RunResult {
         self.log("phase: reject begin reason={s}", .{@errorName(reason)});
         try self.quarantineArchive(root);
         var status_buffer: [128]u8 = undefined;
         const status = try std.fmt.bufPrint(&status_buffer, "rejected: {s}\n", .{@errorName(reason)});
         try self.writeAtomic(root, ".updates/status", status);
         self.log("phase: reject complete reason={s}", .{@errorName(reason)});
+        self.emit(.{ .failed = failure });
         return .rejected;
     }
 
@@ -707,6 +769,10 @@ pub const Engine = struct {
         const message = std.fmt.bufPrint(&buffer, format ++ "\n", args) catch return;
         self.log_file.?.writeStreamingAll(self.io, message) catch {};
     }
+
+    fn emit(self: *Engine, event: ProgressEvent) void {
+        if (self.progress) |sink| sink.publish(event);
+    }
     fn syncDirectory(self: *Engine, directory: std.Io.Dir, path: []const u8) !void {
         const errno = fs_compat.syncDirectoryErrno(directory);
         if (directorySyncError(errno)) |err| {
@@ -732,6 +798,82 @@ test "transaction installs a release into an empty root" {
     try fixture.expectReleaseFile(".bin/argon", "new-argon");
     try fixture.expectMissing("Roms/Game.gb");
 }
+
+test "transaction publishes first-install progress in order" {
+    var fixture = try TransactionFixture.withFirstInstallCandidate();
+    defer fixture.deinit();
+    var recorder = ProgressRecorder.init();
+
+    try std.testing.expectEqual(.activated_pending, try fixture.runWithSink(&recorder));
+    try recorder.expect(&.{
+        .{ .stage = .checking_package },
+        .{ .operation = .install },
+        .{ .stage = .verifying_release },
+        .{ .stage = .preparing_files },
+        .{ .stage = .installing_files },
+        .{ .stage = .activating_release },
+    });
+}
+
+test "transaction publishes update operation for an installed release" {
+    var fixture = try TransactionFixture.withInstalledRelease();
+    defer fixture.deinit();
+    var recorder = ProgressRecorder.init();
+
+    _ = try fixture.runWithSink(&recorder);
+    try std.testing.expectEqual(.update, recorder.events[1].operation);
+}
+
+test "transaction publishes recovery after finding a pending journal" {
+    var fixture = try TransactionFixture.withPendingActivation();
+    defer fixture.deinit();
+    var recorder = ProgressRecorder.init();
+
+    try std.testing.expectEqual(.rolled_back, try fixture.runWithSink(&recorder));
+    try recorder.expect(&.{
+        .{ .stage = .checking_package },
+        .{ .operation = .update },
+        .{ .stage = .recovering_transaction },
+    });
+}
+
+test "transaction publishes validation failure before rejecting a malformed archive" {
+    var fixture = try TransactionFixture.withInvalidArchive();
+    defer fixture.deinit();
+    var recorder = ProgressRecorder.init();
+
+    try std.testing.expectEqual(.rejected, try fixture.runWithSink(&recorder));
+    try recorder.expect(&.{
+        .{ .stage = .checking_package },
+        .{ .failed = .validation },
+    });
+}
+
+const ProgressRecorder = struct {
+    events: [32]ProgressEvent = undefined,
+    len: usize = 0,
+
+    fn init() ProgressRecorder {
+        return .{};
+    }
+
+    fn sink(self: *ProgressRecorder) ProgressSink {
+        return .{ .context = self, .callback = record };
+    }
+
+    fn record(context: ?*anyopaque, event: ProgressEvent) void {
+        const self: *ProgressRecorder = @ptrCast(@alignCast(context.?));
+        self.events[self.len] = event;
+        self.len += 1;
+    }
+
+    fn expect(self: *const ProgressRecorder, expected: []const ProgressEvent) !void {
+        try std.testing.expectEqual(expected.len, self.len);
+        for (expected, 0..) |event, index| {
+            try std.testing.expectEqual(event, self.events[index]);
+        }
+    }
+};
 
 test "transaction accepts first install with pre-existing system directories" {
     var fixture = try TransactionFixture.withFirstInstallCandidate();
@@ -1147,6 +1289,18 @@ const TransactionFixture = struct {
 
     fn run(self: *TransactionFixture) !RunResult {
         return self.runWithIo(std.testing.io);
+    }
+
+    fn runWithSink(self: *TransactionFixture, recorder: *ProgressRecorder) !RunResult {
+        var engine = Engine{
+            .allocator = std.testing.allocator,
+            .io = std.testing.io,
+            .layout = paths.Layout.init(self.root),
+            .target = "flip",
+            .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+            .progress = recorder.sink(),
+        };
+        return engine.run();
     }
 
     fn runWithIo(self: *TransactionFixture, io: std.Io) !RunResult {
