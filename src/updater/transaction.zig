@@ -17,27 +17,50 @@ pub const RunResult = enum {
 };
 
 /// Identifies whether a transaction installs Argon for the first time or updates an existing release.
-pub const OperationKind = enum { install, update };
+pub const OperationKind = enum {
+    /// Installs Argon where no installed release exists.
+    install,
+    /// Updates an existing Argon release.
+    update,
+};
 
 /// Identifies the transaction boundary currently shown to the user.
 pub const ProgressStage = enum {
+    /// Checks whether an update package is present and readable.
     checking_package,
+    /// Validates the release manifest and package contents.
     verifying_release,
+    /// Clears and creates the staging area.
     preparing_files,
+    /// Copies validated release files into staging.
     installing_files,
+    /// Moves the staged release into its active paths.
     activating_release,
+    /// Restores or rolls back a transaction interrupted by an earlier run.
     recovering_transaction,
+    /// Persists the installed version and removes transaction state.
     committing,
+    /// Indicates that the release can be handed to the launcher.
     ready_to_launch,
 };
 
 /// Identifies why a transaction could not complete.
-pub const FailureKind = enum { validation, transaction, recovery };
+pub const FailureKind = enum {
+    /// The package or release metadata is invalid.
+    validation,
+    /// The transaction encountered an operational failure.
+    transaction,
+    /// Recovery of an interrupted transaction failed.
+    recovery,
+};
 
 /// Describes an operation selection, transaction stage, or terminal failure.
 pub const ProgressEvent = union(enum) {
+    /// Identifies the install or update operation.
     operation: OperationKind,
+    /// Identifies the current transaction stage.
     stage: ProgressStage,
+    /// Identifies the terminal failure category.
     failed: FailureKind,
 };
 
@@ -143,19 +166,19 @@ pub const Engine = struct {
         const archive_stat = fs_compat.statFile(archive_file) catch |err| {
             self.log("phase: archive stat error={s}", .{@errorName(err)});
             archive_file.close(self.io);
-            return self.reject(root, err, .validation);
+            return self.reject(root, err, .transaction);
         };
         self.log("phase: archive found path={s} size={d}", .{ paths.archive_name, archive_stat.size });
         var archive = zip.Archive.open(self.allocator, self.io, archive_file) catch |err| {
             self.log("phase: archive parse error={s}", .{@errorName(err)});
-            return self.reject(root, err, .validation);
+            return self.reject(root, err, packageFailureKind(err));
         };
         self.log("phase: archive opened entries={d}", .{archive.entries.len});
 
         const current_version = self.readInstalledVersion(root) catch |err| {
             self.log("phase: installed version read error={s}", .{@errorName(err)});
             archive.deinit();
-            return self.reject(root, err, .validation);
+            return self.reject(root, err, installedVersionFailureKind(err));
         };
         if (current_version) |version| {
             self.log("phase: installed version={d}.{d}.{d}", .{ version.major, version.minor, version.patch });
@@ -166,7 +189,7 @@ pub const Engine = struct {
             const has_release = self.hasExistingRelease(root) catch |err| {
                 self.log("phase: existing release check error={s}", .{@errorName(err)});
                 archive.deinit();
-                return self.reject(root, err, .validation);
+                return self.reject(root, err, .transaction);
             };
             self.log("phase: existing release={s}", .{if (has_release) "present" else "absent"});
             if (has_release) {
@@ -189,7 +212,7 @@ pub const Engine = struct {
         ) catch |err| {
             self.log("phase: manifest validation error={s}", .{@errorName(err)});
             archive.deinit();
-            return self.reject(root, err, .validation);
+            return self.reject(root, err, packageFailureKind(err));
         };
         defer candidate.deinit(self.allocator);
         self.log("phase: manifest validated version={d}.{d}.{d} files={d}", .{
@@ -204,7 +227,7 @@ pub const Engine = struct {
             self.log("phase: stage error={s}", .{@errorName(err)});
             archive.deinit();
             self.removeTreeIfExists(root, ".updates/staging") catch {};
-            return self.reject(root, err, .validation);
+            return self.reject(root, err, stageFailureKind(err));
         };
         self.log("phase: stage complete", .{});
         const candidate_version = candidate.version;
@@ -225,6 +248,7 @@ pub const Engine = struct {
                 return error.RecoveryFailed;
             };
             if (journal_state) |state| {
+                self.emit(.{ .stage = .recovering_transaction });
                 self.log("phase: activation recovery journal={s} completed={d} current={d} created={d}", .{
                     @tagName(state.phase),
                     state.completed,
@@ -791,6 +815,51 @@ fn containingPath(entry_path: []const u8) []const u8 {
     return std.fs.path.dirname(entry_path) orelse ".";
 }
 
+fn packageFailureKind(err: anyerror) FailureKind {
+    return switch (err) {
+        error.TruncatedArchive,
+        error.UnsupportedZip64,
+        error.MultiDiskArchive,
+        error.EncryptedEntry,
+        error.DataDescriptor,
+        error.UnsupportedFlags,
+        error.UnsupportedVersion,
+        error.UnsupportedCompression,
+        error.DuplicateEntry,
+        error.UnsafePath,
+        error.SpecialEntry,
+        error.InvalidEntry,
+        error.CrcMismatch,
+        error.SizeMismatch,
+        error.MissingField,
+        error.DuplicateField,
+        error.InvalidField,
+        error.UnsupportedFormat,
+        error.TargetMismatch,
+        error.UpdaterTooOld,
+        error.NotNewer,
+        error.DuplicateFile,
+        error.MissingManifest,
+        error.MissingPayload,
+        error.UnexpectedPayload,
+        error.ModeMismatch,
+        error.HashMismatch,
+        => .validation,
+        else => .transaction,
+    };
+}
+
+fn installedVersionFailureKind(err: anyerror) FailureKind {
+    return if (err == error.InvalidInstalledVersion) .validation else .transaction;
+}
+
+fn stageFailureKind(err: anyerror) FailureKind {
+    return switch (err) {
+        error.MissingPayload, error.InvalidRelease => .validation,
+        else => .transaction,
+    };
+}
+
 test "transaction installs a release into an empty root" {
     var fixture = try TransactionFixture.empty();
     defer fixture.deinit();
@@ -820,8 +889,53 @@ test "transaction publishes update operation for an installed release" {
     defer fixture.deinit();
     var recorder = ProgressRecorder.init();
 
-    _ = try fixture.runWithSink(&recorder);
-    try std.testing.expectEqual(.update, recorder.events[1].operation);
+    try std.testing.expectEqual(.activated_pending, try fixture.runWithSink(&recorder));
+    try recorder.expect(&.{
+        .{ .stage = .checking_package },
+        .{ .operation = .update },
+        .{ .stage = .verifying_release },
+        .{ .stage = .preparing_files },
+        .{ .stage = .installing_files },
+        .{ .stage = .activating_release },
+    });
+}
+
+test "transaction publishes recovery while handling activation failure" {
+    var fixture = try TransactionFixture.withWrongReleaseKind();
+    defer fixture.deinit();
+    var recorder = ProgressRecorder.init();
+
+    try std.testing.expectEqual(.rejected, try fixture.runWithSink(&recorder));
+    try recorder.expect(&.{
+        .{ .stage = .checking_package },
+        .{ .operation = .update },
+        .{ .stage = .verifying_release },
+        .{ .stage = .preparing_files },
+        .{ .stage = .installing_files },
+        .{ .stage = .activating_release },
+        .{ .stage = .recovering_transaction },
+        .{ .failed = .transaction },
+    });
+}
+
+test "transaction classifies staging failures by source" {
+    try std.testing.expectEqual(.validation, stageFailureKind(error.MissingPayload));
+    try std.testing.expectEqual(.validation, stageFailureKind(error.InvalidRelease));
+    try std.testing.expectEqual(.transaction, stageFailureKind(error.AccessDenied));
+}
+
+test "transaction classifies installed-version path errors as transaction failures" {
+    var fixture = try TransactionFixture.withInstalledRelease();
+    defer fixture.deinit();
+    try fixture.removeRelative(".updates/installed-version");
+    try fixture.tmp.dir.symLink(std.testing.io, "Roms/Game.gb", ".updates/installed-version", .{});
+    var recorder = ProgressRecorder.init();
+
+    try std.testing.expectEqual(.rejected, try fixture.runWithSink(&recorder));
+    try recorder.expect(&.{
+        .{ .stage = .checking_package },
+        .{ .failed = .transaction },
+    });
 }
 
 test "transaction publishes recovery after finding a pending journal" {
