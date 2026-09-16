@@ -1,4 +1,4 @@
-//! Loads vendor MI_GFX and provides a bounded RGB565 blit surface.
+//! Loads vendor MI_GFX and provides bounded RGB565 and ARGB8888 blit surfaces.
 
 const std = @import("std");
 
@@ -17,6 +17,10 @@ const CACHE_PAGE_BYTES: u32 = 4096;
 const E_MI_GFX_FMT_RGB565: i32 = 0x06;
 const E_MI_GFX_FMT_ARGB8888: i32 = 0x0b;
 const E_MI_GFX_DFB_BLD_ONE: i32 = 1;
+const E_MI_GFX_ROTATE_180: i32 = 2;
+const E_MI_GFX_BITBLT_MODE_NEAREST: i32 = 1;
+const RGB565_BYTES_PER_PIXEL: u32 = 2;
+const ARGB8888_BYTES_PER_PIXEL: u32 = 4;
 
 const GfxSurface = extern struct {
     phyAddr: u64 = 0,
@@ -46,6 +50,20 @@ const GfxOpt = extern struct {
     u32GlobalDstConstColor: u32 = 0,
 };
 
+const GfxOptNearest = extern struct {
+    clip_rect: GfxRect = .{},
+    src_color_key: [20]u8 = [_]u8{0} ** 20,
+    dst_color_key: [20]u8 = [_]u8{0} ** 20,
+    eSrcDfbBldOp: i32 = 0,
+    eDstDfbBldOp: i32 = 0,
+    eMirror: i32 = 0,
+    eRotate: i32 = E_MI_GFX_ROTATE_180,
+    eDFBBlendFlag: i32 = 0,
+    eMode: i32 = E_MI_GFX_BITBLT_MODE_NEAREST,
+    u32GlobalSrcConstColor: u32 = 0,
+    u32GlobalDstConstColor: u32 = 0,
+};
+
 comptime {
     std.debug.assert(@sizeOf(GfxSurface) == 24);
     std.debug.assert(@sizeOf(GfxRect) == 16);
@@ -53,6 +71,10 @@ comptime {
     std.debug.assert(@offsetOf(GfxOpt, "clip_rect") == 0);
     std.debug.assert(@offsetOf(GfxOpt, "eSrcDfbBldOp") == 0x38);
     std.debug.assert(@offsetOf(GfxOpt, "eRotate") == 0x44);
+    std.debug.assert(@sizeOf(GfxOptNearest) == 88);
+    std.debug.assert(@offsetOf(GfxOptNearest, "eMode") == 0x4c);
+    std.debug.assert(@offsetOf(GfxOptNearest, "u32GlobalSrcConstColor") == 0x50);
+    std.debug.assert(@offsetOf(GfxOptNearest, "u32GlobalDstConstColor") == 0x54);
 }
 
 const FnMiSysInit = *const fn (soc_id: u16) callconv(.c) i32;
@@ -124,9 +146,20 @@ pub fn setLogger(log_fn: ?*const fn (msg: []const u8) void) void {
 
 /// Computes the padded RGB565 source stride in bytes.
 pub fn stagingStrideBytes(width: u32) ?u32 {
+    return stagingStrideBytesFor(RGB565_BYTES_PER_PIXEL, width);
+}
+
+/// Computes the padded ARGB8888 source stride in bytes.
+pub fn stagingArgb8888StrideBytes(width: u32) ?u32 {
+    return stagingStrideBytesFor(ARGB8888_BYTES_PER_PIXEL, width);
+}
+
+fn stagingStrideBytesFor(bytes_per_pixel: u32, width: u32) ?u32 {
     if (width == 0 or width > MAX_STAGING_WIDTH) return null;
     const stride_pixels = (width + 7) & ~@as(u32, 7);
-    return stride_pixels * 2;
+    const stride_bytes = @as(u64, stride_pixels) * bytes_per_pixel;
+    if (stride_bytes > std.math.maxInt(u32)) return null;
+    return @intCast(stride_bytes);
 }
 
 /// Validates source stride and destination bounds before a vendor blit.
@@ -139,9 +172,35 @@ pub fn isValidBlit(
     dst_w: u32,
     dst_h: u32,
 ) bool {
+    return isValidBlitFor(RGB565_BYTES_PER_PIXEL, src_w, src_h, src_stride_bytes, dst_x, dst_y, dst_w, dst_h);
+}
+
+/// Validates ARGB8888 source stride and destination bounds before a vendor blit.
+pub fn isValidArgb8888Blit(
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+) bool {
+    return isValidBlitFor(ARGB8888_BYTES_PER_PIXEL, src_w, src_h, src_stride_bytes, dst_x, dst_y, dst_w, dst_h);
+}
+
+fn isValidBlitFor(
+    bytes_per_pixel: u32,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+) bool {
     if (src_w == 0 or src_h == 0) return false;
     if (src_w > MAX_STAGING_WIDTH or src_h > MAX_STAGING_HEIGHT) return false;
-    if (@as(u64, src_stride_bytes) < @as(u64, src_w) * 2) return false;
+    if (@as(u64, src_stride_bytes) < @as(u64, src_w) * bytes_per_pixel) return false;
     if (src_stride_bytes % 16 != 0) return false;
     if (@as(u64, src_h) * @as(u64, src_stride_bytes) > STAGING_MAX_BYTES) return false;
     if (dst_w == 0 or dst_h == 0) return false;
@@ -249,7 +308,7 @@ pub fn isInitialized() bool {
     return device_open and staging_vadd != null;
 }
 
-/// Returns the mapped RGB565 staging surface.
+/// Returns the mapped RGB565 or ARGB8888 staging surface.
 pub fn stagingPtr() ?[*]u8 {
     const ptr = staging_vadd orelse return null;
     return @ptrCast(ptr);
@@ -332,6 +391,61 @@ pub fn submitBlitToAddr(
     return f_wait_all_done.?(0, fence);
 }
 
+/// Blits ARGB8888 staging pixels into an ARGB8888 framebuffer with nearest scaling and 180-degree rotation.
+pub fn submitArgb8888BlitToAddr(
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+) callconv(.c) i32 {
+    if (!isInitialized() or dst_padd == 0) return -1;
+    if (!isValidArgb8888Blit(src_w, src_h, src_stride_bytes, dst_x, dst_y, dst_w, dst_h)) return -2;
+
+    flushStaging(src_h * src_stride_bytes);
+
+    var source = GfxSurface{
+        .phyAddr = staging_padd,
+        .eColorFmt = E_MI_GFX_FMT_ARGB8888,
+        .u32Width = src_w,
+        .u32Height = src_h,
+        .u32Stride = src_stride_bytes,
+    };
+    var destination = GfxSurface{
+        .phyAddr = dst_padd,
+        .eColorFmt = E_MI_GFX_FMT_ARGB8888,
+        .u32Width = SCREEN_WIDTH,
+        .u32Height = SCREEN_HEIGHT,
+        .u32Stride = SCREEN_STRIDE_BYTES,
+    };
+    var source_rect = GfxRect{ .u32Width = src_w, .u32Height = src_h };
+    var destination_rect = GfxRect{
+        .s32Xpos = @intCast(dst_x),
+        .s32Ypos = @intCast(dst_y),
+        .u32Width = dst_w,
+        .u32Height = dst_h,
+    };
+    var options = GfxOptNearest{
+        .clip_rect = .{ .u32Width = SCREEN_WIDTH, .u32Height = SCREEN_HEIGHT },
+        .eSrcDfbBldOp = E_MI_GFX_DFB_BLD_ONE,
+    };
+    var fence: u16 = 0;
+
+    const rc_blit = f_bit_blit.?(
+        &source,
+        &source_rect,
+        &destination,
+        &destination_rect,
+        @ptrCast(&options),
+        &fence,
+    );
+    if (rc_blit != 0) return rc_blit;
+    return f_wait_all_done.?(0, fence);
+}
+
 /// Releases the mapped staging surface while keeping MI_GFX open.
 pub fn deinitMma() void {
     if (staging_vadd) |vadd| {
@@ -383,4 +497,15 @@ test "MI_GFX flushes the full aligned PS1 and MD staging extent" {
 test "wrapper constants describe the recovered Flip surface" {
     try std.testing.expectEqual(@as(u32, 842240), STAGING_MAX_BYTES);
     try std.testing.expectEqual(@as(u32, 843776), STAGING_ALLOC_BYTES);
+}
+
+test "documented MI_GFX options place nearest mode before global colors" {
+    try std.testing.expectEqual(@as(usize, 88), @sizeOf(GfxOptNearest));
+    try std.testing.expectEqual(@as(usize, 0x4c), @offsetOf(GfxOptNearest, "eMode"));
+    try std.testing.expectEqual(@as(usize, 0x50), @offsetOf(GfxOptNearest, "u32GlobalSrcConstColor"));
+    try std.testing.expectEqual(@as(usize, 0x54), @offsetOf(GfxOptNearest, "u32GlobalDstConstColor"));
+
+    const options = GfxOptNearest{};
+    try std.testing.expectEqual(@as(i32, 1), options.eMode);
+    try std.testing.expectEqual(@as(i32, 2), options.eRotate);
 }

@@ -28,3 +28,14 @@ test "MI_GFX page addresses use the physical page stride" {
         mi_gfx.pagePhysicalAddress(base, 2, 560, 3008),
     );
 }
+
+test "ARGB8888 staging uses four bytes per pixel" {
+    try std.testing.expectEqual(@as(?u32, 2048), mi_gfx.stagingArgb8888StrideBytes(512));
+    try std.testing.expect(mi_gfx.isValidArgb8888Blit(512, 384, 2048, 3, 0, 746, 560));
+}
+
+test "ARGB8888 validation rejects undersized or over-capacity sources" {
+    try std.testing.expect(!mi_gfx.isValidArgb8888Blit(512, 384, 2044, 3, 0, 746, 560));
+    try std.testing.expect(!mi_gfx.isValidArgb8888Blit(753, 1, 3040, 0, 0, 1, 1));
+    try std.testing.expect(!mi_gfx.isValidArgb8888Blit(512, 413, 2048, 0, 0, 1, 1));
+}
