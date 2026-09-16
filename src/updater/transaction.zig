@@ -152,6 +152,7 @@ pub const Engine = struct {
             return result;
         }
         self.log("phase: recovery journal=none", .{});
+        self.emit(.{ .operation = classifyOperation(root) });
 
         var archive_file = root.openFile(self.io, paths.archive_name, .{ .allow_directory = true }) catch |err| switch (err) {
             error.FileNotFound => {
@@ -193,13 +194,11 @@ pub const Engine = struct {
             };
             self.log("phase: existing release={s}", .{if (has_release) "present" else "absent"});
             if (has_release) {
-                self.emit(.{ .operation = .update });
                 archive.deinit();
                 self.log("phase: validation error={s}", .{@errorName(error.MissingInstalledVersion)});
                 return self.reject(root, error.MissingInstalledVersion, .validation);
             }
         }
-        self.emit(.{ .operation = if (current_version == null) .install else .update });
         self.emit(.{ .stage = .verifying_release });
         self.log("phase: manifest validation begin", .{});
         var candidate = manifest_mod.validateArchive(
@@ -723,6 +722,20 @@ pub const Engine = struct {
         return false;
     }
 
+    fn classifyOperation(root: std.Io.Dir) OperationKind {
+        if (pathMayExist(root, ".updates/installed-version") or
+            pathMayExist(root, ".bin/argon")) return .update;
+        return .install;
+    }
+
+    fn pathMayExist(root: std.Io.Dir, path: []const u8) bool {
+        _ = fs_compat.statAt(root, path, false) catch |err| switch (err) {
+            error.FileNotFound => return false,
+            else => return true,
+        };
+        return true;
+    }
+
     fn ensureSafePath(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
         _ = try fs_compat.pathKind(self.io, root, path);
     }
@@ -934,6 +947,7 @@ test "transaction classifies installed-version path errors as transaction failur
     try std.testing.expectEqual(.rejected, try fixture.runWithSink(&recorder));
     try recorder.expect(&.{
         .{ .stage = .checking_package },
+        .{ .operation = .update },
         .{ .failed = .transaction },
     });
 }
@@ -959,8 +973,39 @@ test "transaction publishes validation failure before rejecting a malformed arch
     try std.testing.expectEqual(.rejected, try fixture.runWithSink(&recorder));
     try recorder.expect(&.{
         .{ .stage = .checking_package },
+        .{ .operation = .install },
         .{ .failed = .validation },
     });
+}
+
+test "transaction publishes update before rejecting a malformed archive" {
+    var fixture = try TransactionFixture.withInstalledRelease();
+    defer fixture.deinit();
+    try fixture.writeRelative("argon.zip", "not-a-zip");
+    var recorder = ProgressRecorder.init();
+
+    try std.testing.expectEqual(.rejected, try fixture.runWithSink(&recorder));
+    try recorder.expect(&.{
+        .{ .stage = .checking_package },
+        .{ .operation = .update },
+        .{ .failed = .validation },
+    });
+    try fixture.expectReleaseFile(".updates/status", "rejected: TruncatedArchive\n");
+}
+
+test "transaction publishes update before rejecting a malformed installed version" {
+    var fixture = try TransactionFixture.withInstalledRelease();
+    defer fixture.deinit();
+    try fixture.writeRelative(".updates/installed-version", "not-a-version\n");
+    var recorder = ProgressRecorder.init();
+
+    try std.testing.expectEqual(.rejected, try fixture.runWithSink(&recorder));
+    try recorder.expect(&.{
+        .{ .stage = .checking_package },
+        .{ .operation = .update },
+        .{ .failed = .validation },
+    });
+    try fixture.expectReleaseFile(".updates/status", "rejected: InvalidInstalledVersion\n");
 }
 
 const ProgressRecorder = struct {
