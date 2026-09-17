@@ -19,6 +19,7 @@ clean_patch() {
 
 clean_patch vendor/cores/beetle_supafaust vendor/patches/supafaust/0001-drop-lto-flags.patch
 clean_patch vendor/cores/beetle_supafaust vendor/patches/supafaust/0002-honor-renderer-option.patch
+clean_patch vendor/cores/dsperate vendor/patches/dsperate/0003-fixed-worker-defaults.patch
 clean_patch vendor/cores/dsperate vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch
 clean_patch vendor/cores/dsperate vendor/patches/dsperate/0001-zig-clang-compat.patch
 

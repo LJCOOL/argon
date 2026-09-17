@@ -2755,10 +2755,12 @@ pub fn build(b: *std.Build) void {
             .platform = "unix",
             .uses_cxx = true,
             .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7 -O3 -DNDEBUG",
-            .extra_make_args = " shared DSPERATE_JIT=1 DSPERATE_NEON=1 DSPERATE_HOST_ARM32=1 DSPERATE_A32_SUBSET=1",
+            .extra_make_args = " shared DSPERATE_JIT=1 DSPERATE_NEON=1 DSPERATE_HOST_ARM32=1 DSPERATE_A32_SUBSET=1" ++
+                " DSPERATE_R3D_THREADS_DEFAULT=3 DSPERATE_2D_THREAD_DEFAULT=1",
             .patches = &.{
                 "vendor/patches/dsperate/0001-zig-clang-compat.patch",
                 "vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch",
+                "vendor/patches/dsperate/0003-fixed-worker-defaults.patch",
             },
             .patches_base = "vendor/cores/dsperate",
         },
@@ -2806,12 +2808,19 @@ pub fn build(b: *std.Build) void {
         cores_step.dependOn(&install_core.step);
     }
 
+    const dsperate_apply_patches_cmd = b.addSystemCommand(&.{
+        "sh", "-c",
+        "echo '[patch] vendor/patches/dsperate/0001-zig-clang-compat.patch' && if patch --dry-run --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0001-zig-clang-compat.patch' >/dev/null 2>&1; then patch --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0001-zig-clang-compat.patch'; elif patch --dry-run --batch -R -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0001-zig-clang-compat.patch' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi && " ++
+            "echo '[patch] vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch' && if patch --dry-run --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch' >/dev/null 2>&1; then patch --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch'; elif patch --dry-run --batch -R -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi && " ++
+            "echo '[patch] vendor/patches/dsperate/0003-fixed-worker-defaults.patch' && if patch --dry-run --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch' >/dev/null 2>&1; then patch --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch'; elif patch --dry-run --batch -R -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi",
+    });
     const dsperate_tests_cmd = b.addSystemCommand(&.{
         "make", "-C", "src/runner/dsperate", "-f", "Makefile.libretro", "host-test",
     });
     dsperate_tests_cmd.setEnvironmentVariable("ARGON_ROOT", "../../..");
     dsperate_tests_cmd.setEnvironmentVariable("HOST_CXX", "zig c++");
     const dsperate_tests_step = b.step("dsperate-tests", "Run DSperate host adapter tests");
+    dsperate_tests_cmd.step.dependOn(&dsperate_apply_patches_cmd.step);
     dsperate_tests_step.dependOn(&dsperate_tests_cmd.step);
     test_step.dependOn(dsperate_tests_step);
 

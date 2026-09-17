@@ -37,6 +37,7 @@ cp "$root/vendor/patches/supafaust/0001-drop-lto-flags.patch" "$tmp_root/vendor/
 cp "$root/vendor/patches/supafaust/0002-honor-renderer-option.patch" "$tmp_root/vendor/patches/supafaust/"
 cp "$root/vendor/patches/dsperate/0001-zig-clang-compat.patch" "$tmp_root/vendor/patches/dsperate/"
 cp "$root/vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch" "$tmp_root/vendor/patches/dsperate/"
+cp "$root/vendor/patches/dsperate/0003-fixed-worker-defaults.patch" "$tmp_root/vendor/patches/dsperate/"
 
 make_fixture_repo "$fixture_supafaust"
 copy_head_file "$source_supafaust" Makefile "$fixture_supafaust" Makefile
@@ -45,6 +46,9 @@ git -C "$fixture_supafaust" add .
 git -C "$fixture_supafaust" commit -qm initial
 
 make_fixture_repo "$fixture_dsperate"
+copy_head_file "$source_dsperate" CMakeLists.txt "$fixture_dsperate" CMakeLists.txt
+copy_head_file "$source_dsperate" src/core/CMakeLists.txt "$fixture_dsperate" src/core/CMakeLists.txt
+copy_head_file "$source_dsperate" src/core/gpu/gpu.cpp "$fixture_dsperate" src/core/gpu/gpu.cpp
 copy_head_file "$source_dsperate" src/core/gpu/kernels_neon.cpp "$fixture_dsperate" src/core/gpu/kernels_neon.cpp
 copy_head_file "$source_dsperate" src/core/gpu/render3d.cpp "$fixture_dsperate" src/core/gpu/render3d.cpp
 copy_head_file "$source_dsperate" tests/kernels_test.cpp "$fixture_dsperate" tests/kernels_test.cpp
@@ -55,6 +59,7 @@ patch --batch -N -d "$fixture_supafaust" -p1 < "$tmp_root/vendor/patches/supafau
 patch --batch -N -d "$fixture_supafaust" -p1 < "$tmp_root/vendor/patches/supafaust/0002-honor-renderer-option.patch" >/dev/null
 patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0001-zig-clang-compat.patch" >/dev/null
 patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch" >/dev/null
+patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0003-fixed-worker-defaults.patch" >/dev/null
 cp "$fixture_dsperate/src/core/gpu/render3d.cpp" "$fixture_dsperate/src/core/gpu/render3d.cpp.orig"
 printf '%s\n' keep > "$fixture_dsperate/unrelated.txt"
 
@@ -65,6 +70,8 @@ git -C "$fixture_supafaust" diff --quiet
 git -C "$fixture_dsperate" diff --quiet
 test ! -e "$fixture_dsperate/src/core/gpu/render3d.cpp.orig"
 test ! -e "$fixture_dsperate/tests/kernels_test.cpp.orig"
+test ! -e "$fixture_dsperate/src/core/gpu/worker_config.h"
+test ! -e "$fixture_dsperate/src/core/gpu/worker_config.cpp"
 test "$(git -C "$fixture_dsperate" status --porcelain)" = "?? unrelated.txt"
 test "$(cat "$fixture_dsperate/unrelated.txt")" = keep
 
@@ -76,6 +83,7 @@ patch --batch -N -d "$root/vendor/cores/beetle_supafaust" -p1 < "$root/vendor/pa
 patch --batch -N -d "$root/vendor/cores/beetle_supafaust" -p1 < "$root/vendor/patches/supafaust/0002-honor-renderer-option.patch" >/dev/null
 patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0001-zig-clang-compat.patch" >/dev/null
 patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch" >/dev/null
+patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0003-fixed-worker-defaults.patch" >/dev/null
 cp "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp" "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp.orig"
 printf '%s\n' keep > "$root_sentinel"
 
@@ -84,6 +92,8 @@ test -z "$(git -C "$root/vendor/cores/beetle_supafaust" status --short)"
 test -z "$(git -C "$root/vendor/cores/dsperate" status --short | grep -v "$(basename "$root_sentinel")")"
 test ! -e "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp.orig"
 test ! -e "$root/vendor/cores/dsperate/tests/kernels_test.cpp.orig"
+test ! -e "$root/vendor/cores/dsperate/src/core/gpu/worker_config.h"
+test ! -e "$root/vendor/cores/dsperate/src/core/gpu/worker_config.cpp"
 test -f "$root_sentinel"
 test "$(cat "$root_sentinel")" = keep
 rm -f "$root_sentinel"
