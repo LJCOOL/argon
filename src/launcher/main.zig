@@ -28,6 +28,7 @@ const input_runtime = @import("input_runtime");
 const art_schedule = @import("art_schedule");
 const boot = @import("boot");
 const frame_loop = @import("frame_loop");
+const mi_gfx_presenter = @import("mi_gfx_presenter");
 
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 
@@ -134,7 +135,7 @@ pub fn main(init: std.process.Init) !void {
 
     std.debug.assert(bg_pixels_buf.len == sfc.image_surface_argb.buf.len);
 
-    const fd = linux.open(device.config.fb_device, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+    const fd = linux.open(device.config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
     const fd_i: isize = @bitCast(fd);
     if (fd_i < 0) {
         log.err("fb open failed");
@@ -250,6 +251,16 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
+    var presenter = mi_gfx_presenter.Presenter.init(
+        allocator,
+        io,
+        fd_int,
+        db_enabled,
+        &db_var_info,
+        &db_page,
+    );
+    defer presenter.deinit();
+
     if (!art_worker.art_worker.start(allocator, io)) log.err("art worker start failed");
 
     defer art_worker.art_worker.stop();
@@ -308,6 +319,8 @@ pub fn main(init: std.process.Init) !void {
         launch.beginResume(identity);
     }
 
+    presenter.start();
+
     {
         if (std.c.getenv("ARGON_UPDATE_PENDING")) |pending| {
             if (std.mem.len(pending) > 0 and !update.acknowledgeBoot(io)) {
@@ -340,6 +353,7 @@ pub fn main(init: std.process.Init) !void {
         .poweroff_waited = &poweroff_waited,
         .art_worker = &art_worker.art_worker,
         .perf_log_enabled = perf_log_enabled,
+        .presenter = &presenter,
     }, &input, &launch, &art);
     try loop.run();
 }

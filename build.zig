@@ -346,6 +346,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "art", .module = art_mod },
             .{ .name = "art_placeholder", .module = art_placeholder_mod },
+            .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "z2d", .module = z2d_mod },
         },
     });
@@ -676,6 +677,19 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const fb_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/platform/fb.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_fb_tests = b.addRunArtifact(fb_tests);
+    run_fb_tests.step.name = "run fb_tests";
+    test_step.dependOn(&run_fb_tests.step);
+    const fb_tests_step = b.step("fb-tests", "Run framebuffer worker host tests");
+    fb_tests_step.dependOn(&run_fb_tests.step);
+
     const host_blur_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/blur.zig"),
         .target = b.graph.host,
@@ -737,6 +751,33 @@ pub fn build(b: *std.Build) void {
     const video_osd_tests_step = b.step("video-osd-tests", "Run runner OSD composition tests");
     video_osd_tests_step.dependOn(&run_video_osd_tests.step);
 
+    const host_mi_gfx_backend_mod = b.createModule(.{
+        .root_source_file = b.path("src/platform/mi_gfx.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+
+    const host_mi_gfx_presenter_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/mi_gfx_presenter.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "fb", .module = host_fb_mod },
+            .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+        },
+    });
+
+    const mi_gfx_presenter_tests = b.addTest(.{ .root_module = host_mi_gfx_presenter_mod });
+    const run_mi_gfx_presenter_tests = b.addRunArtifact(mi_gfx_presenter_tests);
+    run_mi_gfx_presenter_tests.step.name = "run mi_gfx_presenter_tests";
+    const mi_gfx_presenter_tests_step = b.step("launcher-mi-gfx-presenter-tests", "Run launcher MI GFX presenter host tests");
+    mi_gfx_presenter_tests_step.dependOn(&run_mi_gfx_presenter_tests.step);
+    test_step.dependOn(&run_mi_gfx_presenter_tests.step);
+
     const video_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/runner/video.zig"),
@@ -752,6 +793,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "atlas", .module = host_atlas_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "scale_xrgb", .module = host_scale_xrgb_mod },
+                .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
             },
         }),
     });
@@ -768,12 +810,28 @@ pub fn build(b: *std.Build) void {
     const video_tests_step = b.step("video-tests", "Run runner video host tests");
     video_tests_step.dependOn(&run_video_tests.step);
 
+    const mi_gfx_backend_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/platform/mi_gfx_test.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod }},
+        }),
+    });
+    const run_mi_gfx_backend_tests = b.addRunArtifact(mi_gfx_backend_tests);
+    run_mi_gfx_backend_tests.step.name = "run mi_gfx_backend_tests";
+    test_step.dependOn(&run_mi_gfx_backend_tests.step);
+    const mi_gfx_backend_tests_step = b.step("mi-gfx-backend-tests", "Run shared MI GFX backend contract tests");
+    mi_gfx_backend_tests_step.dependOn(&run_mi_gfx_backend_tests.step);
+
     const mi_gfx_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/runner/mi_gfx_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
+            .imports = &.{.{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod }},
         }),
     });
     const run_mi_gfx_tests = b.addRunArtifact(mi_gfx_tests);
@@ -1460,6 +1518,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
         },
     });
@@ -1789,6 +1848,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "fb", .module = host_fb_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
+                .{ .name = "atlas", .module = host_atlas_mod },
                 .{ .name = "input", .module = host_input_mod },
                 .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
                 .{ .name = "screen", .module = host_screen_mod },
@@ -1806,6 +1866,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "art_worker", .module = host_art_worker_mod },
                 .{ .name = "boot", .module = host_boot_mod },
                 .{ .name = "daemon", .module = host_daemon_mod },
+                .{ .name = "mi_gfx_presenter", .module = host_mi_gfx_presenter_mod },
                 .{ .name = "tmpfs", .module = host_tmpfs_mod },
                 .{ .name = "vol_brt", .module = host_vol_brt_mod },
                 .{ .name = "log", .module = test_log_mod },
@@ -1901,6 +1962,27 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    const mi_gfx_backend_mod = b.createModule(.{
+        .root_source_file = b.path("src/platform/mi_gfx.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+
+    const mi_gfx_presenter_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/mi_gfx_presenter.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "fb", .module = fb_mod },
+            .{ .name = "mi_gfx_backend", .module = mi_gfx_backend_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+        },
+    });
+    exe.root_module.addImport("mi_gfx_presenter", mi_gfx_presenter_mod);
+
     const runner_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/runner.zig"),
         .target = target,
@@ -1925,6 +2007,7 @@ pub fn build(b: *std.Build) void {
     runner_mod.addImport("input_map", input_map_mod);
 
     runner_mod.addImport("backend", flip_backend_mod);
+    runner_mod.addImport("mi_gfx_backend", mi_gfx_backend_mod);
 
     runner_mod.addImport("build_options", build_options.createModule());
     runner_mod.addIncludePath(b.path("vendor/libretro-common/include"));
@@ -2342,6 +2425,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "device", .module = device_mod },
             .{ .name = "fb", .module = fb_mod },
             .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "input", .module = input_mod },
             .{ .name = "input_dispatch", .module = dispatch_mod },
             .{ .name = "screen", .module = screen_mod },
@@ -2359,6 +2443,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "boot", .module = boot_mod },
             .{ .name = "daemon", .module = daemon_mod },
+            .{ .name = "mi_gfx_presenter", .module = mi_gfx_presenter_mod },
             .{ .name = "tmpfs", .module = tmpfs_mod },
             .{ .name = "vol_brt", .module = vol_brt_mod },
             .{ .name = "log", .module = log_mod },

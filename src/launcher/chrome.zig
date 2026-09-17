@@ -157,8 +157,11 @@ pub fn drawOsd(ctx: *Ctx, sfc: *z2d.Surface) void {
                         const src_x = col;
                         const src_y = animated_y + row;
                         if (src_x >= screen_w or src_y >= screen_h) continue;
-                        const px: u32 = (screen_w - 1) - src_x;
-                        const py: u32 = (screen_h - 1) - src_y;
+                        const source = atlas.sourcePixelPosition(atlas.pixelTarget(), screen_w, screen_h, @intCast(src_x), @intCast(src_y));
+                        if (source.x < 0 or source.y < 0) continue;
+                        const px: u32 = @intCast(source.x);
+                        const py: u32 = @intCast(source.y);
+                        if (px >= screen_w or py >= screen_h) continue;
                         const idx: usize = (@as(usize, py) * screen_w) + @as(usize, px);
                         if (idx >= dst_buf.len) continue;
                         if (src.a == 255) {

@@ -1,4 +1,4 @@
-//! Tests the MI_GFX ABI wrapper’s pure validation helpers.
+//! Tests the runner MI_GFX wrapper's pure validation helpers.
 
 const std = @import("std");
 const mi_gfx = @import("mi_gfx.zig");

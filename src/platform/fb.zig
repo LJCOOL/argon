@@ -1,6 +1,7 @@
 //! Owns framebuffer ABI and blit synchronization.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const linux = std.os.linux;
 
 /// Describes one framebuffer color-channel bitfield.
@@ -165,6 +166,28 @@ pub fn panToPage(fd: i32, info: *FbVarScreenInfo, page: u1) void {
     _ = linux.ioctl(fd, FBIOPAN_DISPLAY, @intFromPtr(info));
 }
 
+/// Returns the mapped framebuffer size when it is non-zero and fits in the device memory.
+pub fn mappedFramebufferBytes(var_info: FbVarScreenInfo, fixed: FbFixScreenInfo) ?usize {
+    const bytes = std.math.mul(
+        usize,
+        @as(usize, @intCast(var_info.yres_virtual)),
+        @as(usize, @intCast(fixed.line_length)),
+    ) catch return null;
+    if (bytes == 0 or bytes > @as(usize, fixed.smem_len)) return null;
+    return bytes;
+}
+
+/// Returns one visible framebuffer page stride when it fits in the device memory.
+pub fn pageStrideBytes(var_info: FbVarScreenInfo, fixed: FbFixScreenInfo) ?usize {
+    const bytes = std.math.mul(
+        usize,
+        @as(usize, @intCast(var_info.yres)),
+        @as(usize, @intCast(fixed.line_length)),
+    ) catch return null;
+    if (bytes == 0 or bytes > @as(usize, fixed.smem_len)) return null;
+    return bytes;
+}
+
 /// Submits one frame to a selected physical framebuffer page.
 pub const GfxSubmitFn = *const fn (
     dst_padd: u64,
@@ -176,6 +199,37 @@ pub const GfxSubmitFn = *const fn (
     dst_w: u32,
     dst_h: u32,
 ) callconv(.c) i32;
+
+/// Submits a source physical buffer into a selected physical framebuffer page.
+pub const GfxSubmitFromAddrFn = *const fn (
+    src_padd: u64,
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    fence: *u16,
+) callconv(.c) i32;
+
+/// Waits for a submitted hardware fence.
+pub const GfxWaitFn = *const fn (fence: u16) callconv(.c) i32;
+
+/// Flushes caller-owned source bytes before a hardware submission.
+pub const GfxFlushFn = *const fn (context: *anyopaque, used_bytes: u32) callconv(.c) void;
+
+/// Notifies a caller-owned context about a hardware job event.
+pub const GfxContextFn = *const fn (context: *anyopaque) callconv(.c) void;
+
+/// Captures worker and hardware presentation timestamps for one job.
+pub const BlitTiming = struct {
+    worker_start_ns: u64 = 0,
+    gfx_submit_done_ns: u64 = 0,
+    fence_done_ns: u64 = 0,
+    pan_done_ns: u64 = 0,
+};
 
 /// Disables a failed optional hardware presenter.
 pub const GfxErrorFn = *const fn () callconv(.c) void;
@@ -189,6 +243,24 @@ pub const BlitJob = struct {
     ptr: [*]const u8,
     /// Gives bytes to copy.
     len: usize,
+    /// Gives the source physical address for a contextual hardware submission.
+    gfx_src_padd: u64 = 0,
+    /// Optionally submits a source buffer into a physical destination.
+    gfx_submit_from_addr: ?GfxSubmitFromAddrFn = null,
+    /// Waits for a contextual hardware submission fence.
+    gfx_wait: ?GfxWaitFn = null,
+    /// Flushes the contextual source buffer before submission.
+    gfx_flush: ?GfxFlushFn = null,
+    /// Gives the number of source bytes to flush.
+    gfx_flush_bytes: u32 = 0,
+    /// Supplies the context passed to contextual callbacks.
+    gfx_context: ?*anyopaque = null,
+    /// Reports a contextual hardware failure.
+    gfx_on_error_ctx: ?GfxContextFn = null,
+    /// Releases contextual hardware resources after completion or discard.
+    gfx_on_complete_ctx: ?GfxContextFn = null,
+    /// Receives worker and hardware timing points.
+    timing: ?*BlitTiming = null,
     /// Optionally submits the frame through a hardware blitter.
     gfx_submit_to_addr: ?GfxSubmitFn = null,
     /// Gives the destination physical framebuffer address.
@@ -226,6 +298,15 @@ test "BlitJob defaults to the software copy path" {
 var test_gfx_submit_calls: u32 = 0;
 var test_gfx_complete_calls: u32 = 0;
 var test_gfx_error_calls: u32 = 0;
+
+const TestCallbackState = struct {
+    errors: u32 = 0,
+    completions: u32 = 0,
+    submits: u32 = 0,
+    waits: u32 = 0,
+};
+
+var test_callback_state: TestCallbackState = .{};
 
 fn testGfxSubmit(
     dst_padd: u64,
@@ -276,6 +357,79 @@ fn testGfxSubmitFailure(
 
 fn testGfxError() callconv(.c) void {
     test_gfx_error_calls += 1;
+}
+
+fn testSubmitFromAddr(
+    src_padd: u64,
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    fence: *u16,
+) callconv(.c) i32 {
+    _ = src_padd;
+    _ = dst_padd;
+    _ = src_w;
+    _ = src_h;
+    _ = src_stride_bytes;
+    _ = dst_x;
+    _ = dst_y;
+    _ = dst_w;
+    _ = dst_h;
+    test_callback_state.submits += 1;
+    fence.* = 7;
+    return 0;
+}
+
+fn testSubmitFromAddrFailure(
+    src_padd: u64,
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    fence: *u16,
+) callconv(.c) i32 {
+    _ = src_padd;
+    _ = dst_padd;
+    _ = src_w;
+    _ = src_h;
+    _ = src_stride_bytes;
+    _ = dst_x;
+    _ = dst_y;
+    _ = dst_w;
+    _ = dst_h;
+    _ = fence;
+    test_callback_state.submits += 1;
+    return -1;
+}
+
+fn testWait(fence: u16) callconv(.c) i32 {
+    _ = fence;
+    test_callback_state.waits += 1;
+    return 0;
+}
+
+fn testContextError(context: *anyopaque) callconv(.c) void {
+    const state: *TestCallbackState = @ptrCast(@alignCast(context));
+    state.errors += 1;
+}
+
+fn testContextComplete(context: *anyopaque) callconv(.c) void {
+    const state: *TestCallbackState = @ptrCast(@alignCast(context));
+    state.completions += 1;
+}
+
+fn testContextFlush(context: *anyopaque, used_bytes: u32) callconv(.c) void {
+    _ = context;
+    _ = used_bytes;
 }
 
 test "BlitThread pans after a successful hardware submission" {
@@ -341,6 +495,146 @@ test "BlitThread does not pan an unrendered fallback after hardware failure" {
     try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
 }
 
+test "BlitThread completes a successful contextual hardware job with timing" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var mapped = [_]u8{0xaa} ** source.len;
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var timing: BlitTiming = .{};
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+        .mmap_ptr = mapped[0..].ptr,
+        .mmap_page_stride = mapped.len,
+    };
+    test_callback_state = .{};
+    defer test_callback_state = .{};
+
+    worker.executeJob(.{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_src_padd = 0x1000,
+        .gfx_submit_from_addr = testSubmitFromAddr,
+        .gfx_wait = testWait,
+        .gfx_flush = testContextFlush,
+        .gfx_flush_bytes = source.len,
+        .gfx_context = @ptrCast(&test_callback_state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+        .timing = &timing,
+    }, 0);
+
+    try std.testing.expectEqual(@as(u32, 1), test_callback_state.submits);
+    try std.testing.expectEqual(@as(u32, 1), test_callback_state.waits);
+    try std.testing.expectEqual(@as(u32, 1), test_callback_state.completions);
+    try std.testing.expectEqual(@as(u32, 0), test_callback_state.errors);
+    try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
+    try std.testing.expect(timing.worker_start_ns <= timing.gfx_submit_done_ns);
+    try std.testing.expect(timing.gfx_submit_done_ns <= timing.fence_done_ns);
+    try std.testing.expect(timing.fence_done_ns <= timing.pan_done_ns);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
+}
+
+test "BlitThread releases a failed contextual hardware job without panning" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var mapped = [_]u8{0xaa} ** source.len;
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+        .mmap_ptr = mapped[0..].ptr,
+        .mmap_page_stride = mapped.len,
+    };
+    test_callback_state = .{};
+    defer test_callback_state = .{};
+
+    worker.executeJob(.{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_src_padd = 0x1000,
+        .gfx_submit_from_addr = testSubmitFromAddrFailure,
+        .gfx_wait = testWait,
+        .gfx_context = @ptrCast(&test_callback_state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    }, 0);
+
+    try std.testing.expectEqual(@as(u32, 1), test_callback_state.submits);
+    try std.testing.expectEqual(@as(u32, 0), test_callback_state.waits);
+    try std.testing.expectEqual(@as(u32, 1), test_callback_state.errors);
+    try std.testing.expectEqual(@as(u32, 1), test_callback_state.completions);
+    try std.testing.expectEqual(@as(u32, 0), worker.pan_count);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
+}
+
+test "BlitThread completes a replaced pending contextual job once" {
+    const first_source = [_]u8{1};
+    const second_source = [_]u8{2};
+    var first_state: TestCallbackState = .{};
+    var second_state: TestCallbackState = .{};
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .io = std.testing.io };
+
+    test_callback_state = .{};
+    defer test_callback_state = .{};
+
+    worker.submit(0, .{
+        .ptr = &first_source,
+        .len = first_source.len,
+        .gfx_src_padd = 0x1000,
+        .gfx_submit_from_addr = testSubmitFromAddr,
+        .gfx_wait = testWait,
+        .gfx_context = @ptrCast(&first_state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+    worker.submit(1, .{
+        .ptr = &second_source,
+        .len = second_source.len,
+        .gfx_src_padd = 0x2000,
+        .gfx_submit_from_addr = testSubmitFromAddrFailure,
+        .gfx_wait = testWait,
+        .gfx_context = @ptrCast(&second_state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+
+    try std.testing.expectEqual(@as(u32, 1), first_state.completions);
+    try std.testing.expectEqual(@as(u32, 0), first_state.errors);
+    try std.testing.expect(worker.start(-1, info, std.testing.io));
+    worker.waitUntilIdle();
+    worker.stop();
+
+    try std.testing.expectEqual(@as(u32, 1), first_state.completions);
+    try std.testing.expectEqual(@as(u32, 0), first_state.errors);
+    try std.testing.expectEqual(@as(u32, 1), second_state.completions);
+    try std.testing.expectEqual(@as(u32, 1), second_state.errors);
+}
+
+test "framebuffer size helpers reject zero, overflow, and out of bounds sizes" {
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    var fixed: FbFixScreenInfo = std.mem.zeroes(FbFixScreenInfo);
+    fixed.line_length = 16;
+    fixed.smem_len = 48;
+    info.yres = 1;
+
+    info.yres_virtual = 3;
+    try std.testing.expectEqual(@as(?usize, 48), mappedFramebufferBytes(info, fixed));
+    try std.testing.expectEqual(@as(?usize, 16), pageStrideBytes(info, fixed));
+
+    info.yres_virtual = 0;
+    try std.testing.expectEqual(@as(?usize, null), mappedFramebufferBytes(info, fixed));
+    info.yres = 0;
+    try std.testing.expectEqual(@as(?usize, null), pageStrideBytes(info, fixed));
+
+    info.yres_virtual = 4;
+    info.yres = 4;
+    try std.testing.expectEqual(@as(?usize, null), mappedFramebufferBytes(info, fixed));
+    try std.testing.expectEqual(@as(?usize, null), pageStrideBytes(info, fixed));
+}
+
 /// Coordinates asynchronous framebuffer blits.
 pub const BlitThread = struct {
     /// Stores the framebuffer file descriptor.
@@ -355,6 +649,10 @@ pub const BlitThread = struct {
 
     /// Stores the next page awaiting presentation.
     pending_page: std.atomic.Value(i32) = std.atomic.Value(i32).init(-1),
+    /// Stores the page currently being processed by the worker.
+    in_flight_page: std.atomic.Value(i32) = std.atomic.Value(i32).init(-1),
+    /// Identifies the contextual job currently being processed by the worker.
+    in_flight_context: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
 
     /// Stores queued source jobs.
     jobs: [3]BlitJob = undefined,
@@ -381,6 +679,13 @@ pub const BlitThread = struct {
     mmap_page_stride: usize = 0,
 
     fn nowNs() u64 {
+        if (comptime builtin.os.tag != .linux) {
+            var ts: std.c.timespec = undefined;
+            _ = std.c.clock_gettime(.MONOTONIC, &ts);
+            if (ts.sec < 0 or ts.nsec < 0) return 0;
+            return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
+        }
+
         var ts: linux.timespec = undefined;
         const result = linux.clock_gettime(.MONOTONIC, &ts);
         if (@as(isize, @bitCast(result)) < 0 or ts.sec < 0 or ts.nsec < 0) return 0;
@@ -388,6 +693,7 @@ pub const BlitThread = struct {
     }
 
     fn pinThreadToCpu(cpu: usize) void {
+        if (comptime builtin.os.tag != .linux) return;
         var set: linux.cpu_set_t = [_]usize{0} ** (linux.CPU_SETSIZE / @sizeOf(usize));
         set[cpu / @bitSizeOf(usize)] = @as(usize, 1) << @intCast(cpu % @bitSizeOf(usize));
         linux.sched_setaffinity(0, &set) catch {};
@@ -396,11 +702,72 @@ pub const BlitThread = struct {
     fn panToPageIndex(self: *BlitThread, page: u32) void {
         self.var_info.yoffset = page * self.var_info.yres;
         self.var_info.activate = FB_ACTIVATE_NOW;
+        if (comptime builtin.os.tag != .linux) return;
         _ = linux.ioctl(self.fd, FBIOPAN_DISPLAY, @intFromPtr(&self.var_info));
+    }
+
+    fn invokeError(job: BlitJob) void {
+        if (job.gfx_on_error) |on_error| on_error();
+        if (job.gfx_on_error_ctx) |on_error| {
+            if (job.gfx_context) |context| on_error(context);
+        }
+    }
+
+    fn invokeComplete(job: BlitJob) void {
+        if (job.gfx_on_complete) |on_complete| on_complete();
+        if (job.gfx_on_complete_ctx) |on_complete| {
+            if (job.gfx_context) |context| on_complete(context);
+        }
     }
 
     fn executeJob(self: *BlitThread, job: BlitJob, page: u32) void {
         const t0 = nowNs();
+
+        if (job.gfx_submit_from_addr) |gfx_submit| {
+            if (job.gfx_context == null) {
+                invokeError(job);
+                invokeComplete(job);
+                return;
+            }
+
+            if (job.timing) |timing| timing.worker_start_ns = t0;
+            if (job.gfx_flush) |gfx_flush| gfx_flush(job.gfx_context.?, job.gfx_flush_bytes);
+
+            var fence: u16 = 0;
+            const submit_rc = gfx_submit(
+                job.gfx_src_padd,
+                job.gfx_dst_padd,
+                job.gfx_src_w,
+                job.gfx_src_h,
+                job.gfx_src_stride,
+                job.gfx_dst_x,
+                job.gfx_dst_y,
+                job.gfx_dst_w,
+                job.gfx_dst_h,
+                &fence,
+            );
+            if (job.timing) |timing| timing.gfx_submit_done_ns = nowNs();
+            if (submit_rc != 0) {
+                invokeError(job);
+                invokeComplete(job);
+                return;
+            }
+
+            const wait_rc = if (job.gfx_wait) |gfx_wait| gfx_wait(fence) else -1;
+            if (job.timing) |timing| timing.fence_done_ns = nowNs();
+            if (wait_rc != 0) {
+                invokeError(job);
+                invokeComplete(job);
+                return;
+            }
+
+            self.panToPageIndex(page);
+            self.pan_ns_total += nowNs() - t0;
+            self.pan_count += 1;
+            if (job.timing) |timing| timing.pan_done_ns = nowNs();
+            invokeComplete(job);
+            return;
+        }
 
         if (job.gfx_submit_to_addr) |gfx_submit| {
             const rc = gfx_submit(
@@ -417,16 +784,16 @@ pub const BlitThread = struct {
                 self.panToPageIndex(page);
                 self.pan_ns_total += nowNs() - t0;
                 self.pan_count += 1;
-                if (job.gfx_on_complete) |on_complete| on_complete();
+                invokeComplete(job);
                 return;
             }
-            if (job.gfx_on_error) |on_error| on_error();
-            if (job.gfx_on_complete) |on_complete| on_complete();
+            invokeError(job);
+            invokeComplete(job);
             return;
         }
 
         if (self.mmap_ptr == null) {
-            if (job.gfx_on_complete) |on_complete| on_complete();
+            invokeComplete(job);
             return;
         }
 
@@ -439,7 +806,7 @@ pub const BlitThread = struct {
         self.panToPageIndex(page);
         self.pan_ns_total += nowNs() - t0;
         self.pan_count += 1;
-        if (job.gfx_on_complete) |on_complete| on_complete();
+        invokeComplete(job);
     }
 
     fn loop(self: *BlitThread) void {
@@ -452,9 +819,15 @@ pub const BlitThread = struct {
             const page = self.pending_page.swap(-1, .acq_rel);
             const keep_running = self.running.load(.acquire);
             if (page >= 0) {
+                self.in_flight_page.store(page, .release);
                 const job = self.jobs[@intCast(page)];
+                const context_address = if (job.gfx_context) |context| @intFromPtr(context) else 0;
+                self.in_flight_context.store(context_address, .release);
                 self.mutex.unlock(self.io);
                 self.executeJob(job, @intCast(page));
+                self.in_flight_context.store(0, .release);
+                self.in_flight_page.store(-1, .release);
+                self.cond.signal(self.io);
             } else {
                 self.mutex.unlock(self.io);
                 if (!keep_running) break;
@@ -467,7 +840,8 @@ pub const BlitThread = struct {
         self.fd = fd;
         self.var_info = var_info;
         self.io = io;
-        self.pending_page.store(-1, .release);
+        self.in_flight_page.store(-1, .release);
+        self.in_flight_context.store(0, .release);
         self.pan_ns_total = 0;
         self.pan_count = 0;
         self.running.store(true, .release);
@@ -483,26 +857,54 @@ pub const BlitThread = struct {
     pub fn submit(self: *BlitThread, page: u32, job: BlitJob) void {
         self.mutex.lockUncancelable(self.io);
         const old_page = self.pending_page.load(.acquire);
-        var old_complete: ?GfxCompleteFn = null;
-        if (old_page >= 0) old_complete = self.jobs[@intCast(old_page)].gfx_on_complete;
+        const old_job = if (old_page >= 0) self.jobs[@intCast(old_page)] else null;
         self.jobs[page] = job;
         self.pending_page.store(@intCast(page), .release);
         self.mutex.unlock(self.io);
 
-        if (old_complete) |on_complete| on_complete();
+        if (old_job) |queued_job| invokeComplete(queued_job);
         self.cond.signal(self.io);
+    }
+
+    /// Discards a queued page and releases its source resources.
+    pub fn discardPending(self: *BlitThread) void {
+        self.mutex.lockUncancelable(self.io);
+        const page = self.pending_page.swap(-1, .acq_rel);
+        const job = if (page >= 0) self.jobs[@intCast(page)] else undefined;
+        self.mutex.unlock(self.io);
+
+        if (page >= 0) {
+            invokeComplete(job);
+            self.cond.signal(self.io);
+        }
+    }
+
+    /// Waits until no page is queued or being processed.
+    pub fn waitUntilIdle(self: *BlitThread) void {
+        self.mutex.lockUncancelable(self.io);
+        while (self.pending_page.load(.acquire) >= 0 or self.in_flight_page.load(.acquire) >= 0) {
+            self.cond.waitUncancelable(self.io, &self.mutex);
+        }
+        self.mutex.unlock(self.io);
     }
 
     /// Stops worker and waits for completion.
     pub fn stop(self: *BlitThread) void {
-        if (self.thread) |t| {
-            self.mutex.lockUncancelable(self.io);
-            self.running.store(false, .release);
-            self.mutex.unlock(self.io);
+        if (self.thread == null and self.pending_page.load(.acquire) < 0) return;
+        self.mutex.lockUncancelable(self.io);
+        const pending_page = self.pending_page.swap(-1, .acq_rel);
+        const pending_job = if (pending_page >= 0) self.jobs[@intCast(pending_page)] else undefined;
+        self.running.store(false, .release);
+        const thread = self.thread;
+        self.mutex.unlock(self.io);
+
+        if (thread) |t| {
             self.cond.signal(self.io);
             t.join();
             self.thread = null;
         }
+
+        if (pending_page >= 0) invokeComplete(pending_job);
     }
 
     /// Clears accumulated pan timing counters.
@@ -511,3 +913,56 @@ pub const BlitThread = struct {
         self.pan_count = 0;
     }
 };
+
+const WaitUntilIdleTestContext = struct {
+    worker: *BlitThread,
+    started: *std.atomic.Value(bool),
+    done: *std.atomic.Value(bool),
+};
+
+fn testWaitUntilIdleThread(context: *WaitUntilIdleTestContext) void {
+    context.started.store(true, .release);
+    context.worker.waitUntilIdle();
+    context.done.store(true, .release);
+}
+
+test "discardPending wakes an idle waiter after releasing a contextual job" {
+    const source = [_]u8{1};
+    var state: TestCallbackState = .{};
+    var worker = BlitThread{ .io = std.testing.io };
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_src_padd = 0x1000,
+        .gfx_submit_from_addr = testSubmitFromAddr,
+        .gfx_wait = testWait,
+        .gfx_context = @ptrCast(&state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+
+    var started = std.atomic.Value(bool).init(false);
+    var done = std.atomic.Value(bool).init(false);
+    var waiter_context = WaitUntilIdleTestContext{
+        .worker = &worker,
+        .started = &started,
+        .done = &done,
+    };
+    const waiter = try std.Thread.spawn(.{}, testWaitUntilIdleThread, .{&waiter_context});
+
+    while (!started.load(.acquire)) std.Thread.yield() catch {};
+    std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+    worker.discardPending();
+
+    var attempts: usize = 0;
+    while (!done.load(.acquire) and attempts < 100) : (attempts += 1) {
+        std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(1), .awake) catch {};
+    }
+    const woke_before_cleanup = done.load(.acquire);
+    if (!woke_before_cleanup) worker.cond.signal(std.testing.io);
+    waiter.join();
+
+    try std.testing.expect(woke_before_cleanup);
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
+    try std.testing.expectEqual(@as(u32, 0), state.errors);
+}
