@@ -22,6 +22,7 @@ const art_schedule = @import("art_schedule");
 const art_worker_mod = @import("art_worker");
 const boot = @import("boot");
 const daemon = @import("daemon");
+const mi_gfx_presenter = @import("mi_gfx_presenter");
 const tmpfs = @import("tmpfs");
 const vol_brt = @import("vol_brt");
 const log = @import("log");
@@ -30,7 +31,30 @@ const FRAME_NS: i64 = 16_666_667;
 const FRAME_POLL_MS: i32 = 16;
 const ANIM_DURATION: f32 = 0.12;
 const PERF_WINDOW: u32 = 60;
+const COMPLETION_CAPACITY: usize = 4;
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
+
+const TargetOrientation = enum { software, hardware };
+
+fn renderTargetOrientation(has_hardware_lease: bool) TargetOrientation {
+    return if (has_hardware_lease) .hardware else .software;
+}
+
+fn shouldApplySoftwareRotation(has_hardware_lease: bool) bool {
+    return renderTargetOrientation(has_hardware_lease) == .software;
+}
+
+const RenderTarget = struct {
+    surface: *z2d.Surface,
+    pixels: []u32,
+    lease: ?mi_gfx_presenter.Lease,
+    acquire_wait_ns: u64,
+};
+
+fn durationNs(end_ns: i64, start_ns: i64) u64 {
+    if (end_ns <= start_ns) return 0;
+    return @intCast(end_ns - start_ns);
+}
 
 comptime {
     if (!@hasDecl(@This(), "waitForPoweroffWithError")) {
@@ -114,6 +138,8 @@ pub const Dependencies = struct {
     art_worker: *art_worker_mod.ArtWorker,
     /// Enables periodic frame performance logging.
     perf_log_enabled: bool,
+    /// Owns the optional launcher MI GFX presentation path.
+    presenter: ?*mi_gfx_presenter.Presenter = null,
 };
 
 /// Coordinates rendering, framebuffer presentation, launch boundaries, and input scheduling.
@@ -134,8 +160,26 @@ pub const FrameLoop = struct {
     perf_frame_count: u32 = 0,
     /// Accumulates performance duration for the active screen.
     perf_total_ns: u64 = 0,
+    /// Accumulates CPU render duration for the active screen.
+    perf_render_ns: u64 = 0,
+    /// Accumulates presenter slot wait duration for the active screen.
+    perf_acquire_wait_ns: u64 = 0,
+    /// Accumulates MI GFX submission duration for the active screen.
+    perf_hardware_submit_ns: u64 = 0,
+    /// Accumulates MI GFX fence duration for the active screen.
+    perf_fence_ns: u64 = 0,
+    /// Accumulates framebuffer page-pan duration for the active screen.
+    perf_pan_ns: u64 = 0,
+    /// Counts presenter jobs coalesced during the active window.
+    perf_coalesced: u32 = 0,
+    /// Counts presenter jobs failed during the active window.
+    perf_failed: u32 = 0,
     /// Identifies the screen represented by performance samples.
     perf_screen_kind: ?[]const u8 = null,
+    /// Stores completed presenter samples until they are accounted.
+    completion_buffer: [COMPLETION_CAPACITY]mi_gfx_presenter.Completion = undefined,
+    /// Reports whether the current hardware lease was submitted.
+    lease_submitted: bool = false,
     /// Stores the last rendered background color.
     last_rendered_background: u32,
     /// Stores the last rendered foreground color.
@@ -163,12 +207,37 @@ pub const FrameLoop = struct {
         const line_height = render_frame.LIST_PITCH;
 
         while (true) {
+            self.drainPresenterCompletions();
             if (try pollPoweroffWithError(self.deps.power_worker)) {
                 self.deps.poweroff_waited.* = true;
                 return;
             }
 
             const frame_start_ns = screen_mod.getMonotonicNs();
+            const software_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(self.deps.surface.image_surface_argb.buf));
+            var target = RenderTarget{
+                .surface = self.deps.surface,
+                .pixels = software_pixels,
+                .lease = null,
+                .acquire_wait_ns = 0,
+            };
+            self.lease_submitted = false;
+            if (self.deps.presenter) |presenter| {
+                const acquire_start_ns = screen_mod.getMonotonicNs();
+                if (presenter.acquire()) |lease| {
+                    target.surface = lease.surface;
+                    target.pixels = lease.pixels;
+                    target.lease = lease;
+                    target.acquire_wait_ns = durationNs(screen_mod.getMonotonicNs(), acquire_start_ns);
+                }
+            }
+            defer {
+                if (target.lease) |lease| {
+                    if (!self.lease_submitted) {
+                        self.deps.presenter.?.cancel(lease);
+                    }
+                }
+            }
 
             if (fast.settle(frame_start_ns)) {
                 switch (ctx.screen) {
@@ -192,15 +261,17 @@ pub const FrameLoop = struct {
             const transition_frame_complete = self.launch.transitionState().isComplete(now_ns);
             var returning_frame_complete = false;
 
-            var zctx = z2d.Context.init(ctx.io, ctx.allocator, self.deps.surface);
+            var zctx = z2d.Context.init(ctx.io, ctx.allocator, target.surface);
             defer zctx.deinit();
-            zctx.translate(
-                @as(f64, @floatFromInt(device.config.screen_width)),
-                @as(f64, @floatFromInt(device.config.screen_height)),
-            );
-            zctx.rotate(std.math.pi);
+            if (target.lease == null) {
+                zctx.translate(
+                    @as(f64, @floatFromInt(device.config.screen_width)),
+                    @as(f64, @floatFromInt(device.config.screen_height)),
+                );
+                zctx.rotate(std.math.pi);
+            }
 
-            const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(self.deps.surface.image_surface_argb.buf));
+            const pixels = target.pixels;
             const screen_width = device.config.screen_width;
 
             if (ctx.theme.background != self.last_rendered_background or
@@ -232,14 +303,14 @@ pub const FrameLoop = struct {
                 .a = @truncate(ctx.theme.background >> 24),
             };
             if (ctx.bg_pixels) |px| {
-                @memcpy(self.deps.surface.image_surface_argb.buf, px);
+                @memcpy(target.surface.image_surface_argb.buf, px);
             } else {
-                @memset(self.deps.surface.image_surface_argb.buf, @bitCast(bg_argb));
+                @memset(target.surface.image_surface_argb.buf, @bitCast(bg_argb));
             }
 
             render_mod.frame.* = .{
                 .zctx = &zctx,
-                .sfc = self.deps.surface,
+                .sfc = target.surface,
                 .pixels = pixels,
                 .screen_width = screen_width,
                 .line_height = line_height,
@@ -270,7 +341,7 @@ pub const FrameLoop = struct {
             self.deps.art_worker.endArtFrame();
             art_frame_held = false;
 
-            chrome.drawTints(ctx, self.deps.surface);
+            chrome.drawTints(ctx, target.surface);
 
             switch (ctx.screen) {
                 .console_list => |*st| try render_mod.renderConsoleListBreadcrumb(ctx, st),
@@ -289,23 +360,32 @@ pub const FrameLoop = struct {
             runner.setInternalAudioMute(headphone_plugged);
             vol_brt.setHeadphone(headphone_plugged);
             try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y);
-            chrome.drawOsd(ctx, self.deps.surface);
+            chrome.drawOsd(ctx, target.surface);
 
             if (try self.processIdle(ctx)) return;
 
-            const frame_end_ns = try self.present(pixels);
+            const screen_kind = performanceScreenKind(ctx);
+            const completion = try self.present(target, frame_start_ns, screen_kind);
             if (self.launch.transitionState().phase == .leaving and transition_frame_complete) {
                 self.art.resetAfterLaunch();
+                if (self.deps.presenter) |presenter| {
+                    presenter.waitForIdle();
+                    self.drainPresenterCompletions();
+                    presenter.stop();
+                }
                 const outcome = try self.launch.executePending(screen_mod.getMonotonicNs());
                 if (outcome == .poweroff_requested) {
                     try ensureRunnerPoweroff(self.deps.power_worker);
                     self.deps.poweroff_waited.* = true;
                     return;
                 }
+                if (outcome == .returning) {
+                    if (self.deps.presenter) |presenter| presenter.@"resume"();
+                }
             } else if (self.launch.transitionState().phase == .returning and transition_frame_complete) {
                 returning_frame_complete = true;
             }
-            self.accountPerformance(frame_start_ns, frame_end_ns, ctx);
+            if (completion) |sample| self.accountPerformance(sample);
 
             const poll_timeout_ms = pollTimeoutMs(.{
                 .now_ns = screen_mod.getMonotonicNs(),
@@ -397,8 +477,27 @@ pub const FrameLoop = struct {
         return false;
     }
 
-    fn present(self: *FrameLoop, pixels: []u32) !i64 {
-        const raw_bytes = std.mem.sliceAsBytes(pixels);
+    fn present(
+        self: *FrameLoop,
+        target: RenderTarget,
+        frame_start_ns: i64,
+        screen_kind: ?[]const u8,
+    ) !?mi_gfx_presenter.Completion {
+        const render_done_ns = screen_mod.getMonotonicNs();
+        if (target.lease) |lease| {
+            const presenter = self.deps.presenter.?;
+            if (presenter.submit(lease, .{
+                .frame_start_ns = frame_start_ns,
+                .acquire_wait_ns = target.acquire_wait_ns,
+                .render_done_ns = render_done_ns,
+                .screen_kind = screen_kind,
+            })) {
+                self.lease_submitted = true;
+            }
+            return null;
+        }
+
+        const raw_bytes = std.mem.sliceAsBytes(target.pixels);
         const back: u1 = if (self.deps.db_enabled) self.deps.db_page.* ^ 1 else 0;
         const page_offset: u64 = @as(u64, back) * @as(u64, buf_size);
         if (!self.deps.db_enabled) input_mod.waitForVsync(self.deps.fd_int);
@@ -420,36 +519,84 @@ pub const FrameLoop = struct {
             fb_mod.panToPage(self.deps.fd_int, self.deps.db_var_info, back);
             self.deps.db_page.* = back;
         }
-        return screen_mod.getMonotonicNs();
+        return .{
+            .frame_start_ns = frame_start_ns,
+            .screen_kind = screen_kind,
+            .acquire_wait_ns = 0,
+            .render_ns = durationNs(render_done_ns, frame_start_ns),
+            .hardware_submit_ns = 0,
+            .fence_ns = 0,
+            .pan_ns = 0,
+            .frame_end_ns = screen_mod.getMonotonicNs(),
+        };
     }
 
-    fn accountPerformance(self: *FrameLoop, frame_start_ns: i64, frame_end_ns: i64, ctx: *input_dispatch.Ctx) void {
-        const frame_elapsed_ns = frame_end_ns -| frame_start_ns;
-        const screen_kind: ?[]const u8 = switch (ctx.screen) {
+    fn drainPresenterCompletions(self: *FrameLoop) void {
+        if (self.deps.presenter) |presenter| {
+            const count = presenter.drainCompletions(&self.completion_buffer);
+            for (self.completion_buffer[0..count]) |sample| {
+                self.accountPerformance(sample);
+            }
+            const counters = presenter.takeCounters();
+            self.perf_coalesced += counters.coalesced;
+            self.perf_failed += counters.failed;
+        }
+    }
+
+    fn resetPerformance(self: *FrameLoop) void {
+        self.perf_frame_count = 0;
+        self.perf_total_ns = 0;
+        self.perf_render_ns = 0;
+        self.perf_acquire_wait_ns = 0;
+        self.perf_hardware_submit_ns = 0;
+        self.perf_fence_ns = 0;
+        self.perf_pan_ns = 0;
+        self.perf_coalesced = 0;
+        self.perf_failed = 0;
+    }
+
+    fn performanceScreenKind(ctx: *input_dispatch.Ctx) ?[]const u8 {
+        return switch (ctx.screen) {
             .rom_browse => "rom_browse",
             .save_browser => "save_browser",
             else => null,
         };
+    }
+
+    fn accountPerformance(self: *FrameLoop, sample: mi_gfx_presenter.Completion) void {
+        const screen_kind = sample.screen_kind;
         if (screen_kind) |kind| {
             if (self.perf_screen_kind == null or !std.mem.eql(u8, self.perf_screen_kind.?, kind)) {
                 self.perf_screen_kind = kind;
-                self.perf_frame_count = 0;
-                self.perf_total_ns = 0;
+                self.resetPerformance();
             }
-            self.perf_total_ns += @intCast(frame_elapsed_ns);
+            self.perf_total_ns += durationNs(sample.frame_end_ns, sample.frame_start_ns);
+            self.perf_render_ns += sample.render_ns;
+            self.perf_acquire_wait_ns += sample.acquire_wait_ns;
+            self.perf_hardware_submit_ns += sample.hardware_submit_ns;
+            self.perf_fence_ns += sample.fence_ns;
+            self.perf_pan_ns += sample.pan_ns;
             self.perf_frame_count += 1;
             if (self.deps.perf_log_enabled and self.perf_frame_count == PERF_WINDOW) {
-                const avg_us = self.perf_total_ns / PERF_WINDOW / 1000;
-                var pb: [128]u8 = undefined;
-                const pm = std.fmt.bufPrint(&pb, "launcher frame: screen={s} avg_us={d} samples={d}", .{ kind, avg_us, PERF_WINDOW }) catch "launcher frame: stats";
+                var pb: [256]u8 = undefined;
+                const pm = std.fmt.bufPrint(&pb, "launcher frame: screen={s} render_us={d} slot_us={d} submit_us={d} fence_us={d} pan_us={d} e2e_us={d} coalesced={d} failed={d} samples={d}", .{
+                    kind,
+                    self.perf_render_ns / PERF_WINDOW / 1000,
+                    self.perf_acquire_wait_ns / PERF_WINDOW / 1000,
+                    self.perf_hardware_submit_ns / PERF_WINDOW / 1000,
+                    self.perf_fence_ns / PERF_WINDOW / 1000,
+                    self.perf_pan_ns / PERF_WINDOW / 1000,
+                    self.perf_total_ns / PERF_WINDOW / 1000,
+                    self.perf_coalesced,
+                    self.perf_failed,
+                    PERF_WINDOW,
+                }) catch "launcher frame: stats";
                 log.info(pm);
-                self.perf_frame_count = 0;
-                self.perf_total_ns = 0;
+                self.resetPerformance();
             }
         } else {
             self.perf_screen_kind = null;
-            self.perf_frame_count = 0;
-            self.perf_total_ns = 0;
+            self.resetPerformance();
         }
     }
 
@@ -554,4 +701,30 @@ test "pending artwork caps the poll timeout at the refresh interval" {
         .now_ns = 0,
         .artwork_pending = true,
     }));
+}
+
+test "hardware target does not apply software rotation" {
+    try std.testing.expect(!shouldApplySoftwareRotation(true));
+    try std.testing.expect(shouldApplySoftwareRotation(false));
+}
+
+test "software fallback keeps the existing rotation" {
+    try std.testing.expectEqual(.software, renderTargetOrientation(false));
+    try std.testing.expectEqual(.hardware, renderTargetOrientation(true));
+}
+
+test "launch presenter lifecycle drains before execution and resumes only after return" {
+    const source = @embedFile("frame_loop.zig");
+    const wait = std.mem.indexOf(u8, source, "presenter.waitForIdle();") orelse return error.TestUnexpectedResult;
+    const drain = std.mem.indexOfPos(u8, source, wait, "self.drainPresenterCompletions();") orelse return error.TestUnexpectedResult;
+    const stop = std.mem.indexOfPos(u8, source, drain, "presenter.stop();") orelse return error.TestUnexpectedResult;
+    const execute = std.mem.indexOfPos(u8, source, stop, "const outcome = try self.launch.executePending") orelse return error.TestUnexpectedResult;
+    const returning = std.mem.indexOfPos(u8, source, execute, "if (outcome == .returning)") orelse return error.TestUnexpectedResult;
+    const resume_pos = std.mem.indexOfPos(u8, source, returning, "presenter.@\"resume\"();") orelse return error.TestUnexpectedResult;
+
+    try std.testing.expect(wait < drain);
+    try std.testing.expect(drain < stop);
+    try std.testing.expect(stop < execute);
+    try std.testing.expect(execute < returning);
+    try std.testing.expect(returning < resume_pos);
 }
