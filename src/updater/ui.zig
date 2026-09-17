@@ -10,10 +10,9 @@ const transaction = @import("transaction");
 const z2d = @import("z2d");
 const linux = std.os.linux;
 
-const background_color: u32 = 0xff11151d;
-const foreground_color: u32 = 0xfff4f7fb;
-const accent_color: u32 = 0xff72d6ad;
-const muted_color: u32 = 0xff78879a;
+const background_color: u32 = 0xff12101a;
+const foreground_color: u32 = 0xffc5a8ff;
+const accent_color: u32 = 0xffe14b58;
 
 /// Holds the semantic progress values needed to draw one updater frame.
 pub const FrameState = struct {
@@ -208,6 +207,10 @@ fn writeAll(fd: i32, bytes: []const u8, offset: u64) !void {
     }
 }
 
+fn framebufferY(height: f64, screen_y: f64) f64 {
+    return height - screen_y;
+}
+
 fn summaryText(stage: ?transaction.ProgressStage, failure: ?transaction.FailureKind) []const u8 {
     if (failure) |kind| {
         return switch (kind) {
@@ -240,9 +243,9 @@ pub fn applyEvent(state: *FrameState, event: transaction.ProgressEvent) void {
 
 /// Returns the operation title, defaulting to the pre-classification copy.
 pub fn title(state: FrameState) []const u8 {
-    return switch (state.operation orelse return "Preparing Argon") {
-        .install => "Installing Argon",
-        .update => "Updating Argon",
+    return switch (state.operation orelse return "PREPARING ARGON") {
+        .install => "INSTALLING ARGON",
+        .update => "UPDATING ARGON",
     };
 }
 
@@ -272,7 +275,12 @@ pub fn renderFrame(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, 
     ctx.translate(width_f, height_f);
     ctx.rotate(std.math.pi);
 
-    try shared_ui.spinner(ctx, center_x, height_f / 2.0 + 120.0, 24.0, spinner_phase, shared_ui.argbFromU32(accent_color));
+    const spinner_screen_y = height_f / 2.0 - 120.0;
+    const title_screen_y = height_f / 2.0 - 55.0;
+    const summary_screen_y = height_f / 2.0 - 5.0;
+    const note_screen_y = height_f / 2.0 + 40.0;
+
+    try shared_ui.spinner(ctx, center_x, framebufferY(height_f, spinner_screen_y), 24.0, spinner_phase, shared_ui.argbFromU32(accent_color));
 
     const title_atlas = atlas.getAtlas(.bold, 36.0);
     const supporting_atlas = atlas.getAtlas(.regular, 28.0);
@@ -284,7 +292,11 @@ pub fn renderFrame(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, 
     const summary_x = center_x - @as(f64, @floatCast(atlas.measureText(supporting_atlas, summary_text))) / 2.0;
     const note_x = center_x - @as(f64, @floatCast(atlas.measureText(supporting_atlas, note_text))) / 2.0;
 
-    atlas.drawText(title_atlas, pixels, width, title_text, @floatCast(title_x), @floatCast(height_f / 2.0 + 55.0), foreground_color);
-    atlas.drawText(supporting_atlas, pixels, width, summary_text, @floatCast(summary_x), @floatCast(height_f / 2.0 + 5.0), foreground_color);
-    atlas.drawText(supporting_atlas, pixels, width, note_text, @floatCast(note_x), @floatCast(height_f / 2.0 - 40.0), muted_color);
+    const saved_pixel_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(saved_pixel_target);
+    atlas.setPixelTarget(.software);
+
+    atlas.drawText(title_atlas, pixels, width, title_text, @floatCast(title_x), @floatCast(framebufferY(height_f, title_screen_y)), foreground_color);
+    atlas.drawText(supporting_atlas, pixels, width, summary_text, @floatCast(summary_x), @floatCast(framebufferY(height_f, summary_screen_y)), foreground_color);
+    atlas.drawText(supporting_atlas, pixels, width, note_text, @floatCast(note_x), @floatCast(framebufferY(height_f, note_screen_y)), foreground_color);
 }

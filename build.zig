@@ -775,6 +775,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "updater_ui", .module = host_updater_ui_mod },
                 .{ .name = "updater_transaction", .module = host_updater_transaction_mod },
+                .{ .name = "atlas", .module = host_atlas_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
             },
         }),

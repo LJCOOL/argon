@@ -1,6 +1,7 @@
 //! Verifies updater progress state mapping and frame rendering.
 
 const std = @import("std");
+const atlas = @import("atlas");
 const ui = @import("updater_ui");
 const z2d = @import("z2d");
 const transaction = @import("updater_transaction");
@@ -8,6 +9,14 @@ const transaction = @import("updater_transaction");
 const screen_width = 752;
 const screen_height = 560;
 const pixel_count = screen_width * screen_height;
+const argon_dark_background = z2d.pixel.ARGB{ .a = 0xff, .r = 0x12, .g = 0x10, .b = 0x1a };
+const argon_dark_foreground = z2d.pixel.ARGB{ .a = 0xff, .r = 0xc5, .g = 0xa8, .b = 0xff };
+const argon_dark_accent = z2d.pixel.ARGB{ .a = 0xff, .r = 0xe1, .g = 0x4b, .b = 0x58 };
+
+const RowRun = struct {
+    first: usize,
+    last: usize,
+};
 
 fn expectPixelPresent(pixels: []const z2d.pixel.ARGB, expected: z2d.pixel.ARGB) !void {
     for (pixels) |pixel| {
@@ -25,12 +34,43 @@ fn countPixels(pixels: []const z2d.pixel.ARGB, expected: z2d.pixel.ARGB) usize {
 }
 
 fn countNonBackgroundInRows(pixels: []const z2d.pixel.ARGB, first_row: usize, last_row: usize) usize {
-    const expected = z2d.pixel.ARGB{ .a = 0xff, .r = 0x11, .g = 0x15, .b = 0x1d };
     var count: usize = 0;
     for (pixels[first_row * screen_width .. last_row * screen_width]) |pixel| {
-        if (!std.meta.eql(pixel, expected)) count += 1;
+        if (!std.meta.eql(pixel, argon_dark_background)) count += 1;
     }
     return count;
+}
+
+fn collectRowRuns(pixels: []const z2d.pixel.ARGB, expected: z2d.pixel.ARGB, runs: []RowRun) !usize {
+    var run_count: usize = 0;
+    var first_row: ?usize = null;
+
+    for (0..screen_height) |row| {
+        var present = false;
+        for (pixels[row * screen_width .. (row + 1) * screen_width]) |pixel| {
+            if (std.meta.eql(pixel, expected)) {
+                present = true;
+                break;
+            }
+        }
+
+        if (present) {
+            if (first_row == null) first_row = row;
+        } else if (first_row) |first| {
+            if (run_count == runs.len) return error.TooManyRowRuns;
+            runs[run_count] = .{ .first = first, .last = row - 1 };
+            run_count += 1;
+            first_row = null;
+        }
+    }
+
+    if (first_row) |first| {
+        if (run_count == runs.len) return error.TooManyRowRuns;
+        runs[run_count] = .{ .first = first, .last = screen_height - 1 };
+        run_count += 1;
+    }
+
+    return run_count;
 }
 
 fn renderInto(pixels: []z2d.pixel.ARGB, state: ui.FrameState, phase: f64) !void {
@@ -47,16 +87,16 @@ fn renderInto(pixels: []z2d.pixel.ARGB, state: ui.FrameState, phase: f64) !void 
 
 test "updater maps semantic progress events to approved copy" {
     var state = ui.FrameState{};
-    try std.testing.expectEqualStrings("Preparing Argon", ui.title(state));
+    try std.testing.expectEqualStrings("PREPARING ARGON", ui.title(state));
     try std.testing.expectEqualStrings("Preparing the updater", ui.summary(state));
 
     ui.applyEvent(&state, .{ .operation = .install });
     ui.applyEvent(&state, .{ .stage = .installing_files });
-    try std.testing.expectEqualStrings("Installing Argon", ui.title(state));
+    try std.testing.expectEqualStrings("INSTALLING ARGON", ui.title(state));
     try std.testing.expectEqualStrings("Installing system files", ui.summary(state));
 
     ui.applyEvent(&state, .{ .operation = .update });
-    try std.testing.expectEqualStrings("Updating Argon", ui.title(state));
+    try std.testing.expectEqualStrings("UPDATING ARGON", ui.title(state));
 
     const stages = [_]struct {
         event: transaction.ProgressStage,
@@ -118,14 +158,39 @@ test "updater install frame fills the fixed palette and renders copy" {
     ui.applyEvent(&state, .{ .stage = .installing_files });
     try renderInto(pixels, state, 0.0);
 
-    try std.testing.expect(countPixels(pixels, .{ .a = 0xff, .r = 0x11, .g = 0x15, .b = 0x1d }) > pixel_count / 2);
-    try expectPixelPresent(pixels, .{ .a = 0xff, .r = 0x11, .g = 0x15, .b = 0x1d });
-    try expectPixelPresent(pixels, .{ .a = 0xff, .r = 0xf4, .g = 0xf7, .b = 0xfb });
-    try expectPixelPresent(pixels, .{ .a = 0xff, .r = 0x72, .g = 0xd6, .b = 0xad });
-    try std.testing.expect(countPixels(pixels, .{ .a = 0xff, .r = 0xf4, .g = 0xf7, .b = 0xfb }) > 20);
-    try std.testing.expect(countPixels(pixels, .{ .a = 0xff, .r = 0x78, .g = 0x87, .b = 0x9a }) > 0);
+    try std.testing.expect(countPixels(pixels, argon_dark_background) > pixel_count / 2);
+    try expectPixelPresent(pixels, argon_dark_background);
+    try expectPixelPresent(pixels, argon_dark_foreground);
+    try expectPixelPresent(pixels, argon_dark_accent);
+    try std.testing.expect(countPixels(pixels, argon_dark_foreground) > 20);
     try std.testing.expect(countNonBackgroundInRows(pixels, 200, 270) > 0);
     try std.testing.expect(countNonBackgroundInRows(pixels, 270, 320) > 0);
+}
+
+test "updater frame keeps elements in screen order" {
+    const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(pixels);
+
+    var state = ui.FrameState{};
+    ui.applyEvent(&state, .{ .operation = .install });
+    ui.applyEvent(&state, .{ .stage = .installing_files });
+    const saved_pixel_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(saved_pixel_target);
+    atlas.setPixelTarget(.hardware);
+    try renderInto(pixels, state, 0.0);
+
+    var accent_runs: [4]RowRun = undefined;
+    const accent_run_count = try collectRowRuns(pixels, argon_dark_accent, &accent_runs);
+    try std.testing.expectEqual(@as(usize, 1), accent_run_count);
+
+    var foreground_runs: [6]RowRun = undefined;
+    const foreground_run_count = try collectRowRuns(pixels, argon_dark_foreground, &foreground_runs);
+    try std.testing.expectEqual(@as(usize, 3), foreground_run_count);
+
+    try std.testing.expect(accent_runs[0].first < foreground_runs[0].first);
+    try std.testing.expect(foreground_runs[0].first < 230);
+    try std.testing.expect(foreground_runs[1].first > 230);
+    try std.testing.expect(foreground_runs[1].last < foreground_runs[2].first);
 }
 
 test "updater update frame changes with spinner phase and title" {
@@ -147,8 +212,8 @@ test "updater update frame changes with spinner phase and title" {
     ui.applyEvent(&update_state, .{ .stage = .installing_files });
     try renderInto(update, update_state, 0.0);
 
-    try expectPixelPresent(update, .{ .a = 0xff, .r = 0x72, .g = 0xd6, .b = 0xad });
+    try expectPixelPresent(update, argon_dark_accent);
     try std.testing.expect(!std.mem.eql(z2d.pixel.ARGB, first, second));
     try std.testing.expect(!std.mem.eql(z2d.pixel.ARGB, first, update));
-    try std.testing.expect(countPixels(update, .{ .a = 0xff, .r = 0xf4, .g = 0xf7, .b = 0xfb }) > 20);
+    try std.testing.expect(countPixels(update, argon_dark_foreground) > 20);
 }
