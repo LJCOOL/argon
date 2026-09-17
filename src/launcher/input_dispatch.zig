@@ -682,6 +682,43 @@ test "rom_browse: KEY_DOWN starts lerp + marquee" {
     try testing.expect(ctx.marquee_start_ns > 0);
 }
 
+test "rom_browse: horizontal Left and Right navigate only in coverflow" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    const roms = try makeRoms(allocator, &systems[0], &.{ "Sonic.gb", "Zelda.gb", "Mario.gb" });
+    defer browse.freeRomList(allocator, roms);
+
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    ctx.view_mode = .horizontal_coverflow;
+    ctx.screen = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = roms,
+        .selected = 1,
+        .scroll = 0,
+        .is_recents = false,
+    } };
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_LEFT));
+    try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_RIGHT));
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_RIGHT));
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_RIGHT));
+    try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.selected);
+
+    ctx.view_mode = .vertical_art;
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_LEFT));
+    try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.selected);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
+    try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.selected);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.selected);
+}
+
 test "rom_browse: KEY_UP while animating snaps to target (D-03)" {
     const system = testSystem();
     const allocator = testing.allocator;

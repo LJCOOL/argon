@@ -37,6 +37,25 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
                 ctx.snapTo(payload.selected);
             }
         },
+        device.config.KEY_LEFT, device.config.KEY_RIGHT => {
+            if (ctx.view_mode == .horizontal_coverflow) {
+                if (event.code == device.config.KEY_LEFT) {
+                    if (payload.selected > 0) {
+                        payload.selected -= 1;
+                        ctx.noteMarquee();
+                        if (payload.selected < payload.scroll) payload.scroll = payload.selected;
+
+                        ctx.snapTo(payload.selected);
+                    }
+                } else if (payload.selected + 1 < payload.roms.len) {
+                    payload.selected += 1;
+                    ctx.noteMarquee();
+                    if (payload.selected >= payload.scroll + ctx.max_visible) payload.scroll += 1;
+
+                    ctx.snapTo(payload.selected);
+                }
+            }
+        },
         device.config.KEY_A => launch_gl_a: {
             if (payload.selected >= payload.roms.len) break :launch_gl_a;
             const entry = payload.roms[payload.selected];
