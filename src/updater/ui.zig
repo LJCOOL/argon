@@ -1,0 +1,290 @@
+//! Renders the standalone updater's fixed, semantic progress screen.
+
+const std = @import("std");
+const atlas = @import("atlas");
+const builtin = @import("builtin");
+const device = @import("device");
+const fb = @import("fb");
+const shared_ui = @import("ui");
+const transaction = @import("transaction");
+const z2d = @import("z2d");
+const linux = std.os.linux;
+
+const background_color: u32 = 0xff11151d;
+const foreground_color: u32 = 0xfff4f7fb;
+const accent_color: u32 = 0xff72d6ad;
+const muted_color: u32 = 0xff78879a;
+
+/// Holds the semantic progress values needed to draw one updater frame.
+pub const FrameState = struct {
+    /// Identifies whether the frame describes a first install or an update.
+    operation: ?transaction.OperationKind = null,
+    /// Identifies the current high-level transaction stage.
+    stage: ?transaction.ProgressStage = null,
+    /// Identifies a terminal failure, when the transaction cannot continue.
+    failure: ?transaction.FailureKind = null,
+};
+
+/// Owns the fixed-value progress state shared by the transaction and presenter.
+pub const ProgressStore = struct {
+    /// Provides the scheduler used while locking the store.
+    io: std.Io,
+    /// Protects state updates and snapshots from concurrent access.
+    mutex: std.Io.Mutex = .init,
+    /// Holds only semantic progress values owned by the store.
+    state: FrameState = .{},
+
+    /// Creates an empty store whose callbacks use the supplied I/O scheduler.
+    pub fn init(io: std.Io) ProgressStore {
+        return .{ .io = io };
+    }
+
+    /// Returns a synchronous sink that applies events to this store.
+    pub fn sink(self: *ProgressStore) transaction.ProgressSink {
+        return .{ .context = self, .callback = receiveEvent };
+    }
+
+    /// Copies the current state while excluding borrowed transaction data.
+    pub fn snapshot(self: *ProgressStore) FrameState {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        return self.state;
+    }
+
+    fn receiveEvent(context: ?*anyopaque, event: transaction.ProgressEvent) void {
+        const self: *ProgressStore = @ptrCast(@alignCast(context.?));
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        applyEvent(&self.state, event);
+    }
+};
+
+/// Presents updater frames to a Linux framebuffer.
+pub const Presenter = struct {
+    /// Owns the allocator used by the rendering surface.
+    allocator: std.mem.Allocator,
+    /// Provides the scheduler used to create rendering contexts.
+    io: std.Io,
+    /// Owns the surface drawn before each framebuffer write.
+    surface: z2d.Surface,
+    /// Stores the opened framebuffer descriptor.
+    fd: i32,
+    /// Reports whether framebuffer setup enabled two pages.
+    db_enabled: bool,
+    /// Stores the framebuffer byte stride for one row.
+    line_length: usize,
+    /// Stores the contiguous bytes occupied by one rendered row.
+    row_bytes: usize,
+    /// Stores the framebuffer page geometry returned by setup.
+    var_info: fb.FbVarScreenInfo = undefined,
+    /// Identifies the page currently displayed when double buffering is active.
+    db_page: u1 = 0,
+
+    /// Opens the configured framebuffer and allocates the updater surface.
+    pub fn init(allocator: std.mem.Allocator, io: std.Io) !Presenter {
+        return initAt(allocator, io, device.config.fb_device);
+    }
+
+    /// Opens an explicit framebuffer path for production or deterministic tests.
+    pub fn initAt(allocator: std.mem.Allocator, io: std.Io, fb_path: [:0]const u8) !Presenter {
+        var surface = try z2d.Surface.init(
+            .image_surface_argb,
+            allocator,
+            @intCast(device.config.screen_width),
+            @intCast(device.config.screen_height),
+        );
+        errdefer surface.deinit(allocator);
+
+        if (comptime builtin.os.tag != .linux) return error.OpenFailed;
+
+        const fd_raw = linux.open(fb_path.ptr, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+        const fd_i: isize = @bitCast(fd_raw);
+        if (fd_i < 0) return error.OpenFailed;
+        const fd: i32 = @intCast(fd_i);
+        errdefer _ = linux.close(fd);
+
+        var var_info: fb.FbVarScreenInfo = undefined;
+        const variable_result = linux.ioctl(fd, fb.FBIOGET_VSCREENINFO, @intFromPtr(&var_info));
+        if (@as(isize, @bitCast(variable_result)) < 0) return error.FramebufferInfoFailed;
+
+        var fixed_info: fb.FbFixScreenInfo = undefined;
+        const fixed_result = linux.ioctl(fd, fb.FBIOGET_FSCREENINFO, @intFromPtr(&fixed_info));
+        if (@as(isize, @bitCast(fixed_result)) < 0) return error.FramebufferInfoFailed;
+
+        const row_bytes: usize = @as(usize, device.config.screen_width) * @sizeOf(z2d.pixel.ARGB);
+        if (!fb.validateSurfaceLayout(
+            &var_info,
+            &fixed_info,
+            device.config.screen_width,
+            device.config.screen_height,
+            device.config.bytes_per_pixel,
+            1,
+        )) return error.UnsupportedFramebufferLayout;
+
+        var presenter = Presenter{
+            .allocator = allocator,
+            .io = io,
+            .surface = surface,
+            .fd = fd,
+            .db_enabled = false,
+            .line_length = fixed_info.line_length,
+            .row_bytes = row_bytes,
+            .var_info = var_info,
+        };
+        var setup_info = var_info;
+        if (fb.setupDoubleBuffer(fd, &setup_info)) {
+            var setup_fixed_info: fb.FbFixScreenInfo = undefined;
+            const setup_fixed_result = linux.ioctl(fd, fb.FBIOGET_FSCREENINFO, @intFromPtr(&setup_fixed_info));
+            if (@as(isize, @bitCast(setup_fixed_result)) < 0) return error.FramebufferInfoFailed;
+            if (!fb.validateSurfaceLayout(
+                &setup_info,
+                &setup_fixed_info,
+                device.config.screen_width,
+                device.config.screen_height,
+                device.config.bytes_per_pixel,
+                2,
+            )) return error.UnsupportedFramebufferLayout;
+            presenter.db_enabled = true;
+            presenter.var_info = setup_info;
+            presenter.line_length = setup_fixed_info.line_length;
+        }
+        return presenter;
+    }
+
+    /// Draws one pure updater frame and presents every surface byte.
+    pub fn draw(self: *Presenter, state: FrameState, spinner_phase: f64) !void {
+        var ctx = z2d.Context.init(self.io, self.allocator, &self.surface);
+        defer ctx.deinit();
+        try renderFrame(&ctx, &self.surface, state, spinner_phase);
+
+        if (self.surface != .image_surface_argb) return error.UnsupportedSurface;
+        const raw_bytes = std.mem.sliceAsBytes(self.surface.image_surface_argb.buf);
+        const page_offset: u64 = if (self.db_enabled)
+            @as(u64, self.db_page ^ 1) * @as(u64, self.var_info.yres) * @as(u64, self.line_length)
+        else
+            0;
+        const height: usize = @intCast(self.surface.image_surface_argb.height);
+        for (0..height) |row| {
+            const row_start = row * self.row_bytes;
+            try writeAll(
+                self.fd,
+                raw_bytes[row_start .. row_start + self.row_bytes],
+                page_offset + @as(u64, @intCast(row)) * @as(u64, self.line_length),
+            );
+        }
+
+        if (self.db_enabled) {
+            const back: u1 = self.db_page ^ 1;
+            if (!fb.panToPageChecked(self.fd, &self.var_info, back)) return error.FramebufferPanFailed;
+            self.db_page = back;
+        }
+    }
+
+    /// Closes the framebuffer and releases the owned rendering surface.
+    pub fn deinit(self: *Presenter) void {
+        if (comptime builtin.os.tag == .linux) {
+            if (self.fd >= 0) {
+                _ = linux.close(self.fd);
+                self.fd = -1;
+            }
+        }
+        self.surface.deinit(self.allocator);
+    }
+};
+
+fn writeAll(fd: i32, bytes: []const u8, offset: u64) !void {
+    var written: usize = 0;
+    while (written < bytes.len) {
+        const result = linux.pwrite(fd, bytes.ptr + written, bytes.len - written, @intCast(offset + written));
+        const result_i: isize = @bitCast(result);
+        if (result_i < 0) {
+            const err: linux.E = @enumFromInt(-result_i);
+            if (err == .INTR) continue;
+            return error.FramebufferWriteFailed;
+        }
+        const count: usize = @intCast(result_i);
+        if (count == 0) return error.FramebufferWriteFailed;
+        written += count;
+    }
+}
+
+fn summaryText(stage: ?transaction.ProgressStage, failure: ?transaction.FailureKind) []const u8 {
+    if (failure) |kind| {
+        return switch (kind) {
+            .validation => "The update package is not valid",
+            .transaction => "The update could not be completed",
+            .recovery => "Argon could not recover the update",
+        };
+    }
+
+    return switch (stage orelse return "Preparing the updater") {
+        .checking_package => "Checking the update package",
+        .verifying_release => "Verifying the release",
+        .preparing_files => "Preparing the new files",
+        .installing_files => "Installing system files",
+        .activating_release => "Activating the new release",
+        .recovering_transaction => "Recovering the previous update",
+        .committing => "Finishing the update",
+        .ready_to_launch => "Starting Argon",
+    };
+}
+
+/// Applies one progress event without retaining paths or transaction data.
+pub fn applyEvent(state: *FrameState, event: transaction.ProgressEvent) void {
+    switch (event) {
+        .operation => |operation| state.operation = operation,
+        .stage => |stage| state.stage = stage,
+        .failed => |failure| state.failure = failure,
+    }
+}
+
+/// Returns the operation title, defaulting to the pre-classification copy.
+pub fn title(state: FrameState) []const u8 {
+    return switch (state.operation orelse return "Preparing Argon") {
+        .install => "Installing Argon",
+        .update => "Updating Argon",
+    };
+}
+
+/// Returns the friendly stage or failure summary for the current state.
+pub fn summary(state: FrameState) []const u8 {
+    return summaryText(state.stage, state.failure);
+}
+
+/// Renders one fixed-palette updater frame into the caller-owned surface.
+pub fn renderFrame(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, spinner_phase: f64) !void {
+    const width_i = surface.getWidth();
+    const height_i = surface.getHeight();
+    if (width_i <= 0 or height_i <= 0) return;
+
+    const width: u32 = @intCast(width_i);
+    const height: u32 = @intCast(height_i);
+    surface.paintPixel(.{ .argb = shared_ui.argbFromU32(background_color) });
+
+    if (surface.* != .image_surface_argb) return;
+    const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    const width_f: f64 = @floatFromInt(width);
+    const height_f: f64 = @floatFromInt(height);
+    const center_x = width_f / 2.0;
+
+    const saved_transform = ctx.getTransformation();
+    defer ctx.setTransformation(saved_transform);
+    ctx.translate(width_f, height_f);
+    ctx.rotate(std.math.pi);
+
+    try shared_ui.spinner(ctx, center_x, height_f / 2.0 + 120.0, 24.0, spinner_phase, shared_ui.argbFromU32(accent_color));
+
+    const title_atlas = atlas.getAtlas(.bold, 36.0);
+    const supporting_atlas = atlas.getAtlas(.regular, 28.0);
+    const title_text = title(state);
+    const summary_text = summary(state);
+    const note_text = "Please wait";
+
+    const title_x = center_x - @as(f64, @floatCast(atlas.measureText(title_atlas, title_text))) / 2.0;
+    const summary_x = center_x - @as(f64, @floatCast(atlas.measureText(supporting_atlas, summary_text))) / 2.0;
+    const note_x = center_x - @as(f64, @floatCast(atlas.measureText(supporting_atlas, note_text))) / 2.0;
+
+    atlas.drawText(title_atlas, pixels, width, title_text, @floatCast(title_x), @floatCast(height_f / 2.0 + 55.0), foreground_color);
+    atlas.drawText(supporting_atlas, pixels, width, summary_text, @floatCast(summary_x), @floatCast(height_f / 2.0 + 5.0), foreground_color);
+    atlas.drawText(supporting_atlas, pixels, width, note_text, @floatCast(note_x), @floatCast(height_f / 2.0 - 40.0), muted_color);
+}

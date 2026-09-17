@@ -37,6 +37,10 @@ helper validates, stages, and activates the release before returning status `2`
 (`activated_pending`). After Argon acknowledges a successful boot, the next helper
 run commits the transaction and returns status `0` (`committed`).
 
+When the framebuffer is available, the native helper may show a pre-launch
+install or update screen with friendly phase summaries. If display setup fails,
+it falls back to the existing headless transaction.
+
 When `argon.zip` is absent, the bootstrap takes the normal fast path: it does not
 start the helper or inspect `.updates`, and launches the existing Argon binary.
 When the helper returns `2`, Argon receives `ARGON_UPDATE_PENDING=1`; helper
