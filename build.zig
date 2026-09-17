@@ -346,6 +346,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "art", .module = art_mod },
             .{ .name = "art_placeholder", .module = art_placeholder_mod },
+            .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "z2d", .module = z2d_mod },
         },
     });
@@ -1517,6 +1518,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
         },
     });
@@ -1846,6 +1848,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "fb", .module = host_fb_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
+                .{ .name = "atlas", .module = host_atlas_mod },
                 .{ .name = "input", .module = host_input_mod },
                 .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
                 .{ .name = "screen", .module = host_screen_mod },
@@ -2422,6 +2425,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "device", .module = device_mod },
             .{ .name = "fb", .module = fb_mod },
             .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "input", .module = input_mod },
             .{ .name = "input_dispatch", .module = dispatch_mod },
             .{ .name = "screen", .module = screen_mod },

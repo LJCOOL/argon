@@ -651,6 +651,8 @@ pub const BlitThread = struct {
     pending_page: std.atomic.Value(i32) = std.atomic.Value(i32).init(-1),
     /// Stores the page currently being processed by the worker.
     in_flight_page: std.atomic.Value(i32) = std.atomic.Value(i32).init(-1),
+    /// Identifies the contextual job currently being processed by the worker.
+    in_flight_context: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
 
     /// Stores queued source jobs.
     jobs: [3]BlitJob = undefined,
@@ -819,8 +821,11 @@ pub const BlitThread = struct {
             if (page >= 0) {
                 self.in_flight_page.store(page, .release);
                 const job = self.jobs[@intCast(page)];
+                const context_address = if (job.gfx_context) |context| @intFromPtr(context) else 0;
+                self.in_flight_context.store(context_address, .release);
                 self.mutex.unlock(self.io);
                 self.executeJob(job, @intCast(page));
+                self.in_flight_context.store(0, .release);
                 self.in_flight_page.store(-1, .release);
                 self.cond.signal(self.io);
             } else {
@@ -836,6 +841,7 @@ pub const BlitThread = struct {
         self.var_info = var_info;
         self.io = io;
         self.in_flight_page.store(-1, .release);
+        self.in_flight_context.store(0, .release);
         self.pan_ns_total = 0;
         self.pan_count = 0;
         self.running.store(true, .release);

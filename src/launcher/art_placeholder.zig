@@ -136,8 +136,9 @@ pub fn render(
 ) void {
     if (screen_width == 0 or screen_height == 0) return;
 
-    const card_x = @as(i64, screen_width) - logical_x - CARD_WIDTH;
-    const card_y = @as(i64, screen_height) - logical_y - CARD_HEIGHT;
+    const card_origin = atlas.sourceRectOrigin(atlas.pixelTarget(), screen_width, screen_height, logical_x, logical_y, CARD_WIDTH, CARD_HEIGHT);
+    const card_x = @as(i64, card_origin.x);
+    const card_y = @as(i64, card_origin.y);
     var y: u32 = 0;
     while (y < CARD_HEIGHT) : (y += 1) {
         var x: u32 = 0;

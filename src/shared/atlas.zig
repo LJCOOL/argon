@@ -2,6 +2,56 @@
 
 const std = @import("std");
 
+/// Selects whether launcher pixels are prepared for software or hardware presentation.
+pub const PixelTarget = enum {
+    /// Stores logical pixels already rotated for direct software presentation.
+    software,
+    /// Stores logical pixels for the MI GFX 180-degree rotation.
+    hardware,
+};
+
+/// Identifies one pixel position in a launcher surface.
+pub const PixelPosition = struct {
+    /// Gives the horizontal pixel coordinate.
+    x: i32,
+    /// Gives the vertical pixel coordinate.
+    y: i32,
+};
+
+var active_pixel_target: PixelTarget = .software;
+
+/// Selects the target orientation used by direct launcher pixel helpers.
+pub fn setPixelTarget(target: PixelTarget) void {
+    active_pixel_target = target;
+}
+
+/// Reports the target orientation used by direct launcher pixel helpers.
+pub fn pixelTarget() PixelTarget {
+    return active_pixel_target;
+}
+
+/// Maps a logical pixel to its source position for the selected presentation target.
+pub fn sourcePixelPosition(target: PixelTarget, screen_width: u32, screen_height: u32, logical_x: i32, logical_y: i32) PixelPosition {
+    if (target == .software) {
+        return .{
+            .x = @as(i32, @intCast(screen_width)) - logical_x - 1,
+            .y = @as(i32, @intCast(screen_height)) - logical_y - 1,
+        };
+    }
+    return .{ .x = logical_x, .y = logical_y };
+}
+
+/// Maps a logical rectangle's top-left origin to its source position.
+pub fn sourceRectOrigin(target: PixelTarget, screen_width: u32, screen_height: u32, logical_x: i32, logical_y: i32, rect_width: u32, rect_height: u32) PixelPosition {
+    if (target == .software) {
+        return .{
+            .x = @as(i32, @intCast(screen_width)) - logical_x - @as(i32, @intCast(rect_width)),
+            .y = @as(i32, @intCast(screen_height)) - logical_y - @as(i32, @intCast(rect_height)),
+        };
+    }
+    return .{ .x = logical_x, .y = logical_y };
+}
+
 /// Describes an atlas asset's binary header.
 pub const AtlasHeader = extern struct {
     /// Identifies an atlas with `ATLS`.
@@ -321,7 +371,11 @@ pub fn drawText(
 ) void {
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
-    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, true);
+    if (pixelTarget() == .software) {
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, true);
+    } else {
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, false);
+    }
 }
 
 /// Draws rotated text while limiting glyph pixels to logical horizontal bounds.
@@ -338,7 +392,11 @@ pub fn drawTextClipped(
 ) void {
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
-    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, true);
+    if (pixelTarget() == .software) {
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, true);
+    } else {
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, false);
+    }
 }
 
 /// Draws text upright in pixels.
@@ -354,6 +412,33 @@ pub fn drawTextUpright(
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
     drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, false);
+}
+
+test "logical pixel coordinates reach the same output in both presentation paths" {
+    const width: u32 = 752;
+    const height: u32 = 560;
+    const logical = .{ .x = @as(i32, 17), .y = @as(i32, 23) };
+
+    const software_source = sourcePixelPosition(.software, width, height, logical.x, logical.y);
+    const hardware_source = sourcePixelPosition(.hardware, width, height, logical.x, logical.y);
+
+    try std.testing.expectEqual(.{ .x = @as(i32, 734), .y = @as(i32, 536) }, software_source);
+    try std.testing.expectEqual(logical, hardware_source);
+    try std.testing.expectEqual(software_source, .{
+        .x = @as(i32, width) - hardware_source.x - 1,
+        .y = @as(i32, height) - hardware_source.y - 1,
+    });
+    try std.testing.expectEqual(.{ .x = @as(i32, 502), .y = @as(i32, 180) }, sourceRectOrigin(.software, width, height, 10, 20, 240, 360));
+    try std.testing.expectEqual(.{ .x = @as(i32, 10), .y = @as(i32, 20) }, sourceRectOrigin(.hardware, width, height, 10, 20, 240, 360));
+}
+
+test "active pixel target controls direct atlas placement" {
+    const previous_target = pixelTarget();
+    defer setPixelTarget(previous_target);
+
+    try std.testing.expectEqual(PixelTarget.software, previous_target);
+    setPixelTarget(.hardware);
+    try std.testing.expectEqual(PixelTarget.hardware, pixelTarget());
 }
 
 /// Measures glyph advances and kerning.

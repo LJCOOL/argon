@@ -10,6 +10,7 @@ const input_dispatch = @import("input_dispatch");
 const screen_mod = @import("screen");
 const render_mod = @import("render_mod");
 const render_frame = @import("render_frame");
+const atlas = @import("atlas");
 const chrome = @import("chrome");
 const footer = @import("footer");
 const osd = @import("osd");
@@ -238,6 +239,9 @@ pub const FrameLoop = struct {
                     }
                 }
             }
+
+            atlas.setPixelTarget(if (target.lease == null) .software else .hardware);
+            defer atlas.setPixelTarget(.software);
 
             if (fast.settle(frame_start_ns)) {
                 switch (ctx.screen) {

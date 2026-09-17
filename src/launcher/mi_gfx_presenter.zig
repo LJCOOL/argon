@@ -24,6 +24,11 @@ fn pageFromVarInfo(info: fb_mod.FbVarScreenInfo) ?u1 {
     return @intCast(page);
 }
 
+fn pageFromRebaseResult(ioctl_result: isize, info: fb_mod.FbVarScreenInfo) ?u1 {
+    if (ioctl_result < 0) return null;
+    return pageFromVarInfo(info);
+}
+
 fn validDestination(
     base: u64,
     page: u1,
@@ -47,12 +52,14 @@ const SlotState = enum {
     rendering,
     pending,
     in_flight,
+    awaiting_discard,
 };
 
 const PresenterState = struct {
     slots: [SLOT_COUNT]SlotState,
     displayed_page: u1 = 0,
     pending_page: ?u1 = null,
+    pending_slot: ?u1 = null,
     in_flight_page: ?u1 = null,
     hardware_enabled: bool = true,
     runtime_failed: bool = false,
@@ -85,18 +92,27 @@ const PresenterState = struct {
     }
 
     fn replacePending(self: *PresenterState, slot: u1, page: u1) ?u1 {
-        var replaced: ?u1 = null;
-        for (&self.slots, 0..) |*slot_state, index| {
-            if (slot_state.* == .pending) {
-                slot_state.* = .free;
-                replaced = @intCast(index);
-                self.coalesced += 1;
-                break;
+        var replaced = self.pending_slot;
+        if (replaced == null) {
+            for (&self.slots, 0..) |*slot_state, index| {
+                if (slot_state.* == .pending) {
+                    replaced = @intCast(index);
+                    break;
+                }
             }
+        }
+        if (replaced) |old_slot| {
+            self.slots[old_slot] = .awaiting_discard;
+            self.coalesced += 1;
         }
         self.slots[slot] = .pending;
         self.pending_page = page;
+        self.pending_slot = slot;
         return replaced;
+    }
+
+    fn releaseDiscarded(self: *PresenterState, slot: u1) void {
+        if (self.slots[slot] == .awaiting_discard) self.slots[slot] = .free;
     }
 
     fn completeJob(self: *PresenterState, slot: u1, page: u1) void {
@@ -338,19 +354,19 @@ pub const Presenter = struct {
         self.freeResources();
     }
 
-    fn rebaseDisplayedPage(self: *Presenter) void {
-        if (!self.db_enabled or comptime builtin.os.tag != .linux) return;
+    fn rebaseDisplayedPage(self: *Presenter) bool {
+        if (!self.db_enabled or comptime builtin.os.tag != .linux) return true;
 
         var info = self.var_info.*;
         const result = linux.ioctl(self.fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&info));
-        if (@as(isize, @bitCast(result)) < 0) return;
-        const page = pageFromVarInfo(info) orelse return;
+        const page = pageFromRebaseResult(@as(isize, @bitCast(result)), info) orelse return false;
 
         self.var_info.* = info;
         self.mutex.lockUncancelable(self.io);
         self.state.displayed_page = page;
         self.db_page.* = page;
         self.mutex.unlock(self.io);
+        return true;
     }
 
     /// Attempts opt-in framebuffer mapping, MI GFX setup, and worker startup.
@@ -366,7 +382,10 @@ pub const Presenter = struct {
         }
         self.mutex.unlock(self.io);
         if (already_started or runtime_failed or !envEnabled()) return;
-        self.rebaseDisplayedPage();
+        if (!self.rebaseDisplayedPage()) {
+            self.setupFailed();
+            return;
+        }
         if (!self.setupGeometry()) return;
         if (!self.mapFramebuffer()) {
             self.setupFailed();
@@ -461,18 +480,22 @@ pub const Presenter = struct {
     }
 
     fn promoteWorkerJob(self: *Presenter) void {
-        const page = self.worker.in_flight_page.load(.acquire);
-        if (page < 0 or self.state.in_flight_page != null or self.state.pending_page != @as(?u1, @intCast(page))) return;
+        const active_context = self.worker.in_flight_context.load(.acquire);
+        if (active_context == 0 or self.state.in_flight_page != null) return;
+        const pending_slot = self.state.pending_slot orelse return;
+        const pending_job = &self.jobs[pending_slot];
+        if (active_context != @intFromPtr(pending_job)) return;
+        if (self.state.slots[pending_slot] != .pending) return;
 
+        const page = self.worker.in_flight_page.load(.acquire);
+        if (page < 0) return;
         const active_page: u1 = @intCast(page);
-        for (&self.state.slots, 0..) |*slot_state, index| {
-            if (slot_state.* == .pending and self.jobs[index].destination_page == active_page) {
-                slot_state.* = .in_flight;
-                self.state.pending_page = null;
-                self.state.in_flight_page = active_page;
-                return;
-            }
-        }
+        if (pending_job.destination_page != active_page or self.state.pending_page != @as(?u1, active_page)) return;
+
+        self.state.slots[pending_slot] = .in_flight;
+        self.state.pending_page = null;
+        self.state.pending_slot = null;
+        self.state.in_flight_page = active_page;
     }
 
     /// Flushes the used portion of one launcher MMA source buffer.
@@ -488,17 +511,27 @@ pub const Presenter = struct {
         job.failed = true;
 
         presenter.mutex.lockUncancelable(presenter.io);
-        if (presenter.worker.in_flight_page.load(.acquire) == job.destination_page) {
-            if (presenter.state.pending_page == job.destination_page) {
-                presenter.state.pending_page = null;
+        const active = presenter.worker.in_flight_context.load(.acquire) == @intFromPtr(job);
+        if (active) {
+            if (presenter.state.slots[job.slot] == .awaiting_discard) {
                 presenter.state.slots[job.slot] = .in_flight;
                 presenter.state.in_flight_page = job.destination_page;
+            } else if (presenter.state.pending_slot == job.slot) {
+                presenter.state.pending_slot = null;
+                presenter.state.pending_page = null;
             }
             presenter.state.failJob(job.slot);
         } else {
             presenter.state.runtime_failed = true;
             presenter.state.hardware_enabled = false;
             presenter.state.failed += 1;
+            if (presenter.state.pending_slot == job.slot) {
+                presenter.state.pending_slot = null;
+                presenter.state.pending_page = null;
+                presenter.state.slots[job.slot] = .free;
+            } else {
+                presenter.state.releaseDiscarded(job.slot);
+            }
         }
         presenter.cond.signal(presenter.io);
         presenter.mutex.unlock(presenter.io);
@@ -511,11 +544,14 @@ pub const Presenter = struct {
         const presenter = job.presenter;
 
         presenter.mutex.lockUncancelable(presenter.io);
-        const worker_page = presenter.worker.in_flight_page.load(.acquire);
-        const active = !job.failed and worker_page == job.destination_page;
+        const active = !job.failed and presenter.worker.in_flight_context.load(.acquire) == @intFromPtr(job);
         if (active) {
-            if (presenter.state.pending_page == job.destination_page) {
+            if (presenter.state.slots[job.slot] == .pending) {
                 presenter.state.pending_page = null;
+                presenter.state.pending_slot = null;
+                presenter.state.slots[job.slot] = .in_flight;
+                presenter.state.in_flight_page = job.destination_page;
+            } else if (presenter.state.slots[job.slot] == .awaiting_discard) {
                 presenter.state.slots[job.slot] = .in_flight;
                 presenter.state.in_flight_page = job.destination_page;
             }
@@ -540,9 +576,12 @@ pub const Presenter = struct {
                 ),
                 .frame_end_ns = @intCast(job.timing.pan_done_ns),
             });
-        } else if (presenter.state.slots[job.slot] == .pending) {
+        } else if (presenter.state.pending_slot == job.slot) {
+            presenter.state.pending_slot = null;
+            presenter.state.pending_page = null;
             presenter.state.slots[job.slot] = .free;
-            if (presenter.state.pending_page == job.destination_page) presenter.state.pending_page = null;
+        } else {
+            presenter.state.releaseDiscarded(job.slot);
         }
         presenter.cond.signal(presenter.io);
         presenter.mutex.unlock(presenter.io);
@@ -672,6 +711,7 @@ pub const Presenter = struct {
         self.mutex.lockUncancelable(self.io);
         self.state.hardware_enabled = false;
         self.state.pending_page = null;
+        self.state.pending_slot = null;
         self.state.in_flight_page = null;
         self.started = false;
         self.mutex.unlock(self.io);
@@ -720,20 +760,40 @@ test "failed completion disables hardware without changing displayed page" {
     try std.testing.expectEqual(@as(?u1, null), state.in_flight_page);
 }
 
-test "pending replacement frees the old slot and increments coalesced count" {
+test "pending replacement reserves the old slot and increments coalesced count" {
     var state = PresenterState.init();
     state.slots[0] = .in_flight;
     state.in_flight_page = 1;
     state.slots[1] = .pending;
     state.pending_page = 0;
+    state.pending_slot = 1;
 
     state.completeJob(0, 1);
     try std.testing.expectEqual(@as(?u1, 0), state.acquireSlot());
     try std.testing.expectEqual(@as(?u1, 1), state.replacePending(0, 0));
     try std.testing.expectEqual(@as(u32, 1), state.coalesced);
-    try std.testing.expectEqual(SlotState.free, state.slots[1]);
+    try std.testing.expectEqual(SlotState.awaiting_discard, state.slots[1]);
     try std.testing.expectEqual(SlotState.pending, state.slots[0]);
     try std.testing.expectEqual(@as(?u1, 0), state.pending_page);
+}
+
+test "pending replacement keeps the old slot reserved until worker acknowledgement" {
+    var state = PresenterState.init();
+    state.slots[0] = .in_flight;
+    state.in_flight_page = 1;
+    state.slots[1] = .pending;
+    state.pending_page = 0;
+    state.pending_slot = 1;
+
+    state.completeJob(0, 1);
+    const replacement_slot = state.acquireSlot() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u1, 0), replacement_slot);
+    try std.testing.expectEqual(@as(?u1, 1), state.replacePending(replacement_slot, 0));
+    try std.testing.expectEqual(SlotState.awaiting_discard, state.slots[1]);
+    try std.testing.expectEqual(@as(?u1, null), state.acquireSlot());
+
+    state.releaseDiscarded(1);
+    try std.testing.expectEqual(@as(?u1, 1), state.acquireSlot());
 }
 
 test "successful completion publishes the displayed page after the worker pan" {
@@ -814,9 +874,19 @@ test "framebuffer yoffset rebase selects the actual displayed page" {
     try std.testing.expectEqual(@as(?u1, 1), pageFromVarInfo(info));
 }
 
+test "framebuffer rebase ioctl failure is reported as setup failure" {
+    var info = std.mem.zeroes(fb_mod.FbVarScreenInfo);
+    info.yres = SCREEN_HEIGHT;
+    info.yoffset = SCREEN_HEIGHT;
+
+    try std.testing.expectEqual(@as(?u1, null), pageFromRebaseResult(-1, info));
+    info.yoffset = 1;
+    try std.testing.expectEqual(@as(?u1, null), pageFromRebaseResult(0, info));
+}
+
 test "presenter rebases framebuffer page before setup" {
     const source = @embedFile("mi_gfx_presenter.zig");
-    const rebase = std.mem.indexOf(u8, source, "self.rebaseDisplayedPage();") orelse return error.TestUnexpectedResult;
+    const rebase = std.mem.indexOf(u8, source, "if (!self.rebaseDisplayedPage())") orelse return error.TestUnexpectedResult;
     const setup = std.mem.indexOfPos(u8, source, rebase, "if (!self.setupGeometry())") orelse return error.TestUnexpectedResult;
     try std.testing.expect(rebase < setup);
 }

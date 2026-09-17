@@ -3,6 +3,7 @@
 const z2d = @import("z2d");
 const art_mod = @import("art");
 const art_placeholder = @import("art_placeholder");
+const atlas = @import("atlas");
 
 const SCREEN_W: u32 = 752;
 const SCREEN_H: u32 = 560;
@@ -72,6 +73,7 @@ fn blitCard(
     art_pixels: []const u8,
     card_w: u32,
     card_h: u32,
+    source_is_software_rotated: bool,
     dest_x: i32,
     dest_y: i32,
 ) void {
@@ -86,9 +88,32 @@ fn blitCard(
         .height = @intCast(card_h),
     } };
 
-    const rx: i32 = @as(i32, @intCast(SCREEN_W)) - dest_x - @as(i32, @intCast(card_w));
-    const ry: i32 = @as(i32, @intCast(SCREEN_H)) - dest_y - @as(i32, @intCast(card_h));
-    dst_sfc.composite(&art_sfc, .src_over, rx, ry, .{});
+    if (atlas.pixelTarget() == .hardware and source_is_software_rotated) {
+        const source = @as([*]const z2d.pixel.ARGB, @ptrCast(@alignCast(art_pixels.ptr)))[0 .. art_pixels.len / @sizeOf(z2d.pixel.ARGB)];
+        const dst_buf = dst_sfc.image_surface_argb.buf;
+        for (0..card_h) |logical_y| {
+            for (0..card_w) |logical_x| {
+                const dst_x = dest_x + @as(i32, @intCast(logical_x));
+                const dst_y = dest_y + @as(i32, @intCast(logical_y));
+                if (dst_x < 0 or dst_y < 0 or dst_x >= @as(i32, @intCast(SCREEN_W)) or dst_y >= @as(i32, @intCast(SCREEN_H))) continue;
+
+                const source_x = card_w - 1 - @as(u32, @intCast(logical_x));
+                const source_y = card_h - 1 - @as(u32, @intCast(logical_y));
+                const src = source[@as(usize, source_y) * card_w + source_x];
+                if (src.a == 0) continue;
+                const dst_index = @as(usize, @intCast(dst_y)) * SCREEN_W + @as(usize, @intCast(dst_x));
+                if (src.a == 0xFF) {
+                    dst_buf[dst_index] = src;
+                } else {
+                    dst_sfc.compositeStride(dst_x, dst_y, 1, src.asPixel(), .src_over, 255);
+                }
+            }
+        }
+        return;
+    }
+
+    const destination = atlas.sourceRectOrigin(atlas.pixelTarget(), SCREEN_W, SCREEN_H, dest_x, dest_y, card_w, card_h);
+    dst_sfc.composite(&art_sfc, .src_over, destination.x, destination.y, .{});
 }
 
 /// Renders artwork and optionally fills cache misses with title placeholders.
@@ -144,7 +169,7 @@ fn renderVerticalCard(
 ) void {
     if (art_cache) |cache| {
         if (cache.getPixels(rom_index, rom.file_path)) |art_pixels| {
-            blitCard(sfc, art_pixels, VERT_CARD_W, VERT_CARD_H, dest_x, dest_y);
+            blitCard(sfc, art_pixels, VERT_CARD_W, VERT_CARD_H, true, dest_x, dest_y);
             return;
         }
         if (cache.hasEntry(rom_index, rom.file_path)) {
@@ -178,21 +203,21 @@ pub fn renderSaveBrowserCoverflow(
     if (sel > 0) {
         const dest_y = SS_ABOVE_Y - pixel_offset_y;
         if (getPixelsFn(sel - 1)) |pixels| {
-            blitCard(sfc, pixels, SS_CARD_W, SS_CARD_H, dest_x, dest_y);
+            blitCard(sfc, pixels, SS_CARD_W, SS_CARD_H, false, dest_x, dest_y);
         }
     }
 
     if (sel + 1 < slots.len) {
         const dest_y = SS_BELOW_Y - pixel_offset_y;
         if (getPixelsFn(sel + 1)) |pixels| {
-            blitCard(sfc, pixels, SS_CARD_W, SS_CARD_H, dest_x, dest_y);
+            blitCard(sfc, pixels, SS_CARD_W, SS_CARD_H, false, dest_x, dest_y);
         }
     }
 
     {
         const dest_y = SS_SEL_Y - pixel_offset_y;
         if (getPixelsFn(sel)) |pixels| {
-            blitCard(sfc, pixels, SS_CARD_W, SS_CARD_H, dest_x, dest_y);
+            blitCard(sfc, pixels, SS_CARD_W, SS_CARD_H, false, dest_x, dest_y);
         }
     }
 }
