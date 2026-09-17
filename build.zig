@@ -757,6 +757,26 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
 
+    const host_mi_gfx_presenter_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/mi_gfx_presenter.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "fb", .module = host_fb_mod },
+            .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+        },
+    });
+
+    const mi_gfx_presenter_tests = b.addTest(.{ .root_module = host_mi_gfx_presenter_mod });
+    const run_mi_gfx_presenter_tests = b.addRunArtifact(mi_gfx_presenter_tests);
+    run_mi_gfx_presenter_tests.step.name = "run mi_gfx_presenter_tests";
+    const mi_gfx_presenter_tests_step = b.step("launcher-mi-gfx-presenter-tests", "Run launcher MI GFX presenter host tests");
+    mi_gfx_presenter_tests_step.dependOn(&run_mi_gfx_presenter_tests.step);
+    test_step.dependOn(&run_mi_gfx_presenter_tests.step);
+
     const video_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/runner/video.zig"),
@@ -1944,6 +1964,20 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+
+    const mi_gfx_presenter_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/mi_gfx_presenter.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "fb", .module = fb_mod },
+            .{ .name = "mi_gfx_backend", .module = mi_gfx_backend_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+        },
+    });
+    exe.root_module.addImport("mi_gfx_presenter", mi_gfx_presenter_mod);
 
     const runner_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/runner.zig"),
