@@ -127,6 +127,16 @@ pub const RawCoreFormat = enum {
     rgb565,
 };
 
+/// Tracks whether a settings preview frame is pending or retained.
+pub const RawSnapshotState = enum {
+    /// No settings frame is retained or pending.
+    empty,
+    /// The next valid software frame must be copied.
+    requested,
+    /// One immutable settings frame is retained.
+    ready,
+};
+
 /// Owns raw frames and OSD state.
 pub const OsdState = struct {
     /// Stores the current OSD level.
@@ -147,6 +157,8 @@ pub const OsdState = struct {
     raw_core_format: RawCoreFormat = .xrgb8888,
     /// Stores the packed raw core row stride in bytes.
     raw_core_pitch: usize = 0,
+    /// Tracks the lifecycle of the retained settings frame.
+    raw_snapshot_state: RawSnapshotState = .empty,
     /// Stores the current disc OSD number.
     disc_osd_disc_num: u8 = 0,
     /// Stores the current brightness OSD level.
@@ -173,6 +185,7 @@ test "reset clears selected display effect and raw snapshot metadata" {
     const old_raw_core_h = osd_state.raw_core_h;
     const old_raw_core_format = osd_state.raw_core_format;
     const old_raw_core_pitch = osd_state.raw_core_pitch;
+    const old_raw_snapshot_state = osd_state.raw_snapshot_state;
     const old_hardware_pages_ready = framebuffer.hardware_pages_ready;
     defer {
         effect.active = old_active;
@@ -180,6 +193,7 @@ test "reset clears selected display effect and raw snapshot metadata" {
         osd_state.raw_core_h = old_raw_core_h;
         osd_state.raw_core_format = old_raw_core_format;
         osd_state.raw_core_pitch = old_raw_core_pitch;
+        osd_state.raw_snapshot_state = old_raw_snapshot_state;
         framebuffer.hardware_pages_ready = old_hardware_pages_ready;
     }
 
@@ -188,6 +202,7 @@ test "reset clears selected display effect and raw snapshot metadata" {
     osd_state.raw_core_h = 240;
     osd_state.raw_core_format = .rgb565;
     osd_state.raw_core_pitch = 640;
+    osd_state.raw_snapshot_state = .ready;
     framebuffer.hardware_pages_ready = .{true} ** NUM_PAGES;
 
     resetState();
@@ -197,7 +212,18 @@ test "reset clears selected display effect and raw snapshot metadata" {
     try std.testing.expectEqual(@as(u32, 0), osd_state.raw_core_h);
     try std.testing.expectEqual(RawCoreFormat.xrgb8888, osd_state.raw_core_format);
     try std.testing.expectEqual(@as(usize, 0), osd_state.raw_core_pitch);
+    try std.testing.expectEqual(RawSnapshotState.empty, osd_state.raw_snapshot_state);
     try std.testing.expectEqual(.{false} ** NUM_PAGES, framebuffer.hardware_pages_ready);
+}
+
+test "reset clears a pending raw snapshot" {
+    const old_state = osd_state.raw_snapshot_state;
+    defer osd_state.raw_snapshot_state = old_state;
+
+    osd_state.raw_snapshot_state = .requested;
+    resetState();
+
+    try std.testing.expectEqual(RawSnapshotState.empty, osd_state.raw_snapshot_state);
 }
 
 /// Resets scale, OSD, and screenshot state.
@@ -215,6 +241,7 @@ pub fn resetState() void {
     osd_state.raw_core_h = 0;
     osd_state.raw_core_format = .xrgb8888;
     osd_state.raw_core_pitch = 0;
+    osd_state.raw_snapshot_state = .empty;
     framebuffer.screenshot_buf_valid = false;
     framebuffer.hardware_pages_ready = .{false} ** NUM_PAGES;
 }

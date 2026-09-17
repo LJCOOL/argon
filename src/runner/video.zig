@@ -50,6 +50,8 @@ pub var scale_frames: u32 = 0;
 pub var blit_stage_timing_enabled: bool = false;
 /// Accumulates raw core frame capture time in nanoseconds.
 pub var raw_capture_ns_total: u64 = 0;
+/// Counts successful raw snapshots in the current performance-log window.
+pub var raw_capture_count: u64 = 0;
 /// Accumulates mapped-page clean-frame work in nanoseconds.
 pub var clean_frame_ns_total: u64 = 0;
 /// Accumulates viewport clear time in nanoseconds.
@@ -67,6 +69,31 @@ const buf_size: usize = device.config.screen_width * device.config.screen_height
 const buf_size_pixels: usize = buf_size / @sizeOf(z2d.pixel.ARGB);
 
 const screenshot_buf_size: usize = device.config.screen_width * device.config.screen_height * 2;
+
+/// Counts successful raw snapshots since the video session reset.
+pub const RawCaptureStats = struct {
+    /// Counts successful raw snapshots since the video session reset.
+    count: u64,
+    /// Accumulates nanoseconds spent copying those snapshots.
+    total_ns: u64,
+
+    /// Returns a saturating delta between two session snapshots.
+    pub fn subtract(after: RawCaptureStats, before: RawCaptureStats) RawCaptureStats {
+        return .{
+            .count = after.count -| before.count,
+            .total_ns = after.total_ns -| before.total_ns,
+        };
+    }
+};
+
+var raw_capture_lifetime: RawCaptureStats = .{ .count = 0, .total_ns = 0 };
+
+fn recordRawCapture(total_ns: u64) void {
+    raw_capture_count += 1;
+    raw_capture_ns_total += total_ns;
+    raw_capture_lifetime.count += 1;
+    raw_capture_lifetime.total_ns += total_ns;
+}
 
 inline fn rgb565ToBgra(px16: u16) u32 {
     const r5: u32 = (px16 >> 11) & 0x1F;
@@ -194,6 +221,124 @@ fn copyRawCoreFrame(
             source[source_offset..][0..row_bytes],
         );
     }
+}
+
+const SoftwareFrame = struct {
+    bytes: [*]const u8,
+    width: u32,
+    height: u32,
+    pitch: usize,
+    bytes_per_pixel: usize,
+    format: video_state.RawCoreFormat,
+};
+
+fn validateSoftwareFrame(
+    data: ?*const anyopaque,
+    width: c_uint,
+    height: c_uint,
+    pitch: usize,
+    pixel_format: u32,
+) ?SoftwareFrame {
+    const ptr = data orelse return null;
+    if (@intFromPtr(ptr) == std.math.maxInt(usize)) return null;
+
+    const format: video_state.RawCoreFormat = switch (pixel_format) {
+        libretro.RETRO_PIXEL_FORMAT_XRGB8888 => .xrgb8888,
+        libretro.RETRO_PIXEL_FORMAT_RGB565 => .rgb565,
+        else => return null,
+    };
+    const w: u32 = @intCast(width);
+    const h: u32 = @intCast(height);
+    if (w == 0 or h == 0 or w > device.config.screen_width * 4 or h > device.config.screen_height * 4) return null;
+    const bytes_per_pixel: usize = if (format == .xrgb8888) 4 else 2;
+    const row_bytes = std.math.mul(usize, @as(usize, w), bytes_per_pixel) catch return null;
+    if (pitch < row_bytes) return null;
+    const rows_bytes = std.math.mul(usize, pitch, @as(usize, h - 1)) catch return null;
+    _ = std.math.add(usize, rows_bytes, row_bytes) catch return null;
+
+    return .{
+        .bytes = @ptrCast(ptr),
+        .width = w,
+        .height = h,
+        .pitch = pitch,
+        .bytes_per_pixel = bytes_per_pixel,
+        .format = format,
+    };
+}
+
+fn captureRawCoreFrame(frame: SoftwareFrame) bool {
+    if (osd_state.raw_snapshot_state != .requested) return false;
+    const copy_width = @min(frame.width, @as(u32, device.config.screen_width));
+    const copy_height = @min(frame.height, @as(u32, device.config.screen_height));
+    const row_bytes = std.math.mul(usize, @as(usize, copy_width), frame.bytes_per_pixel) catch {
+        cancelRawSnapshot();
+        return false;
+    };
+    const packed_bytes = std.math.mul(usize, row_bytes, @as(usize, copy_height)) catch {
+        cancelRawSnapshot();
+        return false;
+    };
+    if (packed_bytes > osd_state.raw_core_buf.len) {
+        cancelRawSnapshot();
+        return false;
+    }
+
+    const capture_start_ns = nowNs();
+    var row: u32 = 0;
+    while (row < copy_height) : (row += 1) {
+        const source_offset = std.math.mul(usize, @as(usize, row), frame.pitch) catch {
+            cancelRawSnapshot();
+            return false;
+        };
+        const destination_offset = std.math.mul(usize, @as(usize, row), row_bytes) catch {
+            cancelRawSnapshot();
+            return false;
+        };
+        @memcpy(
+            osd_state.raw_core_buf[destination_offset..][0..row_bytes],
+            frame.bytes[source_offset..][0..row_bytes],
+        );
+    }
+    const elapsed_ns = nowNs() -| capture_start_ns;
+    recordRawCapture(elapsed_ns);
+    osd_state.raw_core_w = copy_width;
+    osd_state.raw_core_h = copy_height;
+    osd_state.raw_core_format = frame.format;
+    osd_state.raw_core_pitch = row_bytes;
+    osd_state.raw_snapshot_state = .ready;
+    return true;
+}
+
+/// Requests that the next valid software frame be retained for settings preview.
+pub fn requestRawSnapshot() void {
+    if (osd_state.raw_snapshot_state == .requested) return;
+    clearRawSnapshot();
+    osd_state.raw_snapshot_state = .requested;
+}
+
+/// Reports whether a retained settings preview frame is ready.
+pub fn rawSnapshotReady() bool {
+    return osd_state.raw_snapshot_state == .ready;
+}
+
+/// Cancels a pending settings preview request.
+pub fn cancelRawSnapshot() void {
+    if (osd_state.raw_snapshot_state != .requested) return;
+    clearRawSnapshot();
+}
+
+/// Discards a retained settings preview frame.
+pub fn clearRawSnapshot() void {
+    osd_state.raw_snapshot_state = .empty;
+    osd_state.raw_core_w = 0;
+    osd_state.raw_core_h = 0;
+    osd_state.raw_core_format = .xrgb8888;
+    osd_state.raw_core_pitch = 0;
+}
+
+/// Returns raw snapshot counters since the video session reset.
+pub fn rawCaptureStats() RawCaptureStats {
+    return raw_capture_lifetime;
 }
 
 fn fillMiGfxStaging(
@@ -365,6 +510,185 @@ test "copyRawCoreFrame leaves the destination unchanged for empty dimensions" {
     copyRawCoreFrame(destination[0..], source[0..], 4, 1, 0, 4);
 
     try std.testing.expectEqualSlices(u8, &expected, &destination);
+}
+
+test "ordinary software frames do not populate the raw snapshot" {
+    resetState();
+    defer resetState();
+    test_now_ns = 0;
+    framebuffer.fb_fd = 0;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const source = [_]u32{ 0x00112233, 0x00445566 };
+
+    videoRefreshCallback(&source, 2, 1, 8);
+
+    try std.testing.expectEqual(video_state.RawSnapshotState.empty, osd_state.raw_snapshot_state);
+    try std.testing.expectEqual(@as(u32, 0), osd_state.raw_core_w);
+    try std.testing.expectEqual(@as(u64, 0), rawCaptureStats().count);
+}
+
+test "one request captures one packed XRGB frame" {
+    resetState();
+    defer resetState();
+    test_now_ns = 0;
+    framebuffer.fb_fd = 0;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const first = [_]u8{
+        1, 2, 3, 0, 4,  5,  6,  0, 99, 99, 99, 99,
+        7, 8, 9, 0, 10, 11, 12, 0, 88, 88, 88, 88,
+    };
+    const later = [_]u8{0xaa} ** first.len;
+
+    requestRawSnapshot();
+    videoRefreshCallback(&first, 2, 2, 12);
+    videoRefreshCallback(&later, 2, 2, 12);
+
+    try std.testing.expect(rawSnapshotReady());
+    try std.testing.expectEqual(@as(usize, 8), osd_state.raw_core_pitch);
+    try std.testing.expectEqualSlices(u8, &.{ 1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0, 10, 11, 12, 0 }, osd_state.raw_core_buf[0..16]);
+    try std.testing.expectEqual(@as(u64, 1), rawCaptureStats().count);
+}
+
+test "one request captures packed RGB565 rows" {
+    resetState();
+    defer resetState();
+    test_now_ns = 0;
+    framebuffer.fb_fd = 0;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
+    const source = [_]u8{ 1, 2, 3, 4, 99, 99, 5, 6, 7, 8, 88, 88 };
+
+    requestRawSnapshot();
+    videoRefreshCallback(&source, 2, 2, 6);
+
+    try std.testing.expect(rawSnapshotReady());
+    try std.testing.expectEqual(video_state.RawCoreFormat.rgb565, osd_state.raw_core_format);
+    try std.testing.expectEqual(@as(usize, 4), osd_state.raw_core_pitch);
+    try std.testing.expectEqualSlices(u8, &.{ 1, 2, 3, 4, 5, 6, 7, 8 }, osd_state.raw_core_buf[0..8]);
+}
+
+test "raw snapshot validation rejects malformed callback frames" {
+    resetState();
+    defer resetState();
+    test_now_ns = 0;
+    const pixel: u32 = 0;
+    const cases = .{
+        .{ "null data", @as(?*const anyopaque, null), @as(c_uint, 1), @as(c_uint, 1), @as(usize, 4), libretro.RETRO_PIXEL_FORMAT_XRGB8888 },
+        .{ "hardware sentinel", @as(?*const anyopaque, @ptrFromInt(std.math.maxInt(usize))), @as(c_uint, 1), @as(c_uint, 1), @as(usize, 4), libretro.RETRO_PIXEL_FORMAT_XRGB8888 },
+        .{ "zero width", @as(?*const anyopaque, &pixel), @as(c_uint, 0), @as(c_uint, 1), @as(usize, 0), libretro.RETRO_PIXEL_FORMAT_XRGB8888 },
+        .{ "zero height", @as(?*const anyopaque, &pixel), @as(c_uint, 1), @as(c_uint, 0), @as(usize, 4), libretro.RETRO_PIXEL_FORMAT_XRGB8888 },
+        .{ "unsupported format", @as(?*const anyopaque, &pixel), @as(c_uint, 1), @as(c_uint, 1), @as(usize, 4), @as(u32, 0xdead) },
+        .{ "short pitch", @as(?*const anyopaque, &pixel), @as(c_uint, 2), @as(c_uint, 1), @as(usize, 4), libretro.RETRO_PIXEL_FORMAT_XRGB8888 },
+        .{ "checked multiplication overflow", @as(?*const anyopaque, &pixel), @as(c_uint, 1), @as(c_uint, 2), std.math.maxInt(usize), libretro.RETRO_PIXEL_FORMAT_XRGB8888 },
+        .{ "oversized dimensions", @as(?*const anyopaque, &pixel), device.config.screen_width * 4 + 1, @as(c_uint, 1), @as(usize, 4), libretro.RETRO_PIXEL_FORMAT_XRGB8888 },
+    };
+    inline for (cases) |case| {
+        libretro.env_state.pixel_format = case[5];
+        requestRawSnapshot();
+        videoRefreshCallback(case[1], case[2], case[3], case[4]);
+        try std.testing.expectEqual(video_state.RawSnapshotState.empty, osd_state.raw_snapshot_state);
+        try std.testing.expectEqual(@as(u64, 0), rawCaptureStats().count);
+    }
+}
+
+test "raw snapshot capture still runs when presentation is suppressed" {
+    resetState();
+    defer resetState();
+    test_now_ns = 0;
+    framebuffer.fb_fd = -1;
+    skip_frame = true;
+    ff_suppress_present = true;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const source: u32 = 0x00112233;
+
+    requestRawSnapshot();
+    videoRefreshCallback(&source, 1, 1, 4);
+
+    try std.testing.expect(rawSnapshotReady());
+    try std.testing.expectEqual(@as(u64, 1), rawCaptureStats().count);
+}
+
+test "two requests before a callback produce one raw copy" {
+    resetState();
+    defer resetState();
+    test_now_ns = 0;
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const source: u32 = 0x00112233;
+
+    requestRawSnapshot();
+    requestRawSnapshot();
+    videoRefreshCallback(&source, 1, 1, 4);
+
+    try std.testing.expectEqual(@as(u64, 1), rawCaptureStats().count);
+}
+
+test "clearing a raw snapshot allows a later request to capture new bytes" {
+    resetState();
+    defer resetState();
+    test_now_ns = 0;
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const first: u32 = 0x00112233;
+    const second: u32 = 0x00445566;
+
+    requestRawSnapshot();
+    videoRefreshCallback(&first, 1, 1, 4);
+    clearRawSnapshot();
+    requestRawSnapshot();
+    videoRefreshCallback(&second, 1, 1, 4);
+
+    try std.testing.expectEqual(@as(u64, 2), rawCaptureStats().count);
+    try std.testing.expectEqualSlices(u8, &.{ 0x66, 0x55, 0x44, 0x00 }, osd_state.raw_core_buf[0..4]);
+}
+
+test "raw snapshot stats subtract saturates after counter reset" {
+    try std.testing.expectEqual(RawCaptureStats{ .count = 3, .total_ns = 7 }, RawCaptureStats.subtract(.{ .count = 8, .total_ns = 20 }, .{ .count = 5, .total_ns = 13 }));
+    try std.testing.expectEqual(RawCaptureStats{ .count = 0, .total_ns = 0 }, RawCaptureStats.subtract(.{ .count = 1, .total_ns = 2 }, .{ .count = 5, .total_ns = 9 }));
+}
+
+test "raw snapshot rejects a packed result larger than its destination" {
+    resetState();
+    defer resetState();
+    const pixel: u8 = 0;
+    requestRawSnapshot();
+    const frame = SoftwareFrame{
+        .bytes = @ptrCast(&pixel),
+        .width = 1,
+        .height = 1,
+        .pitch = 1,
+        .bytes_per_pixel = video_state.BUF_SIZE + 1,
+        .format = .xrgb8888,
+    };
+
+    try std.testing.expect(!captureRawCoreFrame(frame));
+    try std.testing.expectEqual(video_state.RawSnapshotState.empty, osd_state.raw_snapshot_state);
+}
+
+test "requested capture timing records one positive copy interval" {
+    resetState();
+    defer resetState();
+    const old_test_now_ns = test_now_ns;
+    const old_test_now_ns_sequence = test_now_ns_sequence;
+    const old_test_now_ns_sequence_index = test_now_ns_sequence_index;
+    defer {
+        test_now_ns = old_test_now_ns;
+        test_now_ns_sequence = old_test_now_ns_sequence;
+        test_now_ns_sequence_index = old_test_now_ns_sequence_index;
+    }
+
+    const timestamps = [_]u64{ 10, 25 };
+    test_now_ns = null;
+    test_now_ns_sequence = &timestamps;
+    test_now_ns_sequence_index = 0;
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const source: u32 = 0x00112233;
+
+    requestRawSnapshot();
+    videoRefreshCallback(&source, 1, 1, 4);
+
+    try std.testing.expectEqual(@as(u64, 1), rawCaptureStats().count);
+    try std.testing.expectEqual(@as(u64, 15), rawCaptureStats().total_ns);
 }
 
 test "MI_GFX staging reverses source axes into a padded RGB565 surface" {
@@ -905,6 +1229,8 @@ pub fn resetState() void {
     scale_ns_total = 0;
     scale_frames = 0;
     raw_capture_ns_total = 0;
+    raw_capture_count = 0;
+    raw_capture_lifetime = .{ .count = 0, .total_ns = 0 };
     clean_frame_ns_total = 0;
     viewport_clear_ns_total = 0;
     overlay_ns_total = 0;
@@ -960,11 +1286,32 @@ test "reset clears opt-in blit stage timing counters" {
     resetState();
 
     try std.testing.expectEqual(@as(u64, 0), raw_capture_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), raw_capture_count);
     try std.testing.expectEqual(@as(u64, 0), viewport_clear_ns_total);
     try std.testing.expectEqual(@as(u64, 0), clean_frame_ns_total);
     try std.testing.expectEqual(@as(u64, 0), overlay_ns_total);
     try std.testing.expectEqual(@as(u64, 0), osd_ns_total);
     try std.testing.expectEqual(@as(u64, 0), submission_ns_total);
+}
+
+test "reset clears raw snapshot counters" {
+    const old_raw_capture_count = raw_capture_count;
+    const old_raw_capture_ns_total = raw_capture_ns_total;
+    const old_raw_capture_lifetime = raw_capture_lifetime;
+    defer {
+        raw_capture_count = old_raw_capture_count;
+        raw_capture_ns_total = old_raw_capture_ns_total;
+        raw_capture_lifetime = old_raw_capture_lifetime;
+    }
+
+    raw_capture_count = 3;
+    raw_capture_ns_total = 7;
+    raw_capture_lifetime = .{ .count = 8, .total_ns = 20 };
+    resetState();
+
+    try std.testing.expectEqual(@as(u64, 0), raw_capture_count);
+    try std.testing.expectEqual(@as(u64, 0), raw_capture_ns_total);
+    try std.testing.expectEqual(RawCaptureStats{ .count = 0, .total_ns = 0 }, rawCaptureStats());
 }
 
 test "stage timing is disabled by default without extra callback clocks" {
@@ -1012,7 +1359,7 @@ test "stage timing is disabled by default without extra callback clocks" {
 }
 
 test "enabled stage timing accumulates every callback stage" {
-    const timestamps = [_]u64{ 0, 10, 20, 30, 50, 60, 90, 100, 140, 150, 200, 210, 270, 280, 350, 400 };
+    const timestamps = [_]u64{ 0, 10, 20, 30, 50, 60, 90, 100, 140, 150, 200, 210, 270, 280 };
     const old_blit_stage_timing_enabled = blit_stage_timing_enabled;
     const old_test_now_ns = test_now_ns;
     const old_test_now_ns_calls = test_now_ns_calls;
@@ -1089,17 +1436,18 @@ test "enabled stage timing accumulates every callback stage" {
     const pixel: u16 = 0;
     videoRefreshCallback(&pixel, 1, 1, @sizeOf(@TypeOf(pixel)));
 
-    try std.testing.expectEqual(@as(u64, 400), blit_ns_total);
-    try std.testing.expectEqual(@as(u64, 30), scale_ns_total);
-    try std.testing.expectEqual(@as(u64, 20), raw_capture_ns_total);
+    try std.testing.expectEqual(@as(u64, 280), blit_ns_total);
+    try std.testing.expectEqual(@as(u64, 20), scale_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), raw_capture_ns_total);
+    try std.testing.expectEqual(@as(u64, 0), raw_capture_count);
     try std.testing.expectEqual(@as(u64, 10), clean_frame_ns_total);
-    try std.testing.expectEqual(@as(u64, 40), viewport_clear_ns_total);
-    try std.testing.expectEqual(@as(u64, 50), overlay_ns_total);
-    try std.testing.expectEqual(@as(u64, 60), osd_ns_total);
-    try std.testing.expectEqual(@as(u64, 70), submission_ns_total);
+    try std.testing.expectEqual(@as(u64, 30), viewport_clear_ns_total);
+    try std.testing.expectEqual(@as(u64, 40), overlay_ns_total);
+    try std.testing.expectEqual(@as(u64, 50), osd_ns_total);
+    try std.testing.expectEqual(@as(u64, 60), submission_ns_total);
     try std.testing.expectEqual(@as(u32, 1), blit_frames);
     try std.testing.expectEqual(@as(u32, 1), scale_frames);
-    try std.testing.expectEqual(@as(u32, 16), test_now_ns_calls);
+    try std.testing.expectEqual(@as(u32, 14), test_now_ns_calls);
 }
 
 test "profiled frame log appends every stage average" {
@@ -1168,6 +1516,14 @@ pub fn videoRefreshCallback(
     height: c_uint,
     pitch: usize,
 ) callconv(.c) void {
+    if (osd_state.raw_snapshot_state == .requested) {
+        if (validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format)) |software_frame| {
+            if (!captureRawCoreFrame(software_frame)) cancelRawSnapshot();
+        } else {
+            cancelRawSnapshot();
+        }
+    }
+
     if (framebuffer.fb_fd < 0) return;
 
     if (skip_frame) return;
@@ -1180,7 +1536,7 @@ pub fn videoRefreshCallback(
         blit_frames += 1;
     }
 
-    if (data == null) return;
+    const frame = validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format) orelse return;
 
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
 
@@ -1191,10 +1547,8 @@ pub fn videoRefreshCallback(
     }
     if (clean_frame_start_ns) |start| clean_frame_ns_total += nowNs() -| start;
 
-    const w: u32 = @intCast(width);
-    const h: u32 = @intCast(height);
-
-    if (w == 0 or h == 0 or w > device.config.screen_width * 4 or h > device.config.screen_height * 4) return;
+    const w = frame.width;
+    const h = frame.height;
 
     _ = scale_mod.refreshLutsForSourceDimensions(w, h);
 
@@ -1206,9 +1560,6 @@ pub fn videoRefreshCallback(
     const safe_h: u32 = @min(draw_h, @as(u32, device.config.screen_height) -| y_offset);
     const safe_w: u32 = @min(draw_w, @as(u32, device.config.screen_width) -| x_offset);
     const mi_gfx_dst = miGfxDestinationRect(x_offset, y_offset, safe_w, safe_h);
-
-    osd_state.raw_core_w = @min(@as(u32, @intCast(width)), device.config.screen_width);
-    osd_state.raw_core_h = @min(@as(u32, @intCast(height)), device.config.screen_height);
 
     const fmt = libretro.env_state.pixel_format;
     var use_mi_gfx = miGfxFrameEligible(.{
@@ -1233,23 +1584,11 @@ pub fn videoRefreshCallback(
     var mi_gfx_stride_bytes: u32 = 0;
 
     if (fmt == libretro.RETRO_PIXEL_FORMAT_XRGB8888) {
-        const src_ptr: [*]const u8 = @ptrCast(data.?);
-        const source_stride_u32: usize = pitch / 4;
+        const src_ptr: [*]const u8 = frame.bytes;
+        const source_stride_u32: usize = frame.pitch / 4;
 
         const dst_buf: [*]u8 = &framebuffer.pixel_bufs[back];
 
-        osd_state.raw_core_format = .xrgb8888;
-        osd_state.raw_core_pitch = @as(usize, osd_state.raw_core_w) * 4;
-        const raw_capture_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
-        copyRawCoreFrame(
-            osd_state.raw_core_buf[0..],
-            src_ptr[0 .. pitch * @as(usize, h)],
-            pitch,
-            osd_state.raw_core_w,
-            osd_state.raw_core_h,
-            4,
-        );
-        if (raw_capture_start_ns) |start| raw_capture_ns_total += nowNs() -| start;
         {
             const scale_start_ns = nowNs();
             defer {
@@ -1257,8 +1596,8 @@ pub fn videoRefreshCallback(
                 scale_frames += 1;
             }
             if (use_mi_gfx) {
-                if (pitch % 4 != 0 or source_stride_u32 < @as(usize, w) or
-                    @intFromPtr(data.?) % @alignOf(u32) != 0)
+                if (frame.pitch % 4 != 0 or source_stride_u32 < @as(usize, w) or
+                    @intFromPtr(frame.bytes) % @alignOf(u32) != 0)
                 {
                     use_mi_gfx = false;
                 } else if (mi_gfx.stagingArgb8888StrideBytes(w)) |stride_bytes| {
@@ -1275,7 +1614,7 @@ pub fn videoRefreshCallback(
                     } else {
                         mi_gfx.acquireStaging();
                         if (mi_gfx.stagingPtr()) |staging| {
-                            const src_ptr32: [*]const u32 = @ptrCast(@alignCast(data.?));
+                            const src_ptr32: [*]const u32 = @ptrCast(@alignCast(frame.bytes));
                             const staging_u32: [*]u32 = @ptrCast(@alignCast(staging));
                             fillMiGfxArgb8888Frame(
                                 staging_u32,
@@ -1297,8 +1636,8 @@ pub fn videoRefreshCallback(
             }
             if (!use_mi_gfx and scale_state.scale_ready) {
                 scale_xrgb.scaleXrgb8888(
-                    src_ptr[0 .. pitch * @as(usize, h)],
-                    pitch,
+                    src_ptr[0 .. frame.pitch * @as(usize, h)],
+                    frame.pitch,
                     framebuffer.pixel_bufs[back][0..],
                     .{
                         .frame_width = device.config.screen_width,
@@ -1340,24 +1679,10 @@ pub fn videoRefreshCallback(
             }
         }
     } else {
-        const src_ptr: [*]const u8 = @ptrCast(data.?);
-        const src_ptr16: [*]const u16 = @ptrCast(@alignCast(data.?));
+        const src_ptr16: [*]const u16 = @ptrCast(@alignCast(frame.bytes));
 
-        const stride_u16: usize = pitch / 2;
+        const stride_u16: usize = frame.pitch / 2;
         const stride_u16_u32: u32 = @intCast(stride_u16);
-
-        osd_state.raw_core_format = .rgb565;
-        osd_state.raw_core_pitch = @as(usize, osd_state.raw_core_w) * 2;
-        const raw_capture_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
-        copyRawCoreFrame(
-            osd_state.raw_core_buf[0..],
-            src_ptr[0 .. pitch * @as(usize, h)],
-            pitch,
-            osd_state.raw_core_w,
-            osd_state.raw_core_h,
-            2,
-        );
-        if (raw_capture_start_ns) |start| raw_capture_ns_total += nowNs() -| start;
 
         {
             const scale_start_ns = nowNs();
@@ -1366,7 +1691,7 @@ pub fn videoRefreshCallback(
                 scale_frames += 1;
             }
             if (use_mi_gfx) {
-                if (pitch % 2 != 0 or stride_u16 < @as(usize, w)) {
+                if (frame.pitch % 2 != 0 or stride_u16 < @as(usize, w)) {
                     use_mi_gfx = false;
                 } else if (mi_gfx.stagingStrideBytes(device.config.screen_width)) |stride_bytes| {
                     mi_gfx.acquireStaging();
@@ -1811,7 +2136,7 @@ pub fn compositeAndSubmitSettingsFrame() void {
     const composite_buf: *[buf_size]u8 = &framebuffer.pixel_bufs[back];
 
     @memset(std.mem.bytesAsSlice(u32, composite_buf), 0xff000000);
-    if (osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0 and scale_state.scale_ready) {
+    if (osd_state.raw_snapshot_state == .ready and osd_state.raw_core_w > 0 and osd_state.raw_core_h > 0 and scale_state.scale_ready) {
         switch (osd_state.raw_core_format) {
             .xrgb8888 => scale_xrgb.scaleXrgb8888(
                 osd_state.raw_core_buf[0 .. osd_state.raw_core_pitch * @as(usize, osd_state.raw_core_h)],
@@ -1924,6 +2249,7 @@ test "settings XRGB preview preserves reversed columns and source scanline parit
     osd_state.raw_core_w = 2;
     osd_state.raw_core_h = 2;
     osd_state.raw_core_pitch = 8;
+    osd_state.raw_snapshot_state = .ready;
 
     const source = [_]u8{
         10, 20,  30,  0, 40,  50,  60,  0,
@@ -1966,6 +2292,7 @@ test "settings RGB565 preview bounds oversized source lookup mappings" {
     osd_state.raw_core_w = 2;
     osd_state.raw_core_h = 2;
     osd_state.raw_core_pitch = 4;
+    osd_state.raw_snapshot_state = .ready;
 
     const source = std.mem.bytesAsSlice(u16, osd_state.raw_core_buf[0..]);
     @memset(source, 0xaaaa);
