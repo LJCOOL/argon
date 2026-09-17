@@ -558,6 +558,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         input.inputPollCallback();
 
         const settings_open_edge = input.consumePendingSettingsOpen();
+        if (settings_open_edge) menu_hold_start_ns = 0;
         const open_requested = settings_open_edge and osd.active_osd != .settings;
         if (open_requested) {
             video.skip_frame = false;
@@ -567,7 +568,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         const capture_outcome = settings_snapshot.runOneFrame(open_requested, &capture_ops);
         const core_ran_this_loop = capture_outcome != .not_requested;
         if (settings_snapshot.shouldOpen(capture_outcome)) {
-            menu_hold_start_ns = 0;
             if (osd.active_osd == .hints) {
                 osd.startDismissal(@as(i64, @intCast(monotonicNs())));
             }

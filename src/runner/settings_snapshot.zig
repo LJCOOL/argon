@@ -1,6 +1,7 @@
 //! Coordinates the one-frame settings snapshot transition.
 const std = @import("std");
 
+/// Reports the result of one settings-open snapshot attempt.
 pub const Outcome = enum {
     /// No settings-open edge requested core work.
     not_requested,
