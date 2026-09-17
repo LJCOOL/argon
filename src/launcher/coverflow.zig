@@ -103,6 +103,11 @@ const ProjectedSourceOrientation = enum {
     card_local,
 };
 
+const HorizontalCard = struct {
+    rom_index: usize,
+    relative: f32,
+};
+
 fn lerp(a: f32, b: f32, amount: f32) f32 {
     return a + (b - a) * amount;
 }
@@ -467,6 +472,105 @@ fn blitCard(
 
     const destination = atlas.sourceRectOrigin(atlas.pixelTarget(), SCREEN_W, SCREEN_H, dest_x, dest_y, card_w, card_h);
     dst_sfc.composite(&art_sfc, .src_over, destination.x, destination.y, .{});
+}
+
+fn renderHorizontalCard(
+    sfc: *z2d.Surface,
+    rom: anytype,
+    rom_index: usize,
+    relative: f32,
+    art_cache: ?*const art_mod.ArtCache,
+    placeholder_style: art_placeholder.Style,
+    allow_placeholders: bool,
+) void {
+    const placement = horizontalPlacement(relative);
+    const expected_byte_len = @as(usize, art_mod.CARD_SEL_W) * @as(usize, art_mod.CARD_SEL_H) * 4;
+
+    if (art_cache) |cache| {
+        if (cache.getPixels(rom_index, rom.file_path)) |art_pixels| {
+            if (art_pixels.len == expected_byte_len) {
+                if (relative == 0.0) {
+                    blitCard(
+                        sfc,
+                        art_pixels,
+                        art_mod.CARD_SEL_W,
+                        art_mod.CARD_SEL_H,
+                        true,
+                        @intFromFloat(placement.quad[0].x),
+                        @intFromFloat(placement.quad[0].y),
+                    );
+                } else {
+                    drawProjectedCard(sfc, art_pixels, placement, .software_rotated);
+                }
+                return;
+            }
+        }
+    }
+
+    if (!allow_placeholders) return;
+
+    var placeholder_pixels: [art_mod.CARD_SEL_W * art_mod.CARD_SEL_H]u32 = undefined;
+    art_placeholder.renderCard(&placeholder_pixels, rom.display_name, placeholder_style);
+    drawProjectedCard(sfc, std.mem.sliceAsBytes(placeholder_pixels[0..]), placement, .card_local);
+}
+
+/// Renders a full-width horizontal ROM coverflow with selected artwork, neighbors, and metadata.
+pub fn renderHorizontalCoverflow(
+    sfc: *z2d.Surface,
+    pixels: []u32,
+    screen_width: u32,
+    roms: anytype,
+    current_pos: f32,
+    selected: usize,
+    art_cache: ?*const art_mod.ArtCache,
+    placeholder_style: art_placeholder.Style,
+    allow_placeholders: bool,
+) void {
+    if (roms.len == 0) return;
+    _ = pixels;
+    _ = screen_width;
+    const sel = @min(selected, roms.len - 1);
+
+    var cards: [3]HorizontalCard = undefined;
+    var present = [_]bool{ false, false, false };
+    if (sel > 0) {
+        cards[0] = .{
+            .rom_index = sel - 1,
+            .relative = @as(f32, @floatFromInt(sel - 1)) - current_pos,
+        };
+        present[0] = true;
+    }
+    cards[1] = .{
+        .rom_index = sel,
+        .relative = @as(f32, @floatFromInt(sel)) - current_pos,
+    };
+    present[1] = true;
+    if (sel + 1 < roms.len) {
+        cards[2] = .{
+            .rom_index = sel + 1,
+            .relative = @as(f32, @floatFromInt(sel + 1)) - current_pos,
+        };
+        present[2] = true;
+    }
+
+    var relative: [3]f32 = .{ 0.0, 0.0, 0.0 };
+    for (cards, 0..) |card, index| {
+        if (present[index]) relative[index] = card.relative;
+    }
+    const order = horizontalDrawOrder(relative);
+    for (order) |slot| {
+        if (!present[slot]) continue;
+        const card = cards[slot];
+        renderHorizontalCard(
+            sfc,
+            roms[card.rom_index],
+            card.rom_index,
+            card.relative,
+            art_cache,
+            placeholder_style,
+            allow_placeholders,
+        );
+    }
 }
 
 /// Renders artwork and optionally fills cache misses with title placeholders.
