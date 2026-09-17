@@ -39,6 +39,8 @@ pub const ParseResult = struct {
     core_options: []CoreOption = &.{},
     /// Reports whether BIOS files are required.
     requires_bios: bool = false,
+    /// Reports whether L2 can control touch input for the system.
+    touch_controls: bool = false,
 };
 
 /// Parses content and returns allocated fields.
@@ -136,6 +138,8 @@ pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
                 result.scale_mode = try parseString(allocator, val_raw) orelse continue;
             } else if (std.mem.eql(u8, key, "requires_bios")) {
                 result.requires_bios = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
+            } else if (std.mem.eql(u8, key, "touch_controls")) {
+                result.touch_controls = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
             } else if (std.mem.eql(u8, key, "base_w")) {
                 const trimmed = stripQuotes(val_raw);
                 result.base_w = std.fmt.parseInt(u32, trimmed, 10) catch 0;
@@ -838,6 +842,7 @@ test "parse empty content returns defaults" {
     try std.testing.expectEqual(@as(usize, 0), result.overlays_integer.len);
     try std.testing.expectEqual(@as(usize, 0), result.core_options.len);
     try std.testing.expectEqual(false, result.requires_bios);
+    try std.testing.expectEqual(false, result.touch_controls);
     try std.testing.expectEqual(@as(u32, 0), result.base_w);
     try std.testing.expectEqual(@as(u32, 0), result.base_h);
 }
@@ -865,6 +870,17 @@ test "parse requires_bios false" {
     try std.testing.expectEqual(false, result.requires_bios);
     try std.testing.expect(result.name != null);
     try std.testing.expectEqualStrings("Test", result.name.?);
+}
+
+test "parse touch_controls true" {
+    const allocator = std.testing.allocator;
+    const content =
+        \\touch_controls = true
+    ;
+    const result = try parse(allocator, content);
+    defer freeParseResult(allocator, result);
+
+    try std.testing.expectEqual(true, result.touch_controls);
 }
 
 test "parse base_w and base_h" {

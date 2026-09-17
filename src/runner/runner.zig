@@ -101,6 +101,9 @@ pub const GameParams = struct {
     /// Carries the selected launcher face-button convention.
     button_layout: input_map.ButtonLayout,
 
+    /// Enables the system's optional L2 touch-control mapping.
+    touch_controls: bool = false,
+
     aspect_ratio_override: ?[]const u8,
 
     core_options: []const platform.CoreOption,
@@ -281,7 +284,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     signal_mod.install();
 
-    input.init() catch |err| {
+    input.init(params.touch_controls) catch |err| {
         var buf: [128]u8 = undefined;
         const msg = std.fmt.bufPrint(&buf, "runner: input.init failed: {s}", .{@errorName(err)}) catch "runner: input.init failed";
         argonrun_log.err(msg);

@@ -486,6 +486,7 @@ pub fn launchGame(
         .theme_foreground = theme_fg,
         .theme_accent = theme_accent,
         .button_layout = button_layout,
+        .touch_controls = system.touch_controls,
         .autoload = target_autoload,
         .scale_mode = overrides.scale_mode,
         .display_effect = overrides.display_effect,

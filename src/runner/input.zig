@@ -25,13 +25,14 @@ pub var button_state: u32 = 0;
 
 var stylus_x: u8 = 128;
 var stylus_y: u8 = 96;
+var touch_controls_enabled: bool = false;
 
 fn joypadBit(id: c_uint) u32 {
     return @as(u32, 1) << @as(u5, @intCast(id));
 }
 
 fn stylusMode() bool {
-    return button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) != 0;
+    return touch_controls_enabled and button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) != 0;
 }
 
 const PointerQuery = enum { x, y, pressed };
@@ -85,8 +86,9 @@ fn monotonicNs() i64 {
     return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
 }
 
-/// Opens nonblocking input and resets button, chord, and pending-action state.
-pub fn init() !void {
+/// Opens nonblocking input, configures optional touch controls, and resets input state.
+pub fn init(touch_controls: bool) !void {
+    touch_controls_enabled = touch_controls;
     const fd_raw = linux.open(
         device.config.input_device,
         .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true },
@@ -518,12 +520,15 @@ test "stylus mode withholds dpad and exposes pen down" {
     const old_button_state = button_state;
     const old_stylus_x = stylus_x;
     const old_stylus_y = stylus_y;
+    const old_touch_controls_enabled = touch_controls_enabled;
     defer {
         button_state = old_button_state;
         stylus_x = old_stylus_x;
         stylus_y = old_stylus_y;
+        touch_controls_enabled = old_touch_controls_enabled;
     }
 
+    touch_controls_enabled = true;
     button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
         joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2) |
         joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT);
@@ -541,16 +546,54 @@ test "stylus mode withholds dpad and exposes pen down" {
     ));
 }
 
-test "stylus movement clamps at screen edges" {
+test "disabled touch controls keep directional buttons available with L2" {
     const old_button_state = button_state;
     const old_stylus_x = stylus_x;
     const old_stylus_y = stylus_y;
+    const old_touch_controls_enabled = touch_controls_enabled;
     defer {
         button_state = old_button_state;
         stylus_x = old_stylus_x;
         stylus_y = old_stylus_y;
+        touch_controls_enabled = old_touch_controls_enabled;
     }
 
+    touch_controls_enabled = false;
+    button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
+        joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT);
+    try std.testing.expectEqual(@as(i16, 1), inputStateCallback(
+        0,
+        libretro.RETRO_DEVICE_JOYPAD,
+        0,
+        libretro.RETRO_DEVICE_ID_JOYPAD_L2,
+    ));
+    try std.testing.expectEqual(@as(i16, 1), inputStateCallback(
+        0,
+        libretro.RETRO_DEVICE_JOYPAD,
+        0,
+        libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT,
+    ));
+    try std.testing.expectEqual(@as(i16, 0), inputStateCallback(
+        0,
+        libretro.RETRO_DEVICE_POINTER,
+        0,
+        libretro.RETRO_DEVICE_ID_POINTER_PRESSED,
+    ));
+}
+
+test "stylus movement clamps at screen edges" {
+    const old_button_state = button_state;
+    const old_stylus_x = stylus_x;
+    const old_stylus_y = stylus_y;
+    const old_touch_controls_enabled = touch_controls_enabled;
+    defer {
+        button_state = old_button_state;
+        stylus_x = old_stylus_x;
+        stylus_y = old_stylus_y;
+        touch_controls_enabled = old_touch_controls_enabled;
+    }
+
+    touch_controls_enabled = true;
     stylus_x = 255;
     stylus_y = 0;
     button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |

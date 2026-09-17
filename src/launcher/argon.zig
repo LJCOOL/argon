@@ -18,6 +18,8 @@ pub const System = struct {
     overlays_integer: [][]u8,
     core_options: []platform.CoreOption,
     requires_bios: bool,
+    /// Reports whether L2 can control touch input for the system.
+    touch_controls: bool = false,
     base_w: u32 = 0,
     base_h: u32 = 0,
 };
@@ -167,6 +169,7 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
         .overlays_integer = overlays_integer,
         .core_options = core_options,
         .requires_bios = parsed.requires_bios,
+        .touch_controls = parsed.touch_controls,
         .base_w = parsed.base_w,
         .base_h = parsed.base_h,
     };
@@ -206,7 +209,7 @@ test "scanSystems: discovers .system folders only, sorted by tag" {
     try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "SNES.system");
     try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
         .sub_path = "SNES.system/system.toml",
-        .data = "name = \"SNES\"\ncore = \"snes9x2005_plus\"\nextensions = [\".sfc\"]\n",
+        .data = "name = \"SNES\"\ncore = \"snes9x2005_plus\"\nextensions = [\".sfc\"]\ntouch_controls = true\n",
     });
     try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "GB.system");
     try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
@@ -225,5 +228,7 @@ test "scanSystems: discovers .system folders only, sorted by tag" {
 
     try std.testing.expectEqual(@as(usize, 2), systems.len);
     try std.testing.expectEqualStrings("GB", systems[0].tag);
+    try std.testing.expect(!systems[0].touch_controls);
     try std.testing.expectEqualStrings("SNES", systems[1].tag);
+    try std.testing.expect(systems[1].touch_controls);
 }
