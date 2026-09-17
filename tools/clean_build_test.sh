@@ -38,6 +38,7 @@ cp "$root/vendor/patches/supafaust/0002-honor-renderer-option.patch" "$tmp_root/
 cp "$root/vendor/patches/dsperate/0001-zig-clang-compat.patch" "$tmp_root/vendor/patches/dsperate/"
 cp "$root/vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch" "$tmp_root/vendor/patches/dsperate/"
 cp "$root/vendor/patches/dsperate/0003-fixed-worker-defaults.patch" "$tmp_root/vendor/patches/dsperate/"
+cp "$root/vendor/patches/dsperate/0004-jit-per-cpu-entries.patch" "$tmp_root/vendor/patches/dsperate/"
 
 make_fixture_repo "$fixture_supafaust"
 copy_head_file "$source_supafaust" Makefile "$fixture_supafaust" Makefile
@@ -51,6 +52,8 @@ copy_head_file "$source_dsperate" src/core/CMakeLists.txt "$fixture_dsperate" sr
 copy_head_file "$source_dsperate" src/core/gpu/gpu.cpp "$fixture_dsperate" src/core/gpu/gpu.cpp
 copy_head_file "$source_dsperate" src/core/gpu/kernels_neon.cpp "$fixture_dsperate" src/core/gpu/kernels_neon.cpp
 copy_head_file "$source_dsperate" src/core/gpu/render3d.cpp "$fixture_dsperate" src/core/gpu/render3d.cpp
+copy_head_file "$source_dsperate" src/core/cpu/jit/jit.h "$fixture_dsperate" src/core/cpu/jit/jit.h
+copy_head_file "$source_dsperate" src/core/cpu/jit/runtime.cpp "$fixture_dsperate" src/core/cpu/jit/runtime.cpp
 copy_head_file "$source_dsperate" tests/kernels_test.cpp "$fixture_dsperate" tests/kernels_test.cpp
 git -C "$fixture_dsperate" add .
 git -C "$fixture_dsperate" commit -qm initial
@@ -60,6 +63,7 @@ patch --batch -N -d "$fixture_supafaust" -p1 < "$tmp_root/vendor/patches/supafau
 patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0001-zig-clang-compat.patch" >/dev/null
 patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch" >/dev/null
 patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0003-fixed-worker-defaults.patch" >/dev/null
+patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0004-jit-per-cpu-entries.patch" >/dev/null
 cp "$fixture_dsperate/src/core/gpu/render3d.cpp" "$fixture_dsperate/src/core/gpu/render3d.cpp.orig"
 printf '%s\n' keep > "$fixture_dsperate/unrelated.txt"
 
@@ -72,6 +76,7 @@ test ! -e "$fixture_dsperate/src/core/gpu/render3d.cpp.orig"
 test ! -e "$fixture_dsperate/tests/kernels_test.cpp.orig"
 test ! -e "$fixture_dsperate/src/core/gpu/worker_config.h"
 test ! -e "$fixture_dsperate/src/core/gpu/worker_config.cpp"
+git -C "$fixture_dsperate" diff --quiet -- src/core/cpu/jit/jit.h src/core/cpu/jit/runtime.cpp
 test "$(git -C "$fixture_dsperate" status --porcelain)" = "?? unrelated.txt"
 test "$(cat "$fixture_dsperate/unrelated.txt")" = keep
 
@@ -84,6 +89,7 @@ patch --batch -N -d "$root/vendor/cores/beetle_supafaust" -p1 < "$root/vendor/pa
 patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0001-zig-clang-compat.patch" >/dev/null
 patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch" >/dev/null
 patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0003-fixed-worker-defaults.patch" >/dev/null
+patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0004-jit-per-cpu-entries.patch" >/dev/null
 cp "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp" "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp.orig"
 printf '%s\n' keep > "$root_sentinel"
 
@@ -94,6 +100,7 @@ test ! -e "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp.orig"
 test ! -e "$root/vendor/cores/dsperate/tests/kernels_test.cpp.orig"
 test ! -e "$root/vendor/cores/dsperate/src/core/gpu/worker_config.h"
 test ! -e "$root/vendor/cores/dsperate/src/core/gpu/worker_config.cpp"
+git -C "$root/vendor/cores/dsperate" diff --quiet -- src/core/cpu/jit/jit.h src/core/cpu/jit/runtime.cpp
 test -f "$root_sentinel"
 test "$(cat "$root_sentinel")" = keep
 rm -f "$root_sentinel"

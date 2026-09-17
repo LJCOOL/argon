@@ -2761,6 +2761,7 @@ pub fn build(b: *std.Build) void {
                 "vendor/patches/dsperate/0001-zig-clang-compat.patch",
                 "vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch",
                 "vendor/patches/dsperate/0003-fixed-worker-defaults.patch",
+                "vendor/patches/dsperate/0004-jit-per-cpu-entries.patch",
             },
             .patches_base = "vendor/cores/dsperate",
         },
@@ -2812,7 +2813,8 @@ pub fn build(b: *std.Build) void {
         "sh", "-c",
         "echo '[patch] vendor/patches/dsperate/0001-zig-clang-compat.patch' && if patch --dry-run --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0001-zig-clang-compat.patch' >/dev/null 2>&1; then patch --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0001-zig-clang-compat.patch'; elif patch --dry-run --batch -R -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0001-zig-clang-compat.patch' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi && " ++
             "echo '[patch] vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch' && if patch --dry-run --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch' >/dev/null 2>&1; then patch --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch'; elif patch --dry-run --batch -R -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi && " ++
-            "echo '[patch] vendor/patches/dsperate/0003-fixed-worker-defaults.patch' && if patch --dry-run --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch' >/dev/null 2>&1; then patch --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch'; elif patch --dry-run --batch -R -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi",
+            "echo '[patch] vendor/patches/dsperate/0003-fixed-worker-defaults.patch' && if patch --dry-run --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch' >/dev/null 2>&1; then patch --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch'; elif patch --dry-run --batch -R -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi && " ++
+            "echo '[patch] vendor/patches/dsperate/0004-jit-per-cpu-entries.patch' && if patch --dry-run --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0004-jit-per-cpu-entries.patch' >/dev/null 2>&1; then patch --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0004-jit-per-cpu-entries.patch'; elif patch --dry-run --batch -R -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0004-jit-per-cpu-entries.patch' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi",
     });
     const dsperate_tests_cmd = b.addSystemCommand(&.{
         "make", "-C", "src/runner/dsperate", "-f", "Makefile.libretro", "host-test",

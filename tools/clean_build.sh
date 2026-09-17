@@ -19,9 +19,10 @@ clean_patch() {
 
 clean_patch vendor/cores/beetle_supafaust vendor/patches/supafaust/0001-drop-lto-flags.patch
 clean_patch vendor/cores/beetle_supafaust vendor/patches/supafaust/0002-honor-renderer-option.patch
+clean_patch vendor/cores/dsperate vendor/patches/dsperate/0004-jit-per-cpu-entries.patch
 clean_patch vendor/cores/dsperate vendor/patches/dsperate/0003-fixed-worker-defaults.patch
 clean_patch vendor/cores/dsperate vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch
 clean_patch vendor/cores/dsperate vendor/patches/dsperate/0001-zig-clang-compat.patch
 
 git -C "$root/vendor/cores/beetle_supafaust" clean -f -- Makefile.orig libretro.cpp.orig
-git -C "$root/vendor/cores/dsperate" clean -f -- src/core/gpu/kernels_neon.cpp.orig src/core/gpu/render3d.cpp.orig tests/kernels_test.cpp.orig
+git -C "$root/vendor/cores/dsperate" clean -f -- src/core/cpu/jit/jit.h.orig src/core/cpu/jit/runtime.cpp.orig src/core/gpu/kernels_neon.cpp.orig src/core/gpu/render3d.cpp.orig tests/kernels_test.cpp.orig
