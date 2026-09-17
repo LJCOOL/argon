@@ -31,7 +31,7 @@ pub const BAR_RADIUS = render_frame.BAR_RADIUS;
 /// Maps the active screen to list and media travel widths.
 pub fn transitionLayout(ctx: *const Ctx) launcher_transition.Layout {
     return switch (ctx.screen) {
-        .rom_browse => if (ctx.show_art)
+        .rom_browse => if (ctx.view_mode != .list)
             .{ .list_width = 452.0, .media_width = 300.0 }
         else
             .{ .list_width = 752.0, .media_width = 0.0 },

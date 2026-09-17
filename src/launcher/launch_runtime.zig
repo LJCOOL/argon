@@ -248,7 +248,7 @@ fn testLauncherContext(screen: screen_mod.Screen) input_dispatch.Ctx {
         .theme = .{},
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = screen,

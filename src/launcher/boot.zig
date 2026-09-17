@@ -18,6 +18,7 @@ const input_dispatch = @import("input_dispatch");
 const screen_mod = @import("screen");
 const toml = @import("platform");
 const log = @import("log");
+const view_mode = @import("view_mode");
 
 /// Holds boot-loaded settings until the launcher context takes ownership.
 pub const Settings = struct {
@@ -25,8 +26,8 @@ pub const Settings = struct {
     saved_theme: toml.ThemeResult = .{},
     /// Owns the allocated current theme name until transferred.
     current_theme_name: ?[]u8 = null,
-    /// Enables artwork rendering when true.
-    show_art: bool = true,
+    /// Selects the persisted launcher browse view.
+    view_mode: view_mode.BrowseView = .vertical_art,
     /// Selects the configured physical button arrangement.
     button_layout: input_map.ButtonLayout = .nintendo,
 
@@ -76,6 +77,17 @@ pub const ResumePlan = struct {
     console_roms_owned: bool = false,
 };
 
+fn parseViewMode(content: []const u8) view_mode.BrowseView {
+    if (toml.parseStringSetting(content, "view_mode")) |value| {
+        if (view_mode.BrowseView.fromSetting(value)) |parsed| return parsed;
+        return .vertical_art;
+    }
+    if (toml.parseBoolSetting(content, "show_art")) |show_art| {
+        return if (show_art) .vertical_art else .list;
+    }
+    return .vertical_art;
+}
+
 /// Loads persisted theme, artwork, and button-layout settings.
 pub fn loadSettings(io: std.Io, allocator: std.mem.Allocator) Settings {
     var result = Settings{};
@@ -105,8 +117,7 @@ pub fn loadSettings(io: std.Io, allocator: std.mem.Allocator) Settings {
                     }
                 }
             }
-            const show_art_val = toml.parseBoolSetting(content, "show_art");
-            result.show_art = show_art_val orelse true;
+            result.view_mode = parseViewMode(content);
             result.button_layout = input_map.parseSetting(content);
         }
     }
@@ -257,7 +268,7 @@ fn testLauncherContext(screen: screen_mod.Screen) input_dispatch.Ctx {
         .theme = .{},
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = screen,
@@ -267,6 +278,16 @@ fn testLauncherContext(screen: screen_mod.Screen) input_dispatch.Ctx {
 test "boot context can deinitialize its initial screen" {
     var ctx = testLauncherContext(initialScreen());
     ctx.deinit();
+}
+
+test "boot view parsing prefers valid view_mode" {
+    try std.testing.expectEqual(view_mode.BrowseView.horizontal_coverflow, parseViewMode("view_mode = \"horizontal_coverflow\"\nshow_art = \"false\"\n"));
+}
+
+test "boot view parsing migrates legacy show_art" {
+    try std.testing.expectEqual(view_mode.BrowseView.vertical_art, parseViewMode("show_art = \"true\"\n"));
+    try std.testing.expectEqual(view_mode.BrowseView.list, parseViewMode("show_art = \"false\"\n"));
+    try std.testing.expectEqual(view_mode.BrowseView.vertical_art, parseViewMode("view_mode = \"bad\"\n"));
 }
 
 test "console resume screen retains recovered ROM ownership" {

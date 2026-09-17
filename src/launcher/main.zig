@@ -167,7 +167,7 @@ pub fn main(init: std.process.Init) !void {
     var loaded_settings = boot.loadSettings(io, allocator);
     defer loaded_settings.deinit(allocator);
     const saved_theme = loaded_settings.saved_theme;
-    const show_art = loaded_settings.show_art;
+    const view_mode = loaded_settings.view_mode;
     const button_layout = loaded_settings.button_layout;
     var current_theme_name = loaded_settings.takeThemeName();
     defer if (current_theme_name) |name| allocator.free(name);
@@ -222,7 +222,7 @@ pub fn main(init: std.process.Init) !void {
         .current_theme_name = current_theme_name,
         .saved_theme = saved_theme,
         .button_layout = button_layout,
-        .show_art = show_art,
+        .view_mode = view_mode,
         .osd_last_read = osd_last_read,
         .brt_osd_last_read = brt_osd_last_read,
         .recents_path = device.recents_path,

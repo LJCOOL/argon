@@ -302,6 +302,12 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("input", input_mod);
 
+    const view_mode_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/view_mode.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     const test_dev_mod = b.createModule(.{
         .root_source_file = b.path("src/devices/test_device.zig"),
         .target = b.graph.host,
@@ -1242,6 +1248,19 @@ pub fn build(b: *std.Build) void {
             .{ .name = "platform", .module = platform_mod },
         },
     });
+
+    const host_view_mode_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/view_mode.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    const view_mode_tests = b.addTest(.{ .root_module = host_view_mode_mod });
+    const run_view_mode_tests = b.addRunArtifact(view_mode_tests);
+    run_view_mode_tests.step.name = "run view_mode_tests";
+    const view_mode_tests_step = b.step("view-mode-tests", "Run launcher browse-view host tests");
+    view_mode_tests_step.dependOn(&run_view_mode_tests.step);
+    test_step.dependOn(&run_view_mode_tests.step);
     const input_map_tests = b.addTest(.{ .root_module = host_input_map_mod });
     const run_input_map_tests = b.addRunArtifact(input_map_tests);
     const input_map_tests_step = b.step("input-map-tests", "Run button layout mapping tests");
@@ -1385,6 +1404,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "recents", .module = host_recents_mod },
                 .{ .name = "platform", .module = platform_mod },
                 .{ .name = "input_map", .module = host_input_map_mod },
+                .{ .name = "view_mode", .module = host_view_mode_mod },
             },
         }),
     });
@@ -1428,6 +1448,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "log", .module = test_log_mod },
                 .{ .name = "recents", .module = host_recents_mod },
                 .{ .name = "input_map", .module = host_input_map_mod },
+                .{ .name = "view_mode", .module = host_view_mode_mod },
             },
         }),
     });
@@ -1580,6 +1601,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "log", .module = test_log_mod },
             .{ .name = "recents", .module = host_recents_mod },
             .{ .name = "input_map", .module = host_input_map_mod },
+            .{ .name = "view_mode", .module = host_view_mode_mod },
         },
     });
 
@@ -1711,6 +1733,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "input_map", .module = host_input_map_mod },
+            .{ .name = "view_mode", .module = host_view_mode_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "render_frame", .module = host_render_frame_mod },
@@ -2277,6 +2300,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "recents", .module = recents_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "input_map", .module = input_map_mod },
+            .{ .name = "view_mode", .module = view_mode_mod },
         },
     });
     exe.root_module.addImport("input_dispatch", dispatch_mod);
@@ -2299,6 +2323,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "input_dispatch", .module = dispatch_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "input_map", .module = input_map_mod },
+            .{ .name = "view_mode", .module = view_mode_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "render_frame", .module = render_frame_mod },

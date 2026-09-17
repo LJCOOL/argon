@@ -57,7 +57,7 @@ test "rom browser clips long list text to translated artwork panel" {
         .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -151,7 +151,7 @@ test "rom browser list transition shifts selected row left in visual space" {
         .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = false,
+        .view_mode = .list,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -217,7 +217,7 @@ test "rom browser renders title placeholders after missing artwork is confirmed"
         .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -291,7 +291,7 @@ test "rom browser suppresses placeholders until artwork snapshot is current" {
         .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -375,7 +375,7 @@ test "rom browser keeps known placeholders visible while selecting adjacent ROM"
         .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -461,7 +461,7 @@ test "rom browser keeps placeholders visible while fast-scroll artwork settles" 
         .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -546,7 +546,7 @@ test "rom browser fast mode preserves the global screenshot background" {
         .theme = .{ .background = 0xff123456, .foreground = 0xffabcdef },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -610,7 +610,7 @@ test "rom browser keeps cards visible with a lagging artwork snapshot" {
         .theme = .{},
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -691,7 +691,7 @@ test "rom browser freezes coverflow during fast mode and animates otherwise" {
         .theme = .{ .background = 0, .foreground = 0, .accent = 0 },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -794,7 +794,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     const state = payload;
     const list_x = f.transition.list_x;
 
-    const PANEL_W: f64 = if (ctx.show_art) 452.0 else @as(f64, @floatFromInt(device.config.screen_width));
+    const PANEL_W: f64 = if (ctx.view_mode != .list) 452.0 else @as(f64, @floatFromInt(device.config.screen_width));
     var visible: usize = 0;
     while (visible < ctx.max_visible and state.scroll + visible < state.roms.len) : (visible += 1) {
         const idx = state.scroll + visible;
@@ -818,7 +818,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         atlas.drawTextClipped(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg, @floatCast(list_x), @floatCast(PANEL_W + list_x));
     }
 
-    if (ctx.show_art) {
+    if (ctx.view_mode != .list) {
         const right_w_i = device.config.screen_width - @as(u32, @intFromFloat(PANEL_W));
         if (ctx.bg_pixels) |px| {
             for (0..device.config.screen_height) |row| {
@@ -842,7 +842,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         }
     }
 
-    if (ctx.show_art and state.roms.len > 0) {
+    if (ctx.view_mode != .list and state.roms.len > 0) {
         const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(state.selected) else ctx.current_pos;
         const art_cache = if (f.art_snap_valid) f.art_snap else null;
         const allow_placeholders = f.art_snap_valid and

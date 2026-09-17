@@ -166,9 +166,14 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
             }
         },
         device.config.KEY_START => {
-            ctx.show_art = !ctx.show_art;
-            const val_str = if (ctx.show_art) "true" else "false";
-            settings.writeSetting(ctx.io, ctx.allocator, "show_art", val_str, log.info);
+            ctx.view_mode = ctx.view_mode.next();
+            settings.writeSetting(
+                ctx.io,
+                ctx.allocator,
+                "view_mode",
+                ctx.view_mode.settingValue(),
+                log.info,
+            );
         },
         else => {},
     }
