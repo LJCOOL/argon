@@ -301,6 +301,10 @@ const MiGfxFrameInfo = struct {
     fast_forward_active: bool,
 };
 
+fn miGfxDsPathEnabled(value: ?[]const u8) bool {
+    return if (value) |text| !std.mem.eql(u8, text, "0") else true;
+}
+
 fn miGfxFrameEligible(info: MiGfxFrameInfo) bool {
     const format_supported = info.pixel_format == libretro.RETRO_PIXEL_FORMAT_RGB565 or
         (info.pixel_format == libretro.RETRO_PIXEL_FORMAT_XRGB8888 and info.xrgb_source_enabled);
@@ -487,7 +491,7 @@ test "MI_GFX ARGB staging forces opaque alpha without changing colors" {
     }, &destination);
 }
 
-test "XRGB MI_GFX eligibility requires the opt-in flag" {
+test "XRGB MI_GFX eligibility honors the source flag" {
     const eligible = MiGfxFrameInfo{
         .hardware_available = true,
         .present_ready = true,
@@ -515,6 +519,12 @@ test "XRGB MI_GFX eligibility requires the opt-in flag" {
     rgb565.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
     rgb565.xrgb_source_enabled = false;
     try std.testing.expect(miGfxFrameEligible(rgb565));
+}
+
+test "DS MI_GFX source path defaults on with explicit zero opt-out" {
+    try std.testing.expect(miGfxDsPathEnabled(null));
+    try std.testing.expect(miGfxDsPathEnabled("1"));
+    try std.testing.expect(!miGfxDsPathEnabled("0"));
 }
 
 test "MI_GFX destination rect uses the rotated physical viewport" {
@@ -668,10 +678,8 @@ fn initMiGfx() void {
     if (framebuffer.db_var_info.yres_virtual < framebuffer.db_var_info.yres * framebuffer.active_pages) return;
     if (!mi_gfx.loadLibs() or !mi_gfx.initMma()) return;
 
-    mi_gfx_ds_enabled = if (std.c.getenv("ARGON_MI_GFX_DS")) |value|
-        std.mem.eql(u8, std.mem.span(value), "1")
-    else
-        false;
+    const ds_env = if (std.c.getenv("ARGON_MI_GFX_DS")) |value| std.mem.span(value) else null;
+    mi_gfx_ds_enabled = miGfxDsPathEnabled(ds_env);
     mi_gfx_active.store(true, .release);
     argonrun_log.info("video: MI_GFX present active");
     if (mi_gfx_ds_enabled) {
