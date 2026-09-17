@@ -268,7 +268,7 @@ pub const Presenter = struct {
             0,
         );
         if (raw >= std.math.maxInt(usize) - 4095) return false;
-        const pointer = @as(*anyopaque, @ptrFromInt(raw));
+        const pointer: [*]u8 = @ptrFromInt(raw);
         if (@intFromPtr(pointer) % @alignOf(z2d.pixel.ARGB) != 0) {
             _ = linux.munmap(pointer, self.mapped_size);
             return false;
