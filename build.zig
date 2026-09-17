@@ -651,6 +651,8 @@ pub fn build(b: *std.Build) void {
     const run_fast_scroll_tests = b.addRunArtifact(fast_scroll_tests);
     run_fast_scroll_tests.step.name = "run fast_scroll_tests";
     test_step.dependOn(&run_fast_scroll_tests.step);
+    const fast_scroll_tests_step = b.step("fast-scroll-tests", "Run launcher fast-scroll host tests");
+    fast_scroll_tests_step.dependOn(&run_fast_scroll_tests.step);
 
     const toml_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1036,6 +1038,8 @@ pub fn build(b: *std.Build) void {
     });
     const run_input_tests = b.addRunArtifact(input_tests);
     test_step.dependOn(&run_input_tests.step);
+    const input_tests_step = b.step("input-tests", "Run launcher input host tests");
+    input_tests_step.dependOn(&run_input_tests.step);
 
     const signal_tests = b.addTest(.{
         .root_module = b.createModule(.{

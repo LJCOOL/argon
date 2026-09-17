@@ -8,7 +8,7 @@ pub const INITIAL_DELAY_NS: i64 = 400_000_000;
 pub const REPEAT_PERIOD_NS: i64 = 80_000_000;
 
 /// Identifies held navigation direction.
-pub const NavDir = enum { up, down };
+pub const NavDir = enum { up, right, down, left };
 
 /// Tracks held input and emitted steps.
 pub const RampState = struct {
@@ -42,6 +42,6 @@ test "nextStepDeadlineNs: fixed-rate deadlines" {
     try std.testing.expectEqual(@as(i64, 480_000_000), nextStepDeadlineNs(0, 1));
 }
 
-test "NavDir: exactly two variants (up/down) — VOL/MENU cannot be synthesized" {
-    try std.testing.expectEqual(@as(usize, 2), @typeInfo(NavDir).@"enum".fields.len);
+test "NavDir: exactly four navigation variants — VOL/MENU cannot be synthesized" {
+    try std.testing.expectEqual(@as(usize, 4), @typeInfo(NavDir).@"enum".fields.len);
 }

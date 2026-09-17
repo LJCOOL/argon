@@ -110,7 +110,9 @@ pub const InputRuntime = struct {
                     bitmap,
                     device.config.KEY_MENU,
                     device.config.KEY_UP,
+                    device.config.KEY_RIGHT,
                     device.config.KEY_DOWN,
+                    device.config.KEY_LEFT,
                 );
                 self.restoreKeyState(keys);
                 self.event_state = .{ .menu_held = keys.menu_held };
@@ -206,20 +208,17 @@ pub const InputRuntime = struct {
         const self = context(context_ptr);
         self.idle_last_activity_ns = screen_mod.getMonotonicNs();
 
-        const is_up = event.code == device.config.KEY_UP;
-        const is_down = event.code == device.config.KEY_DOWN;
-        if (event.value == input_mod.EV_KEY_DOWN and (is_up or is_down)) {
-            const new_dir: dar.NavDir = if (is_down) .down else .up;
-            self.ramp.held = new_dir;
+        const direction = navDirForCode(event.code);
+        if (event.value == input_mod.EV_KEY_DOWN and direction != null) {
+            self.ramp.held = direction.?;
             self.ramp.hold_start_ns = screen_mod.getMonotonicNs();
             self.ramp.steps_fired = 0;
-        } else if (event.value == 0 and (is_up or is_down) and self.ramp.held != null) {
-            const released_dir: dar.NavDir = if (is_down) .down else .up;
-            if (self.ramp.held == released_dir) {
+        } else if (event.value == 0 and direction != null and self.ramp.held != null) {
+            if (self.ramp.held == direction.?) {
                 self.ramp = .{};
                 self.release_edge_pending = true;
             }
-        } else if (event.value == 1 and !is_up and !is_down) {
+        } else if (event.value == 1 and direction == null) {
             self.ramp = .{};
         }
     }
@@ -253,14 +252,18 @@ pub const InputRuntime = struct {
     fn dispatch(self: *InputRuntime, event: input_mod.InputEvent) void {
         if (self.launch.isBusy()) return;
         const screen_before = std.meta.activeTag(self.ctx.screen);
-        const is_directional = event.code == device.config.KEY_UP or event.code == device.config.KEY_DOWN;
-        const rapid_navigation = event.value == input_mod.EV_KEY_DOWN and is_directional and
-            isFastScrollScreen(self.ctx.screen) and
+        const direction = navDirForCode(event.code);
+        const rapid_navigation = event.value == input_mod.EV_KEY_DOWN and direction != null and
+            scheduler.usesFastDirection(self.ctx, direction.?) and
             (self.fast.active or self.ctx.animating);
         if (rapid_navigation) {
-            const direction: fast_scroll.Direction = if (event.code == device.config.KEY_DOWN) .down else .up;
             self.art_worker.setArtLoadingEnabled(false);
-            self.fast.enter(screen_mod.getMonotonicNs(), direction);
+            self.fast.enter(screen_mod.getMonotonicNs(), switch (direction.?) {
+                .up => .up,
+                .right => .right,
+                .down => .down,
+                .left => .left,
+            });
         }
         self.ctx.banner_msg = null;
         const intent = input_dispatch.dispatch(self.ctx, event);
@@ -288,13 +291,27 @@ pub const InputRuntime = struct {
 
     fn restoreKeyState(self: *InputRuntime, keys: input_mod.LauncherKeyState) void {
         self.resetTransientState();
-        if (keys.key_up_held != keys.key_down_held) {
-            self.ramp.held = if (keys.key_down_held) .down else .up;
+        const held_count: u8 = @as(u8, @intFromBool(keys.key_up_held)) +
+            @as(u8, @intFromBool(keys.key_right_held)) +
+            @as(u8, @intFromBool(keys.key_down_held)) +
+            @as(u8, @intFromBool(keys.key_left_held));
+        if (held_count == 1) {
+            self.ramp.held = if (keys.key_up_held) .up else if (keys.key_right_held) .right else if (keys.key_down_held) .down else .left;
             self.ramp.hold_start_ns = screen_mod.getMonotonicNs();
             self.ramp.steps_fired = 0;
         }
     }
 };
+
+fn navDirForCode(code: u16) ?dar.NavDir {
+    return switch (code) {
+        device.config.KEY_UP => .up,
+        device.config.KEY_RIGHT => .right,
+        device.config.KEY_DOWN => .down,
+        device.config.KEY_LEFT => .left,
+        else => null,
+    };
+}
 
 fn isFastScrollScreen(screen: screen_mod.Screen) bool {
     return switch (screen) {
@@ -426,13 +443,13 @@ test "resynchronization clears transient state and restores exactly one directio
     var runtime = testInputRuntime(&ctx, &launch);
 
     primeTransientState(&runtime);
-    runtime.restoreKeyState(.{ .menu_held = false, .key_up_held = false, .key_down_held = true });
+    runtime.restoreKeyState(.{ .menu_held = false, .key_up_held = false, .key_right_held = false, .key_down_held = true, .key_left_held = false });
     try std.testing.expectEqual(dar.NavDir.down, runtime.ramp.held.?);
     try std.testing.expectEqual(@as(u64, 0), runtime.ramp.steps_fired);
     try std.testing.expect(!runtime.fast.active);
     try std.testing.expect(!runtime.release_edge_pending);
 
-    runtime.restoreKeyState(.{ .menu_held = false, .key_up_held = true, .key_down_held = true });
+    runtime.restoreKeyState(.{ .menu_held = false, .key_up_held = true, .key_right_held = false, .key_down_held = true, .key_left_held = false });
     try std.testing.expect(runtime.ramp.held == null);
     try std.testing.expect(!runtime.fast.active);
     try std.testing.expect(!runtime.release_edge_pending);
@@ -471,6 +488,32 @@ test "launcher directional press restarts fixed repeat timing" {
         runtime.ramp.hold_start_ns + dar.INITIAL_DELAY_NS,
         dar.nextStepDeadlineNs(runtime.ramp.hold_start_ns, 0),
     );
+}
+
+test "horizontal coverflow left press enters left fast mode" {
+    var system = testLauncherSystem();
+    var roms = testLauncherRoms(&system);
+    var ctx = testLauncherContext(.{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = &roms,
+        .selected = 1,
+        .scroll = 0,
+        .is_recents = false,
+    } });
+    defer ctx.deinit();
+    ctx.view_mode = .horizontal_coverflow;
+    ctx.animating = true;
+    var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
+    var runtime = testInputRuntime(&ctx, &launch);
+    const ops = runtime.drainOps();
+
+    ops.on_key_event(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_LEFT, .value = input_mod.EV_KEY_DOWN });
+    ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_LEFT, .value = input_mod.EV_KEY_DOWN });
+
+    try std.testing.expectEqual(dar.NavDir.left, runtime.ramp.held.?);
+    try std.testing.expectEqual(fast_scroll.Direction.left, runtime.fast.direction.?);
 }
 
 test "kernel repeat events do not take ownership of launcher repeats" {

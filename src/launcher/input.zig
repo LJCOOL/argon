@@ -130,16 +130,22 @@ pub const LauncherKeyState = struct {
     menu_held: bool,
     /// Whether KEY_UP is held.
     key_up_held: bool,
+    /// Whether KEY_RIGHT is held.
+    key_right_held: bool,
     /// Whether KEY_DOWN is held.
     key_down_held: bool,
+    /// Whether KEY_LEFT is held.
+    key_left_held: bool,
 };
 
-/// Extracts Menu, Up, and Down held states from a bounded evdev bitmap.
+/// Extracts Menu and all four navigation held states from a bounded evdev bitmap.
 pub fn stateFromKeyBitmap(
     bitmap: [EVIOCGKEY_BITMAP_BYTES]u8,
     menu_code: u16,
     key_up_code: u16,
+    key_right_code: u16,
     key_down_code: u16,
+    key_left_code: u16,
 ) LauncherKeyState {
     const is_held = struct {
         fn get(bits: [EVIOCGKEY_BITMAP_BYTES]u8, code: u16) bool {
@@ -153,7 +159,9 @@ pub fn stateFromKeyBitmap(
     return .{
         .menu_held = is_held(bitmap, menu_code),
         .key_up_held = is_held(bitmap, key_up_code),
+        .key_right_held = is_held(bitmap, key_right_code),
         .key_down_held = is_held(bitmap, key_down_code),
+        .key_left_held = is_held(bitmap, key_left_code),
     };
 }
 
@@ -376,15 +384,24 @@ test "stateFromKeyBitmap returns only tracked key bits" {
     bitmap[108 / 8] |= @as(u8, 1) << @as(u3, 108 % 8);
     bitmap[57 / 8] |= @as(u8, 1) << @as(u3, 57 % 8);
 
-    const keys = stateFromKeyBitmap(bitmap, 1, 103, 108);
+    const keys = stateFromKeyBitmap(bitmap, 1, 103, 106, 108, 105);
     try std.testing.expect(keys.menu_held);
     try std.testing.expect(keys.key_up_held);
     try std.testing.expect(keys.key_down_held);
 
-    const invalid = stateFromKeyBitmap(bitmap, 0x300, 0x400, 0xffff);
+    const invalid = stateFromKeyBitmap(bitmap, 0x300, 0x400, 0x401, 0xffff, 0x402);
     try std.testing.expect(!invalid.menu_held);
     try std.testing.expect(!invalid.key_up_held);
     try std.testing.expect(!invalid.key_down_held);
+}
+
+test "stateFromKeyBitmap tracks all four navigation keys" {
+    var bitmap = [_]u8{0} ** EVIOCGKEY_BITMAP_BYTES;
+    bitmap[105 / 8] |= @as(u8, 1) << @intCast(105 % 8);
+    bitmap[106 / 8] |= @as(u8, 1) << @intCast(106 % 8);
+    const keys = stateFromKeyBitmap(bitmap, 139, 103, 106, 108, 105);
+    try std.testing.expect(keys.key_left_held);
+    try std.testing.expect(keys.key_right_held);
 }
 
 test "pollInput signature compiles" {
