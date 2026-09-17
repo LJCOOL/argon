@@ -862,13 +862,15 @@ pub const BlitThread = struct {
 
     /// Discards a queued page and releases its source resources.
     pub fn discardPending(self: *BlitThread) void {
-        if (self.pending_page.load(.acquire) < 0) return;
         self.mutex.lockUncancelable(self.io);
         const page = self.pending_page.swap(-1, .acq_rel);
         const job = if (page >= 0) self.jobs[@intCast(page)] else undefined;
         self.mutex.unlock(self.io);
 
-        if (page >= 0) invokeComplete(job);
+        if (page >= 0) {
+            invokeComplete(job);
+            self.cond.signal(self.io);
+        }
     }
 
     /// Waits until no page is queued or being processed.
@@ -905,3 +907,56 @@ pub const BlitThread = struct {
         self.pan_count = 0;
     }
 };
+
+const WaitUntilIdleTestContext = struct {
+    worker: *BlitThread,
+    started: *std.atomic.Value(bool),
+    done: *std.atomic.Value(bool),
+};
+
+fn testWaitUntilIdleThread(context: *WaitUntilIdleTestContext) void {
+    context.started.store(true, .release);
+    context.worker.waitUntilIdle();
+    context.done.store(true, .release);
+}
+
+test "discardPending wakes an idle waiter after releasing a contextual job" {
+    const source = [_]u8{1};
+    var state: TestCallbackState = .{};
+    var worker = BlitThread{ .io = std.testing.io };
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_src_padd = 0x1000,
+        .gfx_submit_from_addr = testSubmitFromAddr,
+        .gfx_wait = testWait,
+        .gfx_context = @ptrCast(&state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+
+    var started = std.atomic.Value(bool).init(false);
+    var done = std.atomic.Value(bool).init(false);
+    var waiter_context = WaitUntilIdleTestContext{
+        .worker = &worker,
+        .started = &started,
+        .done = &done,
+    };
+    const waiter = try std.Thread.spawn(.{}, testWaitUntilIdleThread, .{&waiter_context});
+
+    while (!started.load(.acquire)) std.Thread.yield() catch {};
+    std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+    worker.discardPending();
+
+    var attempts: usize = 0;
+    while (!done.load(.acquire) and attempts < 100) : (attempts += 1) {
+        std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(1), .awake) catch {};
+    }
+    const woke_before_cleanup = done.load(.acquire);
+    if (!woke_before_cleanup) worker.cond.signal(std.testing.io);
+    waiter.join();
+
+    try std.testing.expect(woke_before_cleanup);
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
+    try std.testing.expectEqual(@as(u32, 0), state.errors);
+}
