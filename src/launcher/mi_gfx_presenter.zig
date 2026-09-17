@@ -15,6 +15,25 @@ const SCREEN_PIXEL_BYTES: u32 = 1_684_480;
 const MMA_BYTES: u32 = 1_687_552;
 const SLOT_COUNT: usize = 2;
 const COMPLETION_CAPACITY: usize = 4;
+const PHYSICAL_ADDRESS_ALIGNMENT: u64 = 16;
+
+fn validDestination(
+    base: u64,
+    page: u1,
+    yres: u32,
+    line_length: u32,
+    mapped_size: usize,
+    framebuffer_size: u32,
+) bool {
+    if (base == 0 or yres != SCREEN_HEIGHT or line_length != SCREEN_STRIDE_BYTES) return false;
+    const page_bytes = std.math.mul(u64, @as(u64, yres), @as(u64, line_length)) catch return false;
+    if (page_bytes < SCREEN_PIXEL_BYTES) return false;
+    const page_offset = std.math.mul(u64, page, page_bytes) catch return false;
+    const end_offset = std.math.add(u64, page_offset, @as(u64, SCREEN_PIXEL_BYTES)) catch return false;
+    if (end_offset > @as(u64, framebuffer_size) or end_offset > @as(u64, mapped_size)) return false;
+    const destination = std.math.add(u64, base, page_offset) catch return false;
+    return destination != 0 and destination % PHYSICAL_ADDRESS_ALIGNMENT == 0;
+}
 
 const SlotState = enum {
     free,
@@ -171,6 +190,7 @@ pub const Presenter = struct {
     gfx_opened: bool = false,
     started: bool = false,
 
+    lifecycle_mutex: std.Io.Mutex = .init,
     mutex: std.Io.Mutex = .init,
     cond: std.Io.Condition = .init,
     state: PresenterState,
@@ -188,6 +208,8 @@ pub const Presenter = struct {
         db_page: *u1,
     ) Presenter {
         _ = device;
+        var state = PresenterState.init();
+        state.hardware_enabled = false;
         return .{
             .allocator = allocator,
             .io = io,
@@ -196,7 +218,7 @@ pub const Presenter = struct {
             .var_info = var_info,
             .db_page = db_page,
             .worker = .{ .io = io },
-            .state = PresenterState.init(),
+            .state = state,
         };
     }
 
@@ -259,7 +281,7 @@ pub const Presenter = struct {
         for (&self.mma, 0..) |*buffer, slot| {
             if (self.mma_owned[slot]) {
                 mi_gfx_backend.freeMma(buffer);
-                buffer.* = .{ .padd = 0, .vadd = @ptrFromInt(0), .alloc_bytes = 0 };
+                buffer.* = undefined;
                 self.mma_owned[slot] = false;
                 self.surfaces[slot] = undefined;
             }
@@ -286,9 +308,10 @@ pub const Presenter = struct {
 
             const bytes = mi_gfx_backend.mappedSlice(buffer);
             if (bytes.len < SCREEN_PIXEL_BYTES or @intFromPtr(bytes.ptr) % @alignOf(z2d.pixel.ARGB) != 0) return false;
+            const aligned_bytes: []align(@alignOf(z2d.pixel.ARGB)) u8 = @alignCast(bytes);
             const pixels = std.mem.bytesAsSlice(
                 z2d.pixel.ARGB,
-                bytes[0..@intCast(SCREEN_PIXEL_BYTES)],
+                aligned_bytes[0..@intCast(SCREEN_PIXEL_BYTES)],
             );
             self.surfaces[slot] = z2d.Surface.initBuffer(
                 .image_surface_argb,
@@ -302,14 +325,25 @@ pub const Presenter = struct {
     }
 
     fn setupFailed(self: *Presenter) void {
+        self.mutex.lockUncancelable(self.io);
         self.state.hardware_enabled = false;
+        self.mutex.unlock(self.io);
         self.freeResources();
     }
 
     /// Attempts opt-in framebuffer mapping, MI GFX setup, and worker startup.
     pub fn start(self: *Presenter) void {
-        if (self.started or self.state.runtime_failed or !envEnabled()) return;
-        self.state.hardware_enabled = false;
+        self.lifecycle_mutex.lockUncancelable(self.io);
+        defer self.lifecycle_mutex.unlock(self.io);
+
+        self.mutex.lockUncancelable(self.io);
+        const already_started = self.started;
+        const runtime_failed = self.state.runtime_failed;
+        if (!already_started and !runtime_failed and envEnabled()) {
+            self.state.hardware_enabled = false;
+        }
+        self.mutex.unlock(self.io);
+        if (already_started or runtime_failed or !envEnabled()) return;
         if (!self.setupGeometry()) return;
         if (!self.mapFramebuffer()) {
             self.setupFailed();
@@ -323,17 +357,26 @@ pub const Presenter = struct {
             self.setupFailed();
             return;
         }
+        self.mutex.lockUncancelable(self.io);
         self.state.hardware_enabled = true;
         self.started = true;
+        self.mutex.unlock(self.io);
     }
 
     /// Reports whether the presenter can accept a hardware frame.
     pub fn enabled(self: *const Presenter) bool {
-        return self.started and self.state.hardware_enabled;
+        const mutable = @constCast(self);
+        mutable.lifecycle_mutex.lockUncancelable(mutable.io);
+        mutable.mutex.lockUncancelable(mutable.io);
+        const result = mutable.started and mutable.state.hardware_enabled;
+        mutable.mutex.unlock(mutable.io);
+        mutable.lifecycle_mutex.unlock(mutable.io);
+        return result;
     }
 
     /// Acquires a writable external surface, waiting for a free slot as needed.
     pub fn acquire(self: *Presenter) ?Lease {
+        self.lifecycle_mutex.lockUncancelable(self.io);
         self.mutex.lockUncancelable(self.io);
         var slot: ?u1 = null;
         while (self.state.hardware_enabled) {
@@ -344,26 +387,31 @@ pub const Presenter = struct {
         }
         if (!self.state.hardware_enabled or slot == null) {
             self.mutex.unlock(self.io);
+            self.lifecycle_mutex.unlock(self.io);
             return null;
         }
         const acquired_slot = slot.?;
         self.mutex.unlock(self.io);
 
         const surface_pixels = self.surfaces[acquired_slot].image_surface_argb.buf;
-        return .{
+        const lease = Lease{
             .slot = acquired_slot,
             .surface = &self.surfaces[acquired_slot],
             .pixels = @ptrCast(surface_pixels),
             .source_padd = self.mma[acquired_slot].padd,
         };
+        self.lifecycle_mutex.unlock(self.io);
+        return lease;
     }
 
     /// Returns an unsubmitted rendering lease to the free-slot pool.
     pub fn cancel(self: *Presenter, lease: Lease) void {
+        self.lifecycle_mutex.lockUncancelable(self.io);
         self.mutex.lockUncancelable(self.io);
         self.state.cancelSlot(lease.slot);
         self.cond.signal(self.io);
         self.mutex.unlock(self.io);
+        self.lifecycle_mutex.unlock(self.io);
     }
 
     fn duration(end_ns: i64, start_ns: i64) u64 {
@@ -479,6 +527,8 @@ pub const Presenter = struct {
 
     /// Queues a full-screen source-to-framebuffer MI GFX job for a lease.
     pub fn submit(self: *Presenter, lease: Lease, info: SubmitInfo) bool {
+        self.lifecycle_mutex.lockUncancelable(self.io);
+        defer self.lifecycle_mutex.unlock(self.io);
         self.mutex.lockUncancelable(self.io);
         self.promoteWorkerJob();
         if (!self.state.hardware_enabled or self.state.slots[lease.slot] != .rendering) {
@@ -506,8 +556,14 @@ pub const Presenter = struct {
             lease.source_padd == self.mma[lease.slot].padd and
             lease.pixels.len == expected_pixels and
             mi_gfx_backend.isValidSurface(source, MMA_BYTES) and
-            destination != 0 and self.var_info.yres == SCREEN_HEIGHT and
-            self.fixed.line_length == SCREEN_STRIDE_BYTES;
+            validDestination(
+                @intCast(self.fixed.smem_start),
+                destination_page,
+                self.var_info.yres,
+                self.fixed.line_length,
+                self.mapped_size,
+                self.fixed.smem_len,
+            );
         if (!valid) {
             self.failSubmission(lease.slot);
             self.mutex.unlock(self.io);
@@ -581,25 +637,33 @@ pub const Presenter = struct {
 
     /// Waits for both queued and in-flight framebuffer jobs to finish.
     pub fn waitForIdle(self: *Presenter) void {
+        self.lifecycle_mutex.lockUncancelable(self.io);
         self.worker.waitUntilIdle();
+        self.lifecycle_mutex.unlock(self.io);
     }
 
     /// Stops the worker before unmapping the framebuffer or freeing MMA buffers.
     pub fn stop(self: *Presenter) void {
+        self.lifecycle_mutex.lockUncancelable(self.io);
         self.worker.stop();
         self.mutex.lockUncancelable(self.io);
         self.state.hardware_enabled = false;
         self.state.pending_page = null;
         self.state.in_flight_page = null;
-        self.mutex.unlock(self.io);
         self.started = false;
+        self.mutex.unlock(self.io);
         self.freeResources();
+        self.lifecycle_mutex.unlock(self.io);
     }
 
     /// Retries setup after a stop while opt-in remains enabled and no runtime failure occurred.
     pub fn @"resume"(self: *Presenter) void {
-        if (self.state.runtime_failed or !envEnabled()) return;
-        self.start();
+        self.lifecycle_mutex.lockUncancelable(self.io);
+        self.mutex.lockUncancelable(self.io);
+        const can_resume = !self.state.runtime_failed and envEnabled();
+        self.mutex.unlock(self.io);
+        self.lifecycle_mutex.unlock(self.io);
+        if (can_resume) self.start();
     }
 
     /// Stops the worker and releases all presenter-owned resources.
@@ -659,4 +723,63 @@ test "successful completion publishes the displayed page after the worker pan" {
     try std.testing.expectEqual(@as(u1, 1), state.displayed_page);
     try std.testing.expectEqual(@as(?u1, null), state.in_flight_page);
     try std.testing.expectEqual(SlotState.free, state.slots[1]);
+}
+
+const LifecycleAction = enum { enabled, start, @"resume" };
+
+const LifecycleTestContext = struct {
+    presenter: *Presenter,
+    action: LifecycleAction,
+    started: *std.atomic.Value(bool),
+    done: *std.atomic.Value(bool),
+};
+
+fn callLifecycleForTest(context: *LifecycleTestContext) void {
+    context.started.store(true, .release);
+    switch (context.action) {
+        .enabled => _ = context.presenter.enabled(),
+        .start => context.presenter.start(),
+        .@"resume" => context.presenter.@"resume"(),
+    }
+    context.done.store(true, .release);
+}
+
+fn expectLifecycleCallWaits(
+    presenter: *Presenter,
+    action: LifecycleAction,
+) !void {
+    presenter.lifecycle_mutex.lockUncancelable(std.testing.io);
+    var started = std.atomic.Value(bool).init(false);
+    var done = std.atomic.Value(bool).init(false);
+    var context = LifecycleTestContext{
+        .presenter = presenter,
+        .action = action,
+        .started = &started,
+        .done = &done,
+    };
+    const thread = try std.Thread.spawn(.{}, callLifecycleForTest, .{&context});
+    while (!started.load(.acquire)) std.Thread.yield() catch {};
+    std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+    const blocked = !done.load(.acquire);
+    presenter.lifecycle_mutex.unlock(std.testing.io);
+    thread.join();
+    try std.testing.expect(blocked);
+}
+
+test "presenter lifecycle and status access wait for lifecycle synchronization" {
+    var var_info: fb_mod.FbVarScreenInfo = std.mem.zeroes(fb_mod.FbVarScreenInfo);
+    var db_page: u1 = 0;
+    var presenter = Presenter.init(std.testing.allocator, std.testing.io, -1, false, &var_info, &db_page);
+    presenter.started = true;
+    try expectLifecycleCallWaits(&presenter, .enabled);
+    try expectLifecycleCallWaits(&presenter, .start);
+    presenter.state.runtime_failed = true;
+    try expectLifecycleCallWaits(&presenter, .@"resume");
+}
+
+test "destination validation rejects unaligned and overflowing physical pages" {
+    try std.testing.expect(!validDestination(0x1_0001, 0, 560, 3008, 3_368_960, 3_368_960));
+    try std.testing.expect(!validDestination(std.math.maxInt(u64) - 8, 1, 560, 3008, 3_368_960, 3_368_960));
+    try std.testing.expect(!validDestination(0x1_0000, 1, 560, 3008, 3_000_000, 3_368_960));
+    try std.testing.expect(validDestination(0x1_0000, 1, 560, 3008, 3_368_960, 3_368_960));
 }
