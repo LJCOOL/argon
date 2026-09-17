@@ -737,6 +737,13 @@ pub fn build(b: *std.Build) void {
     const video_osd_tests_step = b.step("video-osd-tests", "Run runner OSD composition tests");
     video_osd_tests_step.dependOn(&run_video_osd_tests.step);
 
+    const host_mi_gfx_backend_mod = b.createModule(.{
+        .root_source_file = b.path("src/platform/mi_gfx.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+
     const video_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/runner/video.zig"),
@@ -752,6 +759,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "atlas", .module = host_atlas_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "scale_xrgb", .module = host_scale_xrgb_mod },
+                .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
             },
         }),
     });
@@ -768,12 +776,28 @@ pub fn build(b: *std.Build) void {
     const video_tests_step = b.step("video-tests", "Run runner video host tests");
     video_tests_step.dependOn(&run_video_tests.step);
 
+    const mi_gfx_backend_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/platform/mi_gfx_test.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod }},
+        }),
+    });
+    const run_mi_gfx_backend_tests = b.addRunArtifact(mi_gfx_backend_tests);
+    run_mi_gfx_backend_tests.step.name = "run mi_gfx_backend_tests";
+    test_step.dependOn(&run_mi_gfx_backend_tests.step);
+    const mi_gfx_backend_tests_step = b.step("mi-gfx-backend-tests", "Run shared MI GFX backend contract tests");
+    mi_gfx_backend_tests_step.dependOn(&run_mi_gfx_backend_tests.step);
+
     const mi_gfx_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/runner/mi_gfx_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
+            .imports = &.{.{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod }},
         }),
     });
     const run_mi_gfx_tests = b.addRunArtifact(mi_gfx_tests);
@@ -1901,6 +1925,13 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    const mi_gfx_backend_mod = b.createModule(.{
+        .root_source_file = b.path("src/platform/mi_gfx.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+
     const runner_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/runner.zig"),
         .target = target,
@@ -1925,6 +1956,7 @@ pub fn build(b: *std.Build) void {
     runner_mod.addImport("input_map", input_map_mod);
 
     runner_mod.addImport("backend", flip_backend_mod);
+    runner_mod.addImport("mi_gfx_backend", mi_gfx_backend_mod);
 
     runner_mod.addImport("build_options", build_options.createModule());
     runner_mod.addIncludePath(b.path("vendor/libretro-common/include"));
