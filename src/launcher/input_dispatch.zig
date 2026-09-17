@@ -719,6 +719,57 @@ test "rom_browse: horizontal Left and Right navigate only in coverflow" {
     try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.selected);
 }
 
+test "rom_browse: Up and Down do not navigate in horizontal coverflow" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    const roms = try makeRoms(allocator, &systems[0], &.{ "Sonic.gb", "Zelda.gb", "Mario.gb" });
+    defer browse.freeRomList(allocator, roms);
+
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    ctx.view_mode = .horizontal_coverflow;
+    ctx.current_pos = 1.25;
+    ctx.target_pos = 2.0;
+    ctx.anim_start_pos = 1.0;
+    ctx.anim_t = 0.4;
+    ctx.animating = true;
+    ctx.frame_deadline = 4321;
+    ctx.marquee_start_ns = 8765;
+    ctx.screen = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 1,
+        .roms = roms,
+        .selected = 1,
+        .scroll = 1,
+        .is_recents = false,
+    } };
+
+    const selected = ctx.screen.rom_browse.selected;
+    const scroll = ctx.screen.rom_browse.scroll;
+    const current_pos = ctx.current_pos;
+    const target_pos = ctx.target_pos;
+    const anim_start_pos = ctx.anim_start_pos;
+    const anim_t = ctx.anim_t;
+    const animating = ctx.animating;
+    const frame_deadline = ctx.frame_deadline;
+    const marquee_start_ns = ctx.marquee_start_ns;
+
+    for ([_]u16{ device.config.KEY_UP, device.config.KEY_DOWN }) |key| {
+        try testing.expectEqual(@as(?Intent, null), dispatch(&ctx, keyEvent(key)));
+        try testing.expectEqual(selected, ctx.screen.rom_browse.selected);
+        try testing.expectEqual(scroll, ctx.screen.rom_browse.scroll);
+        try testing.expectEqual(current_pos, ctx.current_pos);
+        try testing.expectEqual(target_pos, ctx.target_pos);
+        try testing.expectEqual(anim_start_pos, ctx.anim_start_pos);
+        try testing.expectEqual(anim_t, ctx.anim_t);
+        try testing.expectEqual(animating, ctx.animating);
+        try testing.expectEqual(frame_deadline, ctx.frame_deadline);
+        try testing.expectEqual(marquee_start_ns, ctx.marquee_start_ns);
+    }
+}
+
 test "rom_browse: KEY_UP while animating snaps to target (D-03)" {
     const system = testSystem();
     const allocator = testing.allocator;
