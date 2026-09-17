@@ -17,6 +17,13 @@ const SLOT_COUNT: usize = 2;
 const COMPLETION_CAPACITY: usize = 4;
 const PHYSICAL_ADDRESS_ALIGNMENT: u64 = 16;
 
+fn pageFromVarInfo(info: fb_mod.FbVarScreenInfo) ?u1 {
+    if (info.yres == 0 or info.yoffset % info.yres != 0) return null;
+    const page = info.yoffset / info.yres;
+    if (page > 1) return null;
+    return @intCast(page);
+}
+
 fn validDestination(
     base: u64,
     page: u1,
@@ -331,6 +338,21 @@ pub const Presenter = struct {
         self.freeResources();
     }
 
+    fn rebaseDisplayedPage(self: *Presenter) void {
+        if (!self.db_enabled or comptime builtin.os.tag != .linux) return;
+
+        var info = self.var_info.*;
+        const result = linux.ioctl(self.fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&info));
+        if (@as(isize, @bitCast(result)) < 0) return;
+        const page = pageFromVarInfo(info) orelse return;
+
+        self.var_info.* = info;
+        self.mutex.lockUncancelable(self.io);
+        self.state.displayed_page = page;
+        self.db_page.* = page;
+        self.mutex.unlock(self.io);
+    }
+
     /// Attempts opt-in framebuffer mapping, MI GFX setup, and worker startup.
     pub fn start(self: *Presenter) void {
         self.lifecycle_mutex.lockUncancelable(self.io);
@@ -344,6 +366,7 @@ pub const Presenter = struct {
         }
         self.mutex.unlock(self.io);
         if (already_started or runtime_failed or !envEnabled()) return;
+        self.rebaseDisplayedPage();
         if (!self.setupGeometry()) return;
         if (!self.mapFramebuffer()) {
             self.setupFailed();
@@ -782,4 +805,18 @@ test "destination validation rejects unaligned and overflowing physical pages" {
     try std.testing.expect(!validDestination(std.math.maxInt(u64) - 8, 1, 560, 3008, 3_368_960, 3_368_960));
     try std.testing.expect(!validDestination(0x1_0000, 1, 560, 3008, 3_000_000, 3_368_960));
     try std.testing.expect(validDestination(0x1_0000, 1, 560, 3008, 3_368_960, 3_368_960));
+}
+
+test "framebuffer yoffset rebase selects the actual displayed page" {
+    var info = std.mem.zeroes(fb_mod.FbVarScreenInfo);
+    info.yres = SCREEN_HEIGHT;
+    info.yoffset = SCREEN_HEIGHT;
+    try std.testing.expectEqual(@as(?u1, 1), pageFromVarInfo(info));
+}
+
+test "presenter rebases framebuffer page before setup" {
+    const source = @embedFile("mi_gfx_presenter.zig");
+    const rebase = std.mem.indexOf(u8, source, "self.rebaseDisplayedPage();") orelse return error.TestUnexpectedResult;
+    const setup = std.mem.indexOfPos(u8, source, rebase, "if (!self.setupGeometry())") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(rebase < setup);
 }
