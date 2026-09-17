@@ -446,6 +446,18 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run all host-side tests");
 
+    const settings_snapshot_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/settings_snapshot.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_settings_snapshot_tests = b.addRunArtifact(settings_snapshot_tests);
+    test_step.dependOn(&run_settings_snapshot_tests.step);
+    const settings_snapshot_tests_step = b.step("settings-snapshot-tests", "Run settings snapshot transition tests");
+    settings_snapshot_tests_step.dependOn(&run_settings_snapshot_tests.step);
+
     const updater_cli_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/updater/main.zig"),

@@ -164,7 +164,10 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
 pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
     const now = @as(i64, @intCast(monotonicNs()));
     video.renderOsdAnimState();
-    if (osd.anim_state == .idle) return;
+    if (osd.anim_state == .idle) {
+        video.clearRawSnapshot();
+        return;
+    }
     if (osd.anim_state == .held_visible) {
         const pressed = input.button_state & ~previous_buttons;
         previous_buttons = input.button_state;

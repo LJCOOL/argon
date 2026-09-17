@@ -5,6 +5,7 @@ const linux = std.os.linux;
 const libretro = @import("libretro.zig");
 const video = @import("video.zig");
 const settings_card = @import("settings_card.zig");
+const settings_snapshot = @import("settings_snapshot.zig");
 const display_effect = @import("display_effect");
 const cpu_ctl = @import("cpu_ctl.zig");
 const osd = @import("osd");
@@ -497,6 +498,34 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     const SKIP_CAP: u32 = 1;
     var skip_count: u32 = 0;
 
+    const CaptureOps = struct {
+        fns: *const @TypeOf(fns),
+
+        /// Requests retention of the next valid core frame.
+        pub fn request(self: *@This()) void {
+            _ = self;
+            video.requestRawSnapshot();
+        }
+
+        /// Runs the loaded core for exactly one frame.
+        pub fn runCore(self: *@This()) void {
+            self.fns.retro_run();
+        }
+
+        /// Reports whether the core frame was retained successfully.
+        pub fn ready(self: *@This()) bool {
+            _ = self;
+            return video.rawSnapshotReady();
+        }
+
+        /// Cancels a pending snapshot after a frame without a valid result.
+        pub fn cancel(self: *@This()) void {
+            _ = self;
+            video.cancelRawSnapshot();
+        }
+    };
+    var capture_ops = CaptureOps{ .fns = &fns };
+
     const perf_log_enabled: bool = perf_log_startup or video.blit_stage_timing_enabled;
 
     const SPIN_NS: u64 = 2_000_000;
@@ -528,20 +557,30 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
         input.inputPollCallback();
 
-        if (input.consumePendingSettingsOpen()) {
+        const settings_open_edge = input.consumePendingSettingsOpen();
+        const open_requested = settings_open_edge and osd.active_osd != .settings;
+        if (open_requested) {
+            video.skip_frame = false;
+            skip_count = 0;
+        }
+
+        const capture_outcome = settings_snapshot.runOneFrame(open_requested, &capture_ops);
+        const core_ran_this_loop = capture_outcome != .not_requested;
+        if (settings_snapshot.shouldOpen(capture_outcome)) {
             menu_hold_start_ns = 0;
             if (osd.active_osd == .hints) {
                 osd.startDismissal(@as(i64, @intCast(monotonicNs())));
             }
-            osd.triggerOsd(.settings, 0, 0, 0, @as(i64, @intCast(monotonicNs())));
-
             settings_card.initialize(&params, allocator);
+            osd.triggerOsd(.settings, 0, 0, 0, @as(i64, @intCast(monotonicNs())));
+        } else if (capture_outcome == .failed) {
+            argonrun_log.warn("runner: settings snapshot failed; card remains closed");
         }
 
         if (osd.active_osd == .settings) {
             settings_card.handle(&params, allocator);
         } else {
-            fns.retro_run();
+            if (!core_ran_this_loop) fns.retro_run();
 
             {
                 const level = tmpfs.readVolume();
