@@ -676,6 +676,19 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const fb_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/platform/fb.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_fb_tests = b.addRunArtifact(fb_tests);
+    run_fb_tests.step.name = "run fb_tests";
+    test_step.dependOn(&run_fb_tests.step);
+    const fb_tests_step = b.step("fb-tests", "Run framebuffer worker host tests");
+    fb_tests_step.dependOn(&run_fb_tests.step);
+
     const host_blur_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/blur.zig"),
         .target = b.graph.host,
