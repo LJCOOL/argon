@@ -124,6 +124,35 @@ fn layoutTitle(
     return line_count;
 }
 
+/// Renders one placeholder card into an unrotated card-local ARGB buffer.
+pub fn renderCard(pixels: []u32, display_name: []const u8, style: Style) void {
+    const expected_len = @as(usize, CARD_WIDTH) * CARD_HEIGHT;
+    if (pixels.len < expected_len) return;
+
+    var y: u32 = 0;
+    while (y < CARD_HEIGHT) : (y += 1) {
+        var x: u32 = 0;
+        while (x < CARD_WIDTH) : (x += 1) {
+            const border = x < BORDER or y < BORDER or x >= CARD_WIDTH - BORDER or y >= CARD_HEIGHT - BORDER;
+            pixels[@as(usize, y) * CARD_WIDTH + x] = if (border) style.accent else style.background;
+        }
+    }
+
+    const font = atlas.getAtlas(.bold, 28.0);
+    var lines: [MAX_LINES][]const u8 = undefined;
+    var line_buffers: [MAX_LINES][MAX_LINE_BYTES]u8 = undefined;
+    const line_count = layoutTitle(display_name, font, &lines, &line_buffers);
+    if (line_count == 0) return;
+
+    const total_height = @as(f32, @floatFromInt(line_count)) * LINE_HEIGHT;
+    const first_y = (@as(f32, @floatFromInt(CARD_HEIGHT)) - total_height) / 2.0 + 25.0;
+    for (lines[0..line_count], 0..) |line, index| {
+        const text_width = atlas.measureText(font, line);
+        const text_x = (@as(f32, @floatFromInt(CARD_WIDTH)) - text_width) / 2.0;
+        atlas.drawTextUpright(font, pixels, CARD_WIDTH, line, text_x, first_y + @as(f32, @floatFromInt(index)) * LINE_HEIGHT, style.foreground);
+    }
+}
+
 /// Renders a bounded placeholder card directly into rotated launcher pixels.
 pub fn render(
     pixels: []u32,
@@ -136,33 +165,21 @@ pub fn render(
 ) void {
     if (screen_width == 0 or screen_height == 0) return;
 
+    var card_pixels: [CARD_WIDTH * CARD_HEIGHT]u32 = undefined;
+    renderCard(&card_pixels, display_name, style);
+
     const card_origin = atlas.sourceRectOrigin(atlas.pixelTarget(), screen_width, screen_height, logical_x, logical_y, CARD_WIDTH, CARD_HEIGHT);
-    const card_x = @as(i64, card_origin.x);
-    const card_y = @as(i64, card_origin.y);
     var y: u32 = 0;
     while (y < CARD_HEIGHT) : (y += 1) {
         var x: u32 = 0;
         while (x < CARD_WIDTH) : (x += 1) {
-            const px = card_x + x;
-            const py = card_y + y;
+            const physical_x = if (atlas.pixelTarget() == .software) CARD_WIDTH - 1 - x else x;
+            const physical_y = if (atlas.pixelTarget() == .software) CARD_HEIGHT - 1 - y else y;
+            const px = @as(i64, card_origin.x) + physical_x;
+            const py = @as(i64, card_origin.y) + physical_y;
             if (px < 0 or py < 0 or px >= screen_width or py >= screen_height) continue;
-            const border = x < BORDER or y < BORDER or x >= CARD_WIDTH - BORDER or y >= CARD_HEIGHT - BORDER;
-            pixels[@as(usize, @intCast(py)) * screen_width + @as(usize, @intCast(px))] = if (border) style.accent else style.background;
+            pixels[@as(usize, @intCast(py)) * screen_width + @as(usize, @intCast(px))] = card_pixels[@as(usize, y) * CARD_WIDTH + x];
         }
-    }
-
-    const font = atlas.getAtlas(.bold, 28.0);
-    var lines: [MAX_LINES][]const u8 = undefined;
-    var line_buffers: [MAX_LINES][MAX_LINE_BYTES]u8 = undefined;
-    const line_count = layoutTitle(display_name, font, &lines, &line_buffers);
-    if (line_count == 0) return;
-
-    const total_height = @as(f32, @floatFromInt(line_count)) * LINE_HEIGHT;
-    const first_y = @as(f32, @floatFromInt(logical_y)) + (@as(f32, @floatFromInt(CARD_HEIGHT)) - total_height) / 2.0 + 25.0;
-    for (lines[0..line_count], 0..) |line, index| {
-        const text_width = atlas.measureText(font, line);
-        const text_x = @as(f32, @floatFromInt(logical_x)) + (@as(f32, @floatFromInt(CARD_WIDTH)) - text_width) / 2.0;
-        atlas.drawText(font, pixels, screen_width, line, text_x, first_y + @as(f32, @floatFromInt(index)) * LINE_HEIGHT, style.foreground);
     }
 }
 
@@ -183,6 +200,27 @@ test "placeholder maps logical card bounds through device rotation" {
     try std.testing.expectEqual(@as(u32, 0xff112233), pixels[185 * width + 507]);
     try std.testing.expectEqual(@as(u32, 0), pixels[179 * width + 502]);
     try std.testing.expectEqual(@as(u32, 0), pixels[180 * width + 501]);
+}
+
+test "placeholder card renders local border background and title" {
+    const pixels = try std.testing.allocator.alloc(u32, CARD_WIDTH * CARD_HEIGHT);
+    defer std.testing.allocator.free(pixels);
+    @memset(pixels, 0);
+
+    renderCard(pixels, "Game", .{
+        .background = 0xff112233,
+        .foreground = 0xffddeeff,
+        .accent = 0xff445566,
+    });
+
+    try std.testing.expectEqual(@as(u32, 0xff445566), pixels[0]);
+    try std.testing.expectEqual(@as(u32, 0xff112233), pixels[4 * CARD_WIDTH + 4]);
+
+    var title_pixels: usize = 0;
+    for (pixels) |pixel| {
+        if (pixel == 0xffddeeff) title_pixels += 1;
+    }
+    try std.testing.expect(title_pixels > 20);
 }
 
 test "placeholder draws centered title and wraps long names" {

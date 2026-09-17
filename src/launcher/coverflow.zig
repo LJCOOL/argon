@@ -1,5 +1,6 @@
 //! Defines coverflow geometry and card rendering.
 
+const std = @import("std");
 const z2d = @import("z2d");
 const art_mod = @import("art");
 const art_placeholder = @import("art_placeholder");
@@ -67,6 +68,301 @@ pub const SS_BELOW_Y: i32 = SS_SEL_Y + @as(i32, @intCast(SS_CARD_H)) + SS_GAP;
 
 /// Gives save-browser card movement distance.
 pub const SS_CARD_STEP: i32 = SS_BELOW_Y - SS_SEL_Y;
+
+const H_SEL_X: f32 = 256.0;
+const H_SEL_Y: f32 = 82.0;
+const H_SIDE_STEP: f32 = 188.0;
+const H_SIDE_SCALE: f32 = 0.78;
+const H_SIDE_ANGLE_DEG: f32 = 58.0;
+
+const Point = struct {
+    x: f32,
+    y: f32,
+};
+
+const Bounds = struct {
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
+};
+
+const Quad = [4]Point;
+
+const HorizontalPlacement = struct {
+    quad: Quad,
+    bounds: Bounds,
+    width: f32,
+    height: f32,
+    scale: f32,
+    side_angle_deg: f32,
+};
+
+fn lerp(a: f32, b: f32, amount: f32) f32 {
+    return a + (b - a) * amount;
+}
+
+fn lerpPoint(a: Point, b: Point, amount: f32) Point {
+    return .{
+        .x = lerp(a.x, b.x, amount),
+        .y = lerp(a.y, b.y, amount),
+    };
+}
+
+fn quadBounds(quad: Quad) Bounds {
+    var bounds = Bounds{
+        .min_x = quad[0].x,
+        .min_y = quad[0].y,
+        .max_x = quad[0].x,
+        .max_y = quad[0].y,
+    };
+    for (quad[1..]) |point| {
+        bounds.min_x = @min(bounds.min_x, point.x);
+        bounds.min_y = @min(bounds.min_y, point.y);
+        bounds.max_x = @max(bounds.max_x, point.x);
+        bounds.max_y = @max(bounds.max_y, point.y);
+    }
+    return bounds;
+}
+
+fn horizontalPlacement(relative: f32) HorizontalPlacement {
+    const clamped_relative = @max(-1.0, @min(1.0, relative));
+    const side_factor = @abs(clamped_relative);
+    const center_quad: Quad = .{
+        .{ .x = H_SEL_X, .y = H_SEL_Y },
+        .{ .x = H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)), .y = H_SEL_Y },
+        .{ .x = H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)), .y = H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) },
+        .{ .x = H_SEL_X, .y = H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) },
+    };
+
+    const side_width = @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) * H_SIDE_SCALE;
+    const side_height = @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) * H_SIDE_SCALE;
+    const side_top = H_SEL_Y + (@as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - side_height) / 2.0;
+    const side_bottom = side_top + side_height;
+    const side_inner_x = H_SEL_X + H_SIDE_STEP;
+    const angle_radians = H_SIDE_ANGLE_DEG * std.math.pi / 180.0;
+    const side_outer_bottom_x = side_inner_x + side_width * @cos(angle_radians);
+    const right_quad: Quad = .{
+        .{ .x = side_inner_x, .y = side_top },
+        .{ .x = side_inner_x + side_width, .y = side_top },
+        .{ .x = side_outer_bottom_x, .y = side_bottom },
+        .{ .x = side_inner_x, .y = side_bottom },
+    };
+    const left_quad: Quad = .{
+        .{ .x = 752.0 - right_quad[1].x, .y = right_quad[1].y },
+        .{ .x = 752.0 - right_quad[0].x, .y = right_quad[0].y },
+        .{ .x = 752.0 - right_quad[3].x, .y = right_quad[3].y },
+        .{ .x = 752.0 - right_quad[2].x, .y = right_quad[2].y },
+    };
+
+    const endpoint = if (clamped_relative < 0.0) left_quad else right_quad;
+    const quad: Quad = .{
+        lerpPoint(center_quad[0], endpoint[0], side_factor),
+        lerpPoint(center_quad[1], endpoint[1], side_factor),
+        lerpPoint(center_quad[2], endpoint[2], side_factor),
+        lerpPoint(center_quad[3], endpoint[3], side_factor),
+    };
+    return .{
+        .quad = quad,
+        .bounds = quadBounds(quad),
+        .width = lerp(@as(f32, @floatFromInt(art_mod.CARD_SEL_W)), side_width, side_factor),
+        .height = lerp(@as(f32, @floatFromInt(art_mod.CARD_SEL_H)), side_height, side_factor),
+        .scale = lerp(1.0, H_SIDE_SCALE, side_factor),
+        .side_angle_deg = H_SIDE_ANGLE_DEG * side_factor,
+    };
+}
+
+fn horizontalDrawOrder(relative: [3]f32) [3]usize {
+    var order = [_]usize{ 0, 1, 2 };
+    var i: usize = 1;
+    while (i < order.len) : (i += 1) {
+        const candidate = order[i];
+        var j = i;
+        while (j > 0 and @abs(relative[order[j - 1]]) < @abs(relative[candidate])) : (j -= 1) {
+            order[j] = order[j - 1];
+        }
+        order[j] = candidate;
+    }
+    return order;
+}
+
+fn inverseBilinear(quad: Quad, point: Point) ?Point {
+    const origin = quad[0];
+    const along_u = Point{ .x = quad[1].x - origin.x, .y = quad[1].y - origin.y };
+    const along_v = Point{ .x = quad[3].x - origin.x, .y = quad[3].y - origin.y };
+    const cross_term = Point{
+        .x = origin.x - quad[1].x - quad[3].x + quad[2].x,
+        .y = origin.y - quad[1].y - quad[3].y + quad[2].y,
+    };
+
+    var uv = Point{ .x = 0.5, .y = 0.5 };
+    for (0..8) |_| {
+        const mapped = Point{
+            .x = origin.x + along_u.x * uv.x + along_v.x * uv.y + cross_term.x * uv.x * uv.y,
+            .y = origin.y + along_u.y * uv.x + along_v.y * uv.y + cross_term.y * uv.x * uv.y,
+        };
+        const mapping_error = Point{ .x = mapped.x - point.x, .y = mapped.y - point.y };
+        const derivative_u = Point{
+            .x = along_u.x + cross_term.x * uv.y,
+            .y = along_u.y + cross_term.y * uv.y,
+        };
+        const derivative_v = Point{
+            .x = along_v.x + cross_term.x * uv.x,
+            .y = along_v.y + cross_term.y * uv.x,
+        };
+        const determinant = derivative_u.x * derivative_v.y - derivative_u.y * derivative_v.x;
+        if (@abs(determinant) < 0.0001) return null;
+
+        const delta_u = (mapping_error.x * derivative_v.y - mapping_error.y * derivative_v.x) / determinant;
+        const delta_v = (derivative_u.x * mapping_error.y - derivative_u.y * mapping_error.x) / determinant;
+        uv.x -= delta_u;
+        uv.y -= delta_v;
+    }
+    return uv;
+}
+
+fn drawProjectedCard(
+    dst_sfc: *z2d.Surface,
+    source: []const u8,
+    placement: HorizontalPlacement,
+) void {
+    const card_w = art_mod.CARD_SEL_W;
+    const card_h = art_mod.CARD_SEL_H;
+    const expected_byte_len = @as(usize, card_w) * @as(usize, card_h) * 4;
+    if (source.len != expected_byte_len) return;
+
+    const source_pixels = @as([*]const z2d.pixel.ARGB, @ptrCast(@alignCast(source.ptr)))[0 .. source.len / @sizeOf(z2d.pixel.ARGB)];
+    const dst_buf = dst_sfc.image_surface_argb.buf;
+    const min_x_f = @max(0.0, @floor(placement.bounds.min_x));
+    const min_y_f = @max(0.0, @floor(placement.bounds.min_y));
+    const max_x_f = @min(@as(f32, @floatFromInt(SCREEN_W - 1)), @ceil(placement.bounds.max_x));
+    const max_y_f = @min(@as(f32, @floatFromInt(SCREEN_H - 1)), @ceil(placement.bounds.max_y));
+    if (min_x_f > max_x_f or min_y_f > max_y_f) return;
+
+    const min_x: i32 = @intFromFloat(min_x_f);
+    const min_y: i32 = @intFromFloat(min_y_f);
+    const max_x: i32 = @intFromFloat(max_x_f);
+    const max_y: i32 = @intFromFloat(max_y_f);
+    var logical_y = min_y;
+    while (logical_y <= max_y) : (logical_y += 1) {
+        var logical_x = min_x;
+        while (logical_x <= max_x) : (logical_x += 1) {
+            const uv = inverseBilinear(placement.quad, .{
+                .x = @as(f32, @floatFromInt(logical_x)) + 0.5,
+                .y = @as(f32, @floatFromInt(logical_y)) + 0.5,
+            }) orelse {
+                continue;
+            };
+            if (uv.x < 0.0 or uv.x > 1.0 or uv.y < 0.0 or uv.y > 1.0) continue;
+
+            var source_x: u32 = @intFromFloat(@round(uv.x * @as(f32, @floatFromInt(card_w - 1))));
+            var source_y: u32 = @intFromFloat(@round(uv.y * @as(f32, @floatFromInt(card_h - 1))));
+            if (atlas.pixelTarget() == .hardware) {
+                source_x = card_w - 1 - source_x;
+                source_y = card_h - 1 - source_y;
+            }
+            const src = source_pixels[@as(usize, source_y) * card_w + source_x];
+            if (src.a == 0) continue;
+
+            const destination = atlas.sourcePixelPosition(atlas.pixelTarget(), SCREEN_W, SCREEN_H, logical_x, logical_y);
+            if (destination.x < 0 or destination.y < 0 or destination.x >= @as(i32, @intCast(SCREEN_W)) or destination.y >= @as(i32, @intCast(SCREEN_H))) continue;
+            const dst_index = @as(usize, @intCast(destination.y)) * SCREEN_W + @as(usize, @intCast(destination.x));
+            if (dst_index >= dst_buf.len) continue;
+            if (src.a == 0xff) {
+                dst_buf[dst_index] = src;
+            } else {
+                dst_sfc.compositeStride(destination.x, destination.y, 1, src.asPixel(), .src_over, 255);
+            }
+        }
+    }
+}
+
+test "horizontal center placement is centered and full size" {
+    const placement = horizontalPlacement(0.0);
+    try std.testing.expectEqual(@as(f32, 256.0), placement.quad[0].x);
+    try std.testing.expectEqual(@as(f32, 82.0), placement.quad[0].y);
+    try std.testing.expectEqual(@as(f32, 240.0), placement.width);
+    try std.testing.expectEqual(@as(f32, 360.0), placement.height);
+}
+
+test "horizontal side placements are mirrored and clipped to the screen" {
+    const left = horizontalPlacement(-1.0);
+    const right = horizontalPlacement(1.0);
+    try std.testing.expectApproxEqAbs(left.quad[0].x, 752.0 - right.quad[1].x, 0.01);
+    try std.testing.expect(left.bounds.min_x >= 0.0);
+    try std.testing.expect(right.bounds.max_x <= 752.0);
+}
+
+test "horizontal placement interpolates at half-step" {
+    const half = horizontalPlacement(0.5);
+    try std.testing.expect(half.scale < 1.0);
+    try std.testing.expect(half.scale > H_SIDE_SCALE);
+    try std.testing.expect(half.quad[0].x > H_SEL_X);
+}
+
+test "horizontal draw order puts distant cards behind near cards" {
+    const order = horizontalDrawOrder(.{ -1.0, 0.0, 1.0 });
+    try std.testing.expectEqual(@as(usize, 0), order[0]);
+    try std.testing.expectEqual(@as(usize, 2), order[1]);
+    try std.testing.expectEqual(@as(usize, 1), order[2]);
+}
+
+test "projected card samples source pixels through logical coordinates" {
+    const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
+    const source = try std.testing.allocator.alloc(u8, source_len);
+    defer std.testing.allocator.free(source);
+    @memset(source, 0);
+
+    const source_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, source);
+    source_pixels[(@as(usize, art_mod.CARD_SEL_H) / 2) * art_mod.CARD_SEL_W + art_mod.CARD_SEL_W / 2] = .{ .r = 0xff, .a = 0xff };
+
+    const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
+    defer std.testing.allocator.free(destination);
+    @memset(destination, .{});
+    var surface: z2d.Surface = .{ .image_surface_argb = .{
+        .buf = destination,
+        .width = SCREEN_W,
+        .height = SCREEN_H,
+    } };
+
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    atlas.setPixelTarget(.software);
+    drawProjectedCard(&surface, source, horizontalPlacement(0.0));
+
+    const physical = atlas.sourcePixelPosition(.software, SCREEN_W, SCREEN_H, 376, 262);
+    const pixel = destination[@as(usize, @intCast(physical.y)) * SCREEN_W + @as(usize, @intCast(physical.x))];
+    try std.testing.expectEqual(@as(u8, 0xff), pixel.r);
+}
+
+test "projected card reverses software-rotated source for hardware targets" {
+    const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
+    const source = try std.testing.allocator.alloc(u8, source_len);
+    defer std.testing.allocator.free(source);
+    @memset(source, 0);
+    const source_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, source);
+    source_pixels[0] = .{ .r = 0xff, .a = 0xff };
+    source_pixels[source_pixels.len - 1] = .{ .b = 0xff, .a = 0xff };
+
+    const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
+    defer std.testing.allocator.free(destination);
+    @memset(destination, .{});
+    var surface: z2d.Surface = .{ .image_surface_argb = .{
+        .buf = destination,
+        .width = SCREEN_W,
+        .height = SCREEN_H,
+    } };
+
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    atlas.setPixelTarget(.hardware);
+    drawProjectedCard(&surface, source[0 .. source.len - 1], horizontalPlacement(0.0));
+    try std.testing.expectEqual(@as(u8, 0), destination[82 * SCREEN_W + 256].b);
+
+    drawProjectedCard(&surface, source, horizontalPlacement(0.0));
+    const pixel = destination[82 * SCREEN_W + 256];
+    try std.testing.expectEqual(@as(u8, 0xff), pixel.b);
+}
 
 fn blitCard(
     dst_sfc: *z2d.Surface,
