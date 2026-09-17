@@ -135,7 +135,7 @@ fn quadBounds(quad: Quad) Bounds {
     return bounds;
 }
 
-fn horizontalPlacement(relative: f32) HorizontalPlacement {
+fn horizontalPlacement(relative: f32, offset_x: f32) HorizontalPlacement {
     const clamped_relative = @max(-1.0, @min(1.0, relative));
     const side_factor = @abs(clamped_relative);
     const center_quad: Quad = .{
@@ -166,12 +166,13 @@ fn horizontalPlacement(relative: f32) HorizontalPlacement {
     };
 
     const endpoint = if (clamped_relative < 0.0) left_quad else right_quad;
-    const quad: Quad = .{
+    var quad: Quad = .{
         lerpPoint(center_quad[0], endpoint[0], side_factor),
         lerpPoint(center_quad[1], endpoint[1], side_factor),
         lerpPoint(center_quad[2], endpoint[2], side_factor),
         lerpPoint(center_quad[3], endpoint[3], side_factor),
     };
+    for (&quad) |*point| point.x += offset_x;
     return .{
         .quad = quad,
         .bounds = quadBounds(quad),
@@ -268,9 +269,13 @@ fn drawProjectedCard(
 
             var source_x: u32 = @intFromFloat(@round(uv.x * @as(f32, @floatFromInt(card_w - 1))));
             var source_y: u32 = @intFromFloat(@round(uv.y * @as(f32, @floatFromInt(card_h - 1))));
+            // The cache scaler reverses both axes. sourcePixelPosition maps the
+            // logical destination into either target buffer, so cached art
+            // needs the same source correction for both targets. Card-local
+            // placeholder pixels already use logical card order.
             const reverse_source = switch (source_orientation) {
-                .software_rotated => atlas.pixelTarget() == .hardware,
-                .card_local => atlas.pixelTarget() == .software,
+                .software_rotated => true,
+                .card_local => false,
             };
             if (reverse_source) {
                 source_x = card_w - 1 - source_x;
@@ -292,8 +297,18 @@ fn drawProjectedCard(
     }
 }
 
+fn logicalProjectedPixel(
+    destination: []const z2d.pixel.ARGB,
+    target: atlas.PixelTarget,
+    logical_x: i32,
+    logical_y: i32,
+) z2d.pixel.ARGB {
+    const physical = atlas.sourcePixelPosition(target, SCREEN_W, SCREEN_H, logical_x, logical_y);
+    return destination[@as(usize, @intCast(physical.y)) * SCREEN_W + @as(usize, @intCast(physical.x))];
+}
+
 test "horizontal center placement is centered and full size" {
-    const placement = horizontalPlacement(0.0);
+    const placement = horizontalPlacement(0.0, 0.0);
     try std.testing.expectEqual(@as(f32, 256.0), placement.quad[0].x);
     try std.testing.expectEqual(@as(f32, 82.0), placement.quad[0].y);
     try std.testing.expectEqual(@as(f32, 240.0), placement.width);
@@ -301,15 +316,15 @@ test "horizontal center placement is centered and full size" {
 }
 
 test "horizontal side placements are mirrored and clipped to the screen" {
-    const left = horizontalPlacement(-1.0);
-    const right = horizontalPlacement(1.0);
+    const left = horizontalPlacement(-1.0, 0.0);
+    const right = horizontalPlacement(1.0, 0.0);
     try std.testing.expectApproxEqAbs(left.quad[0].x, 752.0 - right.quad[1].x, 0.01);
     try std.testing.expect(left.bounds.min_x >= 0.0);
     try std.testing.expect(right.bounds.max_x <= 752.0);
 }
 
 test "horizontal placement interpolates at half-step" {
-    const half = horizontalPlacement(0.5);
+    const half = horizontalPlacement(0.5, 0.0);
     try std.testing.expect(half.scale < 1.0);
     try std.testing.expect(half.scale > H_SIDE_SCALE);
     try std.testing.expect(half.quad[0].x > H_SEL_X);
@@ -329,7 +344,7 @@ test "projected card samples source pixels through logical coordinates" {
     @memset(source, 0);
 
     const source_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, source);
-    source_pixels[(@as(usize, art_mod.CARD_SEL_H) / 2) * art_mod.CARD_SEL_W + art_mod.CARD_SEL_W / 2] = .{ .b = 0, .g = 0, .r = 0xff, .a = 0xff };
+    source_pixels[(@as(usize, art_mod.CARD_SEL_H) / 2 - 1) * art_mod.CARD_SEL_W + art_mod.CARD_SEL_W / 2 - 1] = .{ .b = 0, .g = 0, .r = 0xff, .a = 0xff };
 
     const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
     defer std.testing.allocator.free(destination);
@@ -343,7 +358,7 @@ test "projected card samples source pixels through logical coordinates" {
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
     atlas.setPixelTarget(.software);
-    drawProjectedCard(&surface, source, horizontalPlacement(0.0), .software_rotated);
+    drawProjectedCard(&surface, source, horizontalPlacement(0.0, 0.0), .software_rotated);
 
     const physical = atlas.sourcePixelPosition(.software, SCREEN_W, SCREEN_H, 376, 262);
     const pixel = destination[@as(usize, @intCast(physical.y)) * SCREEN_W + @as(usize, @intCast(physical.x))];
@@ -371,15 +386,116 @@ test "projected card reverses software-rotated source for hardware targets" {
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
     atlas.setPixelTarget(.hardware);
-    drawProjectedCard(&surface, source[0 .. source.len - 1], horizontalPlacement(0.0), .software_rotated);
+    drawProjectedCard(&surface, source[0 .. source.len - 1], horizontalPlacement(0.0, 0.0), .software_rotated);
     try std.testing.expectEqual(@as(u8, 0), destination[82 * SCREEN_W + 256].b);
 
-    drawProjectedCard(&surface, source, horizontalPlacement(0.0), .software_rotated);
+    drawProjectedCard(&surface, source, horizontalPlacement(0.0, 0.0), .software_rotated);
     const pixel = destination[82 * SCREEN_W + 256];
     try std.testing.expectEqual(@as(u8, 0xff), pixel.b);
 }
 
-test "hardware projected card preserves card-local placeholder orientation" {
+test "projected cached and placeholder sources preserve asymmetric orientation on both targets" {
+    const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
+    const source = try std.testing.allocator.alloc(u8, source_len);
+    defer std.testing.allocator.free(source);
+    const source_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, source);
+    const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
+    defer std.testing.allocator.free(destination);
+    var surface: z2d.Surface = .{ .image_surface_argb = .{
+        .buf = destination,
+        .width = SCREEN_W,
+        .height = SCREEN_H,
+    } };
+
+    const logical_corners = [_]z2d.pixel.ARGB{
+        .{ .b = 0x11, .g = 0x22, .r = 0xe1, .a = 0xff },
+        .{ .b = 0x33, .g = 0x44, .r = 0xe2, .a = 0xff },
+        .{ .b = 0x55, .g = 0x66, .r = 0xe3, .a = 0xff },
+        .{ .b = 0x77, .g = 0x88, .r = 0xe4, .a = 0xff },
+    };
+    const logical_positions = [_][2]i32{
+        .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y) },
+        .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y) },
+        .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
+        .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
+    };
+
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    for ([_]ProjectedSourceOrientation{ .software_rotated, .card_local }) |source_orientation| {
+        @memset(source_pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+        if (source_orientation == .software_rotated) {
+            source_pixels[0] = logical_corners[3];
+            source_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[2];
+            source_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[1];
+            source_pixels[source_pixels.len - 1] = logical_corners[0];
+        } else {
+            source_pixels[0] = logical_corners[0];
+            source_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[1];
+            source_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[2];
+            source_pixels[source_pixels.len - 1] = logical_corners[3];
+        }
+
+        for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
+            @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+            atlas.setPixelTarget(target);
+            drawProjectedCard(&surface, source, horizontalPlacement(0.0, 0.0), source_orientation);
+            for (logical_corners, logical_positions) |expected, position| {
+                const actual = logicalProjectedPixel(
+                    destination,
+                    target,
+                    position[0],
+                    position[1],
+                );
+                try std.testing.expectEqual(expected, actual);
+            }
+        }
+    }
+}
+
+test "center blit keeps cached artwork orientation on both targets" {
+    const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
+    const source = try std.testing.allocator.alloc(u8, source_len);
+    defer std.testing.allocator.free(source);
+    const source_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, source);
+    @memset(source_pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    const logical_corners = [_]z2d.pixel.ARGB{
+        .{ .b = 0x11, .g = 0x22, .r = 0xd1, .a = 0xff },
+        .{ .b = 0x33, .g = 0x44, .r = 0xd2, .a = 0xff },
+        .{ .b = 0x55, .g = 0x66, .r = 0xd3, .a = 0xff },
+        .{ .b = 0x77, .g = 0x88, .r = 0xd4, .a = 0xff },
+    };
+    const logical_positions = [_][2]i32{
+        .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y) },
+        .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y) },
+        .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
+        .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
+    };
+    source_pixels[0] = logical_corners[3];
+    source_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[2];
+    source_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[1];
+    source_pixels[source_pixels.len - 1] = logical_corners[0];
+
+    const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
+    defer std.testing.allocator.free(destination);
+    var surface: z2d.Surface = .{ .image_surface_argb = .{
+        .buf = destination,
+        .width = SCREEN_W,
+        .height = SCREEN_H,
+    } };
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
+        @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+        atlas.setPixelTarget(target);
+        blitCard(&surface, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, true, @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y));
+        for (logical_corners, logical_positions) |expected, position| {
+            try std.testing.expectEqual(expected, logicalProjectedPixel(destination, target, position[0], position[1]));
+        }
+    }
+}
+
+test "projected card-local placeholder preserves orientation on both targets" {
     const style = art_placeholder.Style{
         .background = 0xff112233,
         .foreground = 0xffffffff,
@@ -387,26 +503,11 @@ test "hardware projected card preserves card-local placeholder orientation" {
     };
     var card_pixels: [art_mod.CARD_SEL_W * art_mod.CARD_SEL_H]u32 = undefined;
     art_placeholder.renderCard(&card_pixels, "A", style);
-
-    var marker_x: u32 = 0;
-    var marker_y: u32 = 0;
-    var found_marker = false;
-    for (0..art_mod.CARD_SEL_H) |y| {
-        for (0..art_mod.CARD_SEL_W) |x| {
-            const mirrored_x = art_mod.CARD_SEL_W - 1 - @as(u32, @intCast(x));
-            const mirrored_y = art_mod.CARD_SEL_H - 1 - @as(u32, @intCast(y));
-            const pixel = card_pixels[y * art_mod.CARD_SEL_W + x];
-            const mirrored_pixel = card_pixels[@as(usize, mirrored_y) * art_mod.CARD_SEL_W + mirrored_x];
-            if (pixel == style.foreground and mirrored_pixel != style.foreground) {
-                marker_x = @intCast(x);
-                marker_y = @intCast(y);
-                found_marker = true;
-                break;
-            }
-        }
-        if (found_marker) break;
-    }
-    try std.testing.expect(found_marker);
+    const logical_corners = [_]u32{ 0xffe10011, 0xffe20033, 0xffe30055, 0xffe40077 };
+    card_pixels[0] = logical_corners[0];
+    card_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[1];
+    card_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[2];
+    card_pixels[card_pixels.len - 1] = logical_corners[3];
 
     const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
     defer std.testing.allocator.free(destination);
@@ -419,11 +520,20 @@ test "hardware projected card preserves card-local placeholder orientation" {
 
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.hardware);
-    drawProjectedCard(&surface, std.mem.sliceAsBytes(card_pixels[0..]), horizontalPlacement(0.0), .card_local);
-
-    const destination_pixel = destination[(@as(usize, @intFromFloat(H_SEL_Y)) + marker_y) * SCREEN_W + @as(usize, @intFromFloat(H_SEL_X)) + marker_x];
-    try std.testing.expectEqual(style.foreground, @as(u32, @bitCast(destination_pixel)));
+    const logical_positions = [_][2]i32{
+        .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y) },
+        .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y) },
+        .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
+        .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
+    };
+    for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
+        @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+        atlas.setPixelTarget(target);
+        drawProjectedCard(&surface, std.mem.sliceAsBytes(card_pixels[0..]), horizontalPlacement(0.0, 0.0), .card_local);
+        for (logical_corners, logical_positions) |expected, position| {
+            try std.testing.expectEqual(expected, @as(u32, @bitCast(logicalProjectedPixel(destination, target, position[0], position[1]))));
+        }
+    }
 }
 
 fn blitCard(
@@ -479,11 +589,12 @@ fn renderHorizontalCard(
     rom: anytype,
     rom_index: usize,
     relative: f32,
+    transition_x: f32,
     art_cache: ?*const art_mod.ArtCache,
     placeholder_style: art_placeholder.Style,
     allow_placeholders: bool,
 ) void {
-    const placement = horizontalPlacement(relative);
+    const placement = horizontalPlacement(relative, transition_x);
     const expected_byte_len = @as(usize, art_mod.CARD_SEL_W) * @as(usize, art_mod.CARD_SEL_H) * 4;
 
     if (art_cache) |cache| {
@@ -507,7 +618,9 @@ fn renderHorizontalCard(
         }
     }
 
-    if (!allow_placeholders) return;
+    var confirmed_missing = false;
+    if (art_cache) |cache| confirmed_missing = cache.hasEntry(rom_index, rom.file_path);
+    if (!allow_placeholders and !confirmed_missing) return;
 
     var placeholder_pixels: [art_mod.CARD_SEL_W * art_mod.CARD_SEL_H]u32 = undefined;
     art_placeholder.renderCard(&placeholder_pixels, rom.display_name, placeholder_style);
@@ -525,10 +638,12 @@ pub fn renderHorizontalCoverflow(
     art_cache: ?*const art_mod.ArtCache,
     placeholder_style: art_placeholder.Style,
     allow_placeholders: bool,
+    transition_x: f64,
 ) void {
     if (roms.len == 0) return;
     _ = pixels;
     _ = screen_width;
+    const horizontal_offset: f32 = @floatCast(transition_x);
     const sel = @min(selected, roms.len - 1);
 
     var cards: [3]HorizontalCard = undefined;
@@ -566,6 +681,7 @@ pub fn renderHorizontalCoverflow(
             roms[card.rom_index],
             card.rom_index,
             card.relative,
+            horizontal_offset,
             art_cache,
             placeholder_style,
             allow_placeholders,

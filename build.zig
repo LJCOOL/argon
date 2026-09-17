@@ -1649,6 +1649,12 @@ pub fn build(b: *std.Build) void {
             .{ .name = "z2d", .module = host_z2d_mod },
         },
     });
+    const coverflow_tests = b.addTest(.{ .root_module = host_coverflow_mod });
+    const run_coverflow_tests = b.addRunArtifact(coverflow_tests);
+    run_coverflow_tests.step.name = "run coverflow_tests";
+    const coverflow_tests_step = b.step("coverflow-tests", "Run launcher coverflow host tests");
+    coverflow_tests_step.dependOn(&run_coverflow_tests.step);
+    test_step.dependOn(&run_coverflow_tests.step);
     const host_dar_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/dar.zig"),
         .target = b.graph.host,
@@ -2064,6 +2070,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_save_renderer_tests.step);
     test_step.dependOn(&run_button_layout_renderer_tests.step);
     const run_renderer_tests_tls = b.step("run-renderer_tests", "Run launcher renderer host tests");
+    run_renderer_tests_tls.dependOn(&run_coverflow_tests.step);
     run_renderer_tests_tls.dependOn(&run_rom_renderer_tests.step);
     run_renderer_tests_tls.dependOn(&run_save_renderer_tests.step);
     run_renderer_tests_tls.dependOn(&run_button_layout_renderer_tests.step);

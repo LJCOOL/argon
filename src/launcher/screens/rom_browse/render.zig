@@ -31,14 +31,15 @@ const HORIZONTAL_TITLE_Y: f32 = 450.0;
 const HORIZONTAL_POSITION_Y: f32 = 480.0;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
-fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState) void {
+fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, transition_x: f64) void {
     const f = &frame_mod.frame;
     const selected = @min(state.selected, state.roms.len - 1);
     const title_atlas = atlas.getAtlas(.bold, 32.0);
     const title_width = @as(f64, atlas.measureText(title_atlas, state.roms[selected].display_name));
-    const title_viewport = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * HORIZONTAL_TEXT_MARGIN;
+    const screen_width = @as(f64, @floatFromInt(f.screen_width));
+    const title_viewport = screen_width - 2.0 * HORIZONTAL_TEXT_MARGIN;
     const title_offset = marquee.computeMarqueeOffset(title_width, title_viewport, ctx.marquee_start_ns, screen_mod.getMonotonicNs());
-    const title_x = (@as(f64, @floatFromInt(f.screen_width)) - title_width) / 2.0 - title_offset;
+    const title_x = (screen_width - title_width) / 2.0 + transition_x - title_offset;
     atlas.drawTextClipped(
         title_atlas,
         f.pixels,
@@ -47,8 +48,8 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState) void 
         @floatCast(title_x),
         HORIZONTAL_TITLE_Y + 12.0,
         ctx.theme.foreground,
-        0.0,
-        @floatFromInt(f.screen_width),
+        @floatCast(transition_x),
+        @floatCast(screen_width + transition_x),
     );
 
     var position_buf: [32]u8 = undefined;
@@ -60,11 +61,11 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState) void 
         f.pixels,
         f.screen_width,
         position_text,
-        @floatCast((@as(f64, @floatFromInt(f.screen_width)) - position_width) / 2.0),
+        @floatCast((screen_width - position_width) / 2.0 + transition_x),
         HORIZONTAL_POSITION_Y + 10.0,
         ctx.theme.foreground,
-        0.0,
-        @floatFromInt(f.screen_width),
+        @floatCast(transition_x),
+        @floatCast(screen_width + transition_x),
     );
 }
 
@@ -396,6 +397,188 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     try std.testing.expect(left_pixels > 0);
     try std.testing.expect(right_pixels > 0);
     try std.testing.expectEqual(@as(usize, 0), selected_row_pixels);
+}
+
+test "rom browser horizontal coverflow keeps confirmed placeholders with a stale snapshot" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+
+    var roms = [_]browse.RomEntry{.{
+        .display_name = @constCast("Missing Cover"),
+        .file_path = @constCast("/roms/missing.gb"),
+        .system = undefined,
+        .is_bundle = false,
+    }};
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .horizontal_coverflow,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 0,
+            .scroll = 0,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+
+    var cache = art_mod.ArtCache.init(allocator);
+    defer cache.deinit();
+    frame_mod.frame = undefined;
+    frame_mod.frame.transition = .{};
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.art_snap = &cache;
+    frame_mod.frame.art_snap_valid = true;
+    frame_mod.frame.fast_mode = false;
+    frame_mod.frame.art_settle_grace = false;
+    frame_mod.frame.art_identity = .{ .request_id = 2, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
+    frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 3 };
+
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    atlas.setPixelTarget(.software);
+
+    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
+    try render(&ctx, &ctx.screen.rom_browse);
+    var border_pixels: usize = 0;
+    for (82..442) |y| {
+        for (256..496) |x| {
+            if (std.meta.eql(logicalPixel(&surface, x, y), ui.argbFromU32(ctx.theme.accent))) border_pixels += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 0), border_pixels);
+
+    const path = roms[0].file_path;
+    cache.entries[0] = .{
+        .rom_index = 0,
+        .pixels = null,
+        .width = 0,
+        .height = 0,
+        .loaded = true,
+        .path = std.mem.zeroes([512:0]u8),
+        .path_valid = true,
+    };
+    @memcpy(cache.entries[0].path[0..path.len], path);
+
+    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
+    try render(&ctx, &ctx.screen.rom_browse);
+    border_pixels = 0;
+    for (82..442) |y| {
+        for (256..496) |x| {
+            if (std.meta.eql(logicalPixel(&surface, x, y), ui.argbFromU32(ctx.theme.accent))) border_pixels += 1;
+        }
+    }
+    try std.testing.expect(border_pixels > 0);
+}
+
+test "rom browser horizontal coverflow applies transition offset to cards and metadata" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+
+    var roms = [_]browse.RomEntry{.{
+        .display_name = @constCast("Transition Title"),
+        .file_path = @constCast("/roms/transition.gb"),
+        .system = undefined,
+        .is_bundle = false,
+    }};
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .horizontal_coverflow,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 0,
+            .scroll = 0,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+
+    var cache = art_mod.ArtCache.init(allocator);
+    defer cache.deinit();
+    frame_mod.frame = undefined;
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.art_snap = &cache;
+    frame_mod.frame.art_snap_valid = true;
+    frame_mod.frame.fast_mode = false;
+    frame_mod.frame.art_settle_grace = false;
+    frame_mod.frame.art_identity = .{ .request_id = 1, .caller_id = 2, .selected = 0, .neighborhood_id = 3 };
+    frame_mod.frame.art_snapshot_identity = frame_mod.frame.art_identity;
+
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    atlas.setPixelTarget(.software);
+
+    const accent = ui.argbFromU32(ctx.theme.accent);
+    const background = ui.argbFromU32(ctx.theme.background);
+    var accent_min_x: [2]usize = undefined;
+    var title_min_x: [2]usize = undefined;
+    var position_min_x: [2]usize = undefined;
+    for ([_]f64{ 0.0, -100.0 }, 0..) |list_x, sample| {
+        frame_mod.frame.transition = .{ .list_x = list_x };
+        @memset(surface.image_surface_argb.buf, background);
+        try render(&ctx, &ctx.screen.rom_browse);
+
+        accent_min_x[sample] = 752;
+        title_min_x[sample] = 752;
+        position_min_x[sample] = 752;
+        for (0..560) |y| {
+            for (0..752) |x| {
+                const pixel = logicalPixel(&surface, x, y);
+                if (std.meta.eql(pixel, accent) and y >= 82 and y < 442) accent_min_x[sample] = @min(accent_min_x[sample], x);
+                if (!std.meta.eql(pixel, background) and y >= 460 and y < 490) title_min_x[sample] = @min(title_min_x[sample], x);
+                if (!std.meta.eql(pixel, background) and y >= 495 and y < 530) position_min_x[sample] = @min(position_min_x[sample], x);
+            }
+        }
+    }
+
+    try std.testing.expectEqual(@as(usize, 256), accent_min_x[0]);
+    try std.testing.expectEqual(@as(usize, 156), accent_min_x[1]);
+    try std.testing.expectEqual(accent_min_x[0] - 100, accent_min_x[1]);
+    try std.testing.expectEqual(title_min_x[0] - 100, title_min_x[1]);
+    try std.testing.expectEqual(position_min_x[0] - 100, position_min_x[1]);
 }
 
 test "rom browser suppresses placeholders until artwork snapshot is current" {
@@ -942,8 +1125,9 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                         .accent = ctx.theme.accent,
                     },
                     allow_placeholders,
+                    f.transition.list_x,
                 );
-                renderHorizontalMetadata(ctx, state);
+                renderHorizontalMetadata(ctx, state, f.transition.list_x);
             }
             return;
         },

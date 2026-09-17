@@ -77,13 +77,48 @@ pub const ResumePlan = struct {
     console_roms_owned: bool = false,
 };
 
+const BootSetting = struct {
+    present: bool = false,
+    value: []const u8 = "",
+};
+
+fn parseBootSetting(content: []const u8, key: []const u8) BootSetting {
+    var inside_section = false;
+    var lines = std.mem.splitScalar(u8, content, '\n');
+    while (lines.next()) |raw_line| {
+        const line = std.mem.trim(u8, raw_line, " \t\r");
+        if (line.len == 0 or line[0] == '#') continue;
+        if (line[0] == '[') {
+            inside_section = true;
+            continue;
+        }
+        if (inside_section) continue;
+        const eq_idx = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const existing_key = std.mem.trim(u8, line[0..eq_idx], " \t");
+        if (!std.mem.eql(u8, existing_key, key)) continue;
+
+        const trimmed_value = std.mem.trim(u8, line[eq_idx + 1 ..], " \t\r");
+        const value = if (trimmed_value.len >= 2 and
+            trimmed_value[0] == '"' and trimmed_value[trimmed_value.len - 1] == '"')
+            trimmed_value[1 .. trimmed_value.len - 1]
+        else
+            trimmed_value;
+        return .{ .present = true, .value = value };
+    }
+    return .{};
+}
+
 fn parseViewMode(content: []const u8) view_mode.BrowseView {
-    if (toml.parseStringSetting(content, "view_mode")) |value| {
-        if (view_mode.BrowseView.fromSetting(value)) |parsed| return parsed;
+    const view_setting = parseBootSetting(content, "view_mode");
+    if (view_setting.present) {
+        if (view_mode.BrowseView.fromSetting(view_setting.value)) |parsed| return parsed;
         return .vertical_art;
     }
-    if (toml.parseBoolSetting(content, "show_art")) |show_art| {
-        return if (show_art) .vertical_art else .list;
+
+    const show_art_setting = parseBootSetting(content, "show_art");
+    if (show_art_setting.present) {
+        if (std.mem.eql(u8, show_art_setting.value, "true")) return .vertical_art;
+        if (std.mem.eql(u8, show_art_setting.value, "false")) return .list;
     }
     return .vertical_art;
 }
@@ -288,6 +323,19 @@ test "boot view parsing migrates legacy show_art" {
     try std.testing.expectEqual(view_mode.BrowseView.vertical_art, parseViewMode("show_art = \"true\"\n"));
     try std.testing.expectEqual(view_mode.BrowseView.list, parseViewMode("show_art = \"false\"\n"));
     try std.testing.expectEqual(view_mode.BrowseView.vertical_art, parseViewMode("view_mode = \"bad\"\n"));
+    try std.testing.expectEqual(view_mode.BrowseView.vertical_art, parseViewMode("view_mode = \"bad\"\nshow_art = \"false\"\n"));
+}
+
+test "boot view parsing treats empty view_mode as invalid before legacy migration" {
+    try std.testing.expectEqual(
+        view_mode.BrowseView.vertical_art,
+        parseViewMode("view_mode = \"\"\nshow_art = \"false\"\n"),
+    );
+}
+
+test "boot view parsing rejects invalid legacy show_art values" {
+    try std.testing.expectEqual(view_mode.BrowseView.vertical_art, parseViewMode("show_art = \"maybe\"\n"));
+    try std.testing.expectEqual(view_mode.BrowseView.vertical_art, parseViewMode("show_art = \"\"\n"));
 }
 
 test "console resume screen retains recovered ROM ownership" {
