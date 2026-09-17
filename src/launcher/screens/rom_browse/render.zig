@@ -27,6 +27,48 @@ fn selectedRowTextColour(theme: anytype) u32 {
     return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
 }
 
+const HORIZONTAL_TITLE_Y: f32 = 450.0;
+const HORIZONTAL_POSITION_Y: f32 = 480.0;
+const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
+
+fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, transition_x: f64) void {
+    const f = &frame_mod.frame;
+    const selected = @min(state.selected, state.roms.len - 1);
+    const title_atlas = atlas.getAtlas(.bold, 32.0);
+    const title_width = @as(f64, atlas.measureText(title_atlas, state.roms[selected].display_name));
+    const screen_width = @as(f64, @floatFromInt(f.screen_width));
+    const title_viewport = screen_width - 2.0 * HORIZONTAL_TEXT_MARGIN;
+    const title_offset = marquee.computeMarqueeOffset(title_width, title_viewport, ctx.marquee_start_ns, screen_mod.getMonotonicNs());
+    const title_x = (screen_width - title_width) / 2.0 + transition_x - title_offset;
+    atlas.drawTextClipped(
+        title_atlas,
+        f.pixels,
+        f.screen_width,
+        state.roms[selected].display_name,
+        @floatCast(title_x),
+        HORIZONTAL_TITLE_Y + 12.0,
+        ctx.theme.foreground,
+        @floatCast(transition_x),
+        @floatCast(screen_width + transition_x),
+    );
+
+    var position_buf: [32]u8 = undefined;
+    const position_text = std.fmt.bufPrint(&position_buf, "{} / {}", .{ selected + 1, state.roms.len }) catch "";
+    const position_atlas = atlas.getAtlas(.regular, 24.0);
+    const position_width = @as(f64, atlas.measureText(position_atlas, position_text));
+    atlas.drawTextClipped(
+        position_atlas,
+        f.pixels,
+        f.screen_width,
+        position_text,
+        @floatCast((screen_width - position_width) / 2.0 + transition_x),
+        HORIZONTAL_POSITION_Y + 10.0,
+        ctx.theme.foreground,
+        @floatCast(transition_x),
+        @floatCast(screen_width + transition_x),
+    );
+}
+
 test "ROM selected row uses accent and readable text" {
     const theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff404040 };
     try std.testing.expectEqual(@as(u32, 0xff404040), selectedRowFill(theme));
@@ -57,7 +99,7 @@ test "rom browser clips long list text to translated artwork panel" {
         .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -151,7 +193,7 @@ test "rom browser list transition shifts selected row left in visual space" {
         .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = false,
+        .view_mode = .list,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -217,7 +259,7 @@ test "rom browser renders title placeholders after missing artwork is confirmed"
         .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -269,6 +311,276 @@ test "rom browser renders title placeholders after missing artwork is confirmed"
     try std.testing.expect(title_pixels > 0);
 }
 
+fn logicalPixel(surface: *const z2d.Surface, x: usize, y: usize) z2d.pixel.ARGB {
+    const physical = atlas.sourcePixelPosition(.software, 752, 560, @intCast(x), @intCast(y));
+    return surface.image_surface_argb.buf[@as(usize, @intCast(physical.y)) * 752 + @as(usize, @intCast(physical.x))];
+}
+
+test "rom browser horizontal coverflow renders center and neighbor cards without rows" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752.0, 560.0);
+    zctx.rotate(std.math.pi);
+
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First Cover"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Selected Cover"), .file_path = @constCast("/roms/selected.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Last Cover"), .file_path = @constCast("/roms/last.gb"), .system = undefined, .is_bundle = false },
+    };
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .horizontal_coverflow,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 1,
+            .scroll = 0,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+    ctx.current_pos = 1.0;
+
+    var cache = art_mod.ArtCache.init(allocator);
+    defer cache.deinit();
+
+    frame_mod.frame = undefined;
+    frame_mod.frame.transition = .{};
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.art_snap = &cache;
+    frame_mod.frame.art_snap_valid = true;
+    frame_mod.frame.fast_mode = false;
+    frame_mod.frame.art_settle_grace = false;
+    frame_mod.frame.art_identity = .{ .request_id = 1, .caller_id = 2, .selected = 1, .neighborhood_id = 3 };
+    frame_mod.frame.art_snapshot_identity = frame_mod.frame.art_identity;
+
+    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
+    try render(&ctx, &ctx.screen.rom_browse);
+
+    const accent = ui.argbFromU32(ctx.theme.accent);
+    var center_pixels: usize = 0;
+    var left_pixels: usize = 0;
+    var right_pixels: usize = 0;
+    var selected_row_pixels: usize = 0;
+    for (0..560) |y| {
+        for (0..752) |x| {
+            if (!std.meta.eql(logicalPixel(&surface, x, y), accent)) continue;
+            if (x >= 256 and x < 496 and y >= 82 and y < 442) center_pixels += 1;
+            if (x >= 96 and x < 320 and y >= 112 and y < 444) left_pixels += 1;
+            if (x >= 432 and x < 656 and y >= 112 and y < 444) right_pixels += 1;
+            if (x >= 8 and x < 80 and y >= 110 and y < 180) selected_row_pixels += 1;
+        }
+    }
+
+    try std.testing.expect(center_pixels > 0);
+    try std.testing.expect(left_pixels > 0);
+    try std.testing.expect(right_pixels > 0);
+    try std.testing.expectEqual(@as(usize, 0), selected_row_pixels);
+}
+
+test "rom browser horizontal coverflow keeps confirmed placeholders with a stale snapshot" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+
+    var roms = [_]browse.RomEntry{.{
+        .display_name = @constCast("Missing Cover"),
+        .file_path = @constCast("/roms/missing.gb"),
+        .system = undefined,
+        .is_bundle = false,
+    }};
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .horizontal_coverflow,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 0,
+            .scroll = 0,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+
+    var cache = art_mod.ArtCache.init(allocator);
+    defer cache.deinit();
+    frame_mod.frame = undefined;
+    frame_mod.frame.transition = .{};
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.art_snap = &cache;
+    frame_mod.frame.art_snap_valid = true;
+    frame_mod.frame.fast_mode = false;
+    frame_mod.frame.art_settle_grace = false;
+    frame_mod.frame.art_identity = .{ .request_id = 2, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
+    frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 3 };
+
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    atlas.setPixelTarget(.software);
+
+    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
+    try render(&ctx, &ctx.screen.rom_browse);
+    var border_pixels: usize = 0;
+    for (82..442) |y| {
+        for (256..496) |x| {
+            if (std.meta.eql(logicalPixel(&surface, x, y), ui.argbFromU32(ctx.theme.accent))) border_pixels += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 0), border_pixels);
+
+    const path = roms[0].file_path;
+    cache.entries[0] = .{
+        .rom_index = 0,
+        .pixels = null,
+        .width = 0,
+        .height = 0,
+        .loaded = true,
+        .path = std.mem.zeroes([512:0]u8),
+        .path_valid = true,
+    };
+    @memcpy(cache.entries[0].path[0..path.len], path);
+
+    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
+    try render(&ctx, &ctx.screen.rom_browse);
+    border_pixels = 0;
+    for (82..442) |y| {
+        for (256..496) |x| {
+            if (std.meta.eql(logicalPixel(&surface, x, y), ui.argbFromU32(ctx.theme.accent))) border_pixels += 1;
+        }
+    }
+    try std.testing.expect(border_pixels > 0);
+}
+
+test "rom browser horizontal coverflow applies transition offset to cards and metadata" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+
+    var roms = [_]browse.RomEntry{.{
+        .display_name = @constCast("Transition Title"),
+        .file_path = @constCast("/roms/transition.gb"),
+        .system = undefined,
+        .is_bundle = false,
+    }};
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .horizontal_coverflow,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 0,
+            .scroll = 0,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+
+    var cache = art_mod.ArtCache.init(allocator);
+    defer cache.deinit();
+    frame_mod.frame = undefined;
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.art_snap = &cache;
+    frame_mod.frame.art_snap_valid = true;
+    frame_mod.frame.fast_mode = false;
+    frame_mod.frame.art_settle_grace = false;
+    frame_mod.frame.art_identity = .{ .request_id = 1, .caller_id = 2, .selected = 0, .neighborhood_id = 3 };
+    frame_mod.frame.art_snapshot_identity = frame_mod.frame.art_identity;
+
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    atlas.setPixelTarget(.software);
+
+    const accent = ui.argbFromU32(ctx.theme.accent);
+    const background = ui.argbFromU32(ctx.theme.background);
+    var accent_min_x: [2]usize = undefined;
+    var title_min_x: [2]usize = undefined;
+    var position_min_x: [2]usize = undefined;
+    for ([_]f64{ 0.0, -100.0 }, 0..) |list_x, sample| {
+        frame_mod.frame.transition = .{ .list_x = list_x };
+        @memset(surface.image_surface_argb.buf, background);
+        try render(&ctx, &ctx.screen.rom_browse);
+
+        accent_min_x[sample] = 752;
+        title_min_x[sample] = 752;
+        position_min_x[sample] = 752;
+        for (0..560) |y| {
+            for (0..752) |x| {
+                const pixel = logicalPixel(&surface, x, y);
+                if (std.meta.eql(pixel, accent) and y >= 82 and y < 442) accent_min_x[sample] = @min(accent_min_x[sample], x);
+                if (!std.meta.eql(pixel, background) and y >= 460 and y < 490) title_min_x[sample] = @min(title_min_x[sample], x);
+                if (!std.meta.eql(pixel, background) and y >= 495 and y < 530) position_min_x[sample] = @min(position_min_x[sample], x);
+            }
+        }
+    }
+
+    try std.testing.expectEqual(@as(usize, 256), accent_min_x[0]);
+    try std.testing.expectEqual(@as(usize, 156), accent_min_x[1]);
+    try std.testing.expectEqual(accent_min_x[0] - 100, accent_min_x[1]);
+    try std.testing.expectEqual(title_min_x[0] - 100, title_min_x[1]);
+    try std.testing.expectEqual(position_min_x[0] - 100, position_min_x[1]);
+}
+
 test "rom browser suppresses placeholders until artwork snapshot is current" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
@@ -291,7 +603,7 @@ test "rom browser suppresses placeholders until artwork snapshot is current" {
         .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -375,7 +687,7 @@ test "rom browser keeps known placeholders visible while selecting adjacent ROM"
         .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -461,7 +773,7 @@ test "rom browser keeps placeholders visible while fast-scroll artwork settles" 
         .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -546,7 +858,7 @@ test "rom browser fast mode preserves the global screenshot background" {
         .theme = .{ .background = 0xff123456, .foreground = 0xffabcdef },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -610,7 +922,7 @@ test "rom browser keeps cards visible with a lagging artwork snapshot" {
         .theme = .{},
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -691,7 +1003,7 @@ test "rom browser freezes coverflow during fast mode and animates otherwise" {
         .theme = .{ .background = 0, .foreground = 0, .accent = 0 },
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -792,9 +1104,38 @@ test "rom browser freezes coverflow during fast mode and animates otherwise" {
 pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     const f = &frame_mod.frame;
     const state = payload;
-    const list_x = f.transition.list_x;
+    switch (ctx.view_mode) {
+        .horizontal_coverflow => {
+            if (state.roms.len > 0) {
+                const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(state.selected) else ctx.current_pos;
+                const art_cache = if (f.art_snap_valid) f.art_snap else null;
+                const allow_placeholders = f.art_snap_valid and
+                    (f.fast_mode or f.art_settle_grace or f.art_snapshot_identity.eql(f.art_identity));
+                coverflow_mod.renderHorizontalCoverflow(
+                    f.sfc,
+                    f.pixels,
+                    f.screen_width,
+                    state.roms,
+                    coverflow_pos,
+                    state.selected,
+                    art_cache,
+                    .{
+                        .background = ctx.theme.background,
+                        .foreground = ctx.theme.foreground,
+                        .accent = ctx.theme.accent,
+                    },
+                    allow_placeholders,
+                    f.transition.list_x,
+                );
+                renderHorizontalMetadata(ctx, state, f.transition.list_x);
+            }
+            return;
+        },
+        .list, .vertical_art => {},
+    }
 
-    const PANEL_W: f64 = if (ctx.show_art) 452.0 else @as(f64, @floatFromInt(device.config.screen_width));
+    const list_x = f.transition.list_x;
+    const panel_width: f64 = if (ctx.view_mode == .vertical_art) 452.0 else @as(f64, @floatFromInt(device.config.screen_width));
     var visible: usize = 0;
     while (visible < ctx.max_visible and state.scroll + visible < state.roms.len) : (visible += 1) {
         const idx = state.scroll + visible;
@@ -805,21 +1146,21 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         if (is_sel) {
             const bar_y: u32 = frame_mod.selectionBarY(y, f.line_height);
             const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, @floatFromInt(bar_y), PANEL_W - frame_mod.BAR_MARGIN_X, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, @floatFromInt(bar_y), panel_width - frame_mod.BAR_MARGIN_X, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
         }
 
         const atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
         const marquee_offset: f64 = if (is_sel) blk: {
             const tw = atlas.measureText(atl, entry.display_name);
-            break :blk marquee.computeMarqueeOffset(tw, PANEL_W - 2.0 * (frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS), ctx.marquee_start_ns, screen_mod.getMonotonicNs());
+            break :blk marquee.computeMarqueeOffset(tw, panel_width - 2.0 * (frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS), ctx.marquee_start_ns, screen_mod.getMonotonicNs());
         } else 0.0;
 
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        atlas.drawTextClipped(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg, @floatCast(list_x), @floatCast(PANEL_W + list_x));
+        atlas.drawTextClipped(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg, @floatCast(list_x), @floatCast(panel_width + list_x));
     }
 
-    if (ctx.show_art) {
-        const right_w_i = device.config.screen_width - @as(u32, @intFromFloat(PANEL_W));
+    if (ctx.view_mode == .vertical_art) {
+        const right_w_i = device.config.screen_width - @as(u32, @intFromFloat(panel_width));
         if (ctx.bg_pixels) |px| {
             for (0..device.config.screen_height) |row| {
                 const base = row * device.config.screen_width;
@@ -842,7 +1183,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         }
     }
 
-    if (ctx.show_art and state.roms.len > 0) {
+    if (ctx.view_mode == .vertical_art and state.roms.len > 0) {
         const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(state.selected) else ctx.current_pos;
         const art_cache = if (f.art_snap_valid) f.art_snap else null;
         const allow_placeholders = f.art_snap_valid and

@@ -1,5 +1,6 @@
 //! Re-exports frame state and screen renderers.
 
+const std = @import("std");
 const render_frame = @import("render_frame");
 const render_theme_browser = @import("screens/theme_browser/render.zig");
 const render_system_settings = @import("screens/system_settings/render.zig");
@@ -28,13 +29,58 @@ pub const BAR_MARGIN_X = render_frame.BAR_MARGIN_X;
 /// Progress-bar corner radius in pixels.
 pub const BAR_RADIUS = render_frame.BAR_RADIUS;
 
+test "ROM transition layout follows the active browse view" {
+    var ctx = Ctx.init(.{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{},
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .list,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &.{},
+            .selected = 0,
+            .scroll = 0,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+
+    ctx.view_mode = .list;
+    try std.testing.expectEqual(
+        launcher_transition.Layout{ .list_width = 752.0, .media_width = 0.0 },
+        transitionLayout(&ctx),
+    );
+    ctx.view_mode = .vertical_art;
+    try std.testing.expectEqual(
+        launcher_transition.Layout{ .list_width = 452.0, .media_width = 300.0 },
+        transitionLayout(&ctx),
+    );
+    ctx.view_mode = .horizontal_coverflow;
+    try std.testing.expectEqual(
+        launcher_transition.Layout{ .list_width = 752.0, .media_width = 0.0 },
+        transitionLayout(&ctx),
+    );
+}
+
 /// Maps the active screen to list and media travel widths.
 pub fn transitionLayout(ctx: *const Ctx) launcher_transition.Layout {
     return switch (ctx.screen) {
-        .rom_browse => if (ctx.show_art)
-            .{ .list_width = 452.0, .media_width = 300.0 }
-        else
-            .{ .list_width = 752.0, .media_width = 0.0 },
+        .rom_browse => switch (ctx.view_mode) {
+            .list, .horizontal_coverflow => .{ .list_width = 752.0, .media_width = 0.0 },
+            .vertical_art => .{ .list_width = 452.0, .media_width = 300.0 },
+        },
         .save_browser => .{ .list_width = 300.0, .media_width = 452.0 },
         else => .{ .list_width = 752.0, .media_width = 0.0 },
     };

@@ -95,7 +95,7 @@ test "save browser render draws valid coverflow cards during fast mode" {
         .theme = .{},
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .save_browser = .{
@@ -166,7 +166,7 @@ test "save browser render rejects invalid and caller-mismatched snapshots" {
         .theme = .{},
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .save_browser = .{ .caller = undefined, .selected_slot = 0, .scroll = 0, .slots = slots } },

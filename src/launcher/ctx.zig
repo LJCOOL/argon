@@ -15,6 +15,7 @@ const tmpfs = @import("tmpfs");
 const log = @import("log");
 const recents = @import("recents");
 const input_map = @import("input_map");
+const view_mode = @import("view_mode");
 
 const ReturnFrame = struct {
     screen: screen_mod.Screen,
@@ -53,7 +54,8 @@ pub const Ctx = struct {
     button_layout: input_map.ButtonLayout,
     /// Stores the layout restored when preview selection is cancelled.
     saved_button_layout: input_map.ButtonLayout,
-    show_art: bool,
+    /// Stores the active launcher browse view.
+    view_mode: view_mode.BrowseView,
     osd_last_read: u8,
     brt_osd_last_read: u8,
 
@@ -80,7 +82,8 @@ pub const Ctx = struct {
         saved_theme: theme_mod.Theme,
         /// Sets the initial face-button layout.
         button_layout: input_map.ButtonLayout = .nintendo,
-        show_art: bool,
+        /// Sets the initial launcher browse view.
+        view_mode: view_mode.BrowseView,
         osd_last_read: u8,
         brt_osd_last_read: u8,
 
@@ -113,7 +116,7 @@ pub const Ctx = struct {
             .saved_theme = boot.saved_theme,
             .button_layout = boot.button_layout,
             .saved_button_layout = boot.button_layout,
-            .show_art = boot.show_art,
+            .view_mode = boot.view_mode,
             .osd_last_read = boot.osd_last_read,
             .brt_osd_last_read = boot.brt_osd_last_read,
             .recents_roms = &.{},
@@ -332,7 +335,7 @@ fn initTestCtx(allocator: std.mem.Allocator, systems: []const argon_mod.System, 
         .theme = .{},
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .recents_path = "",
@@ -547,7 +550,7 @@ test "Ctx init preserves the boot button layout and saved layout" {
         .theme = .{},
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .button_layout = .playstation,
@@ -569,7 +572,7 @@ test "Ctx BootArgs defaults autosave validation to the device state root" {
         .theme = .{},
         .current_theme_name = null,
         .saved_theme = .{},
-        .show_art = true,
+        .view_mode = .vertical_art,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } },

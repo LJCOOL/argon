@@ -302,6 +302,12 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("input", input_mod);
 
+    const view_mode_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/view_mode.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     const test_dev_mod = b.createModule(.{
         .root_source_file = b.path("src/devices/test_device.zig"),
         .target = b.graph.host,
@@ -645,6 +651,8 @@ pub fn build(b: *std.Build) void {
     const run_fast_scroll_tests = b.addRunArtifact(fast_scroll_tests);
     run_fast_scroll_tests.step.name = "run fast_scroll_tests";
     test_step.dependOn(&run_fast_scroll_tests.step);
+    const fast_scroll_tests_step = b.step("fast-scroll-tests", "Run launcher fast-scroll host tests");
+    fast_scroll_tests_step.dependOn(&run_fast_scroll_tests.step);
 
     const toml_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1031,6 +1039,8 @@ pub fn build(b: *std.Build) void {
     });
     const run_input_tests = b.addRunArtifact(input_tests);
     test_step.dependOn(&run_input_tests.step);
+    const input_tests_step = b.step("input-tests", "Run launcher input host tests");
+    input_tests_step.dependOn(&run_input_tests.step);
 
     const signal_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1243,6 +1253,19 @@ pub fn build(b: *std.Build) void {
             .{ .name = "platform", .module = platform_mod },
         },
     });
+
+    const host_view_mode_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/view_mode.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
+    const view_mode_tests = b.addTest(.{ .root_module = host_view_mode_mod });
+    const run_view_mode_tests = b.addRunArtifact(view_mode_tests);
+    run_view_mode_tests.step.name = "run view_mode_tests";
+    const view_mode_tests_step = b.step("view-mode-tests", "Run launcher browse-view host tests");
+    view_mode_tests_step.dependOn(&run_view_mode_tests.step);
+    test_step.dependOn(&run_view_mode_tests.step);
     const input_map_tests = b.addTest(.{ .root_module = host_input_map_mod });
     const run_input_map_tests = b.addRunArtifact(input_map_tests);
     const input_map_tests_step = b.step("input-map-tests", "Run button layout mapping tests");
@@ -1386,6 +1409,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "recents", .module = host_recents_mod },
                 .{ .name = "platform", .module = platform_mod },
                 .{ .name = "input_map", .module = host_input_map_mod },
+                .{ .name = "view_mode", .module = host_view_mode_mod },
             },
         }),
     });
@@ -1429,6 +1453,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "log", .module = test_log_mod },
                 .{ .name = "recents", .module = host_recents_mod },
                 .{ .name = "input_map", .module = host_input_map_mod },
+                .{ .name = "view_mode", .module = host_view_mode_mod },
             },
         }),
     });
@@ -1581,6 +1606,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "log", .module = test_log_mod },
             .{ .name = "recents", .module = host_recents_mod },
             .{ .name = "input_map", .module = host_input_map_mod },
+            .{ .name = "view_mode", .module = host_view_mode_mod },
         },
     });
 
@@ -1624,6 +1650,12 @@ pub fn build(b: *std.Build) void {
             .{ .name = "z2d", .module = host_z2d_mod },
         },
     });
+    const coverflow_tests = b.addTest(.{ .root_module = host_coverflow_mod });
+    const run_coverflow_tests = b.addRunArtifact(coverflow_tests);
+    run_coverflow_tests.step.name = "run coverflow_tests";
+    const coverflow_tests_step = b.step("coverflow-tests", "Run launcher coverflow host tests");
+    coverflow_tests_step.dependOn(&run_coverflow_tests.step);
+    test_step.dependOn(&run_coverflow_tests.step);
     const host_dar_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/dar.zig"),
         .target = b.graph.host,
@@ -1712,6 +1744,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "input_map", .module = host_input_map_mod },
+            .{ .name = "view_mode", .module = host_view_mode_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "render_frame", .module = host_render_frame_mod },
@@ -2038,6 +2071,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_save_renderer_tests.step);
     test_step.dependOn(&run_button_layout_renderer_tests.step);
     const run_renderer_tests_tls = b.step("run-renderer_tests", "Run launcher renderer host tests");
+    run_renderer_tests_tls.dependOn(&run_coverflow_tests.step);
     run_renderer_tests_tls.dependOn(&run_rom_renderer_tests.step);
     run_renderer_tests_tls.dependOn(&run_save_renderer_tests.step);
     run_renderer_tests_tls.dependOn(&run_button_layout_renderer_tests.step);
@@ -2278,6 +2312,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "recents", .module = recents_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "input_map", .module = input_map_mod },
+            .{ .name = "view_mode", .module = view_mode_mod },
         },
     });
     exe.root_module.addImport("input_dispatch", dispatch_mod);
@@ -2300,6 +2335,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "input_dispatch", .module = dispatch_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "input_map", .module = input_map_mod },
+            .{ .name = "view_mode", .module = view_mode_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "render_frame", .module = render_frame_mod },

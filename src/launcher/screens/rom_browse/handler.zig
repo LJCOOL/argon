@@ -20,21 +20,44 @@ const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
 pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) ?Intent {
     switch (event.code) {
         device.config.KEY_UP => {
-            if (payload.selected > 0) {
-                payload.selected -= 1;
-                ctx.noteMarquee();
-                if (payload.selected < payload.scroll) payload.scroll = payload.selected;
+            if (ctx.view_mode != .horizontal_coverflow) {
+                if (payload.selected > 0) {
+                    payload.selected -= 1;
+                    ctx.noteMarquee();
+                    if (payload.selected < payload.scroll) payload.scroll = payload.selected;
 
-                ctx.snapTo(payload.selected);
+                    ctx.snapTo(payload.selected);
+                }
             }
         },
         device.config.KEY_DOWN => {
-            if (payload.selected + 1 < payload.roms.len) {
-                payload.selected += 1;
-                ctx.noteMarquee();
-                if (payload.selected >= payload.scroll + ctx.max_visible) payload.scroll += 1;
+            if (ctx.view_mode != .horizontal_coverflow) {
+                if (payload.selected + 1 < payload.roms.len) {
+                    payload.selected += 1;
+                    ctx.noteMarquee();
+                    if (payload.selected >= payload.scroll + ctx.max_visible) payload.scroll += 1;
 
-                ctx.snapTo(payload.selected);
+                    ctx.snapTo(payload.selected);
+                }
+            }
+        },
+        device.config.KEY_LEFT, device.config.KEY_RIGHT => {
+            if (ctx.view_mode == .horizontal_coverflow) {
+                if (event.code == device.config.KEY_LEFT) {
+                    if (payload.selected > 0) {
+                        payload.selected -= 1;
+                        ctx.noteMarquee();
+                        if (payload.selected < payload.scroll) payload.scroll = payload.selected;
+
+                        ctx.snapTo(payload.selected);
+                    }
+                } else if (payload.selected + 1 < payload.roms.len) {
+                    payload.selected += 1;
+                    ctx.noteMarquee();
+                    if (payload.selected >= payload.scroll + ctx.max_visible) payload.scroll += 1;
+
+                    ctx.snapTo(payload.selected);
+                }
             }
         },
         device.config.KEY_A => launch_gl_a: {
@@ -166,9 +189,14 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
             }
         },
         device.config.KEY_START => {
-            ctx.show_art = !ctx.show_art;
-            const val_str = if (ctx.show_art) "true" else "false";
-            settings.writeSetting(ctx.io, ctx.allocator, "show_art", val_str, log.info);
+            ctx.view_mode = ctx.view_mode.next();
+            settings.writeSetting(
+                ctx.io,
+                ctx.allocator,
+                "view_mode",
+                ctx.view_mode.settingValue(),
+                log.info,
+            );
         },
         else => {},
     }

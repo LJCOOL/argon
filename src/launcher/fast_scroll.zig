@@ -6,7 +6,7 @@ const std = @import("std");
 pub const QUIET_DEBOUNCE_NS: i64 = 200_000_000;
 
 /// Identifies the most recent rapid-navigation direction.
-pub const Direction = enum { up, down };
+pub const Direction = enum { up, right, down, left };
 
 /// Owns fast-mode state without clocks, allocation, or event dispatch.
 pub const State = struct {
@@ -68,6 +68,15 @@ test "entry records direction and establishes one quiet deadline" {
     try std.testing.expect(state.active);
     try std.testing.expectEqual(@as(i64, 1_000 + QUIET_DEBOUNCE_NS), state.quiet_deadline_ns);
     try std.testing.expectEqual(Direction.up, state.direction.?);
+}
+
+test "entry records horizontal directions" {
+    var state = State{};
+
+    state.enter(1_000, .left);
+    try std.testing.expectEqual(Direction.left, state.direction.?);
+    state.enter(2_000, .right);
+    try std.testing.expectEqual(Direction.right, state.direction.?);
 }
 
 test "repeated entry rearms the same deadline" {
