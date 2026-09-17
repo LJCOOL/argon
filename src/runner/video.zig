@@ -95,6 +95,12 @@ fn recordRawCapture(total_ns: u64) void {
     raw_capture_lifetime.total_ns += total_ns;
 }
 
+/// Clears the current performance-log window without changing lifetime totals.
+pub fn resetRawCaptureWindow() void {
+    raw_capture_count = 0;
+    raw_capture_ns_total = 0;
+}
+
 inline fn rgb565ToBgra(px16: u16) u32 {
     const r5: u32 = (px16 >> 11) & 0x1F;
     const g6: u32 = (px16 >> 5) & 0x3F;
@@ -253,8 +259,7 @@ fn validateSoftwareFrame(
     const bytes_per_pixel: usize = if (format == .xrgb8888) 4 else 2;
     const row_bytes = std.math.mul(usize, @as(usize, w), bytes_per_pixel) catch return null;
     if (pitch < row_bytes) return null;
-    const rows_bytes = std.math.mul(usize, pitch, @as(usize, h - 1)) catch return null;
-    _ = std.math.add(usize, rows_bytes, row_bytes) catch return null;
+    _ = std.math.mul(usize, pitch, @as(usize, h)) catch return null;
 
     return .{
         .bytes = @ptrCast(ptr),
@@ -590,6 +595,31 @@ test "raw snapshot validation rejects malformed callback frames" {
     }
 }
 
+test "software frame validation rejects an overflowing presentation span" {
+    const pixel: u32 = 0;
+    const oversized_pitch = std.math.maxInt(usize) / 2 + 1;
+
+    try std.testing.expect(validateSoftwareFrame(
+        &pixel,
+        1,
+        2,
+        oversized_pitch,
+        libretro.RETRO_PIXEL_FORMAT_XRGB8888,
+    ) == null);
+}
+
+test "RGB565 presentation skips a stride that cannot fit the scaler ABI" {
+    resetState();
+    defer resetState();
+    test_now_ns = 0;
+    framebuffer.fb_fd = 0;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
+    const pixel: u16 = 0;
+    const oversized_stride = @as(usize, std.math.maxInt(u32)) + 1;
+
+    videoRefreshCallback(&pixel, 1, 1, oversized_stride * 2);
+}
+
 test "raw snapshot capture still runs when presentation is suppressed" {
     resetState();
     defer resetState();
@@ -662,6 +692,26 @@ test "raw snapshot rejects a packed result larger than its destination" {
 
     try std.testing.expect(!captureRawCoreFrame(frame));
     try std.testing.expectEqual(video_state.RawSnapshotState.empty, osd_state.raw_snapshot_state);
+}
+
+test "raw capture window reset preserves lifetime statistics" {
+    const old_raw_capture_count = raw_capture_count;
+    const old_raw_capture_ns_total = raw_capture_ns_total;
+    const old_raw_capture_lifetime = raw_capture_lifetime;
+    defer {
+        raw_capture_count = old_raw_capture_count;
+        raw_capture_ns_total = old_raw_capture_ns_total;
+        raw_capture_lifetime = old_raw_capture_lifetime;
+    }
+
+    raw_capture_count = 4;
+    raw_capture_ns_total = 19;
+    raw_capture_lifetime = .{ .count = 9, .total_ns = 31 };
+    resetRawCaptureWindow();
+
+    try std.testing.expectEqual(@as(u64, 0), raw_capture_count);
+    try std.testing.expectEqual(@as(u64, 0), raw_capture_ns_total);
+    try std.testing.expectEqual(RawCaptureStats{ .count = 9, .total_ns = 31 }, rawCaptureStats());
 }
 
 test "requested capture timing records one positive copy interval" {
@@ -1228,8 +1278,7 @@ pub fn resetState() void {
     blit_frames = 0;
     scale_ns_total = 0;
     scale_frames = 0;
-    raw_capture_ns_total = 0;
-    raw_capture_count = 0;
+    resetRawCaptureWindow();
     raw_capture_lifetime = .{ .count = 0, .total_ns = 0 };
     clean_frame_ns_total = 0;
     viewport_clear_ns_total = 0;
@@ -1682,7 +1731,7 @@ pub fn videoRefreshCallback(
         const src_ptr16: [*]const u16 = @ptrCast(@alignCast(frame.bytes));
 
         const stride_u16: usize = frame.pitch / 2;
-        const stride_u16_u32: u32 = @intCast(stride_u16);
+        const stride_u16_u32: u32 = std.math.cast(u32, stride_u16) orelse return;
 
         {
             const scale_start_ns = nowNs();

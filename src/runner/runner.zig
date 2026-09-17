@@ -754,7 +754,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 var pb: [512]u8 = undefined;
                 const pm = if (video.blit_stage_timing_enabled) blk: {
                     const stage_frames = video.scale_frames;
-                    const raw_capture_avg_us: u64 = if (stage_frames > 0) video.raw_capture_ns_total / stage_frames / 1000 else 0;
+                    const raw_capture_avg_us: u64 = if (video.raw_capture_count > 0) video.raw_capture_ns_total / video.raw_capture_count / 1000 else 0;
                     const clean_frame_avg_us: u64 = if (stage_frames > 0) video.clean_frame_ns_total / stage_frames / 1000 else 0;
                     const viewport_clear_avg_us: u64 = if (stage_frames > 0) video.viewport_clear_ns_total / stage_frames / 1000 else 0;
                     const overlay_avg_us: u64 = if (stage_frames > 0) video.overlay_ns_total / stage_frames / 1000 else 0;
@@ -803,7 +803,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             video.blit_frames = 0;
             video.scale_ns_total = 0;
             video.scale_frames = 0;
-            video.raw_capture_ns_total = 0;
+            video.resetRawCaptureWindow();
             video.clean_frame_ns_total = 0;
             video.viewport_clear_ns_total = 0;
             video.overlay_ns_total = 0;
