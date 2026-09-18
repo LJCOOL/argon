@@ -2730,29 +2730,6 @@ pub fn build(b: *std.Build) void {
         },
 
         .{
-            .name = "fake08",
-            .dir = "vendor/cores/fake-08/platform/libretro",
-            .makefile = "Makefile",
-            .output = "fake08_miyoomini_libretro.so",
-            .tag = "PICO8",
-            .platform = "miyoomini",
-
-            .uses_cxx = true,
-
-            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7" ++
-                " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
-                " -Ofast -DNDEBUG" ++
-                " -fno-stack-protector -fno-ident" ++
-                " -falign-functions=1 -falign-jumps=1 -falign-loops=1" ++
-                " -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-unroll-loops" ++
-                " -fmerge-all-constants -fno-math-errno" ++
-                " -D_NEED_FULL_PATH_",
-            .extra_make_args = " TARGET=fake08_miyoomini_libretro.so",
-            .patches = &.{"vendor/patches/fake-08/0001-InitCart-savestate-fix.patch"},
-            .patches_base = "vendor/cores/fake-08",
-        },
-
-        .{
             .name = "dsperate",
             .dir = "src/runner/dsperate",
             .makefile = "Makefile.libretro",
@@ -2850,7 +2827,6 @@ pub fn build(b: *std.Build) void {
         .{ .tag = "SNES", .core = "snes9x2005_plus_libretro.so", .core_src_tag = "SNES" },
         .{ .tag = "SNES", .core = "mednafen_supafaust_libretro.so", .core_src_tag = "SNES" },
 
-        .{ .tag = "PICO8", .core = "fake08_miyoomini_libretro.so", .core_src_tag = "PICO8" },
         .{ .tag = "DS", .core = "dsperate_libretro.so", .core_src_tag = "DS" },
     };
 

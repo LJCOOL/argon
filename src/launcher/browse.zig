@@ -666,7 +666,6 @@ fn openBundleDirectory(io: std.Io, bundle_path: []const u8, failure: ?BundleOpen
 }
 
 var browse_test_ext = [_][]u8{@constCast(".gb")};
-var browse_pico_ext = [_][]u8{ @constCast(".p8"), @constCast(".png") };
 var browse_warning_calls: usize = 0;
 var browse_warning_buf: [128]u8 = undefined;
 var browse_warning_len: usize = 0;
@@ -683,21 +682,6 @@ fn browseTestSystem() argon_mod.System {
         .name = @constCast("Game Boy"),
         .core = @constCast("gambatte"),
         .extensions = browse_test_ext[0..],
-        .aspect_ratio = null,
-        .scale_mode = null,
-        .overlays_fit = &.{},
-        .overlays_integer = &.{},
-        .core_options = &.{},
-        .requires_bios = false,
-    };
-}
-
-fn browsePicoSystem() argon_mod.System {
-    return .{
-        .tag = @constCast("PICO8"),
-        .name = @constCast("PICO-8"),
-        .core = @constCast("fake08_miyoomini"),
-        .extensions = browse_pico_ext[0..],
         .aspect_ratio = null,
         .scale_mode = null,
         .overlays_fit = &.{},
@@ -838,8 +822,7 @@ test "browse detection counts ROM files inside a console folder" {
 
 test "browse detection ignores artwork PNG sidecars" {
     const gb = browseTestSystem();
-    const pico = browsePicoSystem();
-    const systems = [_]argon_mod.System{ gb, pico };
+    const systems = [_]argon_mod.System{gb};
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -855,13 +838,6 @@ test "browse detection ignores artwork PNG sidecars" {
         try std.testing.expectEqualStrings("GB", rom.system.tag);
         try std.testing.expect(!rom.is_bundle);
     }
-
-    var pico_tmp = std.testing.tmpDir(.{});
-    defer pico_tmp.cleanup();
-    try std.Io.Dir.writeFile(pico_tmp.dir, std.testing.io, .{ .sub_path = "cart.p8.png", .data = "cart" });
-    var pico_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const pico_root = try browseTestRoot(&pico_tmp, &pico_buf);
-    try std.testing.expectEqual(.flat_list, detectMode(std.testing.allocator, std.testing.io, pico_root, &systems));
 }
 
 test "browse detection keeps mixed roots flat" {
