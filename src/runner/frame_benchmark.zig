@@ -238,3 +238,26 @@ test "benchmark formatter emits bounded machine-readable diagnostics" {
         line,
     );
 }
+
+test "benchmark formatter marks missing hashes and faults invalid" {
+    var buffer: [512]u8 = undefined;
+    const line = formatLog(&buffer, "fixture", 16_666_000, .{
+        .count = 1_800,
+        .mean_ns = 1_000,
+        .p95_ns = 2_000,
+        .p99_ns = 3_000,
+        .max_ns = 4_000,
+        .over_budget = 0,
+    }, .{
+        .hashes = .{ 0xabcdef, null, 0x10 },
+        .audio_dropped_frames = 1,
+        .audio_underrun_periods = 0,
+        .audio_send_failures = 0,
+        .raw_captures = 0,
+        .raw_capture_ns = 0,
+    });
+    try std.testing.expect(std.mem.indexOf(u8, line, "valid=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, line, "hash_600=0000000000abcdef") != null);
+    try std.testing.expect(std.mem.indexOf(u8, line, "hash_1200=missing") != null);
+    try std.testing.expect(std.mem.indexOf(u8, line, "hash_1800=0000000000000010") != null);
+}

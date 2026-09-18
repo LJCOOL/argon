@@ -88,6 +88,12 @@ pub const RawCaptureStats = struct {
 
 var raw_capture_lifetime: RawCaptureStats = .{ .count = 0, .total_ns = 0 };
 
+const benchmark_hash_offset: u64 = 1469598103934665603;
+const benchmark_hash_prime: u64 = 1099511628211;
+var benchmark_hash_request: ?u2 = null;
+var benchmark_frame_hashes: [3]?u64 = .{ null, null, null };
+var benchmark_hash_cost_ns: u64 = 0;
+
 fn recordRawCapture(total_ns: u64) void {
     raw_capture_count += 1;
     raw_capture_ns_total += total_ns;
@@ -269,6 +275,58 @@ fn validateSoftwareFrame(
         .bytes_per_pixel = bytes_per_pixel,
         .format = format,
     };
+}
+
+fn benchmarkHashMixByte(hash: *u64, byte: u8) void {
+    hash.* ^= byte;
+    hash.* *%= benchmark_hash_prime;
+}
+
+fn benchmarkHashMixU32(hash: *u64, value: u32) void {
+    var bytes: [4]u8 = undefined;
+    std.mem.writeInt(u32, &bytes, value, .little);
+    for (bytes) |byte| benchmarkHashMixByte(hash, byte);
+}
+
+fn benchmarkFrameHash(frame: SoftwareFrame) u64 {
+    var hash = benchmark_hash_offset;
+    benchmarkHashMixU32(&hash, frame.width);
+    benchmarkHashMixU32(&hash, frame.height);
+    benchmarkHashMixU32(&hash, @intCast(frame.bytes_per_pixel));
+
+    const row_bytes = frame.width * frame.bytes_per_pixel;
+    var row: u32 = 0;
+    while (row < frame.height) : (row += 1) {
+        const row_start = @as(usize, row) * frame.pitch;
+        for (frame.bytes[row_start..][0..row_bytes]) |byte| benchmarkHashMixByte(&hash, byte);
+    }
+    return hash;
+}
+
+/// Requests a one-shot hash of the next valid software frame for a checkpoint.
+pub fn requestBenchmarkFrameHash(slot: u2) void {
+    if (slot >= benchmark_frame_hashes.len) return;
+    benchmark_hash_request = slot;
+    benchmark_hash_cost_ns = 0;
+}
+
+/// Returns the three checkpoint hashes captured during this video session.
+pub fn benchmarkFrameHashes() [3]?u64 {
+    return benchmark_frame_hashes;
+}
+
+/// Takes and clears the most recent checkpoint hash cost.
+pub fn takeBenchmarkHashCostNs() u64 {
+    const cost = benchmark_hash_cost_ns;
+    benchmark_hash_cost_ns = 0;
+    return cost;
+}
+
+/// Clears checkpoint hashes, pending requests, and one-shot timing state.
+pub fn resetBenchmarkFrameHashes() void {
+    benchmark_hash_request = null;
+    benchmark_frame_hashes = .{ null, null, null };
+    benchmark_hash_cost_ns = 0;
 }
 
 fn captureRawCoreFrame(frame: SoftwareFrame) bool {
@@ -552,6 +610,139 @@ test "one request captures one packed XRGB frame" {
     try std.testing.expectEqual(@as(usize, 8), osd_state.raw_core_pitch);
     try std.testing.expectEqualSlices(u8, &.{ 1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0, 10, 11, 12, 0 }, osd_state.raw_core_buf[0..16]);
     try std.testing.expectEqual(@as(u64, 1), rawCaptureStats().count);
+}
+
+test "benchmark hash mixes XRGB dimensions and active rows without padding" {
+    resetState();
+    defer resetState();
+    const old_fb_fd = framebuffer.fb_fd;
+    const old_pixel_format = libretro.env_state.pixel_format;
+    defer {
+        framebuffer.fb_fd = old_fb_fd;
+        libretro.env_state.pixel_format = old_pixel_format;
+    }
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const source = [_]u8{
+        1, 2, 3, 0, 4,  5,  6,  0, 0xee, 0xee, 0xee, 0xee,
+        7, 8, 9, 0, 10, 11, 12, 0, 0xdd, 0xdd, 0xdd, 0xdd,
+    };
+
+    requestBenchmarkFrameHash(0);
+    videoRefreshCallback(&source, 2, 2, 12);
+
+    try std.testing.expectEqual(@as(?u64, 0x731eea4cda782e4b), benchmarkFrameHashes()[0]);
+}
+
+test "benchmark hash mixes RGB565 dimensions and active rows without padding" {
+    resetState();
+    defer resetState();
+    const old_fb_fd = framebuffer.fb_fd;
+    const old_pixel_format = libretro.env_state.pixel_format;
+    defer {
+        framebuffer.fb_fd = old_fb_fd;
+        libretro.env_state.pixel_format = old_pixel_format;
+    }
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
+    const source = [_]u8{
+        1, 2, 3, 4, 0xee, 0xee,
+        5, 6, 7, 8, 0xdd, 0xdd,
+    };
+
+    requestBenchmarkFrameHash(0);
+    videoRefreshCallback(&source, 2, 2, 6);
+
+    try std.testing.expectEqual(@as(?u64, 0x1387a3010464ba39), benchmarkFrameHashes()[0]);
+}
+
+test "benchmark hash request is one-shot and ignores invalid slots and frames" {
+    resetState();
+    defer resetState();
+    const old_fb_fd = framebuffer.fb_fd;
+    const old_pixel_format = libretro.env_state.pixel_format;
+    defer {
+        framebuffer.fb_fd = old_fb_fd;
+        libretro.env_state.pixel_format = old_pixel_format;
+    }
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const source: u32 = 0x00010203;
+
+    videoRefreshCallback(&source, 1, 1, 4);
+    try std.testing.expectEqual(@as([3]?u64, .{ null, null, null }), benchmarkFrameHashes());
+    try std.testing.expectEqual(@as(u64, 0), takeBenchmarkHashCostNs());
+
+    requestBenchmarkFrameHash(3);
+    videoRefreshCallback(&source, 1, 1, 4);
+    try std.testing.expectEqual(@as([3]?u64, .{ null, null, null }), benchmarkFrameHashes());
+    try std.testing.expectEqual(@as(u64, 0), takeBenchmarkHashCostNs());
+
+    requestBenchmarkFrameHash(0);
+    videoRefreshCallback(null, 1, 1, 4);
+    try std.testing.expectEqual(@as(?u64, null), benchmarkFrameHashes()[0]);
+    try std.testing.expectEqual(@as(u64, 0), takeBenchmarkHashCostNs());
+}
+
+test "benchmark hash and raw snapshot share one callback" {
+    resetState();
+    defer resetState();
+    const old_fb_fd = framebuffer.fb_fd;
+    const old_pixel_format = libretro.env_state.pixel_format;
+    defer {
+        framebuffer.fb_fd = old_fb_fd;
+        libretro.env_state.pixel_format = old_pixel_format;
+    }
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const source = [_]u8{ 1, 2, 3, 0 };
+
+    requestRawSnapshot();
+    requestBenchmarkFrameHash(0);
+    videoRefreshCallback(&source, 1, 1, 4);
+
+    try std.testing.expect(rawSnapshotReady());
+    try std.testing.expect(benchmarkFrameHashes()[0] != null);
+}
+
+test "benchmark hash cost is consumed once" {
+    resetState();
+    defer resetState();
+    const old_fb_fd = framebuffer.fb_fd;
+    const old_pixel_format = libretro.env_state.pixel_format;
+    defer {
+        framebuffer.fb_fd = old_fb_fd;
+        libretro.env_state.pixel_format = old_pixel_format;
+    }
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const source: u32 = 0x00010203;
+
+    requestBenchmarkFrameHash(0);
+    videoRefreshCallback(&source, 1, 1, 4);
+    _ = takeBenchmarkHashCostNs();
+    try std.testing.expectEqual(@as(u64, 0), takeBenchmarkHashCostNs());
+}
+
+test "resetBenchmarkFrameHashes clears values and pending work" {
+    resetState();
+    defer resetState();
+    const old_fb_fd = framebuffer.fb_fd;
+    const old_pixel_format = libretro.env_state.pixel_format;
+    defer {
+        framebuffer.fb_fd = old_fb_fd;
+        libretro.env_state.pixel_format = old_pixel_format;
+    }
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const source: u32 = 0x00010203;
+
+    requestBenchmarkFrameHash(0);
+    videoRefreshCallback(&source, 1, 1, 4);
+    resetBenchmarkFrameHashes();
+
+    try std.testing.expectEqual(@as([3]?u64, .{ null, null, null }), benchmarkFrameHashes());
+    try std.testing.expectEqual(@as(u64, 0), takeBenchmarkHashCostNs());
 }
 
 test "one request captures packed RGB565 rows" {
@@ -978,6 +1169,8 @@ pub const FramePerformanceLog = struct {
     pan_frames: u32,
     period_avg_us: u64,
     profile_enabled: bool,
+    /// Counts successful raw snapshots in this performance-log window.
+    raw_captures: u64 = 0,
     raw_capture_avg_us: u64 = 0,
     clean_frame_avg_us: u64 = 0,
     viewport_clear_avg_us: u64 = 0,
@@ -989,9 +1182,9 @@ pub const FramePerformanceLog = struct {
 /// Formats one 600-frame performance log line.
 pub fn formatFramePerformanceLog(buffer: []u8, stats: FramePerformanceLog) []const u8 {
     if (stats.profile_enabled) {
-        return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d} raw_capture_avg_us={d} clean_frame_avg_us={d} viewport_clear_avg_us={d} overlay_avg_us={d} osd_avg_us={d} submission_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us, stats.raw_capture_avg_us, stats.clean_frame_avg_us, stats.viewport_clear_avg_us, stats.overlay_avg_us, stats.osd_avg_us, stats.submission_avg_us }) catch "frame: stats";
+        return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d} raw_captures={d} raw_capture_avg_us={d} clean_frame_avg_us={d} viewport_clear_avg_us={d} overlay_avg_us={d} osd_avg_us={d} submission_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us, stats.raw_captures, stats.raw_capture_avg_us, stats.clean_frame_avg_us, stats.viewport_clear_avg_us, stats.overlay_avg_us, stats.osd_avg_us, stats.submission_avg_us }) catch "frame: stats";
     }
-    return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us }) catch "frame: stats";
+    return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d} raw_captures={d} raw_capture_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us, stats.raw_captures, stats.raw_capture_avg_us }) catch "frame: stats";
 }
 
 inline fn easeOutCubic(t: f32) f32 {
@@ -1280,6 +1473,7 @@ pub fn resetState() void {
     scale_frames = 0;
     resetRawCaptureWindow();
     raw_capture_lifetime = .{ .count = 0, .total_ns = 0 };
+    resetBenchmarkFrameHashes();
     clean_frame_ns_total = 0;
     viewport_clear_ns_total = 0;
     overlay_ns_total = 0;
@@ -1513,6 +1707,7 @@ test "profiled frame log appends every stage average" {
         .pan_frames = 9,
         .period_avg_us = 10,
         .profile_enabled = true,
+        .raw_captures = 17,
         .raw_capture_avg_us = 11,
         .clean_frame_avg_us = 12,
         .viewport_clear_avg_us = 13,
@@ -1521,7 +1716,28 @@ test "profiled frame log appends every stage average" {
         .submission_avg_us = 16,
     });
 
-    try std.testing.expectEqualStrings("frame: avg_us=1 max_us=2 budget_us=3 over_budget=4/600 skip_frames=5/600 blit_avg_us=6 scale_avg_us=7 pan_avg_us=8 pan_frames=9 period_avg_us=10 raw_capture_avg_us=11 clean_frame_avg_us=12 viewport_clear_avg_us=13 overlay_avg_us=14 osd_avg_us=15 submission_avg_us=16", line);
+    try std.testing.expectEqualStrings("frame: avg_us=1 max_us=2 budget_us=3 over_budget=4/600 skip_frames=5/600 blit_avg_us=6 scale_avg_us=7 pan_avg_us=8 pan_frames=9 period_avg_us=10 raw_captures=17 raw_capture_avg_us=11 clean_frame_avg_us=12 viewport_clear_avg_us=13 overlay_avg_us=14 osd_avg_us=15 submission_avg_us=16", line);
+}
+
+test "unprofiled frame log reports raw capture counters" {
+    var buffer: [512]u8 = undefined;
+    const line = formatFramePerformanceLog(&buffer, .{
+        .avg_us = 1,
+        .max_us = 2,
+        .budget_us = 3,
+        .over_budget = 4,
+        .skip_frames = 5,
+        .blit_avg_us = 6,
+        .scale_avg_us = 7,
+        .pan_avg_us = 8,
+        .pan_frames = 9,
+        .period_avg_us = 10,
+        .profile_enabled = false,
+        .raw_captures = 0,
+        .raw_capture_avg_us = 0,
+    });
+
+    try std.testing.expect(std.mem.endsWith(u8, line, "raw_captures=0 raw_capture_avg_us=0"));
 }
 
 /// Samples and resets page-pan timing counters.
@@ -1565,11 +1781,29 @@ pub fn videoRefreshCallback(
     height: c_uint,
     pitch: usize,
 ) callconv(.c) void {
-    if (osd_state.raw_snapshot_state == .requested) {
-        if (validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format)) |software_frame| {
+    const raw_snapshot_pending = osd_state.raw_snapshot_state == .requested;
+    const benchmark_hash_slot = benchmark_hash_request;
+    const preflight_pending = raw_snapshot_pending or benchmark_hash_slot != null;
+    const preflight_frame = if (preflight_pending)
+        validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format)
+    else
+        null;
+
+    if (raw_snapshot_pending) {
+        if (preflight_frame) |software_frame| {
             if (!captureRawCoreFrame(software_frame)) cancelRawSnapshot();
         } else {
             cancelRawSnapshot();
+        }
+    }
+
+    if (benchmark_hash_slot) |slot| {
+        benchmark_hash_request = null;
+        benchmark_hash_cost_ns = 0;
+        if (preflight_frame) |software_frame| {
+            const hash_start_ns = nowNs();
+            benchmark_frame_hashes[slot] = benchmarkFrameHash(software_frame);
+            benchmark_hash_cost_ns = nowNs() -| hash_start_ns;
         }
     }
 
@@ -1585,7 +1819,10 @@ pub fn videoRefreshCallback(
         blit_frames += 1;
     }
 
-    const frame = validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format) orelse return;
+    const frame = if (preflight_pending)
+        (preflight_frame orelse return)
+    else
+        (validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format) orelse return);
 
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
 

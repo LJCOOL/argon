@@ -21,6 +21,7 @@ const platform = @import("platform");
 const vol_brt = @import("vol_brt");
 const tmpfs = @import("tmpfs");
 const input_map = @import("input_map");
+const frame_benchmark = @import("frame_benchmark.zig");
 
 /// Identifies the Restore bit in the save-slot bitmap.
 pub const restore_slot_bit = savestate.restore_slot_bit;
@@ -144,6 +145,11 @@ fn monotonicNs() u64 {
     var ts: linux.timespec = undefined;
     _ = linux.clock_gettime(.MONOTONIC, &ts);
     return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
+}
+
+fn envEquals(name: [*:0]const u8, expected: []const u8) bool {
+    const value = std.c.getenv(name) orelse return false;
+    return std.mem.eql(u8, std.mem.span(value), expected);
 }
 
 var brt_osd_last_read: u8 = 0;
@@ -488,6 +494,13 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     const ff_target_ns: u64 = frame_target_ns / ff.FF_FRAME_CAP;
 
+    const ds_benchmark_enabled = std.mem.eql(u8, params.core_name, "dsperate") and
+        envEquals("ARGON_DS_BENCHMARK", "1");
+    var benchmark_window: frame_benchmark.Window = .{};
+    var benchmark_audio_baseline: @TypeOf(audio.performanceStats()) = .{};
+    var benchmark_raw_baseline: video.RawCaptureStats = .{ .count = 0, .total_ns = 0 };
+    var benchmark_complete = false;
+
     var perf_work_ns: u64 = 0;
     var perf_max_ns: u64 = 0;
     var perf_over: u32 = 0;
@@ -554,12 +567,13 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     while (!signal_mod.isShutdownRequested()) {
         const frame_start_ns = monotonicNs();
         if (window_start_ns == 0) window_start_ns = frame_start_ns;
+        var benchmark_elapsed_ns: ?u64 = null;
 
         input.inputPollCallback();
 
         const settings_open_edge = input.consumePendingSettingsOpen();
         if (settings_open_edge) menu_hold_start_ns = 0;
-        const open_requested = settings_open_edge and osd.active_osd != .settings;
+        const open_requested = !ds_benchmark_enabled and settings_open_edge and osd.active_osd != .settings;
         if (open_requested) {
             video.skip_frame = false;
             skip_count = 0;
@@ -580,7 +594,16 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         if (osd.active_osd == .settings) {
             settings_card.handle(&params, allocator);
         } else {
-            if (!core_ran_this_loop) fns.retro_run();
+            if (!core_ran_this_loop) {
+                if (ds_benchmark_enabled) {
+                    if (benchmark_window.hashSlotForNextFrame()) |slot| video.requestBenchmarkFrameHash(slot);
+                    const core_start_ns = monotonicNs();
+                    fns.retro_run();
+                    benchmark_elapsed_ns = (monotonicNs() -| core_start_ns) -| video.takeBenchmarkHashCostNs();
+                } else {
+                    fns.retro_run();
+                }
+            }
 
             {
                 const level = tmpfs.readVolume();
@@ -774,6 +797,34 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             }
         }
 
+        if (ds_benchmark_enabled) {
+            if (benchmark_elapsed_ns) |elapsed| {
+                switch (benchmark_window.record(elapsed, frame_target_ns)) {
+                    .none => {},
+                    .warmup_complete => {
+                        benchmark_audio_baseline = audio.performanceStats();
+                        benchmark_raw_baseline = video.rawCaptureStats();
+                    },
+                    .complete => |summary| {
+                        const audio_delta = audio.performanceStats().subtract(benchmark_audio_baseline);
+                        const raw_delta = video.rawCaptureStats().subtract(benchmark_raw_baseline);
+                        const label = if (std.c.getenv("ARGON_DS_BENCHMARK_LABEL")) |value| std.mem.span(value) else "unlabelled";
+                        var bench_buf: [768]u8 = undefined;
+                        const bench_line = frame_benchmark.formatLog(&bench_buf, label, frame_target_ns, summary, .{
+                            .hashes = video.benchmarkFrameHashes(),
+                            .audio_dropped_frames = audio_delta.dropped_frames,
+                            .audio_underrun_periods = audio_delta.underrun_periods,
+                            .audio_send_failures = audio_delta.send_failures,
+                            .raw_captures = raw_delta.count,
+                            .raw_capture_ns = raw_delta.total_ns,
+                        });
+                        argonrun_log.info(bench_line);
+                        benchmark_complete = true;
+                    },
+                }
+            }
+        }
+
         if (perf_frames == 600) {
             video.samplePanStats();
             if (perf_log_enabled) {
@@ -790,10 +841,13 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 else
                     0;
                 const period_avg_us: u64 = (work_end_ns -| window_start_ns) / 600 / 1000;
+                const raw_capture_avg_us: u64 = if (video.raw_capture_count > 0)
+                    video.raw_capture_ns_total / video.raw_capture_count / 1000
+                else
+                    0;
                 var pb: [512]u8 = undefined;
                 const pm = if (video.blit_stage_timing_enabled) blk: {
                     const stage_frames = video.scale_frames;
-                    const raw_capture_avg_us: u64 = if (video.raw_capture_count > 0) video.raw_capture_ns_total / video.raw_capture_count / 1000 else 0;
                     const clean_frame_avg_us: u64 = if (stage_frames > 0) video.clean_frame_ns_total / stage_frames / 1000 else 0;
                     const viewport_clear_avg_us: u64 = if (stage_frames > 0) video.viewport_clear_ns_total / stage_frames / 1000 else 0;
                     const overlay_avg_us: u64 = if (stage_frames > 0) video.overlay_ns_total / stage_frames / 1000 else 0;
@@ -811,6 +865,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                         .pan_frames = video.pan_frames,
                         .period_avg_us = period_avg_us,
                         .profile_enabled = true,
+                        .raw_captures = video.raw_capture_count,
                         .raw_capture_avg_us = raw_capture_avg_us,
                         .clean_frame_avg_us = clean_frame_avg_us,
                         .viewport_clear_avg_us = viewport_clear_avg_us,
@@ -830,6 +885,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                     .pan_frames = video.pan_frames,
                     .period_avg_us = period_avg_us,
                     .profile_enabled = false,
+                    .raw_captures = video.raw_capture_count,
+                    .raw_capture_avg_us = raw_capture_avg_us,
                 });
                 argonrun_log.info(pm);
             }
@@ -850,6 +907,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             video.submission_ns_total = 0;
             window_start_ns = 0;
         }
+
+        if (benchmark_complete) break;
 
         const pace_target_ns: u64 = if (ff_pace_active) ff_target_ns else frame_target_ns;
         if (ff_pace_active != ff_pace_prev) {
