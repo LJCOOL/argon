@@ -120,39 +120,46 @@ pub const Engine = struct {
         };
         defer root.close(self.io);
         self.log("phase: root opened", .{});
-        self.emit(.{ .stage = .checking_package });
+        while (true) {
+            self.emit(.{ .stage = .checking_package });
 
-        const journal = self.readJournal(root) catch |err| {
-            self.log("phase: journal read error={s}", .{@errorName(err)});
-            self.disableAutostart(root) catch |disable_err| {
-                self.log("phase: disable-autostart error={s}", .{@errorName(disable_err)});
-            };
-            return error.RecoveryFailed;
-        };
-        if (journal) |state| {
-            self.emit(.{ .operation = .update });
-            self.emit(.{ .stage = .recovering_transaction });
-            self.log("phase: recovery journal={s} version={d}.{d}.{d} completed={d} current={d} created={d}", .{
-                @tagName(state.phase),
-                state.version.major,
-                state.version.minor,
-                state.version.patch,
-                state.completed,
-                @intFromBool(state.current),
-                state.created,
-            });
-            const result = self.recover(root, state) catch |err| {
-                self.log("phase: recovery error={s}", .{@errorName(err)});
+            const journal = self.readJournal(root) catch |err| {
+                self.log("phase: journal read error={s}", .{@errorName(err)});
                 self.disableAutostart(root) catch |disable_err| {
                     self.log("phase: disable-autostart error={s}", .{@errorName(disable_err)});
                 };
                 return error.RecoveryFailed;
             };
-            self.log("phase: recovery complete result={s}", .{@tagName(result)});
-            return result;
+            if (journal) |state| {
+                self.emit(.{ .operation = .update });
+                self.emit(.{ .stage = .recovering_transaction });
+                self.log("phase: recovery journal={s} version={d}.{d}.{d} completed={d} current={d} created={d}", .{
+                    @tagName(state.phase),
+                    state.version.major,
+                    state.version.minor,
+                    state.version.patch,
+                    state.completed,
+                    @intFromBool(state.current),
+                    state.created,
+                });
+                const result = self.recover(root, state) catch |err| {
+                    self.log("phase: recovery error={s}", .{@errorName(err)});
+                    self.disableAutostart(root) catch |disable_err| {
+                        self.log("phase: disable-autostart error={s}", .{@errorName(disable_err)});
+                    };
+                    return error.RecoveryFailed;
+                };
+                self.log("phase: recovery complete result={s}", .{@tagName(result)});
+                if (try self.pathExists(root, paths.archive_name)) {
+                    self.log("phase: recovery continuing archive=present", .{});
+                    continue;
+                }
+                return result;
+            }
+            self.log("phase: recovery journal=none", .{});
+            self.emit(.{ .operation = classifyOperation(root) });
+            break;
         }
-        self.log("phase: recovery journal=none", .{});
-        self.emit(.{ .operation = classifyOperation(root) });
 
         var archive_file = root.openFile(self.io, paths.archive_name, .{ .allow_directory = true }) catch |err| switch (err) {
             error.FileNotFound => {
@@ -459,7 +466,7 @@ pub const Engine = struct {
             });
             try self.rollbackReleasePath(root, release_path, rollback_path, should_restore, journal.created & (@as(usize, 1) << @intCast(index)) != 0);
         }
-        try self.quarantineArchive(root);
+        try self.quarantineArchiveIfOwned(root, journal.version);
         try self.removeTreeIfExists(root, ".updates/staging");
         try self.removeTreeIfExists(root, ".updates/rollback");
         try self.removeFileIfExists(root, ".updates/boot-ok");
@@ -479,7 +486,7 @@ pub const Engine = struct {
             defer self.allocator.free(rollback_path);
             try self.rollbackReleasePath(root, release_path, rollback_path, true, journal.created & (@as(usize, 1) << @intCast(index)) != 0);
         }
-        try self.quarantineArchive(root);
+        try self.quarantineArchiveIfOwned(root, journal.version);
         try self.removeTreeIfExists(root, ".updates/staging");
         try self.removeTreeIfExists(root, ".updates/rollback");
         try self.removeFileIfExists(root, ".updates/boot-ok");
@@ -525,7 +532,11 @@ pub const Engine = struct {
         try self.removeTreeIfExists(root, ".updates/rollback");
         try self.removeTreeIfExists(root, ".updates/staging");
         try self.removeFileIfExists(root, ".updates/boot-ok");
-        try self.removeFileIfExists(root, paths.archive_name);
+        if (try self.archiveMatchesVersion(root, version)) {
+            try self.removeFileIfExists(root, paths.archive_name);
+        } else {
+            self.log("phase: commit archive retained ownership=other", .{});
+        }
         try self.removeFileIfExists(root, ".updates/transaction");
         self.log("phase: commit complete version={d}.{d}.{d}", .{ version.major, version.minor, version.patch });
         return .committed;
@@ -569,6 +580,33 @@ pub const Engine = struct {
         }
     }
 
+    fn quarantineArchiveIfOwned(self: *Engine, root: std.Io.Dir, version: Version) !void {
+        if (!(try self.archiveMatchesVersion(root, version))) {
+            self.log("phase: quarantine archive retained ownership=other", .{});
+            return;
+        }
+        try self.quarantineArchive(root);
+    }
+
+    fn archiveMatchesVersion(self: *Engine, root: std.Io.Dir, version: Version) !bool {
+        const kind = try fs_compat.pathKind(self.io, root, paths.archive_name);
+        if (kind == null) {
+            self.log("phase: archive ownership=absent", .{});
+            return false;
+        }
+        if (kind.? != .file) {
+            self.log("phase: archive ownership=invalid-kind", .{});
+            return false;
+        }
+        const archive_version = self.readArchiveVersion(root) catch |err| {
+            self.log("phase: archive ownership read error={s}", .{@errorName(err)});
+            return false;
+        };
+        const matches = archive_version.compare(version) == .eq;
+        self.log("phase: archive ownership matches={d}", .{@intFromBool(matches)});
+        return matches;
+    }
+
     fn readInstalledVersion(self: *Engine, root: std.Io.Dir) !?Version {
         try self.ensureSafePath(root, ".updates/installed-version");
         const bytes = root.readFileAlloc(self.io, ".updates/installed-version", self.allocator, std.Io.Limit.limited(128)) catch |err| switch (err) {
@@ -577,6 +615,25 @@ pub const Engine = struct {
         };
         defer self.allocator.free(bytes);
         return Version.parse(std.mem.trim(u8, bytes, " \t\r\n")) catch error.InvalidInstalledVersion;
+    }
+
+    fn readArchiveVersion(self: *Engine, root: std.Io.Dir) !Version {
+        const archive_file = try root.openFile(self.io, paths.archive_name, .{ .allow_directory = true });
+        var archive = zip.Archive.open(self.allocator, self.io, archive_file) catch |err| {
+            return err;
+        };
+        defer archive.deinit();
+
+        const manifest_entry = archive.find("manifest.toml") orelse return error.MissingManifest;
+        var manifest_writer: std.Io.Writer.Allocating = .init(self.allocator);
+        defer manifest_writer.deinit();
+        try archive.copyEntry(self.io, manifest_entry, &manifest_writer.writer);
+        const manifest_bytes = try manifest_writer.toOwnedSlice();
+        defer self.allocator.free(manifest_bytes);
+
+        var manifest = try manifest_mod.parseManifest(self.allocator, manifest_bytes);
+        defer manifest.deinit(self.allocator);
+        return manifest.version;
     }
 
     fn readJournal(self: *Engine, root: std.Io.Dir) !?Journal {

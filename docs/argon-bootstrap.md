@@ -37,6 +37,10 @@ helper validates, stages, and activates the release before returning status `2`
 (`activated_pending`). After Argon acknowledges a successful boot, the next helper
 run commits the transaction and returns status `0` (`committed`).
 
+If a newer `argon.zip` replaces the pending archive before that recovery run, the
+helper keeps the newer archive, commits the pending release, then processes the
+new archive before launching Argon.
+
 When the framebuffer is available, the native helper may show a pre-launch
 install or update screen with friendly phase summaries. If display setup fails,
 it falls back to the existing headless transaction.
@@ -78,13 +82,16 @@ The helper stores transaction state under `/.updates/`:
 Successful and rollback phases are represented by `transaction` and
 `installed-version`; they are not currently duplicated in `status`.
 
-The archive is retained while a release is pending. If the boot marker is absent
-on the next helper run, rollback restores replaced release paths, removes paths that
-did not exist before activation, and quarantines the archive under `.updates/rejected/`.
+The archive is retained while a release is pending. The transaction journal records
+the pending release version, so recovery removes or quarantines the root archive only
+when its manifest has that same version. If the boot marker is absent on the next
+helper run, rollback restores replaced release paths, removes paths that did not exist
+before activation, and quarantines the matching archive under `.updates/rejected/`.
 Quarantine completes before staging, rollback, the boot marker, or the transaction
 journal is removed. If quarantine fails, the root archive and journal remain available
-for the next recovery attempt; once quarantine succeeds, the failed archive is no
-longer retried. If the marker exists, the helper commits and removes `argon.zip` last.
+for the next recovery attempt. A different-version archive remains available for the
+next update and is processed after recovery. If the marker exists, the helper commits
+and removes the matching `argon.zip` last.
 
 ## Recovery
 

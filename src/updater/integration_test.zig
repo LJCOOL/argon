@@ -98,6 +98,10 @@ const IntegrationFixture = struct {
         try self.copyRelative("dist/.tmp_update/argon-update", "card/.tmp_update/argon-update");
     }
 
+    fn copyArchive(self: *IntegrationFixture) !void {
+        try self.copyRelative("dist/argon.zip", "card/argon.zip");
+    }
+
     fn runHelper(self: *IntegrationFixture) !HelperRun {
         var engine = transaction.Engine{
             .allocator = std.testing.allocator,
@@ -349,6 +353,60 @@ test "native helper commits a first install after boot acknowledgement" {
     try std.testing.expect(std.mem.indexOf(u8, second.stdout, "result: committed") != null);
     try fixture.expectReleaseInstalled();
     try fixture.expectUserDataUnchanged();
+    try fixture.expectArchiveRemoved();
+}
+
+test "native helper applies a replacement archive while committing the previous release" {
+    var fixture = try IntegrationFixture.create();
+    defer fixture.deinit();
+
+    try fixture.buildPackage("1.2.3");
+    try fixture.copyArchiveAndSeedFiles();
+    const first = try fixture.runNativeHelper();
+    defer std.testing.allocator.free(first.stdout);
+    try std.testing.expectEqual(@as(u8, 2), first.exit_code);
+    try fixture.writeBootOk();
+
+    try fixture.buildPackage("1.3.0");
+    try fixture.copyArchive();
+    const second = try fixture.runNativeHelper();
+    defer std.testing.allocator.free(second.stdout);
+    try std.testing.expectEqual(@as(u8, 2), second.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, second.stdout, "phase: manifest validated version=1.3.0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, second.stdout, "result: activated_pending") != null);
+
+    try fixture.writeBootOk();
+    const third = try fixture.runNativeHelper();
+    defer std.testing.allocator.free(third.stdout);
+    try std.testing.expectEqual(@as(u8, 0), third.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, third.stdout, "result: committed") != null);
+    try fixture.expectRelative("card", ".updates/installed-version", "1.3.0\n");
+    try fixture.expectArchiveRemoved();
+}
+
+test "native helper preserves a replacement archive while rolling back the previous release" {
+    var fixture = try IntegrationFixture.create();
+    defer fixture.deinit();
+
+    try fixture.buildPackage("1.2.3");
+    try fixture.copyArchiveAndSeedFiles();
+    const first = try fixture.runNativeHelper();
+    defer std.testing.allocator.free(first.stdout);
+    try std.testing.expectEqual(@as(u8, 2), first.exit_code);
+
+    try fixture.buildPackage("1.3.0");
+    try fixture.copyArchive();
+    const second = try fixture.runNativeHelper();
+    defer std.testing.allocator.free(second.stdout);
+    try std.testing.expectEqual(@as(u8, 2), second.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, second.stdout, "phase: manifest validated version=1.3.0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, second.stdout, "result: activated_pending") != null);
+
+    try fixture.writeBootOk();
+    const third = try fixture.runNativeHelper();
+    defer std.testing.allocator.free(third.stdout);
+    try std.testing.expectEqual(@as(u8, 0), third.exit_code);
+    try fixture.expectRelative("card", ".updates/installed-version", "1.3.0\n");
     try fixture.expectArchiveRemoved();
 }
 
