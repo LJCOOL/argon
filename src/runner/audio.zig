@@ -3,6 +3,7 @@ const std = @import("std");
 const linux = std.os.linux;
 const argonrun_log = @import("log.zig");
 const mi_ao = @import("mi_ao.zig");
+const audio_perf = @import("audio_perf.zig");
 const audio_ctl = @import("audio_ctl.zig");
 const AudioCtl = audio_ctl.module(@import("backend"));
 
@@ -71,7 +72,7 @@ var ring_buf: [RING_SAMPLES]i16 = undefined;
 
 var ring_head: std.atomic.Value(u32) = std.atomic.Value(u32).init(0);
 var ring_tail: std.atomic.Value(u32) = std.atomic.Value(u32).init(0);
-var ring_dropped_frames: std.atomic.Value(u32) = std.atomic.Value(u32).init(0);
+var performance_counters: audio_perf.Counters = .{};
 
 var writer_thread: ?std.Thread = null;
 var writer_running: std.atomic.Value(bool) = std.atomic.Value(bool).init(false);
@@ -90,7 +91,7 @@ fn ringPush(data: [*]const i16, frames: usize) void {
     const tail = ring_tail.load(.acquire);
     const used = head -% tail;
     if (used + n > RING_SAMPLES) {
-        _ = ring_dropped_frames.fetchAdd(@intCast(frames), .monotonic);
+        performance_counters.noteDroppedFrames(frames);
         return;
     }
     var i: u32 = 0;
@@ -106,7 +107,6 @@ var pcm_period_frames: u32 = WRITER_PERIOD_FRAMES;
 var writer_chunk: [4096]i16 = undefined;
 
 const silence_chunk = [_]i16{0} ** 1024;
-var stat_silence: u32 = 0;
 
 fn pinThreadToCpu(cpu: usize) void {
     var set: std.os.linux.cpu_set_t = [_]usize{0} ** (std.os.linux.CPU_SETSIZE / @sizeOf(usize));
@@ -141,6 +141,7 @@ fn writerLoop() void {
     if (target_frames * 2 > writer_chunk.len) target_frames = writer_chunk.len / 2;
 
     var first_real: bool = true;
+    var startup_silence_periods: u32 = 0;
 
     while (writer_running.load(.acquire)) {
         if (ff_flush_requested.swap(false, .acq_rel)) {
@@ -151,8 +152,10 @@ fn writerLoop() void {
         const head = ring_head.load(.acquire);
         const avail_frames = (head -% tail) / 2;
         if (avail_frames > stat_ring_peak_frames) stat_ring_peak_frames = avail_frames;
-        if (avail_frames < target_frames or ff_mute.load(.acquire)) {
-            stat_silence += 1;
+        const intentional_mute = ff_mute.load(.acquire);
+        if (avail_frames < target_frames or intentional_mute) {
+            if (!intentional_mute and avail_frames < target_frames) performance_counters.noteUnderrunPeriod();
+            startup_silence_periods += 1;
             outputStaged(&silence_chunk, pcm_period_frames);
             continue;
         }
@@ -161,11 +164,11 @@ fn writerLoop() void {
             first_real = false;
             const d = if (dst != 0) dst else 48000;
             const period_ms: u64 = (period * 1000 + d - 1) / d;
-            const sil_ms: u64 = @as(u64, stat_silence) * period_ms;
+            const sil_ms: u64 = @as(u64, startup_silence_periods) * period_ms;
             const now_ms = monotonicNs() / 1_000_000;
             var lb: [192]u8 = undefined;
             const lm = std.fmt.bufPrint(&lb, "audio: writer startup lag {d} silence periods (~{d} ms); " ++
-                "period_frames={d} target_frames={d} src_rate={d} dst_rate={d} t={d}", .{ stat_silence, sil_ms, period, target_frames, src, dst, now_ms }) catch "audio: writer startup lag (log overflow)";
+                "period_frames={d} target_frames={d} src_rate={d} dst_rate={d} t={d}", .{ startup_silence_periods, sil_ms, period, target_frames, src, dst, now_ms }) catch "audio: writer startup lag (log overflow)";
             argonrun_log.info(lm);
         }
         const take: u32 = target_frames * 2;
@@ -243,7 +246,7 @@ var stat_frames_in: u64 = 0;
 
 fn outputStaged(buf: [*]const i16, frames: usize) void {
     switch (audio_ctl.output) {
-        .mi_ao => mi_ao.sendAndLimit(buf, @intCast(frames)),
+        .mi_ao => if (!mi_ao.sendAndLimit(buf, @intCast(frames))) performance_counters.noteSendFailure(),
         .none => {},
     }
 }
@@ -334,7 +337,7 @@ pub fn startGame(core_sample_rate: u32) void {
 
     ring_head.store(0, .release);
     ring_tail.store(0, .release);
-    ring_dropped_frames.store(0, .monotonic);
+    performance_counters.reset();
 
     ff_mute.store(false, .release);
 
@@ -342,7 +345,6 @@ pub fn startGame(core_sample_rate: u32) void {
 
     writer_start_attempted = false;
     single_accum_frames = 0;
-    stat_silence = 0;
     stat_ring_peak_frames = 0;
     stat_frames_in = 0;
 
@@ -350,6 +352,11 @@ pub fn startGame(core_sample_rate: u32) void {
         mi_ao.beginSend(48000, true, 25);
         audio_ctl.output = .mi_ao;
     }
+}
+
+/// Returns an atomic snapshot of the current game's audio diagnostics.
+pub fn performanceStats() audio_perf.Snapshot {
+    return performance_counters.snapshot();
 }
 
 /// Stops writers and releases audio output.

@@ -200,16 +200,16 @@ var send_calls: u32 = 0;
 var busy_max: u32 = 0;
 var slept_us_total: u64 = 0;
 
-/// Sends frames and bounds device backlog.
-pub fn sendAndLimit(buf: [*]const i16, frames: u32) void {
-    if (!active) return;
+/// Sends frames, bounds device backlog, and reports whether the hardware send succeeded.
+pub fn sendAndLimit(buf: [*]const i16, frames: u32) bool {
+    if (!active) return true;
     const channels: u32 = if (sound_mode == 0) 1 else 2;
     snd_frame.eBitwidth = 0;
     snd_frame.eSoundmode = sound_mode;
     @memset(snd_frame.apVirAddr[0..], null);
     snd_frame.apVirAddr[0] = @ptrCast(@constCast(buf));
     snd_frame.u32Len = frames * channels * 2;
-    _ = f_sendframe(DEV, CHN, &snd_frame, 0);
+    const send_rc = f_sendframe(DEV, CHN, &snd_frame, 0);
 
     var st: ChnState = .{};
     if (f_querychnstat(DEV, CHN, &st) == 0) {
@@ -228,6 +228,7 @@ pub fn sendAndLimit(buf: [*]const i16, frames: u32) void {
         busy_max = 0;
         slept_us_total = 0;
     }
+    return send_rc == 0;
 }
 
 /// Mutes, drains, and disables owned output.

@@ -458,6 +458,30 @@ pub fn build(b: *std.Build) void {
     const settings_snapshot_tests_step = b.step("settings-snapshot-tests", "Run settings snapshot transition tests");
     settings_snapshot_tests_step.dependOn(&run_settings_snapshot_tests.step);
 
+    const frame_benchmark_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/frame_benchmark.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_frame_benchmark_tests = b.addRunArtifact(frame_benchmark_tests);
+    test_step.dependOn(&run_frame_benchmark_tests.step);
+    const frame_benchmark_tests_step = b.step("frame-benchmark-tests", "Run frame benchmark accounting tests");
+    frame_benchmark_tests_step.dependOn(&run_frame_benchmark_tests.step);
+
+    const audio_perf_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/audio_perf.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_audio_perf_tests = b.addRunArtifact(audio_perf_tests);
+    test_step.dependOn(&run_audio_perf_tests.step);
+    const audio_perf_tests_step = b.step("audio-perf-tests", "Run atomic audio performance counter tests");
+    audio_perf_tests_step.dependOn(&run_audio_perf_tests.step);
+
     const updater_cli_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/updater/main.zig"),
