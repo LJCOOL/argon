@@ -382,21 +382,26 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     var center_pixels: usize = 0;
     var left_pixels: usize = 0;
     var right_pixels: usize = 0;
-    var selected_row_pixels: usize = 0;
+    var list_row_pixels: usize = 0;
     for (0..560) |y| {
         for (0..752) |x| {
             if (!std.meta.eql(logicalPixel(&surface, x, y), accent)) continue;
             if (x >= 256 and x < 496 and y >= 82 and y < 442) center_pixels += 1;
             if (x >= 96 and x < 320 and y >= 112 and y < 444) left_pixels += 1;
             if (x >= 432 and x < 656 and y >= 112 and y < 444) right_pixels += 1;
-            if (x >= 8 and x < 80 and y >= 110 and y < 180) selected_row_pixels += 1;
+            const in_uncovered_row_band =
+                (x >= 8 and x < 52) or
+                (x >= 240 and x < 256) or
+                (x >= 496 and x < 512) or
+                (x >= 700 and x < 715);
+            if (in_uncovered_row_band and y >= 110 and y < 180) list_row_pixels += 1;
         }
     }
 
     try std.testing.expect(center_pixels > 0);
     try std.testing.expect(left_pixels > 0);
     try std.testing.expect(right_pixels > 0);
-    try std.testing.expectEqual(@as(usize, 0), selected_row_pixels);
+    try std.testing.expectEqual(@as(usize, 0), list_row_pixels);
 }
 
 test "rom browser horizontal coverflow keeps confirmed placeholders with a stale snapshot" {

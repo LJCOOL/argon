@@ -71,8 +71,10 @@ pub const SS_CARD_STEP: i32 = SS_BELOW_Y - SS_SEL_Y;
 
 const H_SEL_X: f32 = 256.0;
 const H_SEL_Y: f32 = 82.0;
-const H_SIDE_STEP: f32 = 188.0;
 const H_SIDE_SCALE: f32 = 0.78;
+const H_GAP: f32 = 16.0;
+const H_SIDE_INNER_OFFSET: f32 = @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) + H_GAP;
+const H_OUTER_STEP: f32 = @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) * H_SIDE_SCALE + H_GAP;
 
 const Point = struct {
     x: f32,
@@ -134,8 +136,8 @@ fn quadBounds(quad: Quad) Bounds {
 }
 
 fn horizontalPlacement(relative: f32, offset_x: f32) HorizontalPlacement {
-    const clamped_relative = @max(-1.0, @min(1.0, relative));
-    const side_factor = @abs(clamped_relative);
+    const side_factor = @min(1.0, @abs(relative));
+    const outer_offset = @max(0.0, @abs(relative) - 1.0) * H_OUTER_STEP;
     const center_quad: Quad = .{
         .{ .x = H_SEL_X, .y = H_SEL_Y },
         .{ .x = H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)), .y = H_SEL_Y },
@@ -147,7 +149,7 @@ fn horizontalPlacement(relative: f32, offset_x: f32) HorizontalPlacement {
     const side_height = @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) * H_SIDE_SCALE;
     const side_top = H_SEL_Y + (@as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - side_height) / 2.0;
     const side_bottom = side_top + side_height;
-    const side_inner_x = H_SEL_X + H_SIDE_STEP;
+    const side_inner_x = H_SEL_X + H_SIDE_INNER_OFFSET;
     const right_quad: Quad = .{
         .{ .x = side_inner_x, .y = side_top },
         .{ .x = side_inner_x + side_width, .y = side_top },
@@ -161,14 +163,15 @@ fn horizontalPlacement(relative: f32, offset_x: f32) HorizontalPlacement {
         .{ .x = 752.0 - right_quad[2].x, .y = right_quad[2].y },
     };
 
-    const endpoint = if (clamped_relative < 0.0) left_quad else right_quad;
+    const endpoint = if (relative < 0.0) left_quad else right_quad;
     var quad: Quad = .{
         lerpPoint(center_quad[0], endpoint[0], side_factor),
         lerpPoint(center_quad[1], endpoint[1], side_factor),
         lerpPoint(center_quad[2], endpoint[2], side_factor),
         lerpPoint(center_quad[3], endpoint[3], side_factor),
     };
-    for (&quad) |*point| point.x += offset_x;
+    const outward_offset = if (relative < 0.0) -outer_offset else outer_offset;
+    for (&quad) |*point| point.x += offset_x + outward_offset;
     return .{
         .quad = quad,
         .bounds = quadBounds(quad),
@@ -178,8 +181,8 @@ fn horizontalPlacement(relative: f32, offset_x: f32) HorizontalPlacement {
     };
 }
 
-fn horizontalDrawOrder(relative: [3]f32) [3]usize {
-    var order = [_]usize{ 0, 1, 2 };
+fn horizontalDrawOrder(relative: [5]f32) [5]usize {
+    var order = [_]usize{ 0, 1, 2, 3, 4 };
     var i: usize = 1;
     while (i < order.len) : (i += 1) {
         const candidate = order[i];
@@ -295,11 +298,114 @@ test "horizontal side placement stays axis-aligned while scaled" {
     try std.testing.expectApproxEqAbs(placement.quad[2].y, placement.quad[3].y, 0.01);
 }
 
+test "horizontal placements leave a gap between adjacent cards" {
+    const center = horizontalPlacement(0.0, 0.0);
+    const near_right = horizontalPlacement(1.0, 0.0);
+    const outer_right = horizontalPlacement(2.0, 0.0);
+    try std.testing.expectApproxEqAbs(16.0, near_right.quad[0].x - center.quad[1].x, 0.01);
+    try std.testing.expectApproxEqAbs(16.0, outer_right.quad[0].x - near_right.quad[1].x, 0.01);
+
+    const near_left = horizontalPlacement(-1.0, 0.0);
+    const outer_left = horizontalPlacement(-2.0, 0.0);
+    try std.testing.expectApproxEqAbs(16.0, center.quad[0].x - near_left.quad[1].x, 0.01);
+    try std.testing.expectApproxEqAbs(16.0, near_left.quad[0].x - outer_left.quad[1].x, 0.01);
+}
+
+test "horizontal outer placements retain side-card scale" {
+    const near_right = horizontalPlacement(1.0, 0.0);
+    const outer_right = horizontalPlacement(2.0, 0.0);
+    try std.testing.expectApproxEqAbs(near_right.width, outer_right.width, 0.01);
+    try std.testing.expectApproxEqAbs(near_right.height, outer_right.height, 0.01);
+
+    const near_left = horizontalPlacement(-1.0, 0.0);
+    const outer_left = horizontalPlacement(-2.0, 0.0);
+    try std.testing.expectApproxEqAbs(near_left.width, outer_left.width, 0.01);
+    try std.testing.expectApproxEqAbs(near_left.height, outer_left.height, 0.01);
+}
+
+test "horizontal coverflow draws the second flanking card" {
+    const Rom = struct {
+        display_name: []const u8,
+        file_path: []const u8,
+    };
+    const allocator = std.testing.allocator;
+    const roms = [_]Rom{
+        .{ .display_name = "First", .file_path = "/roms/first.gb" },
+        .{ .display_name = "Second", .file_path = "/roms/second.gb" },
+        .{ .display_name = "Selected", .file_path = "/roms/selected.gb" },
+        .{ .display_name = "Fourth", .file_path = "/roms/fourth.gb" },
+        .{ .display_name = "Fifth", .file_path = "/roms/fifth.gb" },
+    };
+    var cache = art_mod.ArtCache.init(allocator);
+    defer cache.deinit();
+
+    const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
+    const colors = [_]z2d.pixel.ARGB{
+        .{ .b = 0x11, .g = 0x22, .r = 0xe1, .a = 0xff },
+        .{ .b = 0x33, .g = 0x44, .r = 0xe2, .a = 0xff },
+        .{ .b = 0x55, .g = 0x66, .r = 0xe3, .a = 0xff },
+        .{ .b = 0x77, .g = 0x88, .r = 0xe4, .a = 0xff },
+        .{ .b = 0x99, .g = 0xaa, .r = 0xe5, .a = 0xff },
+    };
+    for (roms, colors, 0..) |rom, color, index| {
+        const source = try allocator.alloc(u8, source_len);
+        @memset(std.mem.bytesAsSlice(z2d.pixel.ARGB, source), color);
+        cache.entries[index] = .{
+            .rom_index = index,
+            .pixels = source,
+            .width = art_mod.CARD_SEL_W,
+            .height = art_mod.CARD_SEL_H,
+            .loaded = true,
+            .path = std.mem.zeroes([512:0]u8),
+            .path_valid = true,
+        };
+        @memcpy(cache.entries[index].path[0..rom.file_path.len], rom.file_path);
+    }
+
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, SCREEN_W, SCREEN_H);
+    defer surface.deinit(allocator);
+    @memset(surface.image_surface_argb.buf, .{ .b = 0x10, .g = 0x10, .r = 0x10, .a = 0xff });
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    atlas.setPixelTarget(.software);
+
+    renderHorizontalCoverflow(
+        &surface,
+        std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf)),
+        SCREEN_W,
+        roms,
+        2.0,
+        2,
+        &cache,
+        .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        false,
+        0.0,
+    );
+
+    const background = z2d.pixel.ARGB{ .b = 0x10, .g = 0x10, .r = 0x10, .a = 0xff };
+    const samples = [_]struct { x: i32, expected: z2d.pixel.ARGB }{
+        .{ .x = 20, .expected = colors[0] },
+        .{ .x = 45, .expected = background },
+        .{ .x = 100, .expected = colors[1] },
+        .{ .x = 248, .expected = background },
+        .{ .x = 300, .expected = colors[2] },
+        .{ .x = 504, .expected = background },
+        .{ .x = 600, .expected = colors[3] },
+        .{ .x = 707, .expected = background },
+        .{ .x = 740, .expected = colors[4] },
+    };
+    for (samples) |sample| {
+        try std.testing.expectEqual(sample.expected, logicalCardPixel(surface.image_surface_argb.buf, .software, sample.x, 200));
+    }
+}
+
 test "horizontal draw order puts distant cards behind near cards" {
-    const order = horizontalDrawOrder(.{ -1.0, 0.0, 1.0 });
+    const order = horizontalDrawOrder(.{ -2.0, -1.0, 0.0, 1.0, 2.0 });
     try std.testing.expectEqual(@as(usize, 0), order[0]);
-    try std.testing.expectEqual(@as(usize, 2), order[1]);
+    try std.testing.expectEqual(@as(usize, 4), order[1]);
     try std.testing.expectEqual(@as(usize, 1), order[2]);
+    try std.testing.expectEqual(@as(usize, 3), order[3]);
+    try std.testing.expectEqual(@as(usize, 2), order[4]);
 }
 
 test "scaled card samples source pixels through logical coordinates" {
@@ -611,29 +717,43 @@ pub fn renderHorizontalCoverflow(
     const horizontal_offset: f32 = @floatCast(transition_x);
     const sel = @min(selected, roms.len - 1);
 
-    var cards: [3]HorizontalCard = undefined;
-    var present = [_]bool{ false, false, false };
-    if (sel > 0) {
+    var cards: [5]HorizontalCard = std.mem.zeroes([5]HorizontalCard);
+    var present = [_]bool{ false, false, false, false, false };
+    if (sel >= 2) {
         cards[0] = .{
-            .rom_index = sel - 1,
-            .relative = @as(f32, @floatFromInt(sel - 1)) - current_pos,
+            .rom_index = sel - 2,
+            .relative = @as(f32, @floatFromInt(sel - 2)) - current_pos,
         };
         present[0] = true;
     }
-    cards[1] = .{
+    if (sel > 0) {
+        cards[1] = .{
+            .rom_index = sel - 1,
+            .relative = @as(f32, @floatFromInt(sel - 1)) - current_pos,
+        };
+        present[1] = true;
+    }
+    cards[2] = .{
         .rom_index = sel,
         .relative = @as(f32, @floatFromInt(sel)) - current_pos,
     };
-    present[1] = true;
+    present[2] = true;
     if (sel + 1 < roms.len) {
-        cards[2] = .{
+        cards[3] = .{
             .rom_index = sel + 1,
             .relative = @as(f32, @floatFromInt(sel + 1)) - current_pos,
         };
-        present[2] = true;
+        present[3] = true;
+    }
+    if (roms.len - sel > 2) {
+        cards[4] = .{
+            .rom_index = sel + 2,
+            .relative = @as(f32, @floatFromInt(sel + 2)) - current_pos,
+        };
+        present[4] = true;
     }
 
-    var relative: [3]f32 = .{ 0.0, 0.0, 0.0 };
+    var relative: [5]f32 = .{ 0.0, 0.0, 0.0, 0.0, 0.0 };
     for (cards, 0..) |card, index| {
         if (present[index]) relative[index] = card.relative;
     }
