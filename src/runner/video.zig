@@ -2098,7 +2098,7 @@ pub fn videoRefreshCallback(
     if (overlay_start_ns) |start| overlay_ns_total += nowNs() -| start;
 
     const osd_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
-    compositeStripOsd(composite_buf, x_offset, y_offset, safe_w, safe_h);
+    compositeStripOsd(composite_buf);
 
     compositeHintsCardOsd(composite_buf, x_offset, y_offset, safe_w, safe_h);
 
@@ -2237,7 +2237,7 @@ fn clearCardRegion(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, draw_w: u32
     video_osd.clearCardRegion(buf, osd_state.osd_clear_frames, x_offset, y_offset, draw_w, draw_h, card_x_logical, card_w, card_y_final, card_h);
 }
 
-fn compositeStripOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_w: u32, safe_h: u32) void {
+fn compositeStripOsd(buf: *[buf_size]u8) void {
     if (osd.activeOsdIsStrip()) {
         if (!osd.strip_tile_ready) {
             const ct = osd.getActiveCardType();
@@ -2248,11 +2248,6 @@ fn compositeStripOsd(buf: *[buf_size]u8, x_offset: u32, y_offset: u32, safe_w: u
         if (animated_y < device.config.screen_height) {
             compositeCardTileBgra(buf, &osd.strip_tile, osd.STRIP_W, osd.STRIP_H, 0, animated_y);
         }
-    } else if (switch (osd_state.osd_clear_type) {
-        .volume, .brightness, .disc, .warning => true,
-        else => false,
-    }) {
-        clearCardRegion(buf, x_offset, y_offset, safe_w, safe_h, 0, osd.STRIP_W, osd.STRIP_Y_FINAL, osd.STRIP_H);
     }
 }
 
@@ -2340,7 +2335,7 @@ test "settings caller clears the widened right edge" {
     try std.testing.expectEqualSlices(u8, &expected, frame[pixel_index..][0..4]);
 }
 
-test "dismissal cleanup only clears the dismissed OSD region" {
+test "dismissal cleanup preserves the dismissed strip region" {
     const old_clear_frames = osd_state.osd_clear_frames;
     const old_clear_type = osd_state.osd_clear_type;
     const old_anim_last_frame = osd_state.osd_anim_last_frame;
@@ -2379,7 +2374,7 @@ test "dismissal cleanup only clears the dismissed OSD region" {
             renderOsdAnimState();
             try std.testing.expectEqual(osd.OsdType.none, osd.active_osd);
             try std.testing.expectEqual(osd_type, osd_state.osd_clear_type);
-            compositeStripOsd(frame, 0, 0, 0, 0);
+            compositeStripOsd(frame);
         }
     }.run;
     const expectStrip = struct {
@@ -2408,7 +2403,11 @@ test "dismissal cleanup only clears the dismissed OSD region" {
 
     @memset(&frame, 0x7f);
     try dismissAndComposite(.volume, &frame);
-    try expectStrip(&frame, &black);
+    try expectStrip(&frame, &sentinel);
+
+    @memset(&frame, 0x7f);
+    try dismissAndComposite(.brightness, &frame);
+    try expectStrip(&frame, &sentinel);
 
     @memset(&frame, 0x7f);
     try dismissAndComposite(.hints, &frame);
