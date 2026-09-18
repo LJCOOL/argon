@@ -380,6 +380,7 @@ test "horizontal coverflow draws the second flanking card" {
         .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
         false,
         0.0,
+        0.0,
     );
 
     const background = z2d.pixel.ARGB{ .b = 0x10, .g = 0x10, .r = 0x10, .a = 0xff };
@@ -661,11 +662,15 @@ fn renderHorizontalCard(
     rom_index: usize,
     relative: f32,
     transition_x: f32,
+    transition_y: f32,
     art_cache: ?*const art_mod.ArtCache,
     placeholder_style: art_placeholder.Style,
     allow_placeholders: bool,
 ) void {
-    const placement = horizontalPlacement(relative, transition_x);
+    var placement = horizontalPlacement(relative, transition_x);
+    placement.bounds.min_y += transition_y;
+    placement.bounds.max_y += transition_y;
+    for (&placement.quad) |*point| point.y += transition_y;
     const expected_byte_len = @as(usize, art_mod.CARD_SEL_W) * @as(usize, art_mod.CARD_SEL_H) * 4;
 
     if (art_cache) |cache| {
@@ -698,7 +703,7 @@ fn renderHorizontalCard(
     drawScaledCard(sfc, std.mem.sliceAsBytes(placeholder_pixels[0..]), placement, .card_local);
 }
 
-/// Renders a full-width horizontal ROM coverflow with selected artwork, neighbors, and metadata.
+/// Renders a full-width horizontal ROM coverflow with selected artwork, neighbors, and transition offsets.
 pub fn renderHorizontalCoverflow(
     sfc: *z2d.Surface,
     pixels: []u32,
@@ -710,11 +715,13 @@ pub fn renderHorizontalCoverflow(
     placeholder_style: art_placeholder.Style,
     allow_placeholders: bool,
     transition_x: f64,
+    transition_y: f64,
 ) void {
     if (roms.len == 0) return;
     _ = pixels;
     _ = screen_width;
     const horizontal_offset: f32 = @floatCast(transition_x);
+    const vertical_offset: f32 = @floatCast(transition_y);
     const sel = @min(selected, roms.len - 1);
 
     var cards: [5]HorizontalCard = std.mem.zeroes([5]HorizontalCard);
@@ -767,6 +774,7 @@ pub fn renderHorizontalCoverflow(
             card.rom_index,
             card.relative,
             horizontal_offset,
+            vertical_offset,
             art_cache,
             placeholder_style,
             allow_placeholders,

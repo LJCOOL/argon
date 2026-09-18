@@ -16,12 +16,14 @@ pub const Phase = enum {
     returning,
 };
 
-/// Supplies the horizontal dimensions used for panel travel.
+/// Supplies panel dimensions used for launcher transition travel.
 pub const Layout = struct {
     /// Gives the launcher list panel width in pixels.
     list_width: f64,
     /// Gives the launcher media panel width in pixels.
     media_width: f64,
+    /// Gives the vertical coverflow travel distance in pixels.
+    coverflow_height: f64 = 0.0,
 };
 
 /// Reports the panel offsets for one transition timestamp.
@@ -30,6 +32,8 @@ pub const Offsets = struct {
     header_y: f64 = 0.0,
     /// Gives the footer vertical offset in pixels.
     footer_y: f64 = 0.0,
+    /// Gives the horizontal coverflow vertical offset in pixels.
+    coverflow_y: f64 = 0.0,
     /// Gives the list horizontal offset in pixels.
     list_x: f64 = 0.0,
     /// Gives the media horizontal offset in pixels.
@@ -94,6 +98,7 @@ fn leavingOffsets(value: f64, layout: Layout) Offsets {
     return .{
         .header_y = -HEADER_TRAVEL_Y * eased,
         .footer_y = FOOTER_TRAVEL_Y * eased,
+        .coverflow_y = layout.coverflow_height * eased,
         .list_x = -layout.list_width * eased,
         .media_x = layout.media_width * eased,
     };
@@ -104,6 +109,7 @@ fn returningOffsets(value: f64, layout: Layout) Offsets {
     return .{
         .header_y = -HEADER_TRAVEL_Y * eased,
         .footer_y = FOOTER_TRAVEL_Y * eased,
+        .coverflow_y = layout.coverflow_height * eased,
         .list_x = -layout.list_width * eased,
         .media_x = layout.media_width * eased,
     };
@@ -145,4 +151,18 @@ test "returning offsets start offscreen and end at rest" {
     try std.testing.expectEqual(Offsets{}, state.offsets(2_000 + DURATION_NS, layout));
     state.finish();
     try std.testing.expectEqual(Phase.idle, state.phase);
+}
+
+test "coverflow offsets move down when leaving and up when returning" {
+    var state = State{};
+    const layout = Layout{ .list_width = 0.0, .media_width = 0.0, .coverflow_height = 560.0 };
+
+    state.begin(.leaving, 3_000);
+    try std.testing.expectApproxEqAbs(0.0, state.offsets(3_000, layout).coverflow_y, 0.001);
+    try std.testing.expectApproxEqAbs(560.0, state.offsets(3_000 + DURATION_NS, layout).coverflow_y, 0.001);
+    try std.testing.expectApproxEqAbs(0.0, state.offsets(3_000 + DURATION_NS, layout).list_x, 0.001);
+
+    state.begin(.returning, 4_000);
+    try std.testing.expectApproxEqAbs(560.0, state.offsets(4_000, layout).coverflow_y, 0.001);
+    try std.testing.expectApproxEqAbs(0.0, state.offsets(4_000 + DURATION_NS, layout).coverflow_y, 0.001);
 }

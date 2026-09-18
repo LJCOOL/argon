@@ -1,6 +1,7 @@
 //! Re-exports frame state and screen renderers.
 
 const std = @import("std");
+const device = @import("device");
 const render_frame = @import("render_frame");
 const render_theme_browser = @import("screens/theme_browser/render.zig");
 const render_system_settings = @import("screens/system_settings/render.zig");
@@ -69,16 +70,21 @@ test "ROM transition layout follows the active browse view" {
     );
     ctx.view_mode = .horizontal_coverflow;
     try std.testing.expectEqual(
-        launcher_transition.Layout{ .list_width = 752.0, .media_width = 0.0 },
+        launcher_transition.Layout{ .list_width = 0.0, .media_width = 0.0, .coverflow_height = 560.0 },
         transitionLayout(&ctx),
     );
 }
 
-/// Maps the active screen to list and media travel widths.
+/// Maps the active screen to panel widths and coverflow travel distance.
 pub fn transitionLayout(ctx: *const Ctx) launcher_transition.Layout {
     return switch (ctx.screen) {
         .rom_browse => switch (ctx.view_mode) {
-            .list, .horizontal_coverflow => .{ .list_width = 752.0, .media_width = 0.0 },
+            .list => .{ .list_width = 752.0, .media_width = 0.0 },
+            .horizontal_coverflow => .{
+                .list_width = 0.0,
+                .media_width = 0.0,
+                .coverflow_height = @floatFromInt(device.config.screen_height),
+            },
             .vertical_art => .{ .list_width = 452.0, .media_width = 300.0 },
         },
         .save_browser => .{ .list_width = 300.0, .media_width = 452.0 },

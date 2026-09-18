@@ -31,7 +31,7 @@ const HORIZONTAL_TITLE_Y: f32 = 450.0;
 const HORIZONTAL_POSITION_Y: f32 = 480.0;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
-fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, transition_x: f64) void {
+fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, transition_x: f64, transition_y: f64) void {
     const f = &frame_mod.frame;
     const selected = @min(state.selected, state.roms.len - 1);
     const title_atlas = atlas.getAtlas(.bold, 32.0);
@@ -46,7 +46,7 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, trans
         f.screen_width,
         state.roms[selected].display_name,
         @floatCast(title_x),
-        HORIZONTAL_TITLE_Y + 12.0,
+        HORIZONTAL_TITLE_Y + 12.0 + @as(f32, @floatCast(transition_y)),
         ctx.theme.foreground,
         @floatCast(transition_x),
         @floatCast(screen_width + transition_x),
@@ -62,7 +62,7 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, trans
         f.screen_width,
         position_text,
         @floatCast((screen_width - position_width) / 2.0 + transition_x),
-        HORIZONTAL_POSITION_Y + 10.0,
+        HORIZONTAL_POSITION_Y + 10.0 + @as(f32, @floatCast(transition_y)),
         ctx.theme.foreground,
         @floatCast(transition_x),
         @floatCast(screen_width + transition_x),
@@ -497,7 +497,7 @@ test "rom browser horizontal coverflow keeps confirmed placeholders with a stale
     try std.testing.expect(border_pixels > 0);
 }
 
-test "rom browser horizontal coverflow applies transition offset to cards and metadata" {
+test "rom browser horizontal coverflow applies vertical transition offset to cards and metadata" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -558,32 +558,28 @@ test "rom browser horizontal coverflow applies transition offset to cards and me
 
     const accent = ui.argbFromU32(ctx.theme.accent);
     const background = ui.argbFromU32(ctx.theme.background);
-    var accent_min_x: [2]usize = undefined;
-    var title_min_x: [2]usize = undefined;
-    var position_min_x: [2]usize = undefined;
-    for ([_]f64{ 0.0, -100.0 }, 0..) |list_x, sample| {
-        frame_mod.frame.transition = .{ .list_x = list_x };
+    var accent_min_y: [2]usize = undefined;
+    var metadata_min_y: [2]usize = undefined;
+    for ([_]f64{ 0.0, 20.0 }, 0..) |coverflow_y, sample| {
+        frame_mod.frame.transition = .{ .coverflow_y = coverflow_y };
         @memset(surface.image_surface_argb.buf, background);
         try render(&ctx, &ctx.screen.rom_browse);
 
-        accent_min_x[sample] = 752;
-        title_min_x[sample] = 752;
-        position_min_x[sample] = 752;
+        accent_min_y[sample] = 560;
+        metadata_min_y[sample] = 560;
         for (0..560) |y| {
             for (0..752) |x| {
                 const pixel = logicalPixel(&surface, x, y);
-                if (std.meta.eql(pixel, accent) and y >= 82 and y < 442) accent_min_x[sample] = @min(accent_min_x[sample], x);
-                if (!std.meta.eql(pixel, background) and y >= 460 and y < 490) title_min_x[sample] = @min(title_min_x[sample], x);
-                if (!std.meta.eql(pixel, background) and y >= 495 and y < 530) position_min_x[sample] = @min(position_min_x[sample], x);
+                if (std.meta.eql(pixel, accent) and x >= 256 and x < 496) accent_min_y[sample] = @min(accent_min_y[sample], y);
+                if (y >= 450 and pixel.r > 0xc0 and pixel.g > 0xc0 and pixel.b > 0xc0) metadata_min_y[sample] = @min(metadata_min_y[sample], y);
             }
         }
     }
 
-    try std.testing.expectEqual(@as(usize, 256), accent_min_x[0]);
-    try std.testing.expectEqual(@as(usize, 156), accent_min_x[1]);
-    try std.testing.expectEqual(accent_min_x[0] - 100, accent_min_x[1]);
-    try std.testing.expectEqual(title_min_x[0] - 100, title_min_x[1]);
-    try std.testing.expectEqual(position_min_x[0] - 100, position_min_x[1]);
+    try std.testing.expectEqual(@as(usize, 82), accent_min_y[0]);
+    try std.testing.expectEqual(@as(usize, 102), accent_min_y[1]);
+    try std.testing.expect(metadata_min_y[0] < 560);
+    try std.testing.expectEqual(metadata_min_y[0] + 20, metadata_min_y[1]);
 }
 
 test "rom browser suppresses placeholders until artwork snapshot is current" {
@@ -1139,8 +1135,9 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                     },
                     allow_placeholders,
                     f.transition.list_x,
+                    f.transition.coverflow_y,
                 );
-                renderHorizontalMetadata(ctx, state, f.transition.list_x);
+                renderHorizontalMetadata(ctx, state, f.transition.list_x, f.transition.coverflow_y);
             }
             return;
         },
