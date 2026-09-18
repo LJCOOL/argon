@@ -1316,13 +1316,6 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
         framebuffer.blit_thread.mmap_page_stride = framebuffer.mmap_page_stride;
     }
 
-    framebuffer.blit_thread.cpu_pin = 1;
-    {
-        var pin_buf: [64]u8 = undefined;
-        const pin_msg = std.fmt.bufPrint(&pin_buf, "video: flip thread pinned to CPU{d}", .{framebuffer.blit_thread.cpu_pin}) catch "video: flip thread pinned to CPU?";
-        argonrun_log.info(pin_msg);
-    }
-
     if (fb_multi_ok) {
         if (framebuffer.blit_thread.start(framebuffer.fb_fd, framebuffer.db_var_info, framebuffer.g_io)) {
             framebuffer.db_enabled = true;

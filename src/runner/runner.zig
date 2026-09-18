@@ -481,12 +481,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         argonrun_log.info("runner: savestate write-only (fresh start)");
     }
 
-    {
-        var set: linux.cpu_set_t = [_]usize{0} ** (linux.CPU_SETSIZE / @sizeOf(usize));
-        set[0] = 1;
-        linux.sched_setaffinity(0, &set) catch {};
-    }
-
     const frame_target_ns: u64 = if (av_info.timing.fps > 0.0)
         @intFromFloat(1_000_000_000.0 / av_info.timing.fps)
     else
@@ -988,12 +982,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     }
 
     cpu_ctl.restoreCpuGovernor();
-
-    {
-        var set: linux.cpu_set_t = [_]usize{0} ** (linux.CPU_SETSIZE / @sizeOf(usize));
-        set[0] = 3;
-        linux.sched_setaffinity(0, &set) catch {};
-    }
 
     if (signal_mod.isShutdownRequested()) {
         if (!tmpfs.writeShutdownRequested(true)) argonrun_log.err("runner: failed to publish shutdown request");

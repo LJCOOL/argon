@@ -108,20 +108,6 @@ var writer_chunk: [4096]i16 = undefined;
 
 const silence_chunk = [_]i16{0} ** 1024;
 
-fn pinThreadToCpu(cpu: usize) void {
-    var set: std.os.linux.cpu_set_t = [_]usize{0} ** (std.os.linux.CPU_SETSIZE / @sizeOf(usize));
-    set[cpu / @bitSizeOf(usize)] = @as(usize, 1) << @intCast(cpu % @bitSizeOf(usize));
-    std.os.linux.sched_setaffinity(0, &set) catch |e| {
-        var b: [80]u8 = undefined;
-        const m = std.fmt.bufPrint(&b, "audio: writer affinity cpu{d} failed: {s}", .{ cpu, @errorName(e) }) catch "audio: affinity failed";
-        argonrun_log.warn(m);
-        return;
-    };
-    var b: [64]u8 = undefined;
-    const m = std.fmt.bufPrint(&b, "audio: writer pinned to cpu{d}", .{cpu}) catch "audio: writer pinned";
-    argonrun_log.info(m);
-}
-
 fn setWriterRealtime(prio: i32) void {
     const param = std.os.linux.sched_param{ .priority = prio };
     const rc: isize = @bitCast(std.os.linux.syscall3(.sched_setscheduler, 0, 1, @intFromPtr(&param)));
@@ -131,7 +117,6 @@ fn setWriterRealtime(prio: i32) void {
 }
 
 fn writerLoop() void {
-    pinThreadToCpu(1);
     setWriterRealtime(40);
 
     const src: u64 = if (pcm_source_rate != 0) pcm_source_rate else 48000;

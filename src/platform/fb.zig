@@ -741,9 +741,6 @@ pub const BlitThread = struct {
     /// Wakes the worker for new pages.
     cond: std.Io.Condition = .init,
 
-    /// Selects the worker’s pinned CPU.
-    cpu_pin: usize = 0,
-
     /// Points to the mapped framebuffer memory.
     mmap_ptr: ?[*]u8 = null,
 
@@ -762,13 +759,6 @@ pub const BlitThread = struct {
         const result = linux.clock_gettime(.MONOTONIC, &ts);
         if (@as(isize, @bitCast(result)) < 0 or ts.sec < 0 or ts.nsec < 0) return 0;
         return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
-    }
-
-    fn pinThreadToCpu(cpu: usize) void {
-        if (comptime builtin.os.tag != .linux) return;
-        var set: linux.cpu_set_t = [_]usize{0} ** (linux.CPU_SETSIZE / @sizeOf(usize));
-        set[cpu / @bitSizeOf(usize)] = @as(usize, 1) << @intCast(cpu % @bitSizeOf(usize));
-        linux.sched_setaffinity(0, &set) catch {};
     }
 
     fn panToPageIndex(self: *BlitThread, page: u32) void {
@@ -882,7 +872,6 @@ pub const BlitThread = struct {
     }
 
     fn loop(self: *BlitThread) void {
-        pinThreadToCpu(self.cpu_pin);
         while (true) {
             self.mutex.lockUncancelable(self.io);
             while (self.pending_page.load(.acquire) < 0 and self.running.load(.acquire)) {

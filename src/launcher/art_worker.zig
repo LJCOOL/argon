@@ -1,13 +1,9 @@
 //! Coordinates asynchronous artwork and foreground screenshot-card loading.
 
 const std = @import("std");
-const builtin = @import("builtin");
-const linux = std.os.linux;
 const art_mod = @import("art");
 const screenshot_cache_mod = @import("screenshot_cache");
 const log = @import("log");
-
-const CPU_PIN: usize = 1;
 
 /// Sets worker restart attempts after interruption.
 pub const RESUME_ATTEMPTS: usize = 3;
@@ -284,16 +280,7 @@ pub const ArtWorker = struct {
         return art_worker.screenshotFrontWindow().getPixels(slot_idx);
     }
 
-    fn pinThreadToCpu(cpu: usize) void {
-        var set: linux.cpu_set_t = [_]usize{0} ** (linux.CPU_SETSIZE / @sizeOf(usize));
-        set[cpu / @bitSizeOf(usize)] = @as(usize, 1) << @intCast(cpu % @bitSizeOf(usize));
-        linux.sched_setaffinity(0, &set) catch {};
-    }
-
     fn loop(self: *ArtWorker) void {
-        if (comptime builtin.os.tag == .linux) {
-            pinThreadToCpu(CPU_PIN);
-        }
         while (self.running.load(.acquire)) {
             const req = self.pending.swap(-1, .acquire);
             if (req >= 0) {
