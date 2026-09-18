@@ -271,7 +271,7 @@ pub fn renderFrame(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, 
     ctx.translate(width_f, height_f);
     ctx.rotate(std.math.pi);
 
-    const spinner_screen_y = height_f / 2.0 - 120.0;
+    const spinner_screen_y = height_f / 2.0 + 120.0;
     const title_screen_y = height_f / 2.0 - 55.0;
     const summary_screen_y = height_f / 2.0 - 5.0;
     const note_screen_y = height_f / 2.0 + 40.0;

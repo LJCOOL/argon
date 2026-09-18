@@ -192,7 +192,7 @@ test "updater frame keeps elements in device screen order" {
 
     try std.testing.expect(first_text_pixels < second_text_pixels);
     try std.testing.expect(second_text_pixels < third_text_pixels);
-    try std.testing.expect(foreground_runs[2].last < accent_runs[0].first);
+    try std.testing.expect(accent_runs[0].last < foreground_runs[0].first);
 }
 
 test "updater update frame changes with spinner phase and title" {
