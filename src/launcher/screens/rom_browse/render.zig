@@ -28,7 +28,6 @@ fn selectedRowTextColour(theme: anytype) u32 {
 }
 
 const HORIZONTAL_TITLE_Y: f32 = 450.0;
-const HORIZONTAL_POSITION_Y: f32 = 480.0;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
 fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, transition_x: f64, transition_y: f64) void {
@@ -52,21 +51,6 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, trans
         @floatCast(screen_width + transition_x),
     );
 
-    var position_buf: [32]u8 = undefined;
-    const position_text = std.fmt.bufPrint(&position_buf, "{} / {}", .{ selected + 1, state.roms.len }) catch "";
-    const position_atlas = atlas.getAtlas(.regular, 24.0);
-    const position_width = @as(f64, atlas.measureText(position_atlas, position_text));
-    atlas.drawTextClipped(
-        position_atlas,
-        f.pixels,
-        f.screen_width,
-        position_text,
-        @floatCast((screen_width - position_width) / 2.0 + transition_x),
-        HORIZONTAL_POSITION_Y + 10.0 + @as(f32, @floatCast(transition_y)),
-        ctx.theme.foreground,
-        @floatCast(transition_x),
-        @floatCast(screen_width + transition_x),
-    );
 }
 
 test "ROM selected row uses accent and readable text" {
@@ -497,7 +481,7 @@ test "rom browser horizontal coverflow keeps confirmed placeholders with a stale
     try std.testing.expect(border_pixels > 0);
 }
 
-test "rom browser horizontal coverflow applies vertical transition offset to cards and metadata" {
+test "rom browser horizontal coverflow moves cards and title without a position counter" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -560,6 +544,7 @@ test "rom browser horizontal coverflow applies vertical transition offset to car
     const background = ui.argbFromU32(ctx.theme.background);
     var accent_min_y: [2]usize = undefined;
     var metadata_min_y: [2]usize = undefined;
+    var position_band_pixels: [2]usize = undefined;
     for ([_]f64{ 0.0, 20.0 }, 0..) |coverflow_y, sample| {
         frame_mod.frame.transition = .{ .coverflow_y = coverflow_y };
         @memset(surface.image_surface_argb.buf, background);
@@ -567,11 +552,14 @@ test "rom browser horizontal coverflow applies vertical transition offset to car
 
         accent_min_y[sample] = 560;
         metadata_min_y[sample] = 560;
+        position_band_pixels[sample] = 0;
+        const position_band_start = 495 + @as(usize, @intFromFloat(coverflow_y));
         for (0..560) |y| {
             for (0..752) |x| {
                 const pixel = logicalPixel(&surface, x, y);
                 if (std.meta.eql(pixel, accent) and x >= 256 and x < 496) accent_min_y[sample] = @min(accent_min_y[sample], y);
                 if (y >= 450 and pixel.r > 0xc0 and pixel.g > 0xc0 and pixel.b > 0xc0) metadata_min_y[sample] = @min(metadata_min_y[sample], y);
+                if (y >= position_band_start and !std.meta.eql(pixel, background)) position_band_pixels[sample] += 1;
             }
         }
     }
@@ -580,6 +568,8 @@ test "rom browser horizontal coverflow applies vertical transition offset to car
     try std.testing.expectEqual(@as(usize, 102), accent_min_y[1]);
     try std.testing.expect(metadata_min_y[0] < 560);
     try std.testing.expectEqual(metadata_min_y[0] + 20, metadata_min_y[1]);
+    try std.testing.expectEqual(@as(usize, 0), position_band_pixels[0]);
+    try std.testing.expectEqual(@as(usize, 0), position_band_pixels[1]);
 }
 
 test "rom browser suppresses placeholders until artwork snapshot is current" {
