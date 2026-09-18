@@ -52,10 +52,15 @@ pub const Event = union(enum) {
 
 /// Owns the fixed-size warm-up and measured timing samples.
 pub const Window = struct {
+    /// Stores the measured frame durations in nanoseconds.
     durations: [measured_frames]u64 = undefined,
+    /// Counts discarded warm-up frames.
     warmup_count: usize = 0,
+    /// Counts accepted measured frame durations.
     sample_count: usize = 0,
+    /// Counts measured durations above the supplied budget.
     over_budget: u32 = 0,
+    /// Reports that the fixed warm-up and measurement window is complete.
     completed: bool = false,
 
     /// Returns a hash checkpoint slot for the next measured frame, if any.

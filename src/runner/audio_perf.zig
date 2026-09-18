@@ -60,8 +60,11 @@ pub const Snapshot = struct {
 
 /// Owns the atomic counters shared by audio producers and diagnostics.
 pub const Counters = struct {
+    /// Atomically counts audio frames rejected by the ring buffer.
     dropped_frames: AtomicU64 = AtomicU64.init(0),
+    /// Atomically counts writer periods that emitted unintentional silence.
     underrun_periods: AtomicU64 = AtomicU64.init(0),
+    /// Atomically counts failed hardware audio sends.
     send_failures: AtomicU64 = AtomicU64.init(0),
 
     /// Clears all audio diagnostic counters.
