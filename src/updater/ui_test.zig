@@ -85,6 +85,18 @@ fn renderInto(pixels: []z2d.pixel.ARGB, state: ui.FrameState, phase: f64) !void 
     try ui.renderFrame(&ctx, &surface, state, phase);
 }
 
+fn renderIntoWithPalette(pixels: []z2d.pixel.ARGB, state: ui.FrameState, phase: f64, palette: ui.Palette) !void {
+    @memset(pixels, .{ .a = 0x12, .r = 0x34, .g = 0x56, .b = 0x78 });
+    var surface = z2d.Surface{ .image_surface_argb = .{
+        .buf = pixels,
+        .width = screen_width,
+        .height = screen_height,
+    } };
+    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer ctx.deinit();
+    try ui.renderFrameWithPalette(&ctx, &surface, state, phase, palette);
+}
+
 test "updater maps semantic progress events to approved copy" {
     var state = ui.FrameState{};
     try std.testing.expectEqualStrings("PREPARING ARGON", ui.title(state));
@@ -165,6 +177,83 @@ test "updater install frame fills the fixed palette and renders copy" {
     try std.testing.expect(countPixels(pixels, argon_dark_foreground) > 20);
     try std.testing.expect(countNonBackgroundInRows(pixels, 200, 270) > 0);
     try std.testing.expect(countNonBackgroundInRows(pixels, 270, 320) > 0);
+}
+
+test "updater frame uses the supplied theme palette" {
+    const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(pixels);
+
+    var state = ui.FrameState{};
+    ui.applyEvent(&state, .{ .operation = .update });
+    ui.applyEvent(&state, .{ .stage = .installing_files });
+    const palette = ui.Palette{
+        .background = 0xff102030,
+        .foreground = 0xffe0f0ff,
+        .accent = 0xffff8000,
+    };
+    try renderIntoWithPalette(pixels, state, 0.0, palette);
+
+    const expected_background = z2d.pixel.ARGB{ .a = 0xff, .r = 0x10, .g = 0x20, .b = 0x30 };
+    const expected_foreground = z2d.pixel.ARGB{ .a = 0xff, .r = 0xe0, .g = 0xf0, .b = 0xff };
+    const expected_accent = z2d.pixel.ARGB{ .a = 0xff, .r = 0xff, .g = 0x80, .b = 0x00 };
+    try std.testing.expect(countPixels(pixels, expected_background) > pixel_count / 2);
+    try expectPixelPresent(pixels, expected_foreground);
+    try expectPixelPresent(pixels, expected_accent);
+}
+
+test "updater palette falls back for missing theme colors" {
+    const palette = ui.Palette.fromTheme(.{
+        .background = 0,
+        .foreground = 0xff102030,
+        .accent = 0,
+    });
+
+    try std.testing.expectEqual(@as(u32, 0xff12101a), palette.background);
+    try std.testing.expectEqual(@as(u32, 0xff102030), palette.foreground);
+    try std.testing.expectEqual(@as(u32, 0xffe14b58), palette.accent);
+}
+
+test "updater loads the selected theme palette from settings files" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
+        .sub_path = "settings.toml",
+        .data = "theme = \"Test Theme\"\n",
+    });
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
+        .sub_path = "themes.toml",
+        .data = "[[theme]]\n" ++
+            "name = \"Test Theme\"\n" ++
+            "background = \"#102030\"\n" ++
+            "foreground = \"#e0f0ff\"\n" ++
+            "accent = \"#ff8000\"\n",
+    });
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const settings_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/settings.toml", .{root_buf[0..root_len]});
+    defer std.testing.allocator.free(settings_path);
+    const themes_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/themes.toml", .{root_buf[0..root_len]});
+    defer std.testing.allocator.free(themes_path);
+
+    const palette = ui.loadPaletteAt(std.testing.io, std.testing.allocator, settings_path, themes_path);
+    try std.testing.expectEqual(@as(u32, 0xff102030), palette.background);
+    try std.testing.expectEqual(@as(u32, 0xffe0f0ff), palette.foreground);
+    try std.testing.expectEqual(@as(u32, 0xffff8000), palette.accent);
+}
+
+test "updater palette falls back when theme files are unavailable" {
+    const palette = ui.loadPaletteAt(
+        std.testing.io,
+        std.testing.allocator,
+        "/definitely/missing/argon-settings.toml",
+        "/definitely/missing/argon-themes.toml",
+    );
+
+    try std.testing.expectEqual(@as(u32, 0xff12101a), palette.background);
+    try std.testing.expectEqual(@as(u32, 0xffc5a8ff), palette.foreground);
+    try std.testing.expectEqual(@as(u32, 0xffe14b58), palette.accent);
 }
 
 test "updater frame keeps elements in device screen order" {

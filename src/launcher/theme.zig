@@ -50,23 +50,34 @@ fn readFileAlloc(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ?[]
         };
         buf = grown;
     }
-    return buf[0..n];
+    return allocator.realloc(buf, n) catch {
+        allocator.free(buf);
+        return null;
+    };
 }
 
-/// Loads themes, falling back to defaults.
-pub fn resolveTheme(io: std.Io, allocator: std.mem.Allocator) Theme {
-    const settings_path = device.data_path ++ "/settings.toml";
+/// Loads theme values from explicit settings and theme files, falling back to defaults.
+pub fn resolveThemeAt(io: std.Io, allocator: std.mem.Allocator, settings_path: []const u8, themes_path: []const u8) Theme {
     const settings_content = readFileAlloc(io, allocator, settings_path) orelse return Theme{};
     defer allocator.free(settings_content);
     const theme_name = platform.parseSettings(settings_content);
 
-    const themes_path = device.system_path ++ "/themes.toml";
     const themes_content = readFileAlloc(io, allocator, themes_path) orelse return Theme{};
     defer allocator.free(themes_content);
     const themes = platform.parseThemesArray(allocator, themes_content) catch return Theme{};
     defer platform.freeThemes(allocator, themes);
 
     return resolveByName(theme_name, themes).theme;
+}
+
+/// Loads themes from the active device settings and theme files, falling back to defaults.
+pub fn resolveTheme(io: std.Io, allocator: std.mem.Allocator) Theme {
+    return resolveThemeAt(
+        io,
+        allocator,
+        device.data_path ++ "/settings.toml",
+        device.system_path ++ "/themes.toml",
+    );
 }
 
 test "parseTheme defaults on empty content" {

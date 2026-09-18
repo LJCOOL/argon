@@ -378,6 +378,16 @@ pub fn build(b: *std.Build) void {
     });
     updater_device_mod.addImport("build_options", build_options.createModule());
 
+    const updater_theme_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/theme.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "device", .module = updater_device_mod },
+        },
+    });
+
     const updater_paths_mod = b.createModule(.{
         .root_source_file = b.path("src/updater/paths.zig"),
         .target = target,
@@ -419,6 +429,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = updater_device_mod },
             .{ .name = "transaction", .module = updater_transaction_mod },
+            .{ .name = "theme", .module = updater_theme_mod },
             .{ .name = "ui", .module = updater_shared_ui_mod },
             .{ .name = "atlas", .module = updater_atlas_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -797,6 +808,16 @@ pub fn build(b: *std.Build) void {
     });
     addUpdaterFsCompat(host_updater_transaction_mod, b);
 
+    const host_theme_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/theme.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "device", .module = test_dev_mod },
+        },
+    });
+
     const host_updater_ui_mod = b.createModule(.{
         .root_source_file = b.path("src/updater/ui.zig"),
         .target = b.graph.host,
@@ -804,6 +825,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "transaction", .module = host_updater_transaction_mod },
+            .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "ui", .module = host_ui_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
@@ -1352,16 +1374,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "shared_tmpfs", .module = host_shared_tmpfs_mod },
-        },
-    });
-
-    const host_theme_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/theme.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "platform", .module = platform_mod },
-            .{ .name = "device", .module = test_dev_mod },
         },
     });
 

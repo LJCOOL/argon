@@ -1,4 +1,4 @@
-//! Renders the standalone updater's fixed, semantic progress screen.
+//! Renders the standalone updater's semantic progress screen.
 
 const std = @import("std");
 const atlas = @import("atlas");
@@ -6,13 +6,45 @@ const builtin = @import("builtin");
 const device = @import("device");
 const fb = @import("fb");
 const shared_ui = @import("ui");
+const theme_mod = @import("theme");
 const transaction = @import("transaction");
 const z2d = @import("z2d");
 const linux = std.os.linux;
 
-const background_color: u32 = 0xff12101a;
-const foreground_color: u32 = 0xffc5a8ff;
-const accent_color: u32 = 0xffe14b58;
+/// Stores the ARGB colors used to draw updater frames.
+pub const Palette = struct {
+    /// Gives the background ARGB color.
+    background: u32 = 0xff12101a,
+    /// Gives the foreground ARGB color.
+    foreground: u32 = 0xffc5a8ff,
+    /// Gives the accent ARGB color.
+    accent: u32 = 0xffe14b58,
+
+    /// Converts a resolved theme into updater colors, replacing missing values with defaults.
+    pub fn fromTheme(resolved: theme_mod.Theme) Palette {
+        const fallback = Palette{};
+        return .{
+            .background = if (resolved.background == 0) fallback.background else resolved.background,
+            .foreground = if (resolved.foreground == 0) fallback.foreground else resolved.foreground,
+            .accent = if (resolved.accent == 0) fallback.accent else resolved.accent,
+        };
+    }
+};
+
+/// Loads the selected launcher theme, or returns the built-in updater palette.
+pub fn loadPalette(io: std.Io, allocator: std.mem.Allocator) Palette {
+    return loadPaletteAt(
+        io,
+        allocator,
+        device.data_path ++ "/settings.toml",
+        device.system_path ++ "/themes.toml",
+    );
+}
+
+/// Loads a theme palette from explicit settings and theme files.
+pub fn loadPaletteAt(io: std.Io, allocator: std.mem.Allocator, settings_path: []const u8, themes_path: []const u8) Palette {
+    return Palette.fromTheme(theme_mod.resolveThemeAt(io, allocator, settings_path, themes_path));
+}
 
 /// Holds the semantic progress values needed to draw one updater frame.
 pub const FrameState = struct {
@@ -76,16 +108,22 @@ pub const Presenter = struct {
     row_bytes: usize,
     /// Stores the framebuffer page geometry returned by setup.
     var_info: fb.FbVarScreenInfo = undefined,
+    /// Stores the palette used for each rendered frame.
+    palette: Palette,
     /// Identifies the page currently displayed when double buffering is active.
     db_page: u1 = 0,
 
     /// Opens the configured framebuffer and allocates the updater surface.
     pub fn init(allocator: std.mem.Allocator, io: std.Io) !Presenter {
-        return initAt(allocator, io, device.config.fb_device);
+        return initAtWithPalette(allocator, io, device.config.fb_device, loadPalette(io, allocator));
     }
 
     /// Opens an explicit framebuffer path for production or deterministic tests.
     pub fn initAt(allocator: std.mem.Allocator, io: std.Io, fb_path: [:0]const u8) !Presenter {
+        return initAtWithPalette(allocator, io, fb_path, .{});
+    }
+
+    fn initAtWithPalette(allocator: std.mem.Allocator, io: std.Io, fb_path: [:0]const u8, palette: Palette) !Presenter {
         var surface = try z2d.Surface.init(
             .image_surface_argb,
             allocator,
@@ -129,6 +167,7 @@ pub const Presenter = struct {
             .line_length = fixed_info.line_length,
             .row_bytes = row_bytes,
             .var_info = var_info,
+            .palette = palette,
         };
         var setup_info = var_info;
         if (fb.setupDoubleBuffer(fd, &setup_info)) {
@@ -154,7 +193,7 @@ pub const Presenter = struct {
     pub fn draw(self: *Presenter, state: FrameState, spinner_phase: f64) !void {
         var ctx = z2d.Context.init(self.io, self.allocator, &self.surface);
         defer ctx.deinit();
-        try renderFrame(&ctx, &self.surface, state, spinner_phase);
+        try renderFrameWithPalette(&ctx, &self.surface, state, spinner_phase, self.palette);
 
         if (self.surface != .image_surface_argb) return error.UnsupportedSurface;
         const raw_bytes = std.mem.sliceAsBytes(self.surface.image_surface_argb.buf);
@@ -250,15 +289,20 @@ pub fn summary(state: FrameState) []const u8 {
     return summaryText(state.stage, state.failure);
 }
 
-/// Renders one fixed-palette updater frame into the caller-owned surface.
+/// Renders one updater frame with the built-in palette into the caller-owned surface.
 pub fn renderFrame(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, spinner_phase: f64) !void {
+    return renderFrameWithPalette(ctx, surface, state, spinner_phase, .{});
+}
+
+/// Renders one updater frame with the supplied theme palette.
+pub fn renderFrameWithPalette(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, spinner_phase: f64, palette: Palette) !void {
     const width_i = surface.getWidth();
     const height_i = surface.getHeight();
     if (width_i <= 0 or height_i <= 0) return;
 
     const width: u32 = @intCast(width_i);
     const height: u32 = @intCast(height_i);
-    surface.paintPixel(.{ .argb = shared_ui.argbFromU32(background_color) });
+    surface.paintPixel(.{ .argb = shared_ui.argbFromU32(palette.background) });
 
     if (surface.* != .image_surface_argb) return;
     const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
@@ -276,7 +320,7 @@ pub fn renderFrame(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, 
     const summary_screen_y = height_f / 2.0 - 5.0;
     const note_screen_y = height_f / 2.0 + 40.0;
 
-    try shared_ui.spinner(ctx, center_x, spinner_screen_y, 24.0, spinner_phase, shared_ui.argbFromU32(accent_color));
+    try shared_ui.spinner(ctx, center_x, spinner_screen_y, 24.0, spinner_phase, shared_ui.argbFromU32(palette.accent));
 
     const title_atlas = atlas.getAtlas(.bold, 36.0);
     const supporting_atlas = atlas.getAtlas(.regular, 28.0);
@@ -292,7 +336,7 @@ pub fn renderFrame(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, 
     defer atlas.setPixelTarget(saved_pixel_target);
     atlas.setPixelTarget(.software);
 
-    atlas.drawText(title_atlas, pixels, width, title_text, @floatCast(title_x), @floatCast(title_screen_y), foreground_color);
-    atlas.drawText(supporting_atlas, pixels, width, summary_text, @floatCast(summary_x), @floatCast(summary_screen_y), foreground_color);
-    atlas.drawText(supporting_atlas, pixels, width, note_text, @floatCast(note_x), @floatCast(note_screen_y), foreground_color);
+    atlas.drawText(title_atlas, pixels, width, title_text, @floatCast(title_x), @floatCast(title_screen_y), palette.foreground);
+    atlas.drawText(supporting_atlas, pixels, width, summary_text, @floatCast(summary_x), @floatCast(summary_screen_y), palette.foreground);
+    atlas.drawText(supporting_atlas, pixels, width, note_text, @floatCast(note_x), @floatCast(note_screen_y), palette.foreground);
 }
