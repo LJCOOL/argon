@@ -59,7 +59,7 @@ pub const ScreenshotIdentity = screenshot_cache_mod.ScreenshotIdentity;
 pub const Request = union(enum) {
     art: struct {
         selected: usize,
-        entries: [3]ArtSlotReq,
+        entries: [art_mod.CACHE_SIZE]ArtSlotReq,
         identity: ArtIdentity = .{},
     },
     screenshot: struct {
@@ -118,10 +118,10 @@ pub const ArtWorker = struct {
 
     ss_decodes: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
 
-    win_paths: [2][3][512:0]u8 = undefined,
-    win_path_valid: [2][3]bool = .{ .{ false, false, false }, .{ false, false, false } },
+    win_paths: [2][art_mod.CACHE_SIZE][512:0]u8 = undefined,
+    win_path_valid: [2][art_mod.CACHE_SIZE]bool = std.mem.zeroes([2][art_mod.CACHE_SIZE]bool),
 
-    retired_art: [2][art_mod.CACHE_SIZE]?[]u8 = .{ .{ null, null, null }, .{ null, null, null } },
+    retired_art: [2][art_mod.CACHE_SIZE]?[]u8 = std.mem.zeroes([2][art_mod.CACHE_SIZE]?[]u8),
 
     retired_ss: [2][screenshot_cache_mod.CACHE_SIZE]?[]u8 = .{ .{ null, null, null }, .{ null, null, null } },
 
@@ -145,8 +145,8 @@ pub const ArtWorker = struct {
             self.win1 = art_mod.ArtCache.init(allocator);
             self.ss_win0 = screenshot_cache_mod.ScreenshotCache.init(allocator);
             self.ss_win1 = screenshot_cache_mod.ScreenshotCache.init(allocator);
-            self.win_paths = std.mem.zeroes([2][3][512:0]u8);
-            self.win_path_valid = std.mem.zeroes([2][3]bool);
+            self.win_paths = std.mem.zeroes([2][art_mod.CACHE_SIZE][512:0]u8);
+            self.win_path_valid = std.mem.zeroes([2][art_mod.CACHE_SIZE]bool);
             self.started = true;
         }
         self.newest_ready.store(0, .release);
@@ -368,7 +368,7 @@ pub const ArtWorker = struct {
             self.art_frame_mutex.unlock(self.io);
         }
         const back = self.windowPtr(back_idx);
-        var hit_slots: [art_mod.CACHE_SIZE]?usize = .{ null, null, null };
+        var hit_slots: [art_mod.CACHE_SIZE]?usize = std.mem.zeroes([art_mod.CACHE_SIZE]?usize);
         var next_free: usize = 0;
         var phase_valid = false;
         var decoded_miss = false;
@@ -527,8 +527,8 @@ pub const ArtWorker = struct {
             }
             entry.* = std.mem.zeroes(art_mod.ArtEntry);
         }
-        self.win_paths[idx] = std.mem.zeroes([3][512:0]u8);
-        self.win_path_valid[idx] = std.mem.zeroes([3]bool);
+        self.win_paths[idx] = std.mem.zeroes([art_mod.CACHE_SIZE][512:0]u8);
+        self.win_path_valid[idx] = std.mem.zeroes([art_mod.CACHE_SIZE]bool);
     }
 
     fn reqPath(req: *const ArtSlotReq) []const u8 {
@@ -536,7 +536,7 @@ pub const ArtWorker = struct {
     }
 
     fn findSlotByPath(self: *ArtWorker, win_idx: u8, path: []const u8) ?usize {
-        for (0..3) |slot| {
+        for (0..art_mod.CACHE_SIZE) |slot| {
             if (!self.win_path_valid[win_idx][slot]) continue;
             const stored = std.mem.sliceTo(&self.win_paths[win_idx][slot], 0);
             if (std.mem.eql(u8, stored, path)) return slot;
@@ -645,14 +645,14 @@ fn makeWindowRequest(selected: usize, roms: []const TestRom) Request {
     var req = Request{
         .art = .{
             .selected = selected,
-            .entries = std.mem.zeroes([3]ArtSlotReq),
+            .entries = std.mem.zeroes([art_mod.CACHE_SIZE]ArtSlotReq),
         },
     };
-    const start: usize = if (selected >= 1) selected - 1 else 0;
-    const end: usize = @min(selected + 2, roms.len);
+    const start: usize = if (selected >= art_mod.CACHE_RADIUS) selected - art_mod.CACHE_RADIUS else 0;
+    const end: usize = @min(selected + art_mod.CACHE_RADIUS + 1, roms.len);
     var slot: usize = 0;
     var idx = start;
-    while (idx < end and slot < 3) : (idx += 1) {
+    while (idx < end and slot < art_mod.CACHE_SIZE) : (idx += 1) {
         const fp = roms[idx].file_path;
         const n = @min(fp.len, 511);
         @memcpy(req.art.entries[slot].path[0..n], fp[0..n]);
@@ -735,8 +735,8 @@ fn initWorker(worker: *ArtWorker) void {
     worker.win1 = art_mod.ArtCache.init(std.testing.allocator);
     worker.ss_win0 = screenshot_cache_mod.ScreenshotCache.init(std.testing.allocator);
     worker.ss_win1 = screenshot_cache_mod.ScreenshotCache.init(std.testing.allocator);
-    worker.win_paths = std.mem.zeroes([2][3][512:0]u8);
-    worker.win_path_valid = std.mem.zeroes([2][3]bool);
+    worker.win_paths = std.mem.zeroes([2][art_mod.CACHE_SIZE][512:0]u8);
+    worker.win_path_valid = std.mem.zeroes([2][art_mod.CACHE_SIZE]bool);
     worker.started = true;
 }
 
@@ -784,7 +784,16 @@ fn waitForDecodes(worker: *const ArtWorker, expected: u32, timeout_ns: i64) bool
     return false;
 }
 
-test "art worker: seed fills the back window with 3 decodes and flips" {
+fn waitForArtSelection(worker: *const ArtWorker, selected: usize, timeout_ns: i64) bool {
+    const deadline = art_mod.monotonicNs() + timeout_ns;
+    while (art_mod.monotonicNs() < deadline) {
+        if (worker.frontArtIdentity().selected == selected) return true;
+        std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(1), .awake) catch {};
+    }
+    return false;
+}
+
+test "art worker: seed fills all available artwork slots and flips" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb" };
@@ -800,8 +809,31 @@ test "art worker: seed fills the back window with 3 decodes and flips" {
 
     worker.post(makeWindowRequest(2, fixture.roms));
     processPosted(&worker);
-    try testing.expectEqual(@as(u32, 3), totalDecodes(&worker));
+    try testing.expectEqual(@as(u32, 5), totalDecodes(&worker));
     try testing.expectEqual(@as(u8, 1), worker.newest_ready.load(.acquire));
+}
+
+test "art worker: seed fills the seven-image artwork window" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb", "F.gb", "G.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+
+    worker.post(makeWindowRequest(3, fixture.roms));
+    processPosted(&worker);
+
+    try testing.expectEqual(@as(u32, 7), totalDecodes(&worker));
+    for (fixture.paths, 0..) |path, index| {
+        try testing.expect(worker.frontWindow().getPixels(index, path) != null);
+    }
 }
 
 test "art worker: selected artwork publishes before neighboring misses" {
@@ -883,7 +915,7 @@ test "art worker: pending request stops stale neighbor publication" {
 test "art worker: single-step slide decodes exactly one new entry" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb" };
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb", "F.gb", "G.gb", "H.gb" };
     try writeArtFixture(&tmp, &names, &.{});
     const fixture = try makeRoms(&tmp, &names);
     defer std.testing.allocator.free(fixture.roms);
@@ -894,12 +926,12 @@ test "art worker: single-step slide decodes exactly one new entry" {
     initWorker(&worker);
     defer worker.stop();
 
-    worker.post(makeWindowRequest(2, fixture.roms));
-    processPosted(&worker);
-    try testing.expectEqual(@as(u32, 3), totalDecodes(&worker));
     worker.post(makeWindowRequest(3, fixture.roms));
     processPosted(&worker);
-    try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
+    try testing.expectEqual(@as(u32, 7), totalDecodes(&worker));
+    worker.post(makeWindowRequest(4, fixture.roms));
+    processPosted(&worker);
+    try testing.expectEqual(@as(u32, 8), totalDecodes(&worker));
 }
 
 test "art worker: resident slide decodes zero and does not flip" {
@@ -1033,10 +1065,10 @@ test "art worker: jump slide decodes exactly the new window" {
 
     worker.post(makeWindowRequest(0, fixture.roms));
     processPosted(&worker);
-    try testing.expectEqual(@as(u32, 2), totalDecodes(&worker));
+    try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
     worker.post(makeWindowRequest(4, fixture.roms));
     processPosted(&worker);
-    try testing.expectEqual(@as(u32, 5), totalDecodes(&worker));
+    try testing.expectEqual(@as(u32, 7), totalDecodes(&worker));
 }
 
 test "art worker: negative entry stays resident across slides (T5 semantics)" {
@@ -1055,10 +1087,10 @@ test "art worker: negative entry stays resident across slides (T5 semantics)" {
 
     worker.post(makeWindowRequest(0, fixture.roms));
     processPosted(&worker);
-    try testing.expectEqual(@as(u32, 2), totalDecodes(&worker));
+    try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
     worker.post(makeWindowRequest(1, fixture.roms));
     processPosted(&worker);
-    try testing.expectEqual(@as(u32, 3), totalDecodes(&worker));
+    try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
     worker.post(makeWindowRequest(2, fixture.roms));
     processPosted(&worker);
     try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
@@ -1067,13 +1099,13 @@ test "art worker: negative entry stays resident across slides (T5 semantics)" {
     try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
     worker.post(makeWindowRequest(0, fixture.roms));
     processPosted(&worker);
-    try testing.expectEqual(@as(u32, 5), totalDecodes(&worker));
+    try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
 }
 
 test "art worker: path dedupe — cross-list requests never serve wrong pixels" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb", "F.gb" };
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb", "F.gb", "G.gb", "H.gb", "I.gb", "J.gb" };
     try writeArtFixture(&tmp, &names, &.{});
     const fixture = try makeRoms(&tmp, &names);
     defer std.testing.allocator.free(fixture.roms);
@@ -1086,15 +1118,15 @@ test "art worker: path dedupe — cross-list requests never serve wrong pixels" 
 
     worker.post(makeWindowRequest(1, fixture.roms));
     processPosted(&worker);
-    try testing.expectEqual(@as(u32, 3), totalDecodes(&worker));
-    worker.post(makeWindowRequest(4, fixture.roms));
+    try testing.expectEqual(@as(u32, 5), totalDecodes(&worker));
+    worker.post(makeWindowRequest(8, fixture.roms));
     processPosted(&worker);
-    try testing.expectEqual(@as(u32, 6), totalDecodes(&worker));
+    try testing.expectEqual(@as(u32, 10), totalDecodes(&worker));
 
     try testing.expect(worker.frontWindow().getPixels(0, fixture.paths[0]) == null);
     worker.post(makeWindowRequest(1, fixture.roms));
     processPosted(&worker);
-    try testing.expectEqual(@as(u32, 9), totalDecodes(&worker));
+    try testing.expectEqual(@as(u32, 15), totalDecodes(&worker));
     try testing.expect(worker.frontWindow().getPixels(0, fixture.paths[0]) != null);
 }
 
@@ -1123,7 +1155,7 @@ test "art worker: publish-on-settle flips exactly once per changed request" {
 test "art worker: decode_count counts every attempt including negative ones" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb" };
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb", "F.gb", "G.gb", "H.gb", "I.gb", "J.gb" };
     try writeArtFixture(&tmp, &names, &.{1});
     const fixture = try makeRoms(&tmp, &names);
     defer std.testing.allocator.free(fixture.roms);
@@ -1136,13 +1168,13 @@ test "art worker: decode_count counts every attempt including negative ones" {
 
     worker.post(makeWindowRequest(0, fixture.roms));
     processPosted(&worker);
-    try testing.expectEqual(@as(u32, 2), totalDecodes(&worker));
-    worker.post(makeWindowRequest(3, fixture.roms));
-    processPosted(&worker);
     try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
+    worker.post(makeWindowRequest(9, fixture.roms));
+    processPosted(&worker);
+    try testing.expectEqual(@as(u32, 8), totalDecodes(&worker));
     worker.post(makeWindowRequest(0, fixture.roms));
     processPosted(&worker);
-    try testing.expectEqual(@as(u32, 6), totalDecodes(&worker));
+    try testing.expectEqual(@as(u32, 12), totalDecodes(&worker));
 }
 
 test "art worker: real-thread post -> decode -> flip -> park -> resume -> stop" {
@@ -1161,8 +1193,8 @@ test "art worker: real-thread post -> decode -> flip -> park -> resume -> stop" 
 
     worker.post(makeWindowRequest(2, fixture.roms));
     try testing.expect(waitForFlip(&worker, 2 * std.time.ns_per_s));
-    try testing.expect(waitForDecodes(&worker, 3, 2 * std.time.ns_per_s));
-    try testing.expectEqual(@as(u32, 3), totalDecodes(&worker));
+    try testing.expect(waitForDecodes(&worker, 5, 2 * std.time.ns_per_s));
+    try testing.expectEqual(@as(u32, 5), totalDecodes(&worker));
 
     worker.park();
     try testing.expect(worker.thread == null);
@@ -1171,9 +1203,11 @@ test "art worker: real-thread post -> decode -> flip -> park -> resume -> stop" 
 
     try testing.expect(worker.@"resume"());
     try testing.expectEqual(@as(u8, 1), worker.newest_ready.load(.acquire));
-    worker.post(makeWindowRequest(3, fixture.roms));
-    try testing.expect(waitForFlip(&worker, 2 * std.time.ns_per_s));
-    try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
+    var resumed = makeWindowRequest(3, fixture.roms);
+    resumed.art.identity.selected = 3;
+    worker.post(resumed);
+    try testing.expect(waitForArtSelection(&worker, 3, 2 * std.time.ns_per_s));
+    try testing.expectEqual(@as(u32, 5), totalDecodes(&worker));
 }
 
 test "art worker: frame lease keeps prior cache readable during publication" {
@@ -1251,7 +1285,7 @@ test "art worker: park twice and resume do not double-spawn" {
     try testing.expect(waitForFlip(&worker, 2 * std.time.ns_per_s));
     worker.park();
 
-    try testing.expectEqual(@as(u32, 3), totalDecodes(&worker));
+    try testing.expectEqual(@as(u32, 5), totalDecodes(&worker));
 }
 
 const red_bgra = [4]u8{ 0, 0, 255, 255 };
@@ -1532,7 +1566,7 @@ test "art worker: resident final slide publishes its selection identity" {
 test "art worker: disabled loading defers cache misses until re-enabled" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb" };
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb", "F.gb" };
     try writeArtFixture(&tmp, &names, &.{});
     const fixture = try makeRoms(&tmp, &names);
     defer std.testing.allocator.free(fixture.roms);
@@ -1551,13 +1585,13 @@ test "art worker: disabled loading defers cache misses until re-enabled" {
     worker.setArtLoadingEnabled(false);
     processPosted(&worker);
     try testing.expectEqual(decode_count, totalDecodes(&worker));
-    try testing.expect(worker.frontWindow().getPixels(3, fixture.paths[3]) == null);
+    try testing.expect(worker.frontWindow().getPixels(5, fixture.paths[5]) == null);
 
     worker.setArtLoadingEnabled(true);
     worker.post(makeWindowRequest(2, fixture.roms));
     processPosted(&worker);
     try testing.expectEqual(decode_count + 1, totalDecodes(&worker));
-    try testing.expect(worker.frontWindow().getPixels(3, fixture.paths[3]) != null);
+    try testing.expect(worker.frontWindow().getPixels(5, fixture.paths[5]) != null);
 }
 
 test "art worker: disabled loading publishes cache-only identity updates" {

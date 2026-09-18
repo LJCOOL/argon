@@ -16,7 +16,7 @@ pub const CARD_SEL_W: u32 = 240;
 pub const CARD_SEL_H: u32 = 360;
 
 /// Sets artwork cache radius around selection.
-pub const CACHE_RADIUS: usize = 1;
+pub const CACHE_RADIUS: usize = 3;
 
 /// Sets artwork cache window size.
 pub const CACHE_SIZE: usize = CACHE_RADIUS * 2 + 1;

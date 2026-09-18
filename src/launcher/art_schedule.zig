@@ -93,8 +93,8 @@ pub const ArtSchedule = struct {
                         self.art_refresh.last_selected = state.selected;
                         self.next_request_id +%= 1;
                         var neighborhood_hash: u64 = 14695981039346656037;
-                        const start: usize = if (state.selected >= 1) state.selected - 1 else 0;
-                        const end: usize = @min(state.selected + 2, state.roms.len);
+                        const start: usize = if (state.selected >= art_mod.CACHE_RADIUS) state.selected - art_mod.CACHE_RADIUS else 0;
+                        const end: usize = @min(state.selected + art_mod.CACHE_RADIUS + 1, state.roms.len);
                         var hash_idx = start;
                         while (hash_idx < end) : (hash_idx += 1) {
                             neighborhood_hash = neighborhood_hash *% 1099511628211 ^ identityHash(&.{state.roms[hash_idx].file_path});
@@ -109,13 +109,13 @@ pub const ArtSchedule = struct {
                         var req: art_worker_mod.Request = .{
                             .art = .{
                                 .selected = state.selected,
-                                .entries = std.mem.zeroes([3]art_worker_mod.ArtSlotReq),
+                                .entries = std.mem.zeroes([art_mod.CACHE_SIZE]art_worker_mod.ArtSlotReq),
                                 .identity = self.current_art_identity,
                             },
                         };
                         var slot: usize = 0;
                         var idx = start;
-                        while (idx < end and slot < 3) : (idx += 1) {
+                        while (idx < end and slot < art_mod.CACHE_SIZE) : (idx += 1) {
                             const fp = state.roms[idx].file_path;
                             const n = @min(fp.len, 511);
                             @memcpy(req.art.entries[slot].path[0..n], fp[0..n]);
@@ -299,8 +299,8 @@ fn identityHash(parts: []const []const u8) u64 {
 
 fn artWindowHasPixels(cache: anytype, roms: []const browse.RomEntry, selected: usize) bool {
     if (roms.len == 0 or selected >= roms.len) return false;
-    const start: usize = if (selected >= 1) selected - 1 else 0;
-    const end: usize = @min(selected + 2, roms.len);
+    const start: usize = if (selected >= art_mod.CACHE_RADIUS) selected - art_mod.CACHE_RADIUS else 0;
+    const end: usize = @min(selected + art_mod.CACHE_RADIUS + 1, roms.len);
     var idx = start;
     while (idx < end) : (idx += 1) {
         if (cache.getPixels(idx, roms[idx].file_path) == null) return false;
@@ -314,7 +314,7 @@ test "identity hash separates adjacent path parts" {
 
 test "artwork window requires every visible slot" {
     const TestCache = struct {
-        pixels: [3]bool,
+        pixels: [7]bool,
 
         fn getPixels(self: *const @This(), index: usize, file_path: []const u8) ?[]const u8 {
             _ = file_path;
@@ -327,9 +327,13 @@ test "artwork window requires every visible slot" {
         .{ .display_name = @constCast("A"), .file_path = @constCast("/a"), .system = &system, .is_bundle = false },
         .{ .display_name = @constCast("B"), .file_path = @constCast("/b"), .system = &system, .is_bundle = false },
         .{ .display_name = @constCast("C"), .file_path = @constCast("/c"), .system = &system, .is_bundle = false },
+        .{ .display_name = @constCast("D"), .file_path = @constCast("/d"), .system = &system, .is_bundle = false },
+        .{ .display_name = @constCast("E"), .file_path = @constCast("/e"), .system = &system, .is_bundle = false },
+        .{ .display_name = @constCast("F"), .file_path = @constCast("/f"), .system = &system, .is_bundle = false },
+        .{ .display_name = @constCast("G"), .file_path = @constCast("/g"), .system = &system, .is_bundle = false },
     };
-    var cache = TestCache{ .pixels = .{ true, true, false } };
-    try std.testing.expect(!artWindowHasPixels(&cache, &test_roms, 1));
+    var cache = TestCache{ .pixels = .{ true, true, true, true, true, true, false } };
+    try std.testing.expect(!artWindowHasPixels(&cache, &test_roms, 3));
 }
 
 test "fast-scroll reset clears deduplication and pending publication state" {

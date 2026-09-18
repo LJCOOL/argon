@@ -1023,7 +1023,15 @@ test "rom browser freezes coverflow during fast mode and animates otherwise" {
 
     var cache = art_mod.ArtCache.init(allocator);
     defer cache.deinit();
-    const art_paths = [_][]const u8{ "/roms/first.gb", "/roms/second.gb", "/roms/third.gb" };
+    const art_paths = [_][]const u8{
+        "/roms/first.gb",
+        "/roms/second.gb",
+        "/roms/third.gb",
+        "/roms/fourth.gb",
+        "/roms/fifth.gb",
+        "/roms/sixth.gb",
+        "/roms/seventh.gb",
+    };
     for (&cache.entries, 0..) |*entry, art_idx| {
         const pixels = try allocator.alloc(u8, art_mod.CARD_SEL_W * art_mod.CARD_SEL_H * 4);
         const argb = @as([*]z2d.pixel.ARGB, @ptrCast(@alignCast(pixels.ptr)))[0 .. pixels.len / @sizeOf(z2d.pixel.ARGB)];
