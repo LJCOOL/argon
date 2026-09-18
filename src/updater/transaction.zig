@@ -517,7 +517,10 @@ pub const Engine = struct {
         self.log("phase: commit begin version={d}.{d}.{d}", .{ version.major, version.minor, version.patch });
         try self.writeJournal(root, .committing, version, paths.release_paths.len, false, 0);
         var version_buffer: [64]u8 = undefined;
-        const version_text = try std.fmt.bufPrint(&version_buffer, "{d}.{d}.{d}\n", .{ version.major, version.minor, version.patch });
+        const version_text = if (version.beta) |beta|
+            try std.fmt.bufPrint(&version_buffer, "{d}.{d}.{d}B{d}\n", .{ version.major, version.minor, version.patch, beta })
+        else
+            try std.fmt.bufPrint(&version_buffer, "{d}.{d}.{d}\n", .{ version.major, version.minor, version.patch });
         try self.writeAtomic(root, ".updates/installed-version", version_text);
         try self.removeTreeIfExists(root, ".updates/rollback");
         try self.removeTreeIfExists(root, ".updates/staging");
@@ -597,9 +600,14 @@ pub const Engine = struct {
             created,
         });
         var buffer: [256]u8 = undefined;
-        const text = try std.fmt.bufPrint(&buffer, "phase={s}\nversion={d}.{d}.{d}\ncompleted={d}\ncurrent={d}\ncreated={d}\n", .{
-            @tagName(phase), version.major, version.minor, version.patch, completed, @intFromBool(current), created,
-        });
+        const text = if (version.beta) |beta|
+            try std.fmt.bufPrint(&buffer, "phase={s}\nversion={d}.{d}.{d}B{d}\ncompleted={d}\ncurrent={d}\ncreated={d}\n", .{
+                @tagName(phase), version.major, version.minor, version.patch, beta, completed, @intFromBool(current), created,
+            })
+        else
+            try std.fmt.bufPrint(&buffer, "phase={s}\nversion={d}.{d}.{d}\ncompleted={d}\ncurrent={d}\ncreated={d}\n", .{
+                @tagName(phase), version.major, version.minor, version.patch, completed, @intFromBool(current), created,
+            });
         self.writeAtomic(root, ".updates/transaction", text) catch |err| {
             self.log("phase: journal write error={s}", .{@errorName(err)});
             return err;
@@ -1008,6 +1016,16 @@ test "transaction publishes update before rejecting a malformed installed versio
     try fixture.expectReleaseFile(".updates/status", "rejected: InvalidInstalledVersion\n");
 }
 
+test "transaction persists a beta release version after commit" {
+    var fixture = try TransactionFixture.withFirstInstallBetaCandidate();
+    defer fixture.deinit();
+
+    try std.testing.expectEqual(.activated_pending, try fixture.run());
+    try fixture.writeBootOk();
+    try std.testing.expectEqual(.committed, try fixture.run());
+    try fixture.expectReleaseFile(".updates/installed-version", "2.0.0B13\n");
+}
+
 const ProgressRecorder = struct {
     events: [32]ProgressEvent = undefined,
     len: usize = 0,
@@ -1362,6 +1380,14 @@ const TransactionFixture = struct {
         return fixture;
     }
 
+    fn withFirstInstallBetaCandidate() !TransactionFixture {
+        var fixture = try empty();
+        errdefer fixture.deinit();
+        try fixture.seedUserData();
+        try fixture.writeCompleteCandidateArchiveVersion("2.0.0B13");
+        return fixture;
+    }
+
     fn withPendingActivationAndSeeds() !TransactionFixture {
         var fixture = try withInstalledReleaseAndSeeds();
         errdefer fixture.deinit();
@@ -1485,13 +1511,21 @@ const TransactionFixture = struct {
     }
 
     fn writeCompleteCandidateArchive(self: *TransactionFixture) !void {
-        const manifest_text =
-            "format = 1\nversion = \"2.0.0\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n\n" ++
-            "[[file]]\npath = \".bin/argon\"\nsize = 9\nmode = 493\nsha256 = \"aed530ac5b8be700f16e5e23758304ba42689a71708389d31e7293fc09bff577\"\n\n" ++
-            "[[file]]\npath = \".system/theme\"\nsize = 10\nmode = 420\nsha256 = \"a1b3eaf4ef9fe6e782762265a92e05ccf72b16a5c6553ba57bef4e3cbdaa624f\"\n\n" ++
-            "[[file]]\npath = \".systems/game\"\nsize = 11\nmode = 420\nsha256 = \"e3438e8b081d4df8b545d972db7e5fb51fa6828ad9660881b30b487eb185fb33\"\n\n" ++
-            "[[file]]\npath = \".tmp_update/updater\"\nsize = 11\nmode = 493\nsha256 = \"d33d60e46ae53d271cd00ed34d317fed3be2688c6495c0a974e051d97fcee3fb\"\n\n" ++
-            "[[file]]\npath = \".tmp_update/argon-update\"\nsize = 10\nmode = 493\nsha256 = \"8e3f6064a633980de89186dd15860e57427fc80c7c6c5438b802f5e72c24afc3\"\n";
+        try self.writeCompleteCandidateArchiveVersion("2.0.0");
+    }
+
+    fn writeCompleteCandidateArchiveVersion(self: *TransactionFixture, version: []const u8) !void {
+        const manifest_text = try std.fmt.allocPrint(
+            std.testing.allocator,
+            "format = 1\nversion = \"{s}\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n\n" ++
+                "[[file]]\npath = \".bin/argon\"\nsize = 9\nmode = 493\nsha256 = \"aed530ac5b8be700f16e5e23758304ba42689a71708389d31e7293fc09bff577\"\n\n" ++
+                "[[file]]\npath = \".system/theme\"\nsize = 10\nmode = 420\nsha256 = \"a1b3eaf4ef9fe6e782762265a92e05ccf72b16a5c6553ba57bef4e3cbdaa624f\"\n\n" ++
+                "[[file]]\npath = \".systems/game\"\nsize = 11\nmode = 420\nsha256 = \"e3438e8b081d4df8b545d972db7e5fb51fa6828ad9660881b30b487eb185fb33\"\n\n" ++
+                "[[file]]\npath = \".tmp_update/updater\"\nsize = 11\nmode = 493\nsha256 = \"d33d60e46ae53d271cd00ed34d317fed3be2688c6495c0a974e051d97fcee3fb\"\n\n" ++
+                "[[file]]\npath = \".tmp_update/argon-update\"\nsize = 10\nmode = 493\nsha256 = \"8e3f6064a633980de89186dd15860e57427fc80c7c6c5438b802f5e72c24afc3\"\n",
+            .{version},
+        );
+        defer std.testing.allocator.free(manifest_text);
         const records = [_]ArchiveRecord{
             .{ .path = ".bin/argon", .data = "new-argon", .mode = 0o100755 },
             .{ .path = ".system/theme", .data = "new-system", .mode = 0o100644 },

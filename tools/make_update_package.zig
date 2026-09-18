@@ -5,11 +5,7 @@ const manifest = @import("manifest");
 const zip_writer = @import("zip_writer");
 const NativeArchive = std.meta.Child(@typeInfo(@TypeOf(manifest.validateArchive)).@"fn".params[2].type.?);
 
-const PackageVersion = struct {
-    major: u32,
-    minor: u32,
-    patch: u32,
-};
+const PackageVersion = manifest.Version;
 
 const PackageFile = struct {
     path: []u8,
@@ -27,7 +23,7 @@ pub fn makePackage(
     archive_file: std.Io.File,
     version_text: []const u8,
 ) !void {
-    const version = parseVersion(version_text) catch return error.InvalidVersion;
+    const version = PackageVersion.parse(version_text) catch return error.InvalidVersion;
     const files = try collectFiles(allocator, io, dist);
     defer deinitFiles(allocator, files);
 
@@ -150,26 +146,10 @@ fn isAllowedPayloadPath(path: []const u8) bool {
     return false;
 }
 
-fn parseVersion(text: []const u8) !PackageVersion {
-    var components: [3]u32 = undefined;
-    var iterator = std.mem.splitScalar(u8, text, '.');
-    for (&components) |*component| {
-        const part = iterator.next() orelse return error.InvalidVersion;
-        if (part.len == 0) return error.InvalidVersion;
-        for (part) |character| {
-            if (character < '0' or character > '9') return error.InvalidVersion;
-        }
-        component.* = std.fmt.parseInt(u32, part, 10) catch return error.InvalidVersion;
-    }
-    if (iterator.next() != null) return error.InvalidVersion;
-    return .{ .major = components[0], .minor = components[1], .patch = components[2] };
-}
-
 fn writeManifest(writer: *std.Io.Writer, version: PackageVersion, files: []const PackageFile) !void {
-    try writer.print(
-        "format = 1\nversion = \"{d}.{d}.{d}\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n",
-        .{ version.major, version.minor, version.patch },
-    );
+    try writer.print("format = 1\nversion = \"{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
+    if (version.beta) |beta| try writer.print("B{d}", .{beta});
+    try writer.writeAll("\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n");
     for (files) |file| {
         const digest_text = std.fmt.bytesToHex(file.sha256, .lower);
         try writer.writeAll("\n[[file]]\npath = \"");
@@ -381,6 +361,19 @@ test "package manifest lists every release-owned payload file" {
     var archive = try fixture.makeArchive("1.2.3");
     defer archive.deinit();
     try fixture.expectManifestPaths(archive, fixture.releasePaths());
+}
+
+test "package manifest preserves a terminal beta version" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    var archive = try fixture.makeArchive("1.3.0B13");
+    defer archive.deinit();
+
+    const entry = archive.find("manifest.toml") orelse return error.TestUnexpectedResult;
+    var bytes: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer bytes.deinit();
+    try archive.copyEntry(std.testing.io, entry, &bytes.writer);
+    try std.testing.expect(std.mem.indexOf(u8, bytes.written(), "version = \"1.3.0B13\"\n") != null);
 }
 
 test "package excludes user data paths" {

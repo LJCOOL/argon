@@ -2,7 +2,8 @@
 
 const std = @import("std");
 const paths = @import("paths.zig");
-const Version = @import("version.zig").Version;
+/// Exposes the release version contract used by manifest fields and package tools.
+pub const Version = @import("version.zig").Version;
 const zip = @import("zip.zig");
 
 /// Reports malformed manifests and release-candidate validation failures.

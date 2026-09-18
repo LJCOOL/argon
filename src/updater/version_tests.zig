@@ -15,6 +15,27 @@ test "version parser rejects missing, signed, and four-component values" {
     try std.testing.expectError(error.InvalidVersion, Version.parse("1.2.3.4"));
 }
 
+test "version parser accepts terminal beta numbers and orders them before final releases" {
+    const beta_one = try Version.parse("1.0.0B1");
+    const beta_thirteen = try Version.parse("1.0.0B13");
+    const release = try Version.parse("1.0.0");
+    _ = try Version.parse("1.3.0B13");
+    try std.testing.expectEqual(std.math.Order.lt, beta_one.compare(beta_thirteen));
+    try std.testing.expectEqual(std.math.Order.lt, beta_thirteen.compare(release));
+}
+
+test "version parser rejects beta markers outside a terminal numeric suffix" {
+    for ([_][]const u8{
+        "1.0.0B",
+        "1.0.0b1",
+        "1.0.0B1.2",
+        "1.0.0B1x",
+        "1.0B1.0",
+    }) |text| {
+        try std.testing.expectError(error.InvalidVersion, Version.parse(text));
+    }
+}
+
 test "version comparison is numeric and lexicographic by component" {
     const old = try Version.parse("1.9.9");
     const newer = try Version.parse("1.10.0");
