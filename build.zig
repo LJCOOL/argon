@@ -2671,24 +2671,6 @@ pub fn build(b: *std.Build) void {
         },
 
         .{
-            .name = "snes9x2002",
-            .dir = "vendor/cores/snes9x2002",
-            .makefile = "Makefile",
-            .output = "snes9x2002_libretro.so",
-            .tag = "SNES",
-            .platform = "unix",
-            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7" ++
-                " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
-                " -Ofast -DNDEBUG" ++
-                " -fno-stack-protector -fno-ident" ++
-                " -falign-functions=1 -falign-jumps=1 -falign-loops=1" ++
-                " -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-unroll-loops" ++
-                " -fmerge-all-constants -fno-math-errno" ++
-                " -DLSB_FIRST -DFAST_ALIGNED_LSB_WORD_ACCESS -DRIGHTSHIFT_IS_SAR",
-            .extra_make_args = "",
-        },
-
-        .{
             .name = "mednafen_supafaust",
             .dir = "vendor/cores/beetle_supafaust",
             .makefile = "Makefile",
@@ -2866,7 +2848,6 @@ pub fn build(b: *std.Build) void {
         .{ .tag = "PS1", .core = "pcsx_rearmed_libretro.so", .core_src_tag = "PS1" },
         .{ .tag = "SMS", .core = "picodrive_libretro.so", .core_src_tag = "MD" },
         .{ .tag = "SNES", .core = "snes9x2005_plus_libretro.so", .core_src_tag = "SNES" },
-        .{ .tag = "SNES", .core = "snes9x2002_libretro.so", .core_src_tag = "SNES" },
         .{ .tag = "SNES", .core = "mednafen_supafaust_libretro.so", .core_src_tag = "SNES" },
 
         .{ .tag = "PICO8", .core = "fake08_miyoomini_libretro.so", .core_src_tag = "PICO8" },
@@ -2933,16 +2914,6 @@ pub fn build(b: *std.Build) void {
         });
         cp_toml.step.dependOn(&mk_system_dir.step);
         dist_step.dependOn(&cp_toml.step);
-
-        if (pkg.core) |core| {
-            if (std.mem.eql(u8, core, "snes9x2002_libretro.so")) {
-                const cp_copyright = b.addSystemCommand(&.{
-                    "sh", "-c", "cp -p vendor/cores/snes9x2002/src/copyright.h " ++ system_dir ++ "/copyright",
-                });
-                cp_copyright.step.dependOn(&cp_toml.step);
-                dist_step.dependOn(&cp_copyright.step);
-            }
-        }
 
         const mk_themes_dir = b.addSystemCommand(&.{
             "sh", "-c", "mkdir -p dist/.system",
