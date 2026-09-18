@@ -167,7 +167,7 @@ test "updater install frame fills the fixed palette and renders copy" {
     try std.testing.expect(countNonBackgroundInRows(pixels, 270, 320) > 0);
 }
 
-test "updater frame keeps elements in screen order" {
+test "updater frame keeps elements in device screen order" {
     const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
     defer std.testing.allocator.free(pixels);
 
@@ -186,11 +186,13 @@ test "updater frame keeps elements in screen order" {
     var foreground_runs: [6]RowRun = undefined;
     const foreground_run_count = try collectRowRuns(pixels, argon_dark_foreground, &foreground_runs);
     try std.testing.expectEqual(@as(usize, 3), foreground_run_count);
+    const first_text_pixels = countPixels(pixels[foreground_runs[0].first * screen_width .. (foreground_runs[0].last + 1) * screen_width], argon_dark_foreground);
+    const second_text_pixels = countPixels(pixels[foreground_runs[1].first * screen_width .. (foreground_runs[1].last + 1) * screen_width], argon_dark_foreground);
+    const third_text_pixels = countPixels(pixels[foreground_runs[2].first * screen_width .. (foreground_runs[2].last + 1) * screen_width], argon_dark_foreground);
 
-    try std.testing.expect(accent_runs[0].first < foreground_runs[0].first);
-    try std.testing.expect(foreground_runs[0].first < 230);
-    try std.testing.expect(foreground_runs[1].first > 230);
-    try std.testing.expect(foreground_runs[1].last < foreground_runs[2].first);
+    try std.testing.expect(first_text_pixels < second_text_pixels);
+    try std.testing.expect(second_text_pixels < third_text_pixels);
+    try std.testing.expect(foreground_runs[2].last < accent_runs[0].first);
 }
 
 test "updater update frame changes with spinner phase and title" {

@@ -207,10 +207,6 @@ fn writeAll(fd: i32, bytes: []const u8, offset: u64) !void {
     }
 }
 
-fn framebufferY(height: f64, screen_y: f64) f64 {
-    return height - screen_y;
-}
-
 fn summaryText(stage: ?transaction.ProgressStage, failure: ?transaction.FailureKind) []const u8 {
     if (failure) |kind| {
         return switch (kind) {
@@ -280,7 +276,7 @@ pub fn renderFrame(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, 
     const summary_screen_y = height_f / 2.0 - 5.0;
     const note_screen_y = height_f / 2.0 + 40.0;
 
-    try shared_ui.spinner(ctx, center_x, framebufferY(height_f, spinner_screen_y), 24.0, spinner_phase, shared_ui.argbFromU32(accent_color));
+    try shared_ui.spinner(ctx, center_x, spinner_screen_y, 24.0, spinner_phase, shared_ui.argbFromU32(accent_color));
 
     const title_atlas = atlas.getAtlas(.bold, 36.0);
     const supporting_atlas = atlas.getAtlas(.regular, 28.0);
@@ -296,7 +292,7 @@ pub fn renderFrame(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, 
     defer atlas.setPixelTarget(saved_pixel_target);
     atlas.setPixelTarget(.software);
 
-    atlas.drawText(title_atlas, pixels, width, title_text, @floatCast(title_x), @floatCast(framebufferY(height_f, title_screen_y)), foreground_color);
-    atlas.drawText(supporting_atlas, pixels, width, summary_text, @floatCast(summary_x), @floatCast(framebufferY(height_f, summary_screen_y)), foreground_color);
-    atlas.drawText(supporting_atlas, pixels, width, note_text, @floatCast(note_x), @floatCast(framebufferY(height_f, note_screen_y)), foreground_color);
+    atlas.drawText(title_atlas, pixels, width, title_text, @floatCast(title_x), @floatCast(title_screen_y), foreground_color);
+    atlas.drawText(supporting_atlas, pixels, width, summary_text, @floatCast(summary_x), @floatCast(summary_screen_y), foreground_color);
+    atlas.drawText(supporting_atlas, pixels, width, note_text, @floatCast(note_x), @floatCast(note_screen_y), foreground_color);
 }
