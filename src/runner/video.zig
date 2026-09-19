@@ -472,6 +472,29 @@ fn fillMiGfxFrame(
     }
 }
 
+fn fillMiGfxScanlineRows(
+    destination: []u32,
+    frame_height: u32,
+    y_offset: u32,
+    safe_h: u32,
+    row_lut: []const u32,
+) void {
+    if (frame_height == 0 or destination.len < frame_height or safe_h == 0 or
+        @as(usize, @intCast(safe_h)) > row_lut.len or y_offset > frame_height or
+        safe_h > frame_height - y_offset)
+    {
+        return;
+    }
+
+    @memset(destination[0..frame_height], 0);
+    const dst_y = frame_height - y_offset - safe_h;
+    var destination_row: u32 = 0;
+    while (destination_row < safe_h) : (destination_row += 1) {
+        const source_row = row_lut[safe_h - 1 - destination_row];
+        destination[dst_y + destination_row] = source_row;
+    }
+}
+
 fn fillMiGfxArgb8888Frame(
     destination: [*]u32,
     destination_stride_u32: u32,
@@ -505,6 +528,7 @@ const MiGfxFrameInfo = struct {
     xrgb_source_enabled: bool = false,
     overlay_active: bool,
     effect_active: bool,
+    scanline_mask_available: bool = true,
     osd_active: bool,
     osd_cleanup_pending: bool,
     fast_forward_active: bool,
@@ -523,7 +547,8 @@ fn miGfxFrameEligible(info: MiGfxFrameInfo) bool {
         info.draw_w <= device.config.screen_width and info.draw_h <= device.config.screen_height and
         info.safe_w > 0 and info.safe_h > 0 and info.safe_w <= info.draw_w and
         info.safe_h <= info.draw_h and !info.overlay_active and
-        !info.effect_active and !info.osd_active and
+        (!info.effect_active or info.scanline_mask_available) and
+        !info.osd_active and
         !info.osd_cleanup_pending and !info.fast_forward_active;
 }
 
@@ -1013,6 +1038,24 @@ test "MI_GFX eligibility excludes frames needing software composition" {
     var composited = eligible;
     composited.osd_active = true;
     try std.testing.expect(!miGfxFrameEligible(composited));
+
+    var scanline_mask_missing = eligible;
+    scanline_mask_missing.effect_active = true;
+    scanline_mask_missing.scanline_mask_available = false;
+    try std.testing.expect(!miGfxFrameEligible(scanline_mask_missing));
+
+    var scanlines_ready = scanline_mask_missing;
+    scanlines_ready.scanline_mask_available = true;
+    try std.testing.expect(miGfxFrameEligible(scanlines_ready));
+}
+
+test "MI_GFX scanline rows follow reversed RGB565 staging" {
+    var rows = [_]u32{0} ** 4;
+    const row_lut = [_]u32{ 0, 1, 2, 3 };
+
+    fillMiGfxScanlineRows(rows[0..], 4, 0, 4, &row_lut);
+
+    try std.testing.expectEqualSlices(u32, &[_]u32{ 3, 2, 1, 0 }, &rows);
 }
 
 test "MI_GFX staging reverses around the fitted width when clipped" {
@@ -1891,6 +1934,7 @@ pub fn videoRefreshCallback(
         .xrgb_source_enabled = mi_gfx_ds_enabled,
         .overlay_active = framebuffer.overlay_spans != null or framebuffer.overlay_pixels != null,
         .effect_active = video_state.effect.active != .off,
+        .scanline_mask_available = mi_gfx.scanlineMaskAvailable(),
         .osd_active = osd.active_osd != .none,
         .osd_cleanup_pending = osd_state.osd_clear_frames != 0,
         .fast_forward_active = ff.ff_active,
@@ -1939,6 +1983,15 @@ pub fn videoRefreshCallback(
                                 h,
                             );
                             mi_gfx_stride_bytes = stride_bytes;
+                            if (video_state.effect.active == .scanlines) {
+                                var mask_rows: [device.config.screen_height]u32 = undefined;
+                                var source_row: u32 = 0;
+                                while (source_row < h) : (source_row += 1) mask_rows[source_row] = source_row;
+                                if (!mi_gfx.prepareScanlineMask(mask_rows[0..@as(usize, @intCast(h))])) {
+                                    mi_gfx.releaseStaging();
+                                    use_mi_gfx = false;
+                                }
+                            }
                         } else {
                             mi_gfx.releaseStaging();
                             use_mi_gfx = false;
@@ -2027,6 +2080,20 @@ pub fn videoRefreshCallback(
                             scale_state.row_lut[0..],
                         );
                         mi_gfx_stride_bytes = stride_bytes;
+                        if (video_state.effect.active == .scanlines) {
+                            var mask_rows: [device.config.screen_height]u32 = undefined;
+                            fillMiGfxScanlineRows(
+                                mask_rows[0..],
+                                device.config.screen_height,
+                                y_offset,
+                                safe_h,
+                                scale_state.row_lut[0..],
+                            );
+                            if (!mi_gfx.prepareScanlineMask(mask_rows[0..device.config.screen_height])) {
+                                mi_gfx.releaseStaging();
+                                use_mi_gfx = false;
+                            }
+                        }
                     } else {
                         mi_gfx.releaseStaging();
                         use_mi_gfx = false;
@@ -2087,9 +2154,15 @@ pub fn videoRefreshCallback(
         const submission_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
         std.debug.assert(mi_gfx_stride_bytes != 0);
         const gfx_submit_to_addr: fb_mod.GfxSubmitFn = if (fmt == libretro.RETRO_PIXEL_FORMAT_XRGB8888)
-            mi_gfx.submitArgb8888BlitToAddr
+            (if (video_state.effect.active == .scanlines)
+                mi_gfx.submitArgb8888ScanlinesBlitToAddr
+            else
+                mi_gfx.submitArgb8888BlitToAddr)
         else
-            mi_gfx.submitBlitToAddr;
+            (if (video_state.effect.active == .scanlines)
+                mi_gfx.submitScanlineBlitToAddr
+            else
+                mi_gfx.submitBlitToAddr);
         const gfx_src_w: u32 = if (fmt == libretro.RETRO_PIXEL_FORMAT_XRGB8888) w else device.config.screen_width;
         const gfx_src_h: u32 = if (fmt == libretro.RETRO_PIXEL_FORMAT_XRGB8888) h else device.config.screen_height;
         const gfx_dst_x: u32 = if (fmt == libretro.RETRO_PIXEL_FORMAT_XRGB8888) mi_gfx_dst.x else 0;

@@ -39,3 +39,8 @@ test "ARGB8888 validation rejects undersized or over-capacity sources" {
     try std.testing.expect(!mi_gfx.isValidArgb8888Blit(753, 1, 3040, 0, 0, 1, 1));
     try std.testing.expect(!mi_gfx.isValidArgb8888Blit(512, 413, 2048, 0, 0, 1, 1));
 }
+
+test "MI_GFX scanline mask uses an aligned single-pixel stride" {
+    try std.testing.expectEqual(@as(?u32, 16), mi_gfx.scanlineMaskStrideBytes());
+    try std.testing.expect(mi_gfx.isValidArgb8888Blit(1, 560, 16, 0, 0, 752, 560));
+}

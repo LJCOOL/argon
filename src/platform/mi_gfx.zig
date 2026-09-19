@@ -37,6 +37,18 @@ pub const Filter = enum(i32) {
     nearest = 1,
 };
 
+const BlendFactor = enum(i32) {
+    zero = 0,
+    one = 1,
+    src_alpha = 4,
+    inv_src_alpha = 5,
+};
+
+const BlendFlag = enum(i32) {
+    nofx = 0,
+    alpha_channel = 2,
+};
+
 /// Describes a physical MI_GFX surface and its backing allocation geometry.
 pub const Surface = struct {
     padd: u64,
@@ -87,6 +99,17 @@ const GfxOptNearest = extern struct {
     u32GlobalSrcConstColor: u32 = 0,
     u32GlobalDstConstColor: u32 = 0,
 };
+
+fn scanlineBlendOptions(rotation: Rotation) GfxOptNearest {
+    return .{
+        .clip_rect = .{ .u32Width = SCREEN_WIDTH, .u32Height = SCREEN_HEIGHT },
+        .eSrcDfbBldOp = @intFromEnum(BlendFactor.src_alpha),
+        .eDstDfbBldOp = @intFromEnum(BlendFactor.inv_src_alpha),
+        .eRotate = @intFromEnum(rotation),
+        .eDFBBlendFlag = @intFromEnum(BlendFlag.alpha_channel),
+        .eMode = @intFromEnum(Filter.nearest),
+    };
+}
 
 comptime {
     std.debug.assert(@sizeOf(GfxSurface) == 24);
@@ -456,6 +479,48 @@ pub fn submitArgb8888FromAddr(
     return bit_blit(&source, &source_rect, &destination, &destination_rect, @ptrCast(&options), fence);
 }
 
+/// Blends an ARGB8888 mask into the fixed framebuffer using source alpha.
+pub fn submitArgb8888BlendFromAddr(
+    src_padd: u64,
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    rotation: Rotation,
+    fence: *u16,
+) callconv(.c) i32 {
+    if (!device_open) return -1;
+    const bit_blit = f_bit_blit orelse return -1;
+
+    var source = GfxSurface{
+        .phyAddr = src_padd,
+        .eColorFmt = @intFromEnum(Format.argb8888),
+        .u32Width = src_w,
+        .u32Height = src_h,
+        .u32Stride = src_stride_bytes,
+    };
+    var destination = GfxSurface{
+        .phyAddr = dst_padd,
+        .eColorFmt = @intFromEnum(Format.argb8888),
+        .u32Width = SCREEN_WIDTH,
+        .u32Height = SCREEN_HEIGHT,
+        .u32Stride = SCREEN_STRIDE_BYTES,
+    };
+    var source_rect = GfxRect{ .u32Width = src_w, .u32Height = src_h };
+    var destination_rect = GfxRect{
+        .s32Xpos = @intCast(dst_x),
+        .s32Ypos = @intCast(dst_y),
+        .u32Width = dst_w,
+        .u32Height = dst_h,
+    };
+    var options = scanlineBlendOptions(rotation);
+    return bit_blit(&source, &source_rect, &destination, &destination_rect, @ptrCast(&options), fence);
+}
+
 /// Waits for the MI_GFX fence to complete.
 pub fn waitFence(fence: u16) callconv(.c) i32 {
     const wait_fn = f_wait_all_done orelse return -1;
@@ -503,4 +568,14 @@ test "documented MI_GFX options retain vendor layouts" {
     const options = GfxOptNearest{};
     try std.testing.expectEqual(@as(i32, 1), options.eMode);
     try std.testing.expectEqual(@as(i32, 2), options.eRotate);
+}
+
+test "MI_GFX scanline blend options use source alpha" {
+    const options = scanlineBlendOptions(.rotate_180);
+
+    try std.testing.expectEqual(@as(i32, 4), options.eSrcDfbBldOp);
+    try std.testing.expectEqual(@as(i32, 5), options.eDstDfbBldOp);
+    try std.testing.expectEqual(@as(i32, 2), options.eDFBBlendFlag);
+    try std.testing.expectEqual(@as(i32, 2), options.eRotate);
+    try std.testing.expectEqual(@as(i32, 1), options.eMode);
 }

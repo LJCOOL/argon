@@ -14,6 +14,11 @@ pub fn sourceBandDimmed(source_index: u32) bool {
     return (source_index & 1) != 0;
 }
 
+/// Returns the ARGB8888 black mask pixel for a source row.
+pub fn scanlineMaskPixel(source_index: u32) u32 {
+    return if (sourceBandDimmed(source_index)) 0x40000000 else 0x00000000;
+}
+
 /// Applies the selected effect's exact integer channel attenuation.
 pub fn attenuateChannel(effect: DisplayEffect, value: u8) u8 {
     return switch (effect) {
@@ -71,6 +76,13 @@ test "attenuation preserves exact integer ratios" {
     try std.testing.expectEqual(@as(u8, 100), attenuateChannel(.off, 100));
     try std.testing.expectEqual(@as(u8, 75), attenuateChannel(.scanlines, 100));
     try std.testing.expectEqual(@as(u8, 5), attenuateChannel(.scanlines, 7));
+}
+
+test "scanline mask alpha follows source row parity" {
+    try std.testing.expectEqual(@as(u32, 0x00000000), scanlineMaskPixel(0));
+    try std.testing.expectEqual(@as(u32, 0x40000000), scanlineMaskPixel(1));
+    try std.testing.expectEqual(@as(u32, 0x00000000), scanlineMaskPixel(2));
+    try std.testing.expectEqual(@as(u32, 0x40000000), scanlineMaskPixel(3));
 }
 
 test "display effect mode values match the scaler ABI" {
