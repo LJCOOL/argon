@@ -160,6 +160,17 @@ pub fn build(b: *std.Build) void {
     const z2d_mod = z2d_dep.module("z2d");
     exe.root_module.addImport("z2d", z2d_mod);
 
+    const dev_screenshot_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/dev_screenshot.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = device_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+        },
+    });
+    exe.root_module.addImport("dev_screenshot", dev_screenshot_mod);
+
     const ui_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/ui.zig"),
         .target = target,
@@ -321,6 +332,16 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const host_dev_screenshot_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/dev_screenshot.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+        },
+    });
+
     const input_map_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/input_map.zig"),
         .imports = &.{
@@ -463,6 +484,13 @@ pub fn build(b: *std.Build) void {
     const install_host_updater = b.addInstallArtifact(host_updater_exe, .{});
 
     const test_step = b.step("test", "Run all host-side tests");
+
+    const dev_screenshot_tests = b.addTest(.{ .root_module = host_dev_screenshot_mod });
+    const run_dev_screenshot_tests = b.addRunArtifact(dev_screenshot_tests);
+    run_dev_screenshot_tests.step.name = "run dev_screenshot_tests";
+    test_step.dependOn(&run_dev_screenshot_tests.step);
+    const dev_screenshot_tests_step = b.step("dev-screenshot-tests", "Run development screenshot service tests");
+    dev_screenshot_tests_step.dependOn(&run_dev_screenshot_tests.step);
 
     const settings_snapshot_tests = b.addTest(.{
         .root_module = b.createModule(.{
