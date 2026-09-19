@@ -29,12 +29,15 @@ const art_schedule = @import("art_schedule");
 const boot = @import("boot");
 const frame_loop = @import("frame_loop");
 const mi_gfx_presenter = @import("mi_gfx_presenter");
+const device_notify = @import("device_notify");
 
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 
 /// Initializes launcher resources, runs the frame loop, and propagates top-level failures.
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
+
+    try device_notify.install();
 
     const boot_start_ns = screen_mod.getMonotonicNs();
     var boot_log_buf: [96]u8 = undefined;

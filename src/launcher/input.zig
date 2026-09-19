@@ -82,6 +82,7 @@ pub const LauncherReadResult = union(enum) {
 /// Reasons launcher input draining stopped.
 pub const LauncherDrainStatus = enum {
     idle,
+    notified,
     drained,
     stopped_after_dispatch,
     eof,
@@ -108,6 +109,8 @@ pub const LauncherDrainOps = struct {
     context: ?*anyopaque,
     /// Polls input readiness with a timeout in milliseconds.
     poll: *const fn (?*anyopaque, i32) LauncherPollResult,
+    /// Reports and consumes a process-wide runtime notification.
+    notification_pending: *const fn (?*anyopaque) bool = noNotification,
     /// Reads one event-sized buffer and reports its result.
     read: *const fn (?*anyopaque, []u8) LauncherReadResult,
     /// Observes each key event before launcher state processing.
@@ -123,6 +126,11 @@ pub const LauncherDrainOps = struct {
     /// Receives the first event eligible for launcher dispatch.
     on_dispatch: *const fn (?*anyopaque, InputEvent) void,
 };
+
+fn noNotification(context: ?*anyopaque) bool {
+    _ = context;
+    return false;
+}
 
 /// Tracked key state extracted from a Linux key bitmap.
 pub const LauncherKeyState = struct {
@@ -223,8 +231,17 @@ pub fn drainLauncherEvents(
         .status = .idle,
     };
 
+    if (ops.notification_pending(ops.context)) {
+        result.status = .notified;
+        return result;
+    }
+
     var poll_result = ops.poll(ops.context, poll_timeout_ms);
     while (poll_result == .interrupted) {
+        if (ops.notification_pending(ops.context)) {
+            result.status = .notified;
+            return result;
+        }
         poll_result = ops.poll(ops.context, poll_timeout_ms);
     }
     switch (poll_result) {
@@ -303,6 +320,10 @@ pub fn drainLauncherEvents(
 
         poll_result = ops.poll(ops.context, 0);
         while (poll_result == .interrupted) {
+            if (ops.notification_pending(ops.context)) {
+                result.status = .notified;
+                return result;
+            }
             poll_result = ops.poll(ops.context, 0);
         }
         switch (poll_result) {
@@ -467,6 +488,8 @@ const DrainSpy = struct {
     resync_state: LauncherEventState = .{},
     trace: [32]TraceEntry = undefined,
     trace_len: usize = 0,
+    poll_interruptions: usize = 0,
+    notification: bool = false,
 };
 
 const TraceKind = enum {
@@ -492,9 +515,20 @@ fn drainSpyRecord(spy: *DrainSpy, kind: TraceKind, code: u16, delta: i32) void {
 fn drainSpyPoll(context: ?*anyopaque, timeout_ms: i32) LauncherPollResult {
     _ = timeout_ms;
     const spy: *DrainSpy = @ptrCast(@alignCast(context.?));
+    if (spy.poll_interruptions > 0) {
+        spy.poll_interruptions -= 1;
+        return .interrupted;
+    }
     const has_event = spy.index < spy.events.len and
         (spy.read_limit == null or spy.index < spy.read_limit.?);
     return if (has_event) .ready else .not_ready;
+}
+
+fn drainSpyNotification(context: ?*anyopaque) bool {
+    const spy: *DrainSpy = @ptrCast(@alignCast(context.?));
+    const pending = spy.notification;
+    spy.notification = false;
+    return pending;
 }
 
 fn drainSpyRead(context: ?*anyopaque, buffer: []u8) LauncherReadResult {
@@ -577,6 +611,62 @@ test "drainLauncherEvents consumes brightness and preserves unrelated dispatch" 
     try std.testing.expectEqual(@as(usize, 1), spy.dispatched_len);
     try std.testing.expectEqual(@as(u16, 57), spy.dispatched[0].code);
     try std.testing.expect(result.state.menu_vol_used);
+}
+
+test "drainLauncherEvents reports a notification before blocking" {
+    var spy = DrainSpy{ .events = &.{}, .notification = true };
+    const ops = LauncherDrainOps{
+        .context = &spy,
+        .poll = drainSpyPoll,
+        .notification_pending = drainSpyNotification,
+        .read = drainSpyRead,
+        .on_key_event = drainSpyKey,
+        .on_brightness = drainSpyBrightness,
+        .on_volume = drainSpyVolume,
+        .on_input_lost = drainSpyInputLost,
+        .on_input_resync = drainSpyInputResync,
+        .on_dispatch = drainSpyDispatch,
+    };
+    const result = drainLauncherEvents(&ops, .{}, 2000);
+    try std.testing.expectEqual(LauncherDrainStatus.notified, result.status);
+    try std.testing.expectEqual(@as(usize, 0), spy.index);
+}
+
+test "drainLauncherEvents reports a notification after EINTR" {
+    var spy = DrainSpy{ .events = &.{}, .poll_interruptions = 1, .notification = true };
+    const ops = LauncherDrainOps{
+        .context = &spy,
+        .poll = drainSpyPoll,
+        .notification_pending = drainSpyNotification,
+        .read = drainSpyRead,
+        .on_key_event = drainSpyKey,
+        .on_brightness = drainSpyBrightness,
+        .on_volume = drainSpyVolume,
+        .on_input_lost = drainSpyInputLost,
+        .on_input_resync = drainSpyInputResync,
+        .on_dispatch = drainSpyDispatch,
+    };
+    const result = drainLauncherEvents(&ops, .{}, 2000);
+    try std.testing.expectEqual(LauncherDrainStatus.notified, result.status);
+    try std.testing.expectEqual(@as(usize, 0), spy.index);
+}
+
+test "drainLauncherEvents retries unrelated EINTR" {
+    var spy = DrainSpy{ .events = &.{}, .poll_interruptions = 1 };
+    const ops = LauncherDrainOps{
+        .context = &spy,
+        .poll = drainSpyPoll,
+        .notification_pending = drainSpyNotification,
+        .read = drainSpyRead,
+        .on_key_event = drainSpyKey,
+        .on_brightness = drainSpyBrightness,
+        .on_volume = drainSpyVolume,
+        .on_input_lost = drainSpyInputLost,
+        .on_input_resync = drainSpyInputResync,
+        .on_dispatch = drainSpyDispatch,
+    };
+    const result = drainLauncherEvents(&ops, .{}, 2000);
+    try std.testing.expectEqual(LauncherDrainStatus.idle, result.status);
 }
 
 test "drainLauncherEvents consumes both signed brightness directions" {

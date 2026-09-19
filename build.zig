@@ -302,6 +302,13 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("input", input_mod);
 
+    const device_notify_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/device_notify.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    exe.root_module.addImport("device_notify", device_notify_mod);
+
     const view_mode_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/view_mode.zig"),
         .target = target,
@@ -1301,6 +1308,16 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const host_device_notify_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/device_notify.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const device_notify_tests = b.addTest(.{ .root_module = host_device_notify_mod });
+    const run_device_notify_tests = b.addRunArtifact(device_notify_tests);
+    run_device_notify_tests.step.name = "run device_notify_tests";
+    test_step.dependOn(&run_device_notify_tests.step);
+
     const host_input_map_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/input_map.zig"),
         .target = b.graph.host,
@@ -1937,6 +1954,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "runner", .module = test_runner_mod },
             .{ .name = "platform", .module = platform_mod },
             .{ .name = "vol_brt", .module = host_vol_brt_mod },
+            .{ .name = "device_notify", .module = host_device_notify_mod },
             .{ .name = "log", .module = test_log_mod },
             .{ .name = "scheduler", .module = host_scheduler_mod },
         },
@@ -2493,6 +2511,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "launch_runtime", .module = launch_runtime_mod },
             .{ .name = "scheduler", .module = scheduler_mod },
             .{ .name = "vol_brt", .module = vol_brt_mod },
+            .{ .name = "osd", .module = osd_mod },
+            .{ .name = "device_notify", .module = device_notify_mod },
         },
     });
     exe.root_module.addImport("input_runtime", input_runtime_mod);

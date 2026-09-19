@@ -406,7 +406,7 @@ pub const FrameLoop = struct {
                 }
             }
             switch (drain_result.status) {
-                .idle, .drained, .stopped_after_dispatch => {},
+                .idle, .notified, .drained, .stopped_after_dispatch => {},
                 .read_failure => {
                     log.err("launcher input read failed");
                     return error.ReadFailed;

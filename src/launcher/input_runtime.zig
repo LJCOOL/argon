@@ -16,6 +16,7 @@ const launch_runtime_mod = @import("launch_runtime");
 const scheduler = @import("scheduler");
 const vol_brt = @import("vol_brt");
 const osd = @import("osd");
+const device_notify = @import("device_notify");
 
 const ScreenTag = @typeInfo(screen_mod.Screen).@"union".tag_type.?;
 
@@ -81,6 +82,7 @@ pub const InputRuntime = struct {
         return .{
             .context = self,
             .poll = onPoll,
+            .notification_pending = onNotificationPending,
             .read = onRead,
             .on_key_event = onKeyEvent,
             .on_brightness = onBrightness,
@@ -191,6 +193,11 @@ pub const InputRuntime = struct {
         if (poll_result == 0) return .not_ready;
         const err: linux.E = @enumFromInt(-poll_result);
         return if (err == linux.E.INTR) .interrupted else .failure;
+    }
+
+    fn onNotificationPending(context_ptr: ?*anyopaque) bool {
+        _ = context_ptr;
+        return device_notify.consume();
     }
 
     fn onRead(context_ptr: ?*anyopaque, buffer: []u8) input_mod.LauncherReadResult {
