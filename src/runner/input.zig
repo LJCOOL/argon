@@ -26,6 +26,8 @@ pub var button_state: u32 = 0;
 var stylus_x: u8 = 128;
 var stylus_y: u8 = 96;
 var touch_controls_enabled: bool = false;
+var pending_volume: ?u8 = null;
+var pending_brightness: ?u8 = null;
 
 fn joypadBit(id: c_uint) u32 {
     return @as(u32, 1) << @as(u5, @intCast(id));
@@ -88,6 +90,8 @@ fn monotonicNs() i64 {
 
 /// Opens nonblocking input, configures optional touch controls, and resets input state.
 pub fn init(touch_controls: bool) !void {
+    pending_volume = null;
+    pending_brightness = null;
     touch_controls_enabled = touch_controls;
     const fd_raw = linux.open(
         device.config.input_device,
@@ -127,10 +131,26 @@ pub fn init(touch_controls: bool) !void {
 
 /// Closes the descriptor when open and leaves event_fd at -1.
 pub fn deinit() void {
+    pending_volume = null;
+    pending_brightness = null;
     if (event_fd >= 0) {
         _ = linux.close(event_fd);
         event_fd = -1;
     }
+}
+
+/// Returns and clears the latest volume change observed by input polling.
+pub fn consumePendingVolume() ?u8 {
+    const value = pending_volume;
+    pending_volume = null;
+    return value;
+}
+
+/// Returns and clears the latest brightness change observed by input polling.
+pub fn consumePendingBrightness() ?u8 {
+    const value = pending_brightness;
+    pending_brightness = null;
+    return value;
 }
 
 var any_event_seen: bool = false;
@@ -376,7 +396,10 @@ pub fn inputPollCallback() callconv(.c) void {
             menu_vol_used = true;
 
             const sign: i32 = if (ev.code == device.config.KEY_VOL_UP) 1 else -1;
-            _ = vol_brt.adjustBrightness(sign);
+            switch (vol_brt.adjustBrightness(sign)) {
+                .changed => |level| pending_brightness = level,
+                else => {},
+            }
             continue;
         }
 
@@ -384,7 +407,10 @@ pub fn inputPollCallback() callconv(.c) void {
             (ev.code == device.config.KEY_VOL_UP or ev.code == device.config.KEY_VOL_DOWN))
         {
             const sign: i32 = if (ev.code == device.config.KEY_VOL_UP) 1 else -1;
-            _ = vol_brt.adjustVolume(sign);
+            switch (vol_brt.adjustVolume(sign)) {
+                .changed => |level| pending_volume = level,
+                else => {},
+            }
         }
 
         if (ev.value == EV_KEY_DOWN) {
@@ -461,6 +487,38 @@ test "pointer callback maps the centered stylus" {
     try std.testing.expect(@abs(pointerStateCallback(.x)) < 300);
     try std.testing.expect(@abs(pointerStateCallback(.y)) < 300);
     try std.testing.expectEqual(@as(i16, 0), pointerStateCallback(.pressed));
+}
+
+test "pending control values coalesce and consume" {
+    const old_volume = pending_volume;
+    const old_brightness = pending_brightness;
+    defer {
+        pending_volume = old_volume;
+        pending_brightness = old_brightness;
+    }
+
+    pending_volume = 20;
+    pending_volume = 80;
+    pending_brightness = 30;
+    try std.testing.expectEqual(@as(?u8, 80), consumePendingVolume());
+    try std.testing.expectEqual(@as(?u8, 30), consumePendingBrightness());
+    try std.testing.expectEqual(@as(?u8, null), consumePendingVolume());
+    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness());
+}
+
+test "input lifecycle clears pending control values" {
+    pending_volume = 70;
+    pending_brightness = 80;
+    _ = init(false) catch {};
+    deinit();
+    try std.testing.expectEqual(@as(?u8, null), consumePendingVolume());
+    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness());
+
+    pending_volume = 70;
+    pending_brightness = 80;
+    deinit();
+    try std.testing.expectEqual(@as(?u8, null), consumePendingVolume());
+    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness());
 }
 
 test "pointer callback maps stylus endpoints" {

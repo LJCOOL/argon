@@ -208,9 +208,9 @@ pub fn main(init: std.process.Init) !void {
 
     const max_visible = (device.config.screen_height - 65 - footer.FOOTER_HEIGHT) / line_height;
 
-    const osd_last_read: u8 = tmpfs.readVolume();
+    const osd_last_read: u8 = vol_brt.currentVolumePercent();
 
-    const brt_osd_last_read: u8 = tmpfs.readBrightness();
+    const brt_osd_last_read: u8 = vol_brt.currentBrightnessPercent();
 
     var ctx = input_dispatch.Ctx.init(.{
         .allocator = allocator,

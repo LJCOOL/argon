@@ -437,20 +437,7 @@ pub const FrameLoop = struct {
 
     fn updateStatus(self: *FrameLoop, ctx: *input_dispatch.Ctx) void {
         _ = self;
-        const vol_now = tmpfs.readVolume();
-        if (vol_now != ctx.osd_last_read) {
-            ctx.osd_last_read = vol_now;
-            osd.triggerOsd(.volume, vol_now, 0, 1_000_000_000, screen_mod.getMonotonicNs());
-            ctx.frame_deadline = screen_mod.getMonotonicNs();
-        }
-
-        const brt_now = tmpfs.readBrightness();
-        if (brt_now != ctx.brt_osd_last_read) {
-            ctx.brt_osd_last_read = brt_now;
-            osd.triggerOsd(.brightness, brt_now, 0, 1_000_000_000, screen_mod.getMonotonicNs());
-            ctx.frame_deadline = screen_mod.getMonotonicNs();
-        }
-
+        _ = ctx;
         vol_brt.checkVolumePersist();
         vol_brt.checkBrightnessPersist();
     }

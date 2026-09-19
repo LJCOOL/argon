@@ -158,6 +158,17 @@ var vol_osd_last_read: u8 = 0;
 
 var last_mute_state: ?bool = null;
 
+/// Publishes the latest control changes after a core call.
+fn consumePendingControls() void {
+    if (input.consumePendingVolume()) |level| {
+        audio.setVolumeLevel(level);
+        video.notifyVolumeChange(level);
+    }
+    if (input.consumePendingBrightness()) |level| {
+        video.notifyBrightnessChange(level);
+    }
+}
+
 fn checkBiosDir(bios_dir: [:0]const u8) void {
     const known_bios = [_][]const u8{
         "scph5500.bin",    "scph5501.bin", "scph5502.bin",
@@ -440,11 +451,11 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             vol_brt.setHeadphone(muted);
         }
     }
-    audio.setVolumeLevel(tmpfs.readVolume());
+    audio.setVolumeLevel(vol_brt.currentVolumePercent());
 
-    brt_osd_last_read = tmpfs.readBrightness();
+    brt_osd_last_read = vol_brt.currentBrightnessPercent();
 
-    vol_osd_last_read = tmpfs.readVolume();
+    vol_osd_last_read = vol_brt.currentVolumePercent();
 
     savestate.loadSram(&fns, allocator, params.save_path);
     argonrun_log.info("runner: SRAM load attempted (no-op if file not found or core manages saves)");
@@ -517,6 +528,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         /// Runs the loaded core for exactly one frame.
         pub fn runCore(self: *@This()) void {
             self.fns.retro_run();
+            consumePendingControls();
         }
 
         /// Reports whether the core frame was retained successfully.
@@ -593,31 +605,17 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                     if (benchmark_window.hashSlotForNextFrame()) |slot| video.requestBenchmarkFrameHash(slot);
                     const core_start_ns = monotonicNs();
                     fns.retro_run();
+                    consumePendingControls();
                     benchmark_elapsed_ns = (monotonicNs() -| core_start_ns) -| video.takeBenchmarkHashCostNs();
                 } else {
                     fns.retro_run();
-                }
-            }
-
-            {
-                const level = tmpfs.readVolume();
-                if (level != vol_osd_last_read) {
-                    vol_osd_last_read = level;
-                    audio.setVolumeLevel(level);
-                    video.notifyVolumeChange(level);
+                    consumePendingControls();
                 }
             }
             video.renderOsdIfActive();
 
             video.renderDiscOsdIfActive();
 
-            {
-                const level = tmpfs.readBrightness();
-                if (level != brt_osd_last_read) {
-                    brt_osd_last_read = level;
-                    video.notifyBrightnessChange(level);
-                }
-            }
             video.renderBrightnessOsdIfActive();
 
             vol_brt.checkVolumePersist();

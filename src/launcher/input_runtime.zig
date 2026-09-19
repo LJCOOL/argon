@@ -15,6 +15,7 @@ const art_worker_mod = @import("art_worker");
 const launch_runtime_mod = @import("launch_runtime");
 const scheduler = @import("scheduler");
 const vol_brt = @import("vol_brt");
+const osd = @import("osd");
 
 const ScreenTag = @typeInfo(screen_mod.Screen).@"union".tag_type.?;
 
@@ -224,13 +225,29 @@ pub const InputRuntime = struct {
     }
 
     fn onBrightness(context_ptr: ?*anyopaque, delta: i32) void {
-        _ = context_ptr;
-        _ = vol_brt.adjustBrightness(delta);
+        const self = context(context_ptr);
+        switch (vol_brt.adjustBrightness(delta)) {
+            .changed => |level| {
+                self.ctx.brt_osd_last_read = level;
+                const now = screen_mod.getMonotonicNs();
+                osd.triggerOsd(.brightness, level, 0, 1_000_000_000, now);
+                self.ctx.frame_deadline = now;
+            },
+            else => {},
+        }
     }
 
     fn onVolume(context_ptr: ?*anyopaque, delta: i32) void {
-        _ = context_ptr;
-        _ = vol_brt.adjustVolume(delta);
+        const self = context(context_ptr);
+        switch (vol_brt.adjustVolume(delta)) {
+            .changed => |level| {
+                self.ctx.osd_last_read = level;
+                const now = screen_mod.getMonotonicNs();
+                osd.triggerOsd(.volume, level, 0, 1_000_000_000, now);
+                self.ctx.frame_deadline = now;
+            },
+            else => {},
+        }
     }
 
     fn onInputLost(context_ptr: ?*anyopaque, state: input_mod.LauncherEventState) input_mod.LauncherEventState {
@@ -393,6 +410,45 @@ test "navigation callback clears transient repeat state" {
     primeTransientState(&runtime);
     ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_SELECT, .value = input_mod.EV_KEY_DOWN });
     try assertTransientStateCleared(&runtime);
+}
+
+test "control callbacks publish changed values to launcher state and OSD" {
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
+    var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
+    var runtime = testInputRuntime(&ctx, &launch);
+    const ops = runtime.drainOps();
+    const old_osd = osd.active_osd;
+    const old_volume = vol_brt.vol_speaker;
+    defer osd.active_osd = old_osd;
+    defer vol_brt.vol_speaker = old_volume;
+
+    vol_brt.vol_speaker = 2;
+    ctx.osd_last_read = 0;
+    const before = ctx.frame_deadline;
+    ops.on_volume(ops.context, 1);
+    try std.testing.expectEqual(@as(u8, 30), ctx.osd_last_read);
+    try std.testing.expectEqual(osd.OsdType.volume, osd.active_osd);
+    try std.testing.expect(ctx.frame_deadline >= before);
+}
+
+test "control callbacks ignore unchanged adjustments" {
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
+    var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
+    var runtime = testInputRuntime(&ctx, &launch);
+    const ops = runtime.drainOps();
+    const old_osd = osd.active_osd;
+    const old_volume = vol_brt.vol_speaker;
+    defer osd.active_osd = old_osd;
+    defer vol_brt.vol_speaker = old_volume;
+
+    vol_brt.vol_speaker = 0;
+    ctx.osd_last_read = 77;
+    osd.active_osd = .none;
+    ops.on_volume(ops.context, -1);
+    try std.testing.expectEqual(@as(u8, 77), ctx.osd_last_read);
+    try std.testing.expectEqual(osd.OsdType.none, osd.active_osd);
 }
 
 test "launch transition clears transient repeat state" {
