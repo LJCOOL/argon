@@ -109,7 +109,7 @@ pub const LauncherDrainOps = struct {
     context: ?*anyopaque,
     /// Polls input readiness with a timeout in milliseconds.
     poll: *const fn (?*anyopaque, i32) LauncherPollResult,
-    /// Reports and consumes a process-wide runtime notification.
+    /// Reports whether a process-wide runtime notification is pending without consuming it.
     notification_pending: *const fn (?*anyopaque) bool = noNotification,
     /// Reads one event-sized buffer and reports its result.
     read: *const fn (?*anyopaque, []u8) LauncherReadResult,
