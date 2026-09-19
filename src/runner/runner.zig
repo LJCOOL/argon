@@ -152,10 +152,6 @@ fn envEquals(name: [*:0]const u8, expected: []const u8) bool {
     return std.mem.eql(u8, std.mem.span(value), expected);
 }
 
-var brt_osd_last_read: u8 = 0;
-
-var vol_osd_last_read: u8 = 0;
-
 var last_mute_state: ?bool = null;
 
 /// Publishes the latest control changes after a core call.
@@ -452,10 +448,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         }
     }
     audio.setVolumeLevel(vol_brt.currentVolumePercent());
-
-    brt_osd_last_read = vol_brt.currentBrightnessPercent();
-
-    vol_osd_last_read = vol_brt.currentVolumePercent();
 
     savestate.loadSram(&fns, allocator, params.save_path);
     argonrun_log.info("runner: SRAM load attempted (no-op if file not found or core manages saves)");

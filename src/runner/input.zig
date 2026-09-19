@@ -490,18 +490,58 @@ test "pointer callback maps the centered stylus" {
 }
 
 test "pending control values coalesce and consume" {
-    const old_volume = pending_volume;
-    const old_brightness = pending_brightness;
+    var pipe_fds: [2]i32 = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(@ptrCast(&pipe_fds)));
+    try std.testing.expectEqual(
+        @as(c_int, 0),
+        std.c.fcntl(pipe_fds[0], std.c.F.SETFL, @as(c_int, @bitCast(std.c.O{ .NONBLOCK = true }))),
+    );
     defer {
-        pending_volume = old_volume;
-        pending_brightness = old_brightness;
+        _ = std.c.close(pipe_fds[0]);
+        _ = std.c.close(pipe_fds[1]);
     }
 
-    pending_volume = 20;
-    pending_volume = 80;
-    pending_brightness = 30;
-    try std.testing.expectEqual(@as(?u8, 80), consumePendingVolume());
-    try std.testing.expectEqual(@as(?u8, 30), consumePendingBrightness());
+    const old_event_fd = event_fd;
+    const old_button_state = button_state;
+    const old_menu_held = menu_held;
+    const old_volume = vol_brt.vol_speaker;
+    const old_brightness = vol_brt.br_level;
+    const old_usb_audio_card = vol_brt.usb_audio_card;
+    defer {
+        event_fd = old_event_fd;
+        button_state = old_button_state;
+        menu_held = old_menu_held;
+        vol_brt.vol_speaker = old_volume;
+        vol_brt.br_level = old_brightness;
+        vol_brt.usb_audio_card = old_usb_audio_card;
+    }
+
+    event_fd = pipe_fds[0];
+    button_state = 0;
+    menu_held = false;
+    vol_brt.vol_speaker = 2;
+    vol_brt.br_level = 5;
+    vol_brt.usb_audio_card = -1;
+    pending_volume = null;
+    pending_brightness = null;
+
+    const events = [_]InputEvent{
+        .{ .time_sec = 1, .time_usec = 0, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 1, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 2, .type = EV_KEY, .code = device.config.KEY_VOL_DOWN, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 3, .type = EV_KEY, .code = device.config.KEY_MENU, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 4, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 5, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 6, .type = EV_KEY, .code = device.config.KEY_MENU, .value = EV_KEY_UP },
+    };
+    const event_bytes = std.mem.sliceAsBytes(events[0..]);
+    try std.testing.expectEqual(@as(isize, @intCast(event_bytes.len)), std.c.write(pipe_fds[1], event_bytes.ptr, event_bytes.len));
+    inputPollCallback();
+
+    try std.testing.expectEqual(@as(u8, 3), vol_brt.vol_speaker);
+    try std.testing.expectEqual(@as(u8, 7), vol_brt.br_level);
+    try std.testing.expectEqual(@as(?u8, 30), consumePendingVolume());
+    try std.testing.expectEqual(@as(?u8, 70), consumePendingBrightness());
     try std.testing.expectEqual(@as(?u8, null), consumePendingVolume());
     try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness());
 }

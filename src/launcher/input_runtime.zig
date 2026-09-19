@@ -226,7 +226,11 @@ pub const InputRuntime = struct {
 
     fn onBrightness(context_ptr: ?*anyopaque, delta: i32) void {
         const self = context(context_ptr);
-        switch (vol_brt.adjustBrightness(delta)) {
+        self.publishBrightness(vol_brt.adjustBrightness(delta));
+    }
+
+    fn publishBrightness(self: *InputRuntime, adjustment: vol_brt.Adjustment) void {
+        switch (adjustment) {
             .changed => |level| {
                 self.ctx.brt_osd_last_read = level;
                 const now = screen_mod.getMonotonicNs();
@@ -239,7 +243,11 @@ pub const InputRuntime = struct {
 
     fn onVolume(context_ptr: ?*anyopaque, delta: i32) void {
         const self = context(context_ptr);
-        switch (vol_brt.adjustVolume(delta)) {
+        self.publishVolume(vol_brt.adjustVolume(delta));
+    }
+
+    fn publishVolume(self: *InputRuntime, adjustment: vol_brt.Adjustment) void {
+        switch (adjustment) {
             .changed => |level| {
                 self.ctx.osd_last_read = level;
                 const now = screen_mod.getMonotonicNs();
@@ -420,8 +428,10 @@ test "control callbacks publish changed values to launcher state and OSD" {
     const ops = runtime.drainOps();
     const old_osd = osd.active_osd;
     const old_volume = vol_brt.vol_speaker;
+    const old_brightness = vol_brt.br_level;
     defer osd.active_osd = old_osd;
     defer vol_brt.vol_speaker = old_volume;
+    defer vol_brt.br_level = old_brightness;
 
     vol_brt.vol_speaker = 2;
     ctx.osd_last_read = 0;
@@ -430,6 +440,13 @@ test "control callbacks publish changed values to launcher state and OSD" {
     try std.testing.expectEqual(@as(u8, 30), ctx.osd_last_read);
     try std.testing.expectEqual(osd.OsdType.volume, osd.active_osd);
     try std.testing.expect(ctx.frame_deadline >= before);
+
+    vol_brt.br_level = 5;
+    ctx.brt_osd_last_read = 0;
+    osd.active_osd = .none;
+    ops.on_brightness(ops.context, 1);
+    try std.testing.expectEqual(@as(u8, 60), ctx.brt_osd_last_read);
+    try std.testing.expectEqual(osd.OsdType.brightness, osd.active_osd);
 }
 
 test "control callbacks ignore unchanged adjustments" {
@@ -449,6 +466,26 @@ test "control callbacks ignore unchanged adjustments" {
     ops.on_volume(ops.context, -1);
     try std.testing.expectEqual(@as(u8, 77), ctx.osd_last_read);
     try std.testing.expectEqual(osd.OsdType.none, osd.active_osd);
+}
+
+test "control callbacks ignore failed adjustments" {
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
+    var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
+    var runtime = testInputRuntime(&ctx, &launch);
+    const old_osd = osd.active_osd;
+    defer osd.active_osd = old_osd;
+
+    ctx.osd_last_read = 41;
+    ctx.brt_osd_last_read = 42;
+    osd.active_osd = .none;
+    const before = ctx.frame_deadline;
+    runtime.publishVolume(.failed);
+    runtime.publishBrightness(.failed);
+    try std.testing.expectEqual(@as(u8, 41), ctx.osd_last_read);
+    try std.testing.expectEqual(@as(u8, 42), ctx.brt_osd_last_read);
+    try std.testing.expectEqual(osd.OsdType.none, osd.active_osd);
+    try std.testing.expectEqual(before, ctx.frame_deadline);
 }
 
 test "launch transition clears transient repeat state" {
