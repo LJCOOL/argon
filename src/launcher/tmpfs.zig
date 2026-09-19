@@ -16,6 +16,16 @@ pub const readCharging = shared.readCharging;
 pub const readMute = shared.readMute;
 /// Reads the daemon-published headphone state strictly.
 pub const readMuteState = shared.readMuteState;
+
+/// Resets host-only control discovery instrumentation.
+pub fn resetControlDiscoveryReads() void {
+    shared.control_discovery_reads = 0;
+}
+
+/// Returns host-only control discovery read count.
+pub fn controlDiscoveryReads() u32 {
+    return shared.control_discovery_reads;
+}
 /// Publishes the shutdown request flag and reports whether publication succeeded.
 pub const writeShutdownRequested = shared.writeShutdownRequested;
 

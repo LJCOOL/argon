@@ -24,6 +24,7 @@ const input_map = @import("input_map");
 const frame_benchmark = @import("frame_benchmark.zig");
 const audio_ctl = @import("audio_ctl.zig");
 const device_notify = @import("device_notify");
+const control_iteration = @import("control_iteration.zig");
 
 /// Identifies the Restore bit in the save-slot bitmap.
 pub const restore_slot_bit = savestate.restore_slot_bit;
@@ -190,21 +191,50 @@ pub fn synchronizeHeadphone(force: bool) void {
     );
 }
 
+const PendingHeadphoneOps = struct {
+    /// Reports whether the signal handler has queued a hardware change.
+    pub fn pending() bool {
+        return device_notify.pending();
+    }
+
+    /// Applies one queued hardware change.
+    pub fn synchronize() void {
+        synchronizeHeadphone(false);
+    }
+};
+
 /// Returns the last successfully synchronized headphone state for launcher rendering.
 pub fn headphoneState() ?bool {
     return mute_sync_state.last;
 }
 
 /// Publishes the latest control changes after a core call.
-fn consumePendingControls() void {
+const ControlIteration = struct {
+    /// Applies one pending volume change from the input runtime.
+    pub fn consumePendingVolume() void {
     if (input.consumePendingVolume()) |level| {
         audio.setVolumeLevel(level);
         video.notifyVolumeChange(level);
     }
+    }
+
+    /// Applies one pending brightness change from the input runtime.
+    pub fn consumePendingBrightness() void {
     if (input.consumePendingBrightness()) |level| {
         video.notifyBrightnessChange(level);
     }
-}
+    }
+
+    /// Checks debounced volume persistence after control updates.
+    pub fn checkVolumePersist() void {
+        vol_brt.checkVolumePersist();
+    }
+
+    /// Checks debounced brightness persistence after control updates.
+    pub fn checkBrightnessPersist() void {
+        vol_brt.checkBrightnessPersist();
+    }
+};
 
 fn checkBiosDir(bios_dir: [:0]const u8) void {
     const known_bios = [_][]const u8{
@@ -553,7 +583,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         /// Runs the loaded core for exactly one frame.
         pub fn runCore(self: *@This()) void {
             self.fns.retro_run();
-            consumePendingControls();
+            control_iteration.runSteadyStateControls(ControlIteration, false);
         }
 
         /// Reports whether the core frame was retained successfully.
@@ -630,11 +660,11 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                     if (benchmark_window.hashSlotForNextFrame()) |slot| video.requestBenchmarkFrameHash(slot);
                     const core_start_ns = monotonicNs();
                     fns.retro_run();
-                    consumePendingControls();
+                    control_iteration.runSteadyStateControls(ControlIteration, false);
                     benchmark_elapsed_ns = (monotonicNs() -| core_start_ns) -| video.takeBenchmarkHashCostNs();
                 } else {
                     fns.retro_run();
-                    consumePendingControls();
+                    control_iteration.runSteadyStateControls(ControlIteration, false);
                 }
             }
             video.renderOsdIfActive();
@@ -643,8 +673,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
             video.renderBrightnessOsdIfActive();
 
-            vol_brt.checkVolumePersist();
-            vol_brt.checkBrightnessPersist();
+            control_iteration.runSteadyStateControls(ControlIteration, true);
+            control_iteration.synchronizePendingHeadphone(PendingHeadphoneOps);
 
             {
                 if (input.r_chord_live and !chord_live_prev and osd.active_osd == .hints) osd.startDismissal(@as(i64, @intCast(monotonicNs())));
@@ -670,8 +700,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                     }
                 }
             }
-
-            synchronizeHeadphone(false);
 
             if (input.consumePendingDiscSwap()) {
                 if (!swap_after_one_frame) {
@@ -999,4 +1027,53 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     argonrun_log.info("runner: game session complete");
     return .{ .autosave_saved = save_ok };
+}
+
+test "quiet runner iterations do not discover controls" {
+    const Spy = struct {
+        var volume_discovery_reads: u32 = 0;
+        var brightness_discovery_reads: u32 = 0;
+        var mute_discovery_reads: u32 = 0;
+        var volume_persistence_checks: u32 = 0;
+        var brightness_persistence_checks: u32 = 0;
+
+        fn consumePendingVolume() void {}
+        fn consumePendingBrightness() void {}
+
+        fn checkVolumePersist() void {
+            volume_persistence_checks += 1;
+        }
+
+        fn checkBrightnessPersist() void {
+            brightness_persistence_checks += 1;
+        }
+    };
+
+    for (0..120) |_| control_iteration.runSteadyStateControls(Spy, true);
+    try std.testing.expectEqual(@as(u32, 0), Spy.volume_discovery_reads);
+    try std.testing.expectEqual(@as(u32, 0), Spy.brightness_discovery_reads);
+    try std.testing.expectEqual(@as(u32, 0), Spy.mute_discovery_reads);
+    try std.testing.expectEqual(@as(u32, 120), Spy.volume_persistence_checks);
+    try std.testing.expectEqual(@as(u32, 120), Spy.brightness_persistence_checks);
+}
+
+test "pending runner notification synchronizes before the next iteration" {
+    const Spy = struct {
+        var pending_now = true;
+        var synchronize_calls: u32 = 0;
+
+        fn pending() bool {
+            return pending_now;
+        }
+
+        fn synchronize() void {
+            synchronize_calls += 1;
+            pending_now = false;
+        }
+    };
+
+    control_iteration.synchronizePendingHeadphone(Spy);
+    try std.testing.expectEqual(@as(u32, 1), Spy.synchronize_calls);
+    control_iteration.synchronizePendingHeadphone(Spy);
+    try std.testing.expectEqual(@as(u32, 1), Spy.synchronize_calls);
 }

@@ -4,6 +4,12 @@ const std = @import("std");
 
 /// Provides brightness state and counters.
 pub const brightness = struct {
+    /// Counts backend discovery reads.
+    pub var discovery_reads: u32 = 0;
+    /// Counts backend discovery writes.
+    pub var discovery_writes: u32 = 0;
+    /// Counts debounced persistence writes.
+    pub var persistence_writes: u32 = 0;
     /// Stores the most recent duty-cycle value.
     pub var duty: u32 = 0;
     /// Counts successful duty-cycle calls.
@@ -31,10 +37,12 @@ pub const brightness = struct {
         if (scripted_err) |_| return error.IO;
         brightness.duty = duty_value;
         tmpfs_calls += 1;
+        discovery_writes += 1;
     }
 
     /// Reads scripted bytes; preserves missing-file errors.
     pub fn readPersist(buf: *[8]u8) error{ FileNotFound, IO }!usize {
+        discovery_reads += 1;
         if (scripted_err) |e| {
             return switch (e) {
                 error.FileNotFound => error.FileNotFound,
@@ -52,11 +60,18 @@ pub const brightness = struct {
         if (scripted_err) |_| return error.IO;
         persist_len = @min(bytes.len, persist.len);
         @memcpy(persist[0..persist_len], bytes[0..persist_len]);
+        persistence_writes += 1;
     }
 };
 
 /// Provides volume state and counters.
 pub const volume = struct {
+    /// Counts backend discovery reads.
+    pub var discovery_reads: u32 = 0;
+    /// Counts backend discovery writes.
+    pub var discovery_writes: u32 = 0;
+    /// Counts debounced persistence writes.
+    pub var persistence_writes: u32 = 0;
     /// Stores the most recent volume percentage.
     pub var pct: u8 = 0;
     /// Counts successful authoritative volume writes.
@@ -84,10 +99,12 @@ pub const volume = struct {
         if (scripted_err) |_| return error.IO;
         volume.pct = pct_value;
         tmpfs_calls += 1;
+        discovery_writes += 1;
     }
 
     /// Reads scripted bytes; preserves missing-file errors.
     pub fn readPersist(buf: *[16]u8) error{ FileNotFound, IO }!usize {
+        discovery_reads += 1;
         if (scripted_err) |e| {
             return switch (e) {
                 error.FileNotFound => error.FileNotFound,
@@ -105,11 +122,16 @@ pub const volume = struct {
         if (scripted_err) |_| return error.IO;
         persist_len = @min(bytes.len, persist.len);
         @memcpy(persist[0..persist_len], bytes[0..persist_len]);
+        persistence_writes += 1;
     }
 };
 
 /// Provides scripted audio mute state.
 pub const audio = struct {
+    /// Counts mute discovery reads and writes.
+    pub var discovery_reads: u32 = 0;
+    /// Counts mute writes.
+    pub var discovery_writes: u32 = 0;
     /// Stores the most recent mute state.
     pub var mute_flag: bool = false;
     /// Counts successful mute calls.
@@ -122,12 +144,16 @@ pub const audio = struct {
         if (scripted_err) |_| return error.IO;
         mute_flag = muted;
         calls += 1;
+        discovery_writes += 1;
     }
 };
 
 /// Clears scripted state, counters, and bytes.
 pub fn reset() void {
     brightness.duty = 0;
+    brightness.discovery_reads = 0;
+    brightness.discovery_writes = 0;
+    brightness.persistence_writes = 0;
     brightness.duty_calls = 0;
     brightness.tmpfs_calls = 0;
     brightness.scripted_err = null;
@@ -135,6 +161,9 @@ pub fn reset() void {
     brightness.persist_len = 0;
 
     volume.pct = 0;
+    volume.discovery_reads = 0;
+    volume.discovery_writes = 0;
+    volume.persistence_writes = 0;
     volume.tmpfs_calls = 0;
     volume.set_calls = 0;
     volume.scripted_err = null;
@@ -142,6 +171,8 @@ pub fn reset() void {
     volume.persist_len = 0;
 
     audio.mute_flag = false;
+    audio.discovery_reads = 0;
+    audio.discovery_writes = 0;
     audio.calls = 0;
     audio.scripted_err = null;
 }

@@ -11,7 +11,6 @@ const device = @import("device");
 const toml = @import("platform");
 const theme_mod = @import("theme");
 const osd = @import("osd");
-const tmpfs = @import("tmpfs");
 const log = @import("log");
 const recents = @import("recents");
 const input_map = @import("input_map");
@@ -247,11 +246,10 @@ pub const Ctx = struct {
         discarded.deinitOwned(ctx.allocator);
     }
 
-    /// Resets launch-boundary OSD state and refreshes device readings.
+    /// Resets launch-boundary OSD state while retaining cached control values.
     pub fn beginLaunch(ctx: *Ctx) void {
+        _ = ctx;
         osd.resetAnimState();
-        ctx.osd_last_read = tmpfs.readVolume();
-        ctx.brt_osd_last_read = tmpfs.readBrightness();
     }
 
     /// Refreshes autosave metadata and the recents list after a game returns.
@@ -959,7 +957,7 @@ test "applyIntent: navigate swaps screen and re-arms deadline" {
     try testing.expect(ctx.frame_deadline >= 1000);
 }
 
-test "applyIntent: launch re-arms OSD and refreshes tmpfs reads" {
+test "applyIntent: launch re-arms OSD from cached control values" {
     var ctx = testCtx(&.{});
     defer ctx.deinit();
 
@@ -984,8 +982,20 @@ test "applyIntent: launch re-arms OSD and refreshes tmpfs reads" {
     try testing.expectEqual(@as(u8, 0), osd.osd_level_cache);
     try testing.expectEqual(@as(u8, 0), osd.disc_num_cache);
 
-    try testing.expectEqual(tmpfs.readVolume(), ctx.osd_last_read);
-    try testing.expectEqual(tmpfs.readBrightness(), ctx.brt_osd_last_read);
+    try testing.expectEqual(@as(u8, 42), ctx.osd_last_read);
+    try testing.expectEqual(@as(u8, 42), ctx.brt_osd_last_read);
+}
+
+test "launch context does not read control files while resetting OSD" {
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.osd_last_read = 73;
+    ctx.brt_osd_last_read = 41;
+
+    ctx.beginLaunch();
+
+    try testing.expectEqual(@as(u8, 73), ctx.osd_last_read);
+    try testing.expectEqual(@as(u8, 41), ctx.brt_osd_last_read);
 }
 
 test "applyIntent: refresh is a no-op" {

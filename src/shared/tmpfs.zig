@@ -5,6 +5,13 @@ const builtin = @import("builtin");
 const linux = std.os.linux;
 const device = @import("device");
 
+/// Counts control-file reads in host test builds.
+pub var control_discovery_reads: u32 = 0;
+
+fn noteControlDiscoveryRead() void {
+    if (comptime builtin.is_test) control_discovery_reads += 1;
+}
+
 const LOCK_EX: usize = 2;
 const LOCK_UN: usize = 8;
 
@@ -53,6 +60,7 @@ fn readText(path: [*:0]const u8, buf: []u8) ?[]const u8 {
 
 /// Reads volume percent, clamped to 100.
 pub fn readVolume() u8 {
+    noteControlDiscoveryRead();
     var buf: [8]u8 = undefined;
     const text = readText(device.volume_tmpfs_path, &buf) orelse return 0;
     const value = std.fmt.parseInt(u8, text, 10) catch return 0;
@@ -61,6 +69,7 @@ pub fn readVolume() u8 {
 
 /// Reads brightness duty; six becomes zero.
 pub fn readBrightness() u8 {
+    noteControlDiscoveryRead();
     var buf: [8]u8 = undefined;
     const text = readText(device.brightness_tmpfs_path, &buf) orelse return 0;
     const duty = std.fmt.parseInt(u32, text, 10) catch return 0;
@@ -92,6 +101,7 @@ pub const MuteReadError = error{ OpenFailed, ReadFailed, InvalidValue };
 
 /// Reads the daemon-published headphone state without applying a fallback.
 pub fn readMuteState() MuteReadError!bool {
+    noteControlDiscoveryRead();
     if (comptime builtin.os.tag != .linux) return error.OpenFailed;
 
     const fd_raw = linux.open(device.internal_audio_mute_tmpfs_path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);

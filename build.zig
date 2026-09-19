@@ -1174,6 +1174,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "fb", .module = test_fb_mod },
                 .{ .name = "vol_brt", .module = host_vol_brt_mod },
+                .{ .name = "backend", .module = test_backend_mod },
                 .{ .name = "power", .module = host_power_mod },
                 .{ .name = "lifecycle", .module = b.createModule(.{
                     .root_source_file = b.path("src/launcher/lifecycle.zig"),
@@ -1225,6 +1226,27 @@ pub fn build(b: *std.Build) void {
     });
     const run_vol_brt_tests = b.addRunArtifact(vol_brt_tests);
     test_step.dependOn(&run_vol_brt_tests.step);
+
+    const runner_control_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/control_iteration.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "backend", .module = test_backend_mod },
+                .{ .name = "tmpfs", .module = b.createModule(.{
+                    .root_source_file = b.path("src/shared/tmpfs.zig"),
+                    .target = b.graph.host,
+                    .optimize = optimize,
+                    .imports = &.{.{ .name = "device", .module = test_dev_mod }},
+                }) },
+                .{ .name = "vol_brt", .module = host_vol_brt_mod },
+            },
+        }),
+    });
+    const run_runner_control_tests = b.addRunArtifact(runner_control_tests);
+    run_runner_control_tests.step.name = "run runner_control_tests";
+    test_step.dependOn(&run_runner_control_tests.step);
 
     const settings_tests = b.addTest(.{
         .root_module = host_settings_mod,
@@ -2070,6 +2092,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "mi_gfx_presenter", .module = host_mi_gfx_presenter_mod },
                 .{ .name = "tmpfs", .module = host_tmpfs_mod },
                 .{ .name = "vol_brt", .module = host_vol_brt_mod },
+                .{ .name = "backend", .module = test_backend_mod },
                 .{ .name = "log", .module = test_log_mod },
             },
         }),
@@ -2160,7 +2183,8 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "fb", .module = fb_mod },
-            .{ .name = "vol_brt", .module = vol_brt_mod },
+                .{ .name = "vol_brt", .module = vol_brt_mod },
+                .{ .name = "backend", .module = test_backend_mod },
         },
     });
 

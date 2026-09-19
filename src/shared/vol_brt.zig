@@ -597,6 +597,20 @@ test "module(TestBackend) drives in-memory backend (SEAM-05 wiring)" {
     try testing.expectEqual(@as(u32, 1), TestBackend.brightness.duty_calls);
 }
 
+test "debounced persistence writes after the delay" {
+    TestBackend.reset();
+    br_level = 7;
+    br_pending_write = true;
+    br_last_change_ns = currentMonoNs() - 500_000_000;
+
+    try SeamCtl.checkBrightnessPersist();
+
+    var buf: [8]u8 = undefined;
+    const n = try TestBackend.brightness.readPersist(&buf);
+    try testing.expectEqualStrings("7\n", buf[0..n]);
+    try testing.expect(!br_pending_write);
+}
+
 test "module(TestBackend) loadBrightnessPersist restores persisted br_level (CR-01)" {
     br_level = 5;
     TestBackend.reset();

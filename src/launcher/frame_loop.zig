@@ -25,6 +25,8 @@ const boot = @import("boot");
 const daemon = @import("daemon");
 const mi_gfx_presenter = @import("mi_gfx_presenter");
 const vol_brt = @import("vol_brt");
+const backend = @import("backend");
+const tmpfs = @import("tmpfs");
 const log = @import("log");
 
 const FRAME_NS: i64 = 16_666_667;
@@ -212,8 +214,6 @@ pub const FrameLoop = struct {
                 self.deps.poweroff_waited.* = true;
                 return;
             }
-            runner.synchronizeHeadphone(false);
-
             const frame_start_ns = screen_mod.getMonotonicNs();
             const software_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(self.deps.surface.image_surface_argb.buf));
             var target = RenderTarget{
@@ -439,8 +439,7 @@ pub const FrameLoop = struct {
     fn updateStatus(self: *FrameLoop, ctx: *input_dispatch.Ctx) void {
         _ = self;
         _ = ctx;
-        vol_brt.checkVolumePersist();
-        vol_brt.checkBrightnessPersist();
+        runSteadyStateControls(ControlIteration);
     }
 
     fn processIdle(self: *FrameLoop, ctx: *input_dispatch.Ctx) !bool {
@@ -620,6 +619,31 @@ pub const FrameLoop = struct {
     }
 };
 
+const ControlIteration = struct {
+    /// Leaves cached volume state unchanged during an idle iteration.
+    pub fn consumePendingVolume() void {}
+
+    /// Leaves cached brightness state unchanged during an idle iteration.
+    pub fn consumePendingBrightness() void {}
+
+    /// Checks the debounced volume persistence state.
+    pub fn checkVolumePersist() void {
+        vol_brt.checkVolumePersist();
+    }
+
+    /// Checks the debounced brightness persistence state.
+    pub fn checkBrightnessPersist() void {
+        vol_brt.checkBrightnessPersist();
+    }
+};
+
+fn runSteadyStateControls(comptime Ops: type) void {
+    Ops.consumePendingVolume();
+    Ops.consumePendingBrightness();
+    Ops.checkVolumePersist();
+    Ops.checkBrightnessPersist();
+}
+
 fn waitForPoweroffWithError(worker: *daemon.PowerWorker) !void {
     const return_type = @typeInfo(@TypeOf(daemon.PowerWorker.waitForPoweroff)).@"fn".return_type.?;
     if (comptime return_type == void) {
@@ -723,14 +747,24 @@ test "launch presenter lifecycle drains before execution and resumes only after 
 
 test "headphone synchronization covers frame, runner entry, and launcher return boundaries" {
     const source = @embedFile("frame_loop.zig");
-    const frame_sync = std.mem.indexOf(u8, source, "runner.synchronizeHeadphone(false);") orelse return error.TestUnexpectedResult;
-    const frame_start = std.mem.indexOf(u8, source, "const frame_start_ns") orelse return error.TestUnexpectedResult;
     const entry_sync = std.mem.indexOf(u8, source, "runner.synchronizeHeadphone(true);") orelse return error.TestUnexpectedResult;
     const execute = std.mem.indexOf(u8, source, "const outcome = try self.launch.executePending") orelse return error.TestUnexpectedResult;
     const returning = std.mem.indexOfPos(u8, source, execute, "if (outcome == .returning)") orelse return error.TestUnexpectedResult;
     const return_sync = std.mem.indexOfPos(u8, source, returning, "runner.synchronizeHeadphone(true);") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(frame_sync < frame_start);
     try std.testing.expect(entry_sync < execute);
     try std.testing.expect(execute < return_sync);
     try std.testing.expect(std.mem.indexOf(u8, source, ".notified => runner.synchronizeHeadphone(true),") != null);
+}
+
+test "quiet launcher status iterations do not discover controls" {
+    backend.reset();
+    tmpfs.resetControlDiscoveryReads();
+    vol_brt.vol_pending_write = false;
+    vol_brt.br_pending_write = false;
+
+    for (0..120) |_| runSteadyStateControls(ControlIteration);
+    try std.testing.expectEqual(@as(u32, 0), backend.volume.tmpfs_calls);
+    try std.testing.expectEqual(@as(u32, 0), backend.brightness.tmpfs_calls);
+    try std.testing.expectEqual(@as(u32, 0), backend.audio.calls);
+    try std.testing.expectEqual(@as(u32, 0), tmpfs.controlDiscoveryReads());
 }
