@@ -7,6 +7,14 @@ const z2d = @import("z2d");
 var pending_request = false;
 var next_index: u32 = 1;
 
+/// Describes how captured pixels are arranged before PNG normalization.
+pub const CaptureOrientation = enum {
+    /// Indicates that pixels already use logical top-left screen coordinates.
+    logical,
+    /// Indicates that pixels use the framebuffer's 180-degree physical layout.
+    framebuffer_rotated_180,
+};
+
 /// Returns whether the supplied environment value enables development screenshots.
 pub fn devModeEnabledValue(value: ?[]const u8) bool {
     return if (value) |text| std.mem.eql(u8, text, "1") else false;
@@ -33,12 +41,17 @@ pub fn complete() void {
     pending_request = false;
 }
 
-/// Exports a rendered surface to the next numbered development screenshot path.
-pub fn capture(io: std.Io, surface: z2d.surface.Surface) !void {
-    try captureInDirectory(io, surface, device.data_path ++ "/screenshots");
+/// Exports a rendered surface, normalizing framebuffer-oriented pixels before PNG encoding.
+pub fn capture(io: std.Io, surface: z2d.surface.Surface, orientation: CaptureOrientation) !void {
+    try captureInDirectory(io, surface, device.data_path ++ "/screenshots", orientation);
 }
 
-fn captureInDirectory(io: std.Io, surface: z2d.surface.Surface, directory: []const u8) !void {
+fn captureInDirectory(
+    io: std.Io,
+    surface: z2d.surface.Surface,
+    directory: []const u8,
+    orientation: CaptureOrientation,
+) !void {
     std.Io.Dir.createDirAbsolute(io, directory, .default_dir) catch |err| switch (err) {
         error.PathAlreadyExists => {},
         else => return err,
@@ -50,6 +63,11 @@ fn captureInDirectory(io: std.Io, surface: z2d.surface.Surface, directory: []con
         const path = try std.fmt.bufPrint(&path_buf, "{s}/argon-{d:0>4}.png", .{ directory, candidate });
         std.Io.Dir.accessAbsolute(io, path, .{}) catch |err| switch (err) {
             error.FileNotFound => {
+                const rotate_for_export = orientation == .framebuffer_rotated_180;
+                if (rotate_for_export) {
+                    try rotateSurface180(surface);
+                }
+                defer if (rotate_for_export) rotateSurface180(surface) catch unreachable;
                 try z2d.png_exporter.writeToPNGFile(io, surface, path, .{});
                 next_index = candidate + 1;
                 return;
@@ -94,8 +112,8 @@ test "capture skips occupied names and exports PNG dimensions" {
     };
     const surface = z2d.Surface.initBuffer(.image_surface_argb, null, &pixels, 2, 1);
 
-    try captureInDirectory(std.testing.io, surface, directory);
-    try captureInDirectory(std.testing.io, surface, directory);
+    try captureInDirectory(std.testing.io, surface, directory, .logical);
+    try captureInDirectory(std.testing.io, surface, directory, .logical);
 
     const first = try tmp.dir.readFileAlloc(std.testing.io, "argon-0002.png", std.testing.allocator, std.Io.Limit.limited(4096));
     defer std.testing.allocator.free(first);
@@ -107,4 +125,91 @@ test "capture skips occupied names and exports PNG dimensions" {
     try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, first[16..20], .big));
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, first[20..24], .big));
     try std.testing.expectEqualSlices(u8, "\x89PNG\r\n\x1a\n", second[0..8]);
+}
+
+fn rotateSurface180(surface: z2d.surface.Surface) !void {
+    switch (surface) {
+        .image_surface_argb => |image| rotatePixels180(image.buf),
+        else => return error.UnsupportedSurfaceFormat,
+    }
+}
+
+fn rotatePixels180(pixels: []z2d.pixel.ARGB) void {
+    var index: usize = 0;
+    while (index < pixels.len / 2) : (index += 1) {
+        const opposite = pixels.len - 1 - index;
+        std.mem.swap(z2d.pixel.ARGB, &pixels[index], &pixels[opposite]);
+    }
+}
+
+test "rotates framebuffer pixels 180 degrees for logical screenshots" {
+    var pixels = [_]z2d.pixel.ARGB{
+        .{ .b = 0x01, .g = 0x02, .r = 0x03, .a = 0xff },
+        .{ .b = 0x11, .g = 0x12, .r = 0x13, .a = 0xff },
+        .{ .b = 0x21, .g = 0x22, .r = 0x23, .a = 0xff },
+        .{ .b = 0x31, .g = 0x32, .r = 0x33, .a = 0xff },
+    };
+
+    rotatePixels180(pixels[0..]);
+
+    try std.testing.expectEqual(@as(u8, 0x31), pixels[0].b);
+    try std.testing.expectEqual(@as(u8, 0x21), pixels[1].b);
+    try std.testing.expectEqual(@as(u8, 0x11), pixels[2].b);
+    try std.testing.expectEqual(@as(u8, 0x01), pixels[3].b);
+}
+
+test "rotated captures encode logical PNG scanline order" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var pixels = [_]z2d.pixel.ARGB{
+        .{ .b = 0x01, .g = 0x02, .r = 0x03, .a = 0xff },
+        .{ .b = 0x11, .g = 0x12, .r = 0x13, .a = 0xff },
+        .{ .b = 0x21, .g = 0x22, .r = 0x23, .a = 0xff },
+        .{ .b = 0x31, .g = 0x32, .r = 0x33, .a = 0xff },
+    };
+    const original = pixels;
+    const surface: z2d.Surface = .{ .image_surface_argb = .{ .buf = &pixels, .width = 2, .height = 2 } };
+
+    var name_buf: [64]u8 = undefined;
+    const name = try std.fmt.bufPrint(&name_buf, "argon-{d:0>4}.png", .{next_index});
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path_len = try tmp.dir.realPath(std.testing.io, &path_buf);
+    try captureInDirectory(std.testing.io, surface, path_buf[0..path_len], .framebuffer_rotated_180);
+
+    const png = try tmp.dir.readFileAlloc(std.testing.io, name, std.testing.allocator, std.Io.Limit.limited(4096));
+    defer std.testing.allocator.free(png);
+
+    const decode = struct {
+        fn run(data: []const u8, output: []u8) !void {
+            var compressed: [4096]u8 = undefined;
+            var compressed_len: usize = 0;
+            var offset: usize = 8;
+            while (offset + 12 <= data.len) {
+                const chunk_len: usize = @intCast(std.mem.readInt(u32, data[offset..][0..4], .big));
+                const chunk_start = offset + 8;
+                const chunk_end = chunk_start + chunk_len;
+                if (chunk_end + 4 > data.len) return error.InvalidPng;
+                if (std.mem.eql(u8, data[offset + 4 .. offset + 8], "IDAT")) {
+                    if (compressed_len + chunk_len > compressed.len) return error.InvalidPng;
+                    @memcpy(compressed[compressed_len .. compressed_len + chunk_len], data[chunk_start..chunk_end]);
+                    compressed_len += chunk_len;
+                }
+                offset = chunk_end + 4;
+            }
+
+            var input = std.Io.Reader.fixed(compressed[0..compressed_len]);
+            var window: [std.compress.flate.max_window_len]u8 = undefined;
+            var decompressor = std.compress.flate.Decompress.init(&input, .zlib, &window);
+            try decompressor.reader.readSliceAll(output);
+        }
+    }.run;
+
+    var scanlines: [18]u8 = undefined;
+    try decode(png, &scanlines);
+    try std.testing.expectEqualSlices(u8, &[_]u8{
+        0x00, 0x33, 0x32, 0x31, 0xff, 0x23, 0x22, 0x21, 0xff,
+        0x00, 0x13, 0x12, 0x11, 0xff, 0x03, 0x02, 0x01, 0xff,
+    }, &scanlines);
+    try std.testing.expectEqualDeep(original, pixels);
 }

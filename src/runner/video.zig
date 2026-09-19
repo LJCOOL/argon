@@ -537,7 +537,7 @@ fn softwareCaptureSurface(back: u32) z2d.Surface {
 }
 
 fn capturePendingSoftwareFrame(back: u32) void {
-    dev_screenshot.capture(framebuffer.g_io, softwareCaptureSurface(back)) catch {
+    dev_screenshot.capture(framebuffer.g_io, softwareCaptureSurface(back), .framebuffer_rotated_180) catch {
         argonrun_log.err("video: development screenshot capture failed");
     };
     dev_screenshot.complete();

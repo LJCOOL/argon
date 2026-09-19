@@ -47,6 +47,10 @@ fn shouldApplySoftwareRotation(has_hardware_lease: bool) bool {
     return renderTargetOrientation(has_hardware_lease) == .software;
 }
 
+fn screenshotOrientation(has_hardware_lease: bool) dev_screenshot.CaptureOrientation {
+    return if (has_hardware_lease) .logical else .framebuffer_rotated_180;
+}
+
 const RenderTarget = struct {
     surface: *z2d.Surface,
     pixels: []u32,
@@ -366,7 +370,7 @@ pub const FrameLoop = struct {
             chrome.drawOsd(ctx, target.surface);
 
             if (dev_screenshot.pending()) {
-                dev_screenshot.capture(ctx.io, target.surface.*) catch {
+                dev_screenshot.capture(ctx.io, target.surface.*, screenshotOrientation(target.lease != null)) catch {
                     log.err("launcher screenshot capture failed");
                 };
                 dev_screenshot.complete();
@@ -735,6 +739,11 @@ test "hardware target does not apply software rotation" {
 test "software fallback keeps the existing rotation" {
     try std.testing.expectEqual(.software, renderTargetOrientation(false));
     try std.testing.expectEqual(.hardware, renderTargetOrientation(true));
+}
+
+test "launcher screenshot orientation matches presentation target" {
+    try std.testing.expectEqual(.framebuffer_rotated_180, screenshotOrientation(false));
+    try std.testing.expectEqual(.logical, screenshotOrientation(true));
 }
 
 test "launch presenter lifecycle drains before execution and resumes only after return" {
