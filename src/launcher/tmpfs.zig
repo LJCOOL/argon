@@ -14,6 +14,8 @@ pub const readBattery = shared.readBattery;
 pub const readCharging = shared.readCharging;
 /// Reads the persisted mute state.
 pub const readMute = shared.readMute;
+/// Reads the daemon-published headphone state strictly.
+pub const readMuteState = shared.readMuteState;
 /// Publishes the shutdown request flag and reports whether publication succeeded.
 pub const writeShutdownRequested = shared.writeShutdownRequested;
 

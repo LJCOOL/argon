@@ -2205,6 +2205,7 @@ pub fn build(b: *std.Build) void {
     runner_mod.addImport("idle", idle_mod);
     runner_mod.addImport("vol_brt", vol_brt_mod);
     runner_mod.addImport("tmpfs", shared_tmpfs_mod);
+    runner_mod.addImport("device_notify", device_notify_mod);
     runner_mod.addImport("settings", settings_mod);
     runner_mod.addImport("input_map", input_map_mod);
 

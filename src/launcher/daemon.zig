@@ -607,7 +607,8 @@ const DaemonState = struct {
 
     critical_battery_triggered: bool = false,
 
-    gpio45_prev: i8 = 1,
+    gpio45_prev: i8 = -1,
+    pending_mute: ?bool = null,
     scan_counter: u8 = 0,
 
     shutdown_in_progress: bool = false,
@@ -636,10 +637,6 @@ fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd
 
     checkGpio45(&state);
     power.daemonLog("gpio45: jack detect initialized");
-
-    if (state.gpio45_prev == 1) {
-        writeTmpfsAudioMute(false);
-    }
 
     _ = writeWorkerByte(status_fd, encodeWorkerEvent(.ready));
 
@@ -819,15 +816,39 @@ fn checkPowerTimer(state: *DaemonState, status_fd: i32) bool {
     return true;
 }
 
-fn writeTmpfsAudioMute(muted: bool) void {
+fn writeTmpfsAudioMute(muted: bool) bool {
     const content: []const u8 = if (muted) "1\n" else "0\n";
     const path: [*:0]const u8 = device.internal_audio_mute_tmpfs_path;
     const fd_raw = linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
     const fd_i: isize = @bitCast(fd_raw);
-    if (fd_i < 0) return;
+    if (fd_i < 0) return false;
     const fd: i32 = @intCast(fd_i);
-    _ = linux.write(fd, content.ptr, content.len);
-    _ = linux.close(fd);
+    const n_raw = linux.write(fd, content.ptr, content.len);
+    const n_i: isize = @bitCast(n_raw);
+    const close_raw = linux.close(fd);
+    const close_i: isize = @bitCast(close_raw);
+    return n_i == @as(isize, @intCast(content.len)) and close_i >= 0;
+}
+
+fn signalOwner(owner_pid: linux.pid_t) bool {
+    const result: isize = @bitCast(linux.kill(owner_pid, linux.SIG.USR1));
+    return result >= 0;
+}
+
+const MutePublicationOps = struct {
+    write: *const fn (bool) bool,
+    signal: *const fn (linux.pid_t) bool,
+};
+
+fn publishPendingMute(state: *DaemonState, ops: MutePublicationOps) bool {
+    const muted = state.pending_mute orelse return true;
+    if (!ops.write(muted)) return false;
+
+    state.pending_mute = null;
+    if (!ops.signal(state.owner_pid)) {
+        power.daemonLog("gpio45: published headphone state but SIGUSR1 failed");
+    }
+    return true;
 }
 
 /// Stores battery percentage and charging state.
@@ -961,12 +982,15 @@ fn checkGpio45(state: *DaemonState) void {
     const val: i8 = if (buf[0] == '0') 0 else 1;
 
     const prev = state.gpio45_prev;
-    if (prev >= 0 and prev != val) {
+    if (prev < 0 or prev != val) {
         const plugged = (val == 0);
-        power.daemonLogFmt("gpio45: headphone {s}", .{if (plugged) "detected" else "removed"});
-        writeTmpfsAudioMute(plugged);
+        if (prev >= 0) {
+            power.daemonLogFmt("gpio45: headphone {s}", .{if (plugged) "detected" else "removed"});
+        }
+        state.pending_mute = plugged;
     }
     state.gpio45_prev = val;
+    _ = publishPendingMute(state, .{ .write = writeTmpfsAudioMute, .signal = signalOwner });
 }
 
 fn readPidFile() linux.pid_t {
@@ -1175,4 +1199,72 @@ test "shutdown publication requires a separate staging path" {
 test "power worker exposes the nonblocking polling API" {
     var worker = PowerWorker{ .lock_fd = -1, .command_fd = -1, .status_fd = -1, .pid = -1 };
     if (false) _ = worker.pollPoweroff();
+}
+
+var mute_publication_trace: [8]u8 = undefined;
+var mute_publication_trace_len: usize = 0;
+var mute_publication_write_calls: u32 = 0;
+var mute_publication_signal_calls: u32 = 0;
+var mute_publication_write_ok: bool = true;
+var mute_publication_signal_ok: bool = true;
+
+fn traceMutePublicationWrite(_: bool) bool {
+    mute_publication_write_calls += 1;
+    mute_publication_trace[mute_publication_trace_len] = 'W';
+    mute_publication_trace_len += 1;
+    return mute_publication_write_ok;
+}
+
+fn traceMutePublicationSignal(_: linux.pid_t) bool {
+    mute_publication_signal_calls += 1;
+    mute_publication_trace[mute_publication_trace_len] = 'S';
+    mute_publication_trace_len += 1;
+    return mute_publication_signal_ok;
+}
+
+fn resetMutePublicationTrace() void {
+    mute_publication_trace_len = 0;
+    mute_publication_write_calls = 0;
+    mute_publication_signal_calls = 0;
+    mute_publication_write_ok = true;
+    mute_publication_signal_ok = true;
+}
+
+test "mute publication writes before signalling the owner" {
+    resetMutePublicationTrace();
+    var state = DaemonState{ .owner_pid = 123, .pending_mute = true };
+    try std.testing.expect(publishPendingMute(&state, .{ .write = traceMutePublicationWrite, .signal = traceMutePublicationSignal }));
+    try std.testing.expectEqualStrings("WS", mute_publication_trace[0..mute_publication_trace_len]);
+    try std.testing.expectEqual(@as(?bool, null), state.pending_mute);
+}
+
+test "mute publication retains a failed write and suppresses signalling" {
+    resetMutePublicationTrace();
+    mute_publication_write_ok = false;
+    var state = DaemonState{ .owner_pid = 123, .pending_mute = true };
+    try std.testing.expect(!publishPendingMute(&state, .{ .write = traceMutePublicationWrite, .signal = traceMutePublicationSignal }));
+    try std.testing.expectEqual(@as(?bool, true), state.pending_mute);
+    try std.testing.expectEqual(@as(u32, 0), mute_publication_signal_calls);
+}
+
+test "mute publication retries retained state on the next scan" {
+    resetMutePublicationTrace();
+    var state = DaemonState{ .owner_pid = 123, .pending_mute = false };
+    mute_publication_write_ok = false;
+    try std.testing.expect(!publishPendingMute(&state, .{ .write = traceMutePublicationWrite, .signal = traceMutePublicationSignal }));
+    mute_publication_write_ok = true;
+    try std.testing.expect(publishPendingMute(&state, .{ .write = traceMutePublicationWrite, .signal = traceMutePublicationSignal }));
+    try std.testing.expectEqual(@as(u32, 2), mute_publication_write_calls);
+    try std.testing.expectEqual(@as(u32, 1), mute_publication_signal_calls);
+    try std.testing.expectEqual(@as(?bool, null), state.pending_mute);
+}
+
+test "mute publication keeps published state when signalling fails" {
+    resetMutePublicationTrace();
+    mute_publication_signal_ok = false;
+    var state = DaemonState{ .owner_pid = 123, .pending_mute = true };
+    try std.testing.expect(publishPendingMute(&state, .{ .write = traceMutePublicationWrite, .signal = traceMutePublicationSignal }));
+    try std.testing.expectEqual(@as(?bool, null), state.pending_mute);
+    try std.testing.expectEqual(@as(u32, 1), mute_publication_write_calls);
+    try std.testing.expectEqual(@as(u32, 1), mute_publication_signal_calls);
 }

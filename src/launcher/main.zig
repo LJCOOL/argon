@@ -49,6 +49,8 @@ pub fn main(init: std.process.Init) !void {
     var poweroff_waited = false;
     defer if (!poweroff_waited) power_worker.stopAndWait();
 
+    runner.synchronizeHeadphone(true);
+
     vol_brt.loadVolumePersist();
     vol_brt.refreshVolumeTmpfs();
     vol_brt.loadBrightnessPersist();

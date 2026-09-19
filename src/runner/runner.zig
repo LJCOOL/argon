@@ -22,6 +22,8 @@ const vol_brt = @import("vol_brt");
 const tmpfs = @import("tmpfs");
 const input_map = @import("input_map");
 const frame_benchmark = @import("frame_benchmark.zig");
+const audio_ctl = @import("audio_ctl.zig");
+const device_notify = @import("device_notify");
 
 /// Identifies the Restore bit in the save-slot bitmap.
 pub const restore_slot_bit = savestate.restore_slot_bit;
@@ -152,7 +154,45 @@ fn envEquals(name: [*:0]const u8, expected: []const u8) bool {
     return std.mem.eql(u8, std.mem.span(value), expected);
 }
 
-var last_mute_state: ?bool = null;
+var mute_sync_state = audio_ctl.MuteSyncState{};
+
+fn reportMuteReadFailure() void {
+    argonrun_log.warn("runner: headphone state read failed; retrying");
+}
+
+fn restoreMuteNotification() void {
+    device_notify.rearm();
+    device_notify.restore();
+}
+
+fn applyHeadphoneState(muted: bool) void {
+    audio.setInternalMute(muted);
+    audio.setHeadphoneBoost(muted);
+    vol_brt.setHeadphone(muted);
+
+    const level = vol_brt.currentVolumePercent();
+    audio.setVolumeLevel(level);
+    video.notifyVolumeChange(level);
+}
+
+/// Synchronizes headphone hardware and gain after a notification or lifecycle boundary.
+pub fn synchronizeHeadphone(force: bool) void {
+    _ = audio_ctl.consumeAndApply(
+        &mute_sync_state,
+        force,
+        device_notify.consume,
+        restoreMuteNotification,
+        tmpfs.readMuteState,
+        @as(i64, @intCast(monotonicNs())),
+        reportMuteReadFailure,
+        applyHeadphoneState,
+    );
+}
+
+/// Returns the last successfully synchronized headphone state for launcher rendering.
+pub fn headphoneState() ?bool {
+    return mute_sync_state.last;
+}
 
 /// Publishes the latest control changes after a core call.
 fn consumePendingControls() void {
@@ -438,15 +478,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         argonrun_log.info(pj_msg);
     }
 
-    {
-        const muted = tmpfs.readMute();
-        {
-            audio.setHeadphoneBoost(muted);
-            last_mute_state = muted;
-
-            vol_brt.setHeadphone(muted);
-        }
-    }
+    synchronizeHeadphone(true);
     audio.setVolumeLevel(vol_brt.currentVolumePercent());
 
     savestate.loadSram(&fns, allocator, params.save_path);
@@ -638,31 +670,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 }
             }
 
-            {
-                const m = tmpfs.readMute();
-                {
-                    audio.setInternalMute(m);
-                    audio.setHeadphoneBoost(m);
-
-                    if (last_mute_state) |last| {
-                        if (m != last) {
-                            last_mute_state = m;
-
-                            vol_brt.setHeadphone(m);
-                            const level = tmpfs.readVolume();
-                            audio.setVolumeLevel(level);
-                            video.notifyVolumeChange(level);
-                        }
-                    } else {
-                        last_mute_state = m;
-
-                        vol_brt.setHeadphone(m);
-                        const level = tmpfs.readVolume();
-                        audio.setVolumeLevel(level);
-                        video.notifyVolumeChange(level);
-                    }
-                }
-            }
+            synchronizeHeadphone(false);
 
             if (input.consumePendingDiscSwap()) {
                 if (!swap_after_one_frame) {

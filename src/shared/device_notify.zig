@@ -36,6 +36,11 @@ pub fn rearm() void {
     g_pending.store(0, .release);
 }
 
+/// Restores a consumed notification after the associated state read failed.
+pub fn restore() void {
+    g_pending.store(1, .release);
+}
+
 test "notification flag coalesces signals" {
     rearm();
     try std.testing.expect(!pending());
@@ -55,4 +60,10 @@ test "rearm clears a pending notification" {
     notifyHandler(linux.SIG.USR1);
     rearm();
     try std.testing.expect(!pending());
+}
+
+test "restore re-pends a consumed notification" {
+    rearm();
+    restore();
+    try std.testing.expect(pending());
 }

@@ -84,9 +84,41 @@ pub fn readCharging() bool {
 
 /// Reports mute state, defaulting to false.
 pub fn readMute() bool {
+    return readMuteState() catch false;
+}
+
+/// Describes failures while reading the daemon-published headphone state.
+pub const MuteReadError = error{ OpenFailed, ReadFailed, InvalidValue };
+
+/// Reads the daemon-published headphone state without applying a fallback.
+pub fn readMuteState() MuteReadError!bool {
+    if (comptime builtin.os.tag != .linux) return error.OpenFailed;
+
+    const fd_raw = linux.open(device.internal_audio_mute_tmpfs_path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) return error.OpenFailed;
+    const fd: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd);
+
     var buf: [4]u8 = undefined;
-    const text = readText(device.internal_audio_mute_tmpfs_path, &buf) orelse return false;
-    return std.mem.eql(u8, text, "1");
+    const n_raw = linux.read(fd, &buf, buf.len);
+    const n_i: isize = @bitCast(n_raw);
+    if (n_i <= 0) return error.ReadFailed;
+
+    return parseMuteValue(std.mem.trim(u8, buf[0..@intCast(n_i)], " \t\r\n"));
+}
+
+fn parseMuteValue(value: []const u8) MuteReadError!bool {
+    if (std.mem.eql(u8, value, "0")) return false;
+    if (std.mem.eql(u8, value, "1")) return true;
+    return error.InvalidValue;
+}
+
+test "strict mute parsing accepts only zero and one" {
+    try std.testing.expectEqual(false, try parseMuteValue("0"));
+    try std.testing.expectEqual(true, try parseMuteValue("1"));
+    try std.testing.expectError(error.InvalidValue, parseMuteValue("2"));
+    try std.testing.expectError(error.InvalidValue, parseMuteValue(""));
 }
 
 /// Publishes the rendered-CRT shutdown request and reports whether publication succeeded.

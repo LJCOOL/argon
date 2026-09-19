@@ -69,3 +69,13 @@ pub fn deleteManualSlot(slot_dir_path: [:0]const u8, slot_num: u8) void {
 pub fn wasShutdownRequested() bool {
     return false;
 }
+
+/// Applies a pending headphone notification in host launcher tests.
+pub fn synchronizeHeadphone(force: bool) void {
+    _ = force;
+}
+
+/// Returns the cached headphone state in host launcher tests.
+pub fn headphoneState() ?bool {
+    return false;
+}

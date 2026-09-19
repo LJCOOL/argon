@@ -24,7 +24,6 @@ const art_worker_mod = @import("art_worker");
 const boot = @import("boot");
 const daemon = @import("daemon");
 const mi_gfx_presenter = @import("mi_gfx_presenter");
-const tmpfs = @import("tmpfs");
 const vol_brt = @import("vol_brt");
 const log = @import("log");
 
@@ -213,6 +212,7 @@ pub const FrameLoop = struct {
                 self.deps.poweroff_waited.* = true;
                 return;
             }
+            runner.synchronizeHeadphone(false);
 
             const frame_start_ns = screen_mod.getMonotonicNs();
             const software_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(self.deps.surface.image_surface_argb.buf));
@@ -360,9 +360,7 @@ pub const FrameLoop = struct {
             chrome.drawBanner(ctx, pixels, screen_width);
 
             self.updateStatus(ctx);
-            const headphone_plugged = tmpfs.readMute();
-            runner.setInternalAudioMute(headphone_plugged);
-            vol_brt.setHeadphone(headphone_plugged);
+            const headphone_plugged = runner.headphoneState() orelse false;
             try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y);
             chrome.drawOsd(ctx, target.surface);
 
@@ -377,6 +375,7 @@ pub const FrameLoop = struct {
                     self.drainPresenterCompletions();
                     presenter.stop();
                 }
+                runner.synchronizeHeadphone(true);
                 const outcome = try self.launch.executePending(screen_mod.getMonotonicNs());
                 if (outcome == .poweroff_requested) {
                     try ensureRunnerPoweroff(self.deps.power_worker);
@@ -384,6 +383,7 @@ pub const FrameLoop = struct {
                     return;
                 }
                 if (outcome == .returning) {
+                    runner.synchronizeHeadphone(true);
                     if (self.deps.presenter) |presenter| presenter.@"resume"();
                 }
             } else if (self.launch.transitionState().phase == .returning and transition_frame_complete) {
@@ -718,4 +718,17 @@ test "launch presenter lifecycle drains before execution and resumes only after 
     try std.testing.expect(stop < execute);
     try std.testing.expect(execute < returning);
     try std.testing.expect(returning < resume_pos);
+}
+
+test "headphone synchronization covers frame, runner entry, and launcher return boundaries" {
+    const source = @embedFile("frame_loop.zig");
+    const frame_sync = std.mem.indexOf(u8, source, "runner.synchronizeHeadphone(false);") orelse return error.TestUnexpectedResult;
+    const frame_start = std.mem.indexOf(u8, source, "const frame_start_ns") orelse return error.TestUnexpectedResult;
+    const entry_sync = std.mem.indexOf(u8, source, "runner.synchronizeHeadphone(true);") orelse return error.TestUnexpectedResult;
+    const execute = std.mem.indexOf(u8, source, "const outcome = try self.launch.executePending") orelse return error.TestUnexpectedResult;
+    const returning = std.mem.indexOfPos(u8, source, execute, "if (outcome == .returning)") orelse return error.TestUnexpectedResult;
+    const return_sync = std.mem.indexOfPos(u8, source, returning, "runner.synchronizeHeadphone(true);") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(frame_sync < frame_start);
+    try std.testing.expect(entry_sync < execute);
+    try std.testing.expect(execute < return_sync);
 }
