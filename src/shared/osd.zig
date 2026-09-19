@@ -235,6 +235,24 @@ test "hints card renders heading and five separated static rows" {
     try std.testing.expectEqual(@as(u32, 12), HINTS_CARD_TILE_H - last_row_bottom);
 }
 
+test "hints card keeps development screenshot controls out" {
+    const source = @embedFile("osd.zig");
+    const render_start = std.mem.indexOf(u8, source, "\npub fn renderCardTile") orelse return error.TestUnexpectedResult;
+    const render_end = std.mem.indexOfPos(u8, source, render_start, "\npub fn renderFfBadgeTile") orelse return error.TestUnexpectedResult;
+    const render_source = source[render_start..render_end];
+    const protected_entries = [_][]const u8{
+        ".{ .icon = \"VOL\", .label = \"Volume\" }",
+        ".{ .icon = \"VOL+MENU\", .label = \"Brightness\" }",
+        ".{ .icon = \"SEL+MENU\", .label = \"Change disc\" }",
+        ".{ .icon = \"STRT+MENU\", .label = \"Settings\" }",
+        ".{ .icon = \"R+MENU\", .label = \"Fast-forward\" }",
+    };
+    for (protected_entries) |entry| {
+        try std.testing.expect(std.mem.indexOf(u8, render_source, entry) != null);
+    }
+    try std.testing.expect(std.mem.indexOf(u8, render_source, "Screenshot") == null);
+}
+
 test "hints card fills controller badges with the accent colour" {
     const accent = 0xffe94560;
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, accent);
