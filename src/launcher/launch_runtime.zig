@@ -210,6 +210,13 @@ test "main protects transferred theme ownership before system scanning" {
     try std.testing.expect(cleanup < scan);
 }
 
+test "main initializes GPIO44 before the first headphone synchronization" {
+    const main_source = @embedFile("main.zig");
+    const gpio44 = std.mem.indexOf(u8, main_source, "/sys/class/gpio/gpio44/value") orelse return error.TestUnexpectedResult;
+    const sync = std.mem.indexOf(u8, main_source, "runner.synchronizeHeadphone(true);") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(gpio44 < sync);
+}
+
 test "accept rejects an unresolvable request without leaving the screen" {
     var system = testLauncherSystem();
     var roms = testLauncherRoms(&system);

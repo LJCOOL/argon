@@ -49,8 +49,6 @@ pub fn main(init: std.process.Init) !void {
     var poweroff_waited = false;
     defer if (!poweroff_waited) power_worker.stopAndWait();
 
-    runner.synchronizeHeadphone(true);
-
     vol_brt.loadVolumePersist();
     vol_brt.refreshVolumeTmpfs();
     vol_brt.loadBrightnessPersist();
@@ -126,6 +124,8 @@ pub fn main(init: std.process.Init) !void {
             _ = linux.close(vf);
         }
     }
+
+    runner.synchronizeHeadphone(true);
 
     var sfc = try z2d.Surface.init(
         .image_surface_argb,

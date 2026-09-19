@@ -165,14 +165,15 @@ fn restoreMuteNotification() void {
     device_notify.restore();
 }
 
-fn applyHeadphoneState(muted: bool) void {
-    audio.setInternalMute(muted);
+fn applyHeadphoneState(muted: bool) bool {
+    if (!audio.trySetInternalMute(muted)) return false;
     audio.setHeadphoneBoost(muted);
     vol_brt.setHeadphone(muted);
 
     const level = vol_brt.currentVolumePercent();
     audio.setVolumeLevel(level);
     video.notifyVolumeChange(level);
+    return true;
 }
 
 /// Synchronizes headphone hardware and gain after a notification or lifecycle boundary.

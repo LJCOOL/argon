@@ -197,7 +197,7 @@ pub const InputRuntime = struct {
 
     fn onNotificationPending(context_ptr: ?*anyopaque) bool {
         _ = context_ptr;
-        return device_notify.consume();
+        return device_notify.pending();
     }
 
     fn onRead(context_ptr: ?*anyopaque, buffer: []u8) input_mod.LauncherReadResult {
@@ -425,6 +425,21 @@ test "navigation callback clears transient repeat state" {
     primeTransientState(&runtime);
     ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_SELECT, .value = input_mod.EV_KEY_DOWN });
     try assertTransientStateCleared(&runtime);
+}
+
+test "notification callback reports pending without consuming it" {
+    device_notify.rearm();
+    defer device_notify.rearm();
+    device_notify.restore();
+
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
+    var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
+    var runtime = testInputRuntime(&ctx, &launch);
+    const ops = runtime.drainOps();
+
+    try std.testing.expect(ops.notification_pending(ops.context));
+    try std.testing.expect(device_notify.pending());
 }
 
 test "control callbacks publish changed values to launcher state and OSD" {

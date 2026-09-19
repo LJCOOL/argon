@@ -406,7 +406,8 @@ pub const FrameLoop = struct {
                 }
             }
             switch (drain_result.status) {
-                .idle, .notified, .drained, .stopped_after_dispatch => {},
+                .idle, .drained, .stopped_after_dispatch => {},
+                .notified => runner.synchronizeHeadphone(true),
                 .read_failure => {
                     log.err("launcher input read failed");
                     return error.ReadFailed;
@@ -731,4 +732,5 @@ test "headphone synchronization covers frame, runner entry, and launcher return 
     try std.testing.expect(frame_sync < frame_start);
     try std.testing.expect(entry_sync < execute);
     try std.testing.expect(execute < return_sync);
+    try std.testing.expect(std.mem.indexOf(u8, source, ".notified => runner.synchronizeHeadphone(true),") != null);
 }

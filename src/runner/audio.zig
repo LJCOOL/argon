@@ -40,6 +40,11 @@ var mute_failure_logged: bool = false;
 
 /// Persists mute state and logs failures.
 pub fn setInternalMute(muted: bool) void {
+    _ = trySetInternalMute(muted);
+}
+
+/// Applies the speaker mute GPIO and reports whether the hardware accepted it.
+pub fn trySetInternalMute(muted: bool) bool {
     AudioCtl.setInternalMute(muted) catch |e| {
         if (!mute_failure_logged) {
             mute_failure_logged = true;
@@ -47,9 +52,10 @@ pub fn setInternalMute(muted: bool) void {
             const m = std.fmt.bufPrint(&b, "audio: setInternalMute failed ({s})", .{@errorName(e)}) catch "audio: setInternalMute failed";
             argonrun_log.err(m);
         }
-        return;
+        return false;
     };
     mute_failure_logged = false;
+    return true;
 }
 
 /// Applies the device headphone boost setting.
