@@ -2106,6 +2106,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
             .imports = &.{
                 .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
                 .{ .name = "fb", .module = host_fb_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "atlas", .module = host_atlas_mod },
@@ -2219,7 +2220,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
-            .{ .name = "dev_screenshot", .module = dev_screenshot_mod },
             .{ .name = "fb", .module = fb_mod },
                 .{ .name = "vol_brt", .module = vol_brt_mod },
                 .{ .name = "backend", .module = test_backend_mod },
@@ -2565,6 +2565,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "dev_screenshot", .module = dev_screenshot_mod },
             .{ .name = "input", .module = input_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "browse", .module = browse_mod },
@@ -2694,6 +2695,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
+            .{ .name = "dev_screenshot", .module = dev_screenshot_mod },
             .{ .name = "fb", .module = fb_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "atlas", .module = atlas_mod },
