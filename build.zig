@@ -2525,7 +2525,6 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
-            .{ .name = "dev_screenshot", .module = dev_screenshot_mod },
             .{ .name = "input", .module = input_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "browse", .module = browse_mod },
