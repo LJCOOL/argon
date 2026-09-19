@@ -91,6 +91,9 @@ pub const brightness = struct {
 
 /// Provides hardware volume operations.
 pub const volume = struct {
+    /// Accepts the authoritative in-process volume level.
+    pub fn setVolume(_: u8) error{IO}!void {}
+
     /// Formatting/open failures return `error.IO`; writes ignored.
     pub fn writeTmpfs(pct: u8) error{IO}!void {
         var buf: [8]u8 = undefined;
@@ -142,8 +145,8 @@ pub const audio = struct {
     /// Selects the mute GPIO value node.
     pub const gpio44_value_path = "/sys/class/gpio/gpio44/value";
 
-    /// Writes GPIO and transient mute state.
-    pub fn writeMuteFlag(muted: bool) error{IO}!void {
+    /// Writes the speaker mute GPIO.
+    pub fn writeMuteGpio(muted: bool) error{IO}!void {
         const gpio_val: []const u8 = if (muted) "0" else "1";
         var failed = false;
         {
@@ -158,18 +161,6 @@ pub const audio = struct {
             }
         }
 
-        const tmpfs_val: []const u8 = if (muted) "1\n" else "0\n";
-        {
-            const tfd_raw = linux.open(mute_flag_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
-            const tfd_i: isize = @bitCast(tfd_raw);
-            if (tfd_i < 0) {
-                failed = true;
-            } else {
-                const tfd: i32 = @intCast(tfd_i);
-                if (linux.write(tfd, tmpfs_val.ptr, tmpfs_val.len) != tmpfs_val.len) failed = true;
-                _ = linux.close(tfd);
-            }
-        }
         if (failed) return error.IO;
     }
 };

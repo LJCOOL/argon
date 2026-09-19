@@ -31,7 +31,7 @@ pub fn module(comptime Backend: type) type {
 
         /// Propagates mute state to backend storage.
         pub fn setInternalMute(muted: bool) !void {
-            try Backend.audio.writeMuteFlag(muted);
+            try Backend.audio.writeMuteGpio(muted);
         }
 
         /// Enables nine-decibel headphone compensation.
@@ -58,7 +58,7 @@ const FailingBackend = struct {
     /// Provides the backend audio seam.
     pub const audio = struct {
         /// Returns the scripted backend I/O error.
-        pub fn writeMuteFlag(_: bool) error{IO}!void {
+        pub fn writeMuteGpio(_: bool) error{IO}!void {
             return error.IO;
         }
     };

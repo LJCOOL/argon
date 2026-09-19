@@ -27,6 +27,35 @@ pub var br_last_change_ns: i64 = 0;
 /// Indicates a brightness write remains pending.
 pub var br_pending_write: bool = false;
 
+/// Reports whether a control request changed the authoritative state.
+pub const Adjustment = union(enum) {
+    unchanged,
+    changed: u8,
+    failed,
+};
+
+/// Returns the active volume as a percentage.
+pub fn currentVolumePercent() u8 {
+    return (if (usb_audio_card >= 0) vol_headphone else vol_speaker) * 10;
+}
+
+/// Returns the current brightness as a percentage.
+pub fn currentBrightnessPercent() u8 {
+    return br_level * 10;
+}
+
+fn logAdjustmentFailure(operation: []const u8, err: anyerror) void {
+    var buf: [128]u8 = undefined;
+    const msg = std.fmt.bufPrint(&buf, "vol_brt: {s} failed ({s})", .{ operation, @errorName(err) }) catch "vol_brt: adjustment failed";
+    log.err(msg);
+}
+
+fn logMirrorFailure(control: []const u8, err: anyerror) void {
+    var buf: [128]u8 = undefined;
+    const msg = std.fmt.bufPrint(&buf, "vol_brt: {s} tmpfs mirror failed ({s})", .{ control, @errorName(err) }) catch "vol_brt: tmpfs mirror failed";
+    log.err(msg);
+}
+
 /// Converts brightness steps into duty units.
 pub fn brLevelToDutyCycle(level: u8) u32 {
     if (level == 0) return 6;
@@ -69,21 +98,13 @@ pub fn checkBrightnessPersist() void {
 }
 
 /// Adjusts brightness, clamps rails, persists later.
-pub fn adjustBrightness(delta: i32) void {
-    Brt.adjustBrightness(delta) catch |e| {
-        var buf: [128]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "vol_brt: adjustBrightness failed ({s})", .{@errorName(e)}) catch "vol_brt: adjustBrightness failed";
-        log.err(msg);
-    };
+pub fn adjustBrightness(delta: i32) Adjustment {
+    return Brt.adjustBrightness(delta);
 }
 
 /// Adjusts volume, clamps rails, persists later.
-pub fn adjustVolume(delta: i32) void {
-    Brt.adjustVolume(delta) catch |e| {
-        var buf: [128]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "vol_brt: adjustVolume failed ({s})", .{@errorName(e)}) catch "vol_brt: adjustVolume failed";
-        log.err(msg);
-    };
+pub fn adjustVolume(delta: i32) Adjustment {
+    return Brt.adjustVolume(delta);
 }
 
 /// Stores persisted speaker and headphone values.
@@ -172,36 +193,45 @@ pub fn refreshBrightnessTmpfs() void {
 pub fn module(comptime Backend: type) type {
     return struct {
         /// Adjusts brightness and propagates errors.
-        pub fn adjustBrightness(delta: i32) !void {
+        pub fn adjustBrightness(delta: i32) Adjustment {
             const old: i32 = @intCast(br_level);
             const new: u8 = @intCast(std.math.clamp(old + delta, 0, 10));
-            if (new != br_level) {
-                try Backend.brightness.setDutyCycle(brLevelToDutyCycle(new));
-                br_level = new;
-                br_last_change_ns = currentMonoNs();
-                br_pending_write = true;
-            }
-            try Backend.brightness.writeTmpfs(brLevelToDutyCycle(br_level));
+            if (new == br_level) return .unchanged;
+            Backend.brightness.setDutyCycle(brLevelToDutyCycle(new)) catch |e| {
+                logAdjustmentFailure("adjustBrightness", e);
+                return .failed;
+            };
+            br_level = new;
+            br_last_change_ns = currentMonoNs();
+            br_pending_write = true;
+            Backend.brightness.writeTmpfs(brLevelToDutyCycle(br_level)) catch |e| {
+                logMirrorFailure("brightness", e);
+            };
+            return .{ .changed = br_level * 10 };
         }
 
         /// Adjusts volume and propagates errors.
-        pub fn adjustVolume(delta: i32) !void {
+        pub fn adjustVolume(delta: i32) Adjustment {
             const is_headphone = usb_audio_card >= 0;
             const old_step: i32 = if (is_headphone) @intCast(vol_headphone) else @intCast(vol_speaker);
             const new_step_raw = old_step + delta;
             const new_step: u8 = @intCast(std.math.clamp(new_step_raw, 0, 10));
-
-            try Backend.volume.writeTmpfs(new_step * 10);
-
-            if (new_step != old_step) {
-                if (is_headphone) {
-                    vol_headphone = new_step;
-                } else {
-                    vol_speaker = new_step;
-                }
-                vol_last_change_ns = currentMonoNs();
-                vol_pending_write = true;
+            if (new_step == old_step) return .unchanged;
+            Backend.volume.setVolume(new_step * 10) catch |e| {
+                logAdjustmentFailure("adjustVolume", e);
+                return .failed;
+            };
+            if (is_headphone) {
+                vol_headphone = new_step;
+            } else {
+                vol_speaker = new_step;
             }
+            vol_last_change_ns = currentMonoNs();
+            vol_pending_write = true;
+            Backend.volume.writeTmpfs(new_step * 10) catch |e| {
+                logMirrorFailure("volume", e);
+            };
+            return .{ .changed = new_step * 10 };
         }
 
         /// Persists pending brightness after debounce.
@@ -314,6 +344,10 @@ const FailingBackend = struct {
     };
     /// Provides failing volume operations for tests.
     pub const volume = struct {
+        /// Applies the authoritative volume level.
+        pub fn setVolume(_: u8) error{IO}!void {
+            return error.IO;
+        }
         /// Always returns `error.IO`.
         pub fn writeTmpfs(_: u8) error{IO}!void {
             return error.IO;
@@ -330,7 +364,7 @@ const FailingBackend = struct {
     /// Provides failing audio operations for tests.
     pub const audio = struct {
         /// Always returns `error.IO`.
-        pub fn writeMuteFlag(_: bool) error{IO}!void {
+        pub fn writeMuteGpio(_: bool) error{IO}!void {
             return error.IO;
         }
     };
@@ -343,10 +377,10 @@ test "adjustVolume(-1) with speaker at 0 clamps at 0 — real backend behavior" 
     usb_audio_card = -1;
     vol_last_change_ns = 0;
     vol_pending_write = false;
-    adjustVolume(-1);
+    try testing.expectEqual(Adjustment.unchanged, adjustVolume(-1));
     try testing.expectEqual(@as(u8, 0), vol_speaker);
     try testing.expect(!vol_pending_write);
-    try testing.expectEqual(@as(u32, 1), TestBackend.volume.tmpfs_calls);
+    try testing.expectEqual(@as(u32, 0), TestBackend.volume.tmpfs_calls);
     try testing.expectEqual(@as(u8, 0), TestBackend.volume.pct);
 }
 
@@ -357,11 +391,11 @@ test "adjustVolume(1) with speaker at 10 stays at rail without pending write —
     usb_audio_card = -1;
     vol_last_change_ns = 0;
     vol_pending_write = false;
-    adjustVolume(1);
+    try testing.expectEqual(Adjustment.unchanged, adjustVolume(1));
     try testing.expectEqual(@as(u8, 10), vol_speaker);
     try testing.expect(!vol_pending_write);
-    try testing.expectEqual(@as(u32, 1), TestBackend.volume.tmpfs_calls);
-    try testing.expectEqual(@as(u8, 100), TestBackend.volume.pct);
+    try testing.expectEqual(@as(u32, 0), TestBackend.volume.tmpfs_calls);
+    try testing.expectEqual(@as(u8, 0), TestBackend.volume.pct);
 }
 
 test "adjustBrightness(-1) with level 0 clamps at 0 — real backend behavior" {
@@ -369,12 +403,12 @@ test "adjustBrightness(-1) with level 0 clamps at 0 — real backend behavior" {
     br_level = 0;
     br_last_change_ns = 0;
     br_pending_write = false;
-    adjustBrightness(-1);
+    try testing.expectEqual(Adjustment.unchanged, adjustBrightness(-1));
     try testing.expectEqual(@as(u8, 0), br_level);
     try testing.expect(!br_pending_write);
     try testing.expectEqual(@as(u32, 0), TestBackend.brightness.duty_calls);
-    try testing.expectEqual(@as(u32, 1), TestBackend.brightness.tmpfs_calls);
-    try testing.expectEqual(@as(u32, 6), TestBackend.brightness.duty);
+    try testing.expectEqual(@as(u32, 0), TestBackend.brightness.tmpfs_calls);
+    try testing.expectEqual(@as(u32, 0), TestBackend.brightness.duty);
 }
 
 test "adjustBrightness(1) with level 10 stays at rail without pending write — real backend behavior" {
@@ -382,12 +416,12 @@ test "adjustBrightness(1) with level 10 stays at rail without pending write — 
     br_level = 10;
     br_last_change_ns = 0;
     br_pending_write = false;
-    adjustBrightness(1);
+    try testing.expectEqual(Adjustment.unchanged, adjustBrightness(1));
     try testing.expectEqual(@as(u8, 10), br_level);
     try testing.expect(!br_pending_write);
     try testing.expectEqual(@as(u32, 0), TestBackend.brightness.duty_calls);
-    try testing.expectEqual(@as(u32, 1), TestBackend.brightness.tmpfs_calls);
-    try testing.expectEqual(@as(u32, 100), TestBackend.brightness.duty);
+    try testing.expectEqual(@as(u32, 0), TestBackend.brightness.tmpfs_calls);
+    try testing.expectEqual(@as(u32, 0), TestBackend.brightness.duty);
 }
 
 test "adjustBrightness(1) from 5 arms pending and reaches the backend" {
@@ -395,11 +429,47 @@ test "adjustBrightness(1) from 5 arms pending and reaches the backend" {
     br_level = 5;
     br_last_change_ns = 0;
     br_pending_write = false;
-    adjustBrightness(1);
+    _ = adjustBrightness(1);
     try testing.expectEqual(@as(u8, 6), br_level);
     try testing.expect(br_pending_write);
     try testing.expectEqual(@as(u32, 1), TestBackend.brightness.duty_calls);
     try testing.expectEqual(@as(u32, 1), TestBackend.brightness.tmpfs_calls);
+}
+
+test "adjustments report authoritative changes and getters" {
+    TestBackend.reset();
+    vol_speaker = 2;
+    br_level = 5;
+    usb_audio_card = -1;
+    try testing.expectEqual(@as(u8, 20), currentVolumePercent());
+    try testing.expectEqual(@as(u8, 50), currentBrightnessPercent());
+    try testing.expectEqual(Adjustment{ .changed = 30 }, adjustVolume(1));
+    try testing.expectEqual(Adjustment{ .changed = 60 }, adjustBrightness(1));
+    try testing.expectEqual(Adjustment.unchanged, adjustVolume(0));
+}
+
+test "primary backend failures report failed without changing state" {
+    TestBackend.reset();
+    vol_speaker = 2;
+    br_level = 5;
+    TestBackend.volume.scripted_err = error.IO;
+    TestBackend.brightness.scripted_err = error.IO;
+    try testing.expectEqual(Adjustment.failed, adjustVolume(1));
+    try testing.expectEqual(Adjustment.failed, adjustBrightness(1));
+    try testing.expectEqual(@as(u8, 2), vol_speaker);
+    try testing.expectEqual(@as(u8, 5), br_level);
+}
+
+test "mirror failures do not hide a successful authoritative change" {
+    TestBackend.reset();
+    vol_speaker = 2;
+    br_level = 5;
+    TestBackend.volume.mirror_err = error.IO;
+    TestBackend.brightness.mirror_err = error.IO;
+    try testing.expectEqual(Adjustment{ .changed = 30 }, adjustVolume(1));
+    try testing.expectEqual(Adjustment{ .changed = 60 }, adjustBrightness(1));
+    try testing.expectEqual(@as(u8, 3), vol_speaker);
+    try testing.expectEqual(@as(u8, 6), br_level);
 }
 
 test "brLevelToDutyCycle maps rails and interior values" {
@@ -450,6 +520,7 @@ test "parseBrightnessPersist rejects garbage" {
 }
 
 test "setHeadphone(false) with speaker output is idempotent" {
+    TestBackend.reset();
     usb_audio_card = -1;
     vol_speaker = 3;
     vol_headphone = 3;
@@ -458,6 +529,7 @@ test "setHeadphone(false) with speaker output is idempotent" {
 }
 
 test "setHeadphone(true) switches to headphone output" {
+    TestBackend.reset();
     usb_audio_card = -1;
     vol_speaker = 3;
     vol_headphone = 7;
@@ -467,8 +539,8 @@ test "setHeadphone(true) switches to headphone output" {
 
 test "module(FailingBackend) propagates error.IO (SEAM-03 contract)" {
     const FCtl = module(FailingBackend);
-    try testing.expectError(error.IO, FCtl.adjustBrightness(1));
-    try testing.expectError(error.IO, FCtl.adjustVolume(1));
+    try testing.expectEqual(Adjustment.failed, FCtl.adjustBrightness(1));
+    try testing.expectEqual(Adjustment.failed, FCtl.adjustVolume(1));
 
     vol_pending_write = true;
     br_pending_write = true;
@@ -489,7 +561,7 @@ test "module(TestBackend) drives in-memory backend (SEAM-05 wiring)" {
     br_level = 5;
     br_pending_write = false;
     TestBackend.reset();
-    try SeamCtl.adjustBrightness(1);
+    try testing.expectEqual(Adjustment{ .changed = 60 }, SeamCtl.adjustBrightness(1));
     try testing.expectEqual(@as(u8, 6), br_level);
     try testing.expectEqual(@as(u32, 1), TestBackend.brightness.duty_calls);
 }

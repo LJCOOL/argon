@@ -12,6 +12,8 @@ pub const brightness = struct {
     pub var tmpfs_calls: u32 = 0;
     /// Forces operations to return `error.IO`.
     pub var scripted_err: ?anyerror = null;
+    /// Forces compatibility mirror writes to return `error.IO`.
+    pub var mirror_err: ?anyerror = null;
 
     var persist: [8]u8 = undefined;
     var persist_len: usize = 0;
@@ -25,6 +27,7 @@ pub const brightness = struct {
 
     /// Records transient duty or returns `error.IO`.
     pub fn writeTmpfs(duty_value: u32) error{IO}!void {
+        if (mirror_err) |_| return error.IO;
         if (scripted_err) |_| return error.IO;
         brightness.duty = duty_value;
         tmpfs_calls += 1;
@@ -60,12 +63,21 @@ pub const volume = struct {
     pub var tmpfs_calls: u32 = 0;
     /// Forces operations to return `error.IO`.
     pub var scripted_err: ?anyerror = null;
+    /// Forces compatibility mirror writes to return `error.IO`.
+    pub var mirror_err: ?anyerror = null;
 
     var persist: [16]u8 = undefined;
     var persist_len: usize = 0;
 
     /// Records volume or returns scripted `error.IO`.
+    pub fn setVolume(pct_value: u8) error{IO}!void {
+        if (scripted_err) |_| return error.IO;
+        volume.pct = pct_value;
+    }
+
+    /// Records volume mirror or returns scripted `error.IO`.
     pub fn writeTmpfs(pct_value: u8) error{IO}!void {
+        if (mirror_err) |_| return error.IO;
         if (scripted_err) |_| return error.IO;
         volume.pct = pct_value;
         tmpfs_calls += 1;
@@ -103,7 +115,7 @@ pub const audio = struct {
     pub var scripted_err: ?anyerror = null;
 
     /// Records mute or returns scripted `error.IO`.
-    pub fn writeMuteFlag(muted: bool) error{IO}!void {
+    pub fn writeMuteGpio(muted: bool) error{IO}!void {
         if (scripted_err) |_| return error.IO;
         mute_flag = muted;
         calls += 1;
@@ -116,11 +128,13 @@ pub fn reset() void {
     brightness.duty_calls = 0;
     brightness.tmpfs_calls = 0;
     brightness.scripted_err = null;
+    brightness.mirror_err = null;
     brightness.persist_len = 0;
 
     volume.pct = 0;
     volume.tmpfs_calls = 0;
     volume.scripted_err = null;
+    volume.mirror_err = null;
     volume.persist_len = 0;
 
     audio.mute_flag = false;

@@ -225,12 +225,12 @@ pub const InputRuntime = struct {
 
     fn onBrightness(context_ptr: ?*anyopaque, delta: i32) void {
         _ = context_ptr;
-        vol_brt.adjustBrightness(delta);
+        _ = vol_brt.adjustBrightness(delta);
     }
 
     fn onVolume(context_ptr: ?*anyopaque, delta: i32) void {
         _ = context_ptr;
-        vol_brt.adjustVolume(delta);
+        _ = vol_brt.adjustVolume(delta);
     }
 
     fn onInputLost(context_ptr: ?*anyopaque, state: input_mod.LauncherEventState) input_mod.LauncherEventState {

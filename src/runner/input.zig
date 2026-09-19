@@ -376,7 +376,7 @@ pub fn inputPollCallback() callconv(.c) void {
             menu_vol_used = true;
 
             const sign: i32 = if (ev.code == device.config.KEY_VOL_UP) 1 else -1;
-            vol_brt.adjustBrightness(sign);
+            _ = vol_brt.adjustBrightness(sign);
             continue;
         }
 
@@ -384,7 +384,7 @@ pub fn inputPollCallback() callconv(.c) void {
             (ev.code == device.config.KEY_VOL_UP or ev.code == device.config.KEY_VOL_DOWN))
         {
             const sign: i32 = if (ev.code == device.config.KEY_VOL_UP) 1 else -1;
-            vol_brt.adjustVolume(sign);
+            _ = vol_brt.adjustVolume(sign);
         }
 
         if (ev.value == EV_KEY_DOWN) {
