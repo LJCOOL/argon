@@ -2526,6 +2526,8 @@ pub fn compositeAndSubmitSettingsFrame() void {
         compositeCardTileBgra(composite_buf, &osd.ff_badge_tile, osd.FF_BADGE_W, osd.BADGE_H, FF_BADGE_X, FF_BADGE_Y);
     }
 
+    if (dev_screenshot.pending()) capturePendingSoftwareFrame(back);
+
     framebuffer.hardware_pages_ready[back] = false;
     if (framebuffer.mmap_ptr != null and framebuffer.db_enabled) {
         asm volatile ("dsb sy" ::: .{ .memory = true });
@@ -2534,6 +2536,46 @@ pub fn compositeAndSubmitSettingsFrame() void {
         framebuffer.blit_thread.submit(back, .{ .ptr = &framebuffer.pixel_bufs[back], .len = buf_size });
         framebuffer.db_page = back;
     }
+}
+
+test "settings frames consume pending development screenshots" {
+    const old_active_osd = osd.active_osd;
+    const old_anim_state = osd.anim_state;
+    const old_anim_t = osd.anim_t;
+    const old_settings_tile_ready = osd.settings_card_tile_ready;
+    const old_io = framebuffer.g_io;
+    const old_allocator = framebuffer.g_allocator;
+    defer {
+        osd.active_osd = old_active_osd;
+        osd.anim_state = old_anim_state;
+        osd.anim_t = old_anim_t;
+        osd.settings_card_tile_ready = old_settings_tile_ready;
+        framebuffer.g_io = old_io;
+        framebuffer.g_allocator = old_allocator;
+    }
+
+    resetState();
+    ff.resetState();
+    defer {
+        resetState();
+        ff.resetState();
+        dev_screenshot.complete();
+    }
+
+    framebuffer.g_io = std.testing.io;
+    framebuffer.g_allocator = std.testing.allocator;
+    osd.active_osd = .settings;
+    osd.anim_state = .held_visible;
+    osd.anim_t = 1.0;
+    if (!osd.settings_card_tile_ready) {
+        @memset(&osd.settings_card_tile, z2d.pixel.ARGB{ .b = 0x10, .g = 0x20, .r = 0x30, .a = 0xff });
+        osd.settings_card_tile_ready = true;
+    }
+
+    dev_screenshot.request();
+    compositeAndSubmitSettingsFrame();
+
+    try std.testing.expect(!dev_screenshot.pending());
 }
 
 test "settings XRGB preview preserves reversed columns and source scanline parity" {
