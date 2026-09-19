@@ -1243,13 +1243,17 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
 
                 .{ .name = "vol_brt", .module = host_vol_brt_mod },
             },
         }),
     });
+    argonrun_input_tests.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
     const run_argonrun_input_tests = b.addRunArtifact(argonrun_input_tests);
     test_step.dependOn(&run_argonrun_input_tests.step);
+    const runner_input_tests_step = b.step("runner-input-tests", "Run runner input host tests");
+    runner_input_tests_step.dependOn(&run_argonrun_input_tests.step);
 
     const vol_brt_tests = b.addTest(.{
         .root_module = host_vol_brt_mod,
@@ -2248,6 +2252,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     runner_mod.addImport("device", device_mod);
+    runner_mod.addImport("dev_screenshot", dev_screenshot_mod);
     runner_mod.addImport("fb", fb_mod);
     runner_mod.addImport("z2d", z2d_mod);
     runner_mod.addImport("ui", ui_mod);

@@ -44,7 +44,7 @@ pub fn argonLogCallback(level: c_int, fmt: [*:0]const u8, ...) callconv(.c) void
     var ap = @cVaStart();
     defer @cVaEnd(&ap);
     var msg_buf: [512]u8 = undefined;
-    const n = c.vsnprintf(@ptrCast(&msg_buf), msg_buf.len, fmt, @bitCast(ap));
+    const n = c.vsnprintf(@ptrCast(&msg_buf), msg_buf.len, fmt, @ptrCast(ap));
     if (n <= 0) return;
     const msg = msg_buf[0..@intCast(@min(n, msg_buf.len - 1))];
     const prefix: []const u8 = switch (level) {

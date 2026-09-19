@@ -4,6 +4,7 @@ const linux = std.os.linux;
 const device = @import("device");
 const libretro = @import("libretro.zig");
 const vol_brt = @import("vol_brt");
+const dev_screenshot = @import("dev_screenshot");
 
 const InputEvent = extern struct {
     time_sec: isize,
@@ -114,6 +115,7 @@ pub fn init(touch_controls: bool) !void {
     menu_vol_used = false;
     menu_disc_used = false;
     menu_ff_used = false;
+    menu_screenshot_used = false;
     r_chord_live = false;
     r_held = false;
     hold_edge_fired = false;
@@ -179,6 +181,9 @@ pub var menu_disc_used: bool = false;
 
 /// Whether Menu+R consumed this Menu cycle.
 pub var menu_ff_used: bool = false;
+
+/// Whether Menu+Y consumed this Menu cycle.
+pub var menu_screenshot_used: bool = false;
 
 /// Whether an R+Menu chord is awaiting completion.
 pub var r_chord_live: bool = false;
@@ -247,8 +252,9 @@ pub fn menuExitHolds(
     vol_chord_used: bool,
     disc_chord_used: bool,
     ff_chord_used: bool,
+    screenshot_chord_used: bool,
 ) bool {
-    return down_seen and hold_us < HOLD_THRESHOLD_US and !vol_chord_used and !disc_chord_used and !ff_chord_used;
+    return down_seen and hold_us < HOLD_THRESHOLD_US and !vol_chord_used and !disc_chord_used and !ff_chord_used and !screenshot_chord_used;
 }
 
 /// Fast-forward edge produced by a completed chord.
@@ -304,6 +310,25 @@ pub fn consumeMenuReleased() bool {
     return p;
 }
 
+fn isDevScreenshotChord(menu_is_held: bool, code: u16, value: i32, enabled: bool) bool {
+    return enabled and menu_is_held and code == device.config.KEY_Y and value == EV_KEY_DOWN;
+}
+
+fn handleDevScreenshotEvent(
+    menu_is_held: bool,
+    code: u16,
+    value: i32,
+    enabled: bool,
+    used: *bool,
+) bool {
+    if (!enabled or !menu_is_held or code != device.config.KEY_Y) return false;
+    if (isDevScreenshotChord(menu_is_held, code, value, enabled) and !used.*) {
+        used.* = true;
+        dev_screenshot.request();
+    }
+    return true;
+}
+
 /// C callback that drains Linux key events and queues protected actions.
 pub fn inputPollCallback() callconv(.c) void {
     if (event_fd < 0) return;
@@ -321,6 +346,7 @@ pub fn inputPollCallback() callconv(.c) void {
         if (ev.code == device.config.KEY_MENU) {
             if (ev.value == EV_KEY_DOWN) {
                 menu_held = true;
+                menu_screenshot_used = false;
                 menu_down_seen = true;
                 menu_down_ts_sec = ev.time_sec;
                 menu_down_ts_usec = ev.time_usec;
@@ -353,6 +379,14 @@ pub fn inputPollCallback() callconv(.c) void {
 
             continue;
         }
+
+        if (handleDevScreenshotEvent(
+            menu_held,
+            ev.code,
+            ev.value,
+            dev_screenshot.devModeEnabled(),
+            &menu_screenshot_used,
+        )) continue;
 
         if (ev.value == EV_KEY_DOWN and ev.code == device.config.KEY_SELECT and menu_held) {
             pending_disc_swap = true;
@@ -703,48 +737,48 @@ test "stylus movement clamps at screen edges" {
 }
 
 test "menuExitHolds: short press under 500ms exits" {
-    try std.testing.expect(menuExitHolds(499_999, true, false, false, false));
+    try std.testing.expect(menuExitHolds(499_999, true, false, false, false, false));
 }
 
 test "menuExitHolds: exactly 500ms does not exit (boundary is strict <)" {
-    try std.testing.expect(!menuExitHolds(500_000, true, false, false, false));
+    try std.testing.expect(!menuExitHolds(500_000, true, false, false, false, false));
 }
 
 test "menuExitHolds: zero-length hold exits" {
-    try std.testing.expect(menuExitHolds(0, true, false, false, false));
+    try std.testing.expect(menuExitHolds(0, true, false, false, false, false));
 }
 
 test "menuExitHolds: orphan up (no menu down seen) never exits" {
-    try std.testing.expect(!menuExitHolds(100_000, false, false, false, false));
-    try std.testing.expect(!menuExitHolds(0, false, false, false, false));
+    try std.testing.expect(!menuExitHolds(100_000, false, false, false, false, false));
+    try std.testing.expect(!menuExitHolds(0, false, false, false, false, false));
 }
 
 test "menuExitHolds: volume chord suppresses exit" {
-    try std.testing.expect(!menuExitHolds(100_000, true, true, false, false));
+    try std.testing.expect(!menuExitHolds(100_000, true, true, false, false, false));
 }
 
 test "menuExitHolds: disc chord suppresses exit" {
-    try std.testing.expect(!menuExitHolds(100_000, true, false, true, false));
+    try std.testing.expect(!menuExitHolds(100_000, true, false, true, false, false));
 }
 
 test "menuExitHolds: both chords suppress exit" {
-    try std.testing.expect(!menuExitHolds(100_000, true, true, true, false));
+    try std.testing.expect(!menuExitHolds(100_000, true, true, true, false, false));
 }
 
 test "menuExitHolds: negative hold (ts arithmetic guard) exits" {
-    try std.testing.expect(menuExitHolds(-100, true, false, false, false));
+    try std.testing.expect(menuExitHolds(-100, true, false, false, false, false));
 }
 
 test "menuExitHolds: FF chord tap at 200ms never exits" {
-    try std.testing.expect(!menuExitHolds(200_000, true, false, false, true));
+    try std.testing.expect(!menuExitHolds(200_000, true, false, false, true, false));
 }
 
 test "menuExitHolds: FF chord hold at 300ms never exits" {
-    try std.testing.expect(!menuExitHolds(300_000, true, false, false, true));
+    try std.testing.expect(!menuExitHolds(300_000, true, false, false, true, false));
 }
 
 test "menuExitHolds: FF chord hold at 500ms exit boundary never exits" {
-    try std.testing.expect(!menuExitHolds(500_000, true, false, false, true));
+    try std.testing.expect(!menuExitHolds(500_000, true, false, false, true, false));
 }
 
 test "ffChordIsTap: 199999us is a tap" {
@@ -772,7 +806,39 @@ test "ffChordCompletes: release beyond 100ms grace aborts" {
 }
 
 test "menuExitHolds: aborted FF chord reverts to plain press and exits" {
-    try std.testing.expect(menuExitHolds(100_000, true, false, false, false));
+    try std.testing.expect(menuExitHolds(100_000, true, false, false, false, false));
+}
+
+test "development screenshot helper consumes enabled Menu plus Y" {
+    try std.testing.expect(isDevScreenshotChord(true, device.config.KEY_Y, EV_KEY_DOWN, true));
+    try std.testing.expect(!isDevScreenshotChord(false, device.config.KEY_Y, EV_KEY_DOWN, true));
+
+    var used = false;
+    const old_button_state = button_state;
+    defer button_state = old_button_state;
+    dev_screenshot.complete();
+    defer dev_screenshot.complete();
+
+    try std.testing.expect(handleDevScreenshotEvent(true, device.config.KEY_Y, EV_KEY_DOWN, true, &used));
+    try std.testing.expect(dev_screenshot.pending());
+    try std.testing.expect(used);
+
+    var test_button_state: u32 = 0;
+    if (!handleDevScreenshotEvent(true, device.config.KEY_Y, EV_KEY_DOWN, true, &used)) {
+        test_button_state |= joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y);
+    }
+    try std.testing.expectEqual(@as(u32, 0), test_button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y));
+    try std.testing.expect(!menuExitHolds(100_000, true, false, false, false, true));
+
+    var disabled_used = false;
+    try std.testing.expect(!handleDevScreenshotEvent(true, device.config.KEY_Y, EV_KEY_DOWN, false, &disabled_used));
+    button_state = 0;
+    if (!handleDevScreenshotEvent(true, device.config.KEY_Y, EV_KEY_DOWN, false, &disabled_used)) {
+        if (keycodeToJoypadId(device.config.KEY_Y)) |id| {
+            button_state |= @as(u32, 1) << id;
+        }
+    }
+    try std.testing.expect(button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y) != 0);
 }
 
 test "FF_TAP_THRESHOLD_US: us-to-ns conversion is 250ms (250_000_000)" {
@@ -1008,7 +1074,7 @@ test "inputPollCallback consumes initial and repeat Menu+VOL events" {
     try std.testing.expect(vol_brt.br_pending_write);
     try std.testing.expect(menu_vol_used);
     try std.testing.expectEqual(@as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_A)), button_state);
-    try std.testing.expect(!menuExitHolds(100_000, menu_down_seen, menu_vol_used, menu_disc_used, menu_ff_used));
+    try std.testing.expect(!menuExitHolds(100_000, menu_down_seen, menu_vol_used, menu_disc_used, menu_ff_used, menu_screenshot_used));
 
     menu_held = false;
     menu_down_seen = false;
