@@ -139,9 +139,6 @@ pub const volume = struct {
 
 /// Provides hardware audio mute operations.
 pub const audio = struct {
-    /// Selects transient mute state storage.
-    pub const mute_flag_path = "/tmp/argon-internal-audio-mute";
-
     /// Selects the mute GPIO value node.
     pub const gpio44_value_path = "/sys/class/gpio/gpio44/value";
 

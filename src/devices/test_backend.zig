@@ -59,6 +59,8 @@ pub const brightness = struct {
 pub const volume = struct {
     /// Stores the most recent volume percentage.
     pub var pct: u8 = 0;
+    /// Counts successful authoritative volume writes.
+    pub var set_calls: u32 = 0;
     /// Counts successful transient writes.
     pub var tmpfs_calls: u32 = 0;
     /// Forces operations to return `error.IO`.
@@ -73,6 +75,7 @@ pub const volume = struct {
     pub fn setVolume(pct_value: u8) error{IO}!void {
         if (scripted_err) |_| return error.IO;
         volume.pct = pct_value;
+        set_calls += 1;
     }
 
     /// Records volume mirror or returns scripted `error.IO`.
@@ -133,6 +136,7 @@ pub fn reset() void {
 
     volume.pct = 0;
     volume.tmpfs_calls = 0;
+    volume.set_calls = 0;
     volume.scripted_err = null;
     volume.mirror_err = null;
     volume.persist_len = 0;

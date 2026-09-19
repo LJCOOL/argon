@@ -29,8 +29,11 @@ pub var br_pending_write: bool = false;
 
 /// Reports whether a control request changed the authoritative state.
 pub const Adjustment = union(enum) {
+    /// Indicates that the requested adjustment was already at its rail.
     unchanged,
+    /// Indicates that the authoritative control changed to this percentage.
     changed: u8,
+    /// Indicates that the primary backend rejected the adjustment.
     failed,
 };
 
@@ -448,28 +451,56 @@ test "adjustments report authoritative changes and getters" {
     try testing.expectEqual(Adjustment.unchanged, adjustVolume(0));
 }
 
-test "primary backend failures report failed without changing state" {
-    TestBackend.reset();
-    vol_speaker = 2;
-    br_level = 5;
-    TestBackend.volume.scripted_err = error.IO;
-    TestBackend.brightness.scripted_err = error.IO;
-    try testing.expectEqual(Adjustment.failed, adjustVolume(1));
-    try testing.expectEqual(Adjustment.failed, adjustBrightness(1));
-    try testing.expectEqual(@as(u8, 2), vol_speaker);
-    try testing.expectEqual(@as(u8, 5), br_level);
-}
-
-test "mirror failures do not hide a successful authoritative change" {
-    TestBackend.reset();
-    vol_speaker = 2;
-    br_level = 5;
-    TestBackend.volume.mirror_err = error.IO;
-    TestBackend.brightness.mirror_err = error.IO;
-    try testing.expectEqual(Adjustment{ .changed = 30 }, adjustVolume(1));
-    try testing.expectEqual(Adjustment{ .changed = 60 }, adjustBrightness(1));
-    try testing.expectEqual(@as(u8, 3), vol_speaker);
-    try testing.expectEqual(@as(u8, 6), br_level);
+test "adjustment result cases remain authoritative" {
+    const Case = enum { success, lower_rail, upper_rail, primary_failure, mirror_failure };
+    const cases = [_]Case{ .success, .lower_rail, .upper_rail, .primary_failure, .mirror_failure };
+    for (cases) |case| {
+        TestBackend.reset();
+        vol_speaker = 5;
+        br_level = 5;
+        usb_audio_card = -1;
+        switch (case) {
+            .success => {
+                try testing.expectEqual(Adjustment{ .changed = 60 }, adjustBrightness(1));
+                try testing.expectEqual(@as(u32, 1), TestBackend.brightness.duty_calls);
+                try testing.expectEqual(@as(u32, 1), TestBackend.brightness.tmpfs_calls);
+            },
+            .lower_rail => {
+                vol_speaker = 0;
+                try testing.expectEqual(Adjustment.unchanged, adjustVolume(-1));
+                try testing.expectEqual(@as(u32, 0), TestBackend.volume.set_calls);
+                try testing.expectEqual(@as(u32, 0), TestBackend.volume.tmpfs_calls);
+            },
+            .upper_rail => {
+                br_level = 10;
+                try testing.expectEqual(Adjustment.unchanged, adjustBrightness(1));
+                try testing.expectEqual(@as(u32, 0), TestBackend.brightness.duty_calls);
+                try testing.expectEqual(@as(u32, 0), TestBackend.brightness.tmpfs_calls);
+            },
+            .primary_failure => {
+                TestBackend.volume.scripted_err = error.IO;
+                TestBackend.brightness.scripted_err = error.IO;
+                try testing.expectEqual(Adjustment.failed, adjustVolume(1));
+                try testing.expectEqual(Adjustment.failed, adjustBrightness(1));
+                try testing.expectEqual(@as(u8, 50), currentVolumePercent());
+                try testing.expectEqual(@as(u8, 50), currentBrightnessPercent());
+                try testing.expectEqual(@as(u32, 0), TestBackend.volume.set_calls);
+                try testing.expectEqual(@as(u32, 0), TestBackend.volume.tmpfs_calls);
+                try testing.expectEqual(@as(u32, 0), TestBackend.brightness.duty_calls);
+                try testing.expectEqual(@as(u32, 0), TestBackend.brightness.tmpfs_calls);
+            },
+            .mirror_failure => {
+                TestBackend.volume.mirror_err = error.IO;
+                TestBackend.brightness.mirror_err = error.IO;
+                try testing.expectEqual(Adjustment{ .changed = 60 }, adjustVolume(1));
+                try testing.expectEqual(Adjustment{ .changed = 60 }, adjustBrightness(1));
+                try testing.expectEqual(@as(u32, 1), TestBackend.volume.set_calls);
+                try testing.expectEqual(@as(u32, 0), TestBackend.volume.tmpfs_calls);
+                try testing.expectEqual(@as(u32, 1), TestBackend.brightness.duty_calls);
+                try testing.expectEqual(@as(u32, 0), TestBackend.brightness.tmpfs_calls);
+            },
+        }
+    }
 }
 
 test "brLevelToDutyCycle maps rails and interior values" {
