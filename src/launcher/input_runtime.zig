@@ -17,6 +17,7 @@ const scheduler = @import("scheduler");
 const vol_brt = @import("vol_brt");
 const osd = @import("osd");
 const device_notify = @import("device_notify");
+const dev_screenshot = @import("dev_screenshot");
 
 const ScreenTag = @typeInfo(screen_mod.Screen).@"union".tag_type.?;
 
@@ -87,6 +88,8 @@ pub const InputRuntime = struct {
             .on_key_event = onKeyEvent,
             .on_brightness = onBrightness,
             .on_volume = onVolume,
+            .screenshot_enabled = dev_screenshot.devModeEnabled(),
+            .on_screenshot = onScreenshot,
             .on_input_lost = onInputLost,
             .on_input_resync = onInputResync,
             .on_dispatch = onDispatch,
@@ -253,6 +256,11 @@ pub const InputRuntime = struct {
         self.publishVolume(vol_brt.adjustVolume(delta));
     }
 
+    fn onScreenshot(context_ptr: ?*anyopaque) void {
+        _ = context_ptr;
+        dev_screenshot.request();
+    }
+
     fn publishVolume(self: *InputRuntime, adjustment: vol_brt.Adjustment) void {
         switch (adjustment) {
             .changed => |level| {
@@ -413,6 +421,20 @@ fn assertTransientStateCleared(runtime: *const InputRuntime) !void {
     try std.testing.expectEqual(@as(u64, 0), runtime.ramp.steps_fired);
     try std.testing.expect(!runtime.fast.active);
     try std.testing.expect(!runtime.release_edge_pending);
+}
+
+test "launcher screenshot callback queues the shared request" {
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
+    var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
+    var runtime = testInputRuntime(&ctx, &launch);
+    const ops = runtime.drainOps();
+    dev_screenshot.complete();
+    defer dev_screenshot.complete();
+
+    ops.on_screenshot(ops.context);
+
+    try std.testing.expect(dev_screenshot.pending());
 }
 
 test "navigation callback clears transient repeat state" {

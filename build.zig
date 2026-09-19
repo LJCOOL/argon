@@ -310,6 +310,7 @@ pub fn build(b: *std.Build) void {
 
     const input_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/input.zig"),
+        .imports = &.{.{ .name = "device", .module = device_mod }},
     });
     exe.root_module.addImport("input", input_mod);
 
@@ -1128,6 +1129,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("src/launcher/input.zig"),
             .target = b.graph.host,
             .optimize = optimize,
+            .imports = &.{.{ .name = "device", .module = test_dev_mod }},
         }),
     });
     const run_input_tests = b.addRunArtifact(input_tests);
@@ -1356,6 +1358,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/launcher/input.zig"),
         .target = b.graph.host,
         .optimize = optimize,
+        .imports = &.{.{ .name = "device", .module = test_dev_mod }},
     });
 
     const host_device_notify_mod = b.createModule(.{
@@ -1981,6 +1984,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "launch_runtime", .module = host_launch_runtime_mod },
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
             .{ .name = "input", .module = host_input_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "browse", .module = host_browse_mod },
@@ -2514,6 +2518,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "dev_screenshot", .module = dev_screenshot_mod },
             .{ .name = "input", .module = input_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "browse", .module = browse_mod },

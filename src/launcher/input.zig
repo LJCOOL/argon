@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const linux = std.os.linux;
+const device = @import("device");
 
 /// Linux key event type.
 pub const EV_KEY: u16 = 0x01;
@@ -46,6 +47,8 @@ pub const LauncherEventState = struct {
 pub const LauncherEventDecision = struct {
     /// Whether the event is withheld from launcher dispatch.
     consumed: bool = false,
+    /// Whether the event requests one development screenshot.
+    screenshot: bool = false,
     /// Whether an initial key press reaches launcher dispatch.
     dispatch: bool = false,
     /// Signed brightness step, when requested.
@@ -119,6 +122,10 @@ pub const LauncherDrainOps = struct {
     on_brightness: *const fn (?*anyopaque, i32) void,
     /// Applies a signed volume step.
     on_volume: *const fn (?*anyopaque, i32) void,
+    /// Enables the development screenshot chord for this drain.
+    screenshot_enabled: bool = false,
+    /// Receives one development screenshot request.
+    on_screenshot: *const fn (?*anyopaque) void = noScreenshot,
     /// Resets state after dropped input and returns the quarantine state.
     on_input_lost: *const fn (?*anyopaque, LauncherEventState) LauncherEventState,
     /// Rebuilds tracked state after SYN_REPORT ends quarantine.
@@ -130,6 +137,10 @@ pub const LauncherDrainOps = struct {
 fn noNotification(context: ?*anyopaque) bool {
     _ = context;
     return false;
+}
+
+fn noScreenshot(context: ?*anyopaque) void {
+    _ = context;
 }
 
 /// Tracked key state extracted from a Linux key bitmap.
@@ -180,6 +191,8 @@ pub fn processLauncherEvent(
     vol_up_code: u16,
     vol_down_code: u16,
     menu_code: u16,
+    screenshot_code: u16,
+    screenshot_enabled: bool,
 ) LauncherEventResult {
     var next_state = state;
     var decision: LauncherEventDecision = .{};
@@ -197,6 +210,13 @@ pub fn processLauncherEvent(
             }
             next_state.menu_dispatch_pending = false;
         }
+        return .{ .state = next_state, .decision = decision };
+    }
+
+    if (next_state.menu_held and screenshot_enabled and event.code == screenshot_code) {
+        next_state.menu_dispatch_pending = false;
+        decision.consumed = true;
+        decision.screenshot = event.value == EV_KEY_DOWN;
         return .{ .state = next_state, .decision = decision };
     }
 
@@ -288,12 +308,17 @@ pub fn drainLauncherEvents(
                         115,
                         114,
                         1,
+                        device.config.KEY_Y,
+                        ops.screenshot_enabled,
                     );
                     result.state = event_result.state;
                     if (event_result.decision.brightness_delta) |delta| {
                         ops.on_brightness(ops.context, delta);
                     } else if (event_result.decision.volume_delta) |delta| {
                         ops.on_volume(ops.context, delta);
+                    }
+                    if (event_result.decision.screenshot) {
+                        ops.on_screenshot(ops.context);
                     }
                     if (event_result.decision.dispatch) {
                         ops.on_dispatch(ops.context, event);
@@ -435,42 +460,103 @@ fn testEvent(code: u16, value: i32) InputEvent {
 
 test "processLauncherEvent preserves consumed then unrelated dispatch" {
     var state: LauncherEventState = .{};
-    const menu = processLauncherEvent(testEvent(139, 1), state, 115, 114, 139);
+    const menu = processLauncherEvent(testEvent(139, 1), state, 115, 114, 139, device.config.KEY_Y, false);
     state = menu.state;
-    const brightness = processLauncherEvent(testEvent(115, 1), state, 115, 114, 139);
+    const brightness = processLauncherEvent(testEvent(115, 1), state, 115, 114, 139, device.config.KEY_Y, false);
     state = brightness.state;
     try std.testing.expect(brightness.decision.consumed);
     try std.testing.expectEqual(@as(?i32, 1), brightness.decision.brightness_delta);
     try std.testing.expect(state.menu_vol_used);
 
-    const unrelated = processLauncherEvent(testEvent(57, 1), state, 115, 114, 139);
+    const unrelated = processLauncherEvent(testEvent(57, 1), state, 115, 114, 139, device.config.KEY_Y, false);
     try std.testing.expect(unrelated.decision.dispatch);
 }
 
 test "processLauncherEvent routes both repeat signs and preserves paths" {
     var state: LauncherEventState = .{};
-    state = processLauncherEvent(testEvent(139, 1), state, 115, 114, 139).state;
+    state = processLauncherEvent(testEvent(139, 1), state, 115, 114, 139, device.config.KEY_Y, false).state;
     for ([_]struct { code: u16, value: i32, delta: i32 }{
         .{ .code = 115, .value = 1, .delta = 1 },
         .{ .code = 115, .value = 2, .delta = 1 },
         .{ .code = 114, .value = 1, .delta = -1 },
         .{ .code = 114, .value = 2, .delta = -1 },
     }) |case| {
-        const result = processLauncherEvent(testEvent(case.code, case.value), state, 115, 114, 139);
+        const result = processLauncherEvent(testEvent(case.code, case.value), state, 115, 114, 139, device.config.KEY_Y, false);
         state = result.state;
         try std.testing.expect(result.decision.consumed);
         try std.testing.expectEqual(@as(?i32, case.delta), result.decision.brightness_delta);
         try std.testing.expect(state.menu_vol_used);
-        const next = processLauncherEvent(testEvent(57, 1), state, 115, 114, 139);
+        const next = processLauncherEvent(testEvent(57, 1), state, 115, 114, 139, device.config.KEY_Y, false);
         try std.testing.expect(next.decision.dispatch);
     }
 
-    const release = processLauncherEvent(testEvent(139, 0), state, 115, 114, 139);
+    const release = processLauncherEvent(testEvent(139, 0), state, 115, 114, 139, device.config.KEY_Y, false);
     try std.testing.expect(!release.state.menu_held);
-    const bare_volume = processLauncherEvent(testEvent(115, 2), release.state, 115, 114, 139);
+    const bare_volume = processLauncherEvent(testEvent(115, 2), release.state, 115, 114, 139, device.config.KEY_Y, false);
     try std.testing.expectEqual(@as(?i32, 1), bare_volume.decision.volume_delta);
     try std.testing.expect(!bare_volume.decision.consumed);
-    try std.testing.expect(!processLauncherEvent(testEvent(44, 2), bare_volume.state, 115, 114, 139).decision.dispatch);
+    try std.testing.expect(!processLauncherEvent(testEvent(44, 2), bare_volume.state, 115, 114, 139, device.config.KEY_Y, false).decision.dispatch);
+}
+
+test "processLauncherEvent consumes enabled Menu plus Y" {
+    var state: LauncherEventState = .{};
+    state = processLauncherEvent(testEvent(device.config.KEY_MENU, EV_KEY_DOWN), state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, true).state;
+
+    const screenshot_down = processLauncherEvent(
+        testEvent(device.config.KEY_Y, EV_KEY_DOWN),
+        state,
+        115,
+        114,
+        device.config.KEY_MENU,
+        device.config.KEY_Y,
+        true,
+    );
+    try std.testing.expect(screenshot_down.decision.screenshot);
+    try std.testing.expect(screenshot_down.decision.consumed);
+    try std.testing.expect(!screenshot_down.decision.dispatch);
+    try std.testing.expect(!screenshot_down.state.menu_dispatch_pending);
+
+    const screenshot_repeat = processLauncherEvent(
+        testEvent(device.config.KEY_Y, 2),
+        screenshot_down.state,
+        115,
+        114,
+        device.config.KEY_MENU,
+        device.config.KEY_Y,
+        true,
+    );
+    try std.testing.expect(screenshot_repeat.decision.consumed);
+    try std.testing.expect(!screenshot_repeat.decision.screenshot);
+    try std.testing.expect(!screenshot_repeat.decision.dispatch);
+
+    const screenshot_up = processLauncherEvent(
+        testEvent(device.config.KEY_Y, 0),
+        screenshot_repeat.state,
+        115,
+        114,
+        device.config.KEY_MENU,
+        device.config.KEY_Y,
+        true,
+    );
+    try std.testing.expect(screenshot_up.decision.consumed);
+    try std.testing.expect(!screenshot_up.decision.dispatch);
+
+    const menu_release = processLauncherEvent(
+        testEvent(device.config.KEY_MENU, 0),
+        screenshot_up.state,
+        115,
+        114,
+        device.config.KEY_MENU,
+        device.config.KEY_Y,
+        true,
+    );
+    try std.testing.expect(!menu_release.decision.dispatch);
+
+    var disabled_state: LauncherEventState = .{};
+    disabled_state = processLauncherEvent(testEvent(device.config.KEY_MENU, EV_KEY_DOWN), disabled_state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, false).state;
+    const disabled_y = processLauncherEvent(testEvent(device.config.KEY_Y, EV_KEY_DOWN), disabled_state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, false);
+    try std.testing.expect(disabled_y.decision.dispatch);
+    try std.testing.expect(!disabled_y.decision.consumed);
 }
 
 const DrainSpy = struct {
@@ -485,6 +571,7 @@ const DrainSpy = struct {
     dispatched_len: usize = 0,
     input_lost_len: usize = 0,
     input_resync_len: usize = 0,
+    screenshot_len: usize = 0,
     resync_state: LauncherEventState = .{},
     trace: [32]TraceEntry = undefined,
     trace_len: usize = 0,
@@ -581,6 +668,41 @@ fn drainSpyDispatch(context: ?*anyopaque, event: InputEvent) void {
     drainSpyRecord(spy, .dispatch, event.code, event.value);
     spy.dispatched[spy.dispatched_len] = event;
     spy.dispatched_len += 1;
+}
+
+fn drainSpyScreenshot(context: ?*anyopaque) void {
+    const spy: *DrainSpy = @ptrCast(@alignCast(context.?));
+    spy.screenshot_len += 1;
+}
+
+test "drainLauncherEvents emits one screenshot request for a held Menu chord" {
+    const events = [_]InputEvent{
+        testEvent(1, EV_KEY_DOWN),
+        testEvent(device.config.KEY_Y, EV_KEY_DOWN),
+        testEvent(device.config.KEY_Y, 2),
+        testEvent(device.config.KEY_Y, 0),
+        testEvent(1, 0),
+    };
+    var spy = DrainSpy{ .events = &events };
+    const ops = LauncherDrainOps{
+        .context = &spy,
+        .poll = drainSpyPoll,
+        .read = drainSpyRead,
+        .on_key_event = drainSpyKey,
+        .on_brightness = drainSpyBrightness,
+        .on_volume = drainSpyVolume,
+        .screenshot_enabled = true,
+        .on_screenshot = drainSpyScreenshot,
+        .on_input_lost = drainSpyInputLost,
+        .on_input_resync = drainSpyInputResync,
+        .on_dispatch = drainSpyDispatch,
+    };
+    const result = drainLauncherEvents(&ops, .{}, 2000);
+    try std.testing.expectEqual(@as(usize, 1), spy.screenshot_len);
+    try std.testing.expectEqual(@as(usize, 0), spy.dispatched_len);
+    try std.testing.expectEqual(LauncherDrainStatus.drained, result.status);
+    try std.testing.expect(!result.state.menu_held);
+    try std.testing.expect(!result.state.menu_dispatch_pending);
 }
 
 test "drainLauncherEvents consumes brightness and preserves unrelated dispatch" {
