@@ -528,7 +528,9 @@ const MiGfxFrameInfo = struct {
     xrgb_source_enabled: bool = false,
     overlay_active: bool,
     effect_active: bool,
+    lcd_effect_active: bool = false,
     scanline_mask_available: bool = true,
+    lcd_mask_available: bool = true,
     osd_active: bool,
     osd_cleanup_pending: bool,
     fast_forward_active: bool,
@@ -541,13 +543,19 @@ fn miGfxDsPathEnabled(value: ?[]const u8) bool {
 fn miGfxFrameEligible(info: MiGfxFrameInfo) bool {
     const format_supported = info.pixel_format == libretro.RETRO_PIXEL_FORMAT_RGB565 or
         (info.pixel_format == libretro.RETRO_PIXEL_FORMAT_XRGB8888 and info.xrgb_source_enabled);
+    const effect_ready = if (!info.effect_active)
+        true
+    else if (info.lcd_effect_active)
+        info.lcd_mask_available
+    else
+        info.scanline_mask_available;
     return info.hardware_available and info.present_ready and
         format_supported and
         info.scale_ready and info.draw_w > 0 and info.draw_h > 0 and
         info.draw_w <= device.config.screen_width and info.draw_h <= device.config.screen_height and
         info.safe_w > 0 and info.safe_h > 0 and info.safe_w <= info.draw_w and
         info.safe_h <= info.draw_h and !info.overlay_active and
-        (!info.effect_active or info.scanline_mask_available) and
+        effect_ready and
         !info.osd_active and
         !info.osd_cleanup_pending and !info.fast_forward_active;
 }
@@ -1047,6 +1055,16 @@ test "MI_GFX eligibility excludes frames needing software composition" {
     var scanlines_ready = scanline_mask_missing;
     scanlines_ready.scanline_mask_available = true;
     try std.testing.expect(miGfxFrameEligible(scanlines_ready));
+
+    var lcd_mask_missing = eligible;
+    lcd_mask_missing.effect_active = true;
+    lcd_mask_missing.lcd_effect_active = true;
+    lcd_mask_missing.lcd_mask_available = false;
+    try std.testing.expect(!miGfxFrameEligible(lcd_mask_missing));
+
+    var lcd_ready = lcd_mask_missing;
+    lcd_ready.lcd_mask_available = true;
+    try std.testing.expect(miGfxFrameEligible(lcd_ready));
 }
 
 test "MI_GFX scanline rows follow reversed RGB565 staging" {
@@ -1934,7 +1952,9 @@ pub fn videoRefreshCallback(
         .xrgb_source_enabled = mi_gfx_ds_enabled,
         .overlay_active = framebuffer.overlay_spans != null or framebuffer.overlay_pixels != null,
         .effect_active = video_state.effect.active != .off,
+        .lcd_effect_active = video_state.effect.active == .lcd,
         .scanline_mask_available = mi_gfx.scanlineMaskAvailable(),
+        .lcd_mask_available = mi_gfx.lcdMaskAvailable(),
         .osd_active = osd.active_osd != .none,
         .osd_cleanup_pending = osd_state.osd_clear_frames != 0,
         .fast_forward_active = ff.ff_active,
@@ -1988,6 +2008,23 @@ pub fn videoRefreshCallback(
                                 var source_row: u32 = 0;
                                 while (source_row < h) : (source_row += 1) mask_rows[source_row] = source_row;
                                 if (!mi_gfx.prepareScanlineMask(mask_rows[0..@as(usize, @intCast(h))])) {
+                                    mi_gfx.releaseStaging();
+                                    use_mi_gfx = false;
+                                }
+                            } else if (video_state.effect.active == .lcd) {
+                                if (!mi_gfx.prepareLcdMask(
+                                    mi_gfx_dst.x,
+                                    mi_gfx_dst.y,
+                                    safe_w,
+                                    safe_h,
+                                    scale_state.col_lut_rev[0..@as(usize, @intCast(safe_w))],
+                                    scale_state.row_lut[0..@as(usize, @intCast(safe_h))],
+                                    w,
+                                    h,
+                                    draw_w,
+                                    draw_h,
+                                    .rotate_180,
+                                )) {
                                     mi_gfx.releaseStaging();
                                     use_mi_gfx = false;
                                 }
@@ -2093,6 +2130,23 @@ pub fn videoRefreshCallback(
                                 mi_gfx.releaseStaging();
                                 use_mi_gfx = false;
                             }
+                        } else if (video_state.effect.active == .lcd) {
+                            if (!mi_gfx.prepareLcdMask(
+                                mi_gfx_dst.x,
+                                mi_gfx_dst.y,
+                                safe_w,
+                                safe_h,
+                                scale_state.col_lut_rev[0..@as(usize, @intCast(safe_w))],
+                                scale_state.row_lut[0..@as(usize, @intCast(safe_h))],
+                                w,
+                                h,
+                                draw_w,
+                                draw_h,
+                                .none,
+                            )) {
+                                mi_gfx.releaseStaging();
+                                use_mi_gfx = false;
+                            }
                         }
                     } else {
                         mi_gfx.releaseStaging();
@@ -2156,11 +2210,15 @@ pub fn videoRefreshCallback(
         const gfx_submit_to_addr: fb_mod.GfxSubmitFn = if (fmt == libretro.RETRO_PIXEL_FORMAT_XRGB8888)
             (if (video_state.effect.active == .scanlines)
                 mi_gfx.submitArgb8888ScanlinesBlitToAddr
+            else if (video_state.effect.active == .lcd)
+                mi_gfx.submitArgb8888LcdBlitToAddr
             else
                 mi_gfx.submitArgb8888BlitToAddr)
         else
             (if (video_state.effect.active == .scanlines)
                 mi_gfx.submitScanlineBlitToAddr
+            else if (video_state.effect.active == .lcd)
+                mi_gfx.submitLcdBlitToAddr
             else
                 mi_gfx.submitBlitToAddr);
         const gfx_src_w: u32 = if (fmt == libretro.RETRO_PIXEL_FORMAT_XRGB8888) w else device.config.screen_width;

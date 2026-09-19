@@ -1,4 +1,4 @@
-//! Tests the runner MI_GFX wrapper's pure validation helpers.
+//! Tests runner MI_GFX validation, mask generation, and submission guards.
 
 const std = @import("std");
 const mi_gfx = @import("mi_gfx.zig");
@@ -43,4 +43,38 @@ test "ARGB8888 validation rejects undersized or over-capacity sources" {
 test "MI_GFX scanline mask uses an aligned single-pixel stride" {
     try std.testing.expectEqual(@as(?u32, 16), mi_gfx.scanlineMaskStrideBytes());
     try std.testing.expect(mi_gfx.isValidArgb8888Blit(1, 560, 16, 0, 0, 752, 560));
+}
+
+test "MI_GFX LCD mask uses a full ARGB panel stride" {
+    try std.testing.expectEqual(@as(?u32, 3008), mi_gfx.lcdMaskStrideBytes());
+}
+
+test "MI_GFX LCD submission requires initialized hardware" {
+    try std.testing.expect(!mi_gfx.lcdMaskAvailable());
+    try std.testing.expectEqual(
+        @as(i32, -1),
+        mi_gfx.submitLcdBlitToAddr(0, 752, 560, 1504, 0, 0, 752, 560),
+    );
+    try std.testing.expectEqual(
+        @as(i32, -1),
+        mi_gfx.submitArgb8888LcdBlitToAddr(0, 512, 384, 2048, 3, 0, 746, 560),
+    );
+}
+
+test "MI_GFX LCD mask preparation requires initialized hardware" {
+    const columns = [_]u32{ 0, 0, 1, 1 };
+    const rows = [_]u32{ 0, 1 };
+    try std.testing.expect(!mi_gfx.prepareLcdMask(
+        3,
+        4,
+        4,
+        2,
+        columns[0..],
+        rows[0..],
+        2,
+        2,
+        4,
+        2,
+        .rotate_180,
+    ));
 }

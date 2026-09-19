@@ -430,6 +430,24 @@ test "settings input cycles only supported effect values" {
     try std.testing.expectEqual(ScaleMode.fit, result.scale_mode);
     try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
     try std.testing.expectEqual(DisplayEffect.scanlines, result.effect);
+
+    const lcd = applySettingsInput(.{
+        .focus = .effect,
+        .scale_mode = .fit,
+        .overlay_index = 0,
+        .overlay_count = 2,
+        .effect = .scanlines,
+    }, .right);
+    try std.testing.expectEqual(DisplayEffect.lcd, lcd.effect);
+
+    const wrapped = applySettingsInput(.{
+        .focus = .effect,
+        .scale_mode = .fit,
+        .overlay_index = 0,
+        .overlay_count = 2,
+        .effect = .lcd,
+    }, .right);
+    try std.testing.expectEqual(DisplayEffect.off, wrapped.effect);
 }
 
 test "overlay index cycling wraps and handles empty choices" {

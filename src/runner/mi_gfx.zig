@@ -15,9 +15,26 @@ const RGB565_BYTES_PER_PIXEL: u32 = 2;
 const ARGB8888_BYTES_PER_PIXEL: u32 = 4;
 const SCANLINE_MASK_STRIDE_BYTES: u32 = 16;
 const SCANLINE_MASK_MAX_BYTES: u32 = MAX_STAGING_HEIGHT * SCANLINE_MASK_STRIDE_BYTES;
+const LCD_MASK_STRIDE_BYTES: u32 = SCREEN_STRIDE_BYTES;
+const LCD_MASK_MAX_BYTES: u32 = MAX_STAGING_HEIGHT * LCD_MASK_STRIDE_BYTES;
+
+const LcdMaskKey = struct {
+    source_w: u32,
+    source_h: u32,
+    draw_w: u32,
+    draw_h: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    rotation: mi_gfx_backend.Rotation,
+};
 
 var staging: ?mi_gfx_backend.MmaBuffer = null;
 var scanline_mask: ?mi_gfx_backend.MmaBuffer = null;
+var lcd_mask: ?mi_gfx_backend.MmaBuffer = null;
+var lcd_mask_key: ?LcdMaskKey = null;
+var lcd_mask_dirty = false;
 var staging_mutex: std.atomic.Mutex = .unlocked;
 
 /// Supplies optional device diagnostics to the shared MI_GFX backend.
@@ -41,6 +58,7 @@ pub fn initMma() bool {
         return false;
     }
     scanline_mask = mi_gfx_backend.allocMma(SCANLINE_MASK_MAX_BYTES);
+    lcd_mask = mi_gfx_backend.allocMma(LCD_MASK_MAX_BYTES);
     return true;
 }
 
@@ -80,6 +98,16 @@ pub fn scanlineMaskStrideBytes() ?u32 {
     return SCANLINE_MASK_STRIDE_BYTES;
 }
 
+/// Reports whether the cached LCD mask allocation is ready.
+pub fn lcdMaskAvailable() bool {
+    return lcd_mask != null;
+}
+
+/// Returns the full-panel stride for the ARGB8888 LCD mask.
+pub fn lcdMaskStrideBytes() ?u32 {
+    return LCD_MASK_STRIDE_BYTES;
+}
+
 /// Fills the scanline mask from source-row indices.
 pub fn prepareScanlineMask(source_rows: []const u32) bool {
     const buffer = scanline_mask orelse return false;
@@ -96,6 +124,137 @@ pub fn prepareScanlineMask(source_rows: []const u32) bool {
             .little,
         );
     }
+    return true;
+}
+
+fn sameLcdMaskKey(left: LcdMaskKey, right: LcdMaskKey) bool {
+    return left.source_w == right.source_w and
+        left.source_h == right.source_h and
+        left.draw_w == right.draw_w and
+        left.draw_h == right.draw_h and
+        left.dst_x == right.dst_x and
+        left.dst_y == right.dst_y and
+        left.dst_w == right.dst_w and
+        left.dst_h == right.dst_h and
+        left.rotation == right.rotation;
+}
+
+fn lcdBoundaryAt(
+    mapped_source: []const u32,
+    index: usize,
+    cells_per_period: u32,
+    reverse: bool,
+) bool {
+    if (mapped_source.len == 0 or index >= mapped_source.len or cells_per_period == 0) return false;
+    if (index == 0) return true;
+    if (!reverse) return display_effect.lcdGridBoundary(mapped_source, index, cells_per_period);
+
+    const mapped_index = mapped_source.len - 1 - index;
+    return mapped_source[mapped_index] / cells_per_period !=
+        mapped_source[mapped_index + 1] / cells_per_period;
+}
+
+fn buildLcdMask(
+    destination: []u8,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    source_cols: []const u32,
+    source_rows: []const u32,
+    source_w: u32,
+    source_h: u32,
+    draw_w: u32,
+    draw_h: u32,
+    rotation: mi_gfx_backend.Rotation,
+) bool {
+    if (source_w == 0 or source_h == 0 or draw_w == 0 or draw_h == 0) return false;
+    if (dst_w == 0 or dst_h == 0) return false;
+    if (dst_x > SCREEN_WIDTH or dst_y > SCREEN_HEIGHT) return false;
+    if (dst_w > SCREEN_WIDTH - dst_x or dst_h > SCREEN_HEIGHT - dst_y) return false;
+    if (source_cols.len < @as(usize, @intCast(dst_w)) or
+        source_rows.len < @as(usize, @intCast(dst_h))) return false;
+
+    const rotated = rotation == .rotate_180;
+    const mask_height = if (rotated) dst_h else SCREEN_HEIGHT;
+    const used_bytes = @as(usize, mask_height) * LCD_MASK_STRIDE_BYTES;
+    if (destination.len < used_bytes) return false;
+    @memset(destination[0..used_bytes], 0);
+
+    const columns = source_cols[0..@as(usize, @intCast(dst_w))];
+    const rows = source_rows[0..@as(usize, @intCast(dst_h))];
+    const cells_x = display_effect.lcdGridCellsPerPeriod(source_w, draw_w);
+    const cells_y = display_effect.lcdGridCellsPerPeriod(source_h, draw_h);
+
+    var local_y: u32 = 0;
+    while (local_y < dst_h) : (local_y += 1) {
+        var local_x: u32 = 0;
+        while (local_x < dst_w) : (local_x += 1) {
+            const mask_x = if (rotated) dst_w - 1 - local_x else dst_x + local_x;
+            const mask_y = if (rotated) dst_h - 1 - local_y else dst_y + local_y;
+            const vertical_grid = lcdBoundaryAt(columns, @intCast(local_x), cells_x, false);
+            const horizontal_grid = lcdBoundaryAt(rows, @intCast(local_y), cells_y, true);
+            const offset = @as(usize, mask_y) * LCD_MASK_STRIDE_BYTES + @as(usize, mask_x) * 4;
+            std.mem.writeInt(
+                u32,
+                destination[offset..][0..4],
+                display_effect.lcdOverlayPixel(dst_x + local_x, dst_y + local_y, vertical_grid, horizontal_grid),
+                .little,
+            );
+        }
+    }
+    return true;
+}
+
+/// Builds a cached ARGB8888 LCD mesh from source-to-destination lookup tables.
+pub fn prepareLcdMask(
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    source_cols: []const u32,
+    source_rows: []const u32,
+    source_w: u32,
+    source_h: u32,
+    draw_w: u32,
+    draw_h: u32,
+    rotation: mi_gfx_backend.Rotation,
+) bool {
+    const buffer = lcd_mask orelse return false;
+    if (!isInitialized()) return false;
+
+    const key = LcdMaskKey{
+        .source_w = source_w,
+        .source_h = source_h,
+        .draw_w = draw_w,
+        .draw_h = draw_h,
+        .dst_x = dst_x,
+        .dst_y = dst_y,
+        .dst_w = dst_w,
+        .dst_h = dst_h,
+        .rotation = rotation,
+    };
+    if (lcd_mask_key) |cached| {
+        if (sameLcdMaskKey(cached, key)) return true;
+    }
+
+    if (!buildLcdMask(
+        buffer.vadd[0..buffer.alloc_bytes],
+        dst_x,
+        dst_y,
+        dst_w,
+        dst_h,
+        source_cols,
+        source_rows,
+        source_w,
+        source_h,
+        draw_w,
+        draw_h,
+        rotation,
+    )) return false;
+
+    lcd_mask_key = key;
+    lcd_mask_dirty = true;
     return true;
 }
 
@@ -213,6 +372,56 @@ pub fn submitArgb8888ScanlinesBlitToAddr(
     return submitScanlineOverlay(dst_padd, src_h, dst_x, dst_y, dst_w, dst_h, .rotate_180);
 }
 
+/// Submits an RGB565 frame and blends the cached LCD mesh into its output.
+pub fn submitLcdBlitToAddr(
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+) callconv(.c) i32 {
+    const rc_primary = submitBlitToAddr(
+        dst_padd,
+        src_w,
+        src_h,
+        src_stride_bytes,
+        dst_x,
+        dst_y,
+        dst_w,
+        dst_h,
+    );
+    if (rc_primary != 0) return rc_primary;
+    return submitLcdOverlay(dst_padd, .none);
+}
+
+/// Submits an ARGB8888 frame and blends the cached LCD mesh into its rotated output.
+pub fn submitArgb8888LcdBlitToAddr(
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+) callconv(.c) i32 {
+    const rc_primary = submitArgb8888BlitToAddr(
+        dst_padd,
+        src_w,
+        src_h,
+        src_stride_bytes,
+        dst_x,
+        dst_y,
+        dst_w,
+        dst_h,
+    );
+    if (rc_primary != 0) return rc_primary;
+    return submitLcdOverlay(dst_padd, .rotate_180);
+}
+
 fn submitScanlineOverlay(
     dst_padd: u64,
     src_h: u32,
@@ -244,8 +453,76 @@ fn submitScanlineOverlay(
     return mi_gfx_backend.waitFence(fence);
 }
 
+fn isValidLcdMaskBlit(
+    src_w: u32,
+    src_h: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+) bool {
+    if (src_w == 0 or src_h == 0 or src_w > MAX_STAGING_WIDTH or src_h > MAX_STAGING_HEIGHT) return false;
+    if (@as(u64, src_w) * ARGB8888_BYTES_PER_PIXEL > LCD_MASK_STRIDE_BYTES) return false;
+    if (@as(u64, src_h) * LCD_MASK_STRIDE_BYTES > LCD_MASK_MAX_BYTES) return false;
+    if (dst_w == 0 or dst_h == 0) return false;
+    if (dst_x > SCREEN_WIDTH or dst_y > SCREEN_HEIGHT) return false;
+    if (dst_w > SCREEN_WIDTH - dst_x or dst_h > SCREEN_HEIGHT - dst_y) return false;
+    return true;
+}
+
+fn submitLcdOverlay(dst_padd: u64, rotation: mi_gfx_backend.Rotation) i32 {
+    if (!isInitialized() or !lcdMaskAvailable() or dst_padd == 0) return -1;
+    const key = lcd_mask_key orelse return -1;
+    if (key.rotation != rotation) return -2;
+
+    const source_w = if (rotation == .none) SCREEN_WIDTH else key.dst_w;
+    const source_h = if (rotation == .none) SCREEN_HEIGHT else key.dst_h;
+    const destination_x = if (rotation == .none) 0 else key.dst_x;
+    const destination_y = if (rotation == .none) 0 else key.dst_y;
+    const destination_w = if (rotation == .none) SCREEN_WIDTH else key.dst_w;
+    const destination_h = if (rotation == .none) SCREEN_HEIGHT else key.dst_h;
+    if (!isValidLcdMaskBlit(
+        source_w,
+        source_h,
+        destination_x,
+        destination_y,
+        destination_w,
+        destination_h,
+    )) return -2;
+
+    if (lcd_mask_dirty) {
+        if (lcd_mask) |*buffer| mi_gfx_backend.flushMma(buffer, source_h * LCD_MASK_STRIDE_BYTES);
+        lcd_mask_dirty = false;
+    }
+    var fence: u16 = 0;
+    const rc_blend = mi_gfx_backend.submitArgb8888BlendFromAddr(
+        lcd_mask.?.padd,
+        dst_padd,
+        source_w,
+        source_h,
+        LCD_MASK_STRIDE_BYTES,
+        destination_x,
+        destination_y,
+        destination_w,
+        destination_h,
+        rotation,
+        &fence,
+    );
+    if (rc_blend != 0) return rc_blend;
+    return mi_gfx_backend.waitFence(fence);
+}
+
+fn readLcdPixel(mask: []const u8, x: u32, y: u32) u32 {
+    const offset = @as(usize, y) * LCD_MASK_STRIDE_BYTES + @as(usize, x) * 4;
+    return std.mem.readInt(u32, mask[offset..][0..4], .little);
+}
+
 /// Releases the runner staging allocation while keeping MI_GFX open.
 pub fn deinitMma() void {
+    if (lcd_mask) |*buffer| mi_gfx_backend.freeMma(buffer);
+    lcd_mask = null;
+    lcd_mask_key = null;
+    lcd_mask_dirty = false;
     if (scanline_mask) |*buffer| mi_gfx_backend.freeMma(buffer);
     scanline_mask = null;
     if (staging) |*buffer| mi_gfx_backend.freeMma(buffer);
@@ -333,4 +610,86 @@ pub fn pagePhysicalAddress(base: u64, page: u32, yres: u32, line_length: u32) u6
 test "wrapper constants describe the recovered Flip surface" {
     try std.testing.expectEqual(@as(u32, 842240), STAGING_MAX_BYTES);
     try std.testing.expectEqual(@as(u32, 843776), STAGING_ALLOC_BYTES);
+}
+
+test "LCD mask follows mapped source groups" {
+    const mask_bytes = @as(usize, SCREEN_HEIGHT) * LCD_MASK_STRIDE_BYTES;
+    const mask = try std.testing.allocator.alloc(u8, mask_bytes);
+    defer std.testing.allocator.free(mask);
+
+    const columns = [_]u32{ 0, 0, 1, 1, 2, 2 };
+    const rows = [_]u32{0};
+    try std.testing.expect(buildLcdMask(
+        mask,
+        0,
+        0,
+        6,
+        1,
+        columns[0..],
+        rows[0..],
+        3,
+        1,
+        6,
+        1,
+        .none,
+    ));
+
+    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 0, 0));
+    try std.testing.expectEqual(@as(u32, 0x20000000), readLcdPixel(mask, 1, 0));
+    try std.testing.expectEqual(@as(u32, 0x20000000), readLcdPixel(mask, 2, 0));
+    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 4, 0));
+    try std.testing.expectEqual(@as(u32, 0), readLcdPixel(mask, 6, 0));
+    try std.testing.expectEqual(@as(u32, 0), readLcdPixel(mask, 0, 1));
+}
+
+test "rotated LCD mask mirrors source-group boundaries" {
+    const mask = try std.testing.allocator.alloc(u8, 2 * LCD_MASK_STRIDE_BYTES);
+    defer std.testing.allocator.free(mask);
+
+    const columns = [_]u32{ 0, 0, 1, 1, 2, 2 };
+    const rows = [_]u32{ 0, 1 };
+    try std.testing.expect(buildLcdMask(
+        mask,
+        3,
+        4,
+        6,
+        2,
+        columns[0..],
+        rows[0..],
+        3,
+        2,
+        6,
+        2,
+        .rotate_180,
+    ));
+
+    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 5, 1));
+    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 1, 1));
+    try std.testing.expectEqual(@as(u32, 0x20000000), readLcdPixel(mask, 3, 1));
+}
+
+test "rotated LCD mask preserves nonuniform reversed LUT boundaries" {
+    const mask = try std.testing.allocator.alloc(u8, LCD_MASK_STRIDE_BYTES);
+    defer std.testing.allocator.free(mask);
+
+    const columns = [_]u32{ 4, 3, 2, 2, 1, 0, 0 };
+    const rows = [_]u32{0};
+    try std.testing.expect(buildLcdMask(
+        mask,
+        3,
+        4,
+        7,
+        1,
+        columns[0..],
+        rows[0..],
+        5,
+        1,
+        7,
+        1,
+        .rotate_180,
+    ));
+
+    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 6, 0));
+    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 4, 0));
+    try std.testing.expectEqual(@as(u32, 0x20000000), readLcdPixel(mask, 1, 0));
 }

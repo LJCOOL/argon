@@ -1036,7 +1036,10 @@ pub fn build(b: *std.Build) void {
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
-            .imports = &.{.{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod }},
+            .imports = &.{
+                .{ .name = "display_effect", .module = host_display_effect_mod },
+                .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+            },
         }),
     });
     const run_mi_gfx_tests = b.addRunArtifact(mi_gfx_tests);

@@ -46,6 +46,7 @@ pub fn scaleXrgb8888(
     switch (request.effect) {
         .off => scaleUnmodified(source, source_pitch, destination, request, dst_col0),
         .scanlines => scaleWithEffect(source, source_pitch, destination, request, dst_col0),
+        .lcd => scaleUnmodified(source, source_pitch, destination, request, dst_col0),
     }
 }
 
