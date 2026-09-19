@@ -3,6 +3,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const device = @import("device");
+const dev_screenshot = @import("dev_screenshot");
 const fb_mod = @import("fb");
 const z2d = @import("z2d");
 const input_mod = @import("input");
@@ -363,6 +364,13 @@ pub const FrameLoop = struct {
             const headphone_plugged = runner.headphoneState() orelse false;
             try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y);
             chrome.drawOsd(ctx, target.surface);
+
+            if (dev_screenshot.pending()) {
+                dev_screenshot.capture(ctx.io, target.surface.*) catch {
+                    log.err("launcher screenshot capture failed");
+                };
+                dev_screenshot.complete();
+            }
 
             if (try self.processIdle(ctx)) return;
 
@@ -754,6 +762,16 @@ test "headphone synchronization covers frame, runner entry, and launcher return 
     try std.testing.expect(entry_sync < execute);
     try std.testing.expect(execute < return_sync);
     try std.testing.expect(std.mem.indexOf(u8, source, ".notified => runner.synchronizeHeadphone(true),") != null);
+}
+
+test "launcher development screenshots capture after OSD and before present" {
+    const source = @embedFile("frame_loop.zig");
+    const osd_pos = std.mem.indexOf(u8, source, "chrome.drawOsd(ctx, target.surface)") orelse return error.TestUnexpectedResult;
+    const capture_pos = std.mem.indexOf(u8, source, "dev_screenshot.capture") orelse return error.TestUnexpectedResult;
+    const present_pos = std.mem.indexOf(u8, source, "self.present(target") orelse return error.TestUnexpectedResult;
+
+    try std.testing.expect(osd_pos < capture_pos);
+    try std.testing.expect(capture_pos < present_pos);
 }
 
 test "quiet launcher status iterations do not discover controls" {
