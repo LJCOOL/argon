@@ -3,6 +3,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const device = @import("device");
+const dev_screenshot = @import("dev_screenshot");
 const libretro = @import("libretro.zig");
 const fb_mod = @import("fb");
 const z2d = @import("z2d");
@@ -526,6 +527,22 @@ fn miGfxFrameEligible(info: MiGfxFrameInfo) bool {
         !info.osd_cleanup_pending and !info.fast_forward_active;
 }
 
+fn softwareCaptureSurface(back: u32) z2d.Surface {
+    const pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, framebuffer.pixel_bufs[back][0..]);
+    return .{ .image_surface_argb = .{
+        .buf = pixels,
+        .width = device.config.screen_width,
+        .height = device.config.screen_height,
+    } };
+}
+
+fn capturePendingSoftwareFrame(back: u32) void {
+    dev_screenshot.capture(framebuffer.g_io, softwareCaptureSurface(back)) catch {
+        argonrun_log.err("video: development screenshot capture failed");
+    };
+    dev_screenshot.complete();
+}
+
 fn disableMiGfx() callconv(.c) void {
     mi_gfx_active.store(false, .release);
     argonrun_log.warn("video: MI_GFX present failed; using software fallback");
@@ -588,6 +605,23 @@ test "ordinary software frames do not populate the raw snapshot" {
     try std.testing.expectEqual(video_state.RawSnapshotState.empty, osd_state.raw_snapshot_state);
     try std.testing.expectEqual(@as(u32, 0), osd_state.raw_core_w);
     try std.testing.expectEqual(@as(u64, 0), rawCaptureStats().count);
+}
+
+test "development screenshot requests force one software composition" {
+    resetState();
+    defer resetState();
+    defer dev_screenshot.complete();
+    framebuffer.g_io = std.testing.io;
+    framebuffer.fb_fd = -1;
+    skip_frame = true;
+    ff_suppress_present = true;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const source: u32 = 0x00112233;
+
+    dev_screenshot.request();
+    videoRefreshCallback(&source, 1, 1, 4);
+
+    try std.testing.expect(!dev_screenshot.pending());
 }
 
 test "one request captures one packed XRGB frame" {
@@ -1774,9 +1808,10 @@ pub fn videoRefreshCallback(
     height: c_uint,
     pitch: usize,
 ) callconv(.c) void {
+    const screenshot_pending = dev_screenshot.pending();
     const raw_snapshot_pending = osd_state.raw_snapshot_state == .requested;
     const benchmark_hash_slot = benchmark_hash_request;
-    const preflight_pending = raw_snapshot_pending or benchmark_hash_slot != null;
+    const preflight_pending = screenshot_pending or raw_snapshot_pending or benchmark_hash_slot != null;
     const preflight_frame = if (preflight_pending)
         validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format)
     else
@@ -1800,11 +1835,11 @@ pub fn videoRefreshCallback(
         }
     }
 
-    if (framebuffer.fb_fd < 0) return;
+    if (framebuffer.fb_fd < 0 and !screenshot_pending) return;
 
-    if (skip_frame) return;
+    if (skip_frame and !screenshot_pending) return;
 
-    if (ff_suppress_present) return;
+    if (ff_suppress_present and !screenshot_pending) return;
 
     const t0 = nowNs();
     defer {
@@ -1841,7 +1876,7 @@ pub fn videoRefreshCallback(
     const mi_gfx_dst = miGfxDestinationRect(x_offset, y_offset, safe_w, safe_h);
 
     const fmt = libretro.env_state.pixel_format;
-    var use_mi_gfx = miGfxFrameEligible(.{
+    var use_mi_gfx = !screenshot_pending and miGfxFrameEligible(.{
         .hardware_available = mi_gfx_active.load(.acquire),
         .present_ready = framebuffer.mmap_ptr != null and framebuffer.db_enabled and
             framebuffer.active_pages >= 2 and framebuffer.fb_phys_addr != 0 and
@@ -2105,6 +2140,8 @@ pub fn videoRefreshCallback(
         compositeCardTileBgra(composite_buf, &osd.ff_badge_tile, osd.FF_BADGE_W, osd.BADGE_H, FF_BADGE_X, FF_BADGE_Y);
     }
     if (osd_start_ns) |start| osd_ns_total += nowNs() -| start;
+
+    if (screenshot_pending) capturePendingSoftwareFrame(back);
 
     const submission_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     framebuffer.hardware_pages_ready[back] = false;
