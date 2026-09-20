@@ -108,6 +108,7 @@ fn scanlineBlendOptions(rotation: Rotation) GfxOptNearest {
         .eRotate = @intFromEnum(rotation),
         .eDFBBlendFlag = @intFromEnum(BlendFlag.alpha_channel),
         .eMode = @intFromEnum(Filter.nearest),
+        .u32GlobalSrcConstColor = 0xFFFFFFFF,
     };
 }
 
@@ -578,4 +579,5 @@ test "MI_GFX scanline blend options use source alpha" {
     try std.testing.expectEqual(@as(i32, 2), options.eDFBBlendFlag);
     try std.testing.expectEqual(@as(i32, 2), options.eRotate);
     try std.testing.expectEqual(@as(i32, 1), options.eMode);
+    try std.testing.expectEqual(@as(u32, 0xFFFFFFFF), options.u32GlobalSrcConstColor);
 }
