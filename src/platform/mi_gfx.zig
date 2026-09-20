@@ -112,6 +112,15 @@ fn scanlineBlendOptions(rotation: Rotation) GfxOptNearest {
     };
 }
 
+fn primaryArgb8888Options(rotation: Rotation) GfxOptNearest {
+    return .{
+        .clip_rect = .{ .u32Width = SCREEN_WIDTH, .u32Height = SCREEN_HEIGHT },
+        .eSrcDfbBldOp = 1,
+        .eRotate = @intFromEnum(rotation),
+        .eMode = @intFromEnum(Filter.nearest),
+    };
+}
+
 comptime {
     std.debug.assert(@sizeOf(GfxSurface) == 24);
     std.debug.assert(@offsetOf(GfxSurface, "phyAddr") == 0x00);
@@ -434,8 +443,8 @@ pub fn submitRgb565FromAddr(
     return bit_blit(&source, &source_rect, &destination, &destination_rect, &options, fence);
 }
 
-/// Submits an ARGB8888 source with nearest filtering and 180-degree rotation.
-pub fn submitArgb8888FromAddr(
+/// Submits an ARGB8888 source with nearest filtering and explicit rotation.
+pub fn submitArgb8888PrimaryFromAddr(
     src_padd: u64,
     dst_padd: u64,
     src_w: u32,
@@ -445,6 +454,7 @@ pub fn submitArgb8888FromAddr(
     dst_y: u32,
     dst_w: u32,
     dst_h: u32,
+    rotation: Rotation,
     fence: *u16,
 ) callconv(.c) i32 {
     if (!device_open) return -1;
@@ -471,13 +481,27 @@ pub fn submitArgb8888FromAddr(
         .u32Width = dst_w,
         .u32Height = dst_h,
     };
-    var options = GfxOptNearest{
-        .clip_rect = .{ .u32Width = SCREEN_WIDTH, .u32Height = SCREEN_HEIGHT },
-        .eSrcDfbBldOp = 1,
-        .eRotate = @intFromEnum(Rotation.rotate_180),
-        .eMode = @intFromEnum(Filter.nearest),
-    };
+    var options = primaryArgb8888Options(rotation);
     return bit_blit(&source, &source_rect, &destination, &destination_rect, @ptrCast(&options), fence);
+}
+
+/// Submits an ARGB8888 source with nearest filtering and 180-degree rotation.
+pub fn submitArgb8888FromAddr(
+    src_padd: u64,
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    fence: *u16,
+) callconv(.c) i32 {
+    return submitArgb8888PrimaryFromAddr(
+        src_padd, dst_padd, src_w, src_h, src_stride_bytes,
+        dst_x, dst_y, dst_w, dst_h, .rotate_180, fence,
+    );
 }
 
 /// Blends an ARGB8888 mask into the fixed framebuffer using source alpha.
@@ -569,6 +593,16 @@ test "documented MI_GFX options retain vendor layouts" {
     const options = GfxOptNearest{};
     try std.testing.expectEqual(@as(i32, 1), options.eMode);
     try std.testing.expectEqual(@as(i32, 2), options.eRotate);
+}
+
+test "primary ARGB8888 options preserve the requested rotation" {
+    const none = primaryArgb8888Options(.none);
+    const rotated = primaryArgb8888Options(.rotate_180);
+
+    try std.testing.expectEqual(@as(i32, 0), none.eRotate);
+    try std.testing.expectEqual(@as(i32, 2), rotated.eRotate);
+    try std.testing.expectEqual(@as(i32, 1), none.eMode);
+    try std.testing.expectEqual(@as(i32, 1), rotated.eMode);
 }
 
 test "MI_GFX scanline blend options use source alpha" {
