@@ -10,6 +10,32 @@ test "MI_GFX staging stride is aligned and padded" {
     try std.testing.expectEqual(@as(?u32, null), mi_gfx.stagingStrideBytes(0));
 }
 
+test "MI_GFX source pool has full-frame ARGB staging and layer capacity" {
+    try std.testing.expectEqual(@as(?u32, 3008), mi_gfx.stagingArgb8888StrideBytes(752));
+    try std.testing.expectEqual(@as(u32, 1_687_552), mi_gfx.stagingAllocationBytes());
+    try std.testing.expectEqual(@as(u32, 3008 * 272), mi_gfx.osdLayerStorageBytes());
+    try std.testing.expectEqual(@as(u32, 752 * 560 * 4), mi_gfx.overlayLayerUsedBytes());
+}
+
+test "MI_GFX source descriptors reject invalid extents" {
+    try std.testing.expect(mi_gfx.isValidPlanSource(.{
+        .kind = .clear,
+        .padd = 0x1000,
+        .width = 1,
+        .height = 1,
+        .stride_bytes = 16,
+        .used_bytes = 16,
+    }));
+    try std.testing.expect(!mi_gfx.isValidPlanSource(.{
+        .kind = .osd,
+        .padd = 0x1000,
+        .width = 753,
+        .height = 1,
+        .stride_bytes = 3024,
+        .used_bytes = 3024,
+    }));
+}
+
 test "MI_GFX validates source and destination geometry" {
     try std.testing.expect(mi_gfx.isValidBlit(752, 560, 1504, 0, 0, 752, 560));
     try std.testing.expect(mi_gfx.isValidBlit(622, 560, 1248, 0, 0, 622, 560));
@@ -37,7 +63,7 @@ test "ARGB8888 staging uses four bytes per pixel" {
 test "ARGB8888 validation rejects undersized or over-capacity sources" {
     try std.testing.expect(!mi_gfx.isValidArgb8888Blit(512, 384, 2044, 3, 0, 746, 560));
     try std.testing.expect(!mi_gfx.isValidArgb8888Blit(753, 1, 3040, 0, 0, 1, 1));
-    try std.testing.expect(!mi_gfx.isValidArgb8888Blit(512, 413, 2048, 0, 0, 1, 1));
+    try std.testing.expect(!mi_gfx.isValidArgb8888Blit(752, 560, 3024, 0, 0, 1, 1));
 }
 
 test "MI_GFX scanline mask uses an aligned single-pixel stride" {
