@@ -15,14 +15,14 @@ const Intent = ctx_mod.Intent;
 /// Handles save slots and returns null for ignored or invalid events.
 pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputEvent) ?Intent {
     switch (event.code) {
-        device.config.KEY_UP => {
+        device.config.KEY_LEFT => {
             if (payload.selected_slot > 0) {
                 payload.selected_slot -= 1;
 
                 ctx.snapTo(payload.selected_slot);
             }
         },
-        device.config.KEY_DOWN => {
+        device.config.KEY_RIGHT => {
             if (payload.selected_slot + 1 < payload.slots.len) {
                 payload.selected_slot += 1;
 

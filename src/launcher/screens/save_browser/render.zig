@@ -1,13 +1,11 @@
 //! Renders save-slot state into launcher frame.
 
 const std = @import("std");
-const device = @import("device");
 const z2d = @import("z2d");
 const screen_mod = @import("screen");
 const screenshot_cache_mod = @import("screenshot_cache");
 const atlas = @import("atlas");
 const ctx_mod = @import("input_dispatch");
-const widgets = @import("widgets");
 const frame_mod = @import("render_frame");
 const coverflow_mod = @import("coverflow");
 const footer = @import("footer");
@@ -44,6 +42,8 @@ test "save-state Restore row uses its named label" {
 
 fn frameSsPixels(slot_idx: usize) ?[]const u8 {
     const f = &frame_mod.frame;
+    if (!f.ss_snap_valid) return null;
+    if (!f.fast_mode and !f.ss_snapshot_identity.eql(f.ss_identity)) return null;
     if (!f.ss_snap.callerMatches(f.ss_caller_tag, f.ss_caller_stem)) return null;
     return f.ss_snap.getPixels(slot_idx);
 }
@@ -127,7 +127,7 @@ test "save browser render draws valid coverflow cards during fast mode" {
     try render(&ctx, &ctx.screen.save_browser);
     const zero_bounds = screenshotCardBounds(surface.image_surface_argb.buf) orelse return error.ExpectedScreenshotCard;
 
-    try std.testing.expect(surface.image_surface_argb.buf[200 * 752 + 100].r != 0);
+    try std.testing.expect(surface.image_surface_argb.buf[200 * 752 + 300].r != 0);
 
     frame_mod.frame.transition = .{ .media_x = 8.0 };
     @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
@@ -202,36 +202,47 @@ test "save browser render rejects invalid and caller-mismatched snapshots" {
 pub fn render(ctx: *Ctx, payload: *SaveBrowserState) !void {
     const f = &frame_mod.frame;
     const state = payload;
-    const list_x = f.transition.list_x;
+    if (state.slots.len == 0) return;
+    const selected = @min(state.selected_slot, state.slots.len - 1);
+    const selected_f: f32 = @floatFromInt(selected);
+    const coverflow_pos = if (f.fast_mode or @abs(ctx.current_pos - selected_f) > 1.0) selected_f else ctx.current_pos;
+    coverflow_mod.renderSaveBrowserCoverflow(
+        f.sfc,
+        state.slots,
+        coverflow_pos,
+        selected,
+        frameSsPixels,
+        .{ .background = ctx.theme.background, .foreground = ctx.theme.foreground, .accent = ctx.theme.accent },
+        f.transition.media_x,
+        f.transition.coverflow_y,
+    );
 
-    const LEFT_PANEL_W: f64 = 300.0;
-    for (0..@min(state.slots.len, ctx.max_visible)) |sb_visible| {
-        const idx = sb_visible;
-        const sb_entry = state.slots[idx];
-        const sb_y: u32 = @intCast(55 + sb_visible * f.line_height);
-        const sb_is_sel = idx == state.selected_slot;
+    const entry = state.slots[selected];
+    var label_buf: [16]u8 = undefined;
+    const label = slotLabel(entry, &label_buf);
+    const metadata_atl = atlas.getAtlas(.bold, 24.0);
+    const status = if (entry.is_occupied) "SAVE STATE" else "EMPTY SLOT";
+    const metadata_width = atlas.measureText(metadata_atl, label);
+    const status_width = atlas.measureText(metadata_atl, status);
+    const metadata_y = @as(f64, @floatCast(coverflow_mod.SS_H_SEL_Y)) + @as(f64, @floatFromInt(coverflow_mod.SS_CARD_H)) + 28.0 + f.transition.coverflow_y;
+    atlas.drawText(metadata_atl, f.pixels, f.screen_width, label, @floatCast((@as(f64, @floatFromInt(f.screen_width)) - metadata_width) / 2.0), @floatCast(metadata_y), ctx.theme.foreground);
+    atlas.drawText(metadata_atl, f.pixels, f.screen_width, status, @floatCast((@as(f64, @floatFromInt(f.screen_width)) - status_width) / 2.0), @floatCast(metadata_y + 32.0), ctx.theme.accent);
+}
 
-        if (sb_is_sel) {
-            const bar_y: u32 = frame_mod.selectionBarY(sb_y, f.line_height);
-            const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, @floatFromInt(bar_y), LEFT_PANEL_W, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
-        }
-
-        const sb_fg = if (sb_is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        const sb_atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
-
-        var sb_label_buf: [16]u8 = undefined;
-        const sb_label = slotLabel(sb_entry, &sb_label_buf);
-        atlas.drawTextClipped(sb_atl, f.pixels, f.screen_width, sb_label, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg, @floatCast(list_x), @floatCast(LEFT_PANEL_W + list_x));
-
-        const sb_status = if (sb_entry.is_occupied) "Save" else "Empty";
-        const status_w = atlas.measureText(sb_atl, sb_status);
-        atlas.drawTextClipped(sb_atl, f.pixels, f.screen_width, sb_status, @floatCast(LEFT_PANEL_W - status_w - frame_mod.BAR_MARGIN_X - frame_mod.BAR_RADIUS + list_x), @floatCast(@as(f64, @floatFromInt(sb_y)) + frame_mod.FONT_ASCENT_OFFSET), sb_fg, @floatCast(list_x), @floatCast(LEFT_PANEL_W + list_x));
-    }
-
-    if (f.ss_snap_valid and (f.fast_mode or f.ss_snapshot_identity.eql(f.ss_identity))) {
-        coverflow_mod.renderSaveBrowserCoverflow(f.sfc, state.slots, ctx.current_pos, state.selected_slot, frameSsPixels, f.transition.media_x);
-    }
+/// Draws the selected save screenshot over launcher chrome during launch and return zooms.
+pub fn renderTransition(ctx: *Ctx, payload: *SaveBrowserState) void {
+    const f = &frame_mod.frame;
+    if (f.transition.save_state_zoom <= 0.0) return;
+    if (payload.slots.len == 0) return;
+    const selected = @min(payload.selected_slot, payload.slots.len - 1);
+    coverflow_mod.renderSaveStateZoom(
+        f.sfc,
+        payload.slots,
+        selected,
+        frameSsPixels,
+        .{ .background = ctx.theme.background, .foreground = ctx.theme.foreground, .accent = ctx.theme.accent },
+        f.transition.save_state_zoom,
+    );
 }
 
 /// Renders save-browser breadcrumb text into caller-owned launcher-frame pixels.

@@ -11,6 +11,7 @@ const render_rom_browse = @import("screens/rom_browse/render.zig");
 const render_button_layout = @import("screens/button_layout/render.zig");
 const footer = @import("footer");
 const ctx_mod = @import("input_dispatch");
+const screen_mod = @import("screen");
 const browse = @import("browse");
 const launcher_transition = @import("launcher_transition");
 
@@ -73,6 +74,19 @@ test "ROM transition layout follows the active browse view" {
         launcher_transition.Layout{ .list_width = 0.0, .media_width = 0.0, .coverflow_height = 560.0 },
         transitionLayout(&ctx),
     );
+
+    const slots = try std.testing.allocator.alloc(screen_mod.SlotEntry, 1);
+    slots[0] = .{ .slot_number = 1, .is_occupied = false };
+    ctx.screen = .{ .save_browser = .{
+        .caller = undefined,
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = slots,
+    } };
+    try std.testing.expectEqual(
+        launcher_transition.Layout{ .list_width = 0.0, .media_width = 0.0, .coverflow_height = 560.0 },
+        transitionLayout(&ctx),
+    );
 }
 
 /// Maps the active screen to panel widths and coverflow travel distance.
@@ -87,7 +101,11 @@ pub fn transitionLayout(ctx: *const Ctx) launcher_transition.Layout {
             },
             .vertical_art => .{ .list_width = 452.0, .media_width = 300.0 },
         },
-        .save_browser => .{ .list_width = 300.0, .media_width = 452.0 },
+        .save_browser => .{
+            .list_width = 0.0,
+            .media_width = 0.0,
+            .coverflow_height = @floatFromInt(device.config.screen_height),
+        },
         else => .{ .list_width = 752.0, .media_width = 0.0 },
     };
 }
@@ -127,6 +145,8 @@ pub const renderConsoleList = render_console_list.render;
 pub const renderConsoleListBreadcrumb = render_console_list.renderConsoleListBreadcrumb;
 /// Renders save-browser payload into the shared frame.
 pub const renderSaveBrowser = render_save_browser.render;
+/// Renders the save-state screenshot zoom above launcher chrome.
+pub const renderSaveBrowserTransition = render_save_browser.renderTransition;
 /// Renders the save-browser breadcrumb into the shared frame.
 pub const renderSaveBrowserBreadcrumb = render_save_browser.renderSaveBrowserBreadcrumb;
 /// Renders ROM-browse payload into the shared frame.

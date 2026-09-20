@@ -22,6 +22,36 @@ pub const Intent = ctx_mod.Intent;
 /// Applies one intent to launcher state and performs its associated transition.
 pub const applyIntent = ctx_mod.Ctx.applyIntent;
 
+/// Opens Save States for the game identified by a completed Menu+X return.
+pub fn openSaveBrowserForIdentity(ctx: *Ctx, identity: autosave.Identity) bool {
+    switch (ctx.screen) {
+        .save_browser => return true,
+        .rom_browse => |*payload| {
+            const nav = handler_rom_browse.buildSaveBrowser(ctx, payload) orelse return false;
+            ctx.pushScreen(nav);
+            return ctx.screen == .save_browser;
+        },
+        else => {},
+    }
+
+    const selected = for (ctx.recents_roms, 0..) |entry, index| {
+        if (std.ascii.eqlIgnoreCase(entry.system.tag, identity.system_tag) and std.mem.eql(u8, entry.file_path, identity.rom_path)) break index;
+    } else return false;
+
+    var fallback = handler_rom_browse.RomBrowseState{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = ctx.recents_roms,
+        .selected = selected,
+        .scroll = 0,
+        .is_recents = true,
+    };
+    const nav = handler_rom_browse.buildSaveBrowser(ctx, &fallback) orelse return false;
+    ctx.pushScreen(nav);
+    return ctx.screen == .save_browser;
+}
+
 fn resumeLatest(ctx: *Ctx) ?Intent {
     const identity = ctx.latestAutosave() orelse return null;
     if (!autosave.isResumableAt(ctx.io, ctx.autosave_state_path, identity)) return null;
@@ -1261,7 +1291,7 @@ test "theme_browser: KEY_B reverts saved theme" {
     try testing.expect(!osd.settings_card_tile_ready);
 }
 
-test "save_browser: KEY_UP/DOWN start lerp" {
+test "save_browser: KEY_LEFT/RIGHT start lerp and vertical keys are ignored" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -1289,21 +1319,26 @@ test "save_browser: KEY_UP/DOWN start lerp" {
     ctx.anim_t = 0.5;
     ctx.frame_deadline = 1000;
 
-    const up_intent = dispatch(&ctx, keyEvent(device.config.KEY_UP));
-    try testing.expect(up_intent == null);
+    const left_intent = dispatch(&ctx, keyEvent(device.config.KEY_LEFT));
+    try testing.expect(left_intent == null);
     try testing.expectEqual(@as(usize, 0), ctx.screen.save_browser.selected_slot);
     try testing.expectEqual(@as(f32, 1.0), ctx.anim_start_pos);
     try testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
     try testing.expect(ctx.animating);
     try testing.expect(ctx.frame_deadline >= 1000);
 
-    const down_intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
-    try testing.expect(down_intent == null);
+    const right_intent = dispatch(&ctx, keyEvent(device.config.KEY_RIGHT));
+    try testing.expect(right_intent == null);
     try testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
     try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
+    try testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    try testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
 }
 
-test "save_browser: KEY_DOWN while animating snaps to target (D-03)" {
+test "save_browser: KEY_RIGHT while animating snaps to target (D-03)" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -1334,7 +1369,7 @@ test "save_browser: KEY_DOWN while animating snaps to target (D-03)" {
     ctx.anim_t = 0.5;
     ctx.frame_deadline = 1000;
 
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_RIGHT));
 
     try testing.expect(intent == null);
     try testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);

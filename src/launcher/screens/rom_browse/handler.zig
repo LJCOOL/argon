@@ -14,7 +14,50 @@ const ctx_mod = @import("../../ctx.zig");
 const Ctx = ctx_mod.Ctx;
 const Intent = ctx_mod.Intent;
 
-const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
+pub const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
+
+/// Builds the Save States screen for the currently selected ROM.
+pub fn buildSaveBrowser(ctx: *Ctx, payload: *const RomBrowseState) ?screen_mod.Screen {
+    if (payload.selected >= payload.roms.len) return null;
+    const entry = payload.roms[payload.selected];
+    const system_tag = entry.system.tag;
+    const stem = screenshot.romStem(std.fs.path.basename(entry.file_path));
+    var slot_dir_buf: [512]u8 = undefined;
+    const slot_dir = std.fmt.bufPrintZ(&slot_dir_buf, "{s}/{s}/{s}/", .{ device.savestates_path, system_tag, stem }) catch return null;
+    const bitmap = runner.enumerateManualSlots(slot_dir);
+    const slots = ctx.allocator.alloc(screen_mod.SlotEntry, 11) catch return null;
+    slots[0] = .{
+        .slot_number = 0,
+        .is_occupied = ((bitmap >> runner.restore_slot_bit) & 1) != 0,
+        .is_restore = true,
+    };
+    for (slots[1..], 0..) |*s, i| {
+        const slot_num: u7 = @intCast(i + 1);
+        s.* = .{ .slot_number = slot_num, .is_occupied = ((bitmap >> @as(u7, @intCast(i))) & 1) != 0 };
+    }
+
+    return .{ .save_browser = .{
+        .caller = .{
+            .screen = .rom_browse,
+            .consoles = payload.consoles,
+            .selected = payload.selected,
+            .scroll = payload.scroll,
+            .console_selected = payload.console_selected,
+            .console_scroll = payload.console_scroll,
+            .roms = payload.roms,
+            .current_pos = ctx.current_pos,
+            .target_pos = ctx.target_pos,
+            .animating = ctx.animating,
+            .is_recents = payload.is_recents,
+            .root_roms = payload.root_roms,
+            .root_selected = payload.root_selected,
+            .root_scroll = payload.root_scroll,
+        },
+        .selected_slot = 0,
+        .scroll = 0,
+        .slots = slots,
+    } };
+}
 
 /// Maps ROM-browser input to navigation or launch intents; invalid events return null.
 pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) ?Intent {
@@ -115,45 +158,7 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
             } } };
         },
         device.config.KEY_X => {
-            if (payload.selected >= payload.roms.len) return null;
-            const entry = payload.roms[payload.selected];
-            const system_tag = entry.system.tag;
-            const stem = screenshot.romStem(std.fs.path.basename(entry.file_path));
-            var slot_dir_buf: [512]u8 = undefined;
-            const slot_dir = std.fmt.bufPrintZ(&slot_dir_buf, "{s}/{s}/{s}/", .{ device.savestates_path, system_tag, stem }) catch return null;
-            const bitmap = runner.enumerateManualSlots(slot_dir);
-            const slots = ctx.allocator.alloc(screen_mod.SlotEntry, 11) catch return null;
-            slots[0] = .{
-                .slot_number = 0,
-                .is_occupied = ((bitmap >> runner.restore_slot_bit) & 1) != 0,
-                .is_restore = true,
-            };
-            for (slots[1..], 0..) |*s, i| {
-                const slot_num: u7 = @intCast(i + 1);
-                s.* = .{ .slot_number = slot_num, .is_occupied = ((bitmap >> @as(u7, @intCast(i))) & 1) != 0 };
-            }
-
-            const nav = screen_mod.Screen{ .save_browser = .{
-                .caller = .{
-                    .screen = .rom_browse,
-                    .consoles = payload.consoles,
-                    .selected = payload.selected,
-                    .scroll = payload.scroll,
-                    .console_selected = payload.console_selected,
-                    .console_scroll = payload.console_scroll,
-                    .roms = payload.roms,
-                    .current_pos = ctx.current_pos,
-                    .target_pos = ctx.target_pos,
-                    .animating = ctx.animating,
-                    .is_recents = payload.is_recents,
-                    .root_roms = payload.root_roms,
-                    .root_selected = payload.root_selected,
-                    .root_scroll = payload.root_scroll,
-                },
-                .selected_slot = 0,
-                .scroll = 0,
-                .slots = slots,
-            } };
+            const nav = buildSaveBrowser(ctx, payload) orelse return null;
             return .{ .push = nav };
         },
         device.config.KEY_B => {

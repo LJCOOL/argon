@@ -47,7 +47,7 @@ pub fn usesFastDirection(ctx: *const input_dispatch.Ctx, direction: dar.NavDir) 
             direction == .left or direction == .right
         else
             direction == .up or direction == .down,
-        .save_browser => direction == .up or direction == .down,
+        .save_browser => direction == .left or direction == .right,
         else => false,
     };
 }

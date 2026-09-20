@@ -142,6 +142,8 @@ pub const GameParams = struct {
 pub const RunResult = struct {
     /// Indicates that the automatic savestate exists after shutdown.
     autosave_saved: bool = false,
+    /// Indicates that Menu+X requested a return to the save-state browser.
+    return_to_save_state: bool = false,
 };
 
 fn monotonicNs() u64 {
@@ -212,17 +214,17 @@ pub fn headphoneState() ?bool {
 const ControlIteration = struct {
     /// Applies one pending volume change from the input runtime.
     pub fn consumePendingVolume() void {
-    if (input.consumePendingVolume()) |level| {
-        audio.setVolumeLevel(level);
-        video.notifyVolumeChange(level);
-    }
+        if (input.consumePendingVolume()) |level| {
+            audio.setVolumeLevel(level);
+            video.notifyVolumeChange(level);
+        }
     }
 
     /// Applies one pending brightness change from the input runtime.
     pub fn consumePendingBrightness() void {
-    if (input.consumePendingBrightness()) |level| {
-        video.notifyBrightnessChange(level);
-    }
+        if (input.consumePendingBrightness()) |level| {
+            video.notifyBrightnessChange(level);
+        }
     }
 
     /// Checks debounced volume persistence after control updates.
@@ -618,6 +620,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     var ff_last_present_ns: u64 = 0;
     var should_exit: bool = false;
+    var return_to_save_state: bool = false;
 
     var idle_last_activity_ns: i64 = 0;
     var idle_warning_active = false;
@@ -631,6 +634,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         var benchmark_elapsed_ns: ?u64 = null;
 
         input.inputPollCallback();
+
+        if (input.consumePendingSaveStateReturn()) {
+            should_exit = true;
+            return_to_save_state = true;
+            break;
+        }
 
         const settings_open_edge = input.consumePendingSettingsOpen();
         if (settings_open_edge) menu_hold_start_ns = 0;
@@ -961,13 +970,14 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         if (input.consumeMenuReleased()) {
             const hold_us = (@as(i64, input.menu_up_ts_sec) - @as(i64, input.menu_down_ts_sec)) * 1_000_000 +
                 (@as(i64, input.menu_up_ts_usec) - @as(i64, input.menu_down_ts_usec));
-            const exit_ok = input.menuExitHolds(hold_us, input.menu_down_seen, input.menu_vol_used, input.menu_disc_used, input.menu_ff_used, input.menu_screenshot_used) and
+            const exit_ok = input.menuExitHolds(hold_us, input.menu_down_seen, input.menu_vol_used, input.menu_disc_used, input.menu_ff_used, input.menu_screenshot_used, input.menu_save_state_used) and
                 osd.active_osd != .settings;
             input.menu_down_seen = false;
             input.menu_vol_used = false;
             input.menu_disc_used = false;
             input.menu_ff_used = false;
             input.menu_screenshot_used = false;
+            input.menu_save_state_used = false;
             if (exit_ok) {
                 should_exit = true;
                 break;
@@ -1027,7 +1037,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     }
 
     argonrun_log.info("runner: game session complete");
-    return .{ .autosave_saved = save_ok };
+    return .{ .autosave_saved = save_ok, .return_to_save_state = return_to_save_state };
 }
 
 test "quiet runner iterations do not discover controls" {

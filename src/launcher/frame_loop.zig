@@ -369,6 +369,11 @@ pub const FrameLoop = struct {
             try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y);
             chrome.drawOsd(ctx, target.surface);
 
+            switch (ctx.screen) {
+                .save_browser => |*st| render_mod.renderSaveBrowserTransition(ctx, st),
+                else => {},
+            }
+
             if (dev_screenshot.pending()) {
                 dev_screenshot.capture(ctx.io, target.surface.*, screenshotOrientation(target.lease != null)) catch {
                     log.err("launcher screenshot capture failed");

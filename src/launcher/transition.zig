@@ -16,6 +16,12 @@ pub const Phase = enum {
     returning,
 };
 
+/// Identifies the visual transition family currently being animated.
+pub const Kind = enum {
+    panels,
+    save_state_zoom,
+};
+
 /// Supplies panel dimensions used for launcher transition travel.
 pub const Layout = struct {
     /// Gives the launcher list panel width in pixels.
@@ -38,23 +44,38 @@ pub const Offsets = struct {
     list_x: f64 = 0.0,
     /// Gives the media horizontal offset in pixels.
     media_x: f64 = 0.0,
+    /// Gives the save-state screenshot zoom progress from card to fullscreen.
+    save_state_zoom: f64 = 0.0,
 };
 
 /// Owns a transition phase and its monotonic start timestamp.
 pub const State = struct {
     /// Reports the current transition phase.
     phase: Phase = .idle,
+    /// Reports the visual transition family.
+    kind: Kind = .panels,
     /// Stores the monotonic timestamp when the phase began.
     started_ns: i64 = 0,
 
     /// Starts a phase at the supplied monotonic timestamp.
     pub fn begin(self: *State, phase: Phase, started_ns: i64) void {
         self.phase = phase;
+        self.kind = .panels;
+        self.started_ns = started_ns;
+    }
+
+    /// Starts a save-state screenshot zoom transition at the supplied timestamp.
+    pub fn beginSaveStateZoom(self: *State, phase: Phase, started_ns: i64) void {
+        self.phase = phase;
+        self.kind = .save_state_zoom;
         self.started_ns = started_ns;
     }
 
     /// Returns panel offsets interpolated for the supplied timestamp.
     pub fn offsets(self: State, now_ns: i64, layout: Layout) Offsets {
+        if (self.kind == .save_state_zoom) {
+            return .{ .save_state_zoom = saveStateZoomProgress(self, now_ns) };
+        }
         return switch (self.phase) {
             .idle => .{},
             .leaving => leavingOffsets(progress(self, now_ns), layout),
@@ -75,6 +96,7 @@ pub const State = struct {
     /// Returns the state to its idle phase.
     pub fn finish(self: *State) void {
         self.phase = .idle;
+        self.kind = .panels;
     }
 };
 
@@ -91,6 +113,15 @@ fn easeInCubic(value: f64) f64 {
 fn easeOutCubic(value: f64) f64 {
     const inverse = 1.0 - value;
     return 1.0 - inverse * inverse * inverse;
+}
+
+fn saveStateZoomProgress(state: State, now_ns: i64) f64 {
+    const value = progress(state, now_ns);
+    return switch (state.phase) {
+        .leaving => easeInCubic(value),
+        .returning => 1.0 - easeOutCubic(value),
+        .idle => 0.0,
+    };
 }
 
 fn leavingOffsets(value: f64, layout: Layout) Offsets {
@@ -165,4 +196,21 @@ test "coverflow offsets move down when leaving and up when returning" {
     state.begin(.returning, 4_000);
     try std.testing.expectApproxEqAbs(560.0, state.offsets(4_000, layout).coverflow_y, 0.001);
     try std.testing.expectApproxEqAbs(0.0, state.offsets(4_000 + DURATION_NS, layout).coverflow_y, 0.001);
+}
+
+test "save-state zoom grows on launch and shrinks on return" {
+    var state = State{};
+    const layout = Layout{ .list_width = 0.0, .media_width = 0.0 };
+
+    state.beginSaveStateZoom(.leaving, 5_000);
+    try std.testing.expectApproxEqAbs(0.0, state.offsets(5_000, layout).save_state_zoom, 0.001);
+    const launch_middle = state.offsets(5_000 + DURATION_NS / 2, layout).save_state_zoom;
+    try std.testing.expect(launch_middle > 0.0 and launch_middle < 1.0);
+    try std.testing.expectApproxEqAbs(1.0, state.offsets(5_000 + DURATION_NS, layout).save_state_zoom, 0.001);
+
+    state.beginSaveStateZoom(.returning, 6_000);
+    try std.testing.expectApproxEqAbs(1.0, state.offsets(6_000, layout).save_state_zoom, 0.001);
+    const return_middle = state.offsets(6_000 + DURATION_NS / 2, layout).save_state_zoom;
+    try std.testing.expect(return_middle > 0.0 and return_middle < 1.0);
+    try std.testing.expectApproxEqAbs(0.0, state.offsets(6_000 + DURATION_NS, layout).save_state_zoom, 0.001);
 }

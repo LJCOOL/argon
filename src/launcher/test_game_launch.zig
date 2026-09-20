@@ -31,6 +31,8 @@ pub const ValidatedMarker = struct {
     tag: []const u8,
     /// Validated ROM path.
     rom: []const u8,
+    /// Reports that the runner ended from the global Menu+X save-state return chord.
+    return_to_save_state: bool = false,
 };
 
 /// Classifies the latest scripted launch request.

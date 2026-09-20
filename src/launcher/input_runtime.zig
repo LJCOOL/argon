@@ -220,6 +220,12 @@ pub const InputRuntime = struct {
         self.idle_last_activity_ns = screen_mod.getMonotonicNs();
 
         const direction = navDirForCode(event.code);
+        if (direction) |dir| {
+            if (!isDirectionAllowed(self.ctx, dir)) {
+                if (event.value == input_mod.EV_KEY_DOWN and self.ramp.held == dir) self.ramp = .{};
+                return;
+            }
+        }
         if (event.value == input_mod.EV_KEY_DOWN and direction != null) {
             self.ramp.held = direction.?;
             self.ramp.hold_start_ns = screen_mod.getMonotonicNs();
@@ -293,6 +299,9 @@ pub const InputRuntime = struct {
         if (self.launch.isBusy()) return;
         const screen_before = std.meta.activeTag(self.ctx.screen);
         const direction = navDirForCode(event.code);
+        if (direction) |dir| {
+            if (!isDirectionAllowed(self.ctx, dir)) return;
+        }
         const rapid_navigation = event.value == input_mod.EV_KEY_DOWN and direction != null and
             scheduler.usesFastDirection(self.ctx, direction.?) and
             (self.fast.active or self.ctx.animating);
@@ -336,9 +345,12 @@ pub const InputRuntime = struct {
             @as(u8, @intFromBool(keys.key_down_held)) +
             @as(u8, @intFromBool(keys.key_left_held));
         if (held_count == 1) {
-            self.ramp.held = if (keys.key_up_held) .up else if (keys.key_right_held) .right else if (keys.key_down_held) .down else .left;
-            self.ramp.hold_start_ns = screen_mod.getMonotonicNs();
-            self.ramp.steps_fired = 0;
+            const held_direction: dar.NavDir = if (keys.key_up_held) .up else if (keys.key_right_held) .right else if (keys.key_down_held) .down else .left;
+            if (isDirectionAllowed(self.ctx, held_direction)) {
+                self.ramp.held = held_direction;
+                self.ramp.hold_start_ns = screen_mod.getMonotonicNs();
+                self.ramp.steps_fired = 0;
+            }
         }
     }
 };
@@ -350,6 +362,13 @@ fn navDirForCode(code: u16) ?dar.NavDir {
         device.config.KEY_DOWN => .down,
         device.config.KEY_LEFT => .left,
         else => null,
+    };
+}
+
+fn isDirectionAllowed(ctx: *const input_dispatch.Ctx, direction: dar.NavDir) bool {
+    return switch (ctx.screen) {
+        .save_browser => direction == .left or direction == .right,
+        else => true,
     };
 }
 
@@ -748,24 +767,31 @@ test "save navigation snaps active lerp and starts idle lerp" {
     ctx.anim_t = 0.5;
     ctx.animating = true;
 
-    ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
+    ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_LEFT, .value = input_mod.EV_KEY_DOWN });
 
     try std.testing.expectEqual(@as(usize, 0), ctx.screen.save_browser.selected_slot);
     try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
     try std.testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
     try std.testing.expect(!ctx.animating);
     try std.testing.expect(runtime.fast.active);
-    try std.testing.expectEqual(fast_scroll.Direction.up, runtime.fast.direction.?);
+    try std.testing.expectEqual(fast_scroll.Direction.left, runtime.fast.direction.?);
 
     ctx.animating = false;
     runtime.fast.reset();
-    ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = input_mod.EV_KEY_DOWN });
+    ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_RIGHT, .value = input_mod.EV_KEY_DOWN });
 
     try std.testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
     try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
     try std.testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
     try std.testing.expect(ctx.animating);
     try std.testing.expect(!runtime.fast.active);
+
+    ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
+    try std.testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
+    try std.testing.expect(!runtime.fast.active);
+
+    ops.on_key_event(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = input_mod.EV_KEY_DOWN });
+    try std.testing.expect(!runtime.repeatActive());
 }
 
 test "quiet settling is exact, one-shot, and reset clears lifecycle state" {

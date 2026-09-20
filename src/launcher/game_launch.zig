@@ -147,6 +147,8 @@ pub const ValidatedMarker = struct {
     tag: []const u8,
     /// Validated ROM path.
     rom: []const u8,
+    /// Reports that the runner ended from the global Menu+X save-state return chord.
+    return_to_save_state: bool = false,
 };
 
 /// Validates persisted marker and copies fields into caller buffers.
@@ -516,9 +518,9 @@ pub fn launchGame(
     }
 
     if (marker_arm) {
-        return .{ .tag = marker_tag, .rom = marker_rom };
+        return .{ .tag = marker_tag, .rom = marker_rom, .return_to_save_state = run_result.return_to_save_state };
     }
-    return .{ .tag = system.tag, .rom = target_rom };
+    return .{ .tag = system.tag, .rom = target_rom, .return_to_save_state = run_result.return_to_save_state };
 }
 
 test "game launch uses an existing playlist basename for persistence paths" {
