@@ -2817,10 +2817,15 @@ pub fn getBaseDimensions() struct { w: u32, h: u32 } {
     return .{ .w = scale_state.base_w, .h = scale_state.base_h };
 }
 
-/// Stops blitting and releases mapped pages.
-pub fn releaseMmaBuffers() void {
+/// Stops the framebuffer worker without releasing MI_GFX resources.
+pub fn stopMmaWorker() void {
     framebuffer.blit_thread.stop();
     framebuffer.db_enabled = false;
+}
+
+/// Stops blitting and releases mapped pages.
+pub fn releaseMmaBuffers() void {
+    stopMmaWorker();
     mi_gfx_active.store(false, .release);
     mi_gfx_ds_enabled = false;
     mi_gfx.deinitMma();
@@ -4337,4 +4342,24 @@ pub fn saveScreenshot(path: [:0]const u8) void {
     _ = linux.syscall1(.fsync, @intCast(fd));
 
     argonrun_log.info("video: saveScreenshot: wrote and synced 843520 bytes OK");
+}
+
+test "runner drains the blit worker before shutdown and releases MI_GFX after CRT animation" {
+    const source = @embedFile("runner.zig");
+    const stop_worker = std.mem.indexOf(u8, source, "video.stopMmaWorker();") orelse return error.TestUnexpectedResult;
+    const stop_audio = std.mem.indexOfPos(u8, source, stop_worker, "audio.stopGame();") orelse return error.TestUnexpectedResult;
+    const save_state = std.mem.indexOfPos(u8, source, stop_audio, "savestate.saveAndDiscard") orelse return error.TestUnexpectedResult;
+    const unload_game = std.mem.indexOfPos(u8, source, save_state, "fns.retro_unload_game();") orelse return error.TestUnexpectedResult;
+    const deinit_core = std.mem.indexOfPos(u8, source, unload_game, "fns.retro_deinit();") orelse return error.TestUnexpectedResult;
+    const sync = std.mem.indexOfPos(u8, source, deinit_core, "linux.syscall0(.sync);") orelse return error.TestUnexpectedResult;
+    const render_shutdown = std.mem.indexOfPos(u8, source, sync, "video.renderCrtShutdown();") orelse return error.TestUnexpectedResult;
+    const release_mma = std.mem.indexOfPos(u8, source, render_shutdown, "video.releaseMmaBuffers();") orelse return error.TestUnexpectedResult;
+
+    try std.testing.expect(stop_worker < stop_audio);
+    try std.testing.expect(stop_audio < save_state);
+    try std.testing.expect(save_state < unload_game);
+    try std.testing.expect(unload_game < deinit_core);
+    try std.testing.expect(deinit_core < sync);
+    try std.testing.expect(sync < render_shutdown);
+    try std.testing.expect(render_shutdown < release_mma);
 }
