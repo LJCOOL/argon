@@ -2514,7 +2514,86 @@ inline fn easeInCubic(t: f32) f32 {
     return transition.easeInCubic(t);
 }
 
-fn presentFrame() void {
+fn tryPresentTransitionFrame() bool {
+    if (!mi_gfx_active.load(.acquire)) return false;
+    if (!mi_gfx.isInitialized()) {
+        disableMiGfx();
+        return false;
+    }
+    if (framebuffer.fb_phys_addr == 0 or
+        (framebuffer.mmap_ptr == null and framebuffer.fb_fd < 0))
+    {
+        disableMiGfx();
+        return false;
+    }
+
+    const dst_padd = miGfxPageAddress(0);
+    if (dst_padd == 0) {
+        disableMiGfx();
+        return false;
+    }
+
+    const lease = mi_gfx.acquireFrameLease() orelse {
+        disableMiGfx();
+        return false;
+    };
+    var lease_held = true;
+    defer if (lease_held) mi_gfx.releaseFrameLease(@ptrCast(lease));
+
+    if (!mi_gfx.stageFullArgb8888Frame(framebuffer.pixel_bufs[0][0..])) {
+        disableMiGfx();
+        return false;
+    }
+
+    const stride_bytes = mi_gfx.stagingArgb8888StrideBytes(device.config.screen_width) orelse {
+        disableMiGfx();
+        return false;
+    };
+    const used_bytes = std.math.mul(u32, device.config.screen_height, stride_bytes) catch {
+        disableMiGfx();
+        return false;
+    };
+    const source = mi_gfx.stagingSource(
+        .argb8888,
+        device.config.screen_width,
+        device.config.screen_height,
+        stride_bytes,
+        used_bytes,
+    ) orelse {
+        disableMiGfx();
+        return false;
+    };
+
+    lease.plan.clear_required = false;
+    if (!lease.plan.append(.{ .primary = .{
+        .source = source,
+        .format = .argb8888,
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = device.config.screen_width,
+        .dst_h = device.config.screen_height,
+        .rotation = .none,
+    } }) or !lease.plan.validate()) {
+        disableMiGfx();
+        return false;
+    }
+
+    const submit_rc = mi_gfx.submitFramePlan(@ptrCast(lease), dst_padd);
+    mi_gfx.releaseFrameLease(@ptrCast(lease));
+    lease_held = false;
+    if (submit_rc != 0) {
+        disableMiGfx();
+        return false;
+    }
+
+    if (!fb_mod.panToPageChecked(framebuffer.fb_fd, &framebuffer.db_var_info, 0)) {
+        disableMiGfx();
+        return false;
+    }
+    return true;
+}
+
+fn presentFrameSoftware() void {
     if (framebuffer.fb_fd < 0) return;
     if (framebuffer.mmap_ptr) |ptr| {
         @memcpy(ptr[0..buf_size], &framebuffer.pixel_bufs[0]);
@@ -2532,6 +2611,12 @@ fn presentFrame() void {
             }
         }
     }
+}
+
+fn presentFrame() void {
+    if (framebuffer.fb_fd < 0) return;
+    if (tryPresentTransitionFrame()) return;
+    presentFrameSoftware();
 }
 
 fn refreshFbLineLength() void {
@@ -2734,10 +2819,8 @@ pub fn getBaseDimensions() struct { w: u32, h: u32 } {
 
 /// Stops blitting and releases mapped pages.
 pub fn releaseMmaBuffers() void {
-    if (framebuffer.db_enabled) {
-        framebuffer.blit_thread.stop();
-        framebuffer.db_enabled = false;
-    }
+    framebuffer.blit_thread.stop();
+    framebuffer.db_enabled = false;
     mi_gfx_active.store(false, .release);
     mi_gfx_ds_enabled = false;
     mi_gfx.deinitMma();

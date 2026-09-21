@@ -3,6 +3,17 @@
 const std = @import("std");
 const mi_gfx = @import("mi_gfx.zig");
 
+const DeinitMmaTestState = struct {
+    started: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    finished: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+};
+
+fn deinitMmaFromThread(state: *DeinitMmaTestState) void {
+    state.started.store(true, .release);
+    mi_gfx.deinitMma();
+    state.finished.store(true, .release);
+}
+
 test "MI_GFX staging stride is aligned and padded" {
     try std.testing.expectEqual(@as(?u32, 1248), mi_gfx.stagingStrideBytes(622));
     try std.testing.expectEqual(@as(?u32, 1504), mi_gfx.stagingStrideBytes(746));
@@ -114,6 +125,67 @@ test "MI_GFX frame plan allows a complete CPU full-page source without clear" {
         .rotation = .none,
     } }));
     try std.testing.expect(plan.validate());
+}
+
+test "MI_GFX shutdown plan accepts a full-page ARGB staging primary without clear" {
+    const full_page_bytes: u32 = 752 * 560 * 4;
+    const operation: mi_gfx.PlanOperation = .{ .primary = .{
+        .source = .{
+            .kind = .staging,
+            .padd = 0,
+            .width = 752,
+            .height = 560,
+            .stride_bytes = 3008,
+            .used_bytes = full_page_bytes,
+        },
+        .format = .argb8888,
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = 752,
+        .dst_h = 560,
+        .rotation = .none,
+    } };
+
+    var transition_plan = mi_gfx.FramePlan{ .clear_required = false };
+    try std.testing.expect(transition_plan.append(operation));
+    try std.testing.expect(transition_plan.validate());
+
+    var normal_plan = mi_gfx.FramePlan{};
+    try std.testing.expect(normal_plan.append(operation));
+    try std.testing.expect(!normal_plan.validate());
+}
+
+test "MI_GFX full-frame staging boundary is exact" {
+    const full_page_bytes: usize = 752 * 560 * 4;
+    try std.testing.expect(!mi_gfx.isFullArgb8888FrameSize(full_page_bytes - 1));
+    try std.testing.expect(mi_gfx.isFullArgb8888FrameSize(full_page_bytes));
+}
+
+test "MI_GFX deinit waits for a held source-pool lease" {
+    mi_gfx.acquireStaging();
+    var state = DeinitMmaTestState{};
+    const thread = std.Thread.spawn(.{}, deinitMmaFromThread, .{&state}) catch |err| {
+        mi_gfx.releaseStaging();
+        return err;
+    };
+    var released = false;
+    var joined = false;
+    defer {
+        if (!released) mi_gfx.releaseStaging();
+        if (!joined) thread.join();
+    }
+
+    while (!state.started.load(.acquire)) std.Thread.yield() catch {};
+    std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+
+    try std.testing.expect(!state.finished.load(.acquire));
+    var completion_context: u8 = 0;
+    mi_gfx.releaseFrameLease(@ptrCast(&completion_context));
+    released = true;
+    thread.join();
+    joined = true;
+
+    try std.testing.expect(state.finished.load(.acquire));
 }
 
 test "MI_GFX frame plan preserves append order" {

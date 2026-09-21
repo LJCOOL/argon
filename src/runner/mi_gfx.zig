@@ -300,10 +300,15 @@ pub fn lcdMaskSource(width: u32, height: u32, used_bytes: u32) ?PlanSource {
 
 /// Copies a full ARGB8888 panel frame into the staging allocation.
 pub fn stageFullArgb8888Frame(source: []const u8) bool {
-    if (source.len < SCREEN_HEIGHT * SCREEN_STRIDE_BYTES) return false;
+    if (!isFullArgb8888FrameSize(source.len)) return false;
     const destination = stagingPtr() orelse return false;
     @memcpy(destination[0 .. SCREEN_HEIGHT * SCREEN_STRIDE_BYTES], source[0 .. SCREEN_HEIGHT * SCREEN_STRIDE_BYTES]);
     return true;
+}
+
+/// Reports whether a source contains at least one complete 752x560 ARGB8888 frame.
+pub fn isFullArgb8888FrameSize(source_len: usize) bool {
+    return source_len >= @as(usize, STAGING_MAX_BYTES);
 }
 
 fn layerBuffer(layer: Layer) ?mi_gfx_backend.MmaBuffer {
@@ -829,6 +834,9 @@ fn readLcdPixel(mask: []const u8, x: u32, y: u32) u32 {
 
 /// Releases the runner staging allocation while keeping MI_GFX open.
 pub fn deinitMma() void {
+    while (!source_pool_mutex.tryLock()) std.atomic.spinLoopHint();
+    defer source_pool_mutex.unlock();
+
     if (badge_layer) |*buffer| mi_gfx_backend.freeMma(buffer);
     badge_layer = null;
     if (osd_layer) |*buffer| mi_gfx_backend.freeMma(buffer);
