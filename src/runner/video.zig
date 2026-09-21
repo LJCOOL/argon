@@ -588,6 +588,13 @@ const MiGfxTile = struct {
     logical_y: u32,
 };
 
+const MiGfxOsdState = union(enum) {
+    inactive,
+    offscreen: MiGfxTile,
+    visible: MiGfxTile,
+    unavailable,
+};
+
 const MiGfxFrameInput = struct {
     frame: SoftwareFrame,
     back: u32,
@@ -709,7 +716,7 @@ fn prepareMiGfxBadgeLayer() bool {
     return copyMiGfxTileLayer(destination, stride_bytes, osd.ff_badge_tile[0..], osd.FF_BADGE_W, osd.BADGE_H);
 }
 
-fn activeMiGfxOsdTile() ?MiGfxTile {
+fn activeMiGfxOsdState() MiGfxOsdState {
     switch (osd.active_osd) {
         .volume, .brightness, .disc, .warning => {
             if (!osd.strip_tile_ready) {
@@ -717,49 +724,70 @@ fn activeMiGfxOsdTile() ?MiGfxTile {
                 const level = if (card_type == .disc) osd.disc_num_cache else osd.osd_level_cache;
                 osd.renderStripTile(framebuffer.g_io, framebuffer.g_allocator, card_type, level, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
             }
-            if (!osd.strip_tile_ready) return null;
+            if (!osd.strip_tile_ready) return .unavailable;
             const logical_y = osd.getAnimatedStripY(osd.anim_t, osd.anim_state != .dismissing);
-            if (logical_y >= device.config.screen_height) return null;
-            return .{
+            const tile = MiGfxTile{
                 .pixels = osd.strip_tile[0..],
                 .width = osd.STRIP_W,
                 .height = osd.STRIP_H,
                 .logical_x = 0,
                 .logical_y = logical_y,
             };
+            return if (logical_y >= device.config.screen_height) .{ .offscreen = tile } else .{ .visible = tile };
         },
         .hints => {
             if (!osd.hints_card_tile_ready) {
                 osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .hints, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
             }
-            if (!osd.hints_card_tile_ready) return null;
+            if (!osd.hints_card_tile_ready) return .unavailable;
             const logical_y = osd.getAnimatedHintsCardY(osd.anim_t, osd.anim_state != .dismissing);
-            if (logical_y >= device.config.screen_height) return null;
-            return .{
+            const tile = MiGfxTile{
                 .pixels = osd.hints_card_tile[0..],
                 .width = osd.HINTS_CARD_TILE_W,
                 .height = osd.HINTS_CARD_TILE_H,
                 .logical_x = HINTS_CARD_X_LOGICAL,
                 .logical_y = logical_y,
             };
+            return if (logical_y >= device.config.screen_height) .{ .offscreen = tile } else .{ .visible = tile };
         },
         .settings => {
             if (!osd.settings_card_tile_ready) {
                 osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .settings, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
             }
-            if (!osd.settings_card_tile_ready) return null;
+            if (!osd.settings_card_tile_ready) return .unavailable;
             const logical_y = osd.getAnimatedSettingsCardY(osd.anim_t, osd.anim_state != .dismissing);
-            if (logical_y >= device.config.screen_height) return null;
-            return .{
+            const tile = MiGfxTile{
                 .pixels = osd.settings_card_tile[0..],
                 .width = osd.SETTINGS_CARD_TILE_W,
                 .height = osd.SETTINGS_CARD_TILE_H,
                 .logical_x = SETTINGS_CARD_X_LOGICAL,
                 .logical_y = logical_y,
             };
+            return if (logical_y >= device.config.screen_height) .{ .offscreen = tile } else .{ .visible = tile };
         },
-        .none => return null,
+        .none => return .inactive,
     }
+}
+
+fn activeMiGfxOsdTile() ?MiGfxTile {
+    return switch (activeMiGfxOsdState()) {
+        .inactive, .unavailable => null,
+        .offscreen, .visible => |tile| tile,
+    };
+}
+
+fn miGfxOsdLayerRequired(state: MiGfxOsdState) bool {
+    return switch (state) {
+        .inactive, .offscreen => false,
+        .visible, .unavailable => true,
+    };
+}
+
+fn miGfxVisibleOsdTile(state: MiGfxOsdState) ?MiGfxTile {
+    return switch (state) {
+        .visible => |tile| tile,
+        .inactive, .offscreen, .unavailable => null,
+    };
 }
 
 fn appendMiGfxBlendSource(
@@ -993,7 +1021,7 @@ fn buildMiGfxFramePlan(
 
     if (resources.overlay_active and !appendMiGfxOverlaySource(lease, resources.overlay_source)) return false;
     if (resources.osd_tile) |tile| {
-        if (!appendMiGfxOsdSource(lease, resources.osd_source, tile)) return false;
+        if (tile.logical_y < device.config.screen_height and !appendMiGfxOsdSource(lease, resources.osd_source, tile)) return false;
     }
     if (resources.badge_active and !appendMiGfxBadgeSource(lease, resources.badge_source)) return false;
     return lease.plan.validate();
@@ -1122,11 +1150,11 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
         !miGfxXrgbSourceFitsStaging(input.frame.width, input.frame.height)) return null;
 
     const overlay_active = miGfxOverlayHasSpans();
-    const osd_active = osd.active_osd != .none;
-    const osd_tile = activeMiGfxOsdTile();
+    const osd_plan_state = activeMiGfxOsdState();
+    const osd_tile = miGfxVisibleOsdTile(osd_plan_state);
     const badge_active = ff.ff_active;
     const clear_source = mi_gfx.clearSource();
-    if (osd_active and osd_tile == null) return null;
+    if (osd_plan_state == .unavailable) return null;
 
     if (!miGfxFrameEligible(.{
         .hardware_available = mi_gfx_active.load(.acquire),
@@ -1150,7 +1178,7 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
         .lcd_effect_active = video_state.effect.active == .lcd,
         .scanline_mask_available = mi_gfx.scanlineMaskAvailable(),
         .lcd_mask_available = mi_gfx.lcdMaskAvailable(),
-        .osd_active = osd_active,
+        .osd_active = miGfxOsdLayerRequired(osd_plan_state),
         .osd_cleanup_pending = osd_state.osd_clear_frames != 0,
         .fast_forward_active = badge_active,
     })) return null;
@@ -1331,8 +1359,9 @@ fn tryBuildSettingsMiGfxFramePlan(back: u32) ?*mi_gfx.FrameLease {
         .xrgb8888 => libretro.RETRO_PIXEL_FORMAT_XRGB8888,
         .rgb565 => libretro.RETRO_PIXEL_FORMAT_RGB565,
     };
-    const osd_tile = if (osd.active_osd == .settings) activeMiGfxOsdTile() else null;
-    if (osd.active_osd == .settings and osd_tile == null) return null;
+    const osd_plan_state = if (osd.active_osd == .settings) activeMiGfxOsdState() else MiGfxOsdState.inactive;
+    const osd_tile = miGfxVisibleOsdTile(osd_plan_state);
+    if (osd_plan_state == .unavailable) return null;
     const overlay_active = miGfxOverlayHasSpans();
     const badge_active = ff.ff_active;
     const clear_source = mi_gfx.clearSource();
@@ -1359,7 +1388,7 @@ fn tryBuildSettingsMiGfxFramePlan(back: u32) ?*mi_gfx.FrameLease {
         .lcd_effect_active = video_state.effect.active == .lcd,
         .scanline_mask_available = mi_gfx.scanlineMaskAvailable(),
         .lcd_mask_available = mi_gfx.lcdMaskAvailable(),
-        .osd_active = osd_tile != null,
+        .osd_active = miGfxOsdLayerRequired(osd_plan_state),
         .osd_cleanup_pending = osd_state.osd_clear_frames != 0,
         .fast_forward_active = badge_active,
     })) return null;
@@ -2378,6 +2407,50 @@ test "MI_GFX frame plan orders clear effects overlay OSD and badge" {
     try std.testing.expectEqual(@as(u8, 6), plan.op_count);
 }
 
+test "MI_GFX off-screen active OSD keeps a clear-and-core plan" {
+    resetState();
+    defer resetState();
+
+    osd.active_osd = .volume;
+    osd.anim_state = .appearing;
+    osd.anim_t = 0.0;
+    osd.strip_tile_ready = true;
+    @memset(&osd.strip_tile, z2d.pixel.ARGB{ .b = 0, .g = 0, .r = 0, .a = 0 });
+
+    const tile = activeMiGfxOsdTile() orelse return error.ExpectedOffscreenOsdTile;
+    try std.testing.expect(tile.logical_y >= device.config.screen_height);
+
+    const source_pixel: u32 = 0;
+    var lease: mi_gfx.FrameLease = .{};
+    try std.testing.expect(buildMiGfxFramePlan(
+        &lease,
+        .{
+            .frame = .{
+                .bytes = @ptrCast(&source_pixel),
+                .width = 320,
+                .height = 240,
+                .pitch = 320 * 4,
+                .bytes_per_pixel = 4,
+                .format = .xrgb8888,
+            },
+            .back = 0,
+            .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
+            .x_offset = 0,
+            .y_offset = 0,
+            .draw_w = device.config.screen_width,
+            .draw_h = device.config.screen_height,
+            .safe_w = device.config.screen_width,
+            .safe_h = device.config.screen_height,
+        },
+        .{
+            .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
+            .core_source = .{ .kind = .staging, .padd = 0, .width = 320, .height = 240, .stride_bytes = 1280, .used_bytes = 307200 },
+            .osd_tile = tile,
+        },
+    ));
+    try std.testing.expectEqual(@as(u8, 2), lease.plan.op_count);
+}
+
 test "MI_GFX dismissed OSD keeps the clear and omits a tile" {
     const old_active_osd = osd.active_osd;
     const old_clear_frames = osd_state.osd_clear_frames;
@@ -3351,7 +3424,7 @@ pub fn videoRefreshCallback(
         .lcd_effect_active = video_state.effect.active == .lcd,
         .scanline_mask_available = mi_gfx.scanlineMaskAvailable(),
         .lcd_mask_available = mi_gfx.lcdMaskAvailable(),
-        .osd_active = osd.active_osd != .none,
+        .osd_active = miGfxOsdLayerRequired(activeMiGfxOsdState()),
         .osd_cleanup_pending = osd_state.osd_clear_frames != 0,
         .fast_forward_active = ff.ff_active,
     });
