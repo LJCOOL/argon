@@ -587,6 +587,23 @@ const MiGfxFrameInput = struct {
     safe_h: u32,
 };
 
+const MiGfxLcdMaskRequest = struct {
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+};
+
+fn miGfxRgb565LcdMaskRequest(x_offset: u32, y_offset: u32, safe_w: u32, safe_h: u32) MiGfxLcdMaskRequest {
+    const destination = miGfxDestinationRect(x_offset, y_offset, safe_w, safe_h);
+    return .{
+        .dst_x = destination.x,
+        .dst_y = destination.y,
+        .dst_w = safe_w,
+        .dst_h = safe_h,
+    };
+}
+
 const MiGfxPlanResources = struct {
     clear_source: ?mi_gfx.PlanSource = null,
     core_source: ?mi_gfx.PlanSource = null,
@@ -934,14 +951,16 @@ fn hardwareCaptureSurface(page: u32) ?z2d.Surface {
 
 fn capturePendingMiGfxFrame(context: *anyopaque) callconv(.c) void {
     const fence_context: *MiGfxFenceContext = @ptrCast(@alignCast(context));
-    if (!fence_context.capture_screenshot) return;
+    if (!fence_context.capture_screenshot or !dev_screenshot.pending()) return;
 
     if (hardwareCaptureSurface(fence_context.page)) |surface| {
         dev_screenshot.capture(framebuffer.g_io, surface, .framebuffer_rotated_180) catch {
             argonrun_log.err("video: development screenshot capture failed");
+            return;
         };
     } else {
         argonrun_log.err("video: development screenshot capture failed; mapped page unavailable");
+        return;
     }
     dev_screenshot.complete();
 }
@@ -967,6 +986,14 @@ fn miGfxPresentReady() bool {
         framebuffer.active_pages >= 2 and framebuffer.fb_phys_addr != 0 and
         framebuffer.fb_line_length == device.config.screen_width * device.config.bytes_per_pixel and
         framebuffer.db_var_info.yres == device.config.screen_height;
+}
+
+fn miGfxLeaseStillActive() bool {
+    return mi_gfx_active.load(.acquire);
+}
+
+fn miGfxScreenshotPendingAtLeaseBoundary(screenshot_pending: bool) bool {
+    return screenshot_pending and dev_screenshot.pending();
 }
 
 fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
@@ -1005,6 +1032,7 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
     const lease = mi_gfx.acquireFrameLease() orelse return null;
     var keep_lease = true;
     defer if (keep_lease) mi_gfx.releaseFrameLease(@ptrCast(lease));
+    if (!miGfxLeaseStillActive()) return null;
 
     var core_source: ?mi_gfx.PlanSource = null;
     var effect_source: ?mi_gfx.PlanSource = null;
@@ -1087,13 +1115,14 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
                 effect_source = mi_gfx.scanlineMaskSource(device.config.screen_height, mask_bytes) orelse return null;
             },
             .lcd => {
+                const request = miGfxRgb565LcdMaskRequest(input.x_offset, input.y_offset, input.safe_w, input.safe_h);
                 if (!mi_gfx.prepareLcdMask(
-                    0,
-                    0,
-                    device.config.screen_width,
-                    device.config.screen_height,
-                    scale_state.col_lut_rev[0..@as(usize, input.safe_w)],
-                    scale_state.row_lut[0..@as(usize, input.safe_h)],
+                    request.dst_x,
+                    request.dst_y,
+                    request.dst_w,
+                    request.dst_h,
+                    scale_state.col_lut_rev[0..@as(usize, request.dst_w)],
+                    scale_state.row_lut[0..@as(usize, request.dst_h)],
                     input.frame.width,
                     input.frame.height,
                     input.draw_w,
@@ -1138,12 +1167,14 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
         .badge_active = badge_active,
     })) return null;
 
+    if (!miGfxLeaseStillActive()) return null;
     keep_lease = false;
     return lease;
 }
 
 fn queueMiGfxFramePlan(lease: *mi_gfx.FrameLease, back: u32, screenshot_pending: bool) void {
-    mi_gfx_fence_context = .{ .page = back, .capture_screenshot = screenshot_pending };
+    const capture_screenshot = miGfxScreenshotPendingAtLeaseBoundary(screenshot_pending);
+    mi_gfx_fence_context = .{ .page = back, .capture_screenshot = capture_screenshot };
     framebuffer.blit_thread.submit(back, .{
         .ptr = &framebuffer.pixel_bufs[back],
         .len = buf_size,
@@ -1152,8 +1183,8 @@ fn queueMiGfxFramePlan(lease: *mi_gfx.FrameLease, back: u32, screenshot_pending:
         .gfx_context = @ptrCast(lease),
         .gfx_on_error = disableMiGfx,
         .gfx_on_complete_ctx = mi_gfx.releaseFrameLease,
-        .gfx_on_fence_ctx = if (screenshot_pending) capturePendingMiGfxFrame else null,
-        .gfx_on_fence_context = if (screenshot_pending) @ptrCast(&mi_gfx_fence_context) else null,
+        .gfx_on_fence_ctx = if (capture_screenshot) capturePendingMiGfxFrame else null,
+        .gfx_on_fence_context = if (capture_screenshot) @ptrCast(&mi_gfx_fence_context) else null,
     });
 }
 
@@ -1215,6 +1246,21 @@ test "development screenshot requests force one software composition" {
     videoRefreshCallback(&source, 1, 1, 4);
 
     try std.testing.expect(!dev_screenshot.pending());
+}
+
+test "MI_GFX hardware screenshot keeps its request when the mapped page is unavailable" {
+    const old_mmap_ptr = framebuffer.mmap_ptr;
+    defer framebuffer.mmap_ptr = old_mmap_ptr;
+    defer dev_screenshot.complete();
+
+    framebuffer.mmap_ptr = null;
+    dev_screenshot.complete();
+    dev_screenshot.request();
+
+    var context = MiGfxFenceContext{ .page = 0, .capture_screenshot = true };
+    capturePendingMiGfxFrame(@ptrCast(&context));
+
+    try std.testing.expect(dev_screenshot.pending());
 }
 
 test "one request captures one packed XRGB frame" {
@@ -1934,6 +1980,37 @@ test "MI_GFX destination rect uses the rotated physical viewport" {
     try std.testing.expectEqual(@as(u32, 340), centered.y);
 }
 
+test "MI_GFX RGB565 LCD mask uses fitted viewport dimensions" {
+    const request = miGfxRgb565LcdMaskRequest(10, 20, 640, 480);
+
+    try std.testing.expectEqual(@as(u32, 102), request.dst_x);
+    try std.testing.expectEqual(@as(u32, 60), request.dst_y);
+    try std.testing.expectEqual(@as(u32, 640), request.dst_w);
+    try std.testing.expectEqual(@as(u32, 480), request.dst_h);
+}
+
+test "MI_GFX screenshot ownership is rechecked at the plan boundary" {
+    defer dev_screenshot.complete();
+
+    dev_screenshot.complete();
+    dev_screenshot.request();
+    const screenshot_pending_before_lease = dev_screenshot.pending();
+    dev_screenshot.complete();
+
+    try std.testing.expect(screenshot_pending_before_lease);
+    try std.testing.expect(!miGfxScreenshotPendingAtLeaseBoundary(screenshot_pending_before_lease));
+}
+
+test "MI_GFX lease boundary rejects a presenter disabled while waiting" {
+    const old_active = mi_gfx_active.load(.acquire);
+    defer mi_gfx_active.store(old_active, .release);
+
+    mi_gfx_active.store(true, .release);
+    try std.testing.expect(miGfxLeaseStillActive());
+    mi_gfx_active.store(false, .release);
+    try std.testing.expect(!miGfxLeaseStillActive());
+}
+
 test "preprocessOverlay packs opaque runs in reversed staging order and preserves transparent holes" {
     const rgba = [_]u8{
         0xff, 0x00, 0x00, 0xff,
@@ -2606,10 +2683,12 @@ pub fn videoRefreshCallback(
     height: c_uint,
     pitch: usize,
 ) callconv(.c) void {
-    const screenshot_pending = dev_screenshot.pending();
+    // This snapshot only controls frame validation and the early skip rules. Hardware
+    // screenshot ownership is rechecked after the MI_GFX lease is acquired.
+    const screenshot_requested = dev_screenshot.pending();
     const raw_snapshot_pending = osd_state.raw_snapshot_state == .requested;
     const benchmark_hash_slot = benchmark_hash_request;
-    const preflight_pending = screenshot_pending or raw_snapshot_pending or benchmark_hash_slot != null;
+    const preflight_pending = screenshot_requested or raw_snapshot_pending or benchmark_hash_slot != null;
     const preflight_frame = if (preflight_pending)
         validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format)
     else
@@ -2633,11 +2712,11 @@ pub fn videoRefreshCallback(
         }
     }
 
-    if (framebuffer.fb_fd < 0 and !screenshot_pending) return;
+    if (framebuffer.fb_fd < 0 and !screenshot_requested) return;
 
-    if (skip_frame and !screenshot_pending) return;
+    if (skip_frame and !screenshot_requested) return;
 
-    if (ff_suppress_present and !screenshot_pending) return;
+    if (ff_suppress_present and !screenshot_requested) return;
 
     const t0 = nowNs();
     defer {
@@ -2680,7 +2759,7 @@ pub fn videoRefreshCallback(
         .overlay_layer_available = mi_gfx.layerBytes(.overlay) != null,
         .osd_layer_available = mi_gfx.layerBytes(.osd) != null,
         .badge_layer_available = mi_gfx.layerBytes(.badge) != null,
-        .screenshot_pending = screenshot_pending,
+        .screenshot_pending = screenshot_requested,
         .overlay_active = miGfxOverlayHasSpans(),
         .effect_active = video_state.effect.active != .off,
         .lcd_effect_active = video_state.effect.active == .lcd,
@@ -2703,7 +2782,7 @@ pub fn videoRefreshCallback(
             .safe_w = safe_w,
             .safe_h = safe_h,
         })) |lease| {
-            queueMiGfxFramePlan(lease, back, screenshot_pending);
+            queueMiGfxFramePlan(lease, back, dev_screenshot.pending());
             framebuffer.db_page = back;
             return;
         }
@@ -2848,7 +2927,7 @@ pub fn videoRefreshCallback(
     }
     if (osd_start_ns) |start| osd_ns_total += nowNs() -| start;
 
-    if (screenshot_pending) capturePendingSoftwareFrame(back);
+    if (dev_screenshot.pending()) capturePendingSoftwareFrame(back);
 
     const submission_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     framebuffer.hardware_pages_ready[back] = false;
