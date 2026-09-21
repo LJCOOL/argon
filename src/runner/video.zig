@@ -916,10 +916,13 @@ fn softwareCaptureSurface(back: u32) z2d.Surface {
 }
 
 fn capturePendingSoftwareFrame(back: u32) void {
+    if (!dev_screenshot.claim()) return;
     dev_screenshot.capture(framebuffer.g_io, softwareCaptureSurface(back), .framebuffer_rotated_180) catch {
         argonrun_log.err("video: development screenshot capture failed");
+        dev_screenshot.restoreClaim();
+        return;
     };
-    dev_screenshot.complete();
+    dev_screenshot.completeClaim();
 }
 
 fn disableMiGfx() callconv(.c) void {
@@ -930,6 +933,7 @@ fn disableMiGfx() callconv(.c) void {
 const MiGfxFenceContext = struct {
     page: u32 = 0,
     capture_screenshot: bool = false,
+    lease: ?*mi_gfx.FrameLease = null,
 };
 
 var mi_gfx_fence_context: MiGfxFenceContext = .{};
@@ -951,18 +955,21 @@ fn hardwareCaptureSurface(page: u32) ?z2d.Surface {
 
 fn capturePendingMiGfxFrame(context: *anyopaque) callconv(.c) void {
     const fence_context: *MiGfxFenceContext = @ptrCast(@alignCast(context));
-    if (!fence_context.capture_screenshot or !dev_screenshot.pending()) return;
+    if (!fence_context.capture_screenshot) return;
 
     if (hardwareCaptureSurface(fence_context.page)) |surface| {
         dev_screenshot.capture(framebuffer.g_io, surface, .framebuffer_rotated_180) catch {
             argonrun_log.err("video: development screenshot capture failed");
+            restoreMiGfxScreenshotClaim(fence_context);
             return;
         };
     } else {
         argonrun_log.err("video: development screenshot capture failed; mapped page unavailable");
+        restoreMiGfxScreenshotClaim(fence_context);
         return;
     }
-    dev_screenshot.complete();
+    dev_screenshot.completeClaim();
+    fence_context.capture_screenshot = false;
 }
 
 fn miGfxPageAddress(page: u32) u64 {
@@ -992,8 +999,23 @@ fn miGfxLeaseStillActive() bool {
     return mi_gfx_active.load(.acquire);
 }
 
-fn miGfxScreenshotPendingAtLeaseBoundary(screenshot_pending: bool) bool {
-    return screenshot_pending and dev_screenshot.pending();
+fn claimMiGfxScreenshotAtPlanBoundary() bool {
+    return dev_screenshot.claim();
+}
+
+fn restoreMiGfxScreenshotClaim(context: *MiGfxFenceContext) void {
+    if (!context.capture_screenshot) return;
+    dev_screenshot.restoreClaim();
+    context.capture_screenshot = false;
+}
+
+fn releaseMiGfxFramePlan(context: *anyopaque) callconv(.c) void {
+    const lease: *mi_gfx.FrameLease = @ptrCast(@alignCast(context));
+    if (mi_gfx_fence_context.lease == lease) {
+        restoreMiGfxScreenshotClaim(&mi_gfx_fence_context);
+        mi_gfx_fence_context.lease = null;
+    }
+    mi_gfx.releaseFrameLease(context);
 }
 
 fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
@@ -1172,9 +1194,13 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
     return lease;
 }
 
-fn queueMiGfxFramePlan(lease: *mi_gfx.FrameLease, back: u32, screenshot_pending: bool) void {
-    const capture_screenshot = miGfxScreenshotPendingAtLeaseBoundary(screenshot_pending);
-    mi_gfx_fence_context = .{ .page = back, .capture_screenshot = capture_screenshot };
+fn queueMiGfxFramePlan(lease: *mi_gfx.FrameLease, back: u32) void {
+    const capture_screenshot = claimMiGfxScreenshotAtPlanBoundary();
+    mi_gfx_fence_context = .{
+        .page = back,
+        .capture_screenshot = capture_screenshot,
+        .lease = lease,
+    };
     framebuffer.blit_thread.submit(back, .{
         .ptr = &framebuffer.pixel_bufs[back],
         .len = buf_size,
@@ -1182,7 +1208,7 @@ fn queueMiGfxFramePlan(lease: *mi_gfx.FrameLease, back: u32, screenshot_pending:
         .gfx_dst_padd = miGfxPageAddress(back),
         .gfx_context = @ptrCast(lease),
         .gfx_on_error = disableMiGfx,
-        .gfx_on_complete_ctx = mi_gfx.releaseFrameLease,
+        .gfx_on_complete_ctx = releaseMiGfxFramePlan,
         .gfx_on_fence_ctx = if (capture_screenshot) capturePendingMiGfxFrame else null,
         .gfx_on_fence_context = if (capture_screenshot) @ptrCast(&mi_gfx_fence_context) else null,
     });
@@ -1245,7 +1271,7 @@ test "development screenshot requests force one software composition" {
     dev_screenshot.request();
     videoRefreshCallback(&source, 1, 1, 4);
 
-    try std.testing.expect(!dev_screenshot.pending());
+    try std.testing.expect(dev_screenshot.pending());
 }
 
 test "MI_GFX hardware screenshot keeps its request when the mapped page is unavailable" {
@@ -1256,6 +1282,7 @@ test "MI_GFX hardware screenshot keeps its request when the mapped page is unava
     framebuffer.mmap_ptr = null;
     dev_screenshot.complete();
     dev_screenshot.request();
+    try std.testing.expect(claimMiGfxScreenshotAtPlanBoundary());
 
     var context = MiGfxFenceContext{ .page = 0, .capture_screenshot = true };
     capturePendingMiGfxFrame(@ptrCast(&context));
@@ -1989,16 +2016,30 @@ test "MI_GFX RGB565 LCD mask uses fitted viewport dimensions" {
     try std.testing.expectEqual(@as(u32, 480), request.dst_h);
 }
 
-test "MI_GFX screenshot ownership is rechecked at the plan boundary" {
+test "MI_GFX screenshot ownership is claimed once at the plan boundary" {
     defer dev_screenshot.complete();
 
     dev_screenshot.complete();
     dev_screenshot.request();
-    const screenshot_pending_before_lease = dev_screenshot.pending();
-    dev_screenshot.complete();
 
-    try std.testing.expect(screenshot_pending_before_lease);
-    try std.testing.expect(!miGfxScreenshotPendingAtLeaseBoundary(screenshot_pending_before_lease));
+    try std.testing.expect(claimMiGfxScreenshotAtPlanBoundary());
+    try std.testing.expect(!claimMiGfxScreenshotAtPlanBoundary());
+    dev_screenshot.restoreClaim();
+    try std.testing.expect(dev_screenshot.pending());
+}
+
+test "MI_GFX job replacement restores its screenshot claim" {
+    defer dev_screenshot.complete();
+
+    dev_screenshot.complete();
+    dev_screenshot.request();
+    try std.testing.expect(claimMiGfxScreenshotAtPlanBoundary());
+
+    var context = MiGfxFenceContext{ .capture_screenshot = true };
+    restoreMiGfxScreenshotClaim(&context);
+
+    try std.testing.expect(dev_screenshot.pending());
+    try std.testing.expect(!context.capture_screenshot);
 }
 
 test "MI_GFX lease boundary rejects a presenter disabled while waiting" {
@@ -2782,7 +2823,7 @@ pub fn videoRefreshCallback(
             .safe_w = safe_w,
             .safe_h = safe_h,
         })) |lease| {
-            queueMiGfxFramePlan(lease, back, dev_screenshot.pending());
+            queueMiGfxFramePlan(lease, back);
             framebuffer.db_page = back;
             return;
         }
@@ -2927,7 +2968,7 @@ pub fn videoRefreshCallback(
     }
     if (osd_start_ns) |start| osd_ns_total += nowNs() -| start;
 
-    if (dev_screenshot.pending()) capturePendingSoftwareFrame(back);
+    capturePendingSoftwareFrame(back);
 
     const submission_start_ns: ?u64 = if (blit_stage_timing_enabled) nowNs() else null;
     framebuffer.hardware_pages_ready[back] = false;
@@ -3312,7 +3353,7 @@ pub fn compositeAndSubmitSettingsFrame() void {
         compositeCardTileBgra(composite_buf, &osd.ff_badge_tile, osd.FF_BADGE_W, osd.BADGE_H, FF_BADGE_X, FF_BADGE_Y);
     }
 
-    if (dev_screenshot.pending()) capturePendingSoftwareFrame(back);
+    capturePendingSoftwareFrame(back);
 
     framebuffer.hardware_pages_ready[back] = false;
     if (framebuffer.mmap_ptr != null and framebuffer.db_enabled) {
@@ -3361,7 +3402,7 @@ test "settings frames consume pending development screenshots" {
     dev_screenshot.request();
     compositeAndSubmitSettingsFrame();
 
-    try std.testing.expect(!dev_screenshot.pending());
+    try std.testing.expect(dev_screenshot.pending());
 }
 
 test "settings XRGB preview preserves reversed columns and source scanline parity" {

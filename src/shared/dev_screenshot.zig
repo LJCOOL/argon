@@ -4,7 +4,10 @@ const std = @import("std");
 const device = @import("device");
 const z2d = @import("z2d");
 
-var pending_request = false;
+const request_pending: u8 = 1 << 0;
+const request_claimed: u8 = 1 << 1;
+
+var request_state = std.atomic.Value(u8).init(0);
 var next_index: u32 = 1;
 
 /// Describes how captured pixels are arranged before PNG normalization.
@@ -28,17 +31,57 @@ pub fn devModeEnabled() bool {
 
 /// Queues one pending development screenshot request.
 pub fn request() void {
-    pending_request = true;
+    _ = request_state.fetchOr(request_pending, .release);
 }
 
 /// Reports whether a development screenshot is waiting for a rendered frame.
 pub fn pending() bool {
-    return pending_request;
+    return request_state.load(.acquire) & request_pending != 0;
 }
 
-/// Clears the pending development screenshot request.
+/// Claims one pending development screenshot for a single capture consumer.
+pub fn claim() bool {
+    var state = request_state.load(.acquire);
+    while (state & request_pending != 0 and state & request_claimed == 0) {
+        const claimed_state = (state & ~request_pending) | request_claimed;
+        if (request_state.cmpxchgWeak(state, claimed_state, .acq_rel, .acquire)) |observed| {
+            state = observed;
+        } else {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Completes a previously claimed screenshot after a successful capture.
+pub fn completeClaim() void {
+    _ = request_state.fetchAnd(~request_claimed, .acq_rel);
+}
+
+/// Restores a previously claimed screenshot after a failed or discarded capture.
+pub fn restoreClaim() void {
+    var state = request_state.load(.acquire);
+    while (state & request_claimed != 0) {
+        const restored_state = (state | request_pending) & ~request_claimed;
+        if (request_state.cmpxchgWeak(state, restored_state, .acq_rel, .acquire)) |observed| {
+            state = observed;
+        } else {
+            return;
+        }
+    }
+}
+
+/// Clears an unclaimed pending development screenshot request.
 pub fn complete() void {
-    pending_request = false;
+    var state = request_state.load(.acquire);
+    while (state & request_pending != 0 and state & request_claimed == 0) {
+        const completed_state = state & ~request_pending;
+        if (request_state.cmpxchgWeak(state, completed_state, .acq_rel, .acquire)) |observed| {
+            state = observed;
+        } else {
+            return;
+        }
+    }
 }
 
 /// Exports a rendered surface, normalizing framebuffer-oriented pixels before PNG encoding.
@@ -90,6 +133,52 @@ test "capture requests coalesce and complete clears the edge" {
     request();
     try std.testing.expect(pending());
     complete();
+    try std.testing.expect(!pending());
+}
+
+test "capture claims have one consumer and preserve a newer request" {
+    complete();
+    request();
+
+    try std.testing.expect(claim());
+    try std.testing.expect(!pending());
+    try std.testing.expect(!claim());
+
+    request();
+    completeClaim();
+    try std.testing.expect(pending());
+
+    try std.testing.expect(claim());
+    restoreClaim();
+    try std.testing.expect(pending());
+    complete();
+}
+
+const ClaimRaceContext = struct {
+    start: *std.atomic.Value(bool),
+    claims: *std.atomic.Value(u32),
+};
+
+fn claimRaceWorker(context: *ClaimRaceContext) void {
+    while (!context.start.load(.acquire)) std.atomic.spinLoopHint();
+    if (claim()) _ = context.claims.fetchAdd(1, .acq_rel);
+}
+
+test "capture claims are single-consumer under concurrent access" {
+    complete();
+    request();
+
+    var start = std.atomic.Value(bool).init(false);
+    var claims = std.atomic.Value(u32).init(0);
+    var context = ClaimRaceContext{ .start = &start, .claims = &claims };
+    var workers: [8]std.Thread = undefined;
+    for (&workers) |*worker| worker.* = try std.Thread.spawn(.{}, claimRaceWorker, .{&context});
+
+    start.store(true, .release);
+    for (workers) |worker| worker.join();
+
+    try std.testing.expectEqual(@as(u32, 1), claims.load(.acquire));
+    completeClaim();
     try std.testing.expect(!pending());
 }
 

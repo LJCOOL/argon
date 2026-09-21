@@ -374,11 +374,13 @@ pub const FrameLoop = struct {
                 else => {},
             }
 
-            if (dev_screenshot.pending()) {
-                dev_screenshot.capture(ctx.io, target.surface.*, screenshotOrientation(target.lease != null)) catch {
+            if (dev_screenshot.claim()) {
+                if (dev_screenshot.capture(ctx.io, target.surface.*, screenshotOrientation(target.lease != null))) |_| {
+                    dev_screenshot.completeClaim();
+                } else {
                     log.err("launcher screenshot capture failed");
-                };
-                dev_screenshot.complete();
+                    dev_screenshot.restoreClaim();
+                }
             }
 
             if (try self.processIdle(ctx)) return;
