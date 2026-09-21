@@ -270,6 +270,34 @@ pub fn clearSource() ?PlanSource {
     };
 }
 
+/// Describes the prepared scanline mask with its physical source address.
+pub fn scanlineMaskSource(height: u32, used_bytes: u32) ?PlanSource {
+    const buffer = scanline_mask orelse return null;
+    const source = PlanSource{
+        .kind = .scanline,
+        .padd = buffer.padd,
+        .width = 1,
+        .height = height,
+        .stride_bytes = SCANLINE_MASK_STRIDE_BYTES,
+        .used_bytes = used_bytes,
+    };
+    return if (isValidPlanSource(source)) source else null;
+}
+
+/// Describes the prepared LCD mask with its physical source address.
+pub fn lcdMaskSource(width: u32, height: u32, used_bytes: u32) ?PlanSource {
+    const buffer = lcd_mask orelse return null;
+    const source = PlanSource{
+        .kind = .lcd,
+        .padd = buffer.padd,
+        .width = width,
+        .height = height,
+        .stride_bytes = LCD_MASK_STRIDE_BYTES,
+        .used_bytes = used_bytes,
+    };
+    return if (isValidPlanSource(source)) source else null;
+}
+
 /// Copies a full ARGB8888 panel frame into the staging allocation.
 pub fn stageFullArgb8888Frame(source: []const u8) bool {
     if (source.len < SCREEN_HEIGHT * SCREEN_STRIDE_BYTES) return false;
