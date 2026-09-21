@@ -13,7 +13,7 @@ pub const BUF_SIZE: usize = device.config.screen_width * device.config.screen_he
 /// Gives RGB565 screenshot bytes.
 pub const SCREENSHOT_BUF_SIZE: usize = device.config.screen_width * device.config.screen_height * 2;
 
-/// Identifies a contiguous opaque overlay run in framebuffer pixels.
+/// Identifies a contiguous nontransparent overlay run in framebuffer pixels.
 pub const OverlaySpan = struct {
     /// Stores the destination pixel offset.
     dst_offset: u32,
@@ -57,7 +57,7 @@ pub const FramebufferState = struct {
     mmap_pages_inited: [NUM_PAGES]bool = .{false} ** NUM_PAGES,
     /// Tracks pages cleared for hardware-only composition.
     hardware_pages_ready: [NUM_PAGES]bool = .{false} ** NUM_PAGES,
-    /// Owns decoded opaque overlay runs.
+    /// Owns decoded nontransparent overlay runs.
     overlay_spans: ?[]OverlaySpan = null,
     /// Owns decoded packed BGRA overlay pixels, ordered by span.
     overlay_pixels: ?[]u32 = null,
