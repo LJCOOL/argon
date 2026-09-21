@@ -2750,7 +2750,18 @@ pub fn build(b: *std.Build) void {
         .{ .name = "gambatte", .dir = "vendor/cores/gambatte", .makefile = "Makefile.libretro", .output = "gambatte_libretro.so", .tag = "GB", .platform = "unix", .uses_cxx = true },
 
         .{ .name = "gpsp", .dir = "vendor/cores/gpsp", .makefile = "Makefile", .output = "gpsp_libretro.so", .tag = "GBA", .platform = "unix", .extra_make_args = " arch=arm CPU_ARCH=arm HAVE_DYNAREC=1", .neon_cflags = "" },
-        .{ .name = "fceumm", .dir = "vendor/cores/fceumm", .makefile = "Makefile.libretro", .output = "fceumm_libretro.so", .tag = "NES", .platform = "unix" },
+        .{
+            .name = "fceumm",
+            .dir = "vendor/cores/fceumm",
+            .makefile = "Makefile.libretro",
+            .output = "fceumm_libretro.so",
+            .tag = "NES",
+            .platform = "unix",
+            .patches = &.{
+                "vendor/patches/fceumm/0001-zig-no-undefined.patch",
+            },
+            .patches_base = "vendor/cores/fceumm",
+        },
 
         .{
             .name = "snes9x2005_plus",

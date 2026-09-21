@@ -203,6 +203,20 @@ pub const Ctx = struct {
         ctx.animating = false;
     }
 
+    /// Selects a completed game's entry in the active ROM browser, when present.
+    pub fn selectGame(ctx: *Ctx, identity: autosave.Identity) void {
+        const payload = switch (ctx.screen) {
+            .rom_browse => |*payload| payload,
+            else => return,
+        };
+        const index = findIdentityIndex(payload.roms, identity) orelse return;
+        const visible = if (ctx.max_visible == 0) index else if (index >= ctx.max_visible) index - ctx.max_visible + 1 else 0;
+        payload.selected = index;
+        payload.scroll = visible;
+        ctx.noteMarquee();
+        ctx.settleTo(index);
+    }
+
     /// Resets marquee timing using the monotonic clock.
     pub fn noteMarquee(ctx: *Ctx) void {
         ctx.marquee_start_ns = screen_mod.getMonotonicNs();
@@ -322,6 +336,20 @@ pub const Intent = union(enum) {
 };
 
 const testing = @import("std").testing;
+
+fn findIdentityIndex(roms: []const browse_mod.RomEntry, identity: autosave.Identity) ?usize {
+    const identity_dir = std.fs.path.dirname(identity.rom_path);
+
+    for (roms, 0..) |entry, index| {
+        if (!std.ascii.eqlIgnoreCase(entry.system.tag, identity.system_tag)) continue;
+        if (std.mem.eql(u8, entry.file_path, identity.rom_path)) return index;
+        if (!entry.is_bundle) continue;
+        const dir = identity_dir orelse continue;
+        // A bundle's playlist name may differ from its directory name.
+        if (std.mem.eql(u8, dir, entry.file_path)) return index;
+    }
+    return null;
+}
 
 fn initTestCtx(allocator: std.mem.Allocator, systems: []const argon_mod.System, autosave_state_path: []const u8) Ctx {
     return Ctx.init(.{
@@ -490,6 +518,35 @@ test "settleTo: aligns active lerp with the selected item" {
     try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
     try testing.expectEqual(@as(f32, 1.0), ctx.anim_start_pos);
     try testing.expectEqual(@as(f32, 1.0), ctx.anim_t);
+    try testing.expect(!ctx.animating);
+}
+
+test "selectGame matches a canonical playlist identity to its bundle entry" {
+    var system = testSystem();
+    var roms = [_]browse_mod.RomEntry{
+        .{ .display_name = @constCast("Other"), .file_path = @constCast("/Roms/Other"), .system = &system, .is_bundle = true },
+        .{ .display_name = @constCast("Disc Collection"), .file_path = @constCast("/Roms/Disc Collection"), .system = &system, .is_bundle = true },
+    };
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.screen = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = &roms,
+        .selected = 0,
+        .scroll = 0,
+        .is_recents = false,
+    } };
+    ctx.current_pos = 0.5;
+    ctx.animating = true;
+
+    ctx.selectGame(.{ .system_tag = "GB", .rom_path = "/Roms/Disc Collection/Disc One.m3u" });
+
+    try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.selected);
+    try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.scroll);
+    try testing.expectEqual(@as(f32, 1.0), ctx.current_pos);
+    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
     try testing.expect(!ctx.animating);
 }
 

@@ -29,16 +29,19 @@ copy_head_file() {
 
 source_supafaust="$root/vendor/cores/beetle_supafaust"
 source_dsperate="$root/vendor/cores/dsperate"
+source_fceumm="$root/vendor/cores/fceumm"
 fixture_supafaust="$tmp_root/vendor/cores/beetle_supafaust"
 fixture_dsperate="$tmp_root/vendor/cores/dsperate"
+fixture_fceumm="$tmp_root/vendor/cores/fceumm"
 
-mkdir -p "$tmp_root/vendor/patches/supafaust" "$tmp_root/vendor/patches/dsperate"
+mkdir -p "$tmp_root/vendor/patches/supafaust" "$tmp_root/vendor/patches/dsperate" "$tmp_root/vendor/patches/fceumm"
 cp "$root/vendor/patches/supafaust/0001-drop-lto-flags.patch" "$tmp_root/vendor/patches/supafaust/"
 cp "$root/vendor/patches/supafaust/0002-honor-renderer-option.patch" "$tmp_root/vendor/patches/supafaust/"
 cp "$root/vendor/patches/dsperate/0001-zig-clang-compat.patch" "$tmp_root/vendor/patches/dsperate/"
 cp "$root/vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch" "$tmp_root/vendor/patches/dsperate/"
 cp "$root/vendor/patches/dsperate/0003-fixed-worker-defaults.patch" "$tmp_root/vendor/patches/dsperate/"
 cp "$root/vendor/patches/dsperate/0004-jit-per-cpu-entries.patch" "$tmp_root/vendor/patches/dsperate/"
+cp "$root/vendor/patches/fceumm/0001-zig-no-undefined.patch" "$tmp_root/vendor/patches/fceumm/"
 
 make_fixture_repo "$fixture_supafaust"
 copy_head_file "$source_supafaust" Makefile "$fixture_supafaust" Makefile
@@ -58,12 +61,18 @@ copy_head_file "$source_dsperate" tests/kernels_test.cpp "$fixture_dsperate" tes
 git -C "$fixture_dsperate" add .
 git -C "$fixture_dsperate" commit -qm initial
 
+make_fixture_repo "$fixture_fceumm"
+copy_head_file "$source_fceumm" Makefile.libretro "$fixture_fceumm" Makefile.libretro
+git -C "$fixture_fceumm" add .
+git -C "$fixture_fceumm" commit -qm initial
+
 patch --batch -N -d "$fixture_supafaust" -p1 < "$tmp_root/vendor/patches/supafaust/0001-drop-lto-flags.patch" >/dev/null
 patch --batch -N -d "$fixture_supafaust" -p1 < "$tmp_root/vendor/patches/supafaust/0002-honor-renderer-option.patch" >/dev/null
 patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0001-zig-clang-compat.patch" >/dev/null
 patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch" >/dev/null
 patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0003-fixed-worker-defaults.patch" >/dev/null
 patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0004-jit-per-cpu-entries.patch" >/dev/null
+patch --batch -N -d "$fixture_fceumm" -p1 < "$tmp_root/vendor/patches/fceumm/0001-zig-no-undefined.patch" >/dev/null
 cp "$fixture_dsperate/src/core/gpu/render3d.cpp" "$fixture_dsperate/src/core/gpu/render3d.cpp.orig"
 printf '%s\n' keep > "$fixture_dsperate/unrelated.txt"
 
@@ -72,6 +81,8 @@ sh "$root/tools/clean_build.sh" "$tmp_root"
 
 git -C "$fixture_supafaust" diff --quiet
 git -C "$fixture_dsperate" diff --quiet
+git -C "$fixture_fceumm" diff --quiet
+test ! -e "$fixture_fceumm/Makefile.libretro.orig"
 test ! -e "$fixture_dsperate/src/core/gpu/render3d.cpp.orig"
 test ! -e "$fixture_dsperate/tests/kernels_test.cpp.orig"
 test ! -e "$fixture_dsperate/src/core/gpu/worker_config.h"
@@ -82,7 +93,8 @@ test "$(cat "$fixture_dsperate/unrelated.txt")" = keep
 
 (cd "$root" && zig build clean)
 (test -z "$(git -C "$root/vendor/cores/beetle_supafaust" status --short)" &&
- test -z "$(git -C "$root/vendor/cores/dsperate" status --short)" )
+ test -z "$(git -C "$root/vendor/cores/dsperate" status --short)" &&
+ test -z "$(git -C "$root/vendor/cores/fceumm" status --short)" )
 
 patch --batch -N -d "$root/vendor/cores/beetle_supafaust" -p1 < "$root/vendor/patches/supafaust/0001-drop-lto-flags.patch" >/dev/null
 patch --batch -N -d "$root/vendor/cores/beetle_supafaust" -p1 < "$root/vendor/patches/supafaust/0002-honor-renderer-option.patch" >/dev/null
@@ -90,12 +102,14 @@ patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/ds
 patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch" >/dev/null
 patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0003-fixed-worker-defaults.patch" >/dev/null
 patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0004-jit-per-cpu-entries.patch" >/dev/null
+patch --batch -N -d "$root/vendor/cores/fceumm" -p1 < "$root/vendor/patches/fceumm/0001-zig-no-undefined.patch" >/dev/null
 cp "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp" "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp.orig"
 printf '%s\n' keep > "$root_sentinel"
 
 (cd "$root" && zig build clean)
 test -z "$(git -C "$root/vendor/cores/beetle_supafaust" status --short)"
 test -z "$(git -C "$root/vendor/cores/dsperate" status --short | grep -v "$(basename "$root_sentinel")")"
+test -z "$(git -C "$root/vendor/cores/fceumm" status --short)"
 test ! -e "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp.orig"
 test ! -e "$root/vendor/cores/dsperate/tests/kernels_test.cpp.orig"
 test ! -e "$root/vendor/cores/dsperate/src/core/gpu/worker_config.h"

@@ -114,6 +114,7 @@ pub const LaunchRuntime = struct {
         }
 
         if (pending.return_to_caller and !return_to_save_state) self.ctx.popScreen();
+        if (!return_to_save_state) self.ctx.selectGame(pending.identity());
         self.ctx.finishLaunch();
         const save_state_browser_open = return_to_save_state and input_dispatch.openSaveBrowserForIdentity(self.ctx, pending.identity());
         boot.reloadBackground(self.ctx, pending.identity(), self.bg_pixels_buf);
@@ -237,6 +238,41 @@ test "executePending starts returning at the execution boundary" {
 
     try std.testing.expectEqual(.returning, outcome);
     try std.testing.expect(runtime.transitionState().started_ns > 10);
+}
+
+test "returning from an autosave launch selects the resumed game" {
+    var system = testLauncherSystem();
+    const systems = [_]argon_mod.System{system};
+    var roms = testLauncherRoms(&system);
+    var ctx = testLauncherContext(.{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = &roms,
+        .selected = 0,
+        .scroll = 0,
+        .is_recents = false,
+    } });
+    defer ctx.deinit();
+    ctx.systems = systems[0..];
+    var runtime = LaunchRuntime.init(&ctx, &.{});
+    game_launch.next_banner = "test";
+    game_launch.next_validated = .{ .tag = "GB", .rom = "/roms/second.gb" };
+    defer {
+        game_launch.next_banner = null;
+        game_launch.next_validated = null;
+    }
+
+    runtime.accept(.{ .autosave = .{
+        .system_tag = "GB",
+        .rom_path = "/roms/second.gb",
+    } }, 10);
+    _ = try runtime.executePending(10);
+
+    try std.testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.selected);
+    try std.testing.expectEqual(@as(usize, 1), ctx.current_pos);
+    try std.testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+    try std.testing.expect(!ctx.animating);
 }
 
 test "Menu plus X return keeps a save-state launch on the save browser" {
