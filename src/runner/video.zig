@@ -716,6 +716,14 @@ fn prepareMiGfxBadgeLayer() bool {
     return copyMiGfxTileLayer(destination, stride_bytes, osd.ff_badge_tile[0..], osd.FF_BADGE_W, osd.BADGE_H);
 }
 
+fn miGfxOsdStateForTile(tile: MiGfxTile) MiGfxOsdState {
+    if (tile.logical_y >= device.config.screen_height) return .{ .offscreen = tile };
+
+    var visible_tile = tile;
+    visible_tile.height = @min(tile.height, device.config.screen_height - tile.logical_y);
+    return .{ .visible = visible_tile };
+}
+
 fn activeMiGfxOsdState() MiGfxOsdState {
     switch (osd.active_osd) {
         .volume, .brightness, .disc, .warning => {
@@ -733,7 +741,7 @@ fn activeMiGfxOsdState() MiGfxOsdState {
                 .logical_x = 0,
                 .logical_y = logical_y,
             };
-            return if (logical_y >= device.config.screen_height) .{ .offscreen = tile } else .{ .visible = tile };
+            return miGfxOsdStateForTile(tile);
         },
         .hints => {
             if (!osd.hints_card_tile_ready) {
@@ -748,7 +756,7 @@ fn activeMiGfxOsdState() MiGfxOsdState {
                 .logical_x = HINTS_CARD_X_LOGICAL,
                 .logical_y = logical_y,
             };
-            return if (logical_y >= device.config.screen_height) .{ .offscreen = tile } else .{ .visible = tile };
+            return miGfxOsdStateForTile(tile);
         },
         .settings => {
             if (!osd.settings_card_tile_ready) {
@@ -763,7 +771,7 @@ fn activeMiGfxOsdState() MiGfxOsdState {
                 .logical_x = SETTINGS_CARD_X_LOGICAL,
                 .logical_y = logical_y,
             };
-            return if (logical_y >= device.config.screen_height) .{ .offscreen = tile } else .{ .visible = tile };
+            return miGfxOsdStateForTile(tile);
         },
         .none => return .inactive,
     }
@@ -2449,6 +2457,64 @@ test "MI_GFX off-screen active OSD keeps a clear-and-core plan" {
         },
     ));
     try std.testing.expectEqual(@as(u8, 2), lease.plan.op_count);
+}
+
+test "MI_GFX partially visible OSD clips its tile at the screen bottom" {
+    resetState();
+    defer resetState();
+
+    osd.active_osd = .volume;
+    osd.anim_state = .appearing;
+    osd.anim_t = 0.5;
+    osd.strip_tile_ready = true;
+    @memset(&osd.strip_tile, z2d.pixel.ARGB{ .b = 0, .g = 0, .r = 0, .a = 0 });
+
+    const state = activeMiGfxOsdState();
+    const tile = switch (state) {
+        .visible => |value| value,
+        else => return error.ExpectedVisibleOsdTile,
+    };
+    try std.testing.expectEqual(@as(u32, 513), tile.logical_y);
+    try std.testing.expectEqual(@as(u32, 560 - 513), tile.height);
+
+    const source_pixel: u32 = 0;
+    var lease: mi_gfx.FrameLease = .{};
+    const tile_stride_bytes: u32 = 3008;
+    try std.testing.expect(buildMiGfxFramePlan(
+        &lease,
+        .{
+            .frame = .{
+                .bytes = @ptrCast(&source_pixel),
+                .width = 320,
+                .height = 240,
+                .pitch = 320 * 4,
+                .bytes_per_pixel = 4,
+                .format = .xrgb8888,
+            },
+            .back = 0,
+            .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
+            .x_offset = 0,
+            .y_offset = 0,
+            .draw_w = device.config.screen_width,
+            .draw_h = device.config.screen_height,
+            .safe_w = device.config.screen_width,
+            .safe_h = device.config.screen_height,
+        },
+        .{
+            .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
+            .core_source = .{ .kind = .staging, .padd = 0, .width = 320, .height = 240, .stride_bytes = 1280, .used_bytes = 307200 },
+            .osd_source = .{ .kind = .osd, .padd = 0, .width = tile.width, .height = tile.height, .stride_bytes = tile_stride_bytes, .used_bytes = tile.height * tile_stride_bytes },
+            .osd_tile = tile,
+        },
+    ));
+
+    try std.testing.expectEqual(@as(u8, 3), lease.plan.op_count);
+    try std.testing.expectEqual(mi_gfx.SourceKind.osd, lease.plan.ops[2].blend.source.kind);
+    try std.testing.expectEqual(tile.height, lease.plan.ops[2].blend.source.height);
+    try std.testing.expectEqual(tile.height * tile_stride_bytes, lease.plan.ops[2].blend.source.used_bytes);
+    try std.testing.expectEqual(tile.width, lease.plan.ops[2].blend.dst_w);
+    try std.testing.expectEqual(tile.height, lease.plan.ops[2].blend.dst_h);
+    try std.testing.expectEqual(@as(u32, 0), lease.plan.ops[2].blend.dst_y);
 }
 
 test "MI_GFX dismissed OSD keeps the clear and omits a tile" {
