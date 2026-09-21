@@ -37,6 +37,77 @@ pub const PlanSource = struct {
     used_bytes: u32,
 };
 
+pub const PrimaryOperation = struct {
+    source: PlanSource,
+    format: PlanFormat,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    rotation: mi_gfx_backend.Rotation,
+};
+
+pub const BlendOperation = struct {
+    source: PlanSource,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    rotation: mi_gfx_backend.Rotation,
+};
+
+pub const PlanOperation = union(enum) {
+    primary: PrimaryOperation,
+    blend: BlendOperation,
+};
+
+pub const FramePlan = struct {
+    clear_required: bool = true,
+    op_count: u8 = 0,
+    ops: [6]PlanOperation = undefined,
+
+    pub fn append(self: *FramePlan, operation: PlanOperation) bool {
+        const capacity: u8 = @intCast(self.ops.len);
+        if (self.op_count >= capacity) return false;
+
+        self.ops[@as(usize, @intCast(self.op_count))] = operation;
+        self.op_count += 1;
+        return true;
+    }
+
+    pub fn validate(self: *const FramePlan) bool {
+        const capacity: u8 = @intCast(self.ops.len);
+        if (self.op_count > capacity) return false;
+
+        if (self.clear_required) {
+            if (self.op_count == 0 or !isFullPageClear(self.ops[0])) return false;
+        } else if (self.op_count != 1 or !isCompleteFullFrame(self.ops[0])) {
+            return false;
+        }
+
+        var index: u8 = 0;
+        while (index < self.op_count) : (index += 1) {
+            const operation = self.ops[@as(usize, @intCast(index))];
+            switch (operation) {
+                .primary => |primary| {
+                    if (!isValidPlanDestination(primary.dst_x, primary.dst_y, primary.dst_w, primary.dst_h)) return false;
+                    if (primary.format == .rgb565 and primary.rotation != .none) return false;
+                    if (!isValidPlanSourceForFormat(primary.source, primary.format)) return false;
+                },
+                .blend => |blend| {
+                    if (!isValidPlanDestination(blend.dst_x, blend.dst_y, blend.dst_w, blend.dst_h)) return false;
+                    if (!isValidPlanSourceForFormat(blend.source, .argb8888)) return false;
+                },
+            }
+        }
+        return true;
+    }
+};
+
+pub const FrameLease = struct {
+    plan: FramePlan = .{},
+};
+
 const LcdMaskKey = struct {
     source_w: u32,
     source_h: u32,
@@ -58,7 +129,8 @@ var osd_layer: ?mi_gfx_backend.MmaBuffer = null;
 var badge_layer: ?mi_gfx_backend.MmaBuffer = null;
 var lcd_mask_key: ?LcdMaskKey = null;
 var lcd_mask_dirty = false;
-var staging_mutex: std.atomic.Mutex = .unlocked;
+var source_pool_mutex: std.atomic.Mutex = .unlocked;
+var frame_lease: FrameLease = .{};
 
 /// Supplies optional device diagnostics to the shared MI_GFX backend.
 pub fn setLogger(log_fn: ?*const fn (msg: []const u8) void) void {
@@ -243,17 +315,59 @@ fn sourceCapacityBytes(kind: SourceKind) u32 {
 
 /// Holds the runner staging buffer until the worker finishes its hardware job.
 pub fn acquireStaging() void {
-    while (!staging_mutex.tryLock()) std.atomic.spinLoopHint();
+    while (!source_pool_mutex.tryLock()) std.atomic.spinLoopHint();
 }
 
 /// Releases the staging buffer after hardware submission completes.
 pub fn releaseStaging() callconv(.c) void {
-    staging_mutex.unlock();
+    source_pool_mutex.unlock();
+}
+
+/// Holds the complete reusable MI_GFX source pool for one frame plan.
+pub fn acquireFrameLease() ?*FrameLease {
+    while (!source_pool_mutex.tryLock()) std.atomic.spinLoopHint();
+    if (!isInitialized()) {
+        source_pool_mutex.unlock();
+        return null;
+    }
+
+    frame_lease = .{};
+    return &frame_lease;
+}
+
+/// Releases the complete reusable MI_GFX source pool after plan completion.
+pub fn releaseFrameLease(context: *anyopaque) callconv(.c) void {
+    _ = context;
+    source_pool_mutex.unlock();
 }
 
 /// Flushes CPU writes from the runner staging allocation before MI_GFX reads them.
 pub fn flushStaging(bytes: u32) void {
     if (staging) |*buffer| mi_gfx_backend.flushMma(buffer, bytes);
+}
+
+/// Executes a validated frame plan in append order without owning the destination page.
+pub fn submitFramePlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
+    if (!isInitialized() or dst_padd == 0) return -1;
+
+    const lease: *FrameLease = @ptrCast(@alignCast(context));
+    if (!lease.plan.validate()) return -2;
+    if (!hasPhysicalPlanSources(&lease.plan)) return -1;
+
+    var index: u8 = 0;
+    while (index < lease.plan.op_count) : (index += 1) {
+        const operation = lease.plan.ops[@as(usize, @intCast(index))];
+        const source = planOperationSource(operation);
+        if (!flushPlanSource(source)) return -1;
+
+        var fence: u16 = 0;
+        const submit_rc = submitPlanOperation(operation, dst_padd, &fence);
+        if (submit_rc != 0) return submit_rc;
+
+        const wait_rc = mi_gfx_backend.waitFence(fence);
+        if (wait_rc != 0) return wait_rc;
+    }
+    return 0;
 }
 
 /// Reports whether the scanline mask allocation is ready.
@@ -734,6 +848,10 @@ fn stagingStrideBytesFor(bytes_per_pixel: u32, width: u32) ?u32 {
 /// Validates a bounded physical source used by a frame plan.
 pub fn isValidPlanSource(source: PlanSource) bool {
     if (source.padd == 0 or source.padd % 16 != 0) return false;
+    return isValidPlanSourceGeometry(source);
+}
+
+fn isValidPlanSourceGeometry(source: PlanSource) bool {
     if (source.width == 0 or source.height == 0) return false;
     if (source.width > SCREEN_WIDTH or source.height > SCREEN_HEIGHT) return false;
     if (source.stride_bytes == 0 or source.stride_bytes % 16 != 0) return false;
@@ -745,6 +863,158 @@ pub fn isValidPlanSource(source: PlanSource) bool {
     ) catch return false;
     if (footprint_bytes > @as(u64, sourceCapacityBytes(source.kind))) return false;
     return @as(u64, source.used_bytes) <= footprint_bytes;
+}
+
+fn isValidPlanSourceForFormat(source: PlanSource, format: PlanFormat) bool {
+    if (!isValidPlanSourceGeometry(source)) return false;
+    if (source.padd != 0 and !isValidPlanSource(source)) return false;
+
+    const bytes_per_pixel: u64 = switch (format) {
+        .rgb565 => RGB565_BYTES_PER_PIXEL,
+        .argb8888 => ARGB8888_BYTES_PER_PIXEL,
+    };
+    return @as(u64, source.stride_bytes) >= @as(u64, source.width) * bytes_per_pixel;
+}
+
+fn isValidPlanDestination(dst_x: u32, dst_y: u32, dst_w: u32, dst_h: u32) bool {
+    if (dst_w == 0 or dst_h == 0) return false;
+    if (dst_x > SCREEN_WIDTH or dst_y > SCREEN_HEIGHT) return false;
+    if (dst_w > SCREEN_WIDTH - dst_x or dst_h > SCREEN_HEIGHT - dst_y) return false;
+    return true;
+}
+
+fn isFullPageClear(operation: PlanOperation) bool {
+    return switch (operation) {
+        .primary => |primary| primary.format == .argb8888 and
+            primary.rotation == .none and
+            primary.source.kind == .clear and
+            primary.source.width == 1 and
+            primary.source.height == 1 and
+            primary.source.stride_bytes == CLEAR_SOURCE_STRIDE_BYTES and
+            primary.source.used_bytes == CLEAR_SOURCE_STRIDE_BYTES and
+            primary.dst_x == 0 and
+            primary.dst_y == 0 and
+            primary.dst_w == SCREEN_WIDTH and
+            primary.dst_h == SCREEN_HEIGHT,
+        .blend => false,
+    };
+}
+
+fn isCompleteFullFrame(operation: PlanOperation) bool {
+    return switch (operation) {
+        .primary => |primary| primary.format == .argb8888 and
+            primary.rotation == .none and
+            primary.source.kind == .staging and
+            primary.source.width == SCREEN_WIDTH and
+            primary.source.height == SCREEN_HEIGHT and
+            primary.source.stride_bytes == SCREEN_STRIDE_BYTES and
+            primary.source.used_bytes == STAGING_MAX_BYTES and
+            primary.dst_x == 0 and
+            primary.dst_y == 0 and
+            primary.dst_w == SCREEN_WIDTH and
+            primary.dst_h == SCREEN_HEIGHT,
+        .blend => false,
+    };
+}
+
+fn planOperationSource(operation: PlanOperation) PlanSource {
+    return switch (operation) {
+        .primary => |primary| primary.source,
+        .blend => |blend| blend.source,
+    };
+}
+
+fn hasPhysicalPlanSources(plan: *const FramePlan) bool {
+    var index: u8 = 0;
+    while (index < plan.op_count) : (index += 1) {
+        if (planOperationSource(plan.ops[@as(usize, @intCast(index))]).padd == 0) return false;
+    }
+    return true;
+}
+
+fn flushPlanSource(source: PlanSource) bool {
+    switch (source.kind) {
+        .staging => if (staging) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+        .overlay => if (overlay_layer) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+        .osd => if (osd_layer) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+        .badge => if (badge_layer) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+        .clear => if (clear_source) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+        .scanline => if (scanline_mask) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+        .lcd => if (lcd_mask) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+    }
+}
+
+fn submitPlanOperation(operation: PlanOperation, dst_padd: u64, fence: *u16) i32 {
+    return switch (operation) {
+        .primary => |primary| switch (primary.format) {
+            .rgb565 => mi_gfx_backend.submitRgb565FromAddr(
+                primary.source.padd,
+                dst_padd,
+                primary.source.width,
+                primary.source.height,
+                primary.source.stride_bytes,
+                primary.dst_x,
+                primary.dst_y,
+                primary.dst_w,
+                primary.dst_h,
+                fence,
+            ),
+            .argb8888 => mi_gfx_backend.submitArgb8888PrimaryFromAddr(
+                primary.source.padd,
+                dst_padd,
+                primary.source.width,
+                primary.source.height,
+                primary.source.stride_bytes,
+                primary.dst_x,
+                primary.dst_y,
+                primary.dst_w,
+                primary.dst_h,
+                primary.rotation,
+                fence,
+            ),
+        },
+        .blend => |blend| mi_gfx_backend.submitArgb8888BlendFromAddr(
+            blend.source.padd,
+            dst_padd,
+            blend.source.width,
+            blend.source.height,
+            blend.source.stride_bytes,
+            blend.dst_x,
+            blend.dst_y,
+            blend.dst_w,
+            blend.dst_h,
+            blend.rotation,
+            fence,
+        ),
+    };
 }
 
 /// Validates RGB565 source and destination bounds before a vendor blit.

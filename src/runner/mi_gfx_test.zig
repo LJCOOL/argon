@@ -44,6 +44,117 @@ test "MI_GFX source descriptors reject invalid extents" {
     }));
 }
 
+test "MI_GFX frame plan requires a full-page clear first" {
+    const clear = mi_gfx.PlanSource{
+        .kind = .clear,
+        .padd = 0,
+        .width = 1,
+        .height = 1,
+        .stride_bytes = 16,
+        .used_bytes = 16,
+    };
+    var plan = mi_gfx.FramePlan{};
+    try std.testing.expect(plan.append(.{ .primary = .{
+        .source = clear,
+        .format = .argb8888,
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = 752,
+        .dst_h = 560,
+        .rotation = .none,
+    } }));
+    try std.testing.expect(plan.validate());
+}
+
+test "MI_GFX frame plan rejects a non-clear first operation" {
+    var plan = mi_gfx.FramePlan{};
+    plan.clear_required = true;
+    try std.testing.expect(!plan.validate());
+}
+
+test "MI_GFX frame plan append is bounded at six operations" {
+    const operation: mi_gfx.PlanOperation = .{ .primary = .{
+        .source = .{
+            .kind = .clear,
+            .padd = 0,
+            .width = 1,
+            .height = 1,
+            .stride_bytes = 16,
+            .used_bytes = 16,
+        },
+        .format = .argb8888,
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = 752,
+        .dst_h = 560,
+        .rotation = .none,
+    } };
+    var plan = mi_gfx.FramePlan{};
+    for (0..6) |_| try std.testing.expect(plan.append(operation));
+    try std.testing.expect(!plan.append(operation));
+    try std.testing.expectEqual(@as(u8, 6), plan.op_count);
+}
+
+test "MI_GFX frame plan allows a complete CPU full-page source without clear" {
+    var plan = mi_gfx.FramePlan{ .clear_required = false };
+    try std.testing.expect(plan.append(.{ .primary = .{
+        .source = .{
+            .kind = .staging,
+            .padd = 0,
+            .width = 752,
+            .height = 560,
+            .stride_bytes = 3008,
+            .used_bytes = 1_684_480,
+        },
+        .format = .argb8888,
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = 752,
+        .dst_h = 560,
+        .rotation = .none,
+    } }));
+    try std.testing.expect(plan.validate());
+}
+
+test "MI_GFX frame plan preserves append order" {
+    var plan = mi_gfx.FramePlan{};
+    try std.testing.expect(plan.append(.{ .primary = .{
+        .source = .{
+            .kind = .clear,
+            .padd = 0,
+            .width = 1,
+            .height = 1,
+            .stride_bytes = 16,
+            .used_bytes = 16,
+        },
+        .format = .argb8888,
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = 752,
+        .dst_h = 560,
+        .rotation = .none,
+    } }));
+    try std.testing.expect(plan.append(.{ .blend = .{
+        .source = .{
+            .kind = .overlay,
+            .padd = 0,
+            .width = 752,
+            .height = 560,
+            .stride_bytes = 3008,
+            .used_bytes = 1_684_480,
+        },
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = 752,
+        .dst_h = 560,
+        .rotation = .none,
+    } }));
+
+    try std.testing.expectEqual(mi_gfx.SourceKind.clear, plan.ops[0].primary.source.kind);
+    try std.testing.expectEqual(mi_gfx.SourceKind.overlay, plan.ops[1].blend.source.kind);
+    try std.testing.expect(plan.validate());
+}
+
 test "MI_GFX validates source and destination geometry" {
     try std.testing.expect(mi_gfx.isValidBlit(752, 560, 1504, 0, 0, 752, 560));
     try std.testing.expect(mi_gfx.isValidBlit(622, 560, 1248, 0, 0, 622, 560));
