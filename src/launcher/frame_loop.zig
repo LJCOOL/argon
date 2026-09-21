@@ -375,11 +375,16 @@ pub const FrameLoop = struct {
             }
 
             if (dev_screenshot.claim()) {
-                if (dev_screenshot.capture(ctx.io, target.surface.*, screenshotOrientation(target.lease != null))) |_| {
+                const capture_succeeded = blk: {
+                    dev_screenshot.capture(ctx.io, target.surface.*, screenshotOrientation(target.lease != null)) catch {
+                        log.err("launcher screenshot capture failed");
+                        dev_screenshot.restoreClaim();
+                        break :blk false;
+                    };
+                    break :blk true;
+                };
+                if (capture_succeeded) {
                     dev_screenshot.completeClaim();
-                } else {
-                    log.err("launcher screenshot capture failed");
-                    dev_screenshot.restoreClaim();
                 }
             }
 
@@ -788,6 +793,12 @@ test "launcher development screenshots capture after OSD and before present" {
 
     try std.testing.expect(osd_pos < capture_pos);
     try std.testing.expect(capture_pos < present_pos);
+}
+
+test "launcher development screenshots handle capture errors as error unions" {
+    const source = @embedFile("frame_loop.zig");
+    const capture_call = "dev_screenshot.capture" ++ "(ctx.io, target.surface.*, screenshotOrientation(target.lease != null)) " ++ "catch";
+    try std.testing.expect(std.mem.indexOf(u8, source, capture_call) != null);
 }
 
 test "quiet launcher status iterations do not discover controls" {
