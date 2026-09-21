@@ -3836,38 +3836,32 @@ test "settings XRGB retained snapshots build a centered animated card plan" {
     try std.testing.expectEqual(@as(u32, device.config.screen_height - tile.logical_y - tile.height), lease.plan.ops[2].blend.dst_y);
 }
 
-test "settings MI_GFX plans remain eligible with a pending screenshot" {
-    defer dev_screenshot.complete();
-    dev_screenshot.complete();
-    dev_screenshot.request();
+test "settings MI_GFX eligibility ignores pending screenshots" {
+    const valid_settings_frame = MiGfxFrameInfo{
+        .hardware_available = true,
+        .present_ready = true,
+        .pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
+        .scale_ready = true,
+        .draw_w = device.config.screen_width,
+        .draw_h = device.config.screen_height,
+        .safe_w = device.config.screen_width,
+        .safe_h = device.config.screen_height,
+        .xrgb_source_enabled = true,
+        .clear_source_available = true,
+        .osd_layer_available = true,
+        .screenshot_pending = false,
+        .overlay_active = false,
+        .effect_active = false,
+        .osd_active = true,
+        .osd_cleanup_pending = false,
+        .fast_forward_active = false,
+    };
 
-    const source_pixel: u32 = 0;
-    var lease: mi_gfx.FrameLease = .{};
-    try std.testing.expect(buildSettingsMiGfxFramePlan(
-        &lease,
-        .{
-            .frame = .{
-                .bytes = @ptrCast(&source_pixel),
-                .width = device.config.screen_width,
-                .height = device.config.screen_height,
-                .pitch = device.config.screen_width * 4,
-                .bytes_per_pixel = 4,
-                .format = .xrgb8888,
-            },
-            .back = 0,
-            .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
-            .x_offset = 0,
-            .y_offset = 0,
-            .draw_w = device.config.screen_width,
-            .draw_h = device.config.screen_height,
-            .safe_w = device.config.screen_width,
-            .safe_h = device.config.screen_height,
-        },
-        .{
-            .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
-            .core_source = .{ .kind = .staging, .padd = 0, .width = device.config.screen_width, .height = device.config.screen_height, .stride_bytes = device.config.screen_width * 4, .used_bytes = device.config.screen_width * device.config.screen_height * 4 },
-        },
-    ));
+    try std.testing.expect(miGfxFrameEligible(valid_settings_frame));
+
+    var pending_screenshot = valid_settings_frame;
+    pending_screenshot.screenshot_pending = true;
+    try std.testing.expect(miGfxFrameEligible(pending_screenshot));
 }
 
 test "settings XRGB retained snapshots stage opaque ARGB rows" {
