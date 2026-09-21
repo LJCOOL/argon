@@ -34,6 +34,14 @@ test "MI_GFX source descriptors reject invalid extents" {
         .stride_bytes = 3024,
         .used_bytes = 3024,
     }));
+    try std.testing.expect(!mi_gfx.isValidPlanSource(.{
+        .kind = .osd,
+        .padd = 0x1000,
+        .width = 1,
+        .height = 560,
+        .stride_bytes = 3008,
+        .used_bytes = 16,
+    }));
 }
 
 test "MI_GFX validates source and destination geometry" {

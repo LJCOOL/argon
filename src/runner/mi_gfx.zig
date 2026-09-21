@@ -738,8 +738,13 @@ pub fn isValidPlanSource(source: PlanSource) bool {
     if (source.width > SCREEN_WIDTH or source.height > SCREEN_HEIGHT) return false;
     if (source.stride_bytes == 0 or source.stride_bytes % 16 != 0) return false;
     if (source.used_bytes > sourceCapacityBytes(source.kind)) return false;
-    if (@as(u64, source.used_bytes) > @as(u64, source.height) * source.stride_bytes) return false;
-    return true;
+    const footprint_bytes = std.math.mul(
+        u64,
+        @as(u64, source.height),
+        @as(u64, source.stride_bytes),
+    ) catch return false;
+    if (footprint_bytes > @as(u64, sourceCapacityBytes(source.kind))) return false;
+    return @as(u64, source.used_bytes) <= footprint_bytes;
 }
 
 /// Validates RGB565 source and destination bounds before a vendor blit.
