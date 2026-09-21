@@ -1027,8 +1027,15 @@ pub fn build(b: *std.Build) void {
     const run_mi_gfx_backend_tests = b.addRunArtifact(mi_gfx_backend_tests);
     run_mi_gfx_backend_tests.step.name = "run mi_gfx_backend_tests";
     test_step.dependOn(&run_mi_gfx_backend_tests.step);
+
+    const mi_gfx_backend_impl_tests = b.addTest(.{ .root_module = host_mi_gfx_backend_mod });
+    const run_mi_gfx_backend_impl_tests = b.addRunArtifact(mi_gfx_backend_impl_tests);
+    run_mi_gfx_backend_impl_tests.step.name = "run mi_gfx_backend_impl_tests";
+    test_step.dependOn(&run_mi_gfx_backend_impl_tests.step);
+
     const mi_gfx_backend_tests_step = b.step("mi-gfx-backend-tests", "Run shared MI GFX backend contract tests");
     mi_gfx_backend_tests_step.dependOn(&run_mi_gfx_backend_tests.step);
+    mi_gfx_backend_tests_step.dependOn(&run_mi_gfx_backend_impl_tests.step);
 
     const mi_gfx_tests = b.addTest(.{
         .root_module = b.createModule(.{
