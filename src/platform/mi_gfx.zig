@@ -121,6 +121,14 @@ fn primaryArgb8888Options(rotation: Rotation) GfxOptNearest {
     };
 }
 
+fn primaryArgb8888LegacyOptions(rotation: Rotation) GfxOpt {
+    return .{
+        .clip_rect = .{ .u32Width = SCREEN_WIDTH, .u32Height = SCREEN_HEIGHT },
+        .eSrcDfbBldOp = 1,
+        .eRotate = @intFromEnum(rotation),
+    };
+}
+
 comptime {
     std.debug.assert(@sizeOf(GfxSurface) == 24);
     std.debug.assert(@offsetOf(GfxSurface, "phyAddr") == 0x00);
@@ -481,8 +489,8 @@ pub fn submitArgb8888PrimaryFromAddr(
         .u32Width = dst_w,
         .u32Height = dst_h,
     };
-    var options = primaryArgb8888Options(rotation);
-    return bit_blit(&source, &source_rect, &destination, &destination_rect, @ptrCast(&options), fence);
+    var options = primaryArgb8888LegacyOptions(rotation);
+    return bit_blit(&source, &source_rect, &destination, &destination_rect, &options, fence);
 }
 
 /// Submits an ARGB8888 source with nearest filtering and 180-degree rotation.
@@ -593,6 +601,14 @@ test "documented MI_GFX options retain vendor layouts" {
     const options = GfxOptNearest{};
     try std.testing.expectEqual(@as(i32, 1), options.eMode);
     try std.testing.expectEqual(@as(i32, 2), options.eRotate);
+}
+
+test "primary ARGB8888 submit options use the legacy layout" {
+    const options = primaryArgb8888LegacyOptions(.rotate_180);
+
+    try std.testing.expectEqual(@as(usize, 84), @sizeOf(@TypeOf(options)));
+    try std.testing.expectEqual(@as(i32, 2), options.eRotate);
+    try std.testing.expectEqual(@as(i32, 1), options.eSrcDfbBldOp);
 }
 
 test "primary ARGB8888 options preserve the requested rotation" {
