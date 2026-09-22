@@ -4033,6 +4033,7 @@ pub fn videoRefreshCallback(
         row_lut = fallback_row_lut[0..];
     }
 
+    framebuffer.blit_thread.waitUntilPageAvailable(back);
     if (renderNeonBaseFrame(back, frame, .{
         .x_offset = x_offset,
         .y_offset = y_offset,
@@ -4221,6 +4222,7 @@ pub fn compositeAndSubmitSettingsFrame() void {
         row_lut = fallback_row_lut[0..];
     }
 
+    framebuffer.blit_thread.waitUntilPageAvailable(back);
     if (!renderNeonBaseFrame(back, frame, .{
         .x_offset = x_offset,
         .y_offset = y_offset,

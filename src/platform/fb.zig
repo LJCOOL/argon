@@ -515,6 +515,22 @@ fn testJobCallbackComplete(job_context: *anyopaque) callconv(.c) void {
     state.complete_id.store(state.id, .release);
 }
 
+const PageReusePlanState = struct {
+    started: *std.atomic.Value(bool),
+    release: *std.atomic.Value(bool),
+    observed_byte: *std.atomic.Value(u8),
+    target: *u8,
+};
+
+fn testPageReusePlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
+    _ = dst_padd;
+    const state: *PageReusePlanState = @ptrCast(@alignCast(context));
+    state.started.store(true, .release);
+    while (!state.release.load(.acquire)) std.atomic.spinLoopHint();
+    state.observed_byte.store(state.target.*, .release);
+    return 0;
+}
+
 fn testSubmitFromAddr(
     src_padd: u64,
     dst_padd: u64,
@@ -764,6 +780,71 @@ test "BlitThread preserves in-flight callback state when a later job reuses its 
     try std.testing.expectEqual(@as(u32, 0), second_error_id.load(.acquire));
     try std.testing.expectEqual(@as(u32, 2), second_fence_id.load(.acquire));
     try std.testing.expectEqual(@as(u32, 2), second_complete_id.load(.acquire));
+}
+
+test "BlitThread does not allow an in-flight page to be reused" {
+    const source = [_]u8{1};
+    var target: u8 = 1;
+    var job_started = std.atomic.Value(bool).init(false);
+    var job_release = std.atomic.Value(bool).init(false);
+    var observed_byte = std.atomic.Value(u8).init(0);
+    var waiter_started = std.atomic.Value(bool).init(false);
+    var waiter_done = std.atomic.Value(bool).init(false);
+    var job_state = PageReusePlanState{
+        .started = &job_started,
+        .release = &job_release,
+        .observed_byte = &observed_byte,
+        .target = &target,
+    };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .io = std.testing.io };
+    try std.testing.expect(worker.start(-1, info, std.testing.io));
+    defer worker.stop();
+    defer job_release.store(true, .release);
+
+    worker.submit(1, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testPageReusePlan,
+        .gfx_context = @ptrCast(&job_state),
+    });
+    while (!job_started.load(.acquire)) std.atomic.spinLoopHint();
+
+    var waiter_context = WaitForPageTestContext{
+        .worker = &worker,
+        .page = 1,
+        .target = &target,
+        .started = &waiter_started,
+        .done = &waiter_done,
+    };
+    const waiter = try std.Thread.spawn(.{}, testWaitForPage, .{&waiter_context});
+    while (!waiter_started.load(.acquire)) std.atomic.spinLoopHint();
+    std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+    try std.testing.expect(!waiter_done.load(.acquire));
+
+    job_release.store(true, .release);
+    worker.waitUntilIdle();
+    waiter.join();
+
+    try std.testing.expectEqual(@as(u8, 1), observed_byte.load(.acquire));
+    try std.testing.expectEqual(@as(u8, 2), target);
+}
+
+test "BlitThread releases an inactive pending page without waiting" {
+    const source = [_]u8{1};
+    var worker = BlitThread{ .io = std.testing.io };
+    test_gfx_complete_calls = 0;
+    defer test_gfx_complete_calls = 0;
+
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_on_complete = testGfxComplete,
+    });
+    worker.waitUntilPageAvailable(0);
+
+    try std.testing.expectEqual(@as(u32, 1), test_gfx_complete_calls);
 }
 
 test "BlitThread completes a successful contextual hardware job with timing" {
@@ -1241,7 +1322,7 @@ pub const BlitThread = struct {
                 self.executeJob(job, @intCast(page));
                 self.in_flight_context.store(0, .release);
                 self.in_flight_page.store(-1, .release);
-                self.cond.signal(self.io);
+                self.cond.broadcast(self.io);
             } else {
                 self.mutex.unlock(self.io);
                 if (!keep_running) break;
@@ -1280,7 +1361,7 @@ pub const BlitThread = struct {
             var replaced_job = queued_job;
             invokeComplete(&replaced_job);
         }
-        self.cond.signal(self.io);
+        self.cond.broadcast(self.io);
     }
 
     /// Discards a queued page and releases its source resources.
@@ -1293,7 +1374,7 @@ pub const BlitThread = struct {
         if (page >= 0) {
             var discarded_job = job;
             invokeComplete(&discarded_job);
-            self.cond.signal(self.io);
+            self.cond.broadcast(self.io);
         }
     }
 
@@ -1301,6 +1382,37 @@ pub const BlitThread = struct {
     pub fn waitUntilIdle(self: *BlitThread) void {
         self.mutex.lockUncancelable(self.io);
         while (self.pending_page.load(.acquire) >= 0 or self.in_flight_page.load(.acquire) >= 0) {
+            self.cond.waitUncancelable(self.io, &self.mutex);
+        }
+        self.mutex.unlock(self.io);
+    }
+
+    /// Waits until a page is neither queued nor being processed by the worker.
+    /// An inactive worker cannot make a queued page in-flight, so release that
+    /// exact pending job rather than waiting forever for a signal.
+    pub fn waitUntilPageAvailable(self: *BlitThread, page: u32) void {
+        if (page >= self.jobs.len) return;
+        const page_i: i32 = @intCast(page);
+        if (!self.running.load(.acquire) and
+            self.pending_page.load(.acquire) < 0 and
+            self.in_flight_page.load(.acquire) < 0) return;
+
+        self.mutex.lockUncancelable(self.io);
+        while (true) {
+            const pending_page = self.pending_page.load(.acquire);
+            const in_flight_page = self.in_flight_page.load(.acquire);
+            if (pending_page != page_i and in_flight_page != page_i) break;
+
+            if (!self.running.load(.acquire) and pending_page == page_i and in_flight_page != page_i) {
+                const pending_job = self.jobs[@intCast(page)];
+                _ = self.pending_page.swap(-1, .acq_rel);
+                self.mutex.unlock(self.io);
+
+                var discarded_job = pending_job;
+                invokeComplete(&discarded_job);
+                self.cond.broadcast(self.io);
+                return;
+            }
             self.cond.waitUncancelable(self.io, &self.mutex);
         }
         self.mutex.unlock(self.io);
@@ -1317,7 +1429,7 @@ pub const BlitThread = struct {
         self.mutex.unlock(self.io);
 
         if (thread) |t| {
-            self.cond.signal(self.io);
+            self.cond.broadcast(self.io);
             t.join();
             self.thread = null;
         }
@@ -1334,6 +1446,21 @@ pub const BlitThread = struct {
         self.pan_count = 0;
     }
 };
+
+const WaitForPageTestContext = struct {
+    worker: *BlitThread,
+    page: u32,
+    target: *u8,
+    started: *std.atomic.Value(bool),
+    done: *std.atomic.Value(bool),
+};
+
+fn testWaitForPage(context: *WaitForPageTestContext) void {
+    context.started.store(true, .release);
+    context.worker.waitUntilPageAvailable(context.page);
+    context.target.* = 2;
+    context.done.store(true, .release);
+}
 
 const WaitUntilIdleTestContext = struct {
     worker: *BlitThread,
