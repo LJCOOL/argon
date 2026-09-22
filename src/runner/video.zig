@@ -293,6 +293,10 @@ fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
         bounded_row_lut[row] = @min(input.row_lut[row], input.frame.height - 1);
     }
 
+    if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565) {
+        @memset(destination[0..destination_pixels], 0xff000000);
+    }
+
     switch (input.format) {
         libretro.RETRO_PIXEL_FORMAT_RGB565 => c_neon.scale_neon_rgb565_to_bgra32(
             @ptrCast(@alignCast(input.frame.bytes)),
@@ -2577,6 +2581,8 @@ test "settings and live plans share staged core preparation" {
         .col_lut_rev = &col_lut_rev,
         .row_lut = &row_lut,
     }));
+    try std.testing.expectEqual(@as(u32, 0xff000000), live_staging[0]);
+    try std.testing.expectEqual(@as(u32, 0xff000000), settings_staging[0]);
     try std.testing.expectEqualSlices(u32, live_staging, settings_staging);
     var live_lease: mi_gfx.FrameLease = .{};
     var settings_lease: mi_gfx.FrameLease = .{};
