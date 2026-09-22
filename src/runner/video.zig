@@ -1002,14 +1002,35 @@ fn disableMiGfx() callconv(.c) void {
     argonrun_log.warn("video: MI_GFX present failed; using software fallback");
 }
 
+fn copyMappedPageToTightBuffer(page: u32, destination: []u8) bool {
+    const mapped = framebuffer.mmap_ptr orelse return false;
+    if (destination.len < buf_size or page >= framebuffer.active_pages or page >= NUM_PAGES) return false;
+
+    const row_bytes = std.math.mul(usize, @as(usize, device.config.screen_width), device.config.bytes_per_pixel) catch return false;
+    const line_length = @as(usize, framebuffer.fb_line_length);
+    const page_stride = framebuffer.mmap_page_stride;
+    if (framebuffer.mmap_size == 0 or line_length < row_bytes or page_stride < row_bytes) return false;
+
+    const page_offset = std.math.mul(usize, @as(usize, page), page_stride) catch return false;
+    const page_end = std.math.add(usize, page_offset, page_stride) catch return false;
+    if (page_end > framebuffer.mmap_size) return false;
+
+    var row: usize = 0;
+    while (row < device.config.screen_height) : (row += 1) {
+        const row_offset = std.math.mul(usize, row, line_length) catch return false;
+        const source_offset = std.math.add(usize, page_offset, row_offset) catch return false;
+        const source_end = std.math.add(usize, source_offset, row_bytes) catch return false;
+        const destination_offset = std.math.mul(usize, row, row_bytes) catch return false;
+        const destination_end = std.math.add(usize, destination_offset, row_bytes) catch return false;
+        if (source_end > page_end or source_end > framebuffer.mmap_size or destination_end > destination.len) return false;
+        @memcpy(destination[destination_offset..destination_end], mapped[source_offset..source_end]);
+    }
+    return true;
+}
+
 fn hardwareCaptureSurface(page: u32) ?z2d.Surface {
-    const mapped = framebuffer.mmap_ptr orelse return null;
-    if (page >= video_state.NUM_PAGES) return null;
-    if (framebuffer.mmap_page_stride < buf_size) return null;
-    const page_offset = std.math.mul(usize, @as(usize, page), framebuffer.mmap_page_stride) catch return null;
-    const page_end = std.math.add(usize, page_offset, buf_size) catch return null;
-    if (page_end > framebuffer.mmap_size) return null;
-    const mapped_bytes: []align(@alignOf(z2d.pixel.ARGB)) u8 = @alignCast(mapped[page_offset..page_end]);
+    if (!copyMappedPageToTightBuffer(page, framebuffer.anim_source[0..])) return null;
+    const mapped_bytes: []align(@alignOf(z2d.pixel.ARGB)) u8 = @alignCast(framebuffer.anim_source[0..buf_size]);
     const pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, mapped_bytes);
     return .{ .image_surface_argb = .{
         .buf = pixels,
@@ -1071,33 +1092,7 @@ fn miGfxPresentReady() bool {
 }
 
 fn copyDisplayedMappedPageToAnimSource() bool {
-    const mapped = framebuffer.mmap_ptr orelse return false;
-    const page = framebuffer.db_page;
-    if (page >= framebuffer.active_pages or page >= NUM_PAGES) return false;
-
-    const row_bytes = device.config.screen_width * device.config.bytes_per_pixel;
-    const line_length = @as(usize, framebuffer.fb_line_length);
-    const page_stride = framebuffer.mmap_page_stride;
-    if (line_length < row_bytes or page_stride < row_bytes) return false;
-
-    const page_offset = std.math.mul(usize, @as(usize, page), page_stride) catch return false;
-    const page_end = std.math.add(usize, page_offset, page_stride) catch return false;
-    if (page_end > framebuffer.mmap_size) return false;
-
-    var row: usize = 0;
-    while (row < device.config.screen_height) : (row += 1) {
-        const row_offset = std.math.mul(usize, row, line_length) catch return false;
-        const source_offset = std.math.add(usize, page_offset, row_offset) catch return false;
-        const source_end = std.math.add(usize, source_offset, row_bytes) catch return false;
-        if (source_end > page_end or source_end > framebuffer.mmap_size) return false;
-
-        const destination_offset = row * row_bytes;
-        @memcpy(
-            framebuffer.anim_source[destination_offset..][0..row_bytes],
-            mapped[source_offset..source_end],
-        );
-    }
-    return true;
+    return copyMappedPageToTightBuffer(framebuffer.db_page, framebuffer.anim_source[0..]);
 }
 
 fn miGfxLeaseStillActive() bool {
@@ -1439,28 +1434,51 @@ test "hardware screenshot uses the mapped framebuffer page" {
     const old_mmap_ptr = framebuffer.mmap_ptr;
     const old_mmap_size = framebuffer.mmap_size;
     const old_mmap_page_stride = framebuffer.mmap_page_stride;
+    const old_line_length = framebuffer.fb_line_length;
     defer {
         framebuffer.mmap_ptr = old_mmap_ptr;
         framebuffer.mmap_size = old_mmap_size;
         framebuffer.mmap_page_stride = old_mmap_page_stride;
+        framebuffer.fb_line_length = old_line_length;
     }
 
-    const page_stride = buf_size + 64;
+    const row_bytes = device.config.screen_width * device.config.bytes_per_pixel;
+    const line_length = row_bytes + 8;
+    const page_stride = line_length * device.config.screen_height;
     const mapped = try std.testing.allocator.alloc(u8, page_stride * NUM_PAGES);
     defer std.testing.allocator.free(mapped);
+    @memset(mapped, 0xee);
+    const page_offset = page_stride;
+    const last_row_offset = page_offset + (device.config.screen_height - 1) * line_length;
+    mapped[page_offset + 0] = 0x01;
+    mapped[page_offset + 1] = 0x02;
+    mapped[page_offset + 2] = 0x03;
+    mapped[page_offset + 3] = 0xff;
+    @memset(mapped[page_offset + row_bytes .. page_offset + line_length], 0xdd);
+    mapped[last_row_offset + 0] = 0x04;
+    mapped[last_row_offset + 1] = 0x05;
+    mapped[last_row_offset + 2] = 0x06;
+    mapped[last_row_offset + 3] = 0xff;
     framebuffer.mmap_ptr = mapped.ptr;
     framebuffer.mmap_size = mapped.len;
     framebuffer.mmap_page_stride = page_stride;
+    framebuffer.fb_line_length = @intCast(line_length);
 
     const surface = hardwareCaptureSurface(1) orelse return error.SkipZigTest;
     switch (surface) {
         .image_surface_argb => |image| {
             try std.testing.expectEqual(@as(i32, @intCast(device.config.screen_width)), image.width);
             try std.testing.expectEqual(@as(i32, @intCast(device.config.screen_height)), image.height);
-            try std.testing.expectEqual(
-                @intFromPtr(mapped.ptr) + page_stride,
-                @intFromPtr(image.buf.ptr),
-            );
+            try std.testing.expectEqual(@as(u8, 0x01), image.buf[0].b);
+            try std.testing.expectEqual(@as(u8, 0x02), image.buf[0].g);
+            try std.testing.expectEqual(@as(u8, 0x03), image.buf[0].r);
+            try std.testing.expectEqual(@as(u8, 0xff), image.buf[0].a);
+            const last_row_pixel = (device.config.screen_height - 1) * device.config.screen_width;
+            try std.testing.expectEqual(@as(u8, 0x04), image.buf[last_row_pixel].b);
+            try std.testing.expectEqual(@as(u8, 0x05), image.buf[last_row_pixel].g);
+            try std.testing.expectEqual(@as(u8, 0x06), image.buf[last_row_pixel].r);
+            try std.testing.expectEqual(@as(u8, 0xff), image.buf[last_row_pixel].a);
+            try std.testing.expectEqual(@as(u8, 0x04), framebuffer.anim_source[(device.config.screen_height - 1) * row_bytes]);
         },
         else => return error.SkipZigTest,
     }
@@ -3145,7 +3163,13 @@ fn submitVideoBuffer(back: u32, capture_screenshot: bool) void {
         asm volatile ("dsb sy" ::: .{ .memory = true });
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
         _ = drain_word.*;
-        framebuffer.blit_thread.submit(back, .{ .ptr = &framebuffer.pixel_bufs[back], .len = buf_size });
+        framebuffer.blit_thread.submit(back, .{
+            .ptr = &framebuffer.pixel_bufs[back],
+            .len = buf_size,
+            .copy_row_bytes = device.config.screen_width * device.config.bytes_per_pixel,
+            .copy_row_count = device.config.screen_height,
+            .copy_dst_stride = framebuffer.fb_line_length,
+        });
         framebuffer.db_page = back;
         return;
     }
@@ -3246,6 +3270,7 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
             argonrun_log.info("video: mmap path active — mmap+NEON enabled");
         }
         framebuffer.blit_thread.mmap_ptr = framebuffer.mmap_ptr;
+        framebuffer.blit_thread.mmap_size = framebuffer.mmap_size;
         framebuffer.blit_thread.mmap_page_stride = framebuffer.mmap_page_stride;
     }
 
@@ -4258,11 +4283,11 @@ pub fn saveScreenshot(path: [:0]const u8) void {
         return;
     }
 
-    const base = framebuffer.mmap_ptr orelse {
-        argonrun_log.err("video: saveScreenshot: framebuffer.mmap_ptr is null");
+    if (!copyMappedPageToTightBuffer(framebuffer.db_page, framebuffer.anim_source[0..])) {
+        argonrun_log.err("video: saveScreenshot: mapped framebuffer page unavailable");
         return;
-    };
-    const src = base[@as(usize, framebuffer.db_page) * framebuffer.mmap_page_stride ..][0..buf_size];
+    }
+    const src = framebuffer.anim_source[0..buf_size];
 
     var i: usize = 0;
     while (i < device.config.screen_width * device.config.screen_height) : (i += 1) {

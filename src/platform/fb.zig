@@ -322,6 +322,12 @@ pub const BlitJob = struct {
     ptr: [*]const u8,
     /// Gives bytes to copy.
     len: usize,
+    /// Gives the active source bytes in each explicitly laid-out row.
+    copy_row_bytes: usize = 0,
+    /// Gives the number of explicitly laid-out source rows.
+    copy_row_count: usize = 0,
+    /// Gives the destination stride for explicitly laid-out rows.
+    copy_dst_stride: usize = 0,
     /// Gives the source physical address for a contextual hardware submission.
     gfx_src_padd: u64 = 0,
     /// Optionally executes a complete ordered hardware plan.
@@ -388,6 +394,33 @@ test "BlitJob defaults to the software copy path" {
     try std.testing.expectEqual(@as(u64, 0), job.gfx_dst_padd);
     try std.testing.expect(job.gfx_on_error == null);
     try std.testing.expect(job.gfx_on_complete == null);
+}
+
+test "BlitThread copies explicit software rows without copying destination padding" {
+    const source = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8 };
+    var mapped = [_]u8{0xee} ** 24;
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 2;
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+        .mmap_ptr = &mapped,
+        .mmap_size = mapped.len,
+        .mmap_page_stride = 12,
+    };
+
+    worker.executeJob(.{
+        .ptr = &source,
+        .len = source.len,
+        .copy_row_bytes = 4,
+        .copy_row_count = 2,
+        .copy_dst_stride = 6,
+    }, 1);
+
+    try std.testing.expectEqualSlices(u8, source[0..4], mapped[12..16]);
+    try std.testing.expectEqualSlices(u8, source[4..8], mapped[18..22]);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xee} ** 2), mapped[16..18]);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xee} ** 2), mapped[22..24]);
 }
 
 var test_gfx_submit_calls: u32 = 0;
@@ -1202,6 +1235,9 @@ pub const BlitThread = struct {
     /// Points to the mapped framebuffer memory.
     mmap_ptr: ?[*]u8 = null,
 
+    /// Gives the mapped framebuffer size when known.
+    mmap_size: usize = 0,
+
     /// Gives one mapped page’s byte stride.
     mmap_page_stride: usize = 0,
 
@@ -1360,9 +1396,85 @@ pub const BlitThread = struct {
 
         const mmap_base = self.mmap_ptr.?;
         const stride = self.mmap_page_stride;
-        const dst_slice = mmap_base[page * stride .. page * stride + job.len];
-        const src_slice = job.ptr[0..job.len];
-        @memcpy(dst_slice, src_slice);
+        const explicit_rows = job.copy_row_bytes != 0 or job.copy_row_count != 0 or job.copy_dst_stride != 0;
+        if (explicit_rows) {
+            if (job.copy_row_bytes == 0 or job.copy_row_count == 0 or job.copy_dst_stride < job.copy_row_bytes or
+                self.mmap_size == 0 or job.copy_row_count > @as(usize, self.var_info.yres))
+            {
+                invokeComplete(&job);
+                return;
+            }
+
+            const source_bytes = std.math.mul(usize, job.copy_row_bytes, job.copy_row_count) catch {
+                invokeComplete(&job);
+                return;
+            };
+            if (source_bytes > job.len or job.copy_dst_stride > stride) {
+                invokeComplete(&job);
+                return;
+            }
+
+            const page_offset = std.math.mul(usize, @as(usize, page), stride) catch {
+                invokeComplete(&job);
+                return;
+            };
+            const page_end = std.math.add(usize, page_offset, stride) catch {
+                invokeComplete(&job);
+                return;
+            };
+            if (page_end > self.mmap_size) {
+                invokeComplete(&job);
+                return;
+            }
+
+            const last_row_offset = std.math.mul(usize, job.copy_row_count - 1, job.copy_dst_stride) catch {
+                invokeComplete(&job);
+                return;
+            };
+            const last_row_end = std.math.add(usize, last_row_offset, job.copy_row_bytes) catch {
+                invokeComplete(&job);
+                return;
+            };
+            if (last_row_end > stride) {
+                invokeComplete(&job);
+                return;
+            }
+
+            var row: usize = 0;
+            while (row < job.copy_row_count) : (row += 1) {
+                const source_offset = row * job.copy_row_bytes;
+                const destination_offset = std.math.add(usize, page_offset, row * job.copy_dst_stride) catch {
+                    invokeComplete(&job);
+                    return;
+                };
+                const destination_end = std.math.add(usize, destination_offset, job.copy_row_bytes) catch {
+                    invokeComplete(&job);
+                    return;
+                };
+                if (destination_end > page_end or destination_end > self.mmap_size) {
+                    invokeComplete(&job);
+                    return;
+                }
+                @memcpy(
+                    mmap_base[destination_offset..destination_end],
+                    job.ptr[source_offset..][0..job.copy_row_bytes],
+                );
+            }
+        } else {
+            const page_offset = std.math.mul(usize, @as(usize, page), stride) catch {
+                invokeComplete(&job);
+                return;
+            };
+            const destination_end = std.math.add(usize, page_offset, job.len) catch {
+                invokeComplete(&job);
+                return;
+            };
+            if (job.len > stride or (self.mmap_size != 0 and destination_end > self.mmap_size)) {
+                invokeComplete(&job);
+                return;
+            }
+            @memcpy(mmap_base[page_offset..destination_end], job.ptr[0..job.len]);
+        }
         asm volatile ("dsb sy" ::: .{ .memory = true });
         self.panToPageIndex(page);
         self.pan_ns_total += nowNs() - t0;
