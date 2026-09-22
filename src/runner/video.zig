@@ -268,7 +268,7 @@ fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
         (input.format == libretro.RETRO_PIXEL_FORMAT_XRGB8888 and input.frame.format != .xrgb8888)) return false;
     if (input.frame.width == 0 or input.frame.height == 0 or input.draw_w == 0 or input.draw_h == 0 or
         input.destination_stride < device.config.screen_width or
-        input.draw_w > input.destination_stride or input.draw_h > device.config.screen_height or
+        input.draw_w > device.config.screen_width or input.draw_h > device.config.screen_height or
         input.x_offset > input.destination_stride or input.draw_w > input.destination_stride - input.x_offset or
         input.y_offset > device.config.screen_height or input.draw_h > device.config.screen_height - input.y_offset or
         input.col_lut_rev.len < @as(usize, input.draw_w) or input.row_lut.len < @as(usize, input.draw_h)) return false;
@@ -2592,6 +2592,35 @@ test "NEON core staging converts XRGB8888 with nearest-neighbour geometry" {
         .draw_h = 2,
         .x_offset = 1,
         .y_offset = 1,
+        .col_lut_rev = &col_lut_rev,
+        .row_lut = &row_lut,
+    }));
+}
+
+test "NEON core staging rejects draw widths beyond the framebuffer" {
+    var source: [4]u8 align(@alignOf(u32)) = .{ 0x33, 0x22, 0x11, 0x00 };
+    const frame = SoftwareFrame{
+        .bytes = &source,
+        .width = 1,
+        .height = 1,
+        .pitch = 4,
+        .bytes_per_pixel = 4,
+        .format = .xrgb8888,
+    };
+    var col_lut_rev: [device.config.screen_width + 1]u32 = undefined;
+    @memset(&col_lut_rev, 0);
+    const row_lut = [_]u32{0};
+    const destination_stride = device.config.screen_width + 1;
+    var destination = [_]u32{0xff000000} ** (destination_stride * device.config.screen_height);
+
+    try std.testing.expect(!stageNeonCoreFrame(destination[0..], .{
+        .frame = frame,
+        .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
+        .destination_stride = destination_stride,
+        .draw_w = device.config.screen_width + 1,
+        .draw_h = 1,
+        .x_offset = 0,
+        .y_offset = 0,
         .col_lut_rev = &col_lut_rev,
         .row_lut = &row_lut,
     }));
