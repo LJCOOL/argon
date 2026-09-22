@@ -21,6 +21,7 @@ const video_state = @import("video_state.zig");
 const display_effect = @import("display_effect");
 const scale_mod = @import("scale.zig");
 const transition = @import("transition.zig");
+const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
 
 const framebuffer = &video_state.framebuffer;
 const scale_state = &video_state.scale;
@@ -4634,29 +4635,79 @@ pub fn saveScreenshot(path: [:0]const u8) void {
     argonrun_log.info("video: saveScreenshot: wrote and synced 843520 bytes OK");
 }
 
-test "runner drains the blit worker before shutdown screenshot and preserves CRT animation" {
-    const source = @embedFile("runner.zig");
-    const stop_worker = std.mem.indexOf(u8, source, "video.stopMmaWorker();") orelse return error.TestUnexpectedResult;
-    const save_screenshot = std.mem.indexOf(u8, source, "video.saveScreenshot(params.screenshot_path);") orelse return error.TestUnexpectedResult;
-    const stop_audio = std.mem.indexOfPos(u8, source, stop_worker, "audio.stopGame();") orelse return error.TestUnexpectedResult;
-    const save_state = std.mem.indexOfPos(u8, source, stop_audio, "savestate.saveAndDiscard") orelse return error.TestUnexpectedResult;
-    const unload_game = std.mem.indexOfPos(u8, source, save_state, "fns.retro_unload_game();") orelse return error.TestUnexpectedResult;
-    const deinit_core = std.mem.indexOfPos(u8, source, unload_game, "fns.retro_deinit();") orelse return error.TestUnexpectedResult;
-    const sync = std.mem.indexOfPos(u8, source, deinit_core, "linux.syscall0(.sync);") orelse return error.TestUnexpectedResult;
-    const render_shutdown = std.mem.indexOfPos(u8, source, sync, "video.renderCrtShutdown();") orelse return error.TestUnexpectedResult;
-    const release_mma = std.mem.indexOfPos(u8, source, render_shutdown, "video.releaseMmaBuffers();") orelse return error.TestUnexpectedResult;
-    const shutdown_tail = source[render_shutdown..release_mma];
+test "signal shutdown records video lifecycle and preserves the CRT direct path" {
+    const Event = enum { stop_worker, save_screenshot, core_teardown, render_crt_shutdown, release_buffers };
+    const Spy = struct {
+        var events: [8]Event = undefined;
+        var event_count: usize = 0;
+        var video_refresh_calls: usize = 0;
+        var mi_gfx_plan_calls: usize = 0;
 
-    try std.testing.expect(stop_worker < stop_audio);
-    try std.testing.expect(stop_worker < save_screenshot);
-    try std.testing.expect(save_screenshot < render_shutdown);
-    try std.testing.expect(stop_audio < save_state);
-    try std.testing.expect(save_state < unload_game);
-    try std.testing.expect(unload_game < deinit_core);
-    try std.testing.expect(deinit_core < sync);
-    try std.testing.expect(sync < render_shutdown);
-    try std.testing.expect(render_shutdown < release_mma);
-    try std.testing.expect(std.mem.indexOf(u8, shutdown_tail, "videoRefreshCallback") == null);
-    try std.testing.expect(std.mem.indexOf(u8, shutdown_tail, "tryBuildMiGfxFramePlan") == null);
-    try std.testing.expect(std.mem.indexOf(u8, shutdown_tail, "buildMiGfxFramePlan") == null);
+        pub fn reset() void {
+            event_count = 0;
+            video_refresh_calls = 0;
+            mi_gfx_plan_calls = 0;
+        }
+
+        pub fn record(event: Event) void {
+            events[event_count] = event;
+            event_count += 1;
+        }
+
+        pub fn stopMmaWorker() void {
+            record(.stop_worker);
+        }
+
+        pub fn saveScreenshot(_: [:0]const u8) void {
+            record(.save_screenshot);
+        }
+
+        pub fn renderCrtShutdown() void {
+            record(.render_crt_shutdown);
+        }
+
+        pub fn releaseMmaBuffers() void {
+            record(.release_buffers);
+        }
+
+        pub fn videoRefreshCallback() void {
+            video_refresh_calls += 1;
+        }
+
+        pub fn tryBuildMiGfxFramePlan() void {
+            mi_gfx_plan_calls += 1;
+        }
+    };
+    const Middle = struct {
+        pub fn run(_: *@This()) void {
+            Spy.record(.core_teardown);
+        }
+    };
+
+    Spy.reset();
+    var middle = Middle{};
+    shutdown_lifecycle.runShutdownVideoLifecycle(Spy, false, true, "shutdown.screenshot", &middle);
+
+    try std.testing.expectEqual(@as(usize, 5), Spy.event_count);
+    try std.testing.expectEqualSlices(Event, &[_]Event{
+        .stop_worker,
+        .save_screenshot,
+        .core_teardown,
+        .render_crt_shutdown,
+        .release_buffers,
+    }, Spy.events[0..Spy.event_count]);
+    try std.testing.expectEqual(@as(usize, 0), Spy.video_refresh_calls);
+    try std.testing.expectEqual(@as(usize, 0), Spy.mi_gfx_plan_calls);
+}
+
+test "CRT shutdown keeps direct presentation outside the normal video path" {
+    const source = @embedFile("video.zig");
+    const render_start = std.mem.indexOf(u8, source, "pub fn renderCrtShutdown() void {") orelse return error.TestUnexpectedResult;
+    const render_end = std.mem.indexOfPos(u8, source, render_start, "pub fn saveScreenshot") orelse return error.TestUnexpectedResult;
+    const render_body = source[render_start..render_end];
+
+    try std.testing.expect(std.mem.indexOf(u8, render_body, "presentFrame();") != null);
+    try std.testing.expect(std.mem.indexOf(u8, render_body, "videoRefreshCallback") == null);
+    try std.testing.expect(std.mem.indexOf(u8, render_body, "tryBuildMiGfxFramePlan") == null);
+    try std.testing.expect(std.mem.indexOf(u8, render_body, "buildMiGfxFramePlan") == null);
 }
