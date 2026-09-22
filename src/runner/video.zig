@@ -1070,6 +1070,36 @@ fn miGfxPresentReady() bool {
         miGfxDestinationGeometryCompatible();
 }
 
+fn copyDisplayedMappedPageToAnimSource() bool {
+    const mapped = framebuffer.mmap_ptr orelse return false;
+    const page = framebuffer.db_page;
+    if (page >= framebuffer.active_pages or page >= NUM_PAGES) return false;
+
+    const row_bytes = device.config.screen_width * device.config.bytes_per_pixel;
+    const line_length = @as(usize, framebuffer.fb_line_length);
+    const page_stride = framebuffer.mmap_page_stride;
+    if (line_length < row_bytes or page_stride < row_bytes) return false;
+
+    const page_offset = std.math.mul(usize, @as(usize, page), page_stride) catch return false;
+    const page_end = std.math.add(usize, page_offset, page_stride) catch return false;
+    if (page_end > framebuffer.mmap_size) return false;
+
+    var row: usize = 0;
+    while (row < device.config.screen_height) : (row += 1) {
+        const row_offset = std.math.mul(usize, row, line_length) catch return false;
+        const source_offset = std.math.add(usize, page_offset, row_offset) catch return false;
+        const source_end = std.math.add(usize, source_offset, row_bytes) catch return false;
+        if (source_end > page_end or source_end > framebuffer.mmap_size) return false;
+
+        const destination_offset = row * row_bytes;
+        @memcpy(
+            framebuffer.anim_source[destination_offset..][0..row_bytes],
+            mapped[source_offset..source_end],
+        );
+    }
+    return true;
+}
+
 fn miGfxLeaseStillActive() bool {
     return mi_gfx_active.load(.acquire);
 }
@@ -3317,7 +3347,7 @@ pub fn getBaseDimensions() struct { w: u32, h: u32 } {
 
 /// Stops the framebuffer worker without releasing MI_GFX resources.
 pub fn stopMmaWorker() void {
-    framebuffer.blit_thread.stop();
+    framebuffer.blit_thread.drainAndStop();
     framebuffer.db_enabled = false;
 }
 
@@ -4146,18 +4176,20 @@ pub fn renderCrtShutdown() void {
     if (framebuffer.fb_fd < 0) return;
 
     if (framebuffer.db_enabled) {
-        framebuffer.blit_thread.stop();
+        framebuffer.blit_thread.drainAndStop();
         framebuffer.db_enabled = false;
     }
 
-    @memcpy(&framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
+    if (!copyDisplayedMappedPageToAnimSource()) {
+        @memcpy(&framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
+    }
 
     {
         var i: usize = 0;
         while (i < device.config.screen_width * device.config.screen_height) : (i += 1) {
-            const b: u16 = framebuffer.pixel_bufs[framebuffer.db_page][i * 4 + 0];
-            const g: u16 = framebuffer.pixel_bufs[framebuffer.db_page][i * 4 + 1];
-            const r: u16 = framebuffer.pixel_bufs[framebuffer.db_page][i * 4 + 2];
+            const b: u16 = framebuffer.anim_source[i * 4 + 0];
+            const g: u16 = framebuffer.anim_source[i * 4 + 1];
+            const r: u16 = framebuffer.anim_source[i * 4 + 2];
             const b5: u16 = b >> 3;
             const g6: u16 = g >> 2;
             const r5: u16 = r >> 3;
@@ -4327,6 +4359,151 @@ test "signal shutdown records video lifecycle and preserves the CRT direct path"
     }, Spy.events[0..Spy.event_count]);
     try std.testing.expectEqual(@as(usize, 0), Spy.video_refresh_calls);
     try std.testing.expectEqual(@as(usize, 0), Spy.mi_gfx_plan_calls);
+}
+
+test "shutdown screenshot boundary observes drained worker output" {
+    const Worker = struct {
+        var blit: fb_mod.BlitThread = .{};
+        var first_started = std.atomic.Value(bool).init(false);
+        var first_release = std.atomic.Value(bool).init(false);
+        var queued_submits: u32 = 0;
+        var screenshot_saw_queued_frame: bool = false;
+
+        fn firstPlan(_: *anyopaque, _: u64) callconv(.c) i32 {
+            first_started.store(true, .release);
+            while (!first_release.load(.acquire)) std.atomic.spinLoopHint();
+            return 0;
+        }
+
+        fn queuedPlan(_: *anyopaque, _: u64) callconv(.c) i32 {
+            queued_submits += 1;
+            return 0;
+        }
+
+        pub fn stopMmaWorker() void {
+            first_release.store(true, .release);
+            blit.stop();
+        }
+
+        pub fn saveScreenshot(_: [:0]const u8) void {
+            screenshot_saw_queued_frame = queued_submits == 1;
+        }
+
+        pub fn renderCrtShutdown() void {}
+        pub fn releaseMmaBuffers() void {}
+    };
+    const Middle = struct {
+        pub fn run(_: *@This()) void {}
+    };
+
+    Worker.first_started.store(false, .release);
+    Worker.first_release.store(false, .release);
+    Worker.queued_submits = 0;
+    Worker.screenshot_saw_queued_frame = false;
+    defer {
+        Worker.first_release.store(true, .release);
+        Worker.blit.stop();
+    }
+
+    var info: fb_mod.FbVarScreenInfo = std.mem.zeroes(fb_mod.FbVarScreenInfo);
+    info.yres = 1;
+    try std.testing.expect(Worker.blit.start(-1, info, std.testing.io));
+    Worker.blit.submit(0, .{
+        .ptr = &framebuffer.pixel_bufs[0],
+        .len = 1,
+        .gfx_submit_plan = Worker.firstPlan,
+        .gfx_context = @ptrCast(&Worker.first_started),
+    });
+    while (!Worker.first_started.load(.acquire)) std.atomic.spinLoopHint();
+    Worker.blit.submit(1, .{
+        .ptr = &framebuffer.pixel_bufs[1],
+        .len = 1,
+        .gfx_submit_plan = Worker.queuedPlan,
+        .gfx_context = @ptrCast(&Worker.queued_submits),
+    });
+
+    var middle = Middle{};
+    shutdown_lifecycle.runShutdownVideoLifecycle(Worker, true, false, "shutdown.screenshot", &middle);
+
+    try std.testing.expect(Worker.screenshot_saw_queued_frame);
+}
+
+test "CRT shutdown source prefers the displayed mapped page" {
+    const old_active = mi_gfx_active.load(.acquire);
+    const old_fb_fd = framebuffer.fb_fd;
+    const old_db_enabled = framebuffer.db_enabled;
+    const old_db_page = framebuffer.db_page;
+    const old_active_pages = framebuffer.active_pages;
+    const old_mmap_ptr = framebuffer.mmap_ptr;
+    const old_mmap_size = framebuffer.mmap_size;
+    const old_mmap_page_stride = framebuffer.mmap_page_stride;
+    const old_line_length = framebuffer.fb_line_length;
+    const old_var_info = framebuffer.db_var_info;
+    const old_screenshot_valid = framebuffer.screenshot_buf_valid;
+    const old_now_ns = test_now_ns;
+    const old_now_ns_sequence = test_now_ns_sequence;
+    const old_now_ns_sequence_index = test_now_ns_sequence_index;
+    defer {
+        mi_gfx_active.store(old_active, .release);
+        framebuffer.fb_fd = old_fb_fd;
+        framebuffer.db_enabled = old_db_enabled;
+        framebuffer.db_page = old_db_page;
+        framebuffer.active_pages = old_active_pages;
+        framebuffer.mmap_ptr = old_mmap_ptr;
+        framebuffer.mmap_size = old_mmap_size;
+        framebuffer.mmap_page_stride = old_mmap_page_stride;
+        framebuffer.fb_line_length = old_line_length;
+        framebuffer.db_var_info = old_var_info;
+        framebuffer.screenshot_buf_valid = old_screenshot_valid;
+        test_now_ns = old_now_ns;
+        test_now_ns_sequence = old_now_ns_sequence;
+        test_now_ns_sequence_index = old_now_ns_sequence_index;
+    }
+
+    const row_bytes = device.config.screen_width * device.config.bytes_per_pixel;
+    const line_length = row_bytes + 8;
+    const page_stride = line_length * device.config.screen_height + 32;
+    const mapped = try std.testing.allocator.alloc(u8, page_stride * NUM_PAGES);
+    defer std.testing.allocator.free(mapped);
+    @memset(mapped, 0xa5);
+    @memset(&framebuffer.pixel_bufs[1], 0x11);
+
+    const displayed_page_offset = page_stride;
+    const displayed_first = displayed_page_offset;
+    const displayed_last = displayed_page_offset + (device.config.screen_height - 1) * line_length;
+    mapped[displayed_first + 0] = 0x10;
+    mapped[displayed_first + 1] = 0x20;
+    mapped[displayed_first + 2] = 0x30;
+    mapped[displayed_first + 3] = 0xff;
+    mapped[displayed_last + 0] = 0x40;
+    mapped[displayed_last + 1] = 0x50;
+    mapped[displayed_last + 2] = 0x60;
+    mapped[displayed_last + 3] = 0xff;
+
+    framebuffer.fb_fd = 0;
+    framebuffer.db_enabled = false;
+    framebuffer.db_page = 1;
+    framebuffer.active_pages = NUM_PAGES;
+    framebuffer.mmap_ptr = mapped.ptr;
+    framebuffer.mmap_size = mapped.len;
+    framebuffer.mmap_page_stride = page_stride;
+    framebuffer.fb_line_length = @intCast(line_length);
+    framebuffer.db_var_info.yres = device.config.screen_height;
+    framebuffer.db_var_info.yres_virtual = device.config.screen_height;
+    mi_gfx_active.store(false, .release);
+    test_now_ns_sequence = &[_]u64{ 0, 300_000_000, 300_000_000, 500_000_000 };
+    test_now_ns_sequence_index = 0;
+
+    renderCrtShutdown();
+
+    try std.testing.expectEqualSlices(u8, mapped[displayed_first..][0..row_bytes], framebuffer.anim_source[0..row_bytes]);
+    try std.testing.expectEqualSlices(
+        u8,
+        mapped[displayed_last..][0..row_bytes],
+        framebuffer.anim_source[(device.config.screen_height - 1) * row_bytes ..][0..row_bytes],
+    );
+    try std.testing.expectEqual(@as(u8, 0x02), framebuffer.screenshot_buf[0]);
+    try std.testing.expectEqual(@as(u8, 0x31), framebuffer.screenshot_buf[1]);
 }
 
 test "CRT shutdown keeps direct presentation outside the normal video path" {

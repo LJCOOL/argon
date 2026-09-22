@@ -847,6 +847,71 @@ test "BlitThread releases an inactive pending page without waiting" {
     try std.testing.expectEqual(@as(u32, 1), test_gfx_complete_calls);
 }
 
+test "BlitThread stop drains a queued job before returning" {
+    const source = [_]u8{1};
+    var first_started = std.atomic.Value(bool).init(false);
+    var first_release = std.atomic.Value(bool).init(false);
+    var target: u8 = 0;
+    var observed = std.atomic.Value(u8).init(0);
+    var first_state = PageReusePlanState{
+        .started = &first_started,
+        .release = &first_release,
+        .observed_byte = &observed,
+        .target = &target,
+    };
+    var queued_state: TestCallbackState = .{};
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .io = std.testing.io };
+    try std.testing.expect(worker.start(-1, info, std.testing.io));
+    defer first_release.store(true, .release);
+
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testPageReusePlan,
+        .gfx_context = @ptrCast(&first_state),
+    });
+    while (!first_started.load(.acquire)) std.atomic.spinLoopHint();
+
+    worker.submit(1, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testPlanSubmit,
+        .gfx_context = @ptrCast(&queued_state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+    first_release.store(true, .release);
+    worker.stop();
+
+    try std.testing.expectEqual(@as(u32, 1), queued_state.submits);
+    try std.testing.expectEqual(@as(u32, 0), queued_state.errors);
+    try std.testing.expectEqual(@as(u32, 1), queued_state.completions);
+}
+
+test "BlitThread drainAndStop cleans up an inactive pending job" {
+    const source = [_]u8{1};
+    var completed: u32 = 0;
+    const complete = struct {
+        fn call(context: *anyopaque) callconv(.c) void {
+            const count: *u32 = @ptrCast(@alignCast(context));
+            count.* += 1;
+        }
+    }.call;
+    var worker = BlitThread{ .io = std.testing.io };
+
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_context = @ptrCast(&completed),
+        .gfx_on_complete_ctx = complete,
+    });
+    worker.drainAndStop();
+
+    try std.testing.expectEqual(@as(u32, 1), completed);
+}
+
 test "BlitThread completes a successful contextual hardware job with timing" {
     const source = [_]u8{ 1, 2, 3, 4 };
     var mapped = [_]u8{0xaa} ** source.len;
@@ -1421,6 +1486,8 @@ pub const BlitThread = struct {
     /// Stops worker and waits for completion.
     pub fn stop(self: *BlitThread) void {
         if (self.thread == null and self.pending_page.load(.acquire) < 0) return;
+        if (self.thread != null) self.waitUntilIdle();
+
         self.mutex.lockUncancelable(self.io);
         const pending_page = self.pending_page.swap(-1, .acq_rel);
         const pending_job = if (pending_page >= 0) self.jobs[@intCast(pending_page)] else undefined;
@@ -1438,6 +1505,13 @@ pub const BlitThread = struct {
             var stopped_job = pending_job;
             invokeComplete(&stopped_job);
         }
+    }
+
+    /// Drains active work before stopping, while preserving cleanup for an
+    /// inactive worker that cannot execute a queued job.
+    pub fn drainAndStop(self: *BlitThread) void {
+        if (self.thread != null) self.waitUntilIdle();
+        self.stop();
     }
 
     /// Clears accumulated pan timing counters.
