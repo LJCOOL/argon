@@ -312,6 +312,10 @@ pub const GfxErrorFn = *const fn () callconv(.c) void;
 /// Releases resources owned by a completed or discarded hardware job.
 pub const GfxCompleteFn = *const fn () callconv(.c) void;
 
+/// Receives a worker-owned copy of a hardware job at an event boundary.
+/// The pointer is valid only for the duration of the callback.
+pub const GfxJobFn = *const fn (job: *anyopaque) callconv(.c) void;
+
 /// Describes one software or hardware frame submission.
 pub const BlitJob = struct {
     /// Points to caller-owned source bytes.
@@ -334,12 +338,22 @@ pub const BlitJob = struct {
     gfx_context: ?*anyopaque = null,
     /// Reports a contextual hardware failure.
     gfx_on_error_ctx: ?GfxContextFn = null,
+    /// Reports a hardware failure with this submitted job's callback state.
+    gfx_on_error_job: ?GfxJobFn = null,
     /// Reports successful completion of a complete plan after its final fence.
     gfx_on_fence_ctx: ?GfxContextFn = null,
     /// Supplies the context passed to the post-fence callback.
     gfx_on_fence_context: ?*anyopaque = null,
+    /// Reports the final fence with this submitted job's callback state.
+    gfx_on_fence_job: ?GfxJobFn = null,
     /// Releases contextual hardware resources after completion or discard.
     gfx_on_complete_ctx: ?GfxContextFn = null,
+    /// Releases callback-owned state after completion or discard.
+    gfx_on_complete_job: ?GfxJobFn = null,
+    /// Identifies the framebuffer page associated with this job's callbacks.
+    gfx_callback_page: u32 = 0,
+    /// Tracks a screenshot claim owned by this job's callbacks.
+    gfx_callback_capture_screenshot: bool = false,
     /// Receives worker and hardware timing points.
     timing: ?*BlitTiming = null,
     /// Optionally submits the frame through a hardware blitter.
@@ -448,6 +462,57 @@ fn testGfxSubmitFailure(
 
 fn testGfxError() callconv(.c) void {
     test_gfx_error_calls += 1;
+}
+
+var test_gfx_job_page: u32 = 0;
+
+fn testGfxJobError(job_context: *anyopaque) callconv(.c) void {
+    const job: *BlitJob = @ptrCast(@alignCast(job_context));
+    test_gfx_job_page = job.gfx_callback_page;
+}
+
+const JobCallbackRaceState = struct {
+    id: u32,
+    started: ?*std.atomic.Value(bool) = null,
+    release: ?*std.atomic.Value(bool) = null,
+    fail: bool = false,
+    error_id: *std.atomic.Value(u32),
+    error_capture: *std.atomic.Value(bool),
+    fence_id: *std.atomic.Value(u32),
+    complete_id: *std.atomic.Value(u32),
+};
+
+fn jobCallbackRaceState(job: *BlitJob) *JobCallbackRaceState {
+    return @ptrCast(@alignCast(job.gfx_context.?));
+}
+
+fn testJobCallbackPlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
+    _ = dst_padd;
+    const state: *JobCallbackRaceState = @ptrCast(@alignCast(context));
+    if (state.started) |started| {
+        started.store(true, .release);
+        while (!state.release.?.load(.acquire)) std.atomic.spinLoopHint();
+    }
+    return if (state.fail) -1 else 0;
+}
+
+fn testJobCallbackError(job_context: *anyopaque) callconv(.c) void {
+    const job: *BlitJob = @ptrCast(@alignCast(job_context));
+    const state = jobCallbackRaceState(job);
+    state.error_id.store(state.id, .release);
+    state.error_capture.store(job.gfx_callback_capture_screenshot, .release);
+}
+
+fn testJobCallbackFence(job_context: *anyopaque) callconv(.c) void {
+    const job: *BlitJob = @ptrCast(@alignCast(job_context));
+    const state = jobCallbackRaceState(job);
+    state.fence_id.store(state.id, .release);
+}
+
+fn testJobCallbackComplete(job_context: *anyopaque) callconv(.c) void {
+    const job: *BlitJob = @ptrCast(@alignCast(job_context));
+    const state = jobCallbackRaceState(job);
+    state.complete_id.store(state.id, .release);
 }
 
 fn testSubmitFromAddr(
@@ -611,6 +676,94 @@ test "BlitThread does not pan an unrendered fallback after hardware failure" {
     try std.testing.expectEqual(@as(u32, 1), test_gfx_complete_calls);
     try std.testing.expectEqual(@as(u32, 0), worker.pan_count);
     try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
+}
+
+test "BlitThread job failure callback receives the executing page" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .fd = -1, .var_info = info };
+    test_gfx_job_page = 99;
+    defer test_gfx_job_page = 0;
+
+    worker.executeJob(.{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_to_addr = testGfxSubmitFailure,
+        .gfx_on_error_job = testGfxJobError,
+        .gfx_callback_page = 1,
+    }, 2);
+
+    try std.testing.expectEqual(@as(u32, 2), test_gfx_job_page);
+}
+
+test "BlitThread preserves in-flight callback state when a later job reuses its slot" {
+    const source = [_]u8{1};
+    var first_started = std.atomic.Value(bool).init(false);
+    var first_release = std.atomic.Value(bool).init(false);
+    var first_error_id = std.atomic.Value(u32).init(0);
+    var first_error_capture = std.atomic.Value(bool).init(false);
+    var first_fence_id = std.atomic.Value(u32).init(0);
+    var first_complete_id = std.atomic.Value(u32).init(0);
+    var second_error_id = std.atomic.Value(u32).init(0);
+    var second_error_capture = std.atomic.Value(bool).init(false);
+    var second_fence_id = std.atomic.Value(u32).init(0);
+    var second_complete_id = std.atomic.Value(u32).init(0);
+    var first_state = JobCallbackRaceState{
+        .id = 1,
+        .started = &first_started,
+        .release = &first_release,
+        .fail = true,
+        .error_id = &first_error_id,
+        .error_capture = &first_error_capture,
+        .fence_id = &first_fence_id,
+        .complete_id = &first_complete_id,
+    };
+    var second_state = JobCallbackRaceState{
+        .id = 2,
+        .error_id = &second_error_id,
+        .error_capture = &second_error_capture,
+        .fence_id = &second_fence_id,
+        .complete_id = &second_complete_id,
+    };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .io = std.testing.io };
+    try std.testing.expect(worker.start(-1, info, std.testing.io));
+    defer worker.stop();
+    defer first_release.store(true, .release);
+
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testJobCallbackPlan,
+        .gfx_context = @ptrCast(&first_state),
+        .gfx_on_error_job = testJobCallbackError,
+        .gfx_on_complete_job = testJobCallbackComplete,
+        .gfx_callback_capture_screenshot = true,
+    });
+
+    while (!first_started.load(.acquire)) std.atomic.spinLoopHint();
+
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testJobCallbackPlan,
+        .gfx_context = @ptrCast(&second_state),
+        .gfx_on_error_job = testJobCallbackError,
+        .gfx_on_fence_job = testJobCallbackFence,
+        .gfx_on_complete_job = testJobCallbackComplete,
+    });
+    first_release.store(true, .release);
+    worker.waitUntilIdle();
+
+    try std.testing.expectEqual(@as(u32, 1), first_error_id.load(.acquire));
+    try std.testing.expect(first_error_capture.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 0), first_fence_id.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), first_complete_id.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 0), second_error_id.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 2), second_fence_id.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 2), second_complete_id.load(.acquire));
 }
 
 test "BlitThread completes a successful contextual hardware job with timing" {
@@ -927,27 +1080,41 @@ pub const BlitThread = struct {
         _ = linux.ioctl(self.fd, FBIOPAN_DISPLAY, @intFromPtr(&self.var_info));
     }
 
-    fn invokeError(job: BlitJob) void {
+    fn invokeError(job: *BlitJob) void {
         if (job.gfx_on_error) |on_error| on_error();
         if (job.gfx_on_error_ctx) |on_error| {
             if (job.gfx_context) |context| on_error(context);
         }
+        if (job.gfx_on_error_job) |on_error| on_error(@ptrCast(job));
     }
 
-    fn invokeComplete(job: BlitJob) void {
+    fn invokeFence(job: *BlitJob) void {
+        if (job.gfx_on_fence_ctx) |on_fence| {
+            if (job.gfx_on_fence_context) |context| on_fence(context);
+        }
+        if (job.gfx_on_fence_job) |on_fence| on_fence(@ptrCast(job));
+    }
+
+    fn invokeComplete(job: *BlitJob) void {
         if (job.gfx_on_complete) |on_complete| on_complete();
         if (job.gfx_on_complete_ctx) |on_complete| {
             if (job.gfx_context) |context| on_complete(context);
         }
+        if (job.gfx_on_complete_job) |on_complete| on_complete(@ptrCast(job));
     }
 
-    fn executeJob(self: *BlitThread, job: BlitJob, page: u32) void {
+    fn executeJob(self: *BlitThread, initial_job: BlitJob, page: u32) void {
+        // Keep callback state in this worker-owned copy for the complete
+        // synchronous submit/error/fence/complete sequence. Job callbacks must
+        // not retain the pointer beyond their invocation.
+        var job = initial_job;
+        job.gfx_callback_page = page;
         const t0 = nowNs();
 
         if (job.gfx_submit_plan) |submit_plan| {
             if (job.gfx_context == null) {
-                invokeError(job);
-                invokeComplete(job);
+                invokeError(&job);
+                invokeComplete(&job);
                 return;
             }
 
@@ -958,25 +1125,23 @@ pub const BlitThread = struct {
                 timing.fence_done_ns = nowNs();
             }
             if (submit_rc != 0) {
-                invokeError(job);
-                invokeComplete(job);
+                invokeError(&job);
+                invokeComplete(&job);
                 return;
             }
-            if (job.gfx_on_fence_ctx) |on_fence| {
-                if (job.gfx_on_fence_context) |context| on_fence(context);
-            }
+            invokeFence(&job);
             self.panToPageIndex(page);
             self.pan_ns_total += nowNs() - t0;
             self.pan_count += 1;
             if (job.timing) |timing| timing.pan_done_ns = nowNs();
-            invokeComplete(job);
+            invokeComplete(&job);
             return;
         }
 
         if (job.gfx_submit_from_addr) |gfx_submit| {
             if (job.gfx_context == null) {
-                invokeError(job);
-                invokeComplete(job);
+                invokeError(&job);
+                invokeComplete(&job);
                 return;
             }
 
@@ -998,16 +1163,16 @@ pub const BlitThread = struct {
             );
             if (job.timing) |timing| timing.gfx_submit_done_ns = nowNs();
             if (submit_rc != 0) {
-                invokeError(job);
-                invokeComplete(job);
+                invokeError(&job);
+                invokeComplete(&job);
                 return;
             }
 
             const wait_rc = if (job.gfx_wait) |gfx_wait| gfx_wait(fence) else -1;
             if (job.timing) |timing| timing.fence_done_ns = nowNs();
             if (wait_rc != 0) {
-                invokeError(job);
-                invokeComplete(job);
+                invokeError(&job);
+                invokeComplete(&job);
                 return;
             }
 
@@ -1015,7 +1180,7 @@ pub const BlitThread = struct {
             self.pan_ns_total += nowNs() - t0;
             self.pan_count += 1;
             if (job.timing) |timing| timing.pan_done_ns = nowNs();
-            invokeComplete(job);
+            invokeComplete(&job);
             return;
         }
 
@@ -1034,16 +1199,16 @@ pub const BlitThread = struct {
                 self.panToPageIndex(page);
                 self.pan_ns_total += nowNs() - t0;
                 self.pan_count += 1;
-                invokeComplete(job);
+                invokeComplete(&job);
                 return;
             }
-            invokeError(job);
-            invokeComplete(job);
+            invokeError(&job);
+            invokeComplete(&job);
             return;
         }
 
         if (self.mmap_ptr == null) {
-            invokeComplete(job);
+            invokeComplete(&job);
             return;
         }
 
@@ -1056,7 +1221,7 @@ pub const BlitThread = struct {
         self.panToPageIndex(page);
         self.pan_ns_total += nowNs() - t0;
         self.pan_count += 1;
-        invokeComplete(job);
+        invokeComplete(&job);
     }
 
     fn loop(self: *BlitThread) void {
@@ -1111,7 +1276,10 @@ pub const BlitThread = struct {
         self.pending_page.store(@intCast(page), .release);
         self.mutex.unlock(self.io);
 
-        if (old_job) |queued_job| invokeComplete(queued_job);
+        if (old_job) |queued_job| {
+            var replaced_job = queued_job;
+            invokeComplete(&replaced_job);
+        }
         self.cond.signal(self.io);
     }
 
@@ -1123,7 +1291,8 @@ pub const BlitThread = struct {
         self.mutex.unlock(self.io);
 
         if (page >= 0) {
-            invokeComplete(job);
+            var discarded_job = job;
+            invokeComplete(&discarded_job);
             self.cond.signal(self.io);
         }
     }
@@ -1153,7 +1322,10 @@ pub const BlitThread = struct {
             self.thread = null;
         }
 
-        if (pending_page >= 0) invokeComplete(pending_job);
+        if (pending_page >= 0) {
+            var stopped_job = pending_job;
+            invokeComplete(&stopped_job);
+        }
     }
 
     /// Clears accumulated pan timing counters.

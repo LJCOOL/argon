@@ -1171,13 +1171,6 @@ fn disableMiGfx() callconv(.c) void {
     argonrun_log.warn("video: MI_GFX present failed; using software fallback");
 }
 
-const MiGfxFenceContext = struct {
-    page: u32 = 0,
-    capture_screenshot: bool = false,
-};
-
-var mi_gfx_fence_context: MiGfxFenceContext = .{};
-
 fn hardwareCaptureSurface(page: u32) ?z2d.Surface {
     const mapped = framebuffer.mmap_ptr orelse return null;
     if (page >= video_state.NUM_PAGES) return null;
@@ -1195,23 +1188,24 @@ fn hardwareCaptureSurface(page: u32) ?z2d.Surface {
 }
 
 fn capturePendingMiGfxFrame(context: *anyopaque) callconv(.c) void {
-    const fence_context: *MiGfxFenceContext = @ptrCast(@alignCast(context));
-    if (!fence_context.capture_screenshot) return;
+    const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
+    if (!job.gfx_callback_capture_screenshot) return;
+    const page = job.gfx_callback_page;
 
-    if (hardwareCaptureSurface(fence_context.page)) |surface| {
+    if (hardwareCaptureSurface(page)) |surface| {
         dev_screenshot.capture(framebuffer.g_io, surface, .framebuffer_rotated_180) catch {
             argonrun_log.err("video: development screenshot capture failed");
-            restoreMiGfxScreenshotClaim(fence_context);
+            restoreMiGfxScreenshotClaim(job);
             return;
         };
     } else {
         argonrun_log.err("video: development screenshot capture failed; mapped page unavailable");
         dev_screenshot.completeClaim();
-        fence_context.capture_screenshot = false;
+        job.gfx_callback_capture_screenshot = false;
         return;
     }
     dev_screenshot.completeClaim();
-    fence_context.capture_screenshot = false;
+    job.gfx_callback_capture_screenshot = false;
 }
 
 fn miGfxPageAddress(page: u32) u64 {
@@ -1253,19 +1247,20 @@ fn claimMiGfxScreenshotAtPlanBoundary() bool {
     return dev_screenshot.claim();
 }
 
-fn restoreMiGfxScreenshotClaim(context: *MiGfxFenceContext) void {
-    if (!context.capture_screenshot) return;
+fn restoreMiGfxScreenshotClaim(job: *fb_mod.BlitJob) void {
+    if (!job.gfx_callback_capture_screenshot) return;
     dev_screenshot.restoreClaim();
-    context.capture_screenshot = false;
+    job.gfx_callback_capture_screenshot = false;
 }
 
-fn handleMiGfxPresentFailure() callconv(.c) void {
-    const page = mi_gfx_fence_context.page;
-    const capture_screenshot = mi_gfx_fence_context.capture_screenshot;
+fn handleMiGfxPresentFailure(context: *anyopaque) callconv(.c) void {
+    const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
+    const page = job.gfx_callback_page;
+    const capture_screenshot = job.gfx_callback_capture_screenshot;
     disableMiGfx();
     presentSoftwareBuffer(page);
     if (capture_screenshot) {
-        restoreMiGfxScreenshotClaim(&mi_gfx_fence_context);
+        restoreMiGfxScreenshotClaim(job);
         capturePendingSoftwareFrame(page);
     }
 }
@@ -1340,9 +1335,12 @@ fn prepareMiGfxEffectSource(input: MiGfxFrameInput) ?mi_gfx.PlanSource {
 }
 
 fn releaseMiGfxFramePlan(context: *anyopaque) callconv(.c) void {
-    restoreMiGfxScreenshotClaim(&mi_gfx_fence_context);
-    mi_gfx_fence_context = .{};
     mi_gfx.releaseFrameLease(context);
+}
+
+fn releaseMiGfxFramePlanJob(context: *anyopaque) callconv(.c) void {
+    const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
+    restoreMiGfxScreenshotClaim(job);
 }
 
 fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
@@ -1480,20 +1478,18 @@ fn tryBuildSettingsMiGfxFramePlan(back: u32) ?*mi_gfx.FrameLease {
 
 fn queueMiGfxFramePlan(lease: *mi_gfx.FrameLease, back: u32, screenshot_pending: bool) void {
     const capture_screenshot = screenshot_pending and claimMiGfxScreenshotAtPlanBoundary();
-    mi_gfx_fence_context = .{
-        .page = back,
-        .capture_screenshot = capture_screenshot,
-    };
     framebuffer.blit_thread.submit(back, .{
         .ptr = &framebuffer.pixel_bufs[back],
         .len = buf_size,
         .gfx_submit_plan = mi_gfx.submitFramePlan,
         .gfx_dst_padd = miGfxPageAddress(back),
         .gfx_context = @ptrCast(lease),
-        .gfx_on_error = handleMiGfxPresentFailure,
+        .gfx_on_error_job = handleMiGfxPresentFailure,
         .gfx_on_complete_ctx = releaseMiGfxFramePlan,
-        .gfx_on_fence_ctx = if (capture_screenshot) capturePendingMiGfxFrame else null,
-        .gfx_on_fence_context = if (capture_screenshot) @ptrCast(&mi_gfx_fence_context) else null,
+        .gfx_on_complete_job = releaseMiGfxFramePlanJob,
+        .gfx_on_fence_job = if (capture_screenshot) capturePendingMiGfxFrame else null,
+        .gfx_callback_page = back,
+        .gfx_callback_capture_screenshot = capture_screenshot,
     });
 }
 
@@ -1567,8 +1563,13 @@ test "MI_GFX hardware screenshot completes when the mapped page is unavailable" 
     dev_screenshot.request();
     try std.testing.expect(claimMiGfxScreenshotAtPlanBoundary());
 
-    var context = MiGfxFenceContext{ .page = 0, .capture_screenshot = true };
-    capturePendingMiGfxFrame(@ptrCast(&context));
+    var job = fb_mod.BlitJob{
+        .ptr = &framebuffer.pixel_bufs[0],
+        .len = buf_size,
+        .gfx_callback_page = 0,
+        .gfx_callback_capture_screenshot = true,
+    };
+    capturePendingMiGfxFrame(@ptrCast(&job));
 
     try std.testing.expect(!dev_screenshot.pending());
 }
@@ -2973,11 +2974,15 @@ test "MI_GFX job replacement restores its screenshot claim" {
     dev_screenshot.request();
     try std.testing.expect(claimMiGfxScreenshotAtPlanBoundary());
 
-    var context = MiGfxFenceContext{ .capture_screenshot = true };
-    restoreMiGfxScreenshotClaim(&context);
+    var job = fb_mod.BlitJob{
+        .ptr = &framebuffer.pixel_bufs[0],
+        .len = buf_size,
+        .gfx_callback_capture_screenshot = true,
+    };
+    restoreMiGfxScreenshotClaim(&job);
 
     try std.testing.expect(dev_screenshot.pending());
-    try std.testing.expect(!context.capture_screenshot);
+    try std.testing.expect(!job.gfx_callback_capture_screenshot);
 }
 
 test "MI_GFX lease boundary rejects a presenter disabled while waiting" {
@@ -3029,9 +3034,13 @@ test "failed MI_GFX submission presents the prepared NEON fallback" {
     framebuffer.db_var_info.yres_virtual = device.config.screen_height;
     framebuffer.db_page = 1;
     mi_gfx_active.store(true, .release);
-    mi_gfx_fence_context = .{ .page = 1 };
+    var failed_job = fb_mod.BlitJob{
+        .ptr = &framebuffer.pixel_bufs[1],
+        .len = buf_size,
+        .gfx_callback_page = 1,
+    };
 
-    handleMiGfxPresentFailure();
+    handleMiGfxPresentFailure(@ptrCast(&failed_job));
 
     try std.testing.expect(!mi_gfx_active.load(.acquire));
     try std.testing.expectEqual(@as(u32, 0), framebuffer.db_page);
