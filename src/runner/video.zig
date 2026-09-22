@@ -3621,7 +3621,7 @@ pub fn computeIntegerRect(src_w: u32, src_h: u32) struct { draw_w: u32, draw_h: 
     return scale_mod.computeIntegerRect(src_w, src_h);
 }
 
-/// Updates scaling geometry and invalidates hardware pages.
+/// Updates scaling geometry and lookup tables.
 pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, geo: libretro.c.retro_game_geometry) void {
     scale_mod.setScaleParams(scale_mode, aspect_override, geo);
 }
