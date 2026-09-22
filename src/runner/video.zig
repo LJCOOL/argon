@@ -4634,9 +4634,10 @@ pub fn saveScreenshot(path: [:0]const u8) void {
     argonrun_log.info("video: saveScreenshot: wrote and synced 843520 bytes OK");
 }
 
-test "runner drains the blit worker before shutdown and releases MI_GFX after CRT animation" {
+test "runner drains the blit worker before shutdown screenshot and preserves CRT animation" {
     const source = @embedFile("runner.zig");
     const stop_worker = std.mem.indexOf(u8, source, "video.stopMmaWorker();") orelse return error.TestUnexpectedResult;
+    const save_screenshot = std.mem.indexOf(u8, source, "video.saveScreenshot(params.screenshot_path);") orelse return error.TestUnexpectedResult;
     const stop_audio = std.mem.indexOfPos(u8, source, stop_worker, "audio.stopGame();") orelse return error.TestUnexpectedResult;
     const save_state = std.mem.indexOfPos(u8, source, stop_audio, "savestate.saveAndDiscard") orelse return error.TestUnexpectedResult;
     const unload_game = std.mem.indexOfPos(u8, source, save_state, "fns.retro_unload_game();") orelse return error.TestUnexpectedResult;
@@ -4644,12 +4645,18 @@ test "runner drains the blit worker before shutdown and releases MI_GFX after CR
     const sync = std.mem.indexOfPos(u8, source, deinit_core, "linux.syscall0(.sync);") orelse return error.TestUnexpectedResult;
     const render_shutdown = std.mem.indexOfPos(u8, source, sync, "video.renderCrtShutdown();") orelse return error.TestUnexpectedResult;
     const release_mma = std.mem.indexOfPos(u8, source, render_shutdown, "video.releaseMmaBuffers();") orelse return error.TestUnexpectedResult;
+    const shutdown_tail = source[render_shutdown..release_mma];
 
     try std.testing.expect(stop_worker < stop_audio);
+    try std.testing.expect(stop_worker < save_screenshot);
+    try std.testing.expect(save_screenshot < render_shutdown);
     try std.testing.expect(stop_audio < save_state);
     try std.testing.expect(save_state < unload_game);
     try std.testing.expect(unload_game < deinit_core);
     try std.testing.expect(deinit_core < sync);
     try std.testing.expect(sync < render_shutdown);
     try std.testing.expect(render_shutdown < release_mma);
+    try std.testing.expect(std.mem.indexOf(u8, shutdown_tail, "videoRefreshCallback") == null);
+    try std.testing.expect(std.mem.indexOf(u8, shutdown_tail, "tryBuildMiGfxFramePlan") == null);
+    try std.testing.expect(std.mem.indexOf(u8, shutdown_tail, "buildMiGfxFramePlan") == null);
 }

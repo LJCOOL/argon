@@ -989,12 +989,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         if (!tmpfs.writeShutdownRequested(false)) argonrun_log.err("runner: failed to publish shutdown request");
     }
 
+    video.stopMmaWorker();
+
     if (should_exit or signal_mod.isShutdownRequested()) {
         argonrun_log.info("runner: saving per-game screenshot");
         video.saveScreenshot(params.screenshot_path);
     }
-
-    video.stopMmaWorker();
 
     argonrun_log.info("runner: shutdown: stopping audio");
     audio.stopGame();
