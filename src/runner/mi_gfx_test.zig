@@ -3,11 +3,228 @@
 const std = @import("std");
 const mi_gfx = @import("mi_gfx.zig");
 
+const DeinitMmaTestState = struct {
+    started: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    finished: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+};
+
+fn deinitMmaFromThread(state: *DeinitMmaTestState) void {
+    state.started.store(true, .release);
+    mi_gfx.deinitMma();
+    state.finished.store(true, .release);
+}
+
 test "MI_GFX staging stride is aligned and padded" {
     try std.testing.expectEqual(@as(?u32, 1248), mi_gfx.stagingStrideBytes(622));
     try std.testing.expectEqual(@as(?u32, 1504), mi_gfx.stagingStrideBytes(746));
     try std.testing.expectEqual(@as(?u32, 1504), mi_gfx.stagingStrideBytes(752));
     try std.testing.expectEqual(@as(?u32, null), mi_gfx.stagingStrideBytes(0));
+}
+
+test "MI_GFX source pool has full-frame ARGB staging and layer capacity" {
+    try std.testing.expectEqual(@as(?u32, 3008), mi_gfx.stagingArgb8888StrideBytes(752));
+    try std.testing.expectEqual(@as(u32, 1_687_552), mi_gfx.stagingAllocationBytes());
+    try std.testing.expectEqual(@as(u32, 3008 * 272), mi_gfx.osdLayerStorageBytes());
+    try std.testing.expectEqual(@as(u32, 752 * 560 * 4), mi_gfx.overlayLayerUsedBytes());
+}
+
+test "MI_GFX source descriptors reject invalid extents" {
+    try std.testing.expect(mi_gfx.isValidPlanSource(.{
+        .kind = .clear,
+        .padd = 0x1000,
+        .width = 1,
+        .height = 1,
+        .stride_bytes = 16,
+        .used_bytes = 16,
+    }));
+    try std.testing.expect(!mi_gfx.isValidPlanSource(.{
+        .kind = .osd,
+        .padd = 0x1000,
+        .width = 753,
+        .height = 1,
+        .stride_bytes = 3024,
+        .used_bytes = 3024,
+    }));
+    try std.testing.expect(!mi_gfx.isValidPlanSource(.{
+        .kind = .osd,
+        .padd = 0x1000,
+        .width = 1,
+        .height = 560,
+        .stride_bytes = 3008,
+        .used_bytes = 16,
+    }));
+}
+
+test "MI_GFX frame plan requires a full-page clear first" {
+    const clear = mi_gfx.PlanSource{
+        .kind = .clear,
+        .padd = 0,
+        .width = 1,
+        .height = 1,
+        .stride_bytes = 16,
+        .used_bytes = 16,
+    };
+    var plan = mi_gfx.FramePlan{};
+    try std.testing.expect(plan.append(.{ .primary = .{
+        .source = clear,
+        .format = .argb8888,
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = 752,
+        .dst_h = 560,
+        .rotation = .none,
+    } }));
+    try std.testing.expect(plan.validate());
+}
+
+test "MI_GFX frame plan rejects a non-clear first operation" {
+    var plan = mi_gfx.FramePlan{};
+    plan.clear_required = true;
+    try std.testing.expect(!plan.validate());
+}
+
+test "MI_GFX frame plan append is bounded at six operations" {
+    const operation: mi_gfx.PlanOperation = .{ .primary = .{
+        .source = .{
+            .kind = .clear,
+            .padd = 0,
+            .width = 1,
+            .height = 1,
+            .stride_bytes = 16,
+            .used_bytes = 16,
+        },
+        .format = .argb8888,
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = 752,
+        .dst_h = 560,
+        .rotation = .none,
+    } };
+    var plan = mi_gfx.FramePlan{};
+    for (0..6) |_| try std.testing.expect(plan.append(operation));
+    try std.testing.expect(!plan.append(operation));
+    try std.testing.expectEqual(@as(u8, 6), plan.op_count);
+}
+
+test "MI_GFX frame plan allows a complete CPU full-page source without clear" {
+    var plan = mi_gfx.FramePlan{ .clear_required = false };
+    try std.testing.expect(plan.append(.{ .primary = .{
+        .source = .{
+            .kind = .staging,
+            .padd = 0,
+            .width = 752,
+            .height = 560,
+            .stride_bytes = 3008,
+            .used_bytes = 1_684_480,
+        },
+        .format = .argb8888,
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = 752,
+        .dst_h = 560,
+        .rotation = .none,
+    } }));
+    try std.testing.expect(plan.validate());
+}
+
+test "MI_GFX shutdown plan accepts a full-page ARGB staging primary without clear" {
+    const full_page_bytes: u32 = 752 * 560 * 4;
+    const operation: mi_gfx.PlanOperation = .{ .primary = .{
+        .source = .{
+            .kind = .staging,
+            .padd = 0,
+            .width = 752,
+            .height = 560,
+            .stride_bytes = 3008,
+            .used_bytes = full_page_bytes,
+        },
+        .format = .argb8888,
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = 752,
+        .dst_h = 560,
+        .rotation = .none,
+    } };
+
+    var transition_plan = mi_gfx.FramePlan{ .clear_required = false };
+    try std.testing.expect(transition_plan.append(operation));
+    try std.testing.expect(transition_plan.validate());
+
+    var normal_plan = mi_gfx.FramePlan{};
+    try std.testing.expect(normal_plan.append(operation));
+    try std.testing.expect(!normal_plan.validate());
+}
+
+test "MI_GFX full-frame staging boundary is exact" {
+    const full_page_bytes: usize = 752 * 560 * 4;
+    try std.testing.expect(!mi_gfx.isFullArgb8888FrameSize(full_page_bytes - 1));
+    try std.testing.expect(mi_gfx.isFullArgb8888FrameSize(full_page_bytes));
+}
+
+test "MI_GFX deinit waits for a held source-pool lease" {
+    mi_gfx.acquireStaging();
+    var state = DeinitMmaTestState{};
+    const thread = std.Thread.spawn(.{}, deinitMmaFromThread, .{&state}) catch |err| {
+        mi_gfx.releaseStaging();
+        return err;
+    };
+    var released = false;
+    var joined = false;
+    defer {
+        if (!released) mi_gfx.releaseStaging();
+        if (!joined) thread.join();
+    }
+
+    while (!state.started.load(.acquire)) std.Thread.yield() catch {};
+    std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+
+    try std.testing.expect(!state.finished.load(.acquire));
+    var completion_context: u8 = 0;
+    mi_gfx.releaseFrameLease(@ptrCast(&completion_context));
+    released = true;
+    thread.join();
+    joined = true;
+
+    try std.testing.expect(state.finished.load(.acquire));
+}
+
+test "MI_GFX frame plan preserves append order" {
+    var plan = mi_gfx.FramePlan{};
+    try std.testing.expect(plan.append(.{ .primary = .{
+        .source = .{
+            .kind = .clear,
+            .padd = 0,
+            .width = 1,
+            .height = 1,
+            .stride_bytes = 16,
+            .used_bytes = 16,
+        },
+        .format = .argb8888,
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = 752,
+        .dst_h = 560,
+        .rotation = .none,
+    } }));
+    try std.testing.expect(plan.append(.{ .blend = .{
+        .source = .{
+            .kind = .overlay,
+            .padd = 0,
+            .width = 752,
+            .height = 560,
+            .stride_bytes = 3008,
+            .used_bytes = 1_684_480,
+        },
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = 752,
+        .dst_h = 560,
+        .rotation = .none,
+    } }));
+
+    try std.testing.expectEqual(mi_gfx.SourceKind.clear, plan.ops[0].primary.source.kind);
+    try std.testing.expectEqual(mi_gfx.SourceKind.overlay, plan.ops[1].blend.source.kind);
+    try std.testing.expect(plan.validate());
 }
 
 test "MI_GFX validates source and destination geometry" {
@@ -37,7 +254,7 @@ test "ARGB8888 staging uses four bytes per pixel" {
 test "ARGB8888 validation rejects undersized or over-capacity sources" {
     try std.testing.expect(!mi_gfx.isValidArgb8888Blit(512, 384, 2044, 3, 0, 746, 560));
     try std.testing.expect(!mi_gfx.isValidArgb8888Blit(753, 1, 3040, 0, 0, 1, 1));
-    try std.testing.expect(!mi_gfx.isValidArgb8888Blit(512, 413, 2048, 0, 0, 1, 1));
+    try std.testing.expect(!mi_gfx.isValidArgb8888Blit(752, 560, 3024, 0, 0, 1, 1));
 }
 
 test "MI_GFX scanline mask uses an aligned single-pixel stride" {

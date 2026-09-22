@@ -9,7 +9,7 @@ const SCREEN_HEIGHT: u32 = 560;
 const SCREEN_STRIDE_BYTES: u32 = SCREEN_WIDTH * 4;
 const MAX_STAGING_WIDTH: u32 = SCREEN_WIDTH;
 const MAX_STAGING_HEIGHT: u32 = SCREEN_HEIGHT;
-const STAGING_MAX_BYTES: u32 = SCREEN_HEIGHT * SCREEN_STRIDE_BYTES / 2;
+const STAGING_MAX_BYTES: u32 = SCREEN_HEIGHT * SCREEN_STRIDE_BYTES;
 const STAGING_ALLOC_BYTES: u32 = mi_gfx_backend.allocationBytes(STAGING_MAX_BYTES).?;
 const RGB565_BYTES_PER_PIXEL: u32 = 2;
 const ARGB8888_BYTES_PER_PIXEL: u32 = 4;
@@ -17,6 +17,96 @@ const SCANLINE_MASK_STRIDE_BYTES: u32 = 16;
 const SCANLINE_MASK_MAX_BYTES: u32 = MAX_STAGING_HEIGHT * SCANLINE_MASK_STRIDE_BYTES;
 const LCD_MASK_STRIDE_BYTES: u32 = SCREEN_STRIDE_BYTES;
 const LCD_MASK_MAX_BYTES: u32 = MAX_STAGING_HEIGHT * LCD_MASK_STRIDE_BYTES;
+const CLEAR_SOURCE_STRIDE_BYTES: u32 = 16;
+const OSD_LAYER_STRIDE_BYTES: u32 = SCREEN_STRIDE_BYTES;
+const OSD_LAYER_MAX_HEIGHT: u32 = 272;
+const OSD_LAYER_MAX_BYTES: u32 = OSD_LAYER_STRIDE_BYTES * OSD_LAYER_MAX_HEIGHT;
+const BADGE_LAYER_STRIDE_BYTES: u32 = 320;
+const BADGE_LAYER_MAX_BYTES: u32 = BADGE_LAYER_STRIDE_BYTES * 32;
+const OVERLAY_LAYER_MAX_BYTES: u32 = SCREEN_HEIGHT * SCREEN_STRIDE_BYTES;
+
+pub const Layer = enum { overlay, osd, badge };
+pub const SourceKind = enum { staging, overlay, osd, badge, clear, scanline, lcd };
+pub const PlanFormat = enum { rgb565, argb8888 };
+pub const PlanSource = struct {
+    kind: SourceKind,
+    padd: u64,
+    width: u32,
+    height: u32,
+    stride_bytes: u32,
+    used_bytes: u32,
+};
+
+pub const PrimaryOperation = struct {
+    source: PlanSource,
+    format: PlanFormat,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    rotation: mi_gfx_backend.Rotation,
+};
+
+pub const BlendOperation = struct {
+    source: PlanSource,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    rotation: mi_gfx_backend.Rotation,
+};
+
+pub const PlanOperation = union(enum) {
+    primary: PrimaryOperation,
+    blend: BlendOperation,
+};
+
+pub const FramePlan = struct {
+    clear_required: bool = true,
+    op_count: u8 = 0,
+    ops: [6]PlanOperation = undefined,
+
+    pub fn append(self: *FramePlan, operation: PlanOperation) bool {
+        const capacity: u8 = @intCast(self.ops.len);
+        if (self.op_count >= capacity) return false;
+
+        self.ops[@as(usize, @intCast(self.op_count))] = operation;
+        self.op_count += 1;
+        return true;
+    }
+
+    pub fn validate(self: *const FramePlan) bool {
+        const capacity: u8 = @intCast(self.ops.len);
+        if (self.op_count > capacity) return false;
+
+        if (self.clear_required) {
+            if (self.op_count == 0 or !isFullPageClear(self.ops[0])) return false;
+        } else if (self.op_count != 1 or !isCompleteFullFrame(self.ops[0])) {
+            return false;
+        }
+
+        var index: u8 = 0;
+        while (index < self.op_count) : (index += 1) {
+            const operation = self.ops[@as(usize, @intCast(index))];
+            switch (operation) {
+                .primary => |primary| {
+                    if (!isValidPlanDestination(primary.dst_x, primary.dst_y, primary.dst_w, primary.dst_h)) return false;
+                    if (primary.format == .rgb565 and primary.rotation != .none) return false;
+                    if (!isValidPlanSourceForFormat(primary.source, primary.format)) return false;
+                },
+                .blend => |blend| {
+                    if (!isValidPlanDestination(blend.dst_x, blend.dst_y, blend.dst_w, blend.dst_h)) return false;
+                    if (!isValidPlanSourceForFormat(blend.source, .argb8888)) return false;
+                },
+            }
+        }
+        return true;
+    }
+};
+
+pub const FrameLease = struct {
+    plan: FramePlan = .{},
+};
 
 const LcdMaskKey = struct {
     source_w: u32,
@@ -33,9 +123,14 @@ const LcdMaskKey = struct {
 var staging: ?mi_gfx_backend.MmaBuffer = null;
 var scanline_mask: ?mi_gfx_backend.MmaBuffer = null;
 var lcd_mask: ?mi_gfx_backend.MmaBuffer = null;
+var clear_source: ?mi_gfx_backend.MmaBuffer = null;
+var overlay_layer: ?mi_gfx_backend.MmaBuffer = null;
+var osd_layer: ?mi_gfx_backend.MmaBuffer = null;
+var badge_layer: ?mi_gfx_backend.MmaBuffer = null;
 var lcd_mask_key: ?LcdMaskKey = null;
 var lcd_mask_dirty = false;
-var staging_mutex: std.atomic.Mutex = .unlocked;
+var source_pool_mutex: std.atomic.Mutex = .unlocked;
+var frame_lease: FrameLease = .{};
 
 /// Supplies optional device diagnostics to the shared MI_GFX backend.
 pub fn setLogger(log_fn: ?*const fn (msg: []const u8) void) void {
@@ -47,18 +142,29 @@ pub fn loadLibs() bool {
     return mi_gfx_backend.loadLibs();
 }
 
-/// Opens MI_GFX and allocates the runner's bounded staging buffer.
+/// Opens MI_GFX and allocates the runner's reusable source pool.
 pub fn initMma() bool {
     if (isInitialized()) return true;
     if (!mi_gfx_backend.open()) return false;
 
     staging = mi_gfx_backend.allocMma(STAGING_MAX_BYTES);
     if (staging == null) {
+        deinitMma();
         mi_gfx_backend.close();
         return false;
     }
     scanline_mask = mi_gfx_backend.allocMma(SCANLINE_MASK_MAX_BYTES);
     lcd_mask = mi_gfx_backend.allocMma(LCD_MASK_MAX_BYTES);
+    clear_source = mi_gfx_backend.allocMma(CLEAR_SOURCE_STRIDE_BYTES);
+    if (clear_source) |*buffer| {
+        for (0..CLEAR_SOURCE_STRIDE_BYTES / @sizeOf(u32)) |pixel| {
+            const offset = pixel * @sizeOf(u32);
+            std.mem.writeInt(u32, buffer.vadd[offset..][0..4], 0xff000000, .little);
+        }
+    }
+    overlay_layer = mi_gfx_backend.allocMma(OVERLAY_LAYER_MAX_BYTES);
+    osd_layer = mi_gfx_backend.allocMma(OSD_LAYER_MAX_BYTES);
+    badge_layer = mi_gfx_backend.allocMma(BADGE_LAYER_MAX_BYTES);
     return true;
 }
 
@@ -73,19 +179,228 @@ pub fn stagingPtr() ?[*]u8 {
     return null;
 }
 
+/// Returns the full ARGB8888 staging allocation, including cache-page padding.
+pub fn stagingAllocationBytes() u32 {
+    return STAGING_ALLOC_BYTES;
+}
+
+/// Returns the requested OSD-layer storage capacity.
+pub fn osdLayerStorageBytes() u32 {
+    return OSD_LAYER_MAX_BYTES;
+}
+
+/// Returns the full-page ARGB8888 overlay capacity.
+pub fn overlayLayerUsedBytes() u32 {
+    return OVERLAY_LAYER_MAX_BYTES;
+}
+
+/// Returns writable bytes for an available composition layer.
+pub fn layerBytes(layer: Layer) ?[]u8 {
+    const buffer = layerBuffer(layer) orelse return null;
+    return buffer.vadd[0..layerCapacityFor(layer)];
+}
+
+/// Returns the configured ARGB8888 stride for an available composition layer.
+pub fn layerStrideBytes(layer: Layer) ?u32 {
+    _ = layerBuffer(layer) orelse return null;
+    return layerStrideFor(layer);
+}
+
+/// Returns the writable capacity for an available composition layer.
+pub fn layerCapacityBytes(layer: Layer) ?u32 {
+    _ = layerBuffer(layer) orelse return null;
+    return layerCapacityFor(layer);
+}
+
+/// Describes an available composition layer with its physical source address.
+pub fn layerSource(layer: Layer, width: u32, height: u32, used_bytes: u32) ?PlanSource {
+    const buffer = layerBuffer(layer) orelse return null;
+    if (@as(u64, width) * ARGB8888_BYTES_PER_PIXEL > layerStrideFor(layer)) return null;
+    const source = PlanSource{
+        .kind = switch (layer) {
+            .overlay => .overlay,
+            .osd => .osd,
+            .badge => .badge,
+        },
+        .padd = buffer.padd,
+        .width = width,
+        .height = height,
+        .stride_bytes = layerStrideFor(layer),
+        .used_bytes = used_bytes,
+    };
+    return if (isValidPlanSource(source)) source else null;
+}
+
+/// Describes the available staging allocation with its physical source address.
+pub fn stagingSource(
+    format: PlanFormat,
+    width: u32,
+    height: u32,
+    stride_bytes: u32,
+    used_bytes: u32,
+) ?PlanSource {
+    const buffer = staging orelse return null;
+    const bytes_per_pixel = switch (format) {
+        .rgb565 => RGB565_BYTES_PER_PIXEL,
+        .argb8888 => ARGB8888_BYTES_PER_PIXEL,
+    };
+    if (@as(u64, stride_bytes) < @as(u64, width) * bytes_per_pixel) return null;
+
+    const source = PlanSource{
+        .kind = .staging,
+        .padd = buffer.padd,
+        .width = width,
+        .height = height,
+        .stride_bytes = stride_bytes,
+        .used_bytes = used_bytes,
+    };
+    return if (isValidPlanSource(source)) source else null;
+}
+
+/// Describes the opaque black clear source when it is available.
+pub fn clearSource() ?PlanSource {
+    const buffer = clear_source orelse return null;
+    return .{
+        .kind = .clear,
+        .padd = buffer.padd,
+        .width = 1,
+        .height = 1,
+        .stride_bytes = CLEAR_SOURCE_STRIDE_BYTES,
+        .used_bytes = CLEAR_SOURCE_STRIDE_BYTES,
+    };
+}
+
+/// Describes the prepared scanline mask with its physical source address.
+pub fn scanlineMaskSource(height: u32, used_bytes: u32) ?PlanSource {
+    const buffer = scanline_mask orelse return null;
+    const source = PlanSource{
+        .kind = .scanline,
+        .padd = buffer.padd,
+        .width = 1,
+        .height = height,
+        .stride_bytes = SCANLINE_MASK_STRIDE_BYTES,
+        .used_bytes = used_bytes,
+    };
+    return if (isValidPlanSource(source)) source else null;
+}
+
+/// Describes the prepared LCD mask with its physical source address.
+pub fn lcdMaskSource(width: u32, height: u32, used_bytes: u32) ?PlanSource {
+    const buffer = lcd_mask orelse return null;
+    const source = PlanSource{
+        .kind = .lcd,
+        .padd = buffer.padd,
+        .width = width,
+        .height = height,
+        .stride_bytes = LCD_MASK_STRIDE_BYTES,
+        .used_bytes = used_bytes,
+    };
+    return if (isValidPlanSource(source)) source else null;
+}
+
+/// Copies a full ARGB8888 panel frame into the staging allocation.
+pub fn stageFullArgb8888Frame(source: []const u8) bool {
+    if (!isFullArgb8888FrameSize(source.len)) return false;
+    const destination = stagingPtr() orelse return false;
+    @memcpy(destination[0 .. SCREEN_HEIGHT * SCREEN_STRIDE_BYTES], source[0 .. SCREEN_HEIGHT * SCREEN_STRIDE_BYTES]);
+    return true;
+}
+
+/// Reports whether a source contains at least one complete 752x560 ARGB8888 frame.
+pub fn isFullArgb8888FrameSize(source_len: usize) bool {
+    return source_len >= @as(usize, STAGING_MAX_BYTES);
+}
+
+fn layerBuffer(layer: Layer) ?mi_gfx_backend.MmaBuffer {
+    return switch (layer) {
+        .overlay => overlay_layer,
+        .osd => osd_layer,
+        .badge => badge_layer,
+    };
+}
+
+fn layerStrideFor(layer: Layer) u32 {
+    return switch (layer) {
+        .overlay, .osd => SCREEN_STRIDE_BYTES,
+        .badge => BADGE_LAYER_STRIDE_BYTES,
+    };
+}
+
+fn layerCapacityFor(layer: Layer) u32 {
+    return switch (layer) {
+        .overlay => OVERLAY_LAYER_MAX_BYTES,
+        .osd => OSD_LAYER_MAX_BYTES,
+        .badge => BADGE_LAYER_MAX_BYTES,
+    };
+}
+
+fn sourceCapacityBytes(kind: SourceKind) u32 {
+    return switch (kind) {
+        .staging => STAGING_ALLOC_BYTES,
+        .overlay => OVERLAY_LAYER_MAX_BYTES,
+        .osd => OSD_LAYER_MAX_BYTES,
+        .badge => BADGE_LAYER_MAX_BYTES,
+        .clear => CLEAR_SOURCE_STRIDE_BYTES,
+        .scanline => SCANLINE_MASK_MAX_BYTES,
+        .lcd => LCD_MASK_MAX_BYTES,
+    };
+}
+
 /// Holds the runner staging buffer until the worker finishes its hardware job.
 pub fn acquireStaging() void {
-    while (!staging_mutex.tryLock()) std.atomic.spinLoopHint();
+    while (!source_pool_mutex.tryLock()) std.atomic.spinLoopHint();
 }
 
 /// Releases the staging buffer after hardware submission completes.
 pub fn releaseStaging() callconv(.c) void {
-    staging_mutex.unlock();
+    source_pool_mutex.unlock();
+}
+
+/// Holds the complete reusable MI_GFX source pool for one frame plan.
+pub fn acquireFrameLease() ?*FrameLease {
+    while (!source_pool_mutex.tryLock()) std.atomic.spinLoopHint();
+    if (!isInitialized()) {
+        source_pool_mutex.unlock();
+        return null;
+    }
+
+    frame_lease = .{};
+    return &frame_lease;
+}
+
+/// Releases the complete reusable MI_GFX source pool after plan completion.
+pub fn releaseFrameLease(context: *anyopaque) callconv(.c) void {
+    _ = context;
+    source_pool_mutex.unlock();
 }
 
 /// Flushes CPU writes from the runner staging allocation before MI_GFX reads them.
 pub fn flushStaging(bytes: u32) void {
     if (staging) |*buffer| mi_gfx_backend.flushMma(buffer, bytes);
+}
+
+/// Executes a validated frame plan in append order without owning the destination page.
+pub fn submitFramePlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
+    if (!isInitialized() or dst_padd == 0) return -1;
+
+    const lease: *FrameLease = @ptrCast(@alignCast(context));
+    if (!lease.plan.validate()) return -2;
+    if (!hasPhysicalPlanSources(&lease.plan)) return -1;
+
+    var index: u8 = 0;
+    while (index < lease.plan.op_count) : (index += 1) {
+        const operation = lease.plan.ops[@as(usize, @intCast(index))];
+        const source = planOperationSource(operation);
+        if (!flushPlanSource(source)) return -1;
+
+        var fence: u16 = 0;
+        const submit_rc = submitPlanOperation(operation, dst_padd, &fence);
+        if (submit_rc != 0) return submit_rc;
+
+        const wait_rc = mi_gfx_backend.waitFence(fence);
+        if (wait_rc != 0) return wait_rc;
+    }
+    return 0;
 }
 
 /// Reports whether the scanline mask allocation is ready.
@@ -290,7 +605,7 @@ pub fn submitBlitToAddr(
     return mi_gfx_backend.waitFence(fence);
 }
 
-/// Submits the runner's ARGB8888 staging buffer with the vendor's nearest/rotated mode.
+/// Submits the runner's pre-scaled ARGB8888 staging buffer through MI_GFX.
 pub fn submitArgb8888BlitToAddr(
     dst_padd: u64,
     src_w: u32,
@@ -519,6 +834,17 @@ fn readLcdPixel(mask: []const u8, x: u32, y: u32) u32 {
 
 /// Releases the runner staging allocation while keeping MI_GFX open.
 pub fn deinitMma() void {
+    while (!source_pool_mutex.tryLock()) std.atomic.spinLoopHint();
+    defer source_pool_mutex.unlock();
+
+    if (badge_layer) |*buffer| mi_gfx_backend.freeMma(buffer);
+    badge_layer = null;
+    if (osd_layer) |*buffer| mi_gfx_backend.freeMma(buffer);
+    osd_layer = null;
+    if (overlay_layer) |*buffer| mi_gfx_backend.freeMma(buffer);
+    overlay_layer = null;
+    if (clear_source) |*buffer| mi_gfx_backend.freeMma(buffer);
+    clear_source = null;
     if (lcd_mask) |*buffer| mi_gfx_backend.freeMma(buffer);
     lcd_mask = null;
     lcd_mask_key = null;
@@ -553,6 +879,178 @@ fn stagingStrideBytesFor(bytes_per_pixel: u32, width: u32) ?u32 {
     if (width == 0 or width > MAX_STAGING_WIDTH) return null;
     const stride_pixels = std.math.add(u32, width, 7) catch return null;
     return mi_gfx_backend.strideBytes(bytes_per_pixel, stride_pixels & ~@as(u32, 7));
+}
+
+/// Validates a bounded physical source used by a frame plan.
+pub fn isValidPlanSource(source: PlanSource) bool {
+    if (source.padd == 0 or source.padd % 16 != 0) return false;
+    return isValidPlanSourceGeometry(source);
+}
+
+fn isValidPlanSourceGeometry(source: PlanSource) bool {
+    if (source.width == 0 or source.height == 0) return false;
+    if (source.width > SCREEN_WIDTH or source.height > SCREEN_HEIGHT) return false;
+    if (source.stride_bytes == 0 or source.stride_bytes % 16 != 0) return false;
+    if (source.used_bytes > sourceCapacityBytes(source.kind)) return false;
+    const footprint_bytes = std.math.mul(
+        u64,
+        @as(u64, source.height),
+        @as(u64, source.stride_bytes),
+    ) catch return false;
+    if (footprint_bytes > @as(u64, sourceCapacityBytes(source.kind))) return false;
+    return @as(u64, source.used_bytes) <= footprint_bytes;
+}
+
+fn isValidPlanSourceForFormat(source: PlanSource, format: PlanFormat) bool {
+    if (!isValidPlanSourceGeometry(source)) return false;
+    if (source.padd != 0 and !isValidPlanSource(source)) return false;
+
+    const bytes_per_pixel: u64 = switch (format) {
+        .rgb565 => RGB565_BYTES_PER_PIXEL,
+        .argb8888 => ARGB8888_BYTES_PER_PIXEL,
+    };
+    return @as(u64, source.stride_bytes) >= @as(u64, source.width) * bytes_per_pixel;
+}
+
+fn isValidPlanDestination(dst_x: u32, dst_y: u32, dst_w: u32, dst_h: u32) bool {
+    if (dst_w == 0 or dst_h == 0) return false;
+    if (dst_x > SCREEN_WIDTH or dst_y > SCREEN_HEIGHT) return false;
+    if (dst_w > SCREEN_WIDTH - dst_x or dst_h > SCREEN_HEIGHT - dst_y) return false;
+    return true;
+}
+
+fn isFullPageClear(operation: PlanOperation) bool {
+    return switch (operation) {
+        .primary => |primary| primary.format == .argb8888 and
+            primary.rotation == .none and
+            primary.source.kind == .clear and
+            primary.source.width == 1 and
+            primary.source.height == 1 and
+            primary.source.stride_bytes == CLEAR_SOURCE_STRIDE_BYTES and
+            primary.source.used_bytes == CLEAR_SOURCE_STRIDE_BYTES and
+            primary.dst_x == 0 and
+            primary.dst_y == 0 and
+            primary.dst_w == SCREEN_WIDTH and
+            primary.dst_h == SCREEN_HEIGHT,
+        .blend => false,
+    };
+}
+
+fn isCompleteFullFrame(operation: PlanOperation) bool {
+    return switch (operation) {
+        .primary => |primary| primary.format == .argb8888 and
+            primary.rotation == .none and
+            primary.source.kind == .staging and
+            primary.source.width == SCREEN_WIDTH and
+            primary.source.height == SCREEN_HEIGHT and
+            primary.source.stride_bytes == SCREEN_STRIDE_BYTES and
+            primary.source.used_bytes == STAGING_MAX_BYTES and
+            primary.dst_x == 0 and
+            primary.dst_y == 0 and
+            primary.dst_w == SCREEN_WIDTH and
+            primary.dst_h == SCREEN_HEIGHT,
+        .blend => false,
+    };
+}
+
+fn planOperationSource(operation: PlanOperation) PlanSource {
+    return switch (operation) {
+        .primary => |primary| primary.source,
+        .blend => |blend| blend.source,
+    };
+}
+
+fn hasPhysicalPlanSources(plan: *const FramePlan) bool {
+    var index: u8 = 0;
+    while (index < plan.op_count) : (index += 1) {
+        if (planOperationSource(plan.ops[@as(usize, @intCast(index))]).padd == 0) return false;
+    }
+    return true;
+}
+
+fn flushPlanSource(source: PlanSource) bool {
+    switch (source.kind) {
+        .staging => if (staging) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+        .overlay => if (overlay_layer) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+        .osd => if (osd_layer) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+        .badge => if (badge_layer) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+        .clear => if (clear_source) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+        .scanline => if (scanline_mask) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+        .lcd => if (lcd_mask) |*buffer| {
+            if (buffer.padd != source.padd) return false;
+            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            return true;
+        } else return false,
+    }
+}
+
+fn submitPlanOperation(operation: PlanOperation, dst_padd: u64, fence: *u16) i32 {
+    return switch (operation) {
+        .primary => |primary| switch (primary.format) {
+            .rgb565 => mi_gfx_backend.submitRgb565FromAddr(
+                primary.source.padd,
+                dst_padd,
+                primary.source.width,
+                primary.source.height,
+                primary.source.stride_bytes,
+                primary.dst_x,
+                primary.dst_y,
+                primary.dst_w,
+                primary.dst_h,
+                fence,
+            ),
+            .argb8888 => mi_gfx_backend.submitArgb8888PrimaryFromAddr(
+                primary.source.padd,
+                dst_padd,
+                primary.source.width,
+                primary.source.height,
+                primary.source.stride_bytes,
+                primary.dst_x,
+                primary.dst_y,
+                primary.dst_w,
+                primary.dst_h,
+                primary.rotation,
+                fence,
+            ),
+        },
+        .blend => |blend| mi_gfx_backend.submitArgb8888BlendFromAddr(
+            blend.source.padd,
+            dst_padd,
+            blend.source.width,
+            blend.source.height,
+            blend.source.stride_bytes,
+            blend.dst_x,
+            blend.dst_y,
+            blend.dst_w,
+            blend.dst_h,
+            blend.rotation,
+            fence,
+        ),
+    };
 }
 
 /// Validates RGB565 source and destination bounds before a vendor blit.
@@ -608,8 +1106,8 @@ pub fn pagePhysicalAddress(base: u64, page: u32, yres: u32, line_length: u32) u6
 }
 
 test "wrapper constants describe the recovered Flip surface" {
-    try std.testing.expectEqual(@as(u32, 842240), STAGING_MAX_BYTES);
-    try std.testing.expectEqual(@as(u32, 843776), STAGING_ALLOC_BYTES);
+    try std.testing.expectEqual(@as(u32, 1_684_480), STAGING_MAX_BYTES);
+    try std.testing.expectEqual(@as(u32, 1_687_552), STAGING_ALLOC_BYTES);
 }
 
 test "LCD mask follows mapped source groups" {

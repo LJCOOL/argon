@@ -994,7 +994,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         video.saveScreenshot(params.screenshot_path);
     }
 
-    video.releaseMmaBuffers();
+    video.stopMmaWorker();
 
     argonrun_log.info("runner: shutdown: stopping audio");
     audio.stopGame();
@@ -1018,6 +1018,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         argonrun_log.info("runner: rendering CRT power-off animation");
         video.renderCrtShutdown();
     }
+
+    video.releaseMmaBuffers();
 
     cpu_ctl.restoreCpuGovernor();
 

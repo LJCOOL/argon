@@ -31,12 +31,6 @@ pub const Rotation = enum(i32) {
     rotate_180 = 2,
 };
 
-/// Identifies the filtering mode accepted by the MI_GFX blit options ABI.
-pub const Filter = enum(i32) {
-    default = 0,
-    nearest = 1,
-};
-
 const BlendFactor = enum(i32) {
     zero = 0,
     one = 1,
@@ -73,6 +67,8 @@ const GfxRect = extern struct {
     u32Height: u32 = 0,
 };
 
+/// Matches the 0x54-byte options payload copied by the linked Mini Flip
+/// libmi_gfx.so wrapper. This ABI has no interpolation/filter-mode member.
 const GfxOpt = extern struct {
     clip_rect: GfxRect = .{},
     src_color_key: [20]u8 = [_]u8{0} ** 20,
@@ -86,29 +82,22 @@ const GfxOpt = extern struct {
     u32GlobalDstConstColor: u32 = 0,
 };
 
-const GfxOptNearest = extern struct {
-    clip_rect: GfxRect = .{},
-    src_color_key: [20]u8 = [_]u8{0} ** 20,
-    dst_color_key: [20]u8 = [_]u8{0} ** 20,
-    eSrcDfbBldOp: i32 = 0,
-    eDstDfbBldOp: i32 = 0,
-    eMirror: i32 = 0,
-    eRotate: i32 = @intFromEnum(Rotation.rotate_180),
-    eDFBBlendFlag: i32 = 0,
-    eMode: i32 = @intFromEnum(Filter.nearest),
-    u32GlobalSrcConstColor: u32 = 0,
-    u32GlobalDstConstColor: u32 = 0,
-};
-
-fn scanlineBlendOptions(rotation: Rotation) GfxOptNearest {
+fn scanlineBlendOptions(rotation: Rotation) GfxOpt {
     return .{
         .clip_rect = .{ .u32Width = SCREEN_WIDTH, .u32Height = SCREEN_HEIGHT },
         .eSrcDfbBldOp = @intFromEnum(BlendFactor.src_alpha),
         .eDstDfbBldOp = @intFromEnum(BlendFactor.inv_src_alpha),
         .eRotate = @intFromEnum(rotation),
         .eDFBBlendFlag = @intFromEnum(BlendFlag.alpha_channel),
-        .eMode = @intFromEnum(Filter.nearest),
         .u32GlobalSrcConstColor = 0xFFFFFFFF,
+    };
+}
+
+fn primaryArgb8888SubmitOptions(rotation: Rotation) GfxOpt {
+    return .{
+        .clip_rect = .{ .u32Width = SCREEN_WIDTH, .u32Height = SCREEN_HEIGHT },
+        .eSrcDfbBldOp = 1,
+        .eRotate = @intFromEnum(rotation),
     };
 }
 
@@ -135,18 +124,6 @@ comptime {
     std.debug.assert(@offsetOf(GfxOpt, "eDFBBlendFlag") == 0x48);
     std.debug.assert(@offsetOf(GfxOpt, "u32GlobalSrcConstColor") == 0x4c);
     std.debug.assert(@offsetOf(GfxOpt, "u32GlobalDstConstColor") == 0x50);
-    std.debug.assert(@sizeOf(GfxOptNearest) == 88);
-    std.debug.assert(@offsetOf(GfxOptNearest, "clip_rect") == 0x00);
-    std.debug.assert(@offsetOf(GfxOptNearest, "src_color_key") == 0x10);
-    std.debug.assert(@offsetOf(GfxOptNearest, "dst_color_key") == 0x24);
-    std.debug.assert(@offsetOf(GfxOptNearest, "eSrcDfbBldOp") == 0x38);
-    std.debug.assert(@offsetOf(GfxOptNearest, "eDstDfbBldOp") == 0x3c);
-    std.debug.assert(@offsetOf(GfxOptNearest, "eMirror") == 0x40);
-    std.debug.assert(@offsetOf(GfxOptNearest, "eRotate") == 0x44);
-    std.debug.assert(@offsetOf(GfxOptNearest, "eDFBBlendFlag") == 0x48);
-    std.debug.assert(@offsetOf(GfxOptNearest, "eMode") == 0x4c);
-    std.debug.assert(@offsetOf(GfxOptNearest, "u32GlobalSrcConstColor") == 0x50);
-    std.debug.assert(@offsetOf(GfxOptNearest, "u32GlobalDstConstColor") == 0x54);
 }
 
 const FnMiSysInit = *const fn (soc_id: u16) callconv(.c) i32;
@@ -434,8 +411,8 @@ pub fn submitRgb565FromAddr(
     return bit_blit(&source, &source_rect, &destination, &destination_rect, &options, fence);
 }
 
-/// Submits an ARGB8888 source with nearest filtering and 180-degree rotation.
-pub fn submitArgb8888FromAddr(
+/// Submits an ARGB8888 source through the MI_GFX scaler with explicit rotation.
+pub fn submitArgb8888PrimaryFromAddr(
     src_padd: u64,
     dst_padd: u64,
     src_w: u32,
@@ -445,6 +422,7 @@ pub fn submitArgb8888FromAddr(
     dst_y: u32,
     dst_w: u32,
     dst_h: u32,
+    rotation: Rotation,
     fence: *u16,
 ) callconv(.c) i32 {
     if (!device_open) return -1;
@@ -471,13 +449,27 @@ pub fn submitArgb8888FromAddr(
         .u32Width = dst_w,
         .u32Height = dst_h,
     };
-    var options = GfxOptNearest{
-        .clip_rect = .{ .u32Width = SCREEN_WIDTH, .u32Height = SCREEN_HEIGHT },
-        .eSrcDfbBldOp = 1,
-        .eRotate = @intFromEnum(Rotation.rotate_180),
-        .eMode = @intFromEnum(Filter.nearest),
-    };
-    return bit_blit(&source, &source_rect, &destination, &destination_rect, @ptrCast(&options), fence);
+    var options = primaryArgb8888SubmitOptions(rotation);
+    return bit_blit(&source, &source_rect, &destination, &destination_rect, &options, fence);
+}
+
+/// Submits an ARGB8888 source through the MI_GFX scaler with 180-degree rotation.
+pub fn submitArgb8888FromAddr(
+    src_padd: u64,
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    fence: *u16,
+) callconv(.c) i32 {
+    return submitArgb8888PrimaryFromAddr(
+        src_padd, dst_padd, src_w, src_h, src_stride_bytes,
+        dst_x, dst_y, dst_w, dst_h, .rotate_180, fence,
+    );
 }
 
 /// Blends an ARGB8888 mask into the fixed framebuffer using source alpha.
@@ -519,7 +511,7 @@ pub fn submitArgb8888BlendFromAddr(
         .u32Height = dst_h,
     };
     var options = scanlineBlendOptions(rotation);
-    return bit_blit(&source, &source_rect, &destination, &destination_rect, @ptrCast(&options), fence);
+    return bit_blit(&source, &source_rect, &destination, &destination_rect, &options, fence);
 }
 
 /// Waits for the MI_GFX fence to complete.
@@ -559,16 +551,31 @@ test "MI_GFX flushes the full aligned allocation extent" {
     try std.testing.expectEqual(@as(u32, 843776), observed_flush_bytes);
 }
 
-test "documented MI_GFX options retain vendor layouts" {
+test "linked Mini Flip MI_GFX options retain the 84-byte ABI" {
     try std.testing.expectEqual(@as(usize, 84), @sizeOf(GfxOpt));
-    try std.testing.expectEqual(@as(usize, 88), @sizeOf(GfxOptNearest));
-    try std.testing.expectEqual(@as(usize, 0x4c), @offsetOf(GfxOptNearest, "eMode"));
-    try std.testing.expectEqual(@as(usize, 0x50), @offsetOf(GfxOptNearest, "u32GlobalSrcConstColor"));
-    try std.testing.expectEqual(@as(usize, 0x54), @offsetOf(GfxOptNearest, "u32GlobalDstConstColor"));
+    try std.testing.expectEqual(@as(usize, 0x4c), @offsetOf(GfxOpt, "u32GlobalSrcConstColor"));
+    try std.testing.expectEqual(@as(usize, 0x50), @offsetOf(GfxOpt, "u32GlobalDstConstColor"));
 
-    const options = GfxOptNearest{};
-    try std.testing.expectEqual(@as(i32, 1), options.eMode);
+    const options = primaryArgb8888SubmitOptions(.rotate_180);
+    try std.testing.expectEqual(@as(usize, 84), @sizeOf(@TypeOf(options)));
     try std.testing.expectEqual(@as(i32, 2), options.eRotate);
+}
+
+test "primary ARGB8888 submit options use the linked library ABI" {
+    const options = primaryArgb8888SubmitOptions(.rotate_180);
+
+    try std.testing.expectEqual(@as(usize, 84), @sizeOf(@TypeOf(options)));
+    try std.testing.expectEqual(@as(i32, 2), options.eRotate);
+    try std.testing.expectEqual(@as(i32, 1), options.eSrcDfbBldOp);
+    try std.testing.expectEqual(@as(u32, 0), options.u32GlobalSrcConstColor);
+}
+
+test "primary ARGB8888 options preserve the requested rotation" {
+    const none = primaryArgb8888SubmitOptions(.none);
+    const rotated = primaryArgb8888SubmitOptions(.rotate_180);
+
+    try std.testing.expectEqual(@as(i32, 0), none.eRotate);
+    try std.testing.expectEqual(@as(i32, 2), rotated.eRotate);
 }
 
 test "MI_GFX scanline blend options use source alpha" {
@@ -578,6 +585,5 @@ test "MI_GFX scanline blend options use source alpha" {
     try std.testing.expectEqual(@as(i32, 5), options.eDstDfbBldOp);
     try std.testing.expectEqual(@as(i32, 2), options.eDFBBlendFlag);
     try std.testing.expectEqual(@as(i32, 2), options.eRotate);
-    try std.testing.expectEqual(@as(i32, 1), options.eMode);
     try std.testing.expectEqual(@as(u32, 0xFFFFFFFF), options.u32GlobalSrcConstColor);
 }

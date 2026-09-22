@@ -295,6 +295,9 @@ pub const GfxFlushFn = *const fn (context: *anyopaque, used_bytes: u32) callconv
 /// Notifies a caller-owned context about a hardware job event.
 pub const GfxContextFn = *const fn (context: *anyopaque) callconv(.c) void;
 
+/// Executes a complete ordered hardware plan against a physical destination page.
+pub const GfxPlanFn = *const fn (context: *anyopaque, dst_padd: u64) callconv(.c) i32;
+
 /// Captures worker and hardware presentation timestamps for one job.
 pub const BlitTiming = struct {
     worker_start_ns: u64 = 0,
@@ -317,6 +320,8 @@ pub const BlitJob = struct {
     len: usize,
     /// Gives the source physical address for a contextual hardware submission.
     gfx_src_padd: u64 = 0,
+    /// Optionally executes a complete ordered hardware plan.
+    gfx_submit_plan: ?GfxPlanFn = null,
     /// Optionally submits a source buffer into a physical destination.
     gfx_submit_from_addr: ?GfxSubmitFromAddrFn = null,
     /// Waits for a contextual hardware submission fence.
@@ -329,6 +334,10 @@ pub const BlitJob = struct {
     gfx_context: ?*anyopaque = null,
     /// Reports a contextual hardware failure.
     gfx_on_error_ctx: ?GfxContextFn = null,
+    /// Reports successful completion of a complete plan after its final fence.
+    gfx_on_fence_ctx: ?GfxContextFn = null,
+    /// Supplies the context passed to the post-fence callback.
+    gfx_on_fence_context: ?*anyopaque = null,
     /// Releases contextual hardware resources after completion or discard.
     gfx_on_complete_ctx: ?GfxContextFn = null,
     /// Receives worker and hardware timing points.
@@ -376,6 +385,16 @@ const TestCallbackState = struct {
     completions: u32 = 0,
     submits: u32 = 0,
     waits: u32 = 0,
+    fences: u32 = 0,
+    events: [8]u8 = undefined,
+    event_count: usize = 0,
+    pan_yoffset: ?*const u32 = null,
+    pan_yoffset_value: u32 = 0,
+
+    fn recordEvent(self: *TestCallbackState, event: u8) void {
+        self.events[self.event_count] = event;
+        self.event_count += 1;
+    }
 };
 
 var test_callback_state: TestCallbackState = .{};
@@ -483,6 +502,28 @@ fn testSubmitFromAddrFailure(
     return -1;
 }
 
+fn testPlanSubmit(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
+    _ = dst_padd;
+    const state: *TestCallbackState = @ptrCast(@alignCast(context));
+    state.submits += 1;
+    state.recordEvent('s');
+    return 0;
+}
+
+fn testPlanSubmitFailure(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
+    _ = dst_padd;
+    const state: *TestCallbackState = @ptrCast(@alignCast(context));
+    state.submits += 1;
+    state.recordEvent('s');
+    return -1;
+}
+
+fn testFenceCallback(context: *anyopaque) callconv(.c) void {
+    const state: *TestCallbackState = @ptrCast(@alignCast(context));
+    state.fences += 1;
+    state.recordEvent('f');
+}
+
 fn testWait(fence: u16) callconv(.c) i32 {
     _ = fence;
     test_callback_state.waits += 1;
@@ -492,11 +533,16 @@ fn testWait(fence: u16) callconv(.c) i32 {
 fn testContextError(context: *anyopaque) callconv(.c) void {
     const state: *TestCallbackState = @ptrCast(@alignCast(context));
     state.errors += 1;
+    state.recordEvent('e');
 }
 
 fn testContextComplete(context: *anyopaque) callconv(.c) void {
     const state: *TestCallbackState = @ptrCast(@alignCast(context));
+    if (state.pan_yoffset) |pan_yoffset| {
+        if (pan_yoffset.* == state.pan_yoffset_value) state.recordEvent('p');
+    }
     state.completions += 1;
+    state.recordEvent('c');
 }
 
 fn testContextFlush(context: *anyopaque, used_bytes: u32) callconv(.c) void {
@@ -640,6 +686,73 @@ test "BlitThread releases a failed contextual hardware job without panning" {
     try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
 }
 
+test "BlitThread fences a successful plan before panning and completing" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var timing: BlitTiming = .{};
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+    };
+    var state = TestCallbackState{
+        .pan_yoffset = &worker.var_info.yoffset,
+        .pan_yoffset_value = 1,
+    };
+
+    worker.executeJob(.{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testPlanSubmit,
+        .gfx_dst_padd = 0x2000,
+        .gfx_context = @ptrCast(&state),
+        .gfx_on_fence_ctx = testFenceCallback,
+        .gfx_on_fence_context = @ptrCast(&state),
+        .gfx_on_complete_ctx = testContextComplete,
+        .timing = &timing,
+    }, 1);
+
+    try std.testing.expectEqual(@as(u32, 1), state.submits);
+    try std.testing.expectEqual(@as(u32, 1), state.fences);
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
+    try std.testing.expectEqual(@as(u32, 0), state.errors);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 's', 'f', 'p', 'c' }, state.events[0..state.event_count]);
+    try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
+    try std.testing.expect(timing.worker_start_ns <= timing.gfx_submit_done_ns);
+    try std.testing.expect(timing.gfx_submit_done_ns <= timing.fence_done_ns);
+    try std.testing.expect(timing.fence_done_ns <= timing.pan_done_ns);
+}
+
+test "BlitThread releases a failed plan without fencing or panning" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+    };
+    var state = TestCallbackState{};
+
+    worker.executeJob(.{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testPlanSubmitFailure,
+        .gfx_dst_padd = 0x2000,
+        .gfx_context = @ptrCast(&state),
+        .gfx_on_fence_ctx = testFenceCallback,
+        .gfx_on_fence_context = @ptrCast(&state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    }, 1);
+
+    try std.testing.expectEqual(@as(u32, 1), state.submits);
+    try std.testing.expectEqual(@as(u32, 0), state.fences);
+    try std.testing.expectEqual(@as(u32, 1), state.errors);
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
+    try std.testing.expectEqual(@as(u32, 0), worker.pan_count);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 's', 'e', 'c' }, state.events[0..state.event_count]);
+}
+
 test "BlitThread completes a replaced pending contextual job once" {
     const first_source = [_]u8{1};
     const second_source = [_]u8{2};
@@ -683,6 +796,52 @@ test "BlitThread completes a replaced pending contextual job once" {
     try std.testing.expectEqual(@as(u32, 0), first_state.errors);
     try std.testing.expectEqual(@as(u32, 1), second_state.completions);
     try std.testing.expectEqual(@as(u32, 1), second_state.errors);
+}
+
+test "BlitThread completes a replaced pending plan once without fencing" {
+    const first_source = [_]u8{1};
+    const second_source = [_]u8{2};
+    var first_state: TestCallbackState = .{};
+    var second_state: TestCallbackState = .{};
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .io = std.testing.io };
+
+    worker.submit(0, .{
+        .ptr = &first_source,
+        .len = first_source.len,
+        .gfx_submit_plan = testPlanSubmit,
+        .gfx_dst_padd = 0x1000,
+        .gfx_context = @ptrCast(&first_state),
+        .gfx_on_fence_ctx = testFenceCallback,
+        .gfx_on_fence_context = @ptrCast(&first_state),
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+    worker.submit(1, .{
+        .ptr = &second_source,
+        .len = second_source.len,
+        .gfx_submit_plan = testPlanSubmit,
+        .gfx_dst_padd = 0x2000,
+        .gfx_context = @ptrCast(&second_state),
+        .gfx_on_fence_ctx = testFenceCallback,
+        .gfx_on_fence_context = @ptrCast(&second_state),
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+
+    try std.testing.expectEqual(@as(u32, 0), first_state.submits);
+    try std.testing.expectEqual(@as(u32, 0), first_state.fences);
+    try std.testing.expectEqual(@as(u32, 1), first_state.completions);
+    try std.testing.expectEqualSlices(u8, &[_]u8{'c'}, first_state.events[0..first_state.event_count]);
+
+    try std.testing.expect(worker.start(-1, info, std.testing.io));
+    worker.waitUntilIdle();
+    worker.stop();
+
+    try std.testing.expectEqual(@as(u32, 1), first_state.completions);
+    try std.testing.expectEqual(@as(u32, 0), first_state.fences);
+    try std.testing.expectEqual(@as(u32, 1), second_state.submits);
+    try std.testing.expectEqual(@as(u32, 1), second_state.fences);
+    try std.testing.expectEqual(@as(u32, 1), second_state.completions);
 }
 
 test "framebuffer size helpers reject zero, overflow, and out of bounds sizes" {
@@ -784,6 +943,35 @@ pub const BlitThread = struct {
 
     fn executeJob(self: *BlitThread, job: BlitJob, page: u32) void {
         const t0 = nowNs();
+
+        if (job.gfx_submit_plan) |submit_plan| {
+            if (job.gfx_context == null) {
+                invokeError(job);
+                invokeComplete(job);
+                return;
+            }
+
+            if (job.timing) |timing| timing.worker_start_ns = t0;
+            const submit_rc = submit_plan(job.gfx_context.?, job.gfx_dst_padd);
+            if (job.timing) |timing| {
+                timing.gfx_submit_done_ns = nowNs();
+                timing.fence_done_ns = nowNs();
+            }
+            if (submit_rc != 0) {
+                invokeError(job);
+                invokeComplete(job);
+                return;
+            }
+            if (job.gfx_on_fence_ctx) |on_fence| {
+                if (job.gfx_on_fence_context) |context| on_fence(context);
+            }
+            self.panToPageIndex(page);
+            self.pan_ns_total += nowNs() - t0;
+            self.pan_count += 1;
+            if (job.timing) |timing| timing.pan_done_ns = nowNs();
+            invokeComplete(job);
+            return;
+        }
 
         if (job.gfx_submit_from_addr) |gfx_submit| {
             if (job.gfx_context == null) {
