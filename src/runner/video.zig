@@ -575,14 +575,12 @@ const MiGfxFrameInfo = struct {
     badge_layer_available: bool = false,
     source_width: ?u32 = null,
     source_height: ?u32 = null,
-    screenshot_pending: bool = false,
     overlay_active: bool,
     effect_active: bool,
     lcd_effect_active: bool = false,
     scanline_mask_available: bool = true,
     lcd_mask_available: bool = true,
     osd_active: bool,
-    osd_cleanup_pending: bool,
     fast_forward_active: bool,
 };
 
@@ -1221,14 +1219,12 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
         .badge_layer_available = mi_gfx.layerBytes(.badge) != null,
         .source_width = input.frame.width,
         .source_height = input.frame.height,
-        .screenshot_pending = dev_screenshot.pending(),
         .overlay_active = overlay_active,
         .effect_active = video_state.effect.active != .off,
         .lcd_effect_active = video_state.effect.active == .lcd,
         .scanline_mask_available = mi_gfx.scanlineMaskAvailable(),
         .lcd_mask_available = mi_gfx.lcdMaskAvailable(),
         .osd_active = miGfxOsdLayerRequired(osd_plan_state),
-        .osd_cleanup_pending = osd_state.osd_clear_frames != 0,
         .fast_forward_active = badge_active,
     })) return null;
 
@@ -1861,9 +1857,7 @@ test "MI_GFX eligibility excludes frames needing software composition" {
         .badge_layer_available = true,
         .overlay_active = false,
         .effect_active = false,
-        .screenshot_pending = false,
         .osd_active = false,
-        .osd_cleanup_pending = false,
         .fast_forward_active = false,
     };
 
@@ -1881,20 +1875,11 @@ test "MI_GFX eligibility excludes frames needing software composition" {
     osd_active.osd_layer_available = false;
     try std.testing.expect(!miGfxFrameEligible(osd_active));
 
-    var cleanup = eligible;
-    cleanup.osd_cleanup_pending = true;
-    cleanup.osd_layer_available = false;
-    try std.testing.expect(miGfxFrameEligible(cleanup));
-
     var fast_forward = eligible;
     fast_forward.fast_forward_active = true;
     try std.testing.expect(miGfxFrameEligible(fast_forward));
     fast_forward.badge_layer_available = false;
     try std.testing.expect(!miGfxFrameEligible(fast_forward));
-
-    var screenshot = eligible;
-    screenshot.screenshot_pending = true;
-    try std.testing.expect(miGfxFrameEligible(screenshot));
 
     var clear_missing = eligible;
     clear_missing.clear_source_available = false;
@@ -1948,7 +1933,6 @@ test "MI_GFX source dimensions must fit the shared staging surface" {
         .overlay_active = false,
         .effect_active = false,
         .osd_active = false,
-        .osd_cleanup_pending = false,
         .fast_forward_active = false,
     };
 
@@ -2296,9 +2280,7 @@ test "MI_GFX eligibility no longer depends on source format flags" {
         .badge_layer_available = true,
         .overlay_active = false,
         .effect_active = false,
-        .screenshot_pending = false,
         .osd_active = false,
-        .osd_cleanup_pending = false,
         .fast_forward_active = false,
     };
 
@@ -4068,32 +4050,6 @@ test "settings XRGB retained snapshots build a centered animated card plan" {
     try std.testing.expectEqual(@as(u32, osd.SETTINGS_CARD_TILE_H), lease.plan.ops[2].blend.dst_h);
     try std.testing.expectEqual(@as(u32, device.config.screen_width - tile.logical_x - tile.width), lease.plan.ops[2].blend.dst_x);
     try std.testing.expectEqual(@as(u32, device.config.screen_height - tile.logical_y - tile.height), lease.plan.ops[2].blend.dst_y);
-}
-
-test "settings MI_GFX eligibility ignores pending screenshots" {
-    const valid_settings_frame = MiGfxFrameInfo{
-        .hardware_available = true,
-        .present_ready = true,
-        .scale_ready = true,
-        .draw_w = device.config.screen_width,
-        .draw_h = device.config.screen_height,
-        .safe_w = device.config.screen_width,
-        .safe_h = device.config.screen_height,
-        .clear_source_available = true,
-        .osd_layer_available = true,
-        .screenshot_pending = false,
-        .overlay_active = false,
-        .effect_active = false,
-        .osd_active = true,
-        .osd_cleanup_pending = false,
-        .fast_forward_active = false,
-    };
-
-    try std.testing.expect(miGfxFrameEligible(valid_settings_frame));
-
-    var pending_screenshot = valid_settings_frame;
-    pending_screenshot.screenshot_pending = true;
-    try std.testing.expect(miGfxFrameEligible(pending_screenshot));
 }
 
 test "invalid retained settings snapshots select the software preview" {
