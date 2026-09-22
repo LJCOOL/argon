@@ -257,7 +257,7 @@ const NeonCoreInput = struct {
     row_lut: []const u32,
 };
 
-fn stageNeonCoreFrame(destination: [*]u32, input: NeonCoreInput) bool {
+fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
     const bytes_per_pixel: usize = switch (input.format) {
         libretro.RETRO_PIXEL_FORMAT_RGB565 => 2,
         libretro.RETRO_PIXEL_FORMAT_XRGB8888 => 4,
@@ -268,18 +268,20 @@ fn stageNeonCoreFrame(destination: [*]u32, input: NeonCoreInput) bool {
         (input.format == libretro.RETRO_PIXEL_FORMAT_XRGB8888 and input.frame.format != .xrgb8888)) return false;
     if (input.frame.width == 0 or input.frame.height == 0 or input.draw_w == 0 or input.draw_h == 0 or
         input.destination_stride < device.config.screen_width or
-        input.draw_w > device.config.screen_width or input.draw_h > device.config.screen_height or
-        input.x_offset > device.config.screen_width or input.draw_w > device.config.screen_width - input.x_offset or
+        input.draw_w > input.destination_stride or input.draw_h > device.config.screen_height or
+        input.x_offset > input.destination_stride or input.draw_w > input.destination_stride - input.x_offset or
         input.y_offset > device.config.screen_height or input.draw_h > device.config.screen_height - input.y_offset or
         input.col_lut_rev.len < @as(usize, input.draw_w) or input.row_lut.len < @as(usize, input.draw_h)) return false;
 
     const source_row_bytes = std.math.mul(usize, @as(usize, input.frame.width), bytes_per_pixel) catch return false;
     if (input.frame.pitch < source_row_bytes or input.frame.pitch % bytes_per_pixel != 0) return false;
+    if (input.frame.pitch > std.math.maxInt(u32)) return false;
     _ = std.math.mul(usize, input.frame.pitch, @as(usize, input.frame.height)) catch return false;
-    _ = std.math.mul(usize, @as(usize, input.destination_stride), @as(usize, device.config.screen_height)) catch return false;
+    const destination_pixels = std.math.mul(usize, @as(usize, input.destination_stride), @as(usize, device.config.screen_height)) catch return false;
+    if (destination.len < destination_pixels) return false;
 
     const source_alignment: usize = if (bytes_per_pixel == 2) @alignOf(u16) else @alignOf(u32);
-    if (@intFromPtr(input.frame.bytes) % source_alignment != 0 or @intFromPtr(destination) % @alignOf(u32) != 0) return false;
+    if (@intFromPtr(input.frame.bytes) % source_alignment != 0 or @intFromPtr(destination.ptr) % @alignOf(u32) != 0) return false;
 
     var bounded_col_lut_rev: [device.config.screen_width]u32 = undefined;
     var bounded_row_lut: [device.config.screen_height]u32 = undefined;
@@ -296,28 +298,28 @@ fn stageNeonCoreFrame(destination: [*]u32, input: NeonCoreInput) bool {
         libretro.RETRO_PIXEL_FORMAT_RGB565 => c_neon.scale_neon_rgb565_to_bgra32(
             @ptrCast(@alignCast(input.frame.bytes)),
             @intCast(input.frame.pitch / @sizeOf(u16)),
-            destination,
-            device.config.screen_width,
+            destination.ptr,
+            input.destination_stride,
             device.config.screen_height,
             input.draw_w,
             input.draw_h,
             &bounded_col_lut_rev,
             &bounded_row_lut,
-            device.config.screen_width - input.x_offset - input.draw_w,
+            input.destination_stride - input.x_offset - input.draw_w,
             input.y_offset,
             @intFromEnum(display_effect.DisplayEffect.off),
         ),
         libretro.RETRO_PIXEL_FORMAT_XRGB8888 => c_neon.scale_neon_xrgb8888_to_bgra32(
             @ptrCast(@alignCast(input.frame.bytes)),
             @intCast(input.frame.pitch / @sizeOf(u32)),
-            destination,
-            device.config.screen_width,
+            destination.ptr,
+            input.destination_stride,
             device.config.screen_height,
             input.draw_w,
             input.draw_h,
             &bounded_col_lut_rev,
             &bounded_row_lut,
-            device.config.screen_width - input.x_offset - input.draw_w,
+            input.destination_stride - input.x_offset - input.draw_w,
             input.y_offset,
         ),
         else => unreachable,
@@ -2484,15 +2486,16 @@ test "NEON core staging converts RGB565 with nearest-neighbour geometry" {
         .bytes_per_pixel = 2,
         .format = .rgb565,
     };
-    const col_lut_rev = [_]u32{ 0, 2, 2 };
-    const row_lut = [_]u32{ 0, 1 };
-    var destination = [_]u32{0xff000000} ** (device.config.screen_width * device.config.screen_height);
-    const destination_col = device.config.screen_width - 1 - 3;
+    const col_lut_rev = [_]u32{ 99, 2, 99 };
+    const row_lut = [_]u32{ 99, 0 };
+    const destination_stride = device.config.screen_width + 2;
+    var destination = [_]u32{0xff000000} ** (destination_stride * device.config.screen_height);
+    const destination_col = destination_stride - 1 - 3;
 
-    try std.testing.expect(stageNeonCoreFrame(destination[0..].ptr, .{
+    try std.testing.expect(stageNeonCoreFrame(destination[0..], .{
         .frame = frame,
         .format = libretro.RETRO_PIXEL_FORMAT_RGB565,
-        .destination_stride = device.config.screen_width,
+        .destination_stride = destination_stride,
         .draw_w = 3,
         .draw_h = 2,
         .x_offset = 1,
@@ -2503,14 +2506,39 @@ test "NEON core staging converts RGB565 with nearest-neighbour geometry" {
 
     const physical_row0 = device.config.screen_height - 2;
     const physical_row1 = device.config.screen_height - 3;
-    try std.testing.expectEqual(@as(u32, 0xffff0000), destination[physical_row0 * device.config.screen_width + destination_col]);
-    try std.testing.expectEqual(@as(u32, 0xff00ff00), destination[physical_row0 * device.config.screen_width + destination_col + 1]);
-    try std.testing.expectEqual(@as(u32, 0xff00ff00), destination[physical_row0 * device.config.screen_width + destination_col + 2]);
-    try std.testing.expectEqual(@as(u32, 0xff0000ff), destination[physical_row1 * device.config.screen_width + destination_col]);
-    try std.testing.expectEqual(@as(u32, 0xffffffff), destination[physical_row1 * device.config.screen_width + destination_col + 1]);
-    try std.testing.expectEqual(@as(u32, 0xffffffff), destination[physical_row1 * device.config.screen_width + destination_col + 2]);
+    try std.testing.expectEqual(@as(u32, 0xffffffff), destination[physical_row0 * destination_stride + destination_col]);
+    try std.testing.expectEqual(@as(u32, 0xffffffff), destination[physical_row0 * destination_stride + destination_col + 1]);
+    try std.testing.expectEqual(@as(u32, 0xffffffff), destination[physical_row0 * destination_stride + destination_col + 2]);
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), destination[physical_row1 * destination_stride + destination_col]);
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), destination[physical_row1 * destination_stride + destination_col + 1]);
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), destination[physical_row1 * destination_stride + destination_col + 2]);
     try std.testing.expectEqual(@as(u32, 0xff000000), destination[0]);
-    try std.testing.expectEqual(@as(u32, 0xff000000), destination[5 * device.config.screen_width + device.config.screen_width - 1]);
+    try std.testing.expectEqual(@as(u32, 0xff000000), destination[5 * destination_stride + destination_stride - 1]);
+
+    var oversized_pitch = frame;
+    oversized_pitch.pitch = @as(usize, std.math.maxInt(u32)) + 1;
+    try std.testing.expect(!stageNeonCoreFrame(destination[0..], .{
+        .frame = oversized_pitch,
+        .format = libretro.RETRO_PIXEL_FORMAT_RGB565,
+        .destination_stride = destination_stride,
+        .draw_w = 3,
+        .draw_h = 2,
+        .x_offset = 1,
+        .y_offset = 1,
+        .col_lut_rev = &col_lut_rev,
+        .row_lut = &row_lut,
+    }));
+    try std.testing.expect(!stageNeonCoreFrame(destination[0 .. destination.len - 1], .{
+        .frame = frame,
+        .format = libretro.RETRO_PIXEL_FORMAT_RGB565,
+        .destination_stride = destination_stride,
+        .draw_w = 3,
+        .draw_h = 2,
+        .x_offset = 1,
+        .y_offset = 1,
+        .col_lut_rev = &col_lut_rev,
+        .row_lut = &row_lut,
+    }));
 }
 
 test "NEON core staging converts XRGB8888 with nearest-neighbour geometry" {
@@ -2526,15 +2554,16 @@ test "NEON core staging converts XRGB8888 with nearest-neighbour geometry" {
         .bytes_per_pixel = 4,
         .format = .xrgb8888,
     };
-    const col_lut_rev = [_]u32{ 1, 1, 0 };
-    const row_lut = [_]u32{ 0, 1 };
-    var destination = [_]u32{0xff000000} ** (device.config.screen_width * device.config.screen_height);
-    const destination_col = device.config.screen_width - 1 - 3;
+    const col_lut_rev = [_]u32{ 99, 99, 0 };
+    const row_lut = [_]u32{ 99, 0 };
+    const destination_stride = device.config.screen_width + 2;
+    var destination = [_]u32{0xff000000} ** (destination_stride * device.config.screen_height);
+    const destination_col = destination_stride - 1 - 3;
 
-    try std.testing.expect(stageNeonCoreFrame(destination[0..].ptr, .{
+    try std.testing.expect(stageNeonCoreFrame(destination[0..], .{
         .frame = frame,
         .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
-        .destination_stride = device.config.screen_width,
+        .destination_stride = destination_stride,
         .draw_w = 3,
         .draw_h = 2,
         .x_offset = 1,
@@ -2545,13 +2574,27 @@ test "NEON core staging converts XRGB8888 with nearest-neighbour geometry" {
 
     const physical_row0 = device.config.screen_height - 2;
     const physical_row1 = device.config.screen_height - 3;
-    try std.testing.expectEqual(@as(u32, 0xff445566), destination[physical_row0 * device.config.screen_width + destination_col]);
-    try std.testing.expectEqual(@as(u32, 0xff445566), destination[physical_row0 * device.config.screen_width + destination_col + 1]);
-    try std.testing.expectEqual(@as(u32, 0xff112233), destination[physical_row0 * device.config.screen_width + destination_col + 2]);
-    try std.testing.expectEqual(@as(u32, 0xffaabbcc), destination[physical_row1 * device.config.screen_width + destination_col]);
-    try std.testing.expectEqual(@as(u32, 0xffaabbcc), destination[physical_row1 * device.config.screen_width + destination_col + 1]);
-    try std.testing.expectEqual(@as(u32, 0xff778899), destination[physical_row1 * device.config.screen_width + destination_col + 2]);
+    try std.testing.expectEqual(@as(u32, 0xffaabbcc), destination[physical_row0 * destination_stride + destination_col]);
+    try std.testing.expectEqual(@as(u32, 0xffaabbcc), destination[physical_row0 * destination_stride + destination_col + 1]);
+    try std.testing.expectEqual(@as(u32, 0xff778899), destination[physical_row0 * destination_stride + destination_col + 2]);
+    try std.testing.expectEqual(@as(u32, 0xff445566), destination[physical_row1 * destination_stride + destination_col]);
+    try std.testing.expectEqual(@as(u32, 0xff445566), destination[physical_row1 * destination_stride + destination_col + 1]);
+    try std.testing.expectEqual(@as(u32, 0xff112233), destination[physical_row1 * destination_stride + destination_col + 2]);
     try std.testing.expectEqual(@as(u32, 0xff000000), destination[0]);
+
+    var oversized_pitch = frame;
+    oversized_pitch.pitch = @as(usize, std.math.maxInt(u32)) + 1;
+    try std.testing.expect(!stageNeonCoreFrame(destination[0..], .{
+        .frame = oversized_pitch,
+        .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
+        .destination_stride = destination_stride,
+        .draw_w = 3,
+        .draw_h = 2,
+        .x_offset = 1,
+        .y_offset = 1,
+        .col_lut_rev = &col_lut_rev,
+        .row_lut = &row_lut,
+    }));
 }
 
 test "XRGB MI_GFX eligibility honors the source flag" {
