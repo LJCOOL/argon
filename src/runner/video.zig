@@ -13,8 +13,6 @@ const c_neon = @cImport(@cInclude("scale_neon.h"));
 const c_stbi = @cImport(@cInclude("stb_image.h"));
 
 const osd = @import("osd");
-const blur = @import("blur");
-const atlas = @import("atlas");
 const ff = @import("ff.zig");
 const mi_gfx = @import("mi_gfx.zig");
 const video_state = @import("video_state.zig");
@@ -52,14 +50,6 @@ pub var blit_stage_timing_enabled: bool = false;
 pub var raw_capture_ns_total: u64 = 0;
 /// Counts successful raw snapshots in the current performance-log window.
 pub var raw_capture_count: u64 = 0;
-/// Accumulates mapped-page clean-frame work in nanoseconds.
-pub var clean_frame_ns_total: u64 = 0;
-/// Accumulates viewport clear time in nanoseconds.
-pub var viewport_clear_ns_total: u64 = 0;
-/// Accumulates overlay composition time in nanoseconds.
-pub var overlay_ns_total: u64 = 0;
-/// Accumulates OSD composition time in nanoseconds.
-pub var osd_ns_total: u64 = 0;
 /// Accumulates framebuffer submission time in nanoseconds.
 pub var submission_ns_total: u64 = 0;
 
@@ -548,73 +538,6 @@ pub fn rawCaptureStats() RawCaptureStats {
     return raw_capture_lifetime;
 }
 
-fn fillMiGfxStaging(
-    destination: [*]u16,
-    destination_stride_u16: u32,
-    source: [*]const u16,
-    source_stride_u16: usize,
-    draw_w: u32,
-    safe_w: u32,
-    safe_h: u32,
-    col_lut: []const u32,
-    row_lut: []const u32,
-) void {
-    if (safe_w == 0 or safe_h == 0 or safe_w > draw_w) return;
-    std.debug.assert(draw_w <= col_lut.len);
-    std.debug.assert(safe_h <= row_lut.len);
-
-    var destination_row: u32 = 0;
-    while (destination_row < safe_h) : (destination_row += 1) {
-        const source_row = row_lut[safe_h - 1 - destination_row];
-        var destination_col: u32 = 0;
-        while (destination_col < safe_w) : (destination_col += 1) {
-            const source_col = col_lut[draw_w - 1 - destination_col];
-            destination[@as(usize, destination_row) * destination_stride_u16 + destination_col] = source[@as(usize, source_row) * source_stride_u16 + source_col];
-        }
-    }
-}
-
-fn fillMiGfxFrame(
-    destination: [*]u16,
-    destination_stride_u16: u32,
-    frame_width: u32,
-    frame_height: u32,
-    source: [*]const u16,
-    source_stride_u16: usize,
-    draw_w: u32,
-    x_offset: u32,
-    y_offset: u32,
-    safe_w: u32,
-    safe_h: u32,
-    col_lut: []const u32,
-    row_lut: []const u32,
-) void {
-    if (frame_width == 0 or frame_height == 0 or destination_stride_u16 < frame_width) return;
-    if (safe_w == 0 or safe_h == 0 or safe_w > draw_w) return;
-    if (x_offset > frame_width or safe_w > frame_width - x_offset) return;
-    if (y_offset > frame_height or safe_h > frame_height - y_offset) return;
-    std.debug.assert(draw_w <= col_lut.len);
-    std.debug.assert(safe_h <= row_lut.len);
-
-    const dst_x = frame_width - x_offset - safe_w;
-    const dst_y = frame_height - y_offset - safe_h;
-    var destination_row: u32 = 0;
-    while (destination_row < frame_height) : (destination_row += 1) {
-        const destination_row_base = @as(usize, destination_row) * destination_stride_u16;
-        @memset(destination[destination_row_base..][0..destination_stride_u16], 0);
-
-        if (destination_row < dst_y or destination_row >= dst_y + safe_h) continue;
-
-        const game_row = destination_row - dst_y;
-        const source_row = row_lut[safe_h - 1 - game_row];
-        var destination_col: u32 = 0;
-        while (destination_col < safe_w) : (destination_col += 1) {
-            const source_col = col_lut[draw_w - 1 - destination_col];
-            destination[destination_row_base + dst_x + destination_col] = source[@as(usize, source_row) * source_stride_u16 + source_col];
-        }
-    }
-}
-
 fn fillMiGfxScanlineRows(
     destination: []u32,
     frame_height: u32,
@@ -635,27 +558,6 @@ fn fillMiGfxScanlineRows(
     while (destination_row < safe_h) : (destination_row += 1) {
         const source_row = row_lut[safe_h - 1 - destination_row];
         destination[dst_y + destination_row] = source_row;
-    }
-}
-
-fn fillMiGfxArgb8888Frame(
-    destination: [*]u32,
-    destination_stride_u32: u32,
-    source: [*]const u32,
-    source_stride_u32: usize,
-    width: u32,
-    height: u32,
-) void {
-    if (width == 0 or height == 0 or destination_stride_u32 < width or source_stride_u32 < width) return;
-
-    var row: u32 = 0;
-    while (row < height) : (row += 1) {
-        const destination_row_base = @as(usize, row) * @as(usize, destination_stride_u32);
-        const source_row_base = @as(usize, row) * source_stride_u32;
-        var col: u32 = 0;
-        while (col < width) : (col += 1) {
-            destination[destination_row_base + col] = source[source_row_base + col] | 0xff000000;
-        }
     }
 }
 
@@ -1004,78 +906,6 @@ fn appendMiGfxBadge(lease: *mi_gfx.FrameLease) bool {
     const used_bytes = std.math.mul(u32, osd.BADGE_H, stride_bytes) catch return false;
     const source = mi_gfx.layerSource(.badge, osd.FF_BADGE_W, osd.BADGE_H, used_bytes);
     return appendMiGfxBadgeSource(lease, source);
-}
-
-fn stageSettingsMiGfxArgb8888Frame(
-    destination: [*]u32,
-    destination_stride_u32: u32,
-    source: [*]const u32,
-    source_stride_u32: usize,
-    width: u32,
-    height: u32,
-) bool {
-    if (width == 0 or height == 0 or width > device.config.screen_width or height > device.config.screen_height or
-        destination_stride_u32 < width or source_stride_u32 < width)
-    {
-        return false;
-    }
-    fillMiGfxArgb8888Frame(destination, destination_stride_u32, source, source_stride_u32, width, height);
-    return true;
-}
-
-fn stageSettingsMiGfxRgb565Frame(
-    destination: [*]u16,
-    destination_stride_u16: u32,
-    source: [*]const u16,
-    source_stride_u16: usize,
-    source_width: u32,
-    source_height: u32,
-    draw_w: u32,
-    x_offset: u32,
-    y_offset: u32,
-    safe_w: u32,
-    safe_h: u32,
-    col_lut_rev: []const u32,
-    row_lut: []const u32,
-) bool {
-    if (source_width == 0 or source_height == 0 or source_width > device.config.screen_width or
-        source_height > device.config.screen_height or destination_stride_u16 < device.config.screen_width or
-        source_stride_u16 < source_width or draw_w == 0 or draw_w > device.config.screen_width or safe_w == 0 or
-        safe_w > draw_w or safe_h == 0 or safe_h > device.config.screen_height or
-        col_lut_rev.len < @as(usize, draw_w) or row_lut.len < @as(usize, safe_h) or
-        x_offset > device.config.screen_width or safe_w > device.config.screen_width - x_offset or
-        y_offset > device.config.screen_height or safe_h > device.config.screen_height - y_offset)
-    {
-        return false;
-    }
-
-    var bounded_col_lut_rev: [device.config.screen_width]u32 = undefined;
-    var bounded_row_lut: [device.config.screen_height]u32 = undefined;
-    var col: u32 = 0;
-    while (col < draw_w) : (col += 1) {
-        bounded_col_lut_rev[col] = @min(col_lut_rev[col], source_width - 1);
-    }
-    var row: u32 = 0;
-    while (row < safe_h) : (row += 1) {
-        bounded_row_lut[row] = @min(row_lut[row], source_height - 1);
-    }
-
-    fillMiGfxFrame(
-        destination,
-        destination_stride_u16,
-        device.config.screen_width,
-        device.config.screen_height,
-        source,
-        source_stride_u16,
-        draw_w,
-        x_offset,
-        y_offset,
-        safe_w,
-        safe_h,
-        bounded_col_lut_rev[0..draw_w],
-        bounded_row_lut[0..safe_h],
-    );
-    return true;
 }
 
 fn buildMiGfxFramePlan(
@@ -1968,31 +1798,6 @@ test "requested capture timing records one positive copy interval" {
     try std.testing.expectEqual(@as(u64, 15), rawCaptureStats().total_ns);
 }
 
-test "MI_GFX staging reverses source axes into a padded RGB565 surface" {
-    const source = [_]u16{
-        10, 11, 12, 13,
-        20, 21, 22, 23,
-    };
-    var staging = [_]u16{0xffff} ** 16;
-    const col_lut = [_]u32{ 0, 1, 2, 3 };
-    const row_lut = [_]u32{ 0, 1 };
-
-    fillMiGfxStaging(
-        staging[0..].ptr,
-        8,
-        &source,
-        4,
-        4,
-        4,
-        2,
-        &col_lut,
-        &row_lut,
-    );
-
-    try std.testing.expectEqualSlices(u16, &[_]u16{ 23, 22, 21, 20, 0xffff, 0xffff, 0xffff, 0xffff }, staging[0..8]);
-    try std.testing.expectEqualSlices(u16, &[_]u16{ 13, 12, 11, 10, 0xffff, 0xffff, 0xffff, 0xffff }, staging[8..16]);
-}
-
 test "MI_GFX eligibility excludes frames needing software composition" {
     const eligible = MiGfxFrameInfo{
         .hardware_available = true,
@@ -2108,81 +1913,6 @@ test "MI_GFX source dimensions must fit the shared staging surface" {
     var wide = eligible;
     wide.source_width = device.config.screen_width + 1;
     try std.testing.expect(!miGfxFrameEligible(wide));
-}
-
-test "MI_GFX staging reverses around the fitted width when clipped" {
-    const source = [_]u16{ 10, 11, 12, 13, 14, 15 };
-    var staging = [_]u16{0xffff} ** 4;
-    const col_lut = [_]u32{ 0, 1, 2, 3, 4, 5 };
-    const row_lut = [_]u32{0};
-
-    fillMiGfxStaging(
-        staging[0..].ptr,
-        4,
-        &source,
-        6,
-        6,
-        4,
-        1,
-        &col_lut,
-        &row_lut,
-    );
-
-    try std.testing.expectEqualSlices(u16, &[_]u16{ 15, 14, 13, 12 }, staging[0..]);
-}
-
-test "MI_GFX full-frame staging clears borders and preserves 180 degree placement" {
-    const source = [_]u16{
-        10, 11, 12, 13,
-        20, 21, 22, 23,
-    };
-    var staging = [_]u16{0xffff} ** (8 * 6);
-    const col_lut = [_]u32{ 0, 1, 2, 3 };
-    const row_lut = [_]u32{ 0, 1 };
-
-    fillMiGfxFrame(
-        staging[0..].ptr,
-        8,
-        8,
-        6,
-        &source,
-        4,
-        4,
-        2,
-        2,
-        4,
-        2,
-        &col_lut,
-        &row_lut,
-    );
-
-    try std.testing.expectEqualSlices(u16, &[_]u16{ 0, 0, 0, 0, 0, 0, 0, 0 }, staging[0..8]);
-    try std.testing.expectEqualSlices(u16, &[_]u16{ 0, 0, 0, 0, 0, 0, 0, 0 }, staging[8..16]);
-    try std.testing.expectEqualSlices(u16, &[_]u16{ 0, 0, 23, 22, 21, 20, 0, 0 }, staging[16..24]);
-    try std.testing.expectEqualSlices(u16, &[_]u16{ 0, 0, 13, 12, 11, 10, 0, 0 }, staging[24..32]);
-    try std.testing.expectEqualSlices(u16, &[_]u16{ 0, 0, 0, 0, 0, 0, 0, 0 }, staging[32..40]);
-    try std.testing.expectEqualSlices(u16, &[_]u16{ 0, 0, 0, 0, 0, 0, 0, 0 }, staging[40..48]);
-}
-
-test "MI_GFX ARGB staging forces opaque alpha without changing colors" {
-    const source = [_]u32{
-        0x00112233,
-        0x00445566,
-        0x00778899,
-        0x00aabbcc,
-    };
-    var destination = [_]u32{0xdeadbeef} ** 6;
-
-    fillMiGfxArgb8888Frame(destination[0..].ptr, 3, &source, 2, 2, 2);
-
-    try std.testing.expectEqualSlices(u32, &[_]u32{
-        0xff112233,
-        0xff445566,
-        0xdeadbeef,
-        0xff778899,
-        0xffaabbcc,
-        0xdeadbeef,
-    }, &destination);
 }
 
 test "NEON XRGB staging scales into the reversed MI_GFX viewport" {
@@ -3166,7 +2896,6 @@ test "preprocessOverlay preserves nonzero source alpha in reversed staging order
     try std.testing.expectEqual(OverlaySpan{ .dst_offset = 0, .len = 1 }, overlay.spans[0]);
     try std.testing.expectEqual(OverlaySpan{ .dst_offset = 2, .len = 1 }, overlay.spans[1]);
     try std.testing.expectEqualSlices(u32, &[_]u32{ 0x7f0000ff, 0xffff0000 }, overlay.pixels);
-
 }
 
 test "MI_GFX shutdown destination rejects padded stride and incompatible yres" {
@@ -3237,17 +2966,13 @@ pub const FramePerformanceLog = struct {
     /// Counts successful raw snapshots in this performance-log window.
     raw_captures: u64 = 0,
     raw_capture_avg_us: u64 = 0,
-    clean_frame_avg_us: u64 = 0,
-    viewport_clear_avg_us: u64 = 0,
-    overlay_avg_us: u64 = 0,
-    osd_avg_us: u64 = 0,
     submission_avg_us: u64 = 0,
 };
 
 /// Formats one 600-frame performance log line.
 pub fn formatFramePerformanceLog(buffer: []u8, stats: FramePerformanceLog) []const u8 {
     if (stats.profile_enabled) {
-        return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d} raw_captures={d} raw_capture_avg_us={d} clean_frame_avg_us={d} viewport_clear_avg_us={d} overlay_avg_us={d} osd_avg_us={d} submission_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us, stats.raw_captures, stats.raw_capture_avg_us, stats.clean_frame_avg_us, stats.viewport_clear_avg_us, stats.overlay_avg_us, stats.osd_avg_us, stats.submission_avg_us }) catch "frame: stats";
+        return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d} raw_captures={d} raw_capture_avg_us={d} submission_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us, stats.raw_captures, stats.raw_capture_avg_us, stats.submission_avg_us }) catch "frame: stats";
     }
     return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d} raw_captures={d} raw_capture_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us, stats.raw_captures, stats.raw_capture_avg_us }) catch "frame: stats";
 }
@@ -3387,7 +3112,6 @@ fn presentSoftwareBuffer(back: u32) void {
 fn submitVideoBuffer(back: u32, capture_screenshot: bool) void {
     if (capture_screenshot) capturePendingSoftwareFrame(back);
     if (framebuffer.db_enabled and framebuffer.mmap_ptr != null) {
-        framebuffer.hardware_pages_ready[back] = false;
         asm volatile ("dsb sy" ::: .{ .memory = true });
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
         _ = drain_word.*;
@@ -3443,8 +3167,6 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
     framebuffer.g_io = io;
     framebuffer.g_allocator = allocator;
     framebuffer.fb_phys_addr = 0;
-    framebuffer.mmap_pages_inited = .{false} ** video_state.NUM_PAGES;
-    framebuffer.hardware_pages_ready = .{false} ** video_state.NUM_PAGES;
     mi_gfx_active.store(false, .release);
     blit_stage_timing_enabled = if (std.c.getenv("ARGON_BLIT_PROFILE")) |value| std.mem.len(value) > 0 else false;
 
@@ -3553,7 +3275,6 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
 /// Replaces decoded overlay pixels from path.
 pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
     releaseOverlay(allocator);
-    framebuffer.hardware_pages_ready = .{false} ** video_state.NUM_PAGES;
 
     if (path.len == 0) return;
 
@@ -3613,7 +3334,6 @@ pub fn releaseMmaBuffers() void {
         framebuffer.mmap_page_stride = 0;
     }
     framebuffer.fb_phys_addr = 0;
-    framebuffer.hardware_pages_ready = .{false} ** video_state.NUM_PAGES;
 }
 
 /// Releases framebuffer, overlay, and mapping resources.
@@ -3649,10 +3369,6 @@ pub fn resetState() void {
     resetRawCaptureWindow();
     raw_capture_lifetime = .{ .count = 0, .total_ns = 0 };
     resetBenchmarkFrameHashes();
-    clean_frame_ns_total = 0;
-    viewport_clear_ns_total = 0;
-    overlay_ns_total = 0;
-    osd_ns_total = 0;
     submission_ns_total = 0;
     framebuffer.screenshot_buf_valid = false;
     scale_state.base_w = 0;
@@ -3679,36 +3395,20 @@ test "reset clears scaler timing counters" {
     try std.testing.expectEqual(@as(u32, 0), scale_frames);
 }
 
-test "reset clears opt-in blit stage timing counters" {
+test "reset clears raw capture and submission timing counters" {
     const old_raw_capture_ns_total = raw_capture_ns_total;
-    const old_viewport_clear_ns_total = viewport_clear_ns_total;
-    const old_clean_frame_ns_total = clean_frame_ns_total;
-    const old_overlay_ns_total = overlay_ns_total;
-    const old_osd_ns_total = osd_ns_total;
     const old_submission_ns_total = submission_ns_total;
     defer {
         raw_capture_ns_total = old_raw_capture_ns_total;
-        viewport_clear_ns_total = old_viewport_clear_ns_total;
-        clean_frame_ns_total = old_clean_frame_ns_total;
-        overlay_ns_total = old_overlay_ns_total;
-        osd_ns_total = old_osd_ns_total;
         submission_ns_total = old_submission_ns_total;
     }
 
     raw_capture_ns_total = 1;
-    viewport_clear_ns_total = 2;
-    clean_frame_ns_total = 3;
-    overlay_ns_total = 4;
-    osd_ns_total = 5;
-    submission_ns_total = 6;
+    submission_ns_total = 2;
     resetState();
 
     try std.testing.expectEqual(@as(u64, 0), raw_capture_ns_total);
     try std.testing.expectEqual(@as(u64, 0), raw_capture_count);
-    try std.testing.expectEqual(@as(u64, 0), viewport_clear_ns_total);
-    try std.testing.expectEqual(@as(u64, 0), clean_frame_ns_total);
-    try std.testing.expectEqual(@as(u64, 0), overlay_ns_total);
-    try std.testing.expectEqual(@as(u64, 0), osd_ns_total);
     try std.testing.expectEqual(@as(u64, 0), submission_ns_total);
 }
 
@@ -3798,10 +3498,6 @@ test "enabled stage timing accumulates every callback stage" {
     const old_scale_ns_total = scale_ns_total;
     const old_scale_frames = scale_frames;
     const old_raw_capture_ns_total = raw_capture_ns_total;
-    const old_clean_frame_ns_total = clean_frame_ns_total;
-    const old_viewport_clear_ns_total = viewport_clear_ns_total;
-    const old_overlay_ns_total = overlay_ns_total;
-    const old_osd_ns_total = osd_ns_total;
     const old_submission_ns_total = submission_ns_total;
     defer {
         blit_stage_timing_enabled = old_blit_stage_timing_enabled;
@@ -3822,10 +3518,6 @@ test "enabled stage timing accumulates every callback stage" {
         scale_ns_total = old_scale_ns_total;
         scale_frames = old_scale_frames;
         raw_capture_ns_total = old_raw_capture_ns_total;
-        clean_frame_ns_total = old_clean_frame_ns_total;
-        viewport_clear_ns_total = old_viewport_clear_ns_total;
-        overlay_ns_total = old_overlay_ns_total;
-        osd_ns_total = old_osd_ns_total;
         submission_ns_total = old_submission_ns_total;
     }
 
@@ -3849,10 +3541,6 @@ test "enabled stage timing accumulates every callback stage" {
     scale_ns_total = 0;
     scale_frames = 0;
     raw_capture_ns_total = 0;
-    clean_frame_ns_total = 0;
-    viewport_clear_ns_total = 0;
-    overlay_ns_total = 0;
-    osd_ns_total = 0;
     submission_ns_total = 0;
 
     const pixel: u16 = 0;
@@ -3862,17 +3550,13 @@ test "enabled stage timing accumulates every callback stage" {
     try std.testing.expectEqual(@as(u64, 0), scale_ns_total);
     try std.testing.expectEqual(@as(u64, 0), raw_capture_ns_total);
     try std.testing.expectEqual(@as(u64, 0), raw_capture_count);
-    try std.testing.expectEqual(@as(u64, 0), clean_frame_ns_total);
-    try std.testing.expectEqual(@as(u64, 0), viewport_clear_ns_total);
-    try std.testing.expectEqual(@as(u64, 0), overlay_ns_total);
-    try std.testing.expectEqual(@as(u64, 0), osd_ns_total);
     try std.testing.expectEqual(@as(u64, 0), submission_ns_total);
     try std.testing.expectEqual(@as(u32, 1), blit_frames);
     try std.testing.expectEqual(@as(u32, 0), scale_frames);
     try std.testing.expectEqual(@as(u32, 2), test_now_ns_calls);
 }
 
-test "profiled frame log appends every stage average" {
+test "profiled frame log appends retained timing averages" {
     var buffer: [512]u8 = undefined;
     const line = formatFramePerformanceLog(&buffer, .{
         .avg_us = 1,
@@ -3888,14 +3572,10 @@ test "profiled frame log appends every stage average" {
         .profile_enabled = true,
         .raw_captures = 17,
         .raw_capture_avg_us = 11,
-        .clean_frame_avg_us = 12,
-        .viewport_clear_avg_us = 13,
-        .overlay_avg_us = 14,
-        .osd_avg_us = 15,
-        .submission_avg_us = 16,
+        .submission_avg_us = 12,
     });
 
-    try std.testing.expectEqualStrings("frame: avg_us=1 max_us=2 budget_us=3 over_budget=4/600 skip_frames=5/600 blit_avg_us=6 scale_avg_us=7 pan_avg_us=8 pan_frames=9 period_avg_us=10 raw_captures=17 raw_capture_avg_us=11 clean_frame_avg_us=12 viewport_clear_avg_us=13 overlay_avg_us=14 osd_avg_us=15 submission_avg_us=16", line);
+    try std.testing.expectEqualStrings("frame: avg_us=1 max_us=2 budget_us=3 over_budget=4/600 skip_frames=5/600 blit_avg_us=6 scale_avg_us=7 pan_avg_us=8 pan_frames=9 period_avg_us=10 raw_captures=17 raw_capture_avg_us=11 submission_avg_us=12", line);
 }
 
 test "unprofiled frame log reports raw capture counters" {
@@ -3944,7 +3624,6 @@ pub fn computeIntegerRect(src_w: u32, src_h: u32) struct { draw_w: u32, draw_h: 
 /// Updates scaling geometry and invalidates hardware pages.
 pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, geo: libretro.c.retro_game_geometry) void {
     scale_mod.setScaleParams(scale_mode, aspect_override, geo);
-    framebuffer.hardware_pages_ready = .{false} ** video_state.NUM_PAGES;
 }
 
 /// Selects the display effect used by subsequent video frames.
@@ -4360,56 +4039,6 @@ test "settings MI_GFX eligibility ignores pending screenshots" {
     var pending_screenshot = valid_settings_frame;
     pending_screenshot.screenshot_pending = true;
     try std.testing.expect(miGfxFrameEligible(pending_screenshot));
-}
-
-test "settings XRGB retained snapshots stage opaque ARGB rows" {
-    const source = [_]u32{
-        0x00112233,
-        0x00445566,
-        0x00778899,
-        0x00aabbcc,
-    };
-    var destination = [_]u32{0xdeadbeef} ** 6;
-
-    try std.testing.expect(stageSettingsMiGfxArgb8888Frame(destination[0..].ptr, 3, &source, 2, 2, 2));
-    try std.testing.expectEqualSlices(u32, &[_]u32{
-        0xff112233,
-        0xff445566,
-        0xdeadbeef,
-        0xff778899,
-        0xffaabbcc,
-        0xdeadbeef,
-    }, &destination);
-}
-
-test "settings RGB565 retained snapshots clamp lookup values before staging" {
-    const source = [_]u16{ 0xf800, 0x07e0, 0x001f, 0xffff };
-    const staging_len = @as(usize, device.config.screen_width) * device.config.screen_height;
-    const staging = try std.testing.allocator.alloc(u16, staging_len);
-    defer std.testing.allocator.free(staging);
-
-    const col_lut_rev = [_]u32{ 0, 99 };
-    const row_lut = [_]u32{ 0, 99 };
-    try std.testing.expect(stageSettingsMiGfxRgb565Frame(
-        staging.ptr,
-        device.config.screen_width,
-        &source,
-        2,
-        2,
-        2,
-        2,
-        0,
-        0,
-        2,
-        2,
-        &col_lut_rev,
-        &row_lut,
-    ));
-
-    const row0 = (@as(usize, device.config.screen_height) - 2) * device.config.screen_width + (device.config.screen_width - 2);
-    const row1 = (@as(usize, device.config.screen_height) - 1) * device.config.screen_width + (device.config.screen_width - 2);
-    try std.testing.expectEqualSlices(u16, &[_]u16{ 0xffff, 0x001f }, staging[row0..][0..2]);
-    try std.testing.expectEqualSlices(u16, &[_]u16{ 0x07e0, 0xf800 }, staging[row1..][0..2]);
 }
 
 test "invalid retained settings snapshots select the software preview" {

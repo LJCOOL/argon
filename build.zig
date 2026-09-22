@@ -949,8 +949,6 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "fb", .module = host_fb_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "osd", .module = host_osd_mod },
-                .{ .name = "blur", .module = host_blur_mod },
-                .{ .name = "atlas", .module = host_atlas_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
             },

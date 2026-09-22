@@ -930,10 +930,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 var pb: [512]u8 = undefined;
                 const pm = if (video.blit_stage_timing_enabled) blk: {
                     const stage_frames = video.scale_frames;
-                    const clean_frame_avg_us: u64 = if (stage_frames > 0) video.clean_frame_ns_total / stage_frames / 1000 else 0;
-                    const viewport_clear_avg_us: u64 = if (stage_frames > 0) video.viewport_clear_ns_total / stage_frames / 1000 else 0;
-                    const overlay_avg_us: u64 = if (stage_frames > 0) video.overlay_ns_total / stage_frames / 1000 else 0;
-                    const osd_avg_us: u64 = if (stage_frames > 0) video.osd_ns_total / stage_frames / 1000 else 0;
                     const submission_avg_us: u64 = if (stage_frames > 0) video.submission_ns_total / stage_frames / 1000 else 0;
                     break :blk video.formatFramePerformanceLog(&pb, .{
                         .avg_us = perf_work_ns / 600 / 1000,
@@ -949,10 +945,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                         .profile_enabled = true,
                         .raw_captures = video.raw_capture_count,
                         .raw_capture_avg_us = raw_capture_avg_us,
-                        .clean_frame_avg_us = clean_frame_avg_us,
-                        .viewport_clear_avg_us = viewport_clear_avg_us,
-                        .overlay_avg_us = overlay_avg_us,
-                        .osd_avg_us = osd_avg_us,
                         .submission_avg_us = submission_avg_us,
                     });
                 } else video.formatFramePerformanceLog(&pb, .{
@@ -982,10 +974,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             video.scale_ns_total = 0;
             video.scale_frames = 0;
             video.resetRawCaptureWindow();
-            video.clean_frame_ns_total = 0;
-            video.viewport_clear_ns_total = 0;
-            video.overlay_ns_total = 0;
-            video.osd_ns_total = 0;
             video.submission_ns_total = 0;
             window_start_ns = 0;
         }
