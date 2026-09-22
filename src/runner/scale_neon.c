@@ -206,3 +206,61 @@ void scale_neon_rgb565_to_bgra32(
         }
     }
 }
+
+static inline uint32x4_t xrgb8888_to_bgra32(uint32x4_t xrgb) {
+    return vorrq_u32(xrgb, vdupq_n_u32(0xFF000000u));
+}
+
+void scale_neon_xrgb8888_to_bgra32(
+    const uint32_t *src,
+    uint32_t        src_stride_u32,
+    uint32_t       *dst,
+    uint32_t        fb_w,
+    uint32_t        fb_h,
+    uint32_t        draw_w,
+    uint32_t        draw_h,
+    const uint32_t *col_lut_rev,
+    const uint32_t *row_lut,
+    uint32_t        dst_col0,
+    uint32_t        y_off)
+{
+    if (src == 0 || dst == 0 || col_lut_rev == 0 || row_lut == 0 ||
+        src_stride_u32 == 0 || fb_w == 0 || fb_h == 0 || draw_w == 0 || draw_h == 0 ||
+        draw_w > fb_w || draw_h > fb_h || (uint64_t)dst_col0 + draw_w > fb_w ||
+        (uint64_t)y_off + draw_h > fb_h) return;
+
+    const uint32x4_t black = vdupq_n_u32(0xFF000000u);
+    for (uint32_t row = 0; row < fb_h; row++) {
+        uint32_t *dst_row = dst + (uintptr_t)row * fb_w;
+        uint32_t col = 0;
+        for (; col + 3 < fb_w; col += 4) {
+            vst1q_u32(dst_row + col, black);
+        }
+        for (; col < fb_w; col++) {
+            dst_row[col] = 0xFF000000u;
+        }
+    }
+
+    for (uint32_t dr = 0; dr < draw_h; dr++) {
+        const uint32_t py = (fb_h - 1u) - (y_off + dr);
+        const uint32_t source_row = row_lut[dr];
+        const uint32_t *src_row = src + (uintptr_t)source_row * src_stride_u32;
+        uint32_t *dst_row = dst + (uintptr_t)py * fb_w;
+        uint32_t dc = 0;
+
+        for (; dc + 3 < draw_w; dc += 4) {
+            uint32x2_t lo = vdup_n_u32(0);
+            lo = vset_lane_u32(src_row[col_lut_rev[dc + 0]], lo, 0);
+            lo = vset_lane_u32(src_row[col_lut_rev[dc + 1]], lo, 1);
+            uint32x2_t hi = vdup_n_u32(0);
+            hi = vset_lane_u32(src_row[col_lut_rev[dc + 2]], hi, 0);
+            hi = vset_lane_u32(src_row[col_lut_rev[dc + 3]], hi, 1);
+
+            vst1q_u32(dst_row + dst_col0 + dc, xrgb8888_to_bgra32(vcombine_u32(lo, hi)));
+        }
+
+        for (; dc < draw_w; dc++) {
+            dst_row[dst_col0 + dc] = src_row[col_lut_rev[dc]] | 0xFF000000u;
+        }
+    }
+}

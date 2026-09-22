@@ -516,6 +516,59 @@ fn fillMiGfxArgb8888Frame(
     }
 }
 
+fn stageMiGfxXrgb8888Frame(
+    destination: [*]u32,
+    destination_stride_u32: u32,
+    source: [*]const u32,
+    source_stride_u32: usize,
+    source_width: u32,
+    source_height: u32,
+    draw_w: u32,
+    x_offset: u32,
+    y_offset: u32,
+    safe_w: u32,
+    safe_h: u32,
+    col_lut_rev: []const u32,
+    row_lut: []const u32,
+) bool {
+    if (source_width == 0 or source_height == 0 or source_width > device.config.screen_width or
+        source_height > device.config.screen_height or destination_stride_u32 < device.config.screen_width or
+        source_stride_u32 < source_width or draw_w == 0 or draw_w > device.config.screen_width or
+        safe_w == 0 or safe_w > draw_w or safe_h == 0 or safe_h > device.config.screen_height or
+        col_lut_rev.len < @as(usize, draw_w) or row_lut.len < @as(usize, safe_h) or
+        x_offset > device.config.screen_width or safe_w > device.config.screen_width - x_offset or
+        y_offset > device.config.screen_height or safe_h > device.config.screen_height - y_offset)
+    {
+        return false;
+    }
+
+    var bounded_col_lut_rev: [device.config.screen_width]u32 = undefined;
+    var bounded_row_lut: [device.config.screen_height]u32 = undefined;
+    var col: u32 = 0;
+    while (col < draw_w) : (col += 1) {
+        bounded_col_lut_rev[col] = @min(col_lut_rev[col], source_width - 1);
+    }
+    var row: u32 = 0;
+    while (row < safe_h) : (row += 1) {
+        bounded_row_lut[row] = @min(row_lut[row], source_height - 1);
+    }
+
+    c_neon.scale_neon_xrgb8888_to_bgra32(
+        source,
+        @intCast(source_stride_u32),
+        destination,
+        device.config.screen_width,
+        device.config.screen_height,
+        safe_w,
+        safe_h,
+        bounded_col_lut_rev[0..safe_w].ptr,
+        bounded_row_lut[0..safe_h].ptr,
+        device.config.screen_width - x_offset - safe_w,
+        y_offset,
+    );
+    return true;
+}
+
 const MiGfxFrameInfo = struct {
     hardware_available: bool,
     present_ready: bool,
@@ -982,15 +1035,15 @@ fn buildMiGfxFramePlan(
     const is_xrgb = input.format == libretro.RETRO_PIXEL_FORMAT_XRGB8888;
     const destination = miGfxDestinationRect(input.x_offset, input.y_offset, input.safe_w, input.safe_h);
     if (is_xrgb) {
-        if (!mi_gfx.isValidArgb8888Blit(core_source.width, core_source.height, core_source.stride_bytes, destination.x, destination.y, input.safe_w, input.safe_h)) return false;
+        if (!mi_gfx.isValidArgb8888Blit(core_source.width, core_source.height, core_source.stride_bytes, 0, 0, device.config.screen_width, device.config.screen_height)) return false;
         if (!lease.plan.append(.{ .primary = .{
             .source = core_source,
             .format = .argb8888,
-            .dst_x = destination.x,
-            .dst_y = destination.y,
-            .dst_w = input.safe_w,
-            .dst_h = input.safe_h,
-            .rotation = .rotate_180,
+            .dst_x = 0,
+            .dst_y = 0,
+            .dst_w = device.config.screen_width,
+            .dst_h = device.config.screen_height,
+            .rotation = .none,
         } })) return false;
     } else if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565) {
         if (!mi_gfx.isValidBlit(core_source.width, core_source.height, core_source.stride_bytes, 0, 0, device.config.screen_width, device.config.screen_height)) return false;
@@ -1205,13 +1258,27 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
         {
             return null;
         }
-        const stride_bytes = mi_gfx.stagingArgb8888StrideBytes(input.frame.width) orelse return null;
+        const stride_bytes = mi_gfx.stagingArgb8888StrideBytes(device.config.screen_width) orelse return null;
         const staging = mi_gfx.stagingPtr() orelse return null;
         const source = @as([*]const u32, @ptrCast(@alignCast(input.frame.bytes)));
         const staging_destination = @as([*]u32, @ptrCast(@alignCast(staging)));
-        fillMiGfxArgb8888Frame(staging_destination, stride_bytes / 4, source, input.frame.pitch / 4, input.frame.width, input.frame.height);
-        const used_bytes = std.math.mul(u32, input.frame.height, stride_bytes) catch return null;
-        core_source = mi_gfx.stagingSource(.argb8888, input.frame.width, input.frame.height, stride_bytes, used_bytes) orelse return null;
+        if (!stageMiGfxXrgb8888Frame(
+            staging_destination,
+            stride_bytes / 4,
+            source,
+            input.frame.pitch / 4,
+            input.frame.width,
+            input.frame.height,
+            input.draw_w,
+            input.x_offset,
+            input.y_offset,
+            input.safe_w,
+            input.safe_h,
+            scale_state.col_lut_rev[0..],
+            scale_state.row_lut[0..],
+        )) return null;
+        const used_bytes = std.math.mul(u32, device.config.screen_height, stride_bytes) catch return null;
+        core_source = mi_gfx.stagingSource(.argb8888, device.config.screen_width, device.config.screen_height, stride_bytes, used_bytes) orelse return null;
 
         switch (video_state.effect.active) {
             .off => {},
@@ -1433,20 +1500,27 @@ fn tryBuildSettingsMiGfxFramePlan(back: u32) ?*mi_gfx.FrameLease {
     switch (osd_state.raw_core_format) {
         .xrgb8888 => {
             if (osd_state.raw_core_pitch % 4 != 0) return null;
-            const stride_bytes = mi_gfx.stagingArgb8888StrideBytes(raw_width) orelse return null;
+            const stride_bytes = mi_gfx.stagingArgb8888StrideBytes(device.config.screen_width) orelse return null;
             const staging = mi_gfx.stagingPtr() orelse return null;
             const source = @as([*]const u32, @ptrCast(@alignCast(&osd_state.raw_core_buf)));
             const staging_destination = @as([*]u32, @ptrCast(@alignCast(staging)));
-            if (!stageSettingsMiGfxArgb8888Frame(
+            if (!stageMiGfxXrgb8888Frame(
                 staging_destination,
                 stride_bytes / @sizeOf(u32),
                 source,
                 osd_state.raw_core_pitch / @sizeOf(u32),
                 raw_width,
                 raw_height,
+                draw_w,
+                x_offset,
+                y_offset,
+                safe_w,
+                safe_h,
+                scale_state.col_lut_rev[0..],
+                scale_state.row_lut[0..],
             )) return null;
-            const used_bytes = std.math.mul(u32, raw_height, stride_bytes) catch return null;
-            core_source = mi_gfx.stagingSource(.argb8888, raw_width, raw_height, stride_bytes, used_bytes) orelse return null;
+            const used_bytes = std.math.mul(u32, device.config.screen_height, stride_bytes) catch return null;
+            core_source = mi_gfx.stagingSource(.argb8888, device.config.screen_width, device.config.screen_height, stride_bytes, used_bytes) orelse return null;
 
             switch (video_state.effect.active) {
                 .off => {},
@@ -2287,6 +2361,36 @@ test "MI_GFX ARGB staging forces opaque alpha without changing colors" {
     }, &destination);
 }
 
+test "NEON XRGB staging scales into the reversed MI_GFX viewport" {
+    const source = [_]u32{
+        0x00112233, 0x00445566,
+        0x00778899, 0x00aabbcc,
+    };
+    const col_lut_rev = [_]u32{ 1, 1, 0 };
+    const row_lut = [_]u32{ 0, 1 };
+    var destination = [_]u32{0xdeadbeef} ** (5 * 3);
+
+    c_neon.scale_neon_xrgb8888_to_bgra32(
+        source[0..].ptr,
+        2,
+        destination[0..].ptr,
+        5,
+        3,
+        3,
+        2,
+        col_lut_rev[0..].ptr,
+        row_lut[0..].ptr,
+        1,
+        0,
+    );
+
+    try std.testing.expectEqualSlices(u32, &[_]u32{
+        0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000,
+        0xFF000000, 0xFFAABBCC, 0xFFAABBCC, 0xFF778899, 0xFF000000,
+        0xFF000000, 0xFF445566, 0xFF445566, 0xFF112233, 0xFF000000,
+    }, &destination);
+}
+
 test "XRGB MI_GFX eligibility honors the source flag" {
     const eligible = MiGfxFrameInfo{
         .hardware_available = true,
@@ -2413,6 +2517,45 @@ test "MI_GFX frame plan orders clear effects overlay OSD and badge" {
     try std.testing.expectEqual(@as(u32, 560 - logical_y - tile_h), plan.ops[4].blend.dst_y);
     try std.testing.expectEqual(mi_gfx.SourceKind.badge, plan.ops[5].blend.source.kind);
     try std.testing.expectEqual(@as(u8, 6), plan.op_count);
+}
+
+test "MI_GFX XRGB primary submits a pre-scaled staging frame 1:1" {
+    const source_pixel: u32 = 0;
+    var lease: mi_gfx.FrameLease = .{};
+    try std.testing.expect(buildMiGfxFramePlan(
+        &lease,
+        .{
+            .frame = .{
+                .bytes = @ptrCast(&source_pixel),
+                .width = 320,
+                .height = 240,
+                .pitch = 320 * 4,
+                .bytes_per_pixel = 4,
+                .format = .xrgb8888,
+            },
+            .back = 0,
+            .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
+            .x_offset = 12,
+            .y_offset = 20,
+            .draw_w = 640,
+            .draw_h = 480,
+            .safe_w = 640,
+            .safe_h = 480,
+        },
+        .{
+            .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
+            .core_source = .{ .kind = .staging, .padd = 0, .width = device.config.screen_width, .height = device.config.screen_height, .stride_bytes = device.config.screen_width * 4, .used_bytes = device.config.screen_width * device.config.screen_height * 4 },
+        },
+    ));
+
+    const primary = lease.plan.ops[1].primary;
+    try std.testing.expectEqual(device.config.screen_width, primary.source.width);
+    try std.testing.expectEqual(device.config.screen_height, primary.source.height);
+    try std.testing.expectEqual(@as(u32, 0), primary.dst_x);
+    try std.testing.expectEqual(@as(u32, 0), primary.dst_y);
+    try std.testing.expectEqual(device.config.screen_width, primary.dst_w);
+    try std.testing.expectEqual(device.config.screen_height, primary.dst_h);
+    try std.testing.expect(primary.rotation == .none);
 }
 
 test "MI_GFX off-screen active OSD keeps a clear-and-core plan" {

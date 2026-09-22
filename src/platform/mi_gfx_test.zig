@@ -40,7 +40,6 @@ test "surface validation rejects bad alignment and capacity" {
     try std.testing.expect(!mi_gfx.isValidSurface(valid, 1_684_480));
 }
 
-test "ABI enums retain nearest and 180-degree values" {
+test "ABI rotation retains the 180-degree value" {
     try std.testing.expectEqual(@as(i32, 2), @intFromEnum(mi_gfx.Rotation.rotate_180));
-    try std.testing.expectEqual(@as(i32, 1), @intFromEnum(mi_gfx.Filter.nearest));
 }

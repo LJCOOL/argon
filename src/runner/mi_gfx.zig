@@ -605,7 +605,7 @@ pub fn submitBlitToAddr(
     return mi_gfx_backend.waitFence(fence);
 }
 
-/// Submits the runner's ARGB8888 staging buffer with the vendor's nearest/rotated mode.
+/// Submits the runner's pre-scaled ARGB8888 staging buffer through MI_GFX.
 pub fn submitArgb8888BlitToAddr(
     dst_padd: u64,
     src_w: u32,

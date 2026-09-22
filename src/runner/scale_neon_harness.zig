@@ -1,4 +1,4 @@
-//! Compares the target NEON RGB565 scaler with an independent scalar reference.
+//! Compares the target NEON scalers with independent scalar references.
 const std = @import("std");
 const c_neon = @cImport(@cInclude("scale_neon.h"));
 
@@ -56,6 +56,56 @@ pub fn main() !void {
             }
         }
     }
+
+    const xrgb_frame_width: u32 = 9;
+    const xrgb_frame_height: u32 = 5;
+    const xrgb_draw_width: u32 = 6;
+    const xrgb_draw_height: u32 = 3;
+    const xrgb_source_stride: u32 = 4;
+    const xrgb_destination_column: u32 = 1;
+    const xrgb_y_offset: u32 = 1;
+    const xrgb_column_lut_rev = [_]u32{ 2, 2, 1, 1, 0, 0 };
+    const xrgb_row_lut = [_]u32{ 0, 1, 1 };
+    const xrgb_source = [_]u32{
+        0x00112233, 0x00445566, 0x00778899, 0x00AABBCC,
+        0x00DDEEFF, 0x00123456, 0x00765432, 0x00ABCDEF,
+        0x00010203, 0x00040506, 0x00070809, 0x000A0B0C,
+    };
+    var xrgb_expected = [_]u32{0} ** (xrgb_frame_width * xrgb_frame_height);
+    var xrgb_actual = [_]u32{0} ** (xrgb_frame_width * xrgb_frame_height);
+    referenceXrgbScale(
+        xrgb_source[0..],
+        xrgb_expected[0..],
+        xrgb_frame_width,
+        xrgb_frame_height,
+        xrgb_draw_width,
+        xrgb_draw_height,
+        xrgb_source_stride,
+        xrgb_column_lut_rev[0..],
+        xrgb_row_lut[0..],
+        xrgb_destination_column,
+        xrgb_y_offset,
+    );
+    c_neon.scale_neon_xrgb8888_to_bgra32(
+        xrgb_source[0..].ptr,
+        xrgb_source_stride,
+        xrgb_actual[0..].ptr,
+        xrgb_frame_width,
+        xrgb_frame_height,
+        xrgb_draw_width,
+        xrgb_draw_height,
+        xrgb_column_lut_rev[0..].ptr,
+        xrgb_row_lut[0..].ptr,
+        xrgb_destination_column,
+        xrgb_y_offset,
+    );
+
+    for (xrgb_actual, xrgb_expected, 0..) |got, want, index| {
+        if (got != want) {
+            std.debug.print("NEON XRGB mismatch pixel={d} got=0x{x} want=0x{x}\n", .{ index, got, want });
+            return error.NEONXrgbMismatch;
+        }
+    }
 }
 
 fn referenceScale(source_pixels: []const u16, destination: []u32, effect_mode: u32) void {
@@ -92,4 +142,31 @@ fn attenuateRgb(pixel: u32, numerator: u32, denominator: u32) u32 {
     const g = ((pixel >> 8) & 0xFF) * numerator / denominator;
     const r = ((pixel >> 16) & 0xFF) * numerator / denominator;
     return b | (g << 8) | (r << 16) | 0xFF000000;
+}
+
+fn referenceXrgbScale(
+    source_pixels: []const u32,
+    destination: []u32,
+    target_width: u32,
+    target_height: u32,
+    target_draw_width: u32,
+    target_draw_height: u32,
+    target_source_stride: u32,
+    target_col_lut_rev: []const u32,
+    target_row_lut: []const u32,
+    target_destination_column: u32,
+    target_y_offset: u32,
+) void {
+    @memset(destination, 0xFF000000);
+    var dst_row: u32 = 0;
+    while (dst_row < target_draw_height) : (dst_row += 1) {
+        const source_row = target_row_lut[dst_row];
+        const physical_y = target_height - 1 - (target_y_offset + dst_row);
+        var dst_col: u32 = 0;
+        while (dst_col < target_draw_width) : (dst_col += 1) {
+            const source_col = target_col_lut_rev[dst_col];
+            const source_pixel = source_pixels[@as(usize, source_row) * target_source_stride + source_col];
+            destination[@as(usize, physical_y) * target_width + target_destination_column + dst_col] = source_pixel | 0xFF000000;
+        }
+    }
 }
