@@ -1,7 +1,7 @@
 //! Coordinates video lifecycle boundaries around core shutdown work.
 
-/// Drains video output, captures the final frame, runs core teardown, and then
-/// preserves the existing CRT animation/direct-release boundary.
+/// Drains video output, saves the core state and matching raw frame, then
+/// preserves the CRT animation/direct-release boundary.
 pub fn runShutdownVideoLifecycle(
     comptime VideoOps: type,
     should_exit: bool,
@@ -10,12 +10,15 @@ pub fn runShutdownVideoLifecycle(
     middle: anytype,
 ) void {
     VideoOps.stopMmaWorker();
+    middle.run();
 
     if (should_exit or signal_shutdown) {
-        VideoOps.saveScreenshot(screenshot_path);
+        if (middle.stateSaved()) {
+            VideoOps.saveSaveStateFrame(screenshot_path);
+        } else {
+            VideoOps.removeScreenshot(screenshot_path);
+        }
     }
-
-    middle.run();
 
     if (signal_shutdown) {
         VideoOps.renderCrtShutdown();

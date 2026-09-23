@@ -17,6 +17,10 @@ const InputEvent = extern struct {
 const EV_KEY: u16 = 0x01;
 const EV_KEY_DOWN: i32 = 1;
 const EV_KEY_UP: i32 = 0;
+const TRACKED_KEY_COUNT: usize = 512;
+
+/// Actions produced by the modal Save States menu.
+pub const SaveStateMenuEvent = enum { left, right, save, load, delete, close };
 
 /// Open nonblocking Linux input descriptor, or -1 when closed.
 pub var event_fd: i32 = -1;
@@ -29,6 +33,12 @@ var stylus_y: u8 = 96;
 var touch_controls_enabled: bool = false;
 var pending_volume: ?u8 = null;
 var pending_brightness: ?u8 = null;
+var physical_keys: [TRACKED_KEY_COUNT]bool = [_]bool{false} ** TRACKED_KEY_COUNT;
+var suppressed_keys: [TRACKED_KEY_COUNT]bool = [_]bool{false} ** TRACKED_KEY_COUNT;
+var save_state_menu_active: bool = false;
+var save_state_menu_events: [16]SaveStateMenuEvent = undefined;
+var save_state_menu_event_head: usize = 0;
+var save_state_menu_event_count: usize = 0;
 
 fn joypadBit(id: c_uint) u32 {
     return @as(u32, 1) << @as(u5, @intCast(id));
@@ -93,6 +103,10 @@ fn monotonicNs() i64 {
 pub fn init(touch_controls: bool) !void {
     pending_volume = null;
     pending_brightness = null;
+    @memset(&physical_keys, false);
+    @memset(&suppressed_keys, false);
+    save_state_menu_active = false;
+    clearSaveStateMenuEvents();
     touch_controls_enabled = touch_controls;
     const fd_raw = linux.open(
         device.config.input_device,
@@ -117,7 +131,7 @@ pub fn init(touch_controls: bool) !void {
     menu_ff_used = false;
     menu_screenshot_used = false;
     menu_save_state_used = false;
-    pending_save_state_return = false;
+    pending_save_state_open = false;
     r_chord_live = false;
     r_held = false;
     hold_edge_fired = false;
@@ -137,6 +151,10 @@ pub fn init(touch_controls: bool) !void {
 pub fn deinit() void {
     pending_volume = null;
     pending_brightness = null;
+    save_state_menu_active = false;
+    clearSaveStateMenuEvents();
+    @memset(&physical_keys, false);
+    @memset(&suppressed_keys, false);
     if (event_fd >= 0) {
         _ = linux.close(event_fd);
         event_fd = -1;
@@ -201,7 +219,7 @@ var pending_disc_swap: bool = false;
 
 var pending_settings_open: bool = false;
 
-var pending_save_state_return: bool = false;
+var pending_save_state_open: bool = false;
 
 var hold_edge_fired: bool = false;
 
@@ -243,11 +261,101 @@ pub fn consumePendingSettingsOpen() bool {
     return p;
 }
 
-/// Returns and clears the pending Menu+X save-state return edge.
-pub fn consumePendingSaveStateReturn() bool {
-    const p = pending_save_state_return;
-    pending_save_state_return = false;
+/// Returns and clears the pending Menu+X Save States menu-open edge.
+pub fn consumePendingSaveStateOpen() bool {
+    const p = pending_save_state_open;
+    pending_save_state_open = false;
     return p;
+}
+
+/// Reports whether the Save States menu owns input routing.
+pub fn saveStateMenuIsActive() bool {
+    return save_state_menu_active;
+}
+
+fn clearSaveStateMenuEvents() void {
+    save_state_menu_event_head = 0;
+    save_state_menu_event_count = 0;
+}
+
+/// Activates or deactivates modal routing and suppresses currently held keys across the transition.
+pub fn setSaveStateMenuActive(active: bool) void {
+    if (save_state_menu_active == active) return;
+
+    clearSaveStateMenuEvents();
+    save_state_menu_active = active;
+    button_state = 0;
+
+    for (&suppressed_keys, 0..) |*suppressed, index| {
+        suppressed.* = physical_keys[index];
+    }
+
+    if (active) {
+        pending_save_state_open = false;
+        pending_disc_swap = false;
+        pending_settings_open = false;
+        pending_ff_toggle = false;
+        pending_ff_hold = false;
+        pending_volume = null;
+        pending_brightness = null;
+        r_chord_live = false;
+        r_chord_release_pending = false;
+        menu_up_pending = false;
+        menu_save_state_used = menu_held or menu_save_state_used;
+    } else {
+        pending_save_state_open = false;
+        pending_disc_swap = false;
+        pending_settings_open = false;
+        pending_ff_toggle = false;
+        pending_ff_hold = false;
+        menu_up_pending = false;
+    }
+}
+
+/// Returns and clears the oldest queued modal menu action.
+pub fn consumeSaveStateMenuEvent() ?SaveStateMenuEvent {
+    if (save_state_menu_event_count == 0) return null;
+    const event = save_state_menu_events[save_state_menu_event_head];
+    save_state_menu_event_head = (save_state_menu_event_head + 1) % save_state_menu_events.len;
+    save_state_menu_event_count -= 1;
+    return event;
+}
+
+fn queueSaveStateMenuEvent(event: SaveStateMenuEvent) void {
+    if (save_state_menu_event_count == save_state_menu_events.len) return;
+    const index = (save_state_menu_event_head + save_state_menu_event_count) % save_state_menu_events.len;
+    save_state_menu_events[index] = event;
+    save_state_menu_event_count += 1;
+}
+
+fn trackPhysicalKey(code: u16, value: i32) void {
+    if (@as(usize, code) >= physical_keys.len) return;
+    const index: usize = code;
+    if (value == EV_KEY_UP) {
+        physical_keys[index] = false;
+    } else if (value == EV_KEY_DOWN or value == 2) {
+        physical_keys[index] = true;
+    }
+}
+
+fn isSuppressedKey(code: u16, value: i32) bool {
+    if (@as(usize, code) >= suppressed_keys.len) return false;
+    const index: usize = code;
+    if (!suppressed_keys[index]) return false;
+    if (value == EV_KEY_UP) suppressed_keys[index] = false;
+    return true;
+}
+
+fn saveStateMenuEventForKey(code: u16) ?SaveStateMenuEvent {
+    return switch (code) {
+        device.config.KEY_LEFT => .left,
+        device.config.KEY_RIGHT => .right,
+        device.config.KEY_Y => .save,
+        device.config.KEY_A => .load,
+        device.config.KEY_X => .delete,
+        device.config.KEY_B => .close,
+        else => null,
+    };
 }
 
 /// Menu-release exit threshold in microseconds.
@@ -344,16 +452,16 @@ fn handleDevScreenshotEvent(
     return true;
 }
 
-/// Consumes Menu+X without feature gating and queues a return-to-save-state edge.
-pub fn handleSaveStateReturnEvent(
+/// Consumes Menu+X without feature gating and queues one menu-open edge per Menu cycle.
+pub fn handleSaveStateOpenEvent(
     menu_is_held: bool,
     code: u16,
     value: i32,
     used: *bool,
 ) bool {
     if (!menu_is_held or code != device.config.KEY_X) return false;
-    if (!used.*) used.* = true;
-    if (value == EV_KEY_DOWN and !pending_save_state_return) pending_save_state_return = true;
+    if (!used.* and value == EV_KEY_DOWN and !pending_save_state_open) pending_save_state_open = true;
+    used.* = true;
     return true;
 }
 
@@ -370,8 +478,46 @@ pub fn inputPollCallback() callconv(.c) void {
         if (ev.type != EV_KEY) continue;
 
         any_event_seen = true;
+        trackPhysicalKey(ev.code, ev.value);
+
+        if (!save_state_menu_active and isSuppressedKey(ev.code, ev.value)) {
+            if (ev.code == device.config.KEY_MENU and ev.value == EV_KEY_UP) {
+                menu_held = false;
+                menu_up_pending = false;
+                menu_down_seen = false;
+                menu_vol_used = false;
+                menu_disc_used = false;
+                menu_ff_used = false;
+                menu_screenshot_used = false;
+                menu_save_state_used = false;
+            }
+            continue;
+        }
 
         if (ev.code == device.config.KEY_MENU) {
+            if (save_state_menu_active) {
+                if (ev.value == EV_KEY_DOWN) {
+                    menu_held = true;
+                    menu_save_state_used = true;
+                    menu_down_seen = true;
+                    menu_down_ts_sec = ev.time_sec;
+                    menu_down_ts_usec = ev.time_usec;
+                    menu_down_mono_ns = monotonicNs();
+                    hold_edge_fired = false;
+                } else if (ev.value == EV_KEY_UP) {
+                    menu_held = false;
+                    menu_up_ts_sec = ev.time_sec;
+                    menu_up_ts_usec = ev.time_usec;
+                    menu_down_seen = false;
+                    menu_vol_used = false;
+                    menu_disc_used = false;
+                    menu_ff_used = false;
+                    menu_screenshot_used = false;
+                    menu_save_state_used = false;
+                }
+                continue;
+            }
+
             if (ev.value == EV_KEY_DOWN) {
                 menu_held = true;
                 menu_screenshot_used = false;
@@ -408,6 +554,14 @@ pub fn inputPollCallback() callconv(.c) void {
             continue;
         }
 
+        if (save_state_menu_active) {
+            if (menu_held and ev.code == device.config.KEY_X) menu_save_state_used = true;
+            if (!menu_held and ev.value == EV_KEY_DOWN) {
+                if (saveStateMenuEventForKey(ev.code)) |event| queueSaveStateMenuEvent(event);
+            }
+            continue;
+        }
+
         if (handleDevScreenshotEvent(
             menu_held,
             ev.code,
@@ -416,7 +570,7 @@ pub fn inputPollCallback() callconv(.c) void {
             &menu_screenshot_used,
         )) continue;
 
-        if (handleSaveStateReturnEvent(menu_held, ev.code, ev.value, &menu_save_state_used)) continue;
+        if (handleSaveStateOpenEvent(menu_held, ev.code, ev.value, &menu_save_state_used)) continue;
 
         if (ev.value == EV_KEY_DOWN and ev.code == device.config.KEY_SELECT and menu_held) {
             pending_disc_swap = true;
@@ -611,6 +765,8 @@ test "pending control values coalesce and consume" {
 }
 
 test "input lifecycle clears pending control values" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+
     pending_volume = 70;
     pending_brightness = 80;
     _ = init(false) catch {};
@@ -871,17 +1027,17 @@ test "development screenshot helper consumes enabled Menu plus Y" {
     try std.testing.expect(button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y) != 0);
 }
 
-test "Menu plus X queues an ungated save-state return and consumes X" {
+test "Menu plus X queues an ungated Save States open and consumes X" {
     var used = false;
-    try std.testing.expect(handleSaveStateReturnEvent(true, device.config.KEY_X, EV_KEY_DOWN, &used));
+    try std.testing.expect(handleSaveStateOpenEvent(true, device.config.KEY_X, EV_KEY_DOWN, &used));
     try std.testing.expect(used);
-    try std.testing.expect(consumePendingSaveStateReturn());
-    try std.testing.expect(!consumePendingSaveStateReturn());
+    try std.testing.expect(consumePendingSaveStateOpen());
+    try std.testing.expect(!consumePendingSaveStateOpen());
 
     used = false;
-    try std.testing.expect(handleSaveStateReturnEvent(true, device.config.KEY_X, EV_KEY_UP, &used));
+    try std.testing.expect(handleSaveStateOpenEvent(true, device.config.KEY_X, EV_KEY_UP, &used));
     try std.testing.expect(used);
-    try std.testing.expect(!consumePendingSaveStateReturn());
+    try std.testing.expect(!consumePendingSaveStateOpen());
 }
 
 test "FF_TAP_THRESHOLD_US: us-to-ns conversion is 250ms (250_000_000)" {

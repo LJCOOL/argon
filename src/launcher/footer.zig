@@ -159,7 +159,6 @@ pub const ScreenKind = enum {
     system_settings,
     theme_browser,
     button_layout,
-    save_browser,
 };
 
 /// Selects footer button geometry.
@@ -190,18 +189,15 @@ pub fn getFooterHints(screen: ScreenKind, recents_exist: bool) []const ButtonHin
             .{ .action = .confirm, .description = "Open", .shape = .circle, .primary = true },
             .{ .action = .secondary, .description = "Reset", .shape = .circle },
             .{ .action = .back, .description = "Back", .shape = .circle },
-            .{ .action = .auxiliary, .description = "Save States", .shape = .circle },
         },
         .flat_rom_browse => return &.{
             .{ .action = .confirm, .description = "Play", .shape = .circle, .primary = true },
             .{ .action = .secondary, .description = "Reset", .shape = .circle },
-            .{ .action = .auxiliary, .description = "Save States", .shape = .circle },
         },
         .rom_browse => return &.{
             .{ .action = .confirm, .description = "Play", .shape = .circle, .primary = true },
             .{ .action = .secondary, .description = "Reset", .shape = .circle },
             .{ .action = .back, .description = "Back", .shape = .circle },
-            .{ .action = .auxiliary, .description = "Save States", .shape = .circle },
         },
         .system_settings => return &.{
             .{ .action = .confirm, .description = "Select", .shape = .circle, .primary = true },
@@ -214,12 +210,6 @@ pub fn getFooterHints(screen: ScreenKind, recents_exist: bool) []const ButtonHin
         .button_layout => return &.{
             .{ .action = .confirm, .description = "Select", .shape = .circle, .primary = true },
             .{ .action = .back, .description = "Back", .shape = .circle },
-        },
-        .save_browser => return &.{
-            .{ .action = .confirm, .description = "Load", .shape = .circle, .primary = true },
-            .{ .action = .secondary, .description = "Save", .shape = .circle },
-            .{ .action = .back, .description = "Back", .shape = .circle },
-            .{ .action = .auxiliary, .description = "Delete", .shape = .circle },
         },
     }
 }
@@ -295,58 +285,9 @@ test "flat console list primary hint opens selected console" {
 
 test "flat rom browser omits back hint" {
     const hints = getFooterHints(.flat_rom_browse, false);
-    try std.testing.expectEqual(@as(usize, 3), hints.len);
+    try std.testing.expectEqual(@as(usize, 2), hints.len);
     for (hints) |hint| {
         try std.testing.expect(!std.mem.eql(u8, hint.description, "Back"));
-    }
-}
-
-test "save browser footer stores logical actions for Load and Save" {
-    const hints = getFooterHints(.save_browser, false);
-
-    try std.testing.expectEqual(@as(usize, 4), hints.len);
-    try std.testing.expectEqual(input_map.Action.confirm, hints[0].action);
-    try std.testing.expectEqualStrings("Load", hints[0].description);
-    try std.testing.expect(hints[0].primary);
-    try std.testing.expectEqual(input_map.Action.secondary, hints[1].action);
-    try std.testing.expectEqualStrings("Save", hints[1].description);
-    try std.testing.expect(!hints[1].primary);
-    try std.testing.expectEqual(input_map.Action.back, hints[2].action);
-    try std.testing.expectEqualStrings("Back", hints[2].description);
-    try std.testing.expectEqual(input_map.Action.auxiliary, hints[3].action);
-    try std.testing.expectEqualStrings("Delete", hints[3].description);
-}
-
-test "footer labels follow layout while descriptions stay fixed" {
-    const hints = getFooterHints(.save_browser, false);
-    try std.testing.expectEqualStrings("Load", hints[0].description);
-    try std.testing.expectEqualStrings("Save", hints[1].description);
-    try std.testing.expectEqualStrings("×", input_map.label(.playstation, hints[0].action));
-    try std.testing.expectEqualStrings("△", input_map.label(.playstation, hints[1].action));
-    try std.testing.expectEqualStrings("A", input_map.label(.nintendo, hints[0].action));
-    try std.testing.expectEqualStrings("Y", input_map.label(.nintendo, hints[1].action));
-}
-
-test "PlayStation footer renders vector face symbols" {
-    const theme: theme_mod.Theme = .{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
-    var pixels: [752 * 560]z2d.pixel.ARGB = undefined;
-    @memset(&pixels, ui.argbFromU32(theme.background));
-    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 752, .height = 560 } };
-    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
-    defer ctx.deinit();
-
-    try drawFooter(&ctx, std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels)), 752, .save_browser, theme, false, .playstation, 0.0);
-
-    const hints = getFooterHints(.save_browser, false);
-    const center_xs = [_]usize{ 283, 421, 538, 655 };
-    const glyph_color = ui.argbFromU32(theme.background);
-    for (hints, center_xs) |hint, center_x| {
-        _ = playStationGlyph(hint.action);
-        var glyph_pixels: usize = 0;
-        for (524..541) |y| {
-            for (center_x - 10..center_x + 11) |x| glyph_pixels += @intFromBool(std.meta.eql(glyph_color, pixels[y * 752 + x]));
-        }
-        try std.testing.expect(glyph_pixels > 2);
     }
 }
 
@@ -354,34 +295,4 @@ test "PlayStation footer maps every semantic action to its glyph" {
     const actions = [_]input_map.Action{ .confirm, .back, .secondary, .auxiliary };
     const glyphs = [_]widgets.PlayStationGlyph{ .cross, .circle, .triangle, .square };
     for (actions, glyphs) |action, glyph| try std.testing.expectEqual(glyph, playStationGlyph(action));
-}
-
-test "Nintendo footer renders atlas labels inside filled buttons" {
-    const theme: theme_mod.Theme = .{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
-    var pixels: [752 * 560]z2d.pixel.ARGB = undefined;
-    @memset(&pixels, ui.argbFromU32(theme.background));
-    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 752, .height = 560 } };
-    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
-    defer ctx.deinit();
-
-    try drawFooter(&ctx, std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels)), 752, .save_browser, theme, false, .nintendo, 0.0);
-
-    const atl = atlas.getAtlas(.regular, FONT_SIZE);
-    const hints = getFooterHints(.save_browser, false);
-    var total_w: f64 = 0.0;
-    var i: usize = hints.len;
-    while (i > 0) {
-        i -= 1;
-        total_w += CIRCLE_D + CIRCLE_GAP + @as(f64, atlas.measureText(atl, hints[i].description)) + if (i == 0) 0.0 else DESC_GAP;
-    }
-    const first_center_x: usize = @intFromFloat(@as(f64, @floatFromInt(device.config.screen_width)) - MARGIN_R - total_w + CIRCLE_R + CIRCLE_ADJ);
-    const center_y: usize = FOOTER_HEIGHT / 2;
-    const label_color = ui.argbFromU32(footerButtonTextColour(theme, true));
-    var label_pixels: usize = 0;
-    for (center_y - 8..center_y + 9) |y| {
-        for (first_center_x - 8..first_center_x + 9) |x| {
-            if (std.meta.eql(label_color, pixels[y * 752 + x])) label_pixels += 1;
-        }
-    }
-    try std.testing.expect(label_pixels > 0);
 }

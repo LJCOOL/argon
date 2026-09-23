@@ -20,6 +20,7 @@ const display_effect = @import("display_effect");
 const scale_mod = @import("scale.zig");
 const transition = @import("transition.zig");
 const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
+const core_frame = @import("core_frame");
 
 const framebuffer = &video_state.framebuffer;
 const scale_state = &video_state.scale;
@@ -58,8 +59,6 @@ const NUM_PAGES: u32 = 3;
 const buf_size: usize = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 const buf_size_pixels: usize = buf_size / @sizeOf(z2d.pixel.ARGB);
 
-const screenshot_buf_size: usize = device.config.screen_width * device.config.screen_height * 2;
-
 /// Counts successful raw snapshots since the video session reset.
 pub const RawCaptureStats = struct {
     /// Counts successful raw snapshots since the video session reset.
@@ -83,6 +82,22 @@ const benchmark_hash_prime: u64 = 1099511628211;
 var benchmark_hash_request: ?u2 = null;
 var benchmark_frame_hashes: [3]?u64 = .{ null, null, null };
 var benchmark_hash_cost_ns: u64 = 0;
+
+/// Describes a runner-video preview region in destination pixels.
+pub const PreviewRect = struct {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+};
+
+/// Carries the launcher settings used to compose a retained core frame.
+pub const CorePreviewSettings = struct {
+    scale_mode: osd.ScaleMode,
+    aspect_ratio_override: ?[]const u8 = null,
+    display_effect: display_effect.DisplayEffect = .off,
+    overlay_path: ?[:0]const u8 = null,
+};
 
 fn recordRawCapture(total_ns: u64) void {
     raw_capture_count += 1;
@@ -150,6 +165,7 @@ fn preprocessOverlay(allocator: std.mem.Allocator, rgba: []const u8, width: u32,
             }
 
             const run_start = staging_col;
+            const run_pixel_start = pixel_index;
             while (staging_col < width) : (staging_col += 1) {
                 const run_screen_col = width - 1 - staging_col;
                 const run_source_index = (@as(usize, screen_row) * width + run_screen_col) * 4;
@@ -163,6 +179,7 @@ fn preprocessOverlay(allocator: std.mem.Allocator, rgba: []const u8, width: u32,
             spans[span_index] = .{
                 .dst_offset = staging_row * width + run_start,
                 .len = staging_col - run_start,
+                .pixels_offset = @intCast(run_pixel_start),
             };
             span_index += 1;
         }
@@ -546,11 +563,368 @@ fn captureRawCoreFrame(frame: SoftwareFrame) bool {
     return true;
 }
 
+fn captureSaveStateFrame(frame: SoftwareFrame) bool {
+    const state = &video_state.save_state_frame;
+    if (!state.tracking) return false;
+    const allocator = state.allocator orelse {
+        state.tracking = false;
+        return false;
+    };
+
+    const row_bytes = std.math.mul(usize, @as(usize, frame.width), frame.bytes_per_pixel) catch {
+        return false;
+    };
+    const packed_bytes = std.math.mul(usize, row_bytes, @as(usize, frame.height)) catch {
+        return false;
+    };
+    const native_format: core_frame.PixelFormat = switch (frame.format) {
+        .rgb565 => .rgb565,
+        .xrgb8888 => .xrgb8888,
+    };
+
+    if (state.frame) |*retained| {
+        if (retained.width == frame.width and retained.height == frame.height and
+            retained.format == native_format and
+            retained.pixels.len == packed_bytes)
+        {
+            var row: u32 = 0;
+            while (row < frame.height) : (row += 1) {
+                const source_offset = std.math.mul(usize, @as(usize, row), frame.pitch) catch return false;
+                const destination_offset = std.math.mul(usize, @as(usize, row), row_bytes) catch return false;
+                @memcpy(retained.pixels[destination_offset..][0..row_bytes], frame.bytes[source_offset..][0..row_bytes]);
+            }
+            return true;
+        }
+    }
+
+    const pixels = allocator.alloc(u8, packed_bytes) catch {
+        return false;
+    };
+
+    var row: u32 = 0;
+    while (row < frame.height) : (row += 1) {
+        const source_offset = std.math.mul(usize, @as(usize, row), frame.pitch) catch {
+            allocator.free(pixels);
+            return false;
+        };
+        const destination_offset = std.math.mul(usize, @as(usize, row), row_bytes) catch {
+            allocator.free(pixels);
+            return false;
+        };
+        @memcpy(pixels[destination_offset..][0..row_bytes], frame.bytes[source_offset..][0..row_bytes]);
+    }
+
+    state.capture(.{
+        .width = frame.width,
+        .height = frame.height,
+        .format = native_format,
+        .pixels = pixels,
+    });
+    return true;
+}
+
 /// Requests that the next valid software frame be retained for settings preview.
 pub fn requestRawSnapshot() void {
     if (osd_state.raw_snapshot_state == .requested) return;
     clearRawSnapshot();
     osd_state.raw_snapshot_state = .requested;
+}
+
+/// Starts or continues retaining the latest valid core frame for Save States.
+pub fn requestSaveStateFrame(allocator: std.mem.Allocator) void {
+    video_state.save_state_frame.request(allocator);
+}
+
+/// Returns the retained packed frame used by the Save States menu.
+pub fn saveStateFrameView() ?core_frame.FrameView {
+    return video_state.save_state_frame.view();
+}
+
+/// Releases a pending capture or retained Save States frame.
+pub fn clearSaveStateFrame() void {
+    video_state.save_state_frame.clear();
+}
+
+/// Encodes the retained native frame to its existing `.screenshot.raw` path.
+pub fn writeSaveStateFrame(path: [:0]const u8) bool {
+    const frame = saveStateFrameView() orelse return false;
+    const allocator = video_state.save_state_frame.allocator orelse return false;
+    const encoded = core_frame.encode(allocator, frame) catch return false;
+    defer allocator.free(encoded);
+
+    var temp_buf: [1024]u8 = undefined;
+    const temp_path = std.fmt.bufPrintZ(&temp_buf, "{s}.tmp", .{path}) catch return false;
+    _ = linux.unlinkat(linux.AT.FDCWD, temp_path.ptr, 0);
+
+    const fd_raw: isize = @bitCast(linux.open(temp_path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644));
+    if (fd_raw < 0) return false;
+    const fd: i32 = @intCast(fd_raw);
+
+    const file_ok = blk: {
+        defer _ = linux.close(fd);
+        var written: usize = 0;
+        while (written < encoded.len) {
+            const n: isize = @bitCast(linux.write(fd, encoded.ptr + written, encoded.len - written));
+            if (n <= 0) break :blk false;
+            written += @intCast(n);
+        }
+
+        const sync_result: isize = @bitCast(linux.syscall1(.fsync, @intCast(fd)));
+        if (sync_result < 0) break :blk false;
+        break :blk true;
+    };
+    if (!file_ok) {
+        _ = linux.unlinkat(linux.AT.FDCWD, temp_path.ptr, 0);
+        return false;
+    }
+
+    const rename_result: isize = @bitCast(linux.renameat(linux.AT.FDCWD, temp_path.ptr, linux.AT.FDCWD, path.ptr));
+    if (rename_result < 0) {
+        _ = linux.unlinkat(linux.AT.FDCWD, temp_path.ptr, 0);
+        return false;
+    }
+    return true;
+}
+
+fn coreFrameArgb(frame: core_frame.FrameView, x: u32, y: u32) u32 {
+    const bytes_per_pixel = frame.format.bytesPerPixel();
+    const offset = (@as(usize, y) * frame.width + x) * bytes_per_pixel;
+    return switch (frame.format) {
+        .xrgb8888 => std.mem.readInt(u32, frame.pixels[offset..][0..4], .little) | 0xff000000,
+        .rgb565 => blk: {
+            const pixel = std.mem.readInt(u16, frame.pixels[offset..][0..2], .little);
+            const r5 = @as(u32, (pixel >> 11) & 0x1f);
+            const g6 = @as(u32, (pixel >> 5) & 0x3f);
+            const b5 = @as(u32, pixel & 0x1f);
+            const r = (r5 << 3) | (r5 >> 2);
+            const g = (g6 << 2) | (g6 >> 4);
+            const b = (b5 << 3) | (b5 >> 2);
+            break :blk 0xff000000 | (r << 16) | (g << 8) | b;
+        },
+    };
+}
+
+fn blendArgb(destination: u32, source: u32) u32 {
+    const alpha = (source >> 24) & 0xff;
+    if (alpha == 0) return destination;
+    if (alpha == 0xff) return source;
+    const inverse = 0xff - alpha;
+    const red = ((((source >> 16) & 0xff) * alpha) + (((destination >> 16) & 0xff) * inverse)) / 0xff;
+    const green = ((((source >> 8) & 0xff) * alpha) + (((destination >> 8) & 0xff) * inverse)) / 0xff;
+    const blue = (((source & 0xff) * alpha) + ((destination & 0xff) * inverse)) / 0xff;
+    return 0xff000000 | (red << 16) | (green << 8) | blue;
+}
+
+fn overlayPixelAt(offset: usize) u32 {
+    const spans = framebuffer.overlay_spans orelse return 0;
+    const pixels = framebuffer.overlay_pixels orelse return 0;
+    var low: usize = 0;
+    var high: usize = spans.len;
+    while (low < high) {
+        const middle = low + (high - low) / 2;
+        const span = spans[middle];
+        const start = @as(usize, span.dst_offset);
+        if (offset < start) {
+            high = middle;
+        } else if (offset - start >= span.len) {
+            low = middle + 1;
+        } else {
+            const pixel_index = @as(usize, span.pixels_offset) + (offset - start);
+            return if (pixel_index < pixels.len) pixels[pixel_index] else 0;
+        }
+    }
+    return 0;
+}
+
+/// Draws a native frame using the current viewport, overlay, and display-effect settings.
+pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_frame.FrameView) bool {
+    const width: u32 = @intCast(device.config.screen_width);
+    const height: u32 = @intCast(device.config.screen_height);
+    if (frame.width == 0 or frame.height == 0 or rect.width == 0 or rect.height == 0 or
+        rect.x > width or rect.width > width - rect.x or rect.y > height or rect.height > height - rect.y) return false;
+    const bpp = frame.format.bytesPerPixel();
+    const expected_payload = std.math.mul(usize, @as(usize, frame.width), @as(usize, frame.height)) catch return false;
+    const expected_bytes = std.math.mul(usize, expected_payload, bpp) catch return false;
+    if (frame.pixels.len != expected_bytes) return false;
+
+    const tight_size = std.math.mul(usize, @as(usize, rect.width), @as(usize, rect.height)) catch return false;
+    const stride: usize = if (rect.x == 0 and rect.y == 0 and destination.len == tight_size)
+        rect.width
+    else
+        width;
+    if (@as(usize, rect.x) + rect.width > stride) return false;
+    const required_rows = std.math.add(usize, @as(usize, rect.y), @as(usize, rect.height)) catch return false;
+    const required_pixels = std.math.mul(usize, stride, required_rows) catch return false;
+    if (destination.len < required_pixels) return false;
+
+    var draw_width: u32 = undefined;
+    var draw_height: u32 = undefined;
+    var offset_x: u32 = undefined;
+    var offset_y: u32 = undefined;
+    if (scale_state.scale_ready) {
+        draw_width = @max(1, @as(u32, @intCast((@as(u64, scale_state.scale_draw_w) * rect.width) / width)));
+        draw_height = @max(1, @as(u32, @intCast((@as(u64, scale_state.scale_draw_h) * rect.height) / height)));
+        offset_x = @intCast((@as(u64, scale_state.scale_x_off) * rect.width) / width);
+        offset_y = @intCast((@as(u64, scale_state.scale_y_off) * rect.height) / height);
+        draw_width = @min(draw_width, rect.width -| offset_x);
+        draw_height = @min(draw_height, rect.height -| offset_y);
+    } else if (@as(u64, frame.width) * rect.height > @as(u64, frame.height) * rect.width) {
+        draw_width = rect.width;
+        draw_height = @max(1, @as(u32, @intCast((@as(u64, frame.height) * rect.width) / frame.width)));
+        offset_x = 0;
+        offset_y = (rect.height -| draw_height) / 2;
+    } else {
+        draw_height = rect.height;
+        draw_width = @max(1, @as(u32, @intCast((@as(u64, frame.width) * rect.height) / frame.height)));
+        offset_x = (rect.width -| draw_width) / 2;
+        offset_y = 0;
+    }
+    if (draw_width == 0 or draw_height == 0) return false;
+
+    const x0 = rect.x + offset_x;
+    const y0 = rect.y + offset_y;
+    var row: u32 = 0;
+    while (row < rect.height) : (row += 1) {
+        var col: u32 = 0;
+        while (col < rect.width) : (col += 1) {
+            const destination_offset = (@as(usize, rect.y + row) * stride) + rect.x + col;
+            destination[destination_offset] = 0xff000000;
+        }
+    }
+
+    const cell_width = display_effect.lcdGridCellsPerPeriod(frame.width, draw_width);
+    const cell_height = display_effect.lcdGridCellsPerPeriod(frame.height, draw_height);
+    row = 0;
+    while (row < draw_height) : (row += 1) {
+        const source_y = @min(@as(u32, @intCast((@as(u64, row) * frame.height) / draw_height)), frame.height - 1);
+        var col: u32 = 0;
+        while (col < draw_width) : (col += 1) {
+            const source_x = @min(@as(u32, @intCast((@as(u64, col) * frame.width) / draw_width)), frame.width - 1);
+            var color = coreFrameArgb(frame, source_x, source_y);
+            switch (video_state.effect.active) {
+                .off => {},
+                .scanlines => if (display_effect.sourceBandDimmed(source_y)) {
+                    const red = display_effect.attenuateChannel(.scanlines, @intCast((color >> 16) & 0xff));
+                    const green = display_effect.attenuateChannel(.scanlines, @intCast((color >> 8) & 0xff));
+                    const blue = display_effect.attenuateChannel(.scanlines, @intCast(color & 0xff));
+                    color = 0xff000000 | (@as(u32, red) << 16) | (@as(u32, green) << 8) | blue;
+                },
+                .lcd => {
+                    const lcd = display_effect.lcdOverlayPixel(
+                        source_x,
+                        source_y,
+                        source_x % cell_width == 0,
+                        source_y % cell_height == 0,
+                    );
+                    color = blendArgb(color, lcd);
+                },
+            }
+
+            const destination_offset = (@as(usize, y0 + row) * stride) + x0 + col;
+            destination[destination_offset] = color;
+        }
+    }
+
+    if (framebuffer.overlay_spans != null and framebuffer.overlay_pixels != null) {
+        var overlay_row: u32 = 0;
+        while (overlay_row < rect.height) : (overlay_row += 1) {
+            const screen_y = @min(@as(u32, @intCast((@as(u64, overlay_row) * height) / rect.height)), height - 1);
+            var overlay_col: u32 = 0;
+            while (overlay_col < rect.width) : (overlay_col += 1) {
+                const screen_x = @min(@as(u32, @intCast((@as(u64, overlay_col) * width) / rect.width)), width - 1);
+                const physical_x = width - 1 - screen_x;
+                const physical_y = height - 1 - screen_y;
+                const overlay_offset = @as(usize, physical_y) * width + physical_x;
+                const destination_offset = (@as(usize, rect.y + overlay_row) * stride) + rect.x + overlay_col;
+                destination[destination_offset] = blendArgb(destination[destination_offset], overlayPixelAt(overlay_offset));
+            }
+        }
+    }
+    return true;
+}
+
+/// Draws a native frame with explicit launcher settings through the same
+/// compositor used by Save States, without changing the active game settings.
+pub fn renderCorePreviewWithSettings(
+    allocator: std.mem.Allocator,
+    destination: []u32,
+    rect: PreviewRect,
+    frame: core_frame.FrameView,
+    settings: CorePreviewSettings,
+) bool {
+    const previous_scale = scale_state.*;
+    const previous_effect = video_state.effect.active;
+    const previous_overlay_spans = framebuffer.overlay_spans;
+    const previous_overlay_pixels = framebuffer.overlay_pixels;
+    var temporary_overlay: ?OverlayData = null;
+    defer {
+        framebuffer.overlay_spans = previous_overlay_spans;
+        framebuffer.overlay_pixels = previous_overlay_pixels;
+        if (temporary_overlay) |overlay| {
+            allocator.free(overlay.spans);
+            allocator.free(overlay.pixels);
+        }
+        scale_state.* = previous_scale;
+        video_state.effect.active = previous_effect;
+    }
+
+    framebuffer.overlay_spans = null;
+    framebuffer.overlay_pixels = null;
+
+    const geometry: libretro.c.retro_game_geometry = .{
+        .base_width = frame.width,
+        .base_height = frame.height,
+        .max_width = frame.width,
+        .max_height = frame.height,
+        .aspect_ratio = 0,
+    };
+    scale_mod.setScaleParams(settings.scale_mode, settings.aspect_ratio_override, geometry);
+    video_state.effect.active = settings.display_effect;
+
+    if (settings.overlay_path) |path| {
+        var overlay_width: c_int = 0;
+        var overlay_height: c_int = 0;
+        var overlay_channels: c_int = 0;
+        const decoded = c_stbi.stbi_load(path.ptr, &overlay_width, &overlay_height, &overlay_channels, 4);
+        if (decoded != null) {
+            defer c_stbi.stbi_image_free(decoded);
+            if (overlay_width == @as(c_int, @intCast(device.config.screen_width)) and
+                overlay_height == @as(c_int, @intCast(device.config.screen_height)))
+            {
+                const overlay_byte_count = device.config.screen_width * device.config.screen_height * 4;
+                if (preprocessOverlay(
+                    allocator,
+                    decoded[0..overlay_byte_count],
+                    device.config.screen_width,
+                    device.config.screen_height,
+                )) |overlay| {
+                    temporary_overlay = overlay;
+                    framebuffer.overlay_spans = overlay.spans;
+                    framebuffer.overlay_pixels = overlay.pixels;
+                } else |_| {
+                    argonrun_log.warn("preview: overlay preprocessing failed; composing without overlay");
+                }
+            } else {
+                argonrun_log.warn("preview: overlay dimensions do not match the display; composing without overlay");
+            }
+        } else {
+            argonrun_log.warn("preview: overlay could not be decoded; composing without overlay");
+        }
+    }
+
+    return renderCorePreview(destination, rect, frame);
+}
+
+/// Presents a runner-owned UI canvas through the normal framebuffer/page path.
+pub fn presentUiFrame(pixels: []const u32) void {
+    const pixel_count = buf_size / @sizeOf(u32);
+    if (pixels.len < pixel_count) return;
+    const page_count = @max(framebuffer.active_pages, 1);
+    const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % page_count else 0;
+    framebuffer.blit_thread.waitUntilPageAvailable(back);
+    const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
+    @memcpy(destination[0..pixel_count], pixels[0..pixel_count]);
+    submitVideoBuffer(back, false);
 }
 
 /// Reports whether a retained settings preview frame is ready.
@@ -1483,6 +1857,144 @@ test "ordinary software frames do not populate the raw snapshot" {
     try std.testing.expectEqual(video_state.RawSnapshotState.empty, osd_state.raw_snapshot_state);
     try std.testing.expectEqual(@as(u32, 0), osd_state.raw_core_w);
     try std.testing.expectEqual(@as(u64, 0), rawCaptureStats().count);
+}
+
+test "save-state frame tracking keeps the latest RGB565 callback" {
+    resetState();
+    defer resetState();
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
+    const first = [_]u8{ 0x34, 0x12 };
+    const latest = [_]u8{ 0x78, 0x56 };
+
+    requestSaveStateFrame(std.testing.allocator);
+    videoRefreshCallback(&first, 1, 1, first.len);
+    videoRefreshCallback(&latest, 1, 1, latest.len);
+    videoRefreshCallback(null, 1, 1, latest.len);
+
+    const retained = saveStateFrameView() orelse return error.ExpectedRetainedFrame;
+    try std.testing.expectEqual(core_frame.PixelFormat.rgb565, retained.format);
+    try std.testing.expectEqual(@as(u32, 1), retained.width);
+    try std.testing.expectEqual(@as(u32, 1), retained.height);
+    try std.testing.expectEqualSlices(u8, &latest, retained.pixels);
+}
+
+test "save-state frame tracking packs unmodified XRGB rows" {
+    resetState();
+    defer resetState();
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const padded_source = [_]u8{
+        0x33, 0x22, 0x11, 0x00, 0x66, 0x55, 0x44, 0x00, 0xee, 0xee, 0xee, 0xee,
+        0x99, 0x88, 0x77, 0x00, 0xcc, 0xbb, 0xaa, 0x00, 0xff, 0xff, 0xff, 0xff,
+    };
+    const expected = [_]u8{
+        0x33, 0x22, 0x11, 0x00, 0x66, 0x55, 0x44, 0x00,
+        0x99, 0x88, 0x77, 0x00, 0xcc, 0xbb, 0xaa, 0x00,
+    };
+
+    requestSaveStateFrame(std.testing.allocator);
+    videoRefreshCallback(&padded_source, 2, 2, 12);
+
+    const retained = saveStateFrameView() orelse return error.ExpectedRetainedFrame;
+    try std.testing.expectEqual(core_frame.PixelFormat.xrgb8888, retained.format);
+    try std.testing.expectEqual(@as(u32, 2), retained.width);
+    try std.testing.expectEqual(@as(u32, 2), retained.height);
+    try std.testing.expectEqualSlices(u8, &expected, retained.pixels);
+}
+
+test "save-state frame request preserves a cached frame on a duplicate callback" {
+    resetState();
+    defer resetState();
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
+    const latest = [_]u8{ 0x78, 0x56 };
+
+    requestSaveStateFrame(std.testing.allocator);
+    videoRefreshCallback(&latest, 1, 1, latest.len);
+    requestSaveStateFrame(std.testing.allocator);
+    videoRefreshCallback(null, 1, 1, latest.len);
+
+    const retained = saveStateFrameView() orelse return error.ExpectedRetainedFrame;
+    try std.testing.expectEqualSlices(u8, &latest, retained.pixels);
+}
+
+test "save-state frame request survives a duplicate callback before first capture" {
+    resetState();
+    defer resetState();
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
+    const first = [_]u8{ 0x34, 0x12 };
+
+    requestSaveStateFrame(std.testing.allocator);
+    videoRefreshCallback(null, 1, 1, first.len);
+    videoRefreshCallback(&first, 1, 1, first.len);
+
+    const retained = saveStateFrameView() orelse return error.ExpectedRetainedFrame;
+    try std.testing.expectEqualSlices(u8, &first, retained.pixels);
+}
+
+test "launcher preview composes a native frame with temporary settings" {
+    const old_scale = scale_state.*;
+    const old_effect = video_state.effect.active;
+    const old_overlay_spans = framebuffer.overlay_spans;
+    const old_overlay_pixels = framebuffer.overlay_pixels;
+    defer {
+        scale_state.* = old_scale;
+        video_state.effect.active = old_effect;
+        framebuffer.overlay_spans = old_overlay_spans;
+        framebuffer.overlay_pixels = old_overlay_pixels;
+    }
+
+    scale_state.* = .{};
+    @memset(scale_state.col_lut[0..], 17);
+    @memset(scale_state.row_lut[0..], 19);
+    @memset(scale_state.col_lut_rev[0..], 23);
+    scale_state.base_w = 7;
+    scale_state.base_h = 9;
+    scale_state.scale_draw_w = 11;
+    scale_state.scale_draw_h = 13;
+    scale_state.last_src_w = 15;
+    scale_state.last_src_h = 17;
+    const expected_scale = scale_state.*;
+
+    var spans = [_]OverlaySpan{.{
+        .dst_offset = device.config.screen_width * device.config.screen_height - 1,
+        .len = 1,
+        .pixels_offset = 0,
+    }};
+    var overlay_pixels = [_]u32{0xffff0000};
+    framebuffer.overlay_spans = spans[0..];
+    framebuffer.overlay_pixels = overlay_pixels[0..];
+    video_state.effect.active = .lcd;
+
+    const frame_pixels = [_]u8{ 0x56, 0x34, 0x12, 0, 0x56, 0x34, 0x12, 0 };
+    const frame = core_frame.FrameView{
+        .width = 1,
+        .height = 2,
+        .format = .xrgb8888,
+        .pixels = &frame_pixels,
+    };
+    const pixel_count = device.config.screen_width * device.config.screen_height;
+    const destination = try std.testing.allocator.alloc(u32, pixel_count);
+    defer std.testing.allocator.free(destination);
+    @memset(destination, 0);
+
+    try std.testing.expect(renderCorePreviewWithSettings(
+        std.testing.allocator,
+        destination,
+        .{ .x = 0, .y = 0, .width = device.config.screen_width, .height = device.config.screen_height },
+        frame,
+        .{ .scale_mode = .stretch, .display_effect = .scanlines },
+    ));
+
+    try std.testing.expectEqual(@as(u32, 0xff123456), destination[0]);
+    try std.testing.expectEqual(@as(u32, 0xff0d2740), destination[@as(usize, device.config.screen_width) * (device.config.screen_height / 2)]);
+    try std.testing.expectEqual(@as(u32, 0xff0d2740), destination[pixel_count - 1]);
+    try std.testing.expectEqual(expected_scale, scale_state.*);
+    try std.testing.expectEqual(display_effect.DisplayEffect.lcd, video_state.effect.active);
+    try std.testing.expectEqual(spans[0..].ptr, framebuffer.overlay_spans.?.ptr);
+    try std.testing.expectEqual(overlay_pixels[0..].ptr, framebuffer.overlay_pixels.?.ptr);
 }
 
 test "development screenshot requests force one software composition" {
@@ -3174,8 +3686,8 @@ test "preprocessOverlay preserves nonzero source alpha in reversed staging order
     }
 
     try std.testing.expectEqual(@as(usize, 2), overlay.spans.len);
-    try std.testing.expectEqual(OverlaySpan{ .dst_offset = 0, .len = 1 }, overlay.spans[0]);
-    try std.testing.expectEqual(OverlaySpan{ .dst_offset = 2, .len = 1 }, overlay.spans[1]);
+    try std.testing.expectEqual(OverlaySpan{ .dst_offset = 0, .len = 1, .pixels_offset = 0 }, overlay.spans[0]);
+    try std.testing.expectEqual(OverlaySpan{ .dst_offset = 2, .len = 1, .pixels_offset = 1 }, overlay.spans[1]);
     try std.testing.expectEqualSlices(u32, &[_]u32{ 0x7f0000ff, 0xffff0000 }, overlay.pixels);
 }
 
@@ -3626,6 +4138,7 @@ pub fn releaseMmaBuffers() void {
 
 /// Releases framebuffer, overlay, and mapping resources.
 pub fn deinit() void {
+    clearSaveStateFrame();
     releaseMmaBuffers();
 
     releaseOverlay(framebuffer.g_allocator);
@@ -3658,7 +4171,6 @@ pub fn resetState() void {
     raw_capture_lifetime = .{ .count = 0, .total_ns = 0 };
     resetBenchmarkFrameHashes();
     submission_ns_total = 0;
-    framebuffer.screenshot_buf_valid = false;
     scale_state.base_w = 0;
     scale_state.base_h = 0;
 
@@ -3931,8 +4443,9 @@ pub fn videoRefreshCallback(
     // screenshot ownership is rechecked after the MI_GFX lease is acquired.
     const screenshot_requested = dev_screenshot.pending();
     const raw_snapshot_pending = osd_state.raw_snapshot_state == .requested;
+    const save_state_capture_pending = video_state.save_state_frame.tracking;
     const benchmark_hash_slot = benchmark_hash_request;
-    const preflight_pending = screenshot_requested or raw_snapshot_pending or benchmark_hash_slot != null;
+    const preflight_pending = screenshot_requested or raw_snapshot_pending or save_state_capture_pending or benchmark_hash_slot != null;
     const preflight_frame = if (preflight_pending)
         validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format)
     else
@@ -3943,6 +4456,12 @@ pub fn videoRefreshCallback(
             if (!captureRawCoreFrame(software_frame)) cancelRawSnapshot();
         } else {
             cancelRawSnapshot();
+        }
+    }
+
+    if (save_state_capture_pending) {
+        if (preflight_frame) |software_frame| {
+            _ = captureSaveStateFrame(software_frame);
         }
     }
 
@@ -4423,22 +4942,6 @@ pub fn renderCrtShutdown() void {
         @memcpy(&framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
     }
 
-    {
-        var i: usize = 0;
-        while (i < device.config.screen_width * device.config.screen_height) : (i += 1) {
-            const b: u16 = framebuffer.anim_source[i * 4 + 0];
-            const g: u16 = framebuffer.anim_source[i * 4 + 1];
-            const r: u16 = framebuffer.anim_source[i * 4 + 2];
-            const b5: u16 = b >> 3;
-            const g6: u16 = g >> 2;
-            const r5: u16 = r >> 3;
-            const px: u16 = (r5 << 11) | (g6 << 5) | b5;
-            framebuffer.screenshot_buf[i * 2 + 0] = @truncate(px);
-            framebuffer.screenshot_buf[i * 2 + 1] = @truncate(px >> 8);
-        }
-        framebuffer.screenshot_buf_valid = true;
-    }
-
     const t0 = nowNs();
     const SQUEEZE_NS: u64 = 300_000_000;
     while (true) {
@@ -4463,80 +4966,8 @@ pub fn renderCrtShutdown() void {
     presentFrame();
 }
 
-/// Saves captured or mapped pixels.
-pub fn saveScreenshot(path: [:0]const u8) void {
-    const TOTAL_BYTES: usize = device.config.screen_width * device.config.screen_height * 2;
-
-    const writeAll = struct {
-        fn call(fd: i32, buf: []const u8) bool {
-            var written: usize = 0;
-            while (written < buf.len) {
-                const n: isize = @bitCast(linux.write(fd, buf.ptr + written, buf.len - written));
-                if (n <= 0) return false;
-                written += @intCast(n);
-            }
-            return true;
-        }
-    }.call;
-
-    if (framebuffer.screenshot_buf_valid) {
-        const data = framebuffer.screenshot_buf[0..TOTAL_BYTES];
-        const fd_raw: isize = @bitCast(linux.open(path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644));
-        if (fd_raw < 0) {
-            argonrun_log.err("video: saveScreenshot: open failed (pre-captured)");
-            return;
-        }
-        const fd: i32 = @intCast(fd_raw);
-        defer _ = linux.close(fd);
-        if (!writeAll(fd, data)) {
-            argonrun_log.err("video: saveScreenshot: write failed (pre-captured)");
-            return;
-        }
-        _ = linux.syscall1(.fsync, @intCast(fd));
-        argonrun_log.info("video: saveScreenshot: wrote pre-captured 843520 bytes OK");
-        return;
-    }
-
-    if (!copyMappedPageToTightBuffer(framebuffer.db_page, framebuffer.anim_source[0..])) {
-        argonrun_log.err("video: saveScreenshot: mapped framebuffer page unavailable");
-        return;
-    }
-    const src = framebuffer.anim_source[0..buf_size];
-
-    var i: usize = 0;
-    while (i < device.config.screen_width * device.config.screen_height) : (i += 1) {
-        const b: u16 = src[i * 4 + 0];
-        const g: u16 = src[i * 4 + 1];
-        const r: u16 = src[i * 4 + 2];
-        const b5: u16 = b >> 3;
-        const g6: u16 = g >> 2;
-        const r5: u16 = r >> 3;
-        const px: u16 = (r5 << 11) | (g6 << 5) | b5;
-        framebuffer.screenshot_buf[i * 2 + 0] = @truncate(px);
-        framebuffer.screenshot_buf[i * 2 + 1] = @truncate(px >> 8);
-    }
-    const data = framebuffer.screenshot_buf[0..TOTAL_BYTES];
-
-    const fd_raw: isize = @bitCast(linux.open(path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644));
-    if (fd_raw < 0) {
-        argonrun_log.err("video: saveScreenshot: open failed");
-        return;
-    }
-    const fd: i32 = @intCast(fd_raw);
-    defer _ = linux.close(fd);
-
-    if (!writeAll(fd, data)) {
-        argonrun_log.err("video: saveScreenshot: write failed");
-        return;
-    }
-
-    _ = linux.syscall1(.fsync, @intCast(fd));
-
-    argonrun_log.info("video: saveScreenshot: wrote and synced 843520 bytes OK");
-}
-
 test "signal shutdown records video lifecycle and preserves the CRT direct path" {
-    const Event = enum { stop_worker, save_screenshot, core_teardown, render_crt_shutdown, release_buffers };
+    const Event = enum { stop_worker, core_teardown, save_core_frame, render_crt_shutdown, release_buffers };
     const Spy = struct {
         var events: [8]Event = undefined;
         var event_count: usize = 0;
@@ -4558,9 +4989,11 @@ test "signal shutdown records video lifecycle and preserves the CRT direct path"
             record(.stop_worker);
         }
 
-        pub fn saveScreenshot(_: [:0]const u8) void {
-            record(.save_screenshot);
+        pub fn saveSaveStateFrame(_: [:0]const u8) void {
+            record(.save_core_frame);
         }
+
+        pub fn removeScreenshot(_: [:0]const u8) void {}
 
         pub fn renderCrtShutdown() void {
             record(.render_crt_shutdown);
@@ -4582,6 +5015,10 @@ test "signal shutdown records video lifecycle and preserves the CRT direct path"
         pub fn run(_: *@This()) void {
             Spy.record(.core_teardown);
         }
+
+        pub fn stateSaved(_: *const @This()) bool {
+            return true;
+        }
     };
 
     Spy.reset();
@@ -4591,8 +5028,8 @@ test "signal shutdown records video lifecycle and preserves the CRT direct path"
     try std.testing.expectEqual(@as(usize, 5), Spy.event_count);
     try std.testing.expectEqualSlices(Event, &[_]Event{
         .stop_worker,
-        .save_screenshot,
         .core_teardown,
+        .save_core_frame,
         .render_crt_shutdown,
         .release_buffers,
     }, Spy.events[0..Spy.event_count]);
@@ -4606,7 +5043,7 @@ test "shutdown screenshot boundary observes drained worker output" {
         var first_started = std.atomic.Value(bool).init(false);
         var first_release = std.atomic.Value(bool).init(false);
         var queued_submits: u32 = 0;
-        var screenshot_saw_queued_frame: bool = false;
+        var frame_save_saw_queued_frame: bool = false;
 
         fn firstPlan(_: *anyopaque, _: u64) callconv(.c) i32 {
             first_started.store(true, .release);
@@ -4624,21 +5061,26 @@ test "shutdown screenshot boundary observes drained worker output" {
             blit.stop();
         }
 
-        pub fn saveScreenshot(_: [:0]const u8) void {
-            screenshot_saw_queued_frame = queued_submits == 1;
+        pub fn saveSaveStateFrame(_: [:0]const u8) void {
+            frame_save_saw_queued_frame = queued_submits == 1;
         }
+        pub fn removeScreenshot(_: [:0]const u8) void {}
 
         pub fn renderCrtShutdown() void {}
         pub fn releaseMmaBuffers() void {}
     };
     const Middle = struct {
         pub fn run(_: *@This()) void {}
+
+        pub fn stateSaved(_: *const @This()) bool {
+            return true;
+        }
     };
 
     Worker.first_started.store(false, .release);
     Worker.first_release.store(false, .release);
     Worker.queued_submits = 0;
-    Worker.screenshot_saw_queued_frame = false;
+    Worker.frame_save_saw_queued_frame = false;
     defer {
         Worker.first_release.store(true, .release);
         Worker.blit.stop();
@@ -4664,7 +5106,7 @@ test "shutdown screenshot boundary observes drained worker output" {
     var middle = Middle{};
     shutdown_lifecycle.runShutdownVideoLifecycle(Worker, true, false, "shutdown.screenshot", &middle);
 
-    try std.testing.expect(Worker.screenshot_saw_queued_frame);
+    try std.testing.expect(Worker.frame_save_saw_queued_frame);
 }
 
 test "CRT shutdown source prefers the displayed mapped page" {
@@ -4678,7 +5120,6 @@ test "CRT shutdown source prefers the displayed mapped page" {
     const old_mmap_page_stride = framebuffer.mmap_page_stride;
     const old_line_length = framebuffer.fb_line_length;
     const old_var_info = framebuffer.db_var_info;
-    const old_screenshot_valid = framebuffer.screenshot_buf_valid;
     const old_now_ns = test_now_ns;
     const old_now_ns_sequence = test_now_ns_sequence;
     const old_now_ns_sequence_index = test_now_ns_sequence_index;
@@ -4693,7 +5134,6 @@ test "CRT shutdown source prefers the displayed mapped page" {
         framebuffer.mmap_page_stride = old_mmap_page_stride;
         framebuffer.fb_line_length = old_line_length;
         framebuffer.db_var_info = old_var_info;
-        framebuffer.screenshot_buf_valid = old_screenshot_valid;
         test_now_ns = old_now_ns;
         test_now_ns_sequence = old_now_ns_sequence;
         test_now_ns_sequence_index = old_now_ns_sequence_index;
@@ -4741,14 +5181,12 @@ test "CRT shutdown source prefers the displayed mapped page" {
         mapped[displayed_last..][0..row_bytes],
         framebuffer.anim_source[(device.config.screen_height - 1) * row_bytes ..][0..row_bytes],
     );
-    try std.testing.expectEqual(@as(u8, 0x02), framebuffer.screenshot_buf[0]);
-    try std.testing.expectEqual(@as(u8, 0x31), framebuffer.screenshot_buf[1]);
 }
 
 test "CRT shutdown keeps direct presentation outside the normal video path" {
     const source = @embedFile("video.zig");
     const render_start = std.mem.indexOf(u8, source, "pub fn renderCrtShutdown() void {") orelse return error.TestUnexpectedResult;
-    const render_end = std.mem.indexOfPos(u8, source, render_start, "pub fn saveScreenshot") orelse return error.TestUnexpectedResult;
+    const render_end = std.mem.indexOfPos(u8, source, render_start, "test \"signal shutdown records video lifecycle") orelse return error.TestUnexpectedResult;
     const render_body = source[render_start..render_end];
 
     try std.testing.expect(std.mem.indexOf(u8, render_body, "presentFrame();") != null);

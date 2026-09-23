@@ -51,6 +51,27 @@ fn screenshotOrientation(has_hardware_lease: bool) dev_screenshot.CaptureOrienta
     return if (has_hardware_lease) .logical else .framebuffer_rotated_180;
 }
 
+fn copyBackgroundForTarget(
+    destination: []z2d.pixel.ARGB,
+    logical_pixels: []const z2d.pixel.ARGB,
+    rotate_for_software: bool,
+) void {
+    const width = @as(usize, device.config.screen_width);
+    const height = @as(usize, device.config.screen_height);
+    const pixel_count = width * height;
+    if (destination.len < pixel_count or logical_pixels.len < pixel_count) return;
+
+    if (!rotate_for_software) {
+        @memcpy(destination[0..pixel_count], logical_pixels[0..pixel_count]);
+        return;
+    }
+
+    var source_index: usize = 0;
+    while (source_index < pixel_count) : (source_index += 1) {
+        destination[pixel_count - 1 - source_index] = logical_pixels[source_index];
+    }
+}
+
 const RenderTarget = struct {
     surface: *z2d.Surface,
     pixels: []u32,
@@ -251,7 +272,6 @@ pub const FrameLoop = struct {
             if (fast.settle(frame_start_ns)) {
                 switch (ctx.screen) {
                     .rom_browse => |state| ctx.settleTo(state.selected),
-                    .save_browser => |state| ctx.settleTo(state.selected_slot),
                     else => {},
                 }
                 self.art.resetAfterFastScroll();
@@ -301,9 +321,9 @@ pub const FrameLoop = struct {
 
             self.art.prepare(ctx, fast.*, self.deps.art_worker, art_frame);
             self.art.resetForScreen(ctx.screen);
-            if (ctx.screen != .save_browser) self.input.clearReleaseEdge();
+            self.input.clearReleaseEdge();
 
-            const frame_data = self.art.frameData(self.deps.art_worker, fast.active, art_frame);
+            const frame_data = self.art.frameData(art_frame);
 
             const bg_argb: z2d.pixel.ARGB = .{
                 .b = @truncate(ctx.theme.background),
@@ -312,7 +332,11 @@ pub const FrameLoop = struct {
                 .a = @truncate(ctx.theme.background >> 24),
             };
             if (ctx.bg_pixels) |px| {
-                @memcpy(target.surface.image_surface_argb.buf, px);
+                copyBackgroundForTarget(
+                    target.surface.image_surface_argb.buf,
+                    px,
+                    shouldApplySoftwareRotation(target.lease != null),
+                );
             } else {
                 @memset(target.surface.image_surface_argb.buf, @bitCast(bg_argb));
             }
@@ -324,17 +348,11 @@ pub const FrameLoop = struct {
                 .screen_width = screen_width,
                 .line_height = line_height,
                 .art_snap = frame_data.art_snap,
-                .ss_snap = frame_data.ss_snap,
                 .art_snap_valid = frame_data.art_snap_valid,
-                .ss_snap_valid = frame_data.ss_snap_valid,
-                .ss_caller_tag = frame_data.ss_caller_tag,
-                .ss_caller_stem = frame_data.ss_caller_stem,
                 .fast_mode = fast.active,
                 .art_settle_grace = frame_data.art_settle_grace,
                 .art_identity = frame_data.art_identity,
-                .ss_identity = frame_data.ss_identity,
                 .art_snapshot_identity = frame_data.art_snapshot_identity,
-                .ss_snapshot_identity = frame_data.ss_snapshot_identity,
                 .transition = transition_offsets,
             };
 
@@ -344,7 +362,6 @@ pub const FrameLoop = struct {
                 .system_settings => |*st| try render_mod.renderSystemSettings(ctx, st),
                 .button_layout => |*st| try render_mod.renderButtonLayout(ctx, st),
                 .theme_browser => |*st| try render_mod.renderThemeBrowser(ctx, st),
-                .save_browser => |*st| try render_mod.renderSaveBrowser(ctx, st),
             }
 
             self.deps.art_worker.endArtFrame();
@@ -358,7 +375,6 @@ pub const FrameLoop = struct {
                 .system_settings => |*st| try render_mod.renderSystemSettingsBreadcrumb(ctx, st),
                 .button_layout => |*st| try render_mod.renderButtonLayoutBreadcrumb(ctx, st),
                 .theme_browser => |*st| try render_mod.renderThemeBrowserBreadcrumb(ctx, st),
-                .save_browser => |*st| try render_mod.renderSaveBrowserBreadcrumb(ctx, st),
             }
 
             try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(ctx), ctx.theme, ctx.recents_roms.len > 0, ctx.button_layout, transition_offsets.footer_y);
@@ -368,11 +384,6 @@ pub const FrameLoop = struct {
             const headphone_plugged = runner.headphoneState() orelse false;
             try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y);
             chrome.drawOsd(ctx, target.surface);
-
-            switch (ctx.screen) {
-                .save_browser => |*st| render_mod.renderSaveBrowserTransition(ctx, st),
-                else => {},
-            }
 
             if (dev_screenshot.claim()) {
                 const capture_succeeded = blk: {
@@ -573,7 +584,6 @@ pub const FrameLoop = struct {
     fn performanceScreenKind(ctx: *input_dispatch.Ctx) ?[]const u8 {
         return switch (ctx.screen) {
             .rom_browse => "rom_browse",
-            .save_browser => "save_browser",
             else => null,
         };
     }

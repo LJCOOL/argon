@@ -130,8 +130,6 @@ pub const LaunchSpec = union(enum) {
         rom_path: []const u8,
         /// Requests automatic core loading.
         autoload: bool,
-        /// Optional manual core path.
-        manual_load_path: ?[]const u8 = null,
         /// Preserves the current autosave in Restore before launching.
         capture_restore: bool = false,
     },
@@ -147,8 +145,6 @@ pub const ValidatedMarker = struct {
     tag: []const u8,
     /// Validated ROM path.
     rom: []const u8,
-    /// Reports that the runner ended from the global Menu+X save-state return chord.
-    return_to_save_state: bool = false,
 };
 
 /// Validates persisted marker and copies fields into caller buffers.
@@ -195,6 +191,7 @@ const PersistencePaths = struct {
     stem: []const u8,
     save_path: [:0]const u8,
     savestate_path: [:0]const u8,
+    savestate_slot_dir: [:0]const u8,
     screenshot_path: [:0]const u8,
 };
 
@@ -289,6 +286,7 @@ fn persistencePaths(
     rom_z: [:0]const u8,
     save_path_buf: []u8,
     savestate_path_buf: []u8,
+    savestate_slot_dir_buf: []u8,
     screenshot_path_buf: []u8,
 ) ?PersistencePaths {
     const stem = autosave.stemForRom(rom_z);
@@ -296,6 +294,7 @@ fn persistencePaths(
         .stem = stem,
         .save_path = std.fmt.bufPrintZ(save_path_buf, "{s}/{s}/{s}.srm", .{ device.saves_path, system_tag, stem }) catch return null,
         .savestate_path = std.fmt.bufPrintZ(savestate_path_buf, "{s}/{s}/{s}.auto", .{ device.savestates_path, system_tag, stem }) catch return null,
+        .savestate_slot_dir = std.fmt.bufPrintZ(savestate_slot_dir_buf, "{s}/{s}/{s}/", .{ device.savestates_path, system_tag, stem }) catch return null,
         .screenshot_path = std.fmt.bufPrintZ(screenshot_path_buf, "{s}/{s}/{s}.screenshot.raw", .{ device.savestates_path, system_tag, stem }) catch return null,
     };
 }
@@ -324,7 +323,6 @@ pub fn launchGame(
     var target_system: *const argon_mod.System = undefined;
     var target_rom: []const u8 = &.{};
     var target_autoload = false;
-    var target_manual_load: ?[]const u8 = null;
     var target_capture_restore = false;
     var marker_arm = false;
 
@@ -333,7 +331,6 @@ pub fn launchGame(
             target_system = e.system;
             target_rom = e.rom_path;
             target_autoload = e.autoload;
-            target_manual_load = e.manual_load_path;
             target_capture_restore = e.capture_restore;
         },
         .from_marker => |marker| {
@@ -394,14 +391,6 @@ pub fn launchGame(
         if (marker_arm) clearLastGame();
         return null;
     };
-    var manual_path_buf: [512]u8 = undefined;
-    const manual_load_z: ?[:0]const u8 = blk: {
-        const p = target_manual_load orelse break :blk null;
-        break :blk std.fmt.bufPrintZ(&manual_path_buf, "{s}", .{p}) catch {
-            if (marker_arm) clearLastGame();
-            return null;
-        };
-    };
     {
         var save_dir_buf: [512]u8 = undefined;
         const save_dir = std.fmt.bufPrintZ(&save_dir_buf, "{s}/{s}", .{ device.saves_path, system.tag }) catch "";
@@ -423,14 +412,16 @@ pub fn launchGame(
 
     var save_path_buf: [512]u8 = undefined;
     var savestate_path_buf: [512]u8 = undefined;
+    var savestate_slot_dir_buf: [512]u8 = undefined;
     var screenshot_path_buf: [512]u8 = undefined;
-    const paths = persistencePaths(system.tag, rom_z, &save_path_buf, &savestate_path_buf, &screenshot_path_buf) orelse {
+    const paths = persistencePaths(system.tag, rom_z, &save_path_buf, &savestate_path_buf, &savestate_slot_dir_buf, &screenshot_path_buf) orelse {
         if (marker_arm) clearLastGame();
         return null;
     };
     const stem = paths.stem;
     const save_path = paths.save_path;
     const savestate_path = paths.savestate_path;
+    const savestate_slot_dir = paths.savestate_slot_dir;
     const screenshot_path = paths.screenshot_path;
 
     if (target_capture_restore and !saveRestore(allocator, system.tag, stem)) {
@@ -483,6 +474,7 @@ pub fn launchGame(
         .saves_dir = saves_dir,
         .bios_dir = bios_dir,
         .savestate_path = savestate_path,
+        .savestate_slot_dir = savestate_slot_dir,
         .screenshot_path = screenshot_path,
         .theme_background = theme_bg,
         .theme_foreground = theme_fg,
@@ -500,7 +492,6 @@ pub fn launchGame(
         .overlay_fit_paths = system.overlays_fit,
         .overlay_integer_paths = system.overlays_integer,
         .system_tag = system.tag,
-        .manual_load_path = manual_load_z,
         .io = io,
     });
 
@@ -518,9 +509,9 @@ pub fn launchGame(
     }
 
     if (marker_arm) {
-        return .{ .tag = marker_tag, .rom = marker_rom, .return_to_save_state = run_result.return_to_save_state };
+        return .{ .tag = marker_tag, .rom = marker_rom };
     }
-    return .{ .tag = system.tag, .rom = target_rom, .return_to_save_state = run_result.return_to_save_state };
+    return .{ .tag = system.tag, .rom = target_rom };
 }
 
 test "game launch uses an existing playlist basename for persistence paths" {
@@ -559,8 +550,9 @@ test "game launch uses an existing playlist basename for persistence paths" {
 
     var save_path_buf: [512]u8 = undefined;
     var savestate_path_buf: [512]u8 = undefined;
+    var savestate_slot_dir_buf: [512]u8 = undefined;
     var screenshot_path_buf: [512]u8 = undefined;
-    const paths = persistencePaths(system.tag, rom_z, &save_path_buf, &savestate_path_buf, &screenshot_path_buf) orelse return error.TestUnexpectedResult;
+    const paths = persistencePaths(system.tag, rom_z, &save_path_buf, &savestate_path_buf, &savestate_slot_dir_buf, &screenshot_path_buf) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("Disc Collection", paths.stem);
 
     var expected_path_buf: [512]u8 = undefined;
@@ -568,6 +560,8 @@ test "game launch uses an existing playlist basename for persistence paths" {
     try std.testing.expectEqualStrings(expected_save, paths.save_path);
     const expected_state = try std.fmt.bufPrint(&expected_path_buf, "{s}/{s}/Disc Collection.auto", .{ device.savestates_path, system.tag });
     try std.testing.expectEqualStrings(expected_state, paths.savestate_path);
+    const expected_slot_dir = try std.fmt.bufPrint(&expected_path_buf, "{s}/{s}/Disc Collection/", .{ device.savestates_path, system.tag });
+    try std.testing.expectEqualStrings(expected_slot_dir, paths.savestate_slot_dir);
     const expected_screenshot = try std.fmt.bufPrint(&expected_path_buf, "{s}/{s}/Disc Collection.screenshot.raw", .{ device.savestates_path, system.tag });
     try std.testing.expectEqualStrings(expected_screenshot, paths.screenshot_path);
 }

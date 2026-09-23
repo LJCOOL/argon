@@ -1,14 +1,129 @@
-//! Loads raw screenshots for launcher backgrounds and foreground cards.
+//! Loads raw screenshots for launcher backgrounds.
 
 const std = @import("std");
 const device = @import("device");
 const z2d = @import("z2d");
 const log = @import("log");
+const core_frame = @import("core_frame");
 
-/// Tracks foreground screenshot changes for cache invalidation.
-pub var save_epoch: u64 = 0;
+/// Owns the encoded bytes that back a validated launcher source frame.
+pub const CoreFrameRecord = struct {
+    allocator: std.mem.Allocator,
+    bytes: []u8,
+    frame: core_frame.FrameView,
 
-/// Loads RGB565 into caller-owned ARGB storage.
+    pub fn deinit(self: *CoreFrameRecord) void {
+        self.allocator.free(self.bytes);
+    }
+};
+
+fn blendedPixel(r8: u8, g8: u8, b8: u8, background: u32, need_dim: bool) z2d.pixel.ARGB {
+    const bg_r = (background >> 16) & 0xFF;
+    const bg_g = (background >> 8) & 0xFF;
+    const bg_b = background & 0xFF;
+    var pixel = z2d.pixel.ARGB{
+        .r = @truncate(255 - (@as(u32, 255 - r8) * (255 - bg_r)) / 255),
+        .g = @truncate(255 - (@as(u32, 255 - g8) * (255 - bg_g)) / 255),
+        .b = @truncate(255 - (@as(u32, 255 - b8) * (255 - bg_b)) / 255),
+        .a = 0xff,
+    };
+    if (need_dim) {
+        pixel.r = @intFromFloat(@as(f32, @floatFromInt(pixel.r)) * 0.4);
+        pixel.g = @intFromFloat(@as(f32, @floatFromInt(pixel.g)) * 0.4);
+        pixel.b = @intFromFloat(@as(f32, @floatFromInt(pixel.b)) * 0.4);
+    }
+    return pixel;
+}
+
+fn renderFrameBackground(frame: core_frame.FrameView, buf: []z2d.pixel.ARGB, background: u32, need_dim: bool) void {
+    const Rgb = struct { r: u8, g: u8, b: u8 };
+    const bytes_per_pixel = frame.format.bytesPerPixel();
+    var dst_y: u32 = 0;
+    while (dst_y < device.config.screen_height) : (dst_y += 1) {
+        const src_y: u32 = @intCast((@as(u64, dst_y) * frame.height) / device.config.screen_height);
+        var dst_x: u32 = 0;
+        while (dst_x < device.config.screen_width) : (dst_x += 1) {
+            const src_x: u32 = @intCast((@as(u64, dst_x) * frame.width) / device.config.screen_width);
+            const pixel_index = (@as(usize, src_y) * @as(usize, frame.width) + @as(usize, src_x)) * bytes_per_pixel;
+            const rgb: Rgb = switch (frame.format) {
+                .rgb565 => blk: {
+                    const value = std.mem.readInt(u16, frame.pixels[pixel_index..][0..2], .little);
+                    const r5: u8 = @truncate((value >> 11) & 0x1f);
+                    const g6: u8 = @truncate((value >> 5) & 0x3f);
+                    const b5: u8 = @truncate(value & 0x1f);
+                    break :blk .{
+                        .r = (r5 << 3) | (r5 >> 2),
+                        .g = (g6 << 2) | (g6 >> 4),
+                        .b = (b5 << 3) | (b5 >> 2),
+                    };
+                },
+                .xrgb8888 => blk: {
+                    const value = std.mem.readInt(u32, frame.pixels[pixel_index..][0..4], .little);
+                    break :blk .{
+                        .r = @as(u8, @truncate((value >> 16) & 0xff)),
+                        .g = @as(u8, @truncate((value >> 8) & 0xff)),
+                        .b = @as(u8, @truncate(value & 0xff)),
+                    };
+                },
+            };
+            buf[@as(usize, dst_y) * @as(usize, device.config.screen_width) + @as(usize, dst_x)] = blendedPixel(rgb.r, rgb.g, rgb.b, background, need_dim);
+        }
+    }
+}
+
+/// Reads a validated native frame record, returning null for missing or legacy data.
+pub fn loadCoreFrameRecord(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8) !?CoreFrameRecord {
+    var file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch return null;
+    defer file.close(io);
+
+    var header: [core_frame.header_size]u8 = undefined;
+    const header_bytes = try file.readPositionalAll(io, &header, 0);
+    if (header_bytes < core_frame.record_magic.len or
+        !std.mem.eql(u8, header[0..core_frame.record_magic.len], core_frame.record_magic)) return null;
+    if (header_bytes != core_frame.header_size) return error.TruncatedCoreFrameHeader;
+
+    const format: core_frame.PixelFormat = switch (header[6]) {
+        @intFromEnum(core_frame.PixelFormat.rgb565) => .rgb565,
+        @intFromEnum(core_frame.PixelFormat.xrgb8888) => .xrgb8888,
+        else => return error.UnsupportedCoreFrameFormat,
+    };
+    const width = std.mem.readInt(u32, header[8..12], .little);
+    const height = std.mem.readInt(u32, header[12..16], .little);
+    const max_width: u32 = @as(u32, device.config.screen_width) * 4;
+    const max_height: u32 = @as(u32, device.config.screen_height) * 4;
+    if (width == 0 or height == 0 or width > max_width or height > max_height) return error.InvalidCoreFrameDimensions;
+
+    const pixel_count = try std.math.mul(usize, @as(usize, width), @as(usize, height));
+    const payload_size = try std.math.mul(usize, pixel_count, format.bytesPerPixel());
+    if (std.mem.readInt(u64, header[16..24], .little) != @as(u64, @intCast(payload_size))) return error.InvalidCoreFramePayload;
+    const record_size = try std.math.add(usize, core_frame.header_size, payload_size);
+    const max_pixels = try std.math.mul(usize, @as(usize, max_width), @as(usize, max_height));
+    const max_payload = try std.math.mul(usize, max_pixels, 4);
+    const max_record_size = try std.math.add(usize, core_frame.header_size, max_payload);
+    if (record_size > max_record_size) return error.InvalidCoreFrameSize;
+
+    const read_size = try std.math.add(usize, record_size, 1);
+    const bytes = try allocator.alloc(u8, read_size);
+    errdefer allocator.free(bytes);
+    const total = try file.readPositionalAll(io, bytes, 0);
+    if (total != record_size) return error.InvalidCoreFrameSize;
+    const frame = try core_frame.decodeView(bytes[0..record_size], max_width, max_height);
+    return .{ .allocator = allocator, .bytes = bytes, .frame = frame };
+}
+
+/// Applies the existing launcher background blend and dim treatment to a composed frame.
+pub fn blendRenderedBackground(buf: []z2d.pixel.ARGB, background: u32) bool {
+    const pixel_count: usize = @as(usize, device.config.screen_width) * @as(usize, device.config.screen_height);
+    if (buf.len != pixel_count) return false;
+    const bg_r = (background >> 16) & 0xFF;
+    const bg_g = (background >> 8) & 0xFF;
+    const bg_b = background & 0xFF;
+    const need_dim = (bg_r + bg_g + bg_b) / 3 < 100;
+    for (buf) |*pixel| pixel.* = blendedPixel(pixel.r, pixel.g, pixel.b, background, need_dim);
+    return true;
+}
+
+/// Loads a native frame record or a legacy fixed-size RGB565 image into ARGB storage.
 pub fn loadScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, path: [:0]const u8, background: u32) bool {
     const pixel_count: usize = @as(usize, device.config.screen_width) * @as(usize, device.config.screen_height);
     const expected_bytes = pixel_count * 2;
@@ -24,6 +139,80 @@ pub fn loadScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, pat
     };
     defer file.close(io);
 
+    const bg_r = @as(u32, background >> 16) & 0xFF;
+    const bg_g = @as(u32, background >> 8) & 0xFF;
+    const bg_b = @as(u32, background >> 0) & 0xFF;
+    const bg_brightness = (bg_r + bg_g + bg_b) / 3;
+    const need_dim = bg_brightness < 100;
+
+    var header: [core_frame.header_size]u8 = undefined;
+    const header_bytes = file.readPositionalAll(io, &header, 0) catch {
+        log.err("loadScreenshotBg: header read failed");
+        return false;
+    };
+    const is_frame_record = header_bytes >= core_frame.record_magic.len and
+        std.mem.eql(u8, header[0..core_frame.record_magic.len], core_frame.record_magic);
+
+    if (is_frame_record) {
+        if (header_bytes != core_frame.header_size) {
+            log.err("loadScreenshotBg: truncated core frame header");
+            return false;
+        }
+
+        const max_width: u32 = @as(u32, device.config.screen_width) * 4;
+        const max_height: u32 = @as(u32, device.config.screen_height) * 4;
+        const max_pixels = std.math.mul(usize, @as(usize, max_width), @as(usize, max_height)) catch return false;
+        const max_payload = std.math.mul(usize, max_pixels, 4) catch return false;
+        const max_record_size = std.math.add(usize, core_frame.header_size, max_payload) catch return false;
+
+        if (std.mem.readInt(u16, header[4..6], .little) != core_frame.record_version or header[7] != 0) {
+            log.err("loadScreenshotBg: unsupported core frame header");
+            return false;
+        }
+        const format: core_frame.PixelFormat = switch (header[6]) {
+            @intFromEnum(core_frame.PixelFormat.rgb565) => .rgb565,
+            @intFromEnum(core_frame.PixelFormat.xrgb8888) => .xrgb8888,
+            else => {
+                log.err("loadScreenshotBg: unsupported core frame format");
+                return false;
+            },
+        };
+        const frame_width = std.mem.readInt(u32, header[8..12], .little);
+        const frame_height = std.mem.readInt(u32, header[12..16], .little);
+        if (frame_width == 0 or frame_height == 0 or frame_width > max_width or frame_height > max_height) {
+            log.err("loadScreenshotBg: invalid core frame dimensions");
+            return false;
+        }
+        const frame_pixels = std.math.mul(usize, @as(usize, frame_width), @as(usize, frame_height)) catch return false;
+        const payload_size = std.math.mul(usize, frame_pixels, format.bytesPerPixel()) catch return false;
+        if (std.mem.readInt(u64, header[16..24], .little) != @as(u64, @intCast(payload_size))) {
+            log.err("loadScreenshotBg: invalid core frame payload size");
+            return false;
+        }
+        const record_size = std.math.add(usize, core_frame.header_size, payload_size) catch return false;
+        if (record_size > max_record_size) return false;
+
+        const read_buffer_size = std.math.add(usize, record_size, 1) catch return false;
+        const raw = allocator.alloc(u8, read_buffer_size) catch {
+            log.err("loadScreenshotBg: alloc failed");
+            return false;
+        };
+        defer allocator.free(raw);
+
+        const total = file.readPositionalAll(io, raw, 0) catch {
+            log.err("loadScreenshotBg: frame read failed");
+            return false;
+        };
+        if (total != record_size) return false;
+
+        const decoded = core_frame.decodeView(raw[0..record_size], max_width, max_height) catch {
+            log.err("loadScreenshotBg: invalid core frame record");
+            return false;
+        };
+        renderFrameBackground(decoded, buf, background, need_dim);
+        return true;
+    }
+
     const raw = allocator.alloc(u8, expected_bytes + 1) catch {
         log.err("loadScreenshotBg: alloc failed");
         return false;
@@ -35,15 +224,12 @@ pub fn loadScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, pat
         return false;
     };
     if (total != expected_bytes) {
-        log.err("loadScreenshotBg: size mismatch");
+        log.err("loadScreenshotBg: legacy image size mismatch");
         return false;
     }
 
-    const bg_r = @as(u32, background >> 16) & 0xFF;
-    const bg_g = @as(u32, background >> 8) & 0xFF;
-    const bg_b = @as(u32, background >> 0) & 0xFF;
-    const bg_brightness = (bg_r + bg_g + bg_b) / 3;
-    const need_dim = bg_brightness < 100;
+    // Legacy captures use the framebuffer's 180-degree physical layout; store
+    // them in the same logical orientation as decoded native core frames.
     var i: usize = 0;
     while (i < buf.len) : (i += 1) {
         const pixel: u16 = @as(u16, raw[i * 2]) | (@as(u16, raw[i * 2 + 1]) << 8);
@@ -53,20 +239,7 @@ pub fn loadScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, pat
         const r8: u8 = (r5 << 3) | (r5 >> 2);
         const g8: u8 = (g6 << 2) | (g6 >> 4);
         const b8: u8 = (b5 << 3) | (b5 >> 2);
-        const blended_r = 255 - (@as(u32, 255 - r8) * (255 - bg_r)) / 255;
-        const blended_g = 255 - (@as(u32, 255 - g8) * (255 - bg_g)) / 255;
-        const blended_b = 255 - (@as(u32, 255 - b8) * (255 - bg_b)) / 255;
-        buf[i] = z2d.pixel.ARGB{
-            .r = @as(u8, @truncate(blended_r)),
-            .g = @as(u8, @truncate(blended_g)),
-            .b = @as(u8, @truncate(blended_b)),
-            .a = 0xff,
-        };
-        if (need_dim) {
-            buf[i].r = @intFromFloat(@as(f32, @floatFromInt(buf[i].r)) * 0.4);
-            buf[i].g = @intFromFloat(@as(f32, @floatFromInt(buf[i].g)) * 0.4);
-            buf[i].b = @intFromFloat(@as(f32, @floatFromInt(buf[i].b)) * 0.4);
-        }
+        buf[buf.len - 1 - i] = blendedPixel(r8, g8, b8, background, need_dim);
     }
     return true;
 }
@@ -75,19 +248,6 @@ pub fn loadScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, pat
 pub fn romStem(name: []const u8) []const u8 {
     const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return name;
     return name[0..dot];
-}
-
-/// Formats save-slot screenshot paths.
-pub fn slotScreenshotPath(path_buf: *[512]u8, tag: []const u8, stem: []const u8, slot_number: u8) ?[:0]const u8 {
-    if (slot_number == 0) {
-        return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}/restore.screenshot.raw", .{ device.savestates_path, tag, stem }) catch null;
-    }
-    return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}/manual_{d:0>2}.screenshot.raw", .{ device.savestates_path, tag, stem, slot_number }) catch null;
-}
-
-/// Formats autosave paths.
-pub fn autosaveScreenshotPath(path_buf: *[512]u8, tag: []const u8, stem: []const u8) ?[:0]const u8 {
-    return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}.screenshot.raw", .{ device.savestates_path, tag, stem }) catch null;
 }
 
 fn tempScreenshotPath(tmp: *std.testing.TmpDir, path_buf: []u8, name: []const u8) ![:0]const u8 {
@@ -134,6 +294,30 @@ test "loadScreenshotBg: loads a complete raw screenshot" {
     }
 }
 
+test "loadScreenshotBg: composes an unmodified native XRGB core frame" {
+    const encoded = try core_frame.encode(std.testing.allocator, .{
+        .width = 1,
+        .height = 1,
+        .format = .xrgb8888,
+        .pixels = &[_]u8{ 0x33, 0x22, 0x11, 0x00 },
+    });
+    defer std.testing.allocator.free(encoded);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "native.raw", .data = encoded });
+    var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const path = try tempScreenshotPath(&tmp, &path_buf, "native.raw");
+    const pixel_count = @as(usize, device.config.screen_width) * device.config.screen_height;
+    const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(pixels);
+
+    try std.testing.expect(loadScreenshotBg(std.testing.allocator, pixels, path, 0x000000));
+    const expected = z2d.pixel.ARGB{ .r = 6, .g = 13, .b = 20, .a = 0xff };
+    try std.testing.expectEqual(expected, pixels[0]);
+    try std.testing.expectEqual(expected, pixels[pixels.len - 1]);
+}
+
 test "loadScreenshotBg: rejects a missing raw screenshot" {
     const pixel_count: usize = @as(usize, device.config.screen_width) * @as(usize, device.config.screen_height);
     var tmp = std.testing.tmpDir(.{});
@@ -159,33 +343,4 @@ test "loadScreenshotBg: rejects an oversized raw screenshot" {
     defer std.testing.allocator.free(raw);
     @memset(raw, 0xFF);
     try expectUnchangedInvalidScreenshot(raw);
-}
-
-test "slotScreenshotPath: formats 1-based manual slots" {
-    var path_buf: [512]u8 = undefined;
-    var expected_buf: [512]u8 = undefined;
-
-    const path1 = slotScreenshotPath(&path_buf, "NES", "super-mario-bros", 1);
-    const expected1 = std.fmt.bufPrint(&expected_buf, "{s}/NES/super-mario-bros/manual_01.screenshot.raw", .{device.savestates_path}) catch unreachable;
-    try std.testing.expectEqualStrings(expected1, path1 orelse "");
-
-    const path10 = slotScreenshotPath(&path_buf, "NES", "super-mario-bros", 10);
-    const expected10 = std.fmt.bufPrint(&expected_buf, "{s}/NES/super-mario-bros/manual_10.screenshot.raw", .{device.savestates_path}) catch unreachable;
-    try std.testing.expectEqualStrings(expected10, path10 orelse "");
-}
-
-test "slotScreenshotPath: zero slot formats the Restore screenshot" {
-    var path_buf: [512]u8 = undefined;
-    var expected_buf: [512]u8 = undefined;
-    const path = slotScreenshotPath(&path_buf, "NES", "super-mario-bros", 0);
-    const expected = std.fmt.bufPrint(&expected_buf, "{s}/NES/super-mario-bros/restore.screenshot.raw", .{device.savestates_path}) catch unreachable;
-    try std.testing.expectEqualStrings(expected, path orelse "");
-}
-
-test "autosaveScreenshotPath: formats the foreground autosave card path" {
-    var path_buf: [512]u8 = undefined;
-    var expected_buf: [512]u8 = undefined;
-    const path = autosaveScreenshotPath(&path_buf, "GBA", "metroid-fusion");
-    const expected = std.fmt.bufPrint(&expected_buf, "{s}/GBA/metroid-fusion.screenshot.raw", .{device.savestates_path}) catch unreachable;
-    try std.testing.expectEqualStrings(expected, path orelse "");
 }

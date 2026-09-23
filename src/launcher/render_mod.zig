@@ -6,7 +6,6 @@ const render_frame = @import("render_frame");
 const render_theme_browser = @import("screens/theme_browser/render.zig");
 const render_system_settings = @import("screens/system_settings/render.zig");
 const render_console_list = @import("screens/console_list/render.zig");
-const render_save_browser = @import("screens/save_browser/render.zig");
 const render_rom_browse = @import("screens/rom_browse/render.zig");
 const render_button_layout = @import("screens/button_layout/render.zig");
 const footer = @import("footer");
@@ -74,19 +73,6 @@ test "ROM transition layout follows the active browse view" {
         launcher_transition.Layout{ .list_width = 0.0, .media_width = 0.0, .coverflow_height = 560.0 },
         transitionLayout(&ctx),
     );
-
-    const slots = try std.testing.allocator.alloc(screen_mod.SlotEntry, 1);
-    slots[0] = .{ .slot_number = 1, .is_occupied = false };
-    ctx.screen = .{ .save_browser = .{
-        .caller = undefined,
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    try std.testing.expectEqual(
-        launcher_transition.Layout{ .list_width = 0.0, .media_width = 0.0, .coverflow_height = 560.0 },
-        transitionLayout(&ctx),
-    );
 }
 
 /// Maps the active screen to panel widths and coverflow travel distance.
@@ -100,11 +86,6 @@ pub fn transitionLayout(ctx: *const Ctx) launcher_transition.Layout {
                 .coverflow_height = @floatFromInt(device.config.screen_height),
             },
             .vertical_art => .{ .list_width = 452.0, .media_width = 300.0 },
-        },
-        .save_browser => .{
-            .list_width = 0.0,
-            .media_width = 0.0,
-            .coverflow_height = @floatFromInt(device.config.screen_height),
         },
         else => .{ .list_width = 752.0, .media_width = 0.0 },
     };
@@ -123,7 +104,6 @@ pub fn screenKind(ctx: *Ctx) footer.ScreenKind {
         .system_settings => .system_settings,
         .theme_browser => .theme_browser,
         .button_layout => .button_layout,
-        .save_browser => .save_browser,
     };
 }
 
@@ -143,12 +123,6 @@ pub const renderButtonLayoutBreadcrumb = render_button_layout.renderButtonLayout
 pub const renderConsoleList = render_console_list.render;
 /// Renders the console-list breadcrumb into the shared frame.
 pub const renderConsoleListBreadcrumb = render_console_list.renderConsoleListBreadcrumb;
-/// Renders save-browser payload into the shared frame.
-pub const renderSaveBrowser = render_save_browser.render;
-/// Renders the save-state screenshot zoom above launcher chrome.
-pub const renderSaveBrowserTransition = render_save_browser.renderTransition;
-/// Renders the save-browser breadcrumb into the shared frame.
-pub const renderSaveBrowserBreadcrumb = render_save_browser.renderSaveBrowserBreadcrumb;
 /// Renders ROM-browse payload into the shared frame.
 pub const renderRomBrowse = render_rom_browse.render;
 /// Renders the ROM-browser breadcrumb into the shared frame.

@@ -9,6 +9,9 @@ const browse = @import("browse");
 const autosave = @import("autosave");
 const game_launch = @import("game_launch");
 const screenshot = @import("screenshot");
+const runner = @import("runner");
+const console_settings = @import("console_settings");
+const osd = @import("osd");
 const settings = @import("settings");
 const theme_mod = @import("theme");
 const input_map = @import("input_map");
@@ -254,20 +257,86 @@ pub fn canonicalResumeIdentity(allocator: std.mem.Allocator, io: std.Io, systems
     return .{ .system_tag = system.tag, .rom_path = rom_path };
 }
 
-/// Restores a saved screenshot background for the supplied autosave identity.
+/// Composes the saved raw core frame into launcher memory for the supplied game.
 pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, bg_pixels_buf: []z2d.pixel.ARGB) void {
     ctx.bg_pixels = null;
     var path_buf: [512]u8 = undefined;
-    const path = autosave.screenshotPath(&path_buf, ctx.autosave_state_path, identity) orelse return;
-    if (screenshot.loadScreenshotBg(ctx.allocator, bg_pixels_buf, path, ctx.theme.background)) {
-        ctx.bg_pixels = bg_pixels_buf;
+    const core_frame_path = autosave.screenshotPath(&path_buf, ctx.autosave_state_path, identity) orelse {
+        log.err("launcher: core-frame background path is too long");
+        return;
+    };
+
+    var preview_settings: runner.CorePreviewSettings = .{ .scale_mode = .fit };
+    var overlay_path_buf: [512]u8 = undefined;
+    const system = for (ctx.systems) |*candidate| {
+        if (std.ascii.eqlIgnoreCase(candidate.tag, identity.system_tag)) break candidate;
+    } else null;
+    if (system) |game_system| {
+        const default_scale_mode: ?osd.ScaleMode = if (game_system.scale_mode) |mode|
+            if (osd.isKnownScaleModeString(mode)) osd.scaleModeFromString(mode) else null
+        else
+            null;
+        const overrides = console_settings.readConsoleOverrides(
+            ctx.io,
+            ctx.allocator,
+            game_system.tag,
+            default_scale_mode,
+        );
+        preview_settings = .{
+            .scale_mode = overrides.scale_mode,
+            .aspect_ratio_override = game_system.aspect_ratio,
+            .display_effect = overrides.display_effect,
+            .overlay_path = game_launch.selectOverlayPath(
+                &overlay_path_buf,
+                game_system,
+                overrides.scale_mode,
+                overrides.overlay_index,
+            ),
+        };
     }
+
+    var frame_record = screenshot.loadCoreFrameRecord(ctx.allocator, ctx.io, core_frame_path) catch |err| {
+        var err_buf: [256]u8 = undefined;
+        log.warn(std.fmt.bufPrint(&err_buf, "launcher: invalid core-frame background ({s})", .{@errorName(err)}) catch "launcher: invalid core-frame background");
+        return;
+    };
+    if (frame_record) |*record| {
+        defer record.deinit();
+        const destination = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(bg_pixels_buf));
+        if (!runner.renderCorePreviewWithSettings(
+            ctx.allocator,
+            destination,
+            .{ .x = 0, .y = 0, .width = device.config.screen_width, .height = device.config.screen_height },
+            record.frame,
+            preview_settings,
+        )) {
+            log.warn("launcher: failed to compose raw core-frame background");
+            return;
+        }
+        if (!screenshot.blendRenderedBackground(bg_pixels_buf, ctx.theme.background)) return;
+        ctx.bg_pixels = bg_pixels_buf;
+        var msg_buf: [640]u8 = undefined;
+        log.info(std.fmt.bufPrint(&msg_buf, "launcher: composed background from raw core frame {s}", .{core_frame_path}) catch "launcher: composed background from raw core frame");
+        return;
+    }
+
+    // Fixed-size legacy captures contain only the old display framebuffer.
+    if (screenshot.loadScreenshotBg(ctx.allocator, bg_pixels_buf, core_frame_path, ctx.theme.background)) {
+        ctx.bg_pixels = bg_pixels_buf;
+        var msg_buf: [640]u8 = undefined;
+        log.info(std.fmt.bufPrint(&msg_buf, "launcher: loaded legacy background from {s}", .{core_frame_path}) catch "launcher: loaded legacy background");
+        return;
+    }
+
+    var msg_buf: [640]u8 = undefined;
+    log.warn(std.fmt.bufPrint(&msg_buf, "launcher: no readable background image for {s}/{s}", .{ identity.system_tag, autosave.stemForRom(identity.rom_path) }) catch "launcher: no readable background image");
 }
 
 /// Restores the latest available autosave background, or clears the current one.
 pub fn reloadLatestBackground(ctx: *input_dispatch.Ctx, bg_pixels_buf: []z2d.pixel.ARGB) void {
     const identity = ctx.latestAutosave() orelse {
         ctx.bg_pixels = null;
+        log.info("launcher: no validated latest autosave; background image unavailable");
         return;
     };
     reloadBackground(ctx, identity, bg_pixels_buf);
@@ -351,4 +420,60 @@ test "console startup resume settles coverflow at the recovered ROM" {
     const settle = std.mem.indexOfPos(u8, main_source, branch_start, "ctx.settleTo(match.rom_index)");
     try std.testing.expect(settle != null);
     try std.testing.expect(settle.? < branch_end);
+}
+
+test "reloadBackground composes a saved native frame in memory" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "GB");
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const raw_path = try std.fmt.bufPrintZ(&path_buf, "{s}/GB/Game.screenshot.raw", .{root_buf[0..root_len]});
+
+    var raw_record: [26]u8 = undefined;
+    @memcpy(raw_record[0..4], "ARFR");
+    std.mem.writeInt(u16, raw_record[4..6], 1, .little);
+    raw_record[6] = 1;
+    raw_record[7] = 0;
+    std.mem.writeInt(u32, raw_record[8..12], 1, .little);
+    std.mem.writeInt(u32, raw_record[12..16], 1, .little);
+    std.mem.writeInt(u64, raw_record[16..24], 2, .little);
+    raw_record[24] = 0x34;
+    raw_record[25] = 0x12;
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "GB/Game.screenshot.raw", .data = &raw_record });
+
+    var ctx = testLauncherContext(initialScreen());
+    defer ctx.deinit();
+    ctx.autosave_state_path = root_buf[0..root_len];
+    ctx.theme.background = 0x000000;
+    runner.resetPreviewTracking();
+
+    const pixel_count = device.config.screen_width * device.config.screen_height;
+    const bg_pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(bg_pixels);
+    @memset(bg_pixels, .{ .r = 0xff, .g = 0, .b = 0xff, .a = 0xff });
+
+    reloadBackground(&ctx, .{ .system_tag = "GB", .rom_path = "/roms/Game.rom" }, bg_pixels);
+
+    try std.testing.expect(ctx.bg_pixels != null);
+    try std.testing.expectEqual(bg_pixels.ptr, ctx.bg_pixels.?.ptr);
+    try std.testing.expectEqual(z2d.pixel.ARGB{ .r = 15, .g = 28, .b = 44, .a = 0xff }, bg_pixels[0]);
+
+    const call = runner.last_preview_call orelse return error.ExpectedCorePreviewCall;
+    try std.testing.expectEqual(@as(u32, 1), call.frame_width);
+    try std.testing.expectEqual(@as(u32, 1), call.frame_height);
+    try std.testing.expect(call.frame_format == .rgb565);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x34, 0x12, 0, 0 }, &call.first_pixel_bytes);
+    try std.testing.expect(call.settings.scale_mode == .fit);
+    try std.testing.expect(call.settings.display_effect == .off);
+    try std.testing.expect(call.settings.overlay_path == null);
+
+    var stored = try std.Io.Dir.openFileAbsolute(std.testing.io, raw_path, .{});
+    defer stored.close(std.testing.io);
+    var stored_record: [26]u8 = undefined;
+    const stored_len = try stored.readPositionalAll(std.testing.io, &stored_record, 0);
+    try std.testing.expectEqual(raw_record.len, stored_len);
+    try std.testing.expectEqualSlices(u8, &raw_record, &stored_record);
 }

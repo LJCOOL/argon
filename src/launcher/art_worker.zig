@@ -1,8 +1,7 @@
-//! Coordinates asynchronous artwork and foreground screenshot-card loading.
+//! Coordinates asynchronous artwork loading.
 
 const std = @import("std");
 const art_mod = @import("art");
-const screenshot_cache_mod = @import("screenshot_cache");
 const log = @import("log");
 
 /// Sets worker restart attempts after interruption.
@@ -15,14 +14,6 @@ pub const RESUME_RETRY_DURATION: std.Io.Duration = std.Io.Duration.fromMilliseco
 pub const ArtSlotReq = struct {
     rom_index: usize,
     path: [512:0]u8,
-    valid: bool,
-};
-
-/// Describes one screenshot slot request.
-pub const SsSlotReq = struct {
-    slot_index: usize,
-    slot_number: u8,
-    is_occupied: bool,
     valid: bool,
 };
 
@@ -48,26 +39,12 @@ pub const ArtSnapshot = struct {
     identity: ArtIdentity,
 };
 
-/// Reuses the screenshot cache identity contract.
-pub const ScreenshotIdentity = screenshot_cache_mod.ScreenshotIdentity;
-
-/// Selects artwork or screenshot work.
+/// Carries one artwork request.
 pub const Request = union(enum) {
     art: struct {
         selected: usize,
         entries: [art_mod.CACHE_SIZE]ArtSlotReq,
         identity: ArtIdentity = .{},
-    },
-    screenshot: struct {
-        caller_tag: [128]u8,
-        tag_len: u8,
-        caller_stem: [256]u8,
-        stem_len: u16,
-        selected_slot: usize,
-        slots: [3]SsSlotReq,
-
-        save_generation: u32,
-        identity: ScreenshotIdentity = .{},
     },
 };
 
@@ -98,30 +75,10 @@ pub const ArtWorker = struct {
     win0: art_mod.ArtCache = undefined,
     win1: art_mod.ArtCache = undefined,
 
-    ss_win0: screenshot_cache_mod.ScreenshotCache = undefined,
-    ss_win1: screenshot_cache_mod.ScreenshotCache = undefined,
-
-    ss_newest_ready: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
-    published_ss_request_id: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
-
-    ss_caller_valid: bool = false,
-    ss_caller_tag: [128]u8 = undefined,
-    ss_caller_tag_len: u8 = 0,
-    ss_caller_stem: [256]u8 = undefined,
-    ss_caller_stem_len: u16 = 0,
-
-    ss_last_generation: u32 = 0,
-
-    ss_decodes: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
-
     win_paths: [2][art_mod.CACHE_SIZE][512:0]u8 = undefined,
     win_path_valid: [2][art_mod.CACHE_SIZE]bool = std.mem.zeroes([2][art_mod.CACHE_SIZE]bool),
 
     retired_art: [2][art_mod.CACHE_SIZE]?[]u8 = std.mem.zeroes([2][art_mod.CACHE_SIZE]?[]u8),
-
-    retired_ss: [2][screenshot_cache_mod.CACHE_SIZE]?[]u8 = .{ .{ null, null, null }, .{ null, null, null } },
-
-    ss_win_valid: [2][3]bool = .{ .{ false, false, false }, .{ false, false, false } },
 
     request: Request = undefined,
 
@@ -139,14 +96,11 @@ pub const ArtWorker = struct {
             self.allocator = allocator;
             self.win0 = art_mod.ArtCache.init(allocator);
             self.win1 = art_mod.ArtCache.init(allocator);
-            self.ss_win0 = screenshot_cache_mod.ScreenshotCache.init(allocator);
-            self.ss_win1 = screenshot_cache_mod.ScreenshotCache.init(allocator);
             self.win_paths = std.mem.zeroes([2][art_mod.CACHE_SIZE][512:0]u8);
             self.win_path_valid = std.mem.zeroes([2][art_mod.CACHE_SIZE]bool);
             self.started = true;
         }
         self.newest_ready.store(0, .release);
-        self.ss_newest_ready.store(0, .release);
         self.running.store(true, .release);
 
         self.thread = std.Thread.spawn(.{}, loop, .{self}) catch |err| {
@@ -180,12 +134,10 @@ pub const ArtWorker = struct {
     pub fn @"resume"(self: *ArtWorker) bool {
         if (self.thread != null) return true;
         const art_front = self.newest_ready.load(.acquire);
-        const ss_front = self.ss_newest_ready.load(.acquire);
         var attempt: usize = 0;
         while (attempt < RESUME_ATTEMPTS) : (attempt += 1) {
             if (self.start(self.allocator, self.io)) {
                 self.newest_ready.store(art_front, .release);
-                self.ss_newest_ready.store(ss_front, .release);
                 return true;
             }
             if (attempt + 1 < RESUME_ATTEMPTS) {
@@ -193,7 +145,6 @@ pub const ArtWorker = struct {
             }
         }
         self.newest_ready.store(art_front, .release);
-        self.ss_newest_ready.store(ss_front, .release);
         return false;
     }
 
@@ -202,8 +153,6 @@ pub const ArtWorker = struct {
         self.park();
         self.win0.freeOwned(&self.win_path_valid[0]);
         self.win1.freeOwned(&self.win_path_valid[1]);
-        self.ss_win0.freeOwned(&self.ss_win_valid[0]);
-        self.ss_win1.freeOwned(&self.ss_win_valid[1]);
         self.freeRetired();
         self.started = false;
     }
@@ -213,11 +162,6 @@ pub const ArtWorker = struct {
             const alloc = if (win == 0) self.win0.allocator else self.win1.allocator;
             for (&self.retired_art[win]) |*sl| {
                 if (sl.*) |pix| alloc.free(pix);
-                sl.* = null;
-            }
-            const ss_alloc = if (win == 0) self.ss_win0.allocator else self.ss_win1.allocator;
-            for (&self.retired_ss[win]) |*sl| {
-                if (sl.*) |pix| ss_alloc.free(pix);
                 sl.* = null;
             }
         }
@@ -255,29 +199,10 @@ pub const ArtWorker = struct {
         return if (idx == 0) &self.win0 else &self.win1;
     }
 
-    /// Returns the published screenshot cache.
-    pub fn screenshotFrontWindow(self: *const ArtWorker) *const screenshot_cache_mod.ScreenshotCache {
-        const idx = self.ss_newest_ready.load(.acquire);
-        return if (idx == 0) &self.ss_win0 else &self.ss_win1;
-    }
-
     /// Returns the identity published with the current artwork window.
     pub fn frontArtIdentity(self: *const ArtWorker) ArtIdentity {
         const idx = self.newest_ready.load(.acquire);
         return self.win_identity[idx];
-    }
-
-    /// Returns the identity published with the current screenshot window.
-    pub fn frontScreenshotIdentity(self: *const ArtWorker) ScreenshotIdentity {
-        const idx = self.ss_newest_ready.load(.acquire);
-        var identity = self.ssWindow(idx).identity;
-        identity.request_id = self.published_ss_request_id.load(.acquire);
-        return identity;
-    }
-
-    /// Returns pixels for a published slot.
-    pub fn getScreenshotPixels(slot_idx: usize) ?[]const u8 {
-        return art_worker.screenshotFrontWindow().getPixels(slot_idx);
     }
 
     fn loop(self: *ArtWorker) void {
@@ -304,10 +229,7 @@ pub const ArtWorker = struct {
     }
 
     fn processRequest(self: *ArtWorker) void {
-        switch (self.request) {
-            .art => self.processArtRequest(),
-            .screenshot => self.processScreenshotRequest(),
-        }
+        self.processArtRequest();
     }
 
     fn processArtRequest(self: *ArtWorker) void {
@@ -419,87 +341,6 @@ pub const ArtWorker = struct {
         return true;
     }
 
-    fn processScreenshotRequest(self: *ArtWorker) void {
-        const req = self.request.screenshot;
-        self.published_ss_request_id.store(@truncate(req.identity.request_id), .release);
-
-        if (req.tag_len == 0 or req.stem_len == 0) return;
-
-        const front_idx = self.ss_newest_ready.load(.acquire);
-        const back_idx: u8 = if (front_idx == 0) 1 else 0;
-
-        const caller_changed = !self.ss_caller_valid or
-            self.ss_caller_tag_len != req.tag_len or
-            self.ss_caller_stem_len != req.stem_len or
-            !std.mem.eql(u8, self.ss_caller_tag[0..self.ss_caller_tag_len], req.caller_tag[0..req.tag_len]) or
-            !std.mem.eql(u8, self.ss_caller_stem[0..self.ss_caller_stem_len], req.caller_stem[0..req.stem_len]);
-
-        const gen_changed = req.save_generation != self.ss_last_generation;
-        const front_identity = self.ssWindow(front_idx).identity;
-        const content_identity_changed = front_identity.caller_id != req.identity.caller_id or
-            front_identity.selected_slot != req.identity.selected_slot or
-            front_identity.neighborhood_id != req.identity.neighborhood_id or
-            front_identity.save_generation != req.identity.save_generation;
-
-        var misses: usize = 0;
-        var any_valid = false;
-        for (&req.slots) |*s| {
-            if (!s.valid) continue;
-            any_valid = true;
-            if (caller_changed or gen_changed or !self.ssReuseHit(front_idx, s.*)) misses += 1;
-        }
-
-        if (any_valid and (misses > 0 or content_identity_changed)) {
-            self.resetSsWindow(back_idx);
-            const front = self.ssWindowPtr(front_idx);
-            const back = self.ssWindowPtr(back_idx);
-            const caller = screenshot_cache_mod.CallerInfo{
-                .system_tag = req.caller_tag[0..req.tag_len],
-                .stem = req.caller_stem[0..req.stem_len],
-            };
-            var next_free: usize = 0;
-            for (&req.slots) |*s| {
-                if (!s.valid) continue;
-                if (!caller_changed and !gen_changed and self.ssReuseHit(front_idx, s.*)) {
-                    const hit = self.findSsSlotByIndex(front_idx, s.slot_index).?;
-                    back.moveEntryFrom(front, hit, next_free);
-                    self.ss_win_valid[back_idx][next_free] = true;
-                    self.ss_win_valid[front_idx][hit] = false;
-                } else if (s.is_occupied) {
-                    _ = self.ss_decodes.fetchAdd(1, .monotonic);
-                    back.loadScreenshot(self.io, &back.entries[next_free], s.slot_index, s.slot_number, caller);
-                    self.ss_win_valid[back_idx][next_free] = true;
-                } else {
-                    back.entries[next_free] = .{
-                        .slot_index = s.slot_index,
-                        .pixels = null,
-                        .width = 0,
-                        .height = 0,
-                        .loaded = true,
-                    };
-                    self.ss_win_valid[back_idx][next_free] = true;
-                }
-                next_free += 1;
-            }
-
-            back.setCaller(req.caller_tag[0..req.tag_len], req.caller_stem[0..req.stem_len]);
-            back.identity = req.identity;
-
-            self.ss_newest_ready.store(back_idx, .release);
-        }
-
-        if (caller_changed) {
-            @memcpy(self.ss_caller_tag[0..req.tag_len], req.caller_tag[0..req.tag_len]);
-            self.ss_caller_tag_len = req.tag_len;
-            @memcpy(self.ss_caller_stem[0..req.stem_len], req.caller_stem[0..req.stem_len]);
-            self.ss_caller_stem_len = req.stem_len;
-            self.ss_caller_valid = true;
-        }
-        if (gen_changed) {
-            self.ss_last_generation = req.save_generation;
-        }
-    }
-
     fn resetWindow(self: *ArtWorker, idx: u8) void {
         const win = if (idx == 0) &self.win0 else &self.win1;
         const alloc = win.allocator;
@@ -542,53 +383,6 @@ pub const ArtWorker = struct {
 
     fn windowPtr(self: *ArtWorker, idx: u8) *art_mod.ArtCache {
         return if (idx == 0) &self.win0 else &self.win1;
-    }
-
-    fn resetSsWindow(self: *ArtWorker, idx: u8) void {
-        const win = if (idx == 0) &self.ss_win0 else &self.ss_win1;
-        const alloc = win.allocator;
-        for (&self.retired_ss[idx]) |*sl| {
-            if (sl.*) |pix| alloc.free(pix);
-            sl.* = null;
-        }
-        var r: usize = 0;
-        for (&win.entries, 0..) |*entry, slot| {
-            if (self.ss_win_valid[idx][slot]) {
-                if (entry.loaded and entry.pixels != null) {
-                    self.retired_ss[idx][r] = entry.pixels;
-                    r += 1;
-                }
-            }
-            entry.* = std.mem.zeroes(screenshot_cache_mod.ScreenshotEntry);
-        }
-        self.ss_win_valid[idx] = std.mem.zeroes([3]bool);
-        win.caller_valid = false;
-    }
-
-    fn findSsSlotByIndex(self: *const ArtWorker, win_idx: u8, slot_index: usize) ?usize {
-        const win = self.ssWindow(win_idx);
-        for (0..screenshot_cache_mod.CACHE_SIZE) |slot| {
-            if (!self.ss_win_valid[win_idx][slot]) continue;
-            const e = win.entries[slot];
-            if (e.loaded and e.slot_index == slot_index) return slot;
-        }
-        return null;
-    }
-
-    fn ssReuseHit(self: *const ArtWorker, win_idx: u8, s: SsSlotReq) bool {
-        const hit = self.findSsSlotByIndex(win_idx, s.slot_index) orelse return false;
-        const win = self.ssWindow(win_idx);
-        const e = win.entries[hit];
-        if (s.is_occupied) return e.pixels != null;
-        return e.pixels == null;
-    }
-
-    fn ssWindow(self: *const ArtWorker, idx: u8) *const screenshot_cache_mod.ScreenshotCache {
-        return if (idx == 0) &self.ss_win0 else &self.ss_win1;
-    }
-
-    fn ssWindowPtr(self: *ArtWorker, idx: u8) *screenshot_cache_mod.ScreenshotCache {
-        return if (idx == 0) &self.ss_win0 else &self.ss_win1;
     }
 };
 
@@ -656,77 +450,11 @@ fn makeWindowRequest(selected: usize, roms: []const TestRom) Request {
     return req;
 }
 
-const SS_RAW_BYTES: usize = 752 * 560 * 2;
-
-const TestSlot = struct {
-    slot_index: usize,
-    slot_number: u8,
-    is_occupied: bool,
-};
-
-fn writeSsRawFixture(tmp: *std.testing.TmpDir, sub_dir: []const u8, slot_number: u8, rgb565: u16) !void {
-    try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, sub_dir);
-    const data = try std.testing.allocator.alloc(u8, SS_RAW_BYTES);
-    defer std.testing.allocator.free(data);
-    const lo: u8 = @truncate(rgb565);
-    const hi: u8 = @truncate(rgb565 >> 8);
-    var i: usize = 0;
-    while (i < SS_RAW_BYTES) : (i += 2) {
-        data[i] = lo;
-        data[i + 1] = hi;
-    }
-    var name_buf: [128]u8 = undefined;
-    const name = if (slot_number == 0)
-        try std.fmt.bufPrint(&name_buf, "{s}/restore.screenshot.raw", .{sub_dir})
-    else
-        try std.fmt.bufPrint(&name_buf, "{s}/manual_{d:0>2}.screenshot.raw", .{ sub_dir, slot_number });
-    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = name, .data = data });
-}
-
-fn tmpDirRoot(tmp: *std.testing.TmpDir) ![]const u8 {
-    var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const n = try tmp.dir.realPath(std.testing.io, &abs_buf);
-    const root = try std.testing.allocator.dupe(u8, abs_buf[0..n]);
-    return root;
-}
-
-fn makeSsRequest(caller_tag: []const u8, caller_stem: []const u8, selected_slot: usize, slots: []const TestSlot, generation: u32) Request {
-    var req = Request{
-        .screenshot = .{
-            .caller_tag = std.mem.zeroes([128]u8),
-            .tag_len = @intCast(@min(caller_tag.len, 128)),
-            .caller_stem = std.mem.zeroes([256]u8),
-            .stem_len = @intCast(@min(caller_stem.len, 256)),
-            .selected_slot = selected_slot,
-            .slots = std.mem.zeroes([3]SsSlotReq),
-            .save_generation = generation,
-        },
-    };
-    @memcpy(req.screenshot.caller_tag[0..caller_tag.len], caller_tag);
-    @memcpy(req.screenshot.caller_stem[0..caller_stem.len], caller_stem);
-    const start: usize = if (selected_slot >= 1) selected_slot - 1 else 0;
-    const end: usize = @min(selected_slot + 2, slots.len);
-    var n: usize = 0;
-    var idx = start;
-    while (idx < end and n < 3) : (idx += 1) {
-        req.screenshot.slots[n] = .{
-            .slot_index = slots[idx].slot_index,
-            .slot_number = slots[idx].slot_number,
-            .is_occupied = slots[idx].is_occupied,
-            .valid = true,
-        };
-        n += 1;
-    }
-    return req;
-}
-
 fn initWorker(worker: *ArtWorker) void {
     worker.* = ArtWorker{};
     worker.io = std.testing.io;
     worker.win0 = art_mod.ArtCache.init(std.testing.allocator);
     worker.win1 = art_mod.ArtCache.init(std.testing.allocator);
-    worker.ss_win0 = screenshot_cache_mod.ScreenshotCache.init(std.testing.allocator);
-    worker.ss_win1 = screenshot_cache_mod.ScreenshotCache.init(std.testing.allocator);
     worker.win_paths = std.mem.zeroes([2][art_mod.CACHE_SIZE][512:0]u8);
     worker.win_path_valid = std.mem.zeroes([2][art_mod.CACHE_SIZE]bool);
     worker.started = true;
@@ -743,25 +471,11 @@ fn totalDecodes(worker: *const ArtWorker) u32 {
     return worker.win0.decode_count.load(.monotonic) +% worker.win1.decode_count.load(.monotonic);
 }
 
-fn ssDecodes(worker: *const ArtWorker) u32 {
-    return worker.ss_decodes.load(.monotonic);
-}
-
 fn waitForFlip(worker: *ArtWorker, timeout_ns: i64) bool {
     const front_before = worker.newest_ready.load(.acquire);
     const deadline = art_mod.monotonicNs() + timeout_ns;
     while (art_mod.monotonicNs() < deadline) {
         if (worker.newest_ready.load(.acquire) != front_before) return true;
-        std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(1), .awake) catch {};
-    }
-    return false;
-}
-
-fn waitForSsFlip(worker: *ArtWorker, timeout_ns: i64) bool {
-    const front_before = worker.ss_newest_ready.load(.acquire);
-    const deadline = art_mod.monotonicNs() + timeout_ns;
-    while (art_mod.monotonicNs() < deadline) {
-        if (worker.ss_newest_ready.load(.acquire) != front_before) return true;
         std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(1), .awake) catch {};
     }
     return false;
@@ -1283,218 +997,6 @@ test "art worker: park twice and resume do not double-spawn" {
 const red_bgra = [4]u8{ 0, 0, 255, 255 };
 const blue_bgra = [4]u8{ 255, 0, 0, 255 };
 
-test "screenshot arm: seed decodes the full window and flips" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try writeSsRawFixture(&tmp, "GBA/GameC", 1, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 2, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 3, 0xF800);
-    const root = try tmpDirRoot(&tmp);
-    defer std.testing.allocator.free(root);
-
-    var worker = ArtWorker{};
-    initWorker(&worker);
-    defer worker.stop();
-    worker.ss_win0.root_path = root;
-    worker.ss_win1.root_path = root;
-
-    const slots = [_]TestSlot{
-        .{ .slot_index = 0, .slot_number = 1, .is_occupied = true },
-        .{ .slot_index = 1, .slot_number = 2, .is_occupied = true },
-        .{ .slot_index = 2, .slot_number = 3, .is_occupied = true },
-    };
-    worker.post(makeSsRequest("GBA", "GameC", 1, &slots, 0));
-    processPosted(&worker);
-    try testing.expectEqual(@as(u32, 3), ssDecodes(&worker));
-    const front = worker.screenshotFrontWindow();
-    try testing.expect(front.getPixels(0) != null);
-    try testing.expect(front.getPixels(1) != null);
-    try testing.expect(front.getPixels(2) != null);
-    try testing.expectEqual(@as(u8, 1), worker.ss_newest_ready.load(.acquire));
-}
-
-test "screenshot arm: Restore uses the restore screenshot path" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try writeSsRawFixture(&tmp, "GBA/GameC", 0, 0x001F);
-    const root = try tmpDirRoot(&tmp);
-    defer std.testing.allocator.free(root);
-
-    var worker = ArtWorker{};
-    initWorker(&worker);
-    defer worker.stop();
-    worker.ss_win0.root_path = root;
-    worker.ss_win1.root_path = root;
-
-    const slots = [_]TestSlot{.{ .slot_index = 0, .slot_number = 0, .is_occupied = true }};
-    worker.post(makeSsRequest("GBA", "GameC", 0, &slots, 0));
-    processPosted(&worker);
-
-    try testing.expectEqual(@as(u32, 1), ssDecodes(&worker));
-    const pixels = worker.screenshotFrontWindow().getPixels(0) orelse return error.TestUnexpectedResult;
-    try testing.expectEqualSlices(u8, &blue_bgra, pixels[0..4]);
-}
-
-test "screenshot arm: single-step slide decodes exactly one new slot" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try writeSsRawFixture(&tmp, "GBA/GameC", 1, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 2, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 3, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 4, 0xF800);
-    const root = try tmpDirRoot(&tmp);
-    defer std.testing.allocator.free(root);
-
-    var worker = ArtWorker{};
-    initWorker(&worker);
-    defer worker.stop();
-    worker.ss_win0.root_path = root;
-    worker.ss_win1.root_path = root;
-
-    const slots = [_]TestSlot{
-        .{ .slot_index = 0, .slot_number = 1, .is_occupied = true },
-        .{ .slot_index = 1, .slot_number = 2, .is_occupied = true },
-        .{ .slot_index = 2, .slot_number = 3, .is_occupied = true },
-        .{ .slot_index = 3, .slot_number = 4, .is_occupied = true },
-    };
-    worker.post(makeSsRequest("GBA", "GameC", 1, &slots, 0));
-    processPosted(&worker);
-    try testing.expectEqual(@as(u32, 3), ssDecodes(&worker));
-    worker.post(makeSsRequest("GBA", "GameC", 2, &slots, 0));
-    processPosted(&worker);
-    try testing.expectEqual(@as(u32, 4), ssDecodes(&worker));
-}
-
-test "screenshot arm: caller change full-redecodes — B's pixels differ from A's" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try writeSsRawFixture(&tmp, "GBA/GameA", 1, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameA", 2, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameA", 3, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameB", 1, 0x001F);
-    try writeSsRawFixture(&tmp, "GBA/GameB", 2, 0x001F);
-    try writeSsRawFixture(&tmp, "GBA/GameB", 3, 0x001F);
-    const root = try tmpDirRoot(&tmp);
-    defer std.testing.allocator.free(root);
-
-    var worker = ArtWorker{};
-    initWorker(&worker);
-    defer worker.stop();
-    worker.ss_win0.root_path = root;
-    worker.ss_win1.root_path = root;
-
-    const slots = [_]TestSlot{
-        .{ .slot_index = 0, .slot_number = 1, .is_occupied = true },
-        .{ .slot_index = 1, .slot_number = 2, .is_occupied = true },
-        .{ .slot_index = 2, .slot_number = 3, .is_occupied = true },
-    };
-    worker.post(makeSsRequest("GBA", "GameA", 1, &slots, 0));
-    processPosted(&worker);
-    try testing.expectEqual(@as(u32, 3), ssDecodes(&worker));
-    const a_pix = worker.screenshotFrontWindow().getPixels(0) orelse return error.TestUnexpectedResult;
-    try testing.expectEqualSlices(u8, &red_bgra, a_pix[0..4]);
-
-    worker.post(makeSsRequest("GBA", "GameB", 1, &slots, 0));
-    processPosted(&worker);
-    try testing.expectEqual(@as(u32, 6), ssDecodes(&worker));
-    const b_pix = worker.screenshotFrontWindow().getPixels(0) orelse return error.TestUnexpectedResult;
-    try testing.expectEqualSlices(u8, &blue_bgra, b_pix[0..4]);
-    try testing.expect(!std.mem.eql(u8, a_pix[0..4], b_pix[0..4]));
-}
-
-test "screenshot arm: repeat request decodes zero and does not flip" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try writeSsRawFixture(&tmp, "GBA/GameC", 1, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 2, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 3, 0xF800);
-    const root = try tmpDirRoot(&tmp);
-    defer std.testing.allocator.free(root);
-
-    var worker = ArtWorker{};
-    initWorker(&worker);
-    defer worker.stop();
-    worker.ss_win0.root_path = root;
-    worker.ss_win1.root_path = root;
-
-    const slots = [_]TestSlot{
-        .{ .slot_index = 0, .slot_number = 1, .is_occupied = true },
-        .{ .slot_index = 1, .slot_number = 2, .is_occupied = true },
-        .{ .slot_index = 2, .slot_number = 3, .is_occupied = true },
-    };
-    worker.post(makeSsRequest("GBA", "GameC", 1, &slots, 0));
-    processPosted(&worker);
-    try testing.expectEqual(@as(u32, 3), ssDecodes(&worker));
-    const before = worker.ss_newest_ready.load(.acquire);
-    worker.post(makeSsRequest("GBA", "GameC", 1, &slots, 0));
-    processPosted(&worker);
-    try testing.expectEqual(@as(u32, 3), ssDecodes(&worker));
-    try testing.expectEqual(before, worker.ss_newest_ready.load(.acquire));
-}
-
-test "screenshot arm: unoccupied slot is a resident negative (no re-attempt)" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try writeSsRawFixture(&tmp, "GBA/GameC", 1, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 3, 0xF800);
-    const root = try tmpDirRoot(&tmp);
-    defer std.testing.allocator.free(root);
-
-    var worker = ArtWorker{};
-    initWorker(&worker);
-    defer worker.stop();
-    worker.ss_win0.root_path = root;
-    worker.ss_win1.root_path = root;
-
-    const slots = [_]TestSlot{
-        .{ .slot_index = 0, .slot_number = 1, .is_occupied = true },
-        .{ .slot_index = 1, .slot_number = 2, .is_occupied = false },
-        .{ .slot_index = 2, .slot_number = 3, .is_occupied = true },
-    };
-    worker.post(makeSsRequest("GBA", "GameC", 1, &slots, 0));
-    processPosted(&worker);
-    try testing.expectEqual(@as(u32, 2), ssDecodes(&worker));
-    try testing.expect(worker.screenshotFrontWindow().getPixels(1) == null);
-    try testing.expect(worker.screenshotFrontWindow().getPixels(0) != null);
-    const before = worker.ss_newest_ready.load(.acquire);
-    worker.post(makeSsRequest("GBA", "GameC", 1, &slots, 0));
-    processPosted(&worker);
-    try testing.expectEqual(@as(u32, 2), ssDecodes(&worker));
-    try testing.expectEqual(before, worker.ss_newest_ready.load(.acquire));
-}
-
-test "screenshot arm: save generation change full-redecodes the window" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try writeSsRawFixture(&tmp, "GBA/GameC", 1, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 2, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 3, 0xF800);
-    const root = try tmpDirRoot(&tmp);
-    defer std.testing.allocator.free(root);
-
-    var worker = ArtWorker{};
-    initWorker(&worker);
-    defer worker.stop();
-    worker.ss_win0.root_path = root;
-    worker.ss_win1.root_path = root;
-
-    const slots = [_]TestSlot{
-        .{ .slot_index = 0, .slot_number = 1, .is_occupied = true },
-        .{ .slot_index = 1, .slot_number = 2, .is_occupied = true },
-        .{ .slot_index = 2, .slot_number = 3, .is_occupied = true },
-    };
-    worker.post(makeSsRequest("GBA", "GameC", 1, &slots, 0));
-    processPosted(&worker);
-    try testing.expectEqual(@as(u32, 3), ssDecodes(&worker));
-
-    try writeSsRawFixture(&tmp, "GBA/GameC", 1, 0x001F);
-    worker.post(makeSsRequest("GBA", "GameC", 1, &slots, 1));
-    processPosted(&worker);
-    try testing.expectEqual(@as(u32, 6), ssDecodes(&worker));
-    const pix = worker.screenshotFrontWindow().getPixels(0) orelse return error.TestUnexpectedResult;
-    try testing.expectEqualSlices(u8, &blue_bgra, pix[0..4]);
-}
-
 test "art worker: cache-hit publication advances identity without replacing pixels" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1614,75 +1116,4 @@ test "art worker: disabled loading publishes cache-only identity updates" {
 
     try testing.expectEqual(decodes, totalDecodes(&worker));
     try testing.expectEqual(@as(u64, 4), worker.frontArtIdentity().request_id);
-}
-
-test "screenshot worker: delayed identity rejects reused old selection" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try tmpDirRoot(&tmp);
-    defer std.testing.allocator.free(root);
-    const slots = [_]TestSlot{
-        .{ .slot_index = 0, .slot_number = 1, .is_occupied = false },
-        .{ .slot_index = 1, .slot_number = 2, .is_occupied = false },
-        .{ .slot_index = 2, .slot_number = 3, .is_occupied = false },
-    };
-
-    var worker = ArtWorker{};
-    initWorker(&worker);
-    defer worker.stop();
-    worker.ss_win0.root_path = root;
-    worker.ss_win1.root_path = root;
-
-    var first = makeSsRequest("GBA", "GameC", 1, &slots, 4);
-    first.screenshot.identity = .{ .request_id = 20, .caller_id = 21, .selected_slot = 1, .neighborhood_id = 22, .save_generation = 4 };
-    worker.post(first);
-    processPosted(&worker);
-    const old_identity = worker.frontScreenshotIdentity();
-
-    var repeat = makeSsRequest("GBA", "GameC", 1, &slots, 4);
-    repeat.screenshot.identity = .{ .request_id = 21, .caller_id = 21, .selected_slot = 1, .neighborhood_id = 22, .save_generation = 4 };
-    worker.post(repeat);
-    processPosted(&worker);
-    try testing.expect(!old_identity.eql(worker.frontScreenshotIdentity()));
-    try testing.expectEqual(@as(u64, 21), worker.frontScreenshotIdentity().request_id);
-    try testing.expect(worker.screenshotFrontWindow().callerMatches("GBA", "GameC"));
-}
-
-test "screenshot arm: real-thread post -> flip -> park -> resume -> flip -> stop" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try writeSsRawFixture(&tmp, "GBA/GameC", 1, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 2, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 3, 0xF800);
-    try writeSsRawFixture(&tmp, "GBA/GameC", 4, 0xF800);
-    const root = try tmpDirRoot(&tmp);
-    defer std.testing.allocator.free(root);
-
-    var worker = ArtWorker{};
-    defer worker.stop();
-    try testing.expect(worker.start(std.testing.allocator, std.testing.io));
-    worker.ss_win0.root_path = root;
-    worker.ss_win1.root_path = root;
-
-    const slots = [_]TestSlot{
-        .{ .slot_index = 0, .slot_number = 1, .is_occupied = true },
-        .{ .slot_index = 1, .slot_number = 2, .is_occupied = true },
-        .{ .slot_index = 2, .slot_number = 3, .is_occupied = true },
-        .{ .slot_index = 3, .slot_number = 4, .is_occupied = true },
-    };
-
-    worker.post(makeSsRequest("GBA", "GameC", 1, &slots, 0));
-    try testing.expect(waitForSsFlip(&worker, 2 * std.time.ns_per_s));
-    try testing.expectEqual(@as(u32, 3), ssDecodes(&worker));
-
-    worker.park();
-    try testing.expect(worker.thread == null);
-    worker.post(makeSsRequest("GBA", "GameC", 2, &slots, 0));
-    try testing.expect(!waitForSsFlip(&worker, 250 * std.time.ns_per_ms));
-
-    try testing.expect(worker.@"resume"());
-    try testing.expectEqual(@as(u8, 1), worker.ss_newest_ready.load(.acquire));
-    worker.post(makeSsRequest("GBA", "GameC", 2, &slots, 0));
-    try testing.expect(waitForSsFlip(&worker, 2 * std.time.ns_per_s));
-    try testing.expectEqual(@as(u32, 4), ssDecodes(&worker));
 }

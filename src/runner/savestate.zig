@@ -1,9 +1,14 @@
 //! Persists core states, SRAM, and slots.
 const std = @import("std");
 const linux = std.os.linux;
+const device = @import("device");
 const builtin = @import("builtin");
 const libretro = if (builtin.is_test) @import("libretro") else @import("libretro.zig");
 const argonrun_log = if (builtin.is_test) @import("log") else @import("log.zig");
+const core_frame = @import("core_frame");
+
+/// Exposes the active libretro callback shape to the in-runner Save States menu.
+pub const CoreFns = libretro.CoreFns;
 
 /// Prefixes manual state filenames.
 pub const manual_slot_prefix: []const u8 = "manual_";
@@ -19,10 +24,62 @@ pub const manual_ss_fmt: []const u8 = "manual_{d:0>2}.screenshot.raw";
 pub const restore_state_filename: []const u8 = "restore.state";
 /// Names the automatically maintained restore screenshot.
 pub const restore_screenshot_filename: []const u8 = "restore.screenshot.raw";
+/// Defines the number of manual slots exposed by the runner menu.
+pub const visible_manual_slot_count: u8 = 10;
 /// Limits manual slots to ninety-nine.
 pub const max_slots: u8 = 99;
 /// Reserves the bitmap bit immediately after the manual slots for Restore.
 pub const restore_slot_bit: u7 = @intCast(max_slots);
+
+/// Reports the outcome of saving the live core into a manual slot.
+pub const ManualSaveResult = enum {
+    failed,
+    saved,
+    saved_without_preview,
+};
+
+/// Owns a complete frame-record buffer while exposing its validated borrowed pixels.
+pub const FrameRecord = struct {
+    allocator: std.mem.Allocator,
+    bytes: []u8,
+    frame: core_frame.FrameView,
+
+    /// Releases the frame record that backs `frame.pixels`.
+    pub fn deinit(self: *FrameRecord) void {
+        self.allocator.free(self.bytes);
+    }
+};
+
+fn pathWithName(buf: []u8, slot_dir: []const u8, name: []const u8) ?[:0]const u8 {
+    const separator: []const u8 = if (slot_dir.len > 0 and slot_dir[slot_dir.len - 1] == '/') "" else "/";
+    return std.fmt.bufPrintZ(buf, "{s}{s}{s}", .{ slot_dir, separator, name }) catch null;
+}
+
+/// Formats a manual state path for slots 01 through 10.
+pub fn manualStatePath(buf: []u8, slot_dir: []const u8, slot_num: u8) ?[:0]const u8 {
+    if (slot_num == 0 or slot_num > visible_manual_slot_count) return null;
+    var name_buf: [32]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "manual_{d:0>2}.state", .{slot_num}) catch return null;
+    return pathWithName(buf, slot_dir, name);
+}
+
+/// Formats a manual native-frame path for slots 01 through 10.
+pub fn manualScreenshotPath(buf: []u8, slot_dir: []const u8, slot_num: u8) ?[:0]const u8 {
+    if (slot_num == 0 or slot_num > visible_manual_slot_count) return null;
+    var name_buf: [48]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "manual_{d:0>2}.screenshot.raw", .{slot_num}) catch return null;
+    return pathWithName(buf, slot_dir, name);
+}
+
+/// Formats the Restore state path.
+pub fn restoreStatePath(buf: []u8, slot_dir: []const u8) ?[:0]const u8 {
+    return pathWithName(buf, slot_dir, restore_state_filename);
+}
+
+/// Formats the Restore native-frame path.
+pub fn restoreScreenshotPath(buf: []u8, slot_dir: []const u8) ?[:0]const u8 {
+    return pathWithName(buf, slot_dir, restore_screenshot_filename);
+}
 
 /// Parses valid one-based manual slot names.
 pub fn parseSlotFilename(filename: []const u8) ?u8 {
@@ -44,6 +101,89 @@ fn writeAll(fd: i32, buf: []const u8) bool {
         written += @intCast(n);
     }
     return true;
+}
+
+fn writeBytesAtomically(path: [:0]const u8, bytes: []const u8) bool {
+    var temp_buf: [1024]u8 = undefined;
+    const temp_path = std.fmt.bufPrintZ(&temp_buf, "{s}.tmp", .{path}) catch return false;
+    _ = linux.unlinkat(linux.AT.FDCWD, temp_path.ptr, 0);
+
+    const fd_raw: isize = @bitCast(linux.open(temp_path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644));
+    if (fd_raw < 0) return false;
+    const fd: i32 = @intCast(fd_raw);
+    const wrote = writeAll(fd, bytes);
+    const sync_result: isize = if (wrote) @bitCast(linux.syscall1(.fsync, @intCast(fd))) else -1;
+    _ = linux.close(fd);
+    if (!wrote or sync_result < 0) {
+        _ = linux.unlinkat(linux.AT.FDCWD, temp_path.ptr, 0);
+        return false;
+    }
+
+    const rename_result: isize = @bitCast(linux.renameat(linux.AT.FDCWD, temp_path.ptr, linux.AT.FDCWD, path.ptr));
+    if (rename_result < 0) {
+        _ = linux.unlinkat(linux.AT.FDCWD, temp_path.ptr, 0);
+        return false;
+    }
+    return true;
+}
+
+fn copyValidFrameRecord(allocator: std.mem.Allocator, source_fd: i32, destination: [:0]const u8) bool {
+    const max_width: u32 = @as(u32, device.config.screen_width) * 4;
+    const max_height: u32 = @as(u32, device.config.screen_height) * 4;
+    const max_pixels = std.math.mul(usize, @as(usize, max_width), @as(usize, max_height)) catch return false;
+    const max_payload = std.math.mul(usize, max_pixels, 4) catch return false;
+    const max_record_size = std.math.add(usize, core_frame.header_size, max_payload) catch return false;
+    const file_size_u64 = fileSize(source_fd) orelse return false;
+    if (file_size_u64 < @as(u64, @intCast(core_frame.header_size)) or
+        file_size_u64 > @as(u64, @intCast(max_record_size)) or
+        file_size_u64 > @as(u64, std.math.maxInt(usize))) return false;
+    const file_size: usize = @intCast(file_size_u64);
+
+    const bytes = allocator.alloc(u8, file_size) catch return false;
+    defer allocator.free(bytes);
+    var total: usize = 0;
+    while (total < file_size) {
+        const n: isize = @bitCast(linux.pread(source_fd, bytes.ptr + total, file_size - total, @intCast(total)));
+        if (n <= 0) return false;
+        total += @intCast(n);
+    }
+    if (total != file_size) return false;
+    _ = core_frame.decodeView(bytes, max_width, max_height) catch return false;
+    return writeBytesAtomically(destination, bytes);
+}
+
+/// Reads and validates a bounded native frame record without making a second full-frame copy.
+pub fn readFrameRecord(
+    allocator: std.mem.Allocator,
+    path: [:0]const u8,
+    max_width: u32,
+    max_height: u32,
+) !FrameRecord {
+    const fd_raw: isize = @bitCast(linux.open(path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
+    if (fd_raw < 0) return error.FrameRecordOpenFailed;
+    const fd: i32 = @intCast(fd_raw);
+    defer _ = linux.close(fd);
+
+    const max_pixels = try std.math.mul(usize, @as(usize, max_width), @as(usize, max_height));
+    const max_payload = try std.math.mul(usize, max_pixels, 4);
+    const max_bytes = try std.math.add(usize, core_frame.header_size, max_payload);
+    const file_size_u64 = fileSize(fd) orelse return error.FrameRecordStatFailed;
+    if (file_size_u64 < @as(u64, @intCast(core_frame.header_size)) or
+        file_size_u64 > @as(u64, @intCast(max_bytes)) or
+        file_size_u64 > @as(u64, std.math.maxInt(usize))) return error.FrameRecordSizeInvalid;
+    const file_size: usize = @intCast(file_size_u64);
+    const bytes = try allocator.alloc(u8, file_size);
+    errdefer allocator.free(bytes);
+
+    var total: usize = 0;
+    while (total < file_size) {
+        const n: isize = @bitCast(linux.pread(fd, bytes.ptr + total, file_size - total, @intCast(total)));
+        if (n <= 0) return error.FrameRecordReadFailed;
+        total += @intCast(n);
+    }
+    if (total != file_size) return error.FrameRecordReadFailed;
+    const frame = try core_frame.decodeView(bytes, max_width, max_height);
+    return .{ .allocator = allocator, .bytes = bytes, .frame = frame };
 }
 
 fn fileSizeWithSeek(fd: i32, seek: anytype) ?u64 {
@@ -113,6 +253,11 @@ pub fn saveAndDiscard(
     defer _ = linux.close(fd);
     if (!writeAll(fd, buf)) {
         argonrun_log.err("savestate: writeAll failed");
+        return false;
+    }
+    const sync_result: isize = @bitCast(linux.syscall1(.fsync, @intCast(fd)));
+    if (sync_result < 0) {
+        argonrun_log.err("savestate: fsync failed");
         return false;
     }
     argonrun_log.info(std.fmt.bufPrint(&size_msg_buf, "savestate: wrote {d} bytes OK", .{state_size}) catch "savestate: wrote bytes OK (fmt err)");
@@ -259,6 +404,49 @@ pub fn enumerateManualSlots(slot_dir_path: [:0]const u8) u128 {
     return bitmap;
 }
 
+/// Saves the paused live core and its retained native frame into one manual slot.
+pub fn saveManualFromCore(
+    fns: *const libretro.CoreFns,
+    allocator: std.mem.Allocator,
+    slot_dir: [:0]const u8,
+    slot_num: u8,
+    frame: ?core_frame.FrameView,
+) ManualSaveResult {
+    if (slot_num == 0 or slot_num > visible_manual_slot_count) return .failed;
+    _ = linux.mkdir(slot_dir.ptr, 0o755);
+
+    var state_buf: [1024]u8 = undefined;
+    var screenshot_buf: [1024]u8 = undefined;
+    const state_path = manualStatePath(&state_buf, slot_dir, slot_num) orelse return .failed;
+    const screenshot_path = manualScreenshotPath(&screenshot_buf, slot_dir, slot_num) orelse return .failed;
+    var temp_state_buf: [1056]u8 = undefined;
+    const temp_state_path = std.fmt.bufPrintZ(&temp_state_buf, "{s}.tmp", .{state_path}) catch return .failed;
+    _ = linux.unlinkat(linux.AT.FDCWD, temp_state_path.ptr, 0);
+
+    if (!saveAndDiscard(fns, allocator, temp_state_path)) {
+        _ = linux.unlinkat(linux.AT.FDCWD, temp_state_path.ptr, 0);
+        return .failed;
+    }
+
+    const rename_result: isize = @bitCast(linux.renameat(linux.AT.FDCWD, temp_state_path.ptr, linux.AT.FDCWD, state_path.ptr));
+    if (rename_result < 0) {
+        _ = linux.unlinkat(linux.AT.FDCWD, temp_state_path.ptr, 0);
+        return .failed;
+    }
+
+    const preview_saved = if (frame) |frame_view| blk: {
+        const encoded = core_frame.encode(allocator, frame_view) catch break :blk false;
+        defer allocator.free(encoded);
+        break :blk writeBytesAtomically(screenshot_path, encoded);
+    } else false;
+
+    if (!preview_saved) {
+        _ = linux.unlinkat(linux.AT.FDCWD, screenshot_path.ptr, 0);
+        return .saved_without_preview;
+    }
+    return .saved;
+}
+
 /// Copies state and screenshot into slot.
 pub fn copyToManualSlot(
     allocator: std.mem.Allocator,
@@ -300,8 +488,8 @@ pub fn copyToManualSlot(
 
             if (!writeAll(fd_dst, buf)) return false;
 
-            _ = linux.syscall1(.fsync, @intCast(fd_dst));
-            return true;
+            const sync_result: isize = @bitCast(linux.syscall1(.fsync, @intCast(fd_dst)));
+            return sync_result >= 0;
         }
     }.copy;
 
@@ -310,24 +498,35 @@ pub fn copyToManualSlot(
     const src_fd: i32 = @intCast(src_fd_raw);
     defer _ = linux.close(src_fd);
 
-    const dst_fd_raw: isize = @bitCast(linux.open(state_dest.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644));
+    var state_temp_buf: [1024]u8 = undefined;
+    const state_temp = std.fmt.bufPrintZ(&state_temp_buf, "{s}.tmp", .{state_dest}) catch return false;
+    _ = linux.unlinkat(linux.AT.FDCWD, state_temp.ptr, 0);
+    const dst_fd_raw: isize = @bitCast(linux.open(state_temp.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644));
     if (dst_fd_raw < 0) return false;
     const dst_fd: i32 = @intCast(dst_fd_raw);
-    defer _ = linux.close(dst_fd);
-
-    if (!copyFile(src_fd, dst_fd, allocator)) return false;
+    const state_copied = copyFile(src_fd, dst_fd, allocator);
+    _ = linux.close(dst_fd);
+    if (!state_copied) {
+        _ = linux.unlinkat(linux.AT.FDCWD, state_temp.ptr, 0);
+        return false;
+    }
+    const state_rename: isize = @bitCast(linux.renameat(linux.AT.FDCWD, state_temp.ptr, linux.AT.FDCWD, state_dest.ptr));
+    if (state_rename < 0) {
+        _ = linux.unlinkat(linux.AT.FDCWD, state_temp.ptr, 0);
+        return false;
+    }
 
     const ss_src_raw: isize = @bitCast(linux.open(src_ss_path.ptr, .{ .ACCMODE = .RDONLY }, 0));
-    if (ss_src_raw < 0) return true;
+    if (ss_src_raw < 0) {
+        _ = linux.unlinkat(linux.AT.FDCWD, ss_dest.ptr, 0);
+        return true;
+    }
     const ss_src: i32 = @intCast(ss_src_raw);
     defer _ = linux.close(ss_src);
 
-    const ss_dst_raw: isize = @bitCast(linux.open(ss_dest.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644));
-    if (ss_dst_raw < 0) return true;
-    const ss_dst: i32 = @intCast(ss_dst_raw);
-    defer _ = linux.close(ss_dst);
-
-    _ = copyFile(ss_src, ss_dst, allocator);
+    if (!copyValidFrameRecord(allocator, ss_src, ss_dest)) {
+        _ = linux.unlinkat(linux.AT.FDCWD, ss_dest.ptr, 0);
+    }
     return true;
 }
 
@@ -343,10 +542,11 @@ pub fn copyToRestoreSlot(
 
 /// Removes slot state and screenshot files.
 pub fn deleteManualSlot(slot_dir_path: [:0]const u8, slot_num: u8) void {
+    if (slot_num == 0 or slot_num > visible_manual_slot_count) return;
     var state_buf: [512]u8 = undefined;
     var ss_buf: [512]u8 = undefined;
-    const state_path = std.fmt.bufPrintZ(&state_buf, "{s}manual_{d:0>2}.state", .{ slot_dir_path, slot_num }) catch return;
-    const ss_path = std.fmt.bufPrintZ(&ss_buf, "{s}manual_{d:0>2}.screenshot.raw", .{ slot_dir_path, slot_num }) catch return;
+    const state_path = manualStatePath(&state_buf, slot_dir_path, slot_num) orelse return;
+    const ss_path = manualScreenshotPath(&ss_buf, slot_dir_path, slot_num) orelse return;
 
     _ = linux.unlinkat(linux.AT.FDCWD, state_path, 0);
     _ = linux.unlinkat(linux.AT.FDCWD, ss_path, 0);
@@ -417,11 +617,11 @@ test "fileSize resets a state file position through a result pointer" {
     try std.testing.expectEqual(@as(?u64, 10), fileSizeWithSeek(0, testSeek));
 }
 
-fn zeroSerializeSize() u32 {
+fn zeroSerializeSize() usize {
     return 0;
 }
 
-fn unexpectedSerialize(_: [*]u8, _: u32) bool {
+fn unexpectedSerialize(_: [*]u8, _: usize) bool {
     @panic("retro_serialize must not run for zero-size state");
 }
 
@@ -448,4 +648,54 @@ test "saveAndDiscard rejects cores with no serializable state" {
         file.close(std.testing.io);
         return error.TestUnexpectedResult;
     }
+}
+
+fn testSerializeSize() usize {
+    return 4;
+}
+
+fn testSerialize(data: [*]u8, size: usize) bool {
+    if (size != 4) return false;
+    @memcpy(data[0..4], &[_]u8{ 0x53, 0x54, 0x41, 0x54 });
+    return true;
+}
+
+test "manual save writes the unmodified native core-frame record" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var slot_dir_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const slot_dir = try std.fmt.bufPrintZ(&slot_dir_buf, "{s}/slots", .{root_buf[0..root_len]});
+
+    const fns = libretro.CoreFns{
+        .retro_serialize_size = testSerializeSize,
+        .retro_serialize = testSerialize,
+        .retro_unserialize = undefined,
+        .retro_get_memory_data = undefined,
+        .retro_get_memory_size = undefined,
+    };
+    const frame_pixels = [_]u8{ 0x34, 0x12, 0xcd, 0xab };
+    const frame = core_frame.FrameView{
+        .width = 2,
+        .height = 1,
+        .format = .rgb565,
+        .pixels = &frame_pixels,
+    };
+
+    try std.testing.expectEqual(
+        ManualSaveResult.saved,
+        saveManualFromCore(&fns, std.testing.allocator, slot_dir, 1, frame),
+    );
+
+    var screenshot_path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const screenshot_path = manualScreenshotPath(&screenshot_path_buf, slot_dir, 1) orelse return error.PathTooLong;
+    var record = try readFrameRecord(std.testing.allocator, screenshot_path, 8, 8);
+    defer record.deinit();
+    try std.testing.expectEqual(@as(u32, 2), record.frame.width);
+    try std.testing.expectEqual(@as(u32, 1), record.frame.height);
+    try std.testing.expectEqual(core_frame.PixelFormat.rgb565, record.frame.format);
+    try std.testing.expectEqualSlices(u8, &frame_pixels, record.frame.pixels);
 }

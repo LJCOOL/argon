@@ -5,20 +5,20 @@ const fb_mod = @import("fb");
 const z2d = @import("z2d");
 const osd = @import("osd");
 const display_effect = @import("display_effect");
+const core_frame = @import("core_frame");
 
 /// Gives the default page count.
 pub const NUM_PAGES: u32 = 3;
 /// Gives one page size in bytes.
 pub const BUF_SIZE: usize = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
-/// Gives RGB565 screenshot bytes.
-pub const SCREENSHOT_BUF_SIZE: usize = device.config.screen_width * device.config.screen_height * 2;
-
 /// Identifies a contiguous nontransparent overlay run in framebuffer pixels.
 pub const OverlaySpan = struct {
     /// Stores the destination pixel offset.
     dst_offset: u32,
     /// Stores the contiguous run length in pixels.
     len: u32,
+    /// Stores the starting pixel offset in the packed overlay pixel array.
+    pixels_offset: u32 = 0,
 };
 
 /// Owns framebuffer pages and mappings.
@@ -41,12 +41,8 @@ pub const FramebufferState = struct {
     db_page: u32 = 0,
     /// Owns caller-independent ARGB page buffers.
     pixel_bufs: [NUM_PAGES][BUF_SIZE]u8 align(64) = undefined,
-    /// Owns the RGB565 screenshot buffer.
-    screenshot_buf: [SCREENSHOT_BUF_SIZE]u8 = undefined,
     /// Owns transition source pixels.
     anim_source: [BUF_SIZE]u8 align(64) = undefined,
-    /// Reports whether screenshot bytes are valid.
-    screenshot_buf_valid: bool = false,
     /// References the mapped framebuffer pages.
     mmap_ptr: ?[*]u8 = null,
     /// Stores the mapped framebuffer size.
@@ -133,6 +129,48 @@ pub const RawSnapshotState = enum {
     ready,
 };
 
+/// Owns the latest packed core frame used by Save States and autosave screenshots.
+pub const SaveStateFrameState = struct {
+    /// Stores the allocator that owns the retained pixels.
+    allocator: ?std.mem.Allocator = null,
+    /// Stores the latest native packed core frame.
+    frame: ?core_frame.OwnedFrame = null,
+    /// Reports that valid software frames should update the retained frame.
+    tracking: bool = false,
+
+    /// Releases retained pixels and stops frame tracking.
+    pub fn clear(self: *SaveStateFrameState) void {
+        if (self.frame) |*frame| {
+            const allocator = self.allocator orelse unreachable;
+            frame.deinit(allocator);
+        }
+        self.frame = null;
+        self.allocator = null;
+        self.tracking = false;
+    }
+
+    /// Starts or continues retaining frames with `allocator` ownership.
+    pub fn request(self: *SaveStateFrameState, allocator: std.mem.Allocator) void {
+        if (self.allocator == null) self.allocator = allocator;
+        self.tracking = true;
+    }
+
+    /// Replaces the retained frame while preserving tracking for later frames.
+    pub fn capture(self: *SaveStateFrameState, frame: core_frame.OwnedFrame) void {
+        if (self.frame) |*old_frame| {
+            const allocator = self.allocator orelse unreachable;
+            old_frame.deinit(allocator);
+        }
+        self.frame = frame;
+    }
+
+    /// Returns a borrowed view of the retained frame when one is ready.
+    pub fn view(self: *const SaveStateFrameState) ?core_frame.FrameView {
+        const frame = self.frame orelse return null;
+        return frame.view();
+    }
+};
+
 /// Owns raw frames and OSD state.
 pub const OsdState = struct {
     /// Stores the current OSD level.
@@ -172,6 +210,8 @@ pub var scale: ScaleState = .{};
 pub var effect: DisplayEffectState = .{};
 /// Owns current OSD frame and levels.
 pub var osd_state: OsdState = .{};
+/// Owns the next requested or most recent Save States core frame.
+pub var save_state_frame: SaveStateFrameState = .{};
 /// Owns transition lifecycle state.
 pub var transition: TransitionState = .{};
 
@@ -218,8 +258,9 @@ test "reset clears a pending raw snapshot" {
     try std.testing.expectEqual(RawSnapshotState.empty, osd_state.raw_snapshot_state);
 }
 
-/// Resets scale, OSD, and screenshot state.
+/// Resets scale, OSD, and frame state.
 pub fn resetState() void {
+    save_state_frame.clear();
     scale.scale_ready = false;
     scale.base_w = 0;
     scale.base_h = 0;
@@ -234,5 +275,4 @@ pub fn resetState() void {
     osd_state.raw_core_format = .xrgb8888;
     osd_state.raw_core_pitch = 0;
     osd_state.raw_snapshot_state = .empty;
-    framebuffer.screenshot_buf_valid = false;
 }

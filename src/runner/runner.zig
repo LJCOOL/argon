@@ -1,6 +1,7 @@
 //! Coordinates runner lifecycle, cores, and services.
 const std = @import("std");
 const linux = std.os.linux;
+const core_frame = @import("core_frame");
 
 const libretro = @import("libretro.zig");
 const video = @import("video.zig");
@@ -26,6 +27,7 @@ const audio_ctl = @import("audio_ctl.zig");
 const device_notify = @import("device_notify");
 const control_iteration = @import("control_iteration.zig");
 const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
+const save_state_menu = @import("save_state_menu.zig");
 
 /// Identifies the Restore bit in the save-slot bitmap.
 pub const restore_slot_bit = savestate.restore_slot_bit;
@@ -53,6 +55,37 @@ pub fn wasShutdownRequested() bool {
 /// Returns the manual-slot occupancy bitmap.
 pub fn enumerateManualSlots(slot_dir_path: [:0]const u8) u128 {
     return savestate.enumerateManualSlots(slot_dir_path);
+}
+
+/// Reports a live manual-slot save outcome.
+pub const ManualSaveResult = savestate.ManualSaveResult;
+
+/// Shares the preview compositor settings type with launcher background composition.
+pub const CorePreviewSettings = video.CorePreviewSettings;
+
+/// Describes a runner-video preview destination rectangle.
+pub const PreviewRect = video.PreviewRect;
+
+/// Composes a retained raw frame using temporary settings, preserving live video state.
+pub fn renderCorePreviewWithSettings(
+    allocator: std.mem.Allocator,
+    destination: []u32,
+    rect: PreviewRect,
+    frame: core_frame.FrameView,
+    settings: CorePreviewSettings,
+) bool {
+    return video.renderCorePreviewWithSettings(allocator, destination, rect, frame, settings);
+}
+
+/// Saves the paused core and its retained native frame to a manual slot.
+pub fn saveManualFromCore(
+    fns: *const libretro.CoreFns,
+    allocator: std.mem.Allocator,
+    slot_dir_path: [:0]const u8,
+    slot_num: u8,
+    frame: ?core_frame.FrameView,
+) ManualSaveResult {
+    return savestate.saveManualFromCore(fns, allocator, slot_dir_path, slot_num, frame);
 }
 
 /// Copies state into a manual slot.
@@ -97,6 +130,9 @@ pub const GameParams = struct {
 
     savestate_path: [:0]const u8,
 
+    /// Carries the per-game Restore and manual-slot directory.
+    savestate_slot_dir: [:0]const u8,
+
     autoload: bool,
 
     scale_mode: osd.ScaleMode,
@@ -135,16 +171,12 @@ pub const GameParams = struct {
     theme_accent: u32,
 
     io: std.Io,
-
-    manual_load_path: ?[:0]const u8 = null,
 };
 
 /// Reports whether the automatic savestate was written successfully.
 pub const RunResult = struct {
     /// Indicates that the automatic savestate exists after shutdown.
     autosave_saved: bool = false,
-    /// Indicates that Menu+X requested a return to the save-state browser.
-    return_to_save_state: bool = false,
 };
 
 fn monotonicNs() u64 {
@@ -245,9 +277,15 @@ const ShutdownVideoOps = struct {
         video.stopMmaWorker();
     }
 
-    pub fn saveScreenshot(path: [:0]const u8) void {
-        argonrun_log.info("runner: saving per-game screenshot");
-        video.saveScreenshot(path);
+    pub fn saveSaveStateFrame(path: [:0]const u8) void {
+        argonrun_log.info("runner: saving per-game core frame");
+        if (video.writeSaveStateFrame(path)) return;
+        _ = linux.unlinkat(linux.AT.FDCWD, path.ptr, 0);
+        argonrun_log.warn("runner: core frame unavailable; removed stale preview");
+    }
+
+    pub fn removeScreenshot(path: [:0]const u8) void {
+        _ = linux.unlinkat(linux.AT.FDCWD, path.ptr, 0);
     }
 
     pub fn renderCrtShutdown() void {
@@ -287,6 +325,10 @@ const ShutdownMiddle = struct {
 
         argonrun_log.info("runner: sync");
         _ = linux.syscall0(.sync);
+    }
+
+    pub fn stateSaved(self: *const @This()) bool {
+        return self.save_ok.*;
     }
 };
 
@@ -569,26 +611,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     savestate.loadSram(&fns, allocator, params.save_path);
     argonrun_log.info("runner: SRAM load attempted (no-op if file not found or core manages saves)");
 
-    if (params.manual_load_path) |manual_path| {
-        if (savestate.load(&fns, allocator, manual_path)) {
-            const ss_ms = (monotonicNs() - run_start_ns) / 1_000_000;
-            var ss_buf: [64]u8 = undefined;
-            const ss_msg = std.fmt.bufPrint(&ss_buf, "runner: manual savestate loaded +{d} ms", .{ss_ms}) catch "runner: manual savestate loaded";
-            argonrun_log.info(ss_msg);
-        } else {
-            argonrun_log.info("runner: manual savestate failed to load — falling back to autoload");
-            if (params.autoload) {
-                if (savestate.load(&fns, allocator, params.savestate_path)) {
-                    const ss_ms = (monotonicNs() - run_start_ns) / 1_000_000;
-                    var ss_buf: [64]u8 = undefined;
-                    const ss_msg = std.fmt.bufPrint(&ss_buf, "runner: savestate loaded +{d} ms", .{ss_ms}) catch "runner: savestate loaded";
-                    argonrun_log.info(ss_msg);
-                } else {
-                    argonrun_log.info("runner: savestate: file not found or failed to load");
-                }
-            }
-        }
-    } else if (params.autoload) {
+    if (params.autoload) {
         if (savestate.load(&fns, allocator, params.savestate_path)) {
             const ss_ms = (monotonicNs() - run_start_ns) / 1_000_000;
             var ss_buf: [64]u8 = undefined;
@@ -600,6 +623,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     } else {
         argonrun_log.info("runner: savestate write-only (fresh start)");
     }
+
+    // Keep the most recent raw core frame available. Some cores, including
+    // PCSX ReARMed, legally emit null video callbacks when the previous frame
+    // should be repeated, so a one-shot capture at menu or shutdown time can
+    // otherwise lose the screenshot.
+    video.requestSaveStateFrame(allocator);
 
     const frame_target_ns: u64 = if (av_info.timing.fps > 0.0)
         @intFromFloat(1_000_000_000.0 / av_info.timing.fps)
@@ -672,7 +701,14 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     var ff_last_present_ns: u64 = 0;
     var should_exit: bool = false;
-    var return_to_save_state: bool = false;
+    var active_save_state_menu: ?save_state_menu.Menu = null;
+    var save_state_menu_canvas: ?[]u32 = null;
+    defer {
+        if (active_save_state_menu) |*menu| menu.deinit(allocator);
+        if (save_state_menu_canvas) |pixels| allocator.free(pixels);
+        input.setSaveStateMenuActive(false);
+        video.clearSaveStateFrame();
+    }
 
     var idle_last_activity_ns: i64 = 0;
     var idle_warning_active = false;
@@ -687,10 +723,71 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
         input.inputPollCallback();
 
-        if (input.consumePendingSaveStateReturn()) {
-            should_exit = true;
-            return_to_save_state = true;
-            break;
+        if (active_save_state_menu == null and input.consumePendingSaveStateOpen()) {
+            input.setSaveStateMenuActive(true);
+            video.requestSaveStateFrame(allocator);
+            fns.retro_run();
+
+            const menu_pixel_count = std.math.mul(usize, @as(usize, device.config.screen_width), @as(usize, device.config.screen_height)) catch 0;
+            if (menu_pixel_count == 0) {
+                argonrun_log.err("runner: save-state menu canvas size invalid");
+                input.setSaveStateMenuActive(false);
+            } else if (allocator.alloc(u32, menu_pixel_count)) |pixels| {
+                save_state_menu_canvas = pixels;
+                active_save_state_menu = save_state_menu.Menu.open(allocator, params.io, params.savestate_slot_dir) catch |err| blk: {
+                    var err_buf: [128]u8 = undefined;
+                    const err_msg = std.fmt.bufPrint(&err_buf, "runner: save-state menu open failed: {s}", .{@errorName(err)}) catch "runner: save-state menu open failed";
+                    argonrun_log.err(err_msg);
+                    allocator.free(pixels);
+                    save_state_menu_canvas = null;
+                    input.setSaveStateMenuActive(false);
+                    break :blk null;
+                };
+            } else |err| {
+                var err_buf: [128]u8 = undefined;
+                const err_msg = std.fmt.bufPrint(&err_buf, "runner: save-state menu canvas allocation failed: {s}", .{@errorName(err)}) catch "runner: save-state menu canvas allocation failed";
+                argonrun_log.err(err_msg);
+                input.setSaveStateMenuActive(false);
+            }
+        }
+
+        if (active_save_state_menu) |*menu| {
+            while (input.consumeSaveStateMenuEvent()) |event| {
+                _ = menu.handle(event, &fns, allocator, video.saveStateFrameView());
+            }
+
+            const now_i: i64 = @intCast(monotonicNs());
+            menu.render(save_state_menu_canvas.?, now_i, .{
+                .background = params.theme_background,
+                .foreground = params.theme_foreground,
+                .accent = params.theme_accent,
+            });
+            video.presentUiFrame(save_state_menu_canvas.?);
+
+            if (menu.transitionComplete(now_i)) {
+                menu.deinit(allocator);
+                active_save_state_menu = null;
+                allocator.free(save_state_menu_canvas.?);
+                save_state_menu_canvas = null;
+                input.setSaveStateMenuActive(false);
+            }
+
+            if (monotonicNs() < deadline_ns) {
+                const remain_ns = deadline_ns -| monotonicNs();
+                if (remain_ns > SPIN_NS) {
+                    const sleep_ns = remain_ns - SPIN_NS;
+                    const sleep_ts: linux.timespec = .{
+                        .sec = @intCast(sleep_ns / 1_000_000_000),
+                        .nsec = @intCast(sleep_ns % 1_000_000_000),
+                    };
+                    _ = linux.clock_nanosleep(.MONOTONIC, .{ .ABSTIME = false }, &sleep_ts, null);
+                }
+                while (monotonicNs() < deadline_ns) std.atomic.spinLoopHint();
+            }
+            deadline_ns += frame_target_ns;
+            const menu_after_ns = monotonicNs();
+            if (menu_after_ns > deadline_ns + frame_target_ns) deadline_ns = menu_after_ns + frame_target_ns;
+            continue;
         }
 
         const settings_open_edge = input.consumePendingSettingsOpen();
@@ -1010,7 +1107,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         if (input.consumeMenuReleased()) {
             const hold_us = (@as(i64, input.menu_up_ts_sec) - @as(i64, input.menu_down_ts_sec)) * 1_000_000 +
                 (@as(i64, input.menu_up_ts_usec) - @as(i64, input.menu_down_ts_usec));
-            const exit_ok = input.menuExitHolds(hold_us, input.menu_down_seen, input.menu_vol_used, input.menu_disc_used, input.menu_ff_used, input.menu_screenshot_used, input.menu_save_state_used) and
+            const exit_ok = !input.saveStateMenuIsActive() and input.menuExitHolds(hold_us, input.menu_down_seen, input.menu_vol_used, input.menu_disc_used, input.menu_ff_used, input.menu_screenshot_used, input.menu_save_state_used) and
                 osd.active_osd != .settings;
             input.menu_down_seen = false;
             input.menu_vol_used = false;
@@ -1027,6 +1124,13 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     if (signal_mod.isShutdownRequested()) {
         if (!tmpfs.writeShutdownRequested(false)) argonrun_log.err("runner: failed to publish shutdown request");
+    }
+
+    if (should_exit or signal_mod.isShutdownRequested()) {
+        video.requestSaveStateFrame(allocator);
+        fns.retro_run();
+    } else {
+        video.clearSaveStateFrame();
     }
 
     var save_ok = false;
@@ -1064,7 +1168,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     }
 
     argonrun_log.info("runner: game session complete");
-    return .{ .autosave_saved = save_ok, .return_to_save_state = return_to_save_state };
+    return .{ .autosave_saved = save_ok };
 }
 
 test "quiet runner iterations do not discover controls" {

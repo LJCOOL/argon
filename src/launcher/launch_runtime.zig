@@ -69,18 +69,10 @@ pub const LaunchRuntime = struct {
             return;
         };
 
-        const save_state_launch = pending.return_to_caller and switch (self.ctx.screen) {
-            .save_browser => true,
-            else => false,
-        };
         self.pending = pending;
         self.ctx.beginLaunch();
         boot.reloadBackground(self.ctx, pending.identity(), self.bg_pixels_buf);
-        if (save_state_launch) {
-            self.transition_state.beginSaveStateZoom(.leaving, screen_mod.getMonotonicNs());
-        } else {
-            self.transition_state.begin(.leaving, screen_mod.getMonotonicNs());
-        }
+        self.transition_state.begin(.leaving, screen_mod.getMonotonicNs());
     }
 
     /// Executes the pending launch at the completed leaving-frame boundary.
@@ -88,23 +80,17 @@ pub const LaunchRuntime = struct {
         _ = now_ns;
         const pending = self.pending orelse return error.MissingPendingLaunch;
         self.pending = null;
-        var manual_path_buf: [512]u8 = undefined;
-        var return_to_save_state = false;
-
         switch (pending.source) {
             .explicit => {
-                const launch_result = game_launch.launchGame(self.ctx.allocator, self.ctx.io, self.ctx.systems, self.ctx.in_fd_int, self.ctx.theme.background, self.ctx.theme.foreground, self.ctx.theme.accent, self.ctx.button_layout, &self.ctx.banner_msg, .{ .explicit = .{
+                _ = game_launch.launchGame(self.ctx.allocator, self.ctx.io, self.ctx.systems, self.ctx.in_fd_int, self.ctx.theme.background, self.ctx.theme.foreground, self.ctx.theme.accent, self.ctx.button_layout, &self.ctx.banner_msg, .{ .explicit = .{
                     .system = pending.system,
                     .rom_path = pending.romPath(),
                     .autoload = pending.autoload,
-                    .manual_load_path = pending.manualLoadPath(&manual_path_buf),
                     .capture_restore = pending.capture_restore,
                 } });
-                if (launch_result) |result| return_to_save_state = result.return_to_save_state;
             },
             .autosave => {
-                const launch_result = game_launch.launchGame(self.ctx.allocator, self.ctx.io, self.ctx.systems, self.ctx.in_fd_int, self.ctx.theme.background, self.ctx.theme.foreground, self.ctx.theme.accent, self.ctx.button_layout, &self.ctx.banner_msg, .{ .from_autosave = pending.identity() });
-                if (launch_result) |result| return_to_save_state = result.return_to_save_state;
+                _ = game_launch.launchGame(self.ctx.allocator, self.ctx.io, self.ctx.systems, self.ctx.in_fd_int, self.ctx.theme.background, self.ctx.theme.foreground, self.ctx.theme.accent, self.ctx.button_layout, &self.ctx.banner_msg, .{ .from_autosave = pending.identity() });
             },
         }
 
@@ -113,16 +99,10 @@ pub const LaunchRuntime = struct {
             return .poweroff_requested;
         }
 
-        if (pending.return_to_caller and !return_to_save_state) self.ctx.popScreen();
-        if (!return_to_save_state) self.ctx.selectGame(pending.identity());
+        self.ctx.selectGame(pending.identity());
         self.ctx.finishLaunch();
-        const save_state_browser_open = return_to_save_state and input_dispatch.openSaveBrowserForIdentity(self.ctx, pending.identity());
         boot.reloadBackground(self.ctx, pending.identity(), self.bg_pixels_buf);
-        if (save_state_browser_open) {
-            self.transition_state.beginSaveStateZoom(.returning, screen_mod.getMonotonicNs());
-        } else {
-            self.transition_state.begin(.returning, screen_mod.getMonotonicNs());
-        }
+        self.transition_state.begin(.returning, screen_mod.getMonotonicNs());
         return .returning;
     }
 
@@ -165,52 +145,6 @@ test "accept begins a leaving transition for a materialized request" {
     try std.testing.expect(runtime.isBusy());
     try std.testing.expectEqual(.leaving, runtime.transitionState().phase);
     try std.testing.expect(runtime.transitionState().started_ns > 10);
-}
-
-test "save-state launch keeps the save browser mounted for zoom-out return" {
-    var system = testLauncherSystem();
-    var roms = testLauncherRoms(&system);
-    var ctx = testLauncherContext(.{ .rom_browse = .{
-        .consoles = &.{},
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = &roms,
-        .selected = 0,
-        .scroll = 0,
-        .is_recents = false,
-    } });
-    defer ctx.deinit();
-    const slots = try std.testing.allocator.alloc(screen_mod.SlotEntry, 1);
-    slots[0] = .{ .slot_number = 0, .is_occupied = true, .is_restore = true };
-    ctx.pushScreen(.{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &roms,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } });
-    var runtime = LaunchRuntime.init(&ctx, &.{});
-
-    runtime.accept(.{ .explicit = .{
-        .system = &system,
-        .rom_path = "/roms/first.gb",
-        .autoload = true,
-        .manual_slot = 0,
-        .return_to_caller = true,
-    } }, 10);
-
-    try std.testing.expect(ctx.screen == .save_browser);
-    try std.testing.expectEqual(.save_state_zoom, runtime.transitionState().kind);
 }
 
 test "executePending starts returning at the execution boundary" {
@@ -273,92 +207,6 @@ test "returning from an autosave launch selects the resumed game" {
     try std.testing.expectEqual(@as(usize, 1), ctx.current_pos);
     try std.testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
     try std.testing.expect(!ctx.animating);
-}
-
-test "Menu plus X return keeps a save-state launch on the save browser" {
-    var system = testLauncherSystem();
-    var roms = testLauncherRoms(&system);
-    var ctx = testLauncherContext(.{ .rom_browse = .{
-        .consoles = &.{},
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = &roms,
-        .selected = 0,
-        .scroll = 0,
-        .is_recents = false,
-    } });
-    defer ctx.deinit();
-    const slots = try std.testing.allocator.alloc(screen_mod.SlotEntry, 1);
-    slots[0] = .{ .slot_number = 0, .is_occupied = true, .is_restore = true };
-    ctx.pushScreen(.{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &roms,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } });
-    var runtime = LaunchRuntime.init(&ctx, &.{});
-    game_launch.next_banner = "test";
-    game_launch.next_validated = .{ .tag = "GB", .rom = "x", .return_to_save_state = true };
-    defer {
-        game_launch.next_banner = null;
-        game_launch.next_validated = null;
-    }
-
-    runtime.accept(.{ .explicit = .{
-        .system = &system,
-        .rom_path = "/roms/first.gb",
-        .autoload = true,
-        .manual_slot = 0,
-        .return_to_caller = true,
-    } }, 10);
-    _ = try runtime.executePending(10);
-
-    try std.testing.expect(ctx.screen == .save_browser);
-    try std.testing.expectEqual(.save_state_zoom, runtime.transitionState().kind);
-}
-
-test "Menu plus X return opens Save States after a normal game launch" {
-    var system = testLauncherSystem();
-    var roms = testLauncherRoms(&system);
-    var ctx = testLauncherContext(.{ .rom_browse = .{
-        .consoles = &.{},
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = &roms,
-        .selected = 0,
-        .scroll = 0,
-        .is_recents = false,
-    } });
-    defer ctx.deinit();
-    var runtime = LaunchRuntime.init(&ctx, &.{});
-    game_launch.next_banner = "test";
-    game_launch.next_validated = .{ .tag = "GB", .rom = "x", .return_to_save_state = true };
-    defer {
-        game_launch.next_banner = null;
-        game_launch.next_validated = null;
-    }
-
-    runtime.accept(.{ .explicit = .{
-        .system = &system,
-        .rom_path = "/roms/first.gb",
-        .autoload = true,
-    } }, 10);
-    _ = try runtime.executePending(10);
-
-    try std.testing.expect(ctx.screen == .save_browser);
-    try std.testing.expectEqual(@as(usize, 1), ctx.return_stack.items.len);
-    try std.testing.expectEqual(.save_state_zoom, runtime.transitionState().kind);
 }
 
 test "frame loop resets artwork before executing a completed launch" {

@@ -4,7 +4,6 @@ const std = @import("std");
 const argon_mod = @import("argon");
 const autosave = @import("autosave");
 const ctx_mod = @import("input_dispatch");
-const device = @import("device");
 const game_launch = @import("game_launch");
 
 const LaunchRequest = @TypeOf(@as(ctx_mod.Intent, undefined).launch);
@@ -27,12 +26,8 @@ pub const PendingLaunch = struct {
     rom_path_len: usize = 0,
     /// Requests automatic core state loading.
     autoload: bool = true,
-    /// Selects an optional manual save slot.
-    manual_slot: ?u8 = null,
     /// Requests preserving the current autosave in Restore.
     capture_restore: bool = false,
-    /// Requests returning to the save browser caller.
-    return_to_caller: bool = false,
 
     /// Materializes a request without retaining borrowed path storage.
     pub fn fromRequest(
@@ -51,9 +46,7 @@ pub const PendingLaunch = struct {
                     .source = .explicit,
                     .system = explicit.system,
                     .autoload = explicit.autoload,
-                    .manual_slot = explicit.manual_slot,
                     .capture_restore = explicit.capture_restore,
-                    .return_to_caller = explicit.return_to_caller,
                 },
             ),
             .autosave => |autosave_identity| {
@@ -84,25 +77,13 @@ pub const PendingLaunch = struct {
     pub fn identity(self: *const PendingLaunch) autosave.Identity {
         return .{ .system_tag = self.system.tag, .rom_path = self.romPath() };
     }
-
-    /// Formats the selected manual savestate path into caller storage.
-    pub fn manualLoadPath(self: *const PendingLaunch, path_buf: []u8) ?[:0]const u8 {
-        const slot = self.manual_slot orelse return null;
-        const stem = autosave.stemForRom(self.romPath());
-        if (slot == 0) {
-            return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}/restore.state", .{ device.savestates_path, self.system.tag, stem }) catch null;
-        }
-        return std.fmt.bufPrintZ(path_buf, "{s}/{s}/{s}/manual_{d:0>2}.state", .{ device.savestates_path, self.system.tag, stem, slot }) catch null;
-    }
 };
 
 const Materialized = struct {
     source: PendingLaunch.Source,
     system: *const argon_mod.System,
     autoload: bool = true,
-    manual_slot: ?u8 = null,
     capture_restore: bool = false,
-    return_to_caller: bool = false,
 };
 
 fn materialize(
@@ -119,9 +100,7 @@ fn materialize(
         .source = metadata.source,
         .system = metadata.system,
         .autoload = metadata.autoload,
-        .manual_slot = metadata.manual_slot,
         .capture_restore = metadata.capture_restore,
-        .return_to_caller = metadata.return_to_caller,
     };
     if (resolved_path.len >= pending.rom_path_buf.len) return null;
     @memcpy(pending.rom_path_buf[0..resolved_path.len], resolved_path);
@@ -152,9 +131,7 @@ test "PendingLaunch preserves explicit launch metadata" {
         .system = &systems[0],
         .rom_path = "/roms/Metroid.gb",
         .autoload = false,
-        .manual_slot = 3,
         .capture_restore = true,
-        .return_to_caller = true,
     } } };
 
     const pending = PendingLaunch.fromRequest(std.testing.allocator, std.testing.io, &systems, request.launch) orelse return error.TestUnexpectedResult;
@@ -163,9 +140,7 @@ test "PendingLaunch preserves explicit launch metadata" {
     try std.testing.expect(pending.system == &systems[0]);
     try std.testing.expectEqualStrings("/roms/Metroid.gb", pending.romPath());
     try std.testing.expect(!pending.autoload);
-    try std.testing.expectEqual(@as(?u8, 3), pending.manual_slot);
     try std.testing.expect(pending.capture_restore);
-    try std.testing.expect(pending.return_to_caller);
 }
 
 test "PendingLaunch stores the canonical bundle playlist path" {
@@ -241,29 +216,4 @@ test "PendingLaunch rejects unknown autosave systems and overlong paths" {
         .autoload = true,
     } };
     try std.testing.expect(PendingLaunch.fromRequest(std.testing.allocator, std.testing.io, &systems, too_long) == null);
-}
-
-test "PendingLaunch formats manual state paths" {
-    const system = testSystem();
-    const systems = [_]argon_mod.System{system};
-    const request: LaunchRequest = .{ .explicit = .{
-        .system = &systems[0],
-        .rom_path = "/roms/Metroid.gb",
-        .autoload = true,
-    } };
-    var pending = PendingLaunch.fromRequest(std.testing.allocator, std.testing.io, &systems, request) orelse return error.TestUnexpectedResult;
-    var path_buf: [512]u8 = undefined;
-
-    try std.testing.expect(pending.manualLoadPath(&path_buf) == null);
-
-    pending.manual_slot = 0;
-    const restore_path = pending.manualLoadPath(&path_buf) orelse return error.TestUnexpectedResult;
-    var expected_buf: [512]u8 = undefined;
-    const expected_restore = try std.fmt.bufPrint(&expected_buf, "{s}/{s}/Metroid/restore.state", .{ device.savestates_path, system.tag });
-    try std.testing.expectEqualStrings(expected_restore, restore_path);
-
-    pending.manual_slot = 1;
-    const manual_path = pending.manualLoadPath(&path_buf) orelse return error.TestUnexpectedResult;
-    const expected_manual = try std.fmt.bufPrint(&expected_buf, "{s}/{s}/Metroid/manual_01.state", .{ device.savestates_path, system.tag });
-    try std.testing.expectEqualStrings(expected_manual, manual_path);
 }

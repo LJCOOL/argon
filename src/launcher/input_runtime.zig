@@ -220,12 +220,6 @@ pub const InputRuntime = struct {
         self.idle_last_activity_ns = screen_mod.getMonotonicNs();
 
         const direction = navDirForCode(event.code);
-        if (direction) |dir| {
-            if (!isDirectionAllowed(self.ctx, dir)) {
-                if (event.value == input_mod.EV_KEY_DOWN and self.ramp.held == dir) self.ramp = .{};
-                return;
-            }
-        }
         if (event.value == input_mod.EV_KEY_DOWN and direction != null) {
             self.ramp.held = direction.?;
             self.ramp.hold_start_ns = screen_mod.getMonotonicNs();
@@ -299,9 +293,6 @@ pub const InputRuntime = struct {
         if (self.launch.isBusy()) return;
         const screen_before = std.meta.activeTag(self.ctx.screen);
         const direction = navDirForCode(event.code);
-        if (direction) |dir| {
-            if (!isDirectionAllowed(self.ctx, dir)) return;
-        }
         const rapid_navigation = event.value == input_mod.EV_KEY_DOWN and direction != null and
             scheduler.usesFastDirection(self.ctx, direction.?) and
             (self.fast.active or self.ctx.animating);
@@ -346,11 +337,9 @@ pub const InputRuntime = struct {
             @as(u8, @intFromBool(keys.key_left_held));
         if (held_count == 1) {
             const held_direction: dar.NavDir = if (keys.key_up_held) .up else if (keys.key_right_held) .right else if (keys.key_down_held) .down else .left;
-            if (isDirectionAllowed(self.ctx, held_direction)) {
-                self.ramp.held = held_direction;
-                self.ramp.hold_start_ns = screen_mod.getMonotonicNs();
-                self.ramp.steps_fired = 0;
-            }
+            self.ramp.held = held_direction;
+            self.ramp.hold_start_ns = screen_mod.getMonotonicNs();
+            self.ramp.steps_fired = 0;
         }
     }
 };
@@ -365,16 +354,9 @@ fn navDirForCode(code: u16) ?dar.NavDir {
     };
 }
 
-fn isDirectionAllowed(ctx: *const input_dispatch.Ctx, direction: dar.NavDir) bool {
-    return switch (ctx.screen) {
-        .save_browser => direction == .left or direction == .right,
-        else => true,
-    };
-}
-
 fn isFastScrollScreen(screen: screen_mod.Screen) bool {
     return switch (screen) {
-        .rom_browse, .save_browser => true,
+        .rom_browse => true,
         else => false,
     };
 }
@@ -689,7 +671,6 @@ test "kernel repeat events do not take ownership of launcher repeats" {
 
 test "fast mode applies only to coverflow screens" {
     try std.testing.expect(isFastScrollScreen(.{ .rom_browse = undefined }));
-    try std.testing.expect(isFastScrollScreen(.{ .save_browser = undefined }));
     try std.testing.expect(!isFastScrollScreen(.{ .console_list = undefined }));
     try std.testing.expect(!isFastScrollScreen(.{ .system_settings = undefined }));
     try std.testing.expect(!isFastScrollScreen(.{ .theme_browser = undefined }));
@@ -733,65 +714,6 @@ test "ROM navigation snaps active lerp and starts idle lerp" {
     try std.testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
     try std.testing.expect(ctx.animating);
     try std.testing.expect(!runtime.fast.active);
-}
-
-test "save navigation snaps active lerp and starts idle lerp" {
-    var system = testLauncherSystem();
-    var roms = testLauncherRoms(&system);
-    const slots = try std.testing.allocator.alloc(screen_mod.SlotEntry, 2);
-    slots[0] = .{ .slot_number = 1, .is_occupied = true };
-    slots[1] = .{ .slot_number = 2, .is_occupied = false };
-    var ctx = testLauncherContext(.{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &roms,
-            .current_pos = 0,
-            .target_pos = 0,
-            .animating = false,
-        },
-        .selected_slot = 1,
-        .scroll = 0,
-        .slots = slots,
-    } });
-    defer ctx.deinit();
-    var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
-    var runtime = testInputRuntime(&ctx, &launch);
-    const ops = runtime.drainOps();
-    ctx.current_pos = 1.0;
-    ctx.target_pos = 1.0;
-    ctx.anim_t = 0.5;
-    ctx.animating = true;
-
-    ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_LEFT, .value = input_mod.EV_KEY_DOWN });
-
-    try std.testing.expectEqual(@as(usize, 0), ctx.screen.save_browser.selected_slot);
-    try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
-    try std.testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
-    try std.testing.expect(!ctx.animating);
-    try std.testing.expect(runtime.fast.active);
-    try std.testing.expectEqual(fast_scroll.Direction.left, runtime.fast.direction.?);
-
-    ctx.animating = false;
-    runtime.fast.reset();
-    ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_RIGHT, .value = input_mod.EV_KEY_DOWN });
-
-    try std.testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
-    try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
-    try std.testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
-    try std.testing.expect(ctx.animating);
-    try std.testing.expect(!runtime.fast.active);
-
-    ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
-    try std.testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
-    try std.testing.expect(!runtime.fast.active);
-
-    ops.on_key_event(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = input_mod.EV_KEY_DOWN });
-    try std.testing.expect(!runtime.repeatActive());
 }
 
 test "quiet settling is exact, one-shot, and reset clears lifecycle state" {

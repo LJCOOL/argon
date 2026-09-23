@@ -30,7 +30,7 @@ pub const ArtRefreshState = struct {
 /// Reports whether a screen uses rapid coverflow behavior.
 pub fn isFastScrollScreen(active: screen.Screen) bool {
     return switch (active) {
-        .rom_browse, .save_browser => true,
+        .rom_browse => true,
         else => false,
     };
 }
@@ -47,7 +47,6 @@ pub fn usesFastDirection(ctx: *const input_dispatch.Ctx, direction: dar.NavDir) 
             direction == .left or direction == .right
         else
             direction == .up or direction == .down,
-        .save_browser => direction == .left or direction == .right,
         else => false,
     };
 }

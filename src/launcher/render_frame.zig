@@ -4,7 +4,6 @@ const std = @import("std");
 const z2d = @import("z2d");
 const ui = @import("ui");
 const art_mod = @import("art");
-const screenshot_cache_mod = @import("screenshot_cache");
 const art_worker = @import("art_worker");
 const launcher_transition = @import("launcher_transition");
 
@@ -40,18 +39,12 @@ pub const Frame = struct {
     screen_width: u32,
     line_height: u32,
     art_snap: *const art_mod.ArtCache,
-    ss_snap: *const screenshot_cache_mod.ScreenshotCache,
     art_snap_valid: bool,
-    ss_snap_valid: bool,
-    ss_caller_tag: []const u8,
-    ss_caller_stem: []const u8,
     fast_mode: bool,
     /// Allows placeholders during post-scroll artwork loading.
     art_settle_grace: bool,
     art_identity: art_worker.ArtIdentity,
-    ss_identity: screenshot_cache_mod.ScreenshotIdentity,
     art_snapshot_identity: art_worker.ArtIdentity,
-    ss_snapshot_identity: screenshot_cache_mod.ScreenshotIdentity,
     /// Carries visual-space launcher layer displacement for the current frame.
     transition: launcher_transition.Offsets = .{},
 };

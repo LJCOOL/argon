@@ -326,6 +326,12 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const host_core_frame_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/core_frame.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
     const host_dev_screenshot_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/dev_screenshot.zig"),
         .target = b.graph.host,
@@ -478,6 +484,13 @@ pub fn build(b: *std.Build) void {
     const install_host_updater = b.addInstallArtifact(host_updater_exe, .{});
 
     const test_step = b.step("test", "Run all host-side tests");
+
+    const core_frame_tests = b.addTest(.{ .root_module = host_core_frame_mod });
+    const run_core_frame_tests = b.addRunArtifact(core_frame_tests);
+    run_core_frame_tests.step.name = "run core_frame_tests";
+    test_step.dependOn(&run_core_frame_tests.step);
+    const core_frame_tests_step = b.step("core-frame-tests", "Run native core-frame record tests");
+    core_frame_tests_step.dependOn(&run_core_frame_tests.step);
 
     const dev_screenshot_tests = b.addTest(.{ .root_module = host_dev_screenshot_mod });
     const run_dev_screenshot_tests = b.addRunArtifact(dev_screenshot_tests);
@@ -937,6 +950,17 @@ pub fn build(b: *std.Build) void {
     mi_gfx_presenter_tests_step.dependOn(&run_mi_gfx_presenter_tests.step);
     test_step.dependOn(&run_mi_gfx_presenter_tests.step);
 
+    const test_libretro_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/test_libretro.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const test_log_mod = b.createModule(.{
+        .root_source_file = b.path("src/devices/test_log.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+
     const video_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/runner/video.zig"),
@@ -951,6 +975,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "osd", .module = host_osd_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+                .{ .name = "core_frame", .module = host_core_frame_mod },
             },
         }),
     });
@@ -961,11 +986,54 @@ pub fn build(b: *std.Build) void {
         .file = b.path("src/runner/scale_neon.c"),
         .flags = &.{ "-std=c11", "-O3" },
     });
+    video_tests.root_module.addCSourceFile(.{
+        .file = b.path("src/launcher/stb_image_impl.c"),
+        .flags = &.{"-std=c99"},
+    });
     const run_video_tests = b.addRunArtifact(video_tests);
     run_video_tests.step.name = "run video_tests";
     test_step.dependOn(&run_video_tests.step);
     const video_tests_step = b.step("video-tests", "Run runner video host tests");
     video_tests_step.dependOn(&run_video_tests.step);
+
+    const save_state_menu_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/save_state_menu.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "core_frame", .module = host_core_frame_mod },
+                .{ .name = "libretro", .module = test_libretro_mod },
+                .{ .name = "log", .module = test_log_mod },
+                .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
+                .{ .name = "fb", .module = host_fb_mod },
+                .{ .name = "z2d", .module = host_z2d_mod },
+                .{ .name = "osd", .module = host_osd_mod },
+                .{ .name = "display_effect", .module = host_display_effect_mod },
+                .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+                .{ .name = "vol_brt", .module = host_vol_brt_mod },
+                .{ .name = "atlas", .module = host_atlas_mod },
+            },
+        }),
+    });
+    save_state_menu_tests.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
+    save_state_menu_tests.root_module.addIncludePath(b.path("src/runner"));
+    save_state_menu_tests.root_module.addIncludePath(b.path("src/launcher"));
+    save_state_menu_tests.root_module.addCSourceFile(.{
+        .file = b.path("src/runner/scale_neon.c"),
+        .flags = &.{ "-std=c11", "-O3" },
+    });
+    save_state_menu_tests.root_module.addCSourceFile(.{
+        .file = b.path("src/launcher/stb_image_impl.c"),
+        .flags = &.{"-std=c99"},
+    });
+    const run_save_state_menu_tests = b.addRunArtifact(save_state_menu_tests);
+    run_save_state_menu_tests.step.name = "run save_state_menu_tests";
+    test_step.dependOn(&run_save_state_menu_tests.step);
+    const save_state_menu_tests_step = b.step("save-state-menu-tests", "Run in-runner Save States menu tests");
+    save_state_menu_tests_step.dependOn(&run_save_state_menu_tests.step);
 
     const mi_gfx_backend_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1010,12 +1078,6 @@ pub fn build(b: *std.Build) void {
     host_settings_mod.addImport("osd", host_osd_mod);
     host_settings_mod.addImport("display_effect", host_display_effect_mod);
 
-    const test_log_mod = b.createModule(.{
-        .root_source_file = b.path("src/devices/test_log.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-    });
-
     host_vol_brt_mod.addImport("log", test_log_mod);
 
     const osd_tests = b.addTest(.{
@@ -1036,20 +1098,6 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_osd_tests.step);
     const osd_tests_step = b.step("osd-tests", "Run shared OSD tests");
     osd_tests_step.dependOn(&run_osd_tests.step);
-
-    const screenshot_cache_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/screenshot_cache.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = &.{
-                .{ .name = "device", .module = test_dev_mod },
-                .{ .name = "log", .module = test_log_mod },
-            },
-        }),
-    });
-    const run_screenshot_cache_tests = b.addRunArtifact(screenshot_cache_tests);
-    test_step.dependOn(&run_screenshot_cache_tests.step);
 
     const console_settings_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1080,12 +1128,6 @@ pub fn build(b: *std.Build) void {
     });
     const run_argon_tests = b.addRunArtifact(argon_tests);
     test_step.dependOn(&run_argon_tests.step);
-
-    const test_libretro_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/test_libretro.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-    });
 
     const input_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1118,11 +1160,16 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "libretro", .module = test_libretro_mod },
                 .{ .name = "log", .module = test_log_mod },
+                .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "core_frame", .module = host_core_frame_mod },
             },
         }),
     });
     const run_savestate_tests = b.addRunArtifact(savestate_tests);
+    run_savestate_tests.step.name = "run savestate_tests";
     test_step.dependOn(&run_savestate_tests.step);
+    const savestate_tests_step = b.step("savestate-tests", "Run runner savestate persistence tests");
+    savestate_tests_step.dependOn(&run_savestate_tests.step);
 
     const audio_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1414,16 +1461,6 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    const host_screenshot_cache_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/screenshot_cache.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "device", .module = test_dev_mod },
-            .{ .name = "log", .module = test_log_mod },
-        },
-    });
-
     const host_screenshot_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/screenshot.zig"),
         .target = b.graph.host,
@@ -1432,6 +1469,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "log", .module = test_log_mod },
+            .{ .name = "core_frame", .module = host_core_frame_mod },
         },
     });
 
@@ -1470,6 +1508,12 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/launcher/test_runner.zig"),
         .target = b.graph.host,
         .optimize = optimize,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "core_frame", .module = host_core_frame_mod },
+            .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "display_effect", .module = host_display_effect_mod },
+        },
     });
 
     const ctx_tests = b.addTest(.{
@@ -1528,8 +1572,6 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "osd", .module = host_osd_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "tmpfs", .module = host_tmpfs_mod },
-                .{ .name = "screenshot", .module = host_screenshot_mod },
-                .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
                 .{ .name = "theme", .module = host_theme_mod },
                 .{ .name = "settings", .module = host_settings_mod },
                 .{ .name = "console_settings", .module = host_console_settings_mod },
@@ -1563,7 +1605,6 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "art", .module = host_art_mod },
                 .{ .name = "device", .module = test_dev_mod },
-                .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
                 .{ .name = "log", .module = test_log_mod },
             },
         }),
@@ -1588,6 +1629,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "log", .module = test_log_mod },
+                .{ .name = "core_frame", .module = host_core_frame_mod },
             },
         }),
     });
@@ -1606,7 +1648,6 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "device", .module = test_dev_mod },
-            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
             .{ .name = "log", .module = test_log_mod },
         },
     });
@@ -1681,8 +1722,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "osd", .module = host_osd_mod },
             .{ .name = "display_effect", .module = host_display_effect_mod },
             .{ .name = "tmpfs", .module = host_tmpfs_mod },
-            .{ .name = "screenshot", .module = host_screenshot_mod },
-            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
             .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "settings", .module = host_settings_mod },
             .{ .name = "console_settings", .module = host_console_settings_mod },
@@ -1800,7 +1839,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "ui", .module = host_ui_mod },
             .{ .name = "art", .module = host_art_mod },
-            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
             .{ .name = "art_worker", .module = host_art_worker_mod },
             .{ .name = "launcher_transition", .module = host_launcher_transition_mod },
         },
@@ -1821,11 +1859,14 @@ pub fn build(b: *std.Build) void {
             .{ .name = "platform", .module = platform_mod },
             .{ .name = "settings", .module = host_settings_mod },
             .{ .name = "theme", .module = host_theme_mod },
+            .{ .name = "console_settings", .module = host_console_settings_mod },
             .{ .name = "argon", .module = host_argon_mod },
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "game_launch", .module = host_game_launch_mod },
             .{ .name = "autosave", .module = host_autosave_mod },
             .{ .name = "screenshot", .module = host_screenshot_mod },
+            .{ .name = "runner", .module = test_runner_mod },
+            .{ .name = "osd", .module = host_osd_mod },
             .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "input_map", .module = host_input_map_mod },
@@ -1872,7 +1913,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "osd", .module = host_osd_mod },
             .{ .name = "pending_launch", .module = host_pending_launch_mod },
             .{ .name = "runner", .module = test_runner_mod },
-            .{ .name = "screenshot", .module = host_screenshot_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "tmpfs", .module = host_tmpfs_mod },
@@ -1926,8 +1966,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "platform", .module = platform_mod },
             .{ .name = "scheduler", .module = host_scheduler_mod },
             .{ .name = "screen", .module = host_screen_mod },
-            .{ .name = "screenshot", .module = host_screenshot_mod },
-            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
             .{ .name = "settings", .module = host_settings_mod },
             .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "tmpfs", .module = host_tmpfs_mod },
@@ -1960,8 +1998,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "game_launch", .module = host_game_launch_mod },
             .{ .name = "pending_launch", .module = host_pending_launch_mod },
             .{ .name = "autosave", .module = host_autosave_mod },
-            .{ .name = "screenshot", .module = host_screenshot_mod },
-            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
             .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "settings", .module = host_settings_mod },
             .{ .name = "console_settings", .module = host_console_settings_mod },
@@ -2011,12 +2047,10 @@ pub fn build(b: *std.Build) void {
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "coverflow", .module = host_coverflow_mod },
             .{ .name = "marquee", .module = host_marquee_mod },
-            .{ .name = "screenshot", .module = host_screenshot_mod },
             .{ .name = "footer", .module = host_footer_mod },
             .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "art", .module = host_art_mod },
-            .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
             .{ .name = "render_frame", .module = host_render_frame_mod },
             .{ .name = "launcher_transition", .module = host_launcher_transition_mod },
         },
@@ -2121,20 +2155,10 @@ pub fn build(b: *std.Build) void {
         .{ .name = "coverflow", .module = host_coverflow_mod },
         .{ .name = "footer", .module = host_footer_mod },
         .{ .name = "ui", .module = host_ui_mod },
-        .{ .name = "screenshot_cache", .module = host_screenshot_cache_mod },
     };
     const rom_renderer_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/launcher/screens/rom_browse/render.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .link_libc = true,
-            .imports = renderer_test_imports,
-        }),
-    });
-    const save_renderer_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/screens/save_browser/render.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -2151,18 +2175,14 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const run_rom_renderer_tests = b.addRunArtifact(rom_renderer_tests);
-    const run_save_renderer_tests = b.addRunArtifact(save_renderer_tests);
     const run_button_layout_renderer_tests = b.addRunArtifact(button_layout_renderer_tests);
     run_rom_renderer_tests.step.name = "run rom_renderer_tests";
-    run_save_renderer_tests.step.name = "run save_renderer_tests";
     run_button_layout_renderer_tests.step.name = "run button_layout_renderer_tests";
     test_step.dependOn(&run_rom_renderer_tests.step);
-    test_step.dependOn(&run_save_renderer_tests.step);
     test_step.dependOn(&run_button_layout_renderer_tests.step);
     const run_renderer_tests_tls = b.step("run-renderer_tests", "Run launcher renderer host tests");
     run_renderer_tests_tls.dependOn(&run_coverflow_tests.step);
     run_renderer_tests_tls.dependOn(&run_rom_renderer_tests.step);
-    run_renderer_tests_tls.dependOn(&run_save_renderer_tests.step);
     run_renderer_tests_tls.dependOn(&run_button_layout_renderer_tests.step);
 
     const run_msg = b.addSystemCommand(&.{ "sh", "-c", "echo 'argon is an ARM binary and cannot run on the host. Build with: zig build -Doptimize=ReleaseFast, then copy zig-out/bin/argon to the device (e.g. /mnt/SDCARD/argon) and launch it there.'; exit 1" });
@@ -2183,8 +2203,8 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "fb", .module = fb_mod },
-                .{ .name = "vol_brt", .module = vol_brt_mod },
-                .{ .name = "backend", .module = test_backend_mod },
+            .{ .name = "vol_brt", .module = vol_brt_mod },
+            .{ .name = "backend", .module = test_backend_mod },
         },
     });
 
@@ -2209,6 +2229,12 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("mi_gfx_presenter", mi_gfx_presenter_mod);
 
+    const core_frame_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/core_frame.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     const runner_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/runner.zig"),
         .target = target,
@@ -2232,6 +2258,7 @@ pub fn build(b: *std.Build) void {
     runner_mod.addImport("device_notify", device_notify_mod);
     runner_mod.addImport("settings", settings_mod);
     runner_mod.addImport("input_map", input_map_mod);
+    runner_mod.addImport("core_frame", core_frame_mod);
 
     runner_mod.addImport("backend", flip_backend_mod);
     runner_mod.addImport("mi_gfx_backend", mi_gfx_backend_mod);
@@ -2296,17 +2323,6 @@ pub fn build(b: *std.Build) void {
     art_worker_mod.addIncludePath(b.path("src/launcher"));
     exe.root_module.addImport("art_worker", art_worker_mod);
 
-    const screenshot_cache_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/screenshot_cache.zig"),
-        .imports = &.{
-            .{ .name = "device", .module = device_mod },
-            .{ .name = "log", .module = log_mod },
-        },
-    });
-    exe.root_module.addImport("screenshot_cache", screenshot_cache_mod);
-
-    art_worker_mod.addImport("screenshot_cache", screenshot_cache_mod);
-
     const render_frame_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/render_frame.zig"),
         .target = target,
@@ -2315,7 +2331,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "ui", .module = ui_mod },
             .{ .name = "art", .module = art_mod },
-            .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "launcher_transition", .module = launcher_transition_mod },
         },
@@ -2328,6 +2343,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "log", .module = log_mod },
+            .{ .name = "core_frame", .module = core_frame_mod },
         },
     });
     exe.root_module.addImport("screenshot", screenshot_mod);
@@ -2391,8 +2407,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "osd", .module = osd_mod },
             .{ .name = "tmpfs", .module = tmpfs_mod },
-            .{ .name = "screenshot", .module = screenshot_mod },
-            .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
             .{ .name = "theme", .module = theme_mod },
             .{ .name = "settings", .module = settings_mod },
             .{ .name = "console_settings", .module = console_settings_mod },
@@ -2423,6 +2437,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "game_launch", .module = game_launch_mod },
             .{ .name = "autosave", .module = autosave_mod },
             .{ .name = "screenshot", .module = screenshot_mod },
+            .{ .name = "runner", .module = runner_mod },
+            .{ .name = "console_settings", .module = console_settings_mod },
+            .{ .name = "osd", .module = osd_mod },
             .{ .name = "input_dispatch", .module = dispatch_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "input_map", .module = input_map_mod },
@@ -2511,8 +2528,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "input_dispatch", .module = dispatch_mod },
             .{ .name = "scheduler", .module = scheduler_mod },
             .{ .name = "screen", .module = screen_mod },
-            .{ .name = "screenshot", .module = screenshot_mod },
-            .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
         },
     });
     exe.root_module.addImport("art_schedule", art_schedule_mod);
@@ -2612,14 +2627,12 @@ pub fn build(b: *std.Build) void {
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "coverflow", .module = coverflow_mod },
             .{ .name = "marquee", .module = marquee_mod },
-            .{ .name = "screenshot", .module = screenshot_mod },
             .{ .name = "footer", .module = footer_mod },
             .{ .name = "input_dispatch", .module = dispatch_mod },
             .{ .name = "browse", .module = browse_mod },
 
             .{ .name = "art", .module = art_mod },
 
-            .{ .name = "screenshot_cache", .module = screenshot_cache_mod },
             .{ .name = "render_frame", .module = render_frame_mod },
             .{ .name = "launcher_transition", .module = launcher_transition_mod },
         },

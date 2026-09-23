@@ -30,64 +30,6 @@ pub const ThemeLoadResult = enum(u2) {
     empty,
 };
 
-/// Borrows source screen data for Save States operations.
-pub const CallerSnapshot = struct {
-    /// Caller screen kind.
-    screen: enum { console_list, rom_browse },
-    /// Borrowed console projection.
-    consoles: []const browse.ConsoleEntry,
-    /// Selected item index.
-    selected: usize,
-    /// Item scroll position.
-    scroll: usize,
-    /// Selected console index.
-    console_selected: usize,
-    /// Console scroll position.
-    console_scroll: usize,
-    /// Borrowed ROM projection.
-    roms: []browse.RomEntry,
-
-    /// Current animated position.
-    current_pos: f32,
-    /// Target animated position.
-    target_pos: f32,
-    /// Animation activity flag.
-    animating: bool,
-    /// Recent-list selection flag.
-    is_recents: bool = false,
-    /// Borrowed flat-root ROM projection.
-    root_roms: ?[]browse.RomEntry = null,
-    /// Flat-root selection index.
-    root_selected: usize = 0,
-    /// Flat-root scroll position.
-    root_scroll: usize = 0,
-};
-
-/// Describes one save-state slot.
-pub const SlotEntry = struct {
-    /// One-based manual slot number, or zero for the Restore slot.
-    slot_number: u8,
-    /// Slot occupancy flag.
-    is_occupied: bool,
-    /// Identifies the automatically maintained Restore slot.
-    is_restore: bool = false,
-};
-
-/// Owns slots and borrows source screen data.
-pub const SaveState = struct {
-    /// Caller screen snapshot.
-    caller: CallerSnapshot,
-    /// Selected slot index.
-    selected_slot: usize,
-    /// Slot-list scroll position.
-    scroll: usize,
-    /// Tracks whether the Save States view has aligned the shared coverflow position.
-    coverflow_position_initialized: bool = true,
-
-    /// Allocated slot entries.
-    slots: []SlotEntry,
-};
-
 /// Holds screen payloads; deinitOwned releases only explicitly owned allocations.
 pub const Screen = union(enum) {
     console_list: struct {
@@ -148,9 +90,6 @@ pub const Screen = union(enum) {
         /// Theme loading result.
         load_result: ThemeLoadResult,
     },
-    /// Save-state browser payload.
-    save_browser: SaveState,
-
     /// Releases owned screen resources while preserving borrowed projections.
     pub fn deinitOwned(self: *Screen, allocator: std.mem.Allocator) void {
         switch (self.*) {
@@ -173,10 +112,6 @@ pub const Screen = union(enum) {
                     state.themes = &.{};
                     state.themes_owned = false;
                 }
-            },
-            .save_browser => |*state| {
-                allocator.free(state.slots);
-                state.slots = &.{};
             },
         }
     }

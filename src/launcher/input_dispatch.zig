@@ -11,7 +11,6 @@ const handler_console_list = @import("screens/console_list/handler.zig");
 const handler_rom_browse = @import("screens/rom_browse/handler.zig");
 const handler_system_settings = @import("screens/system_settings/handler.zig");
 const handler_theme_browser = @import("screens/theme_browser/handler.zig");
-const handler_save_browser = @import("screens/save_browser/handler.zig");
 const handler_button_layout = @import("screens/button_layout/handler.zig");
 
 /// Mutable launcher state shared with input handlers.
@@ -21,36 +20,6 @@ pub const Intent = ctx_mod.Intent;
 
 /// Applies one intent to launcher state and performs its associated transition.
 pub const applyIntent = ctx_mod.Ctx.applyIntent;
-
-/// Opens Save States for the game identified by a completed Menu+X return.
-pub fn openSaveBrowserForIdentity(ctx: *Ctx, identity: autosave.Identity) bool {
-    switch (ctx.screen) {
-        .save_browser => return true,
-        .rom_browse => |*payload| {
-            const nav = handler_rom_browse.buildSaveBrowser(ctx, payload) orelse return false;
-            ctx.pushScreen(nav);
-            return ctx.screen == .save_browser;
-        },
-        else => {},
-    }
-
-    const selected = for (ctx.recents_roms, 0..) |entry, index| {
-        if (std.ascii.eqlIgnoreCase(entry.system.tag, identity.system_tag) and std.mem.eql(u8, entry.file_path, identity.rom_path)) break index;
-    } else return false;
-
-    var fallback = handler_rom_browse.RomBrowseState{
-        .consoles = &.{},
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = ctx.recents_roms,
-        .selected = selected,
-        .scroll = 0,
-        .is_recents = true,
-    };
-    const nav = handler_rom_browse.buildSaveBrowser(ctx, &fallback) orelse return false;
-    ctx.pushScreen(nav);
-    return ctx.screen == .save_browser;
-}
 
 fn resumeLatest(ctx: *Ctx) ?Intent {
     const identity = ctx.latestAutosave() orelse return null;
@@ -77,7 +46,6 @@ pub fn dispatch(ctx: *Ctx, event: input_mod.InputEvent) ?Intent {
         .system_settings => |*s| handler_system_settings.handle(ctx, s, mapped_event),
         .theme_browser => |*s| handler_theme_browser.handle(ctx, s, mapped_event),
         .button_layout => |*s| handler_button_layout.handle(ctx, s, mapped_event),
-        .save_browser => |*s| handler_save_browser.handle(ctx, s, mapped_event),
     };
 }
 
@@ -87,11 +55,8 @@ const testing = std.testing;
 const argon_mod = @import("argon");
 const browse = @import("browse");
 const screen_mod = @import("screen");
-const screenshot = @import("screenshot");
 const toml = @import("platform");
 const osd = @import("osd");
-
-const test_runner = @import("runner");
 
 fn testCtx(systems: []const argon_mod.System) Ctx {
     return Ctx.init(.{
@@ -160,7 +125,7 @@ test "PlayStation bottom and right buttons retain confirm and back actions" {
     try testing.expect(back == .pop);
 }
 
-test "PlayStation top and left buttons retain secondary and auxiliary actions" {
+test "PlayStation auxiliary button stays inert in the ROM browser" {
     const system = testSystem();
     const systems = [_]argon_mod.System{system};
     const roms = try makeRoms(testing.allocator, &systems[0], &.{"Metroid.gb"});
@@ -182,9 +147,7 @@ test "PlayStation top and left buttons retain secondary and auxiliary actions" {
     try testing.expect(secondary == .launch);
     try testing.expect(!secondary.launch.explicit.autoload);
 
-    const auxiliary = dispatch(&ctx, keyEvent(device.config.KEY_Y)) orelse return error.ExpectedIntent;
-    try testing.expect(auxiliary == .push);
-    ctx.applyIntent(auxiliary);
+    try testing.expect(dispatch(&ctx, keyEvent(device.config.KEY_Y)) == null);
 }
 
 var gb_ext_backing = [_][]u8{@constCast(".gb")};
@@ -239,14 +202,6 @@ fn makeThemes(allocator: std.mem.Allocator, names: []const []const u8, bg: u32, 
         t.* = .{ .name = try allocator.dupe(u8, n), .background = bg, .foreground = fg, .accent = accent };
     }
     return themes;
-}
-
-fn makeSlots(allocator: std.mem.Allocator) ![]screen_mod.SlotEntry {
-    const slots = try allocator.alloc(screen_mod.SlotEntry, 10);
-    for (slots, 0..) |*s, i| {
-        s.* = .{ .slot_number = @intCast(i + 1), .is_occupied = false };
-    }
-    return slots;
 }
 
 fn keyEvent(code: u16) input_mod.InputEvent {
@@ -548,80 +503,6 @@ test "rom_browse: KEY_B from recents restores console_list verbatim" {
     defer browse.freeConsoleList(allocator, consoles);
 }
 
-test "rom_browse: KEY_X push and pop preserve recents" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{ "Sonic.gb", "Zelda.gb" });
-    ctx.screen = .{ .rom_browse = .{
-        .consoles = &.{},
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = roms,
-        .selected = 0,
-        .scroll = 0,
-        .is_recents = true,
-    } };
-
-    const x_intent = dispatch(&ctx, keyEvent(device.config.KEY_X)) orelse return error.ExpectedIntent;
-    try testing.expect(x_intent == .push);
-    try testing.expect(x_intent.push == .save_browser);
-    try testing.expect(x_intent.push.save_browser.caller.is_recents);
-    ctx.applyIntent(x_intent);
-
-    const x_back = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
-    try testing.expect(x_back == .pop);
-    ctx.applyIntent(x_back);
-    try testing.expect(ctx.screen == .rom_browse);
-    try testing.expect(ctx.screen.rom_browse.is_recents);
-
-    defer browse.freeRomList(allocator, ctx.screen.rom_browse.roms);
-}
-
-test "rom_browse: KEY_X pushes save browser and preserves coverflow position" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{ "Sonic.gb", "Zelda.gb", "Mario.gb" });
-    ctx.screen = .{ .rom_browse = .{
-        .consoles = &.{},
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = roms,
-        .selected = 2,
-        .scroll = 0,
-        .is_recents = false,
-    } };
-    ctx.current_pos = 2.0;
-    ctx.target_pos = 2.0;
-    ctx.animating = true;
-
-    const x_intent = dispatch(&ctx, keyEvent(device.config.KEY_X)) orelse return error.ExpectedIntent;
-    try testing.expect(x_intent == .push);
-    try testing.expect(x_intent.push == .save_browser);
-
-    ctx.applyIntent(x_intent);
-
-    try testing.expectEqual(@as(f32, 2.0), ctx.current_pos);
-    try testing.expectEqual(@as(f32, 2.0), ctx.target_pos);
-    try testing.expect(ctx.animating);
-    try testing.expectEqual(@as(usize, 0), ctx.screen.save_browser.selected_slot);
-
-    const back = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
-    try testing.expect(back == .pop);
-    ctx.applyIntent(back);
-    try testing.expect(ctx.screen == .rom_browse);
-    try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.selected);
-    try testing.expectEqual(@as(f32, 2.0), ctx.current_pos);
-    try testing.expectEqual(@as(f32, 2.0), ctx.target_pos);
-    try testing.expect(ctx.animating);
-    defer browse.freeRomList(allocator, roms);
-}
-
 test "rom_browse: KEY_B from recents with empty consoles still restores" {
     const system = testSystem();
     const allocator = testing.allocator;
@@ -919,53 +800,6 @@ test "rom_browse: KEY_A emits explicit launch request" {
     try testing.expect(ctx.banner_msg == null);
 }
 
-test "save_browser: A load emits an explicit request" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    ctx.theme.accent = 0xffe94560;
-    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
-    const slots = try makeSlots(allocator);
-    slots[0].is_occupied = true;
-    const save_screen = screen_mod.Screen{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = roms,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    ctx.screen = .{ .rom_browse = .{
-        .consoles = &.{},
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = roms,
-        .selected = 0,
-        .scroll = 0,
-    } };
-    ctx.applyIntent(.{ .push = save_screen });
-    defer browse.freeRomList(allocator, roms);
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
-
-    try testing.expect(intent == .launch);
-    try testing.expectEqual(&systems[0], intent.launch.explicit.system);
-    try testing.expectEqualStrings("Sonic.gb", intent.launch.explicit.rom_path);
-    try testing.expect(intent.launch.explicit.autoload);
-    try testing.expectEqual(@as(?u8, 1), intent.launch.explicit.manual_slot);
-    try testing.expect(intent.launch.explicit.return_to_caller);
-}
-
 test "rom_browse: flat tagged root entries launch directly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1087,44 +921,6 @@ test "rom_browse: KEY_B restores console_list" {
     try testing.expect(!@hasField(Ctx, "art_cache"));
 
     defer browse.freeConsoleList(allocator, consoles);
-}
-
-test "rom_browse: KEY_X adds Restore before manual slots" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
-    ctx.screen = .{ .rom_browse = .{
-        .consoles = &.{},
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = roms,
-        .selected = 0,
-        .scroll = 0,
-        .is_recents = false,
-    } };
-    test_runner.canned_slots_bitmap = (@as(u128, 1) << 99) | 0b101;
-    test_runner.last_save_result = true;
-
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_X)) orelse return error.ExpectedIntent;
-
-    try testing.expect(intent == .push);
-    try testing.expect(intent.push == .save_browser);
-    const slots = intent.push.save_browser.slots;
-    try testing.expectEqual(@as(usize, 11), slots.len);
-    try testing.expectEqual(@as(u8, 0), slots[0].slot_number);
-    try testing.expect(slots[0].is_occupied);
-    try testing.expect(slots[1].is_occupied);
-    try testing.expect(!slots[2].is_occupied);
-    try testing.expect(slots[3].is_occupied);
-    try testing.expectEqual(@as(usize, 0), intent.push.save_browser.selected_slot);
-
-    defer {
-        allocator.free(intent.push.save_browser.slots);
-        browse.freeRomList(allocator, intent.push.save_browser.caller.roms);
-    }
 }
 
 test "system_settings: KEY_A drill-in reads themes (missing branch)" {
@@ -1291,500 +1087,6 @@ test "theme_browser: KEY_B reverts saved theme" {
     try testing.expect(!osd.settings_card_tile_ready);
 }
 
-test "save_browser: KEY_LEFT/RIGHT start lerp and vertical keys are ignored" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const slots = try makeSlots(allocator);
-    ctx.screen = .{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &.{},
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 1,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    ctx.current_pos = 1.0;
-    ctx.anim_t = 0.5;
-    ctx.frame_deadline = 1000;
-
-    const left_intent = dispatch(&ctx, keyEvent(device.config.KEY_LEFT));
-    try testing.expect(left_intent == null);
-    try testing.expectEqual(@as(usize, 0), ctx.screen.save_browser.selected_slot);
-    try testing.expectEqual(@as(f32, 1.0), ctx.anim_start_pos);
-    try testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
-    try testing.expect(ctx.animating);
-    try testing.expect(ctx.frame_deadline >= 1000);
-
-    const right_intent = dispatch(&ctx, keyEvent(device.config.KEY_RIGHT));
-    try testing.expect(right_intent == null);
-    try testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
-    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
-
-    _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
-    try testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
-    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
-    try testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
-}
-
-test "save_browser: KEY_RIGHT while animating snaps to target (D-03)" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const slots = try makeSlots(allocator);
-    ctx.screen = .{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &.{},
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-
-    ctx.animating = true;
-    ctx.current_pos = 1.0;
-    ctx.target_pos = 1.0;
-    ctx.anim_t = 0.5;
-    ctx.frame_deadline = 1000;
-
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_RIGHT));
-
-    try testing.expect(intent == null);
-    try testing.expectEqual(@as(usize, 1), ctx.screen.save_browser.selected_slot);
-
-    try testing.expectEqual(@as(f32, 1.0), ctx.current_pos);
-    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
-    try testing.expectEqual(@as(f32, 1.0), ctx.anim_t);
-    try testing.expect(!ctx.animating);
-
-    try testing.expectEqual(@as(i64, 1000), ctx.frame_deadline);
-}
-
-test "save_browser: KEY_Y saves manual slot" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
-    const slots = try makeSlots(allocator);
-    ctx.screen = .{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = roms,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    test_runner.last_save_result = true;
-    const save_epoch = screenshot.save_epoch;
-    var background: [1]z2d.pixel.ARGB = undefined;
-    ctx.bg_pixels = background[0..];
-
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y));
-
-    try testing.expect(intent == null);
-    try testing.expect(ctx.screen.save_browser.slots[0].is_occupied);
-    try testing.expectEqual(save_epoch +% 1, screenshot.save_epoch);
-
-    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
-    defer browse.freeRomList(allocator, roms);
-}
-
-test "save_browser: KEY_Y failed save does not mark slot occupied" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
-    const slots = try makeSlots(allocator);
-    ctx.screen = .{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = roms,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    test_runner.last_save_result = false;
-    var background: [1]z2d.pixel.ARGB = undefined;
-    ctx.bg_pixels = background[0..];
-
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_Y));
-
-    try testing.expect(intent == null);
-    try testing.expect(!ctx.screen.save_browser.slots[0].is_occupied);
-    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
-    defer browse.freeRomList(allocator, roms);
-}
-
-test "save_browser: KEY_X deletes slot" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
-    const slots = try makeSlots(allocator);
-    slots[0].is_occupied = true;
-    ctx.screen = .{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = roms,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    var background: [1]z2d.pixel.ARGB = undefined;
-    ctx.bg_pixels = background[0..];
-
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_X));
-
-    try testing.expect(intent == null);
-    try testing.expect(!ctx.screen.save_browser.slots[0].is_occupied);
-    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
-    defer browse.freeRomList(allocator, roms);
-}
-
-test "save_browser: KEY_A emits manual slot request" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
-    const slots = try makeSlots(allocator);
-    slots[0].is_occupied = true;
-    const save_screen = screen_mod.Screen{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = roms,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    ctx.screen = .{ .rom_browse = .{
-        .consoles = &.{},
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = roms,
-        .selected = 0,
-        .scroll = 0,
-    } };
-    ctx.applyIntent(.{ .push = save_screen });
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
-
-    try testing.expect(intent == .launch);
-    try testing.expectEqual(&systems[0], intent.launch.explicit.system);
-    try testing.expectEqualStrings("Sonic.gb", intent.launch.explicit.rom_path);
-    try testing.expect(intent.launch.explicit.autoload);
-    try testing.expectEqual(@as(?u8, 1), intent.launch.explicit.manual_slot);
-    try testing.expect(intent.launch.explicit.capture_restore);
-    try testing.expect(intent.launch.explicit.return_to_caller);
-    try testing.expect(ctx.screen == .save_browser);
-    try testing.expectEqual(@as(usize, 1), ctx.return_stack.items.len);
-
-    defer browse.freeRomList(allocator, roms);
-}
-
-test "save_browser: KEY_A loads Restore without replacing it" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
-    const slots = try allocator.alloc(screen_mod.SlotEntry, 1);
-    slots[0] = .{ .slot_number = 0, .is_occupied = true, .is_restore = true };
-    const save_screen = screen_mod.Screen{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = roms,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    ctx.screen = .{ .rom_browse = .{
-        .consoles = &.{},
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = roms,
-        .selected = 0,
-        .scroll = 0,
-    } };
-    ctx.applyIntent(.{ .push = save_screen });
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
-
-    try testing.expect(intent == .launch);
-    try testing.expectEqual(&systems[0], intent.launch.explicit.system);
-    try testing.expectEqualStrings("Sonic.gb", intent.launch.explicit.rom_path);
-    try testing.expectEqual(@as(?u8, 0), intent.launch.explicit.manual_slot);
-    try testing.expect(!intent.launch.explicit.capture_restore);
-    try testing.expect(intent.launch.explicit.return_to_caller);
-    try testing.expect(ctx.screen == .save_browser);
-
-    defer browse.freeRomList(allocator, roms);
-}
-
-test "save_browser: KEY_A does not load an empty slot" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
-    const slots = try makeSlots(allocator);
-    ctx.screen = .{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = roms,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A));
-
-    try testing.expect(intent == null);
-
-    defer browse.freeRomList(allocator, roms);
-}
-
-test "save_browser: KEY_Y does not save into Restore" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
-    const slots = try allocator.alloc(screen_mod.SlotEntry, 1);
-    slots[0] = .{ .slot_number = 0, .is_occupied = false, .is_restore = true };
-    ctx.screen = .{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = roms,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    test_runner.last_save_result = true;
-
-    _ = dispatch(&ctx, keyEvent(device.config.KEY_Y));
-
-    try testing.expect(!ctx.screen.save_browser.slots[0].is_occupied);
-
-    defer browse.freeRomList(allocator, roms);
-}
-
-test "save_browser: KEY_X does not delete Restore" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
-    const slots = try allocator.alloc(screen_mod.SlotEntry, 1);
-    slots[0] = .{ .slot_number = 0, .is_occupied = true, .is_restore = true };
-    ctx.screen = .{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = roms,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-
-    _ = dispatch(&ctx, keyEvent(device.config.KEY_X));
-
-    try testing.expect(ctx.screen.save_browser.slots[0].is_occupied);
-
-    defer browse.freeRomList(allocator, roms);
-}
-
-test "save_browser: KEY_A emits bundle request and stays in save_browser" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{"/Roms/PSX/Final Fantasy.m3u"});
-    const slots = try makeSlots(allocator);
-    roms[0].is_bundle = true;
-    slots[0].is_occupied = true;
-    ctx.screen = .{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = roms,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
-    try testing.expect(intent == .launch);
-    try testing.expectEqualStrings("/Roms/PSX/Final Fantasy.m3u", intent.launch.explicit.rom_path);
-    try testing.expect(intent.launch.explicit.autoload);
-    try testing.expect(ctx.screen == .save_browser);
-
-    defer browse.freeRomList(allocator, roms);
-}
-
-test "save_browser: KEY_B emits pop and preserves caller with teardown" {
-    const system = testSystem();
-    const allocator = testing.allocator;
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &systems[0], &.{"Sonic.gb"});
-    const slots = try makeSlots(allocator);
-    const save_screen = screen_mod.Screen{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = roms,
-            .current_pos = 1.0,
-            .target_pos = 1.0,
-            .animating = true,
-        },
-        .selected_slot = 2,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    ctx.screen = .{ .rom_browse = .{
-        .consoles = &.{},
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = roms,
-        .selected = 0,
-        .scroll = 0,
-        .is_recents = false,
-    } };
-    var background: [1]z2d.pixel.ARGB = undefined;
-    ctx.bg_pixels = background[0..];
-    ctx.current_pos = 1.0;
-    ctx.target_pos = 1.0;
-    ctx.animating = true;
-    ctx.applyIntent(.{ .push = save_screen });
-
-    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
-
-    try testing.expect(intent == .pop);
-    ctx.applyIntent(intent);
-    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
-    try testing.expect(ctx.screen == .rom_browse);
-    try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
-    try testing.expectEqual(@as(f32, 1.0), ctx.current_pos);
-    try testing.expect(ctx.animating);
-
-    defer browse.freeRomList(allocator, roms);
-}
-
 test "global Menu resumes the latest autosave from every launcher screen" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1809,12 +1111,6 @@ test "global Menu resumes the latest autosave from every launcher screen" {
             .scroll = 0,
             .themes = &.{},
             .load_result = .missing,
-        } },
-        .{ .save_browser = .{
-            .caller = undefined,
-            .selected_slot = 0,
-            .scroll = 0,
-            .slots = &.{},
         } },
     };
 
@@ -1907,12 +1203,6 @@ test "global Select pushes settings from every non-settings screen" {
             .scroll = 0,
             .themes = &.{},
             .load_result = .empty,
-        } },
-        .{ .save_browser = .{
-            .caller = undefined,
-            .selected_slot = 0,
-            .scroll = 0,
-            .slots = &.{},
         } },
     };
 
@@ -2099,42 +1389,6 @@ test "nested theme detour restores each cancellation snapshot" {
     try testing.expectEqual(@as(usize, 0), ctx.return_stack.items.len);
 }
 
-test "ROM browser Save States push retains owned ROM lists" {
-    const allocator = testing.allocator;
-    var system = testSystem();
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &system, &.{"Sonic.gb"});
-    ctx.screen = .{ .rom_browse = .{
-        .consoles = &.{},
-        .console_selected = 0,
-        .console_scroll = 0,
-        .roms = roms,
-        .roms_owned = true,
-        .selected = 0,
-        .scroll = 0,
-    } };
-
-    const enter = dispatch(&ctx, keyEvent(device.config.KEY_X)) orelse return error.ExpectedIntent;
-    try testing.expect(enter == .push);
-    try testing.expectEqual(@as(usize, 0), enter.push.save_browser.selected_slot);
-    try testing.expectEqual(@as(usize, 11), enter.push.save_browser.slots.len);
-    try testing.expect(enter.push.save_browser.slots[0].is_restore);
-    ctx.applyIntent(enter);
-    try testing.expectEqual(@as(usize, 0), ctx.screen.save_browser.selected_slot);
-    try testing.expectEqual(@as(usize, 11), ctx.screen.save_browser.slots.len);
-    try testing.expect(ctx.screen.save_browser.slots[0].is_restore);
-    try testing.expect(ctx.return_stack.items[0].screen.rom_browse.roms.ptr == roms.ptr);
-    try testing.expect(ctx.return_stack.items[0].screen.rom_browse.roms_owned);
-    try testing.expect(ctx.screen.save_browser.caller.roms.ptr == roms.ptr);
-    const leave = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
-    ctx.applyIntent(leave);
-    try testing.expect(ctx.screen == .rom_browse);
-    try testing.expect(ctx.screen.rom_browse.roms.ptr == roms.ptr);
-    try testing.expect(ctx.screen.rom_browse.roms_owned);
-}
-
 test "ROM browser bundle navigation transfers list ownership" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -2187,44 +1441,4 @@ test "ROM browser bundle navigation transfers list ownership" {
     try testing.expect(ctx.screen.rom_browse.roms.ptr == roms.ptr);
     try testing.expect(ctx.screen.rom_browse.roms_owned);
     try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
-}
-
-test "Save States actions do not clear the shared background" {
-    const allocator = testing.allocator;
-    var system = testSystem();
-    const systems = [_]argon_mod.System{system};
-    var ctx = testCtx(&systems);
-    defer ctx.deinit();
-    const roms = try makeRoms(allocator, &system, &.{"Sonic.gb"});
-    defer browse.freeRomList(allocator, roms);
-    const slots = try makeSlots(allocator);
-    slots[0].is_occupied = true;
-    ctx.screen = .{ .save_browser = .{
-        .caller = .{
-            .screen = .rom_browse,
-            .consoles = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = roms,
-            .current_pos = 0,
-            .target_pos = 0,
-            .animating = false,
-        },
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } };
-    var background: [1]z2d.pixel.ARGB = undefined;
-    ctx.bg_pixels = background[0..];
-    test_runner.last_save_result = true;
-
-    _ = dispatch(&ctx, keyEvent(device.config.KEY_A));
-    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
-    _ = dispatch(&ctx, keyEvent(device.config.KEY_X));
-    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
-    const back = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
-    try testing.expect(back == .pop);
-    try testing.expect(ctx.bg_pixels.?.ptr == background[0..].ptr);
 }

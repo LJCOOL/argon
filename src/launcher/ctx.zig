@@ -39,6 +39,7 @@ pub const Ctx = struct {
     animating: bool,
     frame_deadline: i64,
     banner_msg: ?[]const u8,
+    /// Holds a logical-orientation background; the frame loop converts for presentation.
     bg_pixels: ?[]z2d.pixel.ARGB,
 
     allocator: std.mem.Allocator,
@@ -304,7 +305,7 @@ pub const Ctx = struct {
 
 /// Describes explicit or autosave gameplay requests without launching immediately.
 pub const LaunchRequest = union(enum) {
-    /// Carries a directly selected ROM and optional save-slot metadata.
+    /// Carries a directly selected ROM and optional Restore capture.
     explicit: struct {
         /// Identifies the selected system metadata.
         system: *const argon_mod.System,
@@ -312,12 +313,8 @@ pub const LaunchRequest = union(enum) {
         rom_path: []const u8,
         /// Requests automatic core loading.
         autoload: bool,
-        /// Selects an optional manual save slot.
-        manual_slot: ?u8 = null,
         /// Requests preserving the current autosave in Restore.
         capture_restore: bool = false,
-        /// Requests popping back to the caller after materialization.
-        return_to_caller: bool = false,
     },
     /// Identifies a validated latest autosave to resume.
     autosave: autosave.Identity,
@@ -579,15 +576,6 @@ test "noteMarquee: stamps a non-zero monotonic timestamp" {
     try testing.expect(ctx.marquee_start_ns > 0);
 }
 
-test "screen payloads keep caller snapshots only for Save States" {
-    const settings_state = @FieldType(screen_mod.Screen, "system_settings");
-    const theme_state = @FieldType(screen_mod.Screen, "theme_browser");
-
-    try testing.expect(!@hasField(settings_state, "caller"));
-    try testing.expect(!@hasField(theme_state, "caller"));
-    try testing.expect(@hasField(screen_mod.SaveState, "caller"));
-}
-
 test "Ctx init preserves the injected autosave state root" {
     var ctx = initTestCtx(testing.allocator, &.{}, "/tmp/autosaves");
     defer ctx.deinit();
@@ -833,61 +821,6 @@ test "push and pop restore nested payloads and every navigation field" {
     try testing.expectEqual(@as(f32, 1.5), ctx.anim_start_pos);
     try testing.expect(ctx.animating);
     try testing.expectEqual(@as(i64, 99), ctx.frame_deadline);
-}
-
-test "pop restores a borrowed Save States caller and frees only its slots" {
-    const allocator = testing.allocator;
-    var system = testSystem();
-    var ctx = testCtx(&.{});
-    defer ctx.deinit();
-
-    const roms = try ownedRomList(allocator, &system, "Metroid", "/Roms/Metroid.gb");
-    ctx.screen = .{ .rom_browse = .{
-        .consoles = &.{},
-        .console_selected = 2,
-        .console_scroll = 1,
-        .roms = roms,
-        .roms_owned = true,
-        .selected = 3,
-        .scroll = 2,
-        .is_recents = false,
-    } };
-    ctx.current_pos = 3.25;
-    ctx.target_pos = 4.25;
-    ctx.animating = true;
-    const caller = screen_mod.CallerSnapshot{
-        .screen = .rom_browse,
-        .consoles = &.{},
-        .selected = 3,
-        .scroll = 2,
-        .console_selected = 2,
-        .console_scroll = 1,
-        .roms = roms,
-        .current_pos = 3.25,
-        .target_pos = 4.25,
-        .animating = true,
-    };
-    const slots = try allocator.alloc(screen_mod.SlotEntry, 2);
-    slots[0] = .{ .slot_number = 0, .is_occupied = true, .is_restore = true };
-    slots[1] = .{ .slot_number = 1, .is_occupied = false };
-
-    ctx.applyIntent(.{ .push = .{ .save_browser = .{
-        .caller = caller,
-        .selected_slot = 0,
-        .scroll = 0,
-        .slots = slots,
-    } } });
-    ctx.screen.save_browser.selected_slot = 1;
-    ctx.screen.save_browser.scroll = 1;
-    ctx.applyIntent(.pop);
-
-    try testing.expect(ctx.screen == .rom_browse);
-    try testing.expectEqual(@as(usize, 3), ctx.screen.rom_browse.selected);
-    try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.scroll);
-    try testing.expect(ctx.screen.rom_browse.roms.ptr == roms.ptr);
-    try testing.expectEqual(@as(f32, 3.25), ctx.current_pos);
-    try testing.expectEqual(@as(f32, 4.25), ctx.target_pos);
-    try testing.expect(ctx.animating);
 }
 
 test "navigate discards owned payloads without freeing borrowed boot lists" {

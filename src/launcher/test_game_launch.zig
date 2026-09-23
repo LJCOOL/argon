@@ -14,8 +14,6 @@ pub const LaunchSpec = union(enum) {
         rom_path: []const u8,
         /// Automatic core-loading request.
         autoload: bool,
-        /// Optional manual core path.
-        manual_load_path: ?[]const u8 = null,
         /// Preserves the current autosave in Restore before launching.
         capture_restore: bool = false,
     },
@@ -31,8 +29,6 @@ pub const ValidatedMarker = struct {
     tag: []const u8,
     /// Validated ROM path.
     rom: []const u8,
-    /// Reports that the runner ended from the global Menu+X save-state return chord.
-    return_to_save_state: bool = false,
 };
 
 /// Classifies the latest scripted launch request.
@@ -65,8 +61,6 @@ pub var last_theme_accent: ?u32 = null;
 /// Counts requested Restore snapshots.
 pub var restore_save_calls: usize = 0;
 /// Records whether the last launch used the Restore state path.
-pub var last_manual_load_is_restore: bool = false;
-
 /// Returns queued marker slices backed by caller buffers; rejects absent or oversized values.
 pub fn readValidatedMarker(_: []const @import("argon").System, tag_buf: []u8, rom_buf: []u8) ?ValidatedMarker {
     const marker = next_validated orelse return null;
@@ -101,7 +95,6 @@ pub fn launchGame(
         .explicit => |e| {
             last_launch_call = .{ .kind = .explicit, .identity = .{ .system_tag = e.system.tag, .rom_path = e.rom_path } };
             if (e.capture_restore) restore_save_calls += 1;
-            last_manual_load_is_restore = if (e.manual_load_path) |path| std.mem.endsWith(u8, path, "restore.state") else false;
         },
         .from_marker => |marker| {
             last_launch_call = .{ .kind = .marker, .identity = .{ .system_tag = marker.tag, .rom_path = marker.rom } };
