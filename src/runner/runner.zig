@@ -752,16 +752,20 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         }
 
         if (active_save_state_menu) |*menu| {
+            const menu_button_layout: save_state_menu.Menu.ButtonLayout = switch (params.button_layout) {
+                .nintendo => .nintendo,
+                .playstation => .playstation,
+            };
             while (input.consumeSaveStateMenuEvent()) |event| {
-                _ = menu.handle(event, &fns, allocator, video.saveStateFrameView());
+                _ = menu.handle(save_state_menu.eventForButtonLayout(event, menu_button_layout), &fns, allocator, video.saveStateFrameView());
             }
 
             const now_i: i64 = @intCast(monotonicNs());
-            menu.render(save_state_menu_canvas.?, now_i, .{
+            menu.renderWithLayout(allocator, save_state_menu_canvas.?, now_i, .{
                 .background = params.theme_background,
                 .foreground = params.theme_foreground,
                 .accent = params.theme_accent,
-            });
+            }, menu_button_layout);
             video.presentUiFrame(save_state_menu_canvas.?);
 
             if (menu.transitionComplete(now_i)) {
