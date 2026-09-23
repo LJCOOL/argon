@@ -53,10 +53,6 @@ pub const FramebufferState = struct {
     mmap_size: usize = 0,
     /// Stores mapped page stride in bytes.
     mmap_page_stride: usize = 0,
-    /// Tracks initialized mapped pages.
-    mmap_pages_inited: [NUM_PAGES]bool = .{false} ** NUM_PAGES,
-    /// Tracks pages cleared for hardware-only composition.
-    hardware_pages_ready: [NUM_PAGES]bool = .{false} ** NUM_PAGES,
     /// Owns decoded nontransparent overlay runs.
     overlay_spans: ?[]OverlaySpan = null,
     /// Owns decoded packed BGRA overlay pixels, ordered by span.
@@ -186,7 +182,6 @@ test "reset clears selected display effect and raw snapshot metadata" {
     const old_raw_core_format = osd_state.raw_core_format;
     const old_raw_core_pitch = osd_state.raw_core_pitch;
     const old_raw_snapshot_state = osd_state.raw_snapshot_state;
-    const old_hardware_pages_ready = framebuffer.hardware_pages_ready;
     defer {
         effect.active = old_active;
         osd_state.raw_core_w = old_raw_core_w;
@@ -194,7 +189,6 @@ test "reset clears selected display effect and raw snapshot metadata" {
         osd_state.raw_core_format = old_raw_core_format;
         osd_state.raw_core_pitch = old_raw_core_pitch;
         osd_state.raw_snapshot_state = old_raw_snapshot_state;
-        framebuffer.hardware_pages_ready = old_hardware_pages_ready;
     }
 
     effect.active = .scanlines;
@@ -203,7 +197,6 @@ test "reset clears selected display effect and raw snapshot metadata" {
     osd_state.raw_core_format = .rgb565;
     osd_state.raw_core_pitch = 640;
     osd_state.raw_snapshot_state = .ready;
-    framebuffer.hardware_pages_ready = .{true} ** NUM_PAGES;
 
     resetState();
 
@@ -213,7 +206,6 @@ test "reset clears selected display effect and raw snapshot metadata" {
     try std.testing.expectEqual(RawCoreFormat.xrgb8888, osd_state.raw_core_format);
     try std.testing.expectEqual(@as(usize, 0), osd_state.raw_core_pitch);
     try std.testing.expectEqual(RawSnapshotState.empty, osd_state.raw_snapshot_state);
-    try std.testing.expectEqual(.{false} ** NUM_PAGES, framebuffer.hardware_pages_ready);
 }
 
 test "reset clears a pending raw snapshot" {
@@ -243,5 +235,4 @@ pub fn resetState() void {
     osd_state.raw_core_pitch = 0;
     osd_state.raw_snapshot_state = .empty;
     framebuffer.screenshot_buf_valid = false;
-    framebuffer.hardware_pages_ready = .{false} ** NUM_PAGES;
 }

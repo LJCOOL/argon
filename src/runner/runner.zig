@@ -25,6 +25,7 @@ const frame_benchmark = @import("frame_benchmark.zig");
 const audio_ctl = @import("audio_ctl.zig");
 const device_notify = @import("device_notify");
 const control_iteration = @import("control_iteration.zig");
+const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
 
 /// Identifies the Restore bit in the save-slot bitmap.
 pub const restore_slot_bit = savestate.restore_slot_bit;
@@ -235,6 +236,57 @@ const ControlIteration = struct {
     /// Checks debounced brightness persistence after control updates.
     pub fn checkBrightnessPersist() void {
         vol_brt.checkBrightnessPersist();
+    }
+};
+
+/// Binds the lifecycle seam to the existing video shutdown operations.
+const ShutdownVideoOps = struct {
+    pub fn stopMmaWorker() void {
+        video.stopMmaWorker();
+    }
+
+    pub fn saveScreenshot(path: [:0]const u8) void {
+        argonrun_log.info("runner: saving per-game screenshot");
+        video.saveScreenshot(path);
+    }
+
+    pub fn renderCrtShutdown() void {
+        argonrun_log.info("runner: rendering CRT power-off animation");
+        video.renderCrtShutdown();
+    }
+
+    pub fn releaseMmaBuffers() void {
+        video.releaseMmaBuffers();
+    }
+};
+
+/// Performs the non-video core teardown between the final screenshot and CRT animation.
+const ShutdownMiddle = struct {
+    fns: *const libretro.CoreFns,
+    allocator: std.mem.Allocator,
+    savestate_path: [:0]const u8,
+    save_path: [:0]const u8,
+    swap_after_one_frame: *bool,
+    save_ok: *bool,
+
+    pub fn run(self: *@This()) void {
+        argonrun_log.info("runner: shutdown: stopping audio");
+        audio.stopGame();
+
+        argonrun_log.info("runner: saving state");
+        argonrun_log.info(self.savestate_path);
+        self.save_ok.* = savestate.saveAndDiscard(self.fns, self.allocator, self.savestate_path);
+        if (!self.save_ok.*) argonrun_log.err("runner: savestate alloc or serialize failed");
+        savestate.writeSram(self.fns, self.save_path);
+
+        self.swap_after_one_frame.* = false;
+        libretro.env_state.disk_control_callback = null;
+
+        self.fns.retro_unload_game();
+        self.fns.retro_deinit();
+
+        argonrun_log.info("runner: sync");
+        _ = linux.syscall0(.sync);
     }
 };
 
@@ -878,10 +930,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 var pb: [512]u8 = undefined;
                 const pm = if (video.blit_stage_timing_enabled) blk: {
                     const stage_frames = video.scale_frames;
-                    const clean_frame_avg_us: u64 = if (stage_frames > 0) video.clean_frame_ns_total / stage_frames / 1000 else 0;
-                    const viewport_clear_avg_us: u64 = if (stage_frames > 0) video.viewport_clear_ns_total / stage_frames / 1000 else 0;
-                    const overlay_avg_us: u64 = if (stage_frames > 0) video.overlay_ns_total / stage_frames / 1000 else 0;
-                    const osd_avg_us: u64 = if (stage_frames > 0) video.osd_ns_total / stage_frames / 1000 else 0;
                     const submission_avg_us: u64 = if (stage_frames > 0) video.submission_ns_total / stage_frames / 1000 else 0;
                     break :blk video.formatFramePerformanceLog(&pb, .{
                         .avg_us = perf_work_ns / 600 / 1000,
@@ -897,10 +945,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                         .profile_enabled = true,
                         .raw_captures = video.raw_capture_count,
                         .raw_capture_avg_us = raw_capture_avg_us,
-                        .clean_frame_avg_us = clean_frame_avg_us,
-                        .viewport_clear_avg_us = viewport_clear_avg_us,
-                        .overlay_avg_us = overlay_avg_us,
-                        .osd_avg_us = osd_avg_us,
                         .submission_avg_us = submission_avg_us,
                     });
                 } else video.formatFramePerformanceLog(&pb, .{
@@ -930,10 +974,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             video.scale_ns_total = 0;
             video.scale_frames = 0;
             video.resetRawCaptureWindow();
-            video.clean_frame_ns_total = 0;
-            video.viewport_clear_ns_total = 0;
-            video.overlay_ns_total = 0;
-            video.osd_ns_total = 0;
             video.submission_ns_total = 0;
             window_start_ns = 0;
         }
@@ -989,37 +1029,22 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         if (!tmpfs.writeShutdownRequested(false)) argonrun_log.err("runner: failed to publish shutdown request");
     }
 
-    if (should_exit or signal_mod.isShutdownRequested()) {
-        argonrun_log.info("runner: saving per-game screenshot");
-        video.saveScreenshot(params.screenshot_path);
-    }
-
-    video.stopMmaWorker();
-
-    argonrun_log.info("runner: shutdown: stopping audio");
-    audio.stopGame();
-
-    argonrun_log.info("runner: saving state");
-    argonrun_log.info(params.savestate_path);
-    const save_ok = savestate.saveAndDiscard(&fns, allocator, params.savestate_path);
-    if (!save_ok) argonrun_log.err("runner: savestate alloc or serialize failed");
-    savestate.writeSram(&fns, params.save_path);
-
-    swap_after_one_frame = false;
-    libretro.env_state.disk_control_callback = null;
-
-    fns.retro_unload_game();
-    fns.retro_deinit();
-
-    argonrun_log.info("runner: sync");
-    _ = linux.syscall0(.sync);
-
-    if (signal_mod.isShutdownRequested()) {
-        argonrun_log.info("runner: rendering CRT power-off animation");
-        video.renderCrtShutdown();
-    }
-
-    video.releaseMmaBuffers();
+    var save_ok = false;
+    var shutdown_middle = ShutdownMiddle{
+        .fns = &fns,
+        .allocator = allocator,
+        .savestate_path = params.savestate_path,
+        .save_path = params.save_path,
+        .swap_after_one_frame = &swap_after_one_frame,
+        .save_ok = &save_ok,
+    };
+    shutdown_lifecycle.runShutdownVideoLifecycle(
+        ShutdownVideoOps,
+        should_exit,
+        signal_mod.isShutdownRequested(),
+        params.screenshot_path,
+        &shutdown_middle,
+    );
 
     cpu_ctl.restoreCpuGovernor();
 

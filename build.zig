@@ -214,13 +214,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    const scale_xrgb_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/scale_xrgb.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "display_effect", .module = display_effect_mod }},
-    });
-
     const osd_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/osd.zig"),
         .target = target,
@@ -652,13 +645,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    const host_scale_xrgb_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/scale_xrgb.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "display_effect", .module = host_display_effect_mod }},
-    });
-
     const display_effect_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/runner/display_effect.zig"),
@@ -670,19 +656,6 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_display_effect_tests.step);
     const display_effect_tests_step = b.step("display-effect-tests", "Run display effect tests");
     display_effect_tests_step.dependOn(&run_display_effect_tests.step);
-
-    const scale_xrgb_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/scale_xrgb_test.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = &.{.{ .name = "scale_xrgb", .module = host_scale_xrgb_mod }},
-        }),
-    });
-    const run_scale_xrgb_tests = b.addRunArtifact(scale_xrgb_tests);
-    test_step.dependOn(&run_scale_xrgb_tests.step);
-    const scale_xrgb_tests_step = b.step("scale-xrgb-tests", "Run host XRGB scaler tests");
-    scale_xrgb_tests_step.dependOn(&run_scale_xrgb_tests.step);
 
     const ui_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -937,24 +910,6 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    const video_osd_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/video_osd.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = &.{
-                .{ .name = "device", .module = test_dev_mod },
-                .{ .name = "z2d", .module = host_z2d_mod },
-                .{ .name = "osd", .module = host_osd_mod },
-            },
-        }),
-    });
-    const run_video_osd_tests = b.addRunArtifact(video_osd_tests);
-    run_video_osd_tests.step.name = "run video_osd_tests";
-    test_step.dependOn(&run_video_osd_tests.step);
-    const video_osd_tests_step = b.step("video-osd-tests", "Run runner OSD composition tests");
-    video_osd_tests_step.dependOn(&run_video_osd_tests.step);
-
     const host_mi_gfx_backend_mod = b.createModule(.{
         .root_source_file = b.path("src/platform/mi_gfx.zig"),
         .target = b.graph.host,
@@ -994,10 +949,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "fb", .module = host_fb_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "osd", .module = host_osd_mod },
-                .{ .name = "blur", .module = host_blur_mod },
-                .{ .name = "atlas", .module = host_atlas_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
-                .{ .name = "scale_xrgb", .module = host_scale_xrgb_mod },
                 .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
             },
         }),
@@ -2273,7 +2225,6 @@ pub fn build(b: *std.Build) void {
     runner_mod.addImport("atlas", atlas_mod);
     runner_mod.addImport("osd", osd_mod);
     runner_mod.addImport("display_effect", display_effect_mod);
-    runner_mod.addImport("scale_xrgb", scale_xrgb_mod);
     runner_mod.addImport("widgets", widgets_mod);
     runner_mod.addImport("idle", idle_mod);
     runner_mod.addImport("vol_brt", vol_brt_mod);
