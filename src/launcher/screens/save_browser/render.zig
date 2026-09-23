@@ -43,7 +43,9 @@ test "save-state Restore row uses its named label" {
 fn frameSsPixels(slot_idx: usize) ?[]const u8 {
     const f = &frame_mod.frame;
     if (!f.ss_snap_valid) return null;
-    if (!f.fast_mode and !f.ss_snapshot_identity.eql(f.ss_identity)) return null;
+    const same_screenshot_source = f.ss_snapshot_identity.caller_id == f.ss_identity.caller_id and
+        f.ss_snapshot_identity.save_generation == f.ss_identity.save_generation;
+    if (!f.fast_mode and !same_screenshot_source) return null;
     if (!f.ss_snap.callerMatches(f.ss_caller_tag, f.ss_caller_stem)) return null;
     return f.ss_snap.getPixels(slot_idx);
 }

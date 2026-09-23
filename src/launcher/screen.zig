@@ -81,6 +81,8 @@ pub const SaveState = struct {
     selected_slot: usize,
     /// Slot-list scroll position.
     scroll: usize,
+    /// Tracks whether the Save States view has aligned the shared coverflow position.
+    coverflow_position_initialized: bool = true,
 
     /// Allocated slot entries.
     slots: []SlotEntry,

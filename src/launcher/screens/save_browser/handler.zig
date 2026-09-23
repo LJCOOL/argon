@@ -12,11 +12,18 @@ const ctx_mod = @import("../../ctx.zig");
 const Ctx = ctx_mod.Ctx;
 const Intent = ctx_mod.Intent;
 
+fn alignCoverflowPosition(ctx: *Ctx, payload: *screen_mod.SaveState) void {
+    if (payload.coverflow_position_initialized) return;
+    ctx.settleTo(payload.selected_slot);
+    payload.coverflow_position_initialized = true;
+}
+
 /// Handles save slots and returns null for ignored or invalid events.
 pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputEvent) ?Intent {
     switch (event.code) {
         device.config.KEY_LEFT => {
             if (payload.selected_slot > 0) {
+                alignCoverflowPosition(ctx, payload);
                 payload.selected_slot -= 1;
 
                 ctx.snapTo(payload.selected_slot);
@@ -24,6 +31,7 @@ pub fn handle(ctx: *Ctx, payload: *screen_mod.SaveState, event: input_mod.InputE
         },
         device.config.KEY_RIGHT => {
             if (payload.selected_slot + 1 < payload.slots.len) {
+                alignCoverflowPosition(ctx, payload);
                 payload.selected_slot += 1;
 
                 ctx.snapTo(payload.selected_slot);
