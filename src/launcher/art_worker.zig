@@ -435,6 +435,11 @@ pub const ArtWorker = struct {
             !std.mem.eql(u8, self.ss_caller_stem[0..self.ss_caller_stem_len], req.caller_stem[0..req.stem_len]);
 
         const gen_changed = req.save_generation != self.ss_last_generation;
+        const front_identity = self.ssWindow(front_idx).identity;
+        const content_identity_changed = front_identity.caller_id != req.identity.caller_id or
+            front_identity.selected_slot != req.identity.selected_slot or
+            front_identity.neighborhood_id != req.identity.neighborhood_id or
+            front_identity.save_generation != req.identity.save_generation;
 
         var misses: usize = 0;
         var any_valid = false;
@@ -444,7 +449,7 @@ pub const ArtWorker = struct {
             if (caller_changed or gen_changed or !self.ssReuseHit(front_idx, s.*)) misses += 1;
         }
 
-        if (any_valid and misses > 0) {
+        if (any_valid and (misses > 0 or content_identity_changed)) {
             self.resetSsWindow(back_idx);
             const front = self.ssWindowPtr(front_idx);
             const back = self.ssWindowPtr(back_idx);

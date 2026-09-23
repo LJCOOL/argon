@@ -55,6 +55,7 @@ pub fn buildSaveBrowser(ctx: *Ctx, payload: *const RomBrowseState) ?screen_mod.S
         },
         .selected_slot = 0,
         .scroll = 0,
+        .coverflow_position_initialized = false,
         .slots = slots,
     } };
 }
