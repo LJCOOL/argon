@@ -268,9 +268,7 @@ fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
         bounded_row_lut[row] = @min(input.row_lut[row], input.frame.height - 1);
     }
 
-    if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565) {
-        @memset(destination[0..destination_pixels], 0xff000000);
-    }
+    @memset(destination[0..destination_pixels], 0xff000000);
 
     switch (input.format) {
         libretro.RETRO_PIXEL_FORMAT_RGB565 => c_neon.scale_neon_rgb565_to_bgra32(
@@ -354,7 +352,6 @@ fn renderNeonBaseFrame(back: u32, frame: SoftwareFrame, geometry: NeonViewportGe
         .xrgb8888 => libretro.RETRO_PIXEL_FORMAT_XRGB8888,
     };
     const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
-    @memset(destination, 0xff000000);
     return stageNeonCoreFrame(destination, .{
         .frame = frame,
         .format = format,
@@ -366,6 +363,49 @@ fn renderNeonBaseFrame(back: u32, frame: SoftwareFrame, geometry: NeonViewportGe
         .col_lut_rev = bounded_col_lut_rev[0..geometry.draw_w],
         .row_lut = bounded_row_lut[0..geometry.draw_h],
     });
+}
+
+const MiGfxPlanOrNeonFallback = union(enum) {
+    hardware: *mi_gfx.FrameLease,
+    software,
+    failed,
+};
+
+inline fn selectMiGfxPlanOrRenderNeonFallback(
+    plan: ?*mi_gfx.FrameLease,
+    back: u32,
+    frame: SoftwareFrame,
+    geometry: NeonViewportGeometry,
+) MiGfxPlanOrNeonFallback {
+    if (plan) |lease| return .{ .hardware = lease };
+    if (!renderNeonBaseFrame(back, frame, geometry)) return .failed;
+    return .software;
+}
+
+fn copyStagedArgbFrameToTightPage(
+    destination: []u8,
+    destination_stride_bytes: usize,
+    source: []const u8,
+    source_stride_bytes: usize,
+    width: u32,
+    height: u32,
+) bool {
+    const row_bytes = std.math.mul(usize, @as(usize, width), @sizeOf(u32)) catch return false;
+    const source_bytes = std.math.mul(usize, source_stride_bytes, @as(usize, height)) catch return false;
+    const destination_bytes = std.math.mul(usize, destination_stride_bytes, @as(usize, height)) catch return false;
+    if (width == 0 or height == 0 or source_stride_bytes < row_bytes or destination_stride_bytes < row_bytes or
+        source.len < source_bytes or destination.len < destination_bytes) return false;
+
+    var row: usize = 0;
+    while (row < height) : (row += 1) {
+        const source_offset = row * source_stride_bytes;
+        const destination_offset = row * destination_stride_bytes;
+        @memcpy(
+            destination[destination_offset..][0..row_bytes],
+            source[source_offset..][0..row_bytes],
+        );
+    }
+    return true;
 }
 
 fn validateSoftwareFrameSpan(frame: SoftwareFrame, storage_len: ?usize) bool {
@@ -638,6 +678,8 @@ const MiGfxFrameInput = struct {
     draw_h: u32,
     safe_w: u32,
     safe_h: u32,
+    col_lut_rev: []const u32 = &.{},
+    row_lut: []const u32 = &.{},
 };
 
 const MiGfxLcdMaskRequest = struct {
@@ -976,6 +1018,30 @@ fn buildMiGfxFramePlan(
     return lease.plan.validate();
 }
 
+fn buildMiGfxPlanThenStageCore(
+    lease: *mi_gfx.FrameLease,
+    input: MiGfxFrameInput,
+    resources: MiGfxPlanResources,
+    staging_pixels: []u32,
+    stage_core: *const fn ([]u32, NeonCoreInput) bool,
+) bool {
+    if (!buildMiGfxFramePlan(lease, input, resources)) return false;
+    const core_source = resources.core_source orelse return false;
+    const col_lut_rev = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..];
+    const row_lut = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..];
+    return stage_core(staging_pixels, .{
+        .frame = input.frame,
+        .format = input.format,
+        .destination_stride = core_source.stride_bytes / @sizeOf(u32),
+        .draw_w = input.draw_w,
+        .draw_h = input.draw_h,
+        .x_offset = input.x_offset,
+        .y_offset = input.y_offset,
+        .col_lut_rev = col_lut_rev,
+        .row_lut = row_lut,
+    });
+}
+
 fn softwareCaptureSurface(back: u32) z2d.Surface {
     const pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, framebuffer.pixel_bufs[back][0..]);
     return .{ .image_surface_argb = .{
@@ -1107,19 +1173,58 @@ fn restoreMiGfxScreenshotClaim(job: *fb_mod.BlitJob) void {
     job.gfx_callback_capture_screenshot = false;
 }
 
-fn handleMiGfxPresentFailure(context: *anyopaque) callconv(.c) void {
-    const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
+fn copyStagedArgbFrameToFallbackPage(page: u32, source: []const u8, source_stride_bytes: usize) bool {
+    if (page >= NUM_PAGES) return false;
+    if (device.config.bytes_per_pixel != @sizeOf(u32)) return false;
+    const destination_stride_bytes = @as(usize, device.config.screen_width) * device.config.bytes_per_pixel;
+    return copyStagedArgbFrameToTightPage(
+        framebuffer.pixel_bufs[page][0..],
+        destination_stride_bytes,
+        source,
+        source_stride_bytes,
+        device.config.screen_width,
+        device.config.screen_height,
+    );
+}
+
+fn presentMiGfxFailureFallback(job: *fb_mod.BlitJob, source: []const u8, source_stride_bytes: usize) bool {
     const page = job.gfx_callback_page;
     const capture_screenshot = job.gfx_callback_capture_screenshot;
     disableMiGfx();
+    if (!copyStagedArgbFrameToFallbackPage(page, source, source_stride_bytes)) {
+        argonrun_log.err("video: could not copy the staged MI_GFX frame for software fallback");
+        restoreMiGfxScreenshotClaim(job);
+        return false;
+    }
     presentSoftwareBuffer(page);
     if (capture_screenshot) {
         restoreMiGfxScreenshotClaim(job);
         capturePendingSoftwareFrame(page);
     }
+    return true;
+}
+
+fn handleMiGfxPresentFailure(context: *anyopaque) callconv(.c) void {
+    const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
+    const staging_stride_bytes = mi_gfx.stagingArgb8888StrideBytes(device.config.screen_width) orelse {
+        disableMiGfx();
+        restoreMiGfxScreenshotClaim(job);
+        argonrun_log.err("video: MI_GFX staging stride unavailable for software fallback");
+        return;
+    };
+    const staging = mi_gfx.stagingPtr() orelse {
+        disableMiGfx();
+        restoreMiGfxScreenshotClaim(job);
+        argonrun_log.err("video: MI_GFX staging buffer unavailable for software fallback");
+        return;
+    };
+    const source = @as([*]const u8, @ptrCast(staging))[0..mi_gfx.stagingAllocationBytes()];
+    _ = presentMiGfxFailureFallback(job, source, staging_stride_bytes);
 }
 
 fn prepareMiGfxEffectSource(input: MiGfxFrameInput) ?mi_gfx.PlanSource {
+    const col_lut_rev = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..];
+    const row_lut = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..];
     switch (video_state.effect.active) {
         .off => return null,
         .scanlines => switch (input.format) {
@@ -1135,7 +1240,7 @@ fn prepareMiGfxEffectSource(input: MiGfxFrameInput) ?mi_gfx.PlanSource {
                 var bounded_rows: [device.config.screen_height]u32 = undefined;
                 var row: u32 = 0;
                 while (row < input.safe_h) : (row += 1) {
-                    bounded_rows[row] = @min(scale_state.row_lut[row], input.frame.height - 1);
+                    bounded_rows[row] = @min(row_lut[row], input.frame.height - 1);
                 }
                 var mask_rows: [device.config.screen_height]u32 = undefined;
                 fillMiGfxScanlineRows(mask_rows[0..], device.config.screen_height, input.y_offset, input.safe_h, bounded_rows[0..input.safe_h]);
@@ -1150,11 +1255,11 @@ fn prepareMiGfxEffectSource(input: MiGfxFrameInput) ?mi_gfx.PlanSource {
             var bounded_rows: [device.config.screen_height]u32 = undefined;
             var col: u32 = 0;
             while (col < input.safe_w) : (col += 1) {
-                bounded_cols[col] = @min(scale_state.col_lut_rev[col], input.frame.width - 1);
+                bounded_cols[col] = @min(col_lut_rev[col], input.frame.width - 1);
             }
             var row: u32 = 0;
             while (row < input.safe_h) : (row += 1) {
-                bounded_rows[row] = @min(scale_state.row_lut[row], input.frame.height - 1);
+                bounded_rows[row] = @min(row_lut[row], input.frame.height - 1);
             }
             const destination = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565)
                 miGfxRgb565LcdMaskRequest(input.x_offset, input.y_offset, input.safe_w, input.safe_h)
@@ -1235,18 +1340,7 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
 
     const staging_stride_bytes = mi_gfx.stagingArgb8888StrideBytes(device.config.screen_width) orelse return null;
     const staging = mi_gfx.stagingPtr() orelse return null;
-    const staging_pixels = @as([*]u32, @ptrCast(@alignCast(staging)))[0 .. @as(usize, device.config.screen_width) * device.config.screen_height];
-    if (!stageNeonCoreFrame(staging_pixels, .{
-        .frame = input.frame,
-        .format = input.format,
-        .destination_stride = staging_stride_bytes / @sizeOf(u32),
-        .draw_w = input.draw_w,
-        .draw_h = input.draw_h,
-        .x_offset = input.x_offset,
-        .y_offset = input.y_offset,
-        .col_lut_rev = scale_state.col_lut_rev[0..],
-        .row_lut = scale_state.row_lut[0..],
-    })) return null;
+    const staging_pixels = @as([*]u32, @ptrCast(@alignCast(staging)))[0 .. mi_gfx.stagingAllocationBytes() / @sizeOf(u32)];
     const staging_used_bytes = std.math.mul(u32, device.config.screen_height, staging_stride_bytes) catch return null;
     const core_source = mi_gfx.stagingSource(.argb8888, device.config.screen_width, device.config.screen_height, staging_stride_bytes, staging_used_bytes) orelse return null;
     const effect_source = prepareMiGfxEffectSource(input);
@@ -1262,7 +1356,7 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
         if (!osd.ff_badge_tile_ready or !prepareMiGfxBadgeLayer()) return null;
     }
 
-    if (!buildMiGfxFramePlan(lease, input, .{
+    const resources = MiGfxPlanResources{
         .clear_source = clear_source,
         .core_source = core_source,
         .effect_source = effect_source,
@@ -1281,14 +1375,15 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
         .overlay_active = overlay_active,
         .osd_tile = osd_tile,
         .badge_active = badge_active,
-    })) return null;
+    };
 
     if (!miGfxLeaseStillActive()) return null;
+    if (!buildMiGfxPlanThenStageCore(lease, input, resources, staging_pixels, stageNeonCoreFrame)) return null;
     keep_lease = false;
     return lease;
 }
 
-fn tryBuildSettingsMiGfxFramePlan(back: u32) ?*mi_gfx.FrameLease {
+fn tryBuildSettingsMiGfxFramePlan(back: u32, col_lut_rev: []const u32, row_lut: []const u32) ?*mi_gfx.FrameLease {
     if (back >= NUM_PAGES or osd_state.raw_snapshot_state != .ready or
         osd_state.raw_core_w == 0 or osd_state.raw_core_h == 0 or osd_state.raw_core_pitch == 0 or
         !scale_state.scale_ready)
@@ -1325,6 +1420,8 @@ fn tryBuildSettingsMiGfxFramePlan(back: u32) ?*mi_gfx.FrameLease {
         .draw_h = draw_h,
         .safe_w = safe_w,
         .safe_h = safe_h,
+        .col_lut_rev = col_lut_rev,
+        .row_lut = row_lut,
     });
 }
 
@@ -2101,6 +2198,28 @@ test "NEON core staging converts XRGB8888 with nearest-neighbour geometry" {
     }));
 }
 
+test "staged ARGB fallback copy respects source and tight page strides" {
+    const source_stride = 5 * @sizeOf(u32);
+    const destination_stride = 3 * @sizeOf(u32);
+    const source = [_]u8{
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0xaa, 0xaa, 0xaa, 0xaa, 0xbb, 0xbb, 0xbb, 0xbb, 0xcc, 0xcc, 0xcc, 0xcc,
+        0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0xdd, 0xdd, 0xdd, 0xdd, 0xee, 0xee, 0xee, 0xee, 0xff, 0xff, 0xff, 0xff,
+    };
+    var destination = [_]u8{0xa5} ** (destination_stride * 2);
+
+    try std.testing.expect(copyStagedArgbFrameToTightPage(
+        destination[0..],
+        destination_stride,
+        source[0..],
+        source_stride,
+        3,
+        2,
+    ));
+
+    try std.testing.expectEqualSlices(u8, source[0..12], destination[0..12]);
+    try std.testing.expectEqualSlices(u8, source[20..32], destination[12..24]);
+}
+
 test "NEON core staging rejects draw widths beyond the framebuffer" {
     var source: [4]u8 align(@alignOf(u32)) = .{ 0x33, 0x22, 0x11, 0x00 };
     const frame = SoftwareFrame{
@@ -2378,6 +2497,113 @@ test "MI_GFX frame plan orders clear effects overlay OSD and badge" {
     try std.testing.expectEqual(@as(u32, 560 - logical_y - tile_h), plan.ops[4].blend.dst_y);
     try std.testing.expectEqual(mi_gfx.SourceKind.badge, plan.ops[5].blend.source.kind);
     try std.testing.expectEqual(@as(u8, 6), plan.op_count);
+}
+
+var test_mi_gfx_stage_calls: usize = 0;
+
+fn countMiGfxStageCall(destination: []u32, input: NeonCoreInput) bool {
+    _ = destination;
+    _ = input;
+    test_mi_gfx_stage_calls += 1;
+    return true;
+}
+
+test "MI_GFX plan validates before staging its NEON core" {
+    const source_pixel: u32 = 0x00112233;
+    const frame = SoftwareFrame{
+        .bytes = @ptrCast(&source_pixel),
+        .width = 1,
+        .height = 1,
+        .pitch = 4,
+        .bytes_per_pixel = 4,
+        .format = .xrgb8888,
+    };
+    const columns = [_]u32{0};
+    const rows = [_]u32{0};
+    const input = MiGfxFrameInput{
+        .frame = frame,
+        .back = 0,
+        .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
+        .x_offset = 0,
+        .y_offset = 0,
+        .draw_w = 1,
+        .draw_h = 1,
+        .safe_w = 1,
+        .safe_h = 1,
+        .col_lut_rev = &columns,
+        .row_lut = &rows,
+    };
+    const clear_source = mi_gfx.PlanSource{
+        .kind = .clear,
+        .padd = 0,
+        .width = 1,
+        .height = 1,
+        .stride_bytes = 16,
+        .used_bytes = 16,
+    };
+    const core_source = mi_gfx.PlanSource{
+        .kind = .staging,
+        .padd = 0,
+        .width = device.config.screen_width,
+        .height = device.config.screen_height,
+        .stride_bytes = device.config.screen_width * 4,
+        .used_bytes = device.config.screen_width * device.config.screen_height * 4,
+    };
+    const resources = MiGfxPlanResources{
+        .clear_source = clear_source,
+        .core_source = core_source,
+    };
+    const staging = try std.testing.allocator.alloc(u32, @as(usize, device.config.screen_width) * device.config.screen_height);
+    defer std.testing.allocator.free(staging);
+    var lease: mi_gfx.FrameLease = .{};
+    const old_calls = test_mi_gfx_stage_calls;
+    defer test_mi_gfx_stage_calls = old_calls;
+    test_mi_gfx_stage_calls = 0;
+
+    try std.testing.expect(buildMiGfxPlanThenStageCore(&lease, input, resources, staging, countMiGfxStageCall));
+    try std.testing.expectEqual(@as(usize, 1), test_mi_gfx_stage_calls);
+
+    var rejected_input = input;
+    rejected_input.safe_w = 0;
+    try std.testing.expect(!buildMiGfxPlanThenStageCore(&lease, rejected_input, resources, staging, countMiGfxStageCall));
+    try std.testing.expectEqual(@as(usize, 1), test_mi_gfx_stage_calls);
+}
+
+test "rejected MI_GFX plan selects the NEON software fallback" {
+    const saved_page = try std.testing.allocator.dupe(u8, framebuffer.pixel_bufs[0][0..]);
+    defer {
+        @memcpy(framebuffer.pixel_bufs[0][0..], saved_page);
+        std.testing.allocator.free(saved_page);
+    }
+
+    const source_pixel: u32 = 0x00112233;
+    const frame = SoftwareFrame{
+        .bytes = @ptrCast(&source_pixel),
+        .width = 1,
+        .height = 1,
+        .pitch = @sizeOf(u32),
+        .bytes_per_pixel = @sizeOf(u32),
+        .format = .xrgb8888,
+    };
+    const columns = [_]u32{0};
+    const rows = [_]u32{0};
+
+    const selection = selectMiGfxPlanOrRenderNeonFallback(null, 0, frame, .{
+        .x_offset = 0,
+        .y_offset = 0,
+        .draw_w = 1,
+        .draw_h = 1,
+        .col_lut_rev = &columns,
+        .row_lut = &rows,
+    });
+    switch (selection) {
+        .software => {},
+        else => return error.ExpectedNeonSoftwareFallback,
+    }
+
+    const output = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
+    try std.testing.expectEqual(@as(u32, 0xff112233), output[(device.config.screen_height - 1) * device.config.screen_width + device.config.screen_width - 1]);
+    try std.testing.expectEqual(@as(u32, 0xff000000), output[0]);
 }
 
 test "MI_GFX XRGB primary submits a pre-scaled staging frame 1:1" {
@@ -2756,7 +2982,7 @@ test "MI_GFX lease boundary rejects a presenter disabled while waiting" {
     try std.testing.expect(!miGfxLeaseStillActive());
 }
 
-test "failed MI_GFX submission presents the prepared NEON fallback" {
+test "failed MI_GFX submission copies the staged NEON frame before presentation" {
     const old_active = mi_gfx_active.load(.acquire);
     const old_fb_fd = framebuffer.fb_fd;
     const old_mmap_ptr = framebuffer.mmap_ptr;
@@ -2780,12 +3006,14 @@ test "failed MI_GFX submission presents the prepared NEON fallback" {
 
     const mapped = try std.testing.allocator.alloc(u8, buf_size);
     defer std.testing.allocator.free(mapped);
+    const staged = try std.testing.allocator.alloc(u8, buf_size);
+    defer std.testing.allocator.free(staged);
     @memset(mapped, 0x5a);
-    @memset(&framebuffer.pixel_bufs[1], 0);
-    framebuffer.pixel_bufs[1][0] = 0x33;
-    framebuffer.pixel_bufs[1][1] = 0x22;
-    framebuffer.pixel_bufs[1][2] = 0x11;
-    framebuffer.pixel_bufs[1][3] = 0xff;
+    @memset(staged, 0x3c);
+    staged[0] = 0x33;
+    staged[1] = 0x22;
+    staged[2] = 0x11;
+    staged[3] = 0xff;
     framebuffer.fb_fd = 0;
     framebuffer.mmap_ptr = mapped.ptr;
     framebuffer.mmap_size = mapped.len;
@@ -2801,11 +3029,34 @@ test "failed MI_GFX submission presents the prepared NEON fallback" {
         .gfx_callback_page = 1,
     };
 
-    handleMiGfxPresentFailure(@ptrCast(&failed_job));
+    try std.testing.expect(presentMiGfxFailureFallback(&failed_job, staged, device.config.screen_width * @sizeOf(u32)));
 
     try std.testing.expect(!mi_gfx_active.load(.acquire));
     try std.testing.expectEqual(@as(u32, 0), framebuffer.db_page);
-    try std.testing.expectEqualSlices(u8, framebuffer.pixel_bufs[1][0..4], mapped[0..4]);
+    try std.testing.expectEqualSlices(u8, staged, framebuffer.pixel_bufs[1][0..]);
+    try std.testing.expectEqualSlices(u8, staged, mapped);
+}
+
+test "failed staged-frame copy restores its claimed screenshot request" {
+    const old_active = mi_gfx_active.load(.acquire);
+    defer mi_gfx_active.store(old_active, .release);
+    defer dev_screenshot.complete();
+
+    dev_screenshot.complete();
+    dev_screenshot.request();
+    try std.testing.expect(claimMiGfxScreenshotAtPlanBoundary());
+
+    var failed_job = fb_mod.BlitJob{
+        .ptr = &framebuffer.pixel_bufs[1],
+        .len = buf_size,
+        .gfx_callback_page = 1,
+        .gfx_callback_capture_screenshot = true,
+    };
+    const undersized_source = [_]u8{0};
+    try std.testing.expect(!presentMiGfxFailureFallback(&failed_job, &undersized_source, @sizeOf(u32)));
+
+    try std.testing.expect(dev_screenshot.pending());
+    try std.testing.expect(!failed_job.gfx_callback_capture_screenshot);
 }
 
 test "settings fallback rejects a retained span larger than its buffer" {
@@ -3751,7 +4002,19 @@ pub fn videoRefreshCallback(
     }
 
     framebuffer.blit_thread.waitUntilPageAvailable(back);
-    if (renderNeonBaseFrame(back, frame, .{
+    switch (selectMiGfxPlanOrRenderNeonFallback(tryBuildMiGfxFramePlan(.{
+        .frame = frame,
+        .back = back,
+        .format = libretro.env_state.pixel_format,
+        .x_offset = x_offset,
+        .y_offset = y_offset,
+        .draw_w = draw_w,
+        .draw_h = draw_h,
+        .safe_w = safe_w,
+        .safe_h = safe_h,
+        .col_lut_rev = col_lut_rev,
+        .row_lut = row_lut,
+    }), back, frame, .{
         .x_offset = x_offset,
         .y_offset = y_offset,
         .draw_w = safe_w,
@@ -3759,23 +4022,13 @@ pub fn videoRefreshCallback(
         .col_lut_rev = col_lut_rev,
         .row_lut = row_lut,
     })) {
-        const fmt = libretro.env_state.pixel_format;
-        if (tryBuildMiGfxFramePlan(.{
-            .frame = frame,
-            .back = back,
-            .format = fmt,
-            .x_offset = x_offset,
-            .y_offset = y_offset,
-            .draw_w = draw_w,
-            .draw_h = draw_h,
-            .safe_w = safe_w,
-            .safe_h = safe_h,
-        })) |lease| {
+        .hardware => |lease| {
             queueMiGfxFramePlan(lease, back, screenshot_requested);
             framebuffer.db_page = back;
             return;
-        }
-        submitVideoBuffer(back, screenshot_requested);
+        },
+        .software => submitVideoBuffer(back, screenshot_requested),
+        .failed => return,
     }
 }
 
@@ -3940,21 +4193,26 @@ pub fn compositeAndSubmitSettingsFrame() void {
     }
 
     framebuffer.blit_thread.waitUntilPageAvailable(back);
-    if (!renderNeonBaseFrame(back, frame, .{
-        .x_offset = x_offset,
-        .y_offset = y_offset,
-        .draw_w = safe_w,
-        .draw_h = safe_h,
-        .col_lut_rev = col_lut_rev,
-        .row_lut = row_lut,
-    })) return;
-
-    if (tryBuildSettingsMiGfxFramePlan(back)) |lease| {
-        queueMiGfxFramePlan(lease, back, screenshot_pending);
-        framebuffer.db_page = back;
-        return;
+    switch (selectMiGfxPlanOrRenderNeonFallback(
+        tryBuildSettingsMiGfxFramePlan(back, col_lut_rev, row_lut),
+        back,
+        frame,
+        .{
+            .x_offset = x_offset,
+            .y_offset = y_offset,
+            .draw_w = safe_w,
+            .draw_h = safe_h,
+            .col_lut_rev = col_lut_rev,
+            .row_lut = row_lut,
+        },
+    )) {
+        .hardware => |lease| {
+            queueMiGfxFramePlan(lease, back, screenshot_pending);
+            framebuffer.db_page = back;
+        },
+        .software => submitVideoBuffer(back, screenshot_pending),
+        .failed => {},
     }
-    submitVideoBuffer(back, screenshot_pending);
 }
 
 test "settings software fallback consumes pending development screenshots" {
@@ -4065,7 +4323,7 @@ test "invalid retained settings snapshots select the software preview" {
     osd_state.raw_core_h = 2;
     osd_state.raw_core_pitch = 1;
 
-    try std.testing.expect(tryBuildSettingsMiGfxFramePlan(0) == null);
+    try std.testing.expect(tryBuildSettingsMiGfxFramePlan(0, &.{}, &.{}) == null);
 }
 
 fn renderSqueezeFrame(t: f32) void {

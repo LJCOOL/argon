@@ -504,6 +504,23 @@ fn testGfxJobError(job_context: *anyopaque) callconv(.c) void {
     test_gfx_job_page = job.gfx_callback_page;
 }
 
+const LeaseFailureCallbackState = struct {
+    lease_held: bool = true,
+    fallback_saw_lease_held: bool = false,
+    lease_released_after_fallback: bool = false,
+};
+
+fn testFallbackWhileLeaseHeld(context: *anyopaque) callconv(.c) void {
+    const state: *LeaseFailureCallbackState = @ptrCast(@alignCast(context));
+    state.fallback_saw_lease_held = state.lease_held;
+}
+
+fn testReleaseLeaseAfterFallback(context: *anyopaque) callconv(.c) void {
+    const state: *LeaseFailureCallbackState = @ptrCast(@alignCast(context));
+    state.lease_released_after_fallback = state.fallback_saw_lease_held;
+    state.lease_held = false;
+}
+
 const JobCallbackRaceState = struct {
     id: u32,
     started: ?*std.atomic.Value(bool) = null,
@@ -725,6 +742,27 @@ test "BlitThread does not pan an unrendered fallback after hardware failure" {
     try std.testing.expectEqual(@as(u32, 1), test_gfx_complete_calls);
     try std.testing.expectEqual(@as(u32, 0), worker.pan_count);
     try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
+}
+
+test "BlitThread runs staged fallback callback before releasing its frame lease" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .fd = -1, .var_info = info };
+    var state = LeaseFailureCallbackState{};
+
+    worker.executeJob(.{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_to_addr = testGfxSubmitFailure,
+        .gfx_context = @ptrCast(&state),
+        .gfx_on_error_ctx = testFallbackWhileLeaseHeld,
+        .gfx_on_complete_ctx = testReleaseLeaseAfterFallback,
+    }, 0);
+
+    try std.testing.expect(state.fallback_saw_lease_held);
+    try std.testing.expect(state.lease_released_after_fallback);
+    try std.testing.expect(!state.lease_held);
 }
 
 test "BlitThread job failure callback receives the executing page" {
