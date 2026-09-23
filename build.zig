@@ -2877,6 +2877,11 @@ pub fn build(b: *std.Build) void {
     const clean_tests_cmd = b.addSystemCommand(&.{ "sh", "tools/clean_build_test.sh" });
     clean_tests_step.dependOn(&clean_tests_cmd.step);
 
+    const patch_state_test_cmd = b.addSystemCommand(&.{ "sh", "tools/patch_state_test.sh" });
+    const patch_state_test_step = b.step("patch-state-tests", "Test incomplete patch detection");
+    patch_state_test_step.dependOn(&patch_state_test_cmd.step);
+    test_step.dependOn(&patch_state_test_cmd.step);
+
     inline for (core_configs) |core| {
         const shell_cmd = comptime blk: {
             var cmd: []const u8 = "";
@@ -2884,7 +2889,7 @@ pub fn build(b: *std.Build) void {
 
             for (core.patches, 0..) |patch_path, i| {
                 if (i > 0) cmd = cmd ++ " && ";
-                cmd = cmd ++ "echo '[patch] " ++ patch_path ++ "' && if patch --dry-run --batch -N -d '" ++ patch_base ++ "' -p1 < '" ++ patch_path ++ "' >/dev/null 2>&1; then patch --batch -N -d '" ++ patch_base ++ "' -p1 < '" ++ patch_path ++ "'; elif patch --dry-run --batch -R -d '" ++ patch_base ++ "' -p1 < '" ++ patch_path ++ "' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi";
+                cmd = cmd ++ "sh tools/apply_patch.sh '" ++ patch_base ++ "' '" ++ patch_path ++ "'";
             }
             if (cmd.len > 0) cmd = cmd ++ " && ";
 
@@ -2913,10 +2918,10 @@ pub fn build(b: *std.Build) void {
 
     const dsperate_apply_patches_cmd = b.addSystemCommand(&.{
         "sh", "-c",
-        "echo '[patch] vendor/patches/dsperate/0001-zig-clang-compat.patch' && if patch --dry-run --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0001-zig-clang-compat.patch' >/dev/null 2>&1; then patch --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0001-zig-clang-compat.patch'; elif patch --dry-run --batch -R -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0001-zig-clang-compat.patch' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi && " ++
-            "echo '[patch] vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch' && if patch --dry-run --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch' >/dev/null 2>&1; then patch --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch'; elif patch --dry-run --batch -R -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi && " ++
-            "echo '[patch] vendor/patches/dsperate/0003-fixed-worker-defaults.patch' && if patch --dry-run --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch' >/dev/null 2>&1; then patch --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch'; elif patch --dry-run --batch -R -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi && " ++
-            "echo '[patch] vendor/patches/dsperate/0004-jit-per-cpu-entries.patch' && if patch --dry-run --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0004-jit-per-cpu-entries.patch' >/dev/null 2>&1; then patch --batch -N -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0004-jit-per-cpu-entries.patch'; elif patch --dry-run --batch -R -d 'vendor/cores/dsperate' -p1 < 'vendor/patches/dsperate/0004-jit-per-cpu-entries.patch' >/dev/null 2>&1; then echo '[patch] already applied'; else echo '[patch] cannot apply' >&2; exit 1; fi",
+        "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0001-zig-clang-compat.patch' && " ++
+            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch' && " ++
+            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch' && " ++
+            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0004-jit-per-cpu-entries.patch'",
     });
     const dsperate_tests_cmd = b.addSystemCommand(&.{
         "make", "-C", "src/runner/dsperate", "-f", "Makefile.libretro", "host-test",
