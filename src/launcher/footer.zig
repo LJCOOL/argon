@@ -159,6 +159,7 @@ pub const ScreenKind = enum {
     system_settings,
     theme_browser,
     button_layout,
+    save_states,
 };
 
 /// Selects footer button geometry.
@@ -178,6 +179,12 @@ pub const ButtonHint = struct {
 
 /// Returns static hints for screen and recents state.
 pub fn getFooterHints(screen: ScreenKind, recents_exist: bool) []const ButtonHint {
+    return getFooterHintsForLayout(screen, recents_exist, .nintendo);
+}
+
+/// Returns screen hints with labels and glyphs for the active face-button layout.
+pub fn getFooterHintsForLayout(screen: ScreenKind, recents_exist: bool, layout: input_map.ButtonLayout) []const ButtonHint {
+    _ = layout;
     switch (screen) {
         .console_list => return if (recents_exist) &.{
             .{ .action = .confirm, .description = "Open", .shape = .circle, .primary = true },
@@ -211,6 +218,12 @@ pub fn getFooterHints(screen: ScreenKind, recents_exist: bool) []const ButtonHin
             .{ .action = .confirm, .description = "Select", .shape = .circle, .primary = true },
             .{ .action = .back, .description = "Back", .shape = .circle },
         },
+        .save_states => return &.{
+            .{ .action = .confirm, .description = "Load", .shape = .circle, .primary = true },
+            .{ .action = .back, .description = "Close", .shape = .circle },
+            .{ .action = .secondary, .description = "Save", .shape = .circle },
+            .{ .action = .auxiliary, .description = "Delete", .shape = .circle },
+        },
     }
 }
 
@@ -222,7 +235,7 @@ pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: S
     const footer_y: f64 = @as(f64, @floatFromInt(device.config.screen_height - FOOTER_HEIGHT)) + footer_y_offset;
     const screen_width_f: f64 = @as(f64, @floatFromInt(device.config.screen_width));
 
-    const hints = getFooterHints(screen, recents_exist);
+    const hints = getFooterHintsForLayout(screen, recents_exist, layout);
     const cy: f64 = footer_y + @as(f64, @floatFromInt(FOOTER_HEIGHT)) / 2.0;
 
     var total_w: f64 = 0.0;
@@ -295,4 +308,30 @@ test "PlayStation footer maps every semantic action to its glyph" {
     const actions = [_]input_map.Action{ .confirm, .back, .secondary, .auxiliary };
     const glyphs = [_]widgets.PlayStationGlyph{ .cross, .circle, .triangle, .square };
     for (actions, glyphs) |action, glyph| try std.testing.expectEqual(glyph, playStationGlyph(action));
+}
+
+test "Save States footer shows only the four face-button actions" {
+    const hints = getFooterHintsForLayout(.save_states, false, .nintendo);
+    const actions = [_]input_map.Action{ .confirm, .back, .secondary, .auxiliary };
+    const descriptions = [_][]const u8{ "Load", "Close", "Save", "Delete" };
+
+    try std.testing.expectEqual(actions.len, hints.len);
+    for (hints, actions, descriptions, 0..) |hint, action, description, index| {
+        try std.testing.expectEqual(action, hint.action);
+        try std.testing.expectEqualStrings(description, hint.description);
+        try std.testing.expectEqual(index == 0, hint.primary);
+    }
+}
+
+test "Save States PlayStation footer follows launcher semantic button actions" {
+    const hints = getFooterHintsForLayout(.save_states, false, .playstation);
+    const actions = [_]input_map.Action{ .confirm, .back, .secondary, .auxiliary };
+    const descriptions = [_][]const u8{ "Load", "Close", "Save", "Delete" };
+
+    try std.testing.expectEqual(actions.len, hints.len);
+    for (hints, actions, descriptions, 0..) |hint, action, description, index| {
+        try std.testing.expectEqual(action, hint.action);
+        try std.testing.expectEqualStrings(description, hint.description);
+        try std.testing.expectEqual(index == 0, hint.primary);
+    }
 }
