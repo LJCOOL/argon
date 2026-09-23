@@ -20,8 +20,6 @@ pub const System = struct {
     requires_bios: bool,
     /// Reports whether L2 can control touch input for the system.
     touch_controls: bool = false,
-    base_w: u32 = 0,
-    base_h: u32 = 0,
 };
 
 /// Scans directories into sorted entries.
@@ -170,8 +168,6 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
         .core_options = core_options,
         .requires_bios = parsed.requires_bios,
         .touch_controls = parsed.touch_controls,
-        .base_w = parsed.base_w,
-        .base_h = parsed.base_h,
     };
 }
 

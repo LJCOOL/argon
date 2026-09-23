@@ -27,10 +27,6 @@ pub const ParseResult = struct {
     aspect_ratio: ?[]u8 = null,
     /// Stores the optional scaling-mode setting.
     scale_mode: ?[]u8 = null,
-    /// Stores the base width in pixels.
-    base_w: u32 = 0,
-    /// Stores the base height in pixels.
-    base_h: u32 = 0,
     /// Stores overlays used in fit mode.
     overlays_fit: [][]u8 = &.{},
     /// Stores overlays used in integer mode.
@@ -140,12 +136,6 @@ pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
                 result.requires_bios = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
             } else if (std.mem.eql(u8, key, "touch_controls")) {
                 result.touch_controls = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
-            } else if (std.mem.eql(u8, key, "base_w")) {
-                const trimmed = stripQuotes(val_raw);
-                result.base_w = std.fmt.parseInt(u32, trimmed, 10) catch 0;
-            } else if (std.mem.eql(u8, key, "base_h")) {
-                const trimmed = stripQuotes(val_raw);
-                result.base_h = std.fmt.parseInt(u32, trimmed, 10) catch 0;
             }
         }
     }
@@ -843,8 +833,6 @@ test "parse empty content returns defaults" {
     try std.testing.expectEqual(@as(usize, 0), result.core_options.len);
     try std.testing.expectEqual(false, result.requires_bios);
     try std.testing.expectEqual(false, result.touch_controls);
-    try std.testing.expectEqual(@as(u32, 0), result.base_w);
-    try std.testing.expectEqual(@as(u32, 0), result.base_h);
 }
 
 test "parse requires_bios true" {
@@ -883,19 +871,6 @@ test "parse touch_controls true" {
     try std.testing.expectEqual(true, result.touch_controls);
 }
 
-test "parse base_w and base_h" {
-    const allocator = std.testing.allocator;
-    const content =
-        \\base_w = "640"
-        \\base_h = "480"
-    ;
-    const result = try parse(allocator, content);
-    defer freeParseResult(allocator, result);
-
-    try std.testing.expectEqual(@as(u32, 640), result.base_w);
-    try std.testing.expectEqual(@as(u32, 480), result.base_h);
-}
-
 test "parse malformed line without equals" {
     const allocator = std.testing.allocator;
     const content =
@@ -921,8 +896,6 @@ test "parse realistic full system.toml" {
         \\aspect_ratio = "4:3"
         \\scale_mode = "fit"
         \\requires_bios = false
-        \\base_w = "512"
-        \\base_h = "448"
         \\[overlays]
         \\fit = ["bezels/fit_snes.png"]
         \\integer = ["bezels/int_snes.png"]
@@ -945,8 +918,6 @@ test "parse realistic full system.toml" {
     try std.testing.expect(result.scale_mode != null);
     try std.testing.expectEqualStrings("fit", result.scale_mode.?);
     try std.testing.expectEqual(false, result.requires_bios);
-    try std.testing.expectEqual(@as(u32, 512), result.base_w);
-    try std.testing.expectEqual(@as(u32, 448), result.base_h);
     try std.testing.expectEqual(@as(usize, 1), result.overlays_fit.len);
     try std.testing.expectEqualStrings("bezels/fit_snes.png", result.overlays_fit[0]);
     try std.testing.expectEqual(@as(usize, 1), result.overlays_integer.len);
