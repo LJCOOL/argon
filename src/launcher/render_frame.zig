@@ -58,8 +58,6 @@ pub const Frame = struct {
     art_snap: *const art_mod.ArtCache,
     art_snap_valid: bool,
     fast_mode: bool,
-    /// Allows placeholders during post-scroll artwork loading.
-    art_settle_grace: bool,
     art_identity: art_worker.ArtIdentity,
     art_snapshot_identity: art_worker.ArtIdentity,
     art_plan: ?*art_frame_plan.Plan = null,

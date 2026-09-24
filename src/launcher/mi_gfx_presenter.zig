@@ -617,10 +617,7 @@ pub const Presenter = struct {
         for (job.plan.ops[0..@intCast(job.plan.len)]) |op| {
             const source_buffer = op.source.mma orelse return -1;
             const position = physicalCardPosition(op.logical_rect) orelse return -1;
-            const rotation: mi_gfx_backend.Rotation = switch (op.source_orientation) {
-                .software_rotated => .none,
-                .card_local => .rotate_180,
-            };
+            const rotation: mi_gfx_backend.Rotation = .none;
             fence = 0;
             const card_rc = mi_gfx_backend.submitArgb8888BlendAtFromAddr(
                 source_buffer.padd,

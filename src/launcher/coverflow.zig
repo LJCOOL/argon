@@ -4,7 +4,6 @@ const std = @import("std");
 const z2d = @import("z2d");
 const art_mod = @import("art");
 const art_frame_plan = @import("art_frame_plan");
-const art_placeholder = @import("art_placeholder");
 const atlas = @import("atlas");
 
 const SCREEN_W: u32 = 752;
@@ -85,8 +84,6 @@ const HorizontalPlacement = struct {
     height: f32,
     scale: f32,
 };
-
-const CardSourceOrientation = art_frame_plan.SourceOrientation;
 
 const HorizontalCard = struct {
     rom_index: usize,
@@ -306,7 +303,6 @@ fn drawScaledImage(
     source_w: u32,
     source_h: u32,
     placement: HorizontalPlacement,
-    source_orientation: CardSourceOrientation,
 ) void {
     const expected_byte_len = @as(usize, source_w) * @as(usize, source_h) * 4;
     if (source.len != expected_byte_len) return;
@@ -323,11 +319,6 @@ fn drawScaledImage(
     const min_y: i32 = @intFromFloat(min_y_f);
     const max_x: i32 = @intFromFloat(max_x_f);
     const max_y: i32 = @intFromFloat(max_y_f);
-    const reverse_source = switch (source_orientation) {
-        .software_rotated => true,
-        .card_local => false,
-    };
-
     var logical_y = min_y;
     while (logical_y <= max_y) : (logical_y += 1) {
         const source_y_ratio = (@as(f32, @floatFromInt(logical_y)) + 0.5 - placement.quad[0].y) / placement.height;
@@ -335,7 +326,7 @@ fn drawScaledImage(
 
         var source_y: u32 = @intFromFloat(@floor(source_y_ratio * @as(f32, @floatFromInt(source_h))));
         if (source_y >= source_h) source_y = source_h - 1;
-        if (reverse_source) source_y = source_h - 1 - source_y;
+        source_y = source_h - 1 - source_y;
 
         var logical_x = min_x;
         while (logical_x <= max_x) : (logical_x += 1) {
@@ -344,7 +335,7 @@ fn drawScaledImage(
 
             var source_x: u32 = @intFromFloat(@floor(source_x_ratio * @as(f32, @floatFromInt(source_w))));
             if (source_x >= source_w) source_x = source_w - 1;
-            if (reverse_source) source_x = source_w - 1 - source_x;
+            source_x = source_w - 1 - source_x;
             const src = source_pixels[@as(usize, source_y) * source_w + source_x];
             if (src.a == 0) continue;
 
@@ -365,9 +356,8 @@ fn drawScaledCard(
     dst_sfc: *z2d.Surface,
     source: []const u8,
     placement: HorizontalPlacement,
-    source_orientation: CardSourceOrientation,
 ) void {
-    drawScaledImage(dst_sfc, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, placement, source_orientation);
+    drawScaledImage(dst_sfc, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, placement);
 }
 
 fn logicalCardPixel(
@@ -485,14 +475,10 @@ test "horizontal coverflow draws the second flanking card" {
 
     renderHorizontalCoverflow(
         &surface,
-        std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf)),
-        SCREEN_W,
         roms,
         2.0,
         2,
         &cache,
-        .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
-        false,
         0.0,
         0.0,
     );
@@ -544,7 +530,7 @@ test "scaled card samples source pixels through logical coordinates" {
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
     atlas.setPixelTarget(.software);
-    drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0), .software_rotated);
+    drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
 
     const physical = atlas.sourcePixelPosition(.software, SCREEN_W, SCREEN_H, 376, 262);
     const pixel = destination[@as(usize, @intCast(physical.y)) * SCREEN_W + @as(usize, @intCast(physical.x))];
@@ -572,15 +558,15 @@ test "scaled card reverses software-rotated source for hardware targets" {
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
     atlas.setPixelTarget(.hardware);
-    drawScaledCard(&surface, source[0 .. source.len - 1], horizontalPlacement(0.0, 0.0), .software_rotated);
+    drawScaledCard(&surface, source[0 .. source.len - 1], horizontalPlacement(0.0, 0.0));
     try std.testing.expectEqual(@as(u8, 0), destination[82 * SCREEN_W + 256].b);
 
-    drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0), .software_rotated);
+    drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
     const pixel = destination[82 * SCREEN_W + 256];
     try std.testing.expectEqual(@as(u8, 0xff), pixel.b);
 }
 
-test "scaled cached and placeholder sources preserve asymmetric orientation on both targets" {
+test "scaled cached artwork preserves asymmetric orientation on both targets" {
     const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
     const source = try std.testing.allocator.alloc(u8, source_len);
     defer std.testing.allocator.free(source);
@@ -608,33 +594,24 @@ test "scaled cached and placeholder sources preserve asymmetric orientation on b
 
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
-    for ([_]CardSourceOrientation{ .software_rotated, .card_local }) |source_orientation| {
-        @memset(source_pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-        if (source_orientation == .software_rotated) {
-            source_pixels[0] = logical_corners[3];
-            source_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[2];
-            source_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[1];
-            source_pixels[source_pixels.len - 1] = logical_corners[0];
-        } else {
-            source_pixels[0] = logical_corners[0];
-            source_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[1];
-            source_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[2];
-            source_pixels[source_pixels.len - 1] = logical_corners[3];
-        }
+    @memset(source_pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    source_pixels[0] = logical_corners[3];
+    source_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[2];
+    source_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[1];
+    source_pixels[source_pixels.len - 1] = logical_corners[0];
 
-        for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
-            @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-            atlas.setPixelTarget(target);
-            drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0), source_orientation);
-            for (logical_corners, logical_positions) |expected, position| {
-                const actual = logicalCardPixel(
-                    destination,
-                    target,
-                    position[0],
-                    position[1],
-                );
-                try std.testing.expectEqual(expected, actual);
-            }
+    for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
+        @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+        atlas.setPixelTarget(target);
+        drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
+        for (logical_corners, logical_positions) |expected, position| {
+            const actual = logicalCardPixel(
+                destination,
+                target,
+                position[0],
+                position[1],
+            );
+            try std.testing.expectEqual(expected, actual);
         }
     }
 }
@@ -681,44 +658,120 @@ test "center blit keeps cached artwork orientation on both targets" {
     }
 }
 
-test "scaled card-local placeholder preserves orientation on both targets" {
-    const style = art_placeholder.Style{
-        .background = 0xff112233,
-        .foreground = 0xffffffff,
-        .accent = 0xff445566,
+test "vertical hardware plan remains valid when cover art is missing" {
+    var cache = art_mod.ArtCache.init(std.testing.allocator);
+    defer cache.deinit();
+    const roms = [_]struct { file_path: []const u8 }{
+        .{ .file_path = "/roms/missing.gb" },
     };
-    var card_pixels: [art_mod.CARD_SEL_W * art_mod.CARD_SEL_H]u32 = undefined;
-    art_placeholder.renderCard(&card_pixels, "A", style);
-    const logical_corners = [_]u32{ 0xffe10011, 0xffe20033, 0xffe30055, 0xffe40077 };
-    card_pixels[0] = logical_corners[0];
-    card_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[1];
-    card_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[2];
-    card_pixels[card_pixels.len - 1] = logical_corners[3];
+    cache.installUnavailable(&cache.entries[0], 0, roms[0].file_path, art_mod.ArtStatus.missing);
+    var plan = art_frame_plan.Plan{};
+    defer plan.release();
 
-    const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
-    defer std.testing.allocator.free(destination);
-    @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    const complete = buildVerticalCardPlan(
+        roms[0..],
+        0.0,
+        0,
+        &cache,
+        0.0,
+        &plan,
+    );
+
+    try std.testing.expect(complete);
+    try std.testing.expectEqual(@as(u8, 0), plan.len);
+    try std.testing.expect(plan.valid);
+}
+
+test "vertical hardware plan defers until visible artwork is resolved" {
+    const allocator = std.testing.allocator;
+    var cache = art_mod.ArtCache.init(allocator);
+    defer cache.deinit();
+    const roms = [_]struct { file_path: []const u8 }{
+        .{ .file_path = "/roms/first.gb" },
+        .{ .file_path = "/roms/second.gb" },
+    };
+    const pixels = try allocator.alloc(u8, @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4);
+    @memset(pixels, 0xff);
+    const source = try testArtSource(allocator, pixels, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H);
+    source.mma = .{
+        .padd = 0x1000,
+        .vadd = pixels.ptr,
+        .alloc_bytes = @intCast(pixels.len),
+    };
+    defer source.mma = null;
+    cache.entries[0] = .{
+        .rom_index = 0,
+        .source = source,
+        .width = art_mod.CARD_SEL_W,
+        .height = art_mod.CARD_SEL_H,
+        .loaded = true,
+        .path = std.mem.zeroes([512:0]u8),
+        .path_valid = true,
+    };
+    @memcpy(cache.entries[0].path[0..roms[0].file_path.len], roms[0].file_path);
+    var plan = art_frame_plan.Plan{};
+    defer plan.release();
+
+    const complete = buildVerticalCardPlan(roms[0..], 0.0, 0, &cache, 0.0, &plan);
+
+    try std.testing.expect(!complete);
+
+    plan.release();
+    cache.entries[1] = .{
+        .rom_index = 1,
+        .status = .missing,
+        .loaded = true,
+        .path = std.mem.zeroes([512:0]u8),
+        .path_valid = true,
+    };
+    @memcpy(cache.entries[1].path[0..roms[1].file_path.len], roms[1].file_path);
+    const resolved = buildVerticalCardPlan(roms[0..], 0.0, 0, &cache, 0.0, &plan);
+
+    try std.testing.expect(resolved);
+    try std.testing.expectEqual(@as(u8, 1), plan.len);
+}
+
+test "vertical coverflow draws cached covers beside partially clipped cards" {
+    const allocator = std.testing.allocator;
+    var cache = art_mod.ArtCache.init(allocator);
+    defer cache.deinit();
+    const roms = [_]struct { file_path: []const u8 }{
+        .{ .file_path = "/roms/first.gb" },
+        .{ .file_path = "/roms/second.gb" },
+    };
+    const expected = [_]z2d.pixel.ARGB{
+        .{ .b = 0x11, .g = 0x22, .r = 0x33, .a = 0xff },
+        .{ .b = 0x44, .g = 0x55, .r = 0x66, .a = 0xff },
+    };
+    for (roms, 0..) |rom, index| {
+        const pixels = try allocator.alloc(u8, @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4);
+        @memset(std.mem.bytesAsSlice(z2d.pixel.ARGB, pixels), expected[index]);
+        cache.entries[index] = .{
+            .rom_index = index,
+            .source = try testArtSource(allocator, pixels, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H),
+            .width = art_mod.CARD_SEL_W,
+            .height = art_mod.CARD_SEL_H,
+            .loaded = true,
+            .path = std.mem.zeroes([512:0]u8),
+            .path_valid = true,
+        };
+        @memcpy(cache.entries[index].path[0..rom.file_path.len], rom.file_path);
+    }
+
+    const destination = try allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
+    defer allocator.free(destination);
     var surface: z2d.Surface = .{ .image_surface_argb = .{
         .buf = destination,
         .width = SCREEN_W,
         .height = SCREEN_H,
     } };
-
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
-    const logical_positions = [_][2]i32{
-        .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y) },
-        .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y) },
-        .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
-        .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
-    };
     for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
         @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
         atlas.setPixelTarget(target);
-        drawScaledCard(&surface, std.mem.sliceAsBytes(card_pixels[0..]), horizontalPlacement(0.0, 0.0), .card_local);
-        for (logical_corners, logical_positions) |expected, position| {
-            try std.testing.expectEqual(expected, @as(u32, @bitCast(logicalCardPixel(destination, target, position[0], position[1]))));
-        }
+        renderVerticalCoverPanel(&surface, roms[0..], 0.0, 0, &cache, 0.0);
+        try std.testing.expectEqual(expected[0], logicalCardPixel(destination, target, 500, 150));
     }
 }
 
@@ -777,8 +830,6 @@ fn renderHorizontalCard(
     relative: f32,
     placement: HorizontalPlacement,
     art_cache: ?*const art_mod.ArtCache,
-    placeholder_style: art_placeholder.Style,
-    allow_placeholders: bool,
 ) void {
     const expected_byte_len = @as(usize, art_mod.CARD_SEL_W) * @as(usize, art_mod.CARD_SEL_H) * 4;
 
@@ -796,39 +847,26 @@ fn renderHorizontalCard(
                         @intFromFloat(placement.quad[0].y),
                     );
                 } else {
-                    drawScaledCard(sfc, art_pixels, placement, .software_rotated);
+                    drawScaledCard(sfc, art_pixels, placement);
                 }
                 return;
             }
         }
     }
 
-    var confirmed_missing = false;
-    if (art_cache) |cache| confirmed_missing = cache.hasEntry(rom_index, rom.file_path);
-    if (!allow_placeholders and !confirmed_missing) return;
-
-    var placeholder_pixels: [art_mod.CARD_SEL_W * art_mod.CARD_SEL_H]u32 = undefined;
-    art_placeholder.renderCard(&placeholder_pixels, rom.display_name, placeholder_style);
-    drawScaledCard(sfc, std.mem.sliceAsBytes(placeholder_pixels[0..]), placement, .card_local);
 }
 
 /// Renders a full-width horizontal ROM coverflow with selected artwork, neighbors, and transition offsets.
 pub fn renderHorizontalCoverflow(
     sfc: *z2d.Surface,
-    pixels: []u32,
-    screen_width: u32,
     roms: anytype,
     current_pos: f32,
     selected: usize,
     art_cache: ?*const art_mod.ArtCache,
-    placeholder_style: art_placeholder.Style,
-    allow_placeholders: bool,
     transition_x: f64,
     transition_y: f64,
 ) void {
     if (roms.len == 0) return;
-    _ = pixels;
-    _ = screen_width;
     const horizontal_offset: f32 = @floatCast(transition_x);
     const vertical_offset: f32 = @floatCast(transition_y);
     const frame = horizontalFrame(roms.len, current_pos, selected);
@@ -843,8 +881,6 @@ pub fn renderHorizontalCoverflow(
             card.relative,
             placement,
             art_cache,
-            placeholder_style,
-            allow_placeholders,
         );
     }
 }
@@ -855,8 +891,6 @@ pub fn buildHorizontalCardPlan(
     current_pos: f32,
     selected: usize,
     art_cache: ?*const art_mod.ArtCache,
-    placeholder_style: art_placeholder.Style,
-    allow_placeholders: bool,
     transition_x: f64,
     transition_y: f64,
     plan: *art_frame_plan.Plan,
@@ -866,36 +900,26 @@ pub fn buildHorizontalCardPlan(
     const frame = horizontalFrame(roms.len, current_pos, selected);
     const horizontal_offset: f32 = @floatCast(transition_x);
     const vertical_offset: f32 = @floatCast(transition_y);
-    const palette = art_mod.PlaceholderPalette{
-        .background = placeholder_style.background,
-        .foreground = placeholder_style.foreground,
-        .accent = placeholder_style.accent,
-    };
     for (frame.order) |slot| {
         if (!frame.present[slot]) continue;
         const card = frame.cards[slot];
         const placement = horizontalPlacementWithTransition(card.relative, horizontal_offset, vertical_offset);
-        const info = cache.getCardSourceInfo(card.rom_index, roms[card.rom_index].file_path, allow_placeholders, palette) orelse return false;
+        const source = cache.getSource(card.rom_index, roms[card.rom_index].file_path) orelse continue;
         if (!plan.append(.{
-            .source = info.source,
+            .source = source,
             .logical_rect = horizontalLogicalRect(placement),
-            .source_orientation = if (info.kind == .image) .software_rotated else .card_local,
         })) return false;
     }
     return plan.valid;
 }
 
-/// Renders artwork and optionally fills cache misses with title placeholders.
+/// Renders cached artwork for the vertical cover panel.
 pub fn renderVerticalCoverPanel(
     sfc: *z2d.Surface,
-    pixels: []u32,
-    screen_width: u32,
     roms: anytype,
     current_pos: f32,
     selected: usize,
     art_cache: ?*const art_mod.ArtCache,
-    placeholder_style: art_placeholder.Style,
-    allow_placeholders: bool,
     media_x: f64,
 ) void {
     if (roms.len == 0) return;
@@ -903,15 +927,11 @@ pub fn renderVerticalCoverPanel(
     for (frame.cards[0..@intCast(frame.len)]) |card| {
         renderVerticalCard(
             sfc,
-            pixels,
-            screen_width,
             roms[card.rom_index],
             card.rom_index,
             card.x,
             card.y,
             art_cache,
-            placeholder_style,
-            allow_placeholders,
         );
     }
 }
@@ -922,25 +942,21 @@ pub fn buildVerticalCardPlan(
     current_pos: f32,
     selected: usize,
     art_cache: ?*const art_mod.ArtCache,
-    placeholder_style: art_placeholder.Style,
-    allow_placeholders: bool,
     media_x: f64,
     plan: *art_frame_plan.Plan,
 ) bool {
     if (roms.len == 0) return false;
     const cache = art_cache orelse return false;
     const frame = verticalFrame(roms.len, current_pos, selected, media_x);
-    const palette = art_mod.PlaceholderPalette{
-        .background = placeholder_style.background,
-        .foreground = placeholder_style.foreground,
-        .accent = placeholder_style.accent,
-    };
     for (frame.cards[0..@intCast(frame.len)]) |card| {
-        const info = cache.getCardSourceInfo(card.rom_index, roms[card.rom_index].file_path, allow_placeholders, palette) orelse return false;
+        const file_path = roms[card.rom_index].file_path;
+        const source = cache.getSource(card.rom_index, file_path) orelse {
+            if (!cache.isResolved(card.rom_index, file_path)) return false;
+            continue;
+        };
         if (!plan.append(.{
-            .source = info.source,
+            .source = source,
             .logical_rect = .{ .x = card.x, .y = card.y, .width = VERT_CARD_W, .height = VERT_CARD_H },
-            .source_orientation = if (info.kind == .image) .software_rotated else .card_local,
         })) return false;
     }
     return plan.valid;
@@ -948,28 +964,15 @@ pub fn buildVerticalCardPlan(
 
 fn renderVerticalCard(
     sfc: *z2d.Surface,
-    pixels: []u32,
-    screen_width: u32,
     rom: anytype,
     rom_index: usize,
     dest_x: i32,
     dest_y: i32,
     art_cache: ?*const art_mod.ArtCache,
-    placeholder_style: art_placeholder.Style,
-    allow_placeholder: bool,
 ) void {
     if (art_cache) |cache| {
         if (cache.getPixels(rom_index, rom.file_path)) |art_pixels| {
             blitCard(sfc, art_pixels, VERT_CARD_W, VERT_CARD_H, true, dest_x, dest_y);
-            return;
         }
-        if (cache.hasEntry(rom_index, rom.file_path)) {
-            art_placeholder.render(pixels, screen_width, SCREEN_H, rom.display_name, dest_x, dest_y, placeholder_style);
-            return;
-        }
-    }
-
-    if (allow_placeholder) {
-        art_placeholder.render(pixels, screen_width, SCREEN_H, rom.display_name, dest_x, dest_y, placeholder_style);
     }
 }

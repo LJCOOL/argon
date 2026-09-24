@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const art_mod = @import("art");
-const art_placeholder = @import("art_placeholder");
 const log = @import("log");
 
 /// Sets worker restart attempts after interruption.
@@ -15,8 +14,6 @@ pub const RESUME_RETRY_DURATION: std.Io.Duration = std.Io.Duration.fromMilliseco
 pub const ArtSlotReq = struct {
     rom_index: usize,
     path: [512:0]u8,
-    display_name: [256:0]u8,
-    palette: art_mod.PlaceholderPalette,
     valid: bool,
 };
 
@@ -333,25 +330,25 @@ pub const ArtWorker = struct {
                 hit_slots[next_free] = hit_slot;
             } else if (found_slot) |hit_slot| {
                 const existing = &front.entries[hit_slot];
-                if (existing.source_kind == .placeholder and existing.placeholder_state == .confirmed_missing) {
-                    self.installPlaceholder(back, &back.entries[next_free], req, .confirmed_missing);
+                if (existing.status == .missing) {
+                    self.installUnavailable(back, &back.entries[next_free], req, .missing);
                 } else if (!loading_enabled) {
-                    self.installPlaceholder(back, &back.entries[next_free], req, .decode_deferred);
+                    self.installUnavailable(back, &back.entries[next_free], req, .deferred);
                 } else {
                     back.loadArt(&back.entries[next_free], req.rom_index, reqPath(req));
                     if (back.entries[next_free].source == null) {
-                        self.installPlaceholder(back, &back.entries[next_free], req, .confirmed_missing);
+                        self.installUnavailable(back, &back.entries[next_free], req, .missing);
                     }
                 }
                 self.win_paths[back_idx][next_free] = req.path;
                 self.win_path_valid[back_idx][next_free] = true;
             } else {
                 if (!loading_enabled) {
-                    self.installPlaceholder(back, &back.entries[next_free], req, .decode_deferred);
+                    self.installUnavailable(back, &back.entries[next_free], req, .deferred);
                 } else {
                     back.loadArt(&back.entries[next_free], req.rom_index, reqPath(req));
                     if (back.entries[next_free].source == null) {
-                        self.installPlaceholder(back, &back.entries[next_free], req, .confirmed_missing);
+                        self.installUnavailable(back, &back.entries[next_free], req, .missing);
                     }
                 }
                 self.win_paths[back_idx][next_free] = req.path;
@@ -396,28 +393,19 @@ pub const ArtWorker = struct {
         self.win_path_valid[idx] = std.mem.zeroes([art_mod.CACHE_SIZE]bool);
     }
 
-    fn installPlaceholder(
+    fn installUnavailable(
         self: *ArtWorker,
         cache: *art_mod.ArtCache,
         entry: *art_mod.ArtEntry,
         req: *const ArtSlotReq,
-        state: art_mod.PlaceholderState,
+        status: art_mod.ArtStatus,
     ) void {
         _ = self;
-        var pixels: [art_mod.CARD_SEL_W * art_mod.CARD_SEL_H]u32 = undefined;
-        art_placeholder.renderCard(&pixels, std.mem.sliceTo(&req.display_name, 0), .{
-            .background = req.palette.background,
-            .foreground = req.palette.foreground,
-            .accent = req.palette.accent,
-        });
-        cache.installPlaceholder(
+        cache.installUnavailable(
             entry,
             req.rom_index,
             reqPath(req),
-            std.mem.sliceTo(&req.display_name, 0),
-            std.mem.sliceAsBytes(pixels[0..]),
-            req.palette,
-            state,
+            status,
         );
     }
 
@@ -437,12 +425,9 @@ pub const ArtWorker = struct {
     fn findReusableSlot(self: *ArtWorker, win_idx: u8, req: *const ArtSlotReq) ?usize {
         const path_slot = self.findSlotByPath(win_idx, reqPath(req)) orelse return null;
         const entry = &self.windowPtr(win_idx).entries[path_slot];
-        if (entry.source_kind == .image) return if (entry.source != null) path_slot else null;
-        const palette_matches = if (entry.placeholder_palette) |palette| palette.eql(req.palette) else false;
-        const name_matches = std.mem.eql(u8, std.mem.sliceTo(&entry.placeholder_name, 0), std.mem.sliceTo(&req.display_name, 0));
-        if (!palette_matches or !name_matches or entry.source == null) return null;
-        if (entry.placeholder_state == .confirmed_missing) return path_slot;
-        if (entry.placeholder_state == .decode_deferred and !self.art_loading_enabled.load(.acquire)) return path_slot;
+        if (entry.source != null) return path_slot;
+        if (entry.status == .missing) return path_slot;
+        if (entry.status == .deferred and !self.art_loading_enabled.load(.acquire)) return path_slot;
         return null;
     }
 
@@ -1185,4 +1170,26 @@ test "art worker: disabled loading publishes cache-only identity updates" {
 
     try testing.expectEqual(decodes, totalDecodes(&worker));
     try testing.expectEqual(@as(u64, 4), worker.frontArtIdentity().request_id);
+}
+
+test "art worker records missing artwork without creating a cover source" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{"Missing.gb"};
+    try writeArtFixture(&tmp, &names, &.{0});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |path| std.testing.allocator.free(path);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+
+    worker.post(makeWindowRequest(1, fixture.roms));
+    processPosted(&worker);
+
+    const entry = worker.frontWindow().entries[0];
+    try testing.expectEqual(art_mod.ArtStatus.missing, entry.status);
+    try testing.expect(entry.source == null);
 }

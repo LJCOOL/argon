@@ -16,8 +16,6 @@ pub const FrameData = struct {
     art_snap: *const art_mod.ArtCache,
     /// Whether the artwork snapshot remained stable during capture.
     art_snap_valid: bool,
-    /// Allows placeholders while artwork settles after rapid navigation.
-    art_settle_grace: bool,
     art_identity: art_worker_mod.ArtIdentity,
     /// Identity published with the artwork snapshot.
     art_snapshot_identity: art_worker_mod.ArtIdentity,
@@ -31,8 +29,6 @@ pub const ArtSchedule = struct {
     /// Monotonically identifies posted artwork requests with wrapping arithmetic.
     next_request_id: u64 = 0,
     current_art_identity: art_worker_mod.ArtIdentity = .{},
-    art_settle_grace: bool = false,
-    last_palette: ?art_mod.PlaceholderPalette = null,
 
     /// Prepares the current screen's artwork requests.
     pub fn prepare(self: *ArtSchedule, ctx: *input_dispatch.Ctx, fast: fast_scroll.State, worker: *art_worker_mod.ArtWorker, art_frame: art_worker_mod.ArtSnapshot) void {
@@ -42,16 +38,9 @@ pub const ArtSchedule = struct {
                 if (state.roms.len > 0) {
                     const roms_ptr: usize = @intFromPtr(state.roms.ptr);
                     const cached = artWindowHasPixels(art_frame.cache, state.roms, state.selected);
-                    const palette = art_mod.PlaceholderPalette{
-                        .background = ctx.theme.background,
-                        .foreground = ctx.theme.foreground,
-                        .accent = ctx.theme.accent,
-                    };
-                    const palette_changed = if (self.last_palette) |previous| !previous.eql(palette) else true;
-                    const palette_request = palette_changed and fast.allowsArtLoad(cached);
                     const selection_changed = roms_ptr != self.art_refresh.last_roms_ptr or state.selected != self.art_refresh.last_selected;
-                    const fast_placeholder_request = fast.active and selection_changed;
-                    if (palette_request or fast_placeholder_request or fast_scroll.shouldRequestArt(
+                    const fast_selection_request = fast.active and selection_changed;
+                    if (fast_selection_request or fast_scroll.shouldRequestArt(
                         fast,
                         cached,
                         roms_ptr,
@@ -61,19 +50,15 @@ pub const ArtSchedule = struct {
                     )) {
                         self.art_refresh.last_roms_ptr = roms_ptr;
                         self.art_refresh.last_selected = state.selected;
-                        self.last_palette = palette;
                         self.next_request_id +%= 1;
                         var neighborhood_hash: u64 = 14695981039346656037;
                         const start: usize = if (state.selected >= art_mod.CACHE_RADIUS) state.selected - art_mod.CACHE_RADIUS else 0;
                         const end: usize = @min(state.selected + art_mod.CACHE_RADIUS + 1, state.roms.len);
                         var hash_idx = start;
                         while (hash_idx < end) : (hash_idx += 1) {
-                            neighborhood_hash = neighborhood_hash *% 1099511628211 ^ identityHash(&.{ state.roms[hash_idx].file_path, state.roms[hash_idx].display_name });
+                            neighborhood_hash = neighborhood_hash *% 1099511628211 ^ identityHash(&.{state.roms[hash_idx].file_path});
                             neighborhood_hash +%= hash_idx;
                         }
-                        neighborhood_hash = neighborhood_hash *% 1099511628211 ^ palette.background;
-                        neighborhood_hash = neighborhood_hash *% 1099511628211 ^ palette.foreground;
-                        neighborhood_hash = neighborhood_hash *% 1099511628211 ^ palette.accent;
                         self.current_art_identity = .{
                             .request_id = self.next_request_id,
                             .caller_id = roms_ptr,
@@ -94,12 +79,7 @@ pub const ArtSchedule = struct {
                             const n = @min(fp.len, 511);
                             @memcpy(req.art.entries[slot].path[0..n], fp[0..n]);
                             req.art.entries[slot].path[n] = 0;
-                            const display_name = state.roms[idx].display_name;
-                            const name_len = @min(display_name.len, 255);
-                            @memcpy(req.art.entries[slot].display_name[0..name_len], display_name[0..name_len]);
-                            req.art.entries[slot].display_name[name_len] = 0;
                             req.art.entries[slot].rom_index = idx;
-                            req.art.entries[slot].palette = palette;
                             req.art.entries[slot].valid = true;
                             slot += 1;
                         }
@@ -116,21 +96,16 @@ pub const ArtSchedule = struct {
         if (self.art_refresh.pending and art_snapshot_identity.eql(self.current_art_identity)) {
             self.art_refresh.pending = false;
         }
-        if (self.art_settle_grace and art_snapshot_identity.eql(self.current_art_identity)) {
-            self.art_settle_grace = false;
-        }
     }
 
     /// Clears artwork deduplication after rapid navigation settles.
     pub fn resetAfterFastScroll(self: *ArtSchedule) void {
-        self.art_settle_grace = true;
         self.art_refresh.reset();
     }
 
     /// Clears policies that do not apply to the active screen.
     pub fn resetForScreen(self: *ArtSchedule, active: screen_mod.Screen) void {
         if (active != .rom_browse) {
-            self.art_settle_grace = false;
             self.art_refresh.reset();
         }
     }
@@ -150,7 +125,6 @@ pub const ArtSchedule = struct {
         return .{
             .art_snap = art_frame.cache,
             .art_snap_valid = true,
-            .art_settle_grace = self.art_settle_grace,
             .art_identity = self.current_art_identity,
             .art_snapshot_identity = art_frame.identity,
         };

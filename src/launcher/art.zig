@@ -22,19 +22,7 @@ pub const CACHE_RADIUS: usize = 3;
 /// Sets artwork cache window size.
 pub const CACHE_SIZE: usize = CACHE_RADIUS * 2 + 1;
 
-/// Identifies the theme colors used to render a placeholder.
-pub const PlaceholderPalette = struct {
-    background: u32,
-    foreground: u32,
-    accent: u32,
-
-    pub fn eql(self: PlaceholderPalette, other: PlaceholderPalette) bool {
-        return self.background == other.background and self.foreground == other.foreground and self.accent == other.accent;
-    }
-};
-
-pub const SourceKind = enum { image, placeholder };
-pub const PlaceholderState = enum { none, decode_deferred, confirmed_missing };
+pub const ArtStatus = enum { none, deferred, missing };
 
 /// Owns CPU-readable artwork and its optional physically contiguous backing.
 pub const ArtSource = struct {
@@ -107,20 +95,12 @@ pub const ArtSource = struct {
 pub const ArtEntry = struct {
     rom_index: usize = 0,
     source: ?*ArtSource = null,
-    source_kind: SourceKind = .image,
-    placeholder_state: PlaceholderState = .none,
-    placeholder_palette: ?PlaceholderPalette = null,
-    placeholder_name: [256:0]u8 = std.mem.zeroes([256:0]u8),
+    status: ArtStatus = .none,
     width: u32 = 0,
     height: u32 = 0,
     loaded: bool = false,
     path: [512:0]u8 = std.mem.zeroes([512:0]u8),
     path_valid: bool = false,
-};
-
-pub const ArtCardSource = struct {
-    source: *ArtSource,
-    kind: SourceKind,
 };
 
 /// Caches decoded artwork for nearby ROMs.
@@ -148,76 +128,38 @@ pub const ArtCache = struct {
 
     pub fn getPixels(self: *const ArtCache, rom_index: usize, file_path: []const u8) ?[]const u8 {
         const entry = self.findEntry(rom_index, file_path) orelse return null;
-        if (entry.source_kind != .image) return null;
         const source = entry.source orelse return null;
         return source.pixels;
     }
 
-    pub fn getCardSource(
-        self: *const ArtCache,
-        rom_index: usize,
-        file_path: []const u8,
-        allow_placeholder: bool,
-        palette: PlaceholderPalette,
-    ) ?*ArtSource {
-        const card = self.getCardSourceInfo(rom_index, file_path, allow_placeholder, palette) orelse return null;
-        return card.source;
-    }
-
-    pub fn getCardSourceInfo(
-        self: *const ArtCache,
-        rom_index: usize,
-        file_path: []const u8,
-        allow_placeholder: bool,
-        palette: PlaceholderPalette,
-    ) ?ArtCardSource {
+    pub fn getSource(self: *const ArtCache, rom_index: usize, file_path: []const u8) ?*ArtSource {
         const entry = self.findEntry(rom_index, file_path) orelse return null;
-        const source = entry.source orelse return null;
-        if (entry.source_kind == .image) return .{ .source = source, .kind = .image };
-        if (entry.placeholder_palette == null or !entry.placeholder_palette.?.eql(palette)) return null;
-        if (allow_placeholder or entry.placeholder_state == .confirmed_missing) return .{ .source = source, .kind = .placeholder };
-        return null;
+        return entry.source;
     }
 
-    pub fn hasEntry(self: *const ArtCache, rom_index: usize, file_path: []const u8) bool {
+    /// Reports whether the cache resolved this ROM to art or a confirmed miss.
+    pub fn isResolved(self: *const ArtCache, rom_index: usize, file_path: []const u8) bool {
         const entry = self.findEntry(rom_index, file_path) orelse return false;
-        return entry.placeholder_state != .decode_deferred;
+        return entry.source != null or entry.status == .missing;
     }
 
     pub fn getDimensions(self: *const ArtCache, rom_index: usize) struct { w: u32, h: u32 } {
         for (&self.entries) |*entry| {
-            if (entry.loaded and entry.rom_index == rom_index) return .{ .w = entry.width, .h = entry.height };
+            if (entry.source != null and entry.rom_index == rom_index) return .{ .w = entry.width, .h = entry.height };
         }
         return .{ .w = 0, .h = 0 };
     }
 
-    pub fn installPlaceholder(
+    pub fn installUnavailable(
         self: *ArtCache,
         slot: *ArtEntry,
         rom_index: usize,
         file_path: []const u8,
-        display_name: []const u8,
-        pixels: []const u8,
-        palette: PlaceholderPalette,
-        state: PlaceholderState,
+        status: ArtStatus,
     ) void {
+        _ = self;
         slot.* = makeEntry(rom_index, file_path);
-        slot.source_kind = .placeholder;
-        slot.placeholder_state = state;
-        slot.placeholder_palette = palette;
-        const name_len = @min(display_name.len, 255);
-        @memcpy(slot.placeholder_name[0..name_len], display_name[0..name_len]);
-        slot.placeholder_name[name_len] = 0;
-        const owned_pixels = self.allocator.dupe(u8, pixels) catch {
-            return;
-        };
-        const source = self.createSource(owned_pixels, CARD_SEL_W, CARD_SEL_H) orelse {
-            return;
-        };
-        slot.source = source;
-        slot.width = CARD_SEL_W;
-        slot.height = CARD_SEL_H;
-        slot.loaded = true;
+        slot.status = status;
     }
 
     pub fn cloneEntry(self: *ArtCache, slot: *ArtEntry, source: *const ArtEntry) void {
@@ -257,7 +199,6 @@ pub const ArtCache = struct {
         c.stbi_image_free(data);
         const source = self.createSource(scaled, CARD_SEL_W, CARD_SEL_H) orelse return;
         slot.source = source;
-        slot.source_kind = .image;
         slot.width = CARD_SEL_W;
         slot.height = CARD_SEL_H;
         slot.loaded = true;

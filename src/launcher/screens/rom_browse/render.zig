@@ -4,7 +4,6 @@ const std = @import("std");
 const z2d = @import("z2d");
 const art_mod = @import("art");
 const art_frame_plan = @import("art_frame_plan");
-const art_placeholder = @import("art_placeholder");
 const device = @import("device");
 const screen_mod = @import("screen");
 const browse = @import("browse");
@@ -316,7 +315,7 @@ test "rom browser list transition shifts selected row left in visual space" {
     try render(&ctx, &ctx.screen.rom_browse);
 }
 
-test "rom browser renders title placeholders after missing artwork is confirmed" {
+test "rom browser leaves the cover area blank when artwork is unavailable" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -324,8 +323,8 @@ test "rom browser renders title placeholders after missing artwork is confirmed"
     defer zctx.deinit();
 
     var roms = [_]browse.RomEntry{.{
-        .display_name = @constCast("Placeholder Game"),
-        .file_path = @constCast("/roms/placeholder.gb"),
+        .display_name = @constCast("Missing Art Game"),
+        .file_path = @constCast("/roms/missing-art.gb"),
         .system = undefined,
         .is_bundle = false,
     }};
@@ -370,7 +369,6 @@ test "rom browser renders title placeholders after missing artwork is confirmed"
     frame_mod.frame.line_height = 50;
     frame_mod.frame.art_snap = &cache;
     frame_mod.frame.fast_mode = false;
-    frame_mod.frame.art_settle_grace = false;
     frame_mod.frame.art_snap_valid = true;
     frame_mod.frame.art_identity = .{ .request_id = 1, .caller_id = 2, .selected = 0, .neighborhood_id = 3 };
     frame_mod.frame.art_snapshot_identity = frame_mod.frame.art_identity;
@@ -388,8 +386,8 @@ test "rom browser renders title placeholders after missing artwork is confirmed"
         if (x >= 50 and x < 250 and y >= 180 and y < 380 and pixel.r > 0x80 and pixel.g > 0x80 and pixel.b > 0x80) title_pixels += 1;
     }
 
-    try std.testing.expect(border_pixels > 0);
-    try std.testing.expect(title_pixels > 0);
+    try std.testing.expectEqual(@as(usize, 0), border_pixels);
+    try std.testing.expectEqual(@as(usize, 0), title_pixels);
 }
 
 fn logicalPixel(surface: *const z2d.Surface, x: usize, y: usize) z2d.pixel.ARGB {
@@ -503,6 +501,21 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
 
     var cache = art_mod.ArtCache.init(allocator);
     defer cache.deinit();
+    const art_byte_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
+    for (roms, 0..) |rom, index| {
+        const pixels = try allocator.alloc(u8, art_byte_len);
+        @memset(std.mem.bytesAsSlice(z2d.pixel.ARGB, pixels), ui.argbFromU32(ctx.theme.accent));
+        cache.entries[index] = .{
+            .rom_index = index,
+            .source = try testArtSource(allocator, pixels, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H),
+            .width = art_mod.CARD_SEL_W,
+            .height = art_mod.CARD_SEL_H,
+            .loaded = true,
+            .path = std.mem.zeroes([512:0]u8),
+            .path_valid = true,
+        };
+        @memcpy(cache.entries[index].path[0..rom.file_path.len], rom.file_path);
+    }
 
     frame_mod.frame = undefined;
     frame_mod.frame.art_plan = null;
@@ -516,7 +529,6 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     frame_mod.frame.art_snap = &cache;
     frame_mod.frame.art_snap_valid = true;
     frame_mod.frame.fast_mode = false;
-    frame_mod.frame.art_settle_grace = false;
     frame_mod.frame.art_identity = .{ .request_id = 1, .caller_id = 2, .selected = 1, .neighborhood_id = 3 };
     frame_mod.frame.art_snapshot_identity = frame_mod.frame.art_identity;
 
@@ -549,7 +561,7 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     try std.testing.expectEqual(@as(usize, 0), list_row_pixels);
 }
 
-test "rom browser horizontal coverflow keeps confirmed placeholders with a stale snapshot" {
+test "rom browser horizontal coverflow leaves missing art blank with a stale snapshot" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -603,7 +615,6 @@ test "rom browser horizontal coverflow keeps confirmed placeholders with a stale
     frame_mod.frame.art_snap = &cache;
     frame_mod.frame.art_snap_valid = true;
     frame_mod.frame.fast_mode = false;
-    frame_mod.frame.art_settle_grace = false;
     frame_mod.frame.art_identity = .{ .request_id = 2, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
     frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 3 };
 
@@ -624,6 +635,7 @@ test "rom browser horizontal coverflow keeps confirmed placeholders with a stale
     const path = roms[0].file_path;
     cache.entries[0] = .{
         .rom_index = 0,
+        .status = .missing,
         .width = 0,
         .height = 0,
         .loaded = true,
@@ -640,7 +652,7 @@ test "rom browser horizontal coverflow keeps confirmed placeholders with a stale
             if (std.meta.eql(logicalPixel(&surface, x, y), ui.argbFromU32(ctx.theme.accent))) border_pixels += 1;
         }
     }
-    try std.testing.expect(border_pixels > 0);
+    try std.testing.expectEqual(@as(usize, 0), border_pixels);
 }
 
 test "rom browser horizontal coverflow moves cards and title without a position counter" {
@@ -685,6 +697,18 @@ test "rom browser horizontal coverflow moves cards and title without a position 
 
     var cache = art_mod.ArtCache.init(allocator);
     defer cache.deinit();
+    const pixels = try allocator.alloc(u8, art_mod.CARD_SEL_W * art_mod.CARD_SEL_H * 4);
+    @memset(std.mem.bytesAsSlice(z2d.pixel.ARGB, pixels), ui.argbFromU32(ctx.theme.accent));
+    cache.entries[0] = .{
+        .rom_index = 0,
+        .source = try testArtSource(allocator, pixels, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H),
+        .width = art_mod.CARD_SEL_W,
+        .height = art_mod.CARD_SEL_H,
+        .loaded = true,
+        .path = std.mem.zeroes([512:0]u8),
+        .path_valid = true,
+    };
+    @memcpy(cache.entries[0].path[0..roms[0].file_path.len], roms[0].file_path);
     frame_mod.frame = undefined;
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
@@ -696,7 +720,6 @@ test "rom browser horizontal coverflow moves cards and title without a position 
     frame_mod.frame.art_snap = &cache;
     frame_mod.frame.art_snap_valid = true;
     frame_mod.frame.fast_mode = false;
-    frame_mod.frame.art_settle_grace = false;
     frame_mod.frame.art_identity = .{ .request_id = 1, .caller_id = 2, .selected = 0, .neighborhood_id = 3 };
     frame_mod.frame.art_snapshot_identity = frame_mod.frame.art_identity;
 
@@ -736,7 +759,7 @@ test "rom browser horizontal coverflow moves cards and title without a position 
     try std.testing.expectEqual(@as(usize, 0), position_band_pixels[1]);
 }
 
-test "rom browser suppresses placeholders until artwork snapshot is current" {
+test "rom browser leaves missing art blank regardless of snapshot identity" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -791,7 +814,6 @@ test "rom browser suppresses placeholders until artwork snapshot is current" {
     frame_mod.frame.art_snap = &cache;
     frame_mod.frame.art_snap_valid = true;
     frame_mod.frame.fast_mode = false;
-    frame_mod.frame.art_settle_grace = false;
     frame_mod.frame.art_identity = .{ .request_id = 2, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
     frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 3 };
 
@@ -824,7 +846,7 @@ test "rom browser suppresses placeholders until artwork snapshot is current" {
     try std.testing.expectEqual(@as(usize, 0), border_pixels);
 }
 
-test "rom browser keeps known placeholders visible while selecting adjacent ROM" {
+test "rom browser leaves known missing artwork blank while selecting adjacent ROM" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -832,8 +854,8 @@ test "rom browser keeps known placeholders visible while selecting adjacent ROM"
     defer zctx.deinit();
 
     var roms = [_]browse.RomEntry{
-        .{ .display_name = @constCast("First Placeholder"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
-        .{ .display_name = @constCast("Second Placeholder"), .file_path = @constCast("/roms/second.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("First Missing Art"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Second Missing Art"), .file_path = @constCast("/roms/second.gb"), .system = undefined, .is_bundle = false },
     };
     var ctx = Ctx.init(.{
         .allocator = allocator,
@@ -870,6 +892,7 @@ test "rom browser keeps known placeholders visible while selecting adjacent ROM"
         const entry = &cache.entries[i];
         entry.* = .{
             .rom_index = i,
+            .status = .missing,
             .width = 0,
             .height = 0,
             .loaded = true,
@@ -891,7 +914,6 @@ test "rom browser keeps known placeholders visible while selecting adjacent ROM"
     frame_mod.frame.art_snap = &cache;
     frame_mod.frame.art_snap_valid = true;
     frame_mod.frame.fast_mode = false;
-    frame_mod.frame.art_settle_grace = false;
     frame_mod.frame.art_identity = .{ .request_id = 2, .caller_id = 9, .selected = 1, .neighborhood_id = 4 };
     frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 3 };
 
@@ -906,10 +928,10 @@ test "rom browser keeps known placeholders visible while selecting adjacent ROM"
         if (pixel.r == 0x44 and pixel.g == 0x77 and pixel.b == 0xaa) border_pixels += 1;
     }
 
-    try std.testing.expect(border_pixels > 0);
+    try std.testing.expectEqual(@as(usize, 0), border_pixels);
 }
 
-test "rom browser keeps placeholders visible while fast-scroll artwork settles" {
+test "rom browser leaves missing art blank during fast scrolling and after release" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -967,7 +989,6 @@ test "rom browser keeps placeholders visible while fast-scroll artwork settles" 
     frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 3 };
 
     frame_mod.frame.fast_mode = true;
-    frame_mod.frame.art_settle_grace = false;
     @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
     try render(&ctx, &ctx.screen.rom_browse);
 
@@ -980,7 +1001,6 @@ test "rom browser keeps placeholders visible while fast-scroll artwork settles" 
     }
 
     frame_mod.frame.fast_mode = false;
-    frame_mod.frame.art_settle_grace = true;
     @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
     try render(&ctx, &ctx.screen.rom_browse);
 
@@ -992,8 +1012,8 @@ test "rom browser keeps placeholders visible while fast-scroll artwork settles" 
         if (pixel.r == 0x44 and pixel.g == 0x77 and pixel.b == 0xaa) settled_border_pixels += 1;
     }
 
-    try std.testing.expect(fast_border_pixels > 0);
-    try std.testing.expect(settled_border_pixels > 0);
+    try std.testing.expectEqual(@as(usize, 0), fast_border_pixels);
+    try std.testing.expectEqual(@as(usize, 0), settled_border_pixels);
 }
 
 test "rom browser fast mode preserves the global screenshot background" {
@@ -1051,7 +1071,6 @@ test "rom browser fast mode preserves the global screenshot background" {
     frame_mod.frame.screen_width = 752;
     frame_mod.frame.line_height = 50;
     frame_mod.frame.fast_mode = true;
-    frame_mod.frame.art_settle_grace = false;
     frame_mod.frame.art_snap_valid = false;
 
     @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
@@ -1128,7 +1147,6 @@ test "rom browser keeps cards visible with a lagging artwork snapshot" {
     frame_mod.frame.line_height = 50;
     frame_mod.frame.art_snap = &cache;
     frame_mod.frame.art_snap_valid = true;
-    frame_mod.frame.art_settle_grace = false;
     frame_mod.frame.art_identity = .{ .request_id = 2, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
     frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
 
@@ -1224,7 +1242,6 @@ test "rom browser freezes coverflow during fast mode and animates otherwise" {
     frame_mod.frame.line_height = 50;
     frame_mod.frame.art_snap = &cache;
     frame_mod.frame.art_snap_valid = true;
-    frame_mod.frame.art_settle_grace = false;
     frame_mod.frame.art_identity = .{};
     frame_mod.frame.art_snapshot_identity = .{};
     ctx.current_pos = 1.25;
@@ -1283,23 +1300,13 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
             if (state.roms.len > 0) {
                 const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(state.selected) else ctx.current_pos;
                 const art_cache = if (f.art_snap_valid) f.art_snap else null;
-                const allow_placeholders = f.art_snap_valid and
-                    (f.fast_mode or f.art_settle_grace or f.art_snapshot_identity.eql(f.art_identity));
                 if (f.art_plan == null) {
                     coverflow_mod.renderHorizontalCoverflow(
                         f.sfc,
-                        f.pixels,
-                        f.screen_width,
                         state.roms,
                         coverflow_pos,
                         state.selected,
                         art_cache,
-                        .{
-                            .background = ctx.theme.background,
-                            .foreground = ctx.theme.foreground,
-                            .accent = ctx.theme.accent,
-                        },
-                        allow_placeholders,
                         f.transition.list_x,
                         f.transition.coverflow_y,
                     );
@@ -1358,22 +1365,12 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     if (ctx.view_mode == .vertical_art and state.roms.len > 0 and f.art_plan == null) {
         const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(state.selected) else ctx.current_pos;
         const art_cache = if (f.art_snap_valid) f.art_snap else null;
-        const allow_placeholders = f.art_snap_valid and
-            (f.fast_mode or f.art_settle_grace or f.art_snapshot_identity.eql(f.art_identity));
         coverflow_mod.renderVerticalCoverPanel(
             f.sfc,
-            f.pixels,
-            f.screen_width,
             state.roms,
             coverflow_pos,
             state.selected,
             art_cache,
-            .{
-                .background = ctx.theme.background,
-                .foreground = ctx.theme.foreground,
-                .accent = ctx.theme.accent,
-            },
-            allow_placeholders,
             f.transition.media_x,
         );
     }
@@ -1384,20 +1381,12 @@ pub fn buildArtPlan(ctx: *Ctx, payload: *RomBrowseState, plan: *art_frame_plan.P
     const f = &frame_mod.frame;
     if (payload.roms.len == 0 or !f.art_snap_valid) return false;
     const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(payload.selected) else ctx.current_pos;
-    const allow_placeholders = f.fast_mode or f.art_settle_grace or f.art_snapshot_identity.eql(f.art_identity);
-    const placeholder_style: art_placeholder.Style = .{
-        .background = ctx.theme.background,
-        .foreground = ctx.theme.foreground,
-        .accent = ctx.theme.accent,
-    };
     return switch (ctx.view_mode) {
         .horizontal_coverflow => coverflow_mod.buildHorizontalCardPlan(
             payload.roms,
             coverflow_pos,
             payload.selected,
             f.art_snap,
-            placeholder_style,
-            allow_placeholders,
             f.transition.list_x,
             f.transition.coverflow_y,
             plan,
@@ -1407,8 +1396,6 @@ pub fn buildArtPlan(ctx: *Ctx, payload: *RomBrowseState, plan: *art_frame_plan.P
             coverflow_pos,
             payload.selected,
             f.art_snap,
-            placeholder_style,
-            allow_placeholders,
             f.transition.media_x,
             plan,
         ),

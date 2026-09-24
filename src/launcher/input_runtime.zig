@@ -164,14 +164,11 @@ pub const InputRuntime = struct {
         return self.idle_last_activity_ns;
     }
 
-    /// Clears a release edge after it has been consumed by frame policy.
-    pub fn clearReleaseEdge(self: *InputRuntime) void {
+    /// Consumes the request to settle a fast-scroll release on the next frame.
+    pub fn consumeReleaseEdge(self: *InputRuntime) bool {
+        const pending = self.release_edge_pending;
         self.release_edge_pending = false;
-    }
-
-    /// Marks a release edge for the next eligible frame.
-    pub fn markReleaseEdgePending(self: *InputRuntime) void {
-        self.release_edge_pending = true;
+        return pending;
     }
 
     /// Reports whether a directional repeat is currently held.
@@ -227,7 +224,11 @@ pub const InputRuntime = struct {
         } else if (event.value == 0 and direction != null and self.ramp.held != null) {
             if (self.ramp.held == direction.?) {
                 self.ramp = .{};
-                self.release_edge_pending = true;
+                if (self.fast.active) {
+                    self.fast.reset();
+                    self.art_worker.setArtLoadingEnabled(true);
+                    self.release_edge_pending = true;
+                }
             }
         } else if (event.value == 1 and direction == null) {
             self.ramp = .{};
@@ -293,9 +294,9 @@ pub const InputRuntime = struct {
         if (self.launch.isBusy()) return;
         const screen_before = std.meta.activeTag(self.ctx.screen);
         const direction = navDirForCode(event.code);
-        const rapid_navigation = event.value == input_mod.EV_KEY_DOWN and direction != null and
-            scheduler.usesFastDirection(self.ctx, direction.?) and
-            (self.fast.active or self.ctx.animating);
+        const held_fast_direction = event.value == input_mod.EV_KEY_DOWN and direction != null and
+            self.ramp.held == direction.? and scheduler.usesFastDirection(self.ctx, direction.?);
+        const rapid_navigation = held_fast_direction and self.fast.active;
         if (rapid_navigation) {
             self.art_worker.setArtLoadingEnabled(false);
             self.fast.enter(screen_mod.getMonotonicNs(), switch (direction.?) {
@@ -307,13 +308,13 @@ pub const InputRuntime = struct {
         }
         self.ctx.banner_msg = null;
         const intent = input_dispatch.dispatch(self.ctx, event);
-        self.applyIntent(intent, screen_before, rapid_navigation);
+        self.applyIntent(intent, screen_before, rapid_navigation or held_fast_direction);
         if (intent) |i| {
             if (i == .launch) self.idle_last_activity_ns = screen_mod.getMonotonicNs();
         }
     }
 
-    fn applyIntent(self: *InputRuntime, intent: ?input_dispatch.Intent, screen_before: ScreenTag, rapid_navigation: bool) void {
+    fn applyIntent(self: *InputRuntime, intent: ?input_dispatch.Intent, screen_before: ScreenTag, preserve_transient_state: bool) void {
         if (intent) |i| {
             if (i == .launch) {
                 self.launch.accept(i.launch, screen_mod.getMonotonicNs());
@@ -322,7 +323,7 @@ pub const InputRuntime = struct {
                 input_dispatch.applyIntent(self.ctx, intent);
             }
         }
-        if (!rapid_navigation and ((intent != null and (intent.? == .navigate or intent.? == .launch)) or
+        if (!preserve_transient_state and ((intent != null and (intent.? == .navigate or intent.? == .launch)) or
             std.meta.activeTag(self.ctx.screen) != screen_before))
         {
             self.resetTransientState();
@@ -628,7 +629,7 @@ test "launcher directional press restarts fixed repeat timing" {
     );
 }
 
-test "horizontal coverflow left press enters left fast mode" {
+test "horizontal coverflow enters fast mode only after a held repeat" {
     var system = testLauncherSystem();
     var roms = testLauncherRoms(&system);
     var ctx = testLauncherContext(.{ .rom_browse = .{
@@ -651,7 +652,52 @@ test "horizontal coverflow left press enters left fast mode" {
     ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_LEFT, .value = input_mod.EV_KEY_DOWN });
 
     try std.testing.expectEqual(dar.NavDir.left, runtime.ramp.held.?);
+    try std.testing.expect(!runtime.fast.active);
+
+    const repeat_deadline = runtime.repeatDeadlineNs().?;
+    try std.testing.expectEqual(@as(u64, 1), runtime.dispatchDueRepeats(repeat_deadline));
+    try std.testing.expect(runtime.fast.active);
     try std.testing.expectEqual(fast_scroll.Direction.left, runtime.fast.direction.?);
+}
+
+test "matching key-up immediately ends fast-scroll mode" {
+    var system = testLauncherSystem();
+    var roms = testLauncherRoms(&system);
+    var ctx = testLauncherContext(.{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = &roms,
+        .selected = 1,
+        .scroll = 0,
+        .is_recents = false,
+    } });
+    defer ctx.deinit();
+    ctx.view_mode = .horizontal_coverflow;
+    var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
+    var runtime = testInputRuntime(&ctx, &launch);
+    const ops = runtime.drainOps();
+    const key_down = input_mod.InputEvent{
+        .time_sec = 0,
+        .time_usec = 0,
+        .type = input_mod.EV_KEY,
+        .code = device.config.KEY_LEFT,
+        .value = input_mod.EV_KEY_DOWN,
+    };
+    ops.on_key_event(ops.context, key_down);
+    ops.on_dispatch(ops.context, key_down);
+    const repeat_deadline = runtime.repeatDeadlineNs().?;
+    try std.testing.expectEqual(@as(u64, 1), runtime.dispatchDueRepeats(repeat_deadline));
+    try std.testing.expect(runtime.fast.active);
+    try std.testing.expect(!runtime.art_worker.art_loading_enabled.load(.acquire));
+
+    ops.on_key_event(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_LEFT, .value = 0 });
+    ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_LEFT, .value = 0 });
+
+    try std.testing.expect(runtime.ramp.held == null);
+    try std.testing.expect(!runtime.fast.active);
+    try std.testing.expect(runtime.release_edge_pending);
+    try std.testing.expect(runtime.art_worker.art_loading_enabled.load(.acquire));
 }
 
 test "kernel repeat events do not take ownership of launcher repeats" {
@@ -703,7 +749,7 @@ test "ROM navigation snaps active lerp and starts idle lerp" {
     try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
     try std.testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
     try std.testing.expect(!ctx.animating);
-    try std.testing.expect(runtime.fast.active);
+    try std.testing.expect(!runtime.fast.active);
 
     ctx.animating = false;
     runtime.fast.reset();

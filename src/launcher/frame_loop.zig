@@ -273,13 +273,14 @@ pub const FrameLoop = struct {
             atlas.setPixelTarget(if (target.lease == null) .software else .hardware);
             defer atlas.setPixelTarget(.software);
 
-            if (fast.settle(frame_start_ns)) {
+            const fast_quiet_settled = fast.settle(frame_start_ns);
+            const fast_key_released = self.input.consumeReleaseEdge();
+            if (fast_quiet_settled or fast_key_released) {
                 switch (ctx.screen) {
                     .rom_browse => |state| ctx.settleTo(state.selected),
                     else => {},
                 }
                 self.art.resetAfterFastScroll();
-                self.input.markReleaseEdgePending();
             }
             self.deps.art_worker.setArtLoadingEnabled(!fast.active);
 
@@ -344,7 +345,6 @@ pub const FrameLoop = struct {
 
             self.art.prepare(ctx, fast.*, self.deps.art_worker, art_frame);
             self.art.resetForScreen(ctx.screen);
-            self.input.clearReleaseEdge();
 
             const frame_data = self.art.frameData(art_frame);
 
@@ -373,7 +373,6 @@ pub const FrameLoop = struct {
                 .art_snap = frame_data.art_snap,
                 .art_snap_valid = frame_data.art_snap_valid,
                 .fast_mode = fast.active,
-                .art_settle_grace = frame_data.art_settle_grace,
                 .art_identity = frame_data.art_identity,
                 .art_snapshot_identity = frame_data.art_snapshot_identity,
                 .foreground_pixels = foreground_pixels,

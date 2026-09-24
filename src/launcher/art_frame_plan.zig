@@ -11,12 +11,9 @@ pub const Rect = struct {
     height: u32,
 };
 
-pub const SourceOrientation = enum { software_rotated, card_local };
-
 pub const CardOp = struct {
     source: *art.ArtSource,
     logical_rect: Rect,
-    source_orientation: SourceOrientation,
 };
 
 pub const Plan = struct {
