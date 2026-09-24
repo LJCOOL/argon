@@ -6,6 +6,7 @@ const linux = std.os.linux;
 const device = @import("device");
 const fb_mod = @import("fb");
 const mi_gfx_backend = @import("mi_gfx_backend");
+const art_frame_plan = @import("art_frame_plan");
 const z2d = @import("z2d");
 
 const SCREEN_WIDTH: u32 = 752;
@@ -153,6 +154,12 @@ pub const Lease = struct {
     pixels: []u32,
     /// Gives the physical address of the slot's MMA allocation.
     source_padd: u64,
+    /// Points to the transparent foreground surface for the slot.
+    foreground_surface: *z2d.Surface,
+    /// Points to the foreground pixels as 32-bit words.
+    foreground_pixels: []u32,
+    /// Gives the physical address of the foreground MMA allocation.
+    foreground_padd: u64,
 };
 
 /// Records worker and hardware completion timestamps for one submitted frame.
@@ -188,7 +195,12 @@ const JobContext = struct {
     slot: u1,
     destination_page: u1,
     buffer: *mi_gfx_backend.MmaBuffer,
+    foreground_buffer: *mi_gfx_backend.MmaBuffer,
     info: SubmitInfo,
+    plan: art_frame_plan.Plan = .{},
+    layered: bool = false,
+    accepted_command: bool = false,
+    undrained_command: bool = false,
     timing: fb_mod.BlitTiming = .{},
     failed: bool = false,
 };
@@ -208,8 +220,13 @@ pub const Presenter = struct {
     mapped_size: usize = 0,
     mma: [SLOT_COUNT]mi_gfx_backend.MmaBuffer = undefined,
     mma_owned: [SLOT_COUNT]bool = .{ false, false },
+    foreground_mma: [SLOT_COUNT]mi_gfx_backend.MmaBuffer = undefined,
+    foreground_mma_owned: [SLOT_COUNT]bool = .{ false, false },
     surfaces: [SLOT_COUNT]z2d.Surface = undefined,
+    foreground_surfaces: [SLOT_COUNT]z2d.Surface = undefined,
     jobs: [SLOT_COUNT]JobContext = undefined,
+    quarantine: [SLOT_COUNT]art_frame_plan.Plan = .{ .{}, .{} },
+    quarantine_len: usize = 0,
     gfx_opened: bool = false,
     started: bool = false,
 
@@ -246,7 +263,7 @@ pub const Presenter = struct {
     }
 
     fn envEnabled() bool {
-        const value = std.c.getenv("ARGON_LAUNCHER_MI_GFX") orelse return false;
+        const value = std.c.getenv("ARGON_LAUNCHER_MI_GFX") orelse return true;
         return std.mem.eql(u8, std.mem.span(value), "1");
     }
 
@@ -308,6 +325,12 @@ pub const Presenter = struct {
                 self.mma_owned[slot] = false;
                 self.surfaces[slot] = undefined;
             }
+            if (self.foreground_mma_owned[slot]) {
+                mi_gfx_backend.freeMma(&self.foreground_mma[slot]);
+                self.foreground_mma[slot] = undefined;
+                self.foreground_mma_owned[slot] = false;
+                self.foreground_surfaces[slot] = undefined;
+            }
         }
         if (self.mapped_ptr) |pointer| {
             if (comptime builtin.os.tag == .linux) _ = linux.munmap(pointer, self.mapped_size);
@@ -318,6 +341,13 @@ pub const Presenter = struct {
             mi_gfx_backend.close();
             self.gfx_opened = false;
         }
+        self.releaseQuarantine();
+    }
+
+    /// Releases sources retained after an MI GFX fence could not be confirmed.
+    fn releaseQuarantine(self: *Presenter) void {
+        for (self.quarantine[0..self.quarantine_len]) |*plan| plan.release();
+        self.quarantine_len = 0;
     }
 
     fn setupMma(self: *Presenter) bool {
@@ -340,6 +370,24 @@ pub const Presenter = struct {
                 .image_surface_argb,
                 null,
                 pixels,
+                @intCast(SCREEN_WIDTH),
+                @intCast(SCREEN_HEIGHT),
+            );
+
+            self.foreground_mma[slot] = mi_gfx_backend.allocMma(MMA_BYTES) orelse return false;
+            self.foreground_mma_owned[slot] = true;
+            const foreground_bytes = mi_gfx_backend.mappedSlice(&self.foreground_mma[slot]);
+            if (foreground_bytes.len < SCREEN_PIXEL_BYTES or
+                @intFromPtr(foreground_bytes.ptr) % @alignOf(z2d.pixel.ARGB) != 0) return false;
+            const aligned_foreground: []align(@alignOf(z2d.pixel.ARGB)) u8 = @alignCast(foreground_bytes);
+            const foreground_pixels = std.mem.bytesAsSlice(
+                z2d.pixel.ARGB,
+                aligned_foreground[0..@intCast(SCREEN_PIXEL_BYTES)],
+            );
+            self.foreground_surfaces[slot] = z2d.Surface.initBuffer(
+                .image_surface_argb,
+                null,
+                foreground_pixels,
                 @intCast(SCREEN_WIDTH),
                 @intCast(SCREEN_HEIGHT),
             );
@@ -369,7 +417,7 @@ pub const Presenter = struct {
         return true;
     }
 
-    /// Attempts opt-in framebuffer mapping, MI GFX setup, and worker startup.
+    /// Attempts framebuffer mapping, MI GFX setup, and worker startup when enabled.
     pub fn start(self: *Presenter) void {
         self.lifecycle_mutex.lockUncancelable(self.io);
         defer self.lifecycle_mutex.unlock(self.io);
@@ -441,6 +489,9 @@ pub const Presenter = struct {
             .surface = &self.surfaces[acquired_slot],
             .pixels = @ptrCast(surface_pixels),
             .source_padd = self.mma[acquired_slot].padd,
+            .foreground_surface = &self.foreground_surfaces[acquired_slot],
+            .foreground_pixels = @ptrCast(self.foreground_surfaces[acquired_slot].image_surface_argb.buf),
+            .foreground_padd = self.foreground_mma[acquired_slot].padd,
         };
         self.lifecycle_mutex.unlock(self.io);
         return lease;
@@ -504,6 +555,127 @@ pub const Presenter = struct {
         mi_gfx_backend.flushMma(job.buffer, used_bytes);
     }
 
+    fn physicalCardPosition(rect: art_frame_plan.Rect) ?struct { x: i32, y: i32 } {
+        if (rect.width == 0 or rect.height == 0) return null;
+        const x = @as(i64, SCREEN_WIDTH) - @as(i64, rect.x) - @as(i64, @intCast(rect.width));
+        const y = @as(i64, SCREEN_HEIGHT) - @as(i64, rect.y) - @as(i64, @intCast(rect.height));
+        if (x < std.math.minInt(i32) or x > std.math.maxInt(i32) or
+            y < std.math.minInt(i32) or y > std.math.maxInt(i32)) return null;
+        return .{ .x = @intCast(x), .y = @intCast(y) };
+    }
+
+    fn validCardPlan(plan: *const art_frame_plan.Plan) bool {
+        if (!plan.valid or plan.len > art_frame_plan.MAX_CARD_OPS) return false;
+        for (plan.ops[0..@intCast(plan.len)]) |op| {
+            const buffer = op.source.mma orelse return false;
+            const physical_address = op.source.physicalAddress() orelse return false;
+            if (physical_address != buffer.padd or
+                physicalCardPosition(op.logical_rect) == null) return false;
+            const source = mi_gfx_backend.Surface{
+                .padd = buffer.padd,
+                .width = op.source.width,
+                .height = op.source.height,
+                .stride_bytes = op.source.stride_bytes,
+                .format = .argb8888,
+            };
+            if (!mi_gfx_backend.isValidSurface(source, buffer.alloc_bytes)) return false;
+        }
+        return true;
+    }
+
+    /// Submits the full-screen base, ordered cover cards, then transparent foreground.
+    fn submitLayeredJob(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
+        const job: *JobContext = @ptrCast(@alignCast(context));
+        if (!job.layered or !validCardPlan(&job.plan)) return -1;
+
+        for (job.plan.ops[0..@intCast(job.plan.len)]) |op| {
+            if (!op.source.flushForGfx()) return -1;
+        }
+        mi_gfx_backend.flushMma(job.buffer, SCREEN_PIXEL_BYTES);
+        mi_gfx_backend.flushMma(job.foreground_buffer, SCREEN_PIXEL_BYTES);
+
+        var last_fence: ?u16 = null;
+        var fence: u16 = 0;
+        const base_rc = mi_gfx_backend.submitArgb8888PrimaryFromAddr(
+            job.buffer.padd,
+            dst_padd,
+            SCREEN_WIDTH,
+            SCREEN_HEIGHT,
+            SCREEN_STRIDE_BYTES,
+            0,
+            0,
+            SCREEN_WIDTH,
+            SCREEN_HEIGHT,
+            .rotate_180,
+            &fence,
+        );
+        if (base_rc != 0) return base_rc;
+        job.accepted_command = true;
+        job.undrained_command = true;
+        last_fence = fence;
+
+        for (job.plan.ops[0..@intCast(job.plan.len)]) |op| {
+            const source_buffer = op.source.mma orelse return -1;
+            const position = physicalCardPosition(op.logical_rect) orelse return -1;
+            const rotation: mi_gfx_backend.Rotation = switch (op.source_orientation) {
+                .software_rotated => .none,
+                .card_local => .rotate_180,
+            };
+            fence = 0;
+            const card_rc = mi_gfx_backend.submitArgb8888BlendAtFromAddr(
+                source_buffer.padd,
+                dst_padd,
+                op.source.width,
+                op.source.height,
+                op.source.stride_bytes,
+                position.x,
+                position.y,
+                op.logical_rect.width,
+                op.logical_rect.height,
+                rotation,
+                &fence,
+            );
+            if (card_rc != 0) {
+                if (last_fence) |accepted_fence| {
+                    if (mi_gfx_backend.waitFence(accepted_fence) == 0) job.undrained_command = false;
+                }
+                return card_rc;
+            }
+            job.accepted_command = true;
+            job.undrained_command = true;
+            last_fence = fence;
+        }
+
+        fence = 0;
+        const foreground_rc = mi_gfx_backend.submitArgb8888BlendFromAddr(
+            job.foreground_buffer.padd,
+            dst_padd,
+            SCREEN_WIDTH,
+            SCREEN_HEIGHT,
+            SCREEN_STRIDE_BYTES,
+            0,
+            0,
+            SCREEN_WIDTH,
+            SCREEN_HEIGHT,
+            .rotate_180,
+            &fence,
+        );
+        if (foreground_rc != 0) {
+            if (last_fence) |accepted_fence| {
+                if (mi_gfx_backend.waitFence(accepted_fence) == 0) job.undrained_command = false;
+            }
+            return foreground_rc;
+        }
+        job.accepted_command = true;
+        job.undrained_command = true;
+        last_fence = fence;
+
+        const final_fence = last_fence orelse return -1;
+        const wait_rc = mi_gfx_backend.waitFence(final_fence);
+        if (wait_rc == 0) job.undrained_command = false;
+        return wait_rc;
+    }
+
     /// Disables the presenter after a worker or MI GFX failure.
     fn onJobError(context: *anyopaque) callconv(.c) void {
         const job: *JobContext = @ptrCast(@alignCast(context));
@@ -511,6 +683,11 @@ pub const Presenter = struct {
         job.failed = true;
 
         presenter.mutex.lockUncancelable(presenter.io);
+        if (job.undrained_command and job.plan.len > 0) {
+            std.debug.assert(presenter.quarantine_len < presenter.quarantine.len);
+            presenter.quarantine[presenter.quarantine_len] = job.plan.take();
+            presenter.quarantine_len += 1;
+        }
         const active = presenter.worker.in_flight_context.load(.acquire) == @intFromPtr(job);
         if (active) {
             if (presenter.state.slots[job.slot] == .awaiting_discard) {
@@ -542,6 +719,8 @@ pub const Presenter = struct {
     fn onJobComplete(context: *anyopaque) callconv(.c) void {
         const job: *JobContext = @ptrCast(@alignCast(context));
         const presenter = job.presenter;
+
+        job.plan.release();
 
         presenter.mutex.lockUncancelable(presenter.io);
         const active = !job.failed and presenter.worker.in_flight_context.load(.acquire) == @intFromPtr(job);
@@ -637,6 +816,7 @@ pub const Presenter = struct {
             .slot = lease.slot,
             .destination_page = destination_page,
             .buffer = &self.mma[lease.slot],
+            .foreground_buffer = &self.foreground_mma[lease.slot],
             .info = info,
         };
         if (self.state.in_flight_page == null and self.state.pending_page == null) {
@@ -663,6 +843,106 @@ pub const Presenter = struct {
             .gfx_dst_y = 0,
             .gfx_dst_w = SCREEN_WIDTH,
             .gfx_dst_h = SCREEN_HEIGHT,
+            .gfx_context = &self.jobs[lease.slot],
+            .gfx_on_error_ctx = onJobError,
+            .gfx_on_complete_ctx = onJobComplete,
+            .timing = &self.jobs[lease.slot].timing,
+        });
+        return true;
+    }
+
+    /// Queues a layered frame and transfers the card-source references on success.
+    pub fn submitLayered(
+        self: *Presenter,
+        lease: Lease,
+        plan: *art_frame_plan.Plan,
+        info: SubmitInfo,
+    ) bool {
+        self.lifecycle_mutex.lockUncancelable(self.io);
+        defer self.lifecycle_mutex.unlock(self.io);
+        self.mutex.lockUncancelable(self.io);
+        self.promoteWorkerJob();
+        if (!self.state.hardware_enabled or self.state.slots[lease.slot] != .rendering) {
+            self.failSubmission(lease.slot);
+            self.mutex.unlock(self.io);
+            return false;
+        }
+
+        // A plan that cannot be composed is a software-fallback condition. Leave
+        // the lease rendering and the references with the caller in that case.
+        if (!validCardPlan(plan)) {
+            self.mutex.unlock(self.io);
+            return false;
+        }
+
+        const expected_pixels = @as(usize, SCREEN_PIXEL_BYTES) / @sizeOf(u32);
+        const base_source = mi_gfx_backend.Surface{
+            .padd = lease.source_padd,
+            .width = SCREEN_WIDTH,
+            .height = SCREEN_HEIGHT,
+            .stride_bytes = SCREEN_STRIDE_BYTES,
+            .format = .argb8888,
+        };
+        const foreground_source = mi_gfx_backend.Surface{
+            .padd = lease.foreground_padd,
+            .width = SCREEN_WIDTH,
+            .height = SCREEN_HEIGHT,
+            .stride_bytes = SCREEN_STRIDE_BYTES,
+            .format = .argb8888,
+        };
+        const destination_page = self.state.nextDestinationPage();
+        const destination = mi_gfx_backend.pagePhysicalAddress(
+            @intCast(self.fixed.smem_start),
+            @intCast(destination_page),
+            self.var_info.yres,
+            self.fixed.line_length,
+        );
+        const valid = lease.surface == &self.surfaces[lease.slot] and
+            lease.source_padd == self.mma[lease.slot].padd and
+            lease.pixels.len == expected_pixels and
+            mi_gfx_backend.isValidSurface(base_source, MMA_BYTES) and
+            lease.foreground_surface == &self.foreground_surfaces[lease.slot] and
+            lease.foreground_padd == self.foreground_mma[lease.slot].padd and
+            lease.foreground_pixels.len == expected_pixels and
+            mi_gfx_backend.isValidSurface(foreground_source, MMA_BYTES) and
+            validDestination(
+                @intCast(self.fixed.smem_start),
+                destination_page,
+                self.var_info.yres,
+                self.fixed.line_length,
+                self.mapped_size,
+                self.fixed.smem_len,
+            );
+        if (!valid) {
+            self.failSubmission(lease.slot);
+            self.mutex.unlock(self.io);
+            return false;
+        }
+
+        self.jobs[lease.slot] = .{
+            .presenter = self,
+            .slot = lease.slot,
+            .destination_page = destination_page,
+            .buffer = &self.mma[lease.slot],
+            .foreground_buffer = &self.foreground_mma[lease.slot],
+            .info = info,
+            .plan = plan.take(),
+            .layered = true,
+        };
+        if (self.state.in_flight_page == null and self.state.pending_page == null) {
+            self.state.slots[lease.slot] = .in_flight;
+            self.state.in_flight_page = destination_page;
+        } else {
+            _ = self.state.replacePending(lease.slot, destination_page);
+        }
+
+        self.mutex.unlock(self.io);
+        self.worker.submit(@intCast(destination_page), .{
+            .ptr = @ptrCast(lease.pixels.ptr),
+            .len = lease.pixels.len * @sizeOf(u32),
+            .gfx_src_padd = lease.source_padd,
+            .gfx_submit_plan = submitLayeredJob,
+            .gfx_dst_padd = destination,
             .gfx_context = &self.jobs[lease.slot],
             .gfx_on_error_ctx = onJobError,
             .gfx_on_complete_ctx = onJobComplete,
@@ -719,7 +999,7 @@ pub const Presenter = struct {
         self.lifecycle_mutex.unlock(self.io);
     }
 
-    /// Retries setup after a stop while opt-in remains enabled and no runtime failure occurred.
+    /// Retries setup after a stop while enabled and no runtime failure occurred.
     pub fn @"resume"(self: *Presenter) void {
         self.lifecycle_mutex.lockUncancelable(self.io);
         self.mutex.lockUncancelable(self.io);

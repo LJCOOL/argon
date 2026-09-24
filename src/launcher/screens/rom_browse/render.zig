@@ -3,6 +3,8 @@
 const std = @import("std");
 const z2d = @import("z2d");
 const art_mod = @import("art");
+const art_frame_plan = @import("art_frame_plan");
+const art_placeholder = @import("art_placeholder");
 const device = @import("device");
 const screen_mod = @import("screen");
 const browse = @import("browse");
@@ -27,10 +29,100 @@ fn selectedRowTextColour(theme: anytype) u32 {
     return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
 }
 
+fn testArtSource(
+    allocator: std.mem.Allocator,
+    pixels: []u8,
+    width: u32,
+    height: u32,
+) !*art_mod.ArtSource {
+    const source = try allocator.create(art_mod.ArtSource);
+    source.* = .{
+        .allocator = allocator,
+        .pixels = pixels,
+        .byte_len = pixels.len,
+        .width = width,
+        .height = height,
+        .stride_bytes = width * 4,
+    };
+    return source;
+}
+
 const HORIZONTAL_TITLE_Y: f32 = 450.0;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
-fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, transition_x: f64, transition_y: f64) void {
+fn copyLogicalRegion(
+    destination: []z2d.pixel.ARGB,
+    source: []const z2d.pixel.ARGB,
+    target: atlas.PixelTarget,
+    source_x: u32,
+    source_y: u32,
+    destination_x: u32,
+    destination_y: u32,
+    width: u32,
+    height: u32,
+) void {
+    const screen_width = device.config.screen_width;
+    const screen_height = device.config.screen_height;
+    const screen_width_usize: usize = screen_width;
+    const height_usize: usize = height;
+    const width_usize: usize = width;
+    const pixel_count = screen_width_usize * @as(usize, screen_height);
+    if (destination.len < pixel_count or source.len < pixel_count or
+        source_x > screen_width or width > screen_width - source_x or
+        destination_x > screen_width or width > screen_width - destination_x or
+        source_y > screen_height or height > screen_height - source_y or
+        destination_y > screen_height or height > screen_height - destination_y or
+        width > screen_width) return;
+
+    if (target == .hardware) {
+        for (0..height_usize) |row| {
+            const source_start = (@as(usize, source_y) + row) * screen_width_usize + @as(usize, source_x);
+            const destination_start = (@as(usize, destination_y) + row) * screen_width_usize + @as(usize, destination_x);
+            @memcpy(
+                destination[destination_start .. destination_start + width_usize],
+                source[source_start .. source_start + width_usize],
+            );
+        }
+        return;
+    }
+
+    const physical_origin = atlas.sourceRectOrigin(.software, screen_width, screen_height, @intCast(destination_x), @intCast(destination_y), width, height);
+    for (0..height_usize) |row| {
+        const source_start = (@as(usize, source_y) + row) * screen_width_usize + @as(usize, source_x);
+        const destination_row = @as(usize, @intCast(physical_origin.y)) + height_usize - 1 - row;
+        const destination_start = destination_row * screen_width_usize + @as(usize, @intCast(physical_origin.x));
+        const destination_pixels = destination[destination_start .. destination_start + width_usize];
+        @memcpy(destination_pixels, source[source_start .. source_start + width_usize]);
+        std.mem.reverse(z2d.pixel.ARGB, destination_pixels);
+    }
+}
+
+fn fillLogicalRegion(
+    destination: []z2d.pixel.ARGB,
+    target: atlas.PixelTarget,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    pixel: z2d.pixel.ARGB,
+) void {
+    const screen_width = device.config.screen_width;
+    const screen_height = device.config.screen_height;
+    const screen_width_usize: usize = screen_width;
+    const height_usize: usize = height;
+    const width_usize: usize = width;
+    const pixel_count = screen_width_usize * @as(usize, screen_height);
+    if (destination.len < pixel_count or x > screen_width or width > screen_width - x or
+        y > screen_height or height > screen_height - y) return;
+
+    const physical_origin = atlas.sourceRectOrigin(target, screen_width, screen_height, @intCast(x), @intCast(y), width, height);
+    for (0..height_usize) |row| {
+        const destination_start = (@as(usize, @intCast(physical_origin.y)) + row) * screen_width_usize + @as(usize, @intCast(physical_origin.x));
+        @memset(destination[destination_start .. destination_start + width_usize], pixel);
+    }
+}
+
+fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixels: []u32, transition_x: f64, transition_y: f64) void {
     const f = &frame_mod.frame;
     const selected = @min(state.selected, state.roms.len - 1);
     const title_atlas = atlas.getAtlas(.bold, 32.0);
@@ -41,7 +133,7 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, trans
     const title_x = (screen_width - title_width) / 2.0 + transition_x - title_offset;
     atlas.drawTextClipped(
         title_atlas,
-        f.pixels,
+        pixels,
         f.screen_width,
         state.roms[selected].display_name,
         @floatCast(title_x),
@@ -50,7 +142,6 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, trans
         @floatCast(transition_x),
         @floatCast(screen_width + transition_x),
     );
-
 }
 
 test "ROM selected row uses accent and readable text" {
@@ -102,6 +193,8 @@ test "rom browser clips long list text to translated artwork panel" {
     defer ctx.deinit();
 
     frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -196,6 +289,8 @@ test "rom browser list transition shifts selected row left in visual space" {
     defer ctx.deinit();
 
     frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -265,6 +360,8 @@ test "rom browser renders title placeholders after missing artwork is confirmed"
     defer cache.deinit();
 
     frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -346,6 +443,8 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     defer cache.deinit();
 
     frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -431,6 +530,8 @@ test "rom browser horizontal coverflow keeps confirmed placeholders with a stale
     var cache = art_mod.ArtCache.init(allocator);
     defer cache.deinit();
     frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -461,7 +562,6 @@ test "rom browser horizontal coverflow keeps confirmed placeholders with a stale
     const path = roms[0].file_path;
     cache.entries[0] = .{
         .rom_index = 0,
-        .pixels = null,
         .width = 0,
         .height = 0,
         .loaded = true,
@@ -524,6 +624,8 @@ test "rom browser horizontal coverflow moves cards and title without a position 
     var cache = art_mod.ArtCache.init(allocator);
     defer cache.deinit();
     frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
     frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
@@ -616,6 +718,8 @@ test "rom browser suppresses placeholders until artwork snapshot is current" {
     defer cache.deinit();
 
     frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -704,7 +808,6 @@ test "rom browser keeps known placeholders visible while selecting adjacent ROM"
         const entry = &cache.entries[i];
         entry.* = .{
             .rom_index = i,
-            .pixels = null,
             .width = 0,
             .height = 0,
             .loaded = true,
@@ -715,6 +818,8 @@ test "rom browser keeps known placeholders visible while selecting adjacent ROM"
     }
 
     frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -786,6 +891,8 @@ test "rom browser keeps placeholders visible while fast-scroll artwork settles" 
     defer cache.deinit();
 
     frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -873,6 +980,8 @@ test "rom browser fast mode preserves the global screenshot background" {
     ctx.bg_pixels = stale_bg;
 
     frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -937,7 +1046,7 @@ test "rom browser keeps cards visible with a lagging artwork snapshot" {
     @memset(pixels, 0xff);
     cache.entries[0] = .{
         .rom_index = 0,
-        .pixels = pixels,
+        .source = try testArtSource(allocator, pixels, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H),
         .width = art_mod.CARD_SEL_W,
         .height = art_mod.CARD_SEL_H,
         .loaded = true,
@@ -947,6 +1056,8 @@ test "rom browser keeps cards visible with a lagging artwork snapshot" {
     @memcpy(cache.entries[0].path[0..14], "/roms/first.gb");
 
     frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -1030,7 +1141,7 @@ test "rom browser freezes coverflow during fast mode and animates otherwise" {
         @memset(argb, .{ .r = shade, .g = shade, .b = shade, .a = 0xff });
         entry.* = .{
             .rom_index = art_idx,
-            .pixels = pixels,
+            .source = try testArtSource(allocator, pixels, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H),
             .width = art_mod.CARD_SEL_W,
             .height = art_mod.CARD_SEL_H,
             .loaded = true,
@@ -1041,6 +1152,8 @@ test "rom browser freezes coverflow during fast mode and animates otherwise" {
     }
 
     frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -1110,24 +1223,27 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                 const art_cache = if (f.art_snap_valid) f.art_snap else null;
                 const allow_placeholders = f.art_snap_valid and
                     (f.fast_mode or f.art_settle_grace or f.art_snapshot_identity.eql(f.art_identity));
-                coverflow_mod.renderHorizontalCoverflow(
-                    f.sfc,
-                    f.pixels,
-                    f.screen_width,
-                    state.roms,
-                    coverflow_pos,
-                    state.selected,
-                    art_cache,
-                    .{
-                        .background = ctx.theme.background,
-                        .foreground = ctx.theme.foreground,
-                        .accent = ctx.theme.accent,
-                    },
-                    allow_placeholders,
-                    f.transition.list_x,
-                    f.transition.coverflow_y,
-                );
-                renderHorizontalMetadata(ctx, state, f.transition.list_x, f.transition.coverflow_y);
+                if (f.art_plan == null) {
+                    coverflow_mod.renderHorizontalCoverflow(
+                        f.sfc,
+                        f.pixels,
+                        f.screen_width,
+                        state.roms,
+                        coverflow_pos,
+                        state.selected,
+                        art_cache,
+                        .{
+                            .background = ctx.theme.background,
+                            .foreground = ctx.theme.foreground,
+                            .accent = ctx.theme.accent,
+                        },
+                        allow_placeholders,
+                        f.transition.list_x,
+                        f.transition.coverflow_y,
+                    );
+                }
+                const metadata_pixels = if (f.art_plan != null) f.foreground_pixels orelse f.pixels else f.pixels;
+                renderHorizontalMetadata(ctx, state, metadata_pixels, f.transition.list_x, f.transition.coverflow_y);
             }
             return;
         },
@@ -1161,14 +1277,10 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
 
     if (ctx.view_mode == .vertical_art) {
         const right_w_i = device.config.screen_width - @as(u32, @intFromFloat(panel_width));
+        const panel_x: u32 = device.config.screen_width - right_w_i;
+        const target = atlas.pixelTarget();
         if (ctx.bg_pixels) |px| {
-            for (0..device.config.screen_height) |row| {
-                const base = row * device.config.screen_width;
-                @memcpy(
-                    f.sfc.image_surface_argb.buf[base .. base + right_w_i],
-                    px[base .. base + right_w_i],
-                );
-            }
+            copyLogicalRegion(f.sfc.image_surface_argb.buf, px, target, panel_x, 0, panel_x, 0, right_w_i, device.config.screen_height);
         } else {
             const bg_fill: z2d.pixel.ARGB = .{
                 .b = @truncate(ctx.theme.background),
@@ -1176,14 +1288,11 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                 .r = @truncate(ctx.theme.background >> 16),
                 .a = @truncate(ctx.theme.background >> 24),
             };
-            for (0..device.config.screen_height) |row| {
-                const base = row * device.config.screen_width;
-                @memset(f.sfc.image_surface_argb.buf[base .. base + right_w_i], bg_fill);
-            }
+            fillLogicalRegion(f.sfc.image_surface_argb.buf, target, panel_x, 0, right_w_i, device.config.screen_height, bg_fill);
         }
     }
 
-    if (ctx.view_mode == .vertical_art and state.roms.len > 0) {
+    if (ctx.view_mode == .vertical_art and state.roms.len > 0 and f.art_plan == null) {
         const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(state.selected) else ctx.current_pos;
         const art_cache = if (f.art_snap_valid) f.art_snap else null;
         const allow_placeholders = f.art_snap_valid and
@@ -1207,6 +1316,43 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     }
 }
 
+/// Builds the artwork plan for the active ROM-browse coverflow mode.
+pub fn buildArtPlan(ctx: *Ctx, payload: *RomBrowseState, plan: *art_frame_plan.Plan) bool {
+    const f = &frame_mod.frame;
+    if (payload.roms.len == 0 or !f.art_snap_valid) return false;
+    const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(payload.selected) else ctx.current_pos;
+    const allow_placeholders = f.fast_mode or f.art_settle_grace or f.art_snapshot_identity.eql(f.art_identity);
+    const placeholder_style: art_placeholder.Style = .{
+        .background = ctx.theme.background,
+        .foreground = ctx.theme.foreground,
+        .accent = ctx.theme.accent,
+    };
+    return switch (ctx.view_mode) {
+        .horizontal_coverflow => coverflow_mod.buildHorizontalCardPlan(
+            payload.roms,
+            coverflow_pos,
+            payload.selected,
+            f.art_snap,
+            placeholder_style,
+            allow_placeholders,
+            f.transition.list_x,
+            f.transition.coverflow_y,
+            plan,
+        ),
+        .vertical_art => coverflow_mod.buildVerticalCardPlan(
+            payload.roms,
+            coverflow_pos,
+            payload.selected,
+            f.art_snap,
+            placeholder_style,
+            allow_placeholders,
+            f.transition.media_x,
+            plan,
+        ),
+        .list => false,
+    };
+}
+
 /// Renders ROM-browser breadcrumb from recents, console, or ROM state into caller-owned frame pixels.
 pub fn renderRomBrowseBreadcrumb(ctx: *Ctx, payload: *RomBrowseState) !void {
     const f = &frame_mod.frame;
@@ -1221,5 +1367,6 @@ pub fn renderRomBrowseBreadcrumb(ctx: *Ctx, payload: *RomBrowseState) !void {
         std.fmt.bufPrint(&bread_buf, "{s} - {s}", .{ device.config.device_display_name, state.roms[state.selected].system.tag }) catch "MINI FLIP"
     else
         std.fmt.bufPrint(&bread_buf, "{s}", .{device.config.device_display_name}) catch "MINI FLIP";
-    atlas.drawText(atlas.getAtlas(.bold, 36.0), f.pixels, f.screen_width, bread_text_gl, @floatCast(footer.MARGIN_R), @floatCast(4.0 + f.transition.header_y), ctx.theme.foreground);
+    const breadcrumb_pixels = if (f.art_plan != null) f.foreground_pixels orelse f.pixels else f.pixels;
+    atlas.drawText(atlas.getAtlas(.bold, 36.0), breadcrumb_pixels, f.screen_width, bread_text_gl, @floatCast(footer.MARGIN_R), @floatCast(4.0 + f.transition.header_y), ctx.theme.foreground);
 }

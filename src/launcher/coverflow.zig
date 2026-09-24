@@ -3,6 +3,7 @@
 const std = @import("std");
 const z2d = @import("z2d");
 const art_mod = @import("art");
+const art_frame_plan = @import("art_frame_plan");
 const art_placeholder = @import("art_placeholder");
 const atlas = @import("atlas");
 
@@ -40,6 +41,24 @@ pub const VERT_CARD_STEP: i32 = VERT_BELOW_Y - VERT_SEL_Y;
 /// Gives vertical interpolation speed.
 pub const VERT_LERP_SPEED: f32 = 40.0;
 
+fn testArtSource(
+    allocator: std.mem.Allocator,
+    pixels: []u8,
+    width: u32,
+    height: u32,
+) !*art_mod.ArtSource {
+    const source = try allocator.create(art_mod.ArtSource);
+    source.* = .{
+        .allocator = allocator,
+        .pixels = pixels,
+        .byte_len = pixels.len,
+        .width = width,
+        .height = height,
+        .stride_bytes = width * 4,
+    };
+    return source;
+}
+
 const H_SEL_X: f32 = 256.0;
 const H_SEL_Y: f32 = 82.0;
 const H_SIDE_SCALE: f32 = 0.78;
@@ -67,14 +86,28 @@ const HorizontalPlacement = struct {
     scale: f32,
 };
 
-const CardSourceOrientation = enum {
-    software_rotated,
-    card_local,
-};
+const CardSourceOrientation = art_frame_plan.SourceOrientation;
 
 const HorizontalCard = struct {
     rom_index: usize,
     relative: f32,
+};
+
+const HorizontalFrame = struct {
+    cards: [5]HorizontalCard,
+    present: [5]bool,
+    order: [5]usize,
+};
+
+const VerticalCard = struct {
+    rom_index: usize,
+    x: i32,
+    y: i32,
+};
+
+const VerticalFrame = struct {
+    cards: [3]VerticalCard,
+    len: u8,
 };
 
 fn lerp(a: f32, b: f32, amount: f32) f32 {
@@ -187,6 +220,84 @@ fn horizontalDrawOrder(relative: [5]f32) [5]usize {
         order[j] = candidate;
     }
     return order;
+}
+
+fn horizontalFrame(roms_len: usize, current_pos: f32, selected: usize) HorizontalFrame {
+    var frame = HorizontalFrame{
+        .cards = std.mem.zeroes([5]HorizontalCard),
+        .present = .{ false, false, false, false, false },
+        .order = .{ 0, 1, 2, 3, 4 },
+    };
+    if (roms_len == 0) return frame;
+
+    const sel = @min(selected, roms_len - 1);
+    if (sel >= 2) {
+        frame.cards[0] = .{ .rom_index = sel - 2, .relative = @as(f32, @floatFromInt(sel - 2)) - current_pos };
+        frame.present[0] = true;
+    }
+    if (sel > 0) {
+        frame.cards[1] = .{ .rom_index = sel - 1, .relative = @as(f32, @floatFromInt(sel - 1)) - current_pos };
+        frame.present[1] = true;
+    }
+    frame.cards[2] = .{ .rom_index = sel, .relative = @as(f32, @floatFromInt(sel)) - current_pos };
+    frame.present[2] = true;
+    if (sel + 1 < roms_len) {
+        frame.cards[3] = .{ .rom_index = sel + 1, .relative = @as(f32, @floatFromInt(sel + 1)) - current_pos };
+        frame.present[3] = true;
+    }
+    if (roms_len - sel > 2) {
+        frame.cards[4] = .{ .rom_index = sel + 2, .relative = @as(f32, @floatFromInt(sel + 2)) - current_pos };
+        frame.present[4] = true;
+    }
+
+    var relative: [5]f32 = .{ 0.0, 0.0, 0.0, 0.0, 0.0 };
+    for (frame.cards, 0..) |card, index| {
+        if (frame.present[index]) relative[index] = card.relative;
+    }
+    frame.order = horizontalDrawOrder(relative);
+    return frame;
+}
+
+fn horizontalPlacementWithTransition(relative: f32, transition_x: f32, transition_y: f32) HorizontalPlacement {
+    var placement = horizontalPlacement(relative, transition_x);
+    placement.bounds.min_y += transition_y;
+    placement.bounds.max_y += transition_y;
+    for (&placement.quad) |*point| point.y += transition_y;
+    return placement;
+}
+
+fn horizontalLogicalRect(placement: HorizontalPlacement) art_frame_plan.Rect {
+    const min_x = @floor(placement.bounds.min_x);
+    const min_y = @floor(placement.bounds.min_y);
+    const max_x = @ceil(placement.bounds.max_x);
+    const max_y = @ceil(placement.bounds.max_y);
+    return .{
+        .x = @intFromFloat(min_x),
+        .y = @intFromFloat(min_y),
+        .width = @intFromFloat(@max(1.0, max_x - min_x)),
+        .height = @intFromFloat(@max(1.0, max_y - min_y)),
+    };
+}
+
+fn verticalFrame(roms_len: usize, current_pos: f32, selected: usize, media_x: f64) VerticalFrame {
+    var frame = VerticalFrame{ .cards = undefined, .len = 0 };
+    if (roms_len == 0) return frame;
+    const sel = @min(selected, roms_len - 1);
+    const offset = current_pos - @as(f32, @floatFromInt(sel));
+    const pixel_offset_y: i32 = @intFromFloat(offset * @as(f32, @floatFromInt(VERT_CARD_STEP)));
+    const dest_x: i32 = @intFromFloat(@as(f64, @floatFromInt(VERT_PANEL_X + @as(i32, @intCast((VERT_PANEL_W - VERT_CARD_W) / 2)))) + media_x);
+
+    if (sel > 0) {
+        frame.cards[@intCast(frame.len)] = .{ .rom_index = sel - 1, .x = dest_x, .y = VERT_ABOVE_Y - pixel_offset_y };
+        frame.len += 1;
+    }
+    if (sel + 1 < roms_len) {
+        frame.cards[@intCast(frame.len)] = .{ .rom_index = sel + 1, .x = dest_x, .y = VERT_BELOW_Y - pixel_offset_y };
+        frame.len += 1;
+    }
+    frame.cards[@intCast(frame.len)] = .{ .rom_index = sel, .x = dest_x, .y = VERT_SEL_Y - pixel_offset_y };
+    frame.len += 1;
+    return frame;
 }
 
 fn drawScaledImage(
@@ -355,7 +466,7 @@ test "horizontal coverflow draws the second flanking card" {
         @memset(std.mem.bytesAsSlice(z2d.pixel.ARGB, source), color);
         cache.entries[index] = .{
             .rom_index = index,
-            .pixels = source,
+            .source = try testArtSource(allocator, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H),
             .width = art_mod.CARD_SEL_W,
             .height = art_mod.CARD_SEL_H,
             .loaded = true,
@@ -664,16 +775,11 @@ fn renderHorizontalCard(
     rom: anytype,
     rom_index: usize,
     relative: f32,
-    transition_x: f32,
-    transition_y: f32,
+    placement: HorizontalPlacement,
     art_cache: ?*const art_mod.ArtCache,
     placeholder_style: art_placeholder.Style,
     allow_placeholders: bool,
 ) void {
-    var placement = horizontalPlacement(relative, transition_x);
-    placement.bounds.min_y += transition_y;
-    placement.bounds.max_y += transition_y;
-    for (&placement.quad) |*point| point.y += transition_y;
     const expected_byte_len = @as(usize, art_mod.CARD_SEL_W) * @as(usize, art_mod.CARD_SEL_H) * 4;
 
     if (art_cache) |cache| {
@@ -725,64 +831,58 @@ pub fn renderHorizontalCoverflow(
     _ = screen_width;
     const horizontal_offset: f32 = @floatCast(transition_x);
     const vertical_offset: f32 = @floatCast(transition_y);
-    const sel = @min(selected, roms.len - 1);
-
-    var cards: [5]HorizontalCard = std.mem.zeroes([5]HorizontalCard);
-    var present = [_]bool{ false, false, false, false, false };
-    if (sel >= 2) {
-        cards[0] = .{
-            .rom_index = sel - 2,
-            .relative = @as(f32, @floatFromInt(sel - 2)) - current_pos,
-        };
-        present[0] = true;
-    }
-    if (sel > 0) {
-        cards[1] = .{
-            .rom_index = sel - 1,
-            .relative = @as(f32, @floatFromInt(sel - 1)) - current_pos,
-        };
-        present[1] = true;
-    }
-    cards[2] = .{
-        .rom_index = sel,
-        .relative = @as(f32, @floatFromInt(sel)) - current_pos,
-    };
-    present[2] = true;
-    if (sel + 1 < roms.len) {
-        cards[3] = .{
-            .rom_index = sel + 1,
-            .relative = @as(f32, @floatFromInt(sel + 1)) - current_pos,
-        };
-        present[3] = true;
-    }
-    if (roms.len - sel > 2) {
-        cards[4] = .{
-            .rom_index = sel + 2,
-            .relative = @as(f32, @floatFromInt(sel + 2)) - current_pos,
-        };
-        present[4] = true;
-    }
-
-    var relative: [5]f32 = .{ 0.0, 0.0, 0.0, 0.0, 0.0 };
-    for (cards, 0..) |card, index| {
-        if (present[index]) relative[index] = card.relative;
-    }
-    const order = horizontalDrawOrder(relative);
-    for (order) |slot| {
-        if (!present[slot]) continue;
-        const card = cards[slot];
+    const frame = horizontalFrame(roms.len, current_pos, selected);
+    for (frame.order) |slot| {
+        if (!frame.present[slot]) continue;
+        const card = frame.cards[slot];
+        const placement = horizontalPlacementWithTransition(card.relative, horizontal_offset, vertical_offset);
         renderHorizontalCard(
             sfc,
             roms[card.rom_index],
             card.rom_index,
             card.relative,
-            horizontal_offset,
-            vertical_offset,
+            placement,
             art_cache,
             placeholder_style,
             allow_placeholders,
         );
     }
+}
+
+/// Builds a hardware card plan with the current horizontal coverflow geometry.
+pub fn buildHorizontalCardPlan(
+    roms: anytype,
+    current_pos: f32,
+    selected: usize,
+    art_cache: ?*const art_mod.ArtCache,
+    placeholder_style: art_placeholder.Style,
+    allow_placeholders: bool,
+    transition_x: f64,
+    transition_y: f64,
+    plan: *art_frame_plan.Plan,
+) bool {
+    if (roms.len == 0) return false;
+    const cache = art_cache orelse return false;
+    const frame = horizontalFrame(roms.len, current_pos, selected);
+    const horizontal_offset: f32 = @floatCast(transition_x);
+    const vertical_offset: f32 = @floatCast(transition_y);
+    const palette = art_mod.PlaceholderPalette{
+        .background = placeholder_style.background,
+        .foreground = placeholder_style.foreground,
+        .accent = placeholder_style.accent,
+    };
+    for (frame.order) |slot| {
+        if (!frame.present[slot]) continue;
+        const card = frame.cards[slot];
+        const placement = horizontalPlacementWithTransition(card.relative, horizontal_offset, vertical_offset);
+        const info = cache.getCardSourceInfo(card.rom_index, roms[card.rom_index].file_path, allow_placeholders, palette) orelse return false;
+        if (!plan.append(.{
+            .source = info.source,
+            .logical_rect = horizontalLogicalRect(placement),
+            .source_orientation = if (info.kind == .image) .software_rotated else .card_local,
+        })) return false;
+    }
+    return plan.valid;
 }
 
 /// Renders artwork and optionally fills cache misses with title placeholders.
@@ -799,29 +899,51 @@ pub fn renderVerticalCoverPanel(
     media_x: f64,
 ) void {
     if (roms.len == 0) return;
-    const sel: usize = @min(selected, roms.len - 1);
-
-    const offset: f32 = current_pos - @as(f32, @floatFromInt(sel));
-    const pixel_offset_y: i32 = @intFromFloat(offset * @as(f32, @floatFromInt(VERT_CARD_STEP)));
-
-    const dest_x: i32 = @intFromFloat(@as(f64, @floatFromInt(VERT_PANEL_X + @as(i32, @intCast((VERT_PANEL_W - VERT_CARD_W) / 2)))) + media_x);
-
-    if (sel > 0) {
-        const above_idx = sel - 1;
-        const dest_y = VERT_ABOVE_Y - pixel_offset_y;
-        renderVerticalCard(sfc, pixels, screen_width, roms[above_idx], above_idx, dest_x, dest_y, art_cache, placeholder_style, allow_placeholders);
+    const frame = verticalFrame(roms.len, current_pos, selected, media_x);
+    for (frame.cards[0..@intCast(frame.len)]) |card| {
+        renderVerticalCard(
+            sfc,
+            pixels,
+            screen_width,
+            roms[card.rom_index],
+            card.rom_index,
+            card.x,
+            card.y,
+            art_cache,
+            placeholder_style,
+            allow_placeholders,
+        );
     }
+}
 
-    if (sel + 1 < roms.len) {
-        const below_idx = sel + 1;
-        const dest_y = VERT_BELOW_Y - pixel_offset_y;
-        renderVerticalCard(sfc, pixels, screen_width, roms[below_idx], below_idx, dest_x, dest_y, art_cache, placeholder_style, allow_placeholders);
+/// Builds a hardware card plan with the current vertical cover positions.
+pub fn buildVerticalCardPlan(
+    roms: anytype,
+    current_pos: f32,
+    selected: usize,
+    art_cache: ?*const art_mod.ArtCache,
+    placeholder_style: art_placeholder.Style,
+    allow_placeholders: bool,
+    media_x: f64,
+    plan: *art_frame_plan.Plan,
+) bool {
+    if (roms.len == 0) return false;
+    const cache = art_cache orelse return false;
+    const frame = verticalFrame(roms.len, current_pos, selected, media_x);
+    const palette = art_mod.PlaceholderPalette{
+        .background = placeholder_style.background,
+        .foreground = placeholder_style.foreground,
+        .accent = placeholder_style.accent,
+    };
+    for (frame.cards[0..@intCast(frame.len)]) |card| {
+        const info = cache.getCardSourceInfo(card.rom_index, roms[card.rom_index].file_path, allow_placeholders, palette) orelse return false;
+        if (!plan.append(.{
+            .source = info.source,
+            .logical_rect = .{ .x = card.x, .y = card.y, .width = VERT_CARD_W, .height = VERT_CARD_H },
+            .source_orientation = if (info.kind == .image) .software_rotated else .card_local,
+        })) return false;
     }
-
-    {
-        const dest_y = VERT_SEL_Y - pixel_offset_y;
-        renderVerticalCard(sfc, pixels, screen_width, roms[sel], sel, dest_x, dest_y, art_cache, placeholder_style, allow_placeholders);
-    }
+    return plan.valid;
 }
 
 fn renderVerticalCard(

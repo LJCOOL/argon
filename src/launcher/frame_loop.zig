@@ -21,6 +21,7 @@ const scheduler = @import("scheduler");
 const input_runtime = @import("input_runtime");
 const launch_runtime = @import("launch_runtime");
 const art_schedule = @import("art_schedule");
+const art_frame_plan = @import("art_frame_plan");
 const art_worker_mod = @import("art_worker");
 const boot = @import("boot");
 const daemon = @import("daemon");
@@ -248,6 +249,9 @@ pub const FrameLoop = struct {
                 .lease = null,
                 .acquire_wait_ns = 0,
             };
+            var layered_plan = art_frame_plan.Plan{};
+            defer layered_plan.release();
+            var layered_frame = false;
             self.lease_submitted = false;
             if (self.deps.presenter) |presenter| {
                 const acquire_start_ns = screen_mod.getMonotonicNs();
@@ -289,6 +293,10 @@ pub const FrameLoop = struct {
             const transition_offsets = self.launch.transitionState().offsets(now_ns, render_mod.transitionLayout(ctx));
             const transition_frame_complete = self.launch.transitionState().isComplete(now_ns);
             var returning_frame_complete = false;
+            const art_layer_candidate = target.lease != null and !dev_screenshot.pending() and switch (ctx.screen) {
+                .rom_browse => ctx.view_mode == .vertical_art or ctx.view_mode == .horizontal_coverflow,
+                else => false,
+            };
 
             var zctx = z2d.Context.init(ctx.io, ctx.allocator, target.surface);
             defer zctx.deinit();
@@ -298,6 +306,21 @@ pub const FrameLoop = struct {
                     @as(f64, @floatFromInt(device.config.screen_height)),
                 );
                 zctx.rotate(std.math.pi);
+            }
+
+            var foreground_surface: ?*z2d.Surface = null;
+            var foreground_pixels: ?[]u32 = null;
+            var foreground_zctx: z2d.Context = undefined;
+            var foreground_zctx_initialized = false;
+            defer if (foreground_zctx_initialized) foreground_zctx.deinit();
+            if (art_layer_candidate) {
+                if (target.lease) |lease| {
+                    foreground_surface = lease.foreground_surface;
+                    foreground_pixels = lease.foreground_pixels;
+                    @memset(lease.foreground_pixels, 0);
+                    foreground_zctx = z2d.Context.init(ctx.io, ctx.allocator, lease.foreground_surface);
+                    foreground_zctx_initialized = true;
+                }
             }
 
             const pixels = target.pixels;
@@ -353,7 +376,20 @@ pub const FrameLoop = struct {
                 .art_settle_grace = frame_data.art_settle_grace,
                 .art_identity = frame_data.art_identity,
                 .art_snapshot_identity = frame_data.art_snapshot_identity,
+                .foreground_pixels = foreground_pixels,
                 .transition = transition_offsets,
+            };
+
+            if (art_layer_candidate) switch (ctx.screen) {
+                .rom_browse => |*st| {
+                    if (render_mod.buildRomBrowseArtPlan(ctx, st, &layered_plan)) {
+                        layered_frame = true;
+                        render_mod.frame.art_plan = &layered_plan;
+                    } else {
+                        layered_plan.release();
+                    }
+                },
+                else => {},
             };
 
             switch (ctx.screen) {
@@ -367,7 +403,14 @@ pub const FrameLoop = struct {
             self.deps.art_worker.endArtFrame();
             art_frame_held = false;
 
-            chrome.drawTints(ctx, target.surface);
+            const chrome_surface = if (layered_frame) foreground_surface.? else target.surface;
+            const chrome_pixels = if (layered_frame) foreground_pixels.? else pixels;
+            const chrome_zctx = if (layered_frame) &foreground_zctx else &zctx;
+            if (layered_frame) {
+                chrome.drawTintOverlay(ctx, chrome_pixels);
+            } else {
+                chrome.drawTints(ctx, target.surface);
+            }
 
             switch (ctx.screen) {
                 .console_list => |*st| try render_mod.renderConsoleListBreadcrumb(ctx, st),
@@ -377,15 +420,15 @@ pub const FrameLoop = struct {
                 .theme_browser => |*st| try render_mod.renderThemeBrowserBreadcrumb(ctx, st),
             }
 
-            try chrome.drawFooter(&zctx, pixels, screen_width, render_mod.screenKind(ctx), ctx.theme, ctx.recents_roms.len > 0, ctx.button_layout, transition_offsets.footer_y);
-            chrome.drawBanner(ctx, pixels, screen_width);
+            try chrome.drawFooter(chrome_zctx, chrome_pixels, screen_width, render_mod.screenKind(ctx), ctx.theme, ctx.recents_roms.len > 0, ctx.button_layout, transition_offsets.footer_y);
+            chrome.drawBanner(ctx, chrome_pixels, screen_width);
 
             self.updateStatus(ctx);
             const headphone_plugged = runner.headphoneState() orelse false;
-            try chrome.drawBattery(&zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y);
-            chrome.drawOsd(ctx, target.surface);
+            try chrome.drawBattery(chrome_zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y);
+            chrome.drawOsd(ctx, chrome_surface);
 
-            if (dev_screenshot.claim()) {
+            if (!layered_frame and dev_screenshot.claim()) {
                 const capture_succeeded = blk: {
                     dev_screenshot.capture(ctx.io, target.surface.*, screenshotOrientation(target.lease != null)) catch {
                         log.err("launcher screenshot capture failed");
@@ -402,12 +445,13 @@ pub const FrameLoop = struct {
             if (try self.processIdle(ctx)) return;
 
             const screen_kind = performanceScreenKind(ctx);
-            const completion = try self.present(target, frame_start_ns, screen_kind);
+            const completion = try self.present(target, frame_start_ns, screen_kind, &layered_plan, layered_frame);
             if (self.launch.transitionState().phase == .leaving and transition_frame_complete) {
                 self.art.resetAfterLaunch();
                 if (self.deps.presenter) |presenter| {
                     presenter.waitForIdle();
                     self.drainPresenterCompletions();
+                    self.deps.art_worker.setMmaSourceMode(false);
                     presenter.stop();
                 }
                 runner.synchronizeHeadphone(true);
@@ -419,7 +463,10 @@ pub const FrameLoop = struct {
                 }
                 if (outcome == .returning) {
                     runner.synchronizeHeadphone(true);
-                    if (self.deps.presenter) |presenter| presenter.@"resume"();
+                    if (self.deps.presenter) |presenter| {
+                        presenter.@"resume"();
+                        if (presenter.enabled()) self.deps.art_worker.setMmaSourceMode(true);
+                    }
                 }
             } else if (self.launch.transitionState().phase == .returning and transition_frame_complete) {
                 returning_frame_complete = true;
@@ -508,17 +555,26 @@ pub const FrameLoop = struct {
         target: RenderTarget,
         frame_start_ns: i64,
         screen_kind: ?[]const u8,
+        plan: *art_frame_plan.Plan,
+        layered_frame: bool,
     ) !?mi_gfx_presenter.Completion {
         const render_done_ns = screen_mod.getMonotonicNs();
         if (target.lease) |lease| {
             const presenter = self.deps.presenter.?;
-            if (presenter.submit(lease, .{
+            const info: mi_gfx_presenter.SubmitInfo = .{
                 .frame_start_ns = frame_start_ns,
                 .acquire_wait_ns = target.acquire_wait_ns,
                 .render_done_ns = render_done_ns,
                 .screen_kind = screen_kind,
-            })) {
+            };
+            const submitted = if (layered_frame)
+                presenter.submitLayered(lease, plan, info)
+            else
+                presenter.submit(lease, info);
+            if (submitted) {
                 self.lease_submitted = true;
+            } else if (layered_frame) {
+                plan.release();
             }
             return null;
         }
@@ -797,7 +853,7 @@ test "headphone synchronization covers frame, runner entry, and launcher return 
 
 test "launcher development screenshots capture after OSD and before present" {
     const source = @embedFile("frame_loop.zig");
-    const osd_pos = std.mem.indexOf(u8, source, "chrome.drawOsd(ctx, target.surface)") orelse return error.TestUnexpectedResult;
+    const osd_pos = std.mem.indexOf(u8, source, "chrome.drawOsd(ctx, chrome_surface)") orelse return error.TestUnexpectedResult;
     const capture_pos = std.mem.indexOf(u8, source, "dev_screenshot.capture") orelse return error.TestUnexpectedResult;
     const present_pos = std.mem.indexOf(u8, source, "self.present(target") orelse return error.TestUnexpectedResult;
 

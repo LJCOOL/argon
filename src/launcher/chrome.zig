@@ -38,6 +38,43 @@ pub fn drawTints(ctx: *Ctx, sfc: *z2d.Surface) void {
     blur.applyTint(sfc.image_surface_argb.buf, device.config.screen_width, header_band_y_start, device.config.screen_height - 1, header_band_tint, blur.TINT_OPACITY);
 }
 
+/// Writes equivalent translucent tint bands into a transparent foreground layer.
+pub fn drawTintOverlay(ctx: *Ctx, pixels: []u32) void {
+    const width = device.config.screen_width;
+    const height = device.config.screen_height;
+    const pixel_count = @as(usize, width) * @as(usize, height);
+    if (pixels.len < pixel_count) return;
+    const tint = z2d.pixel.ARGB{
+        .b = @truncate(ctx.theme.background),
+        .g = @truncate(ctx.theme.background >> 8),
+        .r = @truncate(ctx.theme.background >> 16),
+        .a = blur.TINT_OPACITY,
+    };
+
+    if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {
+        const header_end = @min(blur.HEADER_REGION_HEIGHT, height);
+        tintOverlayRange(pixels, 0, @as(usize, width) * @as(usize, header_end), tint);
+    }
+
+    const footer_start = height - blur.FOOTER_REGION_HEIGHT;
+    tintOverlayRange(pixels, @as(usize, footer_start) * @as(usize, width), pixel_count, tint);
+}
+
+fn tintOverlayRange(pixels: []u32, start: usize, end: usize, tint: z2d.pixel.ARGB) void {
+    const opacity = @as(u32, blur.TINT_OPACITY);
+    const inverse_opacity = 255 - opacity;
+    for (pixels[start..end]) |*encoded| {
+        const pixel: z2d.pixel.ARGB = @bitCast(encoded.*);
+        const alpha_numerator = opacity * 255 + @as(u32, pixel.a) * inverse_opacity;
+        encoded.* = @bitCast(z2d.pixel.ARGB{
+            .b = @intCast((@as(u32, tint.b) * opacity * 255 + @as(u32, pixel.b) * pixel.a * inverse_opacity) / alpha_numerator),
+            .g = @intCast((@as(u32, tint.g) * opacity * 255 + @as(u32, pixel.g) * pixel.a * inverse_opacity) / alpha_numerator),
+            .r = @intCast((@as(u32, tint.r) * opacity * 255 + @as(u32, pixel.r) * pixel.a * inverse_opacity) / alpha_numerator),
+            .a = @intCast(alpha_numerator / 255),
+        });
+    }
+}
+
 /// Skips footer during active strips.
 pub fn drawFooter(zctx: *z2d.Context, pixels: []u32, screen_width: u32, kind: footer.ScreenKind, theme: anytype, recents_exist: bool, layout: input_map.ButtonLayout, footer_y_offset: f64) !void {
     if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {

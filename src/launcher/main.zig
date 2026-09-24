@@ -325,6 +325,7 @@ pub fn main(init: std.process.Init) !void {
     }
 
     presenter.start();
+    if (presenter.enabled()) art_worker.art_worker.setMmaSourceMode(true);
 
     {
         if (std.c.getenv("ARGON_UPDATE_PENDING")) |pending| {

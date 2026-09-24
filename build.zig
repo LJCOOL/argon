@@ -98,6 +98,13 @@ pub fn build(b: *std.Build) void {
     const platform_mod = b.createModule(.{ .root_source_file = b.path("src/platform/platform.zig") });
     exe.root_module.addImport("platform", platform_mod);
 
+    const mi_gfx_backend_mod = b.createModule(.{
+        .root_source_file = b.path("src/platform/mi_gfx.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+
     const font_mod = b.createModule(.{ .root_source_file = b.path("src/shared/font.zig") });
     exe.root_module.addImport("font", font_mod);
 
@@ -116,9 +123,17 @@ pub fn build(b: *std.Build) void {
     const art_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/art.zig"),
         .link_libc = true,
+        .imports = &.{.{ .name = "mi_gfx_backend", .module = mi_gfx_backend_mod }},
     });
     art_mod.addIncludePath(b.path("src/launcher"));
     exe.root_module.addImport("art", art_mod);
+
+    const art_frame_plan_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/art_frame_plan.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "art", .module = art_mod }},
+    });
 
     exe.root_module.addCSourceFile(.{
         .file = b.path("src/launcher/stb_image_impl.c"),
@@ -379,6 +394,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/launcher/coverflow.zig"),
         .imports = &.{
             .{ .name = "art", .module = art_mod },
+            .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
             .{ .name = "art_placeholder", .module = art_placeholder_mod },
             .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -1424,9 +1440,18 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{
             .{ .name = "log", .module = test_log_mod },
+            .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
         },
     });
     host_art_mod.addIncludePath(b.path("src/launcher"));
+
+    const host_art_frame_plan_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/art_frame_plan.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "art", .module = host_art_mod }},
+    });
+    host_mi_gfx_presenter_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
 
     const host_art_placeholder_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/art_placeholder.zig"),
@@ -1606,6 +1631,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "art", .module = host_art_mod },
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "log", .module = test_log_mod },
+                .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
             },
         }),
     });
@@ -1649,6 +1675,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "log", .module = test_log_mod },
+            .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
         },
     });
 
@@ -1769,6 +1796,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "art", .module = host_art_mod },
+            .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
             .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
@@ -1841,6 +1869,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "ui", .module = host_ui_mod },
             .{ .name = "art", .module = host_art_mod },
+            .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
             .{ .name = "art_worker", .module = host_art_worker_mod },
             .{ .name = "launcher_transition", .module = host_launcher_transition_mod },
         },
@@ -2048,6 +2077,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "widgets", .module = host_widgets_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "coverflow", .module = host_coverflow_mod },
+            .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
+            .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
             .{ .name = "marquee", .module = host_marquee_mod },
             .{ .name = "footer", .module = host_footer_mod },
             .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
@@ -2122,6 +2153,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "input_runtime", .module = host_input_runtime_mod },
                 .{ .name = "launch_runtime", .module = host_launch_runtime_mod },
                 .{ .name = "art_schedule", .module = host_art_schedule_mod },
+                .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
                 .{ .name = "art_worker", .module = host_art_worker_mod },
                 .{ .name = "boot", .module = host_boot_mod },
                 .{ .name = "daemon", .module = host_daemon_mod },
@@ -2142,6 +2174,8 @@ pub fn build(b: *std.Build) void {
     const renderer_test_imports = &[_]std.Build.Module.Import{
         .{ .name = "device", .module = test_dev_mod },
         .{ .name = "art", .module = host_art_mod },
+        .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
+        .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
         .{ .name = "z2d", .module = host_z2d_mod },
         .{ .name = "screen", .module = host_screen_mod },
         .{ .name = "browse", .module = host_browse_mod },
@@ -2210,13 +2244,6 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    const mi_gfx_backend_mod = b.createModule(.{
-        .root_source_file = b.path("src/platform/mi_gfx.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-
     const mi_gfx_presenter_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/mi_gfx_presenter.zig"),
         .target = target,
@@ -2226,6 +2253,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "device", .module = device_mod },
             .{ .name = "fb", .module = fb_mod },
             .{ .name = "mi_gfx_backend", .module = mi_gfx_backend_mod },
+            .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
             .{ .name = "z2d", .module = z2d_mod },
         },
     });
@@ -2320,6 +2348,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art", .module = art_mod },
             .{ .name = "device", .module = device_mod },
             .{ .name = "log", .module = log_mod },
+            .{ .name = "art_placeholder", .module = art_placeholder_mod },
         },
     });
     art_worker_mod.addIncludePath(b.path("src/launcher"));
@@ -2333,6 +2362,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "ui", .module = ui_mod },
             .{ .name = "art", .module = art_mod },
+            .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "launcher_transition", .module = launcher_transition_mod },
         },
@@ -2630,6 +2660,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "widgets", .module = widgets_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "coverflow", .module = coverflow_mod },
+            .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
+            .{ .name = "art_placeholder", .module = art_placeholder_mod },
             .{ .name = "marquee", .module = marquee_mod },
             .{ .name = "footer", .module = footer_mod },
             .{ .name = "input_dispatch", .module = dispatch_mod },
@@ -2690,6 +2722,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "input_runtime", .module = input_runtime_mod },
             .{ .name = "launch_runtime", .module = launch_runtime_mod },
             .{ .name = "art_schedule", .module = art_schedule_mod },
+            .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "boot", .module = boot_mod },
             .{ .name = "daemon", .module = daemon_mod },
