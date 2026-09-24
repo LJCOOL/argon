@@ -853,7 +853,7 @@ test "headphone synchronization covers frame, runner entry, and launcher return 
 
 test "launcher development screenshots capture after OSD and before present" {
     const source = @embedFile("frame_loop.zig");
-    const osd_pos = std.mem.indexOf(u8, source, "chrome.drawOsd(ctx, target.surface)") orelse return error.TestUnexpectedResult;
+    const osd_pos = std.mem.indexOf(u8, source, "chrome.drawOsd(ctx, chrome_surface)") orelse return error.TestUnexpectedResult;
     const capture_pos = std.mem.indexOf(u8, source, "dev_screenshot.capture") orelse return error.TestUnexpectedResult;
     const present_pos = std.mem.indexOf(u8, source, "self.present(target") orelse return error.TestUnexpectedResult;
 

@@ -41,6 +41,24 @@ pub const VERT_CARD_STEP: i32 = VERT_BELOW_Y - VERT_SEL_Y;
 /// Gives vertical interpolation speed.
 pub const VERT_LERP_SPEED: f32 = 40.0;
 
+fn testArtSource(
+    allocator: std.mem.Allocator,
+    pixels: []u8,
+    width: u32,
+    height: u32,
+) !*art_mod.ArtSource {
+    const source = try allocator.create(art_mod.ArtSource);
+    source.* = .{
+        .allocator = allocator,
+        .pixels = pixels,
+        .byte_len = pixels.len,
+        .width = width,
+        .height = height,
+        .stride_bytes = width * 4,
+    };
+    return source;
+}
+
 const H_SEL_X: f32 = 256.0;
 const H_SEL_Y: f32 = 82.0;
 const H_SIDE_SCALE: f32 = 0.78;
@@ -448,7 +466,7 @@ test "horizontal coverflow draws the second flanking card" {
         @memset(std.mem.bytesAsSlice(z2d.pixel.ARGB, source), color);
         cache.entries[index] = .{
             .rom_index = index,
-            .pixels = source,
+            .source = try testArtSource(allocator, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H),
             .width = art_mod.CARD_SEL_W,
             .height = art_mod.CARD_SEL_H,
             .loaded = true,
