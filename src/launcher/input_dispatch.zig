@@ -84,6 +84,8 @@ test "button layout settings screen previews, applies, and cancels layouts" {
 
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
     try testing.expectEqual(@as(usize, 1), ctx.screen.system_settings.selected);
+    try testing.expect(ctx.animating);
+    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
     try testing.expect(ctx.screen == .button_layout);
     try testing.expectEqual(@as(usize, 0), ctx.screen.button_layout.selected);
@@ -91,6 +93,8 @@ test "button layout settings screen previews, applies, and cancels layouts" {
 
     _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     try testing.expectEqual(@as(usize, 1), ctx.screen.button_layout.selected);
+    try testing.expect(ctx.animating);
+    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
     try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.button_layout);
 
     _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
@@ -280,12 +284,16 @@ test "console_list: KEY_UP resets marquee" {
     const consoles = try makeConsoles(allocator, &systems[0], 2);
     defer browse.freeConsoleList(allocator, consoles);
     ctx.screen = .{ .console_list = .{ .consoles = consoles, .selected = 1, .scroll = 0 } };
+    ctx.settleTo(1);
     ctx.marquee_start_ns = 0;
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_UP));
 
     try testing.expect(intent == null);
     try testing.expectEqual(@as(usize, 0), ctx.screen.console_list.selected);
+    try testing.expect(ctx.animating);
+    try testing.expectEqual(@as(f32, 1.0), ctx.anim_start_pos);
+    try testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
 
     try testing.expect(ctx.marquee_start_ns > 0);
 }
@@ -305,7 +313,29 @@ test "console_list: KEY_DOWN resets marquee" {
 
     try testing.expect(intent == null);
     try testing.expectEqual(@as(usize, 1), ctx.screen.console_list.selected);
+    try testing.expect(ctx.animating);
+    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
     try testing.expect(ctx.marquee_start_ns > 0);
+}
+
+test "console_list: selection bar stays put when scrolling reveals the next row" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    ctx.max_visible = 2;
+    const consoles = try makeConsoles(allocator, &systems[0], 3);
+    defer browse.freeConsoleList(allocator, consoles);
+    ctx.screen = .{ .console_list = .{ .consoles = consoles, .selected = 1, .scroll = 0 } };
+    ctx.settleTo(1);
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+
+    try testing.expectEqual(@as(usize, 2), ctx.screen.console_list.selected);
+    try testing.expectEqual(@as(usize, 1), ctx.screen.console_list.scroll);
+    try testing.expect(!ctx.animating);
+    try testing.expectEqual(@as(f32, 2.0), ctx.current_pos);
 }
 
 test "console_list: KEY_A drill-in emits Navigate with built rom list" {
@@ -591,6 +621,35 @@ test "rom_browse: KEY_DOWN starts lerp + marquee" {
     try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
     try testing.expect(ctx.animating);
     try testing.expect(ctx.marquee_start_ns > 0);
+}
+
+test "rom_browse list: selection bar stays put when scrolling reveals the next row" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    ctx.max_visible = 2;
+    ctx.view_mode = .list;
+    const roms = try makeRoms(allocator, &systems[0], &.{ "Sonic.gb", "Zelda.gb", "Mario.gb" });
+    defer browse.freeRomList(allocator, roms);
+    ctx.screen = .{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = roms,
+        .selected = 1,
+        .scroll = 0,
+        .is_recents = false,
+    } };
+    ctx.settleTo(1);
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+
+    try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.selected);
+    try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.scroll);
+    try testing.expect(!ctx.animating);
+    try testing.expectEqual(@as(f32, 2.0), ctx.current_pos);
 }
 
 test "rom_browse: horizontal Left and Right navigate only in coverflow" {
@@ -974,6 +1033,7 @@ test "theme_browser: KEY_UP/DOWN previews theme into ctx.theme" {
         .themes_owned = true,
         .load_result = .loaded,
     } };
+    ctx.settleTo(1);
     ctx.theme.background = 0xdeadbeef;
     ctx.theme.foreground = 0xcafebabe;
     ctx.theme.accent = 0x11223344;
@@ -986,6 +1046,8 @@ test "theme_browser: KEY_UP/DOWN previews theme into ctx.theme" {
     const up_intent = dispatch(&ctx, keyEvent(device.config.KEY_UP));
     try testing.expect(up_intent == null);
     try testing.expectEqual(@as(usize, 0), ctx.screen.theme_browser.selected);
+    try testing.expect(ctx.animating);
+    try testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
     try testing.expectEqual(@as(u32, 0xff12101a), ctx.theme.background);
     try testing.expectEqual(@as(u32, 0xff9d7fe8), ctx.theme.foreground);
     try testing.expectEqual(@as(u32, 0xff445566), ctx.theme.accent);
@@ -1000,9 +1062,12 @@ test "theme_browser: KEY_UP/DOWN previews theme into ctx.theme" {
     osd.strip_tile_ready = true;
     osd.hints_card_tile_ready = true;
     osd.settings_card_tile_ready = true;
+    ctx.settleTo(0);
     const down_intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     try testing.expect(down_intent == null);
     try testing.expectEqual(@as(usize, 1), ctx.screen.theme_browser.selected);
+    try testing.expect(ctx.animating);
+    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
     try testing.expectEqual(@as(u32, 0xff12101a), ctx.theme.background);
     try testing.expectEqual(@as(u32, 0xff9d7fe8), ctx.theme.foreground);
     try testing.expectEqual(@as(u32, 0xffe94560), ctx.theme.accent);

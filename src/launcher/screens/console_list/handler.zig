@@ -19,16 +19,20 @@ pub fn handle(ctx: *Ctx, payload: *ConsoleListState, event: input_mod.InputEvent
     switch (event.code) {
         device.config.KEY_UP => {
             if (payload.selected > 0) {
+                const previous_scroll = payload.scroll;
                 payload.selected -= 1;
                 ctx.noteMarquee();
                 if (payload.selected < payload.scroll) payload.scroll = payload.selected;
+                if (payload.scroll != previous_scroll) ctx.settleTo(payload.selected) else ctx.snapTo(payload.selected);
             }
         },
         device.config.KEY_DOWN => {
             if (payload.selected + 1 < payload.consoles.len) {
+                const previous_scroll = payload.scroll;
                 payload.selected += 1;
                 ctx.noteMarquee();
                 if (payload.selected >= payload.scroll + ctx.max_visible) payload.scroll += 1;
+                if (payload.scroll != previous_scroll) ctx.settleTo(payload.selected) else ctx.snapTo(payload.selected);
             }
         },
         device.config.KEY_A => {

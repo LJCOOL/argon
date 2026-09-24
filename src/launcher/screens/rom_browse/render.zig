@@ -397,6 +397,68 @@ fn logicalPixel(surface: *const z2d.Surface, x: usize, y: usize) z2d.pixel.ARGB 
     return surface.image_surface_argb.buf[@as(usize, @intCast(physical.y)) * 752 + @as(usize, @intCast(physical.x))];
 }
 
+test "rom list selection bar renders at its interpolated position" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752.0, 560.0);
+    zctx.rotate(std.math.pi);
+
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Second"), .file_path = @constCast("/roms/second.gb"), .system = undefined, .is_bundle = false },
+    };
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .list,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 1,
+            .scroll = 0,
+            .is_recents = false,
+        } },
+    });
+    defer ctx.deinit();
+    ctx.current_pos = 0.5;
+    ctx.animating = true;
+
+    frame_mod.frame = undefined;
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.transition = .{};
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 44;
+    frame_mod.frame.fast_mode = false;
+    frame_mod.frame.art_snap_valid = false;
+
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    atlas.setPixelTarget(.software);
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+
+    try render(&ctx, &ctx.screen.rom_browse);
+
+    try std.testing.expect(std.meta.eql(ui.argbFromU32(ctx.theme.accent), logicalPixel(&surface, 700, 100)));
+    try std.testing.expect(std.meta.eql(ui.argbFromU32(ctx.theme.background), logicalPixel(&surface, 700, 145)));
+}
+
 test "rom browser horizontal coverflow renders center and neighbor cards without rows" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
@@ -1252,18 +1314,19 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
 
     const list_x = f.transition.list_x;
     const panel_width: f64 = if (ctx.view_mode == .vertical_art) 452.0 else @as(f64, @floatFromInt(device.config.screen_width));
+    if (state.selected < state.roms.len) {
+        const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(state.selected);
+        const bar_y = frame_mod.selectionBarYAt(selection_position, state.scroll, f.line_height);
+        const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
+        try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, bar_y, panel_width - frame_mod.BAR_MARGIN_X, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+    }
+
     var visible: usize = 0;
     while (visible < ctx.max_visible and state.scroll + visible < state.roms.len) : (visible += 1) {
         const idx = state.scroll + visible;
         const entry = state.roms[idx];
         const y: u32 = @intCast(55 + visible * f.line_height);
         const is_sel = idx == state.selected;
-
-        if (is_sel) {
-            const bar_y: u32 = frame_mod.selectionBarY(y, f.line_height);
-            const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, @floatFromInt(bar_y), panel_width - frame_mod.BAR_MARGIN_X, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
-        }
 
         const atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
         const marquee_offset: f64 = if (is_sel) blk: {

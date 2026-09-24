@@ -33,19 +33,20 @@ pub fn render(ctx: *Ctx, payload: *ThemeBrowserState) !void {
     const f = &frame_mod.frame;
     const list_x = f.transition.list_x;
 
+    if (payload.selected < payload.themes.len) {
+        const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(payload.selected);
+        const bar_y = frame_mod.selectionBarYAt(selection_position, payload.scroll, f.line_height);
+        const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
+        const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
+        try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, bar_y, bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+    }
+
     var tb_visible: usize = 0;
     while (tb_visible < ctx.max_visible and payload.scroll + tb_visible < payload.themes.len) : (tb_visible += 1) {
         const idx = payload.scroll + tb_visible;
         const tb_theme_entry = payload.themes[idx];
         const tb_y: u32 = @intCast(55 + tb_visible * f.line_height);
         const tb_is_sel = idx == payload.selected;
-
-        if (tb_is_sel) {
-            const bar_y: u32 = frame_mod.selectionBarY(tb_y, f.line_height);
-            const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
-            const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-            try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, @floatFromInt(bar_y), bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
-        }
 
         const tb_fg = if (tb_is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         const tb_atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);

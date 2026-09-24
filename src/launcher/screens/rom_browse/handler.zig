@@ -14,28 +14,38 @@ const Intent = ctx_mod.Intent;
 
 pub const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
 
+fn moveSelection(ctx: *Ctx, payload: *RomBrowseState, previous_scroll: usize) void {
+    if (ctx.view_mode != .horizontal_coverflow and payload.scroll != previous_scroll) {
+        ctx.settleTo(payload.selected);
+    } else {
+        ctx.snapTo(payload.selected);
+    }
+}
+
 /// Maps ROM-browser input to navigation or launch intents; invalid events return null.
 pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) ?Intent {
     switch (event.code) {
         device.config.KEY_UP => {
             if (ctx.view_mode != .horizontal_coverflow) {
                 if (payload.selected > 0) {
+                    const previous_scroll = payload.scroll;
                     payload.selected -= 1;
                     ctx.noteMarquee();
                     if (payload.selected < payload.scroll) payload.scroll = payload.selected;
 
-                    ctx.snapTo(payload.selected);
+                    moveSelection(ctx, payload, previous_scroll);
                 }
             }
         },
         device.config.KEY_DOWN => {
             if (ctx.view_mode != .horizontal_coverflow) {
                 if (payload.selected + 1 < payload.roms.len) {
+                    const previous_scroll = payload.scroll;
                     payload.selected += 1;
                     ctx.noteMarquee();
                     if (payload.selected >= payload.scroll + ctx.max_visible) payload.scroll += 1;
 
-                    ctx.snapTo(payload.selected);
+                    moveSelection(ctx, payload, previous_scroll);
                 }
             }
         },
@@ -43,18 +53,20 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
             if (ctx.view_mode == .horizontal_coverflow) {
                 if (event.code == device.config.KEY_LEFT) {
                     if (payload.selected > 0) {
+                        const previous_scroll = payload.scroll;
                         payload.selected -= 1;
                         ctx.noteMarquee();
                         if (payload.selected < payload.scroll) payload.scroll = payload.selected;
 
-                        ctx.snapTo(payload.selected);
+                        moveSelection(ctx, payload, previous_scroll);
                     }
                 } else if (payload.selected + 1 < payload.roms.len) {
+                    const previous_scroll = payload.scroll;
                     payload.selected += 1;
                     ctx.noteMarquee();
                     if (payload.selected >= payload.scroll + ctx.max_visible) payload.scroll += 1;
 
-                    ctx.snapTo(payload.selected);
+                    moveSelection(ctx, payload, previous_scroll);
                 }
             }
         },

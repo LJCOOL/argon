@@ -93,15 +93,26 @@ pub const Ctx = struct {
         screen: screen_mod.Screen,
     };
 
+    fn selectionIndex(screen: screen_mod.Screen) usize {
+        return switch (screen) {
+            .console_list => |state| state.selected,
+            .rom_browse => |state| state.selected,
+            .system_settings => |state| state.selected,
+            .theme_browser => |state| state.selected,
+            .button_layout => |state| state.selected,
+        };
+    }
+
     /// Initializes launcher state and borrows boot dependencies.
     pub fn init(boot: BootArgs) Ctx {
+        const initial_position: f32 = @floatFromInt(selectionIndex(boot.screen));
         return .{
             .screen = boot.screen,
             .marquee_start_ns = 0,
-            .current_pos = 0.0,
-            .target_pos = 0.0,
+            .current_pos = initial_position,
+            .target_pos = initial_position,
             .anim_t = 1.0,
-            .anim_start_pos = 0.0,
+            .anim_start_pos = initial_position,
             .animating = false,
             .frame_deadline = screen_mod.getMonotonicNs(),
             .banner_msg = null,
@@ -225,6 +236,7 @@ pub const Ctx = struct {
 
     /// Pushes the active screen and transfers ownership of the replacement payload.
     pub fn pushScreen(ctx: *Ctx, next: screen_mod.Screen) void {
+        const next_position = selectionIndex(next);
         const frame = ReturnFrame{
             .screen = ctx.screen,
             .marquee_start_ns = ctx.marquee_start_ns,
@@ -242,6 +254,7 @@ pub const Ctx = struct {
             return;
         };
         ctx.screen = next;
+        ctx.settleTo(next_position);
         ctx.frame_deadline = screen_mod.getMonotonicNs();
     }
 
@@ -287,8 +300,10 @@ pub const Ctx = struct {
     pub fn applyIntent(ctx: *Ctx, intent: ?Intent) void {
         if (intent) |i| switch (i) {
             .navigate => |s| {
+                const next_position = selectionIndex(s);
                 var discarded = ctx.screen;
                 ctx.screen = s;
+                ctx.settleTo(next_position);
                 discarded.deinitOwned(ctx.allocator);
                 ctx.frame_deadline = screen_mod.getMonotonicNs();
             },
@@ -583,7 +598,7 @@ test "Ctx init preserves the injected autosave state root" {
     try testing.expectEqualStrings("/tmp/autosaves", ctx.autosave_state_path);
 }
 
-test "Ctx init preserves the boot button layout and saved layout" {
+test "Ctx init preserves the boot button layout and settles the selected row" {
     var ctx = Ctx.init(.{
         .allocator = testing.allocator,
         .io = testing.io,
@@ -597,12 +612,15 @@ test "Ctx init preserves the boot button layout and saved layout" {
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .button_layout = .playstation,
-        .screen = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } },
+        .screen = .{ .system_settings = .{ .selected = 1, .scroll = 0 } },
     });
     defer ctx.deinit();
 
     try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.button_layout);
     try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.saved_button_layout);
+    try testing.expectEqual(@as(f32, 1.0), ctx.current_pos);
+    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+    try testing.expect(!ctx.animating);
 }
 
 test "Ctx BootArgs defaults autosave validation to the device state root" {
@@ -759,6 +777,9 @@ test "push and pop restore nested payloads and every navigation field" {
     try testing.expect(ctx.screen == .system_settings);
     try testing.expectEqual(@as(usize, 3), ctx.screen.system_settings.selected);
     try testing.expectEqual(@as(usize, 2), ctx.screen.system_settings.scroll);
+    try testing.expectEqual(@as(f32, 3.0), ctx.current_pos);
+    try testing.expectEqual(@as(f32, 3.0), ctx.target_pos);
+    try testing.expect(!ctx.animating);
 
     ctx.marquee_start_ns = 22;
     ctx.current_pos = 4.5;
@@ -780,6 +801,9 @@ test "push and pop restore nested payloads and every navigation field" {
     try testing.expectEqual(@as(usize, 1), ctx.screen.theme_browser.selected);
     try testing.expectEqual(@as(usize, 1), ctx.screen.theme_browser.scroll);
     try testing.expect(ctx.screen.theme_browser.themes.ptr == themes.ptr);
+    try testing.expectEqual(@as(f32, 1.0), ctx.current_pos);
+    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+    try testing.expect(!ctx.animating);
 
     ctx.marquee_start_ns = 33;
     ctx.current_pos = 8.5;
@@ -943,6 +967,9 @@ test "applyIntent: navigate swaps screen and re-arms deadline" {
     try testing.expect(ctx.screen == .console_list);
     try testing.expectEqual(@as(usize, 3), ctx.screen.console_list.selected);
     try testing.expectEqual(@as(usize, 1), ctx.screen.console_list.scroll);
+    try testing.expectEqual(@as(f32, 3.0), ctx.current_pos);
+    try testing.expectEqual(@as(f32, 3.0), ctx.target_pos);
+    try testing.expect(!ctx.animating);
 
     try testing.expect(ctx.frame_deadline >= 1000);
 }

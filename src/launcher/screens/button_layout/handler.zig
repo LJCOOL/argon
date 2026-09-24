@@ -19,12 +19,14 @@ pub fn handle(ctx: *Ctx, payload: *ButtonLayoutState, event: input_mod.InputEven
             if (payload.selected > 0) {
                 payload.selected -= 1;
                 ctx.button_layout = .nintendo;
+                ctx.snapTo(payload.selected);
             }
         },
         device.config.KEY_DOWN => {
             if (payload.selected + 1 < screen_mod.button_layout_options.len) {
                 payload.selected += 1;
                 ctx.button_layout = .playstation;
+                ctx.snapTo(payload.selected);
             }
         },
         device.config.KEY_A => {
