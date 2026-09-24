@@ -486,6 +486,37 @@ pub fn submitArgb8888BlendFromAddr(
     rotation: Rotation,
     fence: *u16,
 ) callconv(.c) i32 {
+    return submitArgb8888BlendAtFromAddr(
+        src_padd,
+        dst_padd,
+        src_w,
+        src_h,
+        src_stride_bytes,
+        @intCast(dst_x),
+        @intCast(dst_y),
+        dst_w,
+        dst_h,
+        rotation,
+        fence,
+    );
+}
+
+/// Blends an ARGB8888 source at signed destination coordinates, clipping it to
+/// the fixed framebuffer dimensions. Signed coordinates allow callers to keep
+/// partially offscreen geometry unchanged and let MI_GFX clip the write.
+pub fn submitArgb8888BlendAtFromAddr(
+    src_padd: u64,
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: i32,
+    dst_y: i32,
+    dst_w: u32,
+    dst_h: u32,
+    rotation: Rotation,
+    fence: *u16,
+) callconv(.c) i32 {
     if (!device_open) return -1;
     const bit_blit = f_bit_blit orelse return -1;
 
@@ -505,8 +536,8 @@ pub fn submitArgb8888BlendFromAddr(
     };
     var source_rect = GfxRect{ .u32Width = src_w, .u32Height = src_h };
     var destination_rect = GfxRect{
-        .s32Xpos = @intCast(dst_x),
-        .s32Ypos = @intCast(dst_y),
+        .s32Xpos = dst_x,
+        .s32Ypos = dst_y,
         .u32Width = dst_w,
         .u32Height = dst_h,
     };
