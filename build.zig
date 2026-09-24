@@ -1451,6 +1451,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{.{ .name = "art", .module = host_art_mod }},
     });
+    host_mi_gfx_presenter_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
 
     const host_art_placeholder_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/art_placeholder.zig"),
@@ -2249,6 +2250,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "device", .module = device_mod },
             .{ .name = "fb", .module = fb_mod },
             .{ .name = "mi_gfx_backend", .module = mi_gfx_backend_mod },
+            .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
             .{ .name = "z2d", .module = z2d_mod },
         },
     });
