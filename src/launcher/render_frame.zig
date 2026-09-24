@@ -47,6 +47,8 @@ pub const Frame = struct {
     art_identity: art_worker.ArtIdentity,
     art_snapshot_identity: art_worker.ArtIdentity,
     art_plan: ?*art_frame_plan.Plan = null,
+    /// Receives card-overlapping text and other foreground content for layered frames.
+    foreground_pixels: ?[]u32 = null,
     /// Carries visual-space launcher layer displacement for the current frame.
     transition: launcher_transition.Offsets = .{},
 };

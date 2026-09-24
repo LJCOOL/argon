@@ -32,7 +32,7 @@ fn selectedRowTextColour(theme: anytype) u32 {
 const HORIZONTAL_TITLE_Y: f32 = 450.0;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
-fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, transition_x: f64, transition_y: f64) void {
+fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixels: []u32, transition_x: f64, transition_y: f64) void {
     const f = &frame_mod.frame;
     const selected = @min(state.selected, state.roms.len - 1);
     const title_atlas = atlas.getAtlas(.bold, 32.0);
@@ -43,7 +43,7 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, trans
     const title_x = (screen_width - title_width) / 2.0 + transition_x - title_offset;
     atlas.drawTextClipped(
         title_atlas,
-        f.pixels,
+        pixels,
         f.screen_width,
         state.roms[selected].display_name,
         @floatCast(title_x),
@@ -1130,7 +1130,8 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                         f.transition.coverflow_y,
                     );
                 }
-                renderHorizontalMetadata(ctx, state, f.transition.list_x, f.transition.coverflow_y);
+                const metadata_pixels = if (f.art_plan != null) f.foreground_pixels orelse f.pixels else f.pixels;
+                renderHorizontalMetadata(ctx, state, metadata_pixels, f.transition.list_x, f.transition.coverflow_y);
             }
             return;
         },
@@ -1261,5 +1262,6 @@ pub fn renderRomBrowseBreadcrumb(ctx: *Ctx, payload: *RomBrowseState) !void {
         std.fmt.bufPrint(&bread_buf, "{s} - {s}", .{ device.config.device_display_name, state.roms[state.selected].system.tag }) catch "MINI FLIP"
     else
         std.fmt.bufPrint(&bread_buf, "{s}", .{device.config.device_display_name}) catch "MINI FLIP";
-    atlas.drawText(atlas.getAtlas(.bold, 36.0), f.pixels, f.screen_width, bread_text_gl, @floatCast(footer.MARGIN_R), @floatCast(4.0 + f.transition.header_y), ctx.theme.foreground);
+    const breadcrumb_pixels = if (f.art_plan != null) f.foreground_pixels orelse f.pixels else f.pixels;
+    atlas.drawText(atlas.getAtlas(.bold, 36.0), breadcrumb_pixels, f.screen_width, bread_text_gl, @floatCast(footer.MARGIN_R), @floatCast(4.0 + f.transition.header_y), ctx.theme.foreground);
 }
