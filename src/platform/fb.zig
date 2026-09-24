@@ -1535,9 +1535,11 @@ pub const BlitThread = struct {
                 self.in_flight_context.store(context_address, .release);
                 self.mutex.unlock(self.io);
                 self.executeJob(job, @intCast(page));
+                self.mutex.lockUncancelable(self.io);
                 self.in_flight_context.store(0, .release);
                 self.in_flight_page.store(-1, .release);
                 self.cond.broadcast(self.io);
+                self.mutex.unlock(self.io);
             } else {
                 self.mutex.unlock(self.io);
                 if (!keep_running) break;
