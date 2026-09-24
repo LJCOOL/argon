@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const art_mod = @import("art");
+const art_placeholder = @import("art_placeholder");
 const log = @import("log");
 
 /// Sets worker restart attempts after interruption.
@@ -14,6 +15,8 @@ pub const RESUME_RETRY_DURATION: std.Io.Duration = std.Io.Duration.fromMilliseco
 pub const ArtSlotReq = struct {
     rom_index: usize,
     path: [512:0]u8,
+    display_name: [256:0]u8,
+    palette: art_mod.PlaceholderPalette,
     valid: bool,
 };
 
@@ -75,10 +78,10 @@ pub const ArtWorker = struct {
     win0: art_mod.ArtCache = undefined,
     win1: art_mod.ArtCache = undefined,
 
+    mma_source_mode: bool = false,
+
     win_paths: [2][art_mod.CACHE_SIZE][512:0]u8 = undefined,
     win_path_valid: [2][art_mod.CACHE_SIZE]bool = std.mem.zeroes([2][art_mod.CACHE_SIZE]bool),
-
-    retired_art: [2][art_mod.CACHE_SIZE]?[]u8 = std.mem.zeroes([2][art_mod.CACHE_SIZE]?[]u8),
 
     request: Request = undefined,
 
@@ -91,16 +94,18 @@ pub const ArtWorker = struct {
     /// Starts worker; false means spawning failed.
     pub fn start(self: *ArtWorker, allocator: std.mem.Allocator, io: std.Io) bool {
         self.io = io;
-        self.pending.store(-1, .release);
         if (!self.started) {
             self.allocator = allocator;
             self.win0 = art_mod.ArtCache.init(allocator);
             self.win1 = art_mod.ArtCache.init(allocator);
+            self.win0.mma_source_mode = self.mma_source_mode;
+            self.win1.mma_source_mode = self.mma_source_mode;
             self.win_paths = std.mem.zeroes([2][art_mod.CACHE_SIZE][512:0]u8);
             self.win_path_valid = std.mem.zeroes([2][art_mod.CACHE_SIZE]bool);
+            self.pending.store(-1, .release);
+            self.newest_ready.store(0, .release);
             self.started = true;
         }
-        self.newest_ready.store(0, .release);
         self.running.store(true, .release);
 
         self.thread = std.Thread.spawn(.{}, loop, .{self}) catch |err| {
@@ -118,6 +123,50 @@ pub const ArtWorker = struct {
         self.art_loading_enabled.store(enabled, .release);
     }
 
+    /// Changes cache source storage after stopping request processing and
+    /// waiting for render snapshots to release both cache windows.
+    pub fn setMmaSourceMode(self: *ArtWorker, enabled: bool) void {
+        if (self.mma_source_mode == enabled) return;
+        if (!self.started) {
+            self.mma_source_mode = enabled;
+            return;
+        }
+        const restart_worker = self.thread != null;
+        self.park();
+
+        self.art_frame_mutex.lockUncancelable(self.io);
+        self.win0.mma_source_mode = enabled;
+        self.win1.mma_source_mode = enabled;
+        var seen: [art_mod.CACHE_SIZE * 2]?*art_mod.ArtSource = .{null} ** (art_mod.CACHE_SIZE * 2);
+        var seen_len: usize = 0;
+        for (0..2) |win_idx| {
+            const win = self.windowPtr(@intCast(win_idx));
+            for (0..art_mod.CACHE_SIZE) |slot| {
+                if (!self.win_path_valid[win_idx][slot]) continue;
+                const source = win.entries[slot].source orelse continue;
+                var already_seen = false;
+                for (seen[0..seen_len]) |prior| {
+                    if (prior.? == source) {
+                        already_seen = true;
+                        break;
+                    }
+                }
+                if (already_seen) continue;
+                seen[seen_len] = source;
+                seen_len += 1;
+                if (enabled) {
+                    _ = source.promoteToMma();
+                } else {
+                    _ = source.demoteToHeap();
+                }
+            }
+        }
+        self.mma_source_mode = enabled;
+        self.art_frame_mutex.unlock(self.io);
+
+        if (restart_worker) _ = self.@"resume"();
+    }
+
     /// Stops processing and joins worker thread.
     pub fn park(self: *ArtWorker) void {
         if (self.thread) |t| {
@@ -133,18 +182,13 @@ pub const ArtWorker = struct {
     /// Restarts worker while preserving windows.
     pub fn @"resume"(self: *ArtWorker) bool {
         if (self.thread != null) return true;
-        const art_front = self.newest_ready.load(.acquire);
         var attempt: usize = 0;
         while (attempt < RESUME_ATTEMPTS) : (attempt += 1) {
-            if (self.start(self.allocator, self.io)) {
-                self.newest_ready.store(art_front, .release);
-                return true;
-            }
+            if (self.start(self.allocator, self.io)) return true;
             if (attempt + 1 < RESUME_ATTEMPTS) {
                 std.Io.sleep(self.io, RESUME_RETRY_DURATION, .awake) catch {};
             }
         }
-        self.newest_ready.store(art_front, .release);
         return false;
     }
 
@@ -153,18 +197,8 @@ pub const ArtWorker = struct {
         self.park();
         self.win0.freeOwned(&self.win_path_valid[0]);
         self.win1.freeOwned(&self.win_path_valid[1]);
-        self.freeRetired();
+        self.pending.store(-1, .release);
         self.started = false;
-    }
-
-    fn freeRetired(self: *ArtWorker) void {
-        for (0..2) |win| {
-            const alloc = if (win == 0) self.win0.allocator else self.win1.allocator;
-            for (&self.retired_art[win]) |*sl| {
-                if (sl.*) |pix| alloc.free(pix);
-                sl.* = null;
-            }
-        }
     }
 
     /// Queues the newest request for processing.
@@ -242,12 +276,11 @@ pub const ArtWorker = struct {
             if (!req.valid) continue;
             any_valid = true;
             const front_idx = self.newest_ready.load(.acquire);
-            if (self.findSlotByPath(front_idx, reqPath(req)) == null) misses += 1;
+            if (self.findReusableSlot(front_idx, req) == null) misses += 1;
         }
 
         const front_idx = self.newest_ready.load(.acquire);
         const identity_changed = !self.win_identity[front_idx].eql(self.request.art.identity);
-        if (any_valid and misses > 0 and !self.art_loading_enabled.load(.acquire)) return;
 
         if (any_valid and (misses > 0 or identity_changed)) {
             inline for (.{ ArtPhase.selected, ArtPhase.preceding, ArtPhase.following }) |phase| {
@@ -280,7 +313,6 @@ pub const ArtWorker = struct {
         var hit_slots: [art_mod.CACHE_SIZE]?usize = std.mem.zeroes([art_mod.CACHE_SIZE]?usize);
         var next_free: usize = 0;
         var phase_valid = false;
-        var decoded_miss = false;
 
         for (&self.request.art.entries) |*req| {
             if (!req.valid) continue;
@@ -292,17 +324,36 @@ pub const ArtWorker = struct {
             const include = phase_include or self.findSlotByPath(front_idx, reqPath(req)) != null;
             if (!include) continue;
             phase_valid = true;
-            if (self.findSlotByPath(front_idx, reqPath(req))) |hit_slot| {
-                back.entries[next_free] = front.entries[hit_slot];
+            const found_slot = self.findSlotByPath(front_idx, reqPath(req));
+            const loading_enabled = self.art_loading_enabled.load(.acquire);
+            if (self.findReusableSlot(front_idx, req)) |hit_slot| {
+                back.cloneEntry(&back.entries[next_free], &front.entries[hit_slot]);
                 self.win_paths[back_idx][next_free] = self.win_paths[front_idx][hit_slot];
+                self.win_path_valid[back_idx][next_free] = true;
                 hit_slots[next_free] = hit_slot;
-            } else {
-                decoded_miss = true;
-                if (!self.art_loading_enabled.load(.acquire)) {
-                    self.resetWindow(back_idx);
-                    return false;
+            } else if (found_slot) |hit_slot| {
+                const existing = &front.entries[hit_slot];
+                if (existing.source_kind == .placeholder and existing.placeholder_state == .confirmed_missing) {
+                    self.installPlaceholder(back, &back.entries[next_free], req, .confirmed_missing);
+                } else if (!loading_enabled) {
+                    self.installPlaceholder(back, &back.entries[next_free], req, .decode_deferred);
+                } else {
+                    back.loadArt(&back.entries[next_free], req.rom_index, reqPath(req));
+                    if (back.entries[next_free].source == null) {
+                        self.installPlaceholder(back, &back.entries[next_free], req, .confirmed_missing);
+                    }
                 }
-                back.loadArt(&back.entries[next_free], req.rom_index, reqPath(req));
+                self.win_paths[back_idx][next_free] = req.path;
+                self.win_path_valid[back_idx][next_free] = true;
+            } else {
+                if (!loading_enabled) {
+                    self.installPlaceholder(back, &back.entries[next_free], req, .decode_deferred);
+                } else {
+                    back.loadArt(&back.entries[next_free], req.rom_index, reqPath(req));
+                    if (back.entries[next_free].source == null) {
+                        self.installPlaceholder(back, &back.entries[next_free], req, .confirmed_missing);
+                    }
+                }
                 self.win_paths[back_idx][next_free] = req.path;
                 self.win_path_valid[back_idx][next_free] = true;
             }
@@ -317,11 +368,6 @@ pub const ArtWorker = struct {
             self.resetWindow(back_idx);
             return false;
         }
-        if (decoded_miss and !self.art_loading_enabled.load(.acquire)) {
-            self.resetWindow(back_idx);
-            return false;
-        }
-
         self.art_frame_mutex.lockUncancelable(self.io);
         defer self.art_frame_mutex.unlock(self.io);
 
@@ -334,6 +380,8 @@ pub const ArtWorker = struct {
             if (hit_slots[slot]) |hit_slot| {
                 self.win_path_valid[back_idx][slot] = true;
                 self.win_path_valid[front_idx][hit_slot] = false;
+                if (front.entries[hit_slot].source) |source| source.release();
+                front.entries[hit_slot] = std.mem.zeroes(art_mod.ArtEntry);
             }
         }
         self.win_identity[back_idx] = self.request.art.identity;
@@ -343,25 +391,34 @@ pub const ArtWorker = struct {
 
     fn resetWindow(self: *ArtWorker, idx: u8) void {
         const win = if (idx == 0) &self.win0 else &self.win1;
-        const alloc = win.allocator;
-
-        for (&self.retired_art[idx]) |*sl| {
-            if (sl.*) |pix| alloc.free(pix);
-            sl.* = null;
-        }
-
-        var r: usize = 0;
-        for (&win.entries, 0..) |*entry, slot| {
-            if (self.win_path_valid[idx][slot]) {
-                if (entry.loaded and entry.pixels != null) {
-                    self.retired_art[idx][r] = entry.pixels;
-                    r += 1;
-                }
-            }
-            entry.* = std.mem.zeroes(art_mod.ArtEntry);
-        }
+        win.freeOwned(&self.win_path_valid[idx]);
         self.win_paths[idx] = std.mem.zeroes([art_mod.CACHE_SIZE][512:0]u8);
         self.win_path_valid[idx] = std.mem.zeroes([art_mod.CACHE_SIZE]bool);
+    }
+
+    fn installPlaceholder(
+        self: *ArtWorker,
+        cache: *art_mod.ArtCache,
+        entry: *art_mod.ArtEntry,
+        req: *const ArtSlotReq,
+        state: art_mod.PlaceholderState,
+    ) void {
+        _ = self;
+        var pixels: [art_mod.CARD_SEL_W * art_mod.CARD_SEL_H]u32 = undefined;
+        art_placeholder.renderCard(&pixels, std.mem.sliceTo(&req.display_name, 0), .{
+            .background = req.palette.background,
+            .foreground = req.palette.foreground,
+            .accent = req.palette.accent,
+        });
+        cache.installPlaceholder(
+            entry,
+            req.rom_index,
+            reqPath(req),
+            std.mem.sliceTo(&req.display_name, 0),
+            std.mem.sliceAsBytes(pixels[0..]),
+            req.palette,
+            state,
+        );
     }
 
     fn reqPath(req: *const ArtSlotReq) []const u8 {
@@ -374,6 +431,18 @@ pub const ArtWorker = struct {
             const stored = std.mem.sliceTo(&self.win_paths[win_idx][slot], 0);
             if (std.mem.eql(u8, stored, path)) return slot;
         }
+        return null;
+    }
+
+    fn findReusableSlot(self: *ArtWorker, win_idx: u8, req: *const ArtSlotReq) ?usize {
+        const path_slot = self.findSlotByPath(win_idx, reqPath(req)) orelse return null;
+        const entry = &self.windowPtr(win_idx).entries[path_slot];
+        if (entry.source_kind == .image) return if (entry.source != null) path_slot else null;
+        const palette_matches = if (entry.placeholder_palette) |palette| palette.eql(req.palette) else false;
+        const name_matches = std.mem.eql(u8, std.mem.sliceTo(&entry.placeholder_name, 0), std.mem.sliceTo(&req.display_name, 0));
+        if (!palette_matches or !name_matches or entry.source == null) return null;
+        if (entry.placeholder_state == .confirmed_missing) return path_slot;
+        if (entry.placeholder_state == .decode_deferred and !self.art_loading_enabled.load(.acquire)) return path_slot;
         return null;
     }
 

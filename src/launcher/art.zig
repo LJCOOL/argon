@@ -4,6 +4,7 @@ const std = @import("std");
 const log = @import("log");
 const builtin = @import("builtin");
 const linux = std.os.linux;
+const mi_gfx_backend = @import("mi_gfx_backend");
 
 const c = @cImport({
     @cInclude("stb_image.h");
@@ -21,169 +22,270 @@ pub const CACHE_RADIUS: usize = 3;
 /// Sets artwork cache window size.
 pub const CACHE_SIZE: usize = CACHE_RADIUS * 2 + 1;
 
-/// Stores one artwork entry and ownership.
-pub const ArtEntry = struct {
-    rom_index: usize,
+/// Identifies the theme colors used to render a placeholder.
+pub const PlaceholderPalette = struct {
+    background: u32,
+    foreground: u32,
+    accent: u32,
 
-    pixels: ?[]u8,
+    pub fn eql(self: PlaceholderPalette, other: PlaceholderPalette) bool {
+        return self.background == other.background and self.foreground == other.foreground and self.accent == other.accent;
+    }
+};
 
+pub const SourceKind = enum { image, placeholder };
+pub const PlaceholderState = enum { none, decode_deferred, confirmed_missing };
+
+/// Owns CPU-readable artwork and its optional physically contiguous backing.
+pub const ArtSource = struct {
+    allocator: std.mem.Allocator,
+    pixels: []u8,
+    byte_len: usize,
     width: u32,
     height: u32,
+    stride_bytes: u32,
+    mma: ?mi_gfx_backend.MmaBuffer = null,
+    references: std.atomic.Value(u32) = .init(1),
+    dirty: std.atomic.Value(bool) = .init(true),
 
-    loaded: bool,
+    pub fn retain(self: *ArtSource) void {
+        const previous = self.references.fetchAdd(1, .monotonic);
+        std.debug.assert(previous > 0);
+    }
 
-    path: [512:0]u8,
+    pub fn release(self: *ArtSource) void {
+        const previous = self.references.fetchSub(1, .acq_rel);
+        std.debug.assert(previous > 0);
+        if (previous != 1) return;
+        if (self.mma) |*buffer| {
+            mi_gfx_backend.freeMma(buffer);
+        } else {
+            self.allocator.free(self.pixels);
+        }
+        self.allocator.destroy(self);
+    }
 
-    path_valid: bool,
+    pub fn promoteToMma(self: *ArtSource) bool {
+        if (self.mma != null) return true;
+        if (!mi_gfx_backend.isOpen() or self.byte_len > std.math.maxInt(u32)) return false;
+        var buffer = mi_gfx_backend.allocMma(@intCast(self.byte_len)) orelse return false;
+        @memcpy(buffer.vadd[0..self.byte_len], self.pixels);
+        self.allocator.free(self.pixels);
+        self.pixels = buffer.vadd[0..self.byte_len];
+        self.mma = buffer;
+        self.dirty.store(true, .release);
+        return true;
+    }
+
+    pub fn demoteToHeap(self: *ArtSource) bool {
+        var buffer = self.mma orelse return true;
+        const heap_pixels = self.allocator.alloc(u8, self.byte_len) catch return false;
+        @memcpy(heap_pixels, self.pixels);
+        mi_gfx_backend.freeMma(&buffer);
+        self.mma = null;
+        self.pixels = heap_pixels;
+        self.dirty.store(false, .release);
+        return true;
+    }
+
+    pub fn physicalAddress(self: *const ArtSource) ?u64 {
+        if (self.mma) |buffer| return buffer.padd;
+        return null;
+    }
+
+    pub fn flushForGfx(self: *ArtSource) bool {
+        const buffer = self.mma orelse return false;
+        if (!mi_gfx_backend.isOpen()) return false;
+        if (self.dirty.swap(false, .acq_rel)) {
+            mi_gfx_backend.flushMma(&buffer, @intCast(self.byte_len));
+        }
+        return true;
+    }
+};
+
+/// Stores one artwork entry and ownership.
+pub const ArtEntry = struct {
+    rom_index: usize = 0,
+    source: ?*ArtSource = null,
+    source_kind: SourceKind = .image,
+    placeholder_state: PlaceholderState = .none,
+    placeholder_palette: ?PlaceholderPalette = null,
+    placeholder_name: [256:0]u8 = std.mem.zeroes([256:0]u8),
+    width: u32 = 0,
+    height: u32 = 0,
+    loaded: bool = false,
+    path: [512:0]u8 = std.mem.zeroes([512:0]u8),
+    path_valid: bool = false,
 };
 
 /// Caches decoded artwork for nearby ROMs.
 pub const ArtCache = struct {
     entries: [CACHE_SIZE]ArtEntry,
     allocator: std.mem.Allocator,
-
+    mma_source_mode: bool = false,
     decode_count: std.atomic.Value(u32) = .init(0),
 
-    /// Initializes an empty cache using allocator.
     pub fn init(allocator: std.mem.Allocator) ArtCache {
-        return ArtCache{
-            .entries = std.mem.zeroes([CACHE_SIZE]ArtEntry),
-            .allocator = allocator,
-        };
+        return .{ .entries = std.mem.zeroes([CACHE_SIZE]ArtEntry), .allocator = allocator };
     }
 
-    /// Releases cached pixels and resets entries.
     pub fn deinit(self: *ArtCache) void {
         for (&self.entries) |*entry| {
-            if (entry.loaded and entry.pixels != null) {
-                self.allocator.free(entry.pixels.?);
-            }
-            entry.* = std.mem.zeroes(ArtEntry);
+            releaseEntry(entry);
         }
     }
 
-    /// Releases entries marked owned by caller.
     pub fn freeOwned(self: *ArtCache, owned: *const [CACHE_SIZE]bool) void {
+        _ = self;
         for (&self.entries, 0..) |*entry, slot| {
-            if (owned[slot]) {
-                if (entry.loaded and entry.pixels != null) {
-                    self.allocator.free(entry.pixels.?);
-                }
-                entry.* = std.mem.zeroes(ArtEntry);
-            }
+            if (owned[slot]) releaseEntry(entry);
         }
     }
 
-    /// Returns matching pixels, or null.
     pub fn getPixels(self: *const ArtCache, rom_index: usize, file_path: []const u8) ?[]const u8 {
-        for (&self.entries) |*entry| {
-            if (entry.loaded and entry.rom_index == rom_index and entry.path_valid) {
-                if (std.mem.eql(u8, std.mem.sliceTo(&entry.path, 0), file_path)) {
-                    return entry.pixels;
-                }
-            }
-        }
+        const entry = self.findEntry(rom_index, file_path) orelse return null;
+        if (entry.source_kind != .image) return null;
+        const source = entry.source orelse return null;
+        return source.pixels;
+    }
 
+    pub fn getCardSource(
+        self: *const ArtCache,
+        rom_index: usize,
+        file_path: []const u8,
+        allow_placeholder: bool,
+        palette: PlaceholderPalette,
+    ) ?*ArtSource {
+        const entry = self.findEntry(rom_index, file_path) orelse return null;
+        const source = entry.source orelse return null;
+        if (entry.source_kind == .image) return source;
+        if (entry.placeholder_palette == null or !entry.placeholder_palette.?.eql(palette)) return null;
+        if (allow_placeholder or entry.placeholder_state == .confirmed_missing) return source;
         return null;
     }
 
-    /// Reports whether artwork loading completed for the matching ROM path.
     pub fn hasEntry(self: *const ArtCache, rom_index: usize, file_path: []const u8) bool {
-        for (&self.entries) |*entry| {
-            if (entry.loaded and entry.rom_index == rom_index and entry.path_valid and
-                std.mem.eql(u8, std.mem.sliceTo(&entry.path, 0), file_path))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        const entry = self.findEntry(rom_index, file_path) orelse return false;
+        return entry.placeholder_state != .decode_deferred;
     }
 
-    /// Returns cached dimensions, or zero dimensions.
     pub fn getDimensions(self: *const ArtCache, rom_index: usize) struct { w: u32, h: u32 } {
         for (&self.entries) |*entry| {
-            if (entry.loaded and entry.rom_index == rom_index) {
-                return .{ .w = entry.width, .h = entry.height };
-            }
+            if (entry.loaded and entry.rom_index == rom_index) return .{ .w = entry.width, .h = entry.height };
         }
         return .{ .w = 0, .h = 0 };
     }
 
-    /// Loads PNG art; failures leave empty.
-    pub fn loadArt(
+    pub fn installPlaceholder(
         self: *ArtCache,
         slot: *ArtEntry,
         rom_index: usize,
         file_path: []const u8,
+        display_name: []const u8,
+        pixels: []const u8,
+        palette: PlaceholderPalette,
+        state: PlaceholderState,
     ) void {
-        _ = self.decode_count.fetchAdd(1, .monotonic);
-
-        const pn = @min(file_path.len, 511);
-        slot.path = std.mem.zeroes([512:0]u8);
-        @memcpy(slot.path[0..pn], file_path[0..pn]);
-        slot.path[pn] = 0;
-        slot.path_valid = true;
-
-        var path_buf: [512]u8 = undefined;
-
-        const dot_pos = std.mem.lastIndexOfScalar(u8, file_path, '.') orelse file_path.len;
-        const stem = file_path[0..dot_pos];
-
-        const art_path = std.fmt.bufPrintZ(&path_buf, "{s}.png", .{stem}) catch {
-            slot.* = .{ .rom_index = rom_index, .pixels = null, .width = 0, .height = 0, .loaded = true, .path = slot.path, .path_valid = true };
+        slot.* = makeEntry(rom_index, file_path);
+        slot.source_kind = .placeholder;
+        slot.placeholder_state = state;
+        slot.placeholder_palette = palette;
+        const name_len = @min(display_name.len, 255);
+        @memcpy(slot.placeholder_name[0..name_len], display_name[0..name_len]);
+        slot.placeholder_name[name_len] = 0;
+        const owned_pixels = self.allocator.dupe(u8, pixels) catch {
             return;
         };
+        const source = self.createSource(owned_pixels, CARD_SEL_W, CARD_SEL_H) orelse {
+            return;
+        };
+        slot.source = source;
+        slot.width = CARD_SEL_W;
+        slot.height = CARD_SEL_H;
+        slot.loaded = true;
+    }
+
+    pub fn cloneEntry(self: *ArtCache, slot: *ArtEntry, source: *const ArtEntry) void {
+        _ = self;
+        slot.* = source.*;
+        if (slot.source) |art_source| art_source.retain();
+    }
+
+    pub fn loadArt(self: *ArtCache, slot: *ArtEntry, rom_index: usize, file_path: []const u8) void {
+        _ = self.decode_count.fetchAdd(1, .monotonic);
+        slot.* = makeEntry(rom_index, file_path);
+
+        var path_buf: [512]u8 = undefined;
+        const dot_pos = std.mem.lastIndexOfScalar(u8, file_path, '.') orelse file_path.len;
+        const stem = file_path[0..dot_pos];
+        const art_path = std.fmt.bufPrintZ(&path_buf, "{s}.png", .{stem}) catch return;
 
         var w: c_int = 0;
         var h: c_int = 0;
         var ch: c_int = 0;
         const data = c.stbi_load(art_path.ptr, &w, &h, &ch, 4);
-
-        if (data == null) {
-            slot.* = .{ .rom_index = rom_index, .pixels = null, .width = 0, .height = 0, .loaded = true, .path = slot.path, .path_valid = true };
-            return;
-        }
+        if (data == null) return;
 
         const pixel_count: usize = @as(usize, @intCast(w)) * @as(usize, @intCast(h));
-
         var i: usize = 0;
         while (i < pixel_count) : (i += 1) {
             const base = i * 4;
-            const r = data[base + 0];
-            data[base + 0] = data[base + 2];
+            const r = data[base];
+            data[base] = data[base + 2];
             data[base + 2] = r;
         }
 
-        const target_w: u32 = CARD_SEL_W;
-        const target_h: u32 = CARD_SEL_H;
-
-        const scaled = scaleImage(
-            self.allocator,
-            data,
-            @intCast(w),
-            @intCast(h),
-            target_w,
-            target_h,
-        ) catch {
+        const scaled = scaleImage(self.allocator, data, @intCast(w), @intCast(h), CARD_SEL_W, CARD_SEL_H) catch {
             c.stbi_image_free(data);
-            slot.* = .{ .rom_index = rom_index, .pixels = null, .width = 0, .height = 0, .loaded = true, .path = slot.path, .path_valid = true };
             return;
         };
-
         c.stbi_image_free(data);
+        const source = self.createSource(scaled, CARD_SEL_W, CARD_SEL_H) orelse return;
+        slot.source = source;
+        slot.source_kind = .image;
+        slot.width = CARD_SEL_W;
+        slot.height = CARD_SEL_H;
+        slot.loaded = true;
+    }
 
-        slot.* = .{
-            .rom_index = rom_index,
-            .pixels = scaled,
-            .width = target_w,
-            .height = target_h,
-            .loaded = true,
-            .path = slot.path,
-            .path_valid = true,
+    fn createSource(self: *ArtCache, pixels: []u8, width: u32, height: u32) ?*ArtSource {
+        const source = self.allocator.create(ArtSource) catch {
+            self.allocator.free(pixels);
+            return null;
         };
+        source.* = .{
+            .allocator = self.allocator,
+            .pixels = pixels,
+            .byte_len = pixels.len,
+            .width = width,
+            .height = height,
+            .stride_bytes = width * 4,
+        };
+        if (self.mma_source_mode) _ = source.promoteToMma();
+        return source;
+    }
+
+    fn findEntry(self: *const ArtCache, rom_index: usize, file_path: []const u8) ?*const ArtEntry {
+        for (&self.entries) |*entry| {
+            if (entry.loaded and entry.rom_index == rom_index and entry.path_valid and
+                std.mem.eql(u8, std.mem.sliceTo(&entry.path, 0), file_path)) return entry;
+        }
+        return null;
     }
 };
+
+fn makeEntry(rom_index: usize, file_path: []const u8) ArtEntry {
+    var entry = ArtEntry{ .rom_index = rom_index, .loaded = true, .path_valid = true };
+    const n = @min(file_path.len, 511);
+    @memcpy(entry.path[0..n], file_path[0..n]);
+    entry.path[n] = 0;
+    return entry;
+}
+
+fn releaseEntry(entry: *ArtEntry) void {
+    if (entry.source) |source| source.release();
+    entry.* = std.mem.zeroes(ArtEntry);
+}
 
 /// Returns monotonic nanoseconds for animation timing.
 pub fn monotonicNs() i64 {

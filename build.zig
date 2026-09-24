@@ -98,6 +98,13 @@ pub fn build(b: *std.Build) void {
     const platform_mod = b.createModule(.{ .root_source_file = b.path("src/platform/platform.zig") });
     exe.root_module.addImport("platform", platform_mod);
 
+    const mi_gfx_backend_mod = b.createModule(.{
+        .root_source_file = b.path("src/platform/mi_gfx.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+
     const font_mod = b.createModule(.{ .root_source_file = b.path("src/shared/font.zig") });
     exe.root_module.addImport("font", font_mod);
 
@@ -116,6 +123,7 @@ pub fn build(b: *std.Build) void {
     const art_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/art.zig"),
         .link_libc = true,
+        .imports = &.{.{ .name = "mi_gfx_backend", .module = mi_gfx_backend_mod }},
     });
     art_mod.addIncludePath(b.path("src/launcher"));
     exe.root_module.addImport("art", art_mod);
@@ -1424,6 +1432,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{
             .{ .name = "log", .module = test_log_mod },
+            .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
         },
     });
     host_art_mod.addIncludePath(b.path("src/launcher"));
@@ -1606,6 +1615,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "art", .module = host_art_mod },
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "log", .module = test_log_mod },
+                .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
             },
         }),
     });
@@ -1649,6 +1659,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "log", .module = test_log_mod },
+            .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
         },
     });
 
@@ -2208,13 +2219,6 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    const mi_gfx_backend_mod = b.createModule(.{
-        .root_source_file = b.path("src/platform/mi_gfx.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-
     const mi_gfx_presenter_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/mi_gfx_presenter.zig"),
         .target = target,
@@ -2318,6 +2322,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art", .module = art_mod },
             .{ .name = "device", .module = device_mod },
             .{ .name = "log", .module = log_mod },
+            .{ .name = "art_placeholder", .module = art_placeholder_mod },
         },
     });
     art_worker_mod.addIncludePath(b.path("src/launcher"));
