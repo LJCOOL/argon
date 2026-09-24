@@ -141,7 +141,6 @@ pub const ArtCache = struct {
     }
 
     pub fn freeOwned(self: *ArtCache, owned: *const [CACHE_SIZE]bool) void {
-        _ = self;
         for (&self.entries, 0..) |*entry, slot| {
             if (owned[slot]) releaseEntry(entry);
         }
