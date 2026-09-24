@@ -3,6 +3,8 @@
 const std = @import("std");
 const z2d = @import("z2d");
 const art_mod = @import("art");
+const art_frame_plan = @import("art_frame_plan");
+const art_placeholder = @import("art_placeholder");
 const device = @import("device");
 const screen_mod = @import("screen");
 const browse = @import("browse");
@@ -50,7 +52,6 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, trans
         @floatCast(transition_x),
         @floatCast(screen_width + transition_x),
     );
-
 }
 
 test "ROM selected row uses accent and readable text" {
@@ -1110,23 +1111,25 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                 const art_cache = if (f.art_snap_valid) f.art_snap else null;
                 const allow_placeholders = f.art_snap_valid and
                     (f.fast_mode or f.art_settle_grace or f.art_snapshot_identity.eql(f.art_identity));
-                coverflow_mod.renderHorizontalCoverflow(
-                    f.sfc,
-                    f.pixels,
-                    f.screen_width,
-                    state.roms,
-                    coverflow_pos,
-                    state.selected,
-                    art_cache,
-                    .{
-                        .background = ctx.theme.background,
-                        .foreground = ctx.theme.foreground,
-                        .accent = ctx.theme.accent,
-                    },
-                    allow_placeholders,
-                    f.transition.list_x,
-                    f.transition.coverflow_y,
-                );
+                if (f.art_plan == null) {
+                    coverflow_mod.renderHorizontalCoverflow(
+                        f.sfc,
+                        f.pixels,
+                        f.screen_width,
+                        state.roms,
+                        coverflow_pos,
+                        state.selected,
+                        art_cache,
+                        .{
+                            .background = ctx.theme.background,
+                            .foreground = ctx.theme.foreground,
+                            .accent = ctx.theme.accent,
+                        },
+                        allow_placeholders,
+                        f.transition.list_x,
+                        f.transition.coverflow_y,
+                    );
+                }
                 renderHorizontalMetadata(ctx, state, f.transition.list_x, f.transition.coverflow_y);
             }
             return;
@@ -1183,7 +1186,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         }
     }
 
-    if (ctx.view_mode == .vertical_art and state.roms.len > 0) {
+    if (ctx.view_mode == .vertical_art and state.roms.len > 0 and f.art_plan == null) {
         const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(state.selected) else ctx.current_pos;
         const art_cache = if (f.art_snap_valid) f.art_snap else null;
         const allow_placeholders = f.art_snap_valid and
@@ -1205,6 +1208,43 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
             f.transition.media_x,
         );
     }
+}
+
+/// Builds the artwork plan for the active ROM-browse coverflow mode.
+pub fn buildArtPlan(ctx: *Ctx, payload: *RomBrowseState, plan: *art_frame_plan.Plan) bool {
+    const f = &frame_mod.frame;
+    if (payload.roms.len == 0 or !f.art_snap_valid) return false;
+    const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(payload.selected) else ctx.current_pos;
+    const allow_placeholders = f.fast_mode or f.art_settle_grace or f.art_snapshot_identity.eql(f.art_identity);
+    const placeholder_style: art_placeholder.Style = .{
+        .background = ctx.theme.background,
+        .foreground = ctx.theme.foreground,
+        .accent = ctx.theme.accent,
+    };
+    return switch (ctx.view_mode) {
+        .horizontal_coverflow => coverflow_mod.buildHorizontalCardPlan(
+            payload.roms,
+            coverflow_pos,
+            payload.selected,
+            f.art_snap,
+            placeholder_style,
+            allow_placeholders,
+            f.transition.list_x,
+            f.transition.coverflow_y,
+            plan,
+        ),
+        .vertical_art => coverflow_mod.buildVerticalCardPlan(
+            payload.roms,
+            coverflow_pos,
+            payload.selected,
+            f.art_snap,
+            placeholder_style,
+            allow_placeholders,
+            f.transition.media_x,
+            plan,
+        ),
+        .list => false,
+    };
 }
 
 /// Renders ROM-browser breadcrumb from recents, console, or ROM state into caller-owned frame pixels.

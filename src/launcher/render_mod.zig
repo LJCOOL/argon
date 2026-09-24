@@ -125,5 +125,7 @@ pub const renderConsoleList = render_console_list.render;
 pub const renderConsoleListBreadcrumb = render_console_list.renderConsoleListBreadcrumb;
 /// Renders ROM-browse payload into the shared frame.
 pub const renderRomBrowse = render_rom_browse.render;
+/// Builds the active ROM cover card plan for MI GFX composition.
+pub const buildRomBrowseArtPlan = render_rom_browse.buildArtPlan;
 /// Renders the ROM-browser breadcrumb into the shared frame.
 pub const renderRomBrowseBreadcrumb = render_rom_browse.renderRomBrowseBreadcrumb;

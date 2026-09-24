@@ -118,6 +118,11 @@ pub const ArtEntry = struct {
     path_valid: bool = false,
 };
 
+pub const ArtCardSource = struct {
+    source: *ArtSource,
+    kind: SourceKind,
+};
+
 /// Caches decoded artwork for nearby ROMs.
 pub const ArtCache = struct {
     entries: [CACHE_SIZE]ArtEntry,
@@ -156,11 +161,22 @@ pub const ArtCache = struct {
         allow_placeholder: bool,
         palette: PlaceholderPalette,
     ) ?*ArtSource {
+        const card = self.getCardSourceInfo(rom_index, file_path, allow_placeholder, palette) orelse return null;
+        return card.source;
+    }
+
+    pub fn getCardSourceInfo(
+        self: *const ArtCache,
+        rom_index: usize,
+        file_path: []const u8,
+        allow_placeholder: bool,
+        palette: PlaceholderPalette,
+    ) ?ArtCardSource {
         const entry = self.findEntry(rom_index, file_path) orelse return null;
         const source = entry.source orelse return null;
-        if (entry.source_kind == .image) return source;
+        if (entry.source_kind == .image) return .{ .source = source, .kind = .image };
         if (entry.placeholder_palette == null or !entry.placeholder_palette.?.eql(palette)) return null;
-        if (allow_placeholder or entry.placeholder_state == .confirmed_missing) return source;
+        if (allow_placeholder or entry.placeholder_state == .confirmed_missing) return .{ .source = source, .kind = .placeholder };
         return null;
     }
 

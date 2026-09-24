@@ -4,6 +4,7 @@ const std = @import("std");
 const z2d = @import("z2d");
 const ui = @import("ui");
 const art_mod = @import("art");
+const art_frame_plan = @import("art_frame_plan");
 const art_worker = @import("art_worker");
 const launcher_transition = @import("launcher_transition");
 
@@ -45,6 +46,7 @@ pub const Frame = struct {
     art_settle_grace: bool,
     art_identity: art_worker.ArtIdentity,
     art_snapshot_identity: art_worker.ArtIdentity,
+    art_plan: ?*art_frame_plan.Plan = null,
     /// Carries visual-space launcher layer displacement for the current frame.
     transition: launcher_transition.Offsets = .{},
 };
