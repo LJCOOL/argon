@@ -734,7 +734,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 input.setSaveStateMenuActive(false);
             } else if (allocator.alloc(u32, menu_pixel_count)) |pixels| {
                 save_state_menu_canvas = pixels;
-                active_save_state_menu = save_state_menu.Menu.open(allocator, params.io, params.savestate_slot_dir) catch |err| blk: {
+                active_save_state_menu = save_state_menu.Menu.open(allocator, params.io, params.savestate_slot_dir, video.saveStateFrameView()) catch |err| blk: {
                     var err_buf: [128]u8 = undefined;
                     const err_msg = std.fmt.bufPrint(&err_buf, "runner: save-state menu open failed: {s}", .{@errorName(err)}) catch "runner: save-state menu open failed";
                     argonrun_log.err(err_msg);

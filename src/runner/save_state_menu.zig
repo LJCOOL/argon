@@ -1,4 +1,4 @@
-//! Owns Save States slot selection, preview cards, actions, and transitions.
+//! Owns Save States history selection, preview cards, actions, and transitions.
 
 const std = @import("std");
 const z2d = @import("z2d");
@@ -11,7 +11,7 @@ const atlas = @import("atlas");
 const footer = @import("footer");
 const theme_mod = @import("theme");
 
-const slot_count = 11;
+const preview_cache_count = 5;
 const max_preview_width: u32 = @as(u32, device.config.screen_width) * 4;
 const max_preview_height: u32 = @as(u32, device.config.screen_height) * 4;
 const preview_width: u32 = @as(u32, device.config.screen_width) / 2;
@@ -23,20 +23,15 @@ const message_duration_ns: u64 = 1_500_000_000;
 /// Result of one user action in the modal menu.
 pub const Action = enum { stay, close, loaded };
 
-/// Describes one Restore or manual slot.
-pub const Slot = struct {
-    /// Uses display order: Restore is 0 and manual slot 01 is 1.
-    menu_index: u8,
-    /// Is true only for the load-only Restore slot.
-    is_restore: bool,
-    /// Stores the manual slot number, or zero for Restore.
-    manual_slot: u8,
-    /// Indicates whether the corresponding state file exists.
-    occupied: bool,
+/// Identifies Restore, the temporary capture, or one committed history item.
+const Entry = union(enum) {
+    restore: bool,
+    pending,
+    saved: savestate.StateId,
 };
 
 const PreviewCard = struct {
-    menu_index: ?u8 = null,
+    entry_index: ?usize = null,
     pixels: ?[]u32 = null,
 };
 
@@ -66,18 +61,20 @@ pub const Menu = struct {
         accent: u32,
     };
 
-    /// Owns a NUL-terminated copy of the game's per-slot directory.
+    /// Owns a NUL-terminated copy of the game's save-state directory.
     slot_dir: [:0]u8,
     /// Stores the I/O interface used for subsequent preview refreshes.
     io: std.Io,
-    /// Stores Restore followed by manual slots 01 through 10.
-    slots: [slot_count]Slot,
-    /// Identifies the selected display-order slot.
-    selected: u8 = 0,
-    /// Stores the starting position of the active slot-selection lerp.
+    /// Stores Restore, Pending, then committed states newest first.
+    entries: []Entry,
+    /// Borrows the latest retained game frame while the modal menu is open.
+    pending_frame: ?core_frame.FrameView,
+    /// Identifies the selected display-order entry.
+    selected: usize = 1,
+    /// Stores the starting position of the active entry-selection lerp.
     selection_animation: ?SelectionAnimation = null,
-    /// Lazily caches preview compositions by slot while selection moves between them.
-    preview_cards: [slot_count]PreviewCard = [_]PreviewCard{.{}} ** slot_count,
+    /// Lazily caches previews for the five cards nearest the selection.
+    preview_cards: [preview_cache_count]PreviewCard = [_]PreviewCard{.{}} ** preview_cache_count,
     /// Stores a temporary outcome message.
     message: ?[]const u8 = null,
     /// Gives the message's expiry time in monotonic nanoseconds.
@@ -87,40 +84,38 @@ pub const Menu = struct {
     /// Gives the transition start in monotonic nanoseconds.
     transition_started_ns: u64,
 
-    /// Opens the modal menu, reads state-file occupancy, and prepares visible previews.
-    pub fn open(allocator: std.mem.Allocator, io: std.Io, slot_dir: [:0]const u8) !Menu {
+    /// Opens the modal menu, reads committed history, and prepares nearby previews.
+    pub fn open(
+        allocator: std.mem.Allocator,
+        io: std.Io,
+        slot_dir: [:0]const u8,
+        pending_frame: ?core_frame.FrameView,
+    ) !Menu {
         const owned_dir = try allocator.dupeZ(u8, slot_dir);
         errdefer allocator.free(owned_dir);
 
-        const bitmap = savestate.enumerateManualSlots(slot_dir);
-        var slots: [slot_count]Slot = undefined;
-        slots[0] = .{
-            .menu_index = 0,
-            .is_restore = true,
-            .manual_slot = 0,
-            .occupied = (bitmap & (@as(u128, 1) << savestate.restore_slot_bit)) != 0,
-        };
-        for (1..slot_count) |index| {
-            const manual_slot: u8 = @intCast(index);
-            slots[index] = .{
-                .menu_index = manual_slot,
-                .is_restore = false,
-                .manual_slot = manual_slot,
-                .occupied = (bitmap & (@as(u128, 1) << @intCast(manual_slot - 1))) != 0,
-            };
-        }
+        var saved_states = try savestate.enumerateSavedStates(allocator, slot_dir);
+        defer saved_states.deinit();
+        const entry_count = try std.math.add(usize, saved_states.ids.len, 2);
+        const entries = try allocator.alloc(Entry, entry_count);
+        errdefer allocator.free(entries);
+        entries[0] = .{ .restore = saved_states.restore_exists };
+        entries[1] = .pending;
+        for (saved_states.ids, 0..) |id, index| entries[index + 2] = .{ .saved = id };
 
         var menu: Menu = .{
             .slot_dir = owned_dir,
             .io = io,
-            .slots = slots,
+            .entries = entries,
+            .pending_frame = pending_frame,
+            .selected = 1,
             .transition_started_ns = monotonicNs(),
         };
         menu.refreshVisiblePreviews(allocator, io);
         return menu;
     }
 
-    /// Refreshes the selected slot and adjacent preview compositions.
+    /// Refreshes the selected entry and nearby preview compositions.
     pub fn refreshVisiblePreviews(self: *Menu, allocator: std.mem.Allocator, io: std.Io) void {
         _ = io;
         self.clearPreviewCards(allocator);
@@ -129,30 +124,75 @@ pub const Menu = struct {
     }
 
     fn ensurePreviewRange(self: *Menu, allocator: std.mem.Allocator, from_position: f32, to_position: f32) void {
-        const first_index = @max(0, @as(i32, @intFromFloat(@floor(@min(from_position, to_position)))) - 1);
-        const last_index = @min(@as(i32, slot_count - 1), @as(i32, @intFromFloat(@ceil(@max(from_position, to_position)))) + 1);
+        if (self.entries.len == 0) return;
+        const lower_position = @min(from_position, to_position);
+        const upper_position = @max(from_position, to_position);
+        const last_entry: i64 = @intCast(self.entries.len - 1);
+        const first_index: usize = @intCast(@max(0, @as(i64, @intFromFloat(@floor(lower_position))) - 1));
+        const last_index: usize = @intCast(@min(last_entry, @as(i64, @intFromFloat(@ceil(upper_position))) + 1));
+
+        for (&self.preview_cards) |*card| {
+            if (card.entry_index) |index| {
+                if (index < first_index or index > last_index) {
+                    if (card.pixels) |pixels| allocator.free(pixels);
+                    card.* = .{};
+                }
+            }
+        }
+
         var index = first_index;
         while (index <= last_index) : (index += 1) {
-            const menu_index: u8 = @intCast(index);
-            var card = &self.preview_cards[index];
-            if (card.menu_index == menu_index) continue;
-            card.menu_index = menu_index;
-            if (!self.slots[index].occupied) continue;
-
-            var path_buf: [1024]u8 = undefined;
-            const path = self.previewPath(&path_buf, menu_index) orelse continue;
-            var record = savestate.readFrameRecord(allocator, path, max_preview_width, max_preview_height) catch continue;
-            defer record.deinit();
-
-            const pixel_count = std.math.mul(usize, @as(usize, preview_width), preview_height) catch continue;
-            const pixels = allocator.alloc(u32, pixel_count) catch continue;
-            @memset(pixels, 0xff000000);
-            if (!video.renderCorePreview(pixels, .{ .x = 0, .y = 0, .width = preview_width, .height = preview_height }, record.frame)) {
-                allocator.free(pixels);
-                continue;
+            if (self.cachedPreview(index) != null) continue;
+            var empty_card: ?*PreviewCard = null;
+            for (&self.preview_cards) |*card| {
+                if (card.entry_index == null) {
+                    empty_card = card;
+                    break;
+                }
             }
-            card.pixels = pixels;
+            const card = empty_card orelse break;
+            card.entry_index = index;
+            card.pixels = self.loadPreview(allocator, index);
         }
+    }
+
+    fn cachedPreview(self: *const Menu, entry_index: usize) ?PreviewCard {
+        for (self.preview_cards) |card| {
+            if (card.entry_index) |cached_index| {
+                if (cached_index == entry_index) return card;
+            }
+        }
+        return null;
+    }
+
+    fn loadPreview(self: *const Menu, allocator: std.mem.Allocator, entry_index: usize) ?[]u32 {
+        var record: ?savestate.FrameRecord = null;
+        const frame = switch (self.entries[entry_index]) {
+            .pending => self.pending_frame orelse return null,
+            .restore => |exists| blk: {
+                if (!exists) return null;
+                var path_buf: [1024]u8 = undefined;
+                const path = savestate.restoreScreenshotPath(&path_buf, self.slot_dir) orelse return null;
+                record = savestate.readFrameRecord(allocator, path, max_preview_width, max_preview_height) catch return null;
+                break :blk record.?.frame;
+            },
+            .saved => |id| blk: {
+                var path_buf: [1024]u8 = undefined;
+                const path = savestate.savedFramePath(&path_buf, self.slot_dir, id) orelse return null;
+                record = savestate.readFrameRecord(allocator, path, max_preview_width, max_preview_height) catch return null;
+                break :blk record.?.frame;
+            },
+        };
+        defer if (record) |*owned_record| owned_record.deinit();
+
+        const pixel_count = std.math.mul(usize, @as(usize, preview_width), preview_height) catch return null;
+        const pixels = allocator.alloc(u32, pixel_count) catch return null;
+        @memset(pixels, 0xff000000);
+        if (!video.renderCorePreview(pixels, .{ .x = 0, .y = 0, .width = preview_width, .height = preview_height }, frame)) {
+            allocator.free(pixels);
+            return null;
+        }
+        return pixels;
     }
 
     fn selectionPositionAt(self: *const Menu, now_ns: u64) f32 {
@@ -167,7 +207,7 @@ pub const Menu = struct {
         return @floatFromInt(self.selected);
     }
 
-    fn selectAt(self: *Menu, target: u8, now_ns: u64, allocator: std.mem.Allocator) void {
+    fn selectAt(self: *Menu, target: usize, now_ns: u64, allocator: std.mem.Allocator) void {
         const from_position = self.selectionPositionAt(now_ns);
         self.selected = target;
         self.selection_animation = .{ .from_position = from_position, .started_ns = now_ns };
@@ -190,32 +230,18 @@ pub const Menu = struct {
                 }
             },
             .right => {
-                if (@as(usize, self.selected) + 1 < slot_count) {
+                if (self.selected + 1 < self.entries.len) {
                     self.selectAt(self.selected + 1, monotonicNs(), allocator);
                 }
             },
             .save => {
-                const slot = self.slots[self.selected];
-                if (slot.is_restore) return .stay;
-                switch (savestate.saveManualFromCore(fns, allocator, self.slot_dir, slot.manual_slot, frame)) {
-                    .failed => self.setMessage("Save failed"),
-                    .saved => {
-                        self.slots[self.selected].occupied = true;
-                        self.setMessage("Saved");
-                        self.refreshVisiblePreviews(allocator, self.io);
-                    },
-                    .saved_without_preview => {
-                        self.slots[self.selected].occupied = true;
-                        self.setMessage("Saved without preview");
-                        self.refreshVisiblePreviews(allocator, self.io);
-                    },
-                }
+                _ = frame;
             },
             .load => {
-                const slot = self.slots[self.selected];
-                if (!slot.occupied) return .stay;
+                const entry = self.entries[self.selected];
+                if (!entryIsLoadable(entry)) return .stay;
                 var path_buf: [1024]u8 = undefined;
-                const path = self.statePath(&path_buf, self.selected) orelse {
+                const path = self.statePath(&path_buf, entry) orelse {
                     self.setMessage("Load failed");
                     return .stay;
                 };
@@ -228,20 +254,7 @@ pub const Menu = struct {
                 self.setMessage("Loaded");
                 return .loaded;
             },
-            .delete => {
-                const slot = self.slots[self.selected];
-                if (slot.is_restore or !slot.occupied) return .stay;
-                savestate.deleteManualSlot(self.slot_dir, slot.manual_slot);
-                const bitmap = savestate.enumerateManualSlots(self.slot_dir);
-                const still_occupied = (bitmap & (@as(u128, 1) << @intCast(slot.manual_slot - 1))) != 0;
-                self.slots[self.selected].occupied = still_occupied;
-                if (still_occupied) {
-                    self.setMessage("Delete failed");
-                } else {
-                    self.setMessage("Deleted");
-                    self.refreshVisiblePreviews(allocator, self.io);
-                }
-            },
+            .delete => {},
             .close => {
                 self.transition = .closing;
                 self.transition_started_ns = monotonicNs();
@@ -258,9 +271,10 @@ pub const Menu = struct {
         return now -| self.transition_started_ns >= transition_duration_ns;
     }
 
-    /// Releases the owned slot path and cached preview pixels.
+    /// Releases the owned path, dynamic entry list, and cached preview pixels.
     pub fn deinit(self: *Menu, allocator: std.mem.Allocator) void {
         self.clearPreviewCards(allocator);
+        allocator.free(self.entries);
         allocator.free(self.slot_dir);
     }
 
@@ -283,17 +297,25 @@ pub const Menu = struct {
         const transition_t = @min(1.0, @as(f32, @floatFromInt(now -| self.transition_started_ns)) / @as(f32, @floatFromInt(transition_duration_ns)));
         const entry_t = if (self.transition == .entry) easeOutCubic(transition_t) else 1.0;
         const close_t = if (self.transition == .closing) transition_t else 0.0;
-        const selection_position = self.selectionPositionAt(now);
+        const last_entry: i64 = @intCast(self.entries.len - 1);
+        const selection_position = @max(0.0, @min(@as(f32, @floatFromInt(last_entry)), self.selectionPositionAt(now)));
 
         const selected_width = width * 55 / 100;
         const selected_height = height * 55 / 100;
         const selected_y = (height - selected_height) / 2;
         const slide_y = @as(i32, @intFromFloat((1.0 - entry_t + close_t) * 44.0));
 
-        var draw_order: [slot_count]u8 = undefined;
-        for (&draw_order, 0..) |*index, value| index.* = @intCast(value);
-        for (0..slot_count) |first| {
-            for (first + 1..slot_count) |second| {
+        const first_visible: usize = @intCast(@max(0, @as(i64, @intFromFloat(@floor(selection_position))) - 1));
+        const last_visible: usize = @intCast(@min(last_entry, @as(i64, @intFromFloat(@ceil(selection_position))) + 1));
+        var draw_order: [preview_cache_count]usize = undefined;
+        var draw_count: usize = 0;
+        var visible_index = first_visible;
+        while (visible_index <= last_visible and draw_count < draw_order.len) : (visible_index += 1) {
+            draw_order[draw_count] = visible_index;
+            draw_count += 1;
+        }
+        for (0..draw_count) |first| {
+            for (first + 1..draw_count) |second| {
                 const first_distance = @abs(@as(f32, @floatFromInt(draw_order[first])) - selection_position);
                 const second_distance = @abs(@as(f32, @floatFromInt(draw_order[second])) - selection_position);
                 if (first_distance < second_distance) {
@@ -303,16 +325,16 @@ pub const Menu = struct {
                 }
             }
         }
-        for (draw_order, 0..) |index, order| {
+        for (draw_order[0..draw_count], 0..) |index, order| {
             if (index == self.selected) {
-                draw_order[order] = draw_order[slot_count - 1];
-                draw_order[slot_count - 1] = index;
+                draw_order[order] = draw_order[draw_count - 1];
+                draw_order[draw_count - 1] = index;
                 break;
             }
         }
 
-        for (draw_order) |menu_index| {
-            const card_position = @as(f32, @floatFromInt(menu_index)) - selection_position;
+        for (draw_order[0..draw_count]) |entry_index| {
+            const card_position = @as(f32, @floatFromInt(entry_index)) - selection_position;
             const geometry = selectionCardGeometry(width, height, card_position);
             const card_width: u32 = @intFromFloat(@max(1.0, @round(geometry.width)));
             const card_height: u32 = @intFromFloat(@max(1.0, @round(geometry.height)));
@@ -320,29 +342,30 @@ pub const Menu = struct {
             const card_y: i32 = @intFromFloat(@floor(geometry.y + @as(f32, @floatFromInt(slide_y))));
             if (card_y >= @as(i32, @intCast(height))) continue;
 
-            const slot = self.slots[menu_index];
-            const card = self.preview_cards[menu_index];
-            if (card.menu_index == menu_index) {
-                if (card.pixels) |preview| {
-                    const shown = containedRect(card_width, card_height, preview_width, preview_height);
-                    blitScaled(
-                        pixels,
-                        width,
-                        height,
-                        preview,
-                        preview_width,
-                        preview_height,
-                        card_x + @as(i32, @intCast(shown.x)),
-                        card_y + @as(i32, @intCast(shown.y)),
-                        shown.width,
-                        shown.height,
-                    );
-                } else {
-                    const unavailable = if (slot.occupied) "NO PREVIEW" else "EMPTY SLOT";
-                    const card_right = geometry.x + geometry.width;
-                    if (geometry.x >= 0.0 and card_right <= @as(f32, @floatFromInt(width))) {
-                        drawCenteredText(pixels, width, unavailable, theme.foreground, @intCast(card_x), @intCast(card_y + @as(i32, @intCast(card_height / 2)) - 10), card_width);
-                    }
+            const card = self.cachedPreview(entry_index) orelse continue;
+            if (card.pixels) |preview| {
+                const shown = containedRect(card_width, card_height, preview_width, preview_height);
+                blitScaled(
+                    pixels,
+                    width,
+                    height,
+                    preview,
+                    preview_width,
+                    preview_height,
+                    card_x + @as(i32, @intCast(shown.x)),
+                    card_y + @as(i32, @intCast(shown.y)),
+                    shown.width,
+                    shown.height,
+                );
+            } else {
+                const unavailable: []const u8 = switch (self.entries[entry_index]) {
+                    .restore => |exists| if (exists) "NO PREVIEW" else "EMPTY",
+                    .pending => if (self.pending_frame == null) "NO FRAME" else "NO PREVIEW",
+                    .saved => "NO PREVIEW",
+                };
+                const card_right = geometry.x + geometry.width;
+                if (geometry.x >= 0.0 and card_right <= @as(f32, @floatFromInt(width))) {
+                    drawCenteredText(pixels, width, unavailable, theme.foreground, @intCast(card_x), @intCast(card_y + @as(i32, @intCast(card_height / 2)) - 10), card_width);
                 }
             }
         }
@@ -353,25 +376,20 @@ pub const Menu = struct {
             const expanded_h = @max(selected_height, @as(u32, @intFromFloat(@as(f32, @floatFromInt(height)) * loading_t)));
             const expanded_x = (width -| expanded_w) / 2;
             const expanded_y = (height -| expanded_h) / 2;
-            const selected_cache = self.preview_cards[self.selected].pixels;
-            if (self.preview_cards[self.selected].menu_index == self.selected) {
-                if (selected_cache) |preview| {
+            if (self.cachedPreview(self.selected)) |selected_card| {
+                if (selected_card.pixels) |preview| {
                     blitScaled(pixels, width, height, preview, preview_width, preview_height, @intCast(expanded_x), @intCast(expanded_y), expanded_w, expanded_h);
                 }
             }
         }
 
-        const selected_slot = self.slots[self.selected];
-        const selected_title = if (selected_slot.is_restore) "RESTORE" else slotTitle(selected_slot.manual_slot);
-        const selected_status: []const u8 = if (selected_slot.is_restore)
-            (if (selected_slot.occupied) "LOAD ONLY" else "EMPTY")
-        else if (selected_slot.occupied)
-            "SAVED"
-        else
-            "EMPTY";
+        const selected_entry = self.entries[self.selected];
+        var selected_title_buf: [32]u8 = undefined;
+        const selected_title = entryTitle(selected_entry, &selected_title_buf);
+        const selected_status = entryStatus(selected_entry);
         const title_y = selected_y -| 62 + @as(u32, @intCast(@max(slide_y, 0)));
         drawCenteredTextWithAtlas(&atlas.bold_28, pixels, width, selected_title, theme.foreground, 0, title_y, width);
-        drawCenteredText(pixels, width, selected_status, if (selected_slot.occupied) theme.accent else theme.foreground, 0, title_y + 30, width);
+        drawCenteredText(pixels, width, selected_status, if (entryIsLoadable(selected_entry) or entryIsPending(selected_entry)) theme.accent else theme.foreground, 0, title_y + 30, width);
 
         if (self.message) |message| {
             if (now <= self.message_expiry_ns) {
@@ -406,14 +424,12 @@ pub const Menu = struct {
         }
     }
 
-    fn previewPath(self: *const Menu, buf: []u8, menu_index: u8) ?[:0]const u8 {
-        if (menu_index == 0) return savestate.restoreScreenshotPath(buf, self.slot_dir);
-        return savestate.manualScreenshotPath(buf, self.slot_dir, menu_index);
-    }
-
-    fn statePath(self: *const Menu, buf: []u8, menu_index: u8) ?[:0]const u8 {
-        if (menu_index == 0) return savestate.restoreStatePath(buf, self.slot_dir);
-        return savestate.manualStatePath(buf, self.slot_dir, menu_index);
+    fn statePath(self: *const Menu, buf: []u8, entry: Entry) ?[:0]const u8 {
+        return switch (entry) {
+            .restore => savestate.restoreStatePath(buf, self.slot_dir),
+            .pending => null,
+            .saved => |id| savestate.savedStatePath(buf, self.slot_dir, id),
+        };
     }
 
     fn setMessage(self: *Menu, message: []const u8) void {
@@ -474,19 +490,34 @@ fn easeInCubic(t: f32) f32 {
     return clamped * clamped * clamped;
 }
 
-fn slotTitle(slot_num: u8) []const u8 {
-    return switch (slot_num) {
-        1 => "SLOT 01",
-        2 => "SLOT 02",
-        3 => "SLOT 03",
-        4 => "SLOT 04",
-        5 => "SLOT 05",
-        6 => "SLOT 06",
-        7 => "SLOT 07",
-        8 => "SLOT 08",
-        9 => "SLOT 09",
-        10 => "SLOT 10",
-        else => "SLOT",
+fn entryIsPending(entry: Entry) bool {
+    return switch (entry) {
+        .pending => true,
+        else => false,
+    };
+}
+
+fn entryIsLoadable(entry: Entry) bool {
+    return switch (entry) {
+        .restore => |exists| exists,
+        .pending => false,
+        .saved => true,
+    };
+}
+
+fn entryTitle(entry: Entry, buf: []u8) []const u8 {
+    return switch (entry) {
+        .restore => "RESTORE",
+        .pending => "PENDING",
+        .saved => |id| std.fmt.bufPrint(buf, "STATE {d}", .{id}) catch "STATE",
+    };
+}
+
+fn entryStatus(entry: Entry) []const u8 {
+    return switch (entry) {
+        .restore => |exists| if (exists) "LOAD ONLY" else "EMPTY",
+        .pending => "PENDING SAVE",
+        .saved => "SAVED",
     };
 }
 
@@ -544,16 +575,21 @@ fn monotonicNs() u64 {
 }
 
 fn testMenu() !Menu {
-    var slots: [slot_count]Slot = undefined;
-    slots[0] = .{ .menu_index = 0, .is_restore = true, .manual_slot = 0, .occupied = false };
-    for (1..slot_count) |index| {
-        const slot: u8 = @intCast(index);
-        slots[index] = .{ .menu_index = slot, .is_restore = false, .manual_slot = slot, .occupied = false };
-    }
+    const slot_dir = try std.testing.allocator.dupeZ(u8, "test-slots");
+    errdefer std.testing.allocator.free(slot_dir);
+    const entries = try std.testing.allocator.alloc(Entry, 5);
+    errdefer std.testing.allocator.free(entries);
+    entries[0] = .{ .restore = false };
+    entries[1] = .pending;
+    entries[2] = .{ .saved = 10 };
+    entries[3] = .{ .saved = 9 };
+    entries[4] = .{ .saved = 8 };
     return .{
-        .slot_dir = try std.testing.allocator.dupeZ(u8, "test-slots"),
+        .slot_dir = slot_dir,
         .io = std.testing.io,
-        .slots = slots,
+        .entries = entries,
+        .pending_frame = null,
+        .selected = 0,
         .transition_started_ns = monotonicNs(),
     };
 }
@@ -575,18 +611,18 @@ test "Save States navigation starts lerp and retargets from its current position
 
     const retained_preview = try std.testing.allocator.alloc(u32, @as(usize, preview_width) * preview_height);
     @memset(retained_preview, 0xff123456);
-    menu.preview_cards[0] = .{ .menu_index = 0, .pixels = retained_preview };
+    menu.preview_cards[0] = .{ .entry_index = 0, .pixels = retained_preview };
 
     const started_ns: u64 = 10_000;
     menu.selectAt(1, started_ns, std.testing.allocator);
-    try std.testing.expectEqual(@as(u8, 1), menu.selected);
+    try std.testing.expectEqual(@as(usize, 1), menu.selected);
     try std.testing.expect(menu.preview_cards[0].pixels != null);
     try std.testing.expectApproxEqAbs(@as(f32, 0.0), menu.selectionPositionAt(started_ns), 0.0001);
 
     const retarget_ns = started_ns + selection_animation_duration_ns / 2;
     const in_flight_position = menu.selectionPositionAt(retarget_ns);
     menu.selectAt(2, retarget_ns, std.testing.allocator);
-    try std.testing.expectEqual(@as(u8, 2), menu.selected);
+    try std.testing.expectEqual(@as(usize, 2), menu.selected);
     try std.testing.expect(menu.preview_cards[0].pixels != null);
     try std.testing.expectApproxEqAbs(in_flight_position, menu.selectionPositionAt(retarget_ns), 0.0001);
     try std.testing.expectApproxEqAbs(@as(f32, 2.0), menu.selectionPositionAt(retarget_ns + selection_animation_duration_ns), 0.0001);
@@ -600,7 +636,7 @@ test "Save States Right input begins the selection animation" {
 
     try std.testing.expectEqual(Action.stay, menu.handle(.right, &fns, std.testing.allocator, null));
 
-    try std.testing.expectEqual(@as(u8, 1), menu.selected);
+    try std.testing.expectEqual(@as(usize, 1), menu.selected);
     try std.testing.expect(menu.selection_animation != null);
 }
 
@@ -653,9 +689,9 @@ test "Save States navigation moves the selected screenshot through the center" {
     menu.transition = .none;
     menu.selected = 1;
     menu.selection_animation = .{ .from_position = 0.0, .started_ns = animation_started_ns };
-    menu.preview_cards[0] = .{ .menu_index = 0, .pixels = previous_preview };
-    menu.preview_cards[1] = .{ .menu_index = 1, .pixels = selected_preview };
-    menu.preview_cards[2] = .{ .menu_index = 2, .pixels = next_preview };
+    menu.preview_cards[0] = .{ .entry_index = 0, .pixels = previous_preview };
+    menu.preview_cards[1] = .{ .entry_index = 1, .pixels = selected_preview };
+    menu.preview_cards[2] = .{ .entry_index = 2, .pixels = next_preview };
 
     const center_index = physicalIndex(width, height, width / 2, height / 2);
     menu.renderWithLayout(std.testing.allocator, pixels, @intCast(animation_started_ns), .{
@@ -696,8 +732,10 @@ test "Save States menu renders over a solid theme background" {
     menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns), theme, .nintendo);
 
     try std.testing.expectEqual(theme.background, pixels[0]);
-    try std.testing.expect(menu.slots[0].is_restore);
-    try std.testing.expect(!menu.slots[0].occupied);
+    try std.testing.expect(switch (menu.entries[0]) {
+        .restore => |exists| !exists,
+        else => false,
+    });
 }
 
 test "Save States preview cards show the screenshot composition directly" {
@@ -711,7 +749,7 @@ test "Save States preview cards show the screenshot composition directly" {
     defer std.testing.allocator.free(pixels);
     const preview = try std.testing.allocator.alloc(u32, @as(usize, preview_width) * preview_height);
     @memset(preview, 0xff123456);
-    menu.preview_cards[0] = .{ .menu_index = 0, .pixels = preview };
+    menu.preview_cards[0] = .{ .entry_index = 0, .pixels = preview };
     menu.transition = .none;
 
     menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns), theme, .nintendo);
