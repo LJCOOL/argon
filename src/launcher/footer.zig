@@ -160,6 +160,7 @@ pub const ScreenKind = enum {
     theme_browser,
     button_layout,
     save_states,
+    save_states_committed,
 };
 
 /// Selects footer button geometry.
@@ -222,6 +223,11 @@ pub fn getFooterHintsForLayout(screen: ScreenKind, recents_exist: bool, layout: 
             .{ .action = .confirm, .description = "Load", .shape = .circle, .primary = true },
             .{ .action = .back, .description = "Close", .shape = .circle },
             .{ .action = .secondary, .description = "Save", .shape = .circle },
+            .{ .action = .auxiliary, .description = "Delete", .shape = .circle },
+        },
+        .save_states_committed => return &.{
+            .{ .action = .confirm, .description = "Load", .shape = .circle, .primary = true },
+            .{ .action = .back, .description = "Close", .shape = .circle },
             .{ .action = .auxiliary, .description = "Delete", .shape = .circle },
         },
     }
@@ -323,10 +329,10 @@ test "Save States footer shows only the four face-button actions" {
     }
 }
 
-test "Save States PlayStation footer follows launcher semantic button actions" {
-    const hints = getFooterHintsForLayout(.save_states, false, .playstation);
-    const actions = [_]input_map.Action{ .confirm, .back, .secondary, .auxiliary };
-    const descriptions = [_][]const u8{ "Load", "Close", "Save", "Delete" };
+test "Save States committed PlayStation footer omits the save action" {
+    const hints = getFooterHintsForLayout(.save_states_committed, false, .playstation);
+    const actions = [_]input_map.Action{ .confirm, .back, .auxiliary };
+    const descriptions = [_][]const u8{ "Load", "Close", "Delete" };
 
     try std.testing.expectEqual(actions.len, hints.len);
     for (hints, actions, descriptions, 0..) |hint, action, description, index| {

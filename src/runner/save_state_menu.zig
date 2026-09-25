@@ -36,7 +36,7 @@ const PreviewCard = struct {
     pixels: ?[]u32 = null,
 };
 
-const Transition = enum { entry, none, closing, loading };
+const Transition = enum { entry, pending_entry, none, closing, loading };
 
 const SelectionAnimation = struct {
     from_position: f32,
@@ -68,6 +68,8 @@ pub const Menu = struct {
     io: std.Io,
     /// Stores Restore, Pending, then committed states newest first.
     entries: []Entry,
+    /// Identifies the temporary capture while it remains uncommitted.
+    pending_index: ?usize = 1,
     /// Borrows the latest retained game frame while the modal menu is open.
     pending_frame: ?core_frame.FrameView,
     /// Identifies the selected display-order entry.
@@ -108,11 +110,16 @@ pub const Menu = struct {
             .slot_dir = owned_dir,
             .io = io,
             .entries = entries,
+            .pending_index = 1,
             .pending_frame = pending_frame,
             .selected = 1,
             .transition_started_ns = monotonicNs(),
         };
         menu.refreshVisiblePreviews(allocator, io);
+        menu.transition_started_ns = monotonicNs();
+        if (menu.cachedPreview(1)) |pending_card| {
+            if (pending_card.pixels != null) menu.transition = .pending_entry;
+        }
         return menu;
     }
 
@@ -235,7 +242,7 @@ pub const Menu = struct {
                 }
             },
             .save => {
-                const pending_index = self.pendingEntryIndex() orelse return .stay;
+                const pending_index = self.pending_index orelse return .stay;
                 switch (savestate.saveNewStateFromCore(fns, allocator, self.slot_dir, self.pending_frame)) {
                     .failed => self.setMessage("Save failed"),
                     .saved => |id| {
@@ -293,15 +300,9 @@ pub const Menu = struct {
         return .stay;
     }
 
-    fn pendingEntryIndex(self: *const Menu) ?usize {
-        for (self.entries, 0..) |entry, index| {
-            if (entryIsPending(entry)) return index;
-        }
-        return null;
-    }
-
     fn commitPendingEntry(self: *Menu, allocator: std.mem.Allocator, pending_index: usize, id: savestate.StateId) void {
         self.entries[pending_index] = .{ .saved = id };
+        self.pending_index = null;
         self.clearPreviewCards(allocator);
         self.selected = pending_index;
         self.selection_animation = null;
@@ -313,7 +314,7 @@ pub const Menu = struct {
         var saved_states = try savestate.enumerateSavedStates(allocator, self.slot_dir);
         defer saved_states.deinit();
 
-        const pending_exists = self.pendingEntryIndex() != null;
+        const pending_exists = self.pending_index != null;
         const extra_count: usize = if (pending_exists) 2 else 1;
         const entry_count = try std.math.add(usize, saved_states.ids.len, extra_count);
         const entries = try allocator.alloc(Entry, entry_count);
@@ -454,6 +455,17 @@ pub const Menu = struct {
                     blitScaled(pixels, width, height, preview, preview_width, preview_height, @intCast(expanded_x), @intCast(expanded_y), expanded_w, expanded_h);
                 }
             }
+        } else if (self.transition == .pending_entry and transition_t < 1.0) {
+            const reverse_zoom_t = easeInCubic(1.0 - transition_t);
+            const expanded_w = @max(selected_width, @as(u32, @intFromFloat(@as(f32, @floatFromInt(width)) * reverse_zoom_t)));
+            const expanded_h = @max(selected_height, @as(u32, @intFromFloat(@as(f32, @floatFromInt(height)) * reverse_zoom_t)));
+            const expanded_x = (width -| expanded_w) / 2;
+            const expanded_y = (height -| expanded_h) / 2;
+            if (self.cachedPreview(1)) |pending_card| {
+                if (pending_card.pixels) |preview| {
+                    blitScaled(pixels, width, height, preview, preview_width, preview_height, @intCast(expanded_x), @intCast(expanded_y), expanded_w, expanded_h);
+                }
+            }
         }
 
         const selected_entry = self.entries[self.selected];
@@ -485,9 +497,10 @@ pub const Menu = struct {
             .foreground = theme.foreground,
             .accent = theme.accent,
         };
+        const footer_screen: footer.ScreenKind = if (self.pending_index != null) .save_states else .save_states_committed;
         switch (button_layout) {
-            .nintendo => footer.drawFooter(&footer_ctx, pixels, width, .save_states, footer_theme, false, .nintendo, 0.0) catch {},
-            .playstation => footer.drawFooter(&footer_ctx, pixels, width, .save_states, footer_theme, false, .playstation, 0.0) catch {},
+            .nintendo => footer.drawFooter(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .nintendo, 0.0) catch {},
+            .playstation => footer.drawFooter(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .playstation, 0.0) catch {},
         }
     }
 
@@ -671,6 +684,7 @@ fn testMenu() !Menu {
         .slot_dir = slot_dir,
         .io = std.testing.io,
         .entries = entries,
+        .pending_index = 1,
         .pending_frame = null,
         .selected = 0,
         .transition_started_ns = monotonicNs(),
