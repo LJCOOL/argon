@@ -1,4 +1,4 @@
-//! Persists core states, SRAM, and slots.
+//! Persists core states, SRAM, and save-state history.
 const std = @import("std");
 const linux = std.os.linux;
 const device = @import("device");
@@ -9,6 +9,27 @@ const core_frame = @import("core_frame");
 
 /// Exposes the active libretro callback shape to the in-runner Save States menu.
 pub const CoreFns = libretro.CoreFns;
+
+/// Identifies one committed manual state in the growable save history.
+pub const StateId = u64;
+
+/// Owns the newest-first IDs discovered in a game's state directory.
+pub const SavedStates = struct {
+    allocator: std.mem.Allocator,
+    ids: []StateId,
+    restore_exists: bool,
+
+    pub fn deinit(self: *SavedStates) void {
+        self.allocator.free(self.ids);
+    }
+};
+
+/// Reports whether a state and its optional raw-frame preview were committed.
+pub const SavedStateResult = union(enum) {
+    failed,
+    saved: StateId,
+    saved_without_preview: StateId,
+};
 
 /// Prefixes manual state filenames.
 pub const manual_slot_prefix: []const u8 = "manual_";
@@ -53,6 +74,37 @@ pub const FrameRecord = struct {
 fn pathWithName(buf: []u8, slot_dir: []const u8, name: []const u8) ?[:0]const u8 {
     const separator: []const u8 = if (slot_dir.len > 0 and slot_dir[slot_dir.len - 1] == '/') "" else "/";
     return std.fmt.bufPrintZ(buf, "{s}{s}{s}", .{ slot_dir, separator, name }) catch null;
+}
+
+/// Formats a committed save-state path for a sequence ID.
+pub fn savedStatePath(buf: []u8, dir: []const u8, id: StateId) ?[:0]const u8 {
+    if (id == 0) return null;
+    var name_buf: [40]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "state_{d:0>20}.state", .{id}) catch return null;
+    return pathWithName(buf, dir, name);
+}
+
+/// Formats a committed save-state raw-frame path for a sequence ID.
+pub fn savedFramePath(buf: []u8, dir: []const u8, id: StateId) ?[:0]const u8 {
+    if (id == 0) return null;
+    var name_buf: [56]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "state_{d:0>20}.screenshot.raw", .{id}) catch return null;
+    return pathWithName(buf, dir, name);
+}
+
+fn parseStateFilename(filename: []const u8) ?StateId {
+    const prefix = "state_";
+    const suffix = ".state";
+    if (filename.len != prefix.len + 20 + suffix.len) return null;
+    if (!std.mem.startsWith(u8, filename, prefix) or !std.mem.endsWith(u8, filename, suffix)) return null;
+
+    const digits = filename[prefix.len .. filename.len - suffix.len];
+    for (digits) |digit| {
+        if (digit < '0' or digit > '9') return null;
+    }
+    const id = std.fmt.parseInt(StateId, digits, 10) catch return null;
+    if (id == 0) return null;
+    return id;
 }
 
 /// Formats a manual state path for slots 01 through 10.
@@ -218,6 +270,76 @@ fn fileSize(fd: i32) ?u64 {
         }
     };
     return fileSizeWithSeek(fd, Seek.call);
+}
+
+/// Enumerates committed history IDs in descending numeric order.
+/// A directory that cannot be opened yields an empty history.
+pub fn enumerateSavedStates(allocator: std.mem.Allocator, dir_path: [:0]const u8) !SavedStates {
+    var ids: std.ArrayList(StateId) = .empty;
+    errdefer ids.deinit(allocator);
+
+    const fd_raw = linux.open(dir_path.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) {
+        return .{
+            .allocator = allocator,
+            .ids = try allocator.dupe(StateId, &.{}),
+            .restore_exists = false,
+        };
+    }
+    const fd: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd);
+
+    var restore_exists = false;
+    var dirent_buf: [2048]u8 align(8) = undefined;
+    while (true) {
+        const ret = linux.syscall3(.getdents64, @intCast(fd), @intFromPtr(&dirent_buf), dirent_buf.len);
+        const ret_i: isize = @bitCast(ret);
+        if (ret_i <= 0) break;
+
+        var offset: usize = 0;
+        const valid_bytes = @as(usize, @intCast(ret_i));
+        while (offset < valid_bytes) {
+            if (offset + 20 > valid_bytes) break;
+            const reclen = std.mem.readInt(u16, dirent_buf[offset + 16 ..][0..2], .little);
+            if (reclen < 20 or offset + reclen > valid_bytes) break;
+            const name_start = offset + 19;
+            const name_slice = dirent_buf[name_start .. offset + reclen];
+            const name_end = std.mem.indexOfScalar(u8, name_slice, 0) orelse name_slice.len;
+            const name = name_slice[0..name_end];
+
+            if (std.mem.eql(u8, name, restore_state_filename)) {
+                restore_exists = true;
+            } else if (parseStateFilename(name)) |id| {
+                try ids.append(allocator, id);
+            }
+            offset += reclen;
+        }
+    }
+
+    std.mem.sort(StateId, ids.items, {}, struct {
+        fn lessThan(_: void, a: StateId, b: StateId) bool {
+            return a > b;
+        }
+    }.lessThan);
+
+    return .{
+        .allocator = allocator,
+        .ids = try ids.toOwnedSlice(allocator),
+        .restore_exists = restore_exists,
+    };
+}
+
+const PathPresence = enum { absent, present, inaccessible };
+
+fn pathPresence(path: [:0]const u8) PathPresence {
+    const fd_raw: isize = @bitCast(linux.open(path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
+    if (fd_raw >= 0) {
+        _ = linux.close(@intCast(fd_raw));
+        return .present;
+    }
+    if (-fd_raw == @as(isize, @intFromEnum(linux.E.NOENT))) return .absent;
+    return .inaccessible;
 }
 
 /// Serializes state and optionally writes.
@@ -447,6 +569,84 @@ pub fn saveManualFromCore(
     return .saved;
 }
 
+/// Saves the paused live core as the next committed history entry.
+pub fn saveNewStateFromCore(
+    fns: *const libretro.CoreFns,
+    allocator: std.mem.Allocator,
+    dir_path: [:0]const u8,
+    frame: ?core_frame.FrameView,
+) SavedStateResult {
+    _ = linux.mkdir(dir_path.ptr, 0o755);
+
+    var states = enumerateSavedStates(allocator, dir_path) catch return .failed;
+    defer states.deinit();
+    const id: StateId = if (states.ids.len == 0) 1 else std.math.add(StateId, states.ids[0], 1) catch return .failed;
+
+    var state_buf: [1024]u8 = undefined;
+    var frame_buf: [1024]u8 = undefined;
+    const state_path = savedStatePath(&state_buf, dir_path, id) orelse return .failed;
+    const frame_path = savedFramePath(&frame_buf, dir_path, id) orelse return .failed;
+    if (pathPresence(state_path) != .absent or pathPresence(frame_path) != .absent) return .failed;
+
+    var temp_state_buf: [1056]u8 = undefined;
+    const temp_state_path = std.fmt.bufPrintZ(&temp_state_buf, "{s}.tmp", .{state_path}) catch return .failed;
+    _ = linux.unlinkat(linux.AT.FDCWD, temp_state_path.ptr, 0);
+    if (!saveAndDiscard(fns, allocator, temp_state_path)) {
+        _ = linux.unlinkat(linux.AT.FDCWD, temp_state_path.ptr, 0);
+        return .failed;
+    }
+
+    const rename_result: isize = @bitCast(linux.renameat(linux.AT.FDCWD, temp_state_path.ptr, linux.AT.FDCWD, state_path.ptr));
+    if (rename_result < 0) {
+        _ = linux.unlinkat(linux.AT.FDCWD, temp_state_path.ptr, 0);
+        return .failed;
+    }
+
+    const preview_saved = if (frame) |frame_view| blk: {
+        const encoded = core_frame.encode(allocator, frame_view) catch break :blk false;
+        defer allocator.free(encoded);
+        break :blk writeBytesAtomically(frame_path, encoded);
+    } else false;
+
+    if (!preview_saved) {
+        _ = linux.unlinkat(linux.AT.FDCWD, frame_path.ptr, 0);
+        return .{ .saved_without_preview = id };
+    }
+    return .{ .saved = id };
+}
+
+/// Removes a committed state and its optional raw-frame preview.
+pub fn deleteSavedState(dir_path: [:0]const u8, id: StateId) void {
+    var state_buf: [1024]u8 = undefined;
+    var frame_buf: [1024]u8 = undefined;
+    const state_path = savedStatePath(&state_buf, dir_path, id) orelse return;
+    const frame_path = savedFramePath(&frame_buf, dir_path, id) orelse return;
+    _ = linux.unlinkat(linux.AT.FDCWD, state_path.ptr, 0);
+    _ = linux.unlinkat(linux.AT.FDCWD, frame_path.ptr, 0);
+}
+
+fn copyFileAtomically(allocator: std.mem.Allocator, source_path: [:0]const u8, destination_path: [:0]const u8) bool {
+    const source_fd_raw: isize = @bitCast(linux.open(source_path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
+    if (source_fd_raw < 0) return false;
+    const source_fd: i32 = @intCast(source_fd_raw);
+    defer _ = linux.close(source_fd);
+
+    const file_size_u64 = fileSize(source_fd) orelse return false;
+    if (file_size_u64 == 0 or file_size_u64 > @as(u64, std.math.maxInt(usize))) return false;
+    const file_size: usize = @intCast(file_size_u64);
+    const bytes = allocator.alloc(u8, file_size) catch return false;
+    defer allocator.free(bytes);
+
+    var total: usize = 0;
+    while (total < file_size) {
+        const n: isize = @bitCast(linux.pread(source_fd, bytes.ptr + total, file_size - total, @intCast(total)));
+        if (n <= 0) return false;
+        total += @intCast(n);
+    }
+    if (total != file_size) return false;
+    return writeBytesAtomically(destination_path, bytes);
+}
+
 /// Copies state and screenshot into slot.
 pub fn copyToManualSlot(
     allocator: std.mem.Allocator,
@@ -537,7 +737,26 @@ pub fn copyToRestoreSlot(
     src_ss_path: [:0]const u8,
     slot_dir_path: [:0]const u8,
 ) bool {
-    return copyToManualSlot(allocator, src_auto_path, src_ss_path, slot_dir_path, 0);
+    _ = linux.mkdir(slot_dir_path.ptr, 0o755);
+
+    var state_buf: [512]u8 = undefined;
+    var frame_buf: [512]u8 = undefined;
+    const state_path = restoreStatePath(&state_buf, slot_dir_path) orelse return false;
+    const frame_path = restoreScreenshotPath(&frame_buf, slot_dir_path) orelse return false;
+    if (!copyFileAtomically(allocator, src_auto_path, state_path)) return false;
+
+    const source_frame_fd_raw: isize = @bitCast(linux.open(src_ss_path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
+    if (source_frame_fd_raw < 0) {
+        _ = linux.unlinkat(linux.AT.FDCWD, frame_path.ptr, 0);
+        return true;
+    }
+    const source_frame_fd: i32 = @intCast(source_frame_fd_raw);
+    defer _ = linux.close(source_frame_fd);
+
+    if (!copyValidFrameRecord(allocator, source_frame_fd, frame_path)) {
+        _ = linux.unlinkat(linux.AT.FDCWD, frame_path.ptr, 0);
+    }
+    return true;
 }
 
 /// Removes slot state and screenshot files.
@@ -660,7 +879,7 @@ fn testSerialize(data: [*]u8, size: usize) bool {
     return true;
 }
 
-test "manual save writes the unmodified native core-frame record" {
+test "new save writes the unmodified native core-frame record" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
 
     var tmp = std.testing.tmpDir(.{});
@@ -685,13 +904,14 @@ test "manual save writes the unmodified native core-frame record" {
         .pixels = &frame_pixels,
     };
 
-    try std.testing.expectEqual(
-        ManualSaveResult.saved,
-        saveManualFromCore(&fns, std.testing.allocator, slot_dir, 1, frame),
-    );
+    const save_result = saveNewStateFromCore(&fns, std.testing.allocator, slot_dir, frame);
+    switch (save_result) {
+        .saved => |id| try std.testing.expectEqual(@as(StateId, 1), id),
+        .failed, .saved_without_preview => return error.TestUnexpectedResult,
+    }
 
     var screenshot_path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
-    const screenshot_path = manualScreenshotPath(&screenshot_path_buf, slot_dir, 1) orelse return error.PathTooLong;
+    const screenshot_path = savedFramePath(&screenshot_path_buf, slot_dir, 1) orelse return error.PathTooLong;
     var record = try readFrameRecord(std.testing.allocator, screenshot_path, 8, 8);
     defer record.deinit();
     try std.testing.expectEqual(@as(u32, 2), record.frame.width);
