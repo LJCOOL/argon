@@ -295,7 +295,7 @@ pub const FrameLoop = struct {
             const transition_frame_complete = self.launch.transitionState().isComplete(now_ns);
             var returning_frame_complete = false;
             const art_layer_candidate = target.lease != null and !dev_screenshot.pending() and switch (ctx.screen) {
-                .rom_browse => ctx.view_mode == .vertical_art or ctx.view_mode == .horizontal_coverflow,
+                .rom_browse => ctx.view_mode == .horizontal_coverflow,
                 else => false,
             };
 

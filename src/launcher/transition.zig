@@ -25,9 +25,7 @@ pub const Kind = enum {
 pub const Layout = struct {
     /// Gives the launcher list panel width in pixels.
     list_width: f64,
-    /// Gives the launcher media panel width in pixels.
-    media_width: f64,
-    /// Gives the vertical coverflow travel distance in pixels.
+    /// Gives the horizontal Cover Flow vertical travel distance in pixels.
     coverflow_height: f64 = 0.0,
 };
 
@@ -37,12 +35,10 @@ pub const Offsets = struct {
     header_y: f64 = 0.0,
     /// Gives the footer vertical offset in pixels.
     footer_y: f64 = 0.0,
-    /// Gives the horizontal coverflow vertical offset in pixels.
+    /// Gives the horizontal Cover Flow vertical offset in pixels.
     coverflow_y: f64 = 0.0,
     /// Gives the list horizontal offset in pixels.
     list_x: f64 = 0.0,
-    /// Gives the media horizontal offset in pixels.
-    media_x: f64 = 0.0,
 };
 
 /// Owns a transition phase and its monotonic start timestamp.
@@ -109,7 +105,6 @@ fn leavingOffsets(value: f64, layout: Layout) Offsets {
         .footer_y = FOOTER_TRAVEL_Y * eased,
         .coverflow_y = layout.coverflow_height * eased,
         .list_x = -layout.list_width * eased,
-        .media_x = layout.media_width * eased,
     };
 }
 
@@ -120,13 +115,12 @@ fn returningOffsets(value: f64, layout: Layout) Offsets {
         .footer_y = FOOTER_TRAVEL_Y * eased,
         .coverflow_y = layout.coverflow_height * eased,
         .list_x = -layout.list_width * eased,
-        .media_x = layout.media_width * eased,
     };
 }
 
 test "leaving offsets start at rest and end fully offscreen" {
     var state = State{};
-    const layout = Layout{ .list_width = 452.0, .media_width = 300.0 };
+    const layout = Layout{ .list_width = 752.0 };
     state.begin(.leaving, 1_000);
 
     try std.testing.expectEqual(Phase.leaving, state.phase);
@@ -136,26 +130,23 @@ test "leaving offsets start at rest and end fully offscreen" {
     try std.testing.expect(middle.header_y < 0.0);
     try std.testing.expect(middle.footer_y > 0.0);
     try std.testing.expect(middle.list_x < 0.0);
-    try std.testing.expect(middle.media_x > 0.0);
 
     const end = state.offsets(1_000 + DURATION_NS, layout);
     try std.testing.expectApproxEqAbs(-50.0, end.header_y, 0.001);
     try std.testing.expectApproxEqAbs(56.0, end.footer_y, 0.001);
-    try std.testing.expectApproxEqAbs(-452.0, end.list_x, 0.001);
-    try std.testing.expectApproxEqAbs(300.0, end.media_x, 0.001);
+    try std.testing.expectApproxEqAbs(-752.0, end.list_x, 0.001);
     try std.testing.expect(state.isComplete(1_000 + DURATION_NS));
 }
 
 test "returning offsets start offscreen and end at rest" {
     var state = State{};
-    const layout = Layout{ .list_width = 300.0, .media_width = 452.0 };
+    const layout = Layout{ .list_width = 752.0 };
     state.begin(.returning, 2_000);
 
     const start = state.offsets(2_000, layout);
     try std.testing.expectApproxEqAbs(-50.0, start.header_y, 0.001);
     try std.testing.expectApproxEqAbs(56.0, start.footer_y, 0.001);
-    try std.testing.expectApproxEqAbs(-300.0, start.list_x, 0.001);
-    try std.testing.expectApproxEqAbs(452.0, start.media_x, 0.001);
+    try std.testing.expectApproxEqAbs(-752.0, start.list_x, 0.001);
 
     try std.testing.expectEqual(Offsets{}, state.offsets(2_000 + DURATION_NS, layout));
     state.finish();
@@ -164,7 +155,7 @@ test "returning offsets start offscreen and end at rest" {
 
 test "coverflow offsets move down when leaving and up when returning" {
     var state = State{};
-    const layout = Layout{ .list_width = 0.0, .media_width = 0.0, .coverflow_height = 560.0 };
+    const layout = Layout{ .list_width = 0.0, .coverflow_height = 560.0 };
 
     state.begin(.leaving, 3_000);
     try std.testing.expectApproxEqAbs(0.0, state.offsets(3_000, layout).coverflow_y, 0.001);

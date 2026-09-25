@@ -49,78 +49,6 @@ fn testArtSource(
 const HORIZONTAL_TITLE_Y: f32 = 450.0;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
-fn copyLogicalRegion(
-    destination: []z2d.pixel.ARGB,
-    source: []const z2d.pixel.ARGB,
-    target: atlas.PixelTarget,
-    source_x: u32,
-    source_y: u32,
-    destination_x: u32,
-    destination_y: u32,
-    width: u32,
-    height: u32,
-) void {
-    const screen_width = device.config.screen_width;
-    const screen_height = device.config.screen_height;
-    const screen_width_usize: usize = screen_width;
-    const height_usize: usize = height;
-    const width_usize: usize = width;
-    const pixel_count = screen_width_usize * @as(usize, screen_height);
-    if (destination.len < pixel_count or source.len < pixel_count or
-        source_x > screen_width or width > screen_width - source_x or
-        destination_x > screen_width or width > screen_width - destination_x or
-        source_y > screen_height or height > screen_height - source_y or
-        destination_y > screen_height or height > screen_height - destination_y or
-        width > screen_width) return;
-
-    if (target == .hardware) {
-        for (0..height_usize) |row| {
-            const source_start = (@as(usize, source_y) + row) * screen_width_usize + @as(usize, source_x);
-            const destination_start = (@as(usize, destination_y) + row) * screen_width_usize + @as(usize, destination_x);
-            @memcpy(
-                destination[destination_start .. destination_start + width_usize],
-                source[source_start .. source_start + width_usize],
-            );
-        }
-        return;
-    }
-
-    const physical_origin = atlas.sourceRectOrigin(.software, screen_width, screen_height, @intCast(destination_x), @intCast(destination_y), width, height);
-    for (0..height_usize) |row| {
-        const source_start = (@as(usize, source_y) + row) * screen_width_usize + @as(usize, source_x);
-        const destination_row = @as(usize, @intCast(physical_origin.y)) + height_usize - 1 - row;
-        const destination_start = destination_row * screen_width_usize + @as(usize, @intCast(physical_origin.x));
-        const destination_pixels = destination[destination_start .. destination_start + width_usize];
-        @memcpy(destination_pixels, source[source_start .. source_start + width_usize]);
-        std.mem.reverse(z2d.pixel.ARGB, destination_pixels);
-    }
-}
-
-fn fillLogicalRegion(
-    destination: []z2d.pixel.ARGB,
-    target: atlas.PixelTarget,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-    pixel: z2d.pixel.ARGB,
-) void {
-    const screen_width = device.config.screen_width;
-    const screen_height = device.config.screen_height;
-    const screen_width_usize: usize = screen_width;
-    const height_usize: usize = height;
-    const width_usize: usize = width;
-    const pixel_count = screen_width_usize * @as(usize, screen_height);
-    if (destination.len < pixel_count or x > screen_width or width > screen_width - x or
-        y > screen_height or height > screen_height - y) return;
-
-    const physical_origin = atlas.sourceRectOrigin(target, screen_width, screen_height, @intCast(x), @intCast(y), width, height);
-    for (0..height_usize) |row| {
-        const destination_start = (@as(usize, @intCast(physical_origin.y)) + row) * screen_width_usize + @as(usize, @intCast(physical_origin.x));
-        @memset(destination[destination_start .. destination_start + width_usize], pixel);
-    }
-}
-
 fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixels: []u32, transition_x: f64, transition_y: f64) void {
     const f = &frame_mod.frame;
     const selected = @min(state.selected, state.roms.len - 1);
@@ -149,7 +77,7 @@ test "ROM selected row uses accent and readable text" {
     try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
 }
 
-test "rom browser clips long list text to translated artwork panel" {
+test "rom browser clips long list text to the list viewport" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -159,7 +87,7 @@ test "rom browser clips long list text to translated artwork panel" {
     zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{.{
-        .display_name = @constCast("This is an intentionally overlong ROM title that must stay inside the moving artwork list panel and must not spill beyond its translated boundary"),
+        .display_name = @constCast("This is an intentionally overlong ROM title that must stay inside the moving list viewport and must not spill beyond its translated boundary"),
         .file_path = @constCast("/roms/long.gb"),
         .system = undefined,
         .is_bundle = false,
@@ -173,7 +101,7 @@ test "rom browser clips long list text to translated artwork panel" {
         .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
         .current_theme_name = null,
         .saved_theme = .{},
-        .view_mode = .vertical_art,
+        .view_mode = .list,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .rom_browse = .{
@@ -221,7 +149,7 @@ test "rom browser clips long list text to translated artwork panel" {
 
         try std.testing.expect(text_pixels > 0);
         try std.testing.expect(min_x >= @as(usize, @intFromFloat(@max(0.0, frame_mod.BAR_MARGIN_X + list_x))));
-        try std.testing.expect(max_x <= @as(usize, @intFromFloat(452.0 + list_x)));
+        try std.testing.expect(max_x <= @as(usize, @intFromFloat(752.0 + list_x)));
     }
 }
 
@@ -315,80 +243,6 @@ test "rom browser list transition shifts selected row left in visual space" {
     try render(&ctx, &ctx.screen.rom_browse);
 }
 
-test "rom browser leaves the cover area blank when artwork is unavailable" {
-    const allocator = std.testing.allocator;
-    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
-    defer surface.deinit(allocator);
-    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
-    defer zctx.deinit();
-
-    var roms = [_]browse.RomEntry{.{
-        .display_name = @constCast("Missing Art Game"),
-        .file_path = @constCast("/roms/missing-art.gb"),
-        .system = undefined,
-        .is_bundle = false,
-    }};
-    var ctx = Ctx.init(.{
-        .allocator = allocator,
-        .io = std.testing.io,
-        .in_fd_int = 0,
-        .systems = &.{},
-        .max_visible = 5,
-        .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
-        .current_theme_name = null,
-        .saved_theme = .{},
-        .view_mode = .vertical_art,
-        .osd_last_read = 0,
-        .brt_osd_last_read = 0,
-        .screen = .{ .rom_browse = .{
-            .consoles = &.{},
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &roms,
-            .selected = 0,
-            .scroll = 0,
-            .is_recents = false,
-            .root_roms = null,
-            .root_selected = 0,
-            .root_scroll = 0,
-        } },
-    });
-    defer ctx.deinit();
-
-    var cache = art_mod.ArtCache.init(allocator);
-    defer cache.deinit();
-
-    frame_mod.frame = undefined;
-    frame_mod.frame.art_plan = null;
-    frame_mod.frame.foreground_pixels = null;
-    frame_mod.frame.transition = .{};
-    frame_mod.frame.zctx = &zctx;
-    frame_mod.frame.sfc = &surface;
-    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
-    frame_mod.frame.screen_width = 752;
-    frame_mod.frame.line_height = 50;
-    frame_mod.frame.art_snap = &cache;
-    frame_mod.frame.fast_mode = false;
-    frame_mod.frame.art_snap_valid = true;
-    frame_mod.frame.art_identity = .{ .request_id = 1, .caller_id = 2, .selected = 0, .neighborhood_id = 3 };
-    frame_mod.frame.art_snapshot_identity = frame_mod.frame.art_identity;
-
-    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
-    try render(&ctx, &ctx.screen.rom_browse);
-
-    var border_pixels: usize = 0;
-    var title_pixels: usize = 0;
-    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
-        const x = i % 752;
-        const y = i / 752;
-        if (x < 30 or x >= 270 or y < 100 or y >= 460) continue;
-        if (pixel.r == 0x44 and pixel.g == 0x77 and pixel.b == 0xaa) border_pixels += 1;
-        if (x >= 50 and x < 250 and y >= 180 and y < 380 and pixel.r > 0x80 and pixel.g > 0x80 and pixel.b > 0x80) title_pixels += 1;
-    }
-
-    try std.testing.expectEqual(@as(usize, 0), border_pixels);
-    try std.testing.expectEqual(@as(usize, 0), title_pixels);
-}
 
 fn logicalPixel(surface: *const z2d.Surface, x: usize, y: usize) z2d.pixel.ARGB {
     const physical = atlas.sourcePixelPosition(.software, 752, 560, @intCast(x), @intCast(y));
@@ -759,537 +613,11 @@ test "rom browser horizontal coverflow moves cards and title without a position 
     try std.testing.expectEqual(@as(usize, 0), position_band_pixels[1]);
 }
 
-test "rom browser leaves missing art blank regardless of snapshot identity" {
-    const allocator = std.testing.allocator;
-    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
-    defer surface.deinit(allocator);
-    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
-    defer zctx.deinit();
 
-    var roms = [_]browse.RomEntry{.{
-        .display_name = @constCast("Art Game"),
-        .file_path = @constCast("/roms/art-game.gb"),
-        .system = undefined,
-        .is_bundle = false,
-    }};
-    var ctx = Ctx.init(.{
-        .allocator = allocator,
-        .io = std.testing.io,
-        .in_fd_int = 0,
-        .systems = &.{},
-        .max_visible = 5,
-        .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
-        .current_theme_name = null,
-        .saved_theme = .{},
-        .view_mode = .vertical_art,
-        .osd_last_read = 0,
-        .brt_osd_last_read = 0,
-        .screen = .{ .rom_browse = .{
-            .consoles = &.{},
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &roms,
-            .selected = 0,
-            .scroll = 0,
-            .is_recents = false,
-            .root_roms = null,
-            .root_selected = 0,
-            .root_scroll = 0,
-        } },
-    });
-    defer ctx.deinit();
 
-    var cache = art_mod.ArtCache.init(allocator);
-    defer cache.deinit();
 
-    frame_mod.frame = undefined;
-    frame_mod.frame.art_plan = null;
-    frame_mod.frame.foreground_pixels = null;
-    frame_mod.frame.transition = .{};
-    frame_mod.frame.zctx = &zctx;
-    frame_mod.frame.sfc = &surface;
-    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
-    frame_mod.frame.screen_width = 752;
-    frame_mod.frame.line_height = 50;
-    frame_mod.frame.art_snap = &cache;
-    frame_mod.frame.art_snap_valid = true;
-    frame_mod.frame.fast_mode = false;
-    frame_mod.frame.art_identity = .{ .request_id = 2, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
-    frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 3 };
 
-    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
-    try render(&ctx, &ctx.screen.rom_browse);
 
-    var border_pixels: usize = 0;
-    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
-        const x = i % 752;
-        const y = i / 752;
-        if (x < 30 or x >= 270 or y < 100 or y >= 460) continue;
-        if (pixel.r == 0x44 and pixel.g == 0x77 and pixel.b == 0xaa) border_pixels += 1;
-    }
-
-    try std.testing.expectEqual(@as(usize, 0), border_pixels);
-
-    frame_mod.frame.art_snap_valid = false;
-    frame_mod.frame.art_snapshot_identity = frame_mod.frame.art_identity;
-    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
-    try render(&ctx, &ctx.screen.rom_browse);
-
-    border_pixels = 0;
-    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
-        const x = i % 752;
-        const y = i / 752;
-        if (x < 30 or x >= 270 or y < 100 or y >= 460) continue;
-        if (pixel.r == 0x44 and pixel.g == 0x77 and pixel.b == 0xaa) border_pixels += 1;
-    }
-
-    try std.testing.expectEqual(@as(usize, 0), border_pixels);
-}
-
-test "rom browser leaves known missing artwork blank while selecting adjacent ROM" {
-    const allocator = std.testing.allocator;
-    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
-    defer surface.deinit(allocator);
-    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
-    defer zctx.deinit();
-
-    var roms = [_]browse.RomEntry{
-        .{ .display_name = @constCast("First Missing Art"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
-        .{ .display_name = @constCast("Second Missing Art"), .file_path = @constCast("/roms/second.gb"), .system = undefined, .is_bundle = false },
-    };
-    var ctx = Ctx.init(.{
-        .allocator = allocator,
-        .io = std.testing.io,
-        .in_fd_int = 0,
-        .systems = &.{},
-        .max_visible = 5,
-        .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
-        .current_theme_name = null,
-        .saved_theme = .{},
-        .view_mode = .vertical_art,
-        .osd_last_read = 0,
-        .brt_osd_last_read = 0,
-        .screen = .{ .rom_browse = .{
-            .consoles = &.{},
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &roms,
-            .selected = 1,
-            .scroll = 0,
-            .is_recents = false,
-            .root_roms = null,
-            .root_selected = 0,
-            .root_scroll = 0,
-        } },
-    });
-    defer ctx.deinit();
-    ctx.current_pos = 1.0;
-
-    var cache = art_mod.ArtCache.init(allocator);
-    defer cache.deinit();
-    const paths = [_][]const u8{ "/roms/first.gb", "/roms/second.gb" };
-    for (paths, 0..) |path, i| {
-        const entry = &cache.entries[i];
-        entry.* = .{
-            .rom_index = i,
-            .status = .missing,
-            .width = 0,
-            .height = 0,
-            .loaded = true,
-            .path = std.mem.zeroes([512:0]u8),
-            .path_valid = true,
-        };
-        @memcpy(entry.path[0..path.len], path);
-    }
-
-    frame_mod.frame = undefined;
-    frame_mod.frame.art_plan = null;
-    frame_mod.frame.foreground_pixels = null;
-    frame_mod.frame.transition = .{};
-    frame_mod.frame.zctx = &zctx;
-    frame_mod.frame.sfc = &surface;
-    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
-    frame_mod.frame.screen_width = 752;
-    frame_mod.frame.line_height = 50;
-    frame_mod.frame.art_snap = &cache;
-    frame_mod.frame.art_snap_valid = true;
-    frame_mod.frame.fast_mode = false;
-    frame_mod.frame.art_identity = .{ .request_id = 2, .caller_id = 9, .selected = 1, .neighborhood_id = 4 };
-    frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 3 };
-
-    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
-    try render(&ctx, &ctx.screen.rom_browse);
-
-    var border_pixels: usize = 0;
-    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
-        const x = i % 752;
-        const y = i / 752;
-        if (x < 30 or x >= 270 or y < 100 or y >= 460) continue;
-        if (pixel.r == 0x44 and pixel.g == 0x77 and pixel.b == 0xaa) border_pixels += 1;
-    }
-
-    try std.testing.expectEqual(@as(usize, 0), border_pixels);
-}
-
-test "rom browser leaves missing art blank during fast scrolling and after release" {
-    const allocator = std.testing.allocator;
-    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
-    defer surface.deinit(allocator);
-    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
-    defer zctx.deinit();
-
-    var roms = [_]browse.RomEntry{.{
-        .display_name = @constCast("Settling Game"),
-        .file_path = @constCast("/roms/settling-game.gb"),
-        .system = undefined,
-        .is_bundle = false,
-    }};
-    var ctx = Ctx.init(.{
-        .allocator = allocator,
-        .io = std.testing.io,
-        .in_fd_int = 0,
-        .systems = &.{},
-        .max_visible = 5,
-        .theme = .{ .background = 0xff101010, .foreground = 0xffffffff, .accent = 0xff4477aa },
-        .current_theme_name = null,
-        .saved_theme = .{},
-        .view_mode = .vertical_art,
-        .osd_last_read = 0,
-        .brt_osd_last_read = 0,
-        .screen = .{ .rom_browse = .{
-            .consoles = &.{},
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &roms,
-            .selected = 0,
-            .scroll = 0,
-            .is_recents = false,
-            .root_roms = null,
-            .root_selected = 0,
-            .root_scroll = 0,
-        } },
-    });
-    defer ctx.deinit();
-
-    var cache = art_mod.ArtCache.init(allocator);
-    defer cache.deinit();
-
-    frame_mod.frame = undefined;
-    frame_mod.frame.art_plan = null;
-    frame_mod.frame.foreground_pixels = null;
-    frame_mod.frame.transition = .{};
-    frame_mod.frame.zctx = &zctx;
-    frame_mod.frame.sfc = &surface;
-    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
-    frame_mod.frame.screen_width = 752;
-    frame_mod.frame.line_height = 50;
-    frame_mod.frame.art_snap = &cache;
-    frame_mod.frame.art_snap_valid = true;
-    frame_mod.frame.art_identity = .{ .request_id = 2, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
-    frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 3 };
-
-    frame_mod.frame.fast_mode = true;
-    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
-    try render(&ctx, &ctx.screen.rom_browse);
-
-    var fast_border_pixels: usize = 0;
-    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
-        const x = i % 752;
-        const y = i / 752;
-        if (x < 30 or x >= 270 or y < 100 or y >= 460) continue;
-        if (pixel.r == 0x44 and pixel.g == 0x77 and pixel.b == 0xaa) fast_border_pixels += 1;
-    }
-
-    frame_mod.frame.fast_mode = false;
-    @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
-    try render(&ctx, &ctx.screen.rom_browse);
-
-    var settled_border_pixels: usize = 0;
-    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
-        const x = i % 752;
-        const y = i / 752;
-        if (x < 30 or x >= 270 or y < 100 or y >= 460) continue;
-        if (pixel.r == 0x44 and pixel.g == 0x77 and pixel.b == 0xaa) settled_border_pixels += 1;
-    }
-
-    try std.testing.expectEqual(@as(usize, 0), fast_border_pixels);
-    try std.testing.expectEqual(@as(usize, 0), settled_border_pixels);
-}
-
-test "rom browser fast mode preserves the global screenshot background" {
-    const allocator = std.testing.allocator;
-    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
-    defer surface.deinit(allocator);
-    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
-    defer zctx.deinit();
-
-    var roms = [_]browse.RomEntry{.{
-        .display_name = @constCast("First ROM"),
-        .file_path = @constCast("/roms/first.gb"),
-        .system = undefined,
-        .is_bundle = false,
-    }};
-    var ctx = Ctx.init(.{
-        .allocator = allocator,
-        .io = std.testing.io,
-        .in_fd_int = 0,
-        .systems = &.{},
-        .max_visible = 5,
-        .theme = .{ .background = 0xff123456, .foreground = 0xffabcdef },
-        .current_theme_name = null,
-        .saved_theme = .{},
-        .view_mode = .vertical_art,
-        .osd_last_read = 0,
-        .brt_osd_last_read = 0,
-        .screen = .{ .rom_browse = .{
-            .consoles = &.{},
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &roms,
-            .selected = 0,
-            .scroll = 0,
-            .is_recents = false,
-            .root_roms = null,
-            .root_selected = 0,
-            .root_scroll = 0,
-        } },
-    });
-    defer ctx.deinit();
-
-    const stale_bg = try allocator.alloc(z2d.pixel.ARGB, 752 * 560);
-    defer allocator.free(stale_bg);
-    @memset(stale_bg, .{ .r = 0xee, .g = 0x11, .b = 0x22, .a = 0xff });
-    ctx.bg_pixels = stale_bg;
-
-    frame_mod.frame = undefined;
-    frame_mod.frame.art_plan = null;
-    frame_mod.frame.foreground_pixels = null;
-    frame_mod.frame.transition = .{};
-    frame_mod.frame.zctx = &zctx;
-    frame_mod.frame.sfc = &surface;
-    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
-    frame_mod.frame.screen_width = 752;
-    frame_mod.frame.line_height = 50;
-    frame_mod.frame.fast_mode = true;
-    frame_mod.frame.art_snap_valid = false;
-
-    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
-    try render(&ctx, &ctx.screen.rom_browse);
-
-    try std.testing.expectEqual(@as(u8, 0xee), surface.image_surface_argb.buf[200 * 752 + 285].r);
-    try std.testing.expectEqual(@as(u8, 0x11), surface.image_surface_argb.buf[200 * 752 + 285].g);
-    try std.testing.expectEqual(@as(u8, 0x22), surface.image_surface_argb.buf[200 * 752 + 285].b);
-}
-
-test "rom browser keeps cards visible with a lagging artwork snapshot" {
-    const allocator = std.testing.allocator;
-    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
-    defer surface.deinit(allocator);
-    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
-    defer zctx.deinit();
-
-    var roms = [_]browse.RomEntry{.{
-        .display_name = @constCast("First ROM"),
-        .file_path = @constCast("/roms/first.gb"),
-        .system = undefined,
-        .is_bundle = false,
-    }};
-    var ctx = Ctx.init(.{
-        .allocator = allocator,
-        .io = std.testing.io,
-        .in_fd_int = 0,
-        .systems = &.{},
-        .max_visible = 5,
-        .theme = .{},
-        .current_theme_name = null,
-        .saved_theme = .{},
-        .view_mode = .vertical_art,
-        .osd_last_read = 0,
-        .brt_osd_last_read = 0,
-        .screen = .{ .rom_browse = .{
-            .consoles = &.{},
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &roms,
-            .selected = 0,
-            .scroll = 0,
-            .is_recents = false,
-            .root_roms = null,
-            .root_selected = 0,
-            .root_scroll = 0,
-        } },
-    });
-    defer ctx.deinit();
-
-    var cache = art_mod.ArtCache.init(allocator);
-    defer cache.deinit();
-    const pixels = try allocator.alloc(u8, art_mod.CARD_SEL_W * art_mod.CARD_SEL_H * 4);
-    @memset(pixels, 0xff);
-    cache.entries[0] = .{
-        .rom_index = 0,
-        .source = try testArtSource(allocator, pixels, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H),
-        .width = art_mod.CARD_SEL_W,
-        .height = art_mod.CARD_SEL_H,
-        .loaded = true,
-        .path = std.mem.zeroes([512:0]u8),
-        .path_valid = true,
-    };
-    @memcpy(cache.entries[0].path[0..14], "/roms/first.gb");
-
-    frame_mod.frame = undefined;
-    frame_mod.frame.art_plan = null;
-    frame_mod.frame.foreground_pixels = null;
-    frame_mod.frame.transition = .{};
-    frame_mod.frame.zctx = &zctx;
-    frame_mod.frame.sfc = &surface;
-    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
-    frame_mod.frame.screen_width = 752;
-    frame_mod.frame.line_height = 50;
-    frame_mod.frame.art_snap = &cache;
-    frame_mod.frame.art_snap_valid = true;
-    frame_mod.frame.art_identity = .{ .request_id = 2, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
-    frame_mod.frame.art_snapshot_identity = .{ .request_id = 1, .caller_id = 9, .selected = 0, .neighborhood_id = 4 };
-
-    for ([_]bool{ true, false }) |fast_mode| {
-        frame_mod.frame.fast_mode = fast_mode;
-        @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
-        try render(&ctx, &ctx.screen.rom_browse);
-
-        var card_pixels: usize = 0;
-        for (surface.image_surface_argb.buf, 0..) |pixel, i| {
-            const x = i % 752;
-            if (x >= 30 and x < 270 and pixel.r == 0xff) card_pixels += 1;
-        }
-        try std.testing.expect(card_pixels > 0);
-    }
-}
-
-test "rom browser freezes coverflow during fast mode and animates otherwise" {
-    const allocator = std.testing.allocator;
-    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
-    defer surface.deinit(allocator);
-    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
-    defer zctx.deinit();
-
-    var roms = [_]browse.RomEntry{
-        .{ .display_name = @constCast("First ROM"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
-        .{ .display_name = @constCast("Second ROM"), .file_path = @constCast("/roms/second.gb"), .system = undefined, .is_bundle = false },
-        .{ .display_name = @constCast("Third ROM"), .file_path = @constCast("/roms/third.gb"), .system = undefined, .is_bundle = false },
-    };
-    var ctx = Ctx.init(.{
-        .allocator = allocator,
-        .io = std.testing.io,
-        .in_fd_int = 0,
-        .systems = &.{},
-        .max_visible = 5,
-        .theme = .{ .background = 0, .foreground = 0, .accent = 0 },
-        .current_theme_name = null,
-        .saved_theme = .{},
-        .view_mode = .vertical_art,
-        .osd_last_read = 0,
-        .brt_osd_last_read = 0,
-        .screen = .{ .rom_browse = .{
-            .consoles = &.{},
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &roms,
-            .selected = 1,
-            .scroll = 0,
-            .is_recents = false,
-            .root_roms = null,
-            .root_selected = 0,
-            .root_scroll = 0,
-        } },
-    });
-    defer ctx.deinit();
-
-    var cache = art_mod.ArtCache.init(allocator);
-    defer cache.deinit();
-    const art_paths = [_][]const u8{
-        "/roms/first.gb",
-        "/roms/second.gb",
-        "/roms/third.gb",
-        "/roms/fourth.gb",
-        "/roms/fifth.gb",
-        "/roms/sixth.gb",
-        "/roms/seventh.gb",
-    };
-    for (&cache.entries, 0..) |*entry, art_idx| {
-        const pixels = try allocator.alloc(u8, art_mod.CARD_SEL_W * art_mod.CARD_SEL_H * 4);
-        const argb = @as([*]z2d.pixel.ARGB, @ptrCast(@alignCast(pixels.ptr)))[0 .. pixels.len / @sizeOf(z2d.pixel.ARGB)];
-        const shade: u8 = @intCast(0x11 + art_idx * 0x11);
-        @memset(argb, .{ .r = shade, .g = shade, .b = shade, .a = 0xff });
-        entry.* = .{
-            .rom_index = art_idx,
-            .source = try testArtSource(allocator, pixels, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H),
-            .width = art_mod.CARD_SEL_W,
-            .height = art_mod.CARD_SEL_H,
-            .loaded = true,
-            .path = std.mem.zeroes([512:0]u8),
-            .path_valid = true,
-        };
-        @memcpy(entry.path[0..art_paths[art_idx].len], art_paths[art_idx]);
-    }
-
-    frame_mod.frame = undefined;
-    frame_mod.frame.art_plan = null;
-    frame_mod.frame.foreground_pixels = null;
-    frame_mod.frame.transition = .{};
-    frame_mod.frame.zctx = &zctx;
-    frame_mod.frame.sfc = &surface;
-    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
-    frame_mod.frame.screen_width = 752;
-    frame_mod.frame.line_height = 50;
-    frame_mod.frame.art_snap = &cache;
-    frame_mod.frame.art_snap_valid = true;
-    frame_mod.frame.art_identity = .{};
-    frame_mod.frame.art_snapshot_identity = .{};
-    ctx.current_pos = 1.25;
-
-    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
-    frame_mod.frame.fast_mode = true;
-    try render(&ctx, &ctx.screen.rom_browse);
-    var fast_top: ?usize = null;
-    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
-        if (i % 752 != 250) continue;
-        if (pixel.r == 0x22) {
-            fast_top = i / 752;
-            break;
-        }
-    }
-
-    ctx.current_pos = 1.75;
-    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
-    var fast_later_top: ?usize = null;
-    try render(&ctx, &ctx.screen.rom_browse);
-    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
-        if (i % 752 != 250) continue;
-        if (pixel.r == 0x22) {
-            fast_later_top = i / 752;
-            break;
-        }
-    }
-
-    ctx.current_pos = 1.25;
-    @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
-    frame_mod.frame.fast_mode = false;
-    try render(&ctx, &ctx.screen.rom_browse);
-    var normal_top: ?usize = null;
-    for (surface.image_surface_argb.buf, 0..) |pixel, i| {
-        if (i % 752 != 250) continue;
-        if (pixel.r == 0x22) {
-            normal_top = i / 752;
-            break;
-        }
-    }
-
-    try std.testing.expect(fast_top != null);
-    try std.testing.expect(fast_later_top != null);
-    try std.testing.expect(normal_top != null);
-    try std.testing.expectEqual(@as(usize, 100), fast_top.?);
-    try std.testing.expectEqual(@as(usize, 100), fast_later_top.?);
-    try std.testing.expectEqual(@as(usize, 194), normal_top.?);
-}
 
 /// Consumes ROM-browser payload, writes list and optional art through caller-owned launcher frame, and fills absent background pixels.
 pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
@@ -1316,11 +644,11 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
             }
             return;
         },
-        .list, .vertical_art => {},
+        .list => {},
     }
 
     const list_x = f.transition.list_x;
-    const panel_width: f64 = if (ctx.view_mode == .vertical_art) 452.0 else @as(f64, @floatFromInt(device.config.screen_width));
+    const panel_width: f64 = @floatFromInt(device.config.screen_width);
     if (state.selected < state.roms.len) {
         const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(state.selected);
         const bar_y = frame_mod.selectionBarYAt(selection_position, state.scroll, f.line_height);
@@ -1344,36 +672,6 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         atlas.drawTextClipped(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg, @floatCast(list_x), @floatCast(panel_width + list_x));
     }
-
-    if (ctx.view_mode == .vertical_art) {
-        const right_w_i = device.config.screen_width - @as(u32, @intFromFloat(panel_width));
-        const panel_x: u32 = device.config.screen_width - right_w_i;
-        const target = atlas.pixelTarget();
-        if (ctx.bg_pixels) |px| {
-            copyLogicalRegion(f.sfc.image_surface_argb.buf, px, target, panel_x, 0, panel_x, 0, right_w_i, device.config.screen_height);
-        } else {
-            const bg_fill: z2d.pixel.ARGB = .{
-                .b = @truncate(ctx.theme.background),
-                .g = @truncate(ctx.theme.background >> 8),
-                .r = @truncate(ctx.theme.background >> 16),
-                .a = @truncate(ctx.theme.background >> 24),
-            };
-            fillLogicalRegion(f.sfc.image_surface_argb.buf, target, panel_x, 0, right_w_i, device.config.screen_height, bg_fill);
-        }
-    }
-
-    if (ctx.view_mode == .vertical_art and state.roms.len > 0 and f.art_plan == null) {
-        const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(state.selected) else ctx.current_pos;
-        const art_cache = if (f.art_snap_valid) f.art_snap else null;
-        coverflow_mod.renderVerticalCoverPanel(
-            f.sfc,
-            state.roms,
-            coverflow_pos,
-            state.selected,
-            art_cache,
-            f.transition.media_x,
-        );
-    }
 }
 
 /// Builds the artwork plan for the active ROM-browse coverflow mode.
@@ -1389,14 +687,6 @@ pub fn buildArtPlan(ctx: *Ctx, payload: *RomBrowseState, plan: *art_frame_plan.P
             f.art_snap,
             f.transition.list_x,
             f.transition.coverflow_y,
-            plan,
-        ),
-        .vertical_art => coverflow_mod.buildVerticalCardPlan(
-            payload.roms,
-            coverflow_pos,
-            payload.selected,
-            f.art_snap,
-            f.transition.media_x,
             plan,
         ),
         .list => false,

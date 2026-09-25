@@ -30,7 +30,7 @@ pub const Settings = struct {
     /// Owns the allocated current theme name until transferred.
     current_theme_name: ?[]u8 = null,
     /// Selects the persisted launcher browse view.
-    view_mode: view_mode.BrowseView = .vertical_art,
+    view_mode: view_mode.BrowseView = .list,
     /// Selects the configured physical button arrangement.
     button_layout: input_map.ButtonLayout = .nintendo,
 
@@ -115,15 +115,8 @@ fn parseViewMode(content: []const u8) view_mode.BrowseView {
     const view_setting = parseBootSetting(content, "view_mode");
     if (view_setting.present) {
         if (view_mode.BrowseView.fromSetting(view_setting.value)) |parsed| return parsed;
-        return .vertical_art;
     }
-
-    const show_art_setting = parseBootSetting(content, "show_art");
-    if (show_art_setting.present) {
-        if (std.mem.eql(u8, show_art_setting.value, "true")) return .vertical_art;
-        if (std.mem.eql(u8, show_art_setting.value, "false")) return .list;
-    }
-    return .vertical_art;
+    return .list;
 }
 
 /// Loads persisted theme, artwork, and button-layout settings.
@@ -372,7 +365,7 @@ fn testLauncherContext(screen: screen_mod.Screen) input_dispatch.Ctx {
         .theme = .{},
         .current_theme_name = null,
         .saved_theme = .{},
-        .view_mode = .vertical_art,
+        .view_mode = .list,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = screen,
@@ -388,23 +381,23 @@ test "boot view parsing prefers valid view_mode" {
     try std.testing.expectEqual(view_mode.BrowseView.horizontal_coverflow, parseViewMode("view_mode = \"horizontal_coverflow\"\nshow_art = \"false\"\n"));
 }
 
-test "boot view parsing migrates legacy show_art" {
-    try std.testing.expectEqual(view_mode.BrowseView.vertical_art, parseViewMode("show_art = \"true\"\n"));
+test "boot view parsing sends retired and legacy settings to list" {
+    try std.testing.expectEqual(view_mode.BrowseView.list, parseViewMode("show_art = \"true\"\n"));
     try std.testing.expectEqual(view_mode.BrowseView.list, parseViewMode("show_art = \"false\"\n"));
-    try std.testing.expectEqual(view_mode.BrowseView.vertical_art, parseViewMode("view_mode = \"bad\"\n"));
-    try std.testing.expectEqual(view_mode.BrowseView.vertical_art, parseViewMode("view_mode = \"bad\"\nshow_art = \"false\"\n"));
+    try std.testing.expectEqual(view_mode.BrowseView.list, parseViewMode("view_mode = \"bad\"\n"));
+    try std.testing.expectEqual(view_mode.BrowseView.list, parseViewMode("view_mode = \"bad\"\nshow_art = \"false\"\n"));
 }
 
-test "boot view parsing treats empty view_mode as invalid before legacy migration" {
+test "boot view parsing defaults an empty view_mode to list" {
     try std.testing.expectEqual(
-        view_mode.BrowseView.vertical_art,
+        view_mode.BrowseView.list,
         parseViewMode("view_mode = \"\"\nshow_art = \"false\"\n"),
     );
 }
 
-test "boot view parsing rejects invalid legacy show_art values" {
-    try std.testing.expectEqual(view_mode.BrowseView.vertical_art, parseViewMode("show_art = \"maybe\"\n"));
-    try std.testing.expectEqual(view_mode.BrowseView.vertical_art, parseViewMode("show_art = \"\"\n"));
+test "boot view parsing ignores legacy show_art values" {
+    try std.testing.expectEqual(view_mode.BrowseView.list, parseViewMode("show_art = \"maybe\"\n"));
+    try std.testing.expectEqual(view_mode.BrowseView.list, parseViewMode("show_art = \"\"\n"));
 }
 
 test "console resume screen retains recovered ROM ownership" {

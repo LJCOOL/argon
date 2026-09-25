@@ -68,7 +68,7 @@ fn testCtx(systems: []const argon_mod.System) Ctx {
         .theme = .{},
         .current_theme_name = null,
         .saved_theme = .{},
-        .view_mode = .vertical_art,
+        .view_mode = .list,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } },
@@ -680,7 +680,7 @@ test "rom_browse: horizontal Left and Right navigate only in coverflow" {
     _ = dispatch(&ctx, keyEvent(device.config.KEY_RIGHT));
     try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.selected);
 
-    ctx.view_mode = .vertical_art;
+    ctx.view_mode = .list;
     _ = dispatch(&ctx, keyEvent(device.config.KEY_LEFT));
     try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.selected);
     _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));

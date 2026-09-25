@@ -126,7 +126,7 @@ test "scheduler emits fixed repeats through a launcher list handler" {
         .theme = .{},
         .current_theme_name = null,
         .saved_theme = .{},
-        .view_mode = .vertical_art,
+        .view_mode = .list,
         .osd_last_read = 0,
         .brt_osd_last_read = 0,
         .screen = .{ .console_list = .{ .consoles = &consoles, .selected = 0, .scroll = 0 } },

@@ -60,34 +60,27 @@ test "ROM transition layout follows the active browse view" {
 
     ctx.view_mode = .list;
     try std.testing.expectEqual(
-        launcher_transition.Layout{ .list_width = 752.0, .media_width = 0.0 },
-        transitionLayout(&ctx),
-    );
-    ctx.view_mode = .vertical_art;
-    try std.testing.expectEqual(
-        launcher_transition.Layout{ .list_width = 452.0, .media_width = 300.0 },
+        launcher_transition.Layout{ .list_width = 752.0 },
         transitionLayout(&ctx),
     );
     ctx.view_mode = .horizontal_coverflow;
     try std.testing.expectEqual(
-        launcher_transition.Layout{ .list_width = 0.0, .media_width = 0.0, .coverflow_height = 560.0 },
+        launcher_transition.Layout{ .list_width = 0.0, .coverflow_height = 560.0 },
         transitionLayout(&ctx),
     );
 }
 
-/// Maps the active screen to panel widths and coverflow travel distance.
+/// Maps the active screen to list width and coverflow travel distance.
 pub fn transitionLayout(ctx: *const Ctx) launcher_transition.Layout {
     return switch (ctx.screen) {
         .rom_browse => switch (ctx.view_mode) {
-            .list => .{ .list_width = 752.0, .media_width = 0.0 },
+            .list => .{ .list_width = 752.0 },
             .horizontal_coverflow => .{
                 .list_width = 0.0,
-                .media_width = 0.0,
                 .coverflow_height = @floatFromInt(device.config.screen_height),
             },
-            .vertical_art => .{ .list_width = 452.0, .media_width = 300.0 },
         },
-        else => .{ .list_width = 752.0, .media_width = 0.0 },
+        else => .{ .list_width = 752.0 },
     };
 }
 

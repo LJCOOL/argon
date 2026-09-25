@@ -9,37 +9,6 @@ const atlas = @import("atlas");
 const SCREEN_W: u32 = 752;
 const SCREEN_H: u32 = 560;
 
-/// Sets vertical cover panel origin.
-pub const VERT_PANEL_X: i32 = 452;
-
-/// Sets vertical cover panel width.
-pub const VERT_PANEL_W: u32 = 300;
-
-/// Sets vertical cover panel height.
-pub const VERT_PANEL_H: u32 = 560;
-
-/// Matches vertical artwork width.
-pub const VERT_CARD_W: u32 = art_mod.CARD_SEL_W;
-/// Matches vertical artwork height.
-pub const VERT_CARD_H: u32 = art_mod.CARD_SEL_H;
-
-const VERT_GAP: i32 = 16;
-
-/// Sets vertical selected-card position.
-pub const VERT_SEL_Y: i32 = 100;
-
-/// Sets vertical preceding-card position.
-pub const VERT_ABOVE_Y: i32 = VERT_SEL_Y - VERT_GAP - @as(i32, @intCast(VERT_CARD_H));
-
-/// Sets vertical following-card position.
-pub const VERT_BELOW_Y: i32 = VERT_SEL_Y + @as(i32, @intCast(VERT_CARD_H)) + VERT_GAP;
-
-/// Gives vertical card movement distance.
-pub const VERT_CARD_STEP: i32 = VERT_BELOW_Y - VERT_SEL_Y;
-
-/// Gives vertical interpolation speed.
-pub const VERT_LERP_SPEED: f32 = 40.0;
-
 fn testArtSource(
     allocator: std.mem.Allocator,
     pixels: []u8,
@@ -94,17 +63,6 @@ const HorizontalFrame = struct {
     cards: [5]HorizontalCard,
     present: [5]bool,
     order: [5]usize,
-};
-
-const VerticalCard = struct {
-    rom_index: usize,
-    x: i32,
-    y: i32,
-};
-
-const VerticalFrame = struct {
-    cards: [3]VerticalCard,
-    len: u8,
 };
 
 fn lerp(a: f32, b: f32, amount: f32) f32 {
@@ -274,27 +232,6 @@ fn horizontalLogicalRect(placement: HorizontalPlacement) art_frame_plan.Rect {
         .width = @intFromFloat(@max(1.0, max_x - min_x)),
         .height = @intFromFloat(@max(1.0, max_y - min_y)),
     };
-}
-
-fn verticalFrame(roms_len: usize, current_pos: f32, selected: usize, media_x: f64) VerticalFrame {
-    var frame = VerticalFrame{ .cards = undefined, .len = 0 };
-    if (roms_len == 0) return frame;
-    const sel = @min(selected, roms_len - 1);
-    const offset = current_pos - @as(f32, @floatFromInt(sel));
-    const pixel_offset_y: i32 = @intFromFloat(offset * @as(f32, @floatFromInt(VERT_CARD_STEP)));
-    const dest_x: i32 = @intFromFloat(@as(f64, @floatFromInt(VERT_PANEL_X + @as(i32, @intCast((VERT_PANEL_W - VERT_CARD_W) / 2)))) + media_x);
-
-    if (sel > 0) {
-        frame.cards[@intCast(frame.len)] = .{ .rom_index = sel - 1, .x = dest_x, .y = VERT_ABOVE_Y - pixel_offset_y };
-        frame.len += 1;
-    }
-    if (sel + 1 < roms_len) {
-        frame.cards[@intCast(frame.len)] = .{ .rom_index = sel + 1, .x = dest_x, .y = VERT_BELOW_Y - pixel_offset_y };
-        frame.len += 1;
-    }
-    frame.cards[@intCast(frame.len)] = .{ .rom_index = sel, .x = dest_x, .y = VERT_SEL_Y - pixel_offset_y };
-    frame.len += 1;
-    return frame;
 }
 
 fn drawScaledImage(
@@ -658,123 +595,6 @@ test "center blit keeps cached artwork orientation on both targets" {
     }
 }
 
-test "vertical hardware plan remains valid when cover art is missing" {
-    var cache = art_mod.ArtCache.init(std.testing.allocator);
-    defer cache.deinit();
-    const roms = [_]struct { file_path: []const u8 }{
-        .{ .file_path = "/roms/missing.gb" },
-    };
-    cache.installUnavailable(&cache.entries[0], 0, roms[0].file_path, art_mod.ArtStatus.missing);
-    var plan = art_frame_plan.Plan{};
-    defer plan.release();
-
-    const complete = buildVerticalCardPlan(
-        roms[0..],
-        0.0,
-        0,
-        &cache,
-        0.0,
-        &plan,
-    );
-
-    try std.testing.expect(complete);
-    try std.testing.expectEqual(@as(u8, 0), plan.len);
-    try std.testing.expect(plan.valid);
-}
-
-test "vertical hardware plan defers until visible artwork is resolved" {
-    const allocator = std.testing.allocator;
-    var cache = art_mod.ArtCache.init(allocator);
-    defer cache.deinit();
-    const roms = [_]struct { file_path: []const u8 }{
-        .{ .file_path = "/roms/first.gb" },
-        .{ .file_path = "/roms/second.gb" },
-    };
-    const pixels = try allocator.alloc(u8, @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4);
-    @memset(pixels, 0xff);
-    const source = try testArtSource(allocator, pixels, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H);
-    source.mma = .{
-        .padd = 0x1000,
-        .vadd = pixels.ptr,
-        .alloc_bytes = @intCast(pixels.len),
-    };
-    defer source.mma = null;
-    cache.entries[0] = .{
-        .rom_index = 0,
-        .source = source,
-        .width = art_mod.CARD_SEL_W,
-        .height = art_mod.CARD_SEL_H,
-        .loaded = true,
-        .path = std.mem.zeroes([512:0]u8),
-        .path_valid = true,
-    };
-    @memcpy(cache.entries[0].path[0..roms[0].file_path.len], roms[0].file_path);
-    var plan = art_frame_plan.Plan{};
-    defer plan.release();
-
-    const complete = buildVerticalCardPlan(roms[0..], 0.0, 0, &cache, 0.0, &plan);
-
-    try std.testing.expect(!complete);
-
-    plan.release();
-    cache.entries[1] = .{
-        .rom_index = 1,
-        .status = .missing,
-        .loaded = true,
-        .path = std.mem.zeroes([512:0]u8),
-        .path_valid = true,
-    };
-    @memcpy(cache.entries[1].path[0..roms[1].file_path.len], roms[1].file_path);
-    const resolved = buildVerticalCardPlan(roms[0..], 0.0, 0, &cache, 0.0, &plan);
-
-    try std.testing.expect(resolved);
-    try std.testing.expectEqual(@as(u8, 1), plan.len);
-}
-
-test "vertical coverflow draws cached covers beside partially clipped cards" {
-    const allocator = std.testing.allocator;
-    var cache = art_mod.ArtCache.init(allocator);
-    defer cache.deinit();
-    const roms = [_]struct { file_path: []const u8 }{
-        .{ .file_path = "/roms/first.gb" },
-        .{ .file_path = "/roms/second.gb" },
-    };
-    const expected = [_]z2d.pixel.ARGB{
-        .{ .b = 0x11, .g = 0x22, .r = 0x33, .a = 0xff },
-        .{ .b = 0x44, .g = 0x55, .r = 0x66, .a = 0xff },
-    };
-    for (roms, 0..) |rom, index| {
-        const pixels = try allocator.alloc(u8, @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4);
-        @memset(std.mem.bytesAsSlice(z2d.pixel.ARGB, pixels), expected[index]);
-        cache.entries[index] = .{
-            .rom_index = index,
-            .source = try testArtSource(allocator, pixels, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H),
-            .width = art_mod.CARD_SEL_W,
-            .height = art_mod.CARD_SEL_H,
-            .loaded = true,
-            .path = std.mem.zeroes([512:0]u8),
-            .path_valid = true,
-        };
-        @memcpy(cache.entries[index].path[0..rom.file_path.len], rom.file_path);
-    }
-
-    const destination = try allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
-    defer allocator.free(destination);
-    var surface: z2d.Surface = .{ .image_surface_argb = .{
-        .buf = destination,
-        .width = SCREEN_W,
-        .height = SCREEN_H,
-    } };
-    const previous_target = atlas.pixelTarget();
-    defer atlas.setPixelTarget(previous_target);
-    for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
-        @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-        atlas.setPixelTarget(target);
-        renderVerticalCoverPanel(&surface, roms[0..], 0.0, 0, &cache, 0.0);
-        try std.testing.expectEqual(expected[0], logicalCardPixel(destination, target, 500, 150));
-    }
-}
-
 fn blitCard(
     dst_sfc: *z2d.Surface,
     art_pixels: []const u8,
@@ -911,68 +731,4 @@ pub fn buildHorizontalCardPlan(
         })) return false;
     }
     return plan.valid;
-}
-
-/// Renders cached artwork for the vertical cover panel.
-pub fn renderVerticalCoverPanel(
-    sfc: *z2d.Surface,
-    roms: anytype,
-    current_pos: f32,
-    selected: usize,
-    art_cache: ?*const art_mod.ArtCache,
-    media_x: f64,
-) void {
-    if (roms.len == 0) return;
-    const frame = verticalFrame(roms.len, current_pos, selected, media_x);
-    for (frame.cards[0..@intCast(frame.len)]) |card| {
-        renderVerticalCard(
-            sfc,
-            roms[card.rom_index],
-            card.rom_index,
-            card.x,
-            card.y,
-            art_cache,
-        );
-    }
-}
-
-/// Builds a hardware card plan with the current vertical cover positions.
-pub fn buildVerticalCardPlan(
-    roms: anytype,
-    current_pos: f32,
-    selected: usize,
-    art_cache: ?*const art_mod.ArtCache,
-    media_x: f64,
-    plan: *art_frame_plan.Plan,
-) bool {
-    if (roms.len == 0) return false;
-    const cache = art_cache orelse return false;
-    const frame = verticalFrame(roms.len, current_pos, selected, media_x);
-    for (frame.cards[0..@intCast(frame.len)]) |card| {
-        const file_path = roms[card.rom_index].file_path;
-        const source = cache.getSource(card.rom_index, file_path) orelse {
-            if (!cache.isResolved(card.rom_index, file_path)) return false;
-            continue;
-        };
-        if (!plan.append(.{
-            .source = source,
-            .logical_rect = .{ .x = card.x, .y = card.y, .width = VERT_CARD_W, .height = VERT_CARD_H },
-        })) return false;
-    }
-    return plan.valid;
-}
-
-fn renderVerticalCard(
-    sfc: *z2d.Surface,
-    rom: anytype,
-    rom_index: usize,
-    dest_x: i32,
-    dest_y: i32,
-    art_cache: ?*const art_mod.ArtCache,
-) void {
-    if (art_cache) |cache| {
-        if (cache.getPixels(rom_index, rom.file_path)) |art_pixels| {
-            blitCard(sfc, art_pixels, VERT_CARD_W, VERT_CARD_H, true, dest_x, dest_y);
-        }
-    }
 }
