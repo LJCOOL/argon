@@ -224,6 +224,15 @@ fn fileSize(fd: i32) ?u64 {
 /// Enumerates committed history IDs in descending numeric order.
 /// A directory that cannot be opened yields an empty history.
 pub fn enumerateSavedStates(allocator: std.mem.Allocator, dir_path: [:0]const u8) !SavedStates {
+    return enumerateSavedStatesImpl(allocator, dir_path, false);
+}
+
+/// Enumerates committed history IDs and fails if the directory cannot be read completely.
+fn enumerateSavedStatesComplete(allocator: std.mem.Allocator, dir_path: [:0]const u8) !SavedStates {
+    return enumerateSavedStatesImpl(allocator, dir_path, true);
+}
+
+fn enumerateSavedStatesImpl(allocator: std.mem.Allocator, dir_path: [:0]const u8, require_complete: bool) !SavedStates {
     var ids: std.ArrayList(StateId) = .empty;
     errdefer ids.deinit(allocator);
 
@@ -236,6 +245,7 @@ pub fn enumerateSavedStates(allocator: std.mem.Allocator, dir_path: [:0]const u8
     const fd_raw = linux.open(dir_path.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
     const fd_i: isize = @bitCast(fd_raw);
     if (fd_i < 0) {
+        if (require_complete) return error.DirectoryOpenFailed;
         return .{
             .allocator = allocator,
             .ids = try allocator.dupe(StateId, &.{}),
@@ -249,23 +259,41 @@ pub fn enumerateSavedStates(allocator: std.mem.Allocator, dir_path: [:0]const u8
     while (true) {
         const ret = linux.syscall3(.getdents64, @intCast(fd), @intFromPtr(&dirent_buf), dirent_buf.len);
         const ret_i: isize = @bitCast(ret);
-        if (ret_i <= 0) break;
+        if (ret_i == 0) break;
+        if (ret_i < 0) {
+            if (require_complete) return error.DirectoryReadFailed;
+            break;
+        }
 
         var offset: usize = 0;
         const valid_bytes = @as(usize, @intCast(ret_i));
+        var malformed = false;
         while (offset < valid_bytes) {
-            if (offset + 20 > valid_bytes) break;
+            if (offset + 20 > valid_bytes) {
+                malformed = true;
+                break;
+            }
             const reclen = std.mem.readInt(u16, dirent_buf[offset + 16 ..][0..2], .little);
-            if (reclen < 20 or offset + reclen > valid_bytes) break;
+            if (reclen < 20 or offset + reclen > valid_bytes) {
+                malformed = true;
+                break;
+            }
             const name_start = offset + 19;
             const name_slice = dirent_buf[name_start .. offset + reclen];
-            const name_end = std.mem.indexOfScalar(u8, name_slice, 0) orelse name_slice.len;
+            const name_end = std.mem.indexOfScalar(u8, name_slice, 0) orelse {
+                malformed = true;
+                break;
+            };
             const name = name_slice[0..name_end];
 
             if (parseStateFilename(name)) |id| {
                 try ids.append(allocator, id);
             }
             offset += reclen;
+        }
+        if (malformed) {
+            if (require_complete) return error.MalformedDirectoryEntry;
+            break;
         }
     }
 
@@ -452,7 +480,7 @@ pub fn saveNewStateFromCore(
     if (dir_fd_raw < 0) return .failed;
     _ = linux.close(@intCast(dir_fd_raw));
 
-    var states = enumerateSavedStates(allocator, dir_path) catch return .failed;
+    var states = enumerateSavedStatesComplete(allocator, dir_path) catch return .failed;
     defer states.deinit();
     const id: StateId = if (states.ids.len == 0) 1 else std.math.add(StateId, states.ids[0], 1) catch return .failed;
 

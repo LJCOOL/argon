@@ -36,6 +36,11 @@ const PreviewCard = struct {
     pixels: ?[]u32 = null,
 };
 
+const PreviewRange = struct {
+    first_index: usize,
+    last_index: usize,
+};
+
 const Transition = enum { entry, pending_entry, none, closing, loading };
 
 const SelectionAnimation = struct {
@@ -133,23 +138,19 @@ pub const Menu = struct {
 
     fn ensurePreviewRange(self: *Menu, allocator: std.mem.Allocator, from_position: f32, to_position: f32) void {
         if (self.entries.len == 0) return;
-        const lower_position = @min(from_position, to_position);
-        const upper_position = @max(from_position, to_position);
-        const last_entry: i64 = @intCast(self.entries.len - 1);
-        const first_index: usize = @intCast(@max(0, @as(i64, @intFromFloat(@floor(lower_position))) - 1));
-        const last_index: usize = @intCast(@min(last_entry, @as(i64, @intFromFloat(@ceil(upper_position))) + 1));
+        const range = previewRangeForPositions(self.entries.len, from_position, to_position);
 
         for (&self.preview_cards) |*card| {
             if (card.entry_index) |index| {
-                if (index < first_index or index > last_index) {
+                if (index < range.first_index or index > range.last_index) {
                     if (card.pixels) |pixels| allocator.free(pixels);
                     card.* = .{};
                 }
             }
         }
 
-        var index = first_index;
-        while (index <= last_index) : (index += 1) {
+        var index = range.first_index;
+        while (index <= range.last_index) : (index += 1) {
             if (self.cachedPreview(index) != null) continue;
             var empty_card: ?*PreviewCard = null;
             for (&self.preview_cards) |*card| {
@@ -217,9 +218,18 @@ pub const Menu = struct {
 
     fn selectAt(self: *Menu, target: usize, now_ns: u64, allocator: std.mem.Allocator) void {
         const from_position = self.selectionPositionAt(now_ns);
+        const target_position: f32 = @floatFromInt(target);
         self.selected = target;
+        const range = previewRangeForPositions(self.entries.len, from_position, target_position);
+        const required_card_count = range.last_index - range.first_index + 1;
+        if (required_card_count > self.preview_cards.len) {
+            // Snap when the animation's full card range exceeds the cache capacity.
+            self.selection_animation = null;
+            self.ensurePreviewRange(allocator, target_position, target_position);
+            return;
+        }
         self.selection_animation = .{ .from_position = from_position, .started_ns = now_ns };
-        self.ensurePreviewRange(allocator, from_position, @floatFromInt(target));
+        self.ensurePreviewRange(allocator, from_position, target_position);
     }
 
     /// Handles a modal input action against the paused live core.
@@ -232,11 +242,13 @@ pub const Menu = struct {
         if (self.transition == .closing or self.transition == .loading) return .stay;
         switch (event) {
             .left => {
+                if (self.transition == .pending_entry) self.transition = .none;
                 if (self.selected > 0) {
                     self.selectAt(self.selected - 1, monotonicNs(), allocator);
                 }
             },
             .right => {
+                if (self.transition == .pending_entry) self.transition = .none;
                 if (self.selected + 1 < self.entries.len) {
                     self.selectAt(self.selected + 1, monotonicNs(), allocator);
                 }
@@ -285,11 +297,15 @@ pub const Menu = struct {
                 };
                 savestate.deleteSavedState(self.slot_dir, id);
                 const state_remains = savedStateFileRemains(path);
+                if (state_remains) {
+                    self.setMessage("Delete failed");
+                    return .stay;
+                }
                 self.refreshCommittedEntries(allocator) catch {
                     self.setMessage("Delete failed");
                     return .stay;
                 };
-                self.setMessage(if (state_remains) "Delete failed" else "Deleted");
+                self.setMessage("Deleted");
             },
             .close => {
                 self.transition = .closing;
@@ -597,6 +613,17 @@ fn entryTitle(entry: Entry, buf: []u8) []const u8 {
         .restore => "RESTORE",
         .pending => "PENDING",
         .saved => |id| std.fmt.bufPrint(buf, "STATE {d}", .{id}) catch "STATE",
+    };
+}
+
+fn previewRangeForPositions(entry_count: usize, from_position: f32, to_position: f32) PreviewRange {
+    if (entry_count == 0) return .{ .first_index = 0, .last_index = 0 };
+    const lower_position = @min(from_position, to_position);
+    const upper_position = @max(from_position, to_position);
+    const last_entry: i64 = @intCast(entry_count - 1);
+    return .{
+        .first_index = @intCast(@max(0, @as(i64, @intFromFloat(@floor(lower_position))) - 1)),
+        .last_index = @intCast(@min(last_entry, @as(i64, @intFromFloat(@ceil(upper_position))) + 1)),
     };
 }
 
