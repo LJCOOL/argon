@@ -29,9 +29,6 @@ const control_iteration = @import("control_iteration.zig");
 const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
 const save_state_menu = @import("save_state_menu.zig");
 
-/// Identifies the Restore bit in the save-slot bitmap.
-pub const restore_slot_bit = savestate.restore_slot_bit;
-
 /// Starts asynchronous audio priming.
 pub fn primeAudioAsync(sample_rate: u32) void {
     audio.primeAsync(sample_rate);
@@ -52,14 +49,6 @@ pub fn wasShutdownRequested() bool {
     return signal_mod.isShutdownRequested();
 }
 
-/// Returns the manual-slot occupancy bitmap.
-pub fn enumerateManualSlots(slot_dir_path: [:0]const u8) u128 {
-    return savestate.enumerateManualSlots(slot_dir_path);
-}
-
-/// Reports a live manual-slot save outcome.
-pub const ManualSaveResult = savestate.ManualSaveResult;
-
 /// Shares the preview compositor settings type with launcher background composition.
 pub const CorePreviewSettings = video.CorePreviewSettings;
 
@@ -77,28 +66,6 @@ pub fn renderCorePreviewWithSettings(
     return video.renderCorePreviewWithSettings(allocator, destination, rect, frame, settings);
 }
 
-/// Saves the paused core and its retained native frame to a manual slot.
-pub fn saveManualFromCore(
-    fns: *const libretro.CoreFns,
-    allocator: std.mem.Allocator,
-    slot_dir_path: [:0]const u8,
-    slot_num: u8,
-    frame: ?core_frame.FrameView,
-) ManualSaveResult {
-    return savestate.saveManualFromCore(fns, allocator, slot_dir_path, slot_num, frame);
-}
-
-/// Copies state into a manual slot.
-pub fn saveManualSlot(
-    allocator: std.mem.Allocator,
-    src_auto_path: [:0]const u8,
-    src_ss_path: [:0]const u8,
-    slot_dir_path: [:0]const u8,
-    slot_num: u8,
-) bool {
-    return savestate.copyToManualSlot(allocator, src_auto_path, src_ss_path, slot_dir_path, slot_num);
-}
-
 /// Copies the current autosave into the Restore slot.
 pub fn saveRestoreSlot(
     allocator: std.mem.Allocator,
@@ -107,11 +74,6 @@ pub fn saveRestoreSlot(
     slot_dir_path: [:0]const u8,
 ) bool {
     return savestate.copyToRestoreSlot(allocator, src_auto_path, src_ss_path, slot_dir_path);
-}
-
-/// Removes state and screenshot for slot.
-pub fn deleteManualSlot(slot_dir_path: [:0]const u8, slot_num: u8) void {
-    savestate.deleteManualSlot(slot_dir_path, slot_num);
 }
 
 /// Carries paths, options, and runtime configuration.
@@ -757,7 +719,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 .playstation => .playstation,
             };
             while (input.consumeSaveStateMenuEvent()) |event| {
-                _ = menu.handle(save_state_menu.eventForButtonLayout(event, menu_button_layout), &fns, allocator, video.saveStateFrameView());
+                _ = menu.handle(save_state_menu.eventForButtonLayout(event, menu_button_layout), &fns, allocator);
             }
 
             const now_i: i64 = @intCast(monotonicNs());

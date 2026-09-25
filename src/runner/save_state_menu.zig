@@ -1,6 +1,7 @@
 //! Owns Save States history selection, preview cards, actions, and transitions.
 
 const std = @import("std");
+const linux = std.os.linux;
 const z2d = @import("z2d");
 const device = @import("device");
 const core_frame = @import("core_frame");
@@ -220,7 +221,6 @@ pub const Menu = struct {
         event: input.SaveStateMenuEvent,
         fns: *const savestate.CoreFns,
         allocator: std.mem.Allocator,
-        frame: ?core_frame.FrameView,
     ) Action {
         if (self.transition == .closing or self.transition == .loading) return .stay;
         switch (event) {
@@ -235,7 +235,18 @@ pub const Menu = struct {
                 }
             },
             .save => {
-                _ = frame;
+                const pending_index = self.pendingEntryIndex() orelse return .stay;
+                switch (savestate.saveNewStateFromCore(fns, allocator, self.slot_dir, self.pending_frame)) {
+                    .failed => self.setMessage("Save failed"),
+                    .saved => |id| {
+                        self.commitPendingEntry(allocator, pending_index, id);
+                        self.setMessage("Saved");
+                    },
+                    .saved_without_preview => |id| {
+                        self.commitPendingEntry(allocator, pending_index, id);
+                        self.setMessage("Saved without preview");
+                    },
+                }
             },
             .load => {
                 const entry = self.entries[self.selected];
@@ -254,7 +265,25 @@ pub const Menu = struct {
                 self.setMessage("Loaded");
                 return .loaded;
             },
-            .delete => {},
+            .delete => {
+                const id = switch (self.entries[self.selected]) {
+                    .saved => |saved_id| saved_id,
+                    .restore => return .stay,
+                    .pending => return .stay,
+                };
+                var path_buf: [1024]u8 = undefined;
+                const path = savestate.savedStatePath(&path_buf, self.slot_dir, id) orelse {
+                    self.setMessage("Delete failed");
+                    return .stay;
+                };
+                savestate.deleteSavedState(self.slot_dir, id);
+                const state_remains = savedStateFileRemains(path);
+                self.refreshCommittedEntries(allocator) catch {
+                    self.setMessage("Delete failed");
+                    return .stay;
+                };
+                self.setMessage(if (state_remains) "Delete failed" else "Deleted");
+            },
             .close => {
                 self.transition = .closing;
                 self.transition_started_ns = monotonicNs();
@@ -262,6 +291,50 @@ pub const Menu = struct {
             },
         }
         return .stay;
+    }
+
+    fn pendingEntryIndex(self: *const Menu) ?usize {
+        for (self.entries, 0..) |entry, index| {
+            if (entryIsPending(entry)) return index;
+        }
+        return null;
+    }
+
+    fn commitPendingEntry(self: *Menu, allocator: std.mem.Allocator, pending_index: usize, id: savestate.StateId) void {
+        self.entries[pending_index] = .{ .saved = id };
+        self.clearPreviewCards(allocator);
+        self.selected = pending_index;
+        self.selection_animation = null;
+        self.ensurePreviewRange(allocator, @floatFromInt(pending_index), @floatFromInt(pending_index));
+        self.pending_frame = null;
+    }
+
+    fn refreshCommittedEntries(self: *Menu, allocator: std.mem.Allocator) !void {
+        var saved_states = try savestate.enumerateSavedStates(allocator, self.slot_dir);
+        defer saved_states.deinit();
+
+        const pending_exists = self.pendingEntryIndex() != null;
+        const extra_count: usize = if (pending_exists) 2 else 1;
+        const entry_count = try std.math.add(usize, saved_states.ids.len, extra_count);
+        const entries = try allocator.alloc(Entry, entry_count);
+        errdefer allocator.free(entries);
+        entries[0] = .{ .restore = saved_states.restore_exists };
+        var next_entry: usize = 1;
+        if (pending_exists) {
+            entries[next_entry] = .pending;
+            next_entry += 1;
+        }
+        for (saved_states.ids) |id| {
+            entries[next_entry] = .{ .saved = id };
+            next_entry += 1;
+        }
+
+        self.clearPreviewCards(allocator);
+        allocator.free(self.entries);
+        self.entries = entries;
+        self.selected = @min(self.selected, entries.len - 1);
+        self.selection_animation = null;
+        self.refreshVisiblePreviews(allocator, self.io);
     }
 
     /// Reports when a close or successful-load transition is complete.
@@ -386,7 +459,8 @@ pub const Menu = struct {
         const selected_entry = self.entries[self.selected];
         var selected_title_buf: [32]u8 = undefined;
         const selected_title = entryTitle(selected_entry, &selected_title_buf);
-        const selected_status = entryStatus(selected_entry);
+        const selected_has_preview = if (self.cachedPreview(self.selected)) |card| card.pixels != null else false;
+        const selected_status = entryStatus(selected_entry, selected_has_preview);
         const title_y = selected_y -| 62 + @as(u32, @intCast(@max(slide_y, 0)));
         drawCenteredTextWithAtlas(&atlas.bold_28, pixels, width, selected_title, theme.foreground, 0, title_y, width);
         drawCenteredText(pixels, width, selected_status, if (entryIsLoadable(selected_entry) or entryIsPending(selected_entry)) theme.accent else theme.foreground, 0, title_y + 30, width);
@@ -513,12 +587,21 @@ fn entryTitle(entry: Entry, buf: []u8) []const u8 {
     };
 }
 
-fn entryStatus(entry: Entry) []const u8 {
+fn entryStatus(entry: Entry, has_preview: bool) []const u8 {
     return switch (entry) {
         .restore => |exists| if (exists) "LOAD ONLY" else "EMPTY",
         .pending => "PENDING SAVE",
-        .saved => "SAVED",
+        .saved => if (has_preview) "SAVED" else "NO PREVIEW",
     };
+}
+
+fn savedStateFileRemains(path: [:0]const u8) bool {
+    const fd_raw: isize = @bitCast(linux.open(path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
+    if (fd_raw >= 0) {
+        _ = linux.close(@intCast(fd_raw));
+        return true;
+    }
+    return -fd_raw != @as(isize, @intFromEnum(linux.E.NOENT));
 }
 
 fn physicalIndex(width: u32, height: u32, logical_x: u32, logical_y: u32) usize {
@@ -634,7 +717,7 @@ test "Save States Right input begins the selection animation" {
     var fns: savestate.CoreFns = undefined;
     menu.transition = .none;
 
-    try std.testing.expectEqual(Action.stay, menu.handle(.right, &fns, std.testing.allocator, null));
+    try std.testing.expectEqual(Action.stay, menu.handle(.right, &fns, std.testing.allocator));
 
     try std.testing.expectEqual(@as(usize, 1), menu.selected);
     try std.testing.expect(menu.selection_animation != null);
@@ -832,7 +915,7 @@ test "Save States menu close action completes its runner animation" {
     defer menu.deinit(std.testing.allocator);
     var fns: savestate.CoreFns = undefined;
 
-    try std.testing.expectEqual(Action.close, menu.handle(.close, &fns, std.testing.allocator, null));
+    try std.testing.expectEqual(Action.close, menu.handle(.close, &fns, std.testing.allocator));
     const closes_at = menu.transition_started_ns + transition_duration_ns;
     try std.testing.expect(!menu.transitionComplete(@intCast(closes_at - 1)));
     try std.testing.expect(menu.transitionComplete(@intCast(closes_at)));

@@ -31,33 +31,10 @@ pub const SavedStateResult = union(enum) {
     saved_without_preview: StateId,
 };
 
-/// Prefixes manual state filenames.
-pub const manual_slot_prefix: []const u8 = "manual_";
-/// Suffixes manual state filenames.
-pub const manual_state_suffix: []const u8 = ".state";
-/// Suffixes manual screenshot filenames.
-pub const manual_screenshot_suffix: []const u8 = ".screenshot.raw";
-/// Formats manual state filenames.
-pub const manual_slot_fmt: []const u8 = "manual_{d:0>2}.state";
-/// Formats manual screenshot filenames.
-pub const manual_ss_fmt: []const u8 = "manual_{d:0>2}.screenshot.raw";
 /// Names the automatically maintained restore state.
 pub const restore_state_filename: []const u8 = "restore.state";
 /// Names the automatically maintained restore screenshot.
 pub const restore_screenshot_filename: []const u8 = "restore.screenshot.raw";
-/// Defines the number of manual slots exposed by the runner menu.
-pub const visible_manual_slot_count: u8 = 10;
-/// Limits manual slots to ninety-nine.
-pub const max_slots: u8 = 99;
-/// Reserves the bitmap bit immediately after the manual slots for Restore.
-pub const restore_slot_bit: u7 = @intCast(max_slots);
-
-/// Reports the outcome of saving the live core into a manual slot.
-pub const ManualSaveResult = enum {
-    failed,
-    saved,
-    saved_without_preview,
-};
 
 /// Owns a complete frame-record buffer while exposing its validated borrowed pixels.
 pub const FrameRecord = struct {
@@ -107,22 +84,6 @@ fn parseStateFilename(filename: []const u8) ?StateId {
     return id;
 }
 
-/// Formats a manual state path for slots 01 through 10.
-pub fn manualStatePath(buf: []u8, slot_dir: []const u8, slot_num: u8) ?[:0]const u8 {
-    if (slot_num == 0 or slot_num > visible_manual_slot_count) return null;
-    var name_buf: [32]u8 = undefined;
-    const name = std.fmt.bufPrint(&name_buf, "manual_{d:0>2}.state", .{slot_num}) catch return null;
-    return pathWithName(buf, slot_dir, name);
-}
-
-/// Formats a manual native-frame path for slots 01 through 10.
-pub fn manualScreenshotPath(buf: []u8, slot_dir: []const u8, slot_num: u8) ?[:0]const u8 {
-    if (slot_num == 0 or slot_num > visible_manual_slot_count) return null;
-    var name_buf: [48]u8 = undefined;
-    const name = std.fmt.bufPrint(&name_buf, "manual_{d:0>2}.screenshot.raw", .{slot_num}) catch return null;
-    return pathWithName(buf, slot_dir, name);
-}
-
 /// Formats the Restore state path.
 pub fn restoreStatePath(buf: []u8, slot_dir: []const u8) ?[:0]const u8 {
     return pathWithName(buf, slot_dir, restore_state_filename);
@@ -131,18 +92,6 @@ pub fn restoreStatePath(buf: []u8, slot_dir: []const u8) ?[:0]const u8 {
 /// Formats the Restore native-frame path.
 pub fn restoreScreenshotPath(buf: []u8, slot_dir: []const u8) ?[:0]const u8 {
     return pathWithName(buf, slot_dir, restore_screenshot_filename);
-}
-
-/// Parses valid one-based manual slot names.
-pub fn parseSlotFilename(filename: []const u8) ?u8 {
-    if (!std.mem.startsWith(u8, filename, manual_slot_prefix)) return null;
-    const suffix_start = filename.len - manual_state_suffix.len;
-    if (suffix_start <= manual_slot_prefix.len) return null;
-    if (!std.mem.eql(u8, filename[suffix_start..], manual_state_suffix)) return null;
-    const num_str = filename[manual_slot_prefix.len..suffix_start];
-    const slot_num = std.fmt.parseInt(u8, num_str, 10) catch return null;
-    if (slot_num < 1 or slot_num > max_slots) return null;
-    return slot_num;
 }
 
 fn writeAll(fd: i32, buf: []const u8) bool {
@@ -278,19 +227,24 @@ pub fn enumerateSavedStates(allocator: std.mem.Allocator, dir_path: [:0]const u8
     var ids: std.ArrayList(StateId) = .empty;
     errdefer ids.deinit(allocator);
 
+    var restore_buf: [1024]u8 = undefined;
+    const restore_exists = if (restoreStatePath(&restore_buf, dir_path)) |restore_path|
+        pathPresence(restore_path) == .present
+    else
+        false;
+
     const fd_raw = linux.open(dir_path.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
     const fd_i: isize = @bitCast(fd_raw);
     if (fd_i < 0) {
         return .{
             .allocator = allocator,
             .ids = try allocator.dupe(StateId, &.{}),
-            .restore_exists = false,
+            .restore_exists = restore_exists,
         };
     }
     const fd: i32 = @intCast(fd_i);
     defer _ = linux.close(fd);
 
-    var restore_exists = false;
     var dirent_buf: [2048]u8 align(8) = undefined;
     while (true) {
         const ret = linux.syscall3(.getdents64, @intCast(fd), @intFromPtr(&dirent_buf), dirent_buf.len);
@@ -308,9 +262,7 @@ pub fn enumerateSavedStates(allocator: std.mem.Allocator, dir_path: [:0]const u8
             const name_end = std.mem.indexOfScalar(u8, name_slice, 0) orelse name_slice.len;
             const name = name_slice[0..name_end];
 
-            if (std.mem.eql(u8, name, restore_state_filename)) {
-                restore_exists = true;
-            } else if (parseStateFilename(name)) |id| {
+            if (parseStateFilename(name)) |id| {
                 try ids.append(allocator, id);
             }
             offset += reclen;
@@ -487,88 +439,6 @@ pub fn writeSram(
     _ = linux.syscall1(.fsync, @intCast(fd));
 }
 
-/// Scans and returns manual-slot and Restore occupancy bits.
-pub fn enumerateManualSlots(slot_dir_path: [:0]const u8) u128 {
-    const fd_raw = linux.open(slot_dir_path.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
-    const fd_i: isize = @bitCast(fd_raw);
-    if (fd_i < 0) return 0;
-    const fd: i32 = @intCast(fd_i);
-    defer _ = linux.close(fd);
-
-    var bitmap: u128 = 0;
-    var dirent_buf: [2048]u8 align(8) = undefined;
-    while (true) {
-        const ret = linux.syscall3(.getdents64, @intCast(fd), @intFromPtr(&dirent_buf), dirent_buf.len);
-        const ret_i: isize = @bitCast(ret);
-        if (ret_i <= 0) break;
-        var offset: usize = 0;
-        const valid_bytes = @as(usize, @intCast(ret_i));
-        while (offset < valid_bytes) {
-            if (offset + 20 > valid_bytes) break;
-            const reclen = std.mem.readInt(u16, dirent_buf[offset + 16 ..][0..2], .little);
-            if (reclen < 20 or offset + reclen > valid_bytes) break;
-            const name_start = offset + 19;
-            const name_slice = dirent_buf[name_start .. offset + reclen];
-            const name_end = std.mem.indexOfScalar(u8, name_slice, 0) orelse name_slice.len;
-            const name = name_slice[0..name_end];
-
-            if (parseSlotFilename(name)) |slot_num| {
-                if (slot_num >= 1 and slot_num <= 128) {
-                    const bit_idx: u7 = @intCast(slot_num - 1);
-                    bitmap |= @as(u128, 1) << @intCast(bit_idx);
-                }
-            } else if (std.mem.eql(u8, name, restore_state_filename)) {
-                bitmap |= @as(u128, 1) << restore_slot_bit;
-            }
-            offset += reclen;
-        }
-    }
-    return bitmap;
-}
-
-/// Saves the paused live core and its retained native frame into one manual slot.
-pub fn saveManualFromCore(
-    fns: *const libretro.CoreFns,
-    allocator: std.mem.Allocator,
-    slot_dir: [:0]const u8,
-    slot_num: u8,
-    frame: ?core_frame.FrameView,
-) ManualSaveResult {
-    if (slot_num == 0 or slot_num > visible_manual_slot_count) return .failed;
-    _ = linux.mkdir(slot_dir.ptr, 0o755);
-
-    var state_buf: [1024]u8 = undefined;
-    var screenshot_buf: [1024]u8 = undefined;
-    const state_path = manualStatePath(&state_buf, slot_dir, slot_num) orelse return .failed;
-    const screenshot_path = manualScreenshotPath(&screenshot_buf, slot_dir, slot_num) orelse return .failed;
-    var temp_state_buf: [1056]u8 = undefined;
-    const temp_state_path = std.fmt.bufPrintZ(&temp_state_buf, "{s}.tmp", .{state_path}) catch return .failed;
-    _ = linux.unlinkat(linux.AT.FDCWD, temp_state_path.ptr, 0);
-
-    if (!saveAndDiscard(fns, allocator, temp_state_path)) {
-        _ = linux.unlinkat(linux.AT.FDCWD, temp_state_path.ptr, 0);
-        return .failed;
-    }
-
-    const rename_result: isize = @bitCast(linux.renameat(linux.AT.FDCWD, temp_state_path.ptr, linux.AT.FDCWD, state_path.ptr));
-    if (rename_result < 0) {
-        _ = linux.unlinkat(linux.AT.FDCWD, temp_state_path.ptr, 0);
-        return .failed;
-    }
-
-    const preview_saved = if (frame) |frame_view| blk: {
-        const encoded = core_frame.encode(allocator, frame_view) catch break :blk false;
-        defer allocator.free(encoded);
-        break :blk writeBytesAtomically(screenshot_path, encoded);
-    } else false;
-
-    if (!preview_saved) {
-        _ = linux.unlinkat(linux.AT.FDCWD, screenshot_path.ptr, 0);
-        return .saved_without_preview;
-    }
-    return .saved;
-}
-
 /// Saves the paused live core as the next committed history entry.
 pub fn saveNewStateFromCore(
     fns: *const libretro.CoreFns,
@@ -577,6 +447,10 @@ pub fn saveNewStateFromCore(
     frame: ?core_frame.FrameView,
 ) SavedStateResult {
     _ = linux.mkdir(dir_path.ptr, 0o755);
+
+    const dir_fd_raw: isize = @bitCast(linux.open(dir_path.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0));
+    if (dir_fd_raw < 0) return .failed;
+    _ = linux.close(@intCast(dir_fd_raw));
 
     var states = enumerateSavedStates(allocator, dir_path) catch return .failed;
     defer states.deinit();
@@ -647,89 +521,6 @@ fn copyFileAtomically(allocator: std.mem.Allocator, source_path: [:0]const u8, d
     return writeBytesAtomically(destination_path, bytes);
 }
 
-/// Copies state and screenshot into slot.
-pub fn copyToManualSlot(
-    allocator: std.mem.Allocator,
-    src_auto_path: [:0]const u8,
-    src_ss_path: [:0]const u8,
-    slot_dir_path: [:0]const u8,
-    slot_num: u8,
-) bool {
-    _ = linux.mkdir(slot_dir_path.ptr, 0o755);
-
-    var state_buf: [512]u8 = undefined;
-    var ss_buf: [512]u8 = undefined;
-    const state_dest = if (slot_num == 0)
-        std.fmt.bufPrintZ(&state_buf, "{s}{s}", .{ slot_dir_path, restore_state_filename }) catch return false
-    else
-        std.fmt.bufPrintZ(&state_buf, "{s}manual_{d:0>2}.state", .{ slot_dir_path, slot_num }) catch return false;
-    const ss_dest = if (slot_num == 0)
-        std.fmt.bufPrintZ(&ss_buf, "{s}{s}", .{ slot_dir_path, restore_screenshot_filename }) catch return false
-    else
-        std.fmt.bufPrintZ(&ss_buf, "{s}manual_{d:0>2}.screenshot.raw", .{ slot_dir_path, slot_num }) catch return false;
-
-    const copyFile = struct {
-        fn copy(fd_src: i32, fd_dst: i32, copy_alloc: std.mem.Allocator) bool {
-            const file_size_u64 = fileSize(fd_src) orelse return false;
-            if (file_size_u64 == 0) return false;
-            const file_size: usize = @intCast(file_size_u64);
-
-            var arena = std.heap.ArenaAllocator.init(copy_alloc);
-            defer arena.deinit();
-            const buf = arena.allocator().alloc(u8, file_size) catch return false;
-
-            var total: usize = 0;
-            while (total < file_size) {
-                const n: isize = @bitCast(linux.pread(fd_src, buf.ptr + total, file_size - total, @intCast(total)));
-                if (n <= 0) return false;
-                total += @intCast(n);
-            }
-            if (total != file_size) return false;
-
-            if (!writeAll(fd_dst, buf)) return false;
-
-            const sync_result: isize = @bitCast(linux.syscall1(.fsync, @intCast(fd_dst)));
-            return sync_result >= 0;
-        }
-    }.copy;
-
-    const src_fd_raw: isize = @bitCast(linux.open(src_auto_path.ptr, .{ .ACCMODE = .RDONLY }, 0));
-    if (src_fd_raw < 0) return false;
-    const src_fd: i32 = @intCast(src_fd_raw);
-    defer _ = linux.close(src_fd);
-
-    var state_temp_buf: [1024]u8 = undefined;
-    const state_temp = std.fmt.bufPrintZ(&state_temp_buf, "{s}.tmp", .{state_dest}) catch return false;
-    _ = linux.unlinkat(linux.AT.FDCWD, state_temp.ptr, 0);
-    const dst_fd_raw: isize = @bitCast(linux.open(state_temp.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644));
-    if (dst_fd_raw < 0) return false;
-    const dst_fd: i32 = @intCast(dst_fd_raw);
-    const state_copied = copyFile(src_fd, dst_fd, allocator);
-    _ = linux.close(dst_fd);
-    if (!state_copied) {
-        _ = linux.unlinkat(linux.AT.FDCWD, state_temp.ptr, 0);
-        return false;
-    }
-    const state_rename: isize = @bitCast(linux.renameat(linux.AT.FDCWD, state_temp.ptr, linux.AT.FDCWD, state_dest.ptr));
-    if (state_rename < 0) {
-        _ = linux.unlinkat(linux.AT.FDCWD, state_temp.ptr, 0);
-        return false;
-    }
-
-    const ss_src_raw: isize = @bitCast(linux.open(src_ss_path.ptr, .{ .ACCMODE = .RDONLY }, 0));
-    if (ss_src_raw < 0) {
-        _ = linux.unlinkat(linux.AT.FDCWD, ss_dest.ptr, 0);
-        return true;
-    }
-    const ss_src: i32 = @intCast(ss_src_raw);
-    defer _ = linux.close(ss_src);
-
-    if (!copyValidFrameRecord(allocator, ss_src, ss_dest)) {
-        _ = linux.unlinkat(linux.AT.FDCWD, ss_dest.ptr, 0);
-    }
-    return true;
-}
-
 /// Copies the current autosave and screenshot into Restore.
 pub fn copyToRestoreSlot(
     allocator: std.mem.Allocator,
@@ -759,72 +550,59 @@ pub fn copyToRestoreSlot(
     return true;
 }
 
-/// Removes slot state and screenshot files.
-pub fn deleteManualSlot(slot_dir_path: [:0]const u8, slot_num: u8) void {
-    if (slot_num == 0 or slot_num > visible_manual_slot_count) return;
-    var state_buf: [512]u8 = undefined;
-    var ss_buf: [512]u8 = undefined;
-    const state_path = manualStatePath(&state_buf, slot_dir_path, slot_num) orelse return;
-    const ss_path = manualScreenshotPath(&ss_buf, slot_dir_path, slot_num) orelse return;
-
-    _ = linux.unlinkat(linux.AT.FDCWD, state_path, 0);
-    _ = linux.unlinkat(linux.AT.FDCWD, ss_path, 0);
+test "saved state path formats a padded sequence ID" {
+    var buf: [128]u8 = undefined;
+    const path = savedStatePath(&buf, "/saves", 3) orelse return error.PathTooLong;
+    try std.testing.expectEqualStrings("/saves/state_00000000000000000003.state", path);
 }
 
-test "manual_slot_prefix constant" {
-    try std.testing.expectEqualStrings("manual_", manual_slot_prefix);
+test "saved frame path formats a padded sequence ID" {
+    var buf: [128]u8 = undefined;
+    const path = savedFramePath(&buf, "/saves", 3) orelse return error.PathTooLong;
+    try std.testing.expectEqualStrings("/saves/state_00000000000000000003.screenshot.raw", path);
 }
 
-test "manual_state_suffix and manual_screenshot_suffix constants" {
-    try std.testing.expectEqualStrings(".state", manual_state_suffix);
-    try std.testing.expectEqualStrings(".screenshot.raw", manual_screenshot_suffix);
+test "saved state paths reject sequence ID zero" {
+    var state_buf: [128]u8 = undefined;
+    var frame_buf: [128]u8 = undefined;
+    try std.testing.expect(savedStatePath(&state_buf, "/saves", 0) == null);
+    try std.testing.expect(savedFramePath(&frame_buf, "/saves", 0) == null);
 }
 
-test "max_slots constant" {
-    try std.testing.expectEqual(@as(u8, 99), max_slots);
+test "state filename parser accepts a regular padded ID" {
+    try std.testing.expectEqual(@as(?StateId, 42), parseStateFilename("state_00000000000000000042.state"));
 }
 
-test "format strings compile" {
-    try std.testing.expect(std.mem.startsWith(u8, manual_slot_fmt, "manual_"));
-    try std.testing.expect(std.mem.indexOf(u8, manual_slot_fmt, "{d:0>2}") != null);
+test "state filename parser accepts the maximum u64 ID" {
+    try std.testing.expectEqual(@as(?StateId, std.math.maxInt(StateId)), parseStateFilename("state_18446744073709551615.state"));
 }
 
-test "parseSlotFilename: valid 2-digit slot 03 returns 3" {
-    const result = parseSlotFilename("manual_03.state");
-    try std.testing.expect(result != null);
-    try std.testing.expectEqual(@as(u8, 3), result.?);
+test "state filename parser rejects zero ID" {
+    try std.testing.expect(parseStateFilename("state_00000000000000000000.state") == null);
 }
 
-test "parseSlotFilename: max valid slot 99" {
-    const result = parseSlotFilename("manual_99.state");
-    try std.testing.expect(result != null);
-    try std.testing.expectEqual(@as(u8, 99), result.?);
+test "state filename parser rejects non-numeric IDs" {
+    try std.testing.expect(parseStateFilename("state_0000000000000000000X.state") == null);
 }
 
-test "parseSlotFilename: slot 00 returns null (1-indexed)" {
-    try std.testing.expect(parseSlotFilename("manual_00.state") == null);
+test "state filename parser rejects wrong suffix" {
+    try std.testing.expect(parseStateFilename("state_00000000000000000001.screenshot.raw") == null);
 }
 
-test "parseSlotFilename: slot 100 exceeds max_slots" {
-    try std.testing.expect(parseSlotFilename("manual_100.state") == null);
+test "state filename parser rejects wrong prefix" {
+    try std.testing.expect(parseStateFilename("other_00000000000000000001.state") == null);
 }
 
-test "parseSlotFilename: non-numeric slot returns null" {
-    try std.testing.expect(parseSlotFilename("manual_XX.state") == null);
+test "state filename parser rejects IDs with fewer than twenty digits" {
+    try std.testing.expect(parseStateFilename("state_1.state") == null);
 }
 
-test "parseSlotFilename: wrong suffix returns null" {
-    try std.testing.expect(parseSlotFilename("manual_01.screenshot.raw") == null);
+test "state filename parser rejects IDs with more than twenty digits" {
+    try std.testing.expect(parseStateFilename("state_000000000000000000001.state") == null);
 }
 
-test "parseSlotFilename: wrong prefix returns null" {
-    try std.testing.expect(parseSlotFilename("auto.state") == null);
-}
-
-test "parseSlotFilename: non-padded returns slot (no 2-digit enforcement)" {
-    const result = parseSlotFilename("manual_1.state");
-    try std.testing.expect(result != null);
-    try std.testing.expectEqual(@as(u8, 1), result.?);
+test "state filename parser ignores legacy manual files" {
+    try std.testing.expect(parseStateFilename("manual_01.state") == null);
 }
 
 fn testSeek(_: i32, result: *u64, whence: usize) usize {
