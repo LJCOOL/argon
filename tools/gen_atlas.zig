@@ -3,7 +3,8 @@ const std = @import("std");
 const z2d = @import("z2d");
 
 const GLYPH_COUNT = 191;
-const FONT_SIZES = [_]u8{ 36, 32, 28 };
+const REGULAR_SIZES = [_]u8{ 14, 16, 28, 32, 36, 42, 48 };
+const BOLD_SIZES = [_]u8{ 15, 16, 18, 28, 30, 32, 36, 45, 48, 54 };
 const TEMP_SIZE = 256;
 const TEMP_PAD = 64;
 
@@ -11,11 +12,12 @@ const FontStyle = struct {
     name: []const u8,
     file_path: []const u8,
     prefix: []const u8,
+    sizes: []const u8,
 };
 
 const FONT_STYLES = [_]FontStyle{
-    .{ .name = "Regular", .file_path = "src/shared/assets/Exo2-Regular.ttf", .prefix = "atlas_regular_" },
-    .{ .name = "BoldItalic", .file_path = "src/shared/assets/Exo2-BoldItalic.ttf", .prefix = "atlas_bold_" },
+    .{ .name = "Regular", .file_path = "src/shared/assets/Exo2-Regular.ttf", .prefix = "atlas_regular_", .sizes = &REGULAR_SIZES },
+    .{ .name = "BoldItalic", .file_path = "src/shared/assets/Exo2-BoldItalic.ttf", .prefix = "atlas_bold_", .sizes = &BOLD_SIZES },
 };
 
 const GlyphMetrics = struct {
@@ -74,7 +76,7 @@ pub fn main(init: std.process.Init) !void {
 
         var ttf = try TtfFont.init(font_data);
 
-        for (FONT_SIZES) |font_size| {
+        for (style.sizes) |font_size| {
             const filename = try std.fmt.allocPrint(gpa, "{s}{s}{d}.atlas", .{
                 output_dir,
                 style.prefix,
@@ -96,7 +98,7 @@ pub fn main(init: std.process.Init) !void {
         total_size,
         @as(f64, @floatFromInt(total_size)) / 1024.0,
         total_glyphs,
-        FONT_STYLES.len * FONT_SIZES.len,
+        REGULAR_SIZES.len + BOLD_SIZES.len,
     });
 }
 

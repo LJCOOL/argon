@@ -217,6 +217,10 @@ pub fn loadAtlas(comptime data: []const u8) Atlas {
 
 /// Provides the regular 36-pixel atlas.
 pub const regular_36 = loadAtlas(@embedFile("assets/atlas_regular_36.atlas"));
+pub const regular_14 = loadAtlas(@embedFile("assets/atlas_regular_14.atlas"));
+pub const regular_16 = loadAtlas(@embedFile("assets/atlas_regular_16.atlas"));
+pub const regular_42 = loadAtlas(@embedFile("assets/atlas_regular_42.atlas"));
+pub const regular_48 = loadAtlas(@embedFile("assets/atlas_regular_48.atlas"));
 /// Provides the regular 32-pixel atlas.
 pub const regular_32 = loadAtlas(@embedFile("assets/atlas_regular_32.atlas"));
 /// Provides the regular 28-pixel atlas.
@@ -227,6 +231,13 @@ pub const bold_36 = loadAtlas(@embedFile("assets/atlas_bold_36.atlas"));
 pub const bold_32 = loadAtlas(@embedFile("assets/atlas_bold_32.atlas"));
 /// Provides the bold 28-pixel atlas.
 pub const bold_28 = loadAtlas(@embedFile("assets/atlas_bold_28.atlas"));
+pub const bold_15 = loadAtlas(@embedFile("assets/atlas_bold_15.atlas"));
+pub const bold_16 = loadAtlas(@embedFile("assets/atlas_bold_16.atlas"));
+pub const bold_18 = loadAtlas(@embedFile("assets/atlas_bold_18.atlas"));
+pub const bold_30 = loadAtlas(@embedFile("assets/atlas_bold_30.atlas"));
+pub const bold_45 = loadAtlas(@embedFile("assets/atlas_bold_45.atlas"));
+pub const bold_48 = loadAtlas(@embedFile("assets/atlas_bold_48.atlas"));
+pub const bold_54 = loadAtlas(@embedFile("assets/atlas_bold_54.atlas"));
 
 /// Selects a regular or bold family.
 pub const FontStyle = enum {
@@ -236,12 +247,68 @@ pub const FontStyle = enum {
     bold,
 };
 
-/// Selects the nearest supported atlas size.
-pub fn getAtlas(style: FontStyle, font_size: f64) *const Atlas {
+/// Returns an atlas only for an exact supported pixel size.
+pub fn findAtlas(style: FontStyle, font_size: f64) ?*const Atlas {
+    if (!std.math.isFinite(font_size) or font_size < 0 or font_size > 255 or @floor(font_size) != font_size) return null;
+    const size: u8 = @intFromFloat(font_size);
     return switch (style) {
-        .regular => if (font_size >= 34.0) &regular_36 else if (font_size >= 30.0) &regular_32 else &regular_28,
-        .bold => if (font_size >= 34.0) &bold_36 else if (font_size >= 30.0) &bold_32 else &bold_28,
+        .regular => switch (size) {
+            14 => &regular_14,
+            16 => &regular_16,
+            28 => &regular_28,
+            32 => &regular_32,
+            36 => &regular_36,
+            42 => &regular_42,
+            48 => &regular_48,
+            else => null,
+        },
+        .bold => switch (size) {
+            15 => &bold_15,
+            16 => &bold_16,
+            18 => &bold_18,
+            28 => &bold_28,
+            30 => &bold_30,
+            32 => &bold_32,
+            36 => &bold_36,
+            45 => &bold_45,
+            48 => &bold_48,
+            54 => &bold_54,
+            else => null,
+        },
     };
+}
+
+/// Selects an exact atlas or fails for an unsupported pixel size.
+pub fn getAtlas(style: FontStyle, font_size: f64) *const Atlas {
+    return findAtlas(style, font_size) orelse @panic("unsupported font atlas size");
+}
+
+test "font roles select native atlas sizes at each offered scale" {
+    const Layout = @import("ui_layout.zig");
+    const roles = [_]struct { style: FontStyle, units: u32 }{
+        .{ .style = .regular, .units = 14 },
+        .{ .style = .regular, .units = 16 },
+        .{ .style = .bold, .units = 15 },
+        .{ .style = .bold, .units = 16 },
+        .{ .style = .bold, .units = 18 },
+    };
+    for ([_]u8{ 1, 2, 3 }) |scale| {
+        const layout = Layout.init(1024, 768, scale, 3);
+        for (roles) |role| {
+            const pixels = layout.px(role.units);
+            const selected = getAtlas(role.style, @floatFromInt(pixels));
+            try std.testing.expectEqual(@as(u8, @intCast(pixels)), selected.header.font_size);
+            try std.testing.expectEqual(@as(u16, 191), selected.header.glyph_count);
+            try std.testing.expectEqual(@as(usize, selected.header.atlas_width) * selected.header.atlas_height, selected.pixels.len);
+        }
+    }
+}
+
+test "unsupported and fractional sizes have no atlas" {
+    try std.testing.expect(findAtlas(.regular, 54) == null);
+    try std.testing.expect(findAtlas(.bold, 42) == null);
+    try std.testing.expect(findAtlas(.regular, 36.5) == null);
+    try std.testing.expect(findAtlas(.bold, std.math.nan(f64)) == null);
 }
 
 /// Finds a glyph or returns null.
@@ -417,19 +484,19 @@ pub fn drawTextUpright(
 test "logical pixel coordinates reach the same output in both presentation paths" {
     const width: u32 = 752;
     const height: u32 = 560;
-    const logical = .{ .x = @as(i32, 17), .y = @as(i32, 23) };
+    const logical = PixelPosition{ .x = 17, .y = 23 };
 
     const software_source = sourcePixelPosition(.software, width, height, logical.x, logical.y);
     const hardware_source = sourcePixelPosition(.hardware, width, height, logical.x, logical.y);
 
-    try std.testing.expectEqual(.{ .x = @as(i32, 734), .y = @as(i32, 536) }, software_source);
+    try std.testing.expectEqual(PixelPosition{ .x = 734, .y = 536 }, software_source);
     try std.testing.expectEqual(logical, hardware_source);
-    try std.testing.expectEqual(software_source, .{
+    try std.testing.expectEqual(software_source, PixelPosition{
         .x = @as(i32, width) - hardware_source.x - 1,
         .y = @as(i32, height) - hardware_source.y - 1,
     });
-    try std.testing.expectEqual(.{ .x = @as(i32, 502), .y = @as(i32, 180) }, sourceRectOrigin(.software, width, height, 10, 20, 240, 360));
-    try std.testing.expectEqual(.{ .x = @as(i32, 10), .y = @as(i32, 20) }, sourceRectOrigin(.hardware, width, height, 10, 20, 240, 360));
+    try std.testing.expectEqual(PixelPosition{ .x = 502, .y = 180 }, sourceRectOrigin(.software, width, height, 10, 20, 240, 360));
+    try std.testing.expectEqual(PixelPosition{ .x = 10, .y = 20 }, sourceRectOrigin(.hardware, width, height, 10, 20, 240, 360));
 }
 
 test "active pixel target controls direct atlas placement" {
