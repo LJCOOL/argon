@@ -11,10 +11,14 @@ viewport_height: u32,
 origin_x: u32,
 origin_y: u32,
 
-/// Minimum design space: 320-unit dialog width, and 32-unit header +
-/// 180-unit dialog + 28-unit footer height.
+/// Content states have the same header and footer. A dialog replaces the row.
+pub const ContentState = enum { row, dialog };
+pub const header_height: u32 = 32;
+pub const footer_height: u32 = 28;
+pub const content_row_height: u32 = 22;
+pub const largest_dialog_height: u32 = 180;
 pub const min_viewport_width: u32 = 320;
-pub const min_viewport_height: u32 = 240;
+pub const min_viewport_height: u32 = header_height + footer_height + @max(content_row_height, largest_dialog_height);
 /// List row pitch and body font size, in 1× units.
 pub const row_pitch: u32 = 22;
 pub const body_font: u32 = 16;
@@ -49,9 +53,18 @@ pub fn init(screen_width: u32, screen_height: u32, requested: ?u8, default_scale
 }
 
 pub fn fits(self: Layout, scale: u8) bool {
+    return self.fitsState(scale, .row) and self.fitsState(scale, .dialog);
+}
+
+/// Checks one active content state in design units. Dialogs replace list rows.
+pub fn fitsState(self: Layout, scale: u8, state: ContentState) bool {
     if (scale == 0) return false;
+    const content_height = switch (state) {
+        .row => content_row_height,
+        .dialog => largest_dialog_height,
+    };
     return self.screen_width / scale >= min_viewport_width and
-        self.screen_height / scale >= min_viewport_height;
+        self.screen_height / scale >= header_height + content_height + footer_height;
 }
 
 pub fn px(self: Layout, units: u32) u32 {
@@ -88,4 +101,21 @@ test "fit rejects a scale when largest dialog cannot fit" {
     const brick = Layout.init(1024, 768, null, 3);
     try std.testing.expect(brick.fits(3));
     try std.testing.expect(!brick.fits(4));
+}
+
+test "one-row content state fits at its exact height and rejects one unit less" {
+    const exact = Layout.init(320, 82, null, 1);
+    const short = Layout.init(320, 81, null, 1);
+    try std.testing.expect(exact.fitsState(1, .row));
+    try std.testing.expect(!short.fitsState(1, .row));
+    try std.testing.expect(!exact.fits(1)); // The dialog state still has to fit.
+}
+
+test "dialog replaces row and fits at its exact height" {
+    const exact = Layout.init(320, 240, null, 1);
+    const short = Layout.init(320, 239, null, 1);
+    try std.testing.expect(exact.fitsState(1, .dialog));
+    try std.testing.expect(!short.fitsState(1, .dialog));
+    try std.testing.expect(exact.fits(1));
+    try std.testing.expect(!short.fits(1));
 }
