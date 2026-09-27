@@ -11,7 +11,7 @@ fn addUpdaterFsCompat(module: *std.Build.Module, b: *std.Build) void {
 
 /// Configures build, checks, and tests.
 pub fn build(b: *std.Build) void {
-    const Device = enum { flip };
+    const Device = enum { flip, brick };
     const device = b.option(Device, "device", "Target device") orelse .flip;
     const version = b.option([]const u8, "version", "Release version") orelse "0.0.0";
 
@@ -1298,11 +1298,25 @@ pub fn build(b: *std.Build) void {
     run_runner_control_tests.step.name = "run runner_control_tests";
     test_step.dependOn(&run_runner_control_tests.step);
 
+    const ui_layout_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/shared/ui_layout.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const run_ui_layout_tests = b.addRunArtifact(ui_layout_tests);
+    test_step.dependOn(&run_ui_layout_tests.step);
+    const ui_layout_tests_step = b.step("ui-layout-tests", "Run shared UI layout tests");
+    ui_layout_tests_step.dependOn(&run_ui_layout_tests.step);
+
     const settings_tests = b.addTest(.{
         .root_module = host_settings_mod,
     });
     const run_settings_tests = b.addRunArtifact(settings_tests);
     test_step.dependOn(&run_settings_tests.step);
+    const settings_tests_step = b.step("settings-tests", "Run shared settings tests");
+    settings_tests_step.dependOn(&run_settings_tests.step);
 
     const host_argon_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/argon.zig"),

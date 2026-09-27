@@ -9,6 +9,7 @@ pub const DeviceConfig = ConfigType.DeviceConfig;
 /// Selects values for the active target.
 pub const config: DeviceConfig = switch (build_ops.device) {
     .flip => @import("flip.zig").config,
+    .brick => @compileError("Brick device configuration is reserved for Task 5"),
 };
 
 const _shared = @import("shared.zig");
@@ -83,6 +84,7 @@ pub const update_status_path = _shared.update_status_path;
 
 const _hw = switch (build_ops.device) {
     .flip => @import("flip.zig"),
+    .brick => @compileError("Brick device configuration is reserved for Task 5"),
 };
 /// Re-exports the device hall-sensor control path.
 pub const hall_sensor_sysfs = _hw.hall_sensor_sysfs;

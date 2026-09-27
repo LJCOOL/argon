@@ -6,6 +6,7 @@ const Config = @import("config.zig");
 pub const config = Config.DeviceConfig{
     .screen_width = 752,
     .screen_height = 560,
+    .default_ui_scale = 2,
     .bytes_per_pixel = 4,
     .fb_device = "/dev/fb0",
     .input_device = "/dev/input/event0",

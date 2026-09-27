@@ -327,6 +327,14 @@ pub fn readSectionString(io: std.Io, allocator: std.mem.Allocator, path: []const
     return allocator.dupe(u8, value) catch null;
 }
 
+/// Reads a positive integer UI scale from top-level settings content.
+/// Screen fit is checked by ui_layout when a device selects the value.
+pub fn parseUiScale(content: []const u8) ?u8 {
+    const value = platform.parseStringSetting(content, "ui_scale") orelse return null;
+    const scale = std.fmt.parseInt(u8, value, 10) catch return null;
+    return if (scale > 0) scale else null;
+}
+
 const testing = @import("std").testing;
 
 test "writeSettingBuf: add new key to empty content" {
@@ -577,4 +585,13 @@ test "readFileAlloc: reads settings beyond the legacy boot buffer size" {
     defer std.testing.allocator.free(content);
     try std.testing.expect(content.len > 512);
     try std.testing.expectEqualStrings("playstation", platform.parseStringSetting(content, "button_layout").?);
+}
+
+test "read optional UI scale as a positive integer" {
+    try testing.expectEqual(@as(?u8, 3), parseUiScale("ui_scale = 3\n"));
+    try testing.expectEqual(@as(?u8, 2), parseUiScale("ui_scale = \"2\"\n"));
+    try testing.expectEqual(@as(?u8, null), parseUiScale("theme = \"dark\"\n"));
+    try testing.expectEqual(@as(?u8, null), parseUiScale("ui_scale = 0\n"));
+    try testing.expectEqual(@as(?u8, null), parseUiScale("ui_scale = 256\n"));
+    try testing.expectEqual(@as(?u8, null), parseUiScale("ui_scale = abc\n"));
 }

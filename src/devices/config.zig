@@ -6,6 +6,8 @@ pub const DeviceConfig = struct {
     screen_width: u32,
     /// Sets framebuffer height in pixels.
     screen_height: u32,
+    /// Preferred integer scale for native UI rendering.
+    default_ui_scale: u8,
     /// Sets bytes per framebuffer pixel.
     bytes_per_pixel: u32,
     /// Selects the framebuffer node.
