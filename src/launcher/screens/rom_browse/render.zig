@@ -358,6 +358,7 @@ test "rom browser list transition shifts selected row left in visual space" {
 
     try std.testing.expectEqual(bounds[0].min_x - 4, bounds[1].min_x);
     try std.testing.expectEqual(bounds[0].max_x - 4, bounds[1].max_x);
+    try std.testing.expect(bounds[0].max_x < 752 - @as(usize, @intFromFloat(frame_mod.BAR_MARGIN_X)));
 
     @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
     frame_mod.frame.transition = .{ .list_x = -500.0 };
@@ -767,7 +768,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(state.selected);
         const bar_y = frame_mod.selectionBarYAt(selection_position, state.scroll, f.line_height);
         const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-        try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, bar_y, panel_width - frame_mod.BAR_MARGIN_X, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+        try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, bar_y, panel_width - 2.0 * frame_mod.BAR_MARGIN_X, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
     }
 
     var visible: usize = 0;
