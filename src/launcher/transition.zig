@@ -27,6 +27,8 @@ pub const Layout = struct {
     list_width: f64,
     /// Gives the horizontal Cover Flow vertical travel distance in pixels.
     coverflow_height: f64 = 0.0,
+    header_travel: f64 = HEADER_TRAVEL_Y,
+    footer_travel: f64 = FOOTER_TRAVEL_Y,
 };
 
 /// Reports the panel offsets for one transition timestamp.
@@ -101,8 +103,8 @@ fn easeOutCubic(value: f64) f64 {
 fn leavingOffsets(value: f64, layout: Layout) Offsets {
     const eased = easeInCubic(value);
     return .{
-        .header_y = -HEADER_TRAVEL_Y * eased,
-        .footer_y = FOOTER_TRAVEL_Y * eased,
+        .header_y = -layout.header_travel * eased,
+        .footer_y = layout.footer_travel * eased,
         .coverflow_y = layout.coverflow_height * eased,
         .list_x = -layout.list_width * eased,
     };
@@ -111,8 +113,8 @@ fn leavingOffsets(value: f64, layout: Layout) Offsets {
 fn returningOffsets(value: f64, layout: Layout) Offsets {
     const eased = 1.0 - easeOutCubic(value);
     return .{
-        .header_y = -HEADER_TRAVEL_Y * eased,
-        .footer_y = FOOTER_TRAVEL_Y * eased,
+        .header_y = -layout.header_travel * eased,
+        .footer_y = layout.footer_travel * eased,
         .coverflow_y = layout.coverflow_height * eased,
         .list_x = -layout.list_width * eased,
     };
@@ -165,4 +167,15 @@ test "coverflow offsets move down when leaving and up when returning" {
     state.begin(.returning, 4_000);
     try std.testing.expectApproxEqAbs(560.0, state.offsets(4_000, layout).coverflow_y, 0.001);
     try std.testing.expectApproxEqAbs(0.0, state.offsets(4_000 + DURATION_NS, layout).coverflow_y, 0.001);
+}
+
+test "Brick transition uses scaled header footer and viewport travel" {
+    var state = State{};
+    state.begin(.leaving, 0);
+    const layout = Layout{ .list_width = 1023.0, .coverflow_height = 768.0, .header_travel = 75.0, .footer_travel = 84.0 };
+    const end = state.offsets(DURATION_NS, layout);
+    try std.testing.expectApproxEqAbs(-75.0, end.header_y, 0.001);
+    try std.testing.expectApproxEqAbs(84.0, end.footer_y, 0.001);
+    try std.testing.expectApproxEqAbs(-1023.0, end.list_x, 0.001);
+    try std.testing.expectApproxEqAbs(768.0, end.coverflow_y, 0.001);
 }

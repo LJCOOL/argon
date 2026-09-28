@@ -7,6 +7,7 @@ const art_mod = @import("art");
 const art_frame_plan = @import("art_frame_plan");
 const art_worker = @import("art_worker");
 const launcher_transition = @import("launcher_transition");
+pub const Layout = @import("ui_layout");
 
 /// Gives launcher font size in pixels.
 pub const FONT_SIZE: f32 = 32.0;
@@ -19,8 +20,86 @@ pub const BAR_RADIUS: f64 = ui.BAR_RADIUS;
 /// Sets the vertical pitch for launcher row-based lists in pixels.
 pub const LIST_PITCH: u32 = 44;
 
+/// Physical launcher dimensions derived from one integer UI scale.
+pub const LauncherMetrics = struct {
+    row_pitch: u32,
+    body_font: u32,
+    breadcrumb_font: u32,
+    footer_font: u32,
+    font_ascent_offset: f64,
+    list_top: u32,
+    list_capacity: usize,
+    bar_margin_x: f64,
+    bar_radius: f64,
+    bar_midpoint_offset: f64,
+    clip_left: f64,
+    clip_right: f64,
+    header_travel: f64,
+    footer_travel: f64,
+    footer_top: u32,
+
+    pub fn init(layout: Layout) LauncherMetrics {
+        const scale = @as(u32, layout.scale);
+        const list_top = layout.origin_y + 55 * scale / 2;
+        const footer_top = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
+        const row_pitch = layout.px(Layout.row_pitch);
+        const available = footer_top - @min(footer_top, list_top + 10 * scale / 2);
+        return .{
+            .row_pitch = row_pitch,
+            .body_font = layout.px(Layout.body_font),
+            .breadcrumb_font = layout.px(18),
+            .footer_font = layout.px(14),
+            .font_ascent_offset = @floatFromInt(layout.px(6)),
+            .list_top = list_top,
+            .list_capacity = @intCast(available / row_pitch),
+            .bar_margin_x = @floatFromInt(layout.px(4)),
+            .bar_radius = @floatFromInt(layout.px(4)),
+            .bar_midpoint_offset = @floatFromInt(layout.px(5)),
+            .clip_left = @floatFromInt(layout.origin_x),
+            .clip_right = @floatFromInt(layout.origin_x + layout.px(layout.viewport_width)),
+            .header_travel = @floatFromInt(layout.px(25)),
+            .footer_travel = @floatFromInt(layout.px(28)),
+            .footer_top = footer_top,
+        };
+    }
+
+    pub fn rowTop(self: LauncherMetrics, visible: usize) u32 {
+        return self.list_top + @as(u32, @intCast(visible)) * self.row_pitch;
+    }
+
+    pub fn selectionBarYAt(self: LauncherMetrics, position: f32, scroll: usize) f64 {
+        const visible_position = position - @as(f32, @floatFromInt(scroll));
+        return @as(f64, @floatFromInt(self.list_top)) +
+            @as(f64, visible_position) * @as(f64, @floatFromInt(self.row_pitch)) +
+            @as(f64, @floatFromInt(self.row_pitch / 2)) - self.bar_midpoint_offset;
+    }
+};
+
 test "launcher list pitch uses the shared 44 pixel contract" {
     try std.testing.expectEqual(@as(u32, 44), LIST_PITCH);
+}
+
+test "launcher metrics preserve Flip geometry and expand Brick rows" {
+    const flip = LauncherMetrics.init(Layout.init(752, 560, null, 2));
+    try std.testing.expectEqual(@as(u32, 44), flip.row_pitch);
+    try std.testing.expectEqual(@as(u32, 32), flip.body_font);
+    try std.testing.expectEqual(@as(u32, 55), flip.list_top);
+    try std.testing.expectEqual(@as(usize, 9), flip.list_capacity);
+    try std.testing.expectEqual(@as(f64, 8), flip.bar_margin_x);
+    try std.testing.expectEqual(@as(f64, 752), flip.clip_right);
+    const brick = LauncherMetrics.init(Layout.init(1024, 768, null, 3));
+    try std.testing.expectEqual(@as(u32, 66), brick.row_pitch);
+    try std.testing.expectEqual(@as(u32, 48), brick.body_font);
+    try std.testing.expectEqual(@as(u32, 82), brick.list_top);
+    try std.testing.expectEqual(@as(usize, 8), brick.list_capacity);
+    try std.testing.expectEqual(@as(f64, 1023), brick.clip_right);
+}
+
+test "Brick selected bar follows scaled row midpoint and scroll" {
+    const metrics = LauncherMetrics.init(Layout.init(1024, 768, null, 3));
+    try std.testing.expectApproxEqAbs(@as(f64, 166.0), metrics.selectionBarYAt(1.0, 0), 0.001);
+    try std.testing.expectApproxEqAbs(@as(f64, 166.0), metrics.selectionBarYAt(2.0, 1), 0.001);
+    try std.testing.expectEqual(@as(u32, 148), metrics.rowTop(1));
 }
 
 /// Computes the top edge of a selected launcher row bar.
@@ -50,6 +129,8 @@ test "launcher selection bar keeps its viewport row when the list scrolls" {
 
 /// Groups caller surfaces and snapshots.
 pub const Frame = struct {
+    layout: Layout,
+    metrics: LauncherMetrics,
     zctx: *z2d.Context,
     sfc: *z2d.Surface,
     pixels: []u32,

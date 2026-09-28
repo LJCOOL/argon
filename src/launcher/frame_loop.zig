@@ -215,6 +215,8 @@ pub const FrameLoop = struct {
     last_rendered_foreground: u32,
     /// Stores the last rendered accent color.
     last_rendered_accent: u32,
+    /// Current requested launcher scale; null selects the device default.
+    requested_ui_scale: ?u8 = null,
 
     /// Creates a coordinator borrowing all launcher-owned services.
     pub fn init(deps: Dependencies, input: *input_runtime.InputRuntime, launch: *launch_runtime.LaunchRuntime, art: *art_schedule.ArtSchedule) FrameLoop {
@@ -233,9 +235,10 @@ pub const FrameLoop = struct {
     pub fn run(self: *FrameLoop) !void {
         const ctx = self.deps.ctx;
         const fast = self.input.fastState();
-        const line_height = render_frame.LIST_PITCH;
-
         while (true) {
+            const layout = render_frame.Layout.init(device.config.screen_width, device.config.screen_height, self.requested_ui_scale, device.config.default_ui_scale);
+            const metrics = render_frame.LauncherMetrics.init(layout);
+            ctx.max_visible = metrics.list_capacity;
             self.drainPresenterCompletions();
             if (try pollPoweroffWithError(self.deps.power_worker)) {
                 self.deps.poweroff_waited.* = true;
@@ -291,7 +294,7 @@ pub const FrameLoop = struct {
             }
 
             const now_ns = screen_mod.getMonotonicNs();
-            const transition_offsets = self.launch.transitionState().offsets(now_ns, render_mod.transitionLayout(ctx));
+            const transition_offsets = self.launch.transitionState().offsets(now_ns, render_mod.transitionLayout(ctx, layout));
             const transition_frame_complete = self.launch.transitionState().isComplete(now_ns);
             var returning_frame_complete = false;
             const art_layer_candidate = target.lease != null and !dev_screenshot.pending() and switch (ctx.screen) {
@@ -365,11 +368,13 @@ pub const FrameLoop = struct {
             }
 
             render_mod.frame.* = .{
+                .layout = layout,
+                .metrics = metrics,
                 .zctx = &zctx,
                 .sfc = target.surface,
                 .pixels = pixels,
                 .screen_width = screen_width,
-                .line_height = line_height,
+                .line_height = metrics.row_pitch,
                 .art_snap = frame_data.art_snap,
                 .art_snap_valid = frame_data.art_snap_valid,
                 .fast_mode = fast.active,

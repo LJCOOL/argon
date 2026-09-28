@@ -284,7 +284,6 @@ pub fn getAtlas(style: FontStyle, font_size: f64) *const Atlas {
 }
 
 test "font roles select native atlas sizes at each offered scale" {
-    const Layout = @import("ui_layout.zig");
     const roles = [_]struct { style: FontStyle, units: u32 }{
         .{ .style = .regular, .units = 14 },
         .{ .style = .regular, .units = 16 },
@@ -293,9 +292,8 @@ test "font roles select native atlas sizes at each offered scale" {
         .{ .style = .bold, .units = 18 },
     };
     for ([_]u8{ 1, 2, 3 }) |scale| {
-        const layout = Layout.init(1024, 768, scale, 3);
         for (roles) |role| {
-            const pixels = layout.px(role.units);
+            const pixels = role.units * @as(u32, scale);
             const selected = getAtlas(role.style, @floatFromInt(pixels));
             try std.testing.expectEqual(@as(u8, @intCast(pixels)), selected.header.font_size);
             try std.testing.expectEqual(@as(u16, 191), selected.header.glyph_count);

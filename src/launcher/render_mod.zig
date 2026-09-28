@@ -1,8 +1,8 @@
 //! Re-exports frame state and screen renderers.
 
 const std = @import("std");
-const device = @import("device");
 const render_frame = @import("render_frame");
+const UiLayout = render_frame.Layout;
 const render_theme_browser = @import("screens/theme_browser/render.zig");
 const render_system_settings = @import("screens/system_settings/render.zig");
 const render_console_list = @import("screens/console_list/render.zig");
@@ -61,26 +61,34 @@ test "ROM transition layout follows the active browse view" {
     ctx.view_mode = .list;
     try std.testing.expectEqual(
         launcher_transition.Layout{ .list_width = 752.0 },
-        transitionLayout(&ctx),
+        transitionLayout(&ctx, UiLayout.init(752, 560, null, 2)),
     );
     ctx.view_mode = .horizontal_coverflow;
     try std.testing.expectEqual(
         launcher_transition.Layout{ .list_width = 0.0, .coverflow_height = 560.0 },
-        transitionLayout(&ctx),
+        transitionLayout(&ctx, UiLayout.init(752, 560, null, 2)),
     );
 }
 
 /// Maps the active screen to list width and coverflow travel distance.
-pub fn transitionLayout(ctx: *const Ctx) launcher_transition.Layout {
+pub fn transitionLayout(ctx: *const Ctx, layout: UiLayout) launcher_transition.Layout {
+    const metrics = render_frame.LauncherMetrics.init(layout);
+    const travel = launcher_transition.Layout{
+        .list_width = metrics.clip_right - metrics.clip_left,
+        .header_travel = metrics.header_travel,
+        .footer_travel = metrics.footer_travel,
+    };
     return switch (ctx.screen) {
         .rom_browse => switch (ctx.view_mode) {
-            .list => .{ .list_width = 752.0 },
+            .list => travel,
             .horizontal_coverflow => .{
                 .list_width = 0.0,
-                .coverflow_height = @floatFromInt(device.config.screen_height),
+                .coverflow_height = @floatFromInt(layout.px(layout.viewport_height)),
+                .header_travel = metrics.header_travel,
+                .footer_travel = metrics.footer_travel,
             },
         },
-        else => .{ .list_width = 752.0 },
+        else => travel,
     };
 }
 

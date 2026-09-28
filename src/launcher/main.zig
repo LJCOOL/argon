@@ -10,7 +10,6 @@ const browse = @import("browse");
 const log = @import("log");
 const runner = @import("runner");
 const daemon = @import("daemon");
-const footer = @import("footer");
 const update = @import("update");
 const atlas = @import("atlas");
 const screen_mod = @import("screen");
@@ -167,7 +166,8 @@ pub fn main(init: std.process.Init) !void {
         log.info(msg);
     }
 
-    const line_height = render_frame.LIST_PITCH;
+    const launcher_layout = render_frame.Layout.init(device.config.screen_width, device.config.screen_height, null, device.config.default_ui_scale);
+    const launcher_metrics = render_frame.LauncherMetrics.init(launcher_layout);
 
     var loaded_settings = boot.loadSettings(io, allocator);
     defer loaded_settings.deinit(allocator);
@@ -211,7 +211,7 @@ pub fn main(init: std.process.Init) !void {
         log.info(mem_msg);
     }
 
-    const max_visible = (device.config.screen_height - 65 - footer.FOOTER_HEIGHT) / line_height;
+    const max_visible = launcher_metrics.list_capacity;
 
     const osd_last_read: u8 = vol_brt.currentVolumePercent();
 

@@ -1858,6 +1858,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
             .{ .name = "art_worker", .module = host_art_worker_mod },
             .{ .name = "launcher_transition", .module = host_launcher_transition_mod },
+            .{ .name = "ui_layout", .module = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = b.graph.host, .optimize = optimize }) },
         },
     });
     const render_frame_tests = b.addTest(.{ .root_module = host_render_frame_mod });
@@ -2348,6 +2349,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "launcher_transition", .module = launcher_transition_mod },
+            .{ .name = "ui_layout", .module = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = target, .optimize = optimize }) },
         },
     });
     exe.root_module.addImport("render_frame", render_frame_mod);
