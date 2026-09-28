@@ -381,6 +381,9 @@ pub const Menu = struct {
         const height: u32 = @intCast(device.config.screen_height);
         const required = std.math.mul(usize, @as(usize, width), @as(usize, height)) catch return;
         if (pixels.len < required) return;
+        const previous_pixel_target = atlas.pixelTarget();
+        atlas.setPixelTarget(.software);
+        defer atlas.setPixelTarget(previous_pixel_target);
         @memset(pixels[0..required], theme.background);
 
         const now: u64 = if (now_ns < 0) 0 else @intCast(now_ns);
@@ -865,6 +868,29 @@ test "Save States menu renders over a solid theme background" {
         .restore => |exists| !exists,
         else => false,
     });
+}
+
+test "Save States text keeps software orientation after launcher hardware rendering" {
+    var menu = try testMenu();
+    defer menu.deinit(std.testing.allocator);
+    menu.transition = .none;
+
+    const theme = Menu.Theme{ .background = 0xff102030, .foreground = 0xffffffff, .accent = 0xff00ff00 };
+    const pixel_count = @as(usize, device.config.screen_width) * device.config.screen_height;
+    const expected = try std.testing.allocator.alloc(u32, pixel_count);
+    defer std.testing.allocator.free(expected);
+    const actual = try std.testing.allocator.alloc(u32, pixel_count);
+    defer std.testing.allocator.free(actual);
+
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    atlas.setPixelTarget(.software);
+    menu.renderWithLayout(std.testing.allocator, expected, @intCast(menu.transition_started_ns), theme, .nintendo);
+    atlas.setPixelTarget(.hardware);
+    menu.renderWithLayout(std.testing.allocator, actual, @intCast(menu.transition_started_ns), theme, .nintendo);
+
+    try std.testing.expectEqualSlices(u32, expected, actual);
+    try std.testing.expectEqual(atlas.PixelTarget.hardware, atlas.pixelTarget());
 }
 
 test "Save States preview cards show the screenshot composition directly" {
