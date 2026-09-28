@@ -11,8 +11,8 @@ const fb_mod = @import("fb");
 const linux = std.os.linux;
 const idle = @import("idle");
 
-const FONT_SIZE: f32 = 32.0;
-const FONT_ASCENT_OFFSET: f64 = 12.0;
+const Layout = @import("ui_layout");
+const charging_layout = @import("charging_layout.zig");
 
 /// Describes how the charging screen ended.
 pub const RunResult = enum {
@@ -60,24 +60,25 @@ pub fn run(
     theme_fg: u32,
     buf_size: u64,
     power_worker: *daemon.PowerWorker,
+    layout: Layout,
 ) RunError!RunResult {
     if (!tmpfs.readCharging()) return .normal;
 
-    const ch_body_w: f64 = 80.0;
-    const ch_body_h: f64 = 48.0;
-    const ch_body_r: f64 = 6.0;
-    const ch_cx: f64 = @as(f64, @floatFromInt(device.config.screen_width)) / 2.0;
-    const ch_body_left: f64 = ch_cx - ch_body_w / 2.0;
-    const ch_body_right: f64 = ch_body_left + ch_body_w;
-    const ch_icon_top: f64 = (@as(f64, @floatFromInt(device.config.screen_height)) / 2.0) - (ch_body_h / 2.0) - 24.0;
-    const ch_body_bottom: f64 = ch_icon_top + ch_body_h;
-
-    const ch_pct_y: f64 = ch_body_bottom + 48.0;
-
-    const ch_bolt_cx: f64 = ch_body_left - 24.0;
-    const ch_bolt_top: f64 = ch_icon_top + 6.0;
-    const ch_bolt_bot: f64 = ch_icon_top + 42.0;
-    const ch_bolt_mid: f64 = ch_icon_top + 24.0;
+    const geometry = charging_layout.geometry(layout);
+    const scale: f64 = @floatFromInt(layout.scale);
+    const ch_body_w = geometry.body_width;
+    const ch_body_h = geometry.body_height;
+    const ch_body_r = geometry.body_radius;
+    const ch_cx = geometry.center_x;
+    const ch_body_left = geometry.body_left;
+    const ch_body_right = ch_body_left + ch_body_w;
+    const ch_icon_top = geometry.body_top;
+    const ch_body_bottom = ch_icon_top + ch_body_h;
+    const ch_pct_y = geometry.pct_y;
+    const ch_bolt_cx = geometry.bolt_x;
+    const ch_bolt_top = geometry.bolt_top;
+    const ch_bolt_bot = ch_icon_top + 21.0 * scale;
+    const ch_bolt_mid = ch_icon_top + 12.0 * scale;
 
     var ch_pct: u8 = tmpfs.readBattery();
 
@@ -113,7 +114,7 @@ pub fn run(
             .a = @truncate(theme_fg >> 24),
         };
         ch_ctx.resetPath();
-        ch_ctx.setLineWidth(2.0);
+        ch_ctx.setLineWidth(1.0 * scale);
         ch_ctx.setSourceToPixel(.{ .argb = ch_fg_argb });
         ch_ctx.moveTo(ch_body_left + ch_body_r, ch_icon_top) catch return .normal;
         ch_ctx.lineTo(ch_body_right - ch_body_r, ch_icon_top) catch return .normal;
@@ -141,30 +142,32 @@ pub fn run(
 
         ch_ctx.resetPath();
         ch_ctx.setSourceToPixel(.{ .argb = ch_fg_argb });
-        ch_ctx.moveTo(ch_bolt_cx + 14.0, ch_bolt_top) catch return .normal;
-        ch_ctx.lineTo(ch_bolt_cx - 12.0, ch_bolt_mid) catch return .normal;
-        ch_ctx.lineTo(ch_bolt_cx + 12.0, ch_bolt_mid) catch return .normal;
-        ch_ctx.lineTo(ch_bolt_cx - 14.0, ch_bolt_bot) catch return .normal;
+        ch_ctx.moveTo(ch_bolt_cx + 7.0 * scale, ch_bolt_top) catch return .normal;
+        ch_ctx.lineTo(ch_bolt_cx - 6.0 * scale, ch_bolt_mid) catch return .normal;
+        ch_ctx.lineTo(ch_bolt_cx + 6.0 * scale, ch_bolt_mid) catch return .normal;
+        ch_ctx.lineTo(ch_bolt_cx - 7.0 * scale, ch_bolt_bot) catch return .normal;
         ch_ctx.closePath() catch return .normal;
         ch_ctx.fill() catch return .normal;
 
         var ch_pct_buf: [8]u8 = undefined;
         const ch_pct_str = std.fmt.bufPrint(&ch_pct_buf, "{d}%", .{ch_pct}) catch "?%";
         const ch_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(sfc.image_surface_argb.buf));
-        const ch_atl = atlas.getAtlas(.regular, FONT_SIZE);
-        atlas.drawText(ch_atl, ch_pixels, device.config.screen_width, ch_pct_str, @floatCast(ch_cx - 24.0), @floatCast(ch_pct_y), 0xFFFFFFFF);
+        const ch_atl = atlas.getAtlas(.regular, geometry.font_size);
+        atlas.drawTextClipped(ch_atl, ch_pixels, layout.screen_width, ch_pct_str, @floatCast(ch_cx - atlas.measureText(ch_atl, ch_pct_str) / 2.0), @floatCast(ch_pct_y), 0xFFFFFFFF, geometry.clip_left, geometry.clip_right);
 
         if (idle_warning_active) {
             const ch_warn_text: []const u8 = "POWERING OFF SOON";
             const ch_warn_w = atlas.measureText(ch_atl, ch_warn_text);
-            atlas.drawText(
+            atlas.drawTextClipped(
                 ch_atl,
                 ch_pixels,
-                device.config.screen_width,
+                layout.screen_width,
                 ch_warn_text,
                 @floatCast(ch_cx - ch_warn_w / 2.0),
-                @floatCast(@as(f64, @floatFromInt(device.config.screen_height)) / 2.0 + FONT_ASCENT_OFFSET),
+                @floatCast(geometry.center_y + 6.0 * scale),
                 0xFFFFFFFF,
+                geometry.clip_left,
+                geometry.clip_right,
             );
         }
 

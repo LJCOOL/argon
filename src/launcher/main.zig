@@ -248,7 +248,7 @@ pub fn main(init: std.process.Init) !void {
 
     boot.reloadLatestBackground(&ctx, bg_pixels_buf);
 
-    const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, buf_size, &power_worker);
+    const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, buf_size, &power_worker, launcher_layout);
     if (charging_result == .poweroff_requested) {
         try power_worker.waitForPoweroff();
         poweroff_waited = true;

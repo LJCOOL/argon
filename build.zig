@@ -2609,6 +2609,7 @@ pub fn build(b: *std.Build) void {
     const charging_screen_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/charging_screen.zig"),
         .imports = &.{
+            .{ .name = "ui_layout", .module = device_chrome_layout_mod },
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "ui", .module = ui_mod },
@@ -2621,6 +2622,19 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe.root_module.addImport("charging_screen", charging_screen_mod);
+
+    const charging_layout_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/charging_layout.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "ui_layout", .module = host_chrome_layout_mod }},
+        }),
+    });
+    const run_charging_layout_tests = b.addRunArtifact(charging_layout_tests);
+    test_step.dependOn(&run_charging_layout_tests.step);
+    const charging_layout_tests_step = b.step("charging-layout-tests", "Run charging geometry tests");
+    charging_layout_tests_step.dependOn(&run_charging_layout_tests.step);
 
     const footer_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/footer.zig"),
