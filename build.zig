@@ -2350,6 +2350,7 @@ pub fn build(b: *std.Build) void {
 
     const device_chrome_layout_mod = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = target, .optimize = optimize });
     osd_mod.addImport("ui_layout", device_chrome_layout_mod);
+    runner_mod.addImport("ui_layout", device_chrome_layout_mod);
     exe.root_module.addImport("ui_layout", device_chrome_layout_mod);
     const render_frame_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/render_frame.zig"),

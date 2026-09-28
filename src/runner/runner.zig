@@ -22,6 +22,7 @@ const platform = @import("platform");
 const vol_brt = @import("vol_brt");
 const tmpfs = @import("tmpfs");
 const input_map = @import("input_map");
+const settings_mod = @import("settings");
 const frame_benchmark = @import("frame_benchmark.zig");
 const audio_ctl = @import("audio_ctl.zig");
 const device_notify = @import("device_notify");
@@ -365,6 +366,13 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     libretro.env_state.disk_control_callback = null;
     video.resetState();
+    const settings_content = settings_mod.readFileAlloc(params.io, allocator, device.data_path ++ "/settings.toml");
+    if (settings_content) |content| {
+        defer allocator.free(content);
+        video.setUiScale(settings_mod.parseUiScale(content));
+    } else {
+        video.setUiScale(null);
+    }
 
     ff.resetState();
     signal_mod.resetShutdown();

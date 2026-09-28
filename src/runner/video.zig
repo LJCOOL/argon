@@ -28,6 +28,14 @@ const scale_state = &video_state.scale;
 const osd_state = &video_state.osd_state;
 const OverlaySpan = video_state.OverlaySpan;
 
+var requested_ui_scale: ?u8 = null;
+
+/// Selects launcher UI scale for OSD geometry without changing core video scaling.
+pub fn setUiScale(requested: ?u8) void {
+    requested_ui_scale = requested;
+    osd.ensureLayout(UiLayout.init(device.config.screen_width, device.config.screen_height, requested, device.config.default_ui_scale));
+}
+
 var mi_gfx_active = std.atomic.Value(bool).init(false);
 
 /// Requests skipping the next video frame.
@@ -1175,8 +1183,9 @@ fn miGfxOsdStateForTile(tile: MiGfxTile) MiGfxOsdState {
 }
 
 fn activeMiGfxOsdState() MiGfxOsdState {
-    const ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, null, device.config.default_ui_scale);
-    if (ui_layout.scale != 2) {
+    const ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, requested_ui_scale, device.config.default_ui_scale);
+    osd.ensureLayout(ui_layout);
+    if (!osd.usesLegacyFlipTiles(ui_layout)) {
         if (osd.active_osd == .none) return .inactive;
         const kind = osd.getActiveCardType();
         const level = if (kind == .disc) osd.disc_num_cache else osd.osd_level_cache;
@@ -4166,6 +4175,7 @@ pub fn deinit() void {
 
 /// Resets scale, OSD, and frame state.
 pub fn resetState() void {
+    requested_ui_scale = null;
     video_state.resetState();
     scale_state.scale_ready = false;
     scale_state.last_src_w = 0;

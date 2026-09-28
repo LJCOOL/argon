@@ -29,6 +29,42 @@ test "layout tiles render each overlay class at native Flip and Brick sizes" {
     }
 }
 
+test "Brick at two times uses viewport-width strip and returning to Flip redraws legacy tile" {
+    const brick = Layout.init(1024, 768, 2, 3);
+    const flip = Layout.init(752, 560, null, 2);
+    try std.testing.expect(!usesLegacyFlipTiles(brick));
+    const brick_tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .volume, 80, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    try std.testing.expectEqual(@as(u32, 1024), brick_tile.width);
+    strip_tile_ready = false;
+    const flip_tile = renderLayoutTile(std.testing.io, std.testing.allocator, flip, .volume, 80, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    try std.testing.expectEqual(@as(u32, 752), flip_tile.width);
+    try std.testing.expect(strip_tile_ready);
+}
+
+test "switching selected UI scale invalidates legacy OSD caches" {
+    const flip = Layout.init(752, 560, null, 2);
+    const smaller = Layout.init(752, 560, 1, 2);
+    ensureLayout(flip);
+    strip_tile_ready = true;
+    hints_card_tile_ready = true;
+    settings_card_tile_ready = true;
+    ensureLayout(smaller);
+    try std.testing.expect(!strip_tile_ready);
+    try std.testing.expect(!hints_card_tile_ready);
+    try std.testing.expect(!settings_card_tile_ready);
+    ensureLayout(flip);
+}
+
+test "missing and invalid OSD preferences use device default scale" {
+    for ([_]?u8{ null, 0, 4 }) |requested| {
+        const brick = Layout.init(1024, 768, requested, 3);
+        const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .volume, 50, 0xff101010, 0xfff0f0f0, 0xffe94560);
+        try std.testing.expectEqual(@as(u8, 3), brick.scale);
+        try std.testing.expectEqual(@as(u32, 1023), tile.width);
+        try std.testing.expectEqual(@as(u32, 84), tile.height);
+    }
+}
+
 test "layout overlay positions preserve Flip and fit centered Brick viewport" {
     const flip = Layout.init(752, 560, null, 2);
     const brick = Layout.init(1025, 769, null, 3);
@@ -69,6 +105,21 @@ pub const LayoutTile = struct {
 
 pub const TilePosition = struct { x: u32, y: u32 };
 
+const TileLayoutKey = struct { scale: u8, width: u32, height: u32 };
+var last_tile_layout: ?TileLayoutKey = null;
+
+pub fn ensureLayout(layout: Layout) void {
+    const next = TileLayoutKey{ .scale = layout.scale, .width = layout.viewport_width, .height = layout.viewport_height };
+    if (last_tile_layout) |previous| {
+        if (previous.scale != next.scale or previous.width != next.width or previous.height != next.height) invalidateThemeTiles();
+    }
+    last_tile_layout = next;
+}
+
+pub fn usesLegacyFlipTiles(layout: Layout) bool {
+    return layout.scale == 2 and layout.viewport_width == 376 and layout.viewport_height == 280;
+}
+
 pub fn layoutTilePosition(layout: Layout, kind: CardType, progress: f32, appearing: bool) TilePosition {
     const tile_width = if (kind == .hints or kind == .settings) layout.px(200) else layout.px(layout.viewport_width);
     const tile_height = if (kind == .hints) layout.px(136) else if (kind == .settings) layout.px(112) else layout.px(28);
@@ -88,7 +139,8 @@ var layout_card_pixels: [600 * 408]z2d.pixel.ARGB = undefined;
 
 /// Renders an OSD tile at the selected UI scale. Legacy Flip tiles stay byte-for-byte unchanged.
 pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout, kind: CardType, level: u8, bg: u32, fg: u32, accent: u32) LayoutTile {
-    if (layout.scale == 2 and layout.viewport_width == 376 and layout.viewport_height == 280) {
+    ensureLayout(layout);
+    if (usesLegacyFlipTiles(layout)) {
         if (kind == .hints or kind == .settings) {
             renderCardTile(io, allocator, kind, level, bg, fg, accent);
             return if (kind == .hints)

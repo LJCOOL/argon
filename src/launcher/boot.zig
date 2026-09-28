@@ -33,6 +33,8 @@ pub const Settings = struct {
     view_mode: view_mode.BrowseView = .list,
     /// Selects the configured physical button arrangement.
     button_layout: input_map.ButtonLayout = .nintendo,
+    /// Positive preferred UI scale; Layout checks panel fit.
+    ui_scale: ?u8 = null,
 
     /// Transfers the allocated theme name and clears this structure's ownership.
     pub fn takeThemeName(self: *Settings) ?[]u8 {
@@ -150,6 +152,7 @@ pub fn loadSettings(io: std.Io, allocator: std.mem.Allocator) Settings {
             }
             result.view_mode = parseViewMode(content);
             result.button_layout = input_map.parseSetting(content);
+            result.ui_scale = settings.parseUiScale(content);
         }
     }
     return result;

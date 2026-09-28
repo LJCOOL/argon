@@ -166,11 +166,10 @@ pub fn main(init: std.process.Init) !void {
         log.info(msg);
     }
 
-    const launcher_layout = render_frame.Layout.init(device.config.screen_width, device.config.screen_height, null, device.config.default_ui_scale);
-    const launcher_metrics = render_frame.LauncherMetrics.init(launcher_layout);
-
     var loaded_settings = boot.loadSettings(io, allocator);
     defer loaded_settings.deinit(allocator);
+    const launcher_layout = render_frame.Layout.init(device.config.screen_width, device.config.screen_height, loaded_settings.ui_scale, device.config.default_ui_scale);
+    const launcher_metrics = render_frame.LauncherMetrics.init(launcher_layout);
     const saved_theme = loaded_settings.saved_theme;
     const view_mode = loaded_settings.view_mode;
     const button_layout = loaded_settings.button_layout;
@@ -362,5 +361,6 @@ pub fn main(init: std.process.Init) !void {
         .perf_log_enabled = perf_log_enabled,
         .presenter = &presenter,
     }, &input, &launch, &art);
+    loop.requested_ui_scale = loaded_settings.ui_scale;
     try loop.run();
 }
