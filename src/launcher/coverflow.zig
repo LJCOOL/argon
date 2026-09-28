@@ -43,6 +43,23 @@ test "Brick coverflow cards fit centered native viewport and preserve Flip bound
     try std.testing.expectEqual(@as(f32, 540), selected.height);
 }
 
+test "hardware plan falls back when a card crosses centered viewport remainder" {
+    const flip = TestLayout.init(752, 560, 2);
+    const offset = TestLayout.init(1025, 769, 3);
+    try std.testing.expect(!requiresViewportCrop(flip, horizontalPlacementForLayout(flip, -2, 0)));
+    try std.testing.expect(requiresViewportCrop(offset, horizontalPlacementForLayout(offset, -2, 0)));
+    try std.testing.expect(!requiresViewportCrop(offset, horizontalPlacementForLayout(offset, 0, 0)));
+    const roms = [_]struct { file_path: []const u8 }{
+        .{ .file_path = "a" }, .{ .file_path = "b" }, .{ .file_path = "c" }, .{ .file_path = "d" }, .{ .file_path = "e" },
+    };
+    var cache = art_mod.ArtCache.init(std.testing.allocator);
+    defer cache.deinit();
+    var plan: art_frame_plan.Plan = .{};
+    try std.testing.expect(buildHorizontalCardPlan(&roms, flip, 2, 2, &cache, 0, 0, &plan));
+    try std.testing.expect(!buildHorizontalCardPlan(&roms, offset, 2, 2, &cache, 0, 0, &plan));
+    plan.release();
+}
+
 test "Brick software card pixels match hardware plan rectangle" {
     const allocator = std.testing.allocator;
     const layout = TestLayout.init(1024, 768, 3);
@@ -334,6 +351,16 @@ fn horizontalLogicalRect(placement: HorizontalPlacement) art_frame_plan.Rect {
         .width = @intFromFloat(@max(1.0, max_x - min_x)),
         .height = @intFromFloat(@max(1.0, max_y - min_y)),
     };
+}
+
+fn requiresViewportCrop(layout: anytype, placement: HorizontalPlacement) bool {
+    const left = @as(f32, @floatFromInt(layout.origin_x));
+    const top = @as(f32, @floatFromInt(layout.origin_y));
+    const right = left + @as(f32, @floatFromInt(layout.px(layout.viewport_width)));
+    const bottom = top + @as(f32, @floatFromInt(layout.px(layout.viewport_height)));
+    if (layout.origin_x == 0 and layout.origin_y == 0 and right == @as(f32, @floatFromInt(layout.screen_width)) and bottom == @as(f32, @floatFromInt(layout.screen_height))) return false;
+    return placement.bounds.min_x < left or placement.bounds.min_y < top or
+        placement.bounds.max_x > right or placement.bounds.max_y > bottom;
 }
 
 fn drawScaledImage(
@@ -844,6 +871,9 @@ pub fn buildHorizontalCardPlan(
         if (!frame.present[slot]) continue;
         const card = frame.cards[slot];
         const placement = horizontalPlacementForLayoutWithTransition(layout, card.relative, horizontal_offset, vertical_offset);
+        // The hardware card op cannot crop its source. Let the frame loop draw
+        // the complete frame in software when a card reaches the viewport remainder.
+        if (requiresViewportCrop(layout, placement)) return false;
         const source = cache.getSource(card.rom_index, roms[card.rom_index].file_path) orelse continue;
         if (!plan.append(.{
             .source = source,
