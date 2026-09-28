@@ -10,6 +10,7 @@ pub const Geometry = struct {
     bolt_x: f64,
     bolt_top: f64,
     pct_y: f64,
+    pct_x: f64,
     center_x: f64,
     center_y: f64,
     font_size: f64,
@@ -38,6 +39,7 @@ pub fn geometry(layout: Layout) Geometry {
         .bolt_x = body_left - 12 * scale,
         .bolt_top = body_top + 3 * scale,
         .pct_y = body_top + body_height + 24 * scale,
+        .pct_x = center_x - 12 * scale,
         .center_x = center_x,
         .center_y = center_y,
         .font_size = 16 * scale,
@@ -54,6 +56,7 @@ test "Flip charging geometry preserves 2x pixels" {
     try std.testing.expectEqual(@as(f64, 48), g.body_height);
     try std.testing.expectEqual(@as(f64, 32), g.font_size);
     try std.testing.expectEqual(@as(f64, 328), g.pct_y);
+    try std.testing.expectEqual(@as(f64, 352), g.pct_x);
 }
 
 test "Brick charging geometry renders 3x pixels inside native viewport" {

@@ -3,7 +3,6 @@
 const std = @import("std");
 const device = @import("device");
 const z2d = @import("z2d");
-const atlas = @import("atlas");
 const input = @import("input");
 const tmpfs = @import("tmpfs");
 const daemon = @import("daemon");
@@ -12,7 +11,7 @@ const linux = std.os.linux;
 const idle = @import("idle");
 
 const Layout = @import("ui_layout");
-const charging_layout = @import("charging_layout.zig");
+const charging_render = @import("charging_render.zig");
 
 /// Describes how the charging screen ended.
 pub const RunResult = enum {
@@ -64,22 +63,6 @@ pub fn run(
 ) RunError!RunResult {
     if (!tmpfs.readCharging()) return .normal;
 
-    const geometry = charging_layout.geometry(layout);
-    const scale: f64 = @floatFromInt(layout.scale);
-    const ch_body_w = geometry.body_width;
-    const ch_body_h = geometry.body_height;
-    const ch_body_r = geometry.body_radius;
-    const ch_cx = geometry.center_x;
-    const ch_body_left = geometry.body_left;
-    const ch_body_right = ch_body_left + ch_body_w;
-    const ch_icon_top = geometry.body_top;
-    const ch_body_bottom = ch_icon_top + ch_body_h;
-    const ch_pct_y = geometry.pct_y;
-    const ch_bolt_cx = geometry.bolt_x;
-    const ch_bolt_top = geometry.bolt_top;
-    const ch_bolt_bot = ch_icon_top + 21.0 * scale;
-    const ch_bolt_mid = ch_icon_top + 12.0 * scale;
-
     var ch_pct: u8 = tmpfs.readBattery();
 
     var idle_last_activity_ns: i64 = 0;
@@ -91,85 +74,7 @@ pub fn run(
         if (try pollPoweroff(power_worker)) |result| return result;
         const now: i64 = @as(i64, @intCast(monotonicNs()));
 
-        var ch_ctx = z2d.Context.init(io, allocator, sfc);
-        defer ch_ctx.deinit();
-        ch_ctx.translate(
-            @as(f64, @floatFromInt(device.config.screen_width)),
-            @as(f64, @floatFromInt(device.config.screen_height)),
-        );
-        ch_ctx.rotate(std.math.pi);
-
-        const ch_bg_argb: z2d.pixel.ARGB = .{
-            .b = @truncate(theme_bg),
-            .g = @truncate(theme_bg >> 8),
-            .r = @truncate(theme_bg >> 16),
-            .a = @truncate(theme_bg >> 24),
-        };
-        @memset(sfc.image_surface_argb.buf, @bitCast(ch_bg_argb));
-
-        const ch_fg_argb: z2d.pixel.ARGB = .{
-            .b = @truncate(theme_fg),
-            .g = @truncate(theme_fg >> 8),
-            .r = @truncate(theme_fg >> 16),
-            .a = @truncate(theme_fg >> 24),
-        };
-        ch_ctx.resetPath();
-        ch_ctx.setLineWidth(1.0 * scale);
-        ch_ctx.setSourceToPixel(.{ .argb = ch_fg_argb });
-        ch_ctx.moveTo(ch_body_left + ch_body_r, ch_icon_top) catch return .normal;
-        ch_ctx.lineTo(ch_body_right - ch_body_r, ch_icon_top) catch return .normal;
-        ch_ctx.arc(ch_body_right - ch_body_r, ch_icon_top + ch_body_r, ch_body_r, 3.0 * std.math.pi / 2.0, 0.0) catch return .normal;
-        ch_ctx.lineTo(ch_body_right, ch_body_bottom - ch_body_r) catch return .normal;
-        ch_ctx.arc(ch_body_right - ch_body_r, ch_body_bottom - ch_body_r, ch_body_r, 0.0, std.math.pi / 2.0) catch return .normal;
-        ch_ctx.lineTo(ch_body_left + ch_body_r, ch_body_bottom) catch return .normal;
-        ch_ctx.arc(ch_body_left + ch_body_r, ch_body_bottom - ch_body_r, ch_body_r, std.math.pi / 2.0, std.math.pi) catch return .normal;
-        ch_ctx.lineTo(ch_body_left, ch_icon_top + ch_body_r) catch return .normal;
-        ch_ctx.arc(ch_body_left + ch_body_r, ch_icon_top + ch_body_r, ch_body_r, std.math.pi, 3.0 * std.math.pi / 2.0) catch return .normal;
-        ch_ctx.closePath() catch return .normal;
-        ch_ctx.stroke() catch return .normal;
-
-        if (ch_pct > 0) {
-            const ch_fill_w: f64 = (@as(f64, @floatFromInt(ch_pct)) / 100.0) * ch_body_w;
-            ch_ctx.resetPath();
-            ch_ctx.setSourceToPixel(.{ .argb = ch_fg_argb });
-            ch_ctx.moveTo(ch_body_left, ch_icon_top) catch return .normal;
-            ch_ctx.lineTo(ch_body_left + ch_fill_w, ch_icon_top) catch return .normal;
-            ch_ctx.lineTo(ch_body_left + ch_fill_w, ch_body_bottom) catch return .normal;
-            ch_ctx.lineTo(ch_body_left, ch_body_bottom) catch return .normal;
-            ch_ctx.closePath() catch return .normal;
-            ch_ctx.fill() catch return .normal;
-        }
-
-        ch_ctx.resetPath();
-        ch_ctx.setSourceToPixel(.{ .argb = ch_fg_argb });
-        ch_ctx.moveTo(ch_bolt_cx + 7.0 * scale, ch_bolt_top) catch return .normal;
-        ch_ctx.lineTo(ch_bolt_cx - 6.0 * scale, ch_bolt_mid) catch return .normal;
-        ch_ctx.lineTo(ch_bolt_cx + 6.0 * scale, ch_bolt_mid) catch return .normal;
-        ch_ctx.lineTo(ch_bolt_cx - 7.0 * scale, ch_bolt_bot) catch return .normal;
-        ch_ctx.closePath() catch return .normal;
-        ch_ctx.fill() catch return .normal;
-
-        var ch_pct_buf: [8]u8 = undefined;
-        const ch_pct_str = std.fmt.bufPrint(&ch_pct_buf, "{d}%", .{ch_pct}) catch "?%";
-        const ch_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(sfc.image_surface_argb.buf));
-        const ch_atl = atlas.getAtlas(.regular, geometry.font_size);
-        atlas.drawTextClipped(ch_atl, ch_pixels, layout.screen_width, ch_pct_str, @floatCast(ch_cx - atlas.measureText(ch_atl, ch_pct_str) / 2.0), @floatCast(ch_pct_y), 0xFFFFFFFF, geometry.clip_left, geometry.clip_right);
-
-        if (idle_warning_active) {
-            const ch_warn_text: []const u8 = "POWERING OFF SOON";
-            const ch_warn_w = atlas.measureText(ch_atl, ch_warn_text);
-            atlas.drawTextClipped(
-                ch_atl,
-                ch_pixels,
-                layout.screen_width,
-                ch_warn_text,
-                @floatCast(ch_cx - ch_warn_w / 2.0),
-                @floatCast(geometry.center_y + 6.0 * scale),
-                0xFFFFFFFF,
-                geometry.clip_left,
-                geometry.clip_right,
-            );
-        }
+        charging_render.drawFrame(allocator, io, sfc, layout, ch_pct, idle_warning_active, theme_bg, theme_fg) catch return .normal;
 
         {
             const ch_raw = std.mem.sliceAsBytes(sfc.image_surface_argb.buf);

@@ -2635,6 +2635,21 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_charging_layout_tests.step);
     const charging_layout_tests_step = b.step("charging-layout-tests", "Run charging geometry tests");
     charging_layout_tests_step.dependOn(&run_charging_layout_tests.step);
+    const charging_render_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/launcher/charging_render.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "ui_layout", .module = host_chrome_layout_mod },
+                .{ .name = "z2d", .module = host_z2d_mod },
+                .{ .name = "atlas", .module = host_atlas_mod },
+            },
+        }),
+    });
+    const run_charging_render_tests = b.addRunArtifact(charging_render_tests);
+    test_step.dependOn(&run_charging_render_tests.step);
+    charging_layout_tests_step.dependOn(&run_charging_render_tests.step);
 
     const footer_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/footer.zig"),
