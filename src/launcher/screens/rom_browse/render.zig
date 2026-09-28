@@ -48,26 +48,46 @@ fn testArtSource(
 const HORIZONTAL_TITLE_Y: f32 = 450.0;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
+test "Brick coverflow title uses scaled native bounds" {
+    const bounds = horizontalMetadataGeometry(frame_mod.Layout.init(1024, 768, null, 3));
+    try std.testing.expectEqual(@as(f32, 693), bounds.baseline_y);
+    try std.testing.expectEqual(@as(f64, 24), bounds.clip_left);
+    try std.testing.expectEqual(@as(f64, 999), bounds.clip_right);
+    try std.testing.expectEqual(@as(f64, 48), bounds.font_size);
+}
+
 fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixels: []u32, transition_x: f64, transition_y: f64) void {
     const f = &frame_mod.frame;
     const selected = @min(state.selected, state.roms.len - 1);
-    const title_atlas = atlas.getAtlas(.bold, 32.0);
+    const geometry = horizontalMetadataGeometry(f.layout);
+    const title_atlas = atlas.getAtlas(.bold, geometry.font_size);
     const title_width = @as(f64, atlas.measureText(title_atlas, state.roms[selected].display_name));
-    const screen_width = @as(f64, @floatFromInt(f.screen_width));
-    const title_viewport = screen_width - 2.0 * HORIZONTAL_TEXT_MARGIN;
-    const title_offset = marquee.computeMarqueeOffset(title_width, title_viewport, ctx.marquee_start_ns, screen_mod.getMonotonicNs());
-    const title_x = (screen_width - title_width) / 2.0 + transition_x - title_offset;
+    const title_viewport = geometry.clip_right - geometry.clip_left;
+    const title_offset = marquee.computeMarqueeOffsetScaled(title_width, title_viewport, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
+    const title_x = (geometry.clip_left + geometry.clip_right - title_width) / 2.0 + transition_x - title_offset;
     atlas.drawTextClipped(
         title_atlas,
         pixels,
         f.screen_width,
         state.roms[selected].display_name,
         @floatCast(title_x),
-        HORIZONTAL_TITLE_Y + 12.0 + @as(f32, @floatCast(transition_y)),
+        geometry.baseline_y + @as(f32, @floatCast(transition_y)),
         ctx.theme.foreground,
-        @floatCast(transition_x),
-        @floatCast(screen_width + transition_x),
+        @floatCast(geometry.clip_left + transition_x),
+        @floatCast(geometry.clip_right + transition_x),
     );
+}
+
+fn horizontalMetadataGeometry(layout: frame_mod.Layout) struct { baseline_y: f32, clip_left: f64, clip_right: f64, font_size: f64 } {
+    const scale = @as(f64, @floatFromInt(layout.scale)) / 2.0;
+    const viewport_left = @as(f64, @floatFromInt(layout.origin_x));
+    const viewport_right = viewport_left + @as(f64, @floatFromInt(layout.px(layout.viewport_width)));
+    return .{
+        .baseline_y = @floatCast(@as(f64, @floatFromInt(layout.origin_y)) + (HORIZONTAL_TITLE_Y + 12.0) * scale),
+        .clip_left = viewport_left + HORIZONTAL_TEXT_MARGIN * scale,
+        .clip_right = viewport_right - HORIZONTAL_TEXT_MARGIN * scale,
+        .font_size = 32.0 * scale,
+    };
 }
 
 test "ROM selected row uses accent and readable text" {
@@ -689,6 +709,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                 if (f.art_plan == null) {
                     coverflow_mod.renderHorizontalCoverflow(
                         f.sfc,
+                        f.layout,
                         state.roms,
                         coverflow_pos,
                         state.selected,
@@ -740,6 +761,7 @@ pub fn buildArtPlan(ctx: *Ctx, payload: *RomBrowseState, plan: *art_frame_plan.P
     return switch (ctx.view_mode) {
         .horizontal_coverflow => coverflow_mod.buildHorizontalCardPlan(
             payload.roms,
+            f.layout,
             coverflow_pos,
             payload.selected,
             f.art_snap,

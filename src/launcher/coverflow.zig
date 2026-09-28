@@ -5,6 +5,79 @@ const z2d = @import("z2d");
 const art_mod = @import("art");
 const art_frame_plan = @import("art_frame_plan");
 const atlas = @import("atlas");
+const TestLayout = struct {
+    screen_width: u32,
+    screen_height: u32,
+    scale: u8,
+    viewport_width: u32,
+    viewport_height: u32,
+    origin_x: u32,
+    origin_y: u32,
+
+    fn init(width: u32, height: u32, scale: u8) @This() {
+        const vw = width / scale;
+        const vh = height / scale;
+        return .{ .screen_width = width, .screen_height = height, .scale = scale, .viewport_width = vw, .viewport_height = vh, .origin_x = (width - vw * scale) / 2, .origin_y = (height - vh * scale) / 2 };
+    }
+
+    fn px(self: @This(), units: u32) u32 {
+        return units * self.scale;
+    }
+};
+
+test "Brick coverflow cards fit centered native viewport and preserve Flip bounds" {
+    const flip = horizontalPlacementForLayout(TestLayout.init(752, 560, 2), 0, 0);
+    try std.testing.expectEqual(@as(f32, 256), flip.bounds.min_x);
+    try std.testing.expectEqual(@as(f32, 82), flip.bounds.min_y);
+    try std.testing.expectEqual(@as(f32, 496), flip.bounds.max_x);
+    const brick = TestLayout.init(1024, 768, 3);
+    for ([_]f32{ -1, 0, 1 }) |relative| {
+        const card = horizontalPlacementForLayout(brick, relative, 0);
+        try std.testing.expect(card.bounds.min_x >= @as(f32, @floatFromInt(brick.origin_x)));
+        try std.testing.expect(card.bounds.max_x <= @as(f32, @floatFromInt(brick.origin_x + brick.px(brick.viewport_width))));
+        try std.testing.expect(card.bounds.min_y >= @as(f32, @floatFromInt(brick.origin_y)));
+        try std.testing.expect(card.bounds.max_y <= @as(f32, @floatFromInt(brick.origin_y + brick.px(brick.viewport_height))));
+    }
+    const selected = horizontalPlacementForLayout(brick, 0, 0);
+    try std.testing.expectEqual(@as(f32, 360), selected.width);
+    try std.testing.expectEqual(@as(f32, 540), selected.height);
+}
+
+test "Brick software card pixels match hardware plan rectangle" {
+    const allocator = std.testing.allocator;
+    const layout = TestLayout.init(1024, 768, 3);
+    const placement = horizontalPlacementForLayoutWithTransition(layout, 0, 0, 0);
+    const planned = horizontalLogicalRect(placement);
+    const source = try allocator.alloc(u8, art_mod.CARD_SEL_W * art_mod.CARD_SEL_H * 4);
+    defer allocator.free(source);
+    @memset(source, 0xff);
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, @intCast(layout.screen_width), @intCast(layout.screen_height));
+    defer surface.deinit(allocator);
+    @memset(surface.image_surface_argb.buf, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    const old_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(old_target);
+    atlas.setPixelTarget(.hardware);
+    drawScaledImageForLayout(&surface, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, placement, layout);
+    var count: usize = 0;
+    for (surface.image_surface_argb.buf) |pixel| {
+        if (pixel.a != 0) count += 1;
+    }
+    try std.testing.expectEqual(@as(i32, 331), planned.x);
+    try std.testing.expectEqual(@as(i32, 123), planned.y);
+    try std.testing.expectEqual(@as(u32, 360), planned.width);
+    try std.testing.expectEqual(@as(u32, 540), planned.height);
+    try std.testing.expectEqual(@as(usize, planned.width * planned.height), count);
+
+    const offset_layout = TestLayout.init(1025, 769, 3);
+    var offset_surface = try z2d.Surface.init(.image_surface_argb, allocator, 1025, 769);
+    defer offset_surface.deinit(allocator);
+    @memset(offset_surface.image_surface_argb.buf, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    const outer = horizontalPlacementForLayout(offset_layout, -2, 0);
+    drawScaledImageForLayout(&offset_surface, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, outer, offset_layout);
+    for (0..offset_layout.screen_height) |y| {
+        try std.testing.expectEqual(@as(u8, 0), offset_surface.image_surface_argb.buf[y * offset_layout.screen_width + offset_layout.screen_width - 1].a);
+    }
+}
 
 const SCREEN_W: u32 = 752;
 const SCREEN_H: u32 = 560;
@@ -101,6 +174,7 @@ fn horizontalPlacementFor(
     selected_y: f32,
     side_scale: f32,
     gap: f32,
+    mirror_axis_x: f32,
 ) HorizontalPlacement {
     const side_factor = @min(1.0, @abs(relative));
     const card_width = @as(f32, @floatFromInt(card_w));
@@ -126,10 +200,10 @@ fn horizontalPlacementFor(
         .{ .x = side_inner_x, .y = side_bottom },
     };
     const left_quad: Quad = .{
-        .{ .x = @as(f32, @floatFromInt(SCREEN_W)) - right_quad[1].x, .y = right_quad[1].y },
-        .{ .x = @as(f32, @floatFromInt(SCREEN_W)) - right_quad[0].x, .y = right_quad[0].y },
-        .{ .x = @as(f32, @floatFromInt(SCREEN_W)) - right_quad[3].x, .y = right_quad[3].y },
-        .{ .x = @as(f32, @floatFromInt(SCREEN_W)) - right_quad[2].x, .y = right_quad[2].y },
+        .{ .x = mirror_axis_x - right_quad[1].x, .y = right_quad[1].y },
+        .{ .x = mirror_axis_x - right_quad[0].x, .y = right_quad[0].y },
+        .{ .x = mirror_axis_x - right_quad[3].x, .y = right_quad[3].y },
+        .{ .x = mirror_axis_x - right_quad[2].x, .y = right_quad[2].y },
     };
 
     const endpoint = if (relative < 0.0) left_quad else right_quad;
@@ -160,6 +234,26 @@ fn horizontalPlacement(relative: f32, offset_x: f32) HorizontalPlacement {
         H_SEL_Y,
         H_SIDE_SCALE,
         H_GAP,
+        SCREEN_W,
+    );
+}
+
+fn horizontalPlacementForLayout(layout: anytype, relative: f32, offset_x: f32) HorizontalPlacement {
+    const factor = @as(f32, @floatFromInt(layout.scale)) / 2.0;
+    const viewport_left = @as(f32, @floatFromInt(layout.origin_x));
+    const viewport_width = @as(f32, @floatFromInt(layout.px(layout.viewport_width)));
+    const selected_width = @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) * factor;
+    const selected_x = @floor(viewport_left + (viewport_width - selected_width) / 2.0);
+    return horizontalPlacementFor(
+        relative,
+        offset_x,
+        @intFromFloat(selected_width),
+        @intFromFloat(@as(f32, @floatFromInt(art_mod.CARD_SEL_H)) * factor),
+        selected_x,
+        @as(f32, @floatFromInt(layout.origin_y)) + H_SEL_Y * factor,
+        H_SIDE_SCALE,
+        H_GAP * factor,
+        2.0 * viewport_left + viewport_width,
     );
 }
 
@@ -221,6 +315,14 @@ fn horizontalPlacementWithTransition(relative: f32, transition_x: f32, transitio
     return placement;
 }
 
+fn horizontalPlacementForLayoutWithTransition(layout: anytype, relative: f32, transition_x: f32, transition_y: f32) HorizontalPlacement {
+    var placement = horizontalPlacementForLayout(layout, relative, transition_x);
+    placement.bounds.min_y += transition_y;
+    placement.bounds.max_y += transition_y;
+    for (&placement.quad) |*point| point.y += transition_y;
+    return placement;
+}
+
 fn horizontalLogicalRect(placement: HorizontalPlacement) art_frame_plan.Rect {
     const min_x = @floor(placement.bounds.min_x);
     const min_y = @floor(placement.bounds.min_y);
@@ -241,15 +343,35 @@ fn drawScaledImage(
     source_h: u32,
     placement: HorizontalPlacement,
 ) void {
+    drawScaledImageNative(dst_sfc, source, source_w, source_h, placement, SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H);
+}
+
+fn drawScaledImageForLayout(dst_sfc: *z2d.Surface, source: []const u8, source_w: u32, source_h: u32, placement: HorizontalPlacement, layout: anytype) void {
+    drawScaledImageNative(dst_sfc, source, source_w, source_h, placement, layout.screen_width, layout.screen_height, layout.origin_x, layout.origin_y, layout.origin_x + layout.px(layout.viewport_width), layout.origin_y + layout.px(layout.viewport_height));
+}
+
+fn drawScaledImageNative(
+    dst_sfc: *z2d.Surface,
+    source: []const u8,
+    source_w: u32,
+    source_h: u32,
+    placement: HorizontalPlacement,
+    screen_w: u32,
+    screen_h: u32,
+    clip_left: u32,
+    clip_top: u32,
+    clip_right: u32,
+    clip_bottom: u32,
+) void {
     const expected_byte_len = @as(usize, source_w) * @as(usize, source_h) * 4;
     if (source.len != expected_byte_len) return;
 
     const source_pixels = @as([*]const z2d.pixel.ARGB, @ptrCast(@alignCast(source.ptr)))[0 .. source.len / @sizeOf(z2d.pixel.ARGB)];
     const dst_buf = dst_sfc.image_surface_argb.buf;
-    const min_x_f = @max(0.0, @floor(placement.bounds.min_x));
-    const min_y_f = @max(0.0, @floor(placement.bounds.min_y));
-    const max_x_f = @min(@as(f32, @floatFromInt(SCREEN_W - 1)), @ceil(placement.bounds.max_x) - 1.0);
-    const max_y_f = @min(@as(f32, @floatFromInt(SCREEN_H - 1)), @ceil(placement.bounds.max_y) - 1.0);
+    const min_x_f = @max(@as(f32, @floatFromInt(clip_left)), @floor(placement.bounds.min_x));
+    const min_y_f = @max(@as(f32, @floatFromInt(clip_top)), @floor(placement.bounds.min_y));
+    const max_x_f = @min(@as(f32, @floatFromInt(@min(screen_w, clip_right) - 1)), @ceil(placement.bounds.max_x) - 1.0);
+    const max_y_f = @min(@as(f32, @floatFromInt(@min(screen_h, clip_bottom) - 1)), @ceil(placement.bounds.max_y) - 1.0);
     if (min_x_f > max_x_f or min_y_f > max_y_f) return;
 
     const min_x: i32 = @intFromFloat(min_x_f);
@@ -276,9 +398,9 @@ fn drawScaledImage(
             const src = source_pixels[@as(usize, source_y) * source_w + source_x];
             if (src.a == 0) continue;
 
-            const destination = atlas.sourcePixelPosition(atlas.pixelTarget(), SCREEN_W, SCREEN_H, logical_x, logical_y);
-            if (destination.x < 0 or destination.y < 0 or destination.x >= @as(i32, @intCast(SCREEN_W)) or destination.y >= @as(i32, @intCast(SCREEN_H))) continue;
-            const dst_index = @as(usize, @intCast(destination.y)) * SCREEN_W + @as(usize, @intCast(destination.x));
+            const destination = atlas.sourcePixelPosition(atlas.pixelTarget(), screen_w, screen_h, logical_x, logical_y);
+            if (destination.x < 0 or destination.y < 0 or destination.x >= @as(i32, @intCast(screen_w)) or destination.y >= @as(i32, @intCast(screen_h))) continue;
+            const dst_index = @as(usize, @intCast(destination.y)) * screen_w + @as(usize, @intCast(destination.x));
             if (dst_index >= dst_buf.len) continue;
             if (src.a == 0xff) {
                 dst_buf[dst_index] = src;
@@ -412,6 +534,7 @@ test "horizontal coverflow draws the second flanking card" {
 
     renderHorizontalCoverflow(
         &surface,
+        TestLayout.init(752, 560, 2),
         roms,
         2.0,
         2,
@@ -679,6 +802,7 @@ fn renderHorizontalCard(
 /// Renders a full-width horizontal ROM coverflow with selected artwork, neighbors, and transition offsets.
 pub fn renderHorizontalCoverflow(
     sfc: *z2d.Surface,
+    layout: anytype,
     roms: anytype,
     current_pos: f32,
     selected: usize,
@@ -693,21 +817,17 @@ pub fn renderHorizontalCoverflow(
     for (frame.order) |slot| {
         if (!frame.present[slot]) continue;
         const card = frame.cards[slot];
-        const placement = horizontalPlacementWithTransition(card.relative, horizontal_offset, vertical_offset);
-        renderHorizontalCard(
-            sfc,
-            roms[card.rom_index],
-            card.rom_index,
-            card.relative,
-            placement,
-            art_cache,
-        );
+        const placement = horizontalPlacementForLayoutWithTransition(layout, card.relative, horizontal_offset, vertical_offset);
+        const cache = art_cache orelse continue;
+        const pixels = cache.getPixels(card.rom_index, roms[card.rom_index].file_path) orelse continue;
+        drawScaledImageForLayout(sfc, pixels, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, placement, layout);
     }
 }
 
 /// Builds a hardware card plan with the current horizontal coverflow geometry.
 pub fn buildHorizontalCardPlan(
     roms: anytype,
+    layout: anytype,
     current_pos: f32,
     selected: usize,
     art_cache: ?*const art_mod.ArtCache,
@@ -723,7 +843,7 @@ pub fn buildHorizontalCardPlan(
     for (frame.order) |slot| {
         if (!frame.present[slot]) continue;
         const card = frame.cards[slot];
-        const placement = horizontalPlacementWithTransition(card.relative, horizontal_offset, vertical_offset);
+        const placement = horizontalPlacementForLayoutWithTransition(layout, card.relative, horizontal_offset, vertical_offset);
         const source = cache.getSource(card.rom_index, roms[card.rom_index].file_path) orelse continue;
         if (!plan.append(.{
             .source = source,
