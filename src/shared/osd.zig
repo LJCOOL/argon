@@ -7,6 +7,165 @@ const ui = @import("ui");
 const widgets = @import("widgets");
 const display_effect = @import("display_effect");
 const input_map = @import("input_map");
+const Layout = @import("ui_layout");
+
+test "layout tiles render each overlay class at native Flip and Brick sizes" {
+    const cases = [_]struct { kind: CardType, flip_w: u32, flip_h: u32, brick_w: u32, brick_h: u32 }{
+        .{ .kind = .volume, .flip_w = 752, .flip_h = 56, .brick_w = 1023, .brick_h = 84 },
+        .{ .kind = .brightness, .flip_w = 752, .flip_h = 56, .brick_w = 1023, .brick_h = 84 },
+        .{ .kind = .disc, .flip_w = 752, .flip_h = 56, .brick_w = 1023, .brick_h = 84 },
+        .{ .kind = .warning, .flip_w = 752, .flip_h = 56, .brick_w = 1023, .brick_h = 84 },
+        .{ .kind = .hints, .flip_w = 400, .flip_h = 272, .brick_w = 600, .brick_h = 408 },
+        .{ .kind = .settings, .flip_w = 400, .flip_h = 224, .brick_w = 600, .brick_h = 336 },
+    };
+    for (cases) |case| {
+        for ([_]Layout{ Layout.init(752, 560, null, 2), Layout.init(1024, 768, null, 3) }) |layout| {
+            const tile = renderLayoutTile(std.testing.io, std.testing.allocator, layout, case.kind, 5, 0xff101010, 0xfff0f0f0, 0xffe94560);
+            try std.testing.expectEqual(if (layout.scale == 2) case.flip_w else case.brick_w, tile.width);
+            try std.testing.expectEqual(if (layout.scale == 2) case.flip_h else case.brick_h, tile.height);
+            try std.testing.expect(tile.pixels.len >= @as(usize, tile.width) * tile.height);
+            try std.testing.expect(std.mem.indexOfScalar(u8, std.mem.sliceAsBytes(tile.pixels[0 .. @as(usize, tile.width) * tile.height]), 0xff) != null);
+        }
+    }
+}
+
+test "layout overlay positions preserve Flip and fit centered Brick viewport" {
+    const flip = Layout.init(752, 560, null, 2);
+    const brick = Layout.init(1025, 769, null, 3);
+    const flip_strip = layoutTilePosition(flip, .volume, 1, true);
+    try std.testing.expectEqual(@as(u32, 0), flip_strip.x);
+    try std.testing.expectEqual(@as(u32, 504), flip_strip.y);
+    for ([_]CardType{ .volume, .brightness, .disc, .warning, .hints, .settings }) |kind| {
+        const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, kind, 5, 0xff101010, 0xfff0f0f0, 0xffe94560);
+        const pos = layoutTilePosition(brick, kind, 1, true);
+        try std.testing.expect(pos.x >= brick.origin_x);
+        try std.testing.expect(pos.y >= brick.origin_y);
+        try std.testing.expect(pos.x + tile.width <= brick.origin_x + brick.px(brick.viewport_width));
+        try std.testing.expect(pos.y + tile.height <= brick.origin_y + brick.px(brick.viewport_height));
+    }
+}
+
+test "Brick hotkey tile draws scaled vector key badges" {
+    const brick = Layout.init(1024, 768, null, 3);
+    const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    const pixel = tile.pixels[123 * tile.width + 39];
+    try std.testing.expectEqual(ui.argbFromU32(0xffe94560), pixel);
+}
+
+test "Brick settings tile draws the selected row at native scale" {
+    const previous = settings_focus;
+    defer settings_focus = previous;
+    settings_focus = .scaling;
+    const brick = Layout.init(1024, 768, null, 3);
+    const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    try std.testing.expectEqual(ui.argbFromU32(0xffe94560), tile.pixels[105 * tile.width + 45]);
+}
+
+pub const LayoutTile = struct {
+    pixels: []const z2d.pixel.ARGB,
+    width: u32,
+    height: u32,
+};
+
+pub const TilePosition = struct { x: u32, y: u32 };
+
+pub fn layoutTilePosition(layout: Layout, kind: CardType, progress: f32, appearing: bool) TilePosition {
+    const tile_width = if (kind == .hints or kind == .settings) layout.px(200) else layout.px(layout.viewport_width);
+    const tile_height = if (kind == .hints) layout.px(136) else if (kind == .settings) layout.px(112) else layout.px(28);
+    const bottom_margin = if (kind == .hints or kind == .settings) layout.px(40) else 0;
+    const final_y = layout.origin_y + layout.px(layout.viewport_height) - bottom_margin - tile_height;
+    const offscreen_y = layout.origin_y + layout.px(layout.viewport_height + 10);
+    const eased = 1.0 - std.math.pow(f32, 1.0 - std.math.clamp(progress, 0.0, 1.0), 3.0);
+    const fraction = if (appearing) 1.0 - eased else eased;
+    return .{
+        .x = layout.origin_x + (layout.px(layout.viewport_width) - tile_width) / 2,
+        .y = final_y + @as(u32, @intFromFloat(@as(f32, @floatFromInt(offscreen_y - final_y)) * fraction)),
+    };
+}
+
+var layout_strip_pixels: [1024 * 84]z2d.pixel.ARGB = undefined;
+var layout_card_pixels: [600 * 408]z2d.pixel.ARGB = undefined;
+
+/// Renders an OSD tile at the selected UI scale. Legacy Flip tiles stay byte-for-byte unchanged.
+pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout, kind: CardType, level: u8, bg: u32, fg: u32, accent: u32) LayoutTile {
+    if (layout.scale == 2 and layout.viewport_width == 376 and layout.viewport_height == 280) {
+        if (kind == .hints or kind == .settings) {
+            renderCardTile(io, allocator, kind, level, bg, fg, accent);
+            return if (kind == .hints)
+                .{ .pixels = &hints_card_tile, .width = HINTS_CARD_TILE_W, .height = HINTS_CARD_TILE_H }
+            else
+                .{ .pixels = &settings_card_tile, .width = SETTINGS_CARD_TILE_W, .height = SETTINGS_CARD_TILE_H };
+        }
+        renderStripTile(io, allocator, kind, level, bg, fg, accent);
+        return .{ .pixels = &strip_tile, .width = STRIP_W, .height = STRIP_H };
+    }
+
+    const scale: f64 = @floatFromInt(layout.scale);
+    const width: u32 = if (kind == .hints or kind == .settings) layout.px(200) else layout.px(layout.viewport_width);
+    const height: u32 = if (kind == .hints) layout.px(136) else if (kind == .settings) layout.px(112) else layout.px(28);
+    const storage = if (kind == .hints or kind == .settings) layout_card_pixels[0 .. @as(usize, width) * height] else layout_strip_pixels[0 .. @as(usize, width) * height];
+    @memset(storage, .{ .a = 0, .r = 0, .g = 0, .b = 0 });
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = storage, .width = @intCast(width), .height = @intCast(height) } };
+    var ctx = z2d.Context.init(io, allocator, &surface);
+    defer ctx.deinit();
+    const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(storage));
+    if (kind == .hints or kind == .settings) {
+        widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 6 * scale, bg, CARD_ALPHA) catch {};
+        const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
+        atlas.drawTextUpright(header, pixels, width, if (kind == .hints) "HOTKEYS" else "DISPLAY", @floatCast(12 * scale), @floatCast(6 * scale), fg);
+        const body = atlas.getAtlas(.regular, @floatCast(14 * scale));
+        if (kind == .hints) {
+            const labels = [_][]const u8{ "Volume", "Brightness", "Change disc", "Settings", "Fast-forward" };
+            const keys = [_][]const u8{ "VOL", "VOL+MENU", "SEL+MENU", "STRT+MENU", "R+MENU" };
+            for (labels, keys, 0..) |label, key, index| {
+                const y = (41.0 + @as(f64, @floatFromInt(index)) * 20.0) * scale;
+                widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 12 * scale, y, key, label, .rounded_rect, .filled, 10, 5, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale) catch {};
+            }
+        } else {
+            const labels = [_][]const u8{ "Scaling", "Overlay", "Effect" };
+            const values = [_][]const u8{ scaleModeLabel(settings_scale_mode), settingsOverlayValue(settings_scale_mode, settings_overlay_label), display_effect.label(settings_display_effect) };
+            for (labels, values, 0..) |label, value, index| {
+                const y = (32.0 + @as(f64, @floatFromInt(index)) * 24.0) * scale;
+                const selected = switch (settings_focus) {
+                    .scaling => index == 0,
+                    .overlay => index == 1,
+                    .effect => index == 2,
+                };
+                const disabled = index == 1 and settings_scale_mode == .stretch;
+                if (selected) widgets.drawSelectedRow(&ctx, 12 * scale, (26.0 + @as(f64, @floatFromInt(index)) * 24.0) * scale, 176 * scale, 20 * scale, 3 * scale, accent) catch {};
+                const text_color = if (selected) ui.accentTextColour(accent, bg, fg) else fg;
+                atlas.drawTextUpright(body, pixels, width, label, @floatCast(16 * scale), @floatCast(y), text_color);
+                var buf: [96]u8 = undefined;
+                const fitted = fitSettingsValueText(body, value, 76 * scale, &buf);
+                atlas.drawTextUpright(body, pixels, width, fitted, @floatCast(105 * scale), @floatCast(y), text_color);
+                if (!disabled) {
+                    const arrow_y = (36.0 + @as(f64, @floatFromInt(index)) * 24.0) * scale;
+                    widgets.drawTriangle(&ctx, 100 * scale, arrow_y, 4 * scale, 6 * scale, .left, .filled, accent, 0) catch {};
+                    widgets.drawTriangle(&ctx, 184 * scale, arrow_y, 4 * scale, 6 * scale, .right, .filled, accent, 0) catch {};
+                }
+            }
+            widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 83 * scale, 100 * scale, "B", "Cancel", .circle, .filled, 10, 0, fg, bg, fg, layout.scale) catch {};
+            widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 142 * scale, 100 * scale, "A", "Apply", .circle, .filled, 10, 0, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale) catch {};
+        }
+    } else {
+        widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 0, bg, STRIP_BACKDROP_ALPHA) catch {};
+        const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
+        var label: []const u8 = switch (kind) {
+            .volume => "VOLUME",
+            .brightness => "BRIGHTNESS",
+            .warning => "AUTO POWER OFF",
+            else => "DISC",
+        };
+        var disc_buf: [16]u8 = undefined;
+        if (kind == .disc) label = std.fmt.bufPrint(&disc_buf, "DISC {d}", .{level}) catch "DISC";
+        atlas.drawTextUpright(header, pixels, width, label, @floatCast(12 * scale), @floatCast(4 * scale), fg);
+        if (kind != .disc) {
+            const x = (12.0 + @as(f64, atlas.measureText(header, label)) / scale + 16.0) * scale;
+            widgets.drawSegmentedBar(&ctx, x, 7 * scale, 5 * scale, 14 * scale, scale, @as(f64, @floatFromInt(if (kind == .warning) osd_level_cache else stripFilledSegments(level))) / 10.0, bg, accent, STRIP_BACKDROP_ALPHA) catch {};
+        }
+    }
+    return .{ .pixels = storage, .width = width, .height = height };
+}
 
 /// Selects one supported display effect for launcher-facing settings.
 pub const DisplayEffect = display_effect.DisplayEffect;

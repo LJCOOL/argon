@@ -3,6 +3,13 @@
 const std = @import("std");
 const mi_gfx = @import("mi_gfx.zig");
 
+test "OSD layer allocation fits native Brick hints tile" {
+    const dimensions = mi_gfx.osdLayerDimensions(1024, 3);
+    try std.testing.expectEqual(@as(u32, 4096), dimensions.stride_bytes);
+    try std.testing.expectEqual(@as(u32, 408), dimensions.height);
+    try std.testing.expectEqual(@as(u32, 4096 * 408), dimensions.bytes);
+}
+
 const DeinitMmaTestState = struct {
     started: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     finished: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),

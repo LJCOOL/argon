@@ -430,7 +430,7 @@ pub const FrameLoop = struct {
             self.updateStatus(ctx);
             const headphone_plugged = runner.headphoneState() orelse false;
             try chrome.drawBattery(chrome_zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y, layout);
-            chrome.drawOsd(ctx, chrome_surface);
+            chrome.drawOsd(ctx, chrome_surface, layout);
 
             if (!layered_frame and dev_screenshot.claim()) {
                 const capture_succeeded = blk: {
@@ -857,7 +857,7 @@ test "headphone synchronization covers frame, runner entry, and launcher return 
 
 test "launcher development screenshots capture after OSD and before present" {
     const source = @embedFile("frame_loop.zig");
-    const osd_pos = std.mem.indexOf(u8, source, "chrome.drawOsd(ctx, chrome_surface)") orelse return error.TestUnexpectedResult;
+    const osd_pos = std.mem.indexOf(u8, source, "chrome.drawOsd(ctx, chrome_surface, layout)") orelse return error.TestUnexpectedResult;
     const capture_pos = std.mem.indexOf(u8, source, "dev_screenshot.capture") orelse return error.TestUnexpectedResult;
     const present_pos = std.mem.indexOf(u8, source, "self.present(target") orelse return error.TestUnexpectedResult;
 

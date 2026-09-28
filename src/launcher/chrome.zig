@@ -212,28 +212,27 @@ pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_
 }
 
 /// Updates OSD animation and composites strips.
-pub fn drawOsd(ctx: *Ctx, sfc: *z2d.Surface) void {
+pub fn drawOsd(ctx: *Ctx, sfc: *z2d.Surface, layout: Layout) void {
     osd.updateAnimState(screen_mod.getMonotonicNs());
     if (osd.osdShouldRender()) {
         if (osd.activeOsdIsStrip()) {
-            const animated_y = osd.getAnimatedStripY(osd.anim_t, osd.anim_state != .dismissing);
+            const position = osd.layoutTilePosition(layout, osd.getActiveCardType(), osd.anim_t, osd.anim_state != .dismissing);
+            const animated_y = position.y;
             if (animated_y < device.config.screen_height) {
                 const ct = osd.getActiveCardType();
                 std.debug.assert(ct != .hints and ct != .settings);
-                if (!osd.strip_tile_ready) {
-                    osd.renderStripTile(ctx.io, ctx.allocator, ct, osd.osd_level_cache, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent);
-                }
+                const tile = osd.renderLayoutTile(ctx.io, ctx.allocator, layout, ct, osd.osd_level_cache, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent);
 
                 const screen_w = device.config.screen_width;
                 const screen_h = device.config.screen_height;
                 const dst_buf = sfc.image_surface_argb.buf;
                 var row: u32 = 0;
-                while (row < osd.STRIP_H) : (row += 1) {
+                while (row < tile.height) : (row += 1) {
                     var col: u32 = 0;
-                    while (col < osd.STRIP_W) : (col += 1) {
-                        const src = osd.strip_tile[row * osd.STRIP_W + col];
+                    while (col < tile.width) : (col += 1) {
+                        const src = tile.pixels[row * tile.width + col];
                         if (src.a == 0) continue;
-                        const src_x = col;
+                        const src_x = position.x + col;
                         const src_y = animated_y + row;
                         if (src_x >= screen_w or src_y >= screen_h) continue;
                         const source = atlas.sourcePixelPosition(atlas.pixelTarget(), screen_w, screen_h, @intCast(src_x), @intCast(src_y));

@@ -217,6 +217,11 @@ pub fn drawControllerHintWithDescriptionColor(
     return drawControllerHintImpl(ctx, pixels, screen_width, x, cy, label, null, description, shape, variant, orientation, rounded_padding, rounded_label_inset, foreground, background, description_foreground, 2);
 }
 
+/// Draws a tile hint using the selected integer UI scale.
+pub fn drawControllerHintWithDescriptionColorScaled(ctx: *z2d.Context, pixels: []u32, screen_width: u32, x: f64, cy: f64, label: []const u8, description: []const u8, shape: HintShape, variant: ButtonVariant, rounded_padding: f64, rounded_label_inset: f64, foreground: u32, background: u32, description_foreground: u32, ui_scale: u8) !void {
+    return drawControllerHintImpl(ctx, pixels, screen_width, x, cy, label, null, description, shape, variant, .tile, rounded_padding, rounded_label_inset, foreground, background, description_foreground, ui_scale);
+}
+
 /// Draws a PlayStation controller hint with a vector face-button symbol.
 pub fn drawPlayStationControllerHint(
     ctx: *z2d.Context,

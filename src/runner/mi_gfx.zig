@@ -3,6 +3,15 @@
 const std = @import("std");
 const display_effect = @import("display_effect");
 const mi_gfx_backend = @import("mi_gfx_backend");
+const device = @import("device");
+
+pub const OsdLayerDimensions = struct { stride_bytes: u32, height: u32, bytes: u32 };
+
+pub fn osdLayerDimensions(screen_width: u32, ui_scale: u8) OsdLayerDimensions {
+    const stride_bytes = screen_width * 4;
+    const height = @max(@as(u32, 272), @as(u32, ui_scale) * 136);
+    return .{ .stride_bytes = stride_bytes, .height = height, .bytes = stride_bytes * height };
+}
 
 const SCREEN_WIDTH: u32 = 752;
 const SCREEN_HEIGHT: u32 = 560;
@@ -18,8 +27,8 @@ const SCANLINE_MASK_MAX_BYTES: u32 = MAX_STAGING_HEIGHT * SCANLINE_MASK_STRIDE_B
 const LCD_MASK_STRIDE_BYTES: u32 = SCREEN_STRIDE_BYTES;
 const LCD_MASK_MAX_BYTES: u32 = MAX_STAGING_HEIGHT * LCD_MASK_STRIDE_BYTES;
 const CLEAR_SOURCE_STRIDE_BYTES: u32 = 16;
-const OSD_LAYER_STRIDE_BYTES: u32 = SCREEN_STRIDE_BYTES;
-const OSD_LAYER_MAX_HEIGHT: u32 = 272;
+const OSD_LAYER_STRIDE_BYTES: u32 = osdLayerDimensions(device.config.screen_width, device.config.default_ui_scale).stride_bytes;
+const OSD_LAYER_MAX_HEIGHT: u32 = osdLayerDimensions(device.config.screen_width, device.config.default_ui_scale).height;
 const OSD_LAYER_MAX_BYTES: u32 = OSD_LAYER_STRIDE_BYTES * OSD_LAYER_MAX_HEIGHT;
 const BADGE_LAYER_STRIDE_BYTES: u32 = 320;
 const BADGE_LAYER_MAX_BYTES: u32 = BADGE_LAYER_STRIDE_BYTES * 32;
@@ -321,7 +330,8 @@ fn layerBuffer(layer: Layer) ?mi_gfx_backend.MmaBuffer {
 
 fn layerStrideFor(layer: Layer) u32 {
     return switch (layer) {
-        .overlay, .osd => SCREEN_STRIDE_BYTES,
+        .overlay => SCREEN_STRIDE_BYTES,
+        .osd => OSD_LAYER_STRIDE_BYTES,
         .badge => BADGE_LAYER_STRIDE_BYTES,
     };
 }

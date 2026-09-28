@@ -1072,6 +1072,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+                .{ .name = "device", .module = test_dev_mod },
             },
         }),
     });
@@ -1829,6 +1830,10 @@ pub fn build(b: *std.Build) void {
     const run_scheduler_tests_tls = b.step("run-scheduler_tests", "Run launcher scheduler host tests");
     run_scheduler_tests_tls.dependOn(&run_scheduler_tests.step);
     const host_chrome_layout_mod = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = b.graph.host, .optimize = optimize });
+    host_osd_mod.addImport("ui_layout", host_chrome_layout_mod);
+    osd_tests.root_module.addImport("ui_layout", host_chrome_layout_mod);
+    video_tests.root_module.addImport("ui_layout", host_chrome_layout_mod);
+    save_state_menu_tests.root_module.addImport("ui_layout", host_chrome_layout_mod);
     const host_footer_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/footer.zig"),
         .target = b.graph.host,
@@ -2344,6 +2349,8 @@ pub fn build(b: *std.Build) void {
     exe.root_module.addImport("art_worker", art_worker_mod);
 
     const device_chrome_layout_mod = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = target, .optimize = optimize });
+    osd_mod.addImport("ui_layout", device_chrome_layout_mod);
+    exe.root_module.addImport("ui_layout", device_chrome_layout_mod);
     const render_frame_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/render_frame.zig"),
         .target = target,

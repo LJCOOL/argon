@@ -13,6 +13,7 @@ const c_neon = @cImport(@cInclude("scale_neon.h"));
 const c_stbi = @cImport(@cInclude("stb_image.h"));
 
 const osd = @import("osd");
+const UiLayout = @import("ui_layout");
 const ff = @import("ff.zig");
 const mi_gfx = @import("mi_gfx.zig");
 const video_state = @import("video_state.zig");
@@ -1093,7 +1094,7 @@ fn copyMiGfxTileLayer(
     width: u32,
     height: u32,
 ) bool {
-    if (width == 0 or height == 0 or width > device.config.screen_width or height > 272) return false;
+    if (width == 0 or height == 0 or width > device.config.screen_width or height > mi_gfx.osdLayerDimensions(device.config.screen_width, device.config.default_ui_scale).height) return false;
     if (destination_stride_bytes == 0 or destination_stride_bytes % 16 != 0 or
         @as(u64, width) * @sizeOf(z2d.pixel.ARGB) > destination_stride_bytes)
     {
@@ -1174,6 +1175,21 @@ fn miGfxOsdStateForTile(tile: MiGfxTile) MiGfxOsdState {
 }
 
 fn activeMiGfxOsdState() MiGfxOsdState {
+    const ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, null, device.config.default_ui_scale);
+    if (ui_layout.scale != 2) {
+        if (osd.active_osd == .none) return .inactive;
+        const kind = osd.getActiveCardType();
+        const level = if (kind == .disc) osd.disc_num_cache else osd.osd_level_cache;
+        const tile = osd.renderLayoutTile(framebuffer.g_io, framebuffer.g_allocator, ui_layout, kind, level, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
+        const pos = osd.layoutTilePosition(ui_layout, kind, osd.anim_t, osd.anim_state != .dismissing);
+        return miGfxOsdStateForTile(.{
+            .pixels = tile.pixels,
+            .width = tile.width,
+            .height = tile.height,
+            .logical_x = pos.x,
+            .logical_y = pos.y,
+        });
+    }
     switch (osd.active_osd) {
         .volume, .brightness, .disc, .warning => {
             if (!osd.strip_tile_ready) {
