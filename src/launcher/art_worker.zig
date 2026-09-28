@@ -76,6 +76,7 @@ pub const ArtWorker = struct {
     win1: art_mod.ArtCache = undefined,
 
     mma_source_mode: bool = false,
+    max_ui_scale: u8 = 2,
 
     win_paths: [2][art_mod.CACHE_SIZE][512:0]u8 = undefined,
     win_path_valid: [2][art_mod.CACHE_SIZE]bool = std.mem.zeroes([2][art_mod.CACHE_SIZE]bool),
@@ -93,8 +94,8 @@ pub const ArtWorker = struct {
         self.io = io;
         if (!self.started) {
             self.allocator = allocator;
-            self.win0 = art_mod.ArtCache.init(allocator);
-            self.win1 = art_mod.ArtCache.init(allocator);
+            self.win0 = art_mod.ArtCache.initForScale(allocator, self.max_ui_scale);
+            self.win1 = art_mod.ArtCache.initForScale(allocator, self.max_ui_scale);
             self.win0.mma_source_mode = self.mma_source_mode;
             self.win1.mma_source_mode = self.mma_source_mode;
             self.win_paths = std.mem.zeroes([2][art_mod.CACHE_SIZE][512:0]u8);
@@ -512,6 +513,51 @@ fn initWorker(worker: *ArtWorker) void {
     worker.win_paths = std.mem.zeroes([2][art_mod.CACHE_SIZE][512:0]u8);
     worker.win_path_valid = std.mem.zeroes([2][art_mod.CACHE_SIZE]bool);
     worker.started = true;
+}
+
+test "art targets and byte budgets follow largest offered UI scale" {
+    const flip = art_mod.targetForScale(2);
+    const brick = art_mod.targetForScale(3);
+    try testing.expectEqual(@as(u32, 240), flip.width);
+    try testing.expectEqual(@as(u32, 360), flip.height);
+    try testing.expectEqual(@as(u32, 360), brick.width);
+    try testing.expectEqual(@as(u32, 540), brick.height);
+    try testing.expectEqual(@as(usize, 345_600), flip.bytes_per_source);
+    try testing.expectEqual(@as(usize, 777_600), brick.bytes_per_source);
+    try testing.expectEqual(flip.bytes_per_source * art_mod.CACHE_SIZE, flip.window_budget);
+    try testing.expectEqual(brick.bytes_per_source * art_mod.CACHE_SIZE, brick.window_budget);
+}
+
+test "art worker reuses sliding windows at Flip and Brick decode targets" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb", "F.gb", "G.gb", "H.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    for ([_]u8{ 2, 3 }) |scale| {
+        var worker = ArtWorker{ .max_ui_scale = scale };
+        worker.io = std.testing.io;
+        worker.win0 = art_mod.ArtCache.initForScale(std.testing.allocator, scale);
+        worker.win1 = art_mod.ArtCache.initForScale(std.testing.allocator, scale);
+        worker.win_paths = std.mem.zeroes([2][art_mod.CACHE_SIZE][512:0]u8);
+        worker.started = true;
+        defer worker.stop();
+        worker.post(makeWindowRequest(3, fixture.roms));
+        processPosted(&worker);
+        try testing.expectEqual(@as(u32, 7), totalDecodes(&worker));
+        const source = worker.frontWindow().getSource(3, fixture.paths[3]).?;
+        try testing.expectEqual(art_mod.targetForScale(scale).width, source.width);
+        try testing.expectEqual(art_mod.targetForScale(scale).height, source.height);
+        try testing.expectEqual(art_mod.targetForScale(scale).bytes_per_source, source.byte_len);
+        worker.post(makeWindowRequest(4, fixture.roms));
+        processPosted(&worker);
+        try testing.expectEqual(@as(u32, 8), totalDecodes(&worker));
+        try testing.expect(source == worker.frontWindow().getSource(3, fixture.paths[3]).?);
+    }
 }
 
 fn processPosted(worker: *ArtWorker) void {

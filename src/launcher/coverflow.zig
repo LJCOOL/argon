@@ -846,8 +846,8 @@ pub fn renderHorizontalCoverflow(
         const card = frame.cards[slot];
         const placement = horizontalPlacementForLayoutWithTransition(layout, card.relative, horizontal_offset, vertical_offset);
         const cache = art_cache orelse continue;
-        const pixels = cache.getPixels(card.rom_index, roms[card.rom_index].file_path) orelse continue;
-        drawScaledImageForLayout(sfc, pixels, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, placement, layout);
+        const source = cache.getSource(card.rom_index, roms[card.rom_index].file_path) orelse continue;
+        drawScaledImageForLayout(sfc, source.pixels, source.width, source.height, placement, layout);
     }
 }
 

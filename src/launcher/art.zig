@@ -15,6 +15,23 @@ pub const CARD_SEL_W: u32 = 240;
 
 /// Sets selected artwork height in pixels.
 pub const CARD_SEL_H: u32 = 360;
+pub const BASE_CARD_W: u32 = 120;
+pub const BASE_CARD_H: u32 = 180;
+
+pub const Target = struct {
+    width: u32,
+    height: u32,
+    bytes_per_source: usize,
+    window_budget: usize,
+};
+
+/// The decoded source covers the largest card the device can offer.
+pub fn targetForScale(scale: u8) Target {
+    const width = BASE_CARD_W * @as(u32, scale);
+    const height = BASE_CARD_H * @as(u32, scale);
+    const bytes = @as(usize, width) * height * 4;
+    return .{ .width = width, .height = height, .bytes_per_source = bytes, .window_budget = bytes * CACHE_SIZE };
+}
 
 /// Sets artwork cache radius around selection.
 pub const CACHE_RADIUS: usize = 3;
@@ -107,11 +124,18 @@ pub const ArtEntry = struct {
 pub const ArtCache = struct {
     entries: [CACHE_SIZE]ArtEntry,
     allocator: std.mem.Allocator,
+    target: Target = targetForScale(2),
     mma_source_mode: bool = false,
     decode_count: std.atomic.Value(u32) = .init(0),
 
     pub fn init(allocator: std.mem.Allocator) ArtCache {
         return .{ .entries = std.mem.zeroes([CACHE_SIZE]ArtEntry), .allocator = allocator };
+    }
+
+    pub fn initForScale(allocator: std.mem.Allocator, scale: u8) ArtCache {
+        var cache = init(allocator);
+        cache.target = targetForScale(scale);
+        return cache;
     }
 
     pub fn deinit(self: *ArtCache) void {
@@ -192,15 +216,15 @@ pub const ArtCache = struct {
             data[base + 2] = r;
         }
 
-        const scaled = scaleImage(self.allocator, data, @intCast(w), @intCast(h), CARD_SEL_W, CARD_SEL_H) catch {
+        const scaled = scaleImageContained(self.allocator, data, @intCast(w), @intCast(h), self.target.width, self.target.height) catch {
             c.stbi_image_free(data);
             return;
         };
         c.stbi_image_free(data);
-        const source = self.createSource(scaled, CARD_SEL_W, CARD_SEL_H) orelse return;
+        const source = self.createSource(scaled, self.target.width, self.target.height) orelse return;
         slot.source = source;
-        slot.width = CARD_SEL_W;
-        slot.height = CARD_SEL_H;
+        slot.width = self.target.width;
+        slot.height = self.target.height;
         slot.loaded = true;
     }
 
@@ -308,4 +332,41 @@ pub fn scaleImage(
     }
 
     return dst;
+}
+
+/// Fits artwork into the card source without changing its aspect ratio.
+pub fn scaleImageContained(allocator: std.mem.Allocator, src: [*]u8, src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) ![]u8 {
+    if (src_w == 0 or src_h == 0 or dst_w == 0 or dst_h == 0) return error.InvalidDimensions;
+    const fit_w: u32 = if (@as(u64, src_w) * dst_h > @as(u64, src_h) * dst_w)
+        dst_w
+    else
+        @max(1, @as(u32, @intCast(@as(u64, src_w) * dst_h / src_h)));
+    const fit_h: u32 = if (fit_w == dst_w)
+        @max(1, @as(u32, @intCast(@as(u64, src_h) * dst_w / src_w)))
+    else
+        dst_h;
+    if (fit_w == dst_w and fit_h == dst_h) return scaleImage(allocator, src, src_w, src_h, dst_w, dst_h);
+    const fitted = try scaleImage(allocator, src, src_w, src_h, fit_w, fit_h);
+    defer allocator.free(fitted);
+    const output = try allocator.alloc(u8, @as(usize, dst_w) * dst_h * 4);
+    @memset(output, 0);
+    const left = (dst_w - fit_w) / 2;
+    const top = (dst_h - fit_h) / 2;
+    for (0..fit_h) |row| {
+        const to = ((@as(usize, top) + row) * dst_w + left) * 4;
+        const from = row * @as(usize, fit_w) * 4;
+        @memcpy(output[to..][0 .. @as(usize, fit_w) * 4], fitted[from..][0 .. @as(usize, fit_w) * 4]);
+    }
+    return output;
+}
+
+test "contained artwork keeps square image square inside portrait source" {
+    var pixels = [_]u8{255} ** (2 * 2 * 4);
+    const output = try scaleImageContained(std.testing.allocator, &pixels, 2, 2, 2, 4);
+    defer std.testing.allocator.free(output);
+    try std.testing.expectEqual(@as(usize, 32), output.len);
+    try std.testing.expectEqual(@as(u8, 0), output[3]);
+    try std.testing.expectEqual(@as(u8, 255), output[11]);
+    try std.testing.expectEqual(@as(u8, 255), output[19]);
+    try std.testing.expectEqual(@as(u8, 0), output[27]);
 }

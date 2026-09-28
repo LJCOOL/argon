@@ -266,6 +266,7 @@ pub fn main(init: std.process.Init) !void {
     );
     defer presenter.deinit();
 
+    art_worker.art_worker.max_ui_scale = device.config.default_ui_scale;
     if (!art_worker.art_worker.start(allocator, io)) log.err("art worker start failed");
 
     defer art_worker.art_worker.stop();

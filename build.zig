@@ -1631,6 +1631,8 @@ pub fn build(b: *std.Build) void {
     art_worker_tests.root_module.addIncludePath(b.path("src/launcher"));
     const run_art_worker_tests = b.addRunArtifact(art_worker_tests);
     run_art_worker_tests.step.name = "run art_worker_tests";
+    const art_worker_tests_step = b.step("art-worker-tests", "Run launcher artwork worker host tests");
+    art_worker_tests_step.dependOn(&run_art_worker_tests.step);
     test_step.dependOn(&run_art_worker_tests.step);
 
     const screenshot_tests = b.addTest(.{
