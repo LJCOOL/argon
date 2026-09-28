@@ -28,6 +28,7 @@ const osd_state = &video_state.osd_state;
 const OverlaySpan = video_state.OverlaySpan;
 
 var mi_gfx_active = std.atomic.Value(bool).init(false);
+var mi_gfx_overlay_ready = false;
 
 /// Requests skipping the next video frame.
 pub var skip_frame: bool = false;
@@ -189,6 +190,7 @@ fn preprocessOverlay(allocator: std.mem.Allocator, rgba: []const u8, width: u32,
 }
 
 fn releaseOverlay(allocator: std.mem.Allocator) void {
+    mi_gfx_overlay_ready = false;
     if (framebuffer.overlay_spans) |spans| {
         allocator.free(spans);
         framebuffer.overlay_spans = null;
@@ -1142,6 +1144,13 @@ fn miGfxOverlayHasSpans() bool {
     return if (framebuffer.overlay_spans) |spans| spans.len != 0 else false;
 }
 
+fn prepareCachedMiGfxOverlayLayer(destination: []u8, spans: []const OverlaySpan, pixels: []const u32, ready: *bool) bool {
+    if (ready.*) return true;
+    if (!copyMiGfxOverlayLayer(destination, spans, pixels)) return false;
+    ready.* = true;
+    return true;
+}
+
 fn prepareMiGfxOverlayLayer() bool {
     const destination = mi_gfx.layerBytes(.overlay) orelse return false;
     const spans = framebuffer.overlay_spans;
@@ -1150,7 +1159,7 @@ fn prepareMiGfxOverlayLayer() bool {
         return true;
     }
     const pixels = framebuffer.overlay_pixels orelse return false;
-    return copyMiGfxOverlayLayer(destination, spans.?, pixels);
+    return prepareCachedMiGfxOverlayLayer(destination, spans.?, pixels, &mi_gfx_overlay_ready);
 }
 
 fn prepareMiGfxTileLayer(tile: []const z2d.pixel.ARGB, width: u32, height: u32) bool {
@@ -2951,6 +2960,23 @@ test "MI_GFX overlay-layer copy clears and packs every span" {
     try std.testing.expectEqual(@as(u32, 0x0199aabb), std.mem.readInt(u32, layer[20..24], .little));
 }
 
+test "MI_GFX overlay layer is copied only after invalidation" {
+    const spans = [_]OverlaySpan{.{ .dst_offset = 0, .len = 1 }};
+    const pixels = [_]u32{0xff112233};
+    var layer = [_]u8{0} ** 8;
+    var ready = false;
+
+    try std.testing.expect(prepareCachedMiGfxOverlayLayer(layer[0..], spans[0..], pixels[0..], &ready));
+    try std.testing.expect(ready);
+    layer[0] = 0xaa;
+    try std.testing.expect(prepareCachedMiGfxOverlayLayer(layer[0..], spans[0..], pixels[0..], &ready));
+    try std.testing.expectEqual(@as(u8, 0xaa), layer[0]);
+
+    ready = false;
+    try std.testing.expect(prepareCachedMiGfxOverlayLayer(layer[0..], spans[0..], pixels[0..], &ready));
+    try std.testing.expectEqual(@as(u32, 0xff112233), std.mem.readInt(u32, layer[0..4], .little));
+}
+
 test "MI_GFX frame plan orders clear effects overlay OSD and badge" {
     const source_pixel: u32 = 0;
     const frame = SoftwareFrame{
@@ -3940,6 +3966,7 @@ fn refreshFbLineLength() void {
 }
 
 fn initMiGfx() void {
+    mi_gfx_overlay_ready = false;
     mi_gfx.setLogger(argonrun_log.info);
     if (std.c.getenv("ARGON_MI_GFX")) |value| {
         if (std.mem.eql(u8, std.mem.span(value), "0")) {
@@ -4123,6 +4150,7 @@ pub fn stopMmaWorker() void {
 
 /// Stops blitting and releases mapped pages.
 pub fn releaseMmaBuffers() void {
+    mi_gfx_overlay_ready = false;
     stopMmaWorker();
     mi_gfx_active.store(false, .release);
     mi_gfx.deinitMma();
