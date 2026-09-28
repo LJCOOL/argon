@@ -227,7 +227,6 @@ test "rom list row cache produces the same text pixels and one row layer" {
         .art_snap = &art_snapshot,
         .art_snap_valid = false,
         .fast_mode = false,
-        .art_settle_grace = false,
         .art_identity = .{},
         .art_snapshot_identity = .{},
         .art_plan = &plan,

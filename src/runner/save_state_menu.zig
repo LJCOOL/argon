@@ -707,7 +707,7 @@ fn testMenu() !Menu {
     entries[2] = .{ .saved = 10 };
     entries[3] = .{ .saved = 9 };
     entries[4] = .{ .saved = 8 };
-    return .{
+    var menu: Menu = .{
         .slot_dir = slot_dir,
         .io = std.testing.io,
         .entries = entries,
@@ -716,6 +716,9 @@ fn testMenu() !Menu {
         .selected = 0,
         .transition_started_ns = monotonicNs(),
     };
+    // Navigation tests exercise selection, not Linux-only screenshot loading.
+    for (&menu.preview_cards, 0..) |*card, index| card.entry_index = index;
+    return menu;
 }
 
 test "Save States navigation lerp follows launcher timing and retargets smoothly" {
@@ -745,6 +748,8 @@ test "Save States navigation starts lerp and retargets from its current position
 
     const retarget_ns = started_ns + selection_animation_duration_ns / 2;
     const in_flight_position = menu.selectionPositionAt(retarget_ns);
+    // The first range evicts entry 3; keep the host test's next preview cached.
+    menu.preview_cards[3].entry_index = 3;
     menu.selectAt(2, retarget_ns, std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 2), menu.selected);
     try std.testing.expect(menu.preview_cards[0].pixels != null);
