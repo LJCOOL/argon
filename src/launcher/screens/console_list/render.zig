@@ -8,7 +8,6 @@ const ctx_mod = @import("input_dispatch");
 const widgets = @import("widgets");
 const frame_mod = @import("render_frame");
 const marquee = @import("marquee");
-const footer = @import("footer");
 const ui = @import("ui");
 
 const Ctx = ctx_mod.Ctx;
@@ -36,28 +35,28 @@ pub fn render(ctx: *Ctx, payload: *ConsoleListState) !void {
 
     if (payload.selected < payload.consoles.len) {
         const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(payload.selected);
-        const bar_y = frame_mod.selectionBarYAt(selection_position, payload.scroll, f.line_height);
-        const bar_w: f64 = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * frame_mod.BAR_MARGIN_X;
-        const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-        try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, bar_y, bar_w, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+        const bar_y = f.metrics.selectionBarYAt(selection_position, payload.scroll);
+        const bar_w: f64 = f.metrics.clip_right - f.metrics.clip_left - 2.0 * f.metrics.bar_margin_x;
+        const bar_h: f64 = @as(f64, @floatFromInt(f.metrics.row_pitch));
+        try widgets.drawSelectedRow(f.zctx, f.metrics.clip_left + f.metrics.bar_margin_x + list_x, bar_y, bar_w, bar_h, f.metrics.bar_radius, selectedRowFill(ctx.theme));
     }
 
     var visible: usize = 0;
-    while (visible < ctx.max_visible and payload.scroll + visible < payload.consoles.len) : (visible += 1) {
+    while (visible < @min(ctx.max_visible, f.metrics.list_capacity) and payload.scroll + visible < payload.consoles.len) : (visible += 1) {
         const idx = payload.scroll + visible;
         const entry = payload.consoles[idx];
-        const y: u32 = @intCast(55 + visible * f.line_height);
+        const y: u32 = @intCast(f.metrics.rowTop(visible));
         const is_sel = idx == payload.selected;
 
-        const atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
+        const atl = atlas.getAtlas(.regular, @as(f64, @floatFromInt(f.metrics.body_font)));
         const marquee_offset: f64 = if (is_sel) blk: {
             const tw = atlas.measureText(atl, entry.display_name);
-            const vp_w = @as(f64, @floatFromInt(f.screen_width)) - 2.0 * (frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS);
-            break :blk marquee.computeMarqueeOffset(tw, vp_w, ctx.marquee_start_ns, screen_mod.getMonotonicNs());
+            const vp_w = f.metrics.clip_right - f.metrics.clip_left - 2.0 * (f.metrics.bar_margin_x + f.metrics.bar_radius);
+            break :blk marquee.computeMarqueeOffsetScaled(tw, vp_w, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
         } else 0.0;
 
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        atlas.drawTextClipped(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg, @floatCast(list_x), @floatCast(@as(f64, @floatFromInt(f.screen_width)) + list_x));
+        atlas.drawTextClipped(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + list_x), @floatCast(f.metrics.clip_right + list_x));
     }
 }
 
@@ -67,5 +66,5 @@ pub fn renderConsoleListBreadcrumb(ctx: *Ctx, payload: *ConsoleListState) !void 
     const f = &frame_mod.frame;
     var bread_buf: [64]u8 = undefined;
     const bread_text = std.fmt.bufPrint(&bread_buf, "{s} - LIBRARY", .{device.config.device_display_name}) catch "MINI FLIP - LIBRARY";
-    atlas.drawText(atlas.getAtlas(.bold, 36.0), f.pixels, f.screen_width, bread_text, @floatCast(footer.MARGIN_R), @floatCast(4.0 + f.transition.header_y), ctx.theme.foreground);
+    atlas.drawText(atlas.getAtlas(.bold, @floatFromInt(f.metrics.breadcrumb_font)), f.pixels, f.screen_width, bread_text, @floatCast(f.metrics.clip_left + @as(f64, @floatFromInt(f.layout.px(6)))), @floatCast(@as(f64, @floatFromInt(f.layout.origin_y + f.layout.px(2))) + f.transition.header_y), ctx.theme.foreground);
 }

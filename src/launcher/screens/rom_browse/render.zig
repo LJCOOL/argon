@@ -13,7 +13,6 @@ const widgets = @import("widgets");
 const frame_mod = @import("render_frame");
 const marquee = @import("marquee");
 const coverflow_mod = @import("coverflow");
-const footer = @import("footer");
 const ui = @import("ui");
 
 const Ctx = ctx_mod.Ctx;
@@ -120,6 +119,8 @@ test "rom browser clips long list text to the list viewport" {
     defer ctx.deinit();
 
     frame_mod.frame = undefined;
+    frame_mod.frame.layout = frame_mod.Layout.init(752, 560, null, 2);
+    frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
@@ -148,7 +149,7 @@ test "rom browser clips long list text to the list viewport" {
         }
 
         try std.testing.expect(text_pixels > 0);
-        try std.testing.expect(min_x >= @as(usize, @intFromFloat(@max(0.0, frame_mod.BAR_MARGIN_X + list_x))));
+        try std.testing.expect(min_x >= @as(usize, @intFromFloat(@max(0.0, frame_mod.frame.metrics.clip_left + frame_mod.frame.metrics.bar_margin_x + list_x))));
         try std.testing.expect(max_x <= @as(usize, @intFromFloat(752.0 + list_x)));
     }
 }
@@ -216,6 +217,8 @@ test "rom browser list transition shifts selected row left in visual space" {
     defer ctx.deinit();
 
     frame_mod.frame = undefined;
+    frame_mod.frame.layout = frame_mod.Layout.init(752, 560, null, 2);
+    frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
@@ -242,7 +245,6 @@ test "rom browser list transition shifts selected row left in visual space" {
     frame_mod.frame.transition = .{ .list_x = -500.0 };
     try render(&ctx, &ctx.screen.rom_browse);
 }
-
 
 fn logicalPixel(surface: *const z2d.Surface, x: usize, y: usize) z2d.pixel.ARGB {
     const physical = atlas.sourcePixelPosition(.software, 752, 560, @intCast(x), @intCast(y));
@@ -289,6 +291,8 @@ test "rom list selection bar renders at its interpolated position" {
     ctx.animating = true;
 
     frame_mod.frame = undefined;
+    frame_mod.frame.layout = frame_mod.Layout.init(752, 560, null, 2);
+    frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
@@ -309,6 +313,59 @@ test "rom list selection bar renders at its interpolated position" {
 
     try std.testing.expect(std.meta.eql(ui.argbFromU32(ctx.theme.accent), logicalPixel(&surface, 700, 100)));
     try std.testing.expect(std.meta.eql(ui.argbFromU32(ctx.theme.background), logicalPixel(&surface, 700, 145)));
+}
+
+test "Brick ROM list selection uses 66 pixel rows inside the centered viewport" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 1024, 768);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(1024.0, 768.0);
+    zctx.rotate(std.math.pi);
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Second"), .file_path = @constCast("/roms/second.gb"), .system = undefined, .is_bundle = false },
+    };
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 8,
+        .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .list,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{ .consoles = &.{}, .console_selected = 0, .console_scroll = 0, .roms = &roms, .selected = 1, .scroll = 0, .is_recents = false, .root_roms = null, .root_selected = 0, .root_scroll = 0 } },
+    });
+    defer ctx.deinit();
+    frame_mod.frame = undefined;
+    frame_mod.frame.layout = frame_mod.Layout.init(1024, 768, null, 3);
+    frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.transition = .{};
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 1024;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.art_snap_valid = false;
+    frame_mod.frame.fast_mode = false;
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    try render(&ctx, &ctx.screen.rom_browse);
+    const accent = ui.argbFromU32(ctx.theme.accent);
+    try std.testing.expect(std.meta.eql(accent, logicalPixelAt(&surface, 1024, 900, 170)));
+    try std.testing.expect(std.meta.eql(ui.argbFromU32(ctx.theme.background), logicalPixelAt(&surface, 1024, 900, 240)));
+    try std.testing.expect(std.meta.eql(ui.argbFromU32(ctx.theme.background), logicalPixelAt(&surface, 1024, 1023, 170)));
+}
+
+fn logicalPixelAt(surface: *z2d.Surface, width: u32, x: u32, y: u32) z2d.pixel.ARGB {
+    const position = atlas.sourcePixelPosition(.software, width, @intCast(surface.image_surface_argb.height), @intCast(x), @intCast(y));
+    return surface.image_surface_argb.buf[@as(usize, @intCast(position.y)) * width + @as(usize, @intCast(position.x))];
 }
 
 test "rom browser horizontal coverflow renders center and neighbor cards without rows" {
@@ -372,6 +429,8 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     }
 
     frame_mod.frame = undefined;
+    frame_mod.frame.layout = frame_mod.Layout.init(752, 560, null, 2);
+    frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
@@ -458,6 +517,8 @@ test "rom browser horizontal coverflow leaves missing art blank with a stale sna
     var cache = art_mod.ArtCache.init(allocator);
     defer cache.deinit();
     frame_mod.frame = undefined;
+    frame_mod.frame.layout = frame_mod.Layout.init(752, 560, null, 2);
+    frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
@@ -564,6 +625,8 @@ test "rom browser horizontal coverflow moves cards and title without a position 
     };
     @memcpy(cache.entries[0].path[0..roms[0].file_path.len], roms[0].file_path);
     frame_mod.frame = undefined;
+    frame_mod.frame.layout = frame_mod.Layout.init(752, 560, null, 2);
+    frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.zctx = &zctx;
@@ -613,12 +676,6 @@ test "rom browser horizontal coverflow moves cards and title without a position 
     try std.testing.expectEqual(@as(usize, 0), position_band_pixels[1]);
 }
 
-
-
-
-
-
-
 /// Consumes ROM-browser payload, writes list and optional art through caller-owned launcher frame, and fills absent background pixels.
 pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     const f = &frame_mod.frame;
@@ -648,29 +705,29 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     }
 
     const list_x = f.transition.list_x;
-    const panel_width: f64 = @floatFromInt(device.config.screen_width);
+    const panel_width = f.metrics.clip_right - f.metrics.clip_left;
     if (state.selected < state.roms.len) {
         const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(state.selected);
-        const bar_y = frame_mod.selectionBarYAt(selection_position, state.scroll, f.line_height);
-        const bar_h: f64 = @as(f64, @floatFromInt(f.line_height));
-        try widgets.drawSelectedRow(f.zctx, frame_mod.BAR_MARGIN_X + list_x, bar_y, panel_width - frame_mod.BAR_MARGIN_X, bar_h, frame_mod.BAR_RADIUS, selectedRowFill(ctx.theme));
+        const bar_y = f.metrics.selectionBarYAt(selection_position, state.scroll);
+        const bar_h: f64 = @as(f64, @floatFromInt(f.metrics.row_pitch));
+        try widgets.drawSelectedRow(f.zctx, f.metrics.clip_left + f.metrics.bar_margin_x + list_x, bar_y, panel_width - 2.0 * f.metrics.bar_margin_x, bar_h, f.metrics.bar_radius, selectedRowFill(ctx.theme));
     }
 
     var visible: usize = 0;
-    while (visible < ctx.max_visible and state.scroll + visible < state.roms.len) : (visible += 1) {
+    while (visible < @min(ctx.max_visible, f.metrics.list_capacity) and state.scroll + visible < state.roms.len) : (visible += 1) {
         const idx = state.scroll + visible;
         const entry = state.roms[idx];
-        const y: u32 = @intCast(55 + visible * f.line_height);
+        const y: u32 = @intCast(f.metrics.rowTop(visible));
         const is_sel = idx == state.selected;
 
-        const atl = atlas.getAtlas(.regular, frame_mod.FONT_SIZE);
+        const atl = atlas.getAtlas(.regular, @as(f64, @floatFromInt(f.metrics.body_font)));
         const marquee_offset: f64 = if (is_sel) blk: {
             const tw = atlas.measureText(atl, entry.display_name);
-            break :blk marquee.computeMarqueeOffset(tw, panel_width - 2.0 * (frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS), ctx.marquee_start_ns, screen_mod.getMonotonicNs());
+            break :blk marquee.computeMarqueeOffsetScaled(tw, panel_width - 2.0 * (f.metrics.bar_margin_x + f.metrics.bar_radius), ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
         } else 0.0;
 
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        atlas.drawTextClipped(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg, @floatCast(list_x), @floatCast(panel_width + list_x));
+        atlas.drawTextClipped(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + list_x), @floatCast(f.metrics.clip_right + list_x));
     }
 }
 
@@ -708,5 +765,5 @@ pub fn renderRomBrowseBreadcrumb(ctx: *Ctx, payload: *RomBrowseState) !void {
     else
         std.fmt.bufPrint(&bread_buf, "{s}", .{device.config.device_display_name}) catch "MINI FLIP";
     const breadcrumb_pixels = if (f.art_plan != null) f.foreground_pixels orelse f.pixels else f.pixels;
-    atlas.drawText(atlas.getAtlas(.bold, 36.0), breadcrumb_pixels, f.screen_width, bread_text_gl, @floatCast(footer.MARGIN_R), @floatCast(4.0 + f.transition.header_y), ctx.theme.foreground);
+    atlas.drawText(atlas.getAtlas(.bold, @floatFromInt(f.metrics.breadcrumb_font)), breadcrumb_pixels, f.screen_width, bread_text_gl, @floatCast(f.metrics.clip_left + @as(f64, @floatFromInt(f.layout.px(6)))), @floatCast(@as(f64, @floatFromInt(f.layout.origin_y + f.layout.px(2))) + f.transition.header_y), ctx.theme.foreground);
 }
