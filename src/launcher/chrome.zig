@@ -40,7 +40,7 @@ pub fn drawTints(ctx: *Ctx, sfc: *z2d.Surface, layout: Layout) void {
             .r = @truncate(ctx.theme.background >> 16),
             .a = @truncate(ctx.theme.background >> 24),
         };
-        blur.applyTint(sfc.image_surface_argb.buf, layout.screen_width, layout.origin_y, layout.origin_y + headerBandHeight(layout) - 1, strip_band_tint, blur.TINT_OPACITY);
+        blur.applyTintRegion(sfc.image_surface_argb.buf, layout.screen_width, layout.origin_y, layout.origin_y + headerBandHeight(layout) - 1, layout.origin_x, layout.origin_x + layout.px(layout.viewport_width) - 1, strip_band_tint, blur.TINT_OPACITY);
     }
 
     const header_band_y_start = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
@@ -50,7 +50,7 @@ pub fn drawTints(ctx: *Ctx, sfc: *z2d.Surface, layout: Layout) void {
         .r = @truncate(ctx.theme.background >> 16),
         .a = @truncate(ctx.theme.background >> 24),
     };
-    blur.applyTint(sfc.image_surface_argb.buf, layout.screen_width, header_band_y_start, layout.screen_height - 1, header_band_tint, blur.TINT_OPACITY);
+    blur.applyTintRegion(sfc.image_surface_argb.buf, layout.screen_width, header_band_y_start, layout.origin_y + layout.px(layout.viewport_height) - 1, layout.origin_x, layout.origin_x + layout.px(layout.viewport_width) - 1, header_band_tint, blur.TINT_OPACITY);
 }
 
 /// Writes equivalent translucent tint bands into a transparent foreground layer.
@@ -68,11 +68,36 @@ pub fn drawTintOverlay(ctx: *Ctx, pixels: []u32, layout: Layout) void {
 
     if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {
         const header_end = @min(headerBandHeight(layout), height);
-        tintOverlayRange(pixels, @as(usize, width) * @as(usize, layout.origin_y), @as(usize, width) * @as(usize, layout.origin_y + header_end), tint);
+        tintOverlayRect(pixels, layout, layout.origin_y, layout.origin_y + header_end, tint);
     }
 
     const footer_start = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
-    tintOverlayRange(pixels, @as(usize, footer_start) * @as(usize, width), pixel_count, tint);
+    tintOverlayRect(pixels, layout, footer_start, layout.origin_y + layout.px(layout.viewport_height), tint);
+}
+
+fn tintOverlayRect(pixels: []u32, layout: Layout, top: u32, bottom: u32, tint: z2d.pixel.ARGB) void {
+    const x_start = @as(usize, layout.origin_x);
+    const x_end = @as(usize, layout.origin_x + layout.px(layout.viewport_width));
+    for (top..bottom) |y| {
+        const row = y * @as(usize, layout.screen_width);
+        tintOverlayRange(pixels, row + x_start, row + x_end, tint);
+    }
+}
+
+test "chrome tint stays within a centered nondivisible viewport" {
+    const layout = Layout.init(1025, 769, null, 3);
+    const pixels = try std.testing.allocator.alloc(u32, @as(usize, layout.screen_width) * layout.screen_height);
+    defer std.testing.allocator.free(pixels);
+    @memset(pixels, 0);
+    const tint = z2d.pixel.ARGB{ .b = 10, .g = 20, .r = 30, .a = blur.TINT_OPACITY };
+    tintOverlayRect(pixels, layout, layout.origin_y, layout.origin_y + headerBandHeight(layout), tint);
+    tintOverlayRect(pixels, layout, layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height), layout.origin_y + layout.px(layout.viewport_height), tint);
+    for (0..layout.screen_height) |y| {
+        try std.testing.expectEqual(@as(u32, 0), pixels[y * layout.screen_width]);
+        try std.testing.expectEqual(@as(u32, 0), pixels[y * layout.screen_width + layout.screen_width - 1]);
+    }
+    for (0..layout.screen_width) |x| try std.testing.expectEqual(@as(u32, 0), pixels[(layout.screen_height - 1) * layout.screen_width + x]);
+    try std.testing.expect(pixels[layout.origin_x] != 0);
 }
 
 fn tintOverlayRange(pixels: []u32, start: usize, end: usize, tint: z2d.pixel.ARGB) void {

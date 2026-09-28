@@ -268,6 +268,38 @@ test "footer geometry preserves Flip and scales Brick inside viewport" {
     try std.testing.expectEqual(@as(f64, 48), brick.circle_diameter);
 }
 
+const HintPlan = struct { count: usize, gap: f64, width: f64 };
+
+fn hintWidth(hints: []const ButtonHint, button_layout: input_map.ButtonLayout, atl: *const atlas.Atlas, scale: f64, gap: f64) f64 {
+    var width: f64 = 0;
+    for (hints, 0..) |hint, i| {
+        const desc_w: f64 = atlas.measureText(atl, hint.description);
+        const button_w = if (hint.shape == .circle)
+            CIRCLE_D * scale
+        else
+            @as(f64, atlas.measureText(atl, input_map.label(button_layout, hint.action))) + RR_PAD * scale;
+        width += button_w + (if (hint.shape == .circle) CIRCLE_GAP else RR_GAP) * scale + desc_w;
+        if (i != 0) width += gap;
+    }
+    return width;
+}
+
+fn planHints(hints: []const ButtonHint, button_layout: input_map.ButtonLayout, atl: *const atlas.Atlas, ui_layout: Layout) HintPlan {
+    const scale = @as(f64, @floatFromInt(ui_layout.scale)) / 2.0;
+    const available = @as(f64, @floatFromInt(ui_layout.px(ui_layout.viewport_width))) - 2.0 * MARGIN_R * scale;
+    var count = hints.len;
+    var gap = DESC_GAP * scale;
+    while (true) {
+        const width = hintWidth(hints[0..count], button_layout, atl, scale, gap);
+        if (width <= available or count == 1) return .{ .count = count, .gap = gap, .width = width };
+        if (gap > 0) {
+            gap = 0;
+        } else {
+            count -= 1;
+        }
+    }
+}
+
 /// Draws footer hints using the shared native-resolution viewport.
 pub fn drawFooterScaled(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: ScreenKind, theme: theme_mod.Theme, recents_exist: bool, layout: input_map.ButtonLayout, footer_y_offset: f64, ui_layout: Layout) !void {
     const metrics = .{ .footer_font = ui_layout.px(14), .footer_top = ui_layout.origin_y + ui_layout.px(ui_layout.viewport_height - Layout.footer_height) };
@@ -281,26 +313,11 @@ pub fn drawFooterScaled(ctx: *z2d.Context, pixels: []u32, screen_width: u32, scr
     const hints = getFooterHintsForLayout(screen, recents_exist, layout);
     const cy: f64 = footer_y + @as(f64, @floatFromInt(ui_layout.px(Layout.footer_height))) / 2.0;
 
-    var total_w: f64 = 0.0;
-    var i: usize = hints.len;
-    while (i > 0) {
-        i -= 1;
-        const hint = hints[i];
-        const label = input_map.label(layout, hint.action);
-        const desc_w = @as(f64, atlas.measureText(atl, hint.description));
-        const gap_after_hint: f64 = if (i == 0) 0.0 else DESC_GAP * scale;
-        if (hint.shape == .circle) {
-            total_w += (CIRCLE_D + CIRCLE_GAP) * scale + desc_w + gap_after_hint;
-        } else {
-            const label_w = @as(f64, atlas.measureText(atl, label));
-            const rr_w: f64 = label_w + RR_PAD * scale;
-            total_w += rr_w + RR_GAP * scale + desc_w + gap_after_hint;
-        }
-    }
+    const plan = planHints(hints, layout, atl, ui_layout);
+    var x: f64 = viewport_right - MARGIN_R * scale - plan.width;
 
-    var x: f64 = viewport_right - MARGIN_R * scale - total_w;
+    var i = plan.count;
 
-    i = hints.len;
     while (i > 0) {
         i -= 1;
         const hint = hints[i];
@@ -308,7 +325,7 @@ pub fn drawFooterScaled(ctx: *z2d.Context, pixels: []u32, screen_width: u32, scr
         const desc_w = @as(f64, atlas.measureText(atl, hint.description));
         const button_color = footerButtonColour(theme, hint.primary);
         const label_color = footerButtonTextColour(theme, hint.primary);
-        const gap_after_hint: f64 = if (i == 0) 0.0 else DESC_GAP * scale;
+        const gap_after_hint: f64 = if (i == 0) 0.0 else plan.gap;
 
         if (hint.shape == .circle) {
             try widgets.drawLauncherHintScaled(ctx, pixels, screen_width, x, cy, if (layout == .playstation) null else label, if (layout == .playstation) playStationGlyph(hint.action) else null, hint.description, .circle, 14.0, 0.0, button_color, label_color, button_color, ui_layout.scale);
@@ -322,6 +339,64 @@ pub fn drawFooterScaled(ctx: *z2d.Context, pixels: []u32, screen_width: u32, scr
             x += rr_w + RR_GAP * scale + desc_w + gap_after_hint;
         }
     }
+}
+
+test "Brick save-state footer pixels fit inside its viewport" {
+    const layout = Layout.init(1024, 768, null, 3);
+    const theme: theme_mod.Theme = .{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
+    const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, @as(usize, layout.screen_width) * layout.screen_height);
+    defer std.testing.allocator.free(pixels);
+    @memset(pixels, ui.argbFromU32(theme.background));
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = pixels, .width = @intCast(layout.screen_width), .height = @intCast(layout.screen_height) } };
+    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer ctx.deinit();
+    const pixel_words = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(pixels));
+    try drawFooterScaled(&ctx, pixel_words, layout.screen_width, .save_states, theme, false, .nintendo, 0, layout);
+    var min_x: u32 = layout.screen_width;
+    var max_x: u32 = 0;
+    var count: usize = 0;
+    for (pixels, 0..) |pixel, index| {
+        if (std.meta.eql(pixel, ui.argbFromU32(theme.background))) continue;
+        const x: u32 = @intCast(index % @as(usize, layout.screen_width));
+        min_x = @min(min_x, x);
+        max_x = @max(max_x, x);
+        count += 1;
+    }
+    try std.testing.expect(count > 500);
+    try std.testing.expect(min_x > layout.origin_x);
+    try std.testing.expect(max_x < layout.origin_x + layout.px(layout.viewport_width));
+}
+
+test "constrained 3x footer pixels fit inside its viewport" {
+    const layout = Layout{ .screen_width = 640, .screen_height = 720, .scale = 3, .viewport_width = 213, .viewport_height = 240, .origin_x = 0, .origin_y = 0 };
+    const hints = getFooterHintsForLayout(.save_states, false, .nintendo);
+    const atl = atlas.getAtlas(.regular, 42);
+    const plan = planHints(hints, .nintendo, atl, layout);
+    try std.testing.expectEqual(@as(usize, 3), plan.count);
+    try std.testing.expectEqual(@as(f64, 0), plan.gap);
+    try std.testing.expect(hints[0].primary);
+    const theme: theme_mod.Theme = .{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
+    const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, @as(usize, layout.screen_width) * layout.screen_height);
+    defer std.testing.allocator.free(pixels);
+    @memset(pixels, ui.argbFromU32(theme.background));
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = pixels, .width = @intCast(layout.screen_width), .height = @intCast(layout.screen_height) } };
+    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer ctx.deinit();
+    const pixel_words = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(pixels));
+    try drawFooterScaled(&ctx, pixel_words, layout.screen_width, .save_states, theme, false, .nintendo, 0, layout);
+    var min_x: u32 = layout.screen_width;
+    var max_x: u32 = 0;
+    var count: usize = 0;
+    for (pixels, 0..) |pixel, index| {
+        if (std.meta.eql(pixel, ui.argbFromU32(theme.background))) continue;
+        const x: u32 = @intCast(index % @as(usize, layout.screen_width));
+        min_x = @min(min_x, x);
+        max_x = @max(max_x, x);
+        count += 1;
+    }
+    try std.testing.expect(count > 500);
+    try std.testing.expect(min_x > layout.origin_x);
+    try std.testing.expect(max_x < layout.origin_x + layout.px(layout.viewport_width));
 }
 
 test "console list primary hint opens selected console" {
