@@ -4,6 +4,7 @@ const std = @import("std");
 const z2d = @import("z2d");
 const art_mod = @import("art");
 const art_frame_plan = @import("art_frame_plan");
+const row_cache = @import("row_cache");
 const art_placeholder = @import("art_placeholder");
 const device = @import("device");
 const screen_mod = @import("screen");
@@ -45,6 +46,19 @@ fn testArtSource(
         .stride_bytes = width * 4,
     };
     return source;
+}
+
+fn canAppendRowLayer(plan: *const art_frame_plan.Plan, source: *art_mod.ArtSource) bool {
+    return plan.valid and plan.len < art_frame_plan.MAX_LAYER_OPS and source.physicalAddress() != null;
+}
+
+fn appendRowLayer(plan: *art_frame_plan.Plan, source: *art_mod.ArtSource, y: u32, width: u32, height: u32) bool {
+    if (!canAppendRowLayer(plan, source)) return false;
+    return plan.append(.{
+        .source = source,
+        .logical_rect = .{ .x = 0, .y = @intCast(y), .width = width, .height = height },
+        .source_orientation = .card_local,
+    });
 }
 
 const HORIZONTAL_TITLE_Y: f32 = 450.0;
@@ -224,6 +238,114 @@ test "rom browser clips long list text to translated artwork panel" {
         try std.testing.expect(min_x >= @as(usize, @intFromFloat(@max(0.0, frame_mod.BAR_MARGIN_X + list_x))));
         try std.testing.expect(max_x <= @as(usize, @intFromFloat(452.0 + list_x)));
     }
+}
+
+test "rom list row cache produces the same text pixels and one row layer" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("Selected row"), .file_path = @constCast("/roms/selected.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Cached row"), .file_path = @constCast("/roms/cached.gb"), .system = undefined, .is_bundle = false },
+    };
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .list,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 0,
+            .scroll = 0,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+
+    var cache = try row_cache.RowCache.init(allocator, 1, 752, frame_mod.LIST_PITCH, false);
+    defer cache.deinit();
+    const source = cache.entries[0].source;
+    source.dirty.store(false, .release);
+    source.mma = .{ .padd = 0x1000, .vadd = source.pixels.ptr, .alloc_bytes = @intCast(source.byte_len) };
+    defer source.mma = null;
+    var plan = art_frame_plan.Plan{};
+    defer plan.release();
+
+    const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    @memset(pixels, 0);
+    var art_snapshot = art_mod.ArtCache.init(allocator);
+    defer art_snapshot.deinit();
+    frame_mod.frame = .{
+        .zctx = &zctx,
+        .sfc = &surface,
+        .pixels = pixels,
+        .screen_width = 752,
+        .line_height = frame_mod.LIST_PITCH,
+        .art_snap = &art_snapshot,
+        .art_snap_valid = false,
+        .fast_mode = false,
+        .art_settle_grace = false,
+        .art_identity = .{},
+        .art_snapshot_identity = .{},
+        .art_plan = &plan,
+        .row_cache = &cache,
+        .transition = .{},
+    };
+
+    atlas.setPixelTarget(.hardware);
+    defer atlas.setPixelTarget(.software);
+    try render(&ctx, &ctx.screen.rom_browse);
+
+    try std.testing.expectEqual(@as(u8, 1), plan.len);
+    try std.testing.expectEqual(art_frame_plan.Rect{ .x = 0, .y = 99, .width = 752, .height = 44 }, plan.ops[0].logical_rect);
+    try std.testing.expectEqual(art_frame_plan.LayerSourceOrientation.card_local, plan.ops[0].source_orientation);
+    try std.testing.expect(source.dirty.load(.acquire));
+
+    const source_bytes: []align(@alignOf(u32)) u8 = @alignCast(source.pixels);
+    const cached_pixels = std.mem.bytesAsSlice(u32, source_bytes);
+    const expected_pixels = try allocator.alloc(u32, 752 * frame_mod.LIST_PITCH);
+    defer allocator.free(expected_pixels);
+    @memset(expected_pixels, 0);
+    const render_inputs = row_cache.RenderInputs{
+        .foreground = ctx.theme.foreground,
+        .width = 752,
+        .height = frame_mod.LIST_PITCH,
+        .clip_left = 0,
+        .clip_right = 752,
+        .origin_x = @intFromFloat(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS),
+        .origin_y = @intFromFloat(frame_mod.FONT_ASCENT_OFFSET),
+        .selected = false,
+        .font_style = .regular,
+        .font_size = @intFromFloat(frame_mod.FONT_SIZE),
+    };
+    atlas.drawTextClipped(
+        atlas.getAtlas(.regular, frame_mod.FONT_SIZE),
+        expected_pixels,
+        752,
+        roms[1].display_name,
+        @floatFromInt(render_inputs.origin_x),
+        @floatFromInt(render_inputs.origin_y),
+        render_inputs.foreground,
+        @floatFromInt(render_inputs.clip_left),
+        @floatFromInt(render_inputs.clip_right),
+    );
+    try std.testing.expectEqualSlices(u32, expected_pixels, cached_pixels);
 }
 
 const RowBounds = struct {
@@ -1272,7 +1394,58 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         } else 0.0;
 
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        atlas.drawTextClipped(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg, @floatCast(list_x), @floatCast(panel_width + list_x));
+        var cached_row = false;
+        if (!is_sel and ctx.view_mode == .list and f.line_height == frame_mod.LIST_PITCH and f.transition.list_x == 0) {
+            if (f.row_cache) |cache| {
+                if (f.art_plan) |plan| {
+                    const clip_width: u32 = @intFromFloat(panel_width);
+                    const render_inputs: row_cache.RenderInputs = .{
+                        .foreground = fg,
+                        .width = f.screen_width,
+                        .height = f.line_height,
+                        .clip_left = 0,
+                        .clip_right = clip_width,
+                        .origin_x = @intFromFloat(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS),
+                        .origin_y = @intFromFloat(frame_mod.FONT_ASCENT_OFFSET),
+                        .selected = false,
+                        .font_style = .regular,
+                        .font_size = @intFromFloat(frame_mod.FONT_SIZE),
+                    };
+                    if (row_cache.Key.make(entry.display_name, render_inputs)) |key| {
+                        switch (cache.lookup(key)) {
+                            .hit => |source| {
+                                cached_row = appendRowLayer(plan, source, y, f.screen_width, f.line_height);
+                            },
+                            .render => |cache_entry| {
+                                const source = cache_entry.source;
+                                if (canAppendRowLayer(plan, source)) {
+                                    const source_bytes: []align(@alignOf(u32)) u8 = @alignCast(source.pixels);
+                                    const source_pixels = std.mem.bytesAsSlice(u32, source_bytes);
+                                    @memset(source_pixels, 0);
+                                    atlas.drawTextClipped(
+                                        atl,
+                                        source_pixels,
+                                        source.width,
+                                        entry.display_name,
+                                        @floatFromInt(render_inputs.origin_x),
+                                        @floatFromInt(render_inputs.origin_y),
+                                        fg,
+                                        @floatFromInt(render_inputs.clip_left),
+                                        @floatFromInt(render_inputs.clip_right),
+                                    );
+                                    cache.commit(cache_entry, key);
+                                    cached_row = appendRowLayer(plan, source, y, f.screen_width, f.line_height);
+                                }
+                            },
+                            .unavailable => {},
+                        }
+                    }
+                }
+            }
+        }
+        if (!cached_row) {
+            atlas.drawTextClipped(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + frame_mod.FONT_ASCENT_OFFSET), fg, @floatCast(list_x), @floatCast(panel_width + list_x));
+        }
     }
 
     if (ctx.view_mode == .vertical_art) {

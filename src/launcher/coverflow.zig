@@ -86,7 +86,7 @@ const HorizontalPlacement = struct {
     scale: f32,
 };
 
-const CardSourceOrientation = art_frame_plan.SourceOrientation;
+const CardSourceOrientation = art_frame_plan.LayerSourceOrientation;
 
 const HorizontalCard = struct {
     rom_index: usize,

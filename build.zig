@@ -128,6 +128,14 @@ pub fn build(b: *std.Build) void {
     art_mod.addIncludePath(b.path("src/launcher"));
     exe.root_module.addImport("art", art_mod);
 
+    const row_cache_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/row_cache.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "art", .module = art_mod }},
+    });
+    exe.root_module.addImport("row_cache", row_cache_mod);
+
     const art_frame_plan_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/art_frame_plan.zig"),
         .target = target,
@@ -174,6 +182,17 @@ pub fn build(b: *std.Build) void {
     const z2d_dep = b.dependency("z2d", .{ .target = target, .optimize = optimize });
     const z2d_mod = z2d_dep.module("z2d");
     exe.root_module.addImport("z2d", z2d_mod);
+
+    const background_cache_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/background_cache.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "art", .module = art_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+        },
+    });
+    exe.root_module.addImport("background_cache", background_cache_mod);
 
     const dev_screenshot_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/dev_screenshot.zig"),
@@ -242,6 +261,18 @@ pub fn build(b: *std.Build) void {
         },
     });
     exe.root_module.addImport("osd", osd_mod);
+
+    const osd_layer_cache_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/osd_layer_cache.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "art", .module = art_mod },
+            .{ .name = "osd", .module = osd_mod },
+            .{ .name = "z2d", .module = z2d_mod },
+        },
+    });
+    exe.root_module.addImport("osd_layer_cache", osd_layer_cache_mod);
 
     const idle_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/idle.zig"),
@@ -1445,6 +1476,49 @@ pub fn build(b: *std.Build) void {
     });
     host_art_mod.addIncludePath(b.path("src/launcher"));
 
+    const host_row_cache_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/row_cache.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "art", .module = host_art_mod }},
+    });
+    const row_cache_tests = b.addTest(.{ .root_module = host_row_cache_mod });
+    const run_row_cache_tests = b.addRunArtifact(row_cache_tests);
+    const row_cache_tests_step = b.step("row-cache-tests", "Run launcher ROM row cache host tests");
+    row_cache_tests_step.dependOn(&run_row_cache_tests.step);
+    test_step.dependOn(&run_row_cache_tests.step);
+
+    const host_background_cache_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/background_cache.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "art", .module = host_art_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+        },
+    });
+    const background_cache_tests = b.addTest(.{ .root_module = host_background_cache_mod });
+    const run_background_cache_tests = b.addRunArtifact(background_cache_tests);
+    const background_cache_tests_step = b.step("background-cache-tests", "Run launcher background cache host tests");
+    background_cache_tests_step.dependOn(&run_background_cache_tests.step);
+    test_step.dependOn(&run_background_cache_tests.step);
+
+    const host_osd_layer_cache_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/osd_layer_cache.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "art", .module = host_art_mod },
+            .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+        },
+    });
+    const osd_layer_cache_tests = b.addTest(.{ .root_module = host_osd_layer_cache_mod });
+    const run_osd_layer_cache_tests = b.addRunArtifact(osd_layer_cache_tests);
+    const osd_layer_cache_tests_step = b.step("osd-layer-cache-tests", "Run launcher OSD layer cache host tests");
+    osd_layer_cache_tests_step.dependOn(&run_osd_layer_cache_tests.step);
+    test_step.dependOn(&run_osd_layer_cache_tests.step);
+
     const host_art_frame_plan_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/art_frame_plan.zig"),
         .target = b.graph.host,
@@ -1870,6 +1944,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "ui", .module = host_ui_mod },
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
+            .{ .name = "row_cache", .module = host_row_cache_mod },
             .{ .name = "art_worker", .module = host_art_worker_mod },
             .{ .name = "launcher_transition", .module = host_launcher_transition_mod },
         },
@@ -2078,6 +2153,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "coverflow", .module = host_coverflow_mod },
             .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
+            .{ .name = "row_cache", .module = host_row_cache_mod },
             .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
             .{ .name = "marquee", .module = host_marquee_mod },
             .{ .name = "footer", .module = host_footer_mod },
@@ -2158,6 +2234,8 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "boot", .module = host_boot_mod },
                 .{ .name = "daemon", .module = host_daemon_mod },
                 .{ .name = "mi_gfx_presenter", .module = host_mi_gfx_presenter_mod },
+                .{ .name = "osd_layer_cache", .module = host_osd_layer_cache_mod },
+                .{ .name = "background_cache", .module = host_background_cache_mod },
                 .{ .name = "tmpfs", .module = host_tmpfs_mod },
                 .{ .name = "vol_brt", .module = host_vol_brt_mod },
                 .{ .name = "backend", .module = test_backend_mod },
@@ -2175,6 +2253,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "device", .module = test_dev_mod },
         .{ .name = "art", .module = host_art_mod },
         .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
+        .{ .name = "row_cache", .module = host_row_cache_mod },
         .{ .name = "art_placeholder", .module = host_art_placeholder_mod },
         .{ .name = "z2d", .module = host_z2d_mod },
         .{ .name = "screen", .module = host_screen_mod },
@@ -2363,6 +2442,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "ui", .module = ui_mod },
             .{ .name = "art", .module = art_mod },
             .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
+            .{ .name = "row_cache", .module = row_cache_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "launcher_transition", .module = launcher_transition_mod },
         },
@@ -2661,6 +2741,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "coverflow", .module = coverflow_mod },
             .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
+            .{ .name = "row_cache", .module = row_cache_mod },
             .{ .name = "art_placeholder", .module = art_placeholder_mod },
             .{ .name = "marquee", .module = marquee_mod },
             .{ .name = "footer", .module = footer_mod },
@@ -2727,6 +2808,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "boot", .module = boot_mod },
             .{ .name = "daemon", .module = daemon_mod },
             .{ .name = "mi_gfx_presenter", .module = mi_gfx_presenter_mod },
+            .{ .name = "osd_layer_cache", .module = osd_layer_cache_mod },
+            .{ .name = "background_cache", .module = background_cache_mod },
             .{ .name = "tmpfs", .module = tmpfs_mod },
             .{ .name = "vol_brt", .module = vol_brt_mod },
             .{ .name = "log", .module = log_mod },

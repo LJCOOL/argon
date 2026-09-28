@@ -22,6 +22,8 @@ const input_runtime = @import("input_runtime");
 const launch_runtime = @import("launch_runtime");
 const art_schedule = @import("art_schedule");
 const art_frame_plan = @import("art_frame_plan");
+const osd_layer_cache = @import("osd_layer_cache");
+const background_cache = @import("background_cache");
 const art_worker_mod = @import("art_worker");
 const boot = @import("boot");
 const daemon = @import("daemon");
@@ -169,6 +171,12 @@ pub const Dependencies = struct {
     perf_log_enabled: bool,
     /// Owns the optional launcher MI GFX presentation path.
     presenter: ?*mi_gfx_presenter.Presenter = null,
+    /// Owns reusable text-row source surfaces for the flat ROM list.
+    row_cache: ?*render_frame.RowCache = null,
+    /// Owns optional cached OSD strip sources for layered MI GFX frames.
+    osd_layer_cache: ?*osd_layer_cache.OsdLayerCache = null,
+    /// Owns an optional full-screen background source for horizontal coverflow.
+    background_cache: ?*background_cache.BackgroundCache = null,
 };
 
 /// Coordinates rendering, framebuffer presentation, launch boundaries, and input scheduling.
@@ -293,8 +301,11 @@ pub const FrameLoop = struct {
             const transition_offsets = self.launch.transitionState().offsets(now_ns, render_mod.transitionLayout(ctx));
             const transition_frame_complete = self.launch.transitionState().isComplete(now_ns);
             var returning_frame_complete = false;
-            const art_layer_candidate = target.lease != null and !dev_screenshot.pending() and switch (ctx.screen) {
-                .rom_browse => ctx.view_mode == .vertical_art or ctx.view_mode == .horizontal_coverflow,
+            const layered_candidate = target.lease != null and !dev_screenshot.pending() and switch (ctx.screen) {
+                .rom_browse => |state| switch (ctx.view_mode) {
+                    .list => self.deps.row_cache != null and state.roms.len > 1 and transition_offsets.list_x == 0,
+                    .vertical_art, .horizontal_coverflow => true,
+                },
                 else => false,
             };
 
@@ -313,7 +324,7 @@ pub const FrameLoop = struct {
             var foreground_zctx: z2d.Context = undefined;
             var foreground_zctx_initialized = false;
             defer if (foreground_zctx_initialized) foreground_zctx.deinit();
-            if (art_layer_candidate) {
+            if (layered_candidate) {
                 if (target.lease) |lease| {
                     foreground_surface = lease.foreground_surface;
                     foreground_pixels = lease.foreground_pixels;
@@ -354,16 +365,6 @@ pub const FrameLoop = struct {
                 .r = @truncate(ctx.theme.background >> 16),
                 .a = @truncate(ctx.theme.background >> 24),
             };
-            if (ctx.bg_pixels) |px| {
-                copyBackgroundForTarget(
-                    target.surface.image_surface_argb.buf,
-                    px,
-                    shouldApplySoftwareRotation(target.lease != null),
-                );
-            } else {
-                @memset(target.surface.image_surface_argb.buf, @bitCast(bg_argb));
-            }
-
             render_mod.frame.* = .{
                 .zctx = &zctx,
                 .sfc = target.surface,
@@ -376,13 +377,17 @@ pub const FrameLoop = struct {
                 .art_settle_grace = frame_data.art_settle_grace,
                 .art_identity = frame_data.art_identity,
                 .art_snapshot_identity = frame_data.art_snapshot_identity,
+                .row_cache = self.deps.row_cache,
                 .foreground_pixels = foreground_pixels,
                 .transition = transition_offsets,
             };
 
-            if (art_layer_candidate) switch (ctx.screen) {
+            if (layered_candidate) switch (ctx.screen) {
                 .rom_browse => |*st| {
-                    if (render_mod.buildRomBrowseArtPlan(ctx, st, &layered_plan)) {
+                    if (ctx.view_mode == .list) {
+                        layered_frame = true;
+                        render_mod.frame.art_plan = &layered_plan;
+                    } else if (render_mod.buildRomBrowseArtPlan(ctx, st, &layered_plan)) {
                         layered_frame = true;
                         render_mod.frame.art_plan = &layered_plan;
                     } else {
@@ -391,6 +396,31 @@ pub const FrameLoop = struct {
                 },
                 else => {},
             };
+
+            var cached_background = false;
+            if (layered_frame and ctx.view_mode == .horizontal_coverflow and target.lease != null) {
+                switch (ctx.screen) {
+                    .rom_browse => {
+                        if (self.deps.background_cache) |cache| {
+                            if (cache.getSource(ctx.background_revision, ctx.theme.background, ctx.bg_pixels)) |source| {
+                                cached_background = layered_plan.setBackground(source);
+                            }
+                        }
+                    },
+                    else => {},
+                }
+            }
+            if (!cached_background) {
+                if (ctx.bg_pixels) |px| {
+                    copyBackgroundForTarget(
+                        target.surface.image_surface_argb.buf,
+                        px,
+                        shouldApplySoftwareRotation(target.lease != null),
+                    );
+                } else {
+                    @memset(target.surface.image_surface_argb.buf, @bitCast(bg_argb));
+                }
+            }
 
             switch (ctx.screen) {
                 .console_list => |*st| try render_mod.renderConsoleList(ctx, st),
@@ -426,7 +456,35 @@ pub const FrameLoop = struct {
             self.updateStatus(ctx);
             const headphone_plugged = runner.headphoneState() orelse false;
             try chrome.drawBattery(chrome_zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y);
-            chrome.drawOsd(ctx, chrome_surface);
+            if (chrome.prepareOsdStrip(ctx)) |strip| {
+                var osd_layered = false;
+                if (layered_frame and self.deps.osd_layer_cache != null and layered_plan.valid and
+                    layered_plan.len < art_frame_plan.MAX_LAYER_OPS)
+                {
+                    const cache = self.deps.osd_layer_cache.?;
+                    const source = cache.getSource(.{
+                        .card_type = strip.card_type,
+                        .level = strip.level,
+                        .background = ctx.theme.background,
+                        .foreground = ctx.theme.foreground,
+                        .accent = ctx.theme.accent,
+                    }, strip.pixels);
+                    if (source) |osd_source| {
+                        osd_layered = layered_plan.append(.{
+                            .source = osd_source,
+                            .logical_rect = .{
+                                .x = 0,
+                                .y = @intCast(strip.y),
+                                .width = osd.STRIP_W,
+                                .height = osd.STRIP_H,
+                            },
+                            .source_orientation = .card_local,
+                            .phase = .after_foreground,
+                        });
+                    }
+                }
+                if (!osd_layered) chrome.compositeOsdStrip(chrome_surface, strip);
+            }
 
             if (!layered_frame and dev_screenshot.claim()) {
                 const capture_succeeded = blk: {
@@ -853,7 +911,7 @@ test "headphone synchronization covers frame, runner entry, and launcher return 
 
 test "launcher development screenshots capture after OSD and before present" {
     const source = @embedFile("frame_loop.zig");
-    const osd_pos = std.mem.indexOf(u8, source, "chrome.drawOsd(ctx, chrome_surface)") orelse return error.TestUnexpectedResult;
+    const osd_pos = std.mem.indexOf(u8, source, "chrome.prepareOsdStrip(ctx)") orelse return error.TestUnexpectedResult;
     const capture_pos = std.mem.indexOf(u8, source, "dev_screenshot.capture") orelse return error.TestUnexpectedResult;
     const present_pos = std.mem.indexOf(u8, source, "self.present(target") orelse return error.TestUnexpectedResult;
 
