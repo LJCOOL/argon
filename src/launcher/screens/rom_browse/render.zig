@@ -312,6 +312,7 @@ test "rom list selection bar renders at its interpolated position" {
     try render(&ctx, &ctx.screen.rom_browse);
 
     try std.testing.expect(std.meta.eql(ui.argbFromU32(ctx.theme.accent), logicalPixel(&surface, 700, 100)));
+    try std.testing.expect(std.meta.eql(ui.argbFromU32(ctx.theme.accent), logicalPixel(&surface, 750, 100)));
     try std.testing.expect(std.meta.eql(ui.argbFromU32(ctx.theme.background), logicalPixel(&surface, 700, 145)));
 }
 
@@ -710,7 +711,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(state.selected);
         const bar_y = f.metrics.selectionBarYAt(selection_position, state.scroll);
         const bar_h: f64 = @as(f64, @floatFromInt(f.metrics.row_pitch));
-        try widgets.drawSelectedRow(f.zctx, f.metrics.clip_left + f.metrics.bar_margin_x + list_x, bar_y, panel_width - 2.0 * f.metrics.bar_margin_x, bar_h, f.metrics.bar_radius, selectedRowFill(ctx.theme));
+        try widgets.drawSelectedRow(f.zctx, f.metrics.clip_left + f.metrics.bar_margin_x + list_x, bar_y, panel_width - f.metrics.bar_margin_x, bar_h, f.metrics.bar_radius, selectedRowFill(ctx.theme));
     }
 
     var visible: usize = 0;
