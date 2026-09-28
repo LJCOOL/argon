@@ -1826,11 +1826,13 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_scheduler_tests.step);
     const run_scheduler_tests_tls = b.step("run-scheduler_tests", "Run launcher scheduler host tests");
     run_scheduler_tests_tls.dependOn(&run_scheduler_tests.step);
+    const host_chrome_layout_mod = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = b.graph.host, .optimize = optimize });
     const host_footer_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/footer.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
+            .{ .name = "ui_layout", .module = host_chrome_layout_mod },
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "theme", .module = host_theme_mod },
@@ -1858,7 +1860,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
             .{ .name = "art_worker", .module = host_art_worker_mod },
             .{ .name = "launcher_transition", .module = host_launcher_transition_mod },
-            .{ .name = "ui_layout", .module = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = b.graph.host, .optimize = optimize }) },
+            .{ .name = "ui_layout", .module = host_chrome_layout_mod },
         },
     });
     const render_frame_tests = b.addTest(.{ .root_module = host_render_frame_mod });
@@ -2079,6 +2081,7 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
+            .{ .name = "ui_layout", .module = host_chrome_layout_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "ui", .module = host_ui_mod },
             .{ .name = "device", .module = test_dev_mod },
@@ -2338,6 +2341,7 @@ pub fn build(b: *std.Build) void {
     art_worker_mod.addIncludePath(b.path("src/launcher"));
     exe.root_module.addImport("art_worker", art_worker_mod);
 
+    const device_chrome_layout_mod = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = target, .optimize = optimize });
     const render_frame_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/render_frame.zig"),
         .target = target,
@@ -2349,7 +2353,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "launcher_transition", .module = launcher_transition_mod },
-            .{ .name = "ui_layout", .module = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "ui_layout", .module = device_chrome_layout_mod },
         },
     });
     exe.root_module.addImport("render_frame", render_frame_mod);
@@ -2611,6 +2615,7 @@ pub fn build(b: *std.Build) void {
     const footer_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/footer.zig"),
         .imports = &.{
+            .{ .name = "ui_layout", .module = device_chrome_layout_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "device", .module = device_mod },
             .{ .name = "theme", .module = theme_mod },
@@ -2664,6 +2669,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .imports = &.{
+            .{ .name = "ui_layout", .module = device_chrome_layout_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "ui", .module = ui_mod },
             .{ .name = "device", .module = device_mod },

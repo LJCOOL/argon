@@ -3,6 +3,7 @@
 const std = @import("std");
 const z2d = @import("z2d");
 const device = @import("device");
+const Layout = @import("ui_layout");
 const theme_mod = @import("theme");
 const atlas = @import("atlas");
 const widgets = @import("widgets");
@@ -235,14 +236,50 @@ pub fn getFooterHintsForLayout(screen: ScreenKind, recents_exist: bool, layout: 
 
 /// Draws themed controls in framebuffer coordinates.
 pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: ScreenKind, theme: theme_mod.Theme, recents_exist: bool, layout: input_map.ButtonLayout, footer_y_offset: f64) !void {
-    const atl = atlas.getAtlas(.regular, FONT_SIZE);
+    return drawFooterScaled(ctx, pixels, screen_width, screen, theme, recents_exist, layout, footer_y_offset, Layout.init(device.config.screen_width, device.config.screen_height, null, device.config.default_ui_scale));
+}
+
+const FooterGeometry = struct { top: u32, center_y: f64, right: f64, font_size: u32, circle_diameter: f64 };
+
+fn footerGeometry(layout: Layout) FooterGeometry {
+    const scale = @as(f64, @floatFromInt(layout.scale)) / 2.0;
+    const top = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
+    return .{
+        .top = top,
+        .center_y = @as(f64, @floatFromInt(top)) + @as(f64, @floatFromInt(layout.px(Layout.footer_height))) / 2.0,
+        .right = @as(f64, @floatFromInt(layout.origin_x + layout.px(layout.viewport_width))) - MARGIN_R * scale,
+        .font_size = layout.px(14),
+        .circle_diameter = CIRCLE_D * scale,
+    };
+}
+
+test "footer geometry preserves Flip and scales Brick inside viewport" {
+    const flip = footerGeometry(Layout.init(752, 560, null, 2));
+    try std.testing.expectEqual(@as(u32, 504), flip.top);
+    try std.testing.expectEqual(@as(f64, 532), flip.center_y);
+    try std.testing.expectEqual(@as(f64, 740), flip.right);
+    try std.testing.expectEqual(@as(u32, 28), flip.font_size);
+    try std.testing.expectEqual(@as(f64, 32), flip.circle_diameter);
+    const brick = footerGeometry(Layout.init(1024, 768, null, 3));
+    try std.testing.expectEqual(@as(u32, 684), brick.top);
+    try std.testing.expectEqual(@as(f64, 726), brick.center_y);
+    try std.testing.expectEqual(@as(f64, 1005), brick.right);
+    try std.testing.expectEqual(@as(u32, 42), brick.font_size);
+    try std.testing.expectEqual(@as(f64, 48), brick.circle_diameter);
+}
+
+/// Draws footer hints using the shared native-resolution viewport.
+pub fn drawFooterScaled(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: ScreenKind, theme: theme_mod.Theme, recents_exist: bool, layout: input_map.ButtonLayout, footer_y_offset: f64, ui_layout: Layout) !void {
+    const metrics = .{ .footer_font = ui_layout.px(14), .footer_top = ui_layout.origin_y + ui_layout.px(ui_layout.viewport_height - Layout.footer_height) };
+    const scale = @as(f64, @floatFromInt(ui_layout.scale)) / 2.0;
+    const atl = atlas.getAtlas(.regular, @floatFromInt(metrics.footer_font));
 
     // Convert framebuffer dimensions into footer coordinates.
-    const footer_y: f64 = @as(f64, @floatFromInt(device.config.screen_height - FOOTER_HEIGHT)) + footer_y_offset;
-    const screen_width_f: f64 = @as(f64, @floatFromInt(device.config.screen_width));
+    const footer_y: f64 = @as(f64, @floatFromInt(metrics.footer_top)) + footer_y_offset;
+    const viewport_right: f64 = @floatFromInt(ui_layout.origin_x + ui_layout.px(ui_layout.viewport_width));
 
     const hints = getFooterHintsForLayout(screen, recents_exist, layout);
-    const cy: f64 = footer_y + @as(f64, @floatFromInt(FOOTER_HEIGHT)) / 2.0;
+    const cy: f64 = footer_y + @as(f64, @floatFromInt(ui_layout.px(Layout.footer_height))) / 2.0;
 
     var total_w: f64 = 0.0;
     var i: usize = hints.len;
@@ -251,17 +288,17 @@ pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: S
         const hint = hints[i];
         const label = input_map.label(layout, hint.action);
         const desc_w = @as(f64, atlas.measureText(atl, hint.description));
-        const gap_after_hint: f64 = if (i == 0) 0.0 else DESC_GAP;
+        const gap_after_hint: f64 = if (i == 0) 0.0 else DESC_GAP * scale;
         if (hint.shape == .circle) {
-            total_w += CIRCLE_D + CIRCLE_GAP + desc_w + gap_after_hint;
+            total_w += (CIRCLE_D + CIRCLE_GAP) * scale + desc_w + gap_after_hint;
         } else {
             const label_w = @as(f64, atlas.measureText(atl, label));
-            const rr_w: f64 = label_w + RR_PAD;
-            total_w += rr_w + RR_GAP + desc_w + gap_after_hint;
+            const rr_w: f64 = label_w + RR_PAD * scale;
+            total_w += rr_w + RR_GAP * scale + desc_w + gap_after_hint;
         }
     }
 
-    var x: f64 = screen_width_f - MARGIN_R - total_w;
+    var x: f64 = viewport_right - MARGIN_R * scale - total_w;
 
     i = hints.len;
     while (i > 0) {
@@ -271,22 +308,18 @@ pub fn drawFooter(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: S
         const desc_w = @as(f64, atlas.measureText(atl, hint.description));
         const button_color = footerButtonColour(theme, hint.primary);
         const label_color = footerButtonTextColour(theme, hint.primary);
-        const gap_after_hint: f64 = if (i == 0) 0.0 else DESC_GAP;
+        const gap_after_hint: f64 = if (i == 0) 0.0 else DESC_GAP * scale;
 
         if (hint.shape == .circle) {
-            if (layout == .playstation) {
-                try widgets.drawPlayStationControllerHint(ctx, pixels, screen_width, x, cy, playStationGlyph(hint.action), hint.description, .circle, .filled, .launcher, 14.0, 0.0, button_color, label_color, button_color);
-            } else {
-                try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, label, hint.description, .circle, .filled, .launcher, 14.0, 0.0, button_color, label_color);
-            }
+            try widgets.drawLauncherHintScaled(ctx, pixels, screen_width, x, cy, if (layout == .playstation) null else label, if (layout == .playstation) playStationGlyph(hint.action) else null, hint.description, .circle, 14.0, 0.0, button_color, label_color, button_color, ui_layout.scale);
 
-            x += CIRCLE_D + CIRCLE_GAP + desc_w + gap_after_hint;
+            x += (CIRCLE_D + CIRCLE_GAP) * scale + desc_w + gap_after_hint;
         } else {
             const label_w = @as(f64, atlas.measureText(atl, label));
-            const rr_w: f64 = label_w + RR_PAD;
-            try widgets.drawControllerHint(ctx, pixels, screen_width, x, cy, label, hint.description, .rounded_rect, .filled, .launcher, RR_PAD, 4.0, button_color, label_color);
+            const rr_w: f64 = label_w + RR_PAD * scale;
+            try widgets.drawLauncherHintScaled(ctx, pixels, screen_width, x, cy, label, null, hint.description, .rounded_rect, RR_PAD, 4.0, button_color, label_color, button_color, ui_layout.scale);
 
-            x += rr_w + RR_GAP + desc_w + gap_after_hint;
+            x += rr_w + RR_GAP * scale + desc_w + gap_after_hint;
         }
     }
 }

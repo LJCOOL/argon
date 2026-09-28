@@ -50,57 +50,57 @@ fn drawText(
     }
 }
 
-fn drawCircle(ctx: *z2d.Context, cx: f64, cy: f64, variant: ButtonVariant, color: z2d.pixel.ARGB) !void {
+fn drawCircle(ctx: *z2d.Context, cx: f64, cy: f64, scale: f64, variant: ButtonVariant, color: z2d.pixel.ARGB) !void {
     ctx.resetPath();
-    try ctx.arc(cx, cy, CIRCLE_R, 0.0, 2.0 * std.math.pi);
+    try ctx.arc(cx, cy, CIRCLE_R * scale, 0.0, 2.0 * std.math.pi);
     try ctx.closePath();
     ctx.setSourceToPixel(.{ .argb = color });
     switch (variant) {
         .filled => try ctx.fill(),
         .outlined => {
-            ctx.setLineWidth(LINE_W);
+            ctx.setLineWidth(LINE_W * scale);
             try ctx.stroke();
         },
     }
 }
 
-fn drawRoundedButton(ctx: *z2d.Context, x: f64, y: f64, width: f64, variant: ButtonVariant, color: z2d.pixel.ARGB) !void {
-    try ui.roundedRect(ctx, x, y, width, RR_H, RR_R, color, switch (variant) {
+fn drawRoundedButton(ctx: *z2d.Context, x: f64, y: f64, width: f64, scale: f64, variant: ButtonVariant, color: z2d.pixel.ARGB) !void {
+    try ui.roundedRect(ctx, x, y, width, RR_H * scale, RR_R * scale, color, switch (variant) {
         .filled => .fill,
         .outlined => .stroke,
-    }, LINE_W);
+    }, LINE_W * scale);
 }
 
-fn drawPlayStationGlyph(ctx: *z2d.Context, cx: f64, cy: f64, glyph: PlayStationGlyph, color: u32) !void {
+fn drawPlayStationGlyph(ctx: *z2d.Context, cx: f64, cy: f64, scale: f64, glyph: PlayStationGlyph, color: u32) !void {
     const argb = ui.argbFromU32(color);
     ctx.setSourceToPixel(.{ .argb = argb });
-    ctx.setLineWidth(3.0);
+    ctx.setLineWidth(3.0 * scale);
     ctx.resetPath();
     switch (glyph) {
         .cross => {
-            try ctx.moveTo(cx - 7.0, cy - 7.0);
-            try ctx.lineTo(cx + 7.0, cy + 7.0);
-            try ctx.moveTo(cx + 7.0, cy - 7.0);
-            try ctx.lineTo(cx - 7.0, cy + 7.0);
+            try ctx.moveTo(cx - 7.0 * scale, cy - 7.0 * scale);
+            try ctx.lineTo(cx + 7.0 * scale, cy + 7.0 * scale);
+            try ctx.moveTo(cx + 7.0 * scale, cy - 7.0 * scale);
+            try ctx.lineTo(cx - 7.0 * scale, cy + 7.0 * scale);
             try ctx.stroke();
         },
         .circle => {
-            try ctx.arc(cx, cy, 8.0, 0.0, 2.0 * std.math.pi);
+            try ctx.arc(cx, cy, 8.0 * scale, 0.0, 2.0 * std.math.pi);
             try ctx.closePath();
             try ctx.stroke();
         },
         .triangle => {
-            try ctx.moveTo(cx, cy - 8.0);
-            try ctx.lineTo(cx + 8.0, cy + 7.0);
-            try ctx.lineTo(cx - 8.0, cy + 7.0);
+            try ctx.moveTo(cx, cy - 8.0 * scale);
+            try ctx.lineTo(cx + 8.0 * scale, cy + 7.0 * scale);
+            try ctx.lineTo(cx - 8.0 * scale, cy + 7.0 * scale);
             try ctx.closePath();
             try ctx.stroke();
         },
         .square => {
-            try ctx.moveTo(cx - 7.0, cy - 7.0);
-            try ctx.lineTo(cx + 7.0, cy - 7.0);
-            try ctx.lineTo(cx + 7.0, cy + 7.0);
-            try ctx.lineTo(cx - 7.0, cy + 7.0);
+            try ctx.moveTo(cx - 7.0 * scale, cy - 7.0 * scale);
+            try ctx.lineTo(cx + 7.0 * scale, cy - 7.0 * scale);
+            try ctx.lineTo(cx + 7.0 * scale, cy + 7.0 * scale);
+            try ctx.lineTo(cx - 7.0 * scale, cy + 7.0 * scale);
             try ctx.closePath();
             try ctx.stroke();
         },
@@ -124,34 +124,36 @@ fn drawControllerHintImpl(
     foreground: u32,
     background: u32,
     description_foreground: u32,
+    ui_scale: u8,
 ) !void {
-    const atl = atlas.getAtlas(.regular, 28.0);
+    const scale = @as(f64, @floatFromInt(ui_scale)) / 2.0;
+    const atl = atlas.getAtlas(.regular, 14.0 * @as(f64, @floatFromInt(ui_scale)));
     const fg = ui.argbFromU32(foreground);
     const label_width = if (label) |value| @as(f64, atlas.measureText(atl, value)) else 0.0;
     const button_width = switch (shape) {
-        .circle => CIRCLE_D,
-        .rounded_rect => label_width + rounded_padding,
+        .circle => CIRCLE_D * scale,
+        .rounded_rect => label_width + rounded_padding * scale,
     };
     const button_y = cy - switch (shape) {
-        .circle => CIRCLE_R,
-        .rounded_rect => RR_H / 2.0,
+        .circle => CIRCLE_R * scale,
+        .rounded_rect => RR_H * scale / 2.0,
     };
-    const button_cx = x + CIRCLE_R + CIRCLE_ADJ;
+    const button_cx = x + (CIRCLE_R + CIRCLE_ADJ) * scale;
     const label_x = switch (shape) {
         .circle => button_cx - label_width / 2.0,
-        .rounded_rect => x + rounded_label_inset,
+        .rounded_rect => x + rounded_label_inset * scale,
     };
-    const label_y = cy + TEXT_Y;
-    const description_x = x + button_width + CIRCLE_GAP + if (shape == .circle) CIRCLE_ADJ else 0.0;
+    const label_y = cy + TEXT_Y * scale;
+    const description_x = x + button_width + CIRCLE_GAP * scale + if (shape == .circle) CIRCLE_ADJ * scale else 0.0;
 
     switch (shape) {
-        .circle => try drawCircle(ctx, button_cx, cy, variant, fg),
-        .rounded_rect => try drawRoundedButton(ctx, x, button_y, button_width, variant, fg),
+        .circle => try drawCircle(ctx, button_cx, cy, scale, variant, fg),
+        .rounded_rect => try drawRoundedButton(ctx, x, button_y, button_width, scale, variant, fg),
     }
 
     const label_color = if (variant == .filled) background else foreground;
     if (glyph) |value| {
-        try drawPlayStationGlyph(ctx, button_cx, cy, value, label_color);
+        try drawPlayStationGlyph(ctx, button_cx, cy, scale, value, label_color);
     } else if (label) |value| {
         drawText(atl, pixels, screen_width, value, label_x, label_y, label_color, orientation);
     }
@@ -212,7 +214,7 @@ pub fn drawControllerHintWithDescriptionColor(
     background: u32,
     description_foreground: u32,
 ) !void {
-    return drawControllerHintImpl(ctx, pixels, screen_width, x, cy, label, null, description, shape, variant, orientation, rounded_padding, rounded_label_inset, foreground, background, description_foreground);
+    return drawControllerHintImpl(ctx, pixels, screen_width, x, cy, label, null, description, shape, variant, orientation, rounded_padding, rounded_label_inset, foreground, background, description_foreground, 2);
 }
 
 /// Draws a PlayStation controller hint with a vector face-button symbol.
@@ -233,7 +235,36 @@ pub fn drawPlayStationControllerHint(
     background: u32,
     description_foreground: u32,
 ) !void {
-    return drawControllerHintImpl(ctx, pixels, screen_width, x, cy, null, glyph, description, shape, variant, orientation, rounded_padding, rounded_label_inset, foreground, background, description_foreground);
+    return drawControllerHintImpl(ctx, pixels, screen_width, x, cy, null, glyph, description, shape, variant, orientation, rounded_padding, rounded_label_inset, foreground, background, description_foreground, 2);
+}
+
+/// Draws a native-resolution launcher hint at the selected integer UI scale.
+pub fn drawLauncherHintScaled(ctx: *z2d.Context, pixels: []u32, screen_width: u32, x: f64, cy: f64, label: ?[]const u8, glyph: ?PlayStationGlyph, description: []const u8, shape: HintShape, rounded_padding: f64, rounded_label_inset: f64, foreground: u32, background: u32, description_foreground: u32, ui_scale: u8) !void {
+    return drawControllerHintImpl(ctx, pixels, screen_width, x, cy, label, glyph, description, shape, .filled, .launcher, rounded_padding, rounded_label_inset, foreground, background, description_foreground, ui_scale);
+}
+
+test "launcher hint circles rasterize at Flip and Brick sizes" {
+    for ([_]u8{ 2, 3 }) |ui_scale| {
+        var pixels: [128 * 128]z2d.pixel.ARGB = undefined;
+        @memset(&pixels, ui.argbFromU32(0xff000000));
+        var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 128, .height = 128 } };
+        var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+        defer ctx.deinit();
+        const pixel_words = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels));
+        try drawLauncherHintScaled(&ctx, pixel_words, 128, 20, 64, null, null, "", .circle, 14, 0, 0xffffffff, 0xff000000, 0xffffffff, ui_scale);
+        var min_x: usize = 128;
+        var max_x: usize = 0;
+        for (pixels, 0..) |pixel, index| {
+            if (!std.meta.eql(pixel, ui.argbFromU32(0xffffffff))) continue;
+            const x = index % 128;
+            min_x = @min(min_x, x);
+            max_x = @max(max_x, x);
+        }
+        try std.testing.expect(min_x < max_x);
+        const expected_width: usize = if (ui_scale == 2) 32 else 48;
+        try std.testing.expect(max_x - min_x + 1 >= expected_width - 2);
+        try std.testing.expect(max_x - min_x + 1 <= expected_width + 1);
+    }
 }
 
 test "PlayStation glyph pixels distinguish each vector symbol" {

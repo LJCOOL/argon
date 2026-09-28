@@ -411,9 +411,9 @@ pub const FrameLoop = struct {
             const chrome_pixels = if (layered_frame) foreground_pixels.? else pixels;
             const chrome_zctx = if (layered_frame) &foreground_zctx else &zctx;
             if (layered_frame) {
-                chrome.drawTintOverlay(ctx, chrome_pixels);
+                chrome.drawTintOverlay(ctx, chrome_pixels, layout);
             } else {
-                chrome.drawTints(ctx, target.surface);
+                chrome.drawTints(ctx, target.surface, layout);
             }
 
             switch (ctx.screen) {
@@ -424,12 +424,12 @@ pub const FrameLoop = struct {
                 .theme_browser => |*st| try render_mod.renderThemeBrowserBreadcrumb(ctx, st),
             }
 
-            try chrome.drawFooter(chrome_zctx, chrome_pixels, screen_width, render_mod.screenKind(ctx), ctx.theme, ctx.recents_roms.len > 0, ctx.button_layout, transition_offsets.footer_y);
-            chrome.drawBanner(ctx, chrome_pixels, screen_width);
+            try chrome.drawFooter(chrome_zctx, chrome_pixels, screen_width, render_mod.screenKind(ctx), ctx.theme, ctx.recents_roms.len > 0, ctx.button_layout, transition_offsets.footer_y, layout);
+            chrome.drawBanner(ctx, chrome_pixels, screen_width, layout);
 
             self.updateStatus(ctx);
             const headphone_plugged = runner.headphoneState() orelse false;
-            try chrome.drawBattery(chrome_zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y);
+            try chrome.drawBattery(chrome_zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y, layout);
             chrome.drawOsd(ctx, chrome_surface);
 
             if (!layered_frame and dev_screenshot.claim()) {

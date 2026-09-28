@@ -12,12 +12,27 @@ const tmpfs = @import("tmpfs");
 const screen_mod = @import("screen");
 const ctx_mod = @import("input_dispatch");
 const render_mod = @import("render_mod");
+const Layout = @import("ui_layout");
 const input_map = @import("input_map");
 
 const Ctx = ctx_mod.Ctx;
 
+fn headerBandHeight(layout: Layout) u32 {
+    return layout.px(25);
+}
+
+test "chrome bands and battery anchor preserve Flip and fit Brick" {
+    const flip = Layout.init(752, 560, null, 2);
+    const brick = Layout.init(1024, 768, null, 3);
+    try std.testing.expectEqual(@as(u32, 50), headerBandHeight(flip));
+    try std.testing.expectEqual(@as(u32, 504), flip.origin_y + flip.px(flip.viewport_height - Layout.footer_height));
+    try std.testing.expectEqual(@as(u32, 75), headerBandHeight(brick));
+    try std.testing.expectEqual(@as(u32, 684), brick.origin_y + brick.px(brick.viewport_height - Layout.footer_height));
+    try std.testing.expectEqual(@as(u32, 1023), brick.origin_x + brick.px(brick.viewport_width));
+}
+
 /// Tints header bands around active strips.
-pub fn drawTints(ctx: *Ctx, sfc: *z2d.Surface) void {
+pub fn drawTints(ctx: *Ctx, sfc: *z2d.Surface, layout: Layout) void {
     if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {
         const strip_band_tint: z2d.pixel.ARGB = .{
             .b = @truncate(ctx.theme.background),
@@ -25,23 +40,23 @@ pub fn drawTints(ctx: *Ctx, sfc: *z2d.Surface) void {
             .r = @truncate(ctx.theme.background >> 16),
             .a = @truncate(ctx.theme.background >> 24),
         };
-        blur.applyTint(sfc.image_surface_argb.buf, device.config.screen_width, 0, blur.HEADER_REGION_HEIGHT - 1, strip_band_tint, blur.TINT_OPACITY);
+        blur.applyTint(sfc.image_surface_argb.buf, layout.screen_width, layout.origin_y, layout.origin_y + headerBandHeight(layout) - 1, strip_band_tint, blur.TINT_OPACITY);
     }
 
-    const header_band_y_start = device.config.screen_height - blur.FOOTER_REGION_HEIGHT;
+    const header_band_y_start = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
     const header_band_tint: z2d.pixel.ARGB = .{
         .b = @truncate(ctx.theme.background),
         .g = @truncate(ctx.theme.background >> 8),
         .r = @truncate(ctx.theme.background >> 16),
         .a = @truncate(ctx.theme.background >> 24),
     };
-    blur.applyTint(sfc.image_surface_argb.buf, device.config.screen_width, header_band_y_start, device.config.screen_height - 1, header_band_tint, blur.TINT_OPACITY);
+    blur.applyTint(sfc.image_surface_argb.buf, layout.screen_width, header_band_y_start, layout.screen_height - 1, header_band_tint, blur.TINT_OPACITY);
 }
 
 /// Writes equivalent translucent tint bands into a transparent foreground layer.
-pub fn drawTintOverlay(ctx: *Ctx, pixels: []u32) void {
-    const width = device.config.screen_width;
-    const height = device.config.screen_height;
+pub fn drawTintOverlay(ctx: *Ctx, pixels: []u32, layout: Layout) void {
+    const width = layout.screen_width;
+    const height = layout.screen_height;
     const pixel_count = @as(usize, width) * @as(usize, height);
     if (pixels.len < pixel_count) return;
     const tint = z2d.pixel.ARGB{
@@ -52,11 +67,11 @@ pub fn drawTintOverlay(ctx: *Ctx, pixels: []u32) void {
     };
 
     if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {
-        const header_end = @min(blur.HEADER_REGION_HEIGHT, height);
-        tintOverlayRange(pixels, 0, @as(usize, width) * @as(usize, header_end), tint);
+        const header_end = @min(headerBandHeight(layout), height);
+        tintOverlayRange(pixels, @as(usize, width) * @as(usize, layout.origin_y), @as(usize, width) * @as(usize, layout.origin_y + header_end), tint);
     }
 
-    const footer_start = height - blur.FOOTER_REGION_HEIGHT;
+    const footer_start = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
     tintOverlayRange(pixels, @as(usize, footer_start) * @as(usize, width), pixel_count, tint);
 }
 
@@ -76,36 +91,38 @@ fn tintOverlayRange(pixels: []u32, start: usize, end: usize, tint: z2d.pixel.ARG
 }
 
 /// Skips footer during active strips.
-pub fn drawFooter(zctx: *z2d.Context, pixels: []u32, screen_width: u32, kind: footer.ScreenKind, theme: anytype, recents_exist: bool, layout: input_map.ButtonLayout, footer_y_offset: f64) !void {
+pub fn drawFooter(zctx: *z2d.Context, pixels: []u32, screen_width: u32, kind: footer.ScreenKind, theme: anytype, recents_exist: bool, button_layout: input_map.ButtonLayout, footer_y_offset: f64, ui_layout: Layout) !void {
     if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {
-        try footer.drawFooter(zctx, pixels, screen_width, kind, theme, recents_exist, layout, footer_y_offset);
+        try footer.drawFooterScaled(zctx, pixels, screen_width, kind, theme, recents_exist, button_layout, footer_y_offset, ui_layout);
     }
 }
 
 /// Draws error banner when present.
-pub fn drawBanner(ctx: *Ctx, pixels: []u32, screen_width: u32) void {
+pub fn drawBanner(ctx: *Ctx, pixels: []u32, screen_width: u32, layout: Layout) void {
     if (ctx.banner_msg) |bmsg| {
-        const banner_atl = atlas.getAtlas(.regular, render_mod.FONT_SIZE);
-        atlas.drawText(banner_atl, pixels, screen_width, bmsg, 20.0, @floatCast(@as(f64, @floatFromInt(device.config.screen_height - 40 - footer.FOOTER_HEIGHT)) + render_mod.FONT_ASCENT_OFFSET), 0xffff4444);
+        const metrics = .{ .body_font = layout.px(Layout.body_font), .footer_top = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height), .font_ascent_offset = @as(f64, @floatFromInt(layout.px(6))) };
+        const banner_atl = atlas.getAtlas(.regular, @floatFromInt(metrics.body_font));
+        atlas.drawText(banner_atl, pixels, screen_width, bmsg, @floatFromInt(layout.origin_x + layout.px(10)), @floatCast(@as(f64, @floatFromInt(metrics.footer_top - layout.px(20))) + metrics.font_ascent_offset), 0xffff4444);
     }
 }
 
 /// Draws battery, charging, and headphone indicators.
-pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_y_offset: f64) !void {
+pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_y_offset: f64, layout: Layout) !void {
+    const scale: f64 = @as(f64, @floatFromInt(layout.scale)) / 2.0;
     const batt_pct = tmpfs.readBattery();
     const charging = tmpfs.readCharging();
 
     const batt_fg = ui.argbFromU32(fg);
 
-    const screen_width_f: f64 = @as(f64, @floatFromInt(device.config.screen_width));
-    const icon_right: f64 = screen_width_f - footer.MARGIN_R;
-    const icon_top: f64 = 8.0 + header_y_offset;
-    const body_w: f64 = 56.0;
-    const body_h: f64 = 32.0;
-    const body_r: f64 = 4.0;
+    const viewport_right: f64 = @floatFromInt(layout.origin_x + layout.px(layout.viewport_width));
+    const icon_right: f64 = viewport_right - footer.MARGIN_R * scale;
+    const icon_top: f64 = @as(f64, @floatFromInt(layout.origin_y)) + 8.0 * scale + header_y_offset;
+    const body_w: f64 = 56.0 * scale;
+    const body_h: f64 = 32.0 * scale;
+    const body_r: f64 = 4.0 * scale;
     const body_left: f64 = icon_right - body_w;
 
-    try ui.roundedRectClipped(zctx, body_left, icon_top, body_w, body_h, body_r, batt_fg, .stroke, 2.0);
+    try ui.roundedRectClipped(zctx, body_left, icon_top, body_w, body_h, body_r, batt_fg, .stroke, 2.0 * scale);
 
     const fill_color: z2d.pixel.ARGB = if (batt_pct < 15)
         .{ .b = 0x44, .g = 0x44, .r = 0xFF, .a = 0xFF }
@@ -116,32 +133,32 @@ pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_
     }
 
     if (charging) {
-        const bolt_cx: f64 = body_left - 16.0;
-        const bolt_top: f64 = icon_top + 4.0;
-        const bolt_bot: f64 = icon_top + 28.0;
-        const bolt_mid: f64 = icon_top + 16.0;
+        const bolt_cx: f64 = body_left - 16.0 * scale;
+        const bolt_top: f64 = icon_top + 4.0 * scale;
+        const bolt_bot: f64 = icon_top + 28.0 * scale;
+        const bolt_mid: f64 = icon_top + 16.0 * scale;
         zctx.resetPath();
         zctx.setSourceToPixel(.{ .argb = batt_fg });
-        try zctx.moveTo(bolt_cx + 10.0, bolt_top);
-        try zctx.lineTo(bolt_cx - 8.0, bolt_mid);
-        try zctx.lineTo(bolt_cx + 8.0, bolt_mid);
-        try zctx.lineTo(bolt_cx - 10.0, bolt_bot);
+        try zctx.moveTo(bolt_cx + 10.0 * scale, bolt_top);
+        try zctx.lineTo(bolt_cx - 8.0 * scale, bolt_mid);
+        try zctx.lineTo(bolt_cx + 8.0 * scale, bolt_mid);
+        try zctx.lineTo(bolt_cx - 10.0 * scale, bolt_bot);
         try zctx.closePath();
         try zctx.fill();
     }
 
     if (headphone_plugged) {
-        const hp_w: f64 = 28.0;
-        const hp_h: f64 = 22.0;
-        const hp_right: f64 = body_left - 14.0;
+        const hp_w: f64 = 28.0 * scale;
+        const hp_h: f64 = 22.0 * scale;
+        const hp_right: f64 = body_left - 14.0 * scale;
         const hp_left: f64 = hp_right - hp_w;
         const hp_top: f64 = icon_top + (body_h - hp_h) / 2.0;
-        const ear_w: f64 = 5.0;
-        const ear_h: f64 = 12.0;
+        const ear_w: f64 = 5.0 * scale;
+        const ear_h: f64 = 12.0 * scale;
         const ear_gap: f64 = (hp_h - ear_h) / 2.0;
 
         zctx.resetPath();
-        zctx.setLineWidth(2.0);
+        zctx.setLineWidth(2.0 * scale);
         zctx.setSourceToPixel(.{ .argb = batt_fg });
         const arc_cx: f64 = hp_left + hp_w / 2.0;
         const arc_cy: f64 = hp_top - ear_gap;
