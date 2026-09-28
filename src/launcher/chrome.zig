@@ -169,54 +169,73 @@ pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_
     }
 }
 
-/// Updates OSD animation and composites strips.
-pub fn drawOsd(ctx: *Ctx, sfc: *z2d.Surface) void {
-    osd.updateAnimState(screen_mod.getMonotonicNs());
-    if (osd.osdShouldRender()) {
-        if (osd.activeOsdIsStrip()) {
-            const animated_y = osd.getAnimatedStripY(osd.anim_t, osd.anim_state != .dismissing);
-            if (animated_y < device.config.screen_height) {
-                const ct = osd.getActiveCardType();
-                std.debug.assert(ct != .hints and ct != .settings);
-                if (!osd.strip_tile_ready) {
-                    osd.renderStripTile(ctx.io, ctx.allocator, ct, osd.osd_level_cache, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent);
-                }
+/// Describes one prepared strip tile and its current animated placement.
+pub const OsdStripFrame = struct {
+    y: u32,
+    card_type: osd.CardType,
+    level: u8,
+    pixels: []const z2d.pixel.ARGB,
+};
 
-                const screen_w = device.config.screen_width;
-                const screen_h = device.config.screen_height;
-                const dst_buf = sfc.image_surface_argb.buf;
-                var row: u32 = 0;
-                while (row < osd.STRIP_H) : (row += 1) {
-                    var col: u32 = 0;
-                    while (col < osd.STRIP_W) : (col += 1) {
-                        const src = osd.strip_tile[row * osd.STRIP_W + col];
-                        if (src.a == 0) continue;
-                        const src_x = col;
-                        const src_y = animated_y + row;
-                        if (src_x >= screen_w or src_y >= screen_h) continue;
-                        const source = atlas.sourcePixelPosition(atlas.pixelTarget(), screen_w, screen_h, @intCast(src_x), @intCast(src_y));
-                        if (source.x < 0 or source.y < 0) continue;
-                        const px: u32 = @intCast(source.x);
-                        const py: u32 = @intCast(source.y);
-                        if (px >= screen_w or py >= screen_h) continue;
-                        const idx: usize = (@as(usize, py) * screen_w) + @as(usize, px);
-                        if (idx >= dst_buf.len) continue;
-                        if (src.a == 255) {
-                            dst_buf[idx] = .{ .b = src.b, .g = src.g, .r = src.r, .a = 0xFF };
-                        } else {
-                            const alpha: u32 = src.a;
-                            const inv_alpha: u32 = 255 - alpha;
-                            const dst = dst_buf[idx];
-                            dst_buf[idx] = .{
-                                .b = @intCast(@as(u32, src.b) + @as(u32, dst.b) * inv_alpha / 255),
-                                .g = @intCast(@as(u32, src.g) + @as(u32, dst.g) * inv_alpha / 255),
-                                .r = @intCast(@as(u32, src.r) + @as(u32, dst.r) * inv_alpha / 255),
-                                .a = 0xFF,
-                            };
-                        }
-                    }
-                }
+/// Updates OSD animation, renders a stale tile, and returns a visible strip.
+pub fn prepareOsdStrip(ctx: *Ctx) ?OsdStripFrame {
+    osd.updateAnimState(screen_mod.getMonotonicNs());
+    if (!osd.osdShouldRender() or !osd.activeOsdIsStrip()) return null;
+    const animated_y = osd.getAnimatedStripY(osd.anim_t, osd.anim_state != .dismissing);
+    if (animated_y >= device.config.screen_height) return null;
+
+    const card_type = osd.getActiveCardType();
+    std.debug.assert(card_type != .hints and card_type != .settings);
+    if (!osd.strip_tile_ready) {
+        osd.renderStripTile(ctx.io, ctx.allocator, card_type, osd.osd_level_cache, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent);
+    }
+    return .{
+        .y = animated_y,
+        .card_type = card_type,
+        .level = osd.osd_level_cache,
+        .pixels = &osd.strip_tile,
+    };
+}
+
+/// Composites a prepared strip tile into software-rendered pixels.
+pub fn compositeOsdStrip(sfc: *z2d.Surface, strip: OsdStripFrame) void {
+    const screen_w = device.config.screen_width;
+    const screen_h = device.config.screen_height;
+    const dst_buf = sfc.image_surface_argb.buf;
+    var row: u32 = 0;
+    while (row < osd.STRIP_H) : (row += 1) {
+        var col: u32 = 0;
+        while (col < osd.STRIP_W) : (col += 1) {
+            const src = strip.pixels[@as(usize, row) * osd.STRIP_W + col];
+            if (src.a == 0) continue;
+            const src_x = col;
+            const src_y = strip.y + row;
+            if (src_x >= screen_w or src_y >= screen_h) continue;
+            const source = atlas.sourcePixelPosition(atlas.pixelTarget(), screen_w, screen_h, @intCast(src_x), @intCast(src_y));
+            if (source.x < 0 or source.y < 0) continue;
+            const px: u32 = @intCast(source.x);
+            const py: u32 = @intCast(source.y);
+            if (px >= screen_w or py >= screen_h) continue;
+            const idx: usize = (@as(usize, py) * screen_w) + @as(usize, px);
+            if (idx >= dst_buf.len) continue;
+            if (src.a == 255) {
+                dst_buf[idx] = .{ .b = src.b, .g = src.g, .r = src.r, .a = 0xFF };
+            } else {
+                const alpha: u32 = src.a;
+                const inv_alpha: u32 = 255 - alpha;
+                const dst = dst_buf[idx];
+                dst_buf[idx] = .{
+                    .b = @intCast(@as(u32, src.b) + @as(u32, dst.b) * inv_alpha / 255),
+                    .g = @intCast(@as(u32, src.g) + @as(u32, dst.g) * inv_alpha / 255),
+                    .r = @intCast(@as(u32, src.r) + @as(u32, dst.r) * inv_alpha / 255),
+                    .a = 0xFF,
+                };
             }
         }
     }
+}
+
+/// Updates OSD animation and composites strips through the software path.
+pub fn drawOsd(ctx: *Ctx, sfc: *z2d.Surface) void {
+    if (prepareOsdStrip(ctx)) |strip| compositeOsdStrip(sfc, strip);
 }

@@ -555,7 +555,7 @@ pub const Presenter = struct {
         mi_gfx_backend.flushMma(job.buffer, used_bytes);
     }
 
-    fn physicalCardPosition(rect: art_frame_plan.Rect) ?struct { x: i32, y: i32 } {
+    fn physicalLayerPosition(rect: art_frame_plan.Rect) ?struct { x: i32, y: i32 } {
         if (rect.width == 0 or rect.height == 0) return null;
         const x = @as(i64, SCREEN_WIDTH) - @as(i64, rect.x) - @as(i64, @intCast(rect.width));
         const y = @as(i64, SCREEN_HEIGHT) - @as(i64, rect.y) - @as(i64, @intCast(rect.height));
@@ -564,13 +564,25 @@ pub const Presenter = struct {
         return .{ .x = @intCast(x), .y = @intCast(y) };
     }
 
-    fn validCardPlan(plan: *const art_frame_plan.Plan) bool {
-        if (!plan.valid or plan.len > art_frame_plan.MAX_CARD_OPS) return false;
+    fn validLayerPlan(plan: *const art_frame_plan.Plan) bool {
+        if (!plan.valid or plan.len > art_frame_plan.MAX_LAYER_OPS) return false;
+        if (plan.background) |background| {
+            const buffer = background.mma orelse return false;
+            if (background.physicalAddress() != buffer.padd or background.width != SCREEN_WIDTH or
+                background.height != SCREEN_HEIGHT or background.stride_bytes != SCREEN_STRIDE_BYTES) return false;
+            if (!mi_gfx_backend.isValidSurface(.{
+                .padd = buffer.padd,
+                .width = background.width,
+                .height = background.height,
+                .stride_bytes = background.stride_bytes,
+                .format = .argb8888,
+            }, buffer.alloc_bytes)) return false;
+        }
         for (plan.ops[0..@intCast(plan.len)]) |op| {
             const buffer = op.source.mma orelse return false;
             const physical_address = op.source.physicalAddress() orelse return false;
             if (physical_address != buffer.padd or
-                physicalCardPosition(op.logical_rect) == null) return false;
+                physicalLayerPosition(op.logical_rect) == null) return false;
             const source = mi_gfx_backend.Surface{
                 .padd = buffer.padd,
                 .width = op.source.width,
@@ -583,21 +595,60 @@ pub const Presenter = struct {
         return true;
     }
 
-    /// Submits the full-screen base, ordered cover cards, then transparent foreground.
+    fn submitLayerOp(job: *JobContext, op: art_frame_plan.LayerOp, dst_padd: u64, last_fence: *?u16) i32 {
+        const source_buffer = op.source.mma orelse return -1;
+        const position = physicalLayerPosition(op.logical_rect) orelse return -1;
+        const rotation: mi_gfx_backend.Rotation = switch (op.source_orientation) {
+            .software_rotated => .none,
+            .card_local => .rotate_180,
+        };
+        var fence: u16 = 0;
+        const result = mi_gfx_backend.submitArgb8888BlendAtFromAddr(
+            source_buffer.padd,
+            dst_padd,
+            op.source.width,
+            op.source.height,
+            op.source.stride_bytes,
+            position.x,
+            position.y,
+            op.logical_rect.width,
+            op.logical_rect.height,
+            rotation,
+            &fence,
+        );
+        if (result != 0) {
+            if (last_fence.*) |accepted_fence| {
+                if (mi_gfx_backend.waitFence(accepted_fence) == 0) job.undrained_command = false;
+            }
+            return result;
+        }
+        job.accepted_command = true;
+        job.undrained_command = true;
+        last_fence.* = fence;
+        return 0;
+    }
+
+    /// Submits the base, content layers, foreground, then any explicitly topmost layers.
     fn submitLayeredJob(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
         const job: *JobContext = @ptrCast(@alignCast(context));
-        if (!job.layered or !validCardPlan(&job.plan)) return -1;
+        if (!job.layered or !validLayerPlan(&job.plan)) return -1;
 
         for (job.plan.ops[0..@intCast(job.plan.len)]) |op| {
             if (!op.source.flushForGfx()) return -1;
         }
-        mi_gfx_backend.flushMma(job.buffer, SCREEN_PIXEL_BYTES);
+        const base_padd = if (job.plan.background) |background| blk: {
+            if (!background.flushForGfx()) return -1;
+            break :blk background.mma.?.padd;
+        } else blk: {
+            mi_gfx_backend.flushMma(job.buffer, SCREEN_PIXEL_BYTES);
+            break :blk job.buffer.padd;
+        };
         mi_gfx_backend.flushMma(job.foreground_buffer, SCREEN_PIXEL_BYTES);
 
         var last_fence: ?u16 = null;
         var fence: u16 = 0;
         const base_rc = mi_gfx_backend.submitArgb8888PrimaryFromAddr(
-            job.buffer.padd,
+            base_padd,
             dst_padd,
             SCREEN_WIDTH,
             SCREEN_HEIGHT,
@@ -615,32 +666,9 @@ pub const Presenter = struct {
         last_fence = fence;
 
         for (job.plan.ops[0..@intCast(job.plan.len)]) |op| {
-            const source_buffer = op.source.mma orelse return -1;
-            const position = physicalCardPosition(op.logical_rect) orelse return -1;
-            const rotation: mi_gfx_backend.Rotation = .none;
-            fence = 0;
-            const card_rc = mi_gfx_backend.submitArgb8888BlendAtFromAddr(
-                source_buffer.padd,
-                dst_padd,
-                op.source.width,
-                op.source.height,
-                op.source.stride_bytes,
-                position.x,
-                position.y,
-                op.logical_rect.width,
-                op.logical_rect.height,
-                rotation,
-                &fence,
-            );
-            if (card_rc != 0) {
-                if (last_fence) |accepted_fence| {
-                    if (mi_gfx_backend.waitFence(accepted_fence) == 0) job.undrained_command = false;
-                }
-                return card_rc;
-            }
-            job.accepted_command = true;
-            job.undrained_command = true;
-            last_fence = fence;
+            if (op.phase != .before_foreground) continue;
+            const layer_rc = submitLayerOp(job, op, dst_padd, &last_fence);
+            if (layer_rc != 0) return layer_rc;
         }
 
         fence = 0;
@@ -667,6 +695,12 @@ pub const Presenter = struct {
         job.undrained_command = true;
         last_fence = fence;
 
+        for (job.plan.ops[0..@intCast(job.plan.len)]) |op| {
+            if (op.phase != .after_foreground) continue;
+            const layer_rc = submitLayerOp(job, op, dst_padd, &last_fence);
+            if (layer_rc != 0) return layer_rc;
+        }
+
         const final_fence = last_fence orelse return -1;
         const wait_rc = mi_gfx_backend.waitFence(final_fence);
         if (wait_rc == 0) job.undrained_command = false;
@@ -680,7 +714,7 @@ pub const Presenter = struct {
         job.failed = true;
 
         presenter.mutex.lockUncancelable(presenter.io);
-        if (job.undrained_command and job.plan.len > 0) {
+        if (job.undrained_command and (job.plan.len > 0 or job.plan.background != null)) {
             std.debug.assert(presenter.quarantine_len < presenter.quarantine.len);
             presenter.quarantine[presenter.quarantine_len] = job.plan.take();
             presenter.quarantine_len += 1;
@@ -848,7 +882,7 @@ pub const Presenter = struct {
         return true;
     }
 
-    /// Queues a layered frame and transfers the card-source references on success.
+    /// Queues a layered frame and transfers all layer-source references on success.
     pub fn submitLayered(
         self: *Presenter,
         lease: Lease,
@@ -867,7 +901,7 @@ pub const Presenter = struct {
 
         // A plan that cannot be composed is a software-fallback condition. Leave
         // the lease rendering and the references with the caller in that case.
-        if (!validCardPlan(plan)) {
+        if (!validLayerPlan(plan)) {
             self.mutex.unlock(self.io);
             return false;
         }

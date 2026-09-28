@@ -41,6 +41,7 @@ pub const Ctx = struct {
     banner_msg: ?[]const u8,
     /// Holds a logical-orientation background; the frame loop converts for presentation.
     bg_pixels: ?[]z2d.pixel.ARGB,
+    background_revision: u64 = 0,
 
     allocator: std.mem.Allocator,
     io: std.Io,
