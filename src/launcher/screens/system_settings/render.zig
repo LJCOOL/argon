@@ -49,7 +49,10 @@ pub fn render(ctx: *Ctx, payload: *SystemSettingsState) !void {
         const ss_fg = if (ss_is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         const ss_atl = atlas.getAtlas(.regular, @as(f64, @floatFromInt(f.metrics.body_font)));
         var ss_label_buf: [128]u8 = undefined;
-        const ss_label = std.fmt.bufPrint(&ss_label_buf, "{s}", .{ss_entry.name}) catch ss_entry.name;
+        const ss_label = if (std.mem.eql(u8, ss_entry.name, "UI Scale"))
+            std.fmt.bufPrint(&ss_label_buf, "UI Scale: {d}x", .{ctx.ui_scale}) catch ss_entry.name
+        else
+            ss_entry.name;
         atlas.drawTextClipped(ss_atl, f.pixels, f.screen_width, ss_label, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius + list_x), @floatCast(@as(f64, @floatFromInt(ss_y)) + f.metrics.font_ascent_offset), ss_fg, @floatCast(f.metrics.clip_left + list_x), @floatCast(f.metrics.clip_right + list_x));
     }
 }

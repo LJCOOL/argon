@@ -18,6 +18,7 @@ pub const SettingsEntry = struct {
 pub const system_settings_entries = [_]SettingsEntry{
     .{ .name = "Theme", .description = "Change theme colours" },
     .{ .name = "Button Layout", .description = "Choose face button layout" },
+    .{ .name = "UI Scale", .description = "Choose interface size" },
 };
 
 /// Names displayed by the button-layout selector.

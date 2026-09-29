@@ -595,3 +595,10 @@ test "read optional UI scale as a positive integer" {
     try testing.expectEqual(@as(?u8, null), parseUiScale("ui_scale = 256\n"));
     try testing.expectEqual(@as(?u8, null), parseUiScale("ui_scale = abc\n"));
 }
+
+test "UI scale setting persists as a parseable integer preference" {
+    var buf: [256]u8 = undefined;
+    const written = try writeSettingBuf("theme = \"dark\"\n", "ui_scale", "3", &buf);
+    try testing.expectEqual(@as(?u8, 3), parseUiScale(buf[0..written]));
+    try testing.expect(std.mem.indexOf(u8, buf[0..written], "theme = \"dark\"") != null);
+}

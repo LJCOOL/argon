@@ -222,6 +222,7 @@ pub fn main(init: std.process.Init) !void {
         .in_fd_int = in_fd_int,
         .systems = systems,
         .max_visible = max_visible,
+        .ui_scale = launcher_layout.scale,
         .theme = theme,
         .current_theme_name = current_theme_name,
         .saved_theme = saved_theme,
@@ -361,6 +362,5 @@ pub fn main(init: std.process.Init) !void {
         .perf_log_enabled = perf_log_enabled,
         .presenter = &presenter,
     }, &input, &launch, &art);
-    loop.requested_ui_scale = loaded_settings.ui_scale;
     try loop.run();
 }

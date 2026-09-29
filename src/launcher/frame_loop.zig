@@ -38,6 +38,33 @@ const PERF_WINDOW: u32 = 60;
 const COMPLETION_CAPACITY: usize = 4;
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 
+fn activeLayout(ctx: *const input_dispatch.Ctx) render_frame.Layout {
+    return render_frame.Layout.init(device.config.screen_width, device.config.screen_height, ctx.ui_scale, device.config.default_ui_scale);
+}
+
+test "active layout refreshes after a UI scale selection" {
+    var ctx = input_dispatch.Ctx.init(.{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .ui_scale = 1,
+        .theme = .{},
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .list,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .system_settings = .{ .selected = 2, .scroll = 0 } },
+    });
+    defer ctx.deinit();
+    try std.testing.expectEqual(@as(u8, 1), activeLayout(&ctx).scale);
+    ctx.ui_scale = 2;
+    try std.testing.expectEqual(@as(u8, 2), activeLayout(&ctx).scale);
+    try std.testing.expectEqual(@as(u32, 44), activeLayout(&ctx).px(22));
+}
+
 const TargetOrientation = enum { software, hardware };
 
 fn renderTargetOrientation(has_hardware_lease: bool) TargetOrientation {
@@ -215,8 +242,6 @@ pub const FrameLoop = struct {
     last_rendered_foreground: u32,
     /// Stores the last rendered accent color.
     last_rendered_accent: u32,
-    /// Current requested launcher scale; null selects the device default.
-    requested_ui_scale: ?u8 = null,
 
     /// Creates a coordinator borrowing all launcher-owned services.
     pub fn init(deps: Dependencies, input: *input_runtime.InputRuntime, launch: *launch_runtime.LaunchRuntime, art: *art_schedule.ArtSchedule) FrameLoop {
@@ -236,7 +261,7 @@ pub const FrameLoop = struct {
         const ctx = self.deps.ctx;
         const fast = self.input.fastState();
         while (true) {
-            const layout = render_frame.Layout.init(device.config.screen_width, device.config.screen_height, self.requested_ui_scale, device.config.default_ui_scale);
+            const layout = activeLayout(ctx);
             const metrics = render_frame.LauncherMetrics.init(layout);
             ctx.max_visible = metrics.list_capacity;
             self.drainPresenterCompletions();

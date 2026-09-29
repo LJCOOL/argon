@@ -7,11 +7,34 @@ const screen_mod = @import("screen");
 const theme_mod = @import("theme");
 const toml = @import("platform");
 const ctx_mod = @import("../../ctx.zig");
+const Layout = @import("osd").Layout;
+const settings = @import("settings");
+const log = @import("log");
 
 const Ctx = ctx_mod.Ctx;
 const Intent = ctx_mod.Intent;
 
 const SystemSettingsState = @FieldType(screen_mod.Screen, "system_settings");
+
+pub fn nextScale(layout: Layout, current: u8) u8 {
+    var candidate: u8 = current + 1;
+    while (candidate <= 3) : (candidate += 1) {
+        if (layout.fits(candidate)) return candidate;
+    }
+    candidate = 1;
+    while (candidate < current) : (candidate += 1) {
+        if (layout.fits(candidate)) return candidate;
+    }
+    return current;
+}
+
+test "scale selector cycles only through fitted values" {
+    const testing = std.testing;
+    try testing.expectEqual(@as(u8, 2), nextScale(Layout.init(752, 560, null, 2), 1));
+    try testing.expectEqual(@as(u8, 1), nextScale(Layout.init(752, 560, null, 2), 2));
+    try testing.expectEqual(@as(u8, 3), nextScale(Layout.init(1024, 768, null, 3), 2));
+    try testing.expectEqual(@as(u8, 1), nextScale(Layout.init(1024, 768, null, 3), 3));
+}
 
 /// Clamps settings; failed loads return empty.
 pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEvent) ?Intent {
@@ -79,6 +102,16 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
                     .selected = if (ctx.button_layout == .playstation) 1 else 0,
                     .scroll = 0,
                 } } };
+            } else if (std.mem.eql(u8, screen_mod.system_settings_entries[payload.selected].name, "UI Scale")) {
+                const layout = Layout.init(device.config.screen_width, device.config.screen_height, ctx.ui_scale, device.config.default_ui_scale);
+                const chosen = nextScale(layout, ctx.ui_scale);
+                if (chosen != ctx.ui_scale) {
+                    ctx.ui_scale = chosen;
+                    var value_buf: [4]u8 = undefined;
+                    const value = std.fmt.bufPrint(&value_buf, "{d}", .{chosen}) catch unreachable;
+                    settings.writeSetting(ctx.io, ctx.allocator, "ui_scale", value, log.info);
+                    if (payload.scroll > payload.selected) payload.scroll = payload.selected;
+                }
             }
         },
         device.config.KEY_B => {

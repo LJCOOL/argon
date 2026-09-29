@@ -7,7 +7,7 @@ const ui = @import("ui");
 const widgets = @import("widgets");
 const display_effect = @import("display_effect");
 const input_map = @import("input_map");
-const Layout = @import("ui_layout");
+pub const Layout = @import("ui_layout");
 
 test "layout tiles render each overlay class at native Flip and Brick sizes" {
     const cases = [_]struct { kind: CardType, flip_w: u32, flip_h: u32, brick_w: u32, brick_h: u32 }{

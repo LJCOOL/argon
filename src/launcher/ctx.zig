@@ -15,6 +15,7 @@ const log = @import("log");
 const recents = @import("recents");
 const input_map = @import("input_map");
 const view_mode = @import("view_mode");
+const Layout = osd.Layout;
 
 const ReturnFrame = struct {
     screen: screen_mod.Screen,
@@ -47,6 +48,7 @@ pub const Ctx = struct {
     in_fd_int: i32,
     systems: []const argon_mod.System,
     max_visible: usize,
+    ui_scale: u8,
     theme: theme_mod.Theme,
     current_theme_name: ?[]const u8,
     saved_theme: theme_mod.Theme,
@@ -77,6 +79,7 @@ pub const Ctx = struct {
         in_fd_int: i32,
         systems: []const argon_mod.System,
         max_visible: usize,
+        ui_scale: u8 = device.config.default_ui_scale,
         theme: theme_mod.Theme,
         current_theme_name: ?[]const u8,
         saved_theme: theme_mod.Theme,
@@ -122,6 +125,7 @@ pub const Ctx = struct {
             .in_fd_int = boot.in_fd_int,
             .systems = boot.systems,
             .max_visible = boot.max_visible,
+            .ui_scale = Layout.init(device.config.screen_width, device.config.screen_height, boot.ui_scale, device.config.default_ui_scale).scale,
             .theme = boot.theme,
             .current_theme_name = boot.current_theme_name,
             .saved_theme = boot.saved_theme,
@@ -317,6 +321,26 @@ pub const Ctx = struct {
         };
     }
 };
+
+test "Ctx normalizes an invalid saved UI scale to device default" {
+    var ctx = Ctx.init(.{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .ui_scale = 255,
+        .theme = .{},
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .list,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .system_settings = .{ .selected = 2, .scroll = 0 } },
+    });
+    defer ctx.deinit();
+    try std.testing.expectEqual(device.config.default_ui_scale, ctx.ui_scale);
+}
 
 /// Describes explicit or autosave gameplay requests without launching immediately.
 pub const LaunchRequest = union(enum) {
