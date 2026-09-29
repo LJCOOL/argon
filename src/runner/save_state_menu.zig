@@ -282,7 +282,7 @@ pub const Menu = struct {
                     self.setMessage("Load failed");
                     return .stay;
                 };
-                if (!savestate.load(fns, allocator, path)) {
+                if (!savestate.loadWithRestore(fns, allocator, path, self.slot_dir, self.pending_frame)) {
                     self.setMessage("Load failed");
                     return .stay;
                 }
@@ -330,7 +330,6 @@ pub const Menu = struct {
         self.selected = pending_index;
         self.selection_animation = null;
         self.ensurePreviewRange(allocator, @floatFromInt(pending_index), @floatFromInt(pending_index));
-        self.pending_frame = null;
     }
 
     fn refreshCommittedEntries(self: *Menu, allocator: std.mem.Allocator) !void {

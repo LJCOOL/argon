@@ -408,6 +408,43 @@ pub fn load(
     return result;
 }
 
+/// Loads a state and replaces Restore with the live core state it displaced.
+pub fn loadWithRestore(
+    fns: *const libretro.CoreFns,
+    allocator: std.mem.Allocator,
+    path: [:0]const u8,
+    slot_dir: [:0]const u8,
+    frame: ?core_frame.FrameView,
+) bool {
+    var restore_buf: [1024]u8 = undefined;
+    var frame_buf: [1024]u8 = undefined;
+    var staged_buf: [1056]u8 = undefined;
+    const restore_path = restoreStatePath(&restore_buf, slot_dir) orelse return false;
+    const frame_path = restoreScreenshotPath(&frame_buf, slot_dir) orelse return false;
+    const staged_path = std.fmt.bufPrintZ(&staged_buf, "{s}.pending", .{restore_path}) catch return false;
+    _ = linux.unlinkat(linux.AT.FDCWD, staged_path.ptr, 0);
+    if (!saveAndDiscard(fns, allocator, staged_path)) {
+        _ = linux.unlinkat(linux.AT.FDCWD, staged_path.ptr, 0);
+        return false;
+    }
+    defer _ = linux.unlinkat(linux.AT.FDCWD, staged_path.ptr, 0);
+
+    if (!load(fns, allocator, path)) return false;
+    const renamed: isize = @bitCast(linux.renameat(linux.AT.FDCWD, staged_path.ptr, linux.AT.FDCWD, restore_path.ptr));
+    if (renamed < 0) {
+        _ = load(fns, allocator, staged_path);
+        return false;
+    }
+
+    const preview_saved = if (frame) |view| blk: {
+        const encoded = core_frame.encode(allocator, view) catch break :blk false;
+        defer allocator.free(encoded);
+        break :blk writeBytesAtomically(frame_path, encoded);
+    } else false;
+    if (!preview_saved) _ = linux.unlinkat(linux.AT.FDCWD, frame_path.ptr, 0);
+    return true;
+}
+
 /// Loads available SRAM bytes into memory.
 pub fn loadSram(
     fns: *const libretro.CoreFns,
@@ -724,4 +761,59 @@ test "new save writes the unmodified native core-frame record" {
     try std.testing.expectEqual(@as(u32, 1), record.frame.height);
     try std.testing.expectEqual(core_frame.PixelFormat.rgb565, record.frame.format);
     try std.testing.expectEqualSlices(u8, &frame_pixels, record.frame.pixels);
+}
+
+test "loading a saved state makes the displaced state restorable" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
+    const Fake = struct {
+        var state: [4]u8 = .{ 'O', 'L', 'D', '!' };
+
+        fn size() usize {
+            return state.len;
+        }
+
+        fn save(data: [*]u8, len: usize) bool {
+            if (len != state.len) return false;
+            @memcpy(data[0..len], &state);
+            return true;
+        }
+
+        fn loadState(data: [*]const u8, len: usize) bool {
+            if (len != state.len) return false;
+            @memcpy(&state, data[0..len]);
+            return true;
+        }
+    };
+    Fake.state = .{ 'O', 'L', 'D', '!' };
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "saved.state", .data = "NEW!" });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var dir_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const dir = try std.fmt.bufPrintZ(&dir_buf, "{s}", .{root_buf[0..root_len]});
+    var saved_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const saved = try std.fmt.bufPrintZ(&saved_buf, "{s}/saved.state", .{dir});
+    const fns = libretro.CoreFns{
+        .retro_serialize_size = Fake.size,
+        .retro_serialize = Fake.save,
+        .retro_unserialize = Fake.loadState,
+        .retro_get_memory_data = undefined,
+        .retro_get_memory_size = undefined,
+    };
+
+    try std.testing.expect(loadWithRestore(&fns, std.testing.allocator, saved, dir, null));
+    try std.testing.expectEqualStrings("NEW!", &Fake.state);
+    var restore_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const restore = restoreStatePath(&restore_buf, dir) orelse return error.PathTooLong;
+    try std.testing.expect(load(&fns, std.testing.allocator, restore));
+    try std.testing.expectEqualStrings("OLD!", &Fake.state);
+    try std.testing.expect(loadWithRestore(&fns, std.testing.allocator, saved, dir, null));
+    try std.testing.expectEqualStrings("NEW!", &Fake.state);
+    try std.testing.expect(loadWithRestore(&fns, std.testing.allocator, restore, dir, null));
+    try std.testing.expectEqualStrings("OLD!", &Fake.state);
+    try std.testing.expect(load(&fns, std.testing.allocator, restore));
+    try std.testing.expectEqualStrings("NEW!", &Fake.state);
 }
