@@ -107,9 +107,7 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
                 const chosen = nextScale(layout, ctx.ui_scale);
                 if (chosen != ctx.ui_scale) {
                     ctx.ui_scale = chosen;
-                    var value_buf: [4]u8 = undefined;
-                    const value = std.fmt.bufPrint(&value_buf, "{d}", .{chosen}) catch unreachable;
-                    settings.writeSetting(ctx.io, ctx.allocator, "ui_scale", value, log.info);
+                    settings.writeUiScale(ctx.io, ctx.allocator, chosen, log.info);
                     if (payload.scroll > payload.selected) payload.scroll = payload.selected;
                 }
             }

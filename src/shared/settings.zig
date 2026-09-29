@@ -26,6 +26,26 @@ fn hasSettingKey(content: []const u8, key: []const u8) bool {
 
 /// Rewrites one setting into caller storage.
 pub fn writeSettingBuf(content: []const u8, key: []const u8, value: []const u8, out_buf: []u8) !usize {
+    return writeSettingBufFormatted(content, key, value, out_buf, true);
+}
+
+/// Rewrites the UI scale as a TOML integer.
+pub fn writeUiScaleBuf(content: []const u8, scale: u8, out_buf: []u8) !usize {
+    if (scale == 0) return error.InvalidScale;
+    var value_buf: [3]u8 = undefined;
+    const value = try std.fmt.bufPrint(&value_buf, "{d}", .{scale});
+    return writeSettingBufFormatted(content, "ui_scale", value, out_buf, false);
+}
+
+fn formatSettingLine(out_buf: []u8, key: []const u8, value: []const u8, quoted: bool) !usize {
+    const line = if (quoted)
+        std.fmt.bufPrint(out_buf, "{s} = \"{s}\"\n", .{ key, value })
+    else
+        std.fmt.bufPrint(out_buf, "{s} = {s}\n", .{ key, value });
+    return (line catch return error.Overflow).len;
+}
+
+fn writeSettingBufFormatted(content: []const u8, key: []const u8, value: []const u8, out_buf: []u8, quoted: bool) !usize {
     const key_exists = hasSettingKey(content, key);
     var inserted = false;
     var in_section = false;
@@ -36,8 +56,7 @@ pub fn writeSettingBuf(content: []const u8, key: []const u8, value: []const u8, 
         const line = std.mem.trim(u8, raw_line, " \t\r");
         if (line.len == 0 or line[0] == '#' or line[0] == '[') {
             if (line.len > 0 and line[0] == '[' and !key_exists and !inserted and value.len > 0) {
-                const new_line = std.fmt.bufPrint(out_buf[out_pos..], "{s} = \"{s}\"\n", .{ key, value }) catch return error.Overflow;
-                out_pos += new_line.len;
+                out_pos += try formatSettingLine(out_buf[out_pos..], key, value, quoted);
                 inserted = true;
             }
             if (line.len > 0 and line[0] == '[') in_section = true;
@@ -69,8 +88,7 @@ pub fn writeSettingBuf(content: []const u8, key: []const u8, value: []const u8, 
             if (value.len == 0) {
                 continue;
             }
-            const new_line = std.fmt.bufPrint(out_buf[out_pos..], "{s} = \"{s}\"\n", .{ key, value }) catch return error.Overflow;
-            out_pos += new_line.len;
+            out_pos += try formatSettingLine(out_buf[out_pos..], key, value, quoted);
         } else {
             if (out_pos + raw_line.len + 1 > out_buf.len) return error.Overflow;
             @memcpy(out_buf[out_pos..][0..raw_line.len], raw_line);
@@ -80,8 +98,7 @@ pub fn writeSettingBuf(content: []const u8, key: []const u8, value: []const u8, 
         }
     }
     if (!key_exists and !inserted and value.len > 0) {
-        const new_line = std.fmt.bufPrint(out_buf[out_pos..], "{s} = \"{s}\"\n", .{ key, value }) catch return error.Overflow;
-        out_pos += new_line.len;
+        out_pos += try formatSettingLine(out_buf[out_pos..], key, value, quoted);
     }
     return out_pos;
 }
@@ -213,6 +230,18 @@ fn fsyncAndLog(file: std.Io.File, io: std.Io, logger: ?*const fn ([]const u8) vo
 
 /// Persists one setting with best-effort logging.
 pub fn writeSetting(io: std.Io, allocator: std.mem.Allocator, key: []const u8, value: []const u8, logger: ?*const fn ([]const u8) void) void {
+    writeSettingInternal(io, allocator, key, value, null, logger);
+}
+
+/// Persists an integer UI scale preference.
+pub fn writeUiScale(io: std.Io, allocator: std.mem.Allocator, scale: u8, logger: ?*const fn ([]const u8) void) void {
+    if (scale == 0) return;
+    var value_buf: [3]u8 = undefined;
+    const value = std.fmt.bufPrint(&value_buf, "{d}", .{scale}) catch unreachable;
+    writeSettingInternal(io, allocator, "ui_scale", value, scale, logger);
+}
+
+fn writeSettingInternal(io: std.Io, allocator: std.mem.Allocator, key: []const u8, value: []const u8, raw_scale: ?u8, logger: ?*const fn ([]const u8) void) void {
     if (comptime builtin.os.tag != .linux) return;
     const path = device.data_path ++ "/settings.toml";
     std.Io.Dir.createDirAbsolute(io, device.data_path, .default_dir) catch {};
@@ -240,7 +269,10 @@ pub fn writeSetting(io: std.Io, allocator: std.mem.Allocator, key: []const u8, v
 
     const out = allocator.alloc(u8, n + key.len + value.len + 8) catch return;
     defer allocator.free(out);
-    const written = writeSettingBuf(content[0..n], key, value, out) catch {
+    const written = (if (raw_scale) |scale|
+        writeUiScaleBuf(content[0..n], scale, out)
+    else
+        writeSettingBuf(content[0..n], key, value, out)) catch {
         if (logger) |log_fn| log_fn("settings.toml: write overflow — setting not persisted");
         return;
     };
@@ -598,7 +630,12 @@ test "read optional UI scale as a positive integer" {
 
 test "UI scale setting persists as a parseable integer preference" {
     var buf: [256]u8 = undefined;
-    const written = try writeSettingBuf("theme = \"dark\"\n", "ui_scale", "3", &buf);
+    const written = try writeUiScaleBuf("theme = \"dark\"\n", 3, &buf);
+    try testing.expect(std.mem.indexOf(u8, buf[0..written], "ui_scale = 3\n") != null);
+    try testing.expect(std.mem.indexOf(u8, buf[0..written], "ui_scale = \"3\"") == null);
     try testing.expectEqual(@as(?u8, 3), parseUiScale(buf[0..written]));
     try testing.expect(std.mem.indexOf(u8, buf[0..written], "theme = \"dark\"") != null);
+    const replaced = try writeUiScaleBuf("ui_scale = \"2\"\n[GB]\nscale_mode = \"integer\"\n", 3, &buf);
+    try testing.expectEqualStrings("ui_scale = 3\n[GB]\nscale_mode = \"integer\"\n", buf[0..replaced]);
+    try testing.expectError(error.InvalidScale, writeUiScaleBuf("", 0, &buf));
 }
