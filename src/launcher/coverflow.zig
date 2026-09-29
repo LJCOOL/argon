@@ -144,6 +144,8 @@ const HorizontalPlacement = struct {
     scale: f32,
 };
 
+const CardSourceOrientation = art_frame_plan.LayerSourceOrientation;
+
 const HorizontalCard = struct {
     rom_index: usize,
     relative: f32,
@@ -823,7 +825,6 @@ fn renderHorizontalCard(
             }
         }
     }
-
 }
 
 /// Renders a full-width horizontal ROM coverflow with selected artwork, neighbors, and transition offsets.
@@ -878,6 +879,7 @@ pub fn buildHorizontalCardPlan(
         if (!plan.append(.{
             .source = source,
             .logical_rect = horizontalLogicalRect(placement),
+            .source_orientation = .software_rotated,
         })) return false;
     }
     return plan.valid;

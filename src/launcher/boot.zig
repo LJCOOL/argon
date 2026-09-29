@@ -255,6 +255,7 @@ pub fn canonicalResumeIdentity(allocator: std.mem.Allocator, io: std.Io, systems
 
 /// Composes the saved raw core frame into launcher memory for the supplied game.
 pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, bg_pixels_buf: []z2d.pixel.ARGB) void {
+    ctx.background_revision +%= 1;
     ctx.bg_pixels = null;
     var path_buf: [512]u8 = undefined;
     const core_frame_path = autosave.screenshotPath(&path_buf, ctx.autosave_state_path, identity) orelse {
@@ -331,6 +332,7 @@ pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, b
 /// Restores the latest available autosave background, or clears the current one.
 pub fn reloadLatestBackground(ctx: *input_dispatch.Ctx, bg_pixels_buf: []z2d.pixel.ARGB) void {
     const identity = ctx.latestAutosave() orelse {
+        ctx.background_revision +%= 1;
         ctx.bg_pixels = null;
         log.info("launcher: no validated latest autosave; background image unavailable");
         return;
