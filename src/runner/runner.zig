@@ -29,6 +29,7 @@ const device_notify = @import("device_notify");
 const control_iteration = @import("control_iteration.zig");
 const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
 const save_state_menu = @import("save_state_menu.zig");
+const UiLayout = @import("ui_layout");
 
 /// Starts asynchronous audio priming.
 pub fn primeAudioAsync(sample_rate: u32) void {
@@ -367,12 +368,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     libretro.env_state.disk_control_callback = null;
     video.resetState();
     const settings_content = settings_mod.readFileAlloc(params.io, allocator, device.data_path ++ "/settings.toml");
-    if (settings_content) |content| {
+    const requested_ui_scale: ?u8 = if (settings_content) |content| blk: {
         defer allocator.free(content);
-        video.setUiScale(settings_mod.parseUiScale(content));
-    } else {
-        video.setUiScale(null);
-    }
+        break :blk settings_mod.parseUiScale(content);
+    } else null;
+    video.setUiScale(requested_ui_scale);
+    const runner_ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, requested_ui_scale, device.config.default_ui_scale);
 
     ff.resetState();
     signal_mod.resetShutdown();
@@ -712,6 +713,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                     input.setSaveStateMenuActive(false);
                     break :blk null;
                 };
+                if (active_save_state_menu) |*menu| menu.ui_layout = runner_ui_layout;
             } else |err| {
                 var err_buf: [128]u8 = undefined;
                 const err_msg = std.fmt.bufPrint(&err_buf, "runner: save-state menu canvas allocation failed: {s}", .{@errorName(err)}) catch "runner: save-state menu canvas allocation failed";

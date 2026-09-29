@@ -12,6 +12,7 @@ const video = @import("video.zig");
 const atlas = @import("atlas");
 const footer = @import("footer");
 const theme_mod = @import("theme");
+const UiLayout = @import("ui_layout");
 
 const preview_cache_count = 5;
 const max_preview_width: u32 = @as(u32, device.config.screen_width) * 4;
@@ -78,6 +79,8 @@ pub const Menu = struct {
     pending_index: ?usize = 1,
     /// Borrows the latest retained game frame while the modal menu is open.
     pending_frame: ?core_frame.FrameView,
+    /// Sets the scale for menu text, spacing, and footer hints.
+    ui_layout: UiLayout = UiLayout.init(device.config.screen_width, device.config.screen_height, null, device.config.default_ui_scale),
     /// Identifies the selected display-order entry.
     selected: usize = 1,
     /// Stores the starting position of the active entry-selection lerp.
@@ -380,6 +383,13 @@ pub const Menu = struct {
     ) void {
         const width: u32 = @intCast(device.config.screen_width);
         const height: u32 = @intCast(device.config.screen_height);
+        const scale = @as(f32, @floatFromInt(self.ui_layout.scale)) / 2.0;
+        const body_atlas = atlas.getAtlas(.regular, @floatFromInt(self.ui_layout.px(14)));
+        const title_atlas = switch (self.ui_layout.scale) {
+            1 => &atlas.bold_15,
+            2 => &atlas.bold_28,
+            else => &atlas.bold_45,
+        };
         const required = std.math.mul(usize, @as(usize, width), @as(usize, height)) catch return;
         if (pixels.len < required) return;
         const previous_pixel_target = atlas.pixelTarget();
@@ -397,7 +407,7 @@ pub const Menu = struct {
         const selected_width = width * 55 / 100;
         const selected_height = height * 55 / 100;
         const selected_y = (height - selected_height) / 2;
-        const slide_y = @as(i32, @intFromFloat((1.0 - entry_t + close_t) * 44.0));
+        const slide_y = @as(i32, @intFromFloat((1.0 - entry_t + close_t) * 44.0 * scale));
 
         const first_visible: usize = @intCast(@max(0, @as(i64, @intFromFloat(@floor(selection_position))) - 1));
         const last_visible: usize = @intCast(@min(last_entry, @as(i64, @intFromFloat(@ceil(selection_position))) + 1));
@@ -459,7 +469,7 @@ pub const Menu = struct {
                 };
                 const card_right = geometry.x + geometry.width;
                 if (geometry.x >= 0.0 and card_right <= @as(f32, @floatFromInt(width))) {
-                    drawCenteredText(pixels, width, unavailable, theme.foreground, @intCast(card_x), @intCast(card_y + @as(i32, @intCast(card_height / 2)) - 10), card_width);
+                    drawCenteredTextWithAtlas(body_atlas, pixels, width, unavailable, theme.foreground, @intCast(card_x), @intCast(card_y + @as(i32, @intCast(card_height / 2)) - @as(i32, @intFromFloat(10.0 * scale))), card_width);
                 }
             }
         }
@@ -493,13 +503,14 @@ pub const Menu = struct {
         const selected_title = entryTitle(selected_entry, &selected_title_buf);
         const selected_has_preview = if (self.cachedPreview(self.selected)) |card| card.pixels != null else false;
         const selected_status = entryStatus(selected_entry, selected_has_preview);
-        const title_y = selected_y -| 62 + @as(u32, @intCast(@max(slide_y, 0)));
-        drawCenteredTextWithAtlas(&atlas.bold_28, pixels, width, selected_title, theme.foreground, 0, title_y, width);
-        drawCenteredText(pixels, width, selected_status, if (entryIsLoadable(selected_entry) or entryIsPending(selected_entry)) theme.accent else theme.foreground, 0, title_y + 30, width);
+        const title_y = selected_y -| @as(u32, @intFromFloat(62.0 * scale)) + @as(u32, @intCast(@max(slide_y, 0)));
+        drawCenteredTextWithAtlas(title_atlas, pixels, width, selected_title, theme.foreground, 0, title_y, width);
+        drawCenteredTextWithAtlas(body_atlas, pixels, width, selected_status, if (entryIsLoadable(selected_entry) or entryIsPending(selected_entry)) theme.accent else theme.foreground, 0, title_y + @as(u32, @intFromFloat(30.0 * scale)), width);
 
         if (self.message) |message| {
             if (now <= self.message_expiry_ns) {
-                drawCenteredText(pixels, width, message, theme.accent, 110, height - footer.FOOTER_HEIGHT - 34, width - 220);
+                const message_margin = @as(u32, @intFromFloat(110.0 * scale));
+                drawCenteredTextWithAtlas(body_atlas, pixels, width, message, theme.accent, message_margin, height -| self.ui_layout.px(UiLayout.footer_height) -| @as(u32, @intFromFloat(34.0 * scale)), width -| message_margin * 2);
             }
         }
 
@@ -519,8 +530,8 @@ pub const Menu = struct {
         };
         const footer_screen: footer.ScreenKind = if (self.pending_index != null) .save_states else .save_states_committed;
         switch (button_layout) {
-            .nintendo => footer.drawFooter(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .nintendo, 0.0) catch {},
-            .playstation => footer.drawFooter(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .playstation, 0.0) catch {},
+            .nintendo => footer.drawFooterScaled(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .nintendo, 0.0, self.ui_layout) catch {},
+            .playstation => footer.drawFooterScaled(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .playstation, 0.0, self.ui_layout) catch {},
         }
     }
 
@@ -896,6 +907,23 @@ test "Save States text keeps software orientation after launcher hardware render
 
     try std.testing.expectEqualSlices(u32, expected, actual);
     try std.testing.expectEqual(atlas.PixelTarget.hardware, atlas.pixelTarget());
+}
+
+test "Save States rendering changes with selected UI scale" {
+    var menu = try testMenu();
+    defer menu.deinit(std.testing.allocator);
+    menu.transition = .none;
+    const theme = Menu.Theme{ .background = 0xff102030, .foreground = 0xffffffff, .accent = 0xff00ff00 };
+    const pixel_count = @as(usize, device.config.screen_width) * device.config.screen_height;
+    const small = try std.testing.allocator.alloc(u32, pixel_count);
+    defer std.testing.allocator.free(small);
+    const default = try std.testing.allocator.alloc(u32, pixel_count);
+    defer std.testing.allocator.free(default);
+    menu.ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, 1, device.config.default_ui_scale);
+    menu.renderWithLayout(std.testing.allocator, small, @intCast(menu.transition_started_ns), theme, .nintendo);
+    menu.ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, 2, device.config.default_ui_scale);
+    menu.renderWithLayout(std.testing.allocator, default, @intCast(menu.transition_started_ns), theme, .nintendo);
+    try std.testing.expect(!std.mem.eql(u32, small, default));
 }
 
 test "Save States preview cards show the screenshot composition directly" {
