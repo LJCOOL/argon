@@ -2,6 +2,8 @@
 const std = @import("std");
 const device = @import("device");
 const Layout = @import("ui_layout");
+const z2d = @import("z2d");
+const charging_render = @import("charging_render");
 
 test "selected simulated Brick has native geometry and scale" {
     try std.testing.expectEqual(@as(u32, 1024), device.config.screen_width);
@@ -12,23 +14,24 @@ test "selected simulated Brick has native geometry and scale" {
     try std.testing.expectEqualStrings("BRICK SIMULATOR", device.device_display_name);
 }
 
-test "simulated Brick launcher frame spans physical panel" {
+test "simulated Brick charging screen renders a native full frame" {
     const layout = Layout.init(device.config.screen_width, device.config.screen_height, null, device.config.default_ui_scale);
     const row_pitch = layout.px(Layout.row_pitch);
     try std.testing.expectEqual(@as(u8, 3), layout.scale);
     try std.testing.expectEqual(@as(u32, 66), row_pitch);
     try std.testing.expectEqual(@as(u32, 48), layout.px(Layout.body_font));
-    const frame = try std.testing.allocator.alloc(u32, @as(usize, device.config.screen_width) * device.config.screen_height);
-    defer std.testing.allocator.free(frame);
-    @memset(frame, 0xff101820);
-    const start = layout.origin_y + 55 * layout.scale / 2;
-    const end = @min(start + row_pitch, device.config.screen_height);
-    for (start..end) |y| {
-        for (0..device.config.screen_width) |x| frame[y * device.config.screen_width + x] = 0xff4070a0;
-    }
-    try std.testing.expectEqual(@as(usize, 786_432), frame.len);
-    try std.testing.expectEqual(@as(u32, 0xff101820), frame[0]);
-    try std.testing.expectEqual(@as(u32, 0xff4070a0), frame[start * device.config.screen_width]);
-    try std.testing.expectEqual(@as(u32, 0xff4070a0), frame[end * device.config.screen_width - 1]);
-    try std.testing.expectEqual(@as(u32, 0xff101820), frame[frame.len - 1]);
+    var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, device.config.screen_width, device.config.screen_height);
+    defer surface.deinit(std.testing.allocator);
+    try charging_render.drawFrame(std.testing.allocator, std.testing.io, &surface, layout, 50, true, 0xff000000, 0xffffffff);
+    const pixels = surface.image_surface_argb.buf;
+    try std.testing.expectEqual(@as(usize, 786_432), pixels.len);
+    const bg: z2d.pixel.ARGB = @bitCast(@as(u32, 0xff000000));
+    try std.testing.expect(!std.meta.eql(bg, pixels[350 * device.config.screen_width + 475])); // battery
+    var text_pixels: usize = 0;
+    for (410..475) |y| for (475..590) |x| {
+        if (!std.meta.eql(bg, pixels[y * device.config.screen_width + x])) text_pixels += 1;
+    };
+    try std.testing.expect(text_pixels > 50); // 50% glyphs at 3x
+    try std.testing.expect(std.meta.eql(bg, pixels[0]));
+    try std.testing.expect(std.meta.eql(bg, pixels[pixels.len - 1]));
 }
