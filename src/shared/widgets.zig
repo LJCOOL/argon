@@ -243,6 +243,11 @@ pub fn drawPlayStationControllerHint(
     return drawControllerHintImpl(ctx, pixels, screen_width, x, cy, null, glyph, description, shape, variant, orientation, rounded_padding, rounded_label_inset, foreground, background, description_foreground, 2);
 }
 
+/// Draws a PlayStation hint in a tile at the selected UI scale.
+pub fn drawPlayStationControllerHintScaled(ctx: *z2d.Context, pixels: []u32, screen_width: u32, x: f64, cy: f64, glyph: PlayStationGlyph, description: []const u8, shape: HintShape, variant: ButtonVariant, rounded_padding: f64, rounded_label_inset: f64, foreground: u32, background: u32, description_foreground: u32, ui_scale: u8) !void {
+    return drawControllerHintImpl(ctx, pixels, screen_width, x, cy, null, glyph, description, shape, variant, .tile, rounded_padding, rounded_label_inset, foreground, background, description_foreground, ui_scale);
+}
+
 /// Draws a native-resolution launcher hint at the selected integer UI scale.
 pub fn drawLauncherHintScaled(ctx: *z2d.Context, pixels: []u32, screen_width: u32, x: f64, cy: f64, label: ?[]const u8, glyph: ?PlayStationGlyph, description: []const u8, shape: HintShape, rounded_padding: f64, rounded_label_inset: f64, foreground: u32, background: u32, description_foreground: u32, ui_scale: u8) !void {
     return drawControllerHintImpl(ctx, pixels, screen_width, x, cy, label, glyph, description, shape, .filled, .launcher, rounded_padding, rounded_label_inset, foreground, background, description_foreground, ui_scale);

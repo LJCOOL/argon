@@ -352,6 +352,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     argonrun_log.open(device.logs_path ++ "/argon.log");
 
     settings_card.setTheme(params.theme_background, params.theme_foreground, params.theme_accent);
+    osd.setSettingsButtonLayout(params.button_layout);
 
     if (params.requires_bios) checkBiosDir(params.bios_dir);
 

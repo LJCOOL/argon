@@ -167,11 +167,11 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
         atlas.drawTextUpright(header, pixels, width, if (kind == .hints) "HOTKEYS" else "DISPLAY", @floatCast(12 * scale), @floatCast(6 * scale), fg);
         const body = atlas.getAtlas(.regular, @floatCast(14 * scale));
         if (kind == .hints) {
-            const labels = [_][]const u8{ "Volume", "Brightness", "Change disc", "Settings", "Fast-forward" };
-            const keys = [_][]const u8{ "VOL", "VOL+MENU", "SEL+MENU", "STRT+MENU", "R+MENU" };
+            const labels = [_][]const u8{ "Save states", "Brightness", "Change disc", "Settings", "Fast-forward" };
+            const keys = [_][]const u8{ "X", "VOL", "SEL", "START", "R" };
             for (labels, keys, 0..) |label, key, index| {
                 const y = (41.0 + @as(f64, @floatFromInt(index)) * 20.0) * scale;
-                widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 12 * scale, y, key, label, .rounded_rect, .filled, 10, 5, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale) catch {};
+                drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, key, label, if (index == 0) .auxiliary else null, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale) catch {};
             }
         } else {
             const labels = [_][]const u8{ "Scaling", "Overlay", "Effect" };
@@ -337,11 +337,28 @@ pub fn invalidateThemeTiles() void {
     strip_tile_ready = false;
 }
 
-/// Selects the face-button convention shown by the settings card.
+/// Selects the face-button convention shown by OSD cards.
 pub fn setSettingsButtonLayout(layout: input_map.ButtonLayout) void {
     if (settings_button_layout == layout) return;
     settings_button_layout = layout;
     settings_card_tile_ready = false;
+    hints_card_tile_ready = false;
+}
+
+fn drawHotkeyRow(ctx: *z2d.Context, pixels: []u32, width: u32, x: f64, cy: f64, key: []const u8, description: []const u8, face_action: ?input_map.Action, accent: u32, label_color: u32, foreground: u32, ui_scale: u8) !void {
+    const scale = @as(f64, @floatFromInt(ui_scale)) / 2.0;
+    const badge_font = atlas.getAtlas(.regular, @floatCast(14.0 * @as(f64, @floatFromInt(ui_scale))));
+    const menu_width = @as(f64, atlas.measureText(badge_font, "MENU")) + 10.0 * scale;
+    try widgets.drawControllerHintWithDescriptionColorScaled(ctx, pixels, width, x, cy, "MENU", "+", .rounded_rect, .filled, 10.0, 5.0, accent, label_color, foreground, ui_scale);
+    const plus_width = @as(f64, atlas.measureText(badge_font, "+"));
+    const key_x = x + menu_width + 14.0 * scale + plus_width;
+    if (face_action) |action| {
+        if (settings_button_layout == .playstation) {
+            try widgets.drawPlayStationControllerHintScaled(ctx, pixels, width, key_x, cy, playStationGlyph(action), description, .circle, .filled, 10.0, 0.0, accent, label_color, foreground, ui_scale);
+            return;
+        }
+    }
+    try widgets.drawControllerHintWithDescriptionColorScaled(ctx, pixels, width, key_x, cy, key, description, if (face_action == null) .rounded_rect else .circle, .filled, 10.0, 5.0, accent, label_color, foreground, ui_scale);
 }
 
 test "theme invalidation clears every themed tile cache" {
@@ -451,6 +468,39 @@ test "hints card fills controller badges with the accent colour" {
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, accent);
 
     try std.testing.expectEqual(ui.argbFromU32(accent), hints_card_tile[60 * HINTS_CARD_TILE_W + 16]);
+}
+
+test "save state hotkey renders two separate badges" {
+    renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    const accent_pixel = ui.argbFromU32(0xffe94560);
+    try std.testing.expect(std.meta.eql(hints_card_tile[60 * HINTS_CARD_TILE_W + 16], accent_pixel));
+    try std.testing.expect(!std.meta.eql(hints_card_tile[60 * HINTS_CARD_TILE_W + 115], accent_pixel));
+    try std.testing.expect(std.meta.eql(hints_card_tile[60 * HINTS_CARD_TILE_W + 145], accent_pixel));
+}
+
+test "hotkey face hint follows button layout" {
+    const old_layout = settings_button_layout;
+    defer setSettingsButtonLayout(old_layout);
+    setSettingsButtonLayout(.nintendo);
+    renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    var nintendo: [HINTS_CARD_TILE_W * 40]z2d.pixel.ARGB = undefined;
+    @memcpy(&nintendo, hints_card_tile[44 * HINTS_CARD_TILE_W .. 84 * HINTS_CARD_TILE_W]);
+    hints_card_tile_ready = true;
+    setSettingsButtonLayout(.playstation);
+    try std.testing.expect(!hints_card_tile_ready);
+    renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    try std.testing.expect(!std.mem.eql(u8, std.mem.sliceAsBytes(&nintendo), std.mem.sliceAsBytes(hints_card_tile[44 * HINTS_CARD_TILE_W .. 84 * HINTS_CARD_TILE_W])));
+}
+
+test "PlayStation save state hotkey draws square" {
+    const old_layout = settings_button_layout;
+    defer setSettingsButtonLayout(old_layout);
+    setSettingsButtonLayout(.playstation);
+    renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    const glyph_color = ui.argbFromU32(ui.accentTextColour(0xffe94560, 0xff101010, 0xfff0f0f0));
+    var top_stroke_pixels: usize = 0;
+    for (130..170) |x| top_stroke_pixels += @intFromBool(std.meta.eql(hints_card_tile[57 * HINTS_CARD_TILE_W + x], glyph_color));
+    try std.testing.expect(top_stroke_pixels > 10);
 }
 
 test "hints card renders descriptions with the supplied foreground colour" {
@@ -1657,15 +1707,14 @@ pub fn renderCardTile(
             drew_ok = false;
         };
 
-        const entries = [_]struct { icon: []const u8, label: []const u8 }{
-            .{ .icon = "MENU+X", .label = "Save states" },
-            .{ .icon = "MENU+VOL", .label = "Brightness" },
-            .{ .icon = "MENU+SEL", .label = "Change disc" },
-            .{ .icon = "MENU+START", .label = "Settings" },
-            .{ .icon = "MENU+R", .label = "Fast-forward" },
+        const entries = [_]struct { key: []const u8, label: []const u8 }{
+            .{ .key = "X", .label = "Save states" },
+            .{ .key = "VOL", .label = "Brightness" },
+            .{ .key = "SEL", .label = "Change disc" },
+            .{ .key = "START", .label = "Settings" },
+            .{ .key = "R", .label = "Fast-forward" },
         };
 
-        const RR_PAD: f64 = 10.0;
         const header_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE);
         const badge_label_color = ui.accentTextColour(accent, bg, fg);
         const header_y = centeredSettingsTextY(header_atl, "HOTKEYS", HINTS_TOP_PADDING, HINTS_HEADER_H);
@@ -1677,7 +1726,7 @@ pub fn renderCardTile(
             const badge_x = HINTS_ROW_X;
             if (row_y + HINTS_ROW_H > hints_card_h) drew_ok = false;
             if (HINTS_ROW_W <= 0.0) drew_ok = false;
-            widgets.drawControllerHintWithDescriptionColor(&hints_ctx, hints_pixels, hints_card_pixels_width, badge_x, y_center, entry.icon, entry.label, .rounded_rect, .filled, .tile, RR_PAD, 5.0, accent, badge_label_color, fg) catch {
+            drawHotkeyRow(&hints_ctx, hints_pixels, hints_card_pixels_width, badge_x, y_center, entry.key, entry.label, if (i == 0) .auxiliary else null, accent, badge_label_color, fg, 2) catch {
                 drew_ok = false;
             };
         }
