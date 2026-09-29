@@ -19,6 +19,24 @@ const RowRun = struct {
     last: usize,
 };
 
+const Bounds = struct { left: usize, top: usize, right: usize, bottom: usize };
+
+fn colorBounds(pixels: []const z2d.pixel.ARGB, width: usize, first_row: usize, last_row: usize, color: z2d.pixel.ARGB) ?Bounds {
+    var bounds: ?Bounds = null;
+    for (first_row..last_row + 1) |y| {
+        for (0..width) |x| {
+            if (!std.meta.eql(pixels[y * width + x], color)) continue;
+            if (bounds) |*b| {
+                b.left = @min(b.left, x);
+                b.right = @max(b.right, x);
+                b.top = @min(b.top, y);
+                b.bottom = @max(b.bottom, y);
+            } else bounds = .{ .left = x, .right = x, .top = y, .bottom = y };
+        }
+    }
+    return bounds;
+}
+
 fn expectPixelPresent(pixels: []const z2d.pixel.ARGB, expected: z2d.pixel.ARGB) !void {
     for (pixels) |pixel| {
         if (std.meta.eql(pixel, expected)) return;
@@ -311,9 +329,17 @@ test "updater update frame changes with spinner phase and title" {
 }
 
 test "updater renders full native frames at Flip and Brick scales" {
-    for ([_]struct { width: u32, height: u32, scale: u8 }{
-        .{ .width = 752, .height = 560, .scale = 2 },
-        .{ .width = 1024, .height = 768, .scale = 3 },
+    for ([_]struct { width: u32, height: u32, scale: u8, spinner: Bounds, text: [3]Bounds }{
+        .{ .width = 752, .height = 560, .scale = 2, .spinner = .{ .left = 351, .top = 134, .right = 401, .bottom = 184 }, .text = .{
+            .{ .left = 304, .top = 213, .right = 446, .bottom = 231 },
+            .{ .left = 238, .top = 253, .right = 512, .bottom = 276 },
+            .{ .left = 217, .top = 300, .right = 534, .bottom = 324 },
+        } },
+        .{ .width = 1024, .height = 768, .scale = 3, .spinner = .{ .left = 474, .top = 165, .right = 550, .bottom = 242 }, .text = .{
+            .{ .left = 404, .top = 283, .right = 618, .bottom = 311 },
+            .{ .left = 305, .top = 342, .right = 717, .bottom = 378 },
+            .{ .left = 275, .top = 413, .right = 750, .bottom = 450 },
+        } },
     }) |panel| {
         const count = @as(usize, panel.width) * panel.height;
         const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, count);
@@ -327,6 +353,26 @@ test "updater renders full native frames at Flip and Brick scales" {
         try std.testing.expect(countPixels(pixels, argon_dark_background) > count / 2);
         try std.testing.expect(countPixels(pixels, argon_dark_foreground) > 20);
         try std.testing.expect(countPixels(pixels, argon_dark_accent) > 20);
+        const spinner = colorBounds(pixels, panel.width, 0, panel.height - 1, argon_dark_accent).?;
+        try std.testing.expectEqualDeep(panel.spinner, spinner);
+        var text_run_start: ?usize = null;
+        var run_count: usize = 0;
+        for (0..panel.height) |row| {
+            const has_text = colorBounds(pixels, panel.width, row, row, argon_dark_foreground) != null;
+            if (has_text and text_run_start == null) text_run_start = row;
+            if (!has_text and text_run_start != null) {
+                try std.testing.expect(run_count < panel.text.len);
+                const bounds = colorBounds(pixels, panel.width, text_run_start.?, row - 1, argon_dark_foreground).?;
+                try std.testing.expectEqualDeep(panel.text[run_count], bounds);
+                try std.testing.expect(bounds.left >= layout.origin_x and bounds.right < layout.origin_x + layout.viewport_width * layout.scale);
+                try std.testing.expect(bounds.top >= layout.origin_y and bounds.bottom < layout.origin_y + layout.viewport_height * layout.scale);
+                run_count += 1;
+                text_run_start = null;
+            }
+        }
+        try std.testing.expectEqual(@as(usize, 3), run_count);
+        try std.testing.expect(spinner.left >= layout.origin_x and spinner.right < layout.origin_x + layout.viewport_width * layout.scale);
+        try std.testing.expect(spinner.top >= layout.origin_y and spinner.bottom < layout.origin_y + layout.viewport_height * layout.scale);
     }
 }
 
