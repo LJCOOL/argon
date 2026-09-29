@@ -244,7 +244,9 @@ pub const Menu = struct {
         allocator: std.mem.Allocator,
     ) Action {
         if (self.transition == .closing or self.transition == .loading) return .stay;
-        switch (event) {
+        const selected_pending = self.entries[self.selected] == .pending;
+        const selected_event: input.SaveStateMenuEvent = if (selected_pending and event == .load) .save else event;
+        switch (selected_event) {
             .left => {
                 if (self.transition == .pending_entry) self.transition = .none;
                 if (self.selected > 0) {
@@ -258,6 +260,7 @@ pub const Menu = struct {
                 }
             },
             .save => {
+                if (!selected_pending) return .stay;
                 const pending_index = self.pending_index orelse return .stay;
                 switch (savestate.saveNewStateFromCore(fns, allocator, self.slot_dir, self.pending_frame)) {
                     .failed => self.setMessage("Save failed"),
@@ -528,7 +531,11 @@ pub const Menu = struct {
             .foreground = theme.foreground,
             .accent = theme.accent,
         };
-        const footer_screen: footer.ScreenKind = if (self.pending_index != null) .save_states else .save_states_committed;
+        const footer_screen: footer.ScreenKind = switch (self.entries[self.selected]) {
+            .pending => .save_states,
+            .restore => .save_states_restore,
+            .saved => .save_states_committed,
+        };
         switch (button_layout) {
             .nintendo => footer.drawFooterScaled(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .nintendo, 0.0, self.ui_layout) catch {},
             .playstation => footer.drawFooterScaled(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .playstation, 0.0, self.ui_layout) catch {},

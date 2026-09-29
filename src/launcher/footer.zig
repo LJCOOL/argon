@@ -161,6 +161,7 @@ pub const ScreenKind = enum {
     theme_browser,
     button_layout,
     save_states,
+    save_states_restore,
     save_states_committed,
 };
 
@@ -221,15 +222,17 @@ pub fn getFooterHintsForLayout(screen: ScreenKind, recents_exist: bool, layout: 
             .{ .action = .back, .description = "Back", .shape = .circle },
         },
         .save_states => return &.{
+            .{ .action = .confirm, .description = "Save", .shape = .circle, .primary = true },
+            .{ .action = .back, .description = "Close", .shape = .circle },
+        },
+        .save_states_restore => return &.{
             .{ .action = .confirm, .description = "Load", .shape = .circle, .primary = true },
             .{ .action = .back, .description = "Close", .shape = .circle },
-            .{ .action = .secondary, .description = "Save", .shape = .circle },
-            .{ .action = .auxiliary, .description = "Delete", .shape = .circle },
         },
         .save_states_committed => return &.{
             .{ .action = .confirm, .description = "Load", .shape = .circle, .primary = true },
-            .{ .action = .back, .description = "Close", .shape = .circle },
             .{ .action = .auxiliary, .description = "Delete", .shape = .circle },
+            .{ .action = .back, .description = "Close", .shape = .circle },
         },
     }
 }
@@ -372,8 +375,8 @@ test "constrained 3x footer pixels fit inside its viewport" {
     const hints = getFooterHintsForLayout(.save_states, false, .nintendo);
     const atl = atlas.getAtlas(.regular, 42);
     const plan = planHints(hints, .nintendo, atl, layout);
-    try std.testing.expectEqual(@as(usize, 3), plan.count);
-    try std.testing.expectEqual(@as(f64, 0), plan.gap);
+    try std.testing.expectEqual(@as(usize, 2), plan.count);
+    try std.testing.expect(plan.gap > 0);
     try std.testing.expect(hints[0].primary);
     const theme: theme_mod.Theme = .{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
     const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, @as(usize, layout.screen_width) * layout.screen_height);
@@ -424,10 +427,10 @@ test "PlayStation footer maps every semantic action to its glyph" {
     for (actions, glyphs) |action, glyph| try std.testing.expectEqual(glyph, playStationGlyph(action));
 }
 
-test "Save States footer shows only the four face-button actions" {
+test "Save States pending footer shows close and save" {
     const hints = getFooterHintsForLayout(.save_states, false, .nintendo);
-    const actions = [_]input_map.Action{ .confirm, .back, .secondary, .auxiliary };
-    const descriptions = [_][]const u8{ "Load", "Close", "Save", "Delete" };
+    const actions = [_]input_map.Action{ .confirm, .back };
+    const descriptions = [_][]const u8{ "Save", "Close" };
 
     try std.testing.expectEqual(actions.len, hints.len);
     for (hints, actions, descriptions, 0..) |hint, action, description, index| {
@@ -439,8 +442,21 @@ test "Save States footer shows only the four face-button actions" {
 
 test "Save States committed PlayStation footer omits the save action" {
     const hints = getFooterHintsForLayout(.save_states_committed, false, .playstation);
-    const actions = [_]input_map.Action{ .confirm, .back, .auxiliary };
-    const descriptions = [_][]const u8{ "Load", "Close", "Delete" };
+    const actions = [_]input_map.Action{ .confirm, .auxiliary, .back };
+    const descriptions = [_][]const u8{ "Load", "Delete", "Close" };
+
+    try std.testing.expectEqual(actions.len, hints.len);
+    for (hints, actions, descriptions, 0..) |hint, action, description, index| {
+        try std.testing.expectEqual(action, hint.action);
+        try std.testing.expectEqualStrings(description, hint.description);
+        try std.testing.expectEqual(index == 0, hint.primary);
+    }
+}
+
+test "Save States Restore footer shows only close and load" {
+    const hints = getFooterHintsForLayout(.save_states_restore, false, .playstation);
+    const actions = [_]input_map.Action{ .confirm, .back };
+    const descriptions = [_][]const u8{ "Load", "Close" };
 
     try std.testing.expectEqual(actions.len, hints.len);
     for (hints, actions, descriptions, 0..) |hint, action, description, index| {
