@@ -9,11 +9,23 @@ const mi_gfx_backend = @import("mi_gfx_backend");
 const art_frame_plan = @import("art_frame_plan");
 const z2d = @import("z2d");
 
-const SCREEN_WIDTH: u32 = 752;
-const SCREEN_HEIGHT: u32 = 560;
-const SCREEN_STRIDE_BYTES: u32 = 3008;
-const SCREEN_PIXEL_BYTES: u32 = 1_684_480;
-const MMA_BYTES: u32 = 1_687_552;
+const SCREEN_WIDTH: u32 = device.config.screen_width;
+const SCREEN_HEIGHT: u32 = device.config.screen_height;
+const Geometry = struct { stride_bytes: u32, pixel_bytes: u32, allocation_bytes: u32 };
+
+fn presentationGeometry(width: u32, height: u32, bytes_per_pixel: u32) ?Geometry {
+    if (height == 0) return null;
+    const stride_bytes = mi_gfx_backend.strideBytes(bytes_per_pixel, width) orelse return null;
+    const pixel_bytes = std.math.mul(u32, stride_bytes, height) catch return null;
+    const allocation_bytes = mi_gfx_backend.allocationBytes(pixel_bytes) orelse return null;
+    return .{ .stride_bytes = stride_bytes, .pixel_bytes = pixel_bytes, .allocation_bytes = allocation_bytes };
+}
+
+const SCREEN_GEOMETRY = presentationGeometry(SCREEN_WIDTH, SCREEN_HEIGHT, device.config.bytes_per_pixel) orelse
+    @compileError("invalid physical display geometry");
+const SCREEN_STRIDE_BYTES = SCREEN_GEOMETRY.stride_bytes;
+const SCREEN_PIXEL_BYTES = SCREEN_GEOMETRY.pixel_bytes;
+const MMA_BYTES = SCREEN_GEOMETRY.allocation_bytes;
 const SLOT_COUNT: usize = 2;
 const COMPLETION_CAPACITY: usize = 4;
 const PHYSICAL_ADDRESS_ALIGNMENT: u64 = 16;
@@ -38,11 +50,24 @@ fn validDestination(
     mapped_size: usize,
     framebuffer_size: u32,
 ) bool {
-    if (base == 0 or yres != SCREEN_HEIGHT or line_length != SCREEN_STRIDE_BYTES) return false;
+    return validDestinationForGeometry(base, page, yres, line_length, mapped_size, framebuffer_size, SCREEN_HEIGHT, SCREEN_GEOMETRY);
+}
+
+fn validDestinationForGeometry(
+    base: u64,
+    page: u1,
+    yres: u32,
+    line_length: u32,
+    mapped_size: usize,
+    framebuffer_size: u32,
+    screen_height: u32,
+    geometry: Geometry,
+) bool {
+    if (base == 0 or yres != screen_height or line_length != geometry.stride_bytes) return false;
     const page_bytes = std.math.mul(u64, @as(u64, yres), @as(u64, line_length)) catch return false;
-    if (page_bytes < SCREEN_PIXEL_BYTES) return false;
+    if (page_bytes < geometry.pixel_bytes) return false;
     const page_offset = std.math.mul(u64, page, page_bytes) catch return false;
-    const end_offset = std.math.add(u64, page_offset, @as(u64, SCREEN_PIXEL_BYTES)) catch return false;
+    const end_offset = std.math.add(u64, page_offset, @as(u64, geometry.pixel_bytes)) catch return false;
     if (end_offset > @as(u64, framebuffer_size) or end_offset > @as(u64, mapped_size)) return false;
     const destination = std.math.add(u64, base, page_offset) catch return false;
     return destination != 0 and destination % PHYSICAL_ADDRESS_ALIGNMENT == 0;
@@ -784,12 +809,6 @@ pub const Presenter = struct {
             .format = .argb8888,
         };
         const destination_page = self.state.nextDestinationPage();
-        const destination = mi_gfx_backend.pagePhysicalAddress(
-            @intCast(self.fixed.smem_start),
-            @intCast(destination_page),
-            self.var_info.yres,
-            self.fixed.line_length,
-        );
         const valid = lease.surface == &self.surfaces[lease.slot] and
             lease.source_padd == self.mma[lease.slot].padd and
             lease.pixels.len == expected_pixels and
@@ -807,6 +826,12 @@ pub const Presenter = struct {
             self.mutex.unlock(self.io);
             return false;
         }
+        const destination = mi_gfx_backend.pagePhysicalAddress(
+            @intCast(self.fixed.smem_start),
+            @intCast(destination_page),
+            self.var_info.yres,
+            self.fixed.line_length,
+        );
 
         self.jobs[lease.slot] = .{
             .presenter = self,
@@ -888,12 +913,6 @@ pub const Presenter = struct {
             .format = .argb8888,
         };
         const destination_page = self.state.nextDestinationPage();
-        const destination = mi_gfx_backend.pagePhysicalAddress(
-            @intCast(self.fixed.smem_start),
-            @intCast(destination_page),
-            self.var_info.yres,
-            self.fixed.line_length,
-        );
         const valid = lease.surface == &self.surfaces[lease.slot] and
             lease.source_padd == self.mma[lease.slot].padd and
             lease.pixels.len == expected_pixels and
@@ -915,6 +934,12 @@ pub const Presenter = struct {
             self.mutex.unlock(self.io);
             return false;
         }
+        const destination = mi_gfx_backend.pagePhysicalAddress(
+            @intCast(self.fixed.smem_start),
+            @intCast(destination_page),
+            self.var_info.yres,
+            self.fixed.line_length,
+        );
 
         self.jobs[lease.slot] = .{
             .presenter = self,
@@ -1142,6 +1167,24 @@ test "destination validation rejects unaligned and overflowing physical pages" {
     try std.testing.expect(!validDestination(std.math.maxInt(u64) - 8, 1, 560, 3008, 3_368_960, 3_368_960));
     try std.testing.expect(!validDestination(0x1_0000, 1, 560, 3008, 3_000_000, 3_368_960));
     try std.testing.expect(validDestination(0x1_0000, 1, 560, 3008, 3_368_960, 3_368_960));
+}
+
+test "presenter geometry supports Brick and rejects invalid physical sizes" {
+    const brick = presentationGeometry(1024, 768, 4).?;
+    try std.testing.expectEqual(@as(u32, 4096), brick.stride_bytes);
+    try std.testing.expectEqual(@as(u32, 3_145_728), brick.pixel_bytes);
+    try std.testing.expectEqual(@as(u32, 3_145_728), brick.allocation_bytes);
+    try std.testing.expect(presentationGeometry(0, 768, 4) == null);
+    try std.testing.expect(presentationGeometry(1024, 0, 4) == null);
+    try std.testing.expect(presentationGeometry(1024, 768, 0) == null);
+    try std.testing.expect(presentationGeometry(std.math.maxInt(u32), 768, 4) == null);
+}
+
+test "Brick destination validates the second physical framebuffer page" {
+    const brick = presentationGeometry(1024, 768, 4).?;
+    try std.testing.expect(validDestinationForGeometry(0x10000, 1, 768, 4096, 6_291_456, 6_291_456, 768, brick));
+    try std.testing.expect(!validDestinationForGeometry(0x10000, 1, 768, 4096, 6_000_000, 6_291_456, 768, brick));
+    try std.testing.expect(!validDestinationForGeometry(0x10000, 1, 768, 3008, 6_291_456, 6_291_456, 768, brick));
 }
 
 test "framebuffer yoffset rebase selects the actual displayed page" {

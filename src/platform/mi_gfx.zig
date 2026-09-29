@@ -1,14 +1,16 @@
 //! Provides the shared SigmaStar MI_SYS and MI_GFX backend.
 
 const std = @import("std");
+const device = @import("device");
 
 const c = @cImport({
     @cInclude("dlfcn.h");
 });
 
-const SCREEN_WIDTH: u32 = 752;
-const SCREEN_HEIGHT: u32 = 560;
-const SCREEN_STRIDE_BYTES: u32 = SCREEN_WIDTH * 4;
+const SCREEN_WIDTH: u32 = device.config.screen_width;
+const SCREEN_HEIGHT: u32 = device.config.screen_height;
+const SCREEN_STRIDE_BYTES: u32 = strideBytes(device.config.bytes_per_pixel, SCREEN_WIDTH) orelse
+    @compileError("invalid physical display stride");
 const CACHE_PAGE_BYTES: u32 = 4096;
 const PHYSICAL_ADDRESS_ALIGNMENT: u64 = 16;
 
@@ -83,8 +85,12 @@ const GfxOpt = extern struct {
 };
 
 fn scanlineBlendOptions(rotation: Rotation) GfxOpt {
+    return scanlineBlendOptionsForDisplay(rotation, SCREEN_WIDTH, SCREEN_HEIGHT);
+}
+
+fn scanlineBlendOptionsForDisplay(rotation: Rotation, width: u32, height: u32) GfxOpt {
     return .{
-        .clip_rect = .{ .u32Width = SCREEN_WIDTH, .u32Height = SCREEN_HEIGHT },
+        .clip_rect = .{ .u32Width = width, .u32Height = height },
         .eSrcDfbBldOp = @intFromEnum(BlendFactor.src_alpha),
         .eDstDfbBldOp = @intFromEnum(BlendFactor.inv_src_alpha),
         .eRotate = @intFromEnum(rotation),
@@ -94,8 +100,12 @@ fn scanlineBlendOptions(rotation: Rotation) GfxOpt {
 }
 
 fn primaryArgb8888SubmitOptions(rotation: Rotation) GfxOpt {
+    return primaryArgb8888SubmitOptionsForDisplay(rotation, SCREEN_WIDTH, SCREEN_HEIGHT);
+}
+
+fn primaryArgb8888SubmitOptionsForDisplay(rotation: Rotation, width: u32, height: u32) GfxOpt {
     return .{
-        .clip_rect = .{ .u32Width = SCREEN_WIDTH, .u32Height = SCREEN_HEIGHT },
+        .clip_rect = .{ .u32Width = width, .u32Height = height },
         .eSrcDfbBldOp = 1,
         .eRotate = @intFromEnum(rotation),
     };
@@ -225,9 +235,14 @@ pub fn mappedSlice(buffer: *const MmaBuffer) []u8 {
 
 /// Validates a surface against the device geometry and its backing allocation.
 pub fn isValidSurface(surface: Surface, allocation_bytes: u32) bool {
+    return isValidSurfaceForDisplay(surface, allocation_bytes, SCREEN_WIDTH, SCREEN_HEIGHT);
+}
+
+/// Validates a surface against explicit physical display limits.
+pub fn isValidSurfaceForDisplay(surface: Surface, allocation_bytes: u32, screen_width: u32, screen_height: u32) bool {
     if (surface.padd == 0 or surface.padd % PHYSICAL_ADDRESS_ALIGNMENT != 0) return false;
-    if (surface.width == 0 or surface.width > SCREEN_WIDTH) return false;
-    if (surface.height == 0 or surface.height > SCREEN_HEIGHT) return false;
+    if (screen_width == 0 or screen_height == 0 or surface.width == 0 or surface.width > screen_width) return false;
+    if (surface.height == 0 or surface.height > screen_height) return false;
     const bytes_per_pixel: u32 = switch (surface.format) {
         .rgb565 => 2,
         .argb8888 => 4,
@@ -617,4 +632,15 @@ test "MI_GFX scanline blend options use source alpha" {
     try std.testing.expectEqual(@as(i32, 2), options.eDFBBlendFlag);
     try std.testing.expectEqual(@as(i32, 2), options.eRotate);
     try std.testing.expectEqual(@as(u32, 0xFFFFFFFF), options.u32GlobalSrcConstColor);
+}
+
+test "Brick submit options clip physical destination and preserve orientation" {
+    const primary = primaryArgb8888SubmitOptionsForDisplay(.rotate_180, 1024, 768);
+    try std.testing.expectEqual(@as(u32, 1024), primary.clip_rect.u32Width);
+    try std.testing.expectEqual(@as(u32, 768), primary.clip_rect.u32Height);
+    try std.testing.expectEqual(@as(i32, 2), primary.eRotate);
+    const blend = scanlineBlendOptionsForDisplay(.none, 1024, 768);
+    try std.testing.expectEqual(@as(u32, 1024), blend.clip_rect.u32Width);
+    try std.testing.expectEqual(@as(u32, 768), blend.clip_rect.u32Height);
+    try std.testing.expectEqual(@as(i32, 0), blend.eRotate);
 }

@@ -147,6 +147,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     device_mod.addImport("build_options", build_options.createModule());
+    mi_gfx_backend_mod.addImport("device", device_mod);
 
     const launcher_update_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/update.zig"),
@@ -941,6 +942,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    host_mi_gfx_backend_mod.addImport("device", test_dev_mod);
 
     const host_mi_gfx_presenter_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/mi_gfx_presenter.zig"),
