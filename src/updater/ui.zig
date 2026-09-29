@@ -8,6 +8,8 @@ const fb = @import("fb");
 const shared_ui = @import("ui");
 const theme_mod = @import("theme");
 const transaction = @import("transaction");
+const Layout = @import("ui_layout");
+const settings = @import("settings");
 const z2d = @import("z2d");
 const linux = std.os.linux;
 
@@ -110,6 +112,7 @@ pub const Presenter = struct {
     var_info: fb.FbVarScreenInfo = undefined,
     /// Stores the palette used for each rendered frame.
     palette: Palette,
+    layout: Layout,
     /// Identifies the page currently displayed when double buffering is active.
     db_page: u1 = 0,
 
@@ -168,6 +171,7 @@ pub const Presenter = struct {
             .row_bytes = row_bytes,
             .var_info = var_info,
             .palette = palette,
+            .layout = loadLayout(io, allocator),
         };
         var setup_info = var_info;
         if (fb.setupDoubleBuffer(fd, &setup_info)) {
@@ -193,7 +197,7 @@ pub const Presenter = struct {
     pub fn draw(self: *Presenter, state: FrameState, spinner_phase: f64) !void {
         var ctx = z2d.Context.init(self.io, self.allocator, &self.surface);
         defer ctx.deinit();
-        try renderFrameWithPalette(&ctx, &self.surface, state, spinner_phase, self.palette);
+        try renderFrameWithLayout(&ctx, &self.surface, state, spinner_phase, self.palette, self.layout);
 
         if (self.surface != .image_surface_argb) return error.UnsupportedSurface;
         const raw_bytes = std.mem.sliceAsBytes(self.surface.image_surface_argb.buf);
@@ -296,6 +300,24 @@ pub fn renderFrame(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, 
 
 /// Renders one updater frame with the supplied theme palette.
 pub fn renderFrameWithPalette(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, spinner_phase: f64, palette: Palette) !void {
+    return renderFrameWithLayout(ctx, surface, state, spinner_phase, palette, Layout.init(@intCast(surface.getWidth()), @intCast(surface.getHeight()), null, device.config.default_ui_scale));
+}
+
+/// Resolves the persisted preference against the device's supported viewport.
+pub fn loadLayout(io: std.Io, allocator: std.mem.Allocator) Layout {
+    return loadLayoutAt(io, allocator, device.data_path ++ "/settings.toml", device.config.screen_width, device.config.screen_height, device.config.default_ui_scale);
+}
+
+/// Resolves a scale from an explicit settings path for deterministic tests.
+pub fn loadLayoutAt(io: std.Io, allocator: std.mem.Allocator, path: []const u8, width: u32, height: u32, default_scale: u8) Layout {
+    const content = settings.readFileAlloc(io, allocator, path);
+    defer if (content) |bytes| allocator.free(bytes);
+    const requested = if (content) |bytes| settings.parseUiScale(bytes) else null;
+    return Layout.init(width, height, requested, default_scale);
+}
+
+/// Renders the updater in the selected native-resolution viewport.
+pub fn renderFrameWithLayout(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, spinner_phase: f64, palette: Palette, layout: Layout) !void {
     const width_i = surface.getWidth();
     const height_i = surface.getHeight();
     if (width_i <= 0 or height_i <= 0) return;
@@ -308,22 +330,28 @@ pub fn renderFrameWithPalette(ctx: *z2d.Context, surface: *z2d.Surface, state: F
     const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
     const width_f: f64 = @floatFromInt(width);
     const height_f: f64 = @floatFromInt(height);
-    const center_x = width_f / 2.0;
+    const scale: f64 = @floatFromInt(layout.scale);
+    const center_x = @as(f64, @floatFromInt(layout.origin_x)) + @as(f64, @floatFromInt(layout.viewport_width)) * scale / 2.0;
+    const center_y = @as(f64, @floatFromInt(layout.origin_y)) + @as(f64, @floatFromInt(layout.viewport_height)) * scale / 2.0;
 
     const saved_transform = ctx.getTransformation();
     defer ctx.setTransformation(saved_transform);
     ctx.translate(width_f, height_f);
     ctx.rotate(std.math.pi);
 
-    const spinner_screen_y = height_f / 2.0 + 120.0;
-    const title_screen_y = height_f / 2.0 - 55.0;
-    const summary_screen_y = height_f / 2.0 - 5.0;
-    const note_screen_y = height_f / 2.0 + 40.0;
+    const spinner_screen_y = center_y + 60.0 * scale;
+    const title_screen_y = center_y - 27.5 * scale;
+    const summary_screen_y = center_y - 2.5 * scale;
+    const note_screen_y = center_y + 20.0 * scale;
 
-    try shared_ui.spinner(ctx, center_x, spinner_screen_y, 24.0, spinner_phase, shared_ui.argbFromU32(palette.accent));
+    const spinner_transform = ctx.getTransformation();
+    const spinner_factor = scale / 2.0;
+    ctx.scale(spinner_factor, spinner_factor);
+    try shared_ui.spinner(ctx, center_x / spinner_factor, spinner_screen_y / spinner_factor, 12.0 * scale / spinner_factor, spinner_phase, shared_ui.argbFromU32(palette.accent));
+    ctx.setTransformation(spinner_transform);
 
-    const title_atlas = atlas.getAtlas(.bold, 36.0);
-    const supporting_atlas = atlas.getAtlas(.regular, 28.0);
+    const title_atlas = atlas.getAtlas(.bold, 18.0 * scale);
+    const supporting_atlas = atlas.getAtlas(.regular, 14.0 * scale);
     const title_text = title(state);
     const summary_text = summary(state);
     const note_text = "Please wait";

@@ -5,6 +5,7 @@ const atlas = @import("atlas");
 const ui = @import("updater_ui");
 const z2d = @import("z2d");
 const transaction = @import("updater_transaction");
+const Layout = @import("ui_layout");
 
 const screen_width = 752;
 const screen_height = 560;
@@ -307,4 +308,40 @@ test "updater update frame changes with spinner phase and title" {
     try std.testing.expect(!std.mem.eql(z2d.pixel.ARGB, first, second));
     try std.testing.expect(!std.mem.eql(z2d.pixel.ARGB, first, update));
     try std.testing.expect(countPixels(update, argon_dark_foreground) > 20);
+}
+
+test "updater renders full native frames at Flip and Brick scales" {
+    for ([_]struct { width: u32, height: u32, scale: u8 }{
+        .{ .width = 752, .height = 560, .scale = 2 },
+        .{ .width = 1024, .height = 768, .scale = 3 },
+    }) |panel| {
+        const count = @as(usize, panel.width) * panel.height;
+        const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, count);
+        defer std.testing.allocator.free(pixels);
+        @memset(pixels, .{ .a = 0, .r = 0, .g = 0, .b = 0 });
+        var surface = z2d.Surface{ .image_surface_argb = .{ .buf = pixels, .width = @intCast(panel.width), .height = @intCast(panel.height) } };
+        var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+        defer ctx.deinit();
+        const layout = Layout.init(panel.width, panel.height, null, panel.scale);
+        try ui.renderFrameWithLayout(&ctx, &surface, .{}, 0, .{}, layout);
+        try std.testing.expect(countPixels(pixels, argon_dark_background) > count / 2);
+        try std.testing.expect(countPixels(pixels, argon_dark_foreground) > 20);
+        try std.testing.expect(countPixels(pixels, argon_dark_accent) > 20);
+    }
+}
+
+test "updater selects persisted scale and falls back for invalid settings" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const path = try std.fmt.allocPrint(std.testing.allocator, "{s}/settings.toml", .{root_buf[0..root_len]});
+    defer std.testing.allocator.free(path);
+    try std.testing.expectEqual(@as(u8, 3), ui.loadLayoutAt(std.testing.io, std.testing.allocator, path, 1024, 768, 3).scale);
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "settings.toml", .data = "ui_scale = 2\n" });
+    try std.testing.expectEqual(@as(u8, 2), ui.loadLayoutAt(std.testing.io, std.testing.allocator, path, 1024, 768, 3).scale);
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "settings.toml", .data = "ui_scale = 4\n" });
+    try std.testing.expectEqual(@as(u8, 3), ui.loadLayoutAt(std.testing.io, std.testing.allocator, path, 1024, 768, 3).scale);
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "settings.toml", .data = "ui_scale = nonsense\n" });
+    try std.testing.expectEqual(@as(u8, 3), ui.loadLayoutAt(std.testing.io, std.testing.allocator, path, 1024, 768, 3).scale);
 }

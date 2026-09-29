@@ -468,6 +468,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "atlas", .module = updater_atlas_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "fb", .module = updater_fb_mod },
+            .{ .name = "ui_layout", .module = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "settings", .module = b.createModule(.{ .root_source_file = b.path("src/shared/settings.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "device", .module = updater_device_mod }, .{ .name = "platform", .module = platform_mod } } }) },
         },
     });
 
@@ -846,6 +848,7 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    const host_updater_layout_mod = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = b.graph.host, .optimize = optimize });
     const host_updater_ui_mod = b.createModule(.{
         .root_source_file = b.path("src/updater/ui.zig"),
         .target = b.graph.host,
@@ -858,6 +861,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "fb", .module = host_fb_mod },
+            .{ .name = "ui_layout", .module = host_updater_layout_mod },
+            .{ .name = "settings", .module = b.createModule(.{ .root_source_file = b.path("src/shared/settings.zig"), .target = b.graph.host, .optimize = optimize, .imports = &.{ .{ .name = "device", .module = test_dev_mod }, .{ .name = "platform", .module = platform_mod } } }) },
         },
     });
 
@@ -871,6 +876,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "updater_transaction", .module = host_updater_transaction_mod },
                 .{ .name = "atlas", .module = host_atlas_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
+                .{ .name = "ui_layout", .module = host_updater_layout_mod },
             },
         }),
     });
