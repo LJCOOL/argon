@@ -1,6 +1,7 @@
 //! Owns Save States history selection, preview cards, actions, and transitions.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const linux = std.os.linux;
 const z2d = @import("z2d");
 const device = @import("device");
@@ -730,6 +731,8 @@ test "Save States navigation lerp follows launcher timing and retargets smoothly
 }
 
 test "Save States navigation starts lerp and retargets from its current position" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
     var menu = try testMenu();
     defer menu.deinit(std.testing.allocator);
 
@@ -753,6 +756,8 @@ test "Save States navigation starts lerp and retargets from its current position
 }
 
 test "Save States Right input begins the selection animation" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
     var menu = try testMenu();
     defer menu.deinit(std.testing.allocator);
     var fns: savestate.CoreFns = undefined;
