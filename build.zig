@@ -1878,6 +1878,29 @@ pub fn build(b: *std.Build) void {
             .{ .name = "ui_layout", .module = host_chrome_layout_mod },
         },
     });
+    // Host-only Brick simulator. It never links hardware libraries or opens device nodes.
+    const brick_sim_options = b.addOptions();
+    brick_sim_options.addOption(Device, "device", .brick);
+    const brick_sim_device_mod = b.createModule(.{
+        .root_source_file = b.path("src/devices/device.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    brick_sim_device_mod.addImport("build_options", brick_sim_options.createModule());
+    const brick_sim_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/devices/brick_sim_test.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "device", .module = brick_sim_device_mod },
+                .{ .name = "ui_layout", .module = host_chrome_layout_mod },
+            },
+        }),
+    });
+    const run_brick_sim_tests = b.addRunArtifact(brick_sim_tests);
+    const brick_sim_step = b.step("brick-sim-tests", "Run simulated Brick host frame tests (NOT SAFE FOR REAL BRICK HARDWARE)");
+    brick_sim_step.dependOn(&run_brick_sim_tests.step);
     const render_frame_tests = b.addTest(.{ .root_module = host_render_frame_mod });
     const run_render_frame_tests = b.addRunArtifact(render_frame_tests);
     test_step.dependOn(&run_render_frame_tests.step);

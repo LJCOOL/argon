@@ -1,6 +1,12 @@
 //! Selects device and re-exports shared paths.
 
 const build_ops = @import("build_options");
+const builtin = @import("builtin");
+
+comptime {
+    if (build_ops.device == .brick and builtin.target.cpu.arch == .arm)
+        @compileError("Simulated Brick config is NOT SAFE FOR REAL BRICK HARDWARE; use zig build brick-sim-tests on host");
+}
 const ConfigType = @import("config.zig");
 
 /// Re-exports the compile-time device configuration shape.
@@ -9,7 +15,7 @@ pub const DeviceConfig = ConfigType.DeviceConfig;
 /// Selects values for the active target.
 pub const config: DeviceConfig = switch (build_ops.device) {
     .flip => @import("flip.zig").config,
-    .brick => @compileError("Brick device configuration is reserved for Task 5"),
+    .brick => @import("brick.zig").config,
 };
 
 const _shared = @import("shared.zig");
@@ -84,7 +90,7 @@ pub const update_status_path = _shared.update_status_path;
 
 const _hw = switch (build_ops.device) {
     .flip => @import("flip.zig"),
-    .brick => @compileError("Brick device configuration is reserved for Task 5"),
+    .brick => @import("brick.zig"),
 };
 /// Re-exports the device hall-sensor control path.
 pub const hall_sensor_sysfs = _hw.hall_sensor_sysfs;
