@@ -116,9 +116,9 @@ fn tintOverlayRange(pixels: []u32, start: usize, end: usize, tint: z2d.pixel.ARG
 }
 
 /// Skips footer during active strips.
-pub fn drawFooter(zctx: *z2d.Context, pixels: []u32, screen_width: u32, kind: footer.ScreenKind, theme: anytype, recents_exist: bool, button_layout: input_map.ButtonLayout, footer_y_offset: f64, ui_layout: Layout) !void {
+pub fn drawFooter(zctx: *z2d.Context, pixels: []u32, screen_width: u32, kind: footer.ScreenKind, theme: anytype, recents_exist: bool, button_layout: input_map.ButtonLayout, footer_y_offset: f64, ui_layout: Layout, resume_available: bool) !void {
     if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {
-        try footer.drawFooterScaled(zctx, pixels, screen_width, kind, theme, recents_exist, button_layout, footer_y_offset, ui_layout);
+        try footer.drawFooterWithResume(zctx, pixels, screen_width, kind, theme, recents_exist, button_layout, footer_y_offset, ui_layout, resume_available);
     }
 }
 

@@ -479,7 +479,7 @@ pub const FrameLoop = struct {
                 .theme_browser => |*st| try render_mod.renderThemeBrowserBreadcrumb(ctx, st),
             }
 
-            try chrome.drawFooter(chrome_zctx, chrome_pixels, screen_width, render_mod.screenKind(ctx), ctx.theme, ctx.recents_roms.len > 0, ctx.button_layout, transition_offsets.footer_y, layout);
+            try chrome.drawFooter(chrome_zctx, chrome_pixels, screen_width, render_mod.screenKind(ctx), ctx.theme, ctx.recents_roms.len > 0, ctx.button_layout, transition_offsets.footer_y, layout, ctx.latestAutosave() != null);
             chrome.drawBanner(ctx, chrome_pixels, screen_width, layout);
 
             self.updateStatus(ctx);

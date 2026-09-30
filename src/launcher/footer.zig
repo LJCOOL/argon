@@ -288,8 +288,12 @@ fn hintWidth(hints: []const ButtonHint, button_layout: input_map.ButtonLayout, a
 }
 
 fn planHints(hints: []const ButtonHint, button_layout: input_map.ButtonLayout, atl: *const atlas.Atlas, ui_layout: Layout) HintPlan {
+    return planHintsReserved(hints, button_layout, atl, ui_layout, 0);
+}
+
+fn planHintsReserved(hints: []const ButtonHint, button_layout: input_map.ButtonLayout, atl: *const atlas.Atlas, ui_layout: Layout, reserved: f64) HintPlan {
     const scale = @as(f64, @floatFromInt(ui_layout.scale)) / 2.0;
-    const available = @as(f64, @floatFromInt(ui_layout.px(ui_layout.viewport_width))) - 2.0 * MARGIN_R * scale;
+    const available = @as(f64, @floatFromInt(ui_layout.px(ui_layout.viewport_width))) - 2.0 * MARGIN_R * scale - reserved;
     var count = hints.len;
     var gap = DESC_GAP * scale;
     while (true) {
@@ -305,6 +309,11 @@ fn planHints(hints: []const ButtonHint, button_layout: input_map.ButtonLayout, a
 
 /// Draws footer hints using the shared native-resolution viewport.
 pub fn drawFooterScaled(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: ScreenKind, theme: theme_mod.Theme, recents_exist: bool, layout: input_map.ButtonLayout, footer_y_offset: f64, ui_layout: Layout) !void {
+    return drawFooterWithResume(ctx, pixels, screen_width, screen, theme, recents_exist, layout, footer_y_offset, ui_layout, false);
+}
+
+/// Draws screen controls and a left-aligned MENU Resume hint when resume is available.
+pub fn drawFooterWithResume(ctx: *z2d.Context, pixels: []u32, screen_width: u32, screen: ScreenKind, theme: theme_mod.Theme, recents_exist: bool, layout: input_map.ButtonLayout, footer_y_offset: f64, ui_layout: Layout, resume_available: bool) !void {
     const metrics = .{ .footer_font = ui_layout.px(14), .footer_top = ui_layout.origin_y + ui_layout.px(ui_layout.viewport_height - Layout.footer_height) };
     const scale = @as(f64, @floatFromInt(ui_layout.scale)) / 2.0;
     const atl = atlas.getAtlas(.regular, @floatFromInt(metrics.footer_font));
@@ -316,7 +325,16 @@ pub fn drawFooterScaled(ctx: *z2d.Context, pixels: []u32, screen_width: u32, scr
     const hints = getFooterHintsForLayout(screen, recents_exist, layout);
     const cy: f64 = footer_y + @as(f64, @floatFromInt(ui_layout.px(Layout.footer_height))) / 2.0;
 
-    const plan = planHints(hints, layout, atl, ui_layout);
+    const resume_width = if (resume_available)
+        @as(f64, atlas.measureText(atl, "MENU")) + 10.0 * scale + RR_GAP * scale + @as(f64, atlas.measureText(atl, "Resume"))
+    else
+        0.0;
+    const reserved = if (resume_available) resume_width + (MARGIN_L - MARGIN_R + DESC_GAP) * scale else 0.0;
+    if (resume_available) {
+        const left = @as(f64, @floatFromInt(ui_layout.origin_x)) + MARGIN_L * scale;
+        try widgets.drawLauncherHintScaled(ctx, pixels, screen_width, left, cy, "MENU", null, "Resume", .rounded_rect, 10.0, 5.0, theme.foreground, theme.background, theme.foreground, ui_layout.scale);
+    }
+    const plan = planHintsReserved(hints, layout, atl, ui_layout, reserved);
     var x: f64 = viewport_right - MARGIN_R * scale - plan.width;
 
     var i = plan.count;
