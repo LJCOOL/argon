@@ -70,6 +70,7 @@ pub const ArtSchedule = struct {
                                 .selected = state.selected,
                                 .entries = std.mem.zeroes([art_mod.CACHE_SIZE]art_worker_mod.ArtSlotReq),
                                 .identity = self.current_art_identity,
+                                .selected_only = fast.active,
                             },
                         };
                         var slot: usize = 0;

@@ -43,11 +43,36 @@ test "Brick coverflow cards fit centered native viewport and preserve Flip bound
     try std.testing.expectEqual(@as(f32, 540), selected.height);
 }
 
-test "hardware plan falls back when a card crosses centered viewport remainder" {
+test "five coverflow cards stack inside the viewport throughout a selection change" {
+    for ([_]TestLayout{ TestLayout.init(752, 560, 2), TestLayout.init(1025, 769, 3) }) |layout| {
+        const left = @as(f32, @floatFromInt(layout.origin_x));
+        const right = left + @as(f32, @floatFromInt(layout.px(layout.viewport_width)));
+        for ([_]f32{ 0, 0.25, 0.5, 0.75, 1 }) |progress| {
+            for ([_]f32{ -2, -1, 0, 1, 2 }) |card| {
+                const placement = horizontalPlacementForLayout(layout, card - progress, 0);
+                try std.testing.expect(placement.bounds.min_x >= left);
+                try std.testing.expect(placement.bounds.max_x <= right);
+            }
+        }
+        const inner = horizontalPlacementForLayout(layout, 1, 0);
+        const outer = horizontalPlacementForLayout(layout, 2, 0);
+        try std.testing.expect(outer.bounds.min_x < inner.bounds.max_x);
+        try std.testing.expect(outer.bounds.min_x > inner.bounds.min_x);
+    }
+}
+
+test "coverflow screen transition still moves the stacked cards" {
+    const layout = TestLayout.init(752, 560, 2);
+    const stationary = horizontalPlacementForLayout(layout, 2, 0);
+    const moving = horizontalPlacementForLayout(layout, 2, 100);
+    try std.testing.expectApproxEqAbs(stationary.bounds.min_x + 100, moving.bounds.min_x, 0.001);
+}
+
+test "stacked cards keep the hardware plan inside centered viewport remainder" {
     const flip = TestLayout.init(752, 560, 2);
     const offset = TestLayout.init(1025, 769, 3);
     try std.testing.expect(!requiresViewportCrop(flip, horizontalPlacementForLayout(flip, -2, 0)));
-    try std.testing.expect(requiresViewportCrop(offset, horizontalPlacementForLayout(offset, -2, 0)));
+    try std.testing.expect(!requiresViewportCrop(offset, horizontalPlacementForLayout(offset, -2, 0)));
     try std.testing.expect(!requiresViewportCrop(offset, horizontalPlacementForLayout(offset, 0, 0)));
     const roms = [_]struct { file_path: []const u8 }{
         .{ .file_path = "a" }, .{ .file_path = "b" }, .{ .file_path = "c" }, .{ .file_path = "d" }, .{ .file_path = "e" },
@@ -56,7 +81,7 @@ test "hardware plan falls back when a card crosses centered viewport remainder" 
     defer cache.deinit();
     var plan: art_frame_plan.Plan = .{};
     try std.testing.expect(buildHorizontalCardPlan(&roms, flip, 2, 2, &cache, 0, 0, &plan));
-    try std.testing.expect(!buildHorizontalCardPlan(&roms, offset, 2, 2, &cache, 0, 0, &plan));
+    try std.testing.expect(buildHorizontalCardPlan(&roms, offset, 2, 2, &cache, 0, 0, &plan));
     plan.release();
 }
 
@@ -194,11 +219,12 @@ fn horizontalPlacementFor(
     side_scale: f32,
     gap: f32,
     mirror_axis_x: f32,
+    stack_step: ?f32,
 ) HorizontalPlacement {
     const side_factor = @min(1.0, @abs(relative));
     const card_width = @as(f32, @floatFromInt(card_w));
     const card_height = @as(f32, @floatFromInt(card_h));
-    const outer_step = card_width * side_scale + gap;
+    const outer_step = stack_step orelse card_width * side_scale + gap;
     const outer_offset = @max(0.0, @abs(relative) - 1.0) * outer_step;
     const center_quad: Quad = .{
         .{ .x = selected_x, .y = selected_y },
@@ -254,6 +280,7 @@ fn horizontalPlacement(relative: f32, offset_x: f32) HorizontalPlacement {
         H_SIDE_SCALE,
         H_GAP,
         SCREEN_W,
+        null,
     );
 }
 
@@ -263,17 +290,32 @@ fn horizontalPlacementForLayout(layout: anytype, relative: f32, offset_x: f32) H
     const viewport_width = @as(f32, @floatFromInt(layout.px(layout.viewport_width)));
     const selected_width = @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) * factor;
     const selected_x = @floor(viewport_left + (viewport_width - selected_width) / 2.0);
-    return horizontalPlacementFor(
+    const side_width = selected_width * H_SIDE_SCALE;
+    const gap = H_GAP * factor;
+    const right_inner = selected_x + selected_width + gap;
+    const stack_step = @max(0.0, viewport_left + viewport_width - side_width - right_inner);
+    var placement = horizontalPlacementFor(
         relative,
-        offset_x,
+        0,
         @intFromFloat(selected_width),
         @intFromFloat(@as(f32, @floatFromInt(art_mod.CARD_SEL_H)) * factor),
         selected_x,
         @as(f32, @floatFromInt(layout.origin_y)) + H_SEL_Y * factor,
         H_SIDE_SCALE,
-        H_GAP * factor,
+        gap,
         2.0 * viewport_left + viewport_width,
+        stack_step,
     );
+    const shift = if (placement.bounds.min_x < viewport_left)
+        viewport_left - placement.bounds.min_x
+    else if (placement.bounds.max_x > viewport_left + viewport_width)
+        viewport_left + viewport_width - placement.bounds.max_x
+    else
+        0.0;
+    for (&placement.quad) |*point| point.x += shift + offset_x;
+    placement.bounds.min_x += shift + offset_x;
+    placement.bounds.max_x += shift + offset_x;
+    return placement;
 }
 
 fn horizontalDrawOrder(relative: [5]f32) [5]usize {
@@ -575,13 +617,13 @@ test "horizontal coverflow draws the second flanking card" {
     const background = z2d.pixel.ARGB{ .b = 0x10, .g = 0x10, .r = 0x10, .a = 0xff };
     const samples = [_]struct { x: i32, expected: z2d.pixel.ARGB }{
         .{ .x = 20, .expected = colors[0] },
-        .{ .x = 45, .expected = background },
+        .{ .x = 45, .expected = colors[0] },
         .{ .x = 100, .expected = colors[1] },
         .{ .x = 248, .expected = background },
         .{ .x = 300, .expected = colors[2] },
         .{ .x = 504, .expected = background },
         .{ .x = 600, .expected = colors[3] },
-        .{ .x = 707, .expected = background },
+        .{ .x = 707, .expected = colors[4] },
         .{ .x = 740, .expected = colors[4] },
     };
     for (samples) |sample| {

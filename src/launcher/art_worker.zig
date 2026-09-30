@@ -45,6 +45,7 @@ pub const Request = union(enum) {
         selected: usize,
         entries: [art_mod.CACHE_SIZE]ArtSlotReq,
         identity: ArtIdentity = .{},
+        selected_only: bool = false,
     },
 };
 
@@ -323,7 +324,8 @@ pub const ArtWorker = struct {
             if (!include) continue;
             phase_valid = true;
             const found_slot = self.findSlotByPath(front_idx, reqPath(req));
-            const loading_enabled = self.art_loading_enabled.load(.acquire);
+            const loading_enabled = self.art_loading_enabled.load(.acquire) or
+                (self.request.art.selected_only and phase == .selected and req.rom_index == self.request.art.selected);
             if (self.findReusableSlot(front_idx, req)) |hit_slot| {
                 back.cloneEntry(&back.entries[next_free], &front.entries[hit_slot]);
                 self.win_paths[back_idx][next_free] = self.win_paths[front_idx][hit_slot];
@@ -1186,6 +1188,31 @@ test "art worker: disabled loading defers cache misses until re-enabled" {
     processPosted(&worker);
     try testing.expectEqual(decode_count + 1, totalDecodes(&worker));
     try testing.expect(worker.frontWindow().getPixels(5, fixture.paths[5]) != null);
+}
+
+test "art worker: rapid request decodes selected cover but defers neighbors" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb", "F.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    worker.setArtLoadingEnabled(false);
+
+    var request = makeWindowRequest(2, fixture.roms);
+    request.art.selected_only = true;
+    worker.post(request);
+    processPosted(&worker);
+
+    try testing.expect(worker.frontWindow().getPixels(2, fixture.paths[2]) != null);
+    try testing.expect(worker.frontWindow().getPixels(1, fixture.paths[1]) == null);
+    try testing.expectEqual(@as(u32, 1), totalDecodes(&worker));
 }
 
 test "art worker: disabled loading publishes cache-only identity updates" {
