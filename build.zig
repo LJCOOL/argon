@@ -9,6 +9,12 @@ fn addUpdaterFsCompat(module: *std.Build.Module, b: *std.Build) void {
     });
 }
 
+fn addInputSourceFixtures(module: *std.Build.Module, b: *std.Build) void {
+    module.addAnonymousImport("launcher_frame_loop_source", .{ .root_source_file = b.path("src/launcher/frame_loop.zig") });
+    module.addAnonymousImport("launcher_input_runtime_source", .{ .root_source_file = b.path("src/launcher/input_runtime.zig") });
+    module.addAnonymousImport("launcher_main_source", .{ .root_source_file = b.path("src/launcher/main.zig") });
+}
+
 /// Configures build, checks, and tests.
 pub fn build(b: *std.Build) void {
     const Device = enum { flip, brick };
@@ -70,7 +76,7 @@ pub fn build(b: *std.Build) void {
     atlas_gen.root_module.addImport("z2d", host_z2d_mod);
 
     const host_ui_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/ui.zig"),
+        .root_source_file = b.path("src/ui/ui.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{.{ .name = "z2d", .module = host_z2d_mod }},
@@ -78,9 +84,9 @@ pub fn build(b: *std.Build) void {
 
     b.installArtifact(atlas_gen);
 
-    const atlas_step = b.step("atlas", "Generate font atlas files in src/shared/assets/");
+    const atlas_step = b.step("atlas", "Generate font atlas files in src/ui/assets/");
     const run_atlas = b.addRunArtifact(atlas_gen);
-    run_atlas.addArg("src/shared/assets/");
+    run_atlas.addArg("src/ui/assets/");
     atlas_step.dependOn(&run_atlas.step);
 
     const exe = b.addExecutable(.{
@@ -105,7 +111,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
 
-    const font_mod = b.createModule(.{ .root_source_file = b.path("src/shared/font.zig") });
+    const font_mod = b.createModule(.{ .root_source_file = b.path("src/ui/font.zig") });
     exe.root_module.addImport("font", font_mod);
 
     const argon_named_mod = b.createModule(.{
@@ -172,7 +178,7 @@ pub fn build(b: *std.Build) void {
     });
 
     const theme_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/theme.zig"),
+        .root_source_file = b.path("src/ui/theme.zig"),
         .imports = &.{
             .{ .name = "toml", .module = platform_mod },
             .{ .name = "device", .module = device_mod },
@@ -207,7 +213,7 @@ pub fn build(b: *std.Build) void {
     exe.root_module.addImport("dev_screenshot", dev_screenshot_mod);
 
     const ui_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/ui.zig"),
+        .root_source_file = b.path("src/ui/ui.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "z2d", .module = z2d_mod }},
@@ -215,7 +221,7 @@ pub fn build(b: *std.Build) void {
     exe.root_module.addImport("ui", ui_mod);
 
     const atlas_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/atlas.zig"),
+        .root_source_file = b.path("src/ui/atlas.zig"),
         .imports = &.{
             .{ .name = "z2d", .module = z2d_mod },
         },
@@ -223,7 +229,7 @@ pub fn build(b: *std.Build) void {
     exe.root_module.addImport("atlas", atlas_mod);
 
     const widgets_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/widgets.zig"),
+        .root_source_file = b.path("src/ui/widgets.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -235,13 +241,13 @@ pub fn build(b: *std.Build) void {
     exe.root_module.addImport("widgets", widgets_mod);
 
     const display_effect_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/display_effect.zig"),
+        .root_source_file = b.path("src/ui/display_effect.zig"),
         .target = target,
         .optimize = optimize,
     });
 
     const osd_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/osd.zig"),
+        .root_source_file = b.path("src/ui/osd.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -340,9 +346,10 @@ pub fn build(b: *std.Build) void {
     exe.root_module.addImport("tmpfs", tmpfs_mod);
 
     const input_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/input.zig"),
+        .root_source_file = b.path("src/input/input.zig"),
         .imports = &.{.{ .name = "device", .module = device_mod }},
     });
+    addInputSourceFixtures(input_mod, b);
     exe.root_module.addImport("input", input_mod);
 
     const device_notify_mod = b.createModule(.{
@@ -381,7 +388,7 @@ pub fn build(b: *std.Build) void {
     });
 
     const input_map_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/input_map.zig"),
+        .root_source_file = b.path("src/input/input_map.zig"),
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "input", .module = input_mod },
@@ -445,7 +452,7 @@ pub fn build(b: *std.Build) void {
     updater_device_mod.addImport("build_options", build_options.createModule());
 
     const updater_theme_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/theme.zig"),
+        .root_source_file = b.path("src/ui/theme.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -469,14 +476,14 @@ pub fn build(b: *std.Build) void {
     addUpdaterFsCompat(updater_transaction_mod, b);
 
     const updater_shared_ui_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/ui.zig"),
+        .root_source_file = b.path("src/ui/ui.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "z2d", .module = z2d_mod }},
     });
 
     const updater_atlas_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/atlas.zig"),
+        .root_source_file = b.path("src/ui/atlas.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "z2d", .module = z2d_mod }},
@@ -500,7 +507,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "atlas", .module = updater_atlas_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "fb", .module = updater_fb_mod },
-            .{ .name = "ui_layout", .module = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "ui_layout", .module = b.createModule(.{ .root_source_file = b.path("src/ui/ui_layout.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "settings", .module = b.createModule(.{ .root_source_file = b.path("src/config/settings.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "device", .module = updater_device_mod }, .{ .name = "toml", .module = platform_mod } } }) },
         },
     });
@@ -693,14 +700,14 @@ pub fn build(b: *std.Build) void {
     updater_fs_tests_step.dependOn(&run_updater_fs_tests.step);
 
     const host_display_effect_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/display_effect.zig"),
+        .root_source_file = b.path("src/ui/display_effect.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
 
     const display_effect_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/display_effect.zig"),
+            .root_source_file = b.path("src/ui/display_effect.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -712,7 +719,7 @@ pub fn build(b: *std.Build) void {
 
     const ui_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/shared/ui_test.zig"),
+            .root_source_file = b.path("src/ui/ui_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -821,7 +828,7 @@ pub fn build(b: *std.Build) void {
 
     const theme_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/theme.zig"),
+            .root_source_file = b.path("src/ui/theme.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -832,7 +839,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_theme_tests.step);
 
     const host_atlas_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/atlas.zig"),
+        .root_source_file = b.path("src/ui/atlas.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
@@ -871,7 +878,7 @@ pub fn build(b: *std.Build) void {
     addUpdaterFsCompat(host_updater_transaction_mod, b);
 
     const host_theme_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/theme.zig"),
+        .root_source_file = b.path("src/ui/theme.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -880,7 +887,7 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    const host_updater_layout_mod = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = b.graph.host, .optimize = optimize });
+    const host_updater_layout_mod = b.createModule(.{ .root_source_file = b.path("src/ui/ui_layout.zig"), .target = b.graph.host, .optimize = optimize });
     const host_updater_ui_mod = b.createModule(.{
         .root_source_file = b.path("src/updater/ui.zig"),
         .target = b.graph.host,
@@ -925,14 +932,14 @@ pub fn build(b: *std.Build) void {
     updater_cli_tests.root_module.addImport("updater_ui", host_updater_ui_mod);
 
     const host_blur_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/blur.zig"),
+        .root_source_file = b.path("src/ui/blur.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{.{ .name = "z2d", .module = host_z2d_mod }},
     });
 
     const host_widgets_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/widgets.zig"),
+        .root_source_file = b.path("src/ui/widgets.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -955,7 +962,7 @@ pub fn build(b: *std.Build) void {
     });
 
     const host_osd_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/osd.zig"),
+        .root_source_file = b.path("src/ui/osd.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1128,7 +1135,7 @@ pub fn build(b: *std.Build) void {
 
     const osd_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/shared/osd.zig"),
+            .root_source_file = b.path("src/ui/osd.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -1177,12 +1184,13 @@ pub fn build(b: *std.Build) void {
 
     const input_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/input.zig"),
+            .root_source_file = b.path("src/input/input.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{.{ .name = "device", .module = test_dev_mod }},
         }),
     });
+    addInputSourceFixtures(input_tests.root_module, b);
     const run_input_tests = b.addRunArtifact(input_tests);
     test_step.dependOn(&run_input_tests.step);
     const input_tests_step = b.step("input-tests", "Run launcher input host tests");
@@ -1340,7 +1348,7 @@ pub fn build(b: *std.Build) void {
 
     const ui_layout_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/shared/ui_layout.zig"),
+            .root_source_file = b.path("src/ui/ui_layout.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -1429,11 +1437,13 @@ pub fn build(b: *std.Build) void {
     });
 
     const host_input_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/input.zig"),
+        .root_source_file = b.path("src/input/input.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{.{ .name = "device", .module = test_dev_mod }},
     });
+
+    addInputSourceFixtures(host_input_mod, b);
 
     const host_device_notify_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/device_notify.zig"),
@@ -1446,7 +1456,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_device_notify_tests.step);
 
     const host_input_map_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/input_map.zig"),
+        .root_source_file = b.path("src/input/input_map.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1911,13 +1921,13 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_scheduler_tests.step);
     const run_scheduler_tests_tls = b.step("run-scheduler_tests", "Run launcher scheduler host tests");
     run_scheduler_tests_tls.dependOn(&run_scheduler_tests.step);
-    const host_chrome_layout_mod = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = b.graph.host, .optimize = optimize });
+    const host_chrome_layout_mod = b.createModule(.{ .root_source_file = b.path("src/ui/ui_layout.zig"), .target = b.graph.host, .optimize = optimize });
     host_osd_mod.addImport("ui_layout", host_chrome_layout_mod);
     osd_tests.root_module.addImport("ui_layout", host_chrome_layout_mod);
     video_tests.root_module.addImport("ui_layout", host_chrome_layout_mod);
     save_state_menu_tests.root_module.addImport("ui_layout", host_chrome_layout_mod);
     const host_footer_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/footer.zig"),
+        .root_source_file = b.path("src/ui/footer.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -2472,7 +2482,7 @@ pub fn build(b: *std.Build) void {
     art_worker_mod.addIncludePath(b.path("src/launcher"));
     exe.root_module.addImport("art_worker", art_worker_mod);
 
-    const device_chrome_layout_mod = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = target, .optimize = optimize });
+    const device_chrome_layout_mod = b.createModule(.{ .root_source_file = b.path("src/ui/ui_layout.zig"), .target = target, .optimize = optimize });
     osd_mod.addImport("ui_layout", device_chrome_layout_mod);
     runner_mod.addImport("ui_layout", device_chrome_layout_mod);
     exe.root_module.addImport("ui_layout", device_chrome_layout_mod);
@@ -2777,7 +2787,7 @@ pub fn build(b: *std.Build) void {
     charging_layout_tests_step.dependOn(&run_charging_render_tests.step);
 
     const footer_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/footer.zig"),
+        .root_source_file = b.path("src/ui/footer.zig"),
         .imports = &.{
             .{ .name = "ui_layout", .module = device_chrome_layout_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -2794,7 +2804,7 @@ pub fn build(b: *std.Build) void {
     runner_mod.addImport("theme", theme_mod);
 
     const blur_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/blur.zig"),
+        .root_source_file = b.path("src/ui/blur.zig"),
         .imports = &.{
             .{ .name = "z2d", .module = z2d_mod },
         },
@@ -3179,7 +3189,7 @@ pub fn build(b: *std.Build) void {
         mk_themes_dir.step.dependOn(&preflight.step);
 
         const cp_themes = b.addSystemCommand(&.{
-            "sh", "-c", "cp -p src/shared/assets/themes.toml dist/.system/themes.toml",
+            "sh", "-c", "cp -p src/ui/assets/themes.toml dist/.system/themes.toml",
         });
         cp_themes.step.dependOn(&mk_themes_dir.step);
         dist_step.dependOn(&cp_themes.step);

@@ -154,7 +154,7 @@ test "parseThemesArray multiple entries" {
 test "bundled Argon themes use spectrum-separated palette roles" {
     const content = try std.Io.Dir.cwd().readFileAlloc(
         std.testing.io,
-        "src/shared/assets/themes.toml",
+        "src/ui/assets/themes.toml",
         std.testing.allocator,
         std.Io.Limit.limited(4096),
     );
@@ -182,7 +182,7 @@ test "bundled Argon themes use spectrum-separated palette roles" {
 test "bundled Nord themes use official dark and light palette roles" {
     const content = try std.Io.Dir.cwd().readFileAlloc(
         std.testing.io,
-        "src/shared/assets/themes.toml",
+        "src/ui/assets/themes.toml",
         std.testing.allocator,
         std.Io.Limit.limited(4096),
     );
@@ -213,7 +213,7 @@ test "bundled Nord themes use official dark and light palette roles" {
 test "bundled MinUI themes use inverted monochrome palette roles" {
     const content = try std.Io.Dir.cwd().readFileAlloc(
         std.testing.io,
-        "src/shared/assets/themes.toml",
+        "src/ui/assets/themes.toml",
         std.testing.allocator,
         std.Io.Limit.limited(4096),
     );

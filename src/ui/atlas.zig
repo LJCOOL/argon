@@ -217,9 +217,13 @@ pub fn loadAtlas(comptime data: []const u8) Atlas {
 
 /// Provides the regular 36-pixel atlas.
 pub const regular_36 = loadAtlas(@embedFile("assets/atlas_regular_36.atlas"));
+/// Provides the regular 14-pixel atlas.
 pub const regular_14 = loadAtlas(@embedFile("assets/atlas_regular_14.atlas"));
+/// Provides the regular 16-pixel atlas.
 pub const regular_16 = loadAtlas(@embedFile("assets/atlas_regular_16.atlas"));
+/// Provides the regular 42-pixel atlas.
 pub const regular_42 = loadAtlas(@embedFile("assets/atlas_regular_42.atlas"));
+/// Provides the regular 48-pixel atlas.
 pub const regular_48 = loadAtlas(@embedFile("assets/atlas_regular_48.atlas"));
 /// Provides the regular 32-pixel atlas.
 pub const regular_32 = loadAtlas(@embedFile("assets/atlas_regular_32.atlas"));
@@ -231,12 +235,19 @@ pub const bold_36 = loadAtlas(@embedFile("assets/atlas_bold_36.atlas"));
 pub const bold_32 = loadAtlas(@embedFile("assets/atlas_bold_32.atlas"));
 /// Provides the bold 28-pixel atlas.
 pub const bold_28 = loadAtlas(@embedFile("assets/atlas_bold_28.atlas"));
+/// Provides the bold 15-pixel atlas.
 pub const bold_15 = loadAtlas(@embedFile("assets/atlas_bold_15.atlas"));
+/// Provides the bold 16-pixel atlas.
 pub const bold_16 = loadAtlas(@embedFile("assets/atlas_bold_16.atlas"));
+/// Provides the bold 18-pixel atlas.
 pub const bold_18 = loadAtlas(@embedFile("assets/atlas_bold_18.atlas"));
+/// Provides the bold 30-pixel atlas.
 pub const bold_30 = loadAtlas(@embedFile("assets/atlas_bold_30.atlas"));
+/// Provides the bold 45-pixel atlas.
 pub const bold_45 = loadAtlas(@embedFile("assets/atlas_bold_45.atlas"));
+/// Provides the bold 48-pixel atlas.
 pub const bold_48 = loadAtlas(@embedFile("assets/atlas_bold_48.atlas"));
+/// Provides the bold 54-pixel atlas.
 pub const bold_54 = loadAtlas(@embedFile("assets/atlas_bold_54.atlas"));
 
 /// Selects a regular or bold family.

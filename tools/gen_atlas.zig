@@ -16,8 +16,8 @@ const FontStyle = struct {
 };
 
 const FONT_STYLES = [_]FontStyle{
-    .{ .name = "Regular", .file_path = "src/shared/assets/Exo2-Regular.ttf", .prefix = "atlas_regular_", .sizes = &REGULAR_SIZES },
-    .{ .name = "BoldItalic", .file_path = "src/shared/assets/Exo2-BoldItalic.ttf", .prefix = "atlas_bold_", .sizes = &BOLD_SIZES },
+    .{ .name = "Regular", .file_path = "src/ui/assets/Exo2-Regular.ttf", .prefix = "atlas_regular_", .sizes = &REGULAR_SIZES },
+    .{ .name = "BoldItalic", .file_path = "src/ui/assets/Exo2-BoldItalic.ttf", .prefix = "atlas_bold_", .sizes = &BOLD_SIZES },
 };
 
 const GlyphMetrics = struct {
@@ -62,7 +62,7 @@ pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     const args = init.minimal.args.vector;
 
-    const output_dir = if (args.len > 1) args[1] else "src/shared/assets/";
+    const output_dir = if (args.len > 1) args[1] else "src/ui/assets/";
 
     std.debug.print("argon font atlas generator\n", .{});
     std.debug.print("output directory: {s}\n\n", .{output_dir});

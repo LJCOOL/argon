@@ -7,6 +7,7 @@ const ui = @import("ui");
 const widgets = @import("widgets");
 const display_effect = @import("display_effect");
 const input_map = @import("input_map");
+/// Exposes integer UI geometry for OSD placement.
 pub const Layout = @import("ui_layout");
 
 test "layout tiles render each overlay class at native Flip and Brick sizes" {
@@ -97,17 +98,20 @@ test "Brick settings tile draws the selected row at native scale" {
     try std.testing.expectEqual(ui.argbFromU32(0xffe94560), tile.pixels[105 * tile.width + 45]);
 }
 
+/// Borrows rendered tile pixels and their dimensions.
 pub const LayoutTile = struct {
     pixels: []const z2d.pixel.ARGB,
     width: u32,
     height: u32,
 };
 
+/// Identifies a tile position in physical pixels.
 pub const TilePosition = struct { x: u32, y: u32 };
 
 const TileLayoutKey = struct { scale: u8, width: u32, height: u32 };
 var last_tile_layout: ?TileLayoutKey = null;
 
+/// Applies layout changes and invalidates cached OSD tiles.
 pub fn ensureLayout(layout: Layout) void {
     const next = TileLayoutKey{ .scale = layout.scale, .width = layout.viewport_width, .height = layout.viewport_height };
     if (last_tile_layout) |previous| {
@@ -116,10 +120,12 @@ pub fn ensureLayout(layout: Layout) void {
     last_tile_layout = next;
 }
 
+/// Reports whether the layout uses original Flip tile geometry.
 pub fn usesLegacyFlipTiles(layout: Layout) bool {
     return layout.scale == 2 and layout.viewport_width == 376 and layout.viewport_height == 280;
 }
 
+/// Computes the animated tile position for the selected card.
 pub fn layoutTilePosition(layout: Layout, kind: CardType, progress: f32, appearing: bool) TilePosition {
     const tile_width = if (kind == .hints or kind == .settings) layout.px(200) else layout.px(layout.viewport_width);
     const tile_height = if (kind == .hints) layout.px(136) else if (kind == .settings) layout.px(112) else layout.px(28);

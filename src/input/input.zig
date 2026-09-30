@@ -1114,7 +1114,7 @@ test "drainLauncherEvents traces recovery before the next routable key" {
 }
 
 test "frame loop handles every launcher drain terminal status" {
-    const frame_loop_source = @embedFile("frame_loop.zig");
+    const frame_loop_source = @embedFile("launcher_frame_loop_source");
     for ([_][]const u8{
         "var drain_result = self.input.drain(poll_timeout_ms)",
         "switch (drain_result.status)",
@@ -1132,14 +1132,14 @@ test "frame loop handles every launcher drain terminal status" {
 }
 
 test "EVIOCGKEY uses the Linux evdev request value" {
-    const input_runtime_source = @embedFile("input_runtime.zig");
+    const input_runtime_source = @embedFile("launcher_input_runtime_source");
     try std.testing.expect(std.mem.indexOf(u8, input_runtime_source, "0x80604518") != null);
 }
 
 test "drainLauncherEvents uses the production launcher call site" {
-    const frame_loop_source = @embedFile("frame_loop.zig");
-    const main_source = @embedFile("main.zig");
-    const input_runtime_source = @embedFile("input_runtime.zig");
+    const frame_loop_source = @embedFile("launcher_frame_loop_source");
+    const main_source = @embedFile("launcher_main_source");
+    const input_runtime_source = @embedFile("launcher_input_runtime_source");
     const frame_loop_init = std.mem.indexOf(u8, main_source, "var loop = frame_loop.FrameLoop.init") orelse return error.TestUnexpectedResult;
     const frame_loop_run = std.mem.indexOf(u8, main_source, "try loop.run();") orelse return error.TestUnexpectedResult;
     try std.testing.expect(frame_loop_init < frame_loop_run);
@@ -1154,7 +1154,7 @@ test "drainLauncherEvents uses the production launcher call site" {
 }
 
 test "frame loop drains returning input before completing the transition" {
-    const frame_loop_source = @embedFile("frame_loop.zig");
+    const frame_loop_source = @embedFile("launcher_frame_loop_source");
     const terminal_frame = std.mem.indexOf(u8, frame_loop_source, "returning_frame_complete = true;") orelse return error.TestUnexpectedResult;
     const drain = std.mem.indexOf(u8, frame_loop_source, "var drain_result = self.input.drain") orelse return error.TestUnexpectedResult;
     const finish = std.mem.indexOf(u8, frame_loop_source, "self.launch.finishReturn();\n                _ = self.input.syncKeyState") orelse return error.TestUnexpectedResult;
