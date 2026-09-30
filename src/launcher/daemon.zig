@@ -599,6 +599,32 @@ const InputEvent = extern struct {
 
 const EV_KEY: u16 = 0x01;
 
+const BatteryMonitor = struct {
+    next_poll_ns: ?i64 = null,
+    low_samples: u8 = 0,
+
+    fn observe(self: *BatteryMonitor, reading: ?AxpReading) bool {
+        const value = reading orelse {
+            self.low_samples = 0;
+            return false;
+        };
+        if (value.pct > 5 or value.charging) {
+            self.low_samples = 0;
+            return false;
+        }
+        self.low_samples = @min(self.low_samples + 1, 3);
+        return self.low_samples == 3;
+    }
+
+    fn pollDue(self: *BatteryMonitor, now_ns: i64) bool {
+        if (self.next_poll_ns) |next| {
+            if (now_ns < next) return false;
+        }
+        self.next_poll_ns = now_ns + 2_000_000_000;
+        return true;
+    }
+};
+
 const DaemonState = struct {
     owner_pid: linux.pid_t,
     lid_closed: bool = false,
@@ -606,6 +632,7 @@ const DaemonState = struct {
     power_down_mono_ns: i64 = 0,
 
     critical_battery_triggered: bool = false,
+    battery_monitor: BatteryMonitor = .{},
 
     gpio45_prev: i8 = -1,
     pending_mute: ?bool = null,
@@ -859,24 +886,17 @@ pub fn readAxpTest() ?AxpReading {
     var buf: [128]u8 = undefined;
     const n = power.runCaptureOutput(&.{device.axp_test_path}, &buf);
     if (n == 0) return null;
-    const s = buf[0..n];
-
-    const pct = parseJsonInt(s, "\"battery\":") orelse return null;
-    const charging_raw = parseJsonInt(s, "\"charging\":") orelse return null;
-    return .{
-        .pct = @intCast(@min(pct, 100)),
-        .charging = charging_raw == 3,
-    };
+    return parseAxpReading(buf[0..n]);
 }
 
-fn parseJsonInt(haystack: []const u8, key: []const u8) ?i64 {
-    const idx = std.mem.indexOf(u8, haystack, key) orelse return null;
-    var pos = idx + key.len;
-    while (pos < haystack.len and haystack[pos] == ' ') pos += 1;
-    const start = pos;
-    while (pos < haystack.len and (haystack[pos] == '-' or (haystack[pos] >= '0' and haystack[pos] <= '9'))) pos += 1;
-    if (pos == start) return null;
-    return std.fmt.parseInt(i64, haystack[start..pos], 10) catch null;
+fn parseAxpReading(s: []const u8) ?AxpReading {
+    const Fields = struct { battery: i64, charging: i64 };
+    const parsed = std.json.parseFromSlice(Fields, std.heap.page_allocator, s, .{ .ignore_unknown_fields = true }) catch return null;
+    defer parsed.deinit();
+    const value = parsed.value;
+    if (value.battery < 0 or value.battery > 100) return null;
+    if (value.charging < 0 or value.charging > 3) return null;
+    return .{ .pct = @intCast(value.battery), .charging = value.charging == 3 };
 }
 
 fn writeTmpfsBattery(pct: u8) void {
@@ -904,20 +924,21 @@ fn writeTmpfsCharging(charging: bool) void {
 
 fn checkBatteryLevel(state: *DaemonState, status_fd: i32) bool {
     if (state.shutdown_in_progress) return false;
-    const reading = readAxpTest() orelse return false;
+    if (!state.battery_monitor.pollDue(vol_brt.currentMonoNs())) return false;
+    const sample = readAxpTest();
+    const confirmed = state.battery_monitor.observe(sample);
+    const reading = sample orelse return false;
     const pct = reading.pct;
 
     writeTmpfsBattery(pct);
     writeTmpfsCharging(reading.charging);
 
     if (state.critical_battery_triggered) return false;
-    if (pct > 5) return false;
-
-    if (reading.charging) return false;
+    if (!confirmed) return false;
 
     beginWorkerPowerOff(status_fd);
     state.critical_battery_triggered = true;
-    power.daemonLog("checkBatteryLevel: critical battery - powering off");
+    power.daemonLogFmt("checkBatteryLevel: critical battery pct={d} charging={} samples={d} - powering off", .{ pct, reading.charging, state.battery_monitor.low_samples });
 
     const emu_pid = readPidFile();
     if (emu_pid != 0) {
@@ -1267,4 +1288,54 @@ test "mute publication keeps published state when signalling fails" {
     try std.testing.expectEqual(@as(?bool, null), state.pending_mute);
     try std.testing.expectEqual(@as(u32, 1), mute_publication_write_calls);
     try std.testing.expectEqual(@as(u32, 1), mute_publication_signal_calls);
+}
+
+test "isolated low battery reading does not request shutdown" {
+    var monitor = BatteryMonitor{};
+    try std.testing.expect(!monitor.observe(.{ .pct = 84, .charging = false }));
+    try std.testing.expect(!monitor.observe(.{ .pct = 0, .charging = false }));
+    try std.testing.expect(!monitor.observe(.{ .pct = 84, .charging = false }));
+}
+
+test "sustained critical battery requests shutdown" {
+    var monitor = BatteryMonitor{};
+    try std.testing.expect(!monitor.observe(.{ .pct = 5, .charging = false }));
+    try std.testing.expect(!monitor.observe(.{ .pct = 4, .charging = false }));
+    try std.testing.expect(monitor.observe(.{ .pct = 0, .charging = false }));
+}
+
+test "charging and unavailable readings reset low battery confirmation" {
+    const interruptions = [_]?AxpReading{ null, .{ .pct = 0, .charging = true }, .{ .pct = 6, .charging = false } };
+    for (interruptions) |interruption| {
+        var monitor = BatteryMonitor{};
+        try std.testing.expect(!monitor.observe(.{ .pct = 1, .charging = false }));
+        try std.testing.expect(!monitor.observe(.{ .pct = 1, .charging = false }));
+        try std.testing.expect(!monitor.observe(interruption));
+        try std.testing.expect(!monitor.observe(.{ .pct = 1, .charging = false }));
+        try std.testing.expect(!monitor.observe(.{ .pct = 1, .charging = false }));
+        try std.testing.expect(monitor.observe(.{ .pct = 1, .charging = false }));
+    }
+}
+
+test "battery polling waits between attempts" {
+    var monitor = BatteryMonitor{};
+    try std.testing.expect(monitor.pollDue(0));
+    try std.testing.expect(!monitor.pollDue(100_000_000));
+    try std.testing.expect(!monitor.pollDue(1_999_999_999));
+    try std.testing.expect(monitor.pollDue(2_000_000_000));
+}
+
+test "AXP parsing rejects invalid readings" {
+    const invalid = [_][]const u8{
+        "{\"battery\":-1,\"charging\":0}",
+        "{\"battery\":101,\"charging\":0}",
+        "{\"battery\":4,\"charging\":-1}",
+        "{\"battery\":4,\"charging\":4}",
+        "{\"battery\":4,\"charging\":0",
+        "{\"battery\":4.5,\"charging\":0}",
+    };
+    for (invalid) |output| try std.testing.expect(parseAxpReading(output) == null);
+    const reading = parseAxpReading("{\"battery\":84,\"charging\":3}").?;
+    try std.testing.expectEqual(@as(u8, 84), reading.pct);
+    try std.testing.expect(reading.charging);
 }

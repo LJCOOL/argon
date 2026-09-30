@@ -408,8 +408,12 @@ pub fn runCaptureOutput(argv: []const [*:0]const u8, buf: []u8) usize {
     }
     _ = linux.close(pipe_read);
     var status: u32 = 0;
-    _ = linux.waitpid(pid, &status, 0);
-    return total;
+    while (true) {
+        const waited: isize = @bitCast(linux.waitpid(pid, &status, 0));
+        if (waited == -@as(isize, @intFromEnum(linux.E.INTR))) continue;
+        if (waited != pid or status != 0) return 0;
+        return total;
+    }
 }
 
 test "CRT shutdown returns an explicit owner hold" {
@@ -521,4 +525,12 @@ test "full-white source never exceeds 255 at any t (clamp)" {
     max_val = 0;
     for (dest) |b| max_val = @max(max_val, b);
     try std.testing.expect(max_val <= 255);
+}
+
+test "capture rejects output when command fails" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var buf: [128]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), runCaptureOutput(&.{ "/bin/sh", "-c", "printf '{\"battery\":0,\"charging\":0}'; exit 1" }, &buf));
+    const n = runCaptureOutput(&.{ "/bin/sh", "-c", "printf ok" }, &buf);
+    try std.testing.expectEqualStrings("ok", buf[0..n]);
 }
