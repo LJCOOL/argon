@@ -59,11 +59,16 @@ pub fn addUpdaterFsCompat(b: *std.Build, module: *std.Build.Module) void {
     });
 }
 
+/// Embeds the actual launcher entry point for source-inspection assertions.
+pub fn addLauncherMainSourceFixture(b: *std.Build, module: *std.Build.Module) void {
+    module.addAnonymousImport("launcher_main_source", .{ .root_source_file = b.path("src/launcher/main.zig") });
+}
+
 /// Supplies production launcher sources for input integration assertions.
 pub fn addInputSourceFixtures(b: *std.Build, module: *std.Build.Module) void {
-    module.addAnonymousImport("launcher_frame_loop_source", .{ .root_source_file = b.path("src/launcher/frame_loop.zig") });
-    module.addAnonymousImport("launcher_input_runtime_source", .{ .root_source_file = b.path("src/launcher/input_runtime.zig") });
-    module.addAnonymousImport("launcher_main_source", .{ .root_source_file = b.path("src/launcher/main.zig") });
+    module.addAnonymousImport("launcher_frame_loop_source", .{ .root_source_file = b.path("src/launcher/runtime/frame_loop.zig") });
+    module.addAnonymousImport("launcher_input_runtime_source", .{ .root_source_file = b.path("src/launcher/runtime/input_runtime.zig") });
+    addLauncherMainSourceFixture(b, module);
 }
 
 /// Constructs complete launcher, updater, and scaler graphs with target-specific dependencies.
@@ -364,7 +369,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     osd_mod.addImport("input_map", input_map_mod);
 
     const launcher_transition_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/transition.zig"),
+        .root_source_file = b.path("src/launcher/runtime/transition.zig"),
         .target = target,
         .optimize = optimize,
     });
@@ -376,12 +381,12 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("marquee", marquee_mod);
 
     const dar_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/dar.zig"),
+        .root_source_file = b.path("src/launcher/runtime/dar.zig"),
     });
     exe.root_module.addImport("dar", dar_mod);
 
     const fast_scroll_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/fast_scroll.zig"),
+        .root_source_file = b.path("src/launcher/runtime/fast_scroll.zig"),
     });
     exe.root_module.addImport("fast_scroll", fast_scroll_mod);
 
@@ -661,7 +666,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("console_settings", console_settings_mod);
 
     const game_launch_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/game_launch.zig"),
+        .root_source_file = b.path("src/launcher/runtime/game_launch.zig"),
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "argon", .module = argon_named_mod },
@@ -712,7 +717,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("input_dispatch", dispatch_mod);
 
     const boot_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/boot.zig"),
+        .root_source_file = b.path("src/launcher/runtime/boot.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -739,10 +744,11 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "log", .module = log_mod },
         },
     });
+    addLauncherMainSourceFixture(b, boot_mod);
     exe.root_module.addImport("boot", boot_mod);
 
     const pending_launch_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/pending_launch.zig"),
+        .root_source_file = b.path("src/launcher/runtime/pending_launch.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -765,7 +771,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("pending_launch", pending_launch_mod);
 
     const launch_runtime_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/launch_runtime.zig"),
+        .root_source_file = b.path("src/launcher/runtime/launch_runtime.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -783,10 +789,11 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "z2d", .module = z2d_mod },
         },
     });
+    addLauncherMainSourceFixture(b, launch_runtime_mod);
     exe.root_module.addImport("launch_runtime", launch_runtime_mod);
 
     const scheduler_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/scheduler.zig"),
+        .root_source_file = b.path("src/launcher/runtime/scheduler.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -804,7 +811,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("scheduler", scheduler_mod);
 
     const art_schedule_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/art_schedule.zig"),
+        .root_source_file = b.path("src/launcher/runtime/art_schedule.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -822,7 +829,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("art_schedule", art_schedule_mod);
 
     const input_runtime_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/input_runtime.zig"),
+        .root_source_file = b.path("src/launcher/runtime/input_runtime.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -958,7 +965,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("chrome", chrome_mod);
 
     const frame_loop_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/frame_loop.zig"),
+        .root_source_file = b.path("src/launcher/runtime/frame_loop.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,

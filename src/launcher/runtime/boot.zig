@@ -412,7 +412,7 @@ test "console resume screen retains recovered ROM ownership" {
 }
 
 test "console startup resume settles coverflow at the recovered ROM" {
-    const main_source = @embedFile("main.zig");
+    const main_source = @embedFile("launcher_main_source");
     const branch_start = std.mem.indexOf(u8, main_source, ".console => |match| {") orelse return error.TestUnexpectedResult;
     const branch_end = std.mem.indexOfPos(u8, main_source, branch_start, "        },\n        .clear_marker") orelse return error.TestUnexpectedResult;
     const settle = std.mem.indexOfPos(u8, main_source, branch_start, "ctx.settleTo(match.rom_index)");

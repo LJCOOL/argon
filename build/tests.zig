@@ -140,7 +140,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     lifecycle_tests_step.dependOn(&run_lifecycle_tests.step);
 
     const host_launcher_transition_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/transition.zig"),
+        .root_source_file = b.path("src/launcher/runtime/transition.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
@@ -277,7 +277,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const dar_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/dar.zig"),
+            .root_source_file = b.path("src/launcher/runtime/dar.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -291,7 +291,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const fast_scroll_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/fast_scroll.zig"),
+            .root_source_file = b.path("src/launcher/runtime/fast_scroll.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -1287,7 +1287,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const game_launch_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/game_launch.zig"),
+            .root_source_file = b.path("src/launcher/runtime/game_launch.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -1316,7 +1316,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_game_launch_tests.step);
 
     const host_game_launch_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/game_launch.zig"),
+        .root_source_file = b.path("src/launcher/runtime/game_launch.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
@@ -1368,7 +1368,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_pending_launch_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/pending_launch.zig"),
+        .root_source_file = b.path("src/launcher/runtime/pending_launch.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
@@ -1414,18 +1414,18 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     coverflow_tests_step.dependOn(&run_coverflow_tests.step);
     test_step.dependOn(&run_coverflow_tests.step);
     const host_dar_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/dar.zig"),
+        .root_source_file = b.path("src/launcher/runtime/dar.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
     const host_fast_scroll_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/fast_scroll.zig"),
+        .root_source_file = b.path("src/launcher/runtime/fast_scroll.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
     const scheduler_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/scheduler.zig"),
+            .root_source_file = b.path("src/launcher/runtime/scheduler.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -1531,7 +1531,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     render_frame_tests_step.dependOn(&run_render_frame_tests.step);
 
     const host_boot_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/boot.zig"),
+        .root_source_file = b.path("src/launcher/runtime/boot.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
@@ -1558,6 +1558,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "log", .module = test_log_mod },
         },
     });
+    modules.addLauncherMainSourceFixture(b, host_boot_mod);
     const boot_tests = b.addTest(.{ .root_module = host_boot_mod });
     const run_boot_tests = b.addRunArtifact(boot_tests);
     run_boot_tests.step.name = "run boot_tests";
@@ -1578,7 +1579,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_launch_runtime_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/launch_runtime.zig"),
+        .root_source_file = b.path("src/launcher/runtime/launch_runtime.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
@@ -1601,6 +1602,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "log", .module = test_log_mod },
         },
     });
+    modules.addLauncherMainSourceFixture(b, host_launch_runtime_mod);
     const launch_runtime_tests = b.addTest(.{ .root_module = host_launch_runtime_mod });
     const run_launch_runtime_tests = b.addRunArtifact(launch_runtime_tests);
     run_launch_runtime_tests.step.name = "run launch_runtime_tests";
@@ -1609,7 +1611,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_launch_runtime_tests.step);
 
     const host_scheduler_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/scheduler.zig"),
+        .root_source_file = b.path("src/launcher/runtime/scheduler.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1625,7 +1627,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_art_schedule_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/art_schedule.zig"),
+        .root_source_file = b.path("src/launcher/runtime/art_schedule.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
@@ -1661,7 +1663,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_art_schedule_tests.step);
 
     const host_input_runtime_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/input_runtime.zig"),
+        .root_source_file = b.path("src/launcher/runtime/input_runtime.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
@@ -1780,7 +1782,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const frame_loop_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/frame_loop.zig"),
+            .root_source_file = b.path("src/launcher/runtime/frame_loop.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
