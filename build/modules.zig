@@ -84,7 +84,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
 
     const exe = b.addExecutable(.{
-        .name = "systems",
+        .name = "argon",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/launcher/main.zig"),
             .target = target,
