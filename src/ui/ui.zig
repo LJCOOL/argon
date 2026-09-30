@@ -163,9 +163,7 @@ pub fn badge(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, color: 
     try chip(ctx, x, y, width, height, color);
 }
 
-/// Draws a stroked spinner arc whose phase is measured in revolutions.
-/// Finite phases wrap around one revolution; non-positive or non-finite
-/// radii and non-finite phases return `error.InvalidGeometry`.
+/// Draws a spinner with wrapping revolution phase; rejects non-positive or non-finite radii and non-finite phases with `error.InvalidGeometry`.
 pub fn spinner(ctx: *z2d.Context, cx: f64, cy: f64, radius: f64, phase: f64, color: z2d.pixel.ARGB) !void {
     if (!std.math.isFinite(radius) or radius <= 0.0 or !std.math.isFinite(phase)) {
         return error.InvalidGeometry;

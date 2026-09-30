@@ -359,8 +359,7 @@ pub fn readSectionString(io: std.Io, allocator: std.mem.Allocator, path: []const
     return allocator.dupe(u8, value) catch null;
 }
 
-/// Reads a positive integer UI scale from top-level settings content.
-/// Screen fit is checked by ui_layout when a device selects the value.
+/// Reads a positive integer UI scale; device layout selection checks screen fit.
 pub fn parseUiScale(content: []const u8) ?u8 {
     const value = platform.parseStringSetting(content, "ui_scale") orelse return null;
     const scale = std.fmt.parseInt(u8, value, 10) catch return null;

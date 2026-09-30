@@ -1,0 +1,221 @@
+//! Registers deployment assembly, update archives, and package checks.
+
+const std = @import("std");
+const modules = @import("modules.zig");
+const tests = @import("tests.zig");
+
+/// Returns the host package generator and its installation step.
+pub const Tools = struct {
+    /// Supplies the package generator module.
+    module: *std.Build.Module,
+    /// Supplies installation of the package generator executable.
+    install_generator: *std.Build.Step.InstallArtifact,
+};
+
+/// Constructs the host generator and registers its existing package tests.
+pub fn createTools(b: *std.Build, config: modules.Config) Tools {
+    const optimize = config.optimize;
+
+    const package_manifest_mod = b.createModule(.{
+        .root_source_file = b.path("src/updater/manifest.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    modules.addUpdaterFsCompat(b, package_manifest_mod);
+    const package_writer_mod = b.createModule(.{
+        .root_source_file = b.path("tools/zip_writer.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const package_module = b.createModule(.{
+        .root_source_file = b.path("tools/make_update_package.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "manifest", .module = package_manifest_mod },
+            .{ .name = "zip_writer", .module = package_writer_mod },
+        },
+    });
+    const package_tests = b.addTest(.{
+        .root_module = package_module,
+    });
+    const run_package_tests = b.addRunArtifact(package_tests);
+    const package_tests_step = b.step("package-tests", "Run release package tests");
+    package_tests_step.dependOn(&run_package_tests.step);
+
+    const package_exe = b.addExecutable(.{ .name = "make_update_package", .root_module = package_module });
+    const install_package_exe = b.addInstallArtifact(package_exe, .{});
+    return .{ .module = package_module, .install_generator = install_package_exe };
+}
+
+/// Registers deployment, deterministic archives, and updater integration dependencies.
+pub fn register(b: *std.Build, config: modules.Config, production: modules.Production, tools: Tools, host: tests.HostTests) void {
+    const optimize = config.optimize;
+    const version = config.version;
+    const updater_exe = production.updater;
+    const test_dev_mod = host.device;
+    const test_step = host.aggregate;
+    const install_host_updater = host.install_updater;
+    const install_package_exe = tools.install_generator;
+    const package_exe = tools.install_generator.artifact;
+
+    const dist_step = b.step("dist", "Assemble SD card deployment folder into dist/");
+
+    const SystemPackage = struct {
+        tag: []const u8,
+        core: ?[]const u8,
+        core_src_tag: ?[]const u8,
+    };
+    const system_packages = [_]SystemPackage{
+        .{ .tag = "GB", .core = "gambatte_libretro.so", .core_src_tag = "GB" },
+        .{ .tag = "GBA", .core = "gpsp_libretro.so", .core_src_tag = "GBA" },
+        .{ .tag = "GG", .core = "picodrive_libretro.so", .core_src_tag = "MD" },
+        .{ .tag = "MD", .core = "picodrive_libretro.so", .core_src_tag = "MD" },
+        .{ .tag = "NES", .core = "fceumm_libretro.so", .core_src_tag = "NES" },
+        .{ .tag = "PS1", .core = "pcsx_rearmed_libretro.so", .core_src_tag = "PS1" },
+        .{ .tag = "SMS", .core = "picodrive_libretro.so", .core_src_tag = "MD" },
+        .{ .tag = "SNES", .core = "snes9x2005_plus_libretro.so", .core_src_tag = "SNES" },
+        .{ .tag = "SNES", .core = "mednafen_supafaust_libretro.so", .core_src_tag = "SNES" },
+
+        .{ .tag = "DS", .core = "dsperate_libretro.so", .core_src_tag = "DS" },
+    };
+
+    const err_msg = " || { echo 'Run `zig build` and `zig build cores` first, then re-run `zig build dist`' >&2; exit 1; }";
+    const preflight_script = comptime blk: {
+        @setEvalBranchQuota(2000);
+        var script: []const u8 =
+            "test -f zig-out/bin/argon" ++ err_msg;
+
+        var seen: []const u8 = "";
+        for (system_packages) |pkg| {
+            if (pkg.core != null and pkg.core_src_tag != null) {
+                const key = pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
+
+                var already_seen = false;
+                var start: usize = 0;
+                while (start < seen.len) {
+                    var end = start;
+                    while (end < seen.len and seen[end] != '|') : (end += 1) {}
+                    if (std.mem.eql(u8, seen[start..end], key)) {
+                        already_seen = true;
+                        break;
+                    }
+                    start = end + 1;
+                }
+                if (!already_seen) {
+                    seen = seen ++ key ++ "|";
+                    const core_path = "zig-out/cores/" ++ pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
+                    script = script ++ " && test -f " ++ core_path ++ err_msg;
+                }
+            }
+        }
+        break :blk script;
+    };
+
+    const preflight = b.addSystemCommand(&.{ "sh", "-c", preflight_script });
+    dist_step.dependOn(&preflight.step);
+
+    const mk_bin = b.addSystemCommand(&.{
+        "sh", "-c", "mkdir -p dist/.bin",
+    });
+    mk_bin.step.dependOn(&preflight.step);
+
+    const cp_argon = b.addSystemCommand(&.{
+        "sh", "-c", "cp -p zig-out/bin/argon dist/.bin/argon",
+    });
+    cp_argon.step.dependOn(&mk_bin.step);
+    dist_step.dependOn(&cp_argon.step);
+
+    inline for (system_packages) |pkg| {
+        const system_dir = "dist/.systems/" ++ pkg.tag ++ ".system";
+        const mk_dirs_cmd = if (pkg.core != null)
+            "mkdir -p " ++ system_dir ++ "/lib"
+        else
+            "mkdir -p " ++ system_dir;
+        const mk_system_dir = b.addSystemCommand(&.{ "sh", "-c", mk_dirs_cmd });
+        mk_system_dir.step.dependOn(&preflight.step);
+
+        const cp_toml = b.addSystemCommand(&.{
+            "sh", "-c", "cp -p systems/" ++ pkg.tag ++ ".system/system.toml " ++ system_dir ++ "/system.toml",
+        });
+        cp_toml.step.dependOn(&mk_system_dir.step);
+        dist_step.dependOn(&cp_toml.step);
+
+        const mk_themes_dir = b.addSystemCommand(&.{
+            "sh", "-c", "mkdir -p dist/.system",
+        });
+        mk_themes_dir.step.dependOn(&preflight.step);
+
+        const cp_themes = b.addSystemCommand(&.{
+            "sh", "-c", "cp -p src/ui/assets/themes.toml dist/.system/themes.toml",
+        });
+        cp_themes.step.dependOn(&mk_themes_dir.step);
+        dist_step.dependOn(&cp_themes.step);
+
+        const cp_bezels = b.addSystemCommand(&.{
+            "sh", "-c",
+            "if [ -d systems/" ++ pkg.tag ++ ".system/bezels ]; then " ++
+                "mkdir -p " ++ system_dir ++ "/bezels" ++
+                " && cp -p systems/" ++ pkg.tag ++ ".system/bezels/*.png " ++ system_dir ++ "/bezels/; fi",
+        });
+        cp_bezels.step.dependOn(&mk_system_dir.step);
+        dist_step.dependOn(&cp_bezels.step);
+
+        if (pkg.core != null and pkg.core_src_tag != null) {
+            const core_src = "zig-out/cores/" ++ pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
+            const core_dst = system_dir ++ "/lib/" ++ pkg.core.?;
+            const cp_core = b.addSystemCommand(&.{
+                "sh", "-c", "cp -p " ++ core_src ++ " " ++ core_dst,
+            });
+            cp_core.step.dependOn(&mk_system_dir.step);
+            cp_core.step.dependOn(&cp_argon.step);
+            dist_step.dependOn(&cp_core.step);
+        }
+    }
+
+    const mk_tmp_update = b.addSystemCommand(&.{
+        "sh", "-c", "mkdir -p dist/.tmp_update",
+    });
+    mk_tmp_update.step.dependOn(&preflight.step);
+
+    const cp_updater = b.addSystemCommand(&.{
+        "sh", "-c", "cp -p bootstrap/updater dist/.tmp_update/updater",
+    });
+    cp_updater.step.dependOn(&mk_tmp_update.step);
+    dist_step.dependOn(&cp_updater.step);
+
+    const run_package = b.addRunArtifact(package_exe);
+    run_package.addArgs(&.{ "dist", "dist/argon.zip", version });
+    run_package.addFileArg(updater_exe.getEmittedBin());
+    run_package.step.dependOn(dist_step);
+    const package_step = b.step("package", "Assemble deterministic Argon update archive");
+    package_step.dependOn(&run_package.step);
+
+    const updater_integration_update_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/update.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "device", .module = test_dev_mod }},
+    });
+    const updater_integration_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/integration_test.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "update", .module = updater_integration_update_mod }},
+        }),
+    });
+    modules.addUpdaterFsCompat(b, updater_integration_tests.root_module);
+    const run_updater_integration_tests = b.addRunArtifact(updater_integration_tests);
+    run_updater_integration_tests.step.dependOn(&install_package_exe.step);
+    run_updater_integration_tests.step.dependOn(&install_host_updater.step);
+    run_updater_integration_tests.setEnvironmentVariable("ARGON_PACKAGE_GENERATOR", "zig-out/bin/make_update_package");
+    run_updater_integration_tests.setEnvironmentVariable("ARGON_HOST_UPDATE_HELPER", b.getInstallPath(.bin, "argon-update-host"));
+    test_step.dependOn(&run_updater_integration_tests.step);
+    const updater_integration_tests_step = b.step(
+        "updater-integration-tests",
+        "Run end-to-end package installation tests",
+    );
+    updater_integration_tests_step.dependOn(&run_updater_integration_tests.step);
+}
