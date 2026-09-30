@@ -11,10 +11,12 @@ const Key = struct {
     image_len: usize,
 };
 
+/// Owns a reusable background source and its rendered-content identity.
 pub const BackgroundCache = struct {
     source: *art.ArtSource,
     key: ?Key = null,
 
+    /// Allocates a background source; rejects invalid dimensions and fails if requested MMA storage is unavailable.
     pub fn init(allocator: std.mem.Allocator, width: u32, height: u32, use_mma: bool) !BackgroundCache {
         const pixel_count = try std.math.mul(usize, width, height);
         const byte_count = try std.math.mul(usize, pixel_count, @sizeOf(z2d.pixel.ARGB));
@@ -39,6 +41,7 @@ pub const BackgroundCache = struct {
         return .{ .source = source };
     }
 
+    /// Releases the owned background source.
     pub fn deinit(self: *BackgroundCache) void {
         self.source.release();
     }

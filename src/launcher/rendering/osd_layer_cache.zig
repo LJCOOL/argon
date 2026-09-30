@@ -5,6 +5,7 @@ const art = @import("art");
 const osd = @import("osd");
 const z2d = @import("z2d");
 
+/// Provides two sources so pinned tiles can coexist with refreshed content.
 pub const SOURCE_COUNT: usize = 2;
 
 /// Captures every runtime input used to render an OSD strip tile.
@@ -15,11 +16,13 @@ pub const Key = struct {
     foreground: u32,
     accent: u32,
 
+    /// Compares every input that determines rendered tile content.
     pub fn eql(self: Key, other: Key) bool {
         return std.meta.eql(self, other);
     }
 };
 
+/// Pairs an owned tile source with its optional rendered-content key.
 pub const Entry = struct {
     source: *art.ArtSource,
     key: ?Key = null,
@@ -30,6 +33,7 @@ pub const OsdLayerCache = struct {
     allocator: std.mem.Allocator,
     entries: [SOURCE_COUNT]Entry = undefined,
 
+    /// Allocates tile sources; fails if requested MMA storage is unavailable.
     pub fn init(allocator: std.mem.Allocator, use_mma: bool) !OsdLayerCache {
         var cache = OsdLayerCache{ .allocator = allocator };
         var initialized: usize = 0;
@@ -66,6 +70,7 @@ pub const OsdLayerCache = struct {
         return cache;
     }
 
+    /// Releases both owned tile sources.
     pub fn deinit(self: *OsdLayerCache) void {
         for (&self.entries) |entry| entry.source.release();
     }

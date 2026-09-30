@@ -1,6 +1,9 @@
+//! Computes charging indicator geometry from the shared layout.
+
 const std = @import("std");
 const Layout = @import("ui_layout");
 
+/// Describes scaled charging indicators and viewport clipping coordinates.
 pub const Geometry = struct {
     body_left: f64,
     body_top: f64,
@@ -18,6 +21,7 @@ pub const Geometry = struct {
     clip_right: f32,
 };
 
+/// Derives charging indicator positions and sizes from the selected layout.
 pub fn geometry(layout: Layout) Geometry {
     const scale: f64 = @floatFromInt(layout.scale);
     const left: f64 = @floatFromInt(layout.origin_x);

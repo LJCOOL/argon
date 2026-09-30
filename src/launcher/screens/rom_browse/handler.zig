@@ -12,6 +12,7 @@ const ctx_mod = @import("../../ctx.zig");
 const Ctx = ctx_mod.Ctx;
 const Intent = ctx_mod.Intent;
 
+/// Exposes the shared ROM browsing screen payload.
 pub const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
 
 fn moveSelection(ctx: *Ctx, payload: *RomBrowseState, previous_scroll: usize) void {

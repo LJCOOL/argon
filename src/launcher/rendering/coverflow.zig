@@ -914,8 +914,7 @@ pub fn buildHorizontalCardPlan(
         if (!frame.present[slot]) continue;
         const card = frame.cards[slot];
         const placement = horizontalPlacementForLayoutWithTransition(layout, card.relative, horizontal_offset, vertical_offset);
-        // The hardware card op cannot crop its source. Let the frame loop draw
-        // the complete frame in software when a card reaches the viewport remainder.
+        // Hardware cards cannot crop sources. Use software composition when a card reaches the viewport remainder.
         if (requiresViewportCrop(layout, placement)) return false;
         const source = cache.getSource(card.rom_index, roms[card.rom_index].file_path) orelse continue;
         if (!plan.append(.{

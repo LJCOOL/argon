@@ -8,8 +8,10 @@ const art_frame_plan = @import("art_frame_plan");
 const row_cache_mod = @import("row_cache");
 const art_worker = @import("art_worker");
 const launcher_transition = @import("launcher_transition");
+/// Exposes the shared layout contract used by launcher renderers.
 pub const Layout = @import("ui_layout");
 
+/// Exposes reusable row sources for launcher rendering.
 pub const RowCache = row_cache_mod.RowCache;
 
 /// Gives launcher font size in pixels.
@@ -41,6 +43,7 @@ pub const LauncherMetrics = struct {
     footer_travel: f64,
     footer_top: u32,
 
+    /// Derives physical dimensions and list capacity from the selected layout scale.
     pub fn init(layout: Layout) LauncherMetrics {
         const scale = @as(u32, layout.scale);
         const list_top = layout.origin_y + 55 * scale / 2;
@@ -66,10 +69,12 @@ pub const LauncherMetrics = struct {
         };
     }
 
+    /// Returns the physical top coordinate for a visible row.
     pub fn rowTop(self: LauncherMetrics, visible: usize) u32 {
         return self.list_top + @as(u32, @intCast(visible)) * self.row_pitch;
     }
 
+    /// Returns the selection bar position relative to the current scroll offset.
     pub fn selectionBarYAt(self: LauncherMetrics, position: f32, scroll: usize) f64 {
         const visible_position = position - @as(f32, @floatFromInt(scroll));
         return @as(f64, @floatFromInt(self.list_top)) +

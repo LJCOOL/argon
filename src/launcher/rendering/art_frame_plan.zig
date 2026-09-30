@@ -3,8 +3,10 @@
 const std = @import("std");
 const art = @import("art");
 
+/// Limits retained layer operations per frame.
 pub const MAX_LAYER_OPS: usize = 16;
 
+/// Describes a layer destination in logical pixel coordinates.
 pub const Rect = struct {
     x: i32,
     y: i32,
@@ -12,21 +14,26 @@ pub const Rect = struct {
     height: u32,
 };
 
+/// Identifies source pixels as software-rotated or local to the card.
 pub const LayerSourceOrientation = enum { software_rotated, card_local };
+/// Places layer composition before or after foreground rendering.
 pub const LayerPhase = enum { before_foreground, after_foreground };
 
+/// Describes a retained source and its destination, orientation, and composition phase.
 pub const LayerOp = struct {
     source: *art.ArtSource,
     logical_rect: Rect,
     source_orientation: LayerSourceOrientation,
     phase: LayerPhase = .before_foreground,
 };
+/// Owns retained frame sources until released or transferred.
 pub const Plan = struct {
     background: ?*art.ArtSource = null,
     ops: [MAX_LAYER_OPS]LayerOp = undefined,
     len: u8 = 0,
     valid: bool = true,
 
+    /// Retains one physically addressable background; rejects invalid plans or an existing background.
     pub fn setBackground(self: *Plan, source: *art.ArtSource) bool {
         if (!self.valid or self.background != null or source.physicalAddress() == null) return false;
         source.retain();
@@ -34,6 +41,7 @@ pub const Plan = struct {
         return true;
     }
 
+    /// Retains a physically addressable layer; invalidates the plan when capacity or source constraints fail.
     pub fn append(self: *Plan, op: LayerOp) bool {
         if (!self.valid or self.len >= @as(u8, @intCast(MAX_LAYER_OPS)) or op.source.physicalAddress() == null) {
             self.valid = false;
@@ -45,6 +53,7 @@ pub const Plan = struct {
         return true;
     }
 
+    /// Releases retained sources and resets the plan for reuse.
     pub fn release(self: *Plan) void {
         if (self.background) |source| source.release();
         self.background = null;
@@ -53,6 +62,7 @@ pub const Plan = struct {
         self.valid = true;
     }
 
+    /// Transfers retained sources into the returned plan and resets this plan without releasing them.
     pub fn take(self: *Plan) Plan {
         const taken = self.*;
         self.background = null;

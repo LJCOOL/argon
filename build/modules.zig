@@ -104,7 +104,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("font", font_mod);
 
     const argon_named_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/argon.zig"),
+        .root_source_file = b.path("src/launcher/library/argon.zig"),
         .imports = &.{
             .{ .name = "toml", .module = platform_mod },
         },
@@ -112,19 +112,19 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("argon", argon_named_mod);
 
     const display_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/display.zig"),
+        .root_source_file = b.path("src/launcher/library/display.zig"),
     });
 
     const art_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/art.zig"),
+        .root_source_file = b.path("src/launcher/artwork/art.zig"),
         .link_libc = true,
         .imports = &.{.{ .name = "mi_gfx_backend", .module = mi_gfx_backend_mod }},
     });
-    art_mod.addIncludePath(b.path("src/launcher"));
+    art_mod.addIncludePath(b.path("src/launcher/artwork"));
     exe.root_module.addImport("art", art_mod);
 
     const row_cache_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/row_cache.zig"),
+        .root_source_file = b.path("src/launcher/rendering/row_cache.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "art", .module = art_mod }},
@@ -132,17 +132,17 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("row_cache", row_cache_mod);
 
     const art_frame_plan_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/art_frame_plan.zig"),
+        .root_source_file = b.path("src/launcher/rendering/art_frame_plan.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "art", .module = art_mod }},
     });
 
     exe.root_module.addCSourceFile(.{
-        .file = b.path("src/launcher/stb_image_impl.c"),
+        .file = b.path("src/launcher/artwork/stb_image_impl.c"),
         .flags = &[_][]const u8{"-std=c99"},
     });
-    exe.root_module.addIncludePath(b.path("src/launcher"));
+    exe.root_module.addIncludePath(b.path("src/launcher/artwork"));
 
     const device_mod = b.createModule(.{
         .root_source_file = b.path("src/devices/device.zig"),
@@ -178,7 +178,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("z2d", z2d_mod);
 
     const background_cache_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/background_cache.zig"),
+        .root_source_file = b.path("src/launcher/rendering/background_cache.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -248,7 +248,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("osd", osd_mod);
 
     const osd_layer_cache_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/osd_layer_cache.zig"),
+        .root_source_file = b.path("src/launcher/rendering/osd_layer_cache.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -290,7 +290,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("settings", settings_mod);
 
     const browse_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/browse.zig"),
+        .root_source_file = b.path("src/launcher/library/browse.zig"),
         .imports = &.{
             .{ .name = "argon", .module = argon_named_mod },
             .{ .name = "display", .module = display_mod },
@@ -299,7 +299,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("browse", browse_mod);
 
     const recents_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/recents.zig"),
+        .root_source_file = b.path("src/launcher/library/recents.zig"),
         .imports = &.{
             .{ .name = "argon", .module = argon_named_mod },
             .{ .name = "browse", .module = browse_mod },
@@ -347,7 +347,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("device_notify", device_notify_mod);
 
     const view_mode_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/view_mode.zig"),
+        .root_source_file = b.path("src/launcher/library/view_mode.zig"),
         .target = target,
         .optimize = optimize,
     });
@@ -371,7 +371,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("launcher_transition", launcher_transition_mod);
 
     const marquee_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/marquee.zig"),
+        .root_source_file = b.path("src/launcher/rendering/marquee.zig"),
     });
     exe.root_module.addImport("marquee", marquee_mod);
 
@@ -386,7 +386,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("fast_scroll", fast_scroll_mod);
 
     const coverflow_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/coverflow.zig"),
+        .root_source_file = b.path("src/launcher/rendering/coverflow.zig"),
         .imports = &.{
             .{ .name = "art", .module = art_mod },
             .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
@@ -488,7 +488,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("fb", fb_mod);
 
     const power_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/power.zig"),
+        .root_source_file = b.path("src/launcher/power/power.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -500,7 +500,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
 
     const mi_gfx_presenter_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/mi_gfx_presenter.zig"),
+        .root_source_file = b.path("src/launcher/rendering/mi_gfx_presenter.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -571,7 +571,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .flags = &[_][]const u8{ "-std=c11", "-mfpu=neon-vfpv4", "-mfloat-abi=hard", "-marm", "-O3" },
     });
     scale_neon_harness.root_module.addIncludePath(b.path("src/runner"));
-    runner_mod.addIncludePath(b.path("src/launcher"));
+    runner_mod.addIncludePath(b.path("src/launcher/artwork"));
 
     exe.root_module.addImport("runner", runner_mod);
 
@@ -594,7 +594,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     power_mod.addImport("log", log_mod);
 
     const art_worker_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/art_worker.zig"),
+        .root_source_file = b.path("src/launcher/artwork/art_worker.zig"),
         .link_libc = true,
         .imports = &.{
             .{ .name = "art", .module = art_mod },
@@ -602,7 +602,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "log", .module = log_mod },
         },
     });
-    art_worker_mod.addIncludePath(b.path("src/launcher"));
+    art_worker_mod.addIncludePath(b.path("src/launcher/artwork"));
     exe.root_module.addImport("art_worker", art_worker_mod);
 
     const device_chrome_layout_mod = createLayout(b, target, optimize);
@@ -610,7 +610,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("ui_layout", device_chrome_layout_mod);
     exe.root_module.addImport("ui_layout", device_chrome_layout_mod);
     const render_frame_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/render_frame.zig"),
+        .root_source_file = b.path("src/launcher/rendering/render_frame.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -627,7 +627,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("render_frame", render_frame_mod);
 
     const screenshot_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/screenshot.zig"),
+        .root_source_file = b.path("src/launcher/artwork/screenshot.zig"),
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -638,7 +638,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("screenshot", screenshot_mod);
 
     const autosave_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/autosave.zig"),
+        .root_source_file = b.path("src/launcher/library/autosave.zig"),
         .imports = &.{
             .{ .name = "argon", .module = argon_named_mod },
             .{ .name = "device", .module = device_mod },
@@ -649,7 +649,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     autosave_mod.addImport("log", log_mod);
 
     const console_settings_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/console_settings.zig"),
+        .root_source_file = b.path("src/launcher/library/console_settings.zig"),
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "toml", .module = platform_mod },
@@ -848,7 +848,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("input_runtime", input_runtime_mod);
 
     const daemon_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/daemon.zig"),
+        .root_source_file = b.path("src/launcher/power/daemon.zig"),
         .target = target,
         .optimize = optimize,
     });
@@ -856,7 +856,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     daemon_mod.addImport("vol_brt", vol_brt_mod);
     daemon_mod.addImport("power", power_mod);
     daemon_mod.addImport("lifecycle", b.createModule(.{
-        .root_source_file = b.path("src/launcher/lifecycle.zig"),
+        .root_source_file = b.path("src/launcher/power/lifecycle.zig"),
         .target = target,
         .optimize = optimize,
     }));
@@ -865,7 +865,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("daemon", daemon_mod);
 
     const charging_screen_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/charging_screen.zig"),
+        .root_source_file = b.path("src/launcher/power/charging_screen.zig"),
         .imports = &.{
             .{ .name = "ui_layout", .module = device_chrome_layout_mod },
             .{ .name = "device", .module = device_mod },
@@ -935,7 +935,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("render_mod", render_mod);
 
     const chrome_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/chrome.zig"),
+        .root_source_file = b.path("src/launcher/rendering/chrome.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{

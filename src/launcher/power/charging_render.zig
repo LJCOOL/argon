@@ -1,9 +1,12 @@
+//! Renders the charging screen battery and shutdown warning.
+
 const std = @import("std");
 const z2d = @import("z2d");
 const atlas = @import("atlas");
 const Layout = @import("ui_layout");
 const charging_layout = @import("charging_layout.zig");
 
+/// Draws battery charge and optional shutdown warning using scaled layout and theme colours; propagates rendering errors.
 pub fn drawFrame(allocator: std.mem.Allocator, io: std.Io, sfc: *z2d.Surface, layout: Layout, pct: u8, warning_active: bool, theme_bg: u32, theme_fg: u32) !void {
     const geometry = charging_layout.geometry(layout);
     const scale: f64 = @floatFromInt(layout.scale);

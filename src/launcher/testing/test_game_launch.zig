@@ -60,7 +60,6 @@ pub var last_theme_accent: ?u32 = null;
 
 /// Counts requested Restore snapshots.
 pub var restore_save_calls: usize = 0;
-/// Records whether the last launch used the Restore state path.
 /// Returns queued marker slices backed by caller buffers; rejects absent or oversized values.
 pub fn readValidatedMarker(_: []const @import("argon").System, tag_buf: []u8, rom_buf: []u8) ?ValidatedMarker {
     const marker = next_validated orelse return null;

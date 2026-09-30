@@ -924,8 +924,7 @@ pub const Presenter = struct {
             return false;
         }
 
-        // A plan that cannot be composed is a software-fallback condition. Leave
-        // the lease rendering and the references with the caller in that case.
+        // Unsupported composition falls back to software. Keep the rendering lease and source references with the caller.
         if (!validLayerPlan(plan)) {
             self.mutex.unlock(self.io);
             return false;

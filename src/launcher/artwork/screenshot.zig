@@ -12,6 +12,7 @@ pub const CoreFrameRecord = struct {
     bytes: []u8,
     frame: core_frame.FrameView,
 
+    /// Releases the encoded backing bytes; the frame view becomes invalid.
     pub fn deinit(self: *CoreFrameRecord) void {
         self.allocator.free(self.bytes);
     }

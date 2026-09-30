@@ -129,7 +129,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const lifecycle_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/lifecycle.zig"),
+            .root_source_file = b.path("src/launcher/power/lifecycle.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -267,7 +267,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const marquee_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/marquee.zig"),
+            .root_source_file = b.path("src/launcher/rendering/marquee.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -310,7 +310,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const display_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/display.zig"),
+            .root_source_file = b.path("src/launcher/library/display.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -344,7 +344,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_power_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/power.zig"),
+        .root_source_file = b.path("src/launcher/power/power.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -511,7 +511,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     host_mi_gfx_backend_mod.addImport("device", test_dev_mod);
 
     const host_mi_gfx_presenter_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/mi_gfx_presenter.zig"),
+        .root_source_file = b.path("src/launcher/rendering/mi_gfx_presenter.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
@@ -561,13 +561,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     video_tests.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
     video_tests.root_module.addIncludePath(b.path("src/runner"));
-    video_tests.root_module.addIncludePath(b.path("src/launcher"));
+    video_tests.root_module.addIncludePath(b.path("src/launcher/artwork"));
     video_tests.root_module.addCSourceFile(.{
         .file = b.path("src/runner/scale_neon.c"),
         .flags = &.{ "-std=c11", "-O3" },
     });
     video_tests.root_module.addCSourceFile(.{
-        .file = b.path("src/launcher/stb_image_impl.c"),
+        .file = b.path("src/launcher/artwork/stb_image_impl.c"),
         .flags = &.{"-std=c99"},
     });
     const run_video_tests = b.addRunArtifact(video_tests);
@@ -600,13 +600,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     save_state_menu_tests.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
     save_state_menu_tests.root_module.addIncludePath(b.path("src/runner"));
-    save_state_menu_tests.root_module.addIncludePath(b.path("src/launcher"));
+    save_state_menu_tests.root_module.addIncludePath(b.path("src/launcher/artwork"));
     save_state_menu_tests.root_module.addCSourceFile(.{
         .file = b.path("src/runner/scale_neon.c"),
         .flags = &.{ "-std=c11", "-O3" },
     });
     save_state_menu_tests.root_module.addCSourceFile(.{
-        .file = b.path("src/launcher/stb_image_impl.c"),
+        .file = b.path("src/launcher/artwork/stb_image_impl.c"),
         .flags = &.{"-std=c99"},
     });
     const run_save_state_menu_tests = b.addRunArtifact(save_state_menu_tests);
@@ -682,7 +682,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const console_settings_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/console_settings.zig"),
+            .root_source_file = b.path("src/launcher/library/console_settings.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -699,7 +699,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const argon_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/argon.zig"),
+            .root_source_file = b.path("src/launcher/library/argon.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -789,7 +789,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const daemon_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/daemon.zig"),
+            .root_source_file = b.path("src/launcher/power/daemon.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -799,7 +799,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "backend", .module = test_backend_mod },
                 .{ .name = "power", .module = host_power_mod },
                 .{ .name = "lifecycle", .module = b.createModule(.{
-                    .root_source_file = b.path("src/launcher/lifecycle.zig"),
+                    .root_source_file = b.path("src/launcher/power/lifecycle.zig"),
                     .target = b.graph.host,
                     .optimize = optimize,
                 }) },
@@ -813,7 +813,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const power_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/power.zig"),
+            .root_source_file = b.path("src/launcher/power/power.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -891,7 +891,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     settings_tests_step.dependOn(&run_settings_tests.step);
 
     const host_argon_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/argon.zig"),
+        .root_source_file = b.path("src/launcher/library/argon.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -900,13 +900,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_display_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/display.zig"),
+        .root_source_file = b.path("src/launcher/library/display.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
 
     const host_browse_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/browse.zig"),
+        .root_source_file = b.path("src/launcher/library/browse.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -924,7 +924,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     browse_tests_step.dependOn(&run_browse_tests.step);
 
     const host_recents_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/recents.zig"),
+        .root_source_file = b.path("src/launcher/library/recents.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -936,7 +936,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const recents_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/recents.zig"),
+            .root_source_file = b.path("src/launcher/library/recents.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -991,7 +991,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_view_mode_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/view_mode.zig"),
+        .root_source_file = b.path("src/launcher/library/view_mode.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
@@ -1012,7 +1012,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     osd_tests.root_module.addImport("input_map", host_input_map_mod);
 
     const host_art_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/art.zig"),
+        .root_source_file = b.path("src/launcher/artwork/art.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
@@ -1021,10 +1021,10 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
         },
     });
-    host_art_mod.addIncludePath(b.path("src/launcher"));
+    host_art_mod.addIncludePath(b.path("src/launcher/artwork"));
 
     const host_row_cache_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/row_cache.zig"),
+        .root_source_file = b.path("src/launcher/rendering/row_cache.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{.{ .name = "art", .module = host_art_mod }},
@@ -1036,7 +1036,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_row_cache_tests.step);
 
     const host_background_cache_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/background_cache.zig"),
+        .root_source_file = b.path("src/launcher/rendering/background_cache.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1051,7 +1051,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_background_cache_tests.step);
 
     const host_osd_layer_cache_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/osd_layer_cache.zig"),
+        .root_source_file = b.path("src/launcher/rendering/osd_layer_cache.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1067,7 +1067,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_osd_layer_cache_tests.step);
 
     const host_art_frame_plan_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/art_frame_plan.zig"),
+        .root_source_file = b.path("src/launcher/rendering/art_frame_plan.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{.{ .name = "art", .module = host_art_mod }},
@@ -1093,7 +1093,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_screenshot_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/screenshot.zig"),
+        .root_source_file = b.path("src/launcher/artwork/screenshot.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1105,7 +1105,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_autosave_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/autosave.zig"),
+        .root_source_file = b.path("src/launcher/library/autosave.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1123,7 +1123,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_autosave_tests.step);
 
     const host_console_settings_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/console_settings.zig"),
+        .root_source_file = b.path("src/launcher/library/console_settings.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1136,7 +1136,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const test_runner_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/test_runner.zig"),
+        .root_source_file = b.path("src/launcher/testing/test_runner.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1175,10 +1175,10 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     ctx_tests.root_module.addCSourceFile(.{
-        .file = b.path("src/launcher/stb_image_impl.c"),
+        .file = b.path("src/launcher/artwork/stb_image_impl.c"),
         .flags = &[_][]const u8{"-std=c99"},
     });
-    ctx_tests.root_module.addIncludePath(b.path("src/launcher"));
+    ctx_tests.root_module.addIncludePath(b.path("src/launcher/artwork"));
     const run_ctx_tests = b.addRunArtifact(ctx_tests);
     run_ctx_tests.step.name = "run ctx_tests";
     const ctx_tests_step = b.step("ctx-tests", "Run launcher context ownership tests");
@@ -1217,10 +1217,10 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     dispatch_tests.root_module.addCSourceFile(.{
-        .file = b.path("src/launcher/stb_image_impl.c"),
+        .file = b.path("src/launcher/artwork/stb_image_impl.c"),
         .flags = &[_][]const u8{"-std=c99"},
     });
-    dispatch_tests.root_module.addIncludePath(b.path("src/launcher"));
+    dispatch_tests.root_module.addIncludePath(b.path("src/launcher/artwork"));
     const run_dispatch_tests = b.addRunArtifact(dispatch_tests);
     run_dispatch_tests.step.name = "run dispatch_tests";
     const dispatch_tests_step = b.step("dispatch-tests", "Run launcher input dispatch host tests");
@@ -1229,7 +1229,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const art_worker_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/art_worker.zig"),
+            .root_source_file = b.path("src/launcher/artwork/art_worker.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -1242,10 +1242,10 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     art_worker_tests.root_module.addCSourceFile(.{
-        .file = b.path("src/launcher/stb_image_impl.c"),
+        .file = b.path("src/launcher/artwork/stb_image_impl.c"),
         .flags = &[_][]const u8{"-std=c99"},
     });
-    art_worker_tests.root_module.addIncludePath(b.path("src/launcher"));
+    art_worker_tests.root_module.addIncludePath(b.path("src/launcher/artwork"));
     const run_art_worker_tests = b.addRunArtifact(art_worker_tests);
     run_art_worker_tests.step.name = "run art_worker_tests";
     const art_worker_tests_step = b.step("art-worker-tests", "Run launcher artwork worker host tests");
@@ -1254,7 +1254,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const screenshot_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/screenshot.zig"),
+            .root_source_file = b.path("src/launcher/artwork/screenshot.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -1274,7 +1274,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     run_screenshot_tests_tls.dependOn(&run_screenshot_tests.step);
 
     const host_art_worker_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/art_worker.zig"),
+        .root_source_file = b.path("src/launcher/artwork/art_worker.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
@@ -1397,7 +1397,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_pending_launch_tests.step);
 
     const host_coverflow_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/coverflow.zig"),
+        .root_source_file = b.path("src/launcher/rendering/coverflow.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1473,7 +1473,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const footer_tests_step = b.step("footer-tests", "Run launcher footer tests");
     footer_tests_step.dependOn(&run_footer_tests.step);
     const host_render_frame_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/render_frame.zig"),
+        .root_source_file = b.path("src/launcher/rendering/render_frame.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1495,7 +1495,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     brick_sim_device_mod.addImport("build_options", build_options.createModule());
     const brick_sim_charging_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/charging_render.zig"),
+        .root_source_file = b.path("src/launcher/power/charging_render.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1566,7 +1566,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_boot_tests.step);
 
     const host_test_game_launch_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/test_game_launch.zig"),
+        .root_source_file = b.path("src/launcher/testing/test_game_launch.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1705,7 +1705,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_input_runtime_tests.step);
 
     const host_marquee_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/marquee.zig"),
+        .root_source_file = b.path("src/launcher/rendering/marquee.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
@@ -1739,7 +1739,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         },
     });
     const host_chrome_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/chrome.zig"),
+        .root_source_file = b.path("src/launcher/rendering/chrome.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1760,12 +1760,12 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         },
     });
     const host_lifecycle_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/lifecycle.zig"),
+        .root_source_file = b.path("src/launcher/power/lifecycle.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
     const host_daemon_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/daemon.zig"),
+        .root_source_file = b.path("src/launcher/power/daemon.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -1837,7 +1837,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .{ .name = "widgets", .module = host_widgets_mod },
         .{ .name = "render_frame", .module = host_render_frame_mod },
         .{ .name = "marquee", .module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/marquee.zig"),
+            .root_source_file = b.path("src/launcher/rendering/marquee.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }) },
@@ -1876,7 +1876,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const charging_layout_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/charging_layout.zig"),
+            .root_source_file = b.path("src/launcher/power/charging_layout.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{.{ .name = "ui_layout", .module = host_chrome_layout_mod }},
@@ -1888,7 +1888,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     charging_layout_tests_step.dependOn(&run_charging_layout_tests.step);
     const charging_render_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/charging_render.zig"),
+            .root_source_file = b.path("src/launcher/power/charging_render.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{

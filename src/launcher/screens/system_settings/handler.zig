@@ -16,6 +16,7 @@ const Intent = ctx_mod.Intent;
 
 const SystemSettingsState = @FieldType(screen_mod.Screen, "system_settings");
 
+/// Cycles through scales that fit the viewport, returning the current scale when no alternative fits.
 pub fn nextScale(layout: Layout, current: u8) u8 {
     var candidate: u8 = current + 1;
     while (candidate <= 3) : (candidate += 1) {

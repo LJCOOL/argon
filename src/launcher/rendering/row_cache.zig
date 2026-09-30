@@ -3,8 +3,11 @@
 const std = @import("std");
 const art = @import("art");
 
+/// Limits cached label storage to 128 bytes.
 pub const MAX_LABEL_BYTES: usize = 128;
+/// Limits the number of allocated row sources.
 pub const MAX_CACHE_ROWS: usize = 12;
+/// Identifies the font style used to render cached rows.
 pub const FontStyle = enum(u8) { regular };
 
 /// Captures every rendering input that can change the cached row pixels.
@@ -21,11 +24,13 @@ pub const RenderInputs = struct {
     font_size: u16,
 };
 
+/// Stores label bytes and rendering inputs for exact cache matching.
 pub const Key = struct {
     text: [MAX_LABEL_BYTES]u8 = undefined,
     text_len: u8 = 0,
     render: RenderInputs,
 
+    /// Copies label bytes and rendering inputs; returns null when the label exceeds storage.
     pub fn make(text: []const u8, render: RenderInputs) ?Key {
         if (text.len > MAX_LABEL_BYTES) return null;
         var key = Key{ .render = render };
@@ -34,29 +39,34 @@ pub const Key = struct {
         return key;
     }
 
+    /// Compares label bytes and all rendering inputs.
     pub fn eql(self: Key, other: Key) bool {
         return std.meta.eql(self.render, other.render) and self.text_len == other.text_len and
             std.mem.eql(u8, self.text[0..self.text_len], other.text[0..other.text_len]);
     }
 };
 
+/// Pairs an owned row source with its optional rendered-content key.
 pub const Entry = struct {
     source: *art.ArtSource,
     key: ?Key = null,
 };
 
+/// Reports a cached source, an available render slot, or unavailable storage.
 pub const Lookup = union(enum) {
     hit: *art.ArtSource,
     render: *Entry,
     unavailable,
 };
 
+/// Owns reusable row sources and avoids overwriting externally retained pixels.
 pub const RowCache = struct {
     allocator: std.mem.Allocator,
     entries: []Entry,
     width: u32,
     height: u32,
 
+    /// Allocates row sources; rejects invalid dimensions or capacity and fails if requested MMA storage is unavailable.
     pub fn init(
         allocator: std.mem.Allocator,
         capacity: usize,
@@ -102,12 +112,14 @@ pub const RowCache = struct {
         return .{ .allocator = allocator, .entries = entries, .width = width, .height = height };
     }
 
+    /// Releases owned sources and entry storage.
     pub fn deinit(self: *RowCache) void {
         for (self.entries) |entry| entry.source.release();
         self.allocator.free(self.entries);
         self.entries = &.{};
     }
 
+    /// Returns an exact hit or unpinned render slot; rejects incompatible dimensions.
     pub fn lookup(self: *RowCache, key: Key) Lookup {
         if (key.render.width != self.width or key.render.height != self.height) return .unavailable;
 
@@ -123,6 +135,7 @@ pub const RowCache = struct {
         return .unavailable;
     }
 
+    /// Records the rendered key and marks source pixels dirty for device synchronization.
     pub fn commit(_: *RowCache, entry: *Entry, key: Key) void {
         entry.key = key;
         entry.source.dirty.store(true, .release);
