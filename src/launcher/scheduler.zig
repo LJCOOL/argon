@@ -18,7 +18,7 @@ pub const ArtRefreshState = struct {
     last_roms_ptr: usize = 0,
     /// Identifies the selected ROM last submitted to the artwork worker.
     last_selected: usize = std.math.maxInt(usize),
-    /// Keeps frame polling active until the requested artwork identity is published.
+    /// Keeps frame polling active until the requested artwork window is resolved.
     pending: bool = false,
 
     /// Clears request tracking so the next browse frame posts a fresh request.

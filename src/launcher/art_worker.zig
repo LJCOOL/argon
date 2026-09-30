@@ -46,6 +46,8 @@ pub const Request = union(enum) {
         entries: [art_mod.CACHE_SIZE]ArtSlotReq,
         identity: ArtIdentity = .{},
         selected_only: bool = false,
+        /// Prefetches higher ROM indices first when true.
+        prefetch_forward: bool = false,
     },
 };
 
@@ -282,9 +284,12 @@ pub const ArtWorker = struct {
         const identity_changed = !self.win_identity[front_idx].eql(self.request.art.identity);
 
         if (any_valid and (misses > 0 or identity_changed)) {
-            inline for (.{ ArtPhase.selected, ArtPhase.preceding, ArtPhase.following }) |phase| {
-                if (self.pending.load(.acquire) >= 0) return;
-                if (!self.processArtPhase(phase)) return;
+            if (!self.processArtPhase(.selected)) return;
+            const first: ArtPhase = if (self.request.art.prefetch_forward) .following else .preceding;
+            const second: ArtPhase = if (self.request.art.prefetch_forward) .preceding else .following;
+            if (!self.processArtPhase(first) or !self.processArtPhase(second)) return;
+            for (4..art_mod.CACHE_RADIUS + 1) |distance| {
+                if (!self.processArtRange(first, distance) or !self.processArtRange(second, distance)) return;
             }
         }
 
@@ -296,11 +301,44 @@ pub const ArtWorker = struct {
     }
 
     fn processArtPhase(self: *ArtWorker, phase: ArtPhase) bool {
+        return self.processArtRange(phase, if (phase == .selected) 0 else 3);
+    }
+
+    fn includes(self: *const ArtWorker, req: *const ArtSlotReq, phase: ArtPhase, radius: usize) bool {
+        const selected = self.request.art.selected;
+        const distance = if (req.rom_index > selected) req.rom_index - selected else selected - req.rom_index;
+        return req.valid and distance <= radius and switch (phase) {
+            .selected => req.rom_index == selected,
+            .preceding => req.rom_index <= selected,
+            .following => req.rom_index >= selected,
+        };
+    }
+
+    fn nearer(selected: usize, a: ArtSlotReq, b: ArtSlotReq) bool {
+        if (!a.valid) return false;
+        if (!b.valid) return true;
+        const a_distance = if (a.rom_index > selected) a.rom_index - selected else selected - a.rom_index;
+        const b_distance = if (b.rom_index > selected) b.rom_index - selected else selected - b.rom_index;
+        return a_distance < b_distance;
+    }
+
+    fn processArtRange(self: *ArtWorker, phase: ArtPhase, radius: usize) bool {
         if (self.pending.load(.acquire) >= 0) return false;
 
         const front_idx = self.newest_ready.load(.acquire);
         const back_idx: u8 = if (front_idx == 0) 1 else 0;
         const front = self.windowPtr(front_idx);
+        if (radius > 3) {
+            var needs_load = false;
+            for (&self.request.art.entries) |*req| {
+                if (self.includes(req, phase, radius) and self.findReusableSlot(front_idx, req) == null) {
+                    needs_load = true;
+                    break;
+                }
+            }
+            if (!needs_load) return true;
+        }
+        std.sort.insertion(ArtSlotReq, &self.request.art.entries, self.request.art.selected, nearer);
         if (phase == .selected) {
             self.resetWindow(back_idx);
         } else {
@@ -315,11 +353,11 @@ pub const ArtWorker = struct {
 
         for (&self.request.art.entries) |*req| {
             if (!req.valid) continue;
-            const phase_include = switch (phase) {
-                .selected => req.rom_index == self.request.art.selected,
-                .preceding => req.rom_index <= self.request.art.selected,
-                .following => true,
-            };
+            if (self.pending.load(.acquire) >= 0) {
+                self.resetWindow(back_idx);
+                return false;
+            }
+            const phase_include = self.includes(req, phase, radius);
             const include = phase_include or self.findSlotByPath(front_idx, reqPath(req)) != null;
             if (!include) continue;
             phase_valid = true;
@@ -328,6 +366,7 @@ pub const ArtWorker = struct {
                 (self.request.art.selected_only and phase == .selected and req.rom_index == self.request.art.selected);
             if (self.findReusableSlot(front_idx, req)) |hit_slot| {
                 back.cloneEntry(&back.entries[next_free], &front.entries[hit_slot]);
+                back.entries[next_free].rom_index = req.rom_index;
                 self.win_paths[back_idx][next_free] = self.win_paths[front_idx][hit_slot];
                 self.win_path_valid[back_idx][next_free] = true;
                 hit_slots[next_free] = hit_slot;
@@ -485,14 +524,18 @@ fn makeRoms(tmp: *std.testing.TmpDir, names: []const []const u8) !struct { roms:
 }
 
 fn makeWindowRequest(selected: usize, roms: []const TestRom) Request {
+    return makeWindowRequestRadius(selected, roms, 3);
+}
+
+fn makeWindowRequestRadius(selected: usize, roms: []const TestRom, radius: usize) Request {
     var req = Request{
         .art = .{
             .selected = selected,
             .entries = std.mem.zeroes([art_mod.CACHE_SIZE]ArtSlotReq),
         },
     };
-    const start: usize = if (selected >= art_mod.CACHE_RADIUS) selected - art_mod.CACHE_RADIUS else 0;
-    const end: usize = @min(selected + art_mod.CACHE_RADIUS + 1, roms.len);
+    const start: usize = if (selected >= radius) selected - radius else 0;
+    const end: usize = @min(selected + radius + 1, roms.len);
     var slot: usize = 0;
     var idx = start;
     while (idx < end and slot < art_mod.CACHE_SIZE) : (idx += 1) {
@@ -1265,4 +1308,85 @@ test "art worker records missing artwork without creating a cover source" {
     const entry = worker.frontWindow().entries[0];
     try testing.expectEqual(art_mod.ArtStatus.missing, entry.status);
     try testing.expect(entry.source == null);
+}
+
+test "art worker: preloads twelve covers either side and reuses a sliding window" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var names: [27][]const u8 = undefined;
+    var name_buffers: [27][16]u8 = undefined;
+    for (&names, &name_buffers, 0..) |*name, *buffer, index| {
+        name.* = try std.fmt.bufPrint(buffer, "cover-{d}.gb", .{index});
+    }
+    try writeArtFixture(&tmp, &names, &.{0});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |path| std.testing.allocator.free(path);
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+
+    worker.post(makeWindowRequestRadius(12, fixture.roms, 12));
+    processPosted(&worker);
+    try testing.expectEqual(@as(u32, 25), totalDecodes(&worker));
+    try testing.expect(worker.frontWindow().isResolved(0, fixture.paths[0]));
+    for (1..25) |index| {
+        try testing.expect(worker.frontWindow().getPixels(index, fixture.paths[index]) != null);
+    }
+    const retained = worker.frontWindow().getSource(20, fixture.paths[20]).?;
+    worker.post(makeWindowRequestRadius(13, fixture.roms, 12));
+    processPosted(&worker);
+    try testing.expectEqual(@as(u32, 26), totalDecodes(&worker));
+    try testing.expect(retained == worker.frontWindow().getSource(20, fixture.paths[20]).?);
+}
+
+test "art worker: visible neighbors publish before distant prefetch" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb", "F.gb", "G.gb", "H.gb", "I.gb", "J.gb", "K.gb", "L.gb", "M.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |path| std.testing.allocator.free(path);
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    worker.request = makeWindowRequestRadius(6, fixture.roms, 12);
+    try testing.expect(worker.processArtPhase(.selected));
+    try testing.expect(worker.processArtPhase(.preceding));
+    try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
+    try testing.expect(worker.frontWindow().getPixels(3, fixture.paths[3]) != null);
+    try testing.expect(worker.frontWindow().getPixels(2, fixture.paths[2]) == null);
+    try testing.expect(worker.processArtPhase(.following));
+    try testing.expectEqual(@as(u32, 7), totalDecodes(&worker));
+    try testing.expect(worker.frontWindow().getPixels(9, fixture.paths[9]) != null);
+    try testing.expect(worker.frontWindow().getPixels(10, fixture.paths[10]) == null);
+}
+
+test "art worker: reordered lists reuse sources and missing artwork at their new indices" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb" };
+    try writeArtFixture(&tmp, &names, &.{0});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |path| std.testing.allocator.free(path);
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    worker.post(makeWindowRequest(1, fixture.roms));
+    processPosted(&worker);
+    const source = worker.frontWindow().getSource(2, fixture.paths[2]).?;
+    const reordered = [_]TestRom{ fixture.roms[2], fixture.roms[1], fixture.roms[0] };
+    var request = makeWindowRequest(1, &reordered);
+    request.art.identity.request_id = 2;
+    worker.post(request);
+    processPosted(&worker);
+    try testing.expectEqual(@as(u32, 3), totalDecodes(&worker));
+    const reused = worker.frontWindow().getSource(0, fixture.paths[2]) orelse return error.TestUnexpectedResult;
+    try testing.expect(source == reused);
+    try testing.expect(worker.frontWindow().isResolved(2, fixture.paths[0]));
 }

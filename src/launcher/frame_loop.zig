@@ -318,7 +318,7 @@ pub const FrameLoop = struct {
                 }
                 self.art.resetAfterFastScroll();
             }
-            self.deps.art_worker.setArtLoadingEnabled(!fast.active);
+            self.deps.art_worker.setArtLoadingEnabled(true);
 
             if (runner.wasShutdownRequested()) {
                 try ensureRunnerPoweroff(self.deps.power_worker);

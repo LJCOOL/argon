@@ -39,7 +39,7 @@ pub const InputRuntime = struct {
         in_fd: i32,
         /// Launch transition runtime receiving launch requests.
         launch: *launch_runtime_mod.LaunchRuntime,
-        /// Artwork worker whose decoding policy follows navigation speed.
+        /// Artwork worker retained across navigation and launcher transitions.
         art_worker: *art_worker_mod.ArtWorker,
         /// Initial monotonic activity timestamp.
         idle_last_activity_ns: i64,
@@ -53,7 +53,7 @@ pub const InputRuntime = struct {
     in_fd: i32,
     /// Borrows the launch transition runtime.
     launch: *launch_runtime_mod.LaunchRuntime,
-    /// Borrows the artwork worker controlled by navigation speed.
+    /// Borrows the artwork worker for launcher transitions.
     art_worker: *art_worker_mod.ArtWorker,
     /// Owns deterministic directional repeat timing.
     ramp: dar.RampState = .{},
@@ -298,7 +298,6 @@ pub const InputRuntime = struct {
             self.ramp.held == direction.? and scheduler.usesFastDirection(self.ctx, direction.?);
         const rapid_navigation = held_fast_direction and self.fast.active;
         if (rapid_navigation) {
-            self.art_worker.setArtLoadingEnabled(false);
             self.fast.enter(screen_mod.getMonotonicNs(), switch (direction.?) {
                 .up => .up,
                 .right => .right,
@@ -689,7 +688,7 @@ test "matching key-up immediately ends fast-scroll mode" {
     const repeat_deadline = runtime.repeatDeadlineNs().?;
     try std.testing.expectEqual(@as(u64, 1), runtime.dispatchDueRepeats(repeat_deadline));
     try std.testing.expect(runtime.fast.active);
-    try std.testing.expect(!runtime.art_worker.art_loading_enabled.load(.acquire));
+    try std.testing.expect(runtime.art_worker.art_loading_enabled.load(.acquire));
 
     ops.on_key_event(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_LEFT, .value = 0 });
     ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_LEFT, .value = 0 });

@@ -15,9 +15,12 @@ pub const CARD_SEL_W: u32 = 240;
 
 /// Sets selected artwork height in pixels.
 pub const CARD_SEL_H: u32 = 360;
+/// Sets unscaled artwork width in pixels.
 pub const BASE_CARD_W: u32 = 120;
+/// Sets unscaled artwork height in pixels.
 pub const BASE_CARD_H: u32 = 180;
 
+/// Describes decoded cover dimensions and one full cache window budget.
 pub const Target = struct {
     width: u32,
     height: u32,
@@ -34,11 +37,12 @@ pub fn targetForScale(scale: u8) Target {
 }
 
 /// Sets artwork cache radius around selection.
-pub const CACHE_RADIUS: usize = 3;
+pub const CACHE_RADIUS: usize = 12;
 
 /// Sets artwork cache window size.
 pub const CACHE_SIZE: usize = CACHE_RADIUS * 2 + 1;
 
+/// Distinguishes unresolved, deferred, and confirmed missing artwork.
 pub const ArtStatus = enum { none, deferred, missing };
 
 /// Owns CPU-readable artwork and its optional physically contiguous backing.
@@ -53,11 +57,13 @@ pub const ArtSource = struct {
     references: std.atomic.Value(u32) = .init(1),
     dirty: std.atomic.Value(bool) = .init(true),
 
+    /// Keeps this source alive for another owner.
     pub fn retain(self: *ArtSource) void {
         const previous = self.references.fetchAdd(1, .monotonic);
         std.debug.assert(previous > 0);
     }
 
+    /// Releases one owner and frees storage after the final reference.
     pub fn release(self: *ArtSource) void {
         const previous = self.references.fetchSub(1, .acq_rel);
         std.debug.assert(previous > 0);
@@ -70,6 +76,7 @@ pub const ArtSource = struct {
         self.allocator.destroy(self);
     }
 
+    /// Moves pixels into graphics memory; returns false when allocation or graphics availability prevents promotion.
     pub fn promoteToMma(self: *ArtSource) bool {
         if (self.mma != null) return true;
         if (!mi_gfx_backend.isOpen() or self.byte_len > std.math.maxInt(u32)) return false;
@@ -82,6 +89,7 @@ pub const ArtSource = struct {
         return true;
     }
 
+    /// Moves pixels into heap storage; preserves graphics storage if heap allocation fails.
     pub fn demoteToHeap(self: *ArtSource) bool {
         var buffer = self.mma orelse return true;
         const heap_pixels = self.allocator.alloc(u8, self.byte_len) catch return false;
@@ -93,11 +101,13 @@ pub const ArtSource = struct {
         return true;
     }
 
+    /// Returns the graphics address when this source owns graphics memory.
     pub fn physicalAddress(self: *const ArtSource) ?u64 {
         if (self.mma) |buffer| return buffer.padd;
         return null;
     }
 
+    /// Flushes dirty graphics pixels once; returns false when graphics storage is unavailable.
     pub fn flushForGfx(self: *ArtSource) bool {
         const buffer = self.mma orelse return false;
         if (!mi_gfx_backend.isOpen()) return false;
@@ -128,34 +138,40 @@ pub const ArtCache = struct {
     mma_source_mode: bool = false,
     decode_count: std.atomic.Value(u32) = .init(0),
 
+    /// Creates an empty cache for scale two using the supplied allocator.
     pub fn init(allocator: std.mem.Allocator) ArtCache {
         return .{ .entries = std.mem.zeroes([CACHE_SIZE]ArtEntry), .allocator = allocator };
     }
 
+    /// Creates an empty cache with artwork sized for the supplied UI scale.
     pub fn initForScale(allocator: std.mem.Allocator, scale: u8) ArtCache {
         var cache = init(allocator);
         cache.target = targetForScale(scale);
         return cache;
     }
 
+    /// Releases all source references owned by this cache.
     pub fn deinit(self: *ArtCache) void {
         for (&self.entries) |*entry| {
             releaseEntry(entry);
         }
     }
 
+    /// Releases entries marked owned while preserving all other entries.
     pub fn freeOwned(self: *ArtCache, owned: *const [CACHE_SIZE]bool) void {
         for (&self.entries, 0..) |*entry, slot| {
             if (owned[slot]) releaseEntry(entry);
         }
     }
 
+    /// Returns cached pixels only when both the ROM index and path match.
     pub fn getPixels(self: *const ArtCache, rom_index: usize, file_path: []const u8) ?[]const u8 {
         const entry = self.findEntry(rom_index, file_path) orelse return null;
         const source = entry.source orelse return null;
         return source.pixels;
     }
 
+    /// Returns a borrowed source only when both the ROM index and path match.
     pub fn getSource(self: *const ArtCache, rom_index: usize, file_path: []const u8) ?*ArtSource {
         const entry = self.findEntry(rom_index, file_path) orelse return null;
         return entry.source;
@@ -167,6 +183,7 @@ pub const ArtCache = struct {
         return entry.source != null or entry.status == .missing;
     }
 
+    /// Returns decoded dimensions for a cached ROM, or zeros when unavailable.
     pub fn getDimensions(self: *const ArtCache, rom_index: usize) struct { w: u32, h: u32 } {
         for (&self.entries) |*entry| {
             if (entry.source != null and entry.rom_index == rom_index) return .{ .w = entry.width, .h = entry.height };
@@ -174,6 +191,7 @@ pub const ArtCache = struct {
         return .{ .w = 0, .h = 0 };
     }
 
+    /// Records unavailable artwork in an empty slot without allocating pixels.
     pub fn installUnavailable(
         self: *ArtCache,
         slot: *ArtEntry,
@@ -186,12 +204,14 @@ pub const ArtCache = struct {
         slot.status = status;
     }
 
+    /// Copies an entry into an empty slot and retains its source.
     pub fn cloneEntry(self: *ArtCache, slot: *ArtEntry, source: *const ArtEntry) void {
         _ = self;
         slot.* = source.*;
         if (slot.source) |art_source| art_source.retain();
     }
 
+    /// Decodes the ROM PNG sidecar into an empty slot at the cache target size.
     pub fn loadArt(self: *ArtCache, slot: *ArtEntry, rom_index: usize, file_path: []const u8) void {
         _ = self.decode_count.fetchAdd(1, .monotonic);
         slot.* = makeEntry(rom_index, file_path);
