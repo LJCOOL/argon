@@ -303,11 +303,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     fast_scroll_tests_step.dependOn(&run_fast_scroll_tests.step);
 
     const toml_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/config/toml.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-        }),
+        .root_module = modules.createToml(b, b.graph.host, optimize),
     });
     const run_toml_tests = b.addRunArtifact(toml_tests);
     test_step.dependOn(&run_toml_tests.step);
@@ -419,7 +415,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         },
     });
 
-    const host_updater_layout_mod = b.createModule(.{ .root_source_file = b.path("src/ui/ui_layout.zig"), .target = b.graph.host, .optimize = optimize });
+    const host_updater_layout_mod = modules.createLayout(b, b.graph.host, optimize);
     const host_updater_ui_mod = b.createModule(.{
         .root_source_file = b.path("src/updater/ui.zig"),
         .target = b.graph.host,
@@ -879,11 +875,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_runner_control_tests.step);
 
     const ui_layout_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/ui/ui_layout.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-        }),
+        .root_module = modules.createLayout(b, b.graph.host, optimize),
     });
     const run_ui_layout_tests = b.addRunArtifact(ui_layout_tests);
     test_step.dependOn(&run_ui_layout_tests.step);
@@ -1453,7 +1445,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_scheduler_tests.step);
     const run_scheduler_tests_tls = b.step("run-scheduler_tests", "Run launcher scheduler host tests");
     run_scheduler_tests_tls.dependOn(&run_scheduler_tests.step);
-    const host_chrome_layout_mod = b.createModule(.{ .root_source_file = b.path("src/ui/ui_layout.zig"), .target = b.graph.host, .optimize = optimize });
+    const host_chrome_layout_mod = modules.createLayout(b, b.graph.host, optimize);
     host_osd_mod.addImport("ui_layout", host_chrome_layout_mod);
     osd_tests.root_module.addImport("ui_layout", host_chrome_layout_mod);
     video_tests.root_module.addImport("ui_layout", host_chrome_layout_mod);

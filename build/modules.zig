@@ -33,6 +33,24 @@ pub const Production = struct {
     scale_neon_harness: *std.Build.Step.Compile,
 };
 
+/// Creates an independent parser module with explicit compiler settings.
+pub fn createToml(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("src/config/toml.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+}
+
+/// Creates independent UI geometry with explicit compiler settings.
+pub fn createLayout(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("src/ui/ui_layout.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+}
+
 /// Attaches updater filesystem compatibility code with its required C standard.
 pub fn addUpdaterFsCompat(b: *std.Build, module: *std.Build.Module) void {
     module.addCSourceFile(.{
@@ -452,7 +470,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "atlas", .module = updater_atlas_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "fb", .module = updater_fb_mod },
-            .{ .name = "ui_layout", .module = b.createModule(.{ .root_source_file = b.path("src/ui/ui_layout.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "ui_layout", .module = createLayout(b, target, optimize) },
             .{ .name = "settings", .module = b.createModule(.{ .root_source_file = b.path("src/config/settings.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "device", .module = updater_device_mod }, .{ .name = "toml", .module = platform_mod } } }) },
         },
     });
@@ -587,7 +605,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     art_worker_mod.addIncludePath(b.path("src/launcher"));
     exe.root_module.addImport("art_worker", art_worker_mod);
 
-    const device_chrome_layout_mod = b.createModule(.{ .root_source_file = b.path("src/ui/ui_layout.zig"), .target = target, .optimize = optimize });
+    const device_chrome_layout_mod = createLayout(b, target, optimize);
     osd_mod.addImport("ui_layout", device_chrome_layout_mod);
     runner_mod.addImport("ui_layout", device_chrome_layout_mod);
     exe.root_module.addImport("ui_layout", device_chrome_layout_mod);
