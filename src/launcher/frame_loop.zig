@@ -549,6 +549,7 @@ pub const FrameLoop = struct {
                     return;
                 }
                 if (outcome == .returning) {
+                    self.resetIdleAfterReturn(screen_mod.getMonotonicNs());
                     runner.synchronizeHeadphone(true);
                     if (self.deps.presenter) |presenter| {
                         presenter.@"resume"();
@@ -609,6 +610,13 @@ pub const FrameLoop = struct {
         _ = self;
         _ = ctx;
         runSteadyStateControls(ControlIteration);
+    }
+
+    fn resetIdleAfterReturn(self: *FrameLoop, now_ns: i64) void {
+        self.input.idle_last_activity_ns = now_ns;
+        self.idle_warning_active = false;
+        self.idle_warning_started_ns = 0;
+        if (osd.active_osd == .warning) osd.resetAnimState();
     }
 
     fn processIdle(self: *FrameLoop, ctx: *input_dispatch.Ctx) !bool {
@@ -849,6 +857,42 @@ fn ensureRunnerPoweroff(worker: *daemon.PowerWorker) !void {
         try daemon.requestPowerOff();
     }
     try waitForPoweroffWithError(worker);
+}
+
+test "game return restarts launcher idle time and clears a pending warning" {
+    osd.resetAnimState();
+    defer osd.resetAnimState();
+    const returned_ns: i64 = 300_000_000_000;
+    var input: input_runtime.InputRuntime = undefined;
+    input.idle_last_activity_ns = 1_000_000_000;
+    var loop: FrameLoop = undefined;
+    loop.input = &input;
+    loop.idle_warning_active = true;
+    loop.idle_warning_started_ns = 121_000_000_000;
+    osd.triggerOsd(.warning, 10, 0, 10_000_000_000, loop.idle_warning_started_ns);
+
+    loop.resetIdleAfterReturn(returned_ns);
+
+    try std.testing.expectEqual(returned_ns, input.idleLastActivityNs());
+    try std.testing.expect(!loop.idle_warning_active);
+    try std.testing.expectEqual(@as(i64, 0), loop.idle_warning_started_ns);
+    try std.testing.expectEqual(osd.OsdType.none, osd.active_osd);
+    try std.testing.expectEqual(idle.IdleAction.noop, idle.checkIdleTimerState(input.idleLastActivityNs(), loop.idle_warning_active, loop.idle_warning_started_ns, returned_ns + 119_000_000_000));
+    try std.testing.expectEqual(idle.IdleAction.enter_warning, idle.checkIdleTimerState(input.idleLastActivityNs(), loop.idle_warning_active, loop.idle_warning_started_ns, returned_ns + 120_000_000_000));
+}
+
+test "game return preserves other OSD content" {
+    osd.resetAnimState();
+    defer osd.resetAnimState();
+    var input: input_runtime.InputRuntime = undefined;
+    input.idle_last_activity_ns = 1;
+    var loop: FrameLoop = undefined;
+    loop.input = &input;
+    loop.idle_warning_active = false;
+    loop.idle_warning_started_ns = 0;
+    osd.triggerOsd(.volume, 50, 0, 1_000_000_000, 1);
+    loop.resetIdleAfterReturn(2);
+    try std.testing.expectEqual(osd.OsdType.volume, osd.active_osd);
 }
 
 test "runner shutdown requests poweroff only while the worker is running" {
