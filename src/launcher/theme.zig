@@ -1,7 +1,7 @@
 //! Resolves themes from settings files.
 
 const std = @import("std");
-const platform = @import("platform");
+const platform = @import("toml");
 const device = @import("device");
 
 /// Names the platform theme result.

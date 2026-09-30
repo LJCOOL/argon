@@ -1,7 +1,7 @@
 //! Loads system package metadata.
 
 const std = @import("std");
-const platform = @import("platform");
+const platform = @import("toml");
 
 /// Re-exports parsed core option entries.
 pub const CoreOption = platform.CoreOption;

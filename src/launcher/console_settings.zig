@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const device = @import("device");
-const platform = @import("platform");
+const platform = @import("toml");
 const osd = @import("osd");
 const settings = @import("settings");
 const display_effect = @import("display_effect");

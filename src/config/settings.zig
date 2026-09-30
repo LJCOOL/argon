@@ -4,7 +4,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
 const device = @import("device");
-const platform = @import("platform");
+const platform = @import("toml");
 
 fn hasSettingKey(content: []const u8, key: []const u8) bool {
     var in_section = false;

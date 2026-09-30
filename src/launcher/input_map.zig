@@ -3,7 +3,7 @@
 const std = @import("std");
 const device = @import("device");
 const input = @import("input");
-const platform = @import("platform");
+const platform = @import("toml");
 
 /// Selects the physical face-button convention.
 pub const ButtonLayout = enum {

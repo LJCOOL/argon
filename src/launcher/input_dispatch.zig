@@ -55,7 +55,7 @@ const testing = std.testing;
 const argon_mod = @import("argon");
 const browse = @import("browse");
 const screen_mod = @import("screen");
-const toml = @import("platform");
+const toml = @import("toml");
 const osd = @import("osd");
 
 fn testCtx(systems: []const argon_mod.System) Ctx {

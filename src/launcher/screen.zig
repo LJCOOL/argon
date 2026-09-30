@@ -4,7 +4,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
 const browse = @import("browse");
-const toml = @import("platform");
+const toml = @import("toml");
 
 /// Visible settings entry.
 pub const SettingsEntry = struct {

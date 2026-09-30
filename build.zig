@@ -95,8 +95,8 @@ pub fn build(b: *std.Build) void {
 
     exe.root_module.addImport("build_options", build_options.createModule());
 
-    const platform_mod = b.createModule(.{ .root_source_file = b.path("src/platform/platform.zig") });
-    exe.root_module.addImport("platform", platform_mod);
+    const platform_mod = b.createModule(.{ .root_source_file = b.path("src/config/toml.zig") });
+    exe.root_module.addImport("toml", platform_mod);
 
     const mi_gfx_backend_mod = b.createModule(.{
         .root_source_file = b.path("src/platform/mi_gfx.zig"),
@@ -111,7 +111,7 @@ pub fn build(b: *std.Build) void {
     const argon_named_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/argon.zig"),
         .imports = &.{
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
         },
     });
     exe.root_module.addImport("argon", argon_named_mod);
@@ -174,7 +174,7 @@ pub fn build(b: *std.Build) void {
     const theme_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/theme.zig"),
         .imports = &.{
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "device", .module = device_mod },
         },
     });
@@ -286,12 +286,12 @@ pub fn build(b: *std.Build) void {
     exe.root_module.addImport("vol_brt", vol_brt_mod);
 
     const settings_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/settings.zig"),
+        .root_source_file = b.path("src/config/settings.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
         },
     });
     exe.root_module.addImport("settings", settings_mod);
@@ -319,7 +319,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/launcher/screen.zig"),
         .imports = &.{
             .{ .name = "browse", .module = browse_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
         },
     });
     exe.root_module.addImport("screen", screen_mod);
@@ -385,7 +385,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "input", .module = input_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
         },
     });
     exe.root_module.addImport("input_map", input_map_mod);
@@ -449,7 +449,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "device", .module = updater_device_mod },
         },
     });
@@ -501,7 +501,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "fb", .module = updater_fb_mod },
             .{ .name = "ui_layout", .module = b.createModule(.{ .root_source_file = b.path("src/shared/ui_layout.zig"), .target = target, .optimize = optimize }) },
-            .{ .name = "settings", .module = b.createModule(.{ .root_source_file = b.path("src/shared/settings.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "device", .module = updater_device_mod }, .{ .name = "platform", .module = platform_mod } } }) },
+            .{ .name = "settings", .module = b.createModule(.{ .root_source_file = b.path("src/config/settings.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "device", .module = updater_device_mod }, .{ .name = "toml", .module = platform_mod } } }) },
         },
     });
 
@@ -765,7 +765,7 @@ pub fn build(b: *std.Build) void {
 
     const toml_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/platform/toml.zig"),
+            .root_source_file = b.path("src/config/toml.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -826,7 +826,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
-    theme_tests.root_module.addImport("platform", platform_mod);
+    theme_tests.root_module.addImport("toml", platform_mod);
     theme_tests.root_module.addImport("device", test_dev_mod);
     const run_theme_tests = b.addRunArtifact(theme_tests);
     test_step.dependOn(&run_theme_tests.step);
@@ -875,7 +875,7 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "device", .module = test_dev_mod },
         },
     });
@@ -894,7 +894,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "fb", .module = host_fb_mod },
             .{ .name = "ui_layout", .module = host_updater_layout_mod },
-            .{ .name = "settings", .module = b.createModule(.{ .root_source_file = b.path("src/shared/settings.zig"), .target = b.graph.host, .optimize = optimize, .imports = &.{ .{ .name = "device", .module = test_dev_mod }, .{ .name = "platform", .module = platform_mod } } }) },
+            .{ .name = "settings", .module = b.createModule(.{ .root_source_file = b.path("src/config/settings.zig"), .target = b.graph.host, .optimize = optimize, .imports = &.{ .{ .name = "device", .module = test_dev_mod }, .{ .name = "toml", .module = platform_mod } } }) },
         },
     });
 
@@ -945,12 +945,12 @@ pub fn build(b: *std.Build) void {
     ui_tests.root_module.addImport("widgets", host_widgets_mod);
 
     const host_settings_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/settings.zig"),
+        .root_source_file = b.path("src/config/settings.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
         },
     });
 
@@ -1152,7 +1152,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "device", .module = test_dev_mod },
-                .{ .name = "platform", .module = platform_mod },
+                .{ .name = "toml", .module = platform_mod },
                 .{ .name = "osd", .module = host_osd_mod },
                 .{ .name = "settings", .module = host_settings_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
@@ -1168,7 +1168,7 @@ pub fn build(b: *std.Build) void {
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
-                .{ .name = "platform", .module = platform_mod },
+                .{ .name = "toml", .module = platform_mod },
             },
         }),
     });
@@ -1363,7 +1363,7 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
         },
     });
 
@@ -1424,7 +1424,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{
             .{ .name = "browse", .module = host_browse_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
         },
     });
 
@@ -1452,7 +1452,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "input", .module = host_input_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
         },
     });
 
@@ -1594,7 +1594,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "osd", .module = host_osd_mod },
             .{ .name = "settings", .module = host_settings_mod },
             .{ .name = "display_effect", .module = host_display_effect_mod },
@@ -1633,7 +1633,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "tmpfs", .module = host_tmpfs_mod },
                 .{ .name = "log", .module = test_log_mod },
                 .{ .name = "recents", .module = host_recents_mod },
-                .{ .name = "platform", .module = platform_mod },
+                .{ .name = "toml", .module = platform_mod },
                 .{ .name = "input_map", .module = host_input_map_mod },
                 .{ .name = "view_mode", .module = host_view_mode_mod },
             },
@@ -1673,7 +1673,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "settings", .module = host_settings_mod },
                 .{ .name = "console_settings", .module = host_console_settings_mod },
                 .{ .name = "runner", .module = test_runner_mod },
-                .{ .name = "platform", .module = platform_mod },
+                .{ .name = "toml", .module = platform_mod },
                 .{ .name = "log", .module = test_log_mod },
                 .{ .name = "recents", .module = host_recents_mod },
                 .{ .name = "input_map", .module = host_input_map_mod },
@@ -1825,7 +1825,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "settings", .module = host_settings_mod },
             .{ .name = "console_settings", .module = host_console_settings_mod },
             .{ .name = "runner", .module = test_runner_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "log", .module = test_log_mod },
             .{ .name = "recents", .module = host_recents_mod },
             .{ .name = "input_map", .module = host_input_map_mod },
@@ -1847,7 +1847,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "osd", .module = host_osd_mod },
             .{ .name = "tmpfs", .module = host_tmpfs_mod },
@@ -2003,7 +2003,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "settings", .module = host_settings_mod },
             .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "console_settings", .module = host_console_settings_mod },
@@ -2110,7 +2110,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "input_map", .module = host_input_map_mod },
             .{ .name = "log", .module = test_log_mod },
             .{ .name = "osd", .module = host_osd_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "scheduler", .module = host_scheduler_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "settings", .module = host_settings_mod },
@@ -2156,7 +2156,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "fast_scroll", .module = host_fast_scroll_mod },
             .{ .name = "launcher_transition", .module = host_launcher_transition_mod },
             .{ .name = "runner", .module = test_runner_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "vol_brt", .module = host_vol_brt_mod },
             .{ .name = "device_notify", .module = host_device_notify_mod },
             .{ .name = "log", .module = test_log_mod },
@@ -2395,7 +2395,7 @@ pub fn build(b: *std.Build) void {
     runner_mod.addImport("fb", fb_mod);
     runner_mod.addImport("z2d", z2d_mod);
     runner_mod.addImport("ui", ui_mod);
-    runner_mod.addImport("platform", platform_mod);
+    runner_mod.addImport("toml", platform_mod);
     runner_mod.addImport("font", font_mod);
     runner_mod.addImport("atlas", atlas_mod);
     runner_mod.addImport("osd", osd_mod);
@@ -2519,7 +2519,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/launcher/console_settings.zig"),
         .imports = &.{
             .{ .name = "device", .module = device_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "osd", .module = osd_mod },
             .{ .name = "settings", .module = settings_mod },
             .{ .name = "display_effect", .module = display_effect_mod },
@@ -2568,7 +2568,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "console_settings", .module = console_settings_mod },
             .{ .name = "game_launch", .module = game_launch_mod },
             .{ .name = "runner", .module = runner_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "log", .module = log_mod },
             .{ .name = "recents", .module = recents_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
@@ -2585,7 +2585,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "settings", .module = settings_mod },
             .{ .name = "theme", .module = theme_mod },
             .{ .name = "argon", .module = argon_named_mod },
@@ -2621,7 +2621,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "input_dispatch", .module = dispatch_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "z2d", .module = z2d_mod },
-            .{ .name = "platform", .module = platform_mod },
+            .{ .name = "toml", .module = platform_mod },
             .{ .name = "theme", .module = theme_mod },
             .{ .name = "osd", .module = osd_mod },
             .{ .name = "tmpfs", .module = tmpfs_mod },

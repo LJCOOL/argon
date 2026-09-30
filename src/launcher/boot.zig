@@ -19,7 +19,7 @@ const atlas = @import("atlas");
 const render_frame = @import("render_frame");
 const input_dispatch = @import("input_dispatch");
 const screen_mod = @import("screen");
-const toml = @import("platform");
+const toml = @import("toml");
 const log = @import("log");
 const view_mode = @import("view_mode");
 
