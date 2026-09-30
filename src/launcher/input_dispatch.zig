@@ -52,7 +52,7 @@ pub fn dispatch(ctx: *Ctx, event: input_mod.InputEvent) ?Intent {
 const std = @import("std");
 const testing = std.testing;
 
-const argon_mod = @import("argon");
+const argon_mod = @import("systems");
 const browse = @import("browse");
 const screen_mod = @import("screen");
 const toml = @import("toml");

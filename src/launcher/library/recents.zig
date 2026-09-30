@@ -1,7 +1,7 @@
 //! Loads and persists recent ROM entries.
 
 const std = @import("std");
-const argon_mod = @import("argon");
+const argon_mod = @import("systems");
 const browse = @import("browse");
 const display = @import("display");
 

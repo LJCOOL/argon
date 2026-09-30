@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const z2d = @import("z2d");
-const argon_mod = @import("argon");
+const argon_mod = @import("systems");
 const browse = @import("browse");
 const autosave = @import("autosave");
 const boot = @import("boot");

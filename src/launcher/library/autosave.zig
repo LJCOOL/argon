@@ -1,7 +1,7 @@
 //! Persists latest automatic savestate identities and derived paths.
 
 const std = @import("std");
-const argon_mod = @import("argon");
+const argon_mod = @import("systems");
 const device = @import("device");
 const screenshot = @import("screenshot");
 

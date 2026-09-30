@@ -9,7 +9,7 @@ pub const LaunchSpec = union(enum) {
     /// Carries explicit system and ROM inputs.
     explicit: struct {
         /// Target system metadata.
-        system: *const @import("argon").System,
+        system: *const @import("systems").System,
         /// ROM or bundle path.
         rom_path: []const u8,
         /// Automatic core-loading request.
@@ -61,7 +61,7 @@ pub var last_theme_accent: ?u32 = null;
 /// Counts requested Restore snapshots.
 pub var restore_save_calls: usize = 0;
 /// Returns queued marker slices backed by caller buffers; rejects absent or oversized values.
-pub fn readValidatedMarker(_: []const @import("argon").System, tag_buf: []u8, rom_buf: []u8) ?ValidatedMarker {
+pub fn readValidatedMarker(_: []const @import("systems").System, tag_buf: []u8, rom_buf: []u8) ?ValidatedMarker {
     const marker = next_validated orelse return null;
     if (marker.tag.len > tag_buf.len or marker.rom.len > rom_buf.len) return null;
     @memcpy(tag_buf[0..marker.tag.len], marker.tag);
@@ -73,7 +73,7 @@ pub fn readValidatedMarker(_: []const @import("argon").System, tag_buf: []u8, ro
 pub fn launchGame(
     allocator: std.mem.Allocator,
     io: std.Io,
-    systems: []const @import("argon").System,
+    systems: []const @import("systems").System,
     in_fd_int: i32,
     theme_bg: u32,
     theme_fg: u32,
@@ -117,7 +117,7 @@ pub fn generateM3u(
     io: std.Io,
     bundle_path: []const u8,
     folder_name: []const u8,
-    system: *const @import("argon").System,
+    system: *const @import("systems").System,
     m3u_path_buf: []u8,
 ) ?[:0]const u8 {
     _ = allocator;
@@ -130,7 +130,7 @@ pub fn generateM3u(
 }
 
 /// Returns null without selecting an overlay or modifying the caller buffer.
-pub fn selectOverlayPath(buf: []u8, system: *const @import("argon").System, scale_mode: osd.ScaleMode, overlay_index: usize) ?[:0]const u8 {
+pub fn selectOverlayPath(buf: []u8, system: *const @import("systems").System, scale_mode: osd.ScaleMode, overlay_index: usize) ?[:0]const u8 {
     _ = buf;
     _ = system;
     _ = scale_mode;

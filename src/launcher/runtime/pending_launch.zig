@@ -1,7 +1,7 @@
 //! Materializes stable launcher game-launch requests.
 
 const std = @import("std");
-const argon_mod = @import("argon");
+const argon_mod = @import("systems");
 const autosave = @import("autosave");
 const ctx_mod = @import("input_dispatch");
 const game_launch = @import("game_launch");

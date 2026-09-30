@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const device = @import("device");
-const argon_mod = @import("argon");
+const argon_mod = @import("systems");
 const autosave = @import("autosave");
 const browse = @import("browse");
 const runner = @import("runner");

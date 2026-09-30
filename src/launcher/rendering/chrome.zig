@@ -11,7 +11,7 @@ const ui = @import("ui");
 const tmpfs = @import("tmpfs");
 const screen_mod = @import("screen");
 const ctx_mod = @import("input_dispatch");
-const render_mod = @import("render_mod");
+const render_mod = @import("render_dispatch");
 const Layout = @import("ui_layout");
 const input_map = @import("input_map");
 

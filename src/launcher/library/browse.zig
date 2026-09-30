@@ -1,7 +1,7 @@
 //! Builds console and ROM browsing lists.
 
 const std = @import("std");
-const argon_mod = @import("argon");
+const argon_mod = @import("systems");
 const display = @import("display");
 const log = @import("log");
 

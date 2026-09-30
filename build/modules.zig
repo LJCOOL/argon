@@ -84,7 +84,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
 
     const exe = b.addExecutable(.{
-        .name = "argon",
+        .name = "systems",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/launcher/main.zig"),
             .target = target,
@@ -109,12 +109,12 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("font", font_mod);
 
     const argon_named_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/library/argon.zig"),
+        .root_source_file = b.path("src/launcher/library/systems.zig"),
         .imports = &.{
             .{ .name = "toml", .module = platform_mod },
         },
     });
-    exe.root_module.addImport("argon", argon_named_mod);
+    exe.root_module.addImport("systems", argon_named_mod);
 
     const display_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/library/display.zig"),
@@ -297,7 +297,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     const browse_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/library/browse.zig"),
         .imports = &.{
-            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "display", .module = display_mod },
         },
     });
@@ -306,7 +306,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     const recents_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/library/recents.zig"),
         .imports = &.{
-            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "browse", .module = browse_mod },
             .{ .name = "display", .module = display_mod },
         },
@@ -645,7 +645,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     const autosave_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/library/autosave.zig"),
         .imports = &.{
-            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "device", .module = device_mod },
             .{ .name = "screenshot", .module = screenshot_mod },
         },
@@ -669,7 +669,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .root_source_file = b.path("src/launcher/runtime/game_launch.zig"),
         .imports = &.{
             .{ .name = "device", .module = device_mod },
-            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "browse", .module = browse_mod },
             .{ .name = "autosave", .module = autosave_mod },
             .{ .name = "runner", .module = runner_mod },
@@ -695,7 +695,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "input", .module = input_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "browse", .module = browse_mod },
-            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "autosave", .module = autosave_mod },
             .{ .name = "art", .module = art_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -726,7 +726,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "toml", .module = platform_mod },
             .{ .name = "settings", .module = settings_mod },
             .{ .name = "theme", .module = theme_mod },
-            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "browse", .module = browse_mod },
             .{ .name = "game_launch", .module = game_launch_mod },
             .{ .name = "autosave", .module = autosave_mod },
@@ -752,7 +752,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "autosave", .module = autosave_mod },
             .{ .name = "browse", .module = browse_mod },
             .{ .name = "device", .module = device_mod },
@@ -776,7 +776,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{
-            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "autosave", .module = autosave_mod },
             .{ .name = "boot", .module = boot_mod },
             .{ .name = "browse", .module = browse_mod },
@@ -802,7 +802,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "input", .module = input_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "browse", .module = browse_mod },
-            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "input_dispatch", .module = dispatch_mod },
             .{ .name = "dar", .module = dar_mod },
             .{ .name = "fast_scroll", .module = fast_scroll_mod },
@@ -818,7 +818,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .imports = &.{
             .{ .name = "art", .module = art_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
-            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "browse", .module = browse_mod },
             .{ .name = "fast_scroll", .module = fast_scroll_mod },
             .{ .name = "input_dispatch", .module = dispatch_mod },
@@ -840,7 +840,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "input", .module = input_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "browse", .module = browse_mod },
-            .{ .name = "argon", .module = argon_named_mod },
+            .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "input_dispatch", .module = dispatch_mod },
             .{ .name = "dar", .module = dar_mod },
             .{ .name = "fast_scroll", .module = fast_scroll_mod },
@@ -915,7 +915,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("blur", blur_mod);
 
     const render_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/render_mod.zig"),
+        .root_source_file = b.path("src/launcher/render_dispatch.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -939,7 +939,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "launcher_transition", .module = launcher_transition_mod },
         },
     });
-    exe.root_module.addImport("render_mod", render_mod);
+    exe.root_module.addImport("render_dispatch", render_mod);
 
     const chrome_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/rendering/chrome.zig"),
@@ -959,7 +959,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "theme", .module = theme_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "input_dispatch", .module = dispatch_mod },
-            .{ .name = "render_mod", .module = render_mod },
+            .{ .name = "render_dispatch", .module = render_mod },
         },
     });
     exe.root_module.addImport("chrome", chrome_mod);
@@ -978,7 +978,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "input", .module = input_mod },
             .{ .name = "input_dispatch", .module = dispatch_mod },
             .{ .name = "screen", .module = screen_mod },
-            .{ .name = "render_mod", .module = render_mod },
+            .{ .name = "render_dispatch", .module = render_mod },
             .{ .name = "render_frame", .module = render_frame_mod },
             .{ .name = "chrome", .module = chrome_mod },
             .{ .name = "footer", .module = footer_mod },

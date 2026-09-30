@@ -1,7 +1,7 @@
 //! Schedules asynchronous artwork requests for launcher frames.
 
 const std = @import("std");
-const argon_mod = @import("argon");
+const argon_mod = @import("systems");
 const art_mod = @import("art");
 const art_worker_mod = @import("art_worker");
 const browse = @import("browse");

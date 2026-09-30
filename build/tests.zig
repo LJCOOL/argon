@@ -699,7 +699,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const argon_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/library/argon.zig"),
+            .root_source_file = b.path("src/launcher/library/systems.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -891,7 +891,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     settings_tests_step.dependOn(&run_settings_tests.step);
 
     const host_argon_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/library/argon.zig"),
+        .root_source_file = b.path("src/launcher/library/systems.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -910,7 +910,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "display", .module = host_display_mod },
             .{ .name = "log", .module = test_log_mod },
         },
@@ -928,7 +928,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "display", .module = host_display_mod },
         },
@@ -940,7 +940,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
-                .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "systems", .module = host_argon_mod },
                 .{ .name = "browse", .module = host_browse_mod },
                 .{ .name = "display", .module = host_display_mod },
             },
@@ -1109,7 +1109,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "screenshot", .module = host_screenshot_mod },
             .{ .name = "log", .module = test_log_mod },
@@ -1158,7 +1158,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "art", .module = host_art_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "browse", .module = host_browse_mod },
-                .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "systems", .module = host_argon_mod },
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "autosave", .module = host_autosave_mod },
                 .{ .name = "theme", .module = host_theme_mod },
@@ -1196,7 +1196,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "input", .module = host_input_mod },
                 .{ .name = "screen", .module = host_screen_mod },
                 .{ .name = "browse", .module = host_browse_mod },
-                .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "systems", .module = host_argon_mod },
                 .{ .name = "autosave", .module = host_autosave_mod },
                 .{ .name = "art", .module = host_art_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
@@ -1293,7 +1293,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .link_libc = true,
             .imports = &.{
                 .{ .name = "device", .module = test_dev_mod },
-                .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "systems", .module = host_argon_mod },
                 .{ .name = "autosave", .module = host_autosave_mod },
                 .{ .name = "browse", .module = host_browse_mod },
                 .{ .name = "runner", .module = test_runner_mod },
@@ -1322,7 +1322,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .link_libc = true,
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
-            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "autosave", .module = host_autosave_mod },
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "runner", .module = test_runner_mod },
@@ -1348,7 +1348,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "input", .module = host_input_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "browse", .module = host_browse_mod },
-            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "autosave", .module = host_autosave_mod },
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
@@ -1373,7 +1373,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{
-            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "autosave", .module = host_autosave_mod },
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "device", .module = test_dev_mod },
@@ -1433,7 +1433,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "input", .module = host_input_mod },
                 .{ .name = "screen", .module = host_screen_mod },
                 .{ .name = "browse", .module = host_browse_mod },
-                .{ .name = "argon", .module = host_argon_mod },
+                .{ .name = "systems", .module = host_argon_mod },
                 .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
                 .{ .name = "dar", .module = host_dar_mod },
                 .{ .name = "fast_scroll", .module = host_fast_scroll_mod },
@@ -1541,7 +1541,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "settings", .module = host_settings_mod },
             .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "console_settings", .module = host_console_settings_mod },
-            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "game_launch", .module = host_game_launch_mod },
             .{ .name = "autosave", .module = host_autosave_mod },
@@ -1571,7 +1571,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "autosave", .module = host_autosave_mod },
             .{ .name = "input_map", .module = host_input_map_mod },
             .{ .name = "osd", .module = host_osd_mod },
@@ -1584,7 +1584,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{
-            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "autosave", .module = host_autosave_mod },
             .{ .name = "boot", .module = host_boot_mod },
             .{ .name = "browse", .module = host_browse_mod },
@@ -1619,7 +1619,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "input", .module = host_input_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "browse", .module = host_browse_mod },
-            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
             .{ .name = "dar", .module = host_dar_mod },
             .{ .name = "fast_scroll", .module = host_fast_scroll_mod },
@@ -1634,7 +1634,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .imports = &.{
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "art_worker", .module = host_art_worker_mod },
-            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "autosave", .module = host_autosave_mod },
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "console_settings", .module = host_console_settings_mod },
@@ -1676,7 +1676,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "input", .module = host_input_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "browse", .module = host_browse_mod },
-            .{ .name = "argon", .module = host_argon_mod },
+            .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
             .{ .name = "game_launch", .module = host_game_launch_mod },
             .{ .name = "pending_launch", .module = host_pending_launch_mod },
@@ -1717,7 +1717,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .optimize = optimize,
     });
     const host_render_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/render_mod.zig"),
+        .root_source_file = b.path("src/launcher/render_dispatch.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
@@ -1758,7 +1758,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
-            .{ .name = "render_mod", .module = host_render_mod },
+            .{ .name = "render_dispatch", .module = host_render_mod },
         },
     });
     const host_lifecycle_mod = b.createModule(.{
@@ -1795,7 +1795,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "input", .module = host_input_mod },
                 .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
                 .{ .name = "screen", .module = host_screen_mod },
-                .{ .name = "render_mod", .module = host_render_mod },
+                .{ .name = "render_dispatch", .module = host_render_mod },
                 .{ .name = "render_frame", .module = host_render_frame_mod },
                 .{ .name = "chrome", .module = host_chrome_mod },
                 .{ .name = "footer", .module = host_footer_mod },
