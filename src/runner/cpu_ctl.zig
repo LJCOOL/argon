@@ -24,8 +24,8 @@ fn writeSysFile(path: [*:0]const u8, val: []const u8) bool {
     return w > 0;
 }
 
-/// Requests performance governors and maximum frequencies.
-pub fn setCpuGovernorPerformance() void {
+/// Requests ondemand governors and permits maximum supported frequencies.
+pub fn setCpuGovernorOndemand() void {
     const gov_paths = [_][*:0]const u8{
         "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor",
         "/sys/devices/system/cpu/cpu1/cpufreq/scaling_governor",
@@ -36,7 +36,7 @@ pub fn setCpuGovernorPerformance() void {
 
     var set_count: u32 = 0;
     for (gov_paths) |p| {
-        if (writeSysFile(p, "performance")) set_count += 1;
+        if (writeSysFile(p, "ondemand")) set_count += 1;
     }
 
     var avail_buf: [256]u8 = undefined;
@@ -58,7 +58,7 @@ pub fn setCpuGovernorPerformance() void {
     var cur_buf: [32]u8 = undefined;
     const cur = readSysFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", &cur_buf);
     var b: [224]u8 = undefined;
-    const m = std.fmt.bufPrint(&b, "cpu: governor performance (was {s}, {d} paths set) cur_khz={s} max_khz={d} avail=[{s}]", .{ prev, set_count, cur, max_khz, avail }) catch "cpu: governor set";
+    const m = std.fmt.bufPrint(&b, "cpu: governor ondemand (was {s}, {d} paths set) cur_khz={s} max_khz={d} avail=[{s}]", .{ prev, set_count, cur, max_khz, avail }) catch "cpu: governor set";
     if (set_count > 0) argonrun_log.info(m) else argonrun_log.warn("cpu: no cpufreq path writable");
 }
 

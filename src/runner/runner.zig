@@ -566,7 +566,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     video.setScaleParams(params.scale_mode, params.aspect_ratio_override, av_info.geometry);
     video.setDisplayEffect(params.display_effect);
 
-    cpu_ctl.setCpuGovernorPerformance();
+    cpu_ctl.setCpuGovernorOndemand();
 
     {
         const prime_join_start_ns = monotonicNs();
