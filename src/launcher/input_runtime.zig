@@ -722,7 +722,7 @@ test "fast mode applies only to coverflow screens" {
     try std.testing.expect(!isFastScrollScreen(.{ .theme_browser = undefined }));
 }
 
-test "ROM navigation snaps active lerp and starts idle lerp" {
+test "ROM navigation retargets active lerp through direction reversal" {
     var system = testLauncherSystem();
     var roms = testLauncherRoms(&system);
     var ctx = testLauncherContext(.{ .rom_browse = .{
@@ -738,7 +738,7 @@ test "ROM navigation snaps active lerp and starts idle lerp" {
     var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
     var runtime = testInputRuntime(&ctx, &launch);
     const ops = runtime.drainOps();
-    ctx.current_pos = 1.0;
+    ctx.current_pos = 0.5;
     ctx.target_pos = 1.0;
     ctx.anim_t = 0.5;
     ctx.animating = true;
@@ -746,17 +746,15 @@ test "ROM navigation snaps active lerp and starts idle lerp" {
     ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_UP, .value = input_mod.EV_KEY_DOWN });
 
     try std.testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
-    try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
+    try std.testing.expectEqual(@as(f32, 0.5), ctx.current_pos);
     try std.testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
-    try std.testing.expect(!ctx.animating);
+    try std.testing.expect(ctx.animating);
     try std.testing.expect(!runtime.fast.active);
 
-    ctx.animating = false;
-    runtime.fast.reset();
     ops.on_dispatch(ops.context, .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = device.config.KEY_DOWN, .value = input_mod.EV_KEY_DOWN });
 
     try std.testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.selected);
-    try std.testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
+    try std.testing.expectEqual(@as(f32, 0.5), ctx.current_pos);
     try std.testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
     try std.testing.expect(ctx.animating);
     try std.testing.expect(!runtime.fast.active);

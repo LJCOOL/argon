@@ -197,17 +197,9 @@ pub const Ctx = struct {
         ctx.frame_deadline = screen_mod.getMonotonicNs();
     }
 
-    /// Completes active animation or starts interpolation.
+    /// Retargets interpolation from the current position, including during active animation.
     pub fn snapTo(ctx: *Ctx, target_idx: usize) void {
-        const target: f32 = @floatFromInt(target_idx);
-        if (ctx.animating) {
-            ctx.current_pos = target;
-            ctx.target_pos = target;
-            ctx.anim_t = 1.0;
-            ctx.animating = false;
-        } else {
-            ctx.startLerp(target_idx);
-        }
+        ctx.startLerp(target_idx);
     }
 
     /// Aligns interpolation state with a settled selection.
@@ -521,22 +513,25 @@ test "startLerp: target 0 from non-zero position" {
     try testing.expect(ctx.animating);
 }
 
-test "snapTo: mid-animation press jumps to target without re-arming deadline" {
+test "snapTo: repeated selection changes preserve position and retarget animation" {
     var ctx = testCtx(&.{});
     defer ctx.deinit();
     ctx.animating = true;
-    ctx.current_pos = 1.0;
-    ctx.target_pos = 99.0;
+    ctx.current_pos = 1.5;
+    ctx.target_pos = 2.0;
     ctx.anim_t = 0.7;
     ctx.frame_deadline = 1000;
 
-    ctx.snapTo(3);
+    for ([_]usize{ 3, 4, 0 }) |target| {
+        ctx.snapTo(target);
 
-    try testing.expectEqual(@as(f32, 3.0), ctx.current_pos);
-    try testing.expectEqual(@as(f32, 3.0), ctx.target_pos);
-    try testing.expectEqual(@as(f32, 1.0), ctx.anim_t);
-    try testing.expect(!ctx.animating);
-    try testing.expectEqual(@as(i64, 1000), ctx.frame_deadline);
+        try testing.expectEqual(@as(f32, 1.5), ctx.current_pos);
+        try testing.expectEqual(ctx.current_pos, ctx.anim_start_pos);
+        try testing.expectEqual(@as(f32, @floatFromInt(target)), ctx.target_pos);
+        try testing.expectEqual(@as(f32, 0.0), ctx.anim_t);
+        try testing.expect(ctx.animating);
+        try testing.expect(ctx.frame_deadline >= 1000);
+    }
 }
 
 test "settleTo: aligns active lerp with the selected item" {

@@ -740,7 +740,7 @@ test "rom_browse: Up and Down do not navigate in horizontal coverflow" {
     }
 }
 
-test "rom_browse: KEY_UP while animating snaps to target (D-03)" {
+test "rom_browse: KEY_UP while animating retargets from current position" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -759,7 +759,7 @@ test "rom_browse: KEY_UP while animating snaps to target (D-03)" {
     } };
 
     ctx.animating = true;
-    ctx.current_pos = 1.0;
+    ctx.current_pos = 0.5;
     ctx.target_pos = 1.0;
     ctx.anim_t = 0.5;
     ctx.frame_deadline = 1000;
@@ -769,12 +769,12 @@ test "rom_browse: KEY_UP while animating snaps to target (D-03)" {
     try testing.expect(intent == null);
     try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
 
-    try testing.expectEqual(@as(f32, 0.0), ctx.current_pos);
+    try testing.expectEqual(@as(f32, 0.5), ctx.current_pos);
     try testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
-    try testing.expectEqual(@as(f32, 1.0), ctx.anim_t);
-    try testing.expect(!ctx.animating);
+    try testing.expectEqual(@as(f32, 0.0), ctx.anim_t);
+    try testing.expect(ctx.animating);
 
-    try testing.expectEqual(@as(i64, 1000), ctx.frame_deadline);
+    try testing.expect(ctx.frame_deadline >= 1000);
 }
 
 test "rom_browse: value==2 KEY_DOWN identical to value==1 (dispatch cannot distinguish kernel repeats)" {
