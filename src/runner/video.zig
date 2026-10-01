@@ -1,5 +1,9 @@
 //! Streams core frames and composes video.
 
+const overlay_ops = @import("video_overlay.zig");
+const OverlayData = overlay_ops.OverlayData;
+const preprocessOverlay = overlay_ops.preprocessOverlay;
+
 const frame_ops = @import("video_frame.zig");
 const SoftwareFrame = frame_ops.SoftwareFrame;
 const copyRawCoreFrame = frame_ops.copyRawCoreFrame;
@@ -125,82 +129,6 @@ fn recordRawCapture(total_ns: u64) void {
 pub fn resetRawCaptureWindow() void {
     raw_capture_count = 0;
     raw_capture_ns_total = 0;
-}
-
-const OverlayData = struct {
-    spans: []OverlaySpan,
-    pixels: []u32,
-};
-
-fn preprocessOverlay(allocator: std.mem.Allocator, rgba: []const u8, width: u32, height: u32) !OverlayData {
-    const pixel_count = @as(usize, width) * height;
-    std.debug.assert(rgba.len == pixel_count * 4);
-
-    var span_count: usize = 0;
-    var packed_pixel_count: usize = 0;
-    var staging_row: u32 = 0;
-    while (staging_row < height) : (staging_row += 1) {
-        const screen_row = height - 1 - staging_row;
-        var staging_col: u32 = 0;
-        while (staging_col < width) {
-            const screen_col = width - 1 - staging_col;
-            const source_index = (@as(usize, screen_row) * width + screen_col) * 4;
-            if (rgba[source_index + 3] == 0) {
-                staging_col += 1;
-                continue;
-            }
-
-            span_count += 1;
-            while (staging_col < width) : (staging_col += 1) {
-                const run_screen_col = width - 1 - staging_col;
-                const run_source_index = (@as(usize, screen_row) * width + run_screen_col) * 4;
-                if (rgba[run_source_index + 3] == 0) break;
-                packed_pixel_count += 1;
-            }
-        }
-    }
-
-    const spans = try allocator.alloc(OverlaySpan, span_count);
-    errdefer allocator.free(spans);
-    const pixels = try allocator.alloc(u32, packed_pixel_count);
-    errdefer allocator.free(pixels);
-
-    var span_index: usize = 0;
-    var pixel_index: usize = 0;
-    staging_row = 0;
-    while (staging_row < height) : (staging_row += 1) {
-        const screen_row = height - 1 - staging_row;
-        var staging_col: u32 = 0;
-        while (staging_col < width) {
-            const screen_col = width - 1 - staging_col;
-            const source_index = (@as(usize, screen_row) * width + screen_col) * 4;
-            if (rgba[source_index + 3] == 0) {
-                staging_col += 1;
-                continue;
-            }
-
-            const run_start = staging_col;
-            const run_pixel_start = pixel_index;
-            while (staging_col < width) : (staging_col += 1) {
-                const run_screen_col = width - 1 - staging_col;
-                const run_source_index = (@as(usize, screen_row) * width + run_screen_col) * 4;
-                if (rgba[run_source_index + 3] == 0) break;
-                pixels[pixel_index] = @as(u32, rgba[run_source_index + 2]) |
-                    (@as(u32, rgba[run_source_index + 1]) << 8) |
-                    (@as(u32, rgba[run_source_index]) << 16) |
-                    (@as(u32, rgba[run_source_index + 3]) << 24);
-                pixel_index += 1;
-            }
-            spans[span_index] = .{
-                .dst_offset = staging_row * width + run_start,
-                .len = staging_col - run_start,
-                .pixels_offset = @intCast(run_pixel_start),
-            };
-            span_index += 1;
-        }
-    }
-
-    return .{ .spans = spans, .pixels = pixels };
 }
 
 fn releaseOverlay(allocator: std.mem.Allocator) void {
@@ -629,27 +557,6 @@ fn blendArgb(destination: u32, source: u32) u32 {
     const green = ((((source >> 8) & 0xff) * alpha) + (((destination >> 8) & 0xff) * inverse)) / 0xff;
     const blue = (((source & 0xff) * alpha) + ((destination & 0xff) * inverse)) / 0xff;
     return 0xff000000 | (red << 16) | (green << 8) | blue;
-}
-
-fn overlayPixelAt(offset: usize) u32 {
-    const spans = framebuffer.overlay_spans orelse return 0;
-    const pixels = framebuffer.overlay_pixels orelse return 0;
-    var low: usize = 0;
-    var high: usize = spans.len;
-    while (low < high) {
-        const middle = low + (high - low) / 2;
-        const span = spans[middle];
-        const start = @as(usize, span.dst_offset);
-        if (offset < start) {
-            high = middle;
-        } else if (offset - start >= span.len) {
-            low = middle + 1;
-        } else {
-            const pixel_index = @as(usize, span.pixels_offset) + (offset - start);
-            return if (pixel_index < pixels.len) pixels[pixel_index] else 0;
-        }
-    }
-    return 0;
 }
 
 /// Draws a native frame using the current viewport, overlay, and display-effect settings.
@@ -3587,24 +3494,6 @@ test "direct software presentation preserves padded framebuffer rows and accepts
     }
 }
 
-test "preprocessOverlay preserves nonzero source alpha in reversed staging order" {
-    const rgba = [_]u8{
-        0xff, 0x00, 0x00, 0xff,
-        0x00, 0xff, 0x00, 0x00,
-        0x00, 0x00, 0xff, 0x7f,
-    };
-    const overlay = try preprocessOverlay(std.testing.allocator, &rgba, 3, 1);
-    defer {
-        std.testing.allocator.free(overlay.spans);
-        std.testing.allocator.free(overlay.pixels);
-    }
-
-    try std.testing.expectEqual(@as(usize, 2), overlay.spans.len);
-    try std.testing.expectEqual(OverlaySpan{ .dst_offset = 0, .len = 1, .pixels_offset = 0 }, overlay.spans[0]);
-    try std.testing.expectEqual(OverlaySpan{ .dst_offset = 2, .len = 1, .pixels_offset = 1 }, overlay.spans[1]);
-    try std.testing.expectEqualSlices(u32, &[_]u32{ 0x7f0000ff, 0xffff0000 }, overlay.pixels);
-}
-
 test "MI_GFX shutdown destination rejects padded stride and incompatible yres" {
     const old_line_length = framebuffer.fb_line_length;
     const old_yres = framebuffer.db_var_info.yres;
@@ -3954,34 +3843,23 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
     initMiGfx();
 
     const path = overlay_path orelse return;
-    var w: c_int = 0;
-    var h: c_int = 0;
-    var ch: c_int = 0;
-    const data = c_stbi.stbi_load(path.ptr, &w, &h, &ch, 4);
-    if (data == null) {
-        argonrun_log.info("video: overlay decode failed (stbi_load null)");
-        return;
-    }
-
-    if (w != @as(c_int, @intCast(device.config.screen_width)) or h != @as(c_int, @intCast(device.config.screen_height))) {
-        var size_buf: [80]u8 = undefined;
-        const size_msg = std.fmt.bufPrint(&size_buf, "video: overlay rejected, expected 752x560 got {d}x{d}", .{ w, h }) catch "video: overlay rejected (wrong size)";
-        argonrun_log.info(size_msg);
-        c_stbi.stbi_image_free(data);
-        return;
-    }
-
-    const overlay = preprocessOverlay(
-        framebuffer.g_allocator,
-        data[0 .. device.config.screen_width * device.config.screen_height * 4],
-        device.config.screen_width,
-        device.config.screen_height,
-    ) catch {
-        argonrun_log.info("video: overlay alloc failed");
-        c_stbi.stbi_image_free(data);
-        return;
+    const overlay = switch (overlay_ops.decodeOverlay(framebuffer.g_allocator, path.ptr)) {
+        .loaded => |data| data,
+        .decode_failed => {
+            argonrun_log.info("video: overlay decode failed (stbi_load null)");
+            return;
+        },
+        .wrong_size => |size| {
+            var size_buf: [80]u8 = undefined;
+            const size_msg = std.fmt.bufPrint(&size_buf, "video: overlay rejected, expected 752x560 got {d}x{d}", .{ size.width, size.height }) catch "video: overlay rejected (wrong size)";
+            argonrun_log.info(size_msg);
+            return;
+        },
+        .allocation_failed => {
+            argonrun_log.info("video: overlay alloc failed");
+            return;
+        },
     };
-    c_stbi.stbi_image_free(data);
     framebuffer.overlay_spans = overlay.spans;
     framebuffer.overlay_pixels = overlay.pixels;
     argonrun_log.info("video: overlay loaded 752x560");
@@ -3993,34 +3871,23 @@ pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
 
     if (path.len == 0) return;
 
-    var w: c_int = 0;
-    var h: c_int = 0;
-    var ch: c_int = 0;
-    const data = c_stbi.stbi_load(path.ptr, &w, &h, &ch, 4);
-    if (data == null) {
-        argonrun_log.warn("reloadOverlay: stbi_load returned null for overlay");
-        return;
-    }
-
-    if (w != @as(c_int, @intCast(device.config.screen_width)) or h != @as(c_int, @intCast(device.config.screen_height))) {
-        var sz_buf: [80]u8 = undefined;
-        const sz_msg = std.fmt.bufPrint(&sz_buf, "reloadOverlay: overlay rejected, expected 752x560 got {d}x{d}", .{ w, h }) catch "reloadOverlay: overlay rejected (wrong size)";
-        argonrun_log.warn(sz_msg);
-        c_stbi.stbi_image_free(data);
-        return;
-    }
-
-    const overlay = preprocessOverlay(
-        allocator,
-        data[0 .. device.config.screen_width * device.config.screen_height * 4],
-        device.config.screen_width,
-        device.config.screen_height,
-    ) catch {
-        argonrun_log.warn("reloadOverlay: overlay alloc failed");
-        c_stbi.stbi_image_free(data);
-        return;
+    const overlay = switch (overlay_ops.decodeOverlay(allocator, path.ptr)) {
+        .loaded => |data| data,
+        .decode_failed => {
+            argonrun_log.warn("reloadOverlay: stbi_load returned null for overlay");
+            return;
+        },
+        .wrong_size => |size| {
+            var sz_buf: [80]u8 = undefined;
+            const sz_msg = std.fmt.bufPrint(&sz_buf, "reloadOverlay: overlay rejected, expected 752x560 got {d}x{d}", .{ size.width, size.height }) catch "reloadOverlay: overlay rejected (wrong size)";
+            argonrun_log.warn(sz_msg);
+            return;
+        },
+        .allocation_failed => {
+            argonrun_log.warn("reloadOverlay: overlay alloc failed");
+            return;
+        },
     };
-    c_stbi.stbi_image_free(data);
     framebuffer.overlay_spans = overlay.spans;
     framebuffer.overlay_pixels = overlay.pixels;
 }
@@ -5131,4 +4998,11 @@ test "CRT shutdown keeps direct presentation outside the normal video path" {
 
 test {
     _ = frame_ops;
+    _ = overlay_ops;
+}
+
+fn overlayPixelAt(offset: usize) u32 {
+    const spans = framebuffer.overlay_spans orelse return 0;
+    const pixels = framebuffer.overlay_pixels orelse return 0;
+    return overlay_ops.overlayPixelAt(spans, pixels, offset);
 }
