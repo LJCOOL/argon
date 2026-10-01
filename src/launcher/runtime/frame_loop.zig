@@ -29,8 +29,7 @@ const boot = @import("boot");
 const daemon = @import("daemon");
 const mi_gfx_presenter = @import("mi_gfx_presenter");
 const vol_brt = @import("vol_brt");
-const backend = @import("backend");
-const tmpfs = @import("tmpfs");
+
 const log = @import("log");
 
 const FRAME_NS: i64 = 16_666_667;
@@ -42,29 +41,6 @@ const buf_size = device.config.screen_width * device.config.screen_height * devi
 
 fn activeLayout(ctx: *const input_dispatch.Ctx) render_frame.Layout {
     return render_frame.Layout.init(device.config.screen_width, device.config.screen_height, ctx.ui_scale, device.config.default_ui_scale);
-}
-
-test "active layout refreshes after a UI scale selection" {
-    var ctx = input_dispatch.Ctx.init(.{
-        .allocator = std.testing.allocator,
-        .io = std.testing.io,
-        .in_fd_int = 0,
-        .systems = &.{},
-        .max_visible = 5,
-        .ui_scale = 1,
-        .theme = .{},
-        .current_theme_name = null,
-        .saved_theme = .{},
-        .view_mode = .list,
-        .osd_last_read = 0,
-        .brt_osd_last_read = 0,
-        .screen = .{ .system_settings = .{ .selected = 2, .scroll = 0 } },
-    });
-    defer ctx.deinit();
-    try std.testing.expectEqual(@as(u8, 1), activeLayout(&ctx).scale);
-    ctx.ui_scale = 2;
-    try std.testing.expectEqual(@as(u8, 2), activeLayout(&ctx).scale);
-    try std.testing.expectEqual(@as(u32, 44), activeLayout(&ctx).px(22));
 }
 
 const TargetOrientation = enum { software, hardware };
@@ -859,154 +835,34 @@ fn ensureRunnerPoweroff(worker: *daemon.PowerWorker) !void {
     try waitForPoweroffWithError(worker);
 }
 
-test "game return restarts launcher idle time and clears a pending warning" {
-    osd.resetAnimState();
-    defer osd.resetAnimState();
-    const returned_ns: i64 = 300_000_000_000;
-    var input: input_runtime.InputRuntime = undefined;
-    input.idle_last_activity_ns = 1_000_000_000;
-    var loop: FrameLoop = undefined;
-    loop.input = &input;
-    loop.idle_warning_active = true;
-    loop.idle_warning_started_ns = 121_000_000_000;
-    osd.triggerOsd(.warning, 10, 0, 10_000_000_000, loop.idle_warning_started_ns);
+const ModuleTestOwner = @This();
 
-    loop.resetIdleAfterReturn(returned_ns);
-
-    try std.testing.expectEqual(returned_ns, input.idleLastActivityNs());
-    try std.testing.expect(!loop.idle_warning_active);
-    try std.testing.expectEqual(@as(i64, 0), loop.idle_warning_started_ns);
-    try std.testing.expectEqual(osd.OsdType.none, osd.active_osd);
-    try std.testing.expectEqual(idle.IdleAction.noop, idle.checkIdleTimerState(input.idleLastActivityNs(), loop.idle_warning_active, loop.idle_warning_started_ns, returned_ns + 119_000_000_000));
-    try std.testing.expectEqual(idle.IdleAction.enter_warning, idle.checkIdleTimerState(input.idleLastActivityNs(), loop.idle_warning_active, loop.idle_warning_started_ns, returned_ns + 120_000_000_000));
-}
-
-test "game return preserves other OSD content" {
-    osd.resetAnimState();
-    defer osd.resetAnimState();
-    var input: input_runtime.InputRuntime = undefined;
-    input.idle_last_activity_ns = 1;
-    var loop: FrameLoop = undefined;
-    loop.input = &input;
-    loop.idle_warning_active = false;
-    loop.idle_warning_started_ns = 0;
-    osd.triggerOsd(.volume, 50, 0, 1_000_000_000, 1);
-    loop.resetIdleAfterReturn(2);
-    try std.testing.expectEqual(osd.OsdType.volume, osd.active_osd);
-}
-
-test "runner shutdown requests poweroff only while the worker is running" {
-    try std.testing.expect(shouldRequestRunnerPoweroff(.running));
-    try std.testing.expect(!shouldRequestRunnerPoweroff(.poweroff_started));
-}
-
-test "poll timeout selects the earliest active deadline" {
-    try std.testing.expectEqual(@as(i32, 5), pollTimeoutMs(.{
-        .now_ns = 100_000_000,
-        .frame_deadline_ns = 105_000_000,
-        .repeat_deadline_ns = 120_000_000,
-    }));
-}
-
-test "poll timeout defaults to two seconds when idle" {
-    try std.testing.expectEqual(@as(i32, 2_000), pollTimeoutMs(.{ .now_ns = 0 }));
-}
-
-test "poll timeout clamps expired deadlines to zero" {
-    try std.testing.expectEqual(@as(i32, 0), pollTimeoutMs(.{
-        .now_ns = 100_000_000,
-        .frame_deadline_ns = 99_000_000,
-    }));
-}
-
-test "poll timeout includes the transition deadline" {
-    try std.testing.expectEqual(@as(i32, 12), pollTimeoutMs(.{
-        .now_ns = 100_000_000,
-        .transition_deadline_ns = 112_000_000,
-    }));
-}
-
-test "poll timeout keeps an active transition at frame cadence" {
-    try std.testing.expectEqual(@as(i32, 16), pollTimeoutMs(.{
-        .now_ns = 100_000_000,
-        .transition_deadline_ns = 300_000_000,
-    }));
-}
-
-test "pending artwork caps the poll timeout at the refresh interval" {
-    try std.testing.expectEqual(@as(i32, 16), pollTimeoutMs(.{
-        .now_ns = 0,
-        .artwork_pending = true,
-    }));
-}
-
-test "hardware target does not apply software rotation" {
-    try std.testing.expect(!shouldApplySoftwareRotation(true));
-    try std.testing.expect(shouldApplySoftwareRotation(false));
-}
-
-test "software fallback keeps the existing rotation" {
-    try std.testing.expectEqual(.software, renderTargetOrientation(false));
-    try std.testing.expectEqual(.hardware, renderTargetOrientation(true));
-}
-
-test "launcher screenshot orientation matches presentation target" {
-    try std.testing.expectEqual(.framebuffer_rotated_180, screenshotOrientation(false));
-    try std.testing.expectEqual(.logical, screenshotOrientation(true));
-}
-
-test "launch presenter lifecycle drains before execution and resumes only after return" {
-    const source = @embedFile("frame_loop.zig");
-    const wait = std.mem.indexOf(u8, source, "presenter.waitForIdle();") orelse return error.TestUnexpectedResult;
-    const drain = std.mem.indexOfPos(u8, source, wait, "self.drainPresenterCompletions();") orelse return error.TestUnexpectedResult;
-    const stop = std.mem.indexOfPos(u8, source, drain, "presenter.stop();") orelse return error.TestUnexpectedResult;
-    const execute = std.mem.indexOfPos(u8, source, stop, "const outcome = try self.launch.executePending") orelse return error.TestUnexpectedResult;
-    const returning = std.mem.indexOfPos(u8, source, execute, "if (outcome == .returning)") orelse return error.TestUnexpectedResult;
-    const resume_pos = std.mem.indexOfPos(u8, source, returning, "presenter.@\"resume\"();") orelse return error.TestUnexpectedResult;
-
-    try std.testing.expect(wait < drain);
-    try std.testing.expect(drain < stop);
-    try std.testing.expect(stop < execute);
-    try std.testing.expect(execute < returning);
-    try std.testing.expect(returning < resume_pos);
-}
-
-test "headphone synchronization covers frame, runner entry, and launcher return boundaries" {
-    const source = @embedFile("frame_loop.zig");
-    const entry_sync = std.mem.indexOf(u8, source, "runner.synchronizeHeadphone(true);") orelse return error.TestUnexpectedResult;
-    const execute = std.mem.indexOf(u8, source, "const outcome = try self.launch.executePending") orelse return error.TestUnexpectedResult;
-    const returning = std.mem.indexOfPos(u8, source, execute, "if (outcome == .returning)") orelse return error.TestUnexpectedResult;
-    const return_sync = std.mem.indexOfPos(u8, source, returning, "runner.synchronizeHeadphone(true);") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(entry_sync < execute);
-    try std.testing.expect(execute < return_sync);
-    try std.testing.expect(std.mem.indexOf(u8, source, ".notified => runner.synchronizeHeadphone(true),") != null);
-}
-
-test "launcher development screenshots capture after OSD and before present" {
-    const source = @embedFile("frame_loop.zig");
-    const osd_pos = std.mem.indexOf(u8, source, "chrome.prepareOsdStrip(ctx, layout)") orelse return error.TestUnexpectedResult;
-    const capture_pos = std.mem.indexOf(u8, source, "dev_screenshot.capture") orelse return error.TestUnexpectedResult;
-    const present_pos = std.mem.indexOf(u8, source, "self.present(target") orelse return error.TestUnexpectedResult;
-
-    try std.testing.expect(osd_pos < capture_pos);
-    try std.testing.expect(capture_pos < present_pos);
-}
-
-test "launcher development screenshots handle capture errors as error unions" {
-    const source = @embedFile("frame_loop.zig");
-    const capture_call = "dev_screenshot.capture" ++ "(ctx.io, target.surface.*, screenshotOrientation(target.lease != null)) " ++ "catch";
-    try std.testing.expect(std.mem.indexOf(u8, source, capture_call) != null);
-}
-
-test "quiet launcher status iterations do not discover controls" {
-    backend.reset();
-    tmpfs.resetControlDiscoveryReads();
-    vol_brt.vol_pending_write = false;
-    vol_brt.br_pending_write = false;
-
-    for (0..120) |_| runSteadyStateControls(ControlIteration);
-    try std.testing.expectEqual(@as(u32, 0), backend.volume.tmpfs_calls);
-    try std.testing.expectEqual(@as(u32, 0), backend.brightness.tmpfs_calls);
-    try std.testing.expectEqual(@as(u32, 0), backend.audio.calls);
-    try std.testing.expectEqual(@as(u32, 0), tmpfs.controlDiscoveryReads());
-}
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const ControlIteration = ModuleTestOwner.ControlIteration;
+    /// Provides the original declaration for regression tests.
+    pub const activeLayout = ModuleTestOwner.activeLayout;
+    /// Provides the original declaration for regression tests.
+    pub const idle = ModuleTestOwner.idle;
+    /// Provides the original declaration for regression tests.
+    pub const input_dispatch = ModuleTestOwner.input_dispatch;
+    /// Provides the original declaration for regression tests.
+    pub const input_runtime = ModuleTestOwner.input_runtime;
+    /// Provides the original declaration for regression tests.
+    pub const osd = ModuleTestOwner.osd;
+    /// Provides the original declaration for regression tests.
+    pub const renderTargetOrientation = ModuleTestOwner.renderTargetOrientation;
+    /// Provides the original declaration for regression tests.
+    pub const runSteadyStateControls = ModuleTestOwner.runSteadyStateControls;
+    /// Provides the original declaration for regression tests.
+    pub const screenshotOrientation = ModuleTestOwner.screenshotOrientation;
+    /// Provides the original declaration for regression tests.
+    pub const shouldApplySoftwareRotation = ModuleTestOwner.shouldApplySoftwareRotation;
+    /// Provides the original declaration for regression tests.
+    pub const shouldRequestRunnerPoweroff = ModuleTestOwner.shouldRequestRunnerPoweroff;
+    /// Provides the original declaration for regression tests.
+    pub const vol_brt = ModuleTestOwner.vol_brt;
+    /// Provides the original private operation for regression tests.
+    pub const resetIdleAfterReturn = ModuleTestOwner.FrameLoop.resetIdleAfterReturn;
+} else struct {};

@@ -1,6 +1,5 @@
 //! Renders theme-browser state into launcher frame.
 
-const std = @import("std");
 const device = @import("device");
 const screen_mod = @import("screen");
 const atlas = @import("atlas");
@@ -19,12 +18,6 @@ fn selectedRowFill(theme: anytype) u32 {
 
 fn selectedRowTextColour(theme: anytype) u32 {
     return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
-}
-
-test "theme-browser selected row uses accent and readable text" {
-    const theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff404040 };
-    try std.testing.expectEqual(@as(u32, 0xff404040), selectedRowFill(theme));
-    try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
 }
 
 /// Consumes theme-browser payload, draws themes through caller-owned launcher frame, and shows load-result fallback text when none exist.
@@ -72,3 +65,13 @@ pub fn renderThemeBrowserBreadcrumb(ctx: *Ctx, payload: *ThemeBrowserState) !voi
     const bread_atl = atlas.getAtlas(.bold, @floatFromInt(f.metrics.breadcrumb_font));
     atlas.drawText(bread_atl, f.pixels, f.screen_width, "THEME BROWSER", @floatCast(f.metrics.clip_left + @as(f64, @floatFromInt(f.layout.px(6)))), @floatCast(@as(f64, @floatFromInt(f.layout.origin_y + f.layout.px(2))) + f.transition.header_y), ctx.theme.foreground);
 }
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const selectedRowFill = ModuleTestOwner.selectedRowFill;
+    /// Provides the original declaration for regression tests.
+    pub const selectedRowTextColour = ModuleTestOwner.selectedRowTextColour;
+} else struct {};

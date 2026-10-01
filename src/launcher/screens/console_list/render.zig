@@ -22,12 +22,6 @@ fn selectedRowTextColour(theme: anytype) u32 {
     return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
 }
 
-test "console selected row uses accent and readable text" {
-    const theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff404040 };
-    try std.testing.expectEqual(@as(u32, 0xff404040), selectedRowFill(theme));
-    try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
-}
-
 /// Consumes console-list payload, bounds visible rows, and writes through the caller-owned launcher frame.
 pub fn render(ctx: *Ctx, payload: *ConsoleListState) !void {
     const f = &frame_mod.frame;
@@ -68,3 +62,13 @@ pub fn renderConsoleListBreadcrumb(ctx: *Ctx, payload: *ConsoleListState) !void 
     const bread_text = std.fmt.bufPrint(&bread_buf, "{s} - LIBRARY", .{device.config.device_display_name}) catch "MINI FLIP - LIBRARY";
     atlas.drawText(atlas.getAtlas(.bold, @floatFromInt(f.metrics.breadcrumb_font)), f.pixels, f.screen_width, bread_text, @floatCast(f.metrics.clip_left + @as(f64, @floatFromInt(f.layout.px(6)))), @floatCast(@as(f64, @floatFromInt(f.layout.origin_y + f.layout.px(2))) + f.transition.header_y), ctx.theme.foreground);
 }
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const selectedRowFill = ModuleTestOwner.selectedRowFill;
+    /// Provides the original declaration for regression tests.
+    pub const selectedRowTextColour = ModuleTestOwner.selectedRowTextColour;
+} else struct {};

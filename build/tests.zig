@@ -1151,7 +1151,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const ctx_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/ctx.zig"),
+            .root_source_file = b.path("src/launcher/ctx_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -1289,7 +1289,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const game_launch_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/runtime/game_launch.zig"),
+            .root_source_file = b.path("src/launcher/runtime/game_launch_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -1391,7 +1391,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "recents", .module = host_recents_mod },
         },
     });
-    const pending_launch_tests = b.addTest(.{ .root_module = host_pending_launch_mod });
+    const pending_launch_tests = b.addTest(.{ .root_module = test_module.create(b, host_pending_launch_mod, b.path("src/launcher/runtime/pending_launch_test.zig")) });
     const run_pending_launch_tests = b.addRunArtifact(pending_launch_tests);
     run_pending_launch_tests.step.name = "run pending_launch_tests";
     const pending_launch_tests_step = b.step("pending-launch-tests", "Run pending launcher request tests");
@@ -1427,7 +1427,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     const scheduler_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/runtime/scheduler.zig"),
+            .root_source_file = b.path("src/launcher/runtime/scheduler_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -1561,7 +1561,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         },
     });
     modules.addLauncherMainSourceFixture(b, host_boot_mod);
-    const boot_tests = b.addTest(.{ .root_module = host_boot_mod });
+    const boot_tests = b.addTest(.{ .root_module = test_module.create(b, host_boot_mod, b.path("src/launcher/runtime/boot_test.zig")) });
     const run_boot_tests = b.addRunArtifact(boot_tests);
     run_boot_tests.step.name = "run boot_tests";
     const boot_tests_step = b.step("boot-tests", "Run launcher boot host tests");
@@ -1605,7 +1605,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         },
     });
     modules.addLauncherMainSourceFixture(b, host_launch_runtime_mod);
-    const launch_runtime_tests = b.addTest(.{ .root_module = host_launch_runtime_mod });
+    const launch_runtime_tests = b.addTest(.{ .root_module = test_module.create(b, host_launch_runtime_mod, b.path("src/launcher/runtime/launch_runtime_test.zig")) });
     const run_launch_runtime_tests = b.addRunArtifact(launch_runtime_tests);
     run_launch_runtime_tests.step.name = "run launch_runtime_tests";
     const launch_runtime_tests_step = b.step("launch-runtime-tests", "Run launcher launch runtime host tests");
@@ -1657,7 +1657,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "z2d", .module = host_z2d_mod },
         },
     });
-    const art_schedule_tests = b.addTest(.{ .root_module = host_art_schedule_mod });
+    const art_schedule_tests = b.addTest(.{ .root_module = test_module.create(b, host_art_schedule_mod, b.path("src/launcher/runtime/art_schedule_test.zig")) });
     const run_art_schedule_tests = b.addRunArtifact(art_schedule_tests);
     run_art_schedule_tests.step.name = "run art_schedule_tests";
     const art_schedule_tests_step = b.step("art-schedule-tests", "Run launcher artwork scheduling host tests");
@@ -1701,7 +1701,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "scheduler", .module = host_scheduler_mod },
         },
     });
-    const input_runtime_tests = b.addTest(.{ .root_module = host_input_runtime_mod });
+    const input_runtime_tests = b.addTest(.{ .root_module = test_module.create(b, host_input_runtime_mod, b.path("src/launcher/runtime/input_runtime_test.zig")) });
     const run_input_runtime_tests = b.addRunArtifact(input_runtime_tests);
     run_input_runtime_tests.step.name = "run input_runtime_tests";
     const input_runtime_tests_step = b.step("input-runtime-tests", "Run launcher input runtime host tests");
@@ -1784,7 +1784,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const frame_loop_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/runtime/frame_loop.zig"),
+            .root_source_file = b.path("src/launcher/runtime/frame_loop_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -1851,7 +1851,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     };
     const rom_renderer_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/screens/rom_browse/render.zig"),
+            .root_source_file = b.path("src/launcher/screens/rom_browse/render_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -1860,7 +1860,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     const button_layout_renderer_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/screens/button_layout/render.zig"),
+            .root_source_file = b.path("src/launcher/screens/button_layout/render_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -1927,6 +1927,16 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const chrome_suite = b.addTest(.{ .root_module = test_module.create(b, host_chrome_mod, b.path("src/launcher/rendering/chrome_test.zig")) });
     const run_chrome_suite = b.addRunArtifact(chrome_suite);
     test_step.dependOn(&run_chrome_suite.step);
+
+    const screen_suites_module = test_module.create(b, rom_renderer_tests.root_module, b.path("src/launcher/screens_test.zig"));
+    screen_suites_module.addImport("osd", host_osd_mod);
+    const screen_suites = b.addTest(.{ .root_module = screen_suites_module });
+    const run_screen_suites = b.addRunArtifact(screen_suites);
+    test_step.dependOn(&run_screen_suites.step);
+
+    const scripted_launch_suite = b.addTest(.{ .root_module = test_module.create(b, host_test_game_launch_mod, b.path("src/launcher/testing/test_game_launch_test.zig")) });
+    const run_scripted_launch_suite = b.addRunArtifact(scripted_launch_suite);
+    test_step.dependOn(&run_scripted_launch_suite.step);
 
     return .{ .aggregate = test_step, .device = test_dev_mod, .install_updater = install_host_updater };
 }

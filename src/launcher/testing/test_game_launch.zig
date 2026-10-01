@@ -146,28 +146,3 @@ pub fn writeLastGame(system_tag: []const u8, rom_path: []const u8) void {
 
 /// Does nothing and performs no I/O.
 pub fn clearLastGame() void {}
-
-test "scripted launch captures autosave identity" {
-    var banner: ?[]const u8 = null;
-    const result = launchGame(
-        std.testing.allocator,
-        std.testing.io,
-        &.{},
-        -1,
-        0,
-        0,
-        0,
-        .nintendo,
-        &banner,
-        .{ .from_autosave = .{
-            .system_tag = "GB",
-            .rom_path = "/mnt/SDCARD/Roms/Metroid.gb",
-        } },
-    );
-
-    try std.testing.expect(result != null);
-    const call = last_launch_call orelse return error.MissingLaunchCapture;
-    try std.testing.expect(call.kind == .autosave);
-    try std.testing.expectEqualStrings("GB", call.identity.system_tag);
-    try std.testing.expectEqualStrings("/mnt/SDCARD/Roms/Metroid.gb", call.identity.rom_path);
-}

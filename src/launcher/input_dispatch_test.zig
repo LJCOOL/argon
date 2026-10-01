@@ -7,3 +7,7 @@ test {
     _ = @import("testing/input_dispatch/shortcuts_test.zig");
     _ = @import("testing/input_dispatch/navigation_test.zig");
 }
+
+test {
+    _ = @import("screens/system_settings/handler_test.zig");
+}

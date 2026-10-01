@@ -29,14 +29,6 @@ pub fn nextScale(layout: Layout, current: u8) u8 {
     return current;
 }
 
-test "scale selector cycles only through fitted values" {
-    const testing = std.testing;
-    try testing.expectEqual(@as(u8, 2), nextScale(Layout.init(752, 560, null, 2), 1));
-    try testing.expectEqual(@as(u8, 1), nextScale(Layout.init(752, 560, null, 2), 2));
-    try testing.expectEqual(@as(u8, 3), nextScale(Layout.init(1024, 768, null, 3), 2));
-    try testing.expectEqual(@as(u8, 1), nextScale(Layout.init(1024, 768, null, 3), 3));
-}
-
 /// Clamps settings; failed loads return empty.
 pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEvent) ?Intent {
     switch (event.code) {
@@ -120,3 +112,11 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
     }
     return null;
 }
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const Layout = ModuleTestOwner.Layout;
+} else struct {};

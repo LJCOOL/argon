@@ -20,12 +20,6 @@ fn selectedRowTextColour(theme: anytype) u32 {
     return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
 }
 
-test "system-settings selected row uses accent and readable text" {
-    const theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff404040 };
-    try std.testing.expectEqual(@as(u32, 0xff404040), selectedRowFill(theme));
-    try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
-}
-
 /// Consumes system-settings payload, bounds visible entries, and writes setting labels through caller-owned launcher frame.
 pub fn render(ctx: *Ctx, payload: *SystemSettingsState) !void {
     const f = &frame_mod.frame;
@@ -64,3 +58,13 @@ pub fn renderSystemSettingsBreadcrumb(ctx: *Ctx, payload: *SystemSettingsState) 
     const bread_atl = atlas.getAtlas(.bold, @floatFromInt(f.metrics.breadcrumb_font));
     atlas.drawText(bread_atl, f.pixels, f.screen_width, "SYSTEM SETTINGS", @floatCast(f.metrics.clip_left + @as(f64, @floatFromInt(f.layout.px(6)))), @floatCast(@as(f64, @floatFromInt(f.layout.origin_y + f.layout.px(2))) + f.transition.header_y), ctx.theme.foreground);
 }
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const selectedRowFill = ModuleTestOwner.selectedRowFill;
+    /// Provides the original declaration for regression tests.
+    pub const selectedRowTextColour = ModuleTestOwner.selectedRowTextColour;
+} else struct {};
