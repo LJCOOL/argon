@@ -1,5 +1,6 @@
 //! Owns OSD state, transitions, and tiles.
 
+const geometry_ops = @import("osd_geometry.zig");
 const std = @import("std");
 const z2d = @import("z2d");
 const atlas = @import("atlas");
@@ -106,7 +107,7 @@ pub const LayoutTile = struct {
 };
 
 /// Identifies a tile position in physical pixels.
-pub const TilePosition = struct { x: u32, y: u32 };
+pub const TilePosition = geometry_ops.TilePosition;
 
 const TileLayoutKey = struct { scale: u8, width: u32, height: u32 };
 var last_tile_layout: ?TileLayoutKey = null;
@@ -121,24 +122,10 @@ pub fn ensureLayout(layout: Layout) void {
 }
 
 /// Reports whether the layout uses original Flip tile geometry.
-pub fn usesLegacyFlipTiles(layout: Layout) bool {
-    return layout.scale == 2 and layout.viewport_width == 376 and layout.viewport_height == 280;
-}
+pub const usesLegacyFlipTiles = geometry_ops.usesLegacyFlipTiles;
 
 /// Computes the animated tile position for the selected card.
-pub fn layoutTilePosition(layout: Layout, kind: CardType, progress: f32, appearing: bool) TilePosition {
-    const tile_width = if (kind == .hints or kind == .settings) layout.px(200) else layout.px(layout.viewport_width);
-    const tile_height = if (kind == .hints) layout.px(136) else if (kind == .settings) layout.px(112) else layout.px(28);
-    const bottom_margin = if (kind == .hints or kind == .settings) layout.px(40) else 0;
-    const final_y = layout.origin_y + layout.px(layout.viewport_height) - bottom_margin - tile_height;
-    const offscreen_y = layout.origin_y + layout.px(layout.viewport_height + 10);
-    const eased = 1.0 - std.math.pow(f32, 1.0 - std.math.clamp(progress, 0.0, 1.0), 3.0);
-    const fraction = if (appearing) 1.0 - eased else eased;
-    return .{
-        .x = layout.origin_x + (layout.px(layout.viewport_width) - tile_width) / 2,
-        .y = final_y + @as(u32, @intFromFloat(@as(f32, @floatFromInt(offscreen_y - final_y)) * fraction)),
-    };
-}
+pub const layoutTilePosition = geometry_ops.layoutTilePosition;
 
 var layout_strip_pixels: [1024 * 84]z2d.pixel.ARGB = undefined;
 var layout_card_pixels: [600 * 408]z2d.pixel.ARGB = undefined;
@@ -229,15 +216,17 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
 pub const DisplayEffect = display_effect.DisplayEffect;
 
 /// Standard OSD card width (pixels).
-pub const CARD_W: u32 = 360;
+pub const CARD_W = geometry_ops.CARD_W;
+
 /// Standard OSD card height (pixels).
-pub const CARD_H: u32 = 120;
+pub const CARD_H = geometry_ops.CARD_H;
+
 /// Standard card corner radius (pixels).
 pub const CARD_R: f64 = ui.CARD_RADIUS;
 /// Standard card alpha (0–255).
 pub const CARD_ALPHA: u8 = ui.CARD_ALPHA;
 /// Card bottom margin (pixels).
-pub const CARD_MARGIN_BOTTOM: u32 = 80;
+pub const CARD_MARGIN_BOTTOM = geometry_ops.CARD_MARGIN_BOTTOM;
 
 /// Fast-forward badge height (pixels).
 pub const BADGE_H: u32 = 32;
@@ -252,9 +241,11 @@ pub const FF_BADGE_W: u32 = 80;
 pub const BAR_SEG_R: f64 = 2.0;
 
 /// Standard card tile width (pixels).
-pub const CARD_TILE_W: u32 = CARD_W;
+pub const CARD_TILE_W = geometry_ops.CARD_TILE_W;
+
 /// Standard card tile height (pixels).
-pub const CARD_TILE_H: u32 = CARD_H;
+pub const CARD_TILE_H = geometry_ops.CARD_TILE_H;
+
 /// Module-owned standard card pixels for compositing.
 pub var card_tile: [CARD_TILE_W * CARD_TILE_H]z2d.pixel.ARGB = undefined;
 /// Standard card tile readiness flag for compositor use.
@@ -278,54 +269,71 @@ fn ffBadgeNeedsRender(glyph: []const u8) bool {
 }
 
 /// Hints card width (pixels).
-pub const HINTS_CARD_W: u32 = 400;
+pub const HINTS_CARD_W = geometry_ops.HINTS_CARD_W;
+
 /// Hints card height (pixels).
-pub const HINTS_CARD_H: u32 = 272;
+pub const HINTS_CARD_H = geometry_ops.HINTS_CARD_H;
+
 /// Hints card tile width (pixels).
-pub const HINTS_CARD_TILE_W: u32 = HINTS_CARD_W;
+pub const HINTS_CARD_TILE_W = geometry_ops.HINTS_CARD_TILE_W;
+
 /// Hints card tile height (pixels).
-pub const HINTS_CARD_TILE_H: u32 = HINTS_CARD_H;
+pub const HINTS_CARD_TILE_H = geometry_ops.HINTS_CARD_TILE_H;
+
 /// Module-owned hints card pixels for compositing.
 pub var hints_card_tile: [HINTS_CARD_TILE_W * HINTS_CARD_TILE_H]z2d.pixel.ARGB = undefined;
 /// Hints card tile readiness flag for compositor use.
 pub var hints_card_tile_ready: bool = false;
 /// Final hints-card top coordinate (pixels).
-pub const HINTS_CARD_Y_FINAL: u32 = 560 - CARD_MARGIN_BOTTOM - HINTS_CARD_H;
+pub const HINTS_CARD_Y_FINAL = geometry_ops.HINTS_CARD_Y_FINAL;
+
 /// Off-screen hints-card top coordinate (pixels).
-pub const HINTS_CARD_Y_OFFSCREEN: u32 = 560 + SLIDE_OFFSET;
+pub const HINTS_CARD_Y_OFFSCREEN = geometry_ops.HINTS_CARD_Y_OFFSCREEN;
+
 /// Hints-card slide distance (pixels).
-pub const HINTS_SLIDE_DISTANCE: u32 = HINTS_CARD_Y_OFFSCREEN - HINTS_CARD_Y_FINAL;
+pub const HINTS_SLIDE_DISTANCE = geometry_ops.HINTS_SLIDE_DISTANCE;
 
 /// Settings card width (pixels).
-pub const SETTINGS_CARD_W: u32 = 400;
+pub const SETTINGS_CARD_W = geometry_ops.SETTINGS_CARD_W;
+
 /// Settings card height (pixels).
-pub const SETTINGS_CARD_H: u32 = 224;
+pub const SETTINGS_CARD_H = geometry_ops.SETTINGS_CARD_H;
+
 /// Settings card tile width (pixels).
-pub const SETTINGS_CARD_TILE_W: u32 = SETTINGS_CARD_W;
+pub const SETTINGS_CARD_TILE_W = geometry_ops.SETTINGS_CARD_TILE_W;
+
 /// Settings card tile height (pixels).
-pub const SETTINGS_CARD_TILE_H: u32 = SETTINGS_CARD_H;
+pub const SETTINGS_CARD_TILE_H = geometry_ops.SETTINGS_CARD_TILE_H;
+
 /// Module-owned settings card pixels for compositing.
 pub var settings_card_tile: [SETTINGS_CARD_TILE_W * SETTINGS_CARD_TILE_H]z2d.pixel.ARGB = undefined;
 /// Settings card tile readiness flag for compositor use.
 pub var settings_card_tile_ready: bool = false;
 var settings_button_layout: input_map.ButtonLayout = .nintendo;
 /// Final settings-card top coordinate (pixels).
-pub const SETTINGS_CARD_Y_FINAL: u32 = 560 - CARD_MARGIN_BOTTOM - SETTINGS_CARD_H;
+pub const SETTINGS_CARD_Y_FINAL = geometry_ops.SETTINGS_CARD_Y_FINAL;
+
 /// Off-screen settings-card top coordinate (pixels).
-pub const SETTINGS_CARD_Y_OFFSCREEN: u32 = 560 + SLIDE_OFFSET;
+pub const SETTINGS_CARD_Y_OFFSCREEN = geometry_ops.SETTINGS_CARD_Y_OFFSCREEN;
+
 /// Settings-card slide distance (pixels).
-pub const SETTINGS_SLIDE_DISTANCE: u32 = SETTINGS_CARD_Y_OFFSCREEN - SETTINGS_CARD_Y_FINAL;
+pub const SETTINGS_SLIDE_DISTANCE = geometry_ops.SETTINGS_SLIDE_DISTANCE;
 
 /// Strip width (pixels).
-pub const STRIP_W: u32 = 752;
+pub const STRIP_W = geometry_ops.STRIP_W;
+
 /// Strip height (pixels).
-pub const STRIP_H: u32 = 56;
+pub const STRIP_H = geometry_ops.STRIP_H;
+
 /// Final strip top coordinate (pixels).
-pub const STRIP_Y_FINAL: u32 = 560 - STRIP_H;
+pub const STRIP_Y_FINAL = geometry_ops.STRIP_Y_FINAL;
+
 /// Off-screen strip top coordinate (pixels).
-pub const STRIP_Y_OFFSCREEN: u32 = 560 + SLIDE_OFFSET;
+pub const STRIP_Y_OFFSCREEN = geometry_ops.STRIP_Y_OFFSCREEN;
+
 /// Strip slide distance (pixels).
-pub const STRIP_SLIDE_DISTANCE: u32 = STRIP_Y_OFFSCREEN - STRIP_Y_FINAL;
+pub const STRIP_SLIDE_DISTANCE = geometry_ops.STRIP_SLIDE_DISTANCE;
+
 /// Strip backdrop alpha (0–255).
 pub const STRIP_BACKDROP_ALPHA: u8 = 204;
 
@@ -1243,7 +1251,7 @@ pub fn clampOverlayIndexForMode(mode: ScaleMode, index: usize, array_len: usize)
 }
 
 /// OSD card tile content selection.
-pub const CardType = enum { volume, brightness, disc, warning, hints, settings };
+pub const CardType = geometry_ops.CardType;
 
 /// OSD animation phase selection.
 pub const OsdAnimState = enum { idle, appearing, visible, dismissing, held_visible };
@@ -1255,16 +1263,16 @@ pub const OsdType = enum { none, volume, brightness, disc, warning, hints, setti
 pub const ANIM_DURATION_NS: i64 = 120_000_000;
 
 /// Card slide offset beyond screen height (pixels).
-pub const SLIDE_OFFSET: u32 = 20;
+pub const SLIDE_OFFSET = geometry_ops.SLIDE_OFFSET;
 
 /// Standard card off-screen top coordinate (pixels).
-pub const CARD_Y_OFFSCREEN: u32 = 560 + SLIDE_OFFSET;
+pub const CARD_Y_OFFSCREEN = geometry_ops.CARD_Y_OFFSCREEN;
 
 /// Standard card final top coordinate (pixels).
-pub const CARD_Y_FINAL: u32 = 560 - CARD_MARGIN_BOTTOM - CARD_H;
+pub const CARD_Y_FINAL = geometry_ops.CARD_Y_FINAL;
 
 /// Standard card slide distance (pixels).
-pub const SLIDE_DISTANCE: u32 = CARD_Y_OFFSCREEN - CARD_Y_FINAL;
+pub const SLIDE_DISTANCE = geometry_ops.SLIDE_DISTANCE;
 
 /// Active OSD content type.
 pub var active_osd: OsdType = .none;
@@ -1384,52 +1392,16 @@ pub fn updateAnimState(now_ns: i64) void {
 }
 
 /// Returns a cubic-eased standard-card top coordinate for progress and direction.
-pub fn getAnimatedCardY(anim_t_val: f32, is_appearing: bool) u32 {
-    const eased = 1.0 - std.math.pow(f32, 1.0 - anim_t_val, 3.0);
-    if (is_appearing) {
-        const y_offset = @as(f32, @floatFromInt(SLIDE_DISTANCE)) * (1.0 - eased);
-        return CARD_Y_FINAL + @as(u32, @intFromFloat(y_offset));
-    } else {
-        const y_offset = @as(f32, @floatFromInt(SLIDE_DISTANCE)) * eased;
-        return CARD_Y_FINAL + @as(u32, @intFromFloat(y_offset));
-    }
-}
+pub const getAnimatedCardY = geometry_ops.getAnimatedCardY;
 
 /// Returns a cubic-eased hints-card top coordinate for progress and direction.
-pub fn getAnimatedHintsCardY(anim_t_val: f32, is_appearing: bool) u32 {
-    const eased = 1.0 - std.math.pow(f32, 1.0 - anim_t_val, 3.0);
-    if (is_appearing) {
-        const y_offset = @as(f32, @floatFromInt(HINTS_SLIDE_DISTANCE)) * (1.0 - eased);
-        return HINTS_CARD_Y_FINAL + @as(u32, @intFromFloat(y_offset));
-    } else {
-        const y_offset = @as(f32, @floatFromInt(HINTS_SLIDE_DISTANCE)) * eased;
-        return HINTS_CARD_Y_FINAL + @as(u32, @intFromFloat(y_offset));
-    }
-}
+pub const getAnimatedHintsCardY = geometry_ops.getAnimatedHintsCardY;
 
 /// Returns a cubic-eased settings-card top coordinate for progress and direction.
-pub fn getAnimatedSettingsCardY(anim_t_val: f32, is_appearing: bool) u32 {
-    const eased = 1.0 - std.math.pow(f32, 1.0 - anim_t_val, 3.0);
-    if (is_appearing) {
-        const y_offset = @as(f32, @floatFromInt(SETTINGS_SLIDE_DISTANCE)) * (1.0 - eased);
-        return SETTINGS_CARD_Y_FINAL + @as(u32, @intFromFloat(y_offset));
-    } else {
-        const y_offset = @as(f32, @floatFromInt(SETTINGS_SLIDE_DISTANCE)) * eased;
-        return SETTINGS_CARD_Y_FINAL + @as(u32, @intFromFloat(y_offset));
-    }
-}
+pub const getAnimatedSettingsCardY = geometry_ops.getAnimatedSettingsCardY;
 
 /// Returns a cubic-eased strip top coordinate for progress and direction.
-pub fn getAnimatedStripY(anim_t_val: f32, is_appearing: bool) u32 {
-    const eased = 1.0 - std.math.pow(f32, 1.0 - anim_t_val, 3.0);
-    if (is_appearing) {
-        const y_offset = @as(f32, @floatFromInt(STRIP_SLIDE_DISTANCE)) * (1.0 - eased);
-        return STRIP_Y_FINAL + @as(u32, @intFromFloat(y_offset));
-    } else {
-        const y_offset = @as(f32, @floatFromInt(STRIP_SLIDE_DISTANCE)) * eased;
-        return STRIP_Y_FINAL + @as(u32, @intFromFloat(y_offset));
-    }
-}
+pub const getAnimatedStripY = geometry_ops.getAnimatedStripY;
 
 /// Reports whether active OSD content should be composited.
 pub fn osdShouldRender() bool {
@@ -1458,11 +1430,7 @@ pub fn activeOsdIsStrip() bool {
 }
 
 /// Maps a percentage level to ten floor-rounded segments, capped at ten.
-pub fn stripFilledSegments(level: u8) u8 {
-    // Floor division keeps partial segments unfilled.
-    const raw = @as(u16, level) * 10 / 100;
-    return @intCast(@min(raw, 10));
-}
+pub const stripFilledSegments = geometry_ops.stripFilledSegments;
 
 const SETTINGS_ROW_X: f64 = 12.0;
 const SETTINGS_ROW_W: f64 = @as(f64, @floatFromInt(SETTINGS_CARD_W)) - 24.0;
@@ -2121,36 +2089,6 @@ test "updateAnimState: idle is no-op" {
     try std.testing.expectEqual(OsdType.none, active_osd);
 }
 
-test "getAnimatedCardY: appearing t=0 (off-screen)" {
-    const result = getAnimatedCardY(0.0, true);
-    try std.testing.expectEqual(CARD_Y_OFFSCREEN, result);
-}
-
-test "getAnimatedCardY: appearing t=1 (fully visible)" {
-    const result = getAnimatedCardY(1.0, true);
-    try std.testing.expectEqual(CARD_Y_FINAL, result);
-}
-
-test "getAnimatedCardY: appearing t=0.5 (cubic eased midpoint)" {
-    const result = getAnimatedCardY(0.5, true);
-    try std.testing.expectEqual(@as(u32, 387), result);
-}
-
-test "getAnimatedCardY: dismissing t=0 (start from visible)" {
-    const result = getAnimatedCardY(0.0, false);
-    try std.testing.expectEqual(CARD_Y_FINAL, result);
-}
-
-test "getAnimatedCardY: dismissing t=1 (fully off-screen)" {
-    const result = getAnimatedCardY(1.0, false);
-    try std.testing.expectEqual(CARD_Y_OFFSCREEN, result);
-}
-
-test "getAnimatedCardY: dismissing t=0.5 (cubic eased midpoint)" {
-    const result = getAnimatedCardY(0.5, false);
-    try std.testing.expectEqual(@as(u32, 552), result);
-}
-
 test "resetAnimState: from visible" {
     resetAnimState();
     active_osd = .volume;
@@ -2269,38 +2207,6 @@ test "clampOverlayIndexForMode: stretch preserves, fit/integer reset out-of-rang
     try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.integer, 5, 1));
 }
 
-test "stripFilledSegments: floor boundaries with u16 widening (Pitfall 6)" {
-    try std.testing.expectEqual(@as(u8, 0), stripFilledSegments(0));
-    try std.testing.expectEqual(@as(u8, 0), stripFilledSegments(4));
-    try std.testing.expectEqual(@as(u8, 0), stripFilledSegments(9));
-    try std.testing.expectEqual(@as(u8, 1), stripFilledSegments(10));
-    try std.testing.expectEqual(@as(u8, 5), stripFilledSegments(50));
-    try std.testing.expectEqual(@as(u8, 9), stripFilledSegments(99));
-    try std.testing.expectEqual(@as(u8, 10), stripFilledSegments(100));
-
-    try std.testing.expectEqual(@as(u8, 10), stripFilledSegments(255));
-}
-
-test "getAnimatedStripY: appearing t=0 (off-screen)" {
-    try std.testing.expectEqual(STRIP_Y_OFFSCREEN, getAnimatedStripY(0.0, true));
-}
-
-test "getAnimatedStripY: appearing t=1 (fully visible)" {
-    try std.testing.expectEqual(STRIP_Y_FINAL, getAnimatedStripY(1.0, true));
-}
-
-test "getAnimatedStripY: appearing t=0.5 (cubic eased midpoint)" {
-    try std.testing.expectEqual(@as(u32, 513), getAnimatedStripY(0.5, true));
-}
-
-test "getAnimatedStripY: dismissing t=0 (start from visible)" {
-    try std.testing.expectEqual(STRIP_Y_FINAL, getAnimatedStripY(0.0, false));
-}
-
-test "getAnimatedStripY: dismissing t=1 (fully off-screen)" {
-    try std.testing.expectEqual(STRIP_Y_OFFSCREEN, getAnimatedStripY(1.0, false));
-}
-
 test "activeOsdIsStrip: strip types true, others false" {
     resetAnimState();
     active_osd = .volume;
@@ -2319,6 +2225,6 @@ test "activeOsdIsStrip: strip types true, others false" {
     try std.testing.expect(!activeOsdIsStrip());
 }
 
-test "HINTS_CARD geometry: bottom edge within margin (D-16)" {
-    try std.testing.expect(HINTS_CARD_Y_FINAL + HINTS_CARD_H <= 560 - CARD_MARGIN_BOTTOM);
+test {
+    _ = geometry_ops;
 }
