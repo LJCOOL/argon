@@ -3,6 +3,7 @@
 const std = @import("std");
 const modules = @import("modules.zig");
 const tests = @import("tests.zig");
+const test_module = @import("test_module.zig");
 
 /// Returns the host package generator and its installation step.
 pub const Tools = struct {
@@ -37,7 +38,7 @@ pub fn createTools(b: *std.Build, config: modules.Config) Tools {
         },
     });
     const package_tests = b.addTest(.{
-        .root_module = package_module,
+        .root_module = test_module.create(b, package_module, b.path("tools/make_update_package_test.zig")),
     });
     const run_package_tests = b.addRunArtifact(package_tests);
     const package_tests_step = b.step("package-tests", "Run release package tests");

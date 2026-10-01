@@ -117,7 +117,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const updater_cli_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/updater/main.zig"),
+            .root_source_file = b.path("src/updater/main_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{.{ .name = "device", .module = test_dev_mod }},
@@ -180,7 +180,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const zip_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/updater/zip.zig"),
+            .root_source_file = b.path("src/updater/zip_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -194,7 +194,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const manifest_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/updater/manifest.zig"),
+            .root_source_file = b.path("src/updater/manifest_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -208,7 +208,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const transaction_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/updater/transaction.zig"),
+            .root_source_file = b.path("src/updater/transaction_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -221,7 +221,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const updater_fs_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/updater/fs_compat.zig"),
+            .root_source_file = b.path("src/updater/fs_compat_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),

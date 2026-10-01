@@ -44,10 +44,6 @@ fn finalProgressEvent(result: transaction.RunResult) ?transaction.ProgressEvent 
     return if (result == .rejected) null else .{ .stage = .ready_to_launch };
 }
 
-fn failureKind(err: anyerror) transaction.FailureKind {
-    return if (err == error.RecoveryFailed) .recovery else .transaction;
-}
-
 fn writeDiagnostic(io: std.Io, stdout: std.Io.File, comptime prefix: []const u8, err: anyerror) void {
     var diagnostic: [128]u8 = undefined;
     const message = std.fmt.bufPrint(&diagnostic, prefix ++ " error={s}\n", .{@errorName(err)}) catch prefix ++ "\n";
@@ -149,47 +145,12 @@ pub fn main(init: std.process.Init) void {
     finishOutcome(outcome, io, stdout);
 }
 
-test "helper maps safe outcomes to zero" {
-    try std.testing.expectEqual(@as(u8, 0), exitCode(.no_update));
-    try std.testing.expectEqual(@as(u8, 0), exitCode(.committed));
-    try std.testing.expectEqual(@as(u8, 0), exitCode(.rejected));
-    try std.testing.expectEqual(@as(u8, 0), exitCode(.rolled_back));
-}
+const ModuleTestOwner = @This();
 
-test "helper maps activated pending to two" {
-    try std.testing.expectEqual(@as(u8, 2), exitCode(.activated_pending));
-}
-
-test "helper maps unrecoverable outcomes to one" {
-    try std.testing.expectEqual(@as(u8, 1), errorExitCode(error.RecoveryFailed));
-}
-
-test "final state selects ready stage for safe transaction results" {
-    const safe_results = [_]transaction.RunResult{
-        .activated_pending,
-        .committed,
-        .rolled_back,
-        .no_update,
-    };
-    for (safe_results) |result| {
-        try std.testing.expectEqual(
-            @as(?transaction.ProgressStage, .ready_to_launch),
-            finalProgressEvent(result).?.stage,
-        );
-    }
-    try std.testing.expectEqual(@as(?transaction.ProgressEvent, null), finalProgressEvent(.rejected));
-}
-
-test "final state maps recovery errors to recovery failure" {
-    try std.testing.expectEqual(
-        transaction.FailureKind.recovery,
-        failureKind(error.RecoveryFailed),
-    );
-}
-
-test "final state maps other errors to transaction failure" {
-    try std.testing.expectEqual(
-        transaction.FailureKind.transaction,
-        failureKind(error.AccessDenied),
-    );
-}
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const finalProgressEvent = ModuleTestOwner.finalProgressEvent;
+    /// Provides the original declaration for regression tests.
+    pub const transaction = ModuleTestOwner.transaction;
+} else struct {};
