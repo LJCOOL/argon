@@ -128,14 +128,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     art_mod.addIncludePath(b.path("src/launcher/artwork"));
     exe.root_module.addImport("art", art_mod);
 
-    const row_cache_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/rendering/row_cache.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "art", .module = art_mod }},
-    });
-    exe.root_module.addImport("row_cache", row_cache_mod);
-
     const art_frame_plan_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/rendering/art_frame_plan.zig"),
         .target = target,
@@ -251,18 +243,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
     exe.root_module.addImport("osd", osd_mod);
-
-    const osd_layer_cache_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/rendering/osd_layer_cache.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "art", .module = art_mod },
-            .{ .name = "osd", .module = osd_mod },
-            .{ .name = "z2d", .module = z2d_mod },
-        },
-    });
-    exe.root_module.addImport("osd_layer_cache", osd_layer_cache_mod);
 
     const idle_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/idle.zig"),
@@ -623,7 +603,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "ui", .module = ui_mod },
             .{ .name = "art", .module = art_mod },
             .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
-            .{ .name = "row_cache", .module = row_cache_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "launcher_transition", .module = launcher_transition_mod },
             .{ .name = "ui_layout", .module = device_chrome_layout_mod },
@@ -927,7 +906,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "coverflow", .module = coverflow_mod },
             .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
-            .{ .name = "row_cache", .module = row_cache_mod },
             .{ .name = "marquee", .module = marquee_mod },
             .{ .name = "footer", .module = footer_mod },
             .{ .name = "input_dispatch", .module = dispatch_mod },
@@ -994,7 +972,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "boot", .module = boot_mod },
             .{ .name = "daemon", .module = daemon_mod },
             .{ .name = "mi_gfx_presenter", .module = mi_gfx_presenter_mod },
-            .{ .name = "osd_layer_cache", .module = osd_layer_cache_mod },
             .{ .name = "background_cache", .module = background_cache_mod },
             .{ .name = "tmpfs", .module = tmpfs_mod },
             .{ .name = "vol_brt", .module = vol_brt_mod },

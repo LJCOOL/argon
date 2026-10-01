@@ -82,3 +82,14 @@ test "Brick submit options clip physical destination and preserve orientation" {
     try std.testing.expectEqual(@as(u32, 768), blend.clip_rect.u32Height);
     try std.testing.expectEqual(@as(i32, 0), blend.eRotate);
 }
+
+test "premultiplied foreground keeps antialiased edges over artwork" {
+    const options = subject.TestAccess.foregroundBlendOptions(.rotate_180);
+    const source_factor: u32 = switch (options.eSrcDfbBldOp) {
+        1 => 255,
+        4 => 128,
+        else => return error.TestUnexpectedResult,
+    };
+    const blended_red = (128 * source_factor + 32 * 127) / 255;
+    try std.testing.expectEqual(@as(u32, 143), blended_red);
+}

@@ -79,12 +79,11 @@ fn tintOverlayRange(pixels: []u32, start: usize, end: usize, tint: z2d.pixel.ARG
     const inverse_opacity = 255 - opacity;
     for (pixels[start..end]) |*encoded| {
         const pixel: z2d.pixel.ARGB = @bitCast(encoded.*);
-        const alpha_numerator = opacity * 255 + @as(u32, pixel.a) * inverse_opacity;
         encoded.* = @bitCast(z2d.pixel.ARGB{
-            .b = @intCast((@as(u32, tint.b) * opacity * 255 + @as(u32, pixel.b) * pixel.a * inverse_opacity) / alpha_numerator),
-            .g = @intCast((@as(u32, tint.g) * opacity * 255 + @as(u32, pixel.g) * pixel.a * inverse_opacity) / alpha_numerator),
-            .r = @intCast((@as(u32, tint.r) * opacity * 255 + @as(u32, pixel.r) * pixel.a * inverse_opacity) / alpha_numerator),
-            .a = @intCast(alpha_numerator / 255),
+            .b = @intCast((@as(u32, tint.b) * opacity + @as(u32, pixel.b) * inverse_opacity) / 255),
+            .g = @intCast((@as(u32, tint.g) * opacity + @as(u32, pixel.g) * inverse_opacity) / 255),
+            .r = @intCast((@as(u32, tint.r) * opacity + @as(u32, pixel.r) * inverse_opacity) / 255),
+            .a = @intCast(opacity + @as(u32, pixel.a) * inverse_opacity / 255),
         });
     }
 }

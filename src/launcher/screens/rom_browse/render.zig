@@ -4,7 +4,6 @@ const std = @import("std");
 
 const art_mod = @import("art");
 const art_frame_plan = @import("art_frame_plan");
-const row_cache = @import("row_cache");
 const device = @import("device");
 const screen_mod = @import("screen");
 
@@ -26,19 +25,6 @@ fn selectedRowFill(theme: anytype) u32 {
 
 fn selectedRowTextColour(theme: anytype) u32 {
     return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
-}
-
-fn canAppendRowLayer(plan: *const art_frame_plan.Plan, source: *art_mod.ArtSource) bool {
-    return plan.valid and plan.len < art_frame_plan.MAX_LAYER_OPS and source.physicalAddress() != null;
-}
-
-fn appendRowLayer(plan: *art_frame_plan.Plan, source: *art_mod.ArtSource, y: u32, width: u32, height: u32) bool {
-    if (!canAppendRowLayer(plan, source)) return false;
-    return plan.append(.{
-        .source = source,
-        .logical_rect = .{ .x = 0, .y = @intCast(y), .width = width, .height = height },
-        .source_orientation = .card_local,
-    });
 }
 
 const HORIZONTAL_TITLE_Y: f32 = 450.0;
@@ -134,58 +120,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         } else 0.0;
 
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        var cached_row = false;
-        if (y == @floor(y) and y >= clip_top and y + @as(f64, @floatFromInt(f.metrics.row_pitch)) <= clip_bottom and !is_sel and f.layout.scale == 2 and f.metrics.clip_left == 0 and f.metrics.row_pitch == frame_mod.LIST_PITCH and list_x == 0) {
-            if (f.row_cache) |cache| {
-                if (f.art_plan) |plan| {
-                    const clip_width: u32 = @intFromFloat(panel_width);
-                    const render_inputs: row_cache.RenderInputs = .{
-                        .foreground = fg,
-                        .width = f.screen_width,
-                        .height = f.metrics.row_pitch,
-                        .clip_left = 0,
-                        .clip_right = clip_width,
-                        .origin_x = @intFromFloat(f.metrics.bar_margin_x + f.metrics.bar_radius),
-                        .origin_y = @intFromFloat(f.metrics.font_ascent_offset),
-                        .selected = false,
-                        .font_style = .regular,
-                        .font_size = @intCast(f.metrics.body_font),
-                    };
-                    if (row_cache.Key.make(entry.display_name, render_inputs)) |key| {
-                        switch (cache.lookup(key)) {
-                            .hit => |source| {
-                                cached_row = appendRowLayer(plan, source, @intFromFloat(y), f.screen_width, f.metrics.row_pitch);
-                            },
-                            .render => |cache_entry| {
-                                const source = cache_entry.source;
-                                if (canAppendRowLayer(plan, source)) {
-                                    const source_bytes: []align(@alignOf(u32)) u8 = @alignCast(source.pixels);
-                                    const source_pixels = std.mem.bytesAsSlice(u32, source_bytes);
-                                    @memset(source_pixels, 0);
-                                    atlas.drawTextClipped(
-                                        atl,
-                                        source_pixels,
-                                        source.width,
-                                        entry.display_name,
-                                        @floatFromInt(render_inputs.origin_x),
-                                        @floatFromInt(render_inputs.origin_y),
-                                        fg,
-                                        @floatFromInt(render_inputs.clip_left),
-                                        @floatFromInt(render_inputs.clip_right),
-                                    );
-                                    cache.commit(cache_entry, key);
-                                    cached_row = appendRowLayer(plan, source, @intFromFloat(y), f.screen_width, f.metrics.row_pitch);
-                                }
-                            },
-                            .unavailable => {},
-                        }
-                    }
-                }
-            }
-        }
-        if (!cached_row) {
-            atlas.drawTextClippedRect(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(y + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + list_x), @floatCast(f.metrics.clip_right + list_x), @floatCast(clip_top), @floatCast(clip_bottom));
-        }
+        atlas.drawTextClippedRect(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(y + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + list_x), @floatCast(f.metrics.clip_right + list_x), @floatCast(clip_top), @floatCast(clip_bottom));
     }
 }
 
@@ -243,8 +178,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const frame_mod = ModuleTestOwner.frame_mod;
     /// Provides the original declaration for regression tests.
     pub const horizontalMetadataGeometry = ModuleTestOwner.horizontalMetadataGeometry;
-    /// Provides the original declaration for regression tests.
-    pub const row_cache = ModuleTestOwner.row_cache;
     /// Provides the original declaration for regression tests.
     pub const selectedRowFill = ModuleTestOwner.selectedRowFill;
     /// Provides the original declaration for regression tests.

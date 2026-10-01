@@ -19,8 +19,6 @@ const input_dispatch = @import("input_dispatch");
 const charging_screen = @import("charging_screen");
 const recents = @import("recents");
 const render_frame = @import("render_frame");
-const row_cache_mod = @import("row_cache");
-const osd_layer_cache_mod = @import("osd_layer_cache");
 const background_cache_mod = @import("background_cache");
 const vol_brt = @import("vol_brt");
 const art_worker = @import("art_worker");
@@ -34,18 +32,6 @@ const mi_gfx_presenter = @import("mi_gfx_presenter");
 const device_notify = @import("device_notify");
 
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
-
-/// Allows disabling the row cache without changing the bootstrap.
-fn rowCacheOptIn() bool {
-    const value = std.c.getenv("ARGON_LAUNCHER_MI_GFX_ROW_CACHE") orelse return true;
-    return !std.mem.eql(u8, std.mem.span(value), "0");
-}
-
-/// Allows disabling the OSD cache without changing the bootstrap.
-fn osdLayerCacheOptIn() bool {
-    const value = std.c.getenv("ARGON_LAUNCHER_MI_GFX_OSD_CACHE") orelse return true;
-    return !std.mem.eql(u8, std.mem.span(value), "0");
-}
 
 fn backgroundCacheOptIn() bool {
     const value = std.c.getenv("ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE") orelse return true;
@@ -348,25 +334,6 @@ pub fn main(init: std.process.Init) !void {
     presenter.start();
     if (presenter.enabled()) art_worker.art_worker.setMmaSourceMode(true);
 
-    var osd_cache: ?osd_layer_cache_mod.OsdLayerCache = null;
-    if (presenter.enabled() and osdLayerCacheOptIn()) {
-        osd_cache = osd_layer_cache_mod.OsdLayerCache.init(allocator, true) catch null;
-    }
-    defer if (osd_cache) |*cache| cache.deinit();
-
-    var row_cache: ?row_cache_mod.RowCache = null;
-    if (presenter.enabled() and rowCacheOptIn()) {
-        const cache_capacity = @min(@as(usize, @intCast(max_visible)) + 2, row_cache_mod.MAX_CACHE_ROWS);
-        row_cache = row_cache_mod.RowCache.init(
-            allocator,
-            @max(cache_capacity, 1),
-            device.config.screen_width,
-            render_frame.LIST_PITCH,
-            true,
-        ) catch null;
-    }
-    defer if (row_cache) |*cache| cache.deinit();
-
     var background_cache: ?background_cache_mod.BackgroundCache = null;
     if (presenter.enabled() and backgroundCacheOptIn()) {
         background_cache = background_cache_mod.BackgroundCache.init(
@@ -411,8 +378,6 @@ pub fn main(init: std.process.Init) !void {
         .art_worker = &art_worker.art_worker,
         .perf_log_enabled = perf_log_enabled,
         .presenter = &presenter,
-        .row_cache = if (row_cache != null) &row_cache.? else null,
-        .osd_layer_cache = if (osd_cache != null) &osd_cache.? else null,
         .background_cache = if (background_cache != null) &background_cache.? else null,
     }, &input, &launch, &art);
     try loop.run();

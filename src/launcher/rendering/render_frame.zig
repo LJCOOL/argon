@@ -4,14 +4,10 @@ const z2d = @import("z2d");
 const ui = @import("ui");
 const art_mod = @import("art");
 const art_frame_plan = @import("art_frame_plan");
-const row_cache_mod = @import("row_cache");
 const art_worker = @import("art_worker");
 const launcher_transition = @import("launcher_transition");
 /// Exposes the shared layout contract used by launcher renderers.
 pub const Layout = @import("ui_layout");
-
-/// Exposes reusable row sources for launcher rendering.
-pub const RowCache = row_cache_mod.RowCache;
 
 /// Gives launcher font size in pixels.
 pub const FONT_SIZE: f32 = 32.0;
@@ -109,8 +105,6 @@ pub const Frame = struct {
     art_identity: art_worker.ArtIdentity,
     art_snapshot_identity: art_worker.ArtIdentity,
     art_plan: ?*art_frame_plan.Plan = null,
-    /// Reuses unselected ROM-list rows as physical foreground layers when available.
-    row_cache: ?*row_cache_mod.RowCache = null,
     /// Receives card-overlapping text and other foreground content for layered frames.
     foreground_pixels: ?[]u32 = null,
     /// Carries visual-space launcher layer displacement for the current frame.

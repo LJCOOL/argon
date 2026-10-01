@@ -7,9 +7,7 @@ STABLE_SECONDS=${ARGON_STABLE_SECONDS:-60}
 SAFE_FAILURES=${ARGON_SAFE_FAILURES:-5}
 STOP_GRACE_SECONDS=${ARGON_STOP_GRACE_SECONDS:-5}
 LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib
-# MI GFX launcher caches are enabled by default. Set any value to 0 to disable it.
-ARGON_LAUNCHER_MI_GFX_ROW_CACHE=${ARGON_LAUNCHER_MI_GFX_ROW_CACHE:-1}
-ARGON_LAUNCHER_MI_GFX_OSD_CACHE=${ARGON_LAUNCHER_MI_GFX_OSD_CACHE:-1}
+# The MI GFX background cache defaults to enabled. Set it to 0 to disable it.
 ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE=${ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE:-1}
 BIN=$ROOT/.bin/argon
 UPDATE_ARCHIVE=$ROOT/argon.zip
@@ -109,7 +107,7 @@ if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
 fi
 
 export ROOT LD_LIBRARY_PATH
-export ARGON_LAUNCHER_MI_GFX_ROW_CACHE ARGON_LAUNCHER_MI_GFX_OSD_CACHE ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE
+export ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE
 cd "$ROOT" || {
     log "fatal: could not change directory to $ROOT"
     exit 1

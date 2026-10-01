@@ -697,7 +697,7 @@ pub const Presenter = struct {
         }
 
         fence = 0;
-        const foreground_rc = mi_gfx_backend.submitArgb8888BlendFromAddr(
+        const foreground_rc = mi_gfx_backend.submitArgb8888PremultipliedBlendFromAddr(
             job.foreground_buffer.padd,
             dst_padd,
             SCREEN_WIDTH,

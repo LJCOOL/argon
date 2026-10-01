@@ -8,7 +8,6 @@ const atlas = subject.TestAccess.atlas;
 const frame_mod = subject.TestAccess.frame_mod;
 const horizontalMetadataGeometry = subject.TestAccess.horizontalMetadataGeometry;
 const render = subject.render;
-const row_cache = subject.TestAccess.row_cache;
 const selectedRowFill = subject.TestAccess.selectedRowFill;
 const selectedRowTextColour = subject.TestAccess.selectedRowTextColour;
 const std = @import("std");
@@ -282,7 +281,7 @@ test "last visible ROM retains all glyph pixels" {
     }
 }
 
-test "rom list row cache produces the same text pixels and one row layer" {
+test "rom list draws unselected text into frame pixels without hardware layers" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);
@@ -320,12 +319,6 @@ test "rom list row cache produces the same text pixels and one row layer" {
     });
     defer ctx.deinit();
 
-    var cache = try row_cache.RowCache.init(allocator, 1, 752, frame_mod.LIST_PITCH, false);
-    defer cache.deinit();
-    const source = cache.entries[0].source;
-    source.dirty.store(false, .release);
-    source.mma = .{ .padd = 0x1000, .vadd = source.pixels.ptr, .alloc_bytes = @intCast(source.byte_len) };
-    defer source.mma = null;
     var plan = art_frame_plan.Plan{};
     defer plan.release();
 
@@ -347,7 +340,6 @@ test "rom list row cache produces the same text pixels and one row layer" {
         .art_identity = .{},
         .art_snapshot_identity = .{},
         .art_plan = &plan,
-        .row_cache = &cache,
         .transition = .{},
     };
 
@@ -355,52 +347,15 @@ test "rom list row cache produces the same text pixels and one row layer" {
     defer atlas.setPixelTarget(.software);
     try render(&ctx, &ctx.screen.rom_browse);
 
-    try std.testing.expectEqual(@as(u8, 1), plan.len);
-    try std.testing.expectEqual(art_frame_plan.Rect{ .x = 0, .y = 99, .width = 752, .height = 44 }, plan.ops[0].logical_rect);
-    try std.testing.expectEqual(art_frame_plan.LayerSourceOrientation.card_local, plan.ops[0].source_orientation);
-    try std.testing.expect(source.dirty.load(.acquire));
+    try std.testing.expectEqual(@as(u8, 0), plan.len);
+    var visible_text = false;
+    for (pixels[99 * 752 .. 143 * 752]) |pixel| {
+        if (pixel == ctx.theme.foreground) visible_text = true;
+    }
+    try std.testing.expect(visible_text);
 
-    const source_bytes: []align(@alignOf(u32)) u8 = @alignCast(source.pixels);
-    const cached_pixels = std.mem.bytesAsSlice(u32, source_bytes);
-    const expected_pixels = try allocator.alloc(u32, 752 * frame_mod.LIST_PITCH);
-    defer allocator.free(expected_pixels);
-    @memset(expected_pixels, 0);
-    const render_inputs = row_cache.RenderInputs{
-        .foreground = ctx.theme.foreground,
-        .width = 752,
-        .height = frame_mod.LIST_PITCH,
-        .clip_left = 0,
-        .clip_right = 752,
-        .origin_x = @intFromFloat(frame_mod.BAR_MARGIN_X + frame_mod.BAR_RADIUS),
-        .origin_y = @intFromFloat(frame_mod.FONT_ASCENT_OFFSET),
-        .selected = false,
-        .font_style = .regular,
-        .font_size = @intFromFloat(frame_mod.FONT_SIZE),
-    };
-    atlas.drawTextClipped(
-        atlas.getAtlas(.regular, frame_mod.FONT_SIZE),
-        expected_pixels,
-        752,
-        roms[1].display_name,
-        @floatFromInt(render_inputs.origin_x),
-        @floatFromInt(render_inputs.origin_y),
-        render_inputs.foreground,
-        @floatFromInt(render_inputs.clip_left),
-        @floatFromInt(render_inputs.clip_right),
-    );
-    try std.testing.expectEqualSlices(u32, expected_pixels, cached_pixels);
-
-    plan.release();
-    plan = .{};
     ctx.animating = true;
     ctx.current_scroll = 0.5;
-    try render(&ctx, &ctx.screen.rom_browse);
-    try std.testing.expectEqual(@as(u8, 1), plan.len);
-    try std.testing.expectEqual(@as(i32, 77), plan.ops[0].logical_rect.y);
-
-    plan.release();
-    plan = .{};
-    ctx.current_scroll = 0.51;
     try render(&ctx, &ctx.screen.rom_browse);
     try std.testing.expectEqual(@as(u8, 0), plan.len);
 }

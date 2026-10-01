@@ -84,8 +84,18 @@ const GfxOpt = extern struct {
     u32GlobalDstConstColor: u32 = 0,
 };
 
+fn blendOptions(rotation: Rotation, source_factor: BlendFactor) GfxOpt {
+    var options = scanlineBlendOptionsForDisplay(rotation, SCREEN_WIDTH, SCREEN_HEIGHT);
+    options.eSrcDfbBldOp = @intFromEnum(source_factor);
+    return options;
+}
+
 fn scanlineBlendOptions(rotation: Rotation) GfxOpt {
-    return scanlineBlendOptionsForDisplay(rotation, SCREEN_WIDTH, SCREEN_HEIGHT);
+    return blendOptions(rotation, .src_alpha);
+}
+
+fn foregroundBlendOptions(rotation: Rotation) GfxOpt {
+    return blendOptions(rotation, .one);
 }
 
 fn scanlineBlendOptionsForDisplay(rotation: Rotation, width: u32, height: u32) GfxOpt {
@@ -525,6 +535,36 @@ pub fn submitArgb8888BlendFromAddr(
     );
 }
 
+/// Blends premultiplied ARGB8888 foreground pixels without multiplying their color channels by alpha again.
+pub fn submitArgb8888PremultipliedBlendFromAddr(
+    src_padd: u64,
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    rotation: Rotation,
+    fence: *u16,
+) callconv(.c) i32 {
+    return submitArgb8888BlendAtWithFactor(
+        src_padd,
+        dst_padd,
+        src_w,
+        src_h,
+        src_stride_bytes,
+        @intCast(dst_x),
+        @intCast(dst_y),
+        dst_w,
+        dst_h,
+        rotation,
+        fence,
+        .one,
+    );
+}
+
 /// Blends ARGB8888 at signed coordinates, clipping partially offscreen geometry to framebuffer bounds.
 pub fn submitArgb8888BlendAtFromAddr(
     src_padd: u64,
@@ -539,6 +579,23 @@ pub fn submitArgb8888BlendAtFromAddr(
     rotation: Rotation,
     fence: *u16,
 ) callconv(.c) i32 {
+    return submitArgb8888BlendAtWithFactor(src_padd, dst_padd, src_w, src_h, src_stride_bytes, dst_x, dst_y, dst_w, dst_h, rotation, fence, .src_alpha);
+}
+
+fn submitArgb8888BlendAtWithFactor(
+    src_padd: u64,
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: i32,
+    dst_y: i32,
+    dst_w: u32,
+    dst_h: u32,
+    rotation: Rotation,
+    fence: *u16,
+    source_factor: BlendFactor,
+) i32 {
     if (!device_open) return -1;
     const bit_blit = f_bit_blit orelse return -1;
 
@@ -563,7 +620,7 @@ pub fn submitArgb8888BlendAtFromAddr(
         .u32Width = dst_w,
         .u32Height = dst_h,
     };
-    var options = scanlineBlendOptions(rotation);
+    var options = if (source_factor == .one) foregroundBlendOptions(rotation) else scanlineBlendOptions(rotation);
     return bit_blit(&source, &source_rect, &destination, &destination_rect, &options, fence);
 }
 
@@ -584,6 +641,8 @@ const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides premultiplied foreground options for regression tests.
+    pub const foregroundBlendOptions = ModuleTestOwner.foregroundBlendOptions;
     /// Provides the original declaration for regression tests.
     pub const GfxOpt = ModuleTestOwner.GfxOpt;
     /// Borrows original mutable storage for regression tests.

@@ -64,3 +64,20 @@ test "active pixel target controls direct atlas placement" {
     setPixelTarget(.hardware);
     try std.testing.expectEqual(PixelTarget.hardware, pixelTarget());
 }
+
+test "text preserves glyph coverage on a transparent foreground" {
+    var pixels = [_]u32{0} ** (96 * 48);
+    const previous_target = pixelTarget();
+    defer setPixelTarget(previous_target);
+    setPixelTarget(.foreground);
+    subject.drawText(getAtlas(.bold, 32), &pixels, 96, "Title", 0, 32, 0xffffffff);
+    var antialiased = false;
+    for (pixels) |pixel| {
+        const alpha = pixel >> 24;
+        if (alpha > 0 and alpha < 255) {
+            antialiased = true;
+            try std.testing.expectEqual(alpha * 0x00010101, pixel & 0x00ffffff);
+        }
+    }
+    try std.testing.expect(antialiased);
+}

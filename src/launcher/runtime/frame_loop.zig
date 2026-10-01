@@ -22,7 +22,6 @@ const input_runtime = @import("input_runtime");
 const launch_runtime = @import("launch_runtime");
 const art_schedule = @import("art_schedule");
 const art_frame_plan = @import("art_frame_plan");
-const osd_layer_cache = @import("osd_layer_cache");
 const background_cache = @import("background_cache");
 const art_worker_mod = @import("art_worker");
 const boot = @import("boot");
@@ -174,10 +173,6 @@ pub const Dependencies = struct {
     perf_log_enabled: bool,
     /// Owns the optional launcher MI GFX presentation path.
     presenter: ?*mi_gfx_presenter.Presenter = null,
-    /// Owns reusable text-row source surfaces for the flat ROM list.
-    row_cache: ?*render_frame.RowCache = null,
-    /// Owns optional cached OSD strip sources for layered MI GFX frames.
-    osd_layer_cache: ?*osd_layer_cache.OsdLayerCache = null,
     /// Owns an optional full-screen background source for horizontal coverflow.
     background_cache: ?*background_cache.BackgroundCache = null,
 };
@@ -303,8 +298,8 @@ pub const FrameLoop = struct {
             const transition_frame_complete = self.launch.transitionState().isComplete(now_ns);
             var returning_frame_complete = false;
             const layered_candidate = target.lease != null and !dev_screenshot.pending() and switch (ctx.screen) {
-                .rom_browse => |state| switch (ctx.view_mode) {
-                    .list => self.deps.row_cache != null and state.roms.len > 1 and transition_offsets.list_x == 0,
+                .rom_browse => switch (ctx.view_mode) {
+                    .list => false,
                     .horizontal_coverflow => true,
                 },
                 else => false,
@@ -378,7 +373,6 @@ pub const FrameLoop = struct {
                 .fast_mode = fast.active,
                 .art_identity = frame_data.art_identity,
                 .art_snapshot_identity = frame_data.art_snapshot_identity,
-                .row_cache = self.deps.row_cache,
                 .foreground_pixels = foreground_pixels,
                 .transition = transition_offsets,
             };
@@ -423,6 +417,8 @@ pub const FrameLoop = struct {
                 }
             }
 
+            if (layered_frame) atlas.setPixelTarget(.foreground);
+
             switch (ctx.screen) {
                 .console_list => |*st| try render_mod.renderConsoleList(ctx, st),
                 .rom_browse => |*st| try render_mod.renderRomBrowse(ctx, st),
@@ -458,33 +454,7 @@ pub const FrameLoop = struct {
             const headphone_plugged = runner.headphoneState() orelse false;
             try chrome.drawBattery(chrome_zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y, layout);
             if (chrome.prepareOsdStrip(ctx, layout)) |strip| {
-                var osd_layered = false;
-                if (strip.legacy_tile and layered_frame and self.deps.osd_layer_cache != null and layered_plan.valid and
-                    layered_plan.len < art_frame_plan.MAX_LAYER_OPS)
-                {
-                    const cache = self.deps.osd_layer_cache.?;
-                    const source = cache.getSource(.{
-                        .card_type = strip.card_type,
-                        .level = strip.level,
-                        .background = ctx.theme.background,
-                        .foreground = ctx.theme.foreground,
-                        .accent = ctx.theme.accent,
-                    }, strip.pixels);
-                    if (source) |osd_source| {
-                        osd_layered = layered_plan.append(.{
-                            .source = osd_source,
-                            .logical_rect = .{
-                                .x = @intCast(strip.x),
-                                .y = @intCast(strip.y),
-                                .width = strip.width,
-                                .height = strip.height,
-                            },
-                            .source_orientation = .card_local,
-                            .phase = .after_foreground,
-                        });
-                    }
-                }
-                if (!osd_layered) chrome.compositeOsdStrip(chrome_surface, strip);
+                chrome.compositeOsdStrip(chrome_surface, strip);
             }
 
             if (!layered_frame and dev_screenshot.claim()) {
