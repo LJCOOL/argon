@@ -1,0 +1,244 @@
+//! Tests launcher settings, button layouts, and theme selection.
+
+const std = @import("std");
+const testing = std.testing;
+const dispatch_mod = @import("../../input_dispatch.zig");
+const dispatch = dispatch_mod.dispatch;
+const Ctx = dispatch_mod.Ctx;
+const applyIntent = dispatch_mod.applyIntent;
+const device = @import("device");
+const input_map = @import("input_map");
+const argon_mod = @import("systems");
+const browse = @import("browse");
+const screen_mod = @import("screen");
+const osd = @import("osd");
+const fixtures = @import("fixtures.zig");
+const testCtx = fixtures.testCtx;
+const testSystem = fixtures.testSystem;
+const makeConsoles = fixtures.makeConsoles;
+const makeThemes = fixtures.makeThemes;
+const keyEvent = fixtures.keyEvent;
+
+test "button layout settings screen previews, applies, and cancels layouts" {
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_SELECT)));
+    try testing.expect(ctx.screen == .system_settings);
+
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
+    try testing.expectEqual(@as(usize, 1), ctx.screen.system_settings.selected);
+    try testing.expect(ctx.animating);
+    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    try testing.expect(ctx.screen == .button_layout);
+    try testing.expectEqual(@as(usize, 0), ctx.screen.button_layout.selected);
+    try testing.expectEqual(input_map.ButtonLayout.nintendo, ctx.button_layout);
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    try testing.expectEqual(@as(usize, 1), ctx.screen.button_layout.selected);
+    try testing.expect(ctx.animating);
+    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+    try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.button_layout);
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
+    try testing.expectEqual(@as(usize, 0), ctx.screen.button_layout.selected);
+    try testing.expectEqual(input_map.ButtonLayout.nintendo, ctx.button_layout);
+
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.button_layout);
+
+    ctx.saved_button_layout = .playstation;
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
+    try testing.expect(ctx.screen == .button_layout);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expectEqual(input_map.ButtonLayout.playstation, ctx.button_layout);
+}
+
+test "PlayStation bottom and right buttons retain confirm and back actions" {
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.button_layout = .playstation;
+    ctx.screen = .{ .system_settings = .{ .selected = 1, .scroll = 0 } };
+
+    const confirm = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
+    try testing.expect(confirm == .push);
+    try testing.expect(confirm.push == .button_layout);
+
+    const back = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
+    try testing.expect(back == .pop);
+}
+
+test "system_settings: KEY_A drill-in reads themes (missing branch)" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const consoles = try makeConsoles(allocator, &systems[0], 1);
+    defer browse.freeConsoleList(allocator, consoles);
+    ctx.screen = .{ .system_settings = .{ .selected = 0, .scroll = 0 } };
+
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
+
+    try testing.expect(intent == .push);
+    try testing.expect(intent.push == .theme_browser);
+    try testing.expectEqual(screen_mod.ThemeLoadResult.missing, intent.push.theme_browser.load_result);
+    try testing.expectEqual(@as(usize, 0), intent.push.theme_browser.themes.len);
+}
+
+test "system_settings: KEY_B emits pop" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const consoles = try makeConsoles(allocator, &systems[0], 1);
+    ctx.screen = .{ .system_settings = .{ .selected = 0, .scroll = 0 } };
+
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B));
+
+    try testing.expect(intent != null);
+    try testing.expect(intent.? == .pop);
+    try testing.expect(ctx.screen == .system_settings);
+
+    try testing.expect(!@hasField(Ctx, "art_cache"));
+    defer browse.freeConsoleList(allocator, consoles);
+}
+
+test "theme_browser: KEY_UP/DOWN previews theme into ctx.theme" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const themes = try makeThemes(allocator, &.{ "Argon Dark", "Amber" }, 0xff12101a, 0xff9d7fe8, &.{ 0xff445566, 0xffe94560 });
+    ctx.screen = .{ .theme_browser = .{
+        .selected = 1,
+        .scroll = 0,
+        .themes = themes,
+        .themes_owned = true,
+        .load_result = .loaded,
+    } };
+    ctx.settleTo(1);
+    ctx.theme.background = 0xdeadbeef;
+    ctx.theme.foreground = 0xcafebabe;
+    ctx.theme.accent = 0x11223344;
+    osd.card_tile_ready = true;
+    osd.ff_badge_tile_ready = true;
+    osd.strip_tile_ready = true;
+    osd.hints_card_tile_ready = true;
+    osd.settings_card_tile_ready = true;
+
+    const up_intent = dispatch(&ctx, keyEvent(device.config.KEY_UP));
+    try testing.expect(up_intent == null);
+    try testing.expectEqual(@as(usize, 0), ctx.screen.theme_browser.selected);
+    try testing.expect(ctx.animating);
+    try testing.expectEqual(@as(f32, 0.0), ctx.target_pos);
+    try testing.expectEqual(@as(u32, 0xff12101a), ctx.theme.background);
+    try testing.expectEqual(@as(u32, 0xff9d7fe8), ctx.theme.foreground);
+    try testing.expectEqual(@as(u32, 0xff445566), ctx.theme.accent);
+    try testing.expect(!osd.card_tile_ready);
+    try testing.expect(!osd.ff_badge_tile_ready);
+    try testing.expect(!osd.strip_tile_ready);
+    try testing.expect(!osd.hints_card_tile_ready);
+    try testing.expect(!osd.settings_card_tile_ready);
+
+    osd.card_tile_ready = true;
+    osd.ff_badge_tile_ready = true;
+    osd.strip_tile_ready = true;
+    osd.hints_card_tile_ready = true;
+    osd.settings_card_tile_ready = true;
+    ctx.settleTo(0);
+    const down_intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    try testing.expect(down_intent == null);
+    try testing.expectEqual(@as(usize, 1), ctx.screen.theme_browser.selected);
+    try testing.expect(ctx.animating);
+    try testing.expectEqual(@as(f32, 1.0), ctx.target_pos);
+    try testing.expectEqual(@as(u32, 0xff12101a), ctx.theme.background);
+    try testing.expectEqual(@as(u32, 0xff9d7fe8), ctx.theme.foreground);
+    try testing.expectEqual(@as(u32, 0xffe94560), ctx.theme.accent);
+    try testing.expect(!osd.card_tile_ready);
+    try testing.expect(!osd.ff_badge_tile_ready);
+    try testing.expect(!osd.strip_tile_ready);
+    try testing.expect(!osd.hints_card_tile_ready);
+    try testing.expect(!osd.settings_card_tile_ready);
+}
+
+test "theme_browser: KEY_A persists selection" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const themes = try makeThemes(allocator, &.{ "Argon Dark", "Amber" }, 0xff12101a, 0xff9d7fe8, &.{ 0xff445566, 0xffe94560 });
+    ctx.screen = .{ .theme_browser = .{
+        .selected = 0,
+        .scroll = 0,
+        .themes = themes,
+        .themes_owned = true,
+        .load_result = .loaded,
+    } };
+    ctx.current_theme_name = null;
+    ctx.saved_theme = .{};
+    osd.card_tile_ready = true;
+    osd.ff_badge_tile_ready = true;
+    osd.strip_tile_ready = true;
+    osd.hints_card_tile_ready = true;
+    osd.settings_card_tile_ready = true;
+
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
+    defer allocator.free(ctx.current_theme_name.?);
+
+    try testing.expect(intent == .pop);
+    try testing.expectEqualStrings("Argon Dark", ctx.current_theme_name.?);
+    try testing.expectEqual(@as(u32, 0xff12101a), ctx.saved_theme.background);
+    try testing.expectEqual(@as(u32, 0xffc5a8ff), ctx.saved_theme.foreground);
+    try testing.expectEqual(@as(u32, 0xffe14b58), ctx.saved_theme.accent);
+    try testing.expect(!osd.card_tile_ready);
+    try testing.expect(!osd.ff_badge_tile_ready);
+    try testing.expect(!osd.strip_tile_ready);
+    try testing.expect(!osd.hints_card_tile_ready);
+    try testing.expect(!osd.settings_card_tile_ready);
+}
+
+test "theme_browser: KEY_B reverts saved theme" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const themes = try makeThemes(allocator, &.{ "Argon Dark", "Amber" }, 0xff12101a, 0xff9d7fe8, &.{ 0xff445566, 0xffe94560 });
+    ctx.screen = .{ .theme_browser = .{
+        .selected = 1,
+        .scroll = 0,
+        .themes = themes,
+        .themes_owned = true,
+        .load_result = .loaded,
+    } };
+
+    ctx.theme = .{ .background = 0xff12101a, .foreground = 0xff9d7fe8, .accent = 0xffe94560 };
+    ctx.saved_theme = .{ .background = 0xff111111, .foreground = 0xff222222, .accent = 0xff3366cc };
+    osd.card_tile_ready = true;
+    osd.ff_badge_tile_ready = true;
+    osd.strip_tile_ready = true;
+    osd.hints_card_tile_ready = true;
+    osd.settings_card_tile_ready = true;
+
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
+
+    try testing.expect(intent == .pop);
+
+    try testing.expectEqual(@as(u32, 0xff111111), ctx.theme.background);
+    try testing.expectEqual(@as(u32, 0xff222222), ctx.theme.foreground);
+    try testing.expectEqual(@as(u32, 0xff3366cc), ctx.theme.accent);
+    try testing.expect(!osd.card_tile_ready);
+    try testing.expect(!osd.ff_badge_tile_ready);
+    try testing.expect(!osd.strip_tile_ready);
+    try testing.expect(!osd.hints_card_tile_ready);
+    try testing.expect(!osd.settings_card_tile_ready);
+}
