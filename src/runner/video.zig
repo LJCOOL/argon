@@ -1,8 +1,8 @@
 //! Streams core frames and composes video.
 
+const preview_ops = @import("video_preview.zig");
+
 const overlay_ops = @import("video_overlay.zig");
-const OverlayData = overlay_ops.OverlayData;
-const preprocessOverlay = overlay_ops.preprocessOverlay;
 
 const frame_ops = @import("video_frame.zig");
 const SoftwareFrame = frame_ops.SoftwareFrame;
@@ -21,7 +21,6 @@ const fb_mod = @import("fb");
 const z2d = @import("z2d");
 const argonrun_log = @import("log.zig");
 const c_neon = @cImport(@cInclude("scale_neon.h"));
-const c_stbi = @cImport(@cInclude("stb_image.h"));
 
 const osd = @import("osd");
 const UiLayout = @import("ui_layout");
@@ -101,22 +100,6 @@ var raw_capture_lifetime: RawCaptureStats = .{ .count = 0, .total_ns = 0 };
 var benchmark_hash_request: ?u2 = null;
 var benchmark_frame_hashes: [3]?u64 = .{ null, null, null };
 var benchmark_hash_cost_ns: u64 = 0;
-
-/// Describes a runner-video preview region in destination pixels.
-pub const PreviewRect = struct {
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-};
-
-/// Carries the launcher settings used to compose a retained core frame.
-pub const CorePreviewSettings = struct {
-    scale_mode: osd.ScaleMode,
-    aspect_ratio_override: ?[]const u8 = null,
-    display_effect: display_effect.DisplayEffect = .off,
-    overlay_path: ?[:0]const u8 = null,
-};
 
 fn recordRawCapture(total_ns: u64) void {
     raw_capture_count += 1;
@@ -528,213 +511,6 @@ pub fn writeSaveStateFrame(path: [:0]const u8) bool {
         return false;
     }
     return true;
-}
-
-fn coreFrameArgb(frame: core_frame.FrameView, x: u32, y: u32) u32 {
-    const bytes_per_pixel = frame.format.bytesPerPixel();
-    const offset = (@as(usize, y) * frame.width + x) * bytes_per_pixel;
-    return switch (frame.format) {
-        .xrgb8888 => std.mem.readInt(u32, frame.pixels[offset..][0..4], .little) | 0xff000000,
-        .rgb565 => blk: {
-            const pixel = std.mem.readInt(u16, frame.pixels[offset..][0..2], .little);
-            const r5 = @as(u32, (pixel >> 11) & 0x1f);
-            const g6 = @as(u32, (pixel >> 5) & 0x3f);
-            const b5 = @as(u32, pixel & 0x1f);
-            const r = (r5 << 3) | (r5 >> 2);
-            const g = (g6 << 2) | (g6 >> 4);
-            const b = (b5 << 3) | (b5 >> 2);
-            break :blk 0xff000000 | (r << 16) | (g << 8) | b;
-        },
-    };
-}
-
-fn blendArgb(destination: u32, source: u32) u32 {
-    const alpha = (source >> 24) & 0xff;
-    if (alpha == 0) return destination;
-    if (alpha == 0xff) return source;
-    const inverse = 0xff - alpha;
-    const red = ((((source >> 16) & 0xff) * alpha) + (((destination >> 16) & 0xff) * inverse)) / 0xff;
-    const green = ((((source >> 8) & 0xff) * alpha) + (((destination >> 8) & 0xff) * inverse)) / 0xff;
-    const blue = (((source & 0xff) * alpha) + ((destination & 0xff) * inverse)) / 0xff;
-    return 0xff000000 | (red << 16) | (green << 8) | blue;
-}
-
-/// Draws a native frame using the current viewport, overlay, and display-effect settings.
-pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_frame.FrameView) bool {
-    const width: u32 = @intCast(device.config.screen_width);
-    const height: u32 = @intCast(device.config.screen_height);
-    if (frame.width == 0 or frame.height == 0 or rect.width == 0 or rect.height == 0 or
-        rect.x > width or rect.width > width - rect.x or rect.y > height or rect.height > height - rect.y) return false;
-    const bpp = frame.format.bytesPerPixel();
-    const expected_payload = std.math.mul(usize, @as(usize, frame.width), @as(usize, frame.height)) catch return false;
-    const expected_bytes = std.math.mul(usize, expected_payload, bpp) catch return false;
-    if (frame.pixels.len != expected_bytes) return false;
-
-    const tight_size = std.math.mul(usize, @as(usize, rect.width), @as(usize, rect.height)) catch return false;
-    const stride: usize = if (rect.x == 0 and rect.y == 0 and destination.len == tight_size)
-        rect.width
-    else
-        width;
-    if (@as(usize, rect.x) + rect.width > stride) return false;
-    const required_rows = std.math.add(usize, @as(usize, rect.y), @as(usize, rect.height)) catch return false;
-    const required_pixels = std.math.mul(usize, stride, required_rows) catch return false;
-    if (destination.len < required_pixels) return false;
-
-    var draw_width: u32 = undefined;
-    var draw_height: u32 = undefined;
-    var offset_x: u32 = undefined;
-    var offset_y: u32 = undefined;
-    if (scale_state.scale_ready) {
-        draw_width = @max(1, @as(u32, @intCast((@as(u64, scale_state.scale_draw_w) * rect.width) / width)));
-        draw_height = @max(1, @as(u32, @intCast((@as(u64, scale_state.scale_draw_h) * rect.height) / height)));
-        offset_x = @intCast((@as(u64, scale_state.scale_x_off) * rect.width) / width);
-        offset_y = @intCast((@as(u64, scale_state.scale_y_off) * rect.height) / height);
-        draw_width = @min(draw_width, rect.width -| offset_x);
-        draw_height = @min(draw_height, rect.height -| offset_y);
-    } else if (@as(u64, frame.width) * rect.height > @as(u64, frame.height) * rect.width) {
-        draw_width = rect.width;
-        draw_height = @max(1, @as(u32, @intCast((@as(u64, frame.height) * rect.width) / frame.width)));
-        offset_x = 0;
-        offset_y = (rect.height -| draw_height) / 2;
-    } else {
-        draw_height = rect.height;
-        draw_width = @max(1, @as(u32, @intCast((@as(u64, frame.width) * rect.height) / frame.height)));
-        offset_x = (rect.width -| draw_width) / 2;
-        offset_y = 0;
-    }
-    if (draw_width == 0 or draw_height == 0) return false;
-
-    const x0 = rect.x + offset_x;
-    const y0 = rect.y + offset_y;
-    var row: u32 = 0;
-    while (row < rect.height) : (row += 1) {
-        var col: u32 = 0;
-        while (col < rect.width) : (col += 1) {
-            const destination_offset = (@as(usize, rect.y + row) * stride) + rect.x + col;
-            destination[destination_offset] = 0xff000000;
-        }
-    }
-
-    const cell_width = display_effect.lcdGridCellsPerPeriod(frame.width, draw_width);
-    const cell_height = display_effect.lcdGridCellsPerPeriod(frame.height, draw_height);
-    row = 0;
-    while (row < draw_height) : (row += 1) {
-        const source_y = @min(@as(u32, @intCast((@as(u64, row) * frame.height) / draw_height)), frame.height - 1);
-        var col: u32 = 0;
-        while (col < draw_width) : (col += 1) {
-            const source_x = @min(@as(u32, @intCast((@as(u64, col) * frame.width) / draw_width)), frame.width - 1);
-            var color = coreFrameArgb(frame, source_x, source_y);
-            switch (video_state.effect.active) {
-                .off => {},
-                .scanlines => if (display_effect.sourceBandDimmed(source_y)) {
-                    const red = display_effect.attenuateChannel(.scanlines, @intCast((color >> 16) & 0xff));
-                    const green = display_effect.attenuateChannel(.scanlines, @intCast((color >> 8) & 0xff));
-                    const blue = display_effect.attenuateChannel(.scanlines, @intCast(color & 0xff));
-                    color = 0xff000000 | (@as(u32, red) << 16) | (@as(u32, green) << 8) | blue;
-                },
-                .lcd => {
-                    const lcd = display_effect.lcdOverlayPixel(
-                        source_x,
-                        source_y,
-                        source_x % cell_width == 0,
-                        source_y % cell_height == 0,
-                    );
-                    color = blendArgb(color, lcd);
-                },
-            }
-
-            const destination_offset = (@as(usize, y0 + row) * stride) + x0 + col;
-            destination[destination_offset] = color;
-        }
-    }
-
-    if (framebuffer.overlay_spans != null and framebuffer.overlay_pixels != null) {
-        var overlay_row: u32 = 0;
-        while (overlay_row < rect.height) : (overlay_row += 1) {
-            const screen_y = @min(@as(u32, @intCast((@as(u64, overlay_row) * height) / rect.height)), height - 1);
-            var overlay_col: u32 = 0;
-            while (overlay_col < rect.width) : (overlay_col += 1) {
-                const screen_x = @min(@as(u32, @intCast((@as(u64, overlay_col) * width) / rect.width)), width - 1);
-                const physical_x = width - 1 - screen_x;
-                const physical_y = height - 1 - screen_y;
-                const overlay_offset = @as(usize, physical_y) * width + physical_x;
-                const destination_offset = (@as(usize, rect.y + overlay_row) * stride) + rect.x + overlay_col;
-                destination[destination_offset] = blendArgb(destination[destination_offset], overlayPixelAt(overlay_offset));
-            }
-        }
-    }
-    return true;
-}
-
-/// Composes a retained frame with temporary launcher settings and restores active game settings afterward.
-pub fn renderCorePreviewWithSettings(
-    allocator: std.mem.Allocator,
-    destination: []u32,
-    rect: PreviewRect,
-    frame: core_frame.FrameView,
-    settings: CorePreviewSettings,
-) bool {
-    const previous_scale = scale_state.*;
-    const previous_effect = video_state.effect.active;
-    const previous_overlay_spans = framebuffer.overlay_spans;
-    const previous_overlay_pixels = framebuffer.overlay_pixels;
-    var temporary_overlay: ?OverlayData = null;
-    defer {
-        framebuffer.overlay_spans = previous_overlay_spans;
-        framebuffer.overlay_pixels = previous_overlay_pixels;
-        if (temporary_overlay) |overlay| {
-            allocator.free(overlay.spans);
-            allocator.free(overlay.pixels);
-        }
-        scale_state.* = previous_scale;
-        video_state.effect.active = previous_effect;
-    }
-
-    framebuffer.overlay_spans = null;
-    framebuffer.overlay_pixels = null;
-
-    const geometry: libretro.c.retro_game_geometry = .{
-        .base_width = frame.width,
-        .base_height = frame.height,
-        .max_width = frame.width,
-        .max_height = frame.height,
-        .aspect_ratio = 0,
-    };
-    scale_mod.setScaleParams(settings.scale_mode, settings.aspect_ratio_override, geometry);
-    video_state.effect.active = settings.display_effect;
-
-    if (settings.overlay_path) |path| {
-        var overlay_width: c_int = 0;
-        var overlay_height: c_int = 0;
-        var overlay_channels: c_int = 0;
-        const decoded = c_stbi.stbi_load(path.ptr, &overlay_width, &overlay_height, &overlay_channels, 4);
-        if (decoded != null) {
-            defer c_stbi.stbi_image_free(decoded);
-            if (overlay_width == @as(c_int, @intCast(device.config.screen_width)) and
-                overlay_height == @as(c_int, @intCast(device.config.screen_height)))
-            {
-                const overlay_byte_count = device.config.screen_width * device.config.screen_height * 4;
-                if (preprocessOverlay(
-                    allocator,
-                    decoded[0..overlay_byte_count],
-                    device.config.screen_width,
-                    device.config.screen_height,
-                )) |overlay| {
-                    temporary_overlay = overlay;
-                    framebuffer.overlay_spans = overlay.spans;
-                    framebuffer.overlay_pixels = overlay.pixels;
-                } else |_| {
-                    argonrun_log.warn("preview: overlay preprocessing failed; composing without overlay");
-                }
-            } else {
-                argonrun_log.warn("preview: overlay dimensions do not match the display; composing without overlay");
-            }
-        } else {
-            argonrun_log.warn("preview: overlay could not be decoded; composing without overlay");
-        }
-    }
-
-    return renderCorePreview(destination, rect, frame);
 }
 
 /// Presents a runner-owned UI canvas through the normal framebuffer/page path.
@@ -4999,10 +4775,98 @@ test "CRT shutdown keeps direct presentation outside the normal video path" {
 test {
     _ = frame_ops;
     _ = overlay_ops;
+    _ = preview_ops;
 }
 
-fn overlayPixelAt(offset: usize) u32 {
-    const spans = framebuffer.overlay_spans orelse return 0;
-    const pixels = framebuffer.overlay_pixels orelse return 0;
-    return overlay_ops.overlayPixelAt(spans, pixels, offset);
+test "temporary preview failures restore active video state" {
+    const previous_scale = scale_state.*;
+    const previous_effect = video_state.effect.active;
+    const previous_spans = framebuffer.overlay_spans;
+    const previous_pixels = framebuffer.overlay_pixels;
+    defer {
+        scale_state.* = previous_scale;
+        video_state.effect.active = previous_effect;
+        framebuffer.overlay_spans = previous_spans;
+        framebuffer.overlay_pixels = previous_pixels;
+    }
+    scale_state.* = std.mem.zeroes(video_state.ScaleState);
+    scale_state.scale_ready = true;
+    scale_state.scale_draw_w = device.config.screen_width;
+    scale_state.scale_draw_h = device.config.screen_height;
+    scale_state.base_w = 19;
+    scale_state.base_h = 23;
+    @memset(&scale_state.col_lut, 7);
+    @memset(&scale_state.row_lut, 9);
+    @memset(&scale_state.col_lut_rev, 11);
+    const expected_scale = scale_state.*;
+    video_state.effect.active = .scanlines;
+    var original_spans = [_]OverlaySpan{.{ .dst_offset = 0, .len = 1, .pixels_offset = 0 }};
+    var original_pixels = [_]u32{0x7f123456};
+    framebuffer.overlay_spans = &original_spans;
+    framebuffer.overlay_pixels = &original_pixels;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "display.png", .data = @embedFile("video_overlay_testdata/display_overlay.png") });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "small.png", .data = @embedFile("video_overlay_testdata/wrong_size_overlay.png") });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const allocator = std.testing.allocator;
+    const display_path = try std.fmt.allocPrintSentinel(allocator, "{s}/display.png", .{root_buf[0..root_len]}, 0);
+    defer allocator.free(display_path);
+    const small_path = try std.fmt.allocPrintSentinel(allocator, "{s}/small.png", .{root_buf[0..root_len]}, 0);
+    defer allocator.free(small_path);
+    const missing_path = try std.fmt.allocPrintSentinel(allocator, "{s}/missing.png", .{root_buf[0..root_len]}, 0);
+    defer allocator.free(missing_path);
+    const bytes = [_]u8{ 0, 0, 255, 0 };
+    const frame: core_frame.FrameView = .{ .width = 1, .height = 1, .format = .xrgb8888, .pixels = &bytes };
+    var destination: [4]u32 = undefined;
+    for (0..5) |scenario| {
+        var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = if (scenario == 2) 1 else 0 });
+        const use_failure = scenario == 1 or scenario == 2;
+        const path = if (scenario == 0) missing_path else if (scenario == 4) small_path else display_path;
+        try std.testing.expect(renderCorePreviewWithSettings(
+            if (use_failure) failing.allocator() else allocator,
+            &destination,
+            .{ .x = 0, .y = 0, .width = 2, .height = 2 },
+            frame,
+            .{ .scale_mode = .fit, .display_effect = .lcd, .overlay_path = path },
+        ));
+        if (use_failure) try std.testing.expect(failing.has_induced_failure);
+        try std.testing.expect(std.meta.eql(expected_scale, scale_state.*));
+        try std.testing.expectEqual(display_effect.DisplayEffect.scanlines, video_state.effect.active);
+        try std.testing.expect(framebuffer.overlay_spans.?.ptr == original_spans[0..].ptr);
+        try std.testing.expect(framebuffer.overlay_pixels.?.ptr == original_pixels[0..].ptr);
+        try std.testing.expectEqual(@as(u32, 0x7f123456), original_pixels[0]);
+        try std.testing.expectEqual(@as(u32, 1), original_spans[0].len);
+    }
+    var invalid_frame = frame;
+    invalid_frame.pixels = &.{};
+    try std.testing.expect(!renderCorePreviewWithSettings(allocator, &destination, .{ .x = 0, .y = 0, .width = 2, .height = 2 }, invalid_frame, .{ .scale_mode = .fit }));
+    try std.testing.expect(std.meta.eql(expected_scale, scale_state.*));
+    try std.testing.expectEqual(display_effect.DisplayEffect.scanlines, video_state.effect.active);
+    try std.testing.expect(framebuffer.overlay_spans.?.ptr == original_spans[0..].ptr);
+    try std.testing.expect(framebuffer.overlay_pixels.?.ptr == original_pixels[0..].ptr);
+}
+
+/// Describes a runner-video preview region in destination pixels.
+pub const PreviewRect = preview_ops.PreviewRect;
+
+/// Carries launcher settings used to compose a retained core frame.
+pub const CorePreviewSettings = preview_ops.CorePreviewSettings;
+
+/// Draws a native frame using the current viewport, overlay, and display-effect settings.
+pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_frame.FrameView) bool {
+    return preview_ops.renderCorePreview(destination, rect, frame);
+}
+
+/// Composes a retained frame with temporary launcher settings and restores active game settings afterward.
+pub fn renderCorePreviewWithSettings(
+    allocator: std.mem.Allocator,
+    destination: []u32,
+    rect: PreviewRect,
+    frame: core_frame.FrameView,
+    settings: CorePreviewSettings,
+) bool {
+    return preview_ops.renderCorePreviewWithSettings(allocator, destination, rect, frame, settings);
 }
