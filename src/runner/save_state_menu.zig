@@ -79,6 +79,8 @@ pub const Menu = struct {
     pending_index: ?usize = 1,
     /// Borrows the latest retained game frame while the modal menu is open.
     pending_frame: ?core_frame.FrameView,
+    /// Owns the paused game's preview independently of the history cache during closing.
+    closing_preview: ?[]u32 = null,
     /// Sets the scale for menu text, spacing, and footer hints.
     ui_layout: UiLayout = UiLayout.init(device.config.screen_width, device.config.screen_height, null, device.config.default_ui_scale),
     /// Identifies the selected display-order entry.
@@ -198,6 +200,10 @@ pub const Menu = struct {
         };
         defer if (record) |*owned_record| owned_record.deinit();
 
+        return composePreview(allocator, frame);
+    }
+
+    fn composePreview(allocator: std.mem.Allocator, frame: core_frame.FrameView) ?[]u32 {
         const pixel_count = std.math.mul(usize, @as(usize, preview_width), preview_height) catch return null;
         const pixels = allocator.alloc(u32, pixel_count) catch return null;
         @memset(pixels, 0xff000000);
@@ -315,6 +321,7 @@ pub const Menu = struct {
                 self.setMessage("Deleted");
             },
             .close => {
+                if (self.pending_frame) |frame| self.closing_preview = composePreview(allocator, frame);
                 self.transition = .closing;
                 self.transition_started_ns = monotonicNs();
                 return .close;
@@ -370,6 +377,7 @@ pub const Menu = struct {
     /// Releases the owned path, dynamic entry list, and cached preview pixels.
     pub fn deinit(self: *Menu, allocator: std.mem.Allocator) void {
         self.clearPreviewCards(allocator);
+        if (self.closing_preview) |preview| allocator.free(preview);
         allocator.free(self.entries);
         allocator.free(self.slot_dir);
     }
@@ -402,14 +410,13 @@ pub const Menu = struct {
         const now: u64 = if (now_ns < 0) 0 else @intCast(now_ns);
         const transition_t = @min(1.0, @as(f32, @floatFromInt(now -| self.transition_started_ns)) / @as(f32, @floatFromInt(transition_duration_ns)));
         const entry_t = if (self.transition == .entry) easeOutCubic(transition_t) else 1.0;
-        const close_t = if (self.transition == .closing) transition_t else 0.0;
         const last_entry: i64 = @intCast(self.entries.len - 1);
         const selection_position = @max(0.0, @min(@as(f32, @floatFromInt(last_entry)), self.selectionPositionAt(now)));
 
         const selected_width = width * 55 / 100;
         const selected_height = height * 55 / 100;
         const selected_y = (height - selected_height) / 2;
-        const slide_y = @as(i32, @intFromFloat((1.0 - entry_t + close_t) * 44.0 * scale));
+        const slide_y = @as(i32, @intFromFloat((1.0 - entry_t) * 44.0 * scale));
 
         const first_visible: usize = @intCast(@max(0, @as(i64, @intFromFloat(@floor(selection_position))) - 1));
         const last_visible: usize = @intCast(@min(last_entry, @as(i64, @intFromFloat(@ceil(selection_position))) + 1));
@@ -489,8 +496,8 @@ pub const Menu = struct {
             }
         } else if (self.transition == .pending_entry and transition_t < 1.0) {
             const reverse_zoom_t = easeInCubic(1.0 - transition_t);
-            const expanded_w = @max(selected_width, @as(u32, @intFromFloat(@as(f32, @floatFromInt(width)) * reverse_zoom_t)));
-            const expanded_h = @max(selected_height, @as(u32, @intFromFloat(@as(f32, @floatFromInt(height)) * reverse_zoom_t)));
+            const expanded_w = selected_width + @as(u32, @intFromFloat(@as(f32, @floatFromInt(width - selected_width)) * reverse_zoom_t));
+            const expanded_h = selected_height + @as(u32, @intFromFloat(@as(f32, @floatFromInt(height - selected_height)) * reverse_zoom_t));
             const expanded_x = (width -| expanded_w) / 2;
             const expanded_y = (height -| expanded_h) / 2;
             if (self.cachedPreview(1)) |pending_card| {
@@ -538,6 +545,14 @@ pub const Menu = struct {
         switch (button_layout) {
             .nintendo => footer.drawFooterScaled(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .nintendo, 0.0, self.ui_layout) catch {},
             .playstation => footer.drawFooterScaled(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .playstation, 0.0, self.ui_layout) catch {},
+        }
+        if (self.transition == .closing) {
+            if (self.closing_preview) |preview| {
+                const grow_t = easeInCubic(transition_t);
+                const expanded_w = selected_width + @as(u32, @intFromFloat(@as(f32, @floatFromInt(width - selected_width)) * grow_t));
+                const expanded_h = selected_height + @as(u32, @intFromFloat(@as(f32, @floatFromInt(height - selected_height)) * grow_t));
+                blitScaled(pixels, width, height, preview, preview_width, preview_height, @intCast((width - expanded_w) / 2), @intCast((height - expanded_h) / 2), expanded_w, expanded_h);
+            }
         }
     }
 

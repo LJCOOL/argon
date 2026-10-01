@@ -177,6 +177,38 @@ test "Save States navigation moves the selected screenshot through the center" {
     try std.testing.expectEqual(@as(u32, 0xff456789), pixels[center_index]);
 }
 
+test "Save States opening shrinks the pending preview throughout the transition" {
+    var menu = try testMenu();
+    defer menu.deinit(std.testing.allocator);
+
+    const width: u32 = @intCast(device.config.screen_width);
+    const height: u32 = @intCast(device.config.screen_height);
+    const pixels = try std.testing.allocator.alloc(u32, @as(usize, width) * height);
+    defer std.testing.allocator.free(pixels);
+    const preview = try std.testing.allocator.alloc(u32, @as(usize, preview_width) * preview_height);
+    const preview_color: u32 = 0xff456789;
+    @memset(preview, preview_color);
+    menu.preview_cards[1].pixels = preview;
+    menu.selected = 1;
+    menu.transition = .pending_entry;
+    menu.transition_started_ns = 10_000;
+    const theme = Menu.Theme{ .background = 0xff102030, .foreground = 0xffffffff, .accent = 0xff00ff00 };
+
+    var shown_widths: [3]u32 = undefined;
+    for ([_]u64{ 0, transition_duration_ns / 2, transition_duration_ns }, 0..) |elapsed, index| {
+        menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns + elapsed), theme, .nintendo);
+        var left = width / 2;
+        while (left > 0 and pixels[physicalIndex(width, height, left - 1, height / 2)] == preview_color) left -= 1;
+        var right = width / 2;
+        while (right < width and pixels[physicalIndex(width, height, right, height / 2)] == preview_color) right += 1;
+        shown_widths[index] = right - left;
+    }
+    try std.testing.expectEqual(width, shown_widths[0]);
+    try std.testing.expect(shown_widths[1] < shown_widths[0]);
+    try std.testing.expect(shown_widths[1] > shown_widths[2]);
+    try std.testing.expectEqual(width * 55 / 100, shown_widths[2]);
+}
+
 test "Save States menu renders over a solid theme background" {
     var menu = try testMenu();
     defer menu.deinit(std.testing.allocator);
@@ -324,6 +356,44 @@ test "Save States footer honors the configured PlayStation glyph layout" {
         if (footer_differs) break;
     }
     try std.testing.expect(footer_differs);
+}
+
+test "Save States close grows the paused game even after saving and selecting history" {
+    var menu = try testMenu();
+    defer menu.deinit(std.testing.allocator);
+    const width: u32 = @intCast(device.config.screen_width);
+    const height: u32 = @intCast(device.config.screen_height);
+    const pixels = try std.testing.allocator.alloc(u32, @as(usize, width) * height);
+    defer std.testing.allocator.free(pixels);
+    const frame_pixels = try std.testing.allocator.alloc(u32, @as(usize, preview_width) * preview_height);
+    defer std.testing.allocator.free(frame_pixels);
+    const paused_color: u32 = 0xff456789;
+    @memset(frame_pixels, paused_color);
+    menu.pending_frame = .{ .width = preview_width, .height = preview_height, .format = .xrgb8888, .pixels = std.mem.sliceAsBytes(frame_pixels) };
+    menu.pending_index = null;
+    menu.entries[1] = .{ .saved = 11 };
+    menu.selected = 4;
+    const history_preview = try std.testing.allocator.alloc(u32, frame_pixels.len);
+    @memset(history_preview, 0xff789abc);
+    menu.preview_cards[4].pixels = history_preview;
+    var fns: savestate.CoreFns = undefined;
+    try std.testing.expectEqual(Action.close, menu.handle(.close, &fns, std.testing.allocator));
+    const theme = Menu.Theme{ .background = 0xff102030, .foreground = 0xffffffff, .accent = 0xff00ff00 };
+    var shown_widths: [3]u32 = undefined;
+    for ([_]u64{ 0, transition_duration_ns / 2, transition_duration_ns }, 0..) |elapsed, index| {
+        menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns + elapsed), theme, .nintendo);
+        try std.testing.expectEqual(paused_color, pixels[physicalIndex(width, height, width / 2, height / 2)]);
+        var left = width / 2;
+        while (left > 0 and pixels[physicalIndex(width, height, left - 1, height / 2)] == paused_color) left -= 1;
+        var right = width / 2;
+        while (right < width and pixels[physicalIndex(width, height, right, height / 2)] == paused_color) right += 1;
+        shown_widths[index] = right - left;
+    }
+    try std.testing.expectEqual(width * 55 / 100, shown_widths[0]);
+    try std.testing.expect(shown_widths[1] > shown_widths[0]);
+    try std.testing.expect(shown_widths[1] < shown_widths[2]);
+    try std.testing.expectEqual(width, shown_widths[2]);
+    for (pixels) |pixel| try std.testing.expectEqual(paused_color, pixel);
 }
 
 test "Save States menu close action completes its runner animation" {
