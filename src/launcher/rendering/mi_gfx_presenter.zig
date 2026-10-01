@@ -1070,176 +1070,40 @@ pub const Presenter = struct {
     }
 };
 
-test "presenter acquires both slots and returns them to free state" {
-    var state = PresenterState.init();
-    try std.testing.expectEqual(@as(?u1, 0), state.acquireSlot());
-    try std.testing.expectEqual(@as(?u1, 1), state.acquireSlot());
-    try std.testing.expectEqual(@as(?u1, null), state.acquireSlot());
-    state.cancelSlot(0);
-    try std.testing.expectEqual(@as(?u1, 0), state.acquireSlot());
-}
+const ModuleTestOwner = @This();
 
-test "presenter chooses the opposite page for an idle submission" {
-    var state = PresenterState.init();
-    try std.testing.expectEqual(@as(u1, 1), state.nextDestinationPage());
-    state.in_flight_page = 1;
-    try std.testing.expectEqual(@as(u1, 0), state.nextDestinationPage());
-}
-
-test "failed completion disables hardware without changing displayed page" {
-    var state = PresenterState.init();
-    state.in_flight_page = 1;
-    state.failJob(1);
-    try std.testing.expect(!state.hardware_enabled);
-    try std.testing.expectEqual(@as(u1, 0), state.displayed_page);
-    try std.testing.expectEqual(@as(?u1, null), state.in_flight_page);
-}
-
-test "pending replacement reserves the old slot and increments coalesced count" {
-    var state = PresenterState.init();
-    state.slots[0] = .in_flight;
-    state.in_flight_page = 1;
-    state.slots[1] = .pending;
-    state.pending_page = 0;
-    state.pending_slot = 1;
-
-    state.completeJob(0, 1);
-    try std.testing.expectEqual(@as(?u1, 0), state.acquireSlot());
-    try std.testing.expectEqual(@as(?u1, 1), state.replacePending(0, 0));
-    try std.testing.expectEqual(@as(u32, 1), state.coalesced);
-    try std.testing.expectEqual(SlotState.awaiting_discard, state.slots[1]);
-    try std.testing.expectEqual(SlotState.pending, state.slots[0]);
-    try std.testing.expectEqual(@as(?u1, 0), state.pending_page);
-}
-
-test "pending replacement keeps the old slot reserved until worker acknowledgement" {
-    var state = PresenterState.init();
-    state.slots[0] = .in_flight;
-    state.in_flight_page = 1;
-    state.slots[1] = .pending;
-    state.pending_page = 0;
-    state.pending_slot = 1;
-
-    state.completeJob(0, 1);
-    const replacement_slot = state.acquireSlot() orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(@as(u1, 0), replacement_slot);
-    try std.testing.expectEqual(@as(?u1, 1), state.replacePending(replacement_slot, 0));
-    try std.testing.expectEqual(SlotState.awaiting_discard, state.slots[1]);
-    try std.testing.expectEqual(@as(?u1, null), state.acquireSlot());
-
-    state.releaseDiscarded(1);
-    try std.testing.expectEqual(@as(?u1, 1), state.acquireSlot());
-}
-
-test "successful completion publishes the displayed page after the worker pan" {
-    var state = PresenterState.init();
-    state.slots[1] = .in_flight;
-    state.in_flight_page = 1;
-
-    state.completeJob(1, 1);
-
-    try std.testing.expectEqual(@as(u1, 1), state.displayed_page);
-    try std.testing.expectEqual(@as(?u1, null), state.in_flight_page);
-    try std.testing.expectEqual(SlotState.free, state.slots[1]);
-}
-
-const LifecycleAction = enum { enabled, start, @"resume" };
-
-const LifecycleTestContext = struct {
-    presenter: *Presenter,
-    action: LifecycleAction,
-    started: *std.atomic.Value(bool),
-    done: *std.atomic.Value(bool),
-};
-
-fn callLifecycleForTest(context: *LifecycleTestContext) void {
-    context.started.store(true, .release);
-    switch (context.action) {
-        .enabled => _ = context.presenter.enabled(),
-        .start => context.presenter.start(),
-        .@"resume" => context.presenter.@"resume"(),
-    }
-    context.done.store(true, .release);
-}
-
-fn expectLifecycleCallWaits(
-    presenter: *Presenter,
-    action: LifecycleAction,
-) !void {
-    presenter.lifecycle_mutex.lockUncancelable(std.testing.io);
-    var started = std.atomic.Value(bool).init(false);
-    var done = std.atomic.Value(bool).init(false);
-    var context = LifecycleTestContext{
-        .presenter = presenter,
-        .action = action,
-        .started = &started,
-        .done = &done,
-    };
-    const thread = try std.Thread.spawn(.{}, callLifecycleForTest, .{&context});
-    while (!started.load(.acquire)) std.Thread.yield() catch {};
-    std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
-    const blocked = !done.load(.acquire);
-    presenter.lifecycle_mutex.unlock(std.testing.io);
-    thread.join();
-    try std.testing.expect(blocked);
-}
-
-test "presenter lifecycle and status access wait for lifecycle synchronization" {
-    var var_info: fb_mod.FbVarScreenInfo = std.mem.zeroes(fb_mod.FbVarScreenInfo);
-    var db_page: u1 = 0;
-    var presenter = Presenter.init(std.testing.allocator, std.testing.io, -1, false, &var_info, &db_page);
-    presenter.started = true;
-    try expectLifecycleCallWaits(&presenter, .enabled);
-    try expectLifecycleCallWaits(&presenter, .start);
-    presenter.state.runtime_failed = true;
-    try expectLifecycleCallWaits(&presenter, .@"resume");
-}
-
-test "destination validation rejects unaligned and overflowing physical pages" {
-    try std.testing.expect(!validDestination(0x1_0001, 0, 560, 3008, 3_368_960, 3_368_960));
-    try std.testing.expect(!validDestination(std.math.maxInt(u64) - 8, 1, 560, 3008, 3_368_960, 3_368_960));
-    try std.testing.expect(!validDestination(0x1_0000, 1, 560, 3008, 3_000_000, 3_368_960));
-    try std.testing.expect(validDestination(0x1_0000, 1, 560, 3008, 3_368_960, 3_368_960));
-}
-
-test "presenter geometry supports Brick and rejects invalid physical sizes" {
-    const brick = presentationGeometry(1024, 768, 4).?;
-    try std.testing.expectEqual(@as(u32, 4096), brick.stride_bytes);
-    try std.testing.expectEqual(@as(u32, 3_145_728), brick.pixel_bytes);
-    try std.testing.expectEqual(@as(u32, 3_145_728), brick.allocation_bytes);
-    try std.testing.expect(presentationGeometry(0, 768, 4) == null);
-    try std.testing.expect(presentationGeometry(1024, 0, 4) == null);
-    try std.testing.expect(presentationGeometry(1024, 768, 0) == null);
-    try std.testing.expect(presentationGeometry(std.math.maxInt(u32), 768, 4) == null);
-}
-
-test "Brick destination validates the second physical framebuffer page" {
-    const brick = presentationGeometry(1024, 768, 4).?;
-    try std.testing.expect(validDestinationForGeometry(0x10000, 1, 768, 4096, 6_291_456, 6_291_456, 768, brick));
-    try std.testing.expect(!validDestinationForGeometry(0x10000, 1, 768, 4096, 6_000_000, 6_291_456, 768, brick));
-    try std.testing.expect(!validDestinationForGeometry(0x10000, 1, 768, 3008, 6_291_456, 6_291_456, 768, brick));
-}
-
-test "framebuffer yoffset rebase selects the actual displayed page" {
-    var info = std.mem.zeroes(fb_mod.FbVarScreenInfo);
-    info.yres = SCREEN_HEIGHT;
-    info.yoffset = SCREEN_HEIGHT;
-    try std.testing.expectEqual(@as(?u1, 1), pageFromVarInfo(info));
-}
-
-test "framebuffer rebase ioctl failure is reported as setup failure" {
-    var info = std.mem.zeroes(fb_mod.FbVarScreenInfo);
-    info.yres = SCREEN_HEIGHT;
-    info.yoffset = SCREEN_HEIGHT;
-
-    try std.testing.expectEqual(@as(?u1, null), pageFromRebaseResult(-1, info));
-    info.yoffset = 1;
-    try std.testing.expectEqual(@as(?u1, null), pageFromRebaseResult(0, info));
-}
-
-test "presenter rebases framebuffer page before setup" {
-    const source = @embedFile("mi_gfx_presenter.zig");
-    const rebase = std.mem.indexOf(u8, source, "if (!self.rebaseDisplayedPage())") orelse return error.TestUnexpectedResult;
-    const setup = std.mem.indexOfPos(u8, source, rebase, "if (!self.setupGeometry())") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(rebase < setup);
-}
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const SCREEN_HEIGHT = ModuleTestOwner.SCREEN_HEIGHT;
+    /// Provides the original declaration for regression tests.
+    pub const SlotState = ModuleTestOwner.SlotState;
+    /// Provides the original declaration for regression tests.
+    pub const fb_mod = ModuleTestOwner.fb_mod;
+    /// Provides the original declaration for regression tests.
+    pub const pageFromRebaseResult = ModuleTestOwner.pageFromRebaseResult;
+    /// Provides the original declaration for regression tests.
+    pub const pageFromVarInfo = ModuleTestOwner.pageFromVarInfo;
+    /// Provides the original declaration for regression tests.
+    pub const presentationGeometry = ModuleTestOwner.presentationGeometry;
+    /// Provides the original declaration for regression tests.
+    pub const validDestination = ModuleTestOwner.validDestination;
+    /// Provides the original declaration for regression tests.
+    pub const validDestinationForGeometry = ModuleTestOwner.validDestinationForGeometry;
+    /// Provides the original private operation for regression tests.
+    pub const initPresenterState = ModuleTestOwner.PresenterState.init;
+    /// Provides the original private operation for regression tests.
+    pub const acquireSlot = ModuleTestOwner.PresenterState.acquireSlot;
+    /// Provides the original private operation for regression tests.
+    pub const cancelSlot = ModuleTestOwner.PresenterState.cancelSlot;
+    /// Provides the original private operation for regression tests.
+    pub const nextDestinationPage = ModuleTestOwner.PresenterState.nextDestinationPage;
+    /// Provides the original private operation for regression tests.
+    pub const failJob = ModuleTestOwner.PresenterState.failJob;
+    /// Provides the original private operation for regression tests.
+    pub const completeJob = ModuleTestOwner.PresenterState.completeJob;
+    /// Provides the original private operation for regression tests.
+    pub const replacePending = ModuleTestOwner.PresenterState.replacePending;
+    /// Provides the original private operation for regression tests.
+    pub const releaseDiscarded = ModuleTestOwner.PresenterState.releaseDiscarded;
+} else struct {};

@@ -21,16 +21,6 @@ fn headerBandHeight(layout: Layout) u32 {
     return layout.px(25);
 }
 
-test "chrome bands and battery anchor preserve Flip and fit Brick" {
-    const flip = Layout.init(752, 560, null, 2);
-    const brick = Layout.init(1024, 768, null, 3);
-    try std.testing.expectEqual(@as(u32, 50), headerBandHeight(flip));
-    try std.testing.expectEqual(@as(u32, 504), flip.origin_y + flip.px(flip.viewport_height - Layout.footer_height));
-    try std.testing.expectEqual(@as(u32, 75), headerBandHeight(brick));
-    try std.testing.expectEqual(@as(u32, 684), brick.origin_y + brick.px(brick.viewport_height - Layout.footer_height));
-    try std.testing.expectEqual(@as(u32, 1023), brick.origin_x + brick.px(brick.viewport_width));
-}
-
 /// Tints header bands around active strips.
 pub fn drawTints(ctx: *Ctx, sfc: *z2d.Surface, layout: Layout) void {
     if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {
@@ -82,22 +72,6 @@ fn tintOverlayRect(pixels: []u32, layout: Layout, top: u32, bottom: u32, tint: z
         const row = y * @as(usize, layout.screen_width);
         tintOverlayRange(pixels, row + x_start, row + x_end, tint);
     }
-}
-
-test "chrome tint stays within a centered nondivisible viewport" {
-    const layout = Layout.init(1025, 769, null, 3);
-    const pixels = try std.testing.allocator.alloc(u32, @as(usize, layout.screen_width) * layout.screen_height);
-    defer std.testing.allocator.free(pixels);
-    @memset(pixels, 0);
-    const tint = z2d.pixel.ARGB{ .b = 10, .g = 20, .r = 30, .a = blur.TINT_OPACITY };
-    tintOverlayRect(pixels, layout, layout.origin_y, layout.origin_y + headerBandHeight(layout), tint);
-    tintOverlayRect(pixels, layout, layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height), layout.origin_y + layout.px(layout.viewport_height), tint);
-    for (0..layout.screen_height) |y| {
-        try std.testing.expectEqual(@as(u32, 0), pixels[y * layout.screen_width]);
-        try std.testing.expectEqual(@as(u32, 0), pixels[y * layout.screen_width + layout.screen_width - 1]);
-    }
-    for (0..layout.screen_width) |x| try std.testing.expectEqual(@as(u32, 0), pixels[(layout.screen_height - 1) * layout.screen_width + x]);
-    try std.testing.expect(pixels[layout.origin_x] != 0);
 }
 
 fn tintOverlayRange(pixels: []u32, start: usize, end: usize, tint: z2d.pixel.ARGB) void {
@@ -295,3 +269,19 @@ pub fn compositeOsdStrip(sfc: *z2d.Surface, strip: OsdStripFrame) void {
 pub fn drawOsd(ctx: *Ctx, sfc: *z2d.Surface, layout: Layout) void {
     if (prepareOsdStrip(ctx, layout)) |strip| compositeOsdStrip(sfc, strip);
 }
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const Layout = ModuleTestOwner.Layout;
+    /// Provides the original declaration for regression tests.
+    pub const blur = ModuleTestOwner.blur;
+    /// Provides the original declaration for regression tests.
+    pub const headerBandHeight = ModuleTestOwner.headerBandHeight;
+    /// Provides the original declaration for regression tests.
+    pub const tintOverlayRect = ModuleTestOwner.tintOverlayRect;
+    /// Provides the original declaration for regression tests.
+    pub const z2d = ModuleTestOwner.z2d;
+} else struct {};

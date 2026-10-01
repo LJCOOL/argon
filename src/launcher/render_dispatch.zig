@@ -1,6 +1,5 @@
 //! Re-exports frame state and screen renderers.
 
-const std = @import("std");
 const render_frame = @import("render_frame");
 const UiLayout = render_frame.Layout;
 const render_theme_browser = @import("screens/theme_browser/render.zig");
@@ -29,46 +28,6 @@ pub const FONT_ASCENT_OFFSET = render_frame.FONT_ASCENT_OFFSET;
 pub const BAR_MARGIN_X = render_frame.BAR_MARGIN_X;
 /// Progress-bar corner radius in pixels.
 pub const BAR_RADIUS = render_frame.BAR_RADIUS;
-
-test "ROM transition layout follows the active browse view" {
-    var ctx = Ctx.init(.{
-        .allocator = std.testing.allocator,
-        .io = std.testing.io,
-        .in_fd_int = 0,
-        .systems = &.{},
-        .max_visible = 5,
-        .theme = .{},
-        .current_theme_name = null,
-        .saved_theme = .{},
-        .view_mode = .list,
-        .osd_last_read = 0,
-        .brt_osd_last_read = 0,
-        .screen = .{ .rom_browse = .{
-            .consoles = &.{},
-            .console_selected = 0,
-            .console_scroll = 0,
-            .roms = &.{},
-            .selected = 0,
-            .scroll = 0,
-            .is_recents = false,
-            .root_roms = null,
-            .root_selected = 0,
-            .root_scroll = 0,
-        } },
-    });
-    defer ctx.deinit();
-
-    ctx.view_mode = .list;
-    try std.testing.expectEqual(
-        launcher_transition.Layout{ .list_width = 752.0 },
-        transitionLayout(&ctx, UiLayout.init(752, 560, null, 2)),
-    );
-    ctx.view_mode = .horizontal_coverflow;
-    try std.testing.expectEqual(
-        launcher_transition.Layout{ .list_width = 0.0, .coverflow_height = 560.0 },
-        transitionLayout(&ctx, UiLayout.init(752, 560, null, 2)),
-    );
-}
 
 /// Maps the active screen to list width and coverflow travel distance.
 pub fn transitionLayout(ctx: *const Ctx, layout: UiLayout) launcher_transition.Layout {
@@ -130,3 +89,15 @@ pub const renderRomBrowse = render_rom_browse.render;
 pub const buildRomBrowseArtPlan = render_rom_browse.buildArtPlan;
 /// Renders the ROM-browser breadcrumb into the shared frame.
 pub const renderRomBrowseBreadcrumb = render_rom_browse.renderRomBrowseBreadcrumb;
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const Ctx = ModuleTestOwner.Ctx;
+    /// Provides the original declaration for regression tests.
+    pub const UiLayout = ModuleTestOwner.UiLayout;
+    /// Provides the original declaration for regression tests.
+    pub const launcher_transition = ModuleTestOwner.launcher_transition;
+} else struct {};

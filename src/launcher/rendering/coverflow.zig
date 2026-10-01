@@ -5,142 +5,9 @@ const z2d = @import("z2d");
 const art_mod = @import("art");
 const art_frame_plan = @import("art_frame_plan");
 const atlas = @import("atlas");
-const TestLayout = struct {
-    screen_width: u32,
-    screen_height: u32,
-    scale: u8,
-    viewport_width: u32,
-    viewport_height: u32,
-    origin_x: u32,
-    origin_y: u32,
-
-    fn init(width: u32, height: u32, scale: u8) @This() {
-        const vw = width / scale;
-        const vh = height / scale;
-        return .{ .screen_width = width, .screen_height = height, .scale = scale, .viewport_width = vw, .viewport_height = vh, .origin_x = (width - vw * scale) / 2, .origin_y = (height - vh * scale) / 2 };
-    }
-
-    fn px(self: @This(), units: u32) u32 {
-        return units * self.scale;
-    }
-};
-
-test "Brick coverflow cards fit centered native viewport and preserve Flip bounds" {
-    const flip = horizontalPlacementForLayout(TestLayout.init(752, 560, 2), 0, 0);
-    try std.testing.expectEqual(@as(f32, 256), flip.bounds.min_x);
-    try std.testing.expectEqual(@as(f32, 82), flip.bounds.min_y);
-    try std.testing.expectEqual(@as(f32, 496), flip.bounds.max_x);
-    const brick = TestLayout.init(1024, 768, 3);
-    for ([_]f32{ -1, 0, 1 }) |relative| {
-        const card = horizontalPlacementForLayout(brick, relative, 0);
-        try std.testing.expect(card.bounds.min_x >= @as(f32, @floatFromInt(brick.origin_x)));
-        try std.testing.expect(card.bounds.max_x <= @as(f32, @floatFromInt(brick.origin_x + brick.px(brick.viewport_width))));
-        try std.testing.expect(card.bounds.min_y >= @as(f32, @floatFromInt(brick.origin_y)));
-        try std.testing.expect(card.bounds.max_y <= @as(f32, @floatFromInt(brick.origin_y + brick.px(brick.viewport_height))));
-    }
-    const selected = horizontalPlacementForLayout(brick, 0, 0);
-    try std.testing.expectEqual(@as(f32, 360), selected.width);
-    try std.testing.expectEqual(@as(f32, 540), selected.height);
-}
-
-test "five coverflow cards stack inside the viewport throughout a selection change" {
-    for ([_]TestLayout{ TestLayout.init(752, 560, 2), TestLayout.init(1025, 769, 3) }) |layout| {
-        const left = @as(f32, @floatFromInt(layout.origin_x));
-        const right = left + @as(f32, @floatFromInt(layout.px(layout.viewport_width)));
-        for ([_]f32{ 0, 0.25, 0.5, 0.75, 1 }) |progress| {
-            for ([_]f32{ -2, -1, 0, 1, 2 }) |card| {
-                const placement = horizontalPlacementForLayout(layout, card - progress, 0);
-                try std.testing.expect(placement.bounds.min_x >= left);
-                try std.testing.expect(placement.bounds.max_x <= right);
-            }
-        }
-        const inner = horizontalPlacementForLayout(layout, 1, 0);
-        const outer = horizontalPlacementForLayout(layout, 2, 0);
-        try std.testing.expect(outer.bounds.min_x < inner.bounds.max_x);
-        try std.testing.expect(outer.bounds.min_x > inner.bounds.min_x);
-    }
-}
-
-test "coverflow screen transition still moves the stacked cards" {
-    const layout = TestLayout.init(752, 560, 2);
-    const stationary = horizontalPlacementForLayout(layout, 2, 0);
-    const moving = horizontalPlacementForLayout(layout, 2, 100);
-    try std.testing.expectApproxEqAbs(stationary.bounds.min_x + 100, moving.bounds.min_x, 0.001);
-}
-
-test "stacked cards keep the hardware plan inside centered viewport remainder" {
-    const flip = TestLayout.init(752, 560, 2);
-    const offset = TestLayout.init(1025, 769, 3);
-    try std.testing.expect(!requiresViewportCrop(flip, horizontalPlacementForLayout(flip, -2, 0)));
-    try std.testing.expect(!requiresViewportCrop(offset, horizontalPlacementForLayout(offset, -2, 0)));
-    try std.testing.expect(!requiresViewportCrop(offset, horizontalPlacementForLayout(offset, 0, 0)));
-    const roms = [_]struct { file_path: []const u8 }{
-        .{ .file_path = "a" }, .{ .file_path = "b" }, .{ .file_path = "c" }, .{ .file_path = "d" }, .{ .file_path = "e" },
-    };
-    var cache = art_mod.ArtCache.init(std.testing.allocator);
-    defer cache.deinit();
-    var plan: art_frame_plan.Plan = .{};
-    try std.testing.expect(buildHorizontalCardPlan(&roms, flip, 2, 2, &cache, 0, 0, &plan));
-    try std.testing.expect(buildHorizontalCardPlan(&roms, offset, 2, 2, &cache, 0, 0, &plan));
-    plan.release();
-}
-
-test "Brick software card pixels match hardware plan rectangle" {
-    const allocator = std.testing.allocator;
-    const layout = TestLayout.init(1024, 768, 3);
-    const placement = horizontalPlacementForLayoutWithTransition(layout, 0, 0, 0);
-    const planned = horizontalLogicalRect(placement);
-    const source = try allocator.alloc(u8, art_mod.CARD_SEL_W * art_mod.CARD_SEL_H * 4);
-    defer allocator.free(source);
-    @memset(source, 0xff);
-    var surface = try z2d.Surface.init(.image_surface_argb, allocator, @intCast(layout.screen_width), @intCast(layout.screen_height));
-    defer surface.deinit(allocator);
-    @memset(surface.image_surface_argb.buf, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-    const old_target = atlas.pixelTarget();
-    defer atlas.setPixelTarget(old_target);
-    atlas.setPixelTarget(.hardware);
-    drawScaledImageForLayout(&surface, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, placement, layout);
-    var count: usize = 0;
-    for (surface.image_surface_argb.buf) |pixel| {
-        if (pixel.a != 0) count += 1;
-    }
-    try std.testing.expectEqual(@as(i32, 331), planned.x);
-    try std.testing.expectEqual(@as(i32, 123), planned.y);
-    try std.testing.expectEqual(@as(u32, 360), planned.width);
-    try std.testing.expectEqual(@as(u32, 540), planned.height);
-    try std.testing.expectEqual(@as(usize, planned.width * planned.height), count);
-
-    const offset_layout = TestLayout.init(1025, 769, 3);
-    var offset_surface = try z2d.Surface.init(.image_surface_argb, allocator, 1025, 769);
-    defer offset_surface.deinit(allocator);
-    @memset(offset_surface.image_surface_argb.buf, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-    const outer = horizontalPlacementForLayout(offset_layout, -2, 0);
-    drawScaledImageForLayout(&offset_surface, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, outer, offset_layout);
-    for (0..offset_layout.screen_height) |y| {
-        try std.testing.expectEqual(@as(u8, 0), offset_surface.image_surface_argb.buf[y * offset_layout.screen_width + offset_layout.screen_width - 1].a);
-    }
-}
 
 const SCREEN_W: u32 = 752;
 const SCREEN_H: u32 = 560;
-
-fn testArtSource(
-    allocator: std.mem.Allocator,
-    pixels: []u8,
-    width: u32,
-    height: u32,
-) !*art_mod.ArtSource {
-    const source = try allocator.create(art_mod.ArtSource);
-    source.* = .{
-        .allocator = allocator,
-        .pixels = pixels,
-        .byte_len = pixels.len,
-        .width = width,
-        .height = height,
-        .stride_bytes = width * 4,
-    };
-    return source;
-}
 
 const H_SEL_X: f32 = 256.0;
 const H_SEL_Y: f32 = 82.0;
@@ -490,305 +357,6 @@ fn drawScaledCard(
     drawScaledImage(dst_sfc, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, placement);
 }
 
-fn logicalCardPixel(
-    destination: []const z2d.pixel.ARGB,
-    target: atlas.PixelTarget,
-    logical_x: i32,
-    logical_y: i32,
-) z2d.pixel.ARGB {
-    const physical = atlas.sourcePixelPosition(target, SCREEN_W, SCREEN_H, logical_x, logical_y);
-    return destination[@as(usize, @intCast(physical.y)) * SCREEN_W + @as(usize, @intCast(physical.x))];
-}
-
-test "horizontal center placement is centered and full size" {
-    const placement = horizontalPlacement(0.0, 0.0);
-    try std.testing.expectEqual(@as(f32, 256.0), placement.quad[0].x);
-    try std.testing.expectEqual(@as(f32, 82.0), placement.quad[0].y);
-    try std.testing.expectEqual(@as(f32, 240.0), placement.width);
-    try std.testing.expectEqual(@as(f32, 360.0), placement.height);
-}
-
-test "horizontal side placements are mirrored and clipped to the screen" {
-    const left = horizontalPlacement(-1.0, 0.0);
-    const right = horizontalPlacement(1.0, 0.0);
-    try std.testing.expectApproxEqAbs(left.quad[0].x, 752.0 - right.quad[1].x, 0.01);
-    try std.testing.expect(left.bounds.min_x >= 0.0);
-    try std.testing.expect(right.bounds.max_x <= 752.0);
-}
-
-test "horizontal placement interpolates at half-step" {
-    const half = horizontalPlacement(0.5, 0.0);
-    try std.testing.expect(half.scale < 1.0);
-    try std.testing.expect(half.scale > H_SIDE_SCALE);
-    try std.testing.expect(half.quad[0].x > H_SEL_X);
-}
-
-test "horizontal side placement stays axis-aligned while scaled" {
-    const placement = horizontalPlacement(1.0, 0.0);
-
-    try std.testing.expectApproxEqAbs(placement.quad[0].x, placement.quad[3].x, 0.01);
-    try std.testing.expectApproxEqAbs(placement.quad[1].x, placement.quad[2].x, 0.01);
-    try std.testing.expectApproxEqAbs(placement.quad[0].y, placement.quad[1].y, 0.01);
-    try std.testing.expectApproxEqAbs(placement.quad[2].y, placement.quad[3].y, 0.01);
-}
-
-test "horizontal placements leave a gap between adjacent cards" {
-    const center = horizontalPlacement(0.0, 0.0);
-    const near_right = horizontalPlacement(1.0, 0.0);
-    const outer_right = horizontalPlacement(2.0, 0.0);
-    try std.testing.expectApproxEqAbs(16.0, near_right.quad[0].x - center.quad[1].x, 0.01);
-    try std.testing.expectApproxEqAbs(16.0, outer_right.quad[0].x - near_right.quad[1].x, 0.01);
-
-    const near_left = horizontalPlacement(-1.0, 0.0);
-    const outer_left = horizontalPlacement(-2.0, 0.0);
-    try std.testing.expectApproxEqAbs(16.0, center.quad[0].x - near_left.quad[1].x, 0.01);
-    try std.testing.expectApproxEqAbs(16.0, near_left.quad[0].x - outer_left.quad[1].x, 0.01);
-}
-
-test "horizontal outer placements retain side-card scale" {
-    const near_right = horizontalPlacement(1.0, 0.0);
-    const outer_right = horizontalPlacement(2.0, 0.0);
-    try std.testing.expectApproxEqAbs(near_right.width, outer_right.width, 0.01);
-    try std.testing.expectApproxEqAbs(near_right.height, outer_right.height, 0.01);
-
-    const near_left = horizontalPlacement(-1.0, 0.0);
-    const outer_left = horizontalPlacement(-2.0, 0.0);
-    try std.testing.expectApproxEqAbs(near_left.width, outer_left.width, 0.01);
-    try std.testing.expectApproxEqAbs(near_left.height, outer_left.height, 0.01);
-}
-
-test "horizontal coverflow draws the second flanking card" {
-    const Rom = struct {
-        display_name: []const u8,
-        file_path: []const u8,
-    };
-    const allocator = std.testing.allocator;
-    const roms = [_]Rom{
-        .{ .display_name = "First", .file_path = "/roms/first.gb" },
-        .{ .display_name = "Second", .file_path = "/roms/second.gb" },
-        .{ .display_name = "Selected", .file_path = "/roms/selected.gb" },
-        .{ .display_name = "Fourth", .file_path = "/roms/fourth.gb" },
-        .{ .display_name = "Fifth", .file_path = "/roms/fifth.gb" },
-    };
-    var cache = art_mod.ArtCache.init(allocator);
-    defer cache.deinit();
-
-    const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
-    const colors = [_]z2d.pixel.ARGB{
-        .{ .b = 0x11, .g = 0x22, .r = 0xe1, .a = 0xff },
-        .{ .b = 0x33, .g = 0x44, .r = 0xe2, .a = 0xff },
-        .{ .b = 0x55, .g = 0x66, .r = 0xe3, .a = 0xff },
-        .{ .b = 0x77, .g = 0x88, .r = 0xe4, .a = 0xff },
-        .{ .b = 0x99, .g = 0xaa, .r = 0xe5, .a = 0xff },
-    };
-    for (roms, colors, 0..) |rom, color, index| {
-        const source = try allocator.alloc(u8, source_len);
-        @memset(std.mem.bytesAsSlice(z2d.pixel.ARGB, source), color);
-        cache.entries[index] = .{
-            .rom_index = index,
-            .source = try testArtSource(allocator, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H),
-            .width = art_mod.CARD_SEL_W,
-            .height = art_mod.CARD_SEL_H,
-            .loaded = true,
-            .path = std.mem.zeroes([512:0]u8),
-            .path_valid = true,
-        };
-        @memcpy(cache.entries[index].path[0..rom.file_path.len], rom.file_path);
-    }
-
-    var surface = try z2d.Surface.init(.image_surface_argb, allocator, SCREEN_W, SCREEN_H);
-    defer surface.deinit(allocator);
-    @memset(surface.image_surface_argb.buf, .{ .b = 0x10, .g = 0x10, .r = 0x10, .a = 0xff });
-    const previous_target = atlas.pixelTarget();
-    defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.software);
-
-    renderHorizontalCoverflow(
-        &surface,
-        TestLayout.init(752, 560, 2),
-        roms,
-        2.0,
-        2,
-        &cache,
-        0.0,
-        0.0,
-    );
-
-    const background = z2d.pixel.ARGB{ .b = 0x10, .g = 0x10, .r = 0x10, .a = 0xff };
-    const samples = [_]struct { x: i32, expected: z2d.pixel.ARGB }{
-        .{ .x = 20, .expected = colors[0] },
-        .{ .x = 45, .expected = colors[0] },
-        .{ .x = 100, .expected = colors[1] },
-        .{ .x = 248, .expected = background },
-        .{ .x = 300, .expected = colors[2] },
-        .{ .x = 504, .expected = background },
-        .{ .x = 600, .expected = colors[3] },
-        .{ .x = 707, .expected = colors[4] },
-        .{ .x = 740, .expected = colors[4] },
-    };
-    for (samples) |sample| {
-        try std.testing.expectEqual(sample.expected, logicalCardPixel(surface.image_surface_argb.buf, .software, sample.x, 200));
-    }
-}
-
-test "horizontal draw order puts distant cards behind near cards" {
-    const order = horizontalDrawOrder(.{ -2.0, -1.0, 0.0, 1.0, 2.0 });
-    try std.testing.expectEqual(@as(usize, 0), order[0]);
-    try std.testing.expectEqual(@as(usize, 4), order[1]);
-    try std.testing.expectEqual(@as(usize, 1), order[2]);
-    try std.testing.expectEqual(@as(usize, 3), order[3]);
-    try std.testing.expectEqual(@as(usize, 2), order[4]);
-}
-
-test "scaled card samples source pixels through logical coordinates" {
-    const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
-    const source = try std.testing.allocator.alloc(u8, source_len);
-    defer std.testing.allocator.free(source);
-    @memset(source, 0);
-
-    const source_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, source);
-    source_pixels[(@as(usize, art_mod.CARD_SEL_H) / 2 - 1) * art_mod.CARD_SEL_W + art_mod.CARD_SEL_W / 2 - 1] = .{ .b = 0, .g = 0, .r = 0xff, .a = 0xff };
-
-    const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
-    defer std.testing.allocator.free(destination);
-    @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-    var surface: z2d.Surface = .{ .image_surface_argb = .{
-        .buf = destination,
-        .width = SCREEN_W,
-        .height = SCREEN_H,
-    } };
-
-    const previous_target = atlas.pixelTarget();
-    defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.software);
-    drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
-
-    const physical = atlas.sourcePixelPosition(.software, SCREEN_W, SCREEN_H, 376, 262);
-    const pixel = destination[@as(usize, @intCast(physical.y)) * SCREEN_W + @as(usize, @intCast(physical.x))];
-    try std.testing.expectEqual(@as(u8, 0xff), pixel.r);
-}
-
-test "scaled card reverses software-rotated source for hardware targets" {
-    const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
-    const source = try std.testing.allocator.alloc(u8, source_len);
-    defer std.testing.allocator.free(source);
-    @memset(source, 0);
-    const source_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, source);
-    source_pixels[0] = .{ .b = 0, .g = 0, .r = 0xff, .a = 0xff };
-    source_pixels[source_pixels.len - 1] = .{ .b = 0xff, .g = 0, .r = 0, .a = 0xff };
-
-    const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
-    defer std.testing.allocator.free(destination);
-    @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-    var surface: z2d.Surface = .{ .image_surface_argb = .{
-        .buf = destination,
-        .width = SCREEN_W,
-        .height = SCREEN_H,
-    } };
-
-    const previous_target = atlas.pixelTarget();
-    defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.hardware);
-    drawScaledCard(&surface, source[0 .. source.len - 1], horizontalPlacement(0.0, 0.0));
-    try std.testing.expectEqual(@as(u8, 0), destination[82 * SCREEN_W + 256].b);
-
-    drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
-    const pixel = destination[82 * SCREEN_W + 256];
-    try std.testing.expectEqual(@as(u8, 0xff), pixel.b);
-}
-
-test "scaled cached artwork preserves asymmetric orientation on both targets" {
-    const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
-    const source = try std.testing.allocator.alloc(u8, source_len);
-    defer std.testing.allocator.free(source);
-    const source_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, source);
-    const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
-    defer std.testing.allocator.free(destination);
-    var surface: z2d.Surface = .{ .image_surface_argb = .{
-        .buf = destination,
-        .width = SCREEN_W,
-        .height = SCREEN_H,
-    } };
-
-    const logical_corners = [_]z2d.pixel.ARGB{
-        .{ .b = 0x11, .g = 0x22, .r = 0xe1, .a = 0xff },
-        .{ .b = 0x33, .g = 0x44, .r = 0xe2, .a = 0xff },
-        .{ .b = 0x55, .g = 0x66, .r = 0xe3, .a = 0xff },
-        .{ .b = 0x77, .g = 0x88, .r = 0xe4, .a = 0xff },
-    };
-    const logical_positions = [_][2]i32{
-        .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y) },
-        .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y) },
-        .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
-        .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
-    };
-
-    const previous_target = atlas.pixelTarget();
-    defer atlas.setPixelTarget(previous_target);
-    @memset(source_pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-    source_pixels[0] = logical_corners[3];
-    source_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[2];
-    source_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[1];
-    source_pixels[source_pixels.len - 1] = logical_corners[0];
-
-    for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
-        @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-        atlas.setPixelTarget(target);
-        drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
-        for (logical_corners, logical_positions) |expected, position| {
-            const actual = logicalCardPixel(
-                destination,
-                target,
-                position[0],
-                position[1],
-            );
-            try std.testing.expectEqual(expected, actual);
-        }
-    }
-}
-
-test "center blit keeps cached artwork orientation on both targets" {
-    const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
-    const source = try std.testing.allocator.alloc(u8, source_len);
-    defer std.testing.allocator.free(source);
-    const source_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, source);
-    @memset(source_pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-    const logical_corners = [_]z2d.pixel.ARGB{
-        .{ .b = 0x11, .g = 0x22, .r = 0xd1, .a = 0xff },
-        .{ .b = 0x33, .g = 0x44, .r = 0xd2, .a = 0xff },
-        .{ .b = 0x55, .g = 0x66, .r = 0xd3, .a = 0xff },
-        .{ .b = 0x77, .g = 0x88, .r = 0xd4, .a = 0xff },
-    };
-    const logical_positions = [_][2]i32{
-        .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y) },
-        .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y) },
-        .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
-        .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
-    };
-    source_pixels[0] = logical_corners[3];
-    source_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[2];
-    source_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[1];
-    source_pixels[source_pixels.len - 1] = logical_corners[0];
-
-    const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
-    defer std.testing.allocator.free(destination);
-    var surface: z2d.Surface = .{ .image_surface_argb = .{
-        .buf = destination,
-        .width = SCREEN_W,
-        .height = SCREEN_H,
-    } };
-    const previous_target = atlas.pixelTarget();
-    defer atlas.setPixelTarget(previous_target);
-    for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
-        @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-        atlas.setPixelTarget(target);
-        blitCard(&surface, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, true, @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y));
-        for (logical_corners, logical_positions) |expected, position| {
-            try std.testing.expectEqual(expected, logicalCardPixel(destination, target, position[0], position[1]));
-        }
-    }
-}
-
 fn blitCard(
     dst_sfc: *z2d.Surface,
     art_pixels: []const u8,
@@ -925,3 +493,45 @@ pub fn buildHorizontalCardPlan(
     }
     return plan.valid;
 }
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const H_SEL_X = ModuleTestOwner.H_SEL_X;
+    /// Provides the original declaration for regression tests.
+    pub const H_SEL_Y = ModuleTestOwner.H_SEL_Y;
+    /// Provides the original declaration for regression tests.
+    pub const H_SIDE_SCALE = ModuleTestOwner.H_SIDE_SCALE;
+    /// Provides the original declaration for regression tests.
+    pub const SCREEN_H = ModuleTestOwner.SCREEN_H;
+    /// Provides the original declaration for regression tests.
+    pub const SCREEN_W = ModuleTestOwner.SCREEN_W;
+    /// Provides the original declaration for regression tests.
+    pub const art_frame_plan = ModuleTestOwner.art_frame_plan;
+    /// Provides the original declaration for regression tests.
+    pub const art_mod = ModuleTestOwner.art_mod;
+    /// Provides the original declaration for regression tests.
+    pub const atlas = ModuleTestOwner.atlas;
+    /// Provides the original declaration for regression tests.
+    pub const blitCard = ModuleTestOwner.blitCard;
+    /// Provides the original declaration for regression tests.
+    pub const drawScaledCard = ModuleTestOwner.drawScaledCard;
+    /// Provides the original declaration for regression tests.
+    pub const drawScaledImageForLayout = ModuleTestOwner.drawScaledImageForLayout;
+    /// Provides the original declaration for regression tests.
+    pub const horizontalDrawOrder = ModuleTestOwner.horizontalDrawOrder;
+    /// Provides the original declaration for regression tests.
+    pub const horizontalLogicalRect = ModuleTestOwner.horizontalLogicalRect;
+    /// Provides the original declaration for regression tests.
+    pub const horizontalPlacement = ModuleTestOwner.horizontalPlacement;
+    /// Provides the original declaration for regression tests.
+    pub const horizontalPlacementForLayout = ModuleTestOwner.horizontalPlacementForLayout;
+    /// Provides the original declaration for regression tests.
+    pub const horizontalPlacementForLayoutWithTransition = ModuleTestOwner.horizontalPlacementForLayoutWithTransition;
+    /// Provides the original declaration for regression tests.
+    pub const requiresViewportCrop = ModuleTestOwner.requiresViewportCrop;
+    /// Provides the original declaration for regression tests.
+    pub const z2d = ModuleTestOwner.z2d;
+} else struct {};

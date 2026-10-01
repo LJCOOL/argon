@@ -268,7 +268,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const marquee_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/rendering/marquee.zig"),
+            .root_source_file = b.path("src/launcher/rendering/marquee_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -524,7 +524,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         },
     });
 
-    const mi_gfx_presenter_tests = b.addTest(.{ .root_module = host_mi_gfx_presenter_mod });
+    const mi_gfx_presenter_tests = b.addTest(.{ .root_module = test_module.create(b, host_mi_gfx_presenter_mod, b.path("src/launcher/rendering/mi_gfx_presenter_test.zig")) });
     const run_mi_gfx_presenter_tests = b.addRunArtifact(mi_gfx_presenter_tests);
     run_mi_gfx_presenter_tests.step.name = "run mi_gfx_presenter_tests";
     const mi_gfx_presenter_tests_step = b.step("launcher-mi-gfx-presenter-tests", "Run launcher MI GFX presenter host tests");
@@ -1030,7 +1030,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .optimize = optimize,
         .imports = &.{.{ .name = "art", .module = host_art_mod }},
     });
-    const row_cache_tests = b.addTest(.{ .root_module = host_row_cache_mod });
+    const row_cache_tests = b.addTest(.{ .root_module = test_module.create(b, host_row_cache_mod, b.path("src/launcher/rendering/row_cache_test.zig")) });
     const run_row_cache_tests = b.addRunArtifact(row_cache_tests);
     const row_cache_tests_step = b.step("row-cache-tests", "Run launcher ROM row cache host tests");
     row_cache_tests_step.dependOn(&run_row_cache_tests.step);
@@ -1045,7 +1045,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "z2d", .module = host_z2d_mod },
         },
     });
-    const background_cache_tests = b.addTest(.{ .root_module = host_background_cache_mod });
+    const background_cache_tests = b.addTest(.{ .root_module = test_module.create(b, host_background_cache_mod, b.path("src/launcher/rendering/background_cache_test.zig")) });
     const run_background_cache_tests = b.addRunArtifact(background_cache_tests);
     const background_cache_tests_step = b.step("background-cache-tests", "Run launcher background cache host tests");
     background_cache_tests_step.dependOn(&run_background_cache_tests.step);
@@ -1061,7 +1061,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "z2d", .module = host_z2d_mod },
         },
     });
-    const osd_layer_cache_tests = b.addTest(.{ .root_module = host_osd_layer_cache_mod });
+    const osd_layer_cache_tests = b.addTest(.{ .root_module = test_module.create(b, host_osd_layer_cache_mod, b.path("src/launcher/rendering/osd_layer_cache_test.zig")) });
     const run_osd_layer_cache_tests = b.addRunArtifact(osd_layer_cache_tests);
     const osd_layer_cache_tests_step = b.step("osd-layer-cache-tests", "Run launcher OSD layer cache host tests");
     osd_layer_cache_tests_step.dependOn(&run_osd_layer_cache_tests.step);
@@ -1074,6 +1074,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .imports = &.{.{ .name = "art", .module = host_art_mod }},
     });
     host_mi_gfx_presenter_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
+    mi_gfx_presenter_tests.root_module.addImport("art_frame_plan", host_art_frame_plan_mod);
 
     const host_shared_tmpfs_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/tmpfs.zig"),
@@ -1230,7 +1231,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const art_worker_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/artwork/art_worker.zig"),
+            .root_source_file = b.path("src/launcher/artwork/art_worker_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -1255,7 +1256,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const screenshot_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/artwork/screenshot.zig"),
+            .root_source_file = b.path("src/launcher/artwork/screenshot_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -1408,7 +1409,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "z2d", .module = host_z2d_mod },
         },
     });
-    const coverflow_tests = b.addTest(.{ .root_module = host_coverflow_mod });
+    const coverflow_tests = b.addTest(.{ .root_module = test_module.create(b, host_coverflow_mod, b.path("src/launcher/rendering/coverflow_test.zig")) });
     const run_coverflow_tests = b.addRunArtifact(coverflow_tests);
     run_coverflow_tests.step.name = "run coverflow_tests";
     const coverflow_tests_step = b.step("coverflow-tests", "Run launcher coverflow host tests");
@@ -1525,7 +1526,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     } else {
         brick_sim_step.dependOn(&b.addFail("brick-sim-tests requires -Ddevice=brick (host simulation only)").step);
     }
-    const render_frame_tests = b.addTest(.{ .root_module = host_render_frame_mod });
+    const render_frame_tests = b.addTest(.{ .root_module = test_module.create(b, host_render_frame_mod, b.path("src/launcher/rendering/render_frame_test.zig")) });
     const run_render_frame_tests = b.addRunArtifact(render_frame_tests);
     test_step.dependOn(&run_render_frame_tests.step);
     const render_frame_tests_step = b.step("render-frame-tests", "Run launcher render frame tests");
@@ -1910,6 +1911,22 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     const run_shared_tmpfs_tests = b.addRunArtifact(shared_tmpfs_tests);
     test_step.dependOn(&run_shared_tmpfs_tests.step);
+
+    const art_suite = b.addTest(.{ .root_module = test_module.create(b, host_art_mod, b.path("src/launcher/artwork/art_test.zig")) });
+    const run_art_suite = b.addRunArtifact(art_suite);
+    test_step.dependOn(&run_art_suite.step);
+
+    const art_frame_plan_suite = b.addTest(.{ .root_module = test_module.create(b, host_art_frame_plan_mod, b.path("src/launcher/rendering/art_frame_plan_test.zig")) });
+    const run_art_frame_plan_suite = b.addRunArtifact(art_frame_plan_suite);
+    test_step.dependOn(&run_art_frame_plan_suite.step);
+
+    const render_dispatch_suite = b.addTest(.{ .root_module = test_module.create(b, host_render_mod, b.path("src/launcher/render_dispatch_test.zig")) });
+    const run_render_dispatch_suite = b.addRunArtifact(render_dispatch_suite);
+    test_step.dependOn(&run_render_dispatch_suite.step);
+
+    const chrome_suite = b.addTest(.{ .root_module = test_module.create(b, host_chrome_mod, b.path("src/launcher/rendering/chrome_test.zig")) });
+    const run_chrome_suite = b.addRunArtifact(chrome_suite);
+    test_step.dependOn(&run_chrome_suite.step);
 
     return .{ .aggregate = test_step, .device = test_dev_mod, .install_updater = install_host_updater };
 }
