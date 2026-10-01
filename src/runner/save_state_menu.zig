@@ -1,7 +1,7 @@
 //! Owns Save States history selection, preview cards, actions, and transitions.
 
 const std = @import("std");
-const builtin = @import("builtin");
+
 const linux = std.os.linux;
 const z2d = @import("z2d");
 const device = @import("device");
@@ -718,316 +718,38 @@ fn monotonicNs() u64 {
     return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
 }
 
-fn testMenu() !Menu {
-    const slot_dir = try std.testing.allocator.dupeZ(u8, "test-slots");
-    errdefer std.testing.allocator.free(slot_dir);
-    const entries = try std.testing.allocator.alloc(Entry, 5);
-    errdefer std.testing.allocator.free(entries);
-    entries[0] = .{ .restore = false };
-    entries[1] = .pending;
-    entries[2] = .{ .saved = 10 };
-    entries[3] = .{ .saved = 9 };
-    entries[4] = .{ .saved = 8 };
-    var menu: Menu = .{
-        .slot_dir = slot_dir,
-        .io = std.testing.io,
-        .entries = entries,
-        .pending_index = 1,
-        .pending_frame = null,
-        .selected = 0,
-        .transition_started_ns = monotonicNs(),
-    };
-    // Navigation tests exercise selection, not Linux-only screenshot loading.
-    for (&menu.preview_cards, 0..) |*card, index| card.entry_index = index;
-    return menu;
-}
+const ModuleTestOwner = @This();
 
-test "Save States navigation lerp follows launcher timing and retargets smoothly" {
-    const started_ns: u64 = 10_000;
-    const midpoint_ns = started_ns + selection_animation_duration_ns / 2;
-    const midpoint = interpolatedSelectionPosition(0.0, 1.0, started_ns, midpoint_ns);
-
-    try std.testing.expectApproxEqAbs(@as(f32, 0.0), interpolatedSelectionPosition(0.0, 1.0, started_ns, started_ns), 0.0001);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.875), midpoint, 0.0001);
-    try std.testing.expectApproxEqAbs(midpoint, interpolatedSelectionPosition(midpoint, 2.0, midpoint_ns, midpoint_ns), 0.0001);
-    try std.testing.expectApproxEqAbs(@as(f32, 2.0), interpolatedSelectionPosition(midpoint, 2.0, midpoint_ns, midpoint_ns + selection_animation_duration_ns), 0.0001);
-}
-
-test "Save States navigation starts lerp and retargets from its current position" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-
-    var menu = try testMenu();
-    defer menu.deinit(std.testing.allocator);
-
-    const retained_preview = try std.testing.allocator.alloc(u32, @as(usize, preview_width) * preview_height);
-    @memset(retained_preview, 0xff123456);
-    menu.preview_cards[0] = .{ .entry_index = 0, .pixels = retained_preview };
-
-    const started_ns: u64 = 10_000;
-    menu.selectAt(1, started_ns, std.testing.allocator);
-    try std.testing.expectEqual(@as(usize, 1), menu.selected);
-    try std.testing.expect(menu.preview_cards[0].pixels != null);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.0), menu.selectionPositionAt(started_ns), 0.0001);
-
-    const retarget_ns = started_ns + selection_animation_duration_ns / 2;
-    const in_flight_position = menu.selectionPositionAt(retarget_ns);
-    // The first range evicts entry 3; keep the host test's next preview cached.
-    menu.preview_cards[3].entry_index = 3;
-    menu.selectAt(2, retarget_ns, std.testing.allocator);
-    try std.testing.expectEqual(@as(usize, 2), menu.selected);
-    try std.testing.expect(menu.preview_cards[0].pixels != null);
-    try std.testing.expectApproxEqAbs(in_flight_position, menu.selectionPositionAt(retarget_ns), 0.0001);
-    try std.testing.expectApproxEqAbs(@as(f32, 2.0), menu.selectionPositionAt(retarget_ns + selection_animation_duration_ns), 0.0001);
-}
-
-test "Save States Right input begins the selection animation" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-
-    var menu = try testMenu();
-    defer menu.deinit(std.testing.allocator);
-    var fns: savestate.CoreFns = undefined;
-    menu.transition = .none;
-
-    try std.testing.expectEqual(Action.stay, menu.handle(.right, &fns, std.testing.allocator));
-
-    try std.testing.expectEqual(@as(usize, 1), menu.selected);
-    try std.testing.expect(menu.selection_animation != null);
-}
-
-test "Save States card geometry lerps between selected and side poses" {
-    const width: u32 = @intCast(device.config.screen_width);
-    const height: u32 = @intCast(device.config.screen_height);
-    const selected_width = width * 55 / 100;
-    const selected_height = height * 55 / 100;
-    const adjacent_width = width * 27 / 100;
-    const adjacent_height = height * 27 / 100;
-
-    const selected = selectionCardGeometry(width, height, 0.0);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(width - selected_width)) / 2.0, selected.x, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(height - selected_height)) / 2.0, selected.y, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(selected_width)), selected.width, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(selected_height)), selected.height, 0.001);
-
-    const side = selectionCardGeometry(width, height, 1.0);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(width - adjacent_width - 24)), side.x, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(height - adjacent_height)) / 2.0, side.y, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(adjacent_width)), side.width, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(adjacent_height)), side.height, 0.001);
-
-    const midway = selectionCardGeometry(width, height, 0.5);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(selected_width + adjacent_width)) / 2.0, midway.width, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(selected_height + adjacent_height)) / 2.0, midway.height, 0.001);
-    const side_step = @as(f32, @floatFromInt(width)) / 2.0 - (24.0 + @as(f32, @floatFromInt(adjacent_width)) / 2.0);
-    const midpoint_center = @as(f32, @floatFromInt(width)) / 2.0 + side_step / 2.0;
-    try std.testing.expectApproxEqAbs(midpoint_center - midway.width / 2.0, midway.x, 0.001);
-}
-
-test "Save States navigation moves the selected screenshot through the center" {
-    var menu = try testMenu();
-    defer menu.deinit(std.testing.allocator);
-
-    const width: u32 = @intCast(device.config.screen_width);
-    const height: u32 = @intCast(device.config.screen_height);
-    const pixel_count = @as(usize, width) * height;
-    const preview_pixel_count = @as(usize, preview_width) * preview_height;
-    const pixels = try std.testing.allocator.alloc(u32, pixel_count);
-    defer std.testing.allocator.free(pixels);
-    const previous_preview = try std.testing.allocator.alloc(u32, preview_pixel_count);
-    @memset(previous_preview, 0xff123456);
-    const selected_preview = try std.testing.allocator.alloc(u32, preview_pixel_count);
-    @memset(selected_preview, 0xff456789);
-    const next_preview = try std.testing.allocator.alloc(u32, preview_pixel_count);
-    @memset(next_preview, 0xff789abc);
-
-    const animation_started_ns: u64 = 10_000;
-    menu.transition = .none;
-    menu.selected = 1;
-    menu.selection_animation = .{ .from_position = 0.0, .started_ns = animation_started_ns };
-    menu.preview_cards[0] = .{ .entry_index = 0, .pixels = previous_preview };
-    menu.preview_cards[1] = .{ .entry_index = 1, .pixels = selected_preview };
-    menu.preview_cards[2] = .{ .entry_index = 2, .pixels = next_preview };
-
-    const center_index = physicalIndex(width, height, width / 2, height / 2);
-    menu.renderWithLayout(std.testing.allocator, pixels, @intCast(animation_started_ns), .{
-        .background = 0xff102030,
-        .foreground = 0xffffffff,
-        .accent = 0xff00ff00,
-    }, .nintendo);
-    try std.testing.expectEqual(@as(u32, 0xff123456), pixels[center_index]);
-
-    const midpoint_ns = animation_started_ns + selection_animation_duration_ns / 2;
-    menu.renderWithLayout(std.testing.allocator, pixels, @intCast(midpoint_ns), .{
-        .background = 0xff102030,
-        .foreground = 0xffffffff,
-        .accent = 0xff00ff00,
-    }, .nintendo);
-    try std.testing.expectEqual(@as(u32, 0xff456789), pixels[center_index]);
-
-    const finished_ns = animation_started_ns + selection_animation_duration_ns;
-    menu.renderWithLayout(std.testing.allocator, pixels, @intCast(finished_ns), .{
-        .background = 0xff102030,
-        .foreground = 0xffffffff,
-        .accent = 0xff00ff00,
-    }, .nintendo);
-    try std.testing.expectEqual(@as(u32, 0xff456789), pixels[center_index]);
-}
-
-test "Save States menu renders over a solid theme background" {
-    var menu = try testMenu();
-    defer menu.deinit(std.testing.allocator);
-
-    const theme = Menu.Theme{ .background = 0xff102030, .foreground = 0xffffffff, .accent = 0xff00ff00 };
-    const pixel_count = @as(usize, device.config.screen_width) * device.config.screen_height;
-    const pixels = try std.testing.allocator.alloc(u32, pixel_count);
-    defer std.testing.allocator.free(pixels);
-    @memset(pixels, 0xffaabbcc);
-    menu.transition = .none;
-
-    menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns), theme, .nintendo);
-
-    try std.testing.expectEqual(theme.background, pixels[0]);
-    try std.testing.expect(switch (menu.entries[0]) {
-        .restore => |exists| !exists,
-        else => false,
-    });
-}
-
-test "Save States text keeps software orientation after launcher hardware rendering" {
-    var menu = try testMenu();
-    defer menu.deinit(std.testing.allocator);
-    menu.transition = .none;
-
-    const theme = Menu.Theme{ .background = 0xff102030, .foreground = 0xffffffff, .accent = 0xff00ff00 };
-    const pixel_count = @as(usize, device.config.screen_width) * device.config.screen_height;
-    const expected = try std.testing.allocator.alloc(u32, pixel_count);
-    defer std.testing.allocator.free(expected);
-    const actual = try std.testing.allocator.alloc(u32, pixel_count);
-    defer std.testing.allocator.free(actual);
-
-    const previous_target = atlas.pixelTarget();
-    defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.software);
-    menu.renderWithLayout(std.testing.allocator, expected, @intCast(menu.transition_started_ns), theme, .nintendo);
-    atlas.setPixelTarget(.hardware);
-    menu.renderWithLayout(std.testing.allocator, actual, @intCast(menu.transition_started_ns), theme, .nintendo);
-
-    try std.testing.expectEqualSlices(u32, expected, actual);
-    try std.testing.expectEqual(atlas.PixelTarget.hardware, atlas.pixelTarget());
-}
-
-test "Save States rendering changes with selected UI scale" {
-    var menu = try testMenu();
-    defer menu.deinit(std.testing.allocator);
-    menu.transition = .none;
-    const theme = Menu.Theme{ .background = 0xff102030, .foreground = 0xffffffff, .accent = 0xff00ff00 };
-    const pixel_count = @as(usize, device.config.screen_width) * device.config.screen_height;
-    const small = try std.testing.allocator.alloc(u32, pixel_count);
-    defer std.testing.allocator.free(small);
-    const default = try std.testing.allocator.alloc(u32, pixel_count);
-    defer std.testing.allocator.free(default);
-    menu.ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, 1, device.config.default_ui_scale);
-    menu.renderWithLayout(std.testing.allocator, small, @intCast(menu.transition_started_ns), theme, .nintendo);
-    menu.ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, 2, device.config.default_ui_scale);
-    menu.renderWithLayout(std.testing.allocator, default, @intCast(menu.transition_started_ns), theme, .nintendo);
-    try std.testing.expect(!std.mem.eql(u32, small, default));
-}
-
-test "Save States preview cards show the screenshot composition directly" {
-    var menu = try testMenu();
-    defer menu.deinit(std.testing.allocator);
-
-    const theme = Menu.Theme{ .background = 0xff102030, .foreground = 0xffffffff, .accent = 0xff00ff00 };
-    const width: u32 = @intCast(device.config.screen_width);
-    const height: u32 = @intCast(device.config.screen_height);
-    const pixels = try std.testing.allocator.alloc(u32, @as(usize, width) * height);
-    defer std.testing.allocator.free(pixels);
-    const preview = try std.testing.allocator.alloc(u32, @as(usize, preview_width) * preview_height);
-    @memset(preview, 0xff123456);
-    menu.preview_cards[0] = .{ .entry_index = 0, .pixels = preview };
-    menu.transition = .none;
-
-    menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns), theme, .nintendo);
-
-    try std.testing.expectEqual(@as(u32, 0xff123456), pixels[physicalIndex(width, height, 170, 126)]);
-}
-
-test "Save States PlayStation face buttons follow launcher semantic actions" {
-    const raw_events = [_]input.SaveStateMenuEvent{ .load, .close, .save, .delete, .left, .right };
-    const expected_events = [_]input.SaveStateMenuEvent{ .close, .load, .delete, .save, .left, .right };
-
-    for (raw_events, expected_events) |raw_event, expected_event| {
-        try std.testing.expectEqual(expected_event, eventForButtonLayout(raw_event, .playstation));
-        try std.testing.expectEqual(raw_event, eventForButtonLayout(raw_event, .nintendo));
-    }
-}
-
-test "Save States menu draws controller hints in the launcher footer" {
-    var menu = try testMenu();
-    defer menu.deinit(std.testing.allocator);
-
-    const theme = Menu.Theme{ .background = 0xff102030, .foreground = 0xffffffff, .accent = 0xff00ff00 };
-    const width: u32 = @intCast(device.config.screen_width);
-    const height: u32 = @intCast(device.config.screen_height);
-    const pixels = try std.testing.allocator.alloc(u32, @as(usize, width) * height);
-    defer std.testing.allocator.free(pixels);
-    menu.transition = .none;
-
-    menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns), theme, .nintendo);
-
-    var has_accent_footer_badge = false;
-    var y = height - footer.FOOTER_HEIGHT;
-    while (y < height) : (y += 1) {
-        var x: u32 = 0;
-        while (x < width) : (x += 1) {
-            if (pixels[physicalIndex(width, height, x, y)] == theme.accent) {
-                has_accent_footer_badge = true;
-                break;
-            }
-        }
-        if (has_accent_footer_badge) break;
-    }
-    try std.testing.expect(has_accent_footer_badge);
-}
-
-test "Save States footer honors the configured PlayStation glyph layout" {
-    var menu = try testMenu();
-    defer menu.deinit(std.testing.allocator);
-
-    const theme = Menu.Theme{ .background = 0xff102030, .foreground = 0xffffffff, .accent = 0xff00ff00 };
-    const width: u32 = @intCast(device.config.screen_width);
-    const height: u32 = @intCast(device.config.screen_height);
-    const pixels_nintendo = try std.testing.allocator.alloc(u32, @as(usize, width) * height);
-    defer std.testing.allocator.free(pixels_nintendo);
-    const pixels_playstation = try std.testing.allocator.alloc(u32, @as(usize, width) * height);
-    defer std.testing.allocator.free(pixels_playstation);
-    menu.transition = .none;
-
-    menu.renderWithLayout(std.testing.allocator, pixels_nintendo, @intCast(menu.transition_started_ns), theme, .nintendo);
-    menu.renderWithLayout(std.testing.allocator, pixels_playstation, @intCast(menu.transition_started_ns), theme, .playstation);
-
-    var footer_differs = false;
-    var y = height - footer.FOOTER_HEIGHT;
-    while (y < height) : (y += 1) {
-        var x: u32 = 0;
-        while (x < width) : (x += 1) {
-            const index = physicalIndex(width, height, x, y);
-            if (pixels_nintendo[index] != pixels_playstation[index]) {
-                footer_differs = true;
-                break;
-            }
-        }
-        if (footer_differs) break;
-    }
-    try std.testing.expect(footer_differs);
-}
-
-test "Save States menu close action completes its runner animation" {
-    var menu = try testMenu();
-    defer menu.deinit(std.testing.allocator);
-    var fns: savestate.CoreFns = undefined;
-
-    try std.testing.expectEqual(Action.close, menu.handle(.close, &fns, std.testing.allocator));
-    const closes_at = menu.transition_started_ns + transition_duration_ns;
-    try std.testing.expect(!menu.transitionComplete(@intCast(closes_at - 1)));
-    try std.testing.expect(menu.transitionComplete(@intCast(closes_at)));
-}
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const Entry = ModuleTestOwner.Entry;
+    /// Provides the original declaration for regression tests.
+    pub const UiLayout = ModuleTestOwner.UiLayout;
+    /// Provides the original declaration for regression tests.
+    pub const atlas = ModuleTestOwner.atlas;
+    /// Provides the original declaration for regression tests.
+    pub const device = ModuleTestOwner.device;
+    /// Provides the original declaration for regression tests.
+    pub const footer = ModuleTestOwner.footer;
+    /// Provides the original declaration for regression tests.
+    pub const input = ModuleTestOwner.input;
+    /// Provides the original declaration for regression tests.
+    pub const interpolatedSelectionPosition = ModuleTestOwner.interpolatedSelectionPosition;
+    /// Provides the original declaration for regression tests.
+    pub const monotonicNs = ModuleTestOwner.monotonicNs;
+    /// Provides the original declaration for regression tests.
+    pub const physicalIndex = ModuleTestOwner.physicalIndex;
+    /// Provides the original declaration for regression tests.
+    pub const preview_height = ModuleTestOwner.preview_height;
+    /// Provides the original declaration for regression tests.
+    pub const preview_width = ModuleTestOwner.preview_width;
+    /// Provides the original declaration for regression tests.
+    pub const savestate = ModuleTestOwner.savestate;
+    /// Provides the original declaration for regression tests.
+    pub const selectionCardGeometry = ModuleTestOwner.selectionCardGeometry;
+    /// Provides the original declaration for regression tests.
+    pub const selection_animation_duration_ns = ModuleTestOwner.selection_animation_duration_ns;
+    /// Provides the original declaration for regression tests.
+    pub const transition_duration_ns = ModuleTestOwner.transition_duration_ns;
+} else struct {};

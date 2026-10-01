@@ -46,19 +46,6 @@ pub fn setTheme(background: u32, foreground: u32, accent: u32) void {
     video.setOsdThemeColours(theme_background, theme_foreground, theme_accent);
 }
 
-test "settings card stores all theme colours" {
-    const old_background = theme_background;
-    const old_foreground = theme_foreground;
-    const old_accent = theme_accent;
-    defer setTheme(old_background, old_foreground, old_accent);
-
-    setTheme(0xff101010, 0xfff0f0f0, 0xffe94560);
-
-    try std.testing.expectEqual(@as(u32, 0xff101010), theme_background);
-    try std.testing.expectEqual(@as(u32, 0xfff0f0f0), theme_foreground);
-    try std.testing.expectEqual(@as(u32, 0xffe94560), theme_accent);
-}
-
 fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {
     const paths: []const []const u8 = switch (osd.settings_scale_mode) {
         .integer => params.overlay_integer_paths,
@@ -236,3 +223,15 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
     }
     video.compositeAndSubmitSettingsFrame();
 }
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Borrows original mutable storage for regression tests.
+    pub const theme_accent = &ModuleTestOwner.theme_accent;
+    /// Borrows original mutable storage for regression tests.
+    pub const theme_background = &ModuleTestOwner.theme_background;
+    /// Borrows original mutable storage for regression tests.
+    pub const theme_foreground = &ModuleTestOwner.theme_foreground;
+} else struct {};

@@ -837,11 +837,6 @@ fn submitLcdOverlay(dst_padd: u64, rotation: mi_gfx_backend.Rotation) i32 {
     return mi_gfx_backend.waitFence(fence);
 }
 
-fn readLcdPixel(mask: []const u8, x: u32, y: u32) u32 {
-    const offset = @as(usize, y) * LCD_MASK_STRIDE_BYTES + @as(usize, x) * 4;
-    return std.mem.readInt(u32, mask[offset..][0..4], .little);
-}
-
 /// Releases the runner staging allocation while keeping MI_GFX open.
 pub fn deinitMma() void {
     while (!source_pool_mutex.tryLock()) std.atomic.spinLoopHint();
@@ -1115,89 +1110,18 @@ pub fn pagePhysicalAddress(base: u64, page: u32, yres: u32, line_length: u32) u6
     return mi_gfx_backend.pagePhysicalAddress(base, page, yres, line_length);
 }
 
-test "wrapper constants describe the recovered Flip surface" {
-    try std.testing.expectEqual(@as(u32, 1_684_480), STAGING_MAX_BYTES);
-    try std.testing.expectEqual(@as(u32, 1_687_552), STAGING_ALLOC_BYTES);
-}
+const ModuleTestOwner = @This();
 
-test "LCD mask follows mapped source groups" {
-    const mask_bytes = @as(usize, SCREEN_HEIGHT) * LCD_MASK_STRIDE_BYTES;
-    const mask = try std.testing.allocator.alloc(u8, mask_bytes);
-    defer std.testing.allocator.free(mask);
-
-    const columns = [_]u32{ 0, 0, 1, 1, 2, 2 };
-    const rows = [_]u32{0};
-    try std.testing.expect(buildLcdMask(
-        mask,
-        0,
-        0,
-        6,
-        1,
-        columns[0..],
-        rows[0..],
-        3,
-        1,
-        6,
-        1,
-        .none,
-    ));
-
-    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 0, 0));
-    try std.testing.expectEqual(@as(u32, 0x20000000), readLcdPixel(mask, 1, 0));
-    try std.testing.expectEqual(@as(u32, 0x20000000), readLcdPixel(mask, 2, 0));
-    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 4, 0));
-    try std.testing.expectEqual(@as(u32, 0), readLcdPixel(mask, 6, 0));
-    try std.testing.expectEqual(@as(u32, 0), readLcdPixel(mask, 0, 1));
-}
-
-test "rotated LCD mask mirrors source-group boundaries" {
-    const mask = try std.testing.allocator.alloc(u8, 2 * LCD_MASK_STRIDE_BYTES);
-    defer std.testing.allocator.free(mask);
-
-    const columns = [_]u32{ 0, 0, 1, 1, 2, 2 };
-    const rows = [_]u32{ 0, 1 };
-    try std.testing.expect(buildLcdMask(
-        mask,
-        3,
-        4,
-        6,
-        2,
-        columns[0..],
-        rows[0..],
-        3,
-        2,
-        6,
-        2,
-        .rotate_180,
-    ));
-
-    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 5, 1));
-    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 1, 1));
-    try std.testing.expectEqual(@as(u32, 0x20000000), readLcdPixel(mask, 3, 1));
-}
-
-test "rotated LCD mask preserves nonuniform reversed LUT boundaries" {
-    const mask = try std.testing.allocator.alloc(u8, LCD_MASK_STRIDE_BYTES);
-    defer std.testing.allocator.free(mask);
-
-    const columns = [_]u32{ 4, 3, 2, 2, 1, 0, 0 };
-    const rows = [_]u32{0};
-    try std.testing.expect(buildLcdMask(
-        mask,
-        3,
-        4,
-        7,
-        1,
-        columns[0..],
-        rows[0..],
-        5,
-        1,
-        7,
-        1,
-        .rotate_180,
-    ));
-
-    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 6, 0));
-    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 4, 0));
-    try std.testing.expectEqual(@as(u32, 0x20000000), readLcdPixel(mask, 1, 0));
-}
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const LCD_MASK_STRIDE_BYTES = ModuleTestOwner.LCD_MASK_STRIDE_BYTES;
+    /// Provides the original declaration for regression tests.
+    pub const SCREEN_HEIGHT = ModuleTestOwner.SCREEN_HEIGHT;
+    /// Provides the original declaration for regression tests.
+    pub const STAGING_ALLOC_BYTES = ModuleTestOwner.STAGING_ALLOC_BYTES;
+    /// Provides the original declaration for regression tests.
+    pub const STAGING_MAX_BYTES = ModuleTestOwner.STAGING_MAX_BYTES;
+    /// Provides the original declaration for regression tests.
+    pub const buildLcdMask = ModuleTestOwner.buildLcdMask;
+} else struct {};

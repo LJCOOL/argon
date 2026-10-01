@@ -689,611 +689,76 @@ pub fn inputStateCallback(
     };
 }
 
-test "pointer callback maps the centered stylus" {
-    const old_button_state = button_state;
-    const old_stylus_x = stylus_x;
-    const old_stylus_y = stylus_y;
-    defer {
-        button_state = old_button_state;
-        stylus_x = old_stylus_x;
-        stylus_y = old_stylus_y;
-    }
-
-    stylus_x = 128;
-    stylus_y = 96;
-    button_state = 0;
-    try std.testing.expect(@abs(pointerStateCallback(.x)) < 300);
-    try std.testing.expect(@abs(pointerStateCallback(.y)) < 300);
-    try std.testing.expectEqual(@as(i16, 0), pointerStateCallback(.pressed));
-}
-
-test "pending control values coalesce and consume" {
-    var pipe_fds: [2]i32 = undefined;
-    try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(@ptrCast(&pipe_fds)));
-    try std.testing.expectEqual(
-        @as(c_int, 0),
-        std.c.fcntl(pipe_fds[0], std.c.F.SETFL, @as(c_int, @bitCast(std.c.O{ .NONBLOCK = true }))),
-    );
-    defer {
-        _ = std.c.close(pipe_fds[0]);
-        _ = std.c.close(pipe_fds[1]);
-    }
-
-    const old_event_fd = event_fd;
-    const old_button_state = button_state;
-    const old_menu_held = menu_held;
-    const old_volume = vol_brt.vol_speaker;
-    const old_brightness = vol_brt.br_level;
-    const old_usb_audio_card = vol_brt.usb_audio_card;
-    defer {
-        event_fd = old_event_fd;
-        button_state = old_button_state;
-        menu_held = old_menu_held;
-        vol_brt.vol_speaker = old_volume;
-        vol_brt.br_level = old_brightness;
-        vol_brt.usb_audio_card = old_usb_audio_card;
-    }
-
-    event_fd = pipe_fds[0];
-    button_state = 0;
-    menu_held = false;
-    vol_brt.vol_speaker = 2;
-    vol_brt.br_level = 5;
-    vol_brt.usb_audio_card = -1;
-    pending_volume = null;
-    pending_brightness = null;
-
-    const events = [_]InputEvent{
-        .{ .time_sec = 1, .time_usec = 0, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = EV_KEY_DOWN },
-        .{ .time_sec = 1, .time_usec = 1, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = EV_KEY_DOWN },
-        .{ .time_sec = 1, .time_usec = 2, .type = EV_KEY, .code = device.config.KEY_VOL_DOWN, .value = EV_KEY_DOWN },
-        .{ .time_sec = 1, .time_usec = 3, .type = EV_KEY, .code = device.config.KEY_MENU, .value = EV_KEY_DOWN },
-        .{ .time_sec = 1, .time_usec = 4, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = EV_KEY_DOWN },
-        .{ .time_sec = 1, .time_usec = 5, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = EV_KEY_DOWN },
-        .{ .time_sec = 1, .time_usec = 6, .type = EV_KEY, .code = device.config.KEY_MENU, .value = EV_KEY_UP },
-    };
-    const event_bytes = std.mem.sliceAsBytes(events[0..]);
-    try std.testing.expectEqual(@as(isize, @intCast(event_bytes.len)), std.c.write(pipe_fds[1], event_bytes.ptr, event_bytes.len));
-    inputPollCallback();
-
-    try std.testing.expectEqual(@as(u8, 3), vol_brt.vol_speaker);
-    try std.testing.expectEqual(@as(u8, 7), vol_brt.br_level);
-    try std.testing.expectEqual(@as(?u8, 30), consumePendingVolume());
-    try std.testing.expectEqual(@as(?u8, 70), consumePendingBrightness());
-    try std.testing.expectEqual(@as(?u8, null), consumePendingVolume());
-    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness());
-}
-
-test "input lifecycle clears pending control values" {
-    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
-
-    pending_volume = 70;
-    pending_brightness = 80;
-    _ = init(false) catch {};
-    deinit();
-    try std.testing.expectEqual(@as(?u8, null), consumePendingVolume());
-    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness());
-
-    pending_volume = 70;
-    pending_brightness = 80;
-    deinit();
-    try std.testing.expectEqual(@as(?u8, null), consumePendingVolume());
-    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness());
-}
-
-test "pointer callback maps stylus endpoints" {
-    const old_button_state = button_state;
-    const old_stylus_x = stylus_x;
-    const old_stylus_y = stylus_y;
-    defer {
-        button_state = old_button_state;
-        stylus_x = old_stylus_x;
-        stylus_y = old_stylus_y;
-    }
-
-    button_state = 0;
-    stylus_x = 0;
-    stylus_y = 0;
-    try std.testing.expectEqual(@as(i16, -0x7fff), pointerStateCallback(.x));
-    try std.testing.expectEqual(@as(i16, -0x7fff), pointerStateCallback(.y));
-
-    stylus_x = 255;
-    stylus_y = 191;
-    try std.testing.expectEqual(@as(i16, 0x7fff), pointerStateCallback(.x));
-    try std.testing.expectEqual(@as(i16, 0x7fff), pointerStateCallback(.y));
-}
-
-test "pointer callback rejects unsupported requests" {
-    const old_button_state = button_state;
-    const old_stylus_x = stylus_x;
-    const old_stylus_y = stylus_y;
-    defer {
-        button_state = old_button_state;
-        stylus_x = old_stylus_x;
-        stylus_y = old_stylus_y;
-    }
-
-    button_state = 0;
-    try std.testing.expectEqual(@as(i16, 0), inputStateCallback(
-        1,
-        libretro.RETRO_DEVICE_POINTER,
-        0,
-        libretro.RETRO_DEVICE_ID_POINTER_X,
-    ));
-    try std.testing.expectEqual(@as(i16, 0), inputStateCallback(
-        0,
-        libretro.RETRO_DEVICE_POINTER,
-        1,
-        libretro.RETRO_DEVICE_ID_POINTER_X,
-    ));
-    try std.testing.expectEqual(@as(i16, 0), inputStateCallback(
-        0,
-        libretro.RETRO_DEVICE_POINTER,
-        0,
-        99,
-    ));
-}
-
-test "stylus mode withholds dpad and exposes pen down" {
-    const old_button_state = button_state;
-    const old_stylus_x = stylus_x;
-    const old_stylus_y = stylus_y;
-    const old_touch_controls_enabled = touch_controls_enabled;
-    defer {
-        button_state = old_button_state;
-        stylus_x = old_stylus_x;
-        stylus_y = old_stylus_y;
-        touch_controls_enabled = old_touch_controls_enabled;
-    }
-
-    touch_controls_enabled = true;
-    button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
-        joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2) |
-        joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT);
-    try std.testing.expectEqual(@as(i16, 0), inputStateCallback(
-        0,
-        libretro.RETRO_DEVICE_JOYPAD,
-        0,
-        libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT,
-    ));
-    try std.testing.expectEqual(@as(i16, 1), inputStateCallback(
-        0,
-        libretro.RETRO_DEVICE_POINTER,
-        0,
-        libretro.RETRO_DEVICE_ID_POINTER_PRESSED,
-    ));
-}
-
-test "disabled touch controls keep directional buttons available with L2" {
-    const old_button_state = button_state;
-    const old_stylus_x = stylus_x;
-    const old_stylus_y = stylus_y;
-    const old_touch_controls_enabled = touch_controls_enabled;
-    defer {
-        button_state = old_button_state;
-        stylus_x = old_stylus_x;
-        stylus_y = old_stylus_y;
-        touch_controls_enabled = old_touch_controls_enabled;
-    }
-
-    touch_controls_enabled = false;
-    button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
-        joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT);
-    try std.testing.expectEqual(@as(i16, 1), inputStateCallback(
-        0,
-        libretro.RETRO_DEVICE_JOYPAD,
-        0,
-        libretro.RETRO_DEVICE_ID_JOYPAD_L2,
-    ));
-    try std.testing.expectEqual(@as(i16, 1), inputStateCallback(
-        0,
-        libretro.RETRO_DEVICE_JOYPAD,
-        0,
-        libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT,
-    ));
-    try std.testing.expectEqual(@as(i16, 0), inputStateCallback(
-        0,
-        libretro.RETRO_DEVICE_POINTER,
-        0,
-        libretro.RETRO_DEVICE_ID_POINTER_PRESSED,
-    ));
-}
-
-test "stylus movement clamps at screen edges" {
-    const old_button_state = button_state;
-    const old_stylus_x = stylus_x;
-    const old_stylus_y = stylus_y;
-    const old_touch_controls_enabled = touch_controls_enabled;
-    defer {
-        button_state = old_button_state;
-        stylus_x = old_stylus_x;
-        stylus_y = old_stylus_y;
-        touch_controls_enabled = old_touch_controls_enabled;
-    }
-
-    touch_controls_enabled = true;
-    stylus_x = 255;
-    stylus_y = 0;
-    button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
-        joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT) |
-        joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP);
-    advanceStylus();
-    try std.testing.expectEqual(@as(u8, 255), stylus_x);
-    try std.testing.expectEqual(@as(u8, 0), stylus_y);
-}
-
-test "menuExitHolds: short press under 500ms exits" {
-    try std.testing.expect(menuExitHolds(499_999, true, false, false, false, false, false));
-}
-
-test "menuExitHolds: exactly 500ms does not exit (boundary is strict <)" {
-    try std.testing.expect(!menuExitHolds(500_000, true, false, false, false, false, false));
-}
-
-test "menuExitHolds: zero-length hold exits" {
-    try std.testing.expect(menuExitHolds(0, true, false, false, false, false, false));
-}
-
-test "menuExitHolds: orphan up (no menu down seen) never exits" {
-    try std.testing.expect(!menuExitHolds(100_000, false, false, false, false, false, false));
-    try std.testing.expect(!menuExitHolds(0, false, false, false, false, false, false));
-}
-
-test "menuExitHolds: volume chord suppresses exit" {
-    try std.testing.expect(!menuExitHolds(100_000, true, true, false, false, false, false));
-}
-
-test "menuExitHolds: disc chord suppresses exit" {
-    try std.testing.expect(!menuExitHolds(100_000, true, false, true, false, false, false));
-}
-
-test "menuExitHolds: both chords suppress exit" {
-    try std.testing.expect(!menuExitHolds(100_000, true, true, true, false, false, false));
-}
-
-test "menuExitHolds: negative hold (ts arithmetic guard) exits" {
-    try std.testing.expect(menuExitHolds(-100, true, false, false, false, false, false));
-}
-
-test "menuExitHolds: FF chord tap at 200ms never exits" {
-    try std.testing.expect(!menuExitHolds(200_000, true, false, false, true, false, false));
-}
-
-test "menuExitHolds: FF chord hold at 300ms never exits" {
-    try std.testing.expect(!menuExitHolds(300_000, true, false, false, true, false, false));
-}
-
-test "menuExitHolds: FF chord hold at 500ms exit boundary never exits" {
-    try std.testing.expect(!menuExitHolds(500_000, true, false, false, true, false, false));
-}
-
-test "ffChordIsTap: 199999us is a tap" {
-    try std.testing.expect(ffChordIsTap(199_999));
-}
-
-test "ffChordIsTap: 250000us boundary is a hold (strict <)" {
-    try std.testing.expect(!ffChordIsTap(250_000));
-}
-
-test "ffChordIsTap: 299999us is a hold" {
-    try std.testing.expect(!ffChordIsTap(299_999));
-}
-
-test "ffChordCompletes: R held through release completes" {
-    try std.testing.expect(ffChordCompletes(true, 0));
-}
-
-test "ffChordCompletes: release within 100ms grace completes" {
-    try std.testing.expect(ffChordCompletes(false, 100_000));
-}
-
-test "ffChordCompletes: release beyond 100ms grace aborts" {
-    try std.testing.expect(!ffChordCompletes(false, 100_001));
-}
-
-test "menuExitHolds: aborted FF chord reverts to plain press and exits" {
-    try std.testing.expect(menuExitHolds(100_000, true, false, false, false, false, false));
-}
-
-test "development screenshot helper consumes enabled Menu plus Y" {
-    try std.testing.expect(isDevScreenshotChord(true, device.config.KEY_Y, EV_KEY_DOWN, true));
-    try std.testing.expect(!isDevScreenshotChord(false, device.config.KEY_Y, EV_KEY_DOWN, true));
-
-    var used = false;
-    const old_button_state = button_state;
-    defer button_state = old_button_state;
-    dev_screenshot.complete();
-    defer dev_screenshot.complete();
-
-    try std.testing.expect(handleDevScreenshotEvent(true, device.config.KEY_Y, EV_KEY_DOWN, true, &used));
-    try std.testing.expect(dev_screenshot.pending());
-    try std.testing.expect(used);
-
-    var test_button_state: u32 = 0;
-    if (!handleDevScreenshotEvent(true, device.config.KEY_Y, EV_KEY_DOWN, true, &used)) {
-        test_button_state |= joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y);
-    }
-    try std.testing.expectEqual(@as(u32, 0), test_button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y));
-    try std.testing.expect(!menuExitHolds(100_000, true, false, false, false, true, false));
-
-    var disabled_used = false;
-    try std.testing.expect(!handleDevScreenshotEvent(true, device.config.KEY_Y, EV_KEY_DOWN, false, &disabled_used));
-    button_state = 0;
-    if (!handleDevScreenshotEvent(true, device.config.KEY_Y, EV_KEY_DOWN, false, &disabled_used)) {
-        if (keycodeToJoypadId(device.config.KEY_Y)) |id| {
-            button_state |= @as(u32, 1) << id;
-        }
-    }
-    try std.testing.expect(button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y) != 0);
-}
-
-test "Menu plus X queues an ungated Save States open and consumes X" {
-    var used = false;
-    try std.testing.expect(handleSaveStateOpenEvent(true, device.config.KEY_X, EV_KEY_DOWN, &used));
-    try std.testing.expect(used);
-    try std.testing.expect(consumePendingSaveStateOpen());
-    try std.testing.expect(!consumePendingSaveStateOpen());
-
-    used = false;
-    try std.testing.expect(handleSaveStateOpenEvent(true, device.config.KEY_X, EV_KEY_UP, &used));
-    try std.testing.expect(used);
-    try std.testing.expect(!consumePendingSaveStateOpen());
-}
-
-test "FF_TAP_THRESHOLD_US: us-to-ns conversion is 250ms (250_000_000)" {
-    try std.testing.expect(FF_TAP_THRESHOLD_US * 1_000 == 250_000_000);
-}
-
-test "ffEdgeForHold: 280ms completed hold emits hold edge (CR-01 grace-gap window)" {
-    try std.testing.expect(ffEdgeForHold(280_000, false) == .hold);
-}
-
-test "ffEdgeForHold: 199999us tap emits toggle edge" {
-    try std.testing.expect(ffEdgeForHold(199_999, false) == .toggle);
-}
-
-test "ffEdgeForHold: 250000us boundary emits hold edge (strict < parity with ffChordIsTap)" {
-    try std.testing.expect(ffEdgeForHold(250_000, false) == .hold);
-}
-
-test "ffEdgeForHold: spent one-edge budget emits no edge (D-08)" {
-    try std.testing.expect(ffEdgeForHold(300_000, true) == .none);
-    try std.testing.expect(ffEdgeForHold(100_000, true) == .none);
-}
-
-test "emitFfEdge: completed 280ms hold sets hold flag + fired budget (CR-01 same-drain parity)" {
-    menu_down_ts_sec = 1_000_000;
-    menu_down_ts_usec = 0;
-    menu_up_ts_sec = 1_000_000;
-    menu_up_ts_usec = 280_000;
-    hold_edge_fired = false;
-    pending_ff_toggle = false;
-    pending_ff_hold = false;
-    emitFfEdge();
-    try std.testing.expect(pending_ff_hold);
-    try std.testing.expect(hold_edge_fired);
-    try std.testing.expect(!pending_ff_toggle);
-}
-
-test "emitFfEdge: completed 200ms tap sets toggle flag only" {
-    menu_down_ts_sec = 1_000_000;
-    menu_down_ts_usec = 0;
-    menu_up_ts_sec = 1_000_000;
-    menu_up_ts_usec = 200_000;
-    hold_edge_fired = false;
-    pending_ff_toggle = false;
-    pending_ff_hold = false;
-    emitFfEdge();
-    try std.testing.expect(pending_ff_toggle);
-    try std.testing.expect(!pending_ff_hold);
-    try std.testing.expect(!hold_edge_fired);
-}
-
-test "emitFfEdge: budget spent emits nothing (one edge max)" {
-    menu_down_ts_sec = 1_000_000;
-    menu_down_ts_usec = 0;
-    menu_up_ts_sec = 1_000_000;
-    menu_up_ts_usec = 280_000;
-    hold_edge_fired = ffEdgeForHold(280_000, false) == .hold;
-    pending_ff_toggle = false;
-    pending_ff_hold = false;
-    emitFfEdge();
-    try std.testing.expect(!pending_ff_toggle);
-    try std.testing.expect(!pending_ff_hold);
-}
-
-test "ffAbortChord: retracts pending hold edge and clears chord-used flag (WR-01)" {
-    menu_ff_used = ffChordIsTap(0);
-    pending_ff_hold = ffEdgeForHold(300_000, false) == .hold;
-    hold_edge_fired = ffEdgeForHold(300_000, false) == .hold;
-    ffAbortChord();
-    try std.testing.expect(!menu_ff_used);
-    try std.testing.expect(!pending_ff_hold);
-    try std.testing.expect(hold_edge_fired);
-}
-
-test "ffProbeMenuDown: latched R held across presses forms chord with bit clear (WR-02)" {
-    button_state = 0;
-    r_held = ffChordIsTap(0);
-    menu_ff_used = !ffChordIsTap(0);
-    r_chord_live = !ffChordIsTap(0);
-    ffProbeMenuDown();
-    try std.testing.expect(menu_ff_used);
-    try std.testing.expect(r_chord_live);
-}
-
-test "ffProbeMenuDown: latched R held with bit set forms chord and clears bit (D-04)" {
-    const r_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R);
-    button_state |= (@as(u32, 1) << r_id);
-    r_held = ffChordIsTap(0);
-    menu_ff_used = !ffChordIsTap(0);
-    r_chord_live = !ffChordIsTap(0);
-    ffProbeMenuDown();
-    try std.testing.expect(menu_ff_used);
-    try std.testing.expect(r_chord_live);
-    try std.testing.expect(button_state & (@as(u32, 1) << r_id) == 0);
-}
-
-test "ffProbeMenuDown: no latch is a no-op" {
-    const r_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R);
-    button_state |= (@as(u32, 1) << r_id);
-    r_held = !ffChordIsTap(0);
-    menu_ff_used = !ffChordIsTap(0);
-    r_chord_live = !ffChordIsTap(0);
-    ffProbeMenuDown();
-    try std.testing.expect(!menu_ff_used);
-    try std.testing.expect(!r_chord_live);
-    try std.testing.expect(button_state & (@as(u32, 1) << r_id) != 0);
-}
-
-test "FF hold_us arithmetic: 2200s diff scales in i64 without i32 wrap (WR-03)" {
-    const up_sec: isize = 1_002_200;
-    const down_sec: isize = 1_000_000;
-    const up_usec: isize = 0;
-    const down_usec: isize = 0;
-    const hold_us = (@as(i64, up_sec) - @as(i64, down_sec)) * 1_000_000 +
-        (@as(i64, up_usec) - @as(i64, down_usec));
-    try std.testing.expect(hold_us == 2_200_000_000);
-}
-
-test "inputPollCallback consumes initial and repeat Menu+VOL events" {
-    var pipe_fds: [2]i32 = undefined;
-    try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(@ptrCast(&pipe_fds)));
-    try std.testing.expectEqual(
-        @as(c_int, 0),
-        std.c.fcntl(pipe_fds[0], std.c.F.SETFL, @as(c_int, @bitCast(std.c.O{ .NONBLOCK = true }))),
-    );
-    defer {
-        _ = std.c.close(pipe_fds[0]);
-        _ = std.c.close(pipe_fds[1]);
-    }
-
-    const old_event_fd = event_fd;
-    const old_button_state = button_state;
-    const old_menu_held = menu_held;
-    const old_menu_down_seen = menu_down_seen;
-    const old_menu_down_ts_sec = menu_down_ts_sec;
-    const old_menu_down_ts_usec = menu_down_ts_usec;
-    const old_menu_up_ts_sec = menu_up_ts_sec;
-    const old_menu_up_ts_usec = menu_up_ts_usec;
-    const old_menu_vol_used = menu_vol_used;
-    const old_menu_disc_used = menu_disc_used;
-    const old_menu_ff_used = menu_ff_used;
-    const old_r_chord_live = r_chord_live;
-    const old_r_held = r_held;
-    const old_menu_up_pending = menu_up_pending;
-    const old_pending_disc_swap = pending_disc_swap;
-    const old_pending_settings_open = pending_settings_open;
-    const old_hold_edge_fired = hold_edge_fired;
-    const old_pending_ff_toggle = pending_ff_toggle;
-    const old_pending_ff_hold = pending_ff_hold;
-    const old_r_chord_release_ts_sec = r_chord_release_ts_sec;
-    const old_r_chord_release_ts_usec = r_chord_release_ts_usec;
-    const old_r_chord_release_pending = r_chord_release_pending;
-    const old_menu_down_mono_ns = menu_down_mono_ns;
-    const old_any_event_seen = any_event_seen;
-    const old_br_level = vol_brt.br_level;
-    const old_br_last_change_ns = vol_brt.br_last_change_ns;
-    const old_br_pending_write = vol_brt.br_pending_write;
-    const old_vol_speaker = vol_brt.vol_speaker;
-    const old_vol_headphone = vol_brt.vol_headphone;
-    const old_usb_audio_card = vol_brt.usb_audio_card;
-    defer {
-        event_fd = old_event_fd;
-        button_state = old_button_state;
-        menu_held = old_menu_held;
-        menu_down_seen = old_menu_down_seen;
-        menu_down_ts_sec = old_menu_down_ts_sec;
-        menu_down_ts_usec = old_menu_down_ts_usec;
-        menu_up_ts_sec = old_menu_up_ts_sec;
-        menu_up_ts_usec = old_menu_up_ts_usec;
-        menu_vol_used = old_menu_vol_used;
-        menu_disc_used = old_menu_disc_used;
-        menu_ff_used = old_menu_ff_used;
-        r_chord_live = old_r_chord_live;
-        r_held = old_r_held;
-        menu_up_pending = old_menu_up_pending;
-        pending_disc_swap = old_pending_disc_swap;
-        pending_settings_open = old_pending_settings_open;
-        hold_edge_fired = old_hold_edge_fired;
-        pending_ff_toggle = old_pending_ff_toggle;
-        pending_ff_hold = old_pending_ff_hold;
-        r_chord_release_ts_sec = old_r_chord_release_ts_sec;
-        r_chord_release_ts_usec = old_r_chord_release_ts_usec;
-        r_chord_release_pending = old_r_chord_release_pending;
-        menu_down_mono_ns = old_menu_down_mono_ns;
-        any_event_seen = old_any_event_seen;
-        vol_brt.br_level = old_br_level;
-        vol_brt.br_last_change_ns = old_br_last_change_ns;
-        vol_brt.br_pending_write = old_br_pending_write;
-        vol_brt.vol_speaker = old_vol_speaker;
-        vol_brt.vol_headphone = old_vol_headphone;
-        vol_brt.usb_audio_card = old_usb_audio_card;
-    }
-
-    event_fd = pipe_fds[0];
-    button_state = 0;
-    menu_held = false;
-    menu_down_seen = false;
-    menu_vol_used = false;
-    menu_disc_used = false;
-    menu_ff_used = false;
-    r_chord_live = false;
-    r_held = false;
-    menu_up_pending = false;
-    pending_disc_swap = false;
-    pending_settings_open = false;
-    hold_edge_fired = false;
-    pending_ff_toggle = false;
-    pending_ff_hold = false;
-    r_chord_release_pending = false;
-    any_event_seen = false;
-    vol_brt.br_level = 5;
-    vol_brt.br_last_change_ns = 0;
-    vol_brt.br_pending_write = false;
-    vol_brt.vol_speaker = 2;
-    vol_brt.vol_headphone = 2;
-    vol_brt.usb_audio_card = -1;
-
-    const events = [_]InputEvent{
-        .{ .time_sec = 1, .time_usec = 0, .type = EV_KEY, .code = device.config.KEY_MENU, .value = EV_KEY_DOWN },
-        .{ .time_sec = 1, .time_usec = 1, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = EV_KEY_DOWN },
-        .{ .time_sec = 1, .time_usec = 2, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = 2 },
-        .{ .time_sec = 1, .time_usec = 3, .type = EV_KEY, .code = device.config.KEY_VOL_DOWN, .value = EV_KEY_DOWN },
-        .{ .time_sec = 1, .time_usec = 4, .type = EV_KEY, .code = device.config.KEY_VOL_DOWN, .value = 2 },
-        .{ .time_sec = 1, .time_usec = 5, .type = EV_KEY, .code = device.config.KEY_MENU, .value = EV_KEY_UP },
-        .{ .time_sec = 1, .time_usec = 6, .type = EV_KEY, .code = device.config.KEY_A, .value = EV_KEY_DOWN },
-    };
-    const event_bytes = std.mem.sliceAsBytes(events[0..]);
-    try std.testing.expectEqual(@as(isize, @intCast(event_bytes.len)), std.c.write(pipe_fds[1], event_bytes.ptr, event_bytes.len));
-
-    inputPollCallback();
-
-    try std.testing.expectEqual(@as(u8, 5), vol_brt.br_level);
-    try std.testing.expect(vol_brt.br_pending_write);
-    try std.testing.expect(menu_vol_used);
-    try std.testing.expectEqual(@as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_A)), button_state);
-    try std.testing.expect(!menuExitHolds(100_000, menu_down_seen, menu_vol_used, menu_disc_used, menu_ff_used, menu_screenshot_used, menu_save_state_used));
-
-    menu_held = false;
-    menu_down_seen = false;
-    menu_vol_used = false;
-    menu_up_pending = false;
-    vol_brt.br_level = 5;
-    vol_brt.br_pending_write = false;
-
-    const trailing_repeat = InputEvent{
-        .time_sec = 1,
-        .time_usec = 7,
-        .type = EV_KEY,
-        .code = device.config.KEY_VOL_UP,
-        .value = 2,
-    };
-    const trailing_bytes = std.mem.asBytes(&trailing_repeat);
-    try std.testing.expectEqual(@as(isize, @intCast(trailing_bytes.len)), std.c.write(pipe_fds[1], trailing_bytes.ptr, trailing_bytes.len));
-    inputPollCallback();
-
-    try std.testing.expectEqual(@as(u8, 5), vol_brt.br_level);
-    try std.testing.expectEqual(@as(u8, 3), vol_brt.vol_speaker);
-    try std.testing.expect(!menu_vol_used);
-}
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const EV_KEY = ModuleTestOwner.EV_KEY;
+    /// Provides the original declaration for regression tests.
+    pub const EV_KEY_DOWN = ModuleTestOwner.EV_KEY_DOWN;
+    /// Provides the original declaration for regression tests.
+    pub const EV_KEY_UP = ModuleTestOwner.EV_KEY_UP;
+    /// Provides the original declaration for regression tests.
+    pub const InputEvent = ModuleTestOwner.InputEvent;
+    /// Provides the original declaration for regression tests.
+    pub const advanceStylus = ModuleTestOwner.advanceStylus;
+    /// Borrows original mutable storage for regression tests.
+    pub const any_event_seen = &ModuleTestOwner.any_event_seen;
+    /// Provides the original declaration for regression tests.
+    pub const dev_screenshot = ModuleTestOwner.dev_screenshot;
+    /// Provides the original declaration for regression tests.
+    pub const device = ModuleTestOwner.device;
+    /// Provides the original declaration for regression tests.
+    pub const emitFfEdge = ModuleTestOwner.emitFfEdge;
+    /// Provides the original declaration for regression tests.
+    pub const ffAbortChord = ModuleTestOwner.ffAbortChord;
+    /// Provides the original declaration for regression tests.
+    pub const ffProbeMenuDown = ModuleTestOwner.ffProbeMenuDown;
+    /// Provides the original declaration for regression tests.
+    pub const handleDevScreenshotEvent = ModuleTestOwner.handleDevScreenshotEvent;
+    /// Borrows original mutable storage for regression tests.
+    pub const hold_edge_fired = &ModuleTestOwner.hold_edge_fired;
+    /// Provides the original declaration for regression tests.
+    pub const isDevScreenshotChord = ModuleTestOwner.isDevScreenshotChord;
+    /// Provides the original declaration for regression tests.
+    pub const joypadBit = ModuleTestOwner.joypadBit;
+    /// Provides the original declaration for regression tests.
+    pub const keycodeToJoypadId = ModuleTestOwner.keycodeToJoypadId;
+    /// Provides the original declaration for regression tests.
+    pub const libretro = ModuleTestOwner.libretro;
+    /// Borrows original mutable storage for regression tests.
+    pub const menu_down_mono_ns = &ModuleTestOwner.menu_down_mono_ns;
+    /// Borrows original mutable storage for regression tests.
+    pub const menu_up_pending = &ModuleTestOwner.menu_up_pending;
+    /// Borrows original mutable storage for regression tests.
+    pub const pending_brightness = &ModuleTestOwner.pending_brightness;
+    /// Borrows original mutable storage for regression tests.
+    pub const pending_disc_swap = &ModuleTestOwner.pending_disc_swap;
+    /// Borrows original mutable storage for regression tests.
+    pub const pending_ff_hold = &ModuleTestOwner.pending_ff_hold;
+    /// Borrows original mutable storage for regression tests.
+    pub const pending_ff_toggle = &ModuleTestOwner.pending_ff_toggle;
+    /// Borrows original mutable storage for regression tests.
+    pub const pending_settings_open = &ModuleTestOwner.pending_settings_open;
+    /// Borrows original mutable storage for regression tests.
+    pub const pending_volume = &ModuleTestOwner.pending_volume;
+    /// Provides the original declaration for regression tests.
+    pub const pointerStateCallback = ModuleTestOwner.pointerStateCallback;
+    /// Borrows original mutable storage for regression tests.
+    pub const r_chord_release_pending = &ModuleTestOwner.r_chord_release_pending;
+    /// Borrows original mutable storage for regression tests.
+    pub const r_chord_release_ts_sec = &ModuleTestOwner.r_chord_release_ts_sec;
+    /// Borrows original mutable storage for regression tests.
+    pub const r_chord_release_ts_usec = &ModuleTestOwner.r_chord_release_ts_usec;
+    /// Borrows original mutable storage for regression tests.
+    pub const r_held = &ModuleTestOwner.r_held;
+    /// Borrows original mutable storage for regression tests.
+    pub const stylus_x = &ModuleTestOwner.stylus_x;
+    /// Borrows original mutable storage for regression tests.
+    pub const stylus_y = &ModuleTestOwner.stylus_y;
+    /// Borrows original mutable storage for regression tests.
+    pub const touch_controls_enabled = &ModuleTestOwner.touch_controls_enabled;
+    /// Provides the original declaration for regression tests.
+    pub const vol_brt = ModuleTestOwner.vol_brt;
+} else struct {};

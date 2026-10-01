@@ -302,3 +302,7 @@ test "MI_GFX LCD mask preparation requires initialized hardware" {
         .rotate_180,
     ));
 }
+
+test {
+    _ = @import("testing/mi_gfx/implementation_test.zig");
+}

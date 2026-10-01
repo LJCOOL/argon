@@ -579,7 +579,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const save_state_menu_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/save_state_menu.zig"),
+            .root_source_file = b.path("src/runner/save_state_menu_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -721,7 +721,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const signal_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/signal.zig"),
+            .root_source_file = b.path("src/runner/signal_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -731,7 +731,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const savestate_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/savestate.zig"),
+            .root_source_file = b.path("src/runner/savestate_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -750,7 +750,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const audio_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/audio_ctl.zig"),
+            .root_source_file = b.path("src/runner/audio_ctl_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -774,7 +774,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const ff_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/ff.zig"),
+            .root_source_file = b.path("src/runner/ff_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -825,7 +825,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const argonrun_input_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/input.zig"),
+            .root_source_file = b.path("src/runner/input_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -850,7 +850,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const runner_control_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/control_iteration.zig"),
+            .root_source_file = b.path("src/runner/control_iteration_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -1945,6 +1945,15 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const widgets_suite = b.addTest(.{ .root_module = test_module.create(b, host_widgets_mod, b.path("src/ui/widgets_test.zig")) });
     const run_widgets_suite = b.addRunArtifact(widgets_suite);
     test_step.dependOn(&run_widgets_suite.step);
+
+    const runner_suite = b.addTest(.{ .root_module = test_module.create(b, runner_control_tests.root_module, b.path("src/runner/runner_test.zig")) });
+    const run_runner_suite = b.addRunArtifact(runner_suite);
+    test_step.dependOn(&run_runner_suite.step);
+
+    const settings_card_module = test_module.create(b, save_state_menu_tests.root_module, b.path("src/runner/settings_card_test.zig"));
+    const settings_card_suite = b.addTest(.{ .root_module = settings_card_module });
+    const run_settings_card_suite = b.addRunArtifact(settings_card_suite);
+    test_step.dependOn(&run_settings_card_suite.step);
 
     return .{ .aggregate = test_step, .device = test_dev_mod, .install_updater = install_host_updater };
 }

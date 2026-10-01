@@ -1147,51 +1147,10 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     return .{ .autosave_saved = save_ok };
 }
 
-test "quiet runner iterations do not discover controls" {
-    const Spy = struct {
-        var volume_discovery_reads: u32 = 0;
-        var brightness_discovery_reads: u32 = 0;
-        var mute_discovery_reads: u32 = 0;
-        var volume_persistence_checks: u32 = 0;
-        var brightness_persistence_checks: u32 = 0;
+const ModuleTestOwner = @This();
 
-        fn consumePendingVolume() void {}
-        fn consumePendingBrightness() void {}
-
-        fn checkVolumePersist() void {
-            volume_persistence_checks += 1;
-        }
-
-        fn checkBrightnessPersist() void {
-            brightness_persistence_checks += 1;
-        }
-    };
-
-    for (0..120) |_| control_iteration.runSteadyStateControls(Spy, true);
-    try std.testing.expectEqual(@as(u32, 0), Spy.volume_discovery_reads);
-    try std.testing.expectEqual(@as(u32, 0), Spy.brightness_discovery_reads);
-    try std.testing.expectEqual(@as(u32, 0), Spy.mute_discovery_reads);
-    try std.testing.expectEqual(@as(u32, 120), Spy.volume_persistence_checks);
-    try std.testing.expectEqual(@as(u32, 120), Spy.brightness_persistence_checks);
-}
-
-test "pending runner notification synchronizes before the next iteration" {
-    const Spy = struct {
-        var pending_now = true;
-        var synchronize_calls: u32 = 0;
-
-        fn pending() bool {
-            return pending_now;
-        }
-
-        fn synchronize() void {
-            synchronize_calls += 1;
-            pending_now = false;
-        }
-    };
-
-    control_iteration.synchronizePendingHeadphone(Spy);
-    try std.testing.expectEqual(@as(u32, 1), Spy.synchronize_calls);
-    control_iteration.synchronizePendingHeadphone(Spy);
-    try std.testing.expectEqual(@as(u32, 1), Spy.synchronize_calls);
-}
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const control_iteration = ModuleTestOwner.control_iteration;
+} else struct {};
