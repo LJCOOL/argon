@@ -65,18 +65,6 @@ pub const FramebufferState = struct {
     g_osd_accent: u32 = 0xffe14b58,
 };
 
-test "framebuffer state stores accent beside background and foreground" {
-    const state: FramebufferState = .{
-        .g_osd_bg = 0xff101010,
-        .g_osd_fg = 0xfff0f0f0,
-        .g_osd_accent = 0xffe94560,
-    };
-
-    try std.testing.expectEqual(@as(u32, 0xff101010), state.g_osd_bg);
-    try std.testing.expectEqual(@as(u32, 0xfff0f0f0), state.g_osd_fg);
-    try std.testing.expectEqual(@as(u32, 0xffe94560), state.g_osd_accent);
-}
-
 /// Owns scaled geometry and lookup tables.
 pub const ScaleState = struct {
     /// Stores scaled draw width in pixels.
@@ -215,49 +203,6 @@ pub var save_state_frame: SaveStateFrameState = .{};
 /// Owns transition lifecycle state.
 pub var transition: TransitionState = .{};
 
-test "reset clears selected display effect and raw snapshot metadata" {
-    const old_active = effect.active;
-    const old_raw_core_w = osd_state.raw_core_w;
-    const old_raw_core_h = osd_state.raw_core_h;
-    const old_raw_core_format = osd_state.raw_core_format;
-    const old_raw_core_pitch = osd_state.raw_core_pitch;
-    const old_raw_snapshot_state = osd_state.raw_snapshot_state;
-    defer {
-        effect.active = old_active;
-        osd_state.raw_core_w = old_raw_core_w;
-        osd_state.raw_core_h = old_raw_core_h;
-        osd_state.raw_core_format = old_raw_core_format;
-        osd_state.raw_core_pitch = old_raw_core_pitch;
-        osd_state.raw_snapshot_state = old_raw_snapshot_state;
-    }
-
-    effect.active = .scanlines;
-    osd_state.raw_core_w = 320;
-    osd_state.raw_core_h = 240;
-    osd_state.raw_core_format = .rgb565;
-    osd_state.raw_core_pitch = 640;
-    osd_state.raw_snapshot_state = .ready;
-
-    resetState();
-
-    try std.testing.expectEqual(display_effect.DisplayEffect.off, effect.active);
-    try std.testing.expectEqual(@as(u32, 0), osd_state.raw_core_w);
-    try std.testing.expectEqual(@as(u32, 0), osd_state.raw_core_h);
-    try std.testing.expectEqual(RawCoreFormat.xrgb8888, osd_state.raw_core_format);
-    try std.testing.expectEqual(@as(usize, 0), osd_state.raw_core_pitch);
-    try std.testing.expectEqual(RawSnapshotState.empty, osd_state.raw_snapshot_state);
-}
-
-test "reset clears a pending raw snapshot" {
-    const old_state = osd_state.raw_snapshot_state;
-    defer osd_state.raw_snapshot_state = old_state;
-
-    osd_state.raw_snapshot_state = .requested;
-    resetState();
-
-    try std.testing.expectEqual(RawSnapshotState.empty, osd_state.raw_snapshot_state);
-}
-
 /// Resets scale, OSD, and frame state.
 pub fn resetState() void {
     save_state_frame.clear();
@@ -276,3 +221,11 @@ pub fn resetState() void {
     osd_state.raw_core_pitch = 0;
     osd_state.raw_snapshot_state = .empty;
 }
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const display_effect = ModuleTestOwner.display_effect;
+} else struct {};

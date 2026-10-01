@@ -1,0 +1,244 @@
+//! Exercises video preview behavior and regression cases.
+
+const fixtures = @import("fixtures.zig");
+const MiGfxTile = fixtures.MiGfxTile;
+const OverlaySpan = fixtures.OverlaySpan;
+const SETTINGS_CARD_X_LOGICAL = fixtures.SETTINGS_CARD_X_LOGICAL;
+const activeMiGfxOsdState = fixtures.activeMiGfxOsdState;
+const activeMiGfxOsdTile = fixtures.activeMiGfxOsdTile;
+const buildMiGfxFramePlan = fixtures.buildMiGfxFramePlan;
+const core_frame = fixtures.core_frame;
+const device = fixtures.device;
+const framebuffer = fixtures.framebuffer;
+const libretro = fixtures.libretro;
+const mi_gfx = fixtures.mi_gfx;
+const osd = fixtures.osd;
+const osd_state = fixtures.osd_state;
+const resetState = fixtures.resetState;
+const scale_state = fixtures.scale_state;
+const std = fixtures.std;
+const subject = fixtures.subject;
+const video_state = fixtures.video_state;
+
+const display_effect = subject.TestAccess.display_effect;
+
+const renderCorePreviewWithSettings = subject.renderCorePreviewWithSettings;
+
+const tryBuildSettingsMiGfxFramePlan = subject.TestAccess.tryBuildSettingsMiGfxFramePlan;
+
+test "launcher preview composes a native frame with temporary settings" {
+    const old_scale = scale_state.*;
+    const old_effect = video_state.effect.active;
+    const old_overlay_spans = framebuffer.overlay_spans;
+    const old_overlay_pixels = framebuffer.overlay_pixels;
+    defer {
+        scale_state.* = old_scale;
+        video_state.effect.active = old_effect;
+        framebuffer.overlay_spans = old_overlay_spans;
+        framebuffer.overlay_pixels = old_overlay_pixels;
+    }
+
+    scale_state.* = .{};
+    @memset(scale_state.col_lut[0..], 17);
+    @memset(scale_state.row_lut[0..], 19);
+    @memset(scale_state.col_lut_rev[0..], 23);
+    scale_state.base_w = 7;
+    scale_state.base_h = 9;
+    scale_state.scale_draw_w = 11;
+    scale_state.scale_draw_h = 13;
+    scale_state.last_src_w = 15;
+    scale_state.last_src_h = 17;
+    const expected_scale = scale_state.*;
+
+    var spans = [_]OverlaySpan{.{
+        .dst_offset = device.config.screen_width * device.config.screen_height - 1,
+        .len = 1,
+        .pixels_offset = 0,
+    }};
+    var overlay_pixels = [_]u32{0xffff0000};
+    framebuffer.overlay_spans = spans[0..];
+    framebuffer.overlay_pixels = overlay_pixels[0..];
+    video_state.effect.active = .lcd;
+
+    const frame_pixels = [_]u8{ 0x56, 0x34, 0x12, 0, 0x56, 0x34, 0x12, 0 };
+    const frame = core_frame.FrameView{
+        .width = 1,
+        .height = 2,
+        .format = .xrgb8888,
+        .pixels = &frame_pixels,
+    };
+    const pixel_count = device.config.screen_width * device.config.screen_height;
+    const destination = try std.testing.allocator.alloc(u32, pixel_count);
+    defer std.testing.allocator.free(destination);
+    @memset(destination, 0);
+
+    try std.testing.expect(renderCorePreviewWithSettings(
+        std.testing.allocator,
+        destination,
+        .{ .x = 0, .y = 0, .width = device.config.screen_width, .height = device.config.screen_height },
+        frame,
+        .{ .scale_mode = .stretch, .display_effect = .scanlines },
+    ));
+
+    try std.testing.expectEqual(@as(u32, 0xff123456), destination[0]);
+    try std.testing.expectEqual(@as(u32, 0xff0d2740), destination[@as(usize, device.config.screen_width) * (device.config.screen_height / 2)]);
+    try std.testing.expectEqual(@as(u32, 0xff0d2740), destination[pixel_count - 1]);
+    try std.testing.expectEqual(expected_scale, scale_state.*);
+    try std.testing.expectEqual(display_effect.DisplayEffect.lcd, video_state.effect.active);
+    try std.testing.expectEqual(spans[0..].ptr, framebuffer.overlay_spans.?.ptr);
+    try std.testing.expectEqual(overlay_pixels[0..].ptr, framebuffer.overlay_pixels.?.ptr);
+}
+
+const CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.CARD_W) / 2;
+
+test "settings card compositor centers and clears its independent bounds" {
+    try std.testing.expectEqual(@as(u32, 400), osd.SETTINGS_CARD_TILE_W);
+    try std.testing.expectEqual(@as(u32, 224), osd.SETTINGS_CARD_TILE_H);
+    try std.testing.expectEqual(
+        (device.config.screen_width - osd.SETTINGS_CARD_TILE_W) / 2,
+        SETTINGS_CARD_X_LOGICAL,
+    );
+    try std.testing.expect(SETTINGS_CARD_X_LOGICAL != CARD_X_LOGICAL);
+}
+
+test "settings XRGB retained snapshots build a centered animated card plan" {
+    const old_active_osd = osd.active_osd;
+    const old_anim_state = osd.anim_state;
+    const old_anim_t = osd.anim_t;
+    const old_settings_tile_ready = osd.settings_card_tile_ready;
+    defer {
+        osd.active_osd = old_active_osd;
+        osd.anim_state = old_anim_state;
+        osd.anim_t = old_anim_t;
+        osd.settings_card_tile_ready = old_settings_tile_ready;
+    }
+
+    osd.active_osd = .settings;
+    osd.anim_state = .held_visible;
+    osd.anim_t = 0.5;
+    osd.settings_card_tile_ready = true;
+    const tile = activeMiGfxOsdTile() orelse return error.ExpectedSettingsTile;
+    const source_pixel: u32 = 0;
+    var lease: mi_gfx.FrameLease = .{};
+
+    try std.testing.expect(buildMiGfxFramePlan(
+        &lease,
+        .{
+            .frame = .{
+                .bytes = @ptrCast(&source_pixel),
+                .width = 320,
+                .height = 240,
+                .pitch = 320 * 4,
+                .bytes_per_pixel = 4,
+                .format = .xrgb8888,
+            },
+            .back = 0,
+            .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
+            .x_offset = 56,
+            .y_offset = 40,
+            .draw_w = 640,
+            .draw_h = 480,
+            .safe_w = 640,
+            .safe_h = 480,
+        },
+        .{
+            .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
+            .core_source = .{ .kind = .staging, .padd = 0, .width = 320, .height = 240, .stride_bytes = 1280, .used_bytes = 307200 },
+            .osd_source = .{ .kind = .osd, .padd = 0, .width = osd.SETTINGS_CARD_TILE_W, .height = osd.SETTINGS_CARD_TILE_H, .stride_bytes = 3008, .used_bytes = osd.SETTINGS_CARD_TILE_H * 3008 },
+            .osd_tile = tile,
+        },
+    ));
+
+    try std.testing.expectEqual(@as(u8, 3), lease.plan.op_count);
+    try std.testing.expectEqual(@as(u32, osd.SETTINGS_CARD_TILE_W), lease.plan.ops[2].blend.dst_w);
+    try std.testing.expectEqual(@as(u32, osd.SETTINGS_CARD_TILE_H), lease.plan.ops[2].blend.dst_h);
+    try std.testing.expectEqual(@as(u32, device.config.screen_width - tile.logical_x - tile.width), lease.plan.ops[2].blend.dst_x);
+    try std.testing.expectEqual(@as(u32, device.config.screen_height - tile.logical_y - tile.height), lease.plan.ops[2].blend.dst_y);
+}
+
+test "invalid retained settings snapshots select the software preview" {
+    resetState();
+    defer resetState();
+
+    scale_state.scale_ready = true;
+    scale_state.scale_draw_w = 2;
+    scale_state.scale_draw_h = 2;
+    osd_state.raw_snapshot_state = .ready;
+    osd_state.raw_core_format = .xrgb8888;
+    osd_state.raw_core_w = 2;
+    osd_state.raw_core_h = 2;
+    osd_state.raw_core_pitch = 1;
+
+    try std.testing.expect(tryBuildSettingsMiGfxFramePlan(0, &.{}, &.{}) == null);
+}
+
+test "temporary preview failures restore active video state" {
+    const previous_scale = scale_state.*;
+    const previous_effect = video_state.effect.active;
+    const previous_spans = framebuffer.overlay_spans;
+    const previous_pixels = framebuffer.overlay_pixels;
+    defer {
+        scale_state.* = previous_scale;
+        video_state.effect.active = previous_effect;
+        framebuffer.overlay_spans = previous_spans;
+        framebuffer.overlay_pixels = previous_pixels;
+    }
+    scale_state.* = std.mem.zeroes(video_state.ScaleState);
+    scale_state.scale_ready = true;
+    scale_state.scale_draw_w = device.config.screen_width;
+    scale_state.scale_draw_h = device.config.screen_height;
+    scale_state.base_w = 19;
+    scale_state.base_h = 23;
+    @memset(&scale_state.col_lut, 7);
+    @memset(&scale_state.row_lut, 9);
+    @memset(&scale_state.col_lut_rev, 11);
+    const expected_scale = scale_state.*;
+    video_state.effect.active = .scanlines;
+    var original_spans = [_]OverlaySpan{.{ .dst_offset = 0, .len = 1, .pixels_offset = 0 }};
+    var original_pixels = [_]u32{0x7f123456};
+    framebuffer.overlay_spans = &original_spans;
+    framebuffer.overlay_pixels = &original_pixels;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "display.png", .data = @embedFile("../../video_overlay_testdata/display_overlay.png") });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "small.png", .data = @embedFile("../../video_overlay_testdata/wrong_size_overlay.png") });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const allocator = std.testing.allocator;
+    const display_path = try std.fmt.allocPrintSentinel(allocator, "{s}/display.png", .{root_buf[0..root_len]}, 0);
+    defer allocator.free(display_path);
+    const small_path = try std.fmt.allocPrintSentinel(allocator, "{s}/small.png", .{root_buf[0..root_len]}, 0);
+    defer allocator.free(small_path);
+    const missing_path = try std.fmt.allocPrintSentinel(allocator, "{s}/missing.png", .{root_buf[0..root_len]}, 0);
+    defer allocator.free(missing_path);
+    const bytes = [_]u8{ 0, 0, 255, 0 };
+    const frame: core_frame.FrameView = .{ .width = 1, .height = 1, .format = .xrgb8888, .pixels = &bytes };
+    var destination: [4]u32 = undefined;
+    for (0..5) |scenario| {
+        var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = if (scenario == 2) 1 else 0 });
+        const use_failure = scenario == 1 or scenario == 2;
+        const path = if (scenario == 0) missing_path else if (scenario == 4) small_path else display_path;
+        try std.testing.expect(renderCorePreviewWithSettings(
+            if (use_failure) failing.allocator() else allocator,
+            &destination,
+            .{ .x = 0, .y = 0, .width = 2, .height = 2 },
+            frame,
+            .{ .scale_mode = .fit, .display_effect = .lcd, .overlay_path = path },
+        ));
+        if (use_failure) try std.testing.expect(failing.has_induced_failure);
+        try std.testing.expect(std.meta.eql(expected_scale, scale_state.*));
+        try std.testing.expectEqual(display_effect.DisplayEffect.scanlines, video_state.effect.active);
+        try std.testing.expect(framebuffer.overlay_spans.?.ptr == original_spans[0..].ptr);
+        try std.testing.expect(framebuffer.overlay_pixels.?.ptr == original_pixels[0..].ptr);
+        try std.testing.expectEqual(@as(u32, 0x7f123456), original_pixels[0]);
+        try std.testing.expectEqual(@as(u32, 1), original_spans[0].len);
+    }
+    var invalid_frame = frame;
+    invalid_frame.pixels = &.{};
+    try std.testing.expect(!renderCorePreviewWithSettings(allocator, &destination, .{ .x = 0, .y = 0, .width = 2, .height = 2 }, invalid_frame, .{ .scale_mode = .fit }));
+    try std.testing.expect(std.meta.eql(expected_scale, scale_state.*));
+    try std.testing.expectEqual(display_effect.DisplayEffect.scanlines, video_state.effect.active);
+    try std.testing.expect(framebuffer.overlay_spans.?.ptr == original_spans[0..].ptr);
+    try std.testing.expect(framebuffer.overlay_pixels.?.ptr == original_pixels[0..].ptr);
+}

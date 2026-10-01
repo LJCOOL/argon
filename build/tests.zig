@@ -544,7 +544,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const video_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/video.zig"),
+            .root_source_file = b.path("src/runner/video_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,

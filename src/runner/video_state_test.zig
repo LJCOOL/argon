@@ -1,0 +1,64 @@
+//! Exercises video state behavior and regression cases.
+
+const subject = @import("video_state.zig");
+const FramebufferState = subject.FramebufferState;
+const RawCoreFormat = subject.RawCoreFormat;
+const RawSnapshotState = subject.RawSnapshotState;
+const display_effect = subject.TestAccess.display_effect;
+const resetState = subject.resetState;
+const std = @import("std");
+
+test "framebuffer state stores accent beside background and foreground" {
+    const state: FramebufferState = .{
+        .g_osd_bg = 0xff101010,
+        .g_osd_fg = 0xfff0f0f0,
+        .g_osd_accent = 0xffe94560,
+    };
+
+    try std.testing.expectEqual(@as(u32, 0xff101010), state.g_osd_bg);
+    try std.testing.expectEqual(@as(u32, 0xfff0f0f0), state.g_osd_fg);
+    try std.testing.expectEqual(@as(u32, 0xffe94560), state.g_osd_accent);
+}
+
+test "reset clears selected display effect and raw snapshot metadata" {
+    const old_active = (&subject.effect).*.active;
+    const old_raw_core_w = (&subject.osd_state).*.raw_core_w;
+    const old_raw_core_h = (&subject.osd_state).*.raw_core_h;
+    const old_raw_core_format = (&subject.osd_state).*.raw_core_format;
+    const old_raw_core_pitch = (&subject.osd_state).*.raw_core_pitch;
+    const old_raw_snapshot_state = (&subject.osd_state).*.raw_snapshot_state;
+    defer {
+        (&subject.effect).*.active = old_active;
+        (&subject.osd_state).*.raw_core_w = old_raw_core_w;
+        (&subject.osd_state).*.raw_core_h = old_raw_core_h;
+        (&subject.osd_state).*.raw_core_format = old_raw_core_format;
+        (&subject.osd_state).*.raw_core_pitch = old_raw_core_pitch;
+        (&subject.osd_state).*.raw_snapshot_state = old_raw_snapshot_state;
+    }
+
+    (&subject.effect).*.active = .scanlines;
+    (&subject.osd_state).*.raw_core_w = 320;
+    (&subject.osd_state).*.raw_core_h = 240;
+    (&subject.osd_state).*.raw_core_format = .rgb565;
+    (&subject.osd_state).*.raw_core_pitch = 640;
+    (&subject.osd_state).*.raw_snapshot_state = .ready;
+
+    resetState();
+
+    try std.testing.expectEqual(display_effect.DisplayEffect.off, (&subject.effect).*.active);
+    try std.testing.expectEqual(@as(u32, 0), (&subject.osd_state).*.raw_core_w);
+    try std.testing.expectEqual(@as(u32, 0), (&subject.osd_state).*.raw_core_h);
+    try std.testing.expectEqual(RawCoreFormat.xrgb8888, (&subject.osd_state).*.raw_core_format);
+    try std.testing.expectEqual(@as(usize, 0), (&subject.osd_state).*.raw_core_pitch);
+    try std.testing.expectEqual(RawSnapshotState.empty, (&subject.osd_state).*.raw_snapshot_state);
+}
+
+test "reset clears a pending raw snapshot" {
+    const old_state = (&subject.osd_state).*.raw_snapshot_state;
+    defer (&subject.osd_state).*.raw_snapshot_state = old_state;
+
+    (&subject.osd_state).*.raw_snapshot_state = .requested;
+    resetState();
+
+    try std.testing.expectEqual(RawSnapshotState.empty, (&subject.osd_state).*.raw_snapshot_state);
+}
