@@ -541,6 +541,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .target = b.graph.host,
         .optimize = optimize,
     });
+    host_mi_gfx_presenter_mod.addImport("log", test_log_mod);
+    mi_gfx_presenter_tests.root_module.addImport("log", test_log_mod);
 
     const video_tests = b.addTest(.{
         .root_module = b.createModule(.{

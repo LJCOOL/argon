@@ -42,6 +42,7 @@ const BlendFactor = enum(i32) {
 
 const BlendFlag = enum(i32) {
     nofx = 0,
+    color_alpha = 1,
     alpha_channel = 2,
 };
 
@@ -92,6 +93,13 @@ fn blendOptions(rotation: Rotation, source_factor: BlendFactor) GfxOpt {
 
 fn scanlineBlendOptions(rotation: Rotation) GfxOpt {
     return blendOptions(rotation, .src_alpha);
+}
+
+fn opacityBlendOptions(rotation: Rotation, opacity: u8) GfxOpt {
+    var options = scanlineBlendOptions(rotation);
+    if (opacity < 255) options.eDFBBlendFlag |= @intFromEnum(BlendFlag.color_alpha);
+    options.u32GlobalSrcConstColor = (@as(u32, opacity) << 24) | 0x00ffffff;
+    return options;
 }
 
 fn foregroundBlendOptions(rotation: Rotation) GfxOpt {
@@ -562,6 +570,7 @@ pub fn submitArgb8888PremultipliedBlendFromAddr(
         rotation,
         fence,
         .one,
+        255,
     );
 }
 
@@ -579,7 +588,25 @@ pub fn submitArgb8888BlendAtFromAddr(
     rotation: Rotation,
     fence: *u16,
 ) callconv(.c) i32 {
-    return submitArgb8888BlendAtWithFactor(src_padd, dst_padd, src_w, src_h, src_stride_bytes, dst_x, dst_y, dst_w, dst_h, rotation, fence, .src_alpha);
+    return submitArgb8888BlendAtWithFactor(src_padd, dst_padd, src_w, src_h, src_stride_bytes, dst_x, dst_y, dst_w, dst_h, rotation, fence, .src_alpha, 255);
+}
+
+/// Blends artwork with constant opacity multiplied by its pixel alpha, preserving source pixels.
+pub fn submitArgb8888OpacityBlendAtFromAddr(
+    src_padd: u64,
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: i32,
+    dst_y: i32,
+    dst_w: u32,
+    dst_h: u32,
+    rotation: Rotation,
+    opacity: u8,
+    fence: *u16,
+) callconv(.c) i32 {
+    return submitArgb8888BlendAtWithFactor(src_padd, dst_padd, src_w, src_h, src_stride_bytes, dst_x, dst_y, dst_w, dst_h, rotation, fence, .src_alpha, opacity);
 }
 
 fn submitArgb8888BlendAtWithFactor(
@@ -595,6 +622,7 @@ fn submitArgb8888BlendAtWithFactor(
     rotation: Rotation,
     fence: *u16,
     source_factor: BlendFactor,
+    opacity: u8,
 ) i32 {
     if (!device_open) return -1;
     const bit_blit = f_bit_blit orelse return -1;
@@ -620,7 +648,7 @@ fn submitArgb8888BlendAtWithFactor(
         .u32Width = dst_w,
         .u32Height = dst_h,
     };
-    var options = if (source_factor == .one) foregroundBlendOptions(rotation) else scanlineBlendOptions(rotation);
+    var options = if (source_factor == .one) foregroundBlendOptions(rotation) else opacityBlendOptions(rotation, opacity);
     return bit_blit(&source, &source_rect, &destination, &destination_rect, &options, fence);
 }
 
@@ -641,6 +669,8 @@ const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Exposes artwork opacity options for regression tests.
+    pub const opacityBlendOptions = ModuleTestOwner.opacityBlendOptions;
     /// Provides premultiplied foreground options for regression tests.
     pub const foregroundBlendOptions = ModuleTestOwner.foregroundBlendOptions;
     /// Provides the original declaration for regression tests.

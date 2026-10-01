@@ -43,17 +43,17 @@ test "returning offsets start offscreen and end at rest" {
     try std.testing.expectEqual(Phase.idle, state.phase);
 }
 
-test "coverflow offsets move down when leaving and up when returning" {
+test "coverflow stays stationary when leaving and returning" {
     var state = State{};
     const layout = Layout{ .list_width = 0.0, .coverflow_height = 560.0 };
 
     state.begin(.leaving, 3_000);
     try std.testing.expectApproxEqAbs(0.0, state.offsets(3_000, layout).coverflow_y, 0.001);
-    try std.testing.expectApproxEqAbs(560.0, state.offsets(3_000 + DURATION_NS, layout).coverflow_y, 0.001);
+    try std.testing.expectApproxEqAbs(0.0, state.offsets(3_000 + DURATION_NS, layout).coverflow_y, 0.001);
     try std.testing.expectApproxEqAbs(0.0, state.offsets(3_000 + DURATION_NS, layout).list_x, 0.001);
 
     state.begin(.returning, 4_000);
-    try std.testing.expectApproxEqAbs(560.0, state.offsets(4_000, layout).coverflow_y, 0.001);
+    try std.testing.expectApproxEqAbs(0.0, state.offsets(4_000, layout).coverflow_y, 0.001);
     try std.testing.expectApproxEqAbs(0.0, state.offsets(4_000 + DURATION_NS, layout).coverflow_y, 0.001);
 }
 
@@ -65,5 +65,25 @@ test "Brick transition uses scaled header footer and viewport travel" {
     try std.testing.expectApproxEqAbs(-75.0, end.header_y, 0.001);
     try std.testing.expectApproxEqAbs(84.0, end.footer_y, 0.001);
     try std.testing.expectApproxEqAbs(-1023.0, end.list_x, 0.001);
-    try std.testing.expectApproxEqAbs(768.0, end.coverflow_y, 0.001);
+    try std.testing.expectApproxEqAbs(0.0, end.coverflow_y, 0.001);
+}
+
+test "coverflow opacity fades across launch and return while panels keep moving" {
+    var state = State{};
+    const layout = Layout{ .list_width = 0, .coverflow_height = 560 };
+    for ([_]Phase{ .leaving, .returning }) |phase| {
+        state.begin(phase, 0);
+        const expected = if (phase == .leaving) [_]u8{ 255, 223, 0 } else [_]u8{ 0, 223, 255 };
+        for ([_]i64{ 0, DURATION_NS / 2, DURATION_NS }, expected) |time, opacity| {
+            const offsets = state.offsets(time, layout);
+            try std.testing.expectEqual(opacity, offsets.coverflow_opacity);
+            try std.testing.expectEqual(@as(f64, 0), offsets.coverflow_y);
+            if (time == DURATION_NS / 2) {
+                try std.testing.expect(offsets.header_y < 0);
+                try std.testing.expect(offsets.footer_y > 0);
+            }
+        }
+    }
+    state.finish();
+    try std.testing.expectEqual(@as(u8, 255), state.offsets(DURATION_NS, layout).coverflow_opacity);
 }

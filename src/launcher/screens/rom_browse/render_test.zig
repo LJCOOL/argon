@@ -773,6 +773,21 @@ test "fast horizontal coverflow preserves intermediate hardware card geometry" {
         try std.testing.expect(subject.buildArtPlan(&ctx, &ctx.screen.rom_browse, &fast));
         try std.testing.expect(normal.len > 0);
         try std.testing.expectEqual(normal.len, fast.len);
+        for ([_]u8{ 0, 128, 255 }) |opacity| {
+            frame_mod.frame.transition = .{ .coverflow_opacity = opacity };
+            var fading: art_frame_plan.Plan = .{};
+            defer fading.release();
+            try std.testing.expect(subject.buildArtPlan(&ctx, &ctx.screen.rom_browse, &fading));
+            try std.testing.expectEqual(normal.len, fading.len);
+            for (normal.ops[0..normal.len], fading.ops[0..fading.len]) |stationary, faded| {
+                try std.testing.expectEqual(opacity, faded.opacity);
+                try std.testing.expectEqual(stationary.logical_rect, faded.logical_rect);
+                try std.testing.expect(faded.logical_rect.x >= 0 and faded.logical_rect.y >= 0);
+                try std.testing.expect(@as(i64, faded.logical_rect.x) + faded.logical_rect.width <= 752);
+                try std.testing.expect(@as(i64, faded.logical_rect.y) + faded.logical_rect.height <= 560);
+            }
+        }
+        frame_mod.frame.transition = .{};
         for (normal.ops[0..normal.len], fast.ops[0..fast.len]) |expected, actual| {
             try std.testing.expectEqual(expected.source, actual.source);
             try std.testing.expectEqual(expected.logical_rect, actual.logical_rect);
@@ -980,4 +995,52 @@ test "rom browser horizontal coverflow moves cards and title without a position 
     try std.testing.expectEqual(metadata_min_y[0] + 20, metadata_min_y[1]);
     try std.testing.expectEqual(@as(usize, 0), position_band_pixels[0]);
     try std.testing.expectEqual(@as(usize, 0), position_band_pixels[1]);
+}
+
+test "horizontal title fades with covers in software and foreground frames" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    var roms = [_]browse.RomEntry{.{
+        .display_name = @constCast("Fade Title"),
+        .file_path = @constCast("/roms/fade.gb"),
+        .system = undefined,
+        .is_bundle = false,
+    }};
+    var ctx: Ctx = undefined;
+    var cache: art_mod.ArtCache = undefined;
+    try initHorizontalRenderTest(allocator, &surface, &zctx, &roms, &ctx, &cache);
+    defer ctx.deinit();
+    defer cache.deinit();
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    var plan = art_frame_plan.Plan{};
+    defer {
+        frame_mod.frame.art_plan = null;
+        frame_mod.frame.foreground_pixels = null;
+        frame_mod.frame.transition = .{};
+    }
+    for ([_]atlas.PixelTarget{ .software, .hardware, .foreground }) |target| {
+        atlas.setPixelTarget(target);
+        frame_mod.frame.art_plan = if (target == .foreground) &plan else null;
+        frame_mod.frame.foreground_pixels = if (target == .foreground) frame_mod.frame.pixels else null;
+        for ([_]u8{ 255, 128, 0 }) |opacity| {
+            frame_mod.frame.transition = .{ .coverflow_opacity = opacity };
+            @memset(frame_mod.frame.pixels, if (target == .foreground) 0 else 0xff000000);
+            try render(&ctx, &ctx.screen.rom_browse);
+            var brightest: u8 = 0;
+            for (450..495) |y| {
+                for (0..752) |x| {
+                    const position = atlas.sourcePixelPosition(target, 752, 560, @intCast(x), @intCast(y));
+                    const pixel = frame_mod.frame.pixels[@as(usize, @intCast(position.y)) * 752 + @as(usize, @intCast(position.x))];
+                    const red: u8 = @truncate(pixel >> 16);
+                    brightest = @max(brightest, red);
+                    if (target == .foreground) try std.testing.expectEqual(@as(u8, @truncate(pixel >> 24)), red);
+                }
+            }
+            try std.testing.expectEqual(opacity, brightest);
+        }
+    }
 }

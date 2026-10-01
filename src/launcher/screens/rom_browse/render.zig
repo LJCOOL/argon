@@ -39,7 +39,7 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixel
     const title_viewport = geometry.clip_right - geometry.clip_left;
     const title_offset = marquee.computeMarqueeOffsetScaled(title_width, title_viewport, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
     const title_x = (geometry.clip_left + geometry.clip_right - title_width) / 2.0 + transition_x - title_offset;
-    atlas.drawTextClipped(
+    atlas.drawTextClippedOpacity(
         title_atlas,
         pixels,
         f.screen_width,
@@ -49,6 +49,7 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixel
         ctx.theme.foreground,
         @floatCast(geometry.clip_left + transition_x),
         @floatCast(geometry.clip_right + transition_x),
+        f.transition.coverflow_opacity,
     );
 }
 
@@ -83,6 +84,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                         art_cache,
                         f.transition.list_x,
                         f.transition.coverflow_y,
+                        f.transition.coverflow_opacity,
                     );
                 }
                 const metadata_pixels = if (f.art_plan != null) f.foreground_pixels orelse f.pixels else f.pixels;
@@ -129,7 +131,7 @@ pub fn buildArtPlan(ctx: *Ctx, payload: *RomBrowseState, plan: *art_frame_plan.P
     const f = &frame_mod.frame;
     if (payload.roms.len == 0 or !f.art_snap_valid) return false;
     const coverflow_pos: f32 = ctx.current_pos;
-    return switch (ctx.view_mode) {
+    const built = switch (ctx.view_mode) {
         .horizontal_coverflow => coverflow_mod.buildHorizontalCardPlan(
             payload.roms,
             f.layout,
@@ -142,6 +144,10 @@ pub fn buildArtPlan(ctx: *Ctx, payload: *RomBrowseState, plan: *art_frame_plan.P
         ),
         .list => false,
     };
+    if (built) for (plan.ops[0..plan.len]) |*op| {
+        op.opacity = f.transition.coverflow_opacity;
+    };
+    return built;
 }
 
 /// Renders ROM-browser breadcrumb from recents, console, or ROM state into caller-owned frame pixels.

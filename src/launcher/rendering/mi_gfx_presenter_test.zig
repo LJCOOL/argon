@@ -41,7 +41,7 @@ test "failed completion disables hardware without changing displayed page" {
     state.in_flight_page = 1;
     failJob(&state, 1);
     try std.testing.expect(!state.hardware_enabled);
-    try std.testing.expectEqual(@as(u1, 0), state.displayed_page);
+    try std.testing.expectEqual(@as(u32, 0), state.displayed_page);
     try std.testing.expectEqual(@as(?u1, null), state.in_flight_page);
 }
 
@@ -88,7 +88,7 @@ test "successful completion publishes the displayed page after the worker pan" {
 
     completeJob(&state, 1, 1);
 
-    try std.testing.expectEqual(@as(u1, 1), state.displayed_page);
+    try std.testing.expectEqual(@as(u32, 1), state.displayed_page);
     try std.testing.expectEqual(@as(?u1, null), state.in_flight_page);
     try std.testing.expectEqual(SlotState.free, state.slots[1]);
 }
@@ -173,18 +173,20 @@ test "Brick destination validates the second physical framebuffer page" {
 test "framebuffer yoffset rebase selects the actual displayed page" {
     var info = std.mem.zeroes(fb_mod.FbVarScreenInfo);
     info.yres = SCREEN_HEIGHT;
+    info.yres_virtual = SCREEN_HEIGHT * 3;
     info.yoffset = SCREEN_HEIGHT;
-    try std.testing.expectEqual(@as(?u1, 1), pageFromVarInfo(info));
+    try std.testing.expectEqual(@as(?u32, 1), pageFromVarInfo(info));
 }
 
 test "framebuffer rebase ioctl failure is reported as setup failure" {
     var info = std.mem.zeroes(fb_mod.FbVarScreenInfo);
     info.yres = SCREEN_HEIGHT;
+    info.yres_virtual = SCREEN_HEIGHT * 3;
     info.yoffset = SCREEN_HEIGHT;
 
-    try std.testing.expectEqual(@as(?u1, null), pageFromRebaseResult(-1, info));
+    try std.testing.expectEqual(@as(?u32, null), pageFromRebaseResult(-1, info));
     info.yoffset = 1;
-    try std.testing.expectEqual(@as(?u1, null), pageFromRebaseResult(0, info));
+    try std.testing.expectEqual(@as(?u32, null), pageFromRebaseResult(0, info));
 }
 
 test "presenter rebases framebuffer page before setup" {
@@ -192,4 +194,50 @@ test "presenter rebases framebuffer page before setup" {
     const rebase = std.mem.indexOf(u8, source, "if (!self.rebaseDisplayedPage())") orelse return error.TestUnexpectedResult;
     const setup = std.mem.indexOfPos(u8, source, rebase, "if (!self.setupGeometry())") orelse return error.TestUnexpectedResult;
     try std.testing.expect(rebase < setup);
+}
+
+test "runtime failure prevents presenter startup after return" {
+    var info = std.mem.zeroes(fb_mod.FbVarScreenInfo);
+    var page: u1 = 0;
+    var presenter = Presenter.init(std.testing.allocator, std.testing.io, -1, false, &info, &page);
+    presenter.state.runtime_failed = true;
+    presenter.@"resume"();
+    try std.testing.expect(!presenter.enabled());
+    try std.testing.expect(!presenter.gfx_opened);
+}
+
+test "third runner page rebases into launcher buffers without overwriting the displayed frame" {
+    var info = std.mem.zeroes(fb_mod.FbVarScreenInfo);
+    info.yres = SCREEN_HEIGHT;
+    info.yres_virtual = SCREEN_HEIGHT * 3;
+    info.yoffset = SCREEN_HEIGHT * 2;
+    const page = pageFromRebaseResult(0, info) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 2), page);
+    var state = initPresenterState();
+    state.displayed_page = page;
+    try std.testing.expectEqual(@as(u1, 0), nextDestinationPage(&state));
+    state.in_flight_page = 0;
+    try std.testing.expectEqual(@as(u1, 1), nextDestinationPage(&state));
+    state.pending_page = 1;
+    try std.testing.expectEqual(@as(u1, 1), nextDestinationPage(&state));
+    state.slots[0] = .in_flight;
+    completeJob(&state, 0, 0);
+    try std.testing.expectEqual(@as(u32, 0), state.displayed_page);
+    state.pending_page = null;
+    try std.testing.expectEqual(@as(u1, 1), nextDestinationPage(&state));
+}
+
+test "rebase rejects offsets outside valid framebuffer pages" {
+    var info = std.mem.zeroes(fb_mod.FbVarScreenInfo);
+    info.yres = SCREEN_HEIGHT;
+    info.yres_virtual = SCREEN_HEIGHT * 3;
+    for ([_]u32{ 1, SCREEN_HEIGHT * 3, SCREEN_HEIGHT * 4 }) |offset| {
+        info.yoffset = offset;
+        try std.testing.expectEqual(@as(?u32, null), pageFromRebaseResult(0, info));
+    }
+    info.yoffset = SCREEN_HEIGHT * 2;
+    info.yres_virtual = SCREEN_HEIGHT * 2;
+    try std.testing.expectEqual(@as(?u32, null), pageFromRebaseResult(0, info));
+    info.yres = 0;
+    try std.testing.expectEqual(@as(?u32, null), pageFromRebaseResult(0, info));
 }

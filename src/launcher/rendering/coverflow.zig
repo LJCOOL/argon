@@ -281,11 +281,11 @@ fn drawScaledImage(
     source_h: u32,
     placement: HorizontalPlacement,
 ) void {
-    drawScaledImageNative(dst_sfc, source, source_w, source_h, placement, SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H);
+    drawScaledImageNative(dst_sfc, source, source_w, source_h, placement, SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H, 255);
 }
 
 fn drawScaledImageForLayout(dst_sfc: *z2d.Surface, source: []const u8, source_w: u32, source_h: u32, placement: HorizontalPlacement, layout: anytype) void {
-    drawScaledImageNative(dst_sfc, source, source_w, source_h, placement, layout.screen_width, layout.screen_height, layout.origin_x, layout.origin_y, layout.origin_x + layout.px(layout.viewport_width), layout.origin_y + layout.px(layout.viewport_height));
+    drawScaledImageNative(dst_sfc, source, source_w, source_h, placement, layout.screen_width, layout.screen_height, layout.origin_x, layout.origin_y, layout.origin_x + layout.px(layout.viewport_width), layout.origin_y + layout.px(layout.viewport_height), 255);
 }
 
 fn drawScaledImageNative(
@@ -300,7 +300,9 @@ fn drawScaledImageNative(
     clip_top: u32,
     clip_right: u32,
     clip_bottom: u32,
+    opacity: u8,
 ) void {
+    if (opacity == 0) return;
     const expected_byte_len = @as(usize, source_w) * @as(usize, source_h) * 4;
     if (source.len != expected_byte_len) return;
 
@@ -340,10 +342,10 @@ fn drawScaledImageNative(
             if (destination.x < 0 or destination.y < 0 or destination.x >= @as(i32, @intCast(screen_w)) or destination.y >= @as(i32, @intCast(screen_h))) continue;
             const dst_index = @as(usize, @intCast(destination.y)) * screen_w + @as(usize, @intCast(destination.x));
             if (dst_index >= dst_buf.len) continue;
-            if (src.a == 0xff) {
+            if (src.a == 0xff and opacity == 255) {
                 dst_buf[dst_index] = src;
             } else {
-                dst_sfc.compositeStride(destination.x, destination.y, 1, src.asPixel(), .src_over, 255);
+                dst_sfc.compositeStride(destination.x, destination.y, 1, src.asPixel(), .src_over, opacity);
             }
         }
     }
@@ -437,7 +439,7 @@ fn renderHorizontalCard(
     }
 }
 
-/// Renders a full-width horizontal ROM coverflow with selected artwork, neighbors, and transition offsets.
+/// Renders horizontal coverflow artwork and neighbors with transition offsets and opacity without modifying cached pixels.
 pub fn renderHorizontalCoverflow(
     sfc: *z2d.Surface,
     layout: anytype,
@@ -447,6 +449,7 @@ pub fn renderHorizontalCoverflow(
     art_cache: ?*const art_mod.ArtCache,
     transition_x: f64,
     transition_y: f64,
+    opacity: u8,
 ) void {
     if (roms.len == 0) return;
     const horizontal_offset: f32 = @floatCast(transition_x);
@@ -458,7 +461,7 @@ pub fn renderHorizontalCoverflow(
         const placement = horizontalPlacementForLayoutWithTransition(layout, card.relative, horizontal_offset, vertical_offset);
         const cache = art_cache orelse continue;
         const source = cache.getSource(card.rom_index, roms[card.rom_index].file_path) orelse continue;
-        drawScaledImageForLayout(sfc, source.pixels, source.width, source.height, placement, layout);
+        drawScaledImageNative(sfc, source.pixels, source.width, source.height, placement, layout.screen_width, layout.screen_height, layout.origin_x, layout.origin_y, layout.origin_x + layout.px(layout.viewport_width), layout.origin_y + layout.px(layout.viewport_height), opacity);
     }
 }
 

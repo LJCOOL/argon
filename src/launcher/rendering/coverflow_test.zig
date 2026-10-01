@@ -280,6 +280,7 @@ test "horizontal coverflow draws the second flanking card" {
         &cache,
         0.0,
         0.0,
+        255,
     );
 
     const background = z2d.pixel.ARGB{ .b = 0x10, .g = 0x10, .r = 0x10, .a = 0xff };
@@ -296,6 +297,16 @@ test "horizontal coverflow draws the second flanking card" {
     };
     for (samples) |sample| {
         try std.testing.expectEqual(sample.expected, logicalCardPixel(surface.image_surface_argb.buf, .software, sample.x, 200));
+    }
+
+    for ([_]u8{ 0, 128, 255 }, [_]u8{ 0, 128, 255 }) |opacity, expected_red| {
+        @memset(surface.image_surface_argb.buf, .{ .b = 0, .g = 0, .r = 0, .a = 255 });
+        const selected_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, cache.entries[2].source.?.pixels);
+        @memset(selected_pixels, .{ .b = 0, .g = 0, .r = 255, .a = 255 });
+        renderHorizontalCoverflow(&surface, TestLayout.init(752, 560, 2), roms, 2, 2, &cache, 0, 0, opacity);
+        const pixel = logicalCardPixel(surface.image_surface_argb.buf, .software, 300, 200);
+        try std.testing.expectEqual(expected_red, pixel.r);
+        try std.testing.expectEqual(@as(u8, 255), selected_pixels[0].a);
     }
 }
 

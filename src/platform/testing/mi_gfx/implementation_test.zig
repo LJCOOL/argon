@@ -93,3 +93,16 @@ test "premultiplied foreground keeps antialiased edges over artwork" {
     const blended_red = (128 * source_factor + 32 * 127) / 255;
     try std.testing.expectEqual(@as(u32, 143), blended_red);
 }
+
+test "cover opacity enables constant and pixel alpha for partial transparency" {
+    for ([_]u8{ 0, 128, 255 }, [_]u32{ 0x00ffffff, 0x80ffffff, 0xffffffff }) |opacity, color| {
+        const options = subject.TestAccess.opacityBlendOptions(.rotate_180, opacity);
+        try std.testing.expectEqual(color, options.u32GlobalSrcConstColor);
+        try std.testing.expectEqual(@as(i32, if (opacity == 255) 2 else 3), options.eDFBBlendFlag);
+        try std.testing.expectEqual(@as(i32, 4), options.eSrcDfbBldOp);
+        try std.testing.expectEqual(@as(i32, 5), options.eDstDfbBldOp);
+        try std.testing.expectEqual(@as(i32, 2), options.eRotate);
+        try std.testing.expectEqual(@as(u32, 752), options.clip_rect.u32Width);
+        try std.testing.expectEqual(@as(u32, 560), options.clip_rect.u32Height);
+    }
+}

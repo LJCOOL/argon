@@ -330,8 +330,9 @@ fn drawTextCore(
     clip_max_y: ?f32,
     comptime rotate_coords_180: bool,
     premultiplied: bool,
+    opacity: u8,
 ) void {
-    if (screen_width == 0 or pixels.len == 0) return;
+    if (screen_width == 0 or pixels.len == 0 or opacity == 0) return;
 
     const color_a: u32 = (color >> 24) & 0xFF;
     const color_r: u32 = (color >> 16) & 0xFF;
@@ -404,7 +405,7 @@ fn drawTextCore(
                 const dst_b = dst_pixel & 0xFF;
 
                 if (premultiplied) {
-                    const a: u32 = @as(u32, alpha) * color_a / 255;
+                    const a: u32 = @as(u32, alpha) * color_a * opacity / (255 * 255);
                     const inverse_alpha = 255 - a;
                     const out_a = a + dst_a * inverse_alpha / 255;
                     const out_r = color_r * a / 255 + dst_r * inverse_alpha / 255;
@@ -412,8 +413,8 @@ fn drawTextCore(
                     const out_b = color_b * a / 255 + dst_b * inverse_alpha / 255;
                     pixels[dst_idx] = (out_a << 24) | (out_r << 16) | (out_g << 8) | out_b;
                 } else {
-                    const a: u32 = alpha;
-                    const inv_a: u32 = 255 - alpha;
+                    const a: u32 = @as(u32, alpha) * opacity / 255;
+                    const inv_a: u32 = 255 - a;
                     const out_a = @max(color_a, dst_a);
                     const out_r = (color_r * a + dst_r * inv_a) / 255;
                     const out_g = (color_g * a + dst_g * inv_a) / 255;
@@ -440,9 +441,9 @@ pub fn drawText(
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
     if (pixelTarget() == .software) {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, true, pixelTarget() == .foreground);
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, true, pixelTarget() == .foreground, 255);
     } else {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, false, pixelTarget() == .foreground);
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, false, pixelTarget() == .foreground, 255);
     }
 }
 
@@ -458,12 +459,28 @@ pub fn drawTextClipped(
     min_x: f32,
     max_x: f32,
 ) void {
+    drawTextClippedOpacity(atlas, pixels, screen_width, text, x, y, color, min_x, max_x, 255);
+}
+
+/// Draws horizontally clipped text with opacity multiplied by glyph coverage; zero opacity leaves destination pixels unchanged.
+pub fn drawTextClippedOpacity(
+    atlas: *const Atlas,
+    pixels: []u32,
+    screen_width: u32,
+    text: []const u8,
+    x: f32,
+    y: f32,
+    color: u32,
+    min_x: f32,
+    max_x: f32,
+    opacity: u8,
+) void {
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
     if (pixelTarget() == .software) {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, null, null, true, pixelTarget() == .foreground);
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, null, null, true, pixelTarget() == .foreground, opacity);
     } else {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, null, null, false, pixelTarget() == .foreground);
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, null, null, false, pixelTarget() == .foreground, opacity);
     }
 }
 
@@ -479,7 +496,7 @@ pub fn drawTextUpright(
 ) void {
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
-    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, false, false);
+    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, false, false, 255);
 }
 
 /// Measures glyph advances and kerning.
@@ -523,8 +540,8 @@ pub fn drawTextClippedRect(
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height: u32 = @intCast(pixels.len / screen_width);
     if (pixelTarget() == .software) {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, min_y, max_y, true, pixelTarget() == .foreground);
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, min_y, max_y, true, pixelTarget() == .foreground, 255);
     } else {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, min_y, max_y, false, pixelTarget() == .foreground);
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, min_y, max_y, false, pixelTarget() == .foreground, 255);
     }
 }

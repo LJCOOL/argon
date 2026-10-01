@@ -37,8 +37,10 @@ pub const Offsets = struct {
     header_y: f64 = 0.0,
     /// Gives the footer vertical offset in pixels.
     footer_y: f64 = 0.0,
-    /// Gives the horizontal Cover Flow vertical offset in pixels.
+    /// Keeps horizontal coverflow cards stationary during game transitions.
     coverflow_y: f64 = 0.0,
+    /// Gives cover opacity from transparent zero to fully opaque 255.
+    coverflow_opacity: u8 = 255,
     /// Gives the list horizontal offset in pixels.
     list_x: f64 = 0.0,
 };
@@ -105,7 +107,7 @@ fn leavingOffsets(value: f64, layout: Layout) Offsets {
     return .{
         .header_y = -layout.header_travel * eased,
         .footer_y = layout.footer_travel * eased,
-        .coverflow_y = layout.coverflow_height * eased,
+        .coverflow_opacity = if (layout.coverflow_height > 0) @intFromFloat(@round(255.0 * (1.0 - eased))) else 255,
         .list_x = -layout.list_width * eased,
     };
 }
@@ -115,7 +117,7 @@ fn returningOffsets(value: f64, layout: Layout) Offsets {
     return .{
         .header_y = -layout.header_travel * eased,
         .footer_y = layout.footer_travel * eased,
-        .coverflow_y = layout.coverflow_height * eased,
+        .coverflow_opacity = if (layout.coverflow_height > 0) @intFromFloat(@round(255.0 * (1.0 - eased))) else 255,
         .list_x = -layout.list_width * eased,
     };
 }

@@ -568,6 +568,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .optimize = optimize,
     });
     log_mod.addImport("device", device_mod);
+    mi_gfx_presenter_mod.addImport("log", log_mod);
     exe.root_module.addImport("log", log_mod);
     browse_mod.addImport("log", log_mod);
 

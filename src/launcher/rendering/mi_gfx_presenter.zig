@@ -8,6 +8,7 @@ const fb_mod = @import("fb");
 const mi_gfx_backend = @import("mi_gfx_backend");
 const art_frame_plan = @import("art_frame_plan");
 const z2d = @import("z2d");
+const log = @import("log");
 
 const SCREEN_WIDTH: u32 = device.config.screen_width;
 const SCREEN_HEIGHT: u32 = device.config.screen_height;
@@ -30,14 +31,15 @@ const SLOT_COUNT: usize = 2;
 const COMPLETION_CAPACITY: usize = 4;
 const PHYSICAL_ADDRESS_ALIGNMENT: u64 = 16;
 
-fn pageFromVarInfo(info: fb_mod.FbVarScreenInfo) ?u1 {
+fn pageFromVarInfo(info: fb_mod.FbVarScreenInfo) ?u32 {
     if (info.yres == 0 or info.yoffset % info.yres != 0) return null;
     const page = info.yoffset / info.yres;
-    if (page > 1) return null;
-    return @intCast(page);
+    if (page > 2 or info.yres_virtual < info.yres or
+        info.yoffset > info.yres_virtual - info.yres) return null;
+    return page;
 }
 
-fn pageFromRebaseResult(ioctl_result: isize, info: fb_mod.FbVarScreenInfo) ?u1 {
+fn pageFromRebaseResult(ioctl_result: isize, info: fb_mod.FbVarScreenInfo) ?u32 {
     if (ioctl_result < 0) return null;
     return pageFromVarInfo(info);
 }
@@ -73,6 +75,7 @@ fn validDestinationForGeometry(
     return destination != 0 and destination % PHYSICAL_ADDRESS_ALIGNMENT == 0;
 }
 
+const SetupStage = enum { rebase, geometry, mapping, mma, worker };
 const SlotState = enum {
     free,
     rendering,
@@ -83,7 +86,7 @@ const SlotState = enum {
 
 const PresenterState = struct {
     slots: [SLOT_COUNT]SlotState,
-    displayed_page: u1 = 0,
+    displayed_page: u32 = 0,
     pending_page: ?u1 = null,
     pending_slot: ?u1 = null,
     in_flight_page: ?u1 = null,
@@ -111,10 +114,15 @@ const PresenterState = struct {
     }
 
     fn nextDestinationPage(self: *const PresenterState) u1 {
-        if (self.in_flight_page == null and self.pending_page == null) {
-            return self.displayed_page ^ 1;
+        if (self.displayed_page > 1) {
+            if (self.in_flight_page) |page| return page ^ 1;
+            return self.pending_page orelse 0;
         }
-        return self.displayed_page;
+        const displayed: u1 = @intCast(self.displayed_page);
+        if (self.in_flight_page == null and self.pending_page == null) {
+            return displayed ^ 1;
+        }
+        return displayed;
     }
 
     fn replacePending(self: *PresenterState, slot: u1, page: u1) ?u1 {
@@ -420,11 +428,14 @@ pub const Presenter = struct {
         return true;
     }
 
-    fn setupFailed(self: *Presenter) void {
+    fn setupFailed(self: *Presenter, stage: SetupStage) void {
         self.mutex.lockUncancelable(self.io);
         self.state.hardware_enabled = false;
         self.mutex.unlock(self.io);
         self.freeResources();
+        var buffer: [128]u8 = undefined;
+        const message = std.fmt.bufPrint(&buffer, "launcher MI_GFX startup failed: stage={s}", .{@tagName(stage)}) catch unreachable;
+        log.warn(message);
     }
 
     fn rebaseDisplayedPage(self: *Presenter) bool {
@@ -432,12 +443,21 @@ pub const Presenter = struct {
 
         var info = self.var_info.*;
         const result = linux.ioctl(self.fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&info));
-        const page = pageFromRebaseResult(@as(isize, @bitCast(result)), info) orelse return false;
+        const ioctl_result: isize = @bitCast(result);
+        var buffer: [192]u8 = undefined;
+        const page = pageFromRebaseResult(ioctl_result, info) orelse {
+            const message = std.fmt.bufPrint(&buffer, "launcher MI_GFX rebase rejected: ioctl={d} yoffset={d} yres={d} yres_virtual={d}", .{ ioctl_result, info.yoffset, info.yres, info.yres_virtual }) catch unreachable;
+            log.warn(message);
+            return false;
+        };
+        const message = std.fmt.bufPrint(&buffer, "launcher MI_GFX rebase: page={d} yoffset={d} yres={d} yres_virtual={d}", .{ page, info.yoffset, info.yres, info.yres_virtual }) catch unreachable;
+        log.info(message);
 
         self.var_info.* = info;
         self.mutex.lockUncancelable(self.io);
         self.state.displayed_page = page;
-        self.db_page.* = page;
+        // Keep software fallback within launcher pages until a completed hardware frame updates the shared page.
+        if (page < 2) self.db_page.* = @intCast(page);
         self.mutex.unlock(self.io);
         return true;
     }
@@ -456,21 +476,17 @@ pub const Presenter = struct {
         self.mutex.unlock(self.io);
         if (already_started or runtime_failed or !envEnabled()) return;
         if (!self.rebaseDisplayedPage()) {
-            self.setupFailed();
-            return;
+            return self.setupFailed(.rebase);
         }
-        if (!self.setupGeometry()) return;
+        if (!self.setupGeometry()) return self.setupFailed(.geometry);
         if (!self.mapFramebuffer()) {
-            self.setupFailed();
-            return;
+            return self.setupFailed(.mapping);
         }
         if (!self.setupMma()) {
-            self.setupFailed();
-            return;
+            return self.setupFailed(.mma);
         }
         if (!self.worker.start(self.fd, self.var_info.*, self.io)) {
-            self.setupFailed();
-            return;
+            return self.setupFailed(.worker);
         }
         self.mutex.lockUncancelable(self.io);
         self.state.hardware_enabled = true;
@@ -621,6 +637,7 @@ pub const Presenter = struct {
     }
 
     fn submitLayerOp(job: *JobContext, op: art_frame_plan.LayerOp, dst_padd: u64, last_fence: *?u16) i32 {
+        if (op.opacity == 0) return 0;
         const source_buffer = op.source.mma orelse return -1;
         const position = physicalLayerPosition(op.logical_rect) orelse return -1;
         const rotation: mi_gfx_backend.Rotation = switch (op.source_orientation) {
@@ -628,7 +645,7 @@ pub const Presenter = struct {
             .card_local => .rotate_180,
         };
         var fence: u16 = 0;
-        const result = mi_gfx_backend.submitArgb8888BlendAtFromAddr(
+        const result = mi_gfx_backend.submitArgb8888OpacityBlendAtFromAddr(
             source_buffer.padd,
             dst_padd,
             op.source.width,
@@ -639,6 +656,7 @@ pub const Presenter = struct {
             op.logical_rect.width,
             op.logical_rect.height,
             rotation,
+            op.opacity,
             &fence,
         );
         if (result != 0) {
@@ -1054,14 +1072,9 @@ pub const Presenter = struct {
         self.lifecycle_mutex.unlock(self.io);
     }
 
-    /// Retries setup after a stop while enabled and no runtime failure occurred.
+    /// Attempts setup once after a stop; preserves software fallback on startup failure and excludes runtime failures.
     pub fn @"resume"(self: *Presenter) void {
-        self.lifecycle_mutex.lockUncancelable(self.io);
-        self.mutex.lockUncancelable(self.io);
-        const can_resume = !self.state.runtime_failed and envEnabled();
-        self.mutex.unlock(self.io);
-        self.lifecycle_mutex.unlock(self.io);
-        if (can_resume) self.start();
+        self.start();
     }
 
     /// Stops the worker and releases all presenter-owned resources.

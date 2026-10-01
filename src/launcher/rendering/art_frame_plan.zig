@@ -24,6 +24,8 @@ pub const LayerOp = struct {
     logical_rect: Rect,
     source_orientation: LayerSourceOrientation,
     phase: LayerPhase = .before_foreground,
+    /// Modulates source alpha from transparent zero to fully opaque 255.
+    opacity: u8 = 255,
 };
 /// Owns retained frame sources until released or transferred.
 pub const Plan = struct {
