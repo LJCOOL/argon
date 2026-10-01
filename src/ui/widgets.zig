@@ -29,7 +29,7 @@ const CIRCLE_ADJ: f64 = -1.0;
 const CIRCLE_GAP: f64 = 6.0;
 const TEXT_Y: f64 = -18.0;
 const LINE_W: f64 = 1.5;
-const RR_H: f64 = 26.0;
+const RR_H: f64 = CIRCLE_D;
 const RR_R: f64 = 5.0;
 const RR_GAP: f64 = 6.0;
 
