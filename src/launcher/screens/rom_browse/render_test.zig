@@ -622,21 +622,15 @@ fn logicalPixelAt(surface: *z2d.Surface, width: u32, x: u32, y: u32) z2d.pixel.A
     return surface.image_surface_argb.buf[@as(usize, @intCast(position.y)) * width + @as(usize, @intCast(position.x))];
 }
 
-test "rom browser horizontal coverflow renders center and neighbor cards without rows" {
-    const allocator = std.testing.allocator;
-    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
-    defer surface.deinit(allocator);
-    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
-    defer zctx.deinit();
-    zctx.translate(752.0, 560.0);
-    zctx.rotate(std.math.pi);
-
-    var roms = [_]browse.RomEntry{
-        .{ .display_name = @constCast("First Cover"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
-        .{ .display_name = @constCast("Selected Cover"), .file_path = @constCast("/roms/selected.gb"), .system = undefined, .is_bundle = false },
-        .{ .display_name = @constCast("Last Cover"), .file_path = @constCast("/roms/last.gb"), .system = undefined, .is_bundle = false },
-    };
-    var ctx = Ctx.init(.{
+fn initHorizontalRenderTest(
+    allocator: std.mem.Allocator,
+    surface: *z2d.Surface,
+    zctx: *z2d.Context,
+    roms: []browse.RomEntry,
+    ctx: *Ctx,
+    cache: *art_mod.ArtCache,
+) !void {
+    ctx.* = Ctx.init(.{
         .allocator = allocator,
         .io = std.testing.io,
         .in_fd_int = 0,
@@ -652,7 +646,7 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
             .consoles = &.{},
             .console_selected = 0,
             .console_scroll = 0,
-            .roms = &roms,
+            .roms = roms,
             .selected = 1,
             .scroll = 0,
             .is_recents = false,
@@ -661,11 +655,11 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
             .root_scroll = 0,
         } },
     });
-    defer ctx.deinit();
+    errdefer ctx.deinit();
     ctx.current_pos = 1.0;
 
-    var cache = art_mod.ArtCache.init(allocator);
-    defer cache.deinit();
+    cache.* = art_mod.ArtCache.init(allocator);
+    errdefer cache.deinit();
     const art_byte_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
     for (roms, 0..) |rom, index| {
         const pixels = try allocator.alloc(u8, art_byte_len);
@@ -688,16 +682,37 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
     frame_mod.frame.transition = .{};
-    frame_mod.frame.zctx = &zctx;
-    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.zctx = zctx;
+    frame_mod.frame.sfc = surface;
     frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
     frame_mod.frame.screen_width = 752;
     frame_mod.frame.line_height = 50;
-    frame_mod.frame.art_snap = &cache;
+    frame_mod.frame.art_snap = cache;
     frame_mod.frame.art_snap_valid = true;
     frame_mod.frame.fast_mode = false;
     frame_mod.frame.art_identity = .{ .request_id = 1, .caller_id = 2, .selected = 1, .neighborhood_id = 3 };
     frame_mod.frame.art_snapshot_identity = frame_mod.frame.art_identity;
+}
+
+test "rom browser horizontal coverflow renders center and neighbor cards without rows" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752.0, 560.0);
+    zctx.rotate(std.math.pi);
+
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First Cover"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Selected Cover"), .file_path = @constCast("/roms/selected.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Last Cover"), .file_path = @constCast("/roms/last.gb"), .system = undefined, .is_bundle = false },
+    };
+    var ctx: Ctx = undefined;
+    var cache: art_mod.ArtCache = undefined;
+    try initHorizontalRenderTest(allocator, &surface, &zctx, &roms, &ctx, &cache);
+    defer ctx.deinit();
+    defer cache.deinit();
 
     @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
     try render(&ctx, &ctx.screen.rom_browse);
@@ -726,6 +741,88 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     try std.testing.expect(left_pixels > 0);
     try std.testing.expect(right_pixels > 0);
     try std.testing.expectEqual(@as(usize, 0), list_row_pixels);
+}
+
+test "fast horizontal coverflow preserves intermediate software frames" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752.0, 560.0);
+    zctx.rotate(std.math.pi);
+
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First Cover"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Selected Cover"), .file_path = @constCast("/roms/selected.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Last Cover"), .file_path = @constCast("/roms/last.gb"), .system = undefined, .is_bundle = false },
+    };
+    var ctx: Ctx = undefined;
+    var cache: art_mod.ArtCache = undefined;
+    try initHorizontalRenderTest(allocator, &surface, &zctx, &roms, &ctx, &cache);
+    defer ctx.deinit();
+    defer cache.deinit();
+
+    const expected = try allocator.alloc(u32, frame_mod.frame.pixels.len);
+    defer allocator.free(expected);
+    for ([_]f32{ 0.25, 0.5, 0.75, 1.25 }) |position| {
+        ctx.current_pos = position;
+        frame_mod.frame.fast_mode = false;
+        @memset(frame_mod.frame.pixels, ctx.theme.background);
+        try render(&ctx, &ctx.screen.rom_browse);
+        @memcpy(expected, frame_mod.frame.pixels);
+
+        frame_mod.frame.fast_mode = true;
+        @memset(frame_mod.frame.pixels, ctx.theme.background);
+        try render(&ctx, &ctx.screen.rom_browse);
+        try std.testing.expectEqualSlices(u32, expected, frame_mod.frame.pixels);
+    }
+}
+
+test "fast horizontal coverflow preserves intermediate hardware card geometry" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752.0, 560.0);
+    zctx.rotate(std.math.pi);
+
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First Cover"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Selected Cover"), .file_path = @constCast("/roms/selected.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Last Cover"), .file_path = @constCast("/roms/last.gb"), .system = undefined, .is_bundle = false },
+    };
+    var ctx: Ctx = undefined;
+    var cache: art_mod.ArtCache = undefined;
+    try initHorizontalRenderTest(allocator, &surface, &zctx, &roms, &ctx, &cache);
+    defer ctx.deinit();
+    defer cache.deinit();
+
+    for (cache.entries[0..roms.len]) |*entry| {
+        const source = entry.source.?;
+        source.mma = .{ .padd = 0x1000, .vadd = source.pixels.ptr, .alloc_bytes = @intCast(source.byte_len) };
+    }
+    defer for (cache.entries[0..roms.len]) |*entry| {
+        entry.source.?.mma = null;
+    };
+    for ([_]f32{ 0.25, 0.5, 0.75, 1.25 }) |position| {
+        ctx.current_pos = position;
+        var normal: art_frame_plan.Plan = .{};
+        defer normal.release();
+        var fast: art_frame_plan.Plan = .{};
+        defer fast.release();
+        frame_mod.frame.fast_mode = false;
+        try std.testing.expect(subject.buildArtPlan(&ctx, &ctx.screen.rom_browse, &normal));
+        frame_mod.frame.fast_mode = true;
+        try std.testing.expect(subject.buildArtPlan(&ctx, &ctx.screen.rom_browse, &fast));
+        try std.testing.expect(normal.len > 0);
+        try std.testing.expectEqual(normal.len, fast.len);
+        for (normal.ops[0..normal.len], fast.ops[0..fast.len]) |expected, actual| {
+            try std.testing.expectEqual(expected.source, actual.source);
+            try std.testing.expectEqual(expected.logical_rect, actual.logical_rect);
+        }
+    }
 }
 
 test "rom browser horizontal coverflow leaves missing art blank with a stale snapshot" {

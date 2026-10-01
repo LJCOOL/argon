@@ -288,10 +288,6 @@ pub const FrameLoop = struct {
             const fast_quiet_settled = fast.settle(frame_start_ns);
             const fast_key_released = self.input.consumeReleaseEdge();
             if (fast_quiet_settled or fast_key_released) {
-                switch (ctx.screen) {
-                    .rom_browse => |state| if (ctx.view_mode == .horizontal_coverflow) ctx.settleTo(state.selected),
-                    else => {},
-                }
                 self.art.resetAfterFastScroll();
             }
             self.deps.art_worker.setArtLoadingEnabled(true);

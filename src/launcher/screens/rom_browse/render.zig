@@ -85,7 +85,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     switch (ctx.view_mode) {
         .horizontal_coverflow => {
             if (state.roms.len > 0) {
-                const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(state.selected) else ctx.current_pos;
+                const coverflow_pos: f32 = ctx.current_pos;
                 const art_cache = if (f.art_snap_valid) f.art_snap else null;
                 if (f.art_plan == null) {
                     coverflow_mod.renderHorizontalCoverflow(
@@ -193,7 +193,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
 pub fn buildArtPlan(ctx: *Ctx, payload: *RomBrowseState, plan: *art_frame_plan.Plan) bool {
     const f = &frame_mod.frame;
     if (payload.roms.len == 0 or !f.art_snap_valid) return false;
-    const coverflow_pos: f32 = if (f.fast_mode) @floatFromInt(payload.selected) else ctx.current_pos;
+    const coverflow_pos: f32 = ctx.current_pos;
     return switch (ctx.view_mode) {
         .horizontal_coverflow => coverflow_mod.buildHorizontalCardPlan(
             payload.roms,
