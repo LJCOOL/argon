@@ -72,7 +72,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const core_frame_tests_step = b.step("core-frame-tests", "Run native core-frame record tests");
     core_frame_tests_step.dependOn(&run_core_frame_tests.step);
 
-    const dev_screenshot_tests = b.addTest(.{ .root_module = host_dev_screenshot_mod });
+    const dev_screenshot_tests = b.addTest(.{ .root_module = test_module.create(b, host_dev_screenshot_mod, b.path("src/shared/dev_screenshot_test.zig")) });
     const run_dev_screenshot_tests = b.addRunArtifact(dev_screenshot_tests);
     run_dev_screenshot_tests.step.name = "run dev_screenshot_tests";
     test_step.dependOn(&run_dev_screenshot_tests.step);
@@ -304,7 +304,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     fast_scroll_tests_step.dependOn(&run_fast_scroll_tests.step);
 
     const toml_tests = b.addTest(.{
-        .root_module = modules.createToml(b, b.graph.host, optimize),
+        .root_module = test_module.create(b, modules.createToml(b, b.graph.host, optimize), b.path("src/config/toml_test.zig")),
     });
     const run_toml_tests = b.addRunArtifact(toml_tests);
     test_step.dependOn(&run_toml_tests.step);
@@ -713,7 +713,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const input_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/input/input.zig"),
+            .root_source_file = b.path("src/input/input_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{.{ .name = "device", .module = test_dev_mod }},
@@ -849,7 +849,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     runner_input_tests_step.dependOn(&run_argonrun_input_tests.step);
 
     const vol_brt_tests = b.addTest(.{
-        .root_module = host_vol_brt_mod,
+        .root_module = test_module.create(b, host_vol_brt_mod, b.path("src/shared/vol_brt_test.zig")),
     });
     const run_vol_brt_tests = b.addRunArtifact(vol_brt_tests);
     test_step.dependOn(&run_vol_brt_tests.step);
@@ -884,7 +884,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     ui_layout_tests_step.dependOn(&run_ui_layout_tests.step);
 
     const settings_tests = b.addTest(.{
-        .root_module = host_settings_mod,
+        .root_module = test_module.create(b, host_settings_mod, b.path("src/config/settings_test.zig")),
     });
     const run_settings_tests = b.addRunArtifact(settings_tests);
     test_step.dependOn(&run_settings_tests.step);
@@ -1904,6 +1904,12 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const run_charging_render_tests = b.addRunArtifact(charging_render_tests);
     test_step.dependOn(&run_charging_render_tests.step);
     charging_layout_tests_step.dependOn(&run_charging_render_tests.step);
+
+    const shared_tmpfs_tests = b.addTest(.{
+        .root_module = test_module.create(b, host_shared_tmpfs_mod, b.path("src/shared/tmpfs_test.zig")),
+    });
+    const run_shared_tmpfs_tests = b.addRunArtifact(shared_tmpfs_tests);
+    test_step.dependOn(&run_shared_tmpfs_tests.step);
 
     return .{ .aggregate = test_step, .device = test_dev_mod, .install_updater = install_host_updater };
 }

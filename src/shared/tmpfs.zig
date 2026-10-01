@@ -124,13 +124,6 @@ fn parseMuteValue(value: []const u8) MuteReadError!bool {
     return error.InvalidValue;
 }
 
-test "strict mute parsing accepts only zero and one" {
-    try std.testing.expectEqual(false, try parseMuteValue("0"));
-    try std.testing.expectEqual(true, try parseMuteValue("1"));
-    try std.testing.expectError(error.InvalidValue, parseMuteValue("2"));
-    try std.testing.expectError(error.InvalidValue, parseMuteValue(""));
-}
-
 /// Publishes the rendered-CRT shutdown request and reports whether publication succeeded.
 pub fn writeShutdownRequested(rendered_crt: bool) bool {
     if (comptime builtin.os.tag != .linux) return true;
@@ -171,3 +164,11 @@ pub fn writeShutdownRequested(rendered_crt: bool) bool {
     }
     return true;
 }
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const parseMuteValue = ModuleTestOwner.parseMuteValue;
+} else struct {};
