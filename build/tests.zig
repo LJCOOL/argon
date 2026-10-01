@@ -311,7 +311,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const display_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/library/display.zig"),
+            .root_source_file = b.path("src/launcher/library/display_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -683,7 +683,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const console_settings_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/library/console_settings.zig"),
+            .root_source_file = b.path("src/launcher/library/console_settings_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -700,7 +700,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const argon_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/library/systems.zig"),
+            .root_source_file = b.path("src/launcher/library/systems_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -917,7 +917,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         },
     });
 
-    const browse_tests = b.addTest(.{ .root_module = host_browse_mod });
+    const browse_tests = b.addTest(.{ .root_module = test_module.create(b, host_browse_mod, b.path("src/launcher/library/browse_test.zig")) });
     const run_browse_tests = b.addRunArtifact(browse_tests);
     run_browse_tests.step.name = "run browse_tests";
     test_step.dependOn(&run_browse_tests.step);
@@ -937,7 +937,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const recents_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/library/recents.zig"),
+            .root_source_file = b.path("src/launcher/library/recents_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -997,7 +997,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .optimize = optimize,
     });
 
-    const view_mode_tests = b.addTest(.{ .root_module = host_view_mode_mod });
+    const view_mode_tests = b.addTest(.{ .root_module = test_module.create(b, host_view_mode_mod, b.path("src/launcher/library/view_mode_test.zig")) });
     const run_view_mode_tests = b.addRunArtifact(view_mode_tests);
     run_view_mode_tests.step.name = "run view_mode_tests";
     const view_mode_tests_step = b.step("view-mode-tests", "Run launcher browse-view host tests");
@@ -1116,7 +1116,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "log", .module = test_log_mod },
         },
     });
-    const autosave_tests = b.addTest(.{ .root_module = host_autosave_mod });
+    const autosave_tests = b.addTest(.{ .root_module = test_module.create(b, host_autosave_mod, b.path("src/launcher/library/autosave_test.zig")) });
     const run_autosave_tests = b.addRunArtifact(autosave_tests);
     run_autosave_tests.step.name = "run autosave_tests";
     const autosave_tests_step = b.step("autosave-tests", "Run latest autosave host tests");

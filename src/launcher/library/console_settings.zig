@@ -15,100 +15,6 @@ pub const ConsoleOverrides = struct {
     display_effect: display_effect.DisplayEffect = .off,
 };
 
-test "parseConsoleOverrides: fit mode" {
-    const content =
-        \\[GBA]
-        \\scale_mode = "fit"
-    ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null);
-    try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
-}
-
-test "parseConsoleOverrides: integer mode" {
-    const content =
-        \\[GBA]
-        \\scale_mode = "integer"
-    ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null);
-    try std.testing.expectEqual(osd.ScaleMode.integer, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
-}
-
-test "parseConsoleOverrides: stretch mode" {
-    const content =
-        \\[GBA]
-        \\scale_mode = "stretch"
-    ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null);
-    try std.testing.expectEqual(osd.ScaleMode.stretch, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
-}
-
-test "parseConsoleOverrides: unknown junk defaults to fit" {
-    const content =
-        \\[GBA]
-        \\scale_mode = "banana"
-    ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null);
-    try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
-}
-
-test "parseConsoleOverrides: missing scale mode falls back to default" {
-    const content =
-        \\[GBA]
-        \\overlay_index = "2"
-    ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", .fit);
-    try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 2), result.overlay_index);
-}
-
-test "parseConsoleOverrides: missing section returns defaults" {
-    const content =
-        \\[SNES]
-        \\scale_mode = "integer"
-    ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null);
-    try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
-}
-
-test "parseConsoleOverrides: empty content returns defaults" {
-    const result = parseConsoleOverridesFromContent("", "GBA", null);
-    try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
-}
-
-test "parseConsoleOverrides: overlay_index parsed correctly" {
-    const content =
-        \\[GBA]
-        \\scale_mode = "fit"
-        \\overlay_index = "3"
-    ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null);
-    try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 3), result.overlay_index);
-}
-
-test "parseConsoleOverrides reads lcd" {
-    const content =
-        "[GBA]\n" ++
-        "display_effect = \"lcd\"\n";
-    try std.testing.expectEqual(display_effect.DisplayEffect.lcd, parseConsoleOverridesFromContent(content, "GBA", null).display_effect);
-}
-
-test "parseConsoleOverrides reads scanlines" {
-    const scanlines = parseConsoleOverridesFromContent("[NES]\ndisplay_effect = \"scanlines\"\n", "NES", null);
-    try std.testing.expectEqual(display_effect.DisplayEffect.scanlines, scanlines.display_effect);
-}
-
-test "parseConsoleOverrides maps unknown effects to off" {
-    const unknown = parseConsoleOverridesFromContent("[GBA]\ndisplay_effect = \"unsupported\"\n", "GBA", null);
-    try std.testing.expectEqual(display_effect.DisplayEffect.off, unknown.display_effect);
-}
-
 /// Parses overrides, defaulting invalid values safely.
 pub fn parseConsoleOverridesFromContent(content: []const u8, system_tag: []const u8, default_scale_mode: ?osd.ScaleMode) ConsoleOverrides {
     const parsed_scale = platform.parseSectionString(content, system_tag, "scale_mode");
@@ -156,71 +62,14 @@ pub fn readConsoleOverrides(io: std.Io, allocator: std.mem.Allocator, system_tag
     };
 }
 
-fn replicaSelectOverlayPath(
-    buf: []u8,
-    scale_mode: osd.ScaleMode,
-    overlay_index: usize,
-    overlays_fit: []const []const u8,
-    overlays_integer: []const []const u8,
-) ?[:0]const u8 {
-    if (scale_mode == .stretch) return null;
-    if (overlay_index == 0) return null;
-    const array = if (scale_mode == .integer) overlays_integer else overlays_fit;
-    const real_idx = overlay_index - 1;
-    if (real_idx >= array.len) return null;
-    return std.fmt.bufPrintZ(buf, "{s}/{s}.system/{s}", .{ device.systems_path, "GBA", array[real_idx] }) catch null;
-}
+const ModuleTestOwner = @This();
 
-test "selectOverlayPath: fit + valid index selects exactly array[idx-1]" {
-    const overlays_fit = &[_][]const u8{ "bezels/fit1.png", "bezels/fit2.png" };
-    const overlays_integer = &[_][]const u8{};
-    var buf: [512]u8 = undefined;
-    const path = replicaSelectOverlayPath(&buf, .fit, 2, overlays_fit, overlays_integer);
-    try std.testing.expect(path != null);
-    try std.testing.expect(std.mem.indexOf(u8, path.?, "bezels/fit2.png") != null);
-
-    try std.testing.expect(std.mem.indexOf(u8, path.?, "bezels/fit1.png") == null);
-}
-
-test "selectOverlayPath: integer + valid index selects exactly array[idx-1]" {
-    const overlays_fit = &[_][]const u8{};
-    const overlays_integer = &[_][]const u8{ "bezels/int1.png", "bezels/int2.png" };
-    var buf: [512]u8 = undefined;
-    const path = replicaSelectOverlayPath(&buf, .integer, 1, overlays_fit, overlays_integer);
-    try std.testing.expect(path != null);
-    try std.testing.expect(std.mem.indexOf(u8, path.?, "bezels/int1.png") != null);
-}
-
-test "selectOverlayPath: index 0 returns null" {
-    const overlays_fit = &[_][]const u8{"bezels/fit.png"};
-    const overlays_integer = &[_][]const u8{"bezels/int.png"};
-    var buf: [512]u8 = undefined;
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .fit, 0, overlays_fit, overlays_integer) == null);
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .integer, 0, overlays_fit, overlays_integer) == null);
-}
-
-test "selectOverlayPath: out-of-range index returns null" {
-    const overlays_fit = &[_][]const u8{ "bezels/fit1.png", "bezels/fit2.png" };
-    const overlays_integer = &[_][]const u8{"bezels/int.png"};
-    var buf: [512]u8 = undefined;
-
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .fit, overlays_fit.len + 1, overlays_fit, overlays_integer) == null);
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .integer, overlays_integer.len + 1, overlays_fit, overlays_integer) == null);
-}
-
-test "selectOverlayPath: stretch returns null regardless of index" {
-    const overlays_fit = &[_][]const u8{"bezels/fit.png"};
-    const overlays_integer = &[_][]const u8{"bezels/int.png"};
-    var buf: [512]u8 = undefined;
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .stretch, 0, overlays_fit, overlays_integer) == null);
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .stretch, 2, overlays_fit, overlays_integer) == null);
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .stretch, 99, overlays_fit, overlays_integer) == null);
-}
-
-test "selectOverlayPath: empty arrays return null" {
-    const overlays_fit = &[_][]const u8{};
-    const overlays_integer = &[_][]const u8{};
-    var buf: [512]u8 = undefined;
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .fit, 1, overlays_fit, overlays_integer) == null);
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .integer, 1, overlays_fit, overlays_integer) == null);
-}
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const device = ModuleTestOwner.device;
+    /// Provides the original declaration for regression tests.
+    pub const display_effect = ModuleTestOwner.display_effect;
+    /// Provides the original declaration for regression tests.
+    pub const osd = ModuleTestOwner.osd;
+} else struct {};
