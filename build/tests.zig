@@ -1187,7 +1187,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const dispatch_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/input_dispatch.zig"),
+            .root_source_file = b.path("src/launcher/input_dispatch_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
