@@ -108,19 +108,23 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     }
 
     const list_x = f.transition.list_x;
+    const scroll_position: f32 = if (ctx.animating) ctx.current_scroll else @floatFromInt(state.scroll);
+    const capacity = @min(ctx.max_visible, f.metrics.list_capacity);
+    const clip_top: f64 = @floatFromInt(f.metrics.list_top);
+    const clip_bottom = clip_top + @as(f64, @floatFromInt(capacity * f.metrics.row_pitch)) + f.metrics.bar_midpoint_offset;
     const panel_width = f.metrics.clip_right - f.metrics.clip_left;
     if (state.selected < state.roms.len) {
         const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(state.selected);
-        const bar_y = f.metrics.selectionBarYAt(selection_position, state.scroll);
+        const bar_y = f.metrics.selectionBarYAt(selection_position - scroll_position, 0);
         const bar_h: f64 = @as(f64, @floatFromInt(f.metrics.row_pitch));
         try widgets.drawSelectedRow(f.zctx, f.metrics.clip_left + f.metrics.bar_margin_x + list_x, bar_y, panel_width - 2.0 * f.metrics.bar_margin_x, bar_h, f.metrics.bar_radius, selectedRowFill(ctx.theme));
     }
 
-    var visible: usize = 0;
-    while (visible < @min(ctx.max_visible, f.metrics.list_capacity) and state.scroll + visible < state.roms.len) : (visible += 1) {
-        const idx = state.scroll + visible;
+    var idx: usize = @intFromFloat(@max(0, @floor(scroll_position)));
+    const end: usize = @min(state.roms.len, @as(usize, @intFromFloat(@ceil(scroll_position))) + capacity);
+    while (idx < end) : (idx += 1) {
         const entry = state.roms[idx];
-        const y: u32 = @intCast(f.metrics.rowTop(visible));
+        const y = clip_top + (@as(f64, @floatFromInt(idx)) - scroll_position) * @as(f64, @floatFromInt(f.metrics.row_pitch));
         const is_sel = idx == state.selected;
 
         const atl = atlas.getAtlas(.regular, @as(f64, @floatFromInt(f.metrics.body_font)));
@@ -131,7 +135,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
 
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
         var cached_row = false;
-        if (!is_sel and f.layout.scale == 2 and f.metrics.clip_left == 0 and f.metrics.row_pitch == frame_mod.LIST_PITCH and list_x == 0) {
+        if (y == @floor(y) and y >= clip_top and y + @as(f64, @floatFromInt(f.metrics.row_pitch)) <= clip_bottom and !is_sel and f.layout.scale == 2 and f.metrics.clip_left == 0 and f.metrics.row_pitch == frame_mod.LIST_PITCH and list_x == 0) {
             if (f.row_cache) |cache| {
                 if (f.art_plan) |plan| {
                     const clip_width: u32 = @intFromFloat(panel_width);
@@ -150,7 +154,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                     if (row_cache.Key.make(entry.display_name, render_inputs)) |key| {
                         switch (cache.lookup(key)) {
                             .hit => |source| {
-                                cached_row = appendRowLayer(plan, source, y, f.screen_width, f.metrics.row_pitch);
+                                cached_row = appendRowLayer(plan, source, @intFromFloat(y), f.screen_width, f.metrics.row_pitch);
                             },
                             .render => |cache_entry| {
                                 const source = cache_entry.source;
@@ -170,7 +174,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                                         @floatFromInt(render_inputs.clip_right),
                                     );
                                     cache.commit(cache_entry, key);
-                                    cached_row = appendRowLayer(plan, source, y, f.screen_width, f.metrics.row_pitch);
+                                    cached_row = appendRowLayer(plan, source, @intFromFloat(y), f.screen_width, f.metrics.row_pitch);
                                 }
                             },
                             .unavailable => {},
@@ -180,7 +184,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
             }
         }
         if (!cached_row) {
-            atlas.drawTextClipped(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(@as(f64, @floatFromInt(y)) + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + list_x), @floatCast(f.metrics.clip_right + list_x));
+            atlas.drawTextClippedRect(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(y + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + list_x), @floatCast(f.metrics.clip_right + list_x), @floatCast(clip_top), @floatCast(clip_bottom));
         }
     }
 }

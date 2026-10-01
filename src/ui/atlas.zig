@@ -324,6 +324,8 @@ fn drawTextCore(
     color: u32,
     clip_min_x: ?f32,
     clip_max_x: ?f32,
+    clip_min_y: ?f32,
+    clip_max_y: ?f32,
     comptime rotate_coords_180: bool,
 ) void {
     if (screen_width == 0 or pixels.len == 0) return;
@@ -380,6 +382,10 @@ fn drawTextCore(
                     @as(i32, @intFromFloat(cursor_x + glyph.bearing_x)) + @as(i32, @intCast(gx)),
                     @as(i32, @intFromFloat(y - glyph.bearing_y)) + @as(i32, @intCast(gy)),
                 };
+                if (clip_min_y) |min_y| {
+                    const logical_y: f32 = @floatFromInt(if (rotate_coords_180) @as(i32, @intCast(screen_height)) - 1 - py else py);
+                    if (logical_y < min_y or logical_y >= clip_max_y.?) continue;
+                }
                 if (px < 0 or py < 0) continue;
                 const pu = @as(u32, @intCast(px));
                 const pv = @as(u32, @intCast(py));
@@ -422,9 +428,9 @@ pub fn drawText(
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
     if (pixelTarget() == .software) {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, true);
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, true);
     } else {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, false);
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, false);
     }
 }
 
@@ -443,9 +449,9 @@ pub fn drawTextClipped(
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
     if (pixelTarget() == .software) {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, true);
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, null, null, true);
     } else {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, false);
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, null, null, false);
     }
 }
 
@@ -461,7 +467,7 @@ pub fn drawTextUpright(
 ) void {
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
-    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, false);
+    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, false);
 }
 
 /// Measures glyph advances and kerning.
@@ -486,4 +492,27 @@ pub fn measureText(atlas: *const Atlas, text: []const u8) f32 {
         total += glyph.advance_width;
     }
     return total;
+}
+
+/// Draws text while clipping glyph pixels to logical viewport bounds in either pixel orientation.
+pub fn drawTextClippedRect(
+    atlas: *const Atlas,
+    pixels: []u32,
+    screen_width: u32,
+    text: []const u8,
+    x: f32,
+    y: f32,
+    color: u32,
+    min_x: f32,
+    max_x: f32,
+    min_y: f32,
+    max_y: f32,
+) void {
+    if (screen_width == 0 or pixels.len == 0) return;
+    const screen_height: u32 = @intCast(pixels.len / screen_width);
+    if (pixelTarget() == .software) {
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, min_y, max_y, true);
+    } else {
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, min_y, max_y, false);
+    }
 }

@@ -16,11 +16,8 @@ const Intent = ctx_mod.Intent;
 pub const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
 
 fn moveSelection(ctx: *Ctx, payload: *RomBrowseState, previous_scroll: usize) void {
-    if (ctx.view_mode != .horizontal_coverflow and payload.scroll != previous_scroll) {
-        ctx.settleTo(payload.selected);
-    } else {
-        ctx.snapTo(payload.selected);
-    }
+    if (!ctx.animating) ctx.current_scroll = @floatFromInt(previous_scroll);
+    ctx.snapTo(payload.selected);
 }
 
 /// Maps ROM-browser input to navigation or launch intents; invalid events return null.

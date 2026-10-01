@@ -21,6 +21,8 @@ const ReturnFrame = struct {
     screen: screen_mod.Screen,
     marquee_start_ns: i64,
     current_pos: f32,
+    current_scroll: f32 = 0,
+    anim_start_scroll: f32 = 0,
     target_pos: f32,
     anim_t: f32,
     anim_start_pos: f32,
@@ -34,6 +36,8 @@ pub const Ctx = struct {
     screen: screen_mod.Screen,
     marquee_start_ns: i64,
     current_pos: f32,
+    current_scroll: f32 = 0,
+    anim_start_scroll: f32 = 0,
     target_pos: f32,
     anim_t: f32,
     anim_start_pos: f32,
@@ -107,6 +111,18 @@ pub const Ctx = struct {
         };
     }
 
+    fn scrollIndex(screen: screen_mod.Screen) usize {
+        return switch (screen) {
+            .rom_browse => |state| state.scroll,
+            else => 0,
+        };
+    }
+
+    /// Returns the active ROM list's target viewport offset.
+    pub fn targetScroll(ctx: *const Ctx) f32 {
+        return @floatFromInt(scrollIndex(ctx.screen));
+    }
+
     /// Initializes launcher state and borrows boot dependencies.
     pub fn init(boot: BootArgs) Ctx {
         const initial_position: f32 = @floatFromInt(selectionIndex(boot.screen));
@@ -114,6 +130,8 @@ pub const Ctx = struct {
             .screen = boot.screen,
             .marquee_start_ns = 0,
             .current_pos = initial_position,
+            .current_scroll = @floatFromInt(scrollIndex(boot.screen)),
+            .anim_start_scroll = @floatFromInt(scrollIndex(boot.screen)),
             .target_pos = initial_position,
             .anim_t = 1.0,
             .anim_start_pos = initial_position,
@@ -191,6 +209,7 @@ pub const Ctx = struct {
     /// Starts interpolation from the current position to an index.
     pub fn startLerp(ctx: *Ctx, target_idx: usize) void {
         ctx.anim_start_pos = ctx.current_pos;
+        ctx.anim_start_scroll = ctx.current_scroll;
         ctx.target_pos = @as(f32, @floatFromInt(target_idx));
         ctx.anim_t = 0.0;
         ctx.animating = true;
@@ -206,6 +225,8 @@ pub const Ctx = struct {
     pub fn settleTo(ctx: *Ctx, target_idx: usize) void {
         const target: f32 = @floatFromInt(target_idx);
         ctx.current_pos = target;
+        ctx.current_scroll = ctx.targetScroll();
+        ctx.anim_start_scroll = ctx.current_scroll;
         ctx.target_pos = target;
         ctx.anim_start_pos = target;
         ctx.anim_t = 1.0;
@@ -238,6 +259,8 @@ pub const Ctx = struct {
             .screen = ctx.screen,
             .marquee_start_ns = ctx.marquee_start_ns,
             .current_pos = ctx.current_pos,
+            .current_scroll = ctx.current_scroll,
+            .anim_start_scroll = ctx.anim_start_scroll,
             .target_pos = ctx.target_pos,
             .anim_t = ctx.anim_t,
             .anim_start_pos = ctx.anim_start_pos,
@@ -262,6 +285,8 @@ pub const Ctx = struct {
         ctx.screen = frame.screen;
         ctx.marquee_start_ns = frame.marquee_start_ns;
         ctx.current_pos = frame.current_pos;
+        ctx.current_scroll = frame.current_scroll;
+        ctx.anim_start_scroll = frame.anim_start_scroll;
         ctx.target_pos = frame.target_pos;
         ctx.anim_t = frame.anim_t;
         ctx.anim_start_pos = frame.anim_start_pos;

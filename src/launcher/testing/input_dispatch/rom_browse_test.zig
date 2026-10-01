@@ -164,7 +164,7 @@ test "rom_browse: KEY_DOWN starts lerp + marquee" {
     try testing.expect(ctx.marquee_start_ns > 0);
 }
 
-test "rom_browse list: selection bar stays put when scrolling reveals the next row" {
+test "rom_browse list: viewport movement animates from the previous selection" {
     const system = testSystem();
     const allocator = testing.allocator;
     const systems = [_]argon_mod.System{system};
@@ -189,8 +189,8 @@ test "rom_browse list: selection bar stays put when scrolling reveals the next r
 
     try testing.expectEqual(@as(usize, 2), ctx.screen.rom_browse.selected);
     try testing.expectEqual(@as(usize, 1), ctx.screen.rom_browse.scroll);
-    try testing.expect(!ctx.animating);
-    try testing.expectEqual(@as(f32, 2.0), ctx.current_pos);
+    try testing.expect(ctx.animating);
+    try testing.expectEqual(@as(f32, 1.0), ctx.current_pos);
 }
 
 test "rom_browse: horizontal Left and Right navigate only in coverflow" {

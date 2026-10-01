@@ -128,6 +128,160 @@ test "rom browser clips long list text to the list viewport" {
     }
 }
 
+test "rom browser animates rows and clips them vertically" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752.0, 560.0);
+    zctx.rotate(std.math.pi);
+
+    var roms = [_]browse.RomEntry{.{
+        .display_name = @constCast("This is an intentionally overlong ROM title that must stay inside the moving list viewport and must not spill beyond its translated boundary"),
+        .file_path = @constCast("/roms/long.gb"),
+        .system = undefined,
+        .is_bundle = false,
+    }} ** 2;
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 1,
+        .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .list,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 99,
+            .scroll = 1,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+
+    frame_mod.frame = undefined;
+    frame_mod.frame.layout = frame_mod.Layout.init(752, 560, null, 2);
+    frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.transition = .{};
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.art_snap_valid = false;
+    frame_mod.frame.fast_mode = false;
+
+    ctx.animating = true;
+    for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
+        atlas.setPixelTarget(target);
+        defer atlas.setPixelTarget(.software);
+        const previous_pixels = try allocator.alloc(z2d.pixel.ARGB, surface.image_surface_argb.buf.len);
+        defer allocator.free(previous_pixels);
+        for ([_]f32{ 0.5, 0.75 }, 0..) |offset, step| {
+            ctx.current_scroll = offset;
+            @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+            try render(&ctx, &ctx.screen.rom_browse);
+
+            var text_pixels: usize = 0;
+
+            for (surface.image_surface_argb.buf, 0..) |pixel, i| {
+                if (pixel.r == 0 or pixel.g == 0 or pixel.b == 0) continue;
+                const logical_y = if (target == .software) 559 - (i / 752) else i / 752;
+                try std.testing.expect(logical_y >= 55);
+                try std.testing.expect(logical_y < 109);
+                text_pixels += 1;
+            }
+            try std.testing.expect(text_pixels > 0);
+            if (step > 0) try std.testing.expect(!std.mem.eql(u8, std.mem.sliceAsBytes(previous_pixels), std.mem.sliceAsBytes(surface.image_surface_argb.buf)));
+            @memcpy(previous_pixels, surface.image_surface_argb.buf);
+        }
+    }
+}
+
+test "last visible ROM retains all glyph pixels" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752.0, 560.0);
+    zctx.rotate(std.math.pi);
+
+    var roms = [_]browse.RomEntry{.{
+        .display_name = @constCast("This is an intentionally overlong ROM title that must stay inside the moving list viewport and must not spill beyond its translated boundary"),
+        .file_path = @constCast("/roms/long.gb"),
+        .system = undefined,
+        .is_bundle = false,
+    }} ** 2;
+    var ctx = Ctx.init(.{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 1,
+        .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .list,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &roms,
+            .selected = 99,
+            .scroll = 1,
+            .is_recents = false,
+            .root_roms = null,
+            .root_selected = 0,
+            .root_scroll = 0,
+        } },
+    });
+    defer ctx.deinit();
+
+    frame_mod.frame = undefined;
+    frame_mod.frame.layout = frame_mod.Layout.init(752, 560, null, 2);
+    frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
+    frame_mod.frame.art_plan = null;
+    frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.transition = .{};
+    frame_mod.frame.zctx = &zctx;
+    frame_mod.frame.sfc = &surface;
+    frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.line_height = 50;
+    frame_mod.frame.art_snap_valid = false;
+    frame_mod.frame.fast_mode = false;
+
+    ctx.animating = false;
+    ctx.screen.rom_browse.roms[1].display_name = @constCast("Last glyphs gjpqy");
+    const expected = try allocator.alloc(u32, 752 * 560);
+    defer allocator.free(expected);
+    for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
+        atlas.setPixelTarget(target);
+        defer atlas.setPixelTarget(.software);
+        @memset(expected, ctx.theme.background);
+        @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+        atlas.drawTextClipped(atlas.getAtlas(.regular, 32), expected, 752, "Last glyphs gjpqy", 16, 67, ctx.theme.foreground, 0, 752);
+        try render(&ctx, &ctx.screen.rom_browse);
+        try std.testing.expectEqualSlices(u32, expected, frame_mod.frame.pixels);
+    }
+}
+
 test "rom list row cache produces the same text pixels and one row layer" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
@@ -235,6 +389,20 @@ test "rom list row cache produces the same text pixels and one row layer" {
         @floatFromInt(render_inputs.clip_right),
     );
     try std.testing.expectEqualSlices(u32, expected_pixels, cached_pixels);
+
+    plan.release();
+    plan = .{};
+    ctx.animating = true;
+    ctx.current_scroll = 0.5;
+    try render(&ctx, &ctx.screen.rom_browse);
+    try std.testing.expectEqual(@as(u8, 1), plan.len);
+    try std.testing.expectEqual(@as(i32, 77), plan.ops[0].logical_rect.y);
+
+    plan.release();
+    plan = .{};
+    ctx.current_scroll = 0.51;
+    try render(&ctx, &ctx.screen.rom_browse);
+    try std.testing.expectEqual(@as(u8, 0), plan.len);
 }
 
 const RowBounds = struct {

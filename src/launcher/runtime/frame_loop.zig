@@ -289,7 +289,7 @@ pub const FrameLoop = struct {
             const fast_key_released = self.input.consumeReleaseEdge();
             if (fast_quiet_settled or fast_key_released) {
                 switch (ctx.screen) {
-                    .rom_browse => |state| ctx.settleTo(state.selected),
+                    .rom_browse => |state| if (ctx.view_mode == .horizontal_coverflow) ctx.settleTo(state.selected),
                     else => {},
                 }
                 self.art.resetAfterFastScroll();
@@ -757,16 +757,19 @@ pub const FrameLoop = struct {
         if (ctx.animating) {
             if (ctx.anim_t >= 1.0) {
                 ctx.current_pos = ctx.target_pos;
+                ctx.current_scroll = ctx.targetScroll();
                 ctx.animating = false;
             } else {
                 const dt: f32 = @as(f32, @floatFromInt(FRAME_NS)) / 1_000_000_000.0;
                 ctx.anim_t += dt / ANIM_DURATION;
                 if (ctx.anim_t >= 1.0) {
                     ctx.current_pos = ctx.target_pos;
+                    ctx.current_scroll = ctx.targetScroll();
                     ctx.animating = false;
                 } else {
                     const eased = 1.0 - std.math.pow(f32, 1.0 - ctx.anim_t, 3.0);
                     ctx.current_pos = ctx.anim_start_pos + (ctx.target_pos - ctx.anim_start_pos) * eased;
+                    ctx.current_scroll = ctx.anim_start_scroll + (ctx.targetScroll() - ctx.anim_start_scroll) * eased;
                 }
             }
             ctx.frame_deadline += FRAME_NS;
@@ -863,6 +866,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const shouldRequestRunnerPoweroff = ModuleTestOwner.shouldRequestRunnerPoweroff;
     /// Provides the original declaration for regression tests.
     pub const vol_brt = ModuleTestOwner.vol_brt;
+    /// Provides the original private operation for regression tests.
+    pub const advanceAnimation = ModuleTestOwner.FrameLoop.advanceAnimation;
     /// Provides the original private operation for regression tests.
     pub const resetIdleAfterReturn = ModuleTestOwner.FrameLoop.resetIdleAfterReturn;
 } else struct {};

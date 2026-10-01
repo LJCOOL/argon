@@ -196,3 +196,58 @@ test "quiet launcher status iterations do not discover controls" {
     try std.testing.expectEqual(@as(u32, 0), backend.audio.calls);
     try std.testing.expectEqual(@as(u32, 0), tmpfs.controlDiscoveryReads());
 }
+
+test "list viewport and selection animate together across repeats and reversal" {
+    var ctx = input_dispatch.Ctx.init(.{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 2,
+        .theme = .{},
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .list,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = &.{},
+            .selected = 1,
+            .scroll = 0,
+            .is_recents = false,
+        } },
+    });
+    defer ctx.deinit();
+    var loop: FrameLoop = undefined;
+    ctx.screen.rom_browse.selected = 2;
+    ctx.screen.rom_browse.scroll = 1;
+    ctx.snapTo(2);
+    subject.TestAccess.advanceAnimation(&loop, &ctx);
+    try std.testing.expect(ctx.current_scroll > 0 and ctx.current_scroll < 1);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), ctx.current_pos - ctx.current_scroll, 0.0001);
+
+    const previous_scroll = ctx.current_scroll;
+    const previous_position = ctx.current_pos;
+    ctx.screen.rom_browse.selected = 3;
+    ctx.screen.rom_browse.scroll = 2;
+    ctx.snapTo(3);
+    try std.testing.expectEqual(previous_scroll, ctx.current_scroll);
+    try std.testing.expectEqual(previous_position, ctx.current_pos);
+    subject.TestAccess.advanceAnimation(&loop, &ctx);
+    try std.testing.expect(ctx.current_scroll > previous_scroll);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), ctx.current_pos - ctx.current_scroll, 0.0001);
+
+    const reversing_scroll = ctx.current_scroll;
+    ctx.screen.rom_browse.selected = 0;
+    ctx.screen.rom_browse.scroll = 0;
+    ctx.snapTo(0);
+    try std.testing.expectEqual(reversing_scroll, ctx.current_scroll);
+    subject.TestAccess.advanceAnimation(&loop, &ctx);
+    try std.testing.expect(ctx.current_scroll < reversing_scroll);
+    while (ctx.animating) subject.TestAccess.advanceAnimation(&loop, &ctx);
+    try std.testing.expectEqual(@as(f32, 0), ctx.current_scroll);
+    try std.testing.expectEqual(@as(f32, 0), ctx.current_pos);
+}
