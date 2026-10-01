@@ -104,11 +104,11 @@ test "layout overlay positions preserve Flip and fit centered Brick viewport" {
     }
 }
 
-test "Brick hotkey tile draws scaled vector key badges" {
+test "Brick hotkey tile fills scaled badges with the foreground colour" {
     const brick = Layout.init(1024, 768, null, 3);
     const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
     const pixel = tile.pixels[123 * tile.width + 39];
-    try std.testing.expectEqual(ui.argbFromU32(0xffe94560), pixel);
+    try std.testing.expectEqual(ui.argbFromU32(0xfff0f0f0), pixel);
 }
 
 test "theme invalidation clears every themed tile cache" {
@@ -194,19 +194,19 @@ test "hints card renders heading and five separated static rows" {
     try std.testing.expectEqual(@as(u32, 12), HINTS_CARD_TILE_H - last_row_bottom);
 }
 
-test "hints card fills controller badges with the accent colour" {
+test "hints card fills controller badges with the foreground colour" {
     const accent = 0xffe94560;
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, accent);
 
-    try std.testing.expectEqual(ui.argbFromU32(accent), (&subject.hints_card_tile).*[60 * HINTS_CARD_TILE_W + 16]);
+    try std.testing.expectEqual(ui.argbFromU32(0xfff0f0f0), (&subject.hints_card_tile).*[60 * HINTS_CARD_TILE_W + 16]);
 }
 
 test "save state hotkey renders two separate badges" {
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
-    const accent_pixel = ui.argbFromU32(0xffe94560);
-    try std.testing.expect(std.meta.eql((&subject.hints_card_tile).*[60 * HINTS_CARD_TILE_W + 16], accent_pixel));
-    try std.testing.expect(!std.meta.eql((&subject.hints_card_tile).*[60 * HINTS_CARD_TILE_W + 115], accent_pixel));
-    try std.testing.expect(std.meta.eql((&subject.hints_card_tile).*[60 * HINTS_CARD_TILE_W + 145], accent_pixel));
+    const foreground_pixel = ui.argbFromU32(0xfff0f0f0);
+    try std.testing.expect(std.meta.eql((&subject.hints_card_tile).*[60 * HINTS_CARD_TILE_W + 16], foreground_pixel));
+    try std.testing.expect(!std.meta.eql((&subject.hints_card_tile).*[60 * HINTS_CARD_TILE_W + 115], foreground_pixel));
+    try std.testing.expect(std.meta.eql((&subject.hints_card_tile).*[60 * HINTS_CARD_TILE_W + 145], foreground_pixel));
 }
 
 test "hotkey face hint follows button layout" {
@@ -228,7 +228,7 @@ test "PlayStation save state hotkey draws square" {
     defer setSettingsButtonLayout(old_layout);
     setSettingsButtonLayout(.playstation);
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
-    const glyph_color = ui.argbFromU32(ui.accentTextColour(0xffe94560, 0xff101010, 0xfff0f0f0));
+    const glyph_color = ui.argbFromU32(ui.accentTextColour(0xfff0f0f0, 0xff101010, 0xfff0f0f0));
     var top_stroke_pixels: usize = 0;
     for (130..170) |x| top_stroke_pixels += @intFromBool(std.meta.eql((&subject.hints_card_tile).*[57 * HINTS_CARD_TILE_W + x], glyph_color));
     try std.testing.expect(top_stroke_pixels > 10);
@@ -240,10 +240,10 @@ test "hints card renders descriptions with the supplied foreground colour" {
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, foreground, accent);
 
     try std.testing.expect(hasHintsPixelColor(ui.argbFromU32(foreground), 70, 300, 44, 84));
-    try std.testing.expectEqual(ui.argbFromU32(accent), (&subject.hints_card_tile).*[60 * HINTS_CARD_TILE_W + 16]);
+    try std.testing.expectEqual(ui.argbFromU32(0xfff0f0f0), (&subject.hints_card_tile).*[60 * HINTS_CARD_TILE_W + 16]);
 }
 
-test "runner OSD tiles render supplied accent pixels" {
+test "runner OSD tiles render supplied theme colours" {
     const bg = 0xff101010;
     const fg = 0xfff0f0f0;
     const accent = 0xffe94560;
@@ -254,7 +254,7 @@ test "runner OSD tiles render supplied accent pixels" {
 
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, bg, fg, accent);
     try std.testing.expect((&subject.hints_card_tile_ready).*);
-    try expectTilePixel(&(&subject.hints_card_tile).*, ui.argbFromU32(accent));
+    try expectTilePixel(&(&subject.hints_card_tile).*, ui.argbFromU32(fg));
 
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
     try std.testing.expect((&subject.settings_card_tile_ready).*);

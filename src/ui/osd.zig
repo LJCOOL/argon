@@ -78,7 +78,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
             const keys = [_][]const u8{ "X", "VOL", "SEL", "START", "R" };
             for (labels, keys, 0..) |label, key, index| {
                 const y = (41.0 + @as(f64, @floatFromInt(index)) * 20.0) * scale;
-                drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, key, label, if (index == 0) .auxiliary else null, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale) catch {};
+                drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, key, label, if (index == 0) .auxiliary else null, fg, ui.accentTextColour(fg, bg, fg), fg, layout.scale) catch {};
             }
         } else {
             const labels = [_][]const u8{ "Scaling", "Overlay", "Effect" };
@@ -269,20 +269,20 @@ pub fn setSettingsButtonLayout(layout: input_map.ButtonLayout) void {
     hints_card_tile_ready = false;
 }
 
-fn drawHotkeyRow(ctx: *z2d.Context, pixels: []u32, width: u32, x: f64, cy: f64, key: []const u8, description: []const u8, face_action: ?input_map.Action, accent: u32, label_color: u32, foreground: u32, ui_scale: u8) !void {
+fn drawHotkeyRow(ctx: *z2d.Context, pixels: []u32, width: u32, x: f64, cy: f64, key: []const u8, description: []const u8, face_action: ?input_map.Action, badge_color: u32, label_color: u32, foreground: u32, ui_scale: u8) !void {
     const scale = @as(f64, @floatFromInt(ui_scale)) / 2.0;
     const badge_font = atlas.getAtlas(.regular, @floatCast(14.0 * @as(f64, @floatFromInt(ui_scale))));
     const menu_width = @as(f64, atlas.measureText(badge_font, "MENU")) + 10.0 * scale;
-    try widgets.drawControllerHintWithDescriptionColorScaled(ctx, pixels, width, x, cy, "MENU", "+", .rounded_rect, .filled, 10.0, 5.0, accent, label_color, foreground, ui_scale);
+    try widgets.drawControllerHintWithDescriptionColorScaled(ctx, pixels, width, x, cy, "MENU", "+", .rounded_rect, .filled, 10.0, 5.0, badge_color, label_color, foreground, ui_scale);
     const plus_width = @as(f64, atlas.measureText(badge_font, "+"));
     const key_x = x + menu_width + 14.0 * scale + plus_width;
     if (face_action) |action| {
         if (settings_button_layout == .playstation) {
-            try widgets.drawPlayStationControllerHintScaled(ctx, pixels, width, key_x, cy, playStationGlyph(action), description, .circle, .filled, 10.0, 0.0, accent, label_color, foreground, ui_scale);
+            try widgets.drawPlayStationControllerHintScaled(ctx, pixels, width, key_x, cy, playStationGlyph(action), description, .circle, .filled, 10.0, 0.0, badge_color, label_color, foreground, ui_scale);
             return;
         }
     }
-    try widgets.drawControllerHintWithDescriptionColorScaled(ctx, pixels, width, key_x, cy, key, description, if (face_action == null) .rounded_rect else .circle, .filled, 10.0, 5.0, accent, label_color, foreground, ui_scale);
+    try widgets.drawControllerHintWithDescriptionColorScaled(ctx, pixels, width, key_x, cy, key, description, if (face_action == null) .rounded_rect else .circle, .filled, 10.0, 5.0, badge_color, label_color, foreground, ui_scale);
 }
 
 fn playStationGlyph(action: input_map.Action) widgets.PlayStationGlyph {
@@ -762,7 +762,7 @@ pub fn renderCardTile(
         };
 
         const header_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE);
-        const badge_label_color = ui.accentTextColour(accent, bg, fg);
+        const badge_label_color = ui.accentTextColour(fg, bg, fg);
         const header_y = centeredSettingsTextY(header_atl, "HOTKEYS", HINTS_TOP_PADDING, HINTS_HEADER_H);
         atlas.drawTextUpright(header_atl, hints_pixels, hints_card_pixels_width, "HOTKEYS", @floatCast(HINTS_HEADER_X), @floatCast(header_y), fg);
 
@@ -772,7 +772,7 @@ pub fn renderCardTile(
             const badge_x = HINTS_ROW_X;
             if (row_y + HINTS_ROW_H > hints_card_h) drew_ok = false;
             if (HINTS_ROW_W <= 0.0) drew_ok = false;
-            drawHotkeyRow(&hints_ctx, hints_pixels, hints_card_pixels_width, badge_x, y_center, entry.key, entry.label, if (i == 0) .auxiliary else null, accent, badge_label_color, fg, 2) catch {
+            drawHotkeyRow(&hints_ctx, hints_pixels, hints_card_pixels_width, badge_x, y_center, entry.key, entry.label, if (i == 0) .auxiliary else null, fg, badge_label_color, fg, 2) catch {
                 drew_ok = false;
             };
         }
