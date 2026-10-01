@@ -1,0 +1,970 @@
+//! Exercises fb behavior and regression cases.
+
+const subject = @import("fb.zig");
+const executeJob = subject.TestAccess.executeJob;
+const BlitJob = subject.BlitJob;
+const BlitThread = subject.BlitThread;
+const BlitTiming = subject.BlitTiming;
+const FbFixScreenInfo = subject.FbFixScreenInfo;
+const FbVarScreenInfo = subject.FbVarScreenInfo;
+const mappedFramebufferBytes = subject.mappedFramebufferBytes;
+const pageStrideBytes = subject.pageStrideBytes;
+const panToPageChecked = subject.panToPageChecked;
+const std = @import("std");
+const validateSurfaceLayout = subject.validateSurfaceLayout;
+
+test "checked page pan exposes an observable result" {
+    const pan_fn: *const fn (i32, *FbVarScreenInfo, u1) bool = panToPageChecked;
+    _ = pan_fn;
+}
+
+test "surface layout validation rejects incompatible framebuffer geometry" {
+    var var_info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    var_info.xres = 752;
+    var_info.yres = 560;
+    var_info.xres_virtual = 752;
+    var_info.yres_virtual = 1120;
+    var_info.bits_per_pixel = 32;
+    var_info.red = .{ .offset = 16, .length = 8, .msb_right = 0 };
+    var_info.green = .{ .offset = 8, .length = 8, .msb_right = 0 };
+    var_info.blue = .{ .offset = 0, .length = 8, .msb_right = 0 };
+    var_info.transp = .{ .offset = 24, .length = 8, .msb_right = 0 };
+
+    var fixed_info: FbFixScreenInfo = std.mem.zeroes(FbFixScreenInfo);
+    fixed_info.line_length = 752 * 4;
+    fixed_info.smem_len = 560 * fixed_info.line_length * 2;
+
+    try std.testing.expect(validateSurfaceLayout(&var_info, &fixed_info, 752, 560, 4, 2));
+
+    var_info.bits_per_pixel = 24;
+    try std.testing.expect(!validateSurfaceLayout(&var_info, &fixed_info, 752, 560, 4, 2));
+    var_info.bits_per_pixel = 32;
+    var_info.yres_virtual = 560;
+    try std.testing.expect(!validateSurfaceLayout(&var_info, &fixed_info, 752, 560, 4, 2));
+    var_info.yres_virtual = 1120;
+    fixed_info.smem_len = 560 * fixed_info.line_length;
+    try std.testing.expect(!validateSurfaceLayout(&var_info, &fixed_info, 752, 560, 4, 2));
+    fixed_info.smem_len = 560 * fixed_info.line_length * 2;
+    fixed_info.line_length = 752 * 4 - 1;
+    try std.testing.expect(!validateSurfaceLayout(&var_info, &fixed_info, 752, 560, 4, 1));
+}
+
+test "BlitJob defaults to the software copy path" {
+    const source = [_]u8{0};
+    const job = BlitJob{ .ptr = &source, .len = source.len };
+
+    try std.testing.expect(job.gfx_submit_to_addr == null);
+    try std.testing.expectEqual(@as(u64, 0), job.gfx_dst_padd);
+    try std.testing.expect(job.gfx_on_error == null);
+    try std.testing.expect(job.gfx_on_complete == null);
+}
+
+test "BlitThread copies explicit software rows without copying destination padding" {
+    const source = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8 };
+    var mapped = [_]u8{0xee} ** 24;
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 2;
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+        .mmap_ptr = &mapped,
+        .mmap_size = mapped.len,
+        .mmap_page_stride = 12,
+    };
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .copy_row_bytes = 4,
+        .copy_row_count = 2,
+        .copy_dst_stride = 6,
+    }, 1);
+
+    try std.testing.expectEqualSlices(u8, source[0..4], mapped[12..16]);
+    try std.testing.expectEqualSlices(u8, source[4..8], mapped[18..22]);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xee} ** 2), mapped[16..18]);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xee} ** 2), mapped[22..24]);
+}
+
+var test_gfx_submit_calls: u32 = 0;
+
+var test_gfx_complete_calls: u32 = 0;
+
+var test_gfx_error_calls: u32 = 0;
+
+const TestCallbackState = struct {
+    errors: u32 = 0,
+    completions: u32 = 0,
+    submits: u32 = 0,
+    waits: u32 = 0,
+    fences: u32 = 0,
+    events: [8]u8 = undefined,
+    event_count: usize = 0,
+    pan_yoffset: ?*const u32 = null,
+    pan_yoffset_value: u32 = 0,
+
+    fn recordEvent(self: *TestCallbackState, event: u8) void {
+        self.events[self.event_count] = event;
+        self.event_count += 1;
+    }
+};
+
+var test_callback_state: TestCallbackState = .{};
+
+fn testGfxSubmit(
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+) callconv(.c) i32 {
+    _ = dst_padd;
+    _ = src_w;
+    _ = src_h;
+    _ = src_stride_bytes;
+    _ = dst_x;
+    _ = dst_y;
+    _ = dst_w;
+    _ = dst_h;
+    test_gfx_submit_calls += 1;
+    return 0;
+}
+
+fn testGfxComplete() callconv(.c) void {
+    test_gfx_complete_calls += 1;
+}
+
+fn testGfxSubmitFailure(
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+) callconv(.c) i32 {
+    _ = dst_padd;
+    _ = src_w;
+    _ = src_h;
+    _ = src_stride_bytes;
+    _ = dst_x;
+    _ = dst_y;
+    _ = dst_w;
+    _ = dst_h;
+    return -1;
+}
+
+fn testGfxError() callconv(.c) void {
+    test_gfx_error_calls += 1;
+}
+
+var test_gfx_job_page: u32 = 0;
+
+fn testGfxJobError(job_context: *anyopaque) callconv(.c) void {
+    const job: *BlitJob = @ptrCast(@alignCast(job_context));
+    test_gfx_job_page = job.gfx_callback_page;
+}
+
+const LeaseFailureCallbackState = struct {
+    lease_held: bool = true,
+    fallback_saw_lease_held: bool = false,
+    lease_released_after_fallback: bool = false,
+};
+
+fn testFallbackWhileLeaseHeld(context: *anyopaque) callconv(.c) void {
+    const state: *LeaseFailureCallbackState = @ptrCast(@alignCast(context));
+    state.fallback_saw_lease_held = state.lease_held;
+}
+
+fn testReleaseLeaseAfterFallback(context: *anyopaque) callconv(.c) void {
+    const state: *LeaseFailureCallbackState = @ptrCast(@alignCast(context));
+    state.lease_released_after_fallback = state.fallback_saw_lease_held;
+    state.lease_held = false;
+}
+
+const JobCallbackRaceState = struct {
+    id: u32,
+    started: ?*std.atomic.Value(bool) = null,
+    release: ?*std.atomic.Value(bool) = null,
+    fail: bool = false,
+    error_id: *std.atomic.Value(u32),
+    error_capture: *std.atomic.Value(bool),
+    fence_id: *std.atomic.Value(u32),
+    complete_id: *std.atomic.Value(u32),
+};
+
+fn jobCallbackRaceState(job: *BlitJob) *JobCallbackRaceState {
+    return @ptrCast(@alignCast(job.gfx_context.?));
+}
+
+fn testJobCallbackPlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
+    _ = dst_padd;
+    const state: *JobCallbackRaceState = @ptrCast(@alignCast(context));
+    if (state.started) |started| {
+        started.store(true, .release);
+        while (!state.release.?.load(.acquire)) std.atomic.spinLoopHint();
+    }
+    return if (state.fail) -1 else 0;
+}
+
+fn testJobCallbackError(job_context: *anyopaque) callconv(.c) void {
+    const job: *BlitJob = @ptrCast(@alignCast(job_context));
+    const state = jobCallbackRaceState(job);
+    state.error_id.store(state.id, .release);
+    state.error_capture.store(job.gfx_callback_capture_screenshot, .release);
+}
+
+fn testJobCallbackFence(job_context: *anyopaque) callconv(.c) void {
+    const job: *BlitJob = @ptrCast(@alignCast(job_context));
+    const state = jobCallbackRaceState(job);
+    state.fence_id.store(state.id, .release);
+}
+
+fn testJobCallbackComplete(job_context: *anyopaque) callconv(.c) void {
+    const job: *BlitJob = @ptrCast(@alignCast(job_context));
+    const state = jobCallbackRaceState(job);
+    state.complete_id.store(state.id, .release);
+}
+
+const PageReusePlanState = struct {
+    started: *std.atomic.Value(bool),
+    release: *std.atomic.Value(bool),
+    observed_byte: *std.atomic.Value(u8),
+    target: *u8,
+};
+
+fn testPageReusePlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
+    _ = dst_padd;
+    const state: *PageReusePlanState = @ptrCast(@alignCast(context));
+    state.started.store(true, .release);
+    while (!state.release.load(.acquire)) std.atomic.spinLoopHint();
+    state.observed_byte.store(state.target.*, .release);
+    return 0;
+}
+
+fn testSubmitFromAddr(
+    src_padd: u64,
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    fence: *u16,
+) callconv(.c) i32 {
+    _ = src_padd;
+    _ = dst_padd;
+    _ = src_w;
+    _ = src_h;
+    _ = src_stride_bytes;
+    _ = dst_x;
+    _ = dst_y;
+    _ = dst_w;
+    _ = dst_h;
+    test_callback_state.submits += 1;
+    fence.* = 7;
+    return 0;
+}
+
+fn testSubmitFromAddrFailure(
+    src_padd: u64,
+    dst_padd: u64,
+    src_w: u32,
+    src_h: u32,
+    src_stride_bytes: u32,
+    dst_x: u32,
+    dst_y: u32,
+    dst_w: u32,
+    dst_h: u32,
+    fence: *u16,
+) callconv(.c) i32 {
+    _ = src_padd;
+    _ = dst_padd;
+    _ = src_w;
+    _ = src_h;
+    _ = src_stride_bytes;
+    _ = dst_x;
+    _ = dst_y;
+    _ = dst_w;
+    _ = dst_h;
+    _ = fence;
+    test_callback_state.submits += 1;
+    return -1;
+}
+
+fn testPlanSubmit(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
+    _ = dst_padd;
+    const state: *TestCallbackState = @ptrCast(@alignCast(context));
+    state.submits += 1;
+    state.recordEvent('s');
+    return 0;
+}
+
+fn testPlanSubmitFailure(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
+    _ = dst_padd;
+    const state: *TestCallbackState = @ptrCast(@alignCast(context));
+    state.submits += 1;
+    state.recordEvent('s');
+    return -1;
+}
+
+fn testFenceCallback(context: *anyopaque) callconv(.c) void {
+    const state: *TestCallbackState = @ptrCast(@alignCast(context));
+    state.fences += 1;
+    state.recordEvent('f');
+}
+
+fn testWait(fence: u16) callconv(.c) i32 {
+    _ = fence;
+    test_callback_state.waits += 1;
+    return 0;
+}
+
+fn testContextError(context: *anyopaque) callconv(.c) void {
+    const state: *TestCallbackState = @ptrCast(@alignCast(context));
+    state.errors += 1;
+    state.recordEvent('e');
+}
+
+fn testContextComplete(context: *anyopaque) callconv(.c) void {
+    const state: *TestCallbackState = @ptrCast(@alignCast(context));
+    if (state.pan_yoffset) |pan_yoffset| {
+        if (pan_yoffset.* == state.pan_yoffset_value) state.recordEvent('p');
+    }
+    state.completions += 1;
+    state.recordEvent('c');
+}
+
+fn testContextFlush(context: *anyopaque, used_bytes: u32) callconv(.c) void {
+    _ = context;
+    _ = used_bytes;
+}
+
+test "BlitThread pans after a successful hardware submission" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var mapped = [_]u8{0xaa} ** source.len;
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+        .mmap_ptr = mapped[0..].ptr,
+        .mmap_page_stride = mapped.len,
+    };
+    test_gfx_submit_calls = 0;
+    test_gfx_complete_calls = 0;
+    defer {
+        test_gfx_submit_calls = 0;
+        test_gfx_complete_calls = 0;
+    }
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_to_addr = testGfxSubmit,
+        .gfx_on_complete = testGfxComplete,
+    }, 0);
+
+    try std.testing.expectEqual(@as(u32, 1), test_gfx_submit_calls);
+    try std.testing.expectEqual(@as(u32, 1), test_gfx_complete_calls);
+    try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
+}
+
+test "BlitThread does not pan an unrendered fallback after hardware failure" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var mapped = [_]u8{0xaa} ** source.len;
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+        .mmap_ptr = mapped[0..].ptr,
+        .mmap_page_stride = mapped.len,
+    };
+    test_gfx_error_calls = 0;
+    test_gfx_complete_calls = 0;
+    defer {
+        test_gfx_error_calls = 0;
+        test_gfx_complete_calls = 0;
+    }
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_to_addr = testGfxSubmitFailure,
+        .gfx_on_error = testGfxError,
+        .gfx_on_complete = testGfxComplete,
+    }, 0);
+
+    try std.testing.expectEqual(@as(u32, 1), test_gfx_error_calls);
+    try std.testing.expectEqual(@as(u32, 1), test_gfx_complete_calls);
+    try std.testing.expectEqual(@as(u32, 0), worker.pan_count);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
+}
+
+test "BlitThread runs staged fallback callback before releasing its frame lease" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .fd = -1, .var_info = info };
+    var state = LeaseFailureCallbackState{};
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_to_addr = testGfxSubmitFailure,
+        .gfx_context = @ptrCast(&state),
+        .gfx_on_error_ctx = testFallbackWhileLeaseHeld,
+        .gfx_on_complete_ctx = testReleaseLeaseAfterFallback,
+    }, 0);
+
+    try std.testing.expect(state.fallback_saw_lease_held);
+    try std.testing.expect(state.lease_released_after_fallback);
+    try std.testing.expect(!state.lease_held);
+}
+
+test "BlitThread job failure callback receives the executing page" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .fd = -1, .var_info = info };
+    test_gfx_job_page = 99;
+    defer test_gfx_job_page = 0;
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_to_addr = testGfxSubmitFailure,
+        .gfx_on_error_job = testGfxJobError,
+        .gfx_callback_page = 1,
+    }, 2);
+
+    try std.testing.expectEqual(@as(u32, 2), test_gfx_job_page);
+}
+
+test "BlitThread preserves in-flight callback state when a later job reuses its slot" {
+    const source = [_]u8{1};
+    var first_started = std.atomic.Value(bool).init(false);
+    var first_release = std.atomic.Value(bool).init(false);
+    var first_error_id = std.atomic.Value(u32).init(0);
+    var first_error_capture = std.atomic.Value(bool).init(false);
+    var first_fence_id = std.atomic.Value(u32).init(0);
+    var first_complete_id = std.atomic.Value(u32).init(0);
+    var second_error_id = std.atomic.Value(u32).init(0);
+    var second_error_capture = std.atomic.Value(bool).init(false);
+    var second_fence_id = std.atomic.Value(u32).init(0);
+    var second_complete_id = std.atomic.Value(u32).init(0);
+    var first_state = JobCallbackRaceState{
+        .id = 1,
+        .started = &first_started,
+        .release = &first_release,
+        .fail = true,
+        .error_id = &first_error_id,
+        .error_capture = &first_error_capture,
+        .fence_id = &first_fence_id,
+        .complete_id = &first_complete_id,
+    };
+    var second_state = JobCallbackRaceState{
+        .id = 2,
+        .error_id = &second_error_id,
+        .error_capture = &second_error_capture,
+        .fence_id = &second_fence_id,
+        .complete_id = &second_complete_id,
+    };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .io = std.testing.io };
+    try std.testing.expect(worker.start(-1, info, std.testing.io));
+    defer worker.stop();
+    defer first_release.store(true, .release);
+
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testJobCallbackPlan,
+        .gfx_context = @ptrCast(&first_state),
+        .gfx_on_error_job = testJobCallbackError,
+        .gfx_on_complete_job = testJobCallbackComplete,
+        .gfx_callback_capture_screenshot = true,
+    });
+
+    while (!first_started.load(.acquire)) std.atomic.spinLoopHint();
+
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testJobCallbackPlan,
+        .gfx_context = @ptrCast(&second_state),
+        .gfx_on_error_job = testJobCallbackError,
+        .gfx_on_fence_job = testJobCallbackFence,
+        .gfx_on_complete_job = testJobCallbackComplete,
+    });
+    first_release.store(true, .release);
+    worker.waitUntilIdle();
+
+    try std.testing.expectEqual(@as(u32, 1), first_error_id.load(.acquire));
+    try std.testing.expect(first_error_capture.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 0), first_fence_id.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), first_complete_id.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 0), second_error_id.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 2), second_fence_id.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 2), second_complete_id.load(.acquire));
+}
+
+test "BlitThread does not allow an in-flight page to be reused" {
+    const source = [_]u8{1};
+    var target: u8 = 1;
+    var job_started = std.atomic.Value(bool).init(false);
+    var job_release = std.atomic.Value(bool).init(false);
+    var observed_byte = std.atomic.Value(u8).init(0);
+    var waiter_started = std.atomic.Value(bool).init(false);
+    var waiter_done = std.atomic.Value(bool).init(false);
+    var job_state = PageReusePlanState{
+        .started = &job_started,
+        .release = &job_release,
+        .observed_byte = &observed_byte,
+        .target = &target,
+    };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .io = std.testing.io };
+    try std.testing.expect(worker.start(-1, info, std.testing.io));
+    defer worker.stop();
+    defer job_release.store(true, .release);
+
+    worker.submit(1, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testPageReusePlan,
+        .gfx_context = @ptrCast(&job_state),
+    });
+    while (!job_started.load(.acquire)) std.atomic.spinLoopHint();
+
+    var waiter_context = WaitForPageTestContext{
+        .worker = &worker,
+        .page = 1,
+        .target = &target,
+        .started = &waiter_started,
+        .done = &waiter_done,
+    };
+    const waiter = try std.Thread.spawn(.{}, testWaitForPage, .{&waiter_context});
+    while (!waiter_started.load(.acquire)) std.atomic.spinLoopHint();
+    std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+    try std.testing.expect(!waiter_done.load(.acquire));
+
+    job_release.store(true, .release);
+    worker.waitUntilIdle();
+    waiter.join();
+
+    try std.testing.expectEqual(@as(u8, 1), observed_byte.load(.acquire));
+    try std.testing.expectEqual(@as(u8, 2), target);
+}
+
+test "BlitThread releases an inactive pending page without waiting" {
+    const source = [_]u8{1};
+    var worker = BlitThread{ .io = std.testing.io };
+    test_gfx_complete_calls = 0;
+    defer test_gfx_complete_calls = 0;
+
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_on_complete = testGfxComplete,
+    });
+    worker.waitUntilPageAvailable(0);
+
+    try std.testing.expectEqual(@as(u32, 1), test_gfx_complete_calls);
+}
+
+test "BlitThread stop drains a queued job before returning" {
+    const source = [_]u8{1};
+    var first_started = std.atomic.Value(bool).init(false);
+    var first_release = std.atomic.Value(bool).init(false);
+    var target: u8 = 0;
+    var observed = std.atomic.Value(u8).init(0);
+    var first_state = PageReusePlanState{
+        .started = &first_started,
+        .release = &first_release,
+        .observed_byte = &observed,
+        .target = &target,
+    };
+    var queued_state: TestCallbackState = .{};
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .io = std.testing.io };
+    try std.testing.expect(worker.start(-1, info, std.testing.io));
+    defer first_release.store(true, .release);
+
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testPageReusePlan,
+        .gfx_context = @ptrCast(&first_state),
+    });
+    while (!first_started.load(.acquire)) std.atomic.spinLoopHint();
+
+    worker.submit(1, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testPlanSubmit,
+        .gfx_context = @ptrCast(&queued_state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+    first_release.store(true, .release);
+    worker.stop();
+
+    try std.testing.expectEqual(@as(u32, 1), queued_state.submits);
+    try std.testing.expectEqual(@as(u32, 0), queued_state.errors);
+    try std.testing.expectEqual(@as(u32, 1), queued_state.completions);
+}
+
+test "BlitThread drainAndStop cleans up an inactive pending job" {
+    const source = [_]u8{1};
+    var completed: u32 = 0;
+    const complete = struct {
+        fn call(context: *anyopaque) callconv(.c) void {
+            const count: *u32 = @ptrCast(@alignCast(context));
+            count.* += 1;
+        }
+    }.call;
+    var worker = BlitThread{ .io = std.testing.io };
+
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_context = @ptrCast(&completed),
+        .gfx_on_complete_ctx = complete,
+    });
+    worker.drainAndStop();
+
+    try std.testing.expectEqual(@as(u32, 1), completed);
+}
+
+test "BlitThread completes a successful contextual hardware job with timing" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var mapped = [_]u8{0xaa} ** source.len;
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var timing: BlitTiming = .{};
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+        .mmap_ptr = mapped[0..].ptr,
+        .mmap_page_stride = mapped.len,
+    };
+    test_callback_state = .{};
+    defer test_callback_state = .{};
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_src_padd = 0x1000,
+        .gfx_submit_from_addr = testSubmitFromAddr,
+        .gfx_wait = testWait,
+        .gfx_flush = testContextFlush,
+        .gfx_flush_bytes = source.len,
+        .gfx_context = @ptrCast(&test_callback_state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+        .timing = &timing,
+    }, 0);
+
+    try std.testing.expectEqual(@as(u32, 1), test_callback_state.submits);
+    try std.testing.expectEqual(@as(u32, 1), test_callback_state.waits);
+    try std.testing.expectEqual(@as(u32, 1), test_callback_state.completions);
+    try std.testing.expectEqual(@as(u32, 0), test_callback_state.errors);
+    try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
+    try std.testing.expect(timing.worker_start_ns <= timing.gfx_submit_done_ns);
+    try std.testing.expect(timing.gfx_submit_done_ns <= timing.fence_done_ns);
+    try std.testing.expect(timing.fence_done_ns <= timing.pan_done_ns);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
+}
+
+test "BlitThread releases a failed contextual hardware job without panning" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var mapped = [_]u8{0xaa} ** source.len;
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+        .mmap_ptr = mapped[0..].ptr,
+        .mmap_page_stride = mapped.len,
+    };
+    test_callback_state = .{};
+    defer test_callback_state = .{};
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_src_padd = 0x1000,
+        .gfx_submit_from_addr = testSubmitFromAddrFailure,
+        .gfx_wait = testWait,
+        .gfx_context = @ptrCast(&test_callback_state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    }, 0);
+
+    try std.testing.expectEqual(@as(u32, 1), test_callback_state.submits);
+    try std.testing.expectEqual(@as(u32, 0), test_callback_state.waits);
+    try std.testing.expectEqual(@as(u32, 1), test_callback_state.errors);
+    try std.testing.expectEqual(@as(u32, 1), test_callback_state.completions);
+    try std.testing.expectEqual(@as(u32, 0), worker.pan_count);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
+}
+
+test "BlitThread fences a successful plan before panning and completing" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var timing: BlitTiming = .{};
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+    };
+    var state = TestCallbackState{
+        .pan_yoffset = &worker.var_info.yoffset,
+        .pan_yoffset_value = 1,
+    };
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testPlanSubmit,
+        .gfx_dst_padd = 0x2000,
+        .gfx_context = @ptrCast(&state),
+        .gfx_on_fence_ctx = testFenceCallback,
+        .gfx_on_fence_context = @ptrCast(&state),
+        .gfx_on_complete_ctx = testContextComplete,
+        .timing = &timing,
+    }, 1);
+
+    try std.testing.expectEqual(@as(u32, 1), state.submits);
+    try std.testing.expectEqual(@as(u32, 1), state.fences);
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
+    try std.testing.expectEqual(@as(u32, 0), state.errors);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 's', 'f', 'p', 'c' }, state.events[0..state.event_count]);
+    try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
+    try std.testing.expect(timing.worker_start_ns <= timing.gfx_submit_done_ns);
+    try std.testing.expect(timing.gfx_submit_done_ns <= timing.fence_done_ns);
+    try std.testing.expect(timing.fence_done_ns <= timing.pan_done_ns);
+}
+
+test "BlitThread releases a failed plan without fencing or panning" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+    };
+    var state = TestCallbackState{};
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testPlanSubmitFailure,
+        .gfx_dst_padd = 0x2000,
+        .gfx_context = @ptrCast(&state),
+        .gfx_on_fence_ctx = testFenceCallback,
+        .gfx_on_fence_context = @ptrCast(&state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    }, 1);
+
+    try std.testing.expectEqual(@as(u32, 1), state.submits);
+    try std.testing.expectEqual(@as(u32, 0), state.fences);
+    try std.testing.expectEqual(@as(u32, 1), state.errors);
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
+    try std.testing.expectEqual(@as(u32, 0), worker.pan_count);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 's', 'e', 'c' }, state.events[0..state.event_count]);
+}
+
+test "BlitThread completes a replaced pending contextual job once" {
+    const first_source = [_]u8{1};
+    const second_source = [_]u8{2};
+    var first_state: TestCallbackState = .{};
+    var second_state: TestCallbackState = .{};
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .io = std.testing.io };
+
+    test_callback_state = .{};
+    defer test_callback_state = .{};
+
+    worker.submit(0, .{
+        .ptr = &first_source,
+        .len = first_source.len,
+        .gfx_src_padd = 0x1000,
+        .gfx_submit_from_addr = testSubmitFromAddr,
+        .gfx_wait = testWait,
+        .gfx_context = @ptrCast(&first_state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+    worker.submit(1, .{
+        .ptr = &second_source,
+        .len = second_source.len,
+        .gfx_src_padd = 0x2000,
+        .gfx_submit_from_addr = testSubmitFromAddrFailure,
+        .gfx_wait = testWait,
+        .gfx_context = @ptrCast(&second_state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+
+    try std.testing.expectEqual(@as(u32, 1), first_state.completions);
+    try std.testing.expectEqual(@as(u32, 0), first_state.errors);
+    try std.testing.expect(worker.start(-1, info, std.testing.io));
+    worker.waitUntilIdle();
+    worker.stop();
+
+    try std.testing.expectEqual(@as(u32, 1), first_state.completions);
+    try std.testing.expectEqual(@as(u32, 0), first_state.errors);
+    try std.testing.expectEqual(@as(u32, 1), second_state.completions);
+    try std.testing.expectEqual(@as(u32, 1), second_state.errors);
+}
+
+test "BlitThread completes a replaced pending plan once without fencing" {
+    const first_source = [_]u8{1};
+    const second_source = [_]u8{2};
+    var first_state: TestCallbackState = .{};
+    var second_state: TestCallbackState = .{};
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{ .io = std.testing.io };
+
+    worker.submit(0, .{
+        .ptr = &first_source,
+        .len = first_source.len,
+        .gfx_submit_plan = testPlanSubmit,
+        .gfx_dst_padd = 0x1000,
+        .gfx_context = @ptrCast(&first_state),
+        .gfx_on_fence_ctx = testFenceCallback,
+        .gfx_on_fence_context = @ptrCast(&first_state),
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+    worker.submit(1, .{
+        .ptr = &second_source,
+        .len = second_source.len,
+        .gfx_submit_plan = testPlanSubmit,
+        .gfx_dst_padd = 0x2000,
+        .gfx_context = @ptrCast(&second_state),
+        .gfx_on_fence_ctx = testFenceCallback,
+        .gfx_on_fence_context = @ptrCast(&second_state),
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+
+    try std.testing.expectEqual(@as(u32, 0), first_state.submits);
+    try std.testing.expectEqual(@as(u32, 0), first_state.fences);
+    try std.testing.expectEqual(@as(u32, 1), first_state.completions);
+    try std.testing.expectEqualSlices(u8, &[_]u8{'c'}, first_state.events[0..first_state.event_count]);
+
+    try std.testing.expect(worker.start(-1, info, std.testing.io));
+    worker.waitUntilIdle();
+    worker.stop();
+
+    try std.testing.expectEqual(@as(u32, 1), first_state.completions);
+    try std.testing.expectEqual(@as(u32, 0), first_state.fences);
+    try std.testing.expectEqual(@as(u32, 1), second_state.submits);
+    try std.testing.expectEqual(@as(u32, 1), second_state.fences);
+    try std.testing.expectEqual(@as(u32, 1), second_state.completions);
+}
+
+test "framebuffer size helpers reject zero, overflow, and out of bounds sizes" {
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    var fixed: FbFixScreenInfo = std.mem.zeroes(FbFixScreenInfo);
+    fixed.line_length = 16;
+    fixed.smem_len = 48;
+    info.yres = 1;
+
+    info.yres_virtual = 3;
+    try std.testing.expectEqual(@as(?usize, 48), mappedFramebufferBytes(info, fixed));
+    try std.testing.expectEqual(@as(?usize, 16), pageStrideBytes(info, fixed));
+
+    info.yres_virtual = 0;
+    try std.testing.expectEqual(@as(?usize, null), mappedFramebufferBytes(info, fixed));
+    info.yres = 0;
+    try std.testing.expectEqual(@as(?usize, null), pageStrideBytes(info, fixed));
+
+    info.yres_virtual = 4;
+    info.yres = 4;
+    try std.testing.expectEqual(@as(?usize, null), mappedFramebufferBytes(info, fixed));
+    try std.testing.expectEqual(@as(?usize, null), pageStrideBytes(info, fixed));
+}
+
+const WaitForPageTestContext = struct {
+    worker: *BlitThread,
+    page: u32,
+    target: *u8,
+    started: *std.atomic.Value(bool),
+    done: *std.atomic.Value(bool),
+};
+
+fn testWaitForPage(context: *WaitForPageTestContext) void {
+    context.started.store(true, .release);
+    context.worker.waitUntilPageAvailable(context.page);
+    context.target.* = 2;
+    context.done.store(true, .release);
+}
+
+const WaitUntilIdleTestContext = struct {
+    worker: *BlitThread,
+    started: *std.atomic.Value(bool),
+    done: *std.atomic.Value(bool),
+};
+
+fn testWaitUntilIdleThread(context: *WaitUntilIdleTestContext) void {
+    context.started.store(true, .release);
+    context.worker.waitUntilIdle();
+    context.done.store(true, .release);
+}
+
+test "discardPending wakes an idle waiter after releasing a contextual job" {
+    const source = [_]u8{1};
+    var state: TestCallbackState = .{};
+    var worker = BlitThread{ .io = std.testing.io };
+    worker.submit(0, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_src_padd = 0x1000,
+        .gfx_submit_from_addr = testSubmitFromAddr,
+        .gfx_wait = testWait,
+        .gfx_context = @ptrCast(&state),
+        .gfx_on_error_ctx = testContextError,
+        .gfx_on_complete_ctx = testContextComplete,
+    });
+
+    var started = std.atomic.Value(bool).init(false);
+    var done = std.atomic.Value(bool).init(false);
+    var waiter_context = WaitUntilIdleTestContext{
+        .worker = &worker,
+        .started = &started,
+        .done = &done,
+    };
+    const waiter = try std.Thread.spawn(.{}, testWaitUntilIdleThread, .{&waiter_context});
+
+    while (!started.load(.acquire)) std.Thread.yield() catch {};
+    std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+    worker.discardPending();
+
+    var attempts: usize = 0;
+    while (!done.load(.acquire) and attempts < 100) : (attempts += 1) {
+        std.Io.sleep(std.testing.io, std.Io.Duration.fromMilliseconds(1), .awake) catch {};
+    }
+    const woke_before_cleanup = done.load(.acquire);
+    if (!woke_before_cleanup) worker.cond.signal(std.testing.io);
+    waiter.join();
+
+    try std.testing.expect(woke_before_cleanup);
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
+    try std.testing.expectEqual(@as(u32, 0), state.errors);
+}

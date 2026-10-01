@@ -49,3 +49,7 @@ test "surface validation rejects bad alignment and capacity" {
 test "ABI rotation retains the 180-degree value" {
     try std.testing.expectEqual(@as(i32, 2), @intFromEnum(mi_gfx.Rotation.rotate_180));
 }
+
+test {
+    _ = @import("testing/mi_gfx/implementation_test.zig");
+}
