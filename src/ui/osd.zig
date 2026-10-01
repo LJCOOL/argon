@@ -2,6 +2,7 @@
 
 const geometry_ops = @import("osd_geometry.zig");
 const settings_ops = @import("osd_settings.zig");
+const text_ops = @import("osd_settings_text.zig");
 const std = @import("std");
 const z2d = @import("z2d");
 const atlas = @import("atlas");
@@ -686,22 +687,6 @@ test "settings card highlights exactly the focused row" {
     try std.testing.expectEqual(ui.argbFromU32(accent), settings_card_tile[row_3_center * SETTINGS_CARD_TILE_W + 180]);
 }
 
-test "settings card truncates long values within the value region" {
-    const atl = atlas.getAtlas(.regular, 28.0);
-    var buffer: [96]u8 = undefined;
-    const value = fitSettingsValueText(atl, "an-overlay-name-that-does-not-fit", SETTINGS_VALUE_TEXT_W, &buffer);
-
-    try std.testing.expect(std.mem.endsWith(u8, value, "..."));
-    try std.testing.expect(@as(f64, atlas.measureText(atl, value)) <= SETTINGS_VALUE_TEXT_W);
-    try std.testing.expectEqualStrings("Fit", fitSettingsValueText(atl, "Fit", 114.0, &buffer));
-}
-
-test "settings card keeps overlay visible but unavailable during stretch" {
-    try std.testing.expectEqualStrings("Unavailable", settingsOverlayValue(.stretch, "bezel"));
-    try std.testing.expectEqualStrings("None", settingsOverlayValue(.fit, "none"));
-    try std.testing.expectEqualStrings("bezel", settingsOverlayValue(.integer, "bezel"));
-}
-
 test "settings overlay labels retain a truncated stem" {
     const old_label = settings_overlay_label;
     defer settings_overlay_label = old_label;
@@ -710,15 +695,6 @@ test "settings overlay labels retain a truncated stem" {
 
     try std.testing.expect(std.mem.endsWith(u8, settings_overlay_label, "..."));
     try std.testing.expect(settings_overlay_label.len <= settings_overlay_label_buf.len);
-}
-
-test "disabled settings text uses opaque readable colors" {
-    const background = 0xff101010;
-    const foreground = 0xfff0f0f0;
-    const muted = mutedSettingsTextColour(foreground, background);
-
-    try std.testing.expectEqual(@as(u8, 0xff), @as(u8, @truncate(muted >> 24)));
-    try std.testing.expect(ui.contrastRatio(muted, background) >= 3.0);
 }
 
 test "settings card layout leaves room for footer controls" {
@@ -1281,76 +1257,15 @@ const HINTS_ROW_GAP: f64 = SETTINGS_ROW_GAP;
 const HINTS_HEADER_X: f64 = SETTINGS_HEADER_X;
 const HINTS_ROW_1_Y: f64 = HINTS_TOP_PADDING + HINTS_HEADER_H + HINTS_HEADER_ROW_GAP;
 
-fn mutedSettingsTextColour(color: u32, background: u32) u32 {
-    const red = (((color >> 16) & 0xff) * 3 + ((background >> 16) & 0xff) * 2) / 5;
-    const green = (((color >> 8) & 0xff) * 3 + ((background >> 8) & 0xff) * 2) / 5;
-    const blue = ((color & 0xff) * 3 + (background & 0xff) * 2) / 5;
-    const muted = 0xff000000 | (red << 16) | (green << 8) | blue;
-    return if (ui.contrastRatio(muted, background) >= 3.0) muted else (color | 0xff000000);
-}
+const previousUtf8Boundary = text_ops.previousUtf8Boundary;
 
-fn previousUtf8Boundary(text: []const u8, end: usize) usize {
-    if (end == 0) return 0;
-    var boundary = end - 1;
-    while (boundary > 0 and (text[boundary] & 0xc0) == 0x80) : (boundary -= 1) {}
-    return boundary;
-}
+const mutedSettingsTextColour = text_ops.mutedSettingsTextColour;
 
-fn fitSettingsValueText(atl: *const atlas.Atlas, text: []const u8, max_width: f64, buffer: []u8) []const u8 {
-    if (max_width <= 0.0 or buffer.len < 3) return "";
-    if (@as(f64, atlas.measureText(atl, text)) <= max_width) return text;
+const fitSettingsValueText = text_ops.fitSettingsValueText;
 
-    const ellipsis = "...";
-    if (@as(f64, atlas.measureText(atl, ellipsis)) > max_width) return "";
+const settingsOverlayValue = text_ops.settingsOverlayValue;
 
-    var prefix_end = text.len;
-    while (true) {
-        const candidate_len = prefix_end + ellipsis.len;
-        if (candidate_len <= buffer.len) {
-            @memcpy(buffer[0..prefix_end], text[0..prefix_end]);
-            @memcpy(buffer[prefix_end..candidate_len], ellipsis);
-            const candidate = buffer[0..candidate_len];
-            if (@as(f64, atlas.measureText(atl, candidate)) <= max_width) return candidate;
-        }
-        if (prefix_end == 0) break;
-        prefix_end = previousUtf8Boundary(text, prefix_end);
-    }
-    return ellipsis;
-}
-
-fn settingsOverlayValue(mode: ScaleMode, label: []const u8) []const u8 {
-    if (mode == .stretch) return "Unavailable";
-    if (std.ascii.eqlIgnoreCase(label, "none")) return "None";
-    return label;
-}
-
-fn centeredSettingsTextY(atl: *const atlas.Atlas, text: []const u8, box_y: f64, box_h: f64) f64 {
-    var min_top: f64 = 0.0;
-    var max_bottom: f64 = 0.0;
-    var found_glyph = false;
-    var i: usize = 0;
-    while (i < text.len) {
-        const seq_len = std.unicode.utf8ByteSequenceLength(text[i]) catch break;
-        if (i + seq_len > text.len) break;
-        const codepoint = std.unicode.utf8Decode(text[i .. i + seq_len]) catch break;
-        i += seq_len;
-
-        const glyph = atlas.getGlyph(atl, codepoint) orelse continue;
-        if (glyph.bitmap_w == 0 or glyph.bitmap_h == 0) continue;
-        const glyph_top: f64 = -@as(f64, @floatCast(glyph.bearing_y));
-        const glyph_bottom = glyph_top + @as(f64, @floatFromInt(glyph.bitmap_h));
-        if (!found_glyph) {
-            min_top = glyph_top;
-            max_bottom = glyph_bottom;
-            found_glyph = true;
-        } else {
-            min_top = @min(min_top, glyph_top);
-            max_bottom = @max(max_bottom, glyph_bottom);
-        }
-    }
-    if (!found_glyph) return box_y;
-    return box_y + (box_h - (max_bottom - min_top)) / 2.0 - min_top;
-}
+const centeredSettingsTextY = text_ops.centeredSettingsTextY;
 
 /// Renders a module-owned strip tile from supplied colors and level; successful drawing marks it ready.
 pub fn renderStripTile(
@@ -1994,4 +1909,8 @@ test {
 
 test {
     _ = settings_ops;
+}
+
+test {
+    _ = text_ops;
 }
