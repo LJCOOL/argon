@@ -5,6 +5,37 @@ const platform = subject.TestAccess.platform;
 const resolveByName = subject.resolveByName;
 const std = @import("std");
 
+test "theme browser sorts names ignoring case and preserves selected palette" {
+    var themes = [_]platform.Theme{
+        .{ .name = @constCast("zebra"), .background = 1, .foreground = 2, .accent = 3 },
+        .{ .name = @constCast("amber"), .background = 4, .foreground = 5, .accent = 6 },
+        .{ .name = @constCast("Argon Dark"), .background = 7, .foreground = 8, .accent = 9 },
+    };
+    subject.sortByName(&themes);
+    try std.testing.expectEqualStrings("amber", themes[0].name);
+    try std.testing.expectEqualStrings("Argon Dark", themes[1].name);
+    try std.testing.expectEqualStrings("zebra", themes[2].name);
+    const selected = resolveByName("zebra", &themes);
+    try std.testing.expectEqual(@as(usize, 2), selected.index);
+    try std.testing.expectEqual(@as(u32, 1), selected.theme.background);
+    try std.testing.expectEqual(@as(u32, 2), selected.theme.foreground);
+    try std.testing.expectEqual(@as(u32, 3), selected.theme.accent);
+    subject.sortByName(themes[0..0]);
+    subject.sortByName(themes[0..1]);
+}
+
+test "bundled SpruceOS theme resolves its default palette" {
+    const content = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "src/ui/assets/themes.toml", std.testing.allocator, .limited(4096));
+    defer std.testing.allocator.free(content);
+    const themes = try platform.parseThemesArray(std.testing.allocator, content);
+    defer platform.freeThemes(std.testing.allocator, themes);
+    const selected = resolveByName("SpruceOS", themes);
+    try std.testing.expectEqualStrings("SpruceOS", themes[selected.index].name);
+    try std.testing.expectEqual(@as(u32, 0xff282828), selected.theme.background);
+    try std.testing.expectEqual(@as(u32, 0xffebdbb2), selected.theme.foreground);
+    try std.testing.expectEqual(@as(u32, 0xffd65d0e), selected.theme.accent);
+}
+
 test "parseTheme defaults on empty content" {
     const result = platform.parseTheme("");
     try std.testing.expectEqual(@as(u32, 0xff12101a), result.background);

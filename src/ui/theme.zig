@@ -13,6 +13,15 @@ pub const ThemeMatch = struct {
     index: usize,
 };
 
+/// Sorts themes alphabetically in place, ignoring ASCII case and preserving equal-name order.
+pub fn sortByName(themes: []platform.Theme) void {
+    std.mem.sort(platform.Theme, themes, {}, struct {
+        fn lessThan(_: void, lhs: platform.Theme, rhs: platform.Theme) bool {
+            return std.ascii.orderIgnoreCase(lhs.name, rhs.name) == .lt;
+        }
+    }.lessThan);
+}
+
 /// Selects named, default, then first theme.
 pub fn resolveByName(theme_name: ?[]const u8, themes: []const platform.Theme) ThemeMatch {
     if (theme_name) |name| {
