@@ -4,101 +4,6 @@ const std = @import("std");
 const display_effect = @import("display_effect");
 const DisplayEffect = display_effect.DisplayEffect;
 
-test "settings card exposes a three-row focus model" {
-    try std.testing.expect(@hasDecl(@This(), "SettingsFocus"));
-}
-
-test "settings focus moves vertically without wrapping" {
-    try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.scaling, .up));
-    try std.testing.expectEqual(SettingsFocus.overlay, moveSettingsFocus(.scaling, .down));
-    try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.overlay, .up));
-    try std.testing.expectEqual(SettingsFocus.effect, moveSettingsFocus(.overlay, .down));
-}
-
-test "settings input changes only the focused value" {
-    const initial = SettingsNavigationState{
-        .focus = .scaling,
-        .scale_mode = .fit,
-        .overlay_index = 0,
-        .overlay_count = 3,
-        .effect = .off,
-    };
-    const scaling = applySettingsInput(initial, .right);
-    try std.testing.expectEqual(SettingsFocus.scaling, scaling.focus);
-    try std.testing.expectEqual(ScaleMode.integer, scaling.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), scaling.overlay_index);
-
-    const overlay = applySettingsInput(.{
-        .focus = .overlay,
-        .scale_mode = .integer,
-        .overlay_index = 0,
-        .overlay_count = 3,
-        .effect = .off,
-    }, .right);
-    try std.testing.expectEqual(SettingsFocus.overlay, overlay.focus);
-    try std.testing.expectEqual(ScaleMode.integer, overlay.scale_mode);
-    try std.testing.expectEqual(@as(usize, 1), overlay.overlay_index);
-
-    const disabled = applySettingsInput(.{
-        .focus = .overlay,
-        .scale_mode = .stretch,
-        .overlay_index = 2,
-        .overlay_count = 3,
-        .effect = .off,
-    }, .left);
-    try std.testing.expectEqual(ScaleMode.stretch, disabled.scale_mode);
-    try std.testing.expectEqual(@as(usize, 2), disabled.overlay_index);
-}
-
-test "settings focus includes effect and clamps at both ends" {
-    try std.testing.expectEqual(SettingsFocus.effect, moveSettingsFocus(.overlay, .down));
-    try std.testing.expectEqual(SettingsFocus.effect, moveSettingsFocus(.effect, .down));
-    try std.testing.expectEqual(SettingsFocus.overlay, moveSettingsFocus(.effect, .up));
-    try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.scaling, .up));
-}
-
-test "settings input cycles only supported effect values" {
-    const result = applySettingsInput(.{
-        .focus = .effect,
-        .scale_mode = .fit,
-        .overlay_index = 0,
-        .overlay_count = 2,
-        .effect = .off,
-    }, .right);
-    try std.testing.expectEqual(ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
-    try std.testing.expectEqual(DisplayEffect.scanlines, result.effect);
-
-    const lcd = applySettingsInput(.{
-        .focus = .effect,
-        .scale_mode = .fit,
-        .overlay_index = 0,
-        .overlay_count = 2,
-        .effect = .scanlines,
-    }, .right);
-    try std.testing.expectEqual(DisplayEffect.lcd, lcd.effect);
-
-    const wrapped = applySettingsInput(.{
-        .focus = .effect,
-        .scale_mode = .fit,
-        .overlay_index = 0,
-        .overlay_count = 2,
-        .effect = .lcd,
-    }, .right);
-    try std.testing.expectEqual(DisplayEffect.off, wrapped.effect);
-}
-
-test "overlay index cycling wraps and handles empty choices" {
-    try std.testing.expectEqual(@as(usize, 1), nextOverlayIndex(0, 3));
-    try std.testing.expectEqual(@as(usize, 0), nextOverlayIndex(2, 3));
-    try std.testing.expectEqual(@as(usize, 2), previousOverlayIndex(0, 3));
-    try std.testing.expectEqual(@as(usize, 0), previousOverlayIndex(1, 3));
-    try std.testing.expectEqual(@as(usize, 2), nextOverlayIndex(4, 3));
-    try std.testing.expectEqual(@as(usize, 0), previousOverlayIndex(4, 3));
-    try std.testing.expectEqual(@as(usize, 0), nextOverlayIndex(4, 0));
-    try std.testing.expectEqual(@as(usize, 0), previousOverlayIndex(4, 0));
-}
-
 /// Selects the currently focused row in the settings card.
 pub const SettingsFocus = enum { scaling, overlay, effect };
 
@@ -235,57 +140,10 @@ pub fn clampOverlayIndexForMode(mode: ScaleMode, index: usize, array_len: usize)
     };
 }
 
-test "scaleModeFromString: canonical values" {
-    try std.testing.expectEqual(ScaleMode.fit, scaleModeFromString("fit"));
-    try std.testing.expectEqual(ScaleMode.integer, scaleModeFromString("integer"));
-    try std.testing.expectEqual(ScaleMode.stretch, scaleModeFromString("stretch"));
-}
+const ModuleTestOwner = @This();
 
-test "scaleModeFromString: unknown junk defaults to fit" {
-    try std.testing.expectEqual(ScaleMode.fit, scaleModeFromString("banana"));
-    try std.testing.expectEqual(ScaleMode.fit, scaleModeFromString(""));
-    try std.testing.expectEqual(ScaleMode.fit, scaleModeFromString("STRETCH"));
-}
-
-test "scaleModeToString: round-trips all three values" {
-    try std.testing.expectEqualStrings("fit", scaleModeToString(.fit));
-    try std.testing.expectEqualStrings("integer", scaleModeToString(.integer));
-    try std.testing.expectEqualStrings("stretch", scaleModeToString(.stretch));
-}
-
-test "scaleModeLabel: UI labels" {
-    try std.testing.expectEqualStrings("Fit", scaleModeLabel(.fit));
-    try std.testing.expectEqualStrings("Integer", scaleModeLabel(.integer));
-    try std.testing.expectEqualStrings("Stretch", scaleModeLabel(.stretch));
-}
-
-test "scaleModeNext: cycles forward with wrap" {
-    try std.testing.expectEqual(ScaleMode.integer, scaleModeNext(.fit));
-    try std.testing.expectEqual(ScaleMode.stretch, scaleModeNext(.integer));
-    try std.testing.expectEqual(ScaleMode.fit, scaleModeNext(.stretch));
-}
-
-test "scaleModePrev: cycles backward with wrap" {
-    try std.testing.expectEqual(ScaleMode.stretch, scaleModePrev(.fit));
-    try std.testing.expectEqual(ScaleMode.fit, scaleModePrev(.integer));
-    try std.testing.expectEqual(ScaleMode.integer, scaleModePrev(.stretch));
-}
-
-test "isKnownScaleModeString: canonical values only" {
-    try std.testing.expect(isKnownScaleModeString("fit"));
-    try std.testing.expect(isKnownScaleModeString("integer"));
-    try std.testing.expect(isKnownScaleModeString("stretch"));
-    try std.testing.expect(!isKnownScaleModeString("banana"));
-    try std.testing.expect(!isKnownScaleModeString(""));
-}
-
-test "clampOverlayIndexForMode: stretch preserves, fit/integer reset out-of-range" {
-    try std.testing.expectEqual(@as(usize, 3), clampOverlayIndexForMode(.stretch, 3, 2));
-    try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.stretch, 0, 0));
-
-    try std.testing.expectEqual(@as(usize, 2), clampOverlayIndexForMode(.fit, 2, 2));
-    try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.integer, 0, 2));
-
-    try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.fit, 3, 2));
-    try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.integer, 5, 1));
-}
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const DisplayEffect = ModuleTestOwner.DisplayEffect;
+} else struct {};

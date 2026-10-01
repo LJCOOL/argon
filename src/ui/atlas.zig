@@ -294,32 +294,6 @@ pub fn getAtlas(style: FontStyle, font_size: f64) *const Atlas {
     return findAtlas(style, font_size) orelse @panic("unsupported font atlas size");
 }
 
-test "font roles select native atlas sizes at each offered scale" {
-    const roles = [_]struct { style: FontStyle, units: u32 }{
-        .{ .style = .regular, .units = 14 },
-        .{ .style = .regular, .units = 16 },
-        .{ .style = .bold, .units = 15 },
-        .{ .style = .bold, .units = 16 },
-        .{ .style = .bold, .units = 18 },
-    };
-    for ([_]u8{ 1, 2, 3 }) |scale| {
-        for (roles) |role| {
-            const pixels = role.units * @as(u32, scale);
-            const selected = getAtlas(role.style, @floatFromInt(pixels));
-            try std.testing.expectEqual(@as(u8, @intCast(pixels)), selected.header.font_size);
-            try std.testing.expectEqual(@as(u16, 191), selected.header.glyph_count);
-            try std.testing.expectEqual(@as(usize, selected.header.atlas_width) * selected.header.atlas_height, selected.pixels.len);
-        }
-    }
-}
-
-test "unsupported and fractional sizes have no atlas" {
-    try std.testing.expect(findAtlas(.regular, 54) == null);
-    try std.testing.expect(findAtlas(.bold, 42) == null);
-    try std.testing.expect(findAtlas(.regular, 36.5) == null);
-    try std.testing.expect(findAtlas(.bold, std.math.nan(f64)) == null);
-}
-
 /// Finds a glyph or returns null.
 pub fn getGlyph(atlas: *const Atlas, codepoint: u21) ?GlyphMetric {
     const cp: u32 = codepoint;
@@ -488,33 +462,6 @@ pub fn drawTextUpright(
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
     drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, false);
-}
-
-test "logical pixel coordinates reach the same output in both presentation paths" {
-    const width: u32 = 752;
-    const height: u32 = 560;
-    const logical = PixelPosition{ .x = 17, .y = 23 };
-
-    const software_source = sourcePixelPosition(.software, width, height, logical.x, logical.y);
-    const hardware_source = sourcePixelPosition(.hardware, width, height, logical.x, logical.y);
-
-    try std.testing.expectEqual(PixelPosition{ .x = 734, .y = 536 }, software_source);
-    try std.testing.expectEqual(logical, hardware_source);
-    try std.testing.expectEqual(software_source, PixelPosition{
-        .x = @as(i32, width) - hardware_source.x - 1,
-        .y = @as(i32, height) - hardware_source.y - 1,
-    });
-    try std.testing.expectEqual(PixelPosition{ .x = 502, .y = 180 }, sourceRectOrigin(.software, width, height, 10, 20, 240, 360));
-    try std.testing.expectEqual(PixelPosition{ .x = 10, .y = 20 }, sourceRectOrigin(.hardware, width, height, 10, 20, 240, 360));
-}
-
-test "active pixel target controls direct atlas placement" {
-    const previous_target = pixelTarget();
-    defer setPixelTarget(previous_target);
-
-    try std.testing.expectEqual(PixelTarget.software, previous_target);
-    setPixelTarget(.hardware);
-    try std.testing.expectEqual(PixelTarget.hardware, pixelTarget());
 }
 
 /// Measures glyph advances and kerning.

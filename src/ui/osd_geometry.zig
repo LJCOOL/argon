@@ -141,91 +141,16 @@ pub fn stripFilledSegments(level: u8) u8 {
     return @intCast(@min(raw, 10));
 }
 
-test "getAnimatedCardY: appearing t=0 (off-screen)" {
-    const result = getAnimatedCardY(0.0, true);
-    try std.testing.expectEqual(CARD_Y_OFFSCREEN, result);
-}
-
-test "getAnimatedCardY: appearing t=1 (fully visible)" {
-    const result = getAnimatedCardY(1.0, true);
-    try std.testing.expectEqual(CARD_Y_FINAL, result);
-}
-
-test "getAnimatedCardY: appearing t=0.5 (cubic eased midpoint)" {
-    const result = getAnimatedCardY(0.5, true);
-    try std.testing.expectEqual(@as(u32, 387), result);
-}
-
-test "getAnimatedCardY: dismissing t=0 (start from visible)" {
-    const result = getAnimatedCardY(0.0, false);
-    try std.testing.expectEqual(CARD_Y_FINAL, result);
-}
-
-test "getAnimatedCardY: dismissing t=1 (fully off-screen)" {
-    const result = getAnimatedCardY(1.0, false);
-    try std.testing.expectEqual(CARD_Y_OFFSCREEN, result);
-}
-
-test "getAnimatedCardY: dismissing t=0.5 (cubic eased midpoint)" {
-    const result = getAnimatedCardY(0.5, false);
-    try std.testing.expectEqual(@as(u32, 552), result);
-}
-
-test "stripFilledSegments: floor boundaries with u16 widening (Pitfall 6)" {
-    try std.testing.expectEqual(@as(u8, 0), stripFilledSegments(0));
-    try std.testing.expectEqual(@as(u8, 0), stripFilledSegments(4));
-    try std.testing.expectEqual(@as(u8, 0), stripFilledSegments(9));
-    try std.testing.expectEqual(@as(u8, 1), stripFilledSegments(10));
-    try std.testing.expectEqual(@as(u8, 5), stripFilledSegments(50));
-    try std.testing.expectEqual(@as(u8, 9), stripFilledSegments(99));
-    try std.testing.expectEqual(@as(u8, 10), stripFilledSegments(100));
-
-    try std.testing.expectEqual(@as(u8, 10), stripFilledSegments(255));
-}
-
-test "getAnimatedStripY: appearing t=0 (off-screen)" {
-    try std.testing.expectEqual(STRIP_Y_OFFSCREEN, getAnimatedStripY(0.0, true));
-}
-
-test "getAnimatedStripY: appearing t=1 (fully visible)" {
-    try std.testing.expectEqual(STRIP_Y_FINAL, getAnimatedStripY(1.0, true));
-}
-
-test "getAnimatedStripY: appearing t=0.5 (cubic eased midpoint)" {
-    try std.testing.expectEqual(@as(u32, 513), getAnimatedStripY(0.5, true));
-}
-
-test "getAnimatedStripY: dismissing t=0 (start from visible)" {
-    try std.testing.expectEqual(STRIP_Y_FINAL, getAnimatedStripY(0.0, false));
-}
-
-test "getAnimatedStripY: dismissing t=1 (fully off-screen)" {
-    try std.testing.expectEqual(STRIP_Y_OFFSCREEN, getAnimatedStripY(1.0, false));
-}
-
-test "HINTS_CARD geometry: bottom edge within margin (D-16)" {
-    try std.testing.expect(HINTS_CARD_Y_FINAL + HINTS_CARD_H <= 560 - CARD_MARGIN_BOTTOM);
-}
-
-test "adaptive OSD positions clamp progress in both directions" {
-    const cases = [_]struct { layout: Layout, strip_x: u32, card_x: u32, strip_y: u32, hints_y: u32, settings_y: u32, offscreen_y: u32 }{
-        .{ .layout = Layout.init(752, 560, null, 2), .strip_x = 0, .card_x = 176, .strip_y = 504, .hints_y = 208, .settings_y = 256, .offscreen_y = 580 },
-        .{ .layout = Layout.init(1025, 769, null, 3), .strip_x = 1, .card_x = 212, .strip_y = 684, .hints_y = 240, .settings_y = 312, .offscreen_y = 798 },
-    };
-    for (cases) |case| {
-        for ([_]CardType{ .volume, .brightness, .disc, .warning, .hints, .settings }) |kind| {
-            const x = if (kind == .hints or kind == .settings) case.card_x else case.strip_x;
-            const y = if (kind == .hints) case.hints_y else if (kind == .settings) case.settings_y else case.strip_y;
-            for ([_]bool{ true, false }) |appearing| {
-                try std.testing.expectEqualDeep(TilePosition{ .x = x, .y = if (appearing) case.offscreen_y else y }, layoutTilePosition(case.layout, kind, -1, appearing));
-                try std.testing.expectEqualDeep(TilePosition{ .x = x, .y = if (appearing) y else case.offscreen_y }, layoutTilePosition(case.layout, kind, 2, appearing));
-            }
-        }
-    }
-}
-
 /// Hints-card slide distance (pixels).
 pub const HINTS_SLIDE_DISTANCE: u32 = HINTS_CARD_Y_OFFSCREEN - HINTS_CARD_Y_FINAL;
 
 /// Settings-card slide distance (pixels).
 pub const SETTINGS_SLIDE_DISTANCE: u32 = SETTINGS_CARD_Y_OFFSCREEN - SETTINGS_CARD_Y_FINAL;
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const Layout = ModuleTestOwner.Layout;
+} else struct {};

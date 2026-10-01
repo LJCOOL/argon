@@ -357,7 +357,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const theme_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/ui/theme.zig"),
+            .root_source_file = b.path("src/ui/theme_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -658,7 +658,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const osd_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/ui/osd.zig"),
+            .root_source_file = b.path("src/ui/osd_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -1461,7 +1461,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "input_map", .module = host_input_map_mod },
         },
     });
-    const footer_tests = b.addTest(.{ .root_module = host_footer_mod });
+    const footer_tests = b.addTest(.{ .root_module = test_module.create(b, host_footer_mod, b.path("src/ui/footer_test.zig")) });
     save_state_menu_tests.root_module.addImport("footer", host_footer_mod);
     save_state_menu_tests.root_module.addImport("theme", host_theme_mod);
     const run_footer_tests = b.addRunArtifact(footer_tests);
@@ -1937,6 +1937,14 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const charging_screen_suite = b.addTest(.{ .root_module = charging_screen_module });
     const run_charging_screen_suite = b.addRunArtifact(charging_screen_suite);
     test_step.dependOn(&run_charging_screen_suite.step);
+
+    const atlas_suite = b.addTest(.{ .root_module = test_module.create(b, host_atlas_mod, b.path("src/ui/atlas_test.zig")) });
+    const run_atlas_suite = b.addRunArtifact(atlas_suite);
+    test_step.dependOn(&run_atlas_suite.step);
+
+    const widgets_suite = b.addTest(.{ .root_module = test_module.create(b, host_widgets_mod, b.path("src/ui/widgets_test.zig")) });
+    const run_widgets_suite = b.addRunArtifact(widgets_suite);
+    test_step.dependOn(&run_widgets_suite.step);
 
     return .{ .aggregate = test_step, .device = test_dev_mod, .install_updater = install_host_updater };
 }
