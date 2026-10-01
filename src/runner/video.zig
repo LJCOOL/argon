@@ -1,5 +1,12 @@
 //! Streams core frames and composes video.
 
+const frame_ops = @import("video_frame.zig");
+const SoftwareFrame = frame_ops.SoftwareFrame;
+const copyRawCoreFrame = frame_ops.copyRawCoreFrame;
+const validateSoftwareFrameSpan = frame_ops.validateSoftwareFrameSpan;
+const validateSoftwareFrame = frame_ops.validateSoftwareFrame;
+const benchmarkFrameHash = frame_ops.benchmarkFrameHash;
+
 const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
@@ -87,8 +94,6 @@ pub const RawCaptureStats = struct {
 
 var raw_capture_lifetime: RawCaptureStats = .{ .count = 0, .total_ns = 0 };
 
-const benchmark_hash_offset: u64 = 1469598103934665603;
-const benchmark_hash_prime: u64 = 1099511628211;
 var benchmark_hash_request: ?u2 = null;
 var benchmark_frame_hashes: [3]?u64 = .{ null, null, null };
 var benchmark_hash_cost_ns: u64 = 0;
@@ -209,37 +214,6 @@ fn releaseOverlay(allocator: std.mem.Allocator) void {
         framebuffer.overlay_pixels = null;
     }
 }
-
-fn copyRawCoreFrame(
-    destination: []u8,
-    source: []const u8,
-    source_pitch: usize,
-    width: u32,
-    height: u32,
-    bytes_per_pixel: usize,
-) void {
-    if (width == 0 or height == 0) return;
-
-    const row_bytes = @as(usize, width) * bytes_per_pixel;
-    var row: u32 = 0;
-    while (row < height) : (row += 1) {
-        const source_offset = @as(usize, row) * source_pitch;
-        const destination_offset = @as(usize, row) * row_bytes;
-        @memcpy(
-            destination[destination_offset..][0..row_bytes],
-            source[source_offset..][0..row_bytes],
-        );
-    }
-}
-
-const SoftwareFrame = struct {
-    bytes: [*]const u8,
-    width: u32,
-    height: u32,
-    pitch: usize,
-    bytes_per_pixel: usize,
-    format: video_state.RawCoreFormat,
-};
 
 const NeonCoreInput = struct {
     frame: SoftwareFrame,
@@ -434,75 +408,6 @@ fn copyStagedArgbFrameToTightPage(
         );
     }
     return true;
-}
-
-fn validateSoftwareFrameSpan(frame: SoftwareFrame, storage_len: ?usize) bool {
-    const expected_bytes_per_pixel: usize = switch (frame.format) {
-        .rgb565 => 2,
-        .xrgb8888 => 4,
-    };
-    if (frame.width == 0 or frame.height == 0 or frame.bytes_per_pixel != expected_bytes_per_pixel) return false;
-    const row_bytes = std.math.mul(usize, @as(usize, frame.width), expected_bytes_per_pixel) catch return false;
-    if (frame.pitch < row_bytes or frame.pitch % expected_bytes_per_pixel != 0 or frame.pitch > std.math.maxInt(u32)) return false;
-    const span = std.math.mul(usize, frame.pitch, @as(usize, frame.height)) catch return false;
-    if (storage_len) |available| if (span > available) return false;
-    return true;
-}
-
-fn validateSoftwareFrame(
-    data: ?*const anyopaque,
-    width: c_uint,
-    height: c_uint,
-    pitch: usize,
-    pixel_format: u32,
-) ?SoftwareFrame {
-    const ptr = data orelse return null;
-    if (@intFromPtr(ptr) == std.math.maxInt(usize)) return null;
-
-    const format: video_state.RawCoreFormat = switch (pixel_format) {
-        libretro.RETRO_PIXEL_FORMAT_XRGB8888 => .xrgb8888,
-        libretro.RETRO_PIXEL_FORMAT_RGB565 => .rgb565,
-        else => return null,
-    };
-    const w: u32 = @intCast(width);
-    const h: u32 = @intCast(height);
-    if (w == 0 or h == 0 or w > device.config.screen_width * 4 or h > device.config.screen_height * 4) return null;
-    const frame = SoftwareFrame{
-        .bytes = @ptrCast(ptr),
-        .width = w,
-        .height = h,
-        .pitch = pitch,
-        .bytes_per_pixel = if (format == .xrgb8888) 4 else 2,
-        .format = format,
-    };
-    if (!validateSoftwareFrameSpan(frame, null)) return null;
-    return frame;
-}
-
-fn benchmarkHashMixByte(hash: *u64, byte: u8) void {
-    hash.* ^= byte;
-    hash.* *%= benchmark_hash_prime;
-}
-
-fn benchmarkHashMixU32(hash: *u64, value: u32) void {
-    var bytes: [4]u8 = undefined;
-    std.mem.writeInt(u32, &bytes, value, .little);
-    for (bytes) |byte| benchmarkHashMixByte(hash, byte);
-}
-
-fn benchmarkFrameHash(frame: SoftwareFrame) u64 {
-    var hash = benchmark_hash_offset;
-    benchmarkHashMixU32(&hash, frame.width);
-    benchmarkHashMixU32(&hash, frame.height);
-    benchmarkHashMixU32(&hash, @intCast(frame.bytes_per_pixel));
-
-    const row_bytes = frame.width * frame.bytes_per_pixel;
-    var row: u32 = 0;
-    while (row < frame.height) : (row += 1) {
-        const row_start = @as(usize, row) * frame.pitch;
-        for (frame.bytes[row_start..][0..row_bytes]) |byte| benchmarkHashMixByte(&hash, byte);
-    }
-    return hash;
 }
 
 /// Requests a one-shot hash of the next valid software frame for a checkpoint.
@@ -854,8 +759,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
     return true;
 }
 
-/// Draws a native frame with explicit launcher settings through the same
-/// compositor used by Save States, without changing the active game settings.
+/// Composes a retained frame with temporary launcher settings and restores active game settings afterward.
 pub fn renderCorePreviewWithSettings(
     allocator: std.mem.Allocator,
     destination: []u32,
@@ -1850,34 +1754,6 @@ fn queueMiGfxFramePlan(lease: *mi_gfx.FrameLease, back: u32, screenshot_pending:
     });
 }
 
-test "copyRawCoreFrame packs active rows without source padding" {
-    const source = [_]u8{
-        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0xee, 0xef,
-        0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0xfe, 0xff,
-    };
-    var destination = [_]u8{0xa5} ** 20;
-    const expected = [_]u8{
-        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
-        0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
-        0xa5, 0xa5, 0xa5, 0xa5,
-    };
-
-    copyRawCoreFrame(destination[0..], source[0..], 10, 2, 2, 4);
-
-    try std.testing.expectEqualSlices(u8, &expected, &destination);
-}
-
-test "copyRawCoreFrame leaves the destination unchanged for empty dimensions" {
-    const source = [_]u8{ 0x01, 0x02, 0x03, 0x04 };
-    const expected = [_]u8{0xa5} ** 8;
-    var destination = expected;
-
-    copyRawCoreFrame(destination[0..], source[0..], 4, 0, 1, 4);
-    copyRawCoreFrame(destination[0..], source[0..], 4, 1, 0, 4);
-
-    try std.testing.expectEqualSlices(u8, &expected, &destination);
-}
-
 test "ordinary software frames do not populate the raw snapshot" {
     resetState();
     defer resetState();
@@ -2337,19 +2213,6 @@ test "raw snapshot validation rejects malformed callback frames" {
         try std.testing.expectEqual(video_state.RawSnapshotState.empty, osd_state.raw_snapshot_state);
         try std.testing.expectEqual(@as(u64, 0), rawCaptureStats().count);
     }
-}
-
-test "software frame validation rejects an overflowing presentation span" {
-    const pixel: u32 = 0;
-    const oversized_pitch = std.math.maxInt(usize) / 2 + 1;
-
-    try std.testing.expect(validateSoftwareFrame(
-        &pixel,
-        1,
-        2,
-        oversized_pitch,
-        libretro.RETRO_PIXEL_FORMAT_XRGB8888,
-    ) == null);
 }
 
 test "RGB565 presentation skips a stride that cannot fit the scaler ABI" {
@@ -4493,8 +4356,7 @@ pub fn videoRefreshCallback(
     height: c_uint,
     pitch: usize,
 ) callconv(.c) void {
-    // This snapshot only controls frame validation and the early skip rules. Hardware
-    // screenshot ownership is rechecked after the MI_GFX lease is acquired.
+    // This snapshot controls validation and early skips. Recheck hardware screenshot ownership after acquiring the MI_GFX lease.
     const screenshot_requested = dev_screenshot.pending();
     const raw_snapshot_pending = osd_state.raw_snapshot_state == .requested;
     const save_state_capture_pending = video_state.save_state_frame.tracking;
@@ -5028,48 +4890,59 @@ test "signal shutdown records video lifecycle and preserves the CRT direct path"
         var video_refresh_calls: usize = 0;
         var mi_gfx_plan_calls: usize = 0;
 
+        /// Clears recorded shutdown events and presentation call counts.
         pub fn reset() void {
             event_count = 0;
             video_refresh_calls = 0;
             mi_gfx_plan_calls = 0;
         }
 
+        /// Appends one observed lifecycle event.
         pub fn record(event: Event) void {
             events[event_count] = event;
             event_count += 1;
         }
 
+        /// Records shutdown stopping or drains the test worker before capture.
         pub fn stopMmaWorker() void {
             record(.stop_worker);
         }
 
+        /// Observes save-state capture at the shutdown boundary.
         pub fn saveSaveStateFrame(_: [:0]const u8) void {
             record(.save_core_frame);
         }
 
+        /// Leaves screenshot removal inert for this lifecycle test.
         pub fn removeScreenshot(_: [:0]const u8) void {}
 
+        /// Records or suppresses CRT rendering for this lifecycle test.
         pub fn renderCrtShutdown() void {
             record(.render_crt_shutdown);
         }
 
+        /// Records or suppresses buffer release for this lifecycle test.
         pub fn releaseMmaBuffers() void {
             record(.release_buffers);
         }
 
+        /// Counts unexpected callback presentation during shutdown.
         pub fn videoRefreshCallback() void {
             video_refresh_calls += 1;
         }
 
+        /// Counts unexpected hardware plan construction during shutdown.
         pub fn tryBuildMiGfxFramePlan() void {
             mi_gfx_plan_calls += 1;
         }
     };
     const Middle = struct {
+        /// Performs the scripted core teardown step.
         pub fn run(_: *@This()) void {
             Spy.record(.core_teardown);
         }
 
+        /// Reports that the scripted core state is already saved.
         pub fn stateSaved(_: *const @This()) bool {
             return true;
         }
@@ -5110,22 +4983,29 @@ test "shutdown screenshot boundary observes drained worker output" {
             return 0;
         }
 
+        /// Records shutdown stopping or drains the test worker before capture.
         pub fn stopMmaWorker() void {
             first_release.store(true, .release);
             blit.stop();
         }
 
+        /// Observes save-state capture at the shutdown boundary.
         pub fn saveSaveStateFrame(_: [:0]const u8) void {
             frame_save_saw_queued_frame = queued_submits == 1;
         }
+        /// Leaves screenshot removal inert for this lifecycle test.
         pub fn removeScreenshot(_: [:0]const u8) void {}
 
+        /// Records or suppresses CRT rendering for this lifecycle test.
         pub fn renderCrtShutdown() void {}
+        /// Records or suppresses buffer release for this lifecycle test.
         pub fn releaseMmaBuffers() void {}
     };
     const Middle = struct {
+        /// Performs the scripted core teardown step.
         pub fn run(_: *@This()) void {}
 
+        /// Reports that the scripted core state is already saved.
         pub fn stateSaved(_: *const @This()) bool {
             return true;
         }
@@ -5247,4 +5127,8 @@ test "CRT shutdown keeps direct presentation outside the normal video path" {
     try std.testing.expect(std.mem.indexOf(u8, render_body, "videoRefreshCallback") == null);
     try std.testing.expect(std.mem.indexOf(u8, render_body, "tryBuildMiGfxFramePlan") == null);
     try std.testing.expect(std.mem.indexOf(u8, render_body, "buildMiGfxFramePlan") == null);
+}
+
+test {
+    _ = frame_ops;
 }
