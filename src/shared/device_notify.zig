@@ -41,29 +41,12 @@ pub fn restore() void {
     g_pending.store(1, .release);
 }
 
-test "notification flag coalesces signals" {
-    rearm();
-    try std.testing.expect(!pending());
-    notifyHandler(linux.SIG.USR1);
-    notifyHandler(linux.SIG.USR1);
-    try std.testing.expect(pending());
-}
+const ModuleTestOwner = @This();
 
-test "consume clears one pending notification" {
-    rearm();
-    notifyHandler(linux.SIG.USR1);
-    try std.testing.expect(consume());
-    try std.testing.expect(!consume());
-}
-
-test "rearm clears a pending notification" {
-    notifyHandler(linux.SIG.USR1);
-    rearm();
-    try std.testing.expect(!pending());
-}
-
-test "restore re-pends a consumed notification" {
-    rearm();
-    restore();
-    try std.testing.expect(pending());
-}
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const linux = ModuleTestOwner.linux;
+    /// Provides the original declaration for regression tests.
+    pub const notifyHandler = ModuleTestOwner.notifyHandler;
+} else struct {};
