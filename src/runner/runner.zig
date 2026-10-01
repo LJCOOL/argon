@@ -237,10 +237,12 @@ const ControlIteration = struct {
 
 /// Binds the lifecycle seam to the existing video shutdown operations.
 const ShutdownVideoOps = struct {
+    /// Drains and stops the video worker before shutdown capture.
     pub fn stopMmaWorker() void {
         video.stopMmaWorker();
     }
 
+    /// Writes the retained core frame or removes a stale preview.
     pub fn saveSaveStateFrame(path: [:0]const u8) void {
         argonrun_log.info("runner: saving per-game core frame");
         if (video.writeSaveStateFrame(path)) return;
@@ -248,15 +250,18 @@ const ShutdownVideoOps = struct {
         argonrun_log.warn("runner: core frame unavailable; removed stale preview");
     }
 
+    /// Removes the screenshot at the supplied path.
     pub fn removeScreenshot(path: [:0]const u8) void {
         _ = linux.unlinkat(linux.AT.FDCWD, path.ptr, 0);
     }
 
+    /// Renders the video shutdown animation.
     pub fn renderCrtShutdown() void {
         argonrun_log.info("runner: rendering CRT power-off animation");
         video.renderCrtShutdown();
     }
 
+    /// Releases hardware video buffers after shutdown presentation.
     pub fn releaseMmaBuffers() void {
         video.releaseMmaBuffers();
     }
@@ -271,6 +276,7 @@ const ShutdownMiddle = struct {
     swap_after_one_frame: *bool,
     save_ok: *bool,
 
+    /// Stops audio, persists state and SRAM, tears down the core, and synchronizes storage.
     pub fn run(self: *@This()) void {
         argonrun_log.info("runner: shutdown: stopping audio");
         audio.stopGame();
@@ -291,6 +297,7 @@ const ShutdownMiddle = struct {
         _ = linux.syscall0(.sync);
     }
 
+    /// Reports whether shutdown state persistence succeeded.
     pub fn stateSaved(self: *const @This()) bool {
         return self.save_ok.*;
     }
@@ -596,10 +603,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         argonrun_log.info("runner: savestate write-only (fresh start)");
     }
 
-    // Keep the most recent raw core frame available. Some cores, including
-    // PCSX ReARMed, legally emit null video callbacks when the previous frame
-    // should be repeated, so a one-shot capture at menu or shutdown time can
-    // otherwise lose the screenshot.
+    // Retain the latest raw core frame because duplicate null callbacks can prevent captures requested during menus or shutdown.
     video.requestSaveStateFrame(allocator);
 
     const frame_target_ns: u64 = if (av_info.timing.fps > 0.0)

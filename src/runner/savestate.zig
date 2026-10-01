@@ -19,6 +19,7 @@ pub const SavedStates = struct {
     ids: []StateId,
     restore_exists: bool,
 
+    /// Frees saved-state entries and their owned storage.
     pub fn deinit(self: *SavedStates) void {
         self.allocator.free(self.ids);
     }

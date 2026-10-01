@@ -2,8 +2,11 @@
 
 const std = @import("std");
 
+/// Identifies serialized core-frame records.
 pub const record_magic = "ARFR";
+/// Identifies the supported serialized record version.
 pub const record_version: u16 = 1;
+/// Defines the serialized record header length in bytes.
 pub const header_size: usize = 24;
 
 /// Identifies the core's native software-frame pixel representation.
@@ -11,6 +14,7 @@ pub const PixelFormat = enum(u8) {
     rgb565 = 1,
     xrgb8888 = 2,
 
+    /// Returns the byte width of one native pixel.
     pub fn bytesPerPixel(self: PixelFormat) usize {
         return switch (self) {
             .rgb565 => 2,
@@ -34,11 +38,13 @@ pub const OwnedFrame = struct {
     format: PixelFormat = .rgb565,
     pixels: []u8 = &.{},
 
+    /// Frees owned pixels with their allocator and resets the frame.
     pub fn deinit(self: *OwnedFrame, allocator: std.mem.Allocator) void {
         allocator.free(self.pixels);
         self.* = .{};
     }
 
+    /// Borrows this frame's packed pixel storage.
     pub fn view(self: *const OwnedFrame) FrameView {
         return .{
             .width = self.width,

@@ -276,8 +276,7 @@ pub const GfxErrorFn = *const fn () callconv(.c) void;
 /// Releases resources owned by a completed or discarded hardware job.
 pub const GfxCompleteFn = *const fn () callconv(.c) void;
 
-/// Receives a worker-owned copy of a hardware job at an event boundary.
-/// The pointer is valid only for the duration of the callback.
+/// Receives a worker-owned job copy; the pointer remains valid only during the callback.
 pub const GfxJobFn = *const fn (job: *anyopaque) callconv(.c) void;
 
 /// Describes one software or hardware frame submission.
@@ -438,9 +437,7 @@ pub const BlitThread = struct {
     }
 
     fn executeJob(self: *BlitThread, initial_job: BlitJob, page: u32) void {
-        // Keep callback state in this worker-owned copy for the complete
-        // synchronous submit/error/fence/complete sequence. Job callbacks must
-        // not retain the pointer beyond their invocation.
+        // Keep callbacks in this worker-owned copy; callbacks must not retain its pointer.
         var job = initial_job;
         job.gfx_callback_page = page;
         const t0 = nowNs();
@@ -718,9 +715,7 @@ pub const BlitThread = struct {
         self.mutex.unlock(self.io);
     }
 
-    /// Waits until a page is neither queued nor being processed by the worker.
-    /// An inactive worker cannot make a queued page in-flight, so release that
-    /// exact pending job rather than waiting forever for a signal.
+    /// Waits until the page leaves queued and active work, releasing pending jobs when the worker is inactive.
     pub fn waitUntilPageAvailable(self: *BlitThread, page: u32) void {
         if (page >= self.jobs.len) return;
         const page_i: i32 = @intCast(page);

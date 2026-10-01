@@ -5,8 +5,10 @@ const display_effect = @import("display_effect");
 const mi_gfx_backend = @import("mi_gfx_backend");
 const device = @import("device");
 
+/// Describes the OSD layer stride, height, and allocation size.
 pub const OsdLayerDimensions = struct { stride_bytes: u32, height: u32, bytes: u32 };
 
+/// Computes ARGB OSD storage dimensions for the configured screen and scale.
 pub fn osdLayerDimensions(screen_width: u32, ui_scale: u8) OsdLayerDimensions {
     const stride_bytes = screen_width * 4;
     const height = @max(@as(u32, 272), @as(u32, ui_scale) * 136);
@@ -34,9 +36,13 @@ const BADGE_LAYER_STRIDE_BYTES: u32 = 320;
 const BADGE_LAYER_MAX_BYTES: u32 = BADGE_LAYER_STRIDE_BYTES * 32;
 const OVERLAY_LAYER_MAX_BYTES: u32 = SCREEN_HEIGHT * SCREEN_STRIDE_BYTES;
 
+/// Identifies a retained composition layer.
 pub const Layer = enum { overlay, osd, badge };
+/// Identifies the source storage used by a plan operation.
 pub const SourceKind = enum { staging, overlay, osd, badge, clear, scanline, lcd };
+/// Identifies a hardware plan pixel format.
 pub const PlanFormat = enum { rgb565, argb8888 };
+/// Describes source bytes, physical address, and row layout.
 pub const PlanSource = struct {
     kind: SourceKind,
     padd: u64,
@@ -46,6 +52,7 @@ pub const PlanSource = struct {
     used_bytes: u32,
 };
 
+/// Describes a primary copy with destination geometry and rotation.
 pub const PrimaryOperation = struct {
     source: PlanSource,
     format: PlanFormat,
@@ -56,6 +63,7 @@ pub const PrimaryOperation = struct {
     rotation: mi_gfx_backend.Rotation,
 };
 
+/// Describes an ARGB blend with destination geometry and rotation.
 pub const BlendOperation = struct {
     source: PlanSource,
     dst_x: u32,
@@ -65,16 +73,19 @@ pub const BlendOperation = struct {
     rotation: mi_gfx_backend.Rotation,
 };
 
+/// Carries one primary copy or ARGB blend operation.
 pub const PlanOperation = union(enum) {
     primary: PrimaryOperation,
     blend: BlendOperation,
 };
 
+/// Stores bounded composition operations and the required clear policy.
 pub const FramePlan = struct {
     clear_required: bool = true,
     op_count: u8 = 0,
     ops: [6]PlanOperation = undefined,
 
+    /// Appends an operation, returning false when the plan is full.
     pub fn append(self: *FramePlan, operation: PlanOperation) bool {
         const capacity: u8 = @intCast(self.ops.len);
         if (self.op_count >= capacity) return false;
@@ -84,6 +95,7 @@ pub const FramePlan = struct {
         return true;
     }
 
+    /// Rejects invalid sources, destinations, rotations, and incomplete clear policies.
     pub fn validate(self: *const FramePlan) bool {
         const capacity: u8 = @intCast(self.ops.len);
         if (self.op_count > capacity) return false;
@@ -113,6 +125,7 @@ pub const FramePlan = struct {
     }
 };
 
+/// Retains the composition plan for a submitted frame.
 pub const FrameLease = struct {
     plan: FramePlan = .{},
 };

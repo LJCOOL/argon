@@ -525,9 +525,7 @@ pub fn submitArgb8888BlendFromAddr(
     );
 }
 
-/// Blends an ARGB8888 source at signed destination coordinates, clipping it to
-/// the fixed framebuffer dimensions. Signed coordinates allow callers to keep
-/// partially offscreen geometry unchanged and let MI_GFX clip the write.
+/// Blends ARGB8888 at signed coordinates, clipping partially offscreen geometry to framebuffer bounds.
 pub fn submitArgb8888BlendAtFromAddr(
     src_padd: u64,
     dst_padd: u64,
