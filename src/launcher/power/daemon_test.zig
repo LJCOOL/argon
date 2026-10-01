@@ -1,0 +1,336 @@
+//! Exercises daemon behavior and regression cases.
+
+const subject = @import("daemon.zig");
+const observeBattery = subject.TestAccess.observeBattery;
+const pollBatteryDue = subject.TestAccess.pollBatteryDue;
+const AxpReading = subject.AxpReading;
+const BatteryMonitor = subject.TestAccess.BatteryMonitor;
+const DaemonState = subject.TestAccess.DaemonState;
+const PowerWorker = subject.PowerWorker;
+const PoweroffSequence = subject.TestAccess.PoweroffSequence;
+const PoweroffWaitError = subject.PoweroffWaitError;
+const WaitResult = subject.TestAccess.WaitResult;
+const advancePoweroffSequence = subject.TestAccess.advancePoweroffSequence;
+const builtin = subject.TestAccess.builtin;
+const classifyLockFailure = subject.TestAccess.classifyLockFailure;
+const classifyPoweroffPoll = subject.TestAccess.classifyPoweroffPoll;
+const classifyPoweroffPollWait = subject.TestAccess.classifyPoweroffPollWait;
+const classifyPoweroffResult = subject.TestAccess.classifyPoweroffResult;
+const classifyShutdownRequestContent = subject.TestAccess.classifyShutdownRequestContent;
+const classifyShutdownWrite = subject.TestAccess.classifyShutdownWrite;
+const classifyTransientCleanup = subject.TestAccess.classifyTransientCleanup;
+const classifyWaitResult = subject.TestAccess.classifyWaitResult;
+const classifyWaitStatus = subject.TestAccess.classifyWaitStatus;
+const classifyWorkerWrite = subject.TestAccess.classifyWorkerWrite;
+const clearTransientWorkerState = subject.TestAccess.clearTransientWorkerState;
+const commandStopStatus = subject.TestAccess.commandStopStatus;
+const completeWorkerPowerOffWithOps = subject.TestAccess.completeWorkerPowerOffWithOps;
+const decodeWorkerEvent = subject.TestAccess.decodeWorkerEvent;
+const device = subject.TestAccess.device;
+const encodeWorkerEvent = subject.TestAccess.encodeWorkerEvent;
+const isAtomicShutdownPublicationPath = subject.TestAccess.isAtomicShutdownPublicationPath;
+const lifecycle = subject.TestAccess.lifecycle;
+const linux = subject.TestAccess.linux;
+const parseAxpReading = subject.TestAccess.parseAxpReading;
+const power = subject.TestAccess.power;
+const publishPendingMute = subject.TestAccess.publishPendingMute;
+const requestPowerOff = subject.requestPowerOff;
+const shutdownRequestContent = subject.TestAccess.shutdownRequestContent;
+const std = @import("std");
+
+fn shouldEscalateWait(result: WaitResult) bool {
+    return result == .failed;
+}
+
+var completion_trace: struct {
+    bytes: [3]u8 = undefined,
+    len: usize = 0,
+} = .{};
+
+fn tracePowerOff() void {
+    completion_trace.bytes[completion_trace.len] = 'P';
+    completion_trace.len += 1;
+}
+
+fn traceReleaseOwner(owner_hold: *power.OwnerHold) void {
+    completion_trace.bytes[completion_trace.len] = 'R';
+    completion_trace.len += 1;
+    owner_hold.active = false;
+}
+
+fn tracePublishComplete(status_fd: i32) void {
+    _ = status_fd;
+    completion_trace.bytes[completion_trace.len] = 'C';
+    completion_trace.len += 1;
+}
+
+test "launcher owner releases after poweroff and before completion" {
+    completion_trace = .{};
+    var hold = power.OwnerHold{ .pid = 123, .active = true };
+
+    completeWorkerPowerOffWithOps(-1, &hold, .{
+        .power_off = tracePowerOff,
+        .release_owner = traceReleaseOwner,
+        .publish_complete = tracePublishComplete,
+    });
+
+    try std.testing.expectEqualStrings("PRC", completion_trace.bytes[0..completion_trace.len]);
+    try std.testing.expect(!hold.active);
+}
+
+test "rendered shutdown completes without an owner hold" {
+    completion_trace = .{};
+    completeWorkerPowerOffWithOps(-1, null, .{
+        .power_off = tracePowerOff,
+        .release_owner = traceReleaseOwner,
+        .publish_complete = tracePublishComplete,
+    });
+
+    try std.testing.expectEqualStrings("PC", completion_trace.bytes[0..completion_trace.len]);
+}
+
+test "worker protocol bytes round trip through lifecycle policy" {
+    const events = [_]lifecycle.WorkerEvent{ .ready, .poweroff_started, .poweroff_complete, .stop };
+    for (events) |event| {
+        try std.testing.expectEqual(event, decodeWorkerEvent(encodeWorkerEvent(event)).?);
+    }
+}
+
+test "unknown worker protocol bytes are rejected" {
+    try std.testing.expectEqual(@as(?lifecycle.WorkerEvent, null), decodeWorkerEvent(0xff));
+}
+
+test "worker wait status classification uses lifecycle policy" {
+    try std.testing.expectEqual(.exited, classifyWaitStatus(0));
+    try std.testing.expectEqual(.exited, classifyWaitStatus(7 << 8));
+    try std.testing.expectEqual(.signaled, classifyWaitStatus(15));
+}
+
+test "duplicate lock failure maps to already-running lifecycle policy" {
+    try std.testing.expectEqual(.already_running, classifyLockFailure(.AGAIN));
+    try std.testing.expectEqual(.already_running, classifyLockFailure(.ACCES));
+}
+
+test "waitpid result distinguishes pending, reaped, and failed" {
+    try std.testing.expectEqual(.pending, classifyWaitResult(0, 42));
+    try std.testing.expectEqual(.reaped, classifyWaitResult(42, 42));
+    try std.testing.expectEqual(.failed, classifyWaitResult(@bitCast(@as(isize, -@as(isize, @intFromEnum(linux.E.CHILD)))), 42));
+}
+
+test "closed worker command writes are recoverable" {
+    const epipe = @as(usize, @bitCast(-@as(isize, @intFromEnum(linux.E.PIPE))));
+    try std.testing.expectEqual(.closed, classifyWorkerWrite(epipe));
+}
+
+test "stop status covers cooperative command and command hangup" {
+    try std.testing.expectEqual(.stop, commandStopStatus(0, null).?);
+    try std.testing.expectEqual(.stop, commandStopStatus(1, .stop).?);
+    try std.testing.expectEqual(@as(?lifecycle.WorkerEvent, null), commandStopStatus(1, .ready));
+}
+
+test "failed poweroff wait requests escalation before cleanup" {
+    try std.testing.expect(shouldEscalateWait(.failed));
+    try std.testing.expect(!shouldEscalateWait(.pending));
+}
+
+test "worker poweroff request uses the unrendered shutdown flag" {
+    try std.testing.expectEqualSlices(u8, "0\n", shutdownRequestContent());
+}
+
+test "poweroff request reports unsupported platforms explicitly" {
+    if (comptime builtin.os.tag != .linux) {
+        try std.testing.expectError(error.UnsupportedPlatform, requestPowerOff());
+    }
+}
+
+test "poweroff request write classifies progress, interruption, and failure" {
+    const interrupted = @as(usize, @bitCast(-@as(isize, @intFromEnum(linux.E.INTR))));
+    const failed = @as(usize, @bitCast(-@as(isize, @intFromEnum(linux.E.PIPE))));
+    try std.testing.expectEqual(.progress, classifyShutdownWrite(@as(usize, @bitCast(@as(isize, 2)))));
+    try std.testing.expectEqual(.retry, classifyShutdownWrite(interrupted));
+    try std.testing.expectEqual(.failed, classifyShutdownWrite(failed));
+    try std.testing.expectEqual(.failed, classifyShutdownWrite(0));
+}
+
+test "poweroff status sequence requires start before completion" {
+    var sequence: PoweroffSequence = .waiting_started;
+    try std.testing.expect(!advancePoweroffSequence(&sequence, .poweroff_complete));
+    try std.testing.expect(advancePoweroffSequence(&sequence, .poweroff_started));
+    try std.testing.expect(!advancePoweroffSequence(&sequence, .poweroff_started));
+    try std.testing.expect(advancePoweroffSequence(&sequence, .poweroff_complete));
+    try std.testing.expectEqual(.complete, sequence);
+}
+
+test "poweroff wait classification requires normal exit and complete status" {
+    try std.testing.expectEqual(.complete, classifyPoweroffResult(.exited, .complete));
+    try std.testing.expectEqual(.incomplete, classifyPoweroffResult(.exited, .waiting_complete));
+    try std.testing.expectEqual(.signaled, classifyPoweroffResult(.signaled, .complete));
+}
+
+test "startup state cleanup is safe for host tests" {
+    if (comptime builtin.os.tag != .linux) try clearTransientWorkerState();
+}
+
+test "shutdown request classification accepts only exact values" {
+    try std.testing.expectEqual(.rendered, classifyShutdownRequestContent(" 1\n"));
+    try std.testing.expectEqual(.unrendered, classifyShutdownRequestContent("0"));
+    try std.testing.expectEqual(.invalid, classifyShutdownRequestContent("0x"));
+    try std.testing.expectEqual(.invalid, classifyShutdownRequestContent(""));
+}
+
+test "startup cleanup permits ENOENT but rejects other unlink errors" {
+    const missing = @as(usize, @bitCast(-@as(isize, @intFromEnum(linux.E.NOENT))));
+    const failed = @as(usize, @bitCast(-@as(isize, @intFromEnum(linux.E.IO))));
+    try std.testing.expectEqual(.cleared, classifyTransientCleanup(0));
+    try std.testing.expectEqual(.absent, classifyTransientCleanup(missing));
+    try std.testing.expectEqual(.failed, classifyTransientCleanup(failed));
+}
+
+test "power worker polling latches the poweroff start state" {
+    try std.testing.expectEqual(.running, classifyPoweroffPoll(.waiting_started));
+    try std.testing.expectEqual(.poweroff_started, classifyPoweroffPoll(.waiting_complete));
+    try std.testing.expectEqual(.poweroff_started, classifyPoweroffPoll(.complete));
+}
+
+test "poll wait failure is returned without owner-side escalation" {
+    try std.testing.expectEqual(error.PoweroffWaitFailed, classifyPoweroffPollWait(.failed).?);
+    try std.testing.expectEqual(@as(?PoweroffWaitError, null), classifyPoweroffPollWait(.pending));
+}
+
+test "shutdown publication requires a separate staging path" {
+    try std.testing.expect(isAtomicShutdownPublicationPath(
+        device.shutdown_requested_tmpfs_path,
+        device.shutdown_requested_staging_tmpfs_path,
+    ));
+    try std.testing.expect(!std.mem.eql(u8, device.shutdown_requested_tmpfs_path, device.shutdown_requested_staging_tmpfs_path));
+    try std.testing.expect(!std.mem.eql(u8, device.shutdown_requested_tmpfs_path, device.shutdown_request_lock_path));
+    try std.testing.expect(!std.mem.eql(u8, device.shutdown_requested_staging_tmpfs_path, device.shutdown_request_lock_path));
+}
+
+test "power worker exposes the nonblocking polling API" {
+    var worker = PowerWorker{ .lock_fd = -1, .command_fd = -1, .status_fd = -1, .pid = -1 };
+    if (false) _ = worker.pollPoweroff();
+}
+
+var mute_publication_trace: [8]u8 = undefined;
+
+var mute_publication_trace_len: usize = 0;
+
+var mute_publication_write_calls: u32 = 0;
+
+var mute_publication_signal_calls: u32 = 0;
+
+var mute_publication_write_ok: bool = true;
+
+var mute_publication_signal_ok: bool = true;
+
+fn traceMutePublicationWrite(_: bool) bool {
+    mute_publication_write_calls += 1;
+    mute_publication_trace[mute_publication_trace_len] = 'W';
+    mute_publication_trace_len += 1;
+    return mute_publication_write_ok;
+}
+
+fn traceMutePublicationSignal(_: linux.pid_t) bool {
+    mute_publication_signal_calls += 1;
+    mute_publication_trace[mute_publication_trace_len] = 'S';
+    mute_publication_trace_len += 1;
+    return mute_publication_signal_ok;
+}
+
+fn resetMutePublicationTrace() void {
+    mute_publication_trace_len = 0;
+    mute_publication_write_calls = 0;
+    mute_publication_signal_calls = 0;
+    mute_publication_write_ok = true;
+    mute_publication_signal_ok = true;
+}
+
+test "mute publication writes before signalling the owner" {
+    resetMutePublicationTrace();
+    var state = DaemonState{ .owner_pid = 123, .pending_mute = true };
+    try std.testing.expect(publishPendingMute(&state, .{ .write = traceMutePublicationWrite, .signal = traceMutePublicationSignal }));
+    try std.testing.expectEqualStrings("WS", mute_publication_trace[0..mute_publication_trace_len]);
+    try std.testing.expectEqual(@as(?bool, null), state.pending_mute);
+}
+
+test "mute publication retains a failed write and suppresses signalling" {
+    resetMutePublicationTrace();
+    mute_publication_write_ok = false;
+    var state = DaemonState{ .owner_pid = 123, .pending_mute = true };
+    try std.testing.expect(!publishPendingMute(&state, .{ .write = traceMutePublicationWrite, .signal = traceMutePublicationSignal }));
+    try std.testing.expectEqual(@as(?bool, true), state.pending_mute);
+    try std.testing.expectEqual(@as(u32, 0), mute_publication_signal_calls);
+}
+
+test "mute publication retries retained state on the next scan" {
+    resetMutePublicationTrace();
+    var state = DaemonState{ .owner_pid = 123, .pending_mute = false };
+    mute_publication_write_ok = false;
+    try std.testing.expect(!publishPendingMute(&state, .{ .write = traceMutePublicationWrite, .signal = traceMutePublicationSignal }));
+    mute_publication_write_ok = true;
+    try std.testing.expect(publishPendingMute(&state, .{ .write = traceMutePublicationWrite, .signal = traceMutePublicationSignal }));
+    try std.testing.expectEqual(@as(u32, 2), mute_publication_write_calls);
+    try std.testing.expectEqual(@as(u32, 1), mute_publication_signal_calls);
+    try std.testing.expectEqual(@as(?bool, null), state.pending_mute);
+}
+
+test "mute publication keeps published state when signalling fails" {
+    resetMutePublicationTrace();
+    mute_publication_signal_ok = false;
+    var state = DaemonState{ .owner_pid = 123, .pending_mute = true };
+    try std.testing.expect(publishPendingMute(&state, .{ .write = traceMutePublicationWrite, .signal = traceMutePublicationSignal }));
+    try std.testing.expectEqual(@as(?bool, null), state.pending_mute);
+    try std.testing.expectEqual(@as(u32, 1), mute_publication_write_calls);
+    try std.testing.expectEqual(@as(u32, 1), mute_publication_signal_calls);
+}
+
+test "isolated low battery reading does not request shutdown" {
+    var monitor = BatteryMonitor{};
+    try std.testing.expect(!observeBattery(&monitor, .{ .pct = 84, .charging = false }));
+    try std.testing.expect(!observeBattery(&monitor, .{ .pct = 0, .charging = false }));
+    try std.testing.expect(!observeBattery(&monitor, .{ .pct = 84, .charging = false }));
+}
+
+test "sustained critical battery requests shutdown" {
+    var monitor = BatteryMonitor{};
+    try std.testing.expect(!observeBattery(&monitor, .{ .pct = 5, .charging = false }));
+    try std.testing.expect(!observeBattery(&monitor, .{ .pct = 4, .charging = false }));
+    try std.testing.expect(observeBattery(&monitor, .{ .pct = 0, .charging = false }));
+}
+
+test "charging and unavailable readings reset low battery confirmation" {
+    const interruptions = [_]?AxpReading{ null, .{ .pct = 0, .charging = true }, .{ .pct = 6, .charging = false } };
+    for (interruptions) |interruption| {
+        var monitor = BatteryMonitor{};
+        try std.testing.expect(!observeBattery(&monitor, .{ .pct = 1, .charging = false }));
+        try std.testing.expect(!observeBattery(&monitor, .{ .pct = 1, .charging = false }));
+        try std.testing.expect(!observeBattery(&monitor, interruption));
+        try std.testing.expect(!observeBattery(&monitor, .{ .pct = 1, .charging = false }));
+        try std.testing.expect(!observeBattery(&monitor, .{ .pct = 1, .charging = false }));
+        try std.testing.expect(observeBattery(&monitor, .{ .pct = 1, .charging = false }));
+    }
+}
+
+test "battery polling waits between attempts" {
+    var monitor = BatteryMonitor{};
+    try std.testing.expect(pollBatteryDue(&monitor, 0));
+    try std.testing.expect(!pollBatteryDue(&monitor, 100_000_000));
+    try std.testing.expect(!pollBatteryDue(&monitor, 1_999_999_999));
+    try std.testing.expect(pollBatteryDue(&monitor, 2_000_000_000));
+}
+
+test "AXP parsing rejects invalid readings" {
+    const invalid = [_][]const u8{
+        "{\"battery\":-1,\"charging\":0}",
+        "{\"battery\":101,\"charging\":0}",
+        "{\"battery\":4,\"charging\":-1}",
+        "{\"battery\":4,\"charging\":4}",
+        "{\"battery\":4,\"charging\":0",
+        "{\"battery\":4.5,\"charging\":0}",
+    };
+    for (invalid) |output| try std.testing.expect(parseAxpReading(output) == null);
+    const reading = parseAxpReading("{\"battery\":84,\"charging\":3}").?;
+    try std.testing.expectEqual(@as(u8, 84), reading.pct);
+    try std.testing.expect(reading.charging);
+}

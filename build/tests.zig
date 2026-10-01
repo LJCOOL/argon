@@ -130,7 +130,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const lifecycle_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/power/lifecycle.zig"),
+            .root_source_file = b.path("src/launcher/power/lifecycle_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
         }),
@@ -790,7 +790,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const daemon_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/power/daemon.zig"),
+            .root_source_file = b.path("src/launcher/power/daemon_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -814,7 +814,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const power_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/power/power.zig"),
+            .root_source_file = b.path("src/launcher/power/power_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -1880,7 +1880,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const charging_layout_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/power/charging_layout.zig"),
+            .root_source_file = b.path("src/launcher/power/charging_layout_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{.{ .name = "ui_layout", .module = host_chrome_layout_mod }},
@@ -1892,7 +1892,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     charging_layout_tests_step.dependOn(&run_charging_layout_tests.step);
     const charging_render_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/power/charging_render.zig"),
+            .root_source_file = b.path("src/launcher/power/charging_render_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .imports = &.{
@@ -1937,6 +1937,12 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const scripted_launch_suite = b.addTest(.{ .root_module = test_module.create(b, host_test_game_launch_mod, b.path("src/launcher/testing/test_game_launch_test.zig")) });
     const run_scripted_launch_suite = b.addRunArtifact(scripted_launch_suite);
     test_step.dependOn(&run_scripted_launch_suite.step);
+
+    const charging_screen_module = test_module.create(b, frame_loop_tests.root_module, b.path("src/launcher/power/charging_screen_test.zig"));
+    charging_screen_module.addImport("ui_layout", host_chrome_layout_mod);
+    const charging_screen_suite = b.addTest(.{ .root_module = charging_screen_module });
+    const run_charging_screen_suite = b.addRunArtifact(charging_screen_suite);
+    test_step.dependOn(&run_charging_screen_suite.step);
 
     return .{ .aggregate = test_step, .device = test_dev_mod, .install_updater = install_host_updater };
 }

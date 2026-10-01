@@ -137,11 +137,6 @@ pub fn run(
     return .normal;
 }
 
-test "charging worker completion becomes a waitable result" {
-    try std.testing.expectEqual(RunResult.poweroff_requested, chargingPoweroffResult(.poweroff_started).?);
-    try std.testing.expect(chargingPoweroffResult(.running) == null);
-}
-
 comptime {
     if (!@hasDecl(@This(), "requestChargingPowerOff")) {
         @compileError("charging screen must route poweroff through the daemon worker");
@@ -154,3 +149,11 @@ comptime {
         else => @compileError("charging screen must propagate poweroff request errors"),
     }
 }
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const chargingPoweroffResult = ModuleTestOwner.chargingPoweroffResult;
+} else struct {};

@@ -1,7 +1,5 @@
 //! Defines launcher exit and worker protocol policy.
 
-const std = @import("std");
-
 /// Classifies how the bootstrap should handle an Argon exit code.
 pub const ExitKind = enum {
     /// Stops supervision without starting another launcher.
@@ -72,37 +70,4 @@ pub fn decodeWorkerEvent(byte: u8) ?WorkerEvent {
 /// Classifies a Linux wait status without interpreting its exit value.
 pub fn classifyWaitStatus(status: u32) WaitKind {
     return if (status & 0x7f == 0) .exited else .signaled;
-}
-
-test "classifies launcher exit codes for supervisor policy" {
-    try std.testing.expectEqual(.intentional, classifyExitCode(0));
-    try std.testing.expectEqual(.already_running, classifyExitCode(75));
-    try std.testing.expectEqual(.restartable, classifyExitCode(1));
-    try std.testing.expectEqual(.restartable, classifyExitCode(127));
-}
-
-test "backoff progression saturates at thirty seconds" {
-    const expected = [_]u32{ 1, 2, 4, 8, 16, 30, 30 };
-    for (expected, 0..) |seconds, index| {
-        try std.testing.expectEqual(seconds, backoffSeconds(@intCast(index)));
-    }
-}
-
-test "stable run resets rapid failure tracking at one minute" {
-    try std.testing.expect(!stableRunResets(59));
-    try std.testing.expect(stableRunResets(60));
-}
-
-test "worker events round trip through protocol bytes" {
-    const events = [_]WorkerEvent{ .ready, .poweroff_started, .poweroff_complete, .stop };
-    for (events) |event| {
-        try std.testing.expectEqual(event, decodeWorkerEvent(encodeWorkerEvent(event)).?);
-    }
-    try std.testing.expectEqual(@as(?WorkerEvent, null), decodeWorkerEvent(0xff));
-}
-
-test "wait status distinguishes exited and signaled workers" {
-    try std.testing.expectEqual(.exited, classifyWaitStatus(0));
-    try std.testing.expectEqual(.exited, classifyWaitStatus(7 << 8));
-    try std.testing.expectEqual(.signaled, classifyWaitStatus(15));
 }
