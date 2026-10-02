@@ -25,6 +25,7 @@ test "parse basic system.toml" {
     try std.testing.expectEqualStrings("gpSP", result.core.?);
     try std.testing.expectEqual(@as(usize, 1), result.extensions.len);
     try std.testing.expectEqualStrings(".gba", result.extensions[0]);
+    try std.testing.expectEqual(@as(usize, 0), result.tags.len);
 }
 
 test "parse ignores unknown fields" {
@@ -54,6 +55,22 @@ test "parse multi-element array" {
     try std.testing.expectEqual(@as(usize, 2), result.extensions.len);
     try std.testing.expectEqualStrings(".gb", result.extensions[0]);
     try std.testing.expectEqualStrings(".gbc", result.extensions[1]);
+}
+
+test "parse system tags" {
+    const result = try parse(std.testing.allocator, "tags = [\"OLD\"]\ntags = [\"GENESIS\", \"MEGA DRIVE\"]\n");
+    defer freeParseResult(std.testing.allocator, result);
+
+    try std.testing.expectEqual(@as(usize, 2), result.tags.len);
+    try std.testing.expectEqualStrings("GENESIS", result.tags[0]);
+    try std.testing.expectEqualStrings("MEGA DRIVE", result.tags[1]);
+}
+
+test "parse empty system tags" {
+    const result = try parse(std.testing.allocator, "tags = []\n");
+    defer freeParseResult(std.testing.allocator, result);
+
+    try std.testing.expectEqual(@as(usize, 0), result.tags.len);
 }
 
 test "parse empty extensions" {

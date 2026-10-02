@@ -9,6 +9,8 @@ pub const CoreOption = platform.CoreOption;
 /// Owns one parsed system package.
 pub const System = struct {
     tag: []u8,
+    /// Stores alternate ROM folder tags.
+    tags: [][]u8 = &.{},
     name: []u8,
     core: []u8,
     extensions: [][]u8,
@@ -94,6 +96,17 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
     const tag = try allocator.dupe(u8, tag_raw);
     errdefer allocator.free(tag);
 
+    const tags = try allocator.alloc([]u8, parsed.tags.len);
+    errdefer allocator.free(tags);
+    var tags_idx: usize = 0;
+    errdefer {
+        for (tags[0..tags_idx]) |alias| allocator.free(alias);
+    }
+    for (parsed.tags) |alias| {
+        tags[tags_idx] = try allocator.dupe(u8, alias);
+        tags_idx += 1;
+    }
+
     const name = if (parsed.name) |n_str| try allocator.dupe(u8, n_str) else try allocator.dupe(u8, tag_raw);
     errdefer allocator.free(name);
 
@@ -158,6 +171,7 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
 
     return System{
         .tag = tag,
+        .tags = tags,
         .name = name,
         .core = core,
         .extensions = extensions,
@@ -173,6 +187,8 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
 
 fn freeSystem(allocator: std.mem.Allocator, system: *System) void {
     allocator.free(system.tag);
+    for (system.tags) |alias| allocator.free(alias);
+    allocator.free(system.tags);
     allocator.free(system.name);
     allocator.free(system.core);
     for (system.extensions) |ext| allocator.free(ext);

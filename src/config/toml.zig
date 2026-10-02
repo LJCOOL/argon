@@ -23,6 +23,8 @@ pub const ParseResult = struct {
     core: ?[]u8,
     /// Stores supported ROM extensions.
     extensions: [][]u8,
+    /// Stores alternate folder tags.
+    tags: [][]u8 = &.{},
     /// Stores the optional aspect-ratio setting.
     aspect_ratio: ?[]u8 = null,
     /// Stores the optional scaling-mode setting.
@@ -51,6 +53,12 @@ pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
     errdefer {
         for (extensions_list.items) |ext| allocator.free(ext);
         extensions_list.deinit(allocator);
+    }
+
+    var tags_list: std.ArrayList([]u8) = .empty;
+    errdefer {
+        for (tags_list.items) |tag| allocator.free(tag);
+        tags_list.deinit(allocator);
     }
 
     var overlays_fit_list: std.ArrayList([]u8) = .empty;
@@ -126,6 +134,10 @@ pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
                 for (extensions_list.items) |ext| allocator.free(ext);
                 extensions_list.items.len = 0;
                 try parseStringArray(allocator, val_raw, &extensions_list);
+            } else if (std.mem.eql(u8, key, "tags")) {
+                for (tags_list.items) |tag| allocator.free(tag);
+                tags_list.items.len = 0;
+                try parseStringArray(allocator, val_raw, &tags_list);
             } else if (std.mem.eql(u8, key, "aspect_ratio")) {
                 if (result.aspect_ratio) |old| allocator.free(old);
                 result.aspect_ratio = try parseString(allocator, val_raw) orelse continue;
@@ -141,6 +153,7 @@ pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
     }
 
     result.extensions = try extensions_list.toOwnedSlice(allocator);
+    result.tags = try tags_list.toOwnedSlice(allocator);
     result.overlays_fit = try overlays_fit_list.toOwnedSlice(allocator);
     result.overlays_integer = try overlays_integer_list.toOwnedSlice(allocator);
     result.core_options = try core_options_list.toOwnedSlice(allocator);
@@ -153,6 +166,8 @@ pub fn freeParseResult(allocator: std.mem.Allocator, result: ParseResult) void {
     if (result.core) |c| allocator.free(c);
     for (result.extensions) |ext| allocator.free(ext);
     allocator.free(result.extensions);
+    for (result.tags) |tag| allocator.free(tag);
+    allocator.free(result.tags);
     if (result.aspect_ratio) |ar| allocator.free(ar);
     if (result.scale_mode) |sm| allocator.free(sm);
     for (result.overlays_fit) |path| allocator.free(path);

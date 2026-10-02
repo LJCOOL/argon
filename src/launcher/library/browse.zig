@@ -470,6 +470,15 @@ fn findSystemByTag(systems: []const argon_mod.System, tag: []const u8) ?*const a
     return null;
 }
 
+fn findSystemByAlias(systems: []const argon_mod.System, tag: []const u8) ?*const argon_mod.System {
+    for (systems) |*system| {
+        for (system.tags) |alias| {
+            if (std.ascii.eqlIgnoreCase(tag, alias)) return system;
+        }
+    }
+    return null;
+}
+
 fn findSystemByName(systems: []const argon_mod.System, name: []const u8) ?*const argon_mod.System {
     for (systems) |*system| {
         if (std.ascii.eqlIgnoreCase(name, system.name)) return system;
@@ -489,9 +498,11 @@ pub fn findConsoleIndexByTag(consoles: []const ConsoleEntry, tag: []const u8) ?u
 pub fn findConsoleFolderSystem(systems: []const argon_mod.System, folder_name: []const u8) ?*const argon_mod.System {
     if (extractLastTag(folder_name)) |tag| {
         if (findSystemByTag(systems, tag)) |system| return system;
+        if (findSystemByAlias(systems, tag)) |system| return system;
         if (findSystemByName(systems, tag)) |system| return system;
     }
     if (findSystemByTag(systems, folder_name)) |system| return system;
+    if (findSystemByAlias(systems, folder_name)) |system| return system;
     return findSystemByName(systems, folder_name);
 }
 

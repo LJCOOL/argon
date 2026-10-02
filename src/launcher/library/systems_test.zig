@@ -17,7 +17,7 @@ test "scanSystems: discovers .system folders only, sorted by tag" {
     try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "GB.system");
     try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
         .sub_path = "GB.system/system.toml",
-        .data = "name = \"Game Boy\"\ncore = \"gambatte\"\nextensions = [\".gb\"]\n",
+        .data = "name = \"Game Boy\"\ntags = [\"GBC\", \"POCKET\"]\ncore = \"gambatte\"\nextensions = [\".gb\"]\n",
     });
     try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "NES.clam");
     try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "not_a_package.txt");
@@ -31,6 +31,8 @@ test "scanSystems: discovers .system folders only, sorted by tag" {
 
     try std.testing.expectEqual(@as(usize, 2), systems.len);
     try std.testing.expectEqualStrings("GB", systems[0].tag);
+    try std.testing.expectEqual(@as(usize, 2), systems[0].tags.len);
+    try std.testing.expectEqualStrings("GBC", systems[0].tags[0]);
     try std.testing.expect(!systems[0].touch_controls);
     try std.testing.expectEqualStrings("SNES", systems[1].tag);
     try std.testing.expect(systems[1].touch_controls);

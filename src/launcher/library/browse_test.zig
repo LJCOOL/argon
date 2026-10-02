@@ -13,6 +13,7 @@ const buildRomList = subject.buildRomList;
 const buildRomListWithFaults = subject.TestAccess.buildRomListWithFaults;
 const detectMode = subject.detectMode;
 const freeRomList = subject.freeRomList;
+const findConsoleFolderSystem = subject.findConsoleFolderSystem;
 const isConsoleFolderEntry = subject.isConsoleFolderEntry;
 const preflightResume = subject.preflightResume;
 const restoreNavigation = subject.restoreNavigation;
@@ -46,6 +47,18 @@ fn browseTestSystem() argon_mod.System {
         .core_options = &.{},
         .requires_bios = false,
     };
+}
+
+test "folder aliases resolve case-insensitively and retain canonical identity" {
+    const alias_tags = [_][]u8{ @constCast("GENESIS"), @constCast("MEGA DRIVE") };
+    var system = browseTestSystem();
+    system.tags = @constCast(&alias_tags);
+    const systems = [_]argon_mod.System{system};
+
+    const tagged = findConsoleFolderSystem(&systems, "Sonic (genesis)") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("GB", tagged.tag);
+    try std.testing.expect(findConsoleFolderSystem(&systems, "GENESIS") != null);
+    try std.testing.expect(findConsoleFolderSystem(&systems, "Sonic (unknown)") == null);
 }
 
 fn browseTestRoot(tmp: *std.testing.TmpDir, buf: []u8) ![]const u8 {
