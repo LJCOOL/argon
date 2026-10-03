@@ -211,7 +211,7 @@ pub const ArtCache = struct {
         if (slot.source) |art_source| art_source.retain();
     }
 
-    /// Decodes the PNG sidecar, falling back to adjacent Imgs artwork, into an empty slot at the cache target size.
+    /// Decodes adjacent Imgs artwork, falling back to the PNG sidecar, into an empty slot at the cache target size.
     pub fn loadArt(self: *ArtCache, slot: *ArtEntry, rom_index: usize, file_path: []const u8) void {
         _ = self.decode_count.fetchAdd(1, .monotonic);
         slot.* = makeEntry(rom_index, file_path);
@@ -225,7 +225,7 @@ pub const ArtCache = struct {
         var h: c_int = 0;
         var ch: c_int = 0;
         var data: [*c]u8 = null;
-        for ([_][]const u8{ "", "Imgs/" }) |subdirectory| {
+        for ([_][]const u8{ "Imgs/", "" }) |subdirectory| {
             const art_path = std.fmt.bufPrintZ(&path_buf, "{s}{s}{s}.png", .{ directory, subdirectory, stem }) catch continue;
             data = c.stbi_load(art_path.ptr, &w, &h, &ch, 4);
             if (data != null) break;

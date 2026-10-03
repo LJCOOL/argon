@@ -21,10 +21,10 @@ test "art worker loads adjacent Imgs covers and reuses resolved entries" {
     const names = [_][]const u8{ "Game.rev.gb", "Corrupt.gb", "Missing.gb", "Dotted.dir/NoExtension" };
     try std.Io.Dir.createDirPath(tmp.dir, testing.io, "Roms/Imgs");
     try std.Io.Dir.createDirPath(tmp.dir, testing.io, "Roms/Dotted.dir/Imgs");
-    for ([_][]const u8{ "Roms/Imgs/Game.rev.png", "Roms/Imgs/Corrupt.png", "Roms/Dotted.dir/Imgs/NoExtension.png" }) |path| {
+    for ([_][]const u8{ "Roms/Imgs/Game.rev.png", "Roms/Corrupt.png", "Roms/Dotted.dir/Imgs/NoExtension.png" }) |path| {
         try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = path, .data = fixture_png });
     }
-    try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = "Roms/Corrupt.png", .data = "invalid image" });
+    try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = "Roms/Imgs/Corrupt.png", .data = "invalid image" });
     const fixture = try makeRoms(&tmp, &names);
     defer testing.allocator.free(fixture.roms);
     defer testing.allocator.free(fixture.paths);
@@ -57,7 +57,7 @@ test "art worker loads adjacent Imgs covers and reuses resolved entries" {
     try testing.expect(cache.getSource(0, relative_path) != null);
 }
 
-test "art sidecar takes priority over a different valid Imgs cover" {
+test "Imgs cover takes priority over a different valid art sidecar" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try std.Io.Dir.createDirPath(tmp.dir, testing.io, "Roms/Imgs");
@@ -85,8 +85,8 @@ test "art sidecar takes priority over a different valid Imgs cover" {
     const preferred = worker.frontWindow().getPixels(0, fixture.paths[0]).?;
     const alternative = worker.frontWindow().getPixels(1, fixture.paths[1]).?;
     const reference = worker.frontWindow().getPixels(2, fixture.paths[2]).?;
-    try testing.expectEqualSlices(u8, reference, preferred);
-    try testing.expect(!std.mem.eql(u8, alternative, preferred));
+    try testing.expectEqualSlices(u8, alternative, preferred);
+    try testing.expect(!std.mem.eql(u8, reference, preferred));
 }
 
 fn writeArtFixture(tmp: *std.testing.TmpDir, names: []const []const u8, missing_art: []const usize) !void {
