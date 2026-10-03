@@ -680,14 +680,14 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     for (0..560) |y| {
         for (0..752) |x| {
             if (!std.meta.eql(logicalPixel(&surface, x, y), accent)) continue;
-            if (x >= 256 and x < 496 and y >= 82 and y < 442) center_pixels += 1;
-            if (x >= 96 and x < 320 and y >= 112 and y < 444) left_pixels += 1;
-            if (x >= 432 and x < 656 and y >= 112 and y < 444) right_pixels += 1;
+            if (x >= 196 and x < 556 and y >= 82 and y < 442) center_pixels += 1;
+            if (x >= 16 and x < 180 and y >= 180 and y < 344) left_pixels += 1;
+            if (x >= 572 and x < 736 and y >= 180 and y < 344) right_pixels += 1;
             const in_uncovered_row_band =
-                (x >= 8 and x < 52) or
-                (x >= 240 and x < 256) or
-                (x >= 496 and x < 512) or
-                (x >= 700 and x < 715);
+                (x >= 8 and x < 16) or
+                (x >= 180 and x < 196) or
+                (x >= 556 and x < 572) or
+                (x >= 736 and x < 744);
             if (in_uncovered_row_band and y >= 110 and y < 180) list_row_pixels += 1;
         }
     }
@@ -780,7 +780,8 @@ test "fast horizontal coverflow preserves intermediate hardware card geometry" {
             try std.testing.expect(subject.buildArtPlan(&ctx, &ctx.screen.rom_browse, &fading));
             try std.testing.expectEqual(normal.len, fading.len);
             for (normal.ops[0..normal.len], fading.ops[0..fading.len]) |stationary, faded| {
-                try std.testing.expectEqual(opacity, faded.opacity);
+                const expected_opacity: u8 = @intFromFloat(@round(@as(f32, @floatFromInt(stationary.opacity)) * @as(f32, @floatFromInt(opacity)) / 255.0));
+                try std.testing.expectEqual(expected_opacity, faded.opacity);
                 try std.testing.expectEqual(stationary.logical_rect, faded.logical_rect);
                 try std.testing.expect(faded.logical_rect.x >= 0 and faded.logical_rect.y >= 0);
                 try std.testing.expect(@as(i64, faded.logical_rect.x) + faded.logical_rect.width <= 752);

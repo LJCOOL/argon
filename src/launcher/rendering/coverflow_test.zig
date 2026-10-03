@@ -20,8 +20,36 @@ const horizontalPlacementForLayout = subject.TestAccess.horizontalPlacementForLa
 const horizontalPlacementForLayoutWithTransition = subject.TestAccess.horizontalPlacementForLayoutWithTransition;
 const renderHorizontalCoverflow = subject.renderHorizontalCoverflow;
 const requiresViewportCrop = subject.TestAccess.requiresViewportCrop;
+const horizontalScrollOpacity = subject.TestAccess.horizontalScrollOpacity;
 const std = @import("std");
 const z2d = subject.TestAccess.z2d;
+
+test "horizontal outer covers fade across the outer slot" {
+    try std.testing.expectEqual(@as(u8, 255), horizontalScrollOpacity(1.0));
+    try std.testing.expectEqual(@as(u8, 255), horizontalScrollOpacity(2.0));
+    try std.testing.expectEqual(@as(u8, 128), horizontalScrollOpacity(2.5));
+    try std.testing.expectEqual(@as(u8, 0), horizontalScrollOpacity(3.0));
+    try std.testing.expectEqual(@as(u8, 128), horizontalScrollOpacity(-2.5));
+}
+
+test "selection transition retains departing and arriving edge covers" {
+    const frame = subject.TestAccess.horizontalFrame(8, 2.25, 3);
+    const layout = TestLayout.init(752, 560, 2);
+    try std.testing.expect(frame.present[0]);
+    try std.testing.expectEqual(@as(usize, 0), frame.cards[0].rom_index);
+    try std.testing.expectEqual(@as(u8, 191), horizontalScrollOpacity(frame.cards[0].relative));
+    try std.testing.expect(frame.present[5]);
+    try std.testing.expectEqual(@as(usize, 5), frame.cards[5].rom_index);
+    try std.testing.expectEqual(@as(u8, 64), horizontalScrollOpacity(frame.cards[5].relative));
+    try std.testing.expectEqual(@as(u8, 0), horizontalScrollOpacity(3.0));
+    try std.testing.expectEqual(@as(u8, 255), horizontalScrollOpacity(2.0));
+    for (frame.cards, frame.present) |card, present| {
+        if (!present) continue;
+        const placement = horizontalPlacementForLayout(layout, card.relative, 0);
+        try std.testing.expect(placement.bounds.min_x >= 0);
+        try std.testing.expect(placement.bounds.max_x <= 752);
+    }
+}
 
 const TestLayout = struct {
     screen_width: u32,
@@ -46,9 +74,11 @@ const TestLayout = struct {
 
 test "Brick coverflow cards fit centered native viewport and preserve Flip bounds" {
     const flip = horizontalPlacementForLayout(TestLayout.init(752, 560, 2), 0, 0);
-    try std.testing.expectEqual(@as(f32, 256), flip.bounds.min_x);
+    try std.testing.expectEqual(@as(f32, 196), flip.bounds.min_x);
     try std.testing.expectEqual(@as(f32, 82), flip.bounds.min_y);
-    try std.testing.expectEqual(@as(f32, 496), flip.bounds.max_x);
+    try std.testing.expectEqual(@as(f32, 556), flip.bounds.max_x);
+    try std.testing.expectEqual(@as(f32, 360), flip.width);
+    try std.testing.expectEqual(@as(f32, 360), flip.height);
     const brick = TestLayout.init(1024, 768, 3);
     for ([_]f32{ -1, 0, 1 }) |relative| {
         const card = horizontalPlacementForLayout(brick, relative, 0);
@@ -58,7 +88,7 @@ test "Brick coverflow cards fit centered native viewport and preserve Flip bound
         try std.testing.expect(card.bounds.max_y <= @as(f32, @floatFromInt(brick.origin_y + brick.px(brick.viewport_height))));
     }
     const selected = horizontalPlacementForLayout(brick, 0, 0);
-    try std.testing.expectEqual(@as(f32, 360), selected.width);
+    try std.testing.expectEqual(@as(f32, 540), selected.width);
     try std.testing.expectEqual(@as(f32, 540), selected.height);
 }
 
@@ -123,9 +153,9 @@ test "Brick software card pixels match hardware plan rectangle" {
     for (surface.image_surface_argb.buf) |pixel| {
         if (pixel.a != 0) count += 1;
     }
-    try std.testing.expectEqual(@as(i32, 331), planned.x);
+    try std.testing.expectEqual(@as(i32, 241), planned.x);
     try std.testing.expectEqual(@as(i32, 123), planned.y);
-    try std.testing.expectEqual(@as(u32, 360), planned.width);
+    try std.testing.expectEqual(@as(u32, 540), planned.width);
     try std.testing.expectEqual(@as(u32, 540), planned.height);
     try std.testing.expectEqual(@as(usize, planned.width * planned.height), count);
 
@@ -170,9 +200,9 @@ fn logicalCardPixel(
 
 test "horizontal center placement is centered and full size" {
     const placement = horizontalPlacement(0.0, 0.0);
-    try std.testing.expectEqual(@as(f32, 256.0), placement.quad[0].x);
+    try std.testing.expectEqual(@as(f32, 196.0), placement.quad[0].x);
     try std.testing.expectEqual(@as(f32, 82.0), placement.quad[0].y);
-    try std.testing.expectEqual(@as(f32, 240.0), placement.width);
+    try std.testing.expectEqual(@as(f32, 360.0), placement.width);
     try std.testing.expectEqual(@as(f32, 360.0), placement.height);
 }
 
@@ -200,17 +230,18 @@ test "horizontal side placement stays axis-aligned while scaled" {
     try std.testing.expectApproxEqAbs(placement.quad[2].y, placement.quad[3].y, 0.01);
 }
 
-test "horizontal placements leave a gap between adjacent cards" {
-    const center = horizontalPlacement(0.0, 0.0);
-    const near_right = horizontalPlacement(1.0, 0.0);
-    const outer_right = horizontalPlacement(2.0, 0.0);
+test "horizontal placements keep stepped cards inside the viewport" {
+    const layout = TestLayout.init(752, 560, 2);
+    const center = horizontalPlacementForLayout(layout, 0.0, 0.0);
+    const near_right = horizontalPlacementForLayout(layout, 1.0, 0.0);
+    const outer_right = horizontalPlacementForLayout(layout, 2.0, 0.0);
     try std.testing.expectApproxEqAbs(16.0, near_right.quad[0].x - center.quad[1].x, 0.01);
-    try std.testing.expectApproxEqAbs(16.0, outer_right.quad[0].x - near_right.quad[1].x, 0.01);
+    try std.testing.expect(outer_right.quad[0].x > near_right.quad[0].x);
 
-    const near_left = horizontalPlacement(-1.0, 0.0);
-    const outer_left = horizontalPlacement(-2.0, 0.0);
+    const near_left = horizontalPlacementForLayout(layout, -1.0, 0.0);
+    const outer_left = horizontalPlacementForLayout(layout, -2.0, 0.0);
     try std.testing.expectApproxEqAbs(16.0, center.quad[0].x - near_left.quad[1].x, 0.01);
-    try std.testing.expectApproxEqAbs(16.0, near_left.quad[0].x - outer_left.quad[1].x, 0.01);
+    try std.testing.expect(outer_left.quad[0].x < near_left.quad[0].x);
 }
 
 test "horizontal outer placements retain side-card scale" {
@@ -225,7 +256,7 @@ test "horizontal outer placements retain side-card scale" {
     try std.testing.expectApproxEqAbs(near_left.height, outer_left.height, 0.01);
 }
 
-test "horizontal coverflow draws the second flanking card" {
+test "horizontal coverflow fades the outer flanking cards" {
     const Rom = struct {
         display_name: []const u8,
         file_path: []const u8,
@@ -283,16 +314,15 @@ test "horizontal coverflow draws the second flanking card" {
         255,
     );
 
-    const background = z2d.pixel.ARGB{ .b = 0x10, .g = 0x10, .r = 0x10, .a = 0xff };
     const samples = [_]struct { x: i32, expected: z2d.pixel.ARGB }{
-        .{ .x = 20, .expected = colors[0] },
-        .{ .x = 45, .expected = colors[0] },
+        .{ .x = 20, .expected = colors[1] },
+        .{ .x = 45, .expected = colors[1] },
         .{ .x = 100, .expected = colors[1] },
-        .{ .x = 248, .expected = background },
+        .{ .x = 248, .expected = colors[2] },
         .{ .x = 300, .expected = colors[2] },
-        .{ .x = 504, .expected = background },
+        .{ .x = 504, .expected = colors[2] },
         .{ .x = 600, .expected = colors[3] },
-        .{ .x = 707, .expected = colors[4] },
+        .{ .x = 707, .expected = colors[3] },
         .{ .x = 740, .expected = colors[4] },
     };
     for (samples) |sample| {
@@ -311,12 +341,14 @@ test "horizontal coverflow draws the second flanking card" {
 }
 
 test "horizontal draw order puts distant cards behind near cards" {
-    const order = horizontalDrawOrder(.{ -2.0, -1.0, 0.0, 1.0, 2.0 });
+    const order = horizontalDrawOrder(.{ -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0 });
     try std.testing.expectEqual(@as(usize, 0), order[0]);
-    try std.testing.expectEqual(@as(usize, 4), order[1]);
+    try std.testing.expectEqual(@as(usize, 6), order[1]);
     try std.testing.expectEqual(@as(usize, 1), order[2]);
-    try std.testing.expectEqual(@as(usize, 3), order[3]);
+    try std.testing.expectEqual(@as(usize, 5), order[3]);
     try std.testing.expectEqual(@as(usize, 2), order[4]);
+    try std.testing.expectEqual(@as(usize, 4), order[5]);
+    try std.testing.expectEqual(@as(usize, 3), order[6]);
 }
 
 test "scaled card samples source pixels through logical coordinates" {
@@ -369,10 +401,10 @@ test "scaled card reverses software-rotated source for hardware targets" {
     defer atlas.setPixelTarget(previous_target);
     atlas.setPixelTarget(.hardware);
     drawScaledCard(&surface, source[0 .. source.len - 1], horizontalPlacement(0.0, 0.0));
-    try std.testing.expectEqual(@as(u8, 0), destination[82 * SCREEN_W + 256].b);
+    try std.testing.expectEqual(@as(u8, 0), destination[82 * SCREEN_W + 196].b);
 
     drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
-    const pixel = destination[82 * SCREEN_W + 256];
+    const pixel = destination[82 * SCREEN_W + 196];
     try std.testing.expectEqual(@as(u8, 0xff), pixel.b);
 }
 

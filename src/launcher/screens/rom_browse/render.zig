@@ -145,7 +145,7 @@ pub fn buildArtPlan(ctx: *Ctx, payload: *RomBrowseState, plan: *art_frame_plan.P
         .list => false,
     };
     if (built) for (plan.ops[0..plan.len]) |*op| {
-        op.opacity = f.transition.coverflow_opacity;
+        op.opacity = @intFromFloat(@round(@as(f32, @floatFromInt(op.opacity)) * @as(f32, @floatFromInt(f.transition.coverflow_opacity)) / 255.0));
     };
     return built;
 }

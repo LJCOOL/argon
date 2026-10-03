@@ -9,7 +9,7 @@ const atlas = @import("atlas");
 const SCREEN_W: u32 = 752;
 const SCREEN_H: u32 = 560;
 
-const H_SEL_X: f32 = 256.0;
+const H_SEL_X: f32 = 196.0;
 const H_SEL_Y: f32 = 82.0;
 const H_SIDE_SCALE: f32 = 0.78;
 const H_GAP: f32 = 16.0;
@@ -44,9 +44,9 @@ const HorizontalCard = struct {
 };
 
 const HorizontalFrame = struct {
-    cards: [5]HorizontalCard,
-    present: [5]bool,
-    order: [5]usize,
+    cards: [7]HorizontalCard,
+    present: [7]bool,
+    order: [7]usize,
 };
 
 fn lerp(a: f32, b: f32, amount: f32) f32 {
@@ -137,7 +137,7 @@ fn horizontalPlacementFor(
 }
 
 fn horizontalPlacement(relative: f32, offset_x: f32) HorizontalPlacement {
-    return horizontalPlacementFor(
+    var placement = horizontalPlacementFor(
         relative,
         offset_x,
         art_mod.CARD_SEL_W,
@@ -149,6 +149,16 @@ fn horizontalPlacement(relative: f32, offset_x: f32) HorizontalPlacement {
         SCREEN_W,
         null,
     );
+    const shift = if (placement.bounds.min_x < 0)
+        -placement.bounds.min_x
+    else if (placement.bounds.max_x > @as(f32, @floatFromInt(SCREEN_W)))
+        @as(f32, @floatFromInt(SCREEN_W)) - placement.bounds.max_x
+    else
+        0.0;
+    for (&placement.quad) |*point| point.x += shift;
+    placement.bounds.min_x += shift;
+    placement.bounds.max_x += shift;
+    return placement;
 }
 
 fn horizontalPlacementForLayout(layout: anytype, relative: f32, offset_x: f32) HorizontalPlacement {
@@ -157,10 +167,10 @@ fn horizontalPlacementForLayout(layout: anytype, relative: f32, offset_x: f32) H
     const viewport_width = @as(f32, @floatFromInt(layout.px(layout.viewport_width)));
     const selected_width = @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) * factor;
     const selected_x = @floor(viewport_left + (viewport_width - selected_width) / 2.0);
-    const side_width = selected_width * H_SIDE_SCALE;
     const gap = H_GAP * factor;
-    const right_inner = selected_x + selected_width + gap;
-    const stack_step = @max(0.0, viewport_left + viewport_width - side_width - right_inner);
+    const stack_step = gap;
+    const side_width_limit = @max(0.0, (viewport_width - selected_width) / 2.0 - gap - stack_step);
+    const side_scale = @min(H_SIDE_SCALE, side_width_limit / selected_width);
     var placement = horizontalPlacementFor(
         relative,
         0,
@@ -168,7 +178,7 @@ fn horizontalPlacementForLayout(layout: anytype, relative: f32, offset_x: f32) H
         @intFromFloat(@as(f32, @floatFromInt(art_mod.CARD_SEL_H)) * factor),
         selected_x,
         @as(f32, @floatFromInt(layout.origin_y)) + H_SEL_Y * factor,
-        H_SIDE_SCALE,
+        side_scale,
         gap,
         2.0 * viewport_left + viewport_width,
         stack_step,
@@ -185,8 +195,8 @@ fn horizontalPlacementForLayout(layout: anytype, relative: f32, offset_x: f32) H
     return placement;
 }
 
-fn horizontalDrawOrder(relative: [5]f32) [5]usize {
-    var order = [_]usize{ 0, 1, 2, 3, 4 };
+fn horizontalDrawOrder(relative: [7]f32) [7]usize {
+    var order = [_]usize{ 0, 1, 2, 3, 4, 5, 6 };
     var i: usize = 1;
     while (i < order.len) : (i += 1) {
         const candidate = order[i];
@@ -201,38 +211,41 @@ fn horizontalDrawOrder(relative: [5]f32) [5]usize {
 
 fn horizontalFrame(roms_len: usize, current_pos: f32, selected: usize) HorizontalFrame {
     var frame = HorizontalFrame{
-        .cards = std.mem.zeroes([5]HorizontalCard),
-        .present = .{ false, false, false, false, false },
-        .order = .{ 0, 1, 2, 3, 4 },
+        .cards = std.mem.zeroes([7]HorizontalCard),
+        .present = .{ false, false, false, false, false, false, false },
+        .order = .{ 0, 1, 2, 3, 4, 5, 6 },
     };
     if (roms_len == 0) return frame;
 
     const sel = @min(selected, roms_len - 1);
-    if (sel >= 2) {
-        frame.cards[0] = .{ .rom_index = sel - 2, .relative = @as(f32, @floatFromInt(sel - 2)) - current_pos };
-        frame.present[0] = true;
-    }
-    if (sel > 0) {
-        frame.cards[1] = .{ .rom_index = sel - 1, .relative = @as(f32, @floatFromInt(sel - 1)) - current_pos };
-        frame.present[1] = true;
-    }
-    frame.cards[2] = .{ .rom_index = sel, .relative = @as(f32, @floatFromInt(sel)) - current_pos };
-    frame.present[2] = true;
-    if (sel + 1 < roms_len) {
-        frame.cards[3] = .{ .rom_index = sel + 1, .relative = @as(f32, @floatFromInt(sel + 1)) - current_pos };
-        frame.present[3] = true;
-    }
-    if (roms_len - sel > 2) {
-        frame.cards[4] = .{ .rom_index = sel + 2, .relative = @as(f32, @floatFromInt(sel + 2)) - current_pos };
-        frame.present[4] = true;
+    for (0..frame.cards.len) |slot| {
+        const delta: i32 = @as(i32, @intCast(slot)) - 3;
+        const distance: usize = @intCast(@abs(delta));
+        const rom_index = if (delta < 0) blk: {
+            if (sel < distance) continue;
+            break :blk sel - distance;
+        } else blk: {
+            if (distance >= roms_len - sel) continue;
+            break :blk sel + distance;
+        };
+        frame.cards[slot] = .{
+            .rom_index = rom_index,
+            .relative = @as(f32, @floatFromInt(rom_index)) - current_pos,
+        };
+        frame.present[slot] = true;
     }
 
-    var relative: [5]f32 = .{ 0.0, 0.0, 0.0, 0.0, 0.0 };
+    var relative: [7]f32 = .{ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
     for (frame.cards, 0..) |card, index| {
         if (frame.present[index]) relative[index] = card.relative;
     }
     frame.order = horizontalDrawOrder(relative);
     return frame;
+}
+
+fn horizontalScrollOpacity(relative: f32) u8 {
+    const fade = std.math.clamp(3.0 - @abs(relative), 0.0, 1.0);
+    return @intFromFloat(@round(fade * 255.0));
 }
 
 fn horizontalPlacementWithTransition(relative: f32, transition_x: f32, transition_y: f32) HorizontalPlacement {
@@ -461,7 +474,9 @@ pub fn renderHorizontalCoverflow(
         const placement = horizontalPlacementForLayoutWithTransition(layout, card.relative, horizontal_offset, vertical_offset);
         const cache = art_cache orelse continue;
         const source = cache.getSource(card.rom_index, roms[card.rom_index].file_path) orelse continue;
-        drawScaledImageNative(sfc, source.pixels, source.width, source.height, placement, layout.screen_width, layout.screen_height, layout.origin_x, layout.origin_y, layout.origin_x + layout.px(layout.viewport_width), layout.origin_y + layout.px(layout.viewport_height), opacity);
+        const card_opacity = horizontalScrollOpacity(card.relative);
+        const combined_opacity: u8 = @intFromFloat(@round(@as(f32, @floatFromInt(opacity)) * @as(f32, @floatFromInt(card_opacity)) / 255.0));
+        drawScaledImageNative(sfc, source.pixels, source.width, source.height, placement, layout.screen_width, layout.screen_height, layout.origin_x, layout.origin_y, layout.origin_x + layout.px(layout.viewport_width), layout.origin_y + layout.px(layout.viewport_height), combined_opacity);
     }
 }
 
@@ -493,6 +508,7 @@ pub fn buildHorizontalCardPlan(
             .logical_rect = horizontalLogicalRect(placement),
             .source_orientation = .software_rotated,
         })) return false;
+        plan.ops[@as(usize, plan.len) - 1].opacity = horizontalScrollOpacity(card.relative);
     }
     return plan.valid;
 }
@@ -525,6 +541,10 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const drawScaledImageForLayout = ModuleTestOwner.drawScaledImageForLayout;
     /// Provides the original declaration for regression tests.
     pub const horizontalDrawOrder = ModuleTestOwner.horizontalDrawOrder;
+    /// Exposes the seven-card transition window to regression tests.
+    pub const horizontalFrame = ModuleTestOwner.horizontalFrame;
+    /// Reports cover opacity through the outer scrolling slot.
+    pub const horizontalScrollOpacity = ModuleTestOwner.horizontalScrollOpacity;
     /// Provides the original declaration for regression tests.
     pub const horizontalLogicalRect = ModuleTestOwner.horizontalLogicalRect;
     /// Provides the original declaration for regression tests.

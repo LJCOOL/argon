@@ -11,12 +11,12 @@ const c = @cImport({
 });
 
 /// Sets selected artwork width in pixels.
-pub const CARD_SEL_W: u32 = 240;
+pub const CARD_SEL_W: u32 = 360;
 
 /// Sets selected artwork height in pixels.
 pub const CARD_SEL_H: u32 = 360;
 /// Sets unscaled artwork width in pixels.
-pub const BASE_CARD_W: u32 = 120;
+pub const BASE_CARD_W: u32 = 180;
 /// Sets unscaled artwork height in pixels.
 pub const BASE_CARD_H: u32 = 180;
 

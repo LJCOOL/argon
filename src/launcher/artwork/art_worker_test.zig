@@ -162,12 +162,12 @@ fn initWorker(worker: *ArtWorker) void {
 test "art targets and byte budgets follow largest offered UI scale" {
     const flip = art_mod.targetForScale(2);
     const brick = art_mod.targetForScale(3);
-    try testing.expectEqual(@as(u32, 240), flip.width);
+    try testing.expectEqual(@as(u32, 360), flip.width);
     try testing.expectEqual(@as(u32, 360), flip.height);
-    try testing.expectEqual(@as(u32, 360), brick.width);
+    try testing.expectEqual(@as(u32, 540), brick.width);
     try testing.expectEqual(@as(u32, 540), brick.height);
-    try testing.expectEqual(@as(usize, 345_600), flip.bytes_per_source);
-    try testing.expectEqual(@as(usize, 777_600), brick.bytes_per_source);
+    try testing.expectEqual(@as(usize, 518_400), flip.bytes_per_source);
+    try testing.expectEqual(@as(usize, 1_166_400), brick.bytes_per_source);
     try testing.expectEqual(flip.bytes_per_source * art_mod.CACHE_SIZE, flip.window_budget);
     try testing.expectEqual(brick.bytes_per_source * art_mod.CACHE_SIZE, brick.window_budget);
 }
@@ -493,10 +493,12 @@ test "art worker: bilinear 180-degree rotation carries quadrant colors (relocate
     const green = [4]u8{ 0, 255, 0, 255 };
     const red = [4]u8{ 0, 0, 255, 255 };
 
-    try testing.expectEqualSlices(u8, &white, pix[0..4]);
-    try testing.expectEqualSlices(u8, &blue, pix[(0 * art_mod.CARD_SEL_W + (art_mod.CARD_SEL_W - 1)) * 4 ..][0..4]);
-    try testing.expectEqualSlices(u8, &green, pix[((art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W + 0) * 4 ..][0..4]);
-    try testing.expectEqualSlices(u8, &red, pix[((art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W + (art_mod.CARD_SEL_W - 1)) * 4 ..][0..4]);
+    const fitted_left = 60;
+    const fitted_right = art_mod.CARD_SEL_W - fitted_left - 1;
+    try testing.expectEqualSlices(u8, &white, pix[fitted_left * 4 ..][0..4]);
+    try testing.expectEqualSlices(u8, &blue, pix[fitted_right * 4 ..][0..4]);
+    try testing.expectEqualSlices(u8, &green, pix[((art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W + fitted_left) * 4 ..][0..4]);
+    try testing.expectEqualSlices(u8, &red, pix[((art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W + fitted_right) * 4 ..][0..4]);
 }
 
 test "art worker: jump slide decodes exactly the new window" {
