@@ -23,6 +23,31 @@ fn moveSelection(ctx: *Ctx, payload: *RomBrowseState, previous_scroll: usize) vo
 /// Maps ROM-browser input to navigation or launch intents; invalid events return null.
 pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) ?Intent {
     switch (event.code) {
+        device.config.KEY_L, device.config.KEY_R => {
+            if (event.value != input_mod.EV_KEY_DOWN or payload.roms.len == 0) return null;
+            const step = if (ctx.view_mode == .horizontal_coverflow) 10 else @max(ctx.max_visible, 1);
+            const previous_scroll = payload.scroll;
+            const previous_selected = payload.selected;
+            const last = payload.roms.len - 1;
+            const selected = @min(previous_selected, last);
+            payload.selected = if (event.code == device.config.KEY_L)
+                selected -| step
+            else
+                selected + @min(step, last - selected);
+            if (payload.selected == previous_selected) return null;
+
+            if (ctx.view_mode == .list) {
+                const row = previous_selected -| previous_scroll;
+                const max_scroll = payload.roms.len -| @max(ctx.max_visible, 1);
+                payload.scroll = @min(payload.selected -| row, max_scroll);
+            } else if (payload.selected < payload.scroll) {
+                payload.scroll = payload.selected;
+            } else if (payload.selected - payload.scroll >= @max(ctx.max_visible, 1)) {
+                payload.scroll = payload.selected - @max(ctx.max_visible, 1) + 1;
+            }
+            ctx.noteMarquee();
+            moveSelection(ctx, payload, previous_scroll);
+        },
         device.config.KEY_UP => {
             if (ctx.view_mode != .horizontal_coverflow) {
                 if (payload.selected > 0) {

@@ -474,3 +474,44 @@ test "rapid navigation preserves fast mode while normal transitions reset it" {
     try std.testing.expect(!runtime.fast.active);
     try std.testing.expect(runtime.ramp.held == null);
 }
+
+test "holding shoulder buttons never schedules launcher navigation repeats" {
+    var system = testLauncherSystem();
+    const entry = testLauncherRoms(&system)[0];
+    var roms = [_]browse.RomEntry{entry} ** 32;
+    for ([_]@TypeOf(@as(input_dispatch.Ctx, undefined).view_mode){ .list, .horizontal_coverflow }) |mode| {
+        for ([_]u16{ device.config.KEY_L, device.config.KEY_R }) |code| {
+            var ctx = testLauncherContext(.{ .rom_browse = .{
+                .consoles = &.{},
+                .console_selected = 0,
+                .console_scroll = 0,
+                .roms = &roms,
+                .selected = 15,
+                .scroll = 13,
+                .is_recents = false,
+            } });
+            defer ctx.deinit();
+            ctx.view_mode = mode;
+            var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
+            var runtime = testInputRuntime(&ctx, &launch);
+            const ops = runtime.drainOps();
+            const event = input_mod.InputEvent{
+                .time_sec = 0,
+                .time_usec = 0,
+                .type = input_mod.EV_KEY,
+                .code = code,
+                .value = input_mod.EV_KEY_DOWN,
+            };
+            ops.on_key_event(ops.context, event);
+            ops.on_dispatch(ops.context, event);
+            const step: usize = if (mode == .list) 5 else 10;
+            const expected = if (code == device.config.KEY_L) 15 - step else 15 + step;
+            try std.testing.expectEqual(expected, ctx.screen.rom_browse.selected);
+            try std.testing.expect(!runtime.repeatActive());
+            try std.testing.expect(runtime.repeatDeadlineNs() == null);
+            try std.testing.expectEqual(@as(u64, 0), runtime.dispatchDueRepeats(screen_mod.getMonotonicNs() + 10_000_000_000));
+            try std.testing.expectEqual(expected, ctx.screen.rom_browse.selected);
+            try std.testing.expect(!runtime.fast.active);
+        }
+    }
+}

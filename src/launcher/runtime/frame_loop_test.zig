@@ -253,3 +253,62 @@ test "list and coverflow animations remain continuous across repeats and reversa
         try std.testing.expectEqual(@as(f32, 0), ctx.current_pos);
     }
 }
+
+test "shoulder navigation renders intermediate animation frames and settles at its target" {
+    const device = @import("device");
+    const input = @import("input");
+    const RomEntry = @typeInfo(@FieldType(@FieldType(@import("screen").Screen, "rom_browse"), "roms")).pointer.child;
+    var roms: [32]RomEntry = undefined;
+    for ([_]@TypeOf(@as(input_dispatch.Ctx, undefined).view_mode){ .list, .horizontal_coverflow }) |mode| {
+        var ctx = input_dispatch.Ctx.init(.{
+            .allocator = std.testing.allocator,
+            .io = std.testing.io,
+            .in_fd_int = 0,
+            .systems = &.{},
+            .max_visible = 5,
+            .theme = .{},
+            .current_theme_name = null,
+            .saved_theme = .{},
+            .view_mode = mode,
+            .osd_last_read = 0,
+            .brt_osd_last_read = 0,
+            .screen = .{ .rom_browse = .{
+                .consoles = &.{},
+                .console_selected = 0,
+                .console_scroll = 0,
+                .roms = &roms,
+                .selected = 12,
+                .scroll = 10,
+                .is_recents = false,
+            } },
+        });
+        defer ctx.deinit();
+        ctx.settleTo(12);
+        var loop: FrameLoop = undefined;
+        for ([_]u16{ device.config.KEY_R, device.config.KEY_L }) |code| {
+            const start = ctx.current_pos;
+            const start_scroll = ctx.current_scroll;
+            _ = input_dispatch.dispatch(&ctx, input.InputEvent{
+                .time_sec = 0,
+                .time_usec = 0,
+                .type = input.EV_KEY,
+                .code = code,
+                .value = input.EV_KEY_DOWN,
+            });
+            const target = ctx.target_pos;
+            try std.testing.expect(ctx.animating);
+            try std.testing.expectEqual(start, ctx.current_pos);
+            try std.testing.expectEqual(start_scroll, ctx.current_scroll);
+            subject.TestAccess.advanceAnimation(&loop, &ctx);
+            try std.testing.expect(ctx.current_pos > @min(start, target));
+            try std.testing.expect(ctx.current_pos < @max(start, target));
+            var frames: usize = 1;
+            while (ctx.animating and frames < 1000) : (frames += 1) {
+                subject.TestAccess.advanceAnimation(&loop, &ctx);
+            }
+            try std.testing.expect(!ctx.animating);
+            try std.testing.expectEqual(target, ctx.current_pos);
+            try std.testing.expectEqual(ctx.targetScroll(), ctx.current_scroll);
+        }
+    }
+}

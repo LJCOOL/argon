@@ -522,3 +522,85 @@ test "rom_browse: KEY_B restores console_list" {
 
     defer browse.freeConsoleList(allocator, consoles);
 }
+
+test "shoulder steps preserve list rows and animate coverflow in both directions" {
+    const systems = [_]argon_mod.System{testSystem()};
+    const names = [_][]const u8{"Game.gb"} ** 32;
+    const roms = try makeRoms(testing.allocator, &systems[0], &names);
+    defer browse.freeRomList(testing.allocator, roms);
+    for ([_]@TypeOf(@as(Ctx, undefined).view_mode){ .list, .horizontal_coverflow }) |mode| {
+        var ctx = testCtx(&systems);
+        defer ctx.deinit();
+        ctx.view_mode = mode;
+        ctx.max_visible = 7;
+        ctx.screen = .{ .rom_browse = .{
+            .consoles = &.{},
+            .console_selected = 0,
+            .console_scroll = 0,
+            .roms = roms,
+            .selected = 9,
+            .scroll = 6,
+            .is_recents = true,
+        } };
+        ctx.settleTo(9);
+        const step: usize = if (mode == .list) 7 else 10;
+        _ = dispatch(&ctx, keyEvent(device.config.KEY_R));
+        try testing.expectEqual(9 + step, ctx.screen.rom_browse.selected);
+        if (mode == .list) try testing.expectEqual(@as(usize, 13), ctx.screen.rom_browse.scroll);
+        try testing.expect(ctx.animating);
+        try testing.expectEqual(@as(f32, 9), ctx.current_pos);
+        try testing.expectEqual(@as(f32, 6), ctx.current_scroll);
+        try testing.expectEqual(@as(f32, @floatFromInt(9 + step)), ctx.target_pos);
+
+        ctx.current_pos = 11.5;
+        ctx.current_scroll = 8.5;
+        _ = dispatch(&ctx, keyEvent(device.config.KEY_L));
+        try testing.expectEqual(@as(usize, 9), ctx.screen.rom_browse.selected);
+        try testing.expectEqual(@as(f32, 11.5), ctx.current_pos);
+        try testing.expectEqual(@as(f32, 8.5), ctx.current_scroll);
+        try testing.expectEqual(ctx.current_pos, ctx.anim_start_pos);
+        try testing.expectEqual(ctx.current_scroll, ctx.anim_start_scroll);
+        try testing.expectEqual(@as(f32, 9), ctx.target_pos);
+    }
+}
+
+test "shoulder steps clamp boundaries and ignore repeats and releases" {
+    const systems = [_]argon_mod.System{testSystem()};
+    const names = [_][]const u8{"Game.gb"} ** 13;
+    const roms = try makeRoms(testing.allocator, &systems[0], &names);
+    defer browse.freeRomList(testing.allocator, roms);
+    for ([_]@TypeOf(@as(Ctx, undefined).view_mode){ .list, .horizontal_coverflow }) |mode| {
+        for ([_]usize{ 0, 1, 13 }) |count| {
+            var ctx = testCtx(&systems);
+            defer ctx.deinit();
+            ctx.view_mode = mode;
+            ctx.screen = .{ .rom_browse = .{
+                .consoles = &.{},
+                .console_selected = 0,
+                .console_scroll = 0,
+                .roms = roms[0..count],
+                .selected = 0,
+                .scroll = 0,
+                .is_recents = false,
+            } };
+            _ = dispatch(&ctx, keyEvent(device.config.KEY_L));
+            try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
+            try testing.expect(!ctx.animating);
+            for (0..4) |_| _ = dispatch(&ctx, keyEvent(device.config.KEY_R));
+            const last = count -| 1;
+            try testing.expectEqual(last, ctx.screen.rom_browse.selected);
+            if (mode == .list) try testing.expectEqual(count -| ctx.max_visible, ctx.screen.rom_browse.scroll);
+            for ([_]u16{ device.config.KEY_L, device.config.KEY_R }) |code| {
+                for ([_]i32{ 0, 2 }) |value| {
+                    var event = keyEvent(code);
+                    event.value = value;
+                    _ = dispatch(&ctx, event);
+                    try testing.expectEqual(last, ctx.screen.rom_browse.selected);
+                }
+            }
+            for (0..4) |_| _ = dispatch(&ctx, keyEvent(device.config.KEY_L));
+            try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.selected);
+            try testing.expectEqual(@as(usize, 0), ctx.screen.rom_browse.scroll);
+        }
+    }
+}
