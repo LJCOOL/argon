@@ -274,11 +274,18 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("settings", settings_mod);
 
+    const archive_file_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/archive_file.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
     const browse_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/library/browse.zig"),
         .imports = &.{
             .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "display", .module = display_mod },
+            .{ .name = "archive_file", .module = archive_file_mod },
         },
     });
     exe.root_module.addImport("browse", browse_mod);
@@ -529,6 +536,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("settings", settings_mod);
     runner_mod.addImport("input_map", input_map_mod);
     runner_mod.addImport("core_frame", core_frame_mod);
+    runner_mod.addImport("archive_file", archive_file_mod);
 
     runner_mod.addImport("backend", flip_backend_mod);
     runner_mod.addImport("mi_gfx_backend", mi_gfx_backend_mod);

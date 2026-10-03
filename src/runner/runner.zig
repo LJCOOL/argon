@@ -4,6 +4,7 @@ const linux = std.os.linux;
 const core_frame = @import("core_frame");
 
 const libretro = @import("libretro.zig");
+const rom_zip = @import("rom_zip.zig");
 const video = @import("video.zig");
 const settings_card = @import("settings_card.zig");
 const settings_snapshot = @import("settings_snapshot.zig");
@@ -84,6 +85,9 @@ pub const GameParams = struct {
 
     rom_path: [:0]const u8,
 
+    /// Selects compatible ROM entries inside cartridge ZIPs.
+    rom_extensions: []const []const u8 = &.{},
+
     core_so_path: [:0]const u8,
 
     save_path: [:0]const u8,
@@ -141,6 +145,8 @@ pub const GameParams = struct {
 pub const RunResult = struct {
     /// Indicates that the automatic savestate exists after shutdown.
     autosave_saved: bool = false,
+    /// Supplies a static launcher message when archive loading fails.
+    launch_error: ?[]const u8 = null,
 };
 
 fn monotonicNs() u64 {
@@ -493,7 +499,36 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     var rom_data_opt: ?[]u8 = null;
     defer if (rom_data_opt) |d| allocator.free(d);
 
+    var zip_content: ?rom_zip.Content = null;
+    defer if (zip_content) |*content| content.deinit();
+    const is_zip = std.ascii.eqlIgnoreCase(std.fs.path.extension(params.rom_path), ".zip");
+    const core_extensions = if (sys_info.valid_extensions != null) std.mem.span(sys_info.valid_extensions) else "";
+    if (is_zip and !rom_zip.useNativeZip(params.core_name, core_extensions)) {
+        zip_content = rom_zip.load(allocator, params.io, params.rom_path, params.rom_extensions, sys_info.need_fullpath) catch |err| {
+            var error_buf: [128]u8 = undefined;
+            const message = std.fmt.bufPrint(&error_buf, "runner: ZIP load failed: {s}", .{@errorName(err)}) catch "runner: ZIP load failed";
+            argonrun_log.err(message);
+            fns.retro_deinit();
+            return .{ .launch_error = switch (err) {
+                error.NoMatchingRom => "ZIP contains no ROM for this system",
+                error.MultipleRoms => "ZIP contains multiple matching ROMs",
+                error.InvalidRomSize => "ZIP ROM is empty or exceeds 256 MiB",
+                error.CrcMismatch, error.SizeMismatch => "ZIP ROM is corrupt",
+                error.OutOfMemory => "Not enough memory to load ZIP ROM",
+                else => "Cannot load ZIP: invalid or unsupported archive",
+            } };
+        };
+    }
+
     const game_info: libretro.c.retro_game_info = blk: {
+        if (zip_content) |content| {
+            break :blk .{
+                .path = content.path.ptr,
+                .data = if (content.data) |data| data.ptr else null,
+                .size = if (content.data) |data| data.len else 0,
+                .meta = null,
+            };
+        }
         if (sys_info.need_fullpath) {
             break :blk .{
                 .path = params.rom_path.ptr,
@@ -551,7 +586,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     if (!loaded) {
         argonrun_log.err("runner: retro_load_game returned false");
         fns.retro_deinit();
-        return .{};
+        return .{ .launch_error = if (is_zip) "Core could not load ZIP ROM" else null };
     }
 
     {

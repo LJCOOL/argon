@@ -399,6 +399,7 @@ pub fn launchGame(
     const run_result = runner.runGame(allocator, .{
         .core_name = core_name,
         .rom_path = rom_z,
+        .rom_extensions = system.extensions,
         .core_so_path = core_so_path,
         .save_path = save_path,
         .saves_dir = saves_dir,
@@ -424,6 +425,8 @@ pub fn launchGame(
         .system_tag = system.tag,
         .io = io,
     });
+
+    if (run_result.launch_error) |message| banner_out.* = message;
 
     publishAutosave(io, device.last_autosave_path, run_result.autosave_saved, .{ .system_tag = system.tag, .rom_path = rom_z });
 

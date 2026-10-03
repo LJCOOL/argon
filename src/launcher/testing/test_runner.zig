@@ -66,6 +66,8 @@ pub var last_save_result: bool = true;
 pub const RunResult = struct {
     /// Indicates whether the automatic savestate was written.
     autosave_saved: bool = false,
+    /// Matches archive launch failures returned by the production runner.
+    launch_error: ?[]const u8 = null,
 };
 
 /// Copies the automatic state into Restore without filesystem effects.

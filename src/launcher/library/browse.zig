@@ -1,6 +1,7 @@
 //! Builds console and ROM browsing lists.
 
 const std = @import("std");
+const archive_file = @import("archive_file");
 const argon_mod = @import("systems");
 const display = @import("display");
 const log = @import("log");
@@ -181,9 +182,8 @@ fn scanMatchableEntries(
                 &result,
             ));
         } else {
-            const ext = getExtension(entry.name) orelse continue;
             if (isArtworkSidecar(io, roms_path, entry.name, systems)) continue;
-            if (findSystemByExtension(systems, ext) == null) continue;
+            if (findSystemForFile(io, dir, entry.name, systems) == null) continue;
             const direct_file_failed = faults.direct_file_read_failure_all or if (faults.direct_file_read_failure) |name| blk: {
                 break :blk std.mem.eql(u8, name, entry.name);
             } else false;
@@ -239,7 +239,7 @@ fn scanBundle(
             if (!extensionMatchesSystem(ext, system)) continue;
         } else {
             if (isArtworkSidecar(io, bundle_path, entry.name, systems)) continue;
-            if (findSystemByExtension(systems, ext) == null) continue;
+            if (findSystemForFile(io, dir, entry.name, systems) == null) continue;
         }
         const bundle_child_failed = faults.bundle_child_read_failure_all or if (faults.bundle_child_read_failure) |name| blk: {
             break :blk std.mem.eql(u8, name, entry.name);
@@ -417,7 +417,7 @@ fn buildRomListWithFaults(
             const matched_system = if (console_system) |cc|
                 (if (extensionMatchesSystem(ext, cc)) cc else null)
             else
-                findSystemByExtension(systems, ext);
+                findSystemForFile(io, dir, entry.name, systems);
 
             if (matched_system == null) continue;
 
@@ -556,6 +556,36 @@ fn findSystemByExtension(systems: []const argon_mod.System, ext: []const u8) ?*c
     return null;
 }
 
+fn findSystemForFile(io: std.Io, dir: std.Io.Dir, filename: []const u8, systems: []const argon_mod.System) ?*const argon_mod.System {
+    const ext = getExtension(filename) orelse return null;
+    if (!std.ascii.eqlIgnoreCase(ext, ".zip")) return findSystemByExtension(systems, ext);
+    const file = dir.openFile(io, filename, .{}) catch return null;
+    defer file.close(io);
+    var buffer: [4096]u8 = undefined;
+    var reader = archive_file.reader(file, io, &buffer) catch return null;
+    var iterator = std.zip.Iterator.init(&reader) catch return null;
+    var name_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var matched: ?*const argon_mod.System = null;
+    while (iterator.next() catch return null) |entry| {
+        if (entry.filename_len == 0 or entry.filename_len > name_buf.len) return null;
+        const name = name_buf[0..entry.filename_len];
+        reader.seekTo(entry.header_zip_offset + @sizeOf(std.zip.CentralDirectoryFileHeader)) catch return null;
+        reader.interface.readSliceAll(name) catch return null;
+        if (name[name.len - 1] == '/') continue;
+        const base = std.fs.path.basename(name);
+        if (base[0] == '.' or std.mem.startsWith(u8, name, "__MACOSX/")) continue;
+        const inner_ext = getExtension(base) orelse continue;
+        if (std.ascii.eqlIgnoreCase(inner_ext, ".zip")) continue;
+        for (systems) |*system| {
+            if (!extensionMatchesSystem(".zip", system) or !extensionMatchesSystem(inner_ext, system)) continue;
+            if (matched != null) return null;
+            matched = system;
+            break;
+        }
+    }
+    return matched;
+}
+
 /// Returns whether an extension matches system metadata.
 pub fn extensionMatchesSystem(ext: []const u8, system: *const argon_mod.System) bool {
     for (system.extensions) |system_ext| {
@@ -655,7 +685,7 @@ fn findSystemForBundleWithFaults(
         const matched = if (bundle_system) |system|
             if (extensionMatchesSystem(ext, system)) system else null
         else
-            findSystemByExtension(systems, ext);
+            findSystemForFile(io, dir, entry.name, systems);
         if (matched == null) continue;
         var file = dir.openFile(io, entry.name, .{}) catch continue;
         file.close(io);

@@ -22,6 +22,20 @@ fn testSystem() argon_mod.System {
     };
 }
 
+test "PendingLaunch retains ZIP identity for explicit launches and autosave resume" {
+    const systems = [_]argon_mod.System{testSystem()};
+    const requests = [_]LaunchRequest{
+        .{ .explicit = .{ .system = &systems[0], .rom_path = "/roms/Outer.zip", .autoload = false } },
+        .{ .autosave = .{ .system_tag = "gb", .rom_path = "/roms/Outer.zip" } },
+    };
+    for (requests) |request| {
+        const pending = PendingLaunch.fromRequest(std.testing.allocator, std.testing.io, &systems, request) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqualStrings("GB", pending.identity().system_tag);
+        try std.testing.expectEqualStrings("/roms/Outer.zip", pending.identity().rom_path);
+        try std.testing.expectEqualStrings("/roms/Outer.zip", pending.romPath());
+    }
+}
+
 test "PendingLaunch preserves explicit launch metadata" {
     const system = testSystem();
     const systems = [_]argon_mod.System{system};

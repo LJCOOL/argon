@@ -65,6 +65,26 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const test_step = b.step("test", "Run all host-side tests");
 
+    const host_archive_file_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/archive_file.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const rom_zip_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/runner/rom_zip_test.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "archive_file", .module = host_archive_file_mod }},
+        }),
+    });
+    const run_rom_zip_tests = b.addRunArtifact(rom_zip_tests);
+    test_step.dependOn(&run_rom_zip_tests.step);
+    const rom_zip_tests_step = b.step("rom-zip-tests", "Run cartridge ZIP loading tests");
+    rom_zip_tests_step.dependOn(&run_rom_zip_tests.step);
+
     const core_frame_tests = b.addTest(.{ .root_module = test_module.create(b, host_core_frame_mod, b.path("src/shared/core_frame_test.zig")) });
     const run_core_frame_tests = b.addRunArtifact(core_frame_tests);
     run_core_frame_tests.step.name = "run core_frame_tests";
@@ -910,10 +930,14 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "systems", .module = host_argon_mod },
             .{ .name = "display", .module = host_display_mod },
             .{ .name = "log", .module = test_log_mod },
+            .{ .name = "archive_file", .module = host_archive_file_mod },
         },
     });
 
     const browse_tests = b.addTest(.{ .root_module = test_module.create(b, host_browse_mod, b.path("src/launcher/library/browse_test.zig")) });
+    browse_tests.root_module.addAnonymousImport("cartridge_zip_fixture", .{ .root_source_file = b.path("src/runner/testing/zip/stored.zip") });
+    browse_tests.root_module.addAnonymousImport("ds_zip_fixture", .{ .root_source_file = b.path("src/runner/testing/zip/ds.zip") });
+    browse_tests.root_module.addAnonymousImport("multiple_zip_fixture", .{ .root_source_file = b.path("src/runner/testing/zip/multiple.zip") });
     const run_browse_tests = b.addRunArtifact(browse_tests);
     run_browse_tests.step.name = "run browse_tests";
     test_step.dependOn(&run_browse_tests.step);

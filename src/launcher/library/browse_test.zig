@@ -22,6 +22,65 @@ const std = @import("std");
 
 var browse_test_ext = [_][]u8{@constCast(".gb")};
 
+test "flat browsing identifies ZIP system from the contained ROM" {
+    var gb = browseTestSystem();
+    var gb_ext = [_][]u8{ @constCast(".gb"), @constCast(".gbc"), @constCast(".zip") };
+    gb.extensions = &gb_ext;
+    var gba = browseTestSystem();
+    var gba_ext = [_][]u8{ @constCast(".gba"), @constCast(".zip") };
+    gba.extensions = &gba_ext;
+    gba.tag = @constCast("GBA");
+    var ds = browseTestSystem();
+    var ds_ext = [_][]u8{ @constCast(".nds"), @constCast(".zip") };
+    ds.extensions = &ds_ext;
+    ds.tag = @constCast("DS");
+    const systems = [_]argon_mod.System{ gba, ds, gb };
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = try browseTestRoot(&tmp, &root_buf);
+    const cases = [_]struct { bytes: []const u8, tag: ?[]const u8 }{
+        .{ .bytes = @embedFile("cartridge_zip_fixture"), .tag = "GB" },
+        .{ .bytes = @embedFile("ds_zip_fixture"), .tag = "DS" },
+        .{ .bytes = @embedFile("multiple_zip_fixture"), .tag = null },
+    };
+    for (cases) |case| {
+        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "Game.zip", .data = case.bytes });
+        const roms = try buildRomList(std.testing.allocator, std.testing.io, root, &systems, null);
+        defer freeRomList(std.testing.allocator, roms);
+        try std.testing.expectEqual(@as(usize, if (case.tag != null) 1 else 0), roms.len);
+        if (case.tag) |tag| try std.testing.expectEqualStrings(tag, roms[0].system.tag);
+    }
+}
+
+test "shipped cartridge systems list ZIP games while PlayStation excludes them" {
+    var cwd = try std.Io.Dir.cwd().openDir(std.testing.io, ".", .{});
+    defer cwd.close(std.testing.io);
+    var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const cwd_len = try cwd.realPath(std.testing.io, &cwd_buf);
+    var systems_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const systems_path = try std.fmt.bufPrint(&systems_buf, "{s}/systems", .{cwd_buf[0..cwd_len]});
+    const systems = try argon_mod.scanSystems(std.testing.allocator, std.testing.io, systems_path);
+    defer argon_mod.freeSystems(std.testing.allocator, systems);
+    for ([_][]const u8{ "GB", "GBA", "NES", "SNES", "MD", "SMS", "GG", "DS", "PS1" }) |tag| {
+        const system = for (systems) |*system| {
+            if (std.mem.eql(u8, system.tag, tag)) break system;
+        } else return error.TestUnexpectedResult;
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "Game.ZIP", .data = "archive" });
+        var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const root = try browseTestRoot(&tmp, &root_buf);
+        const roms = try buildRomList(std.testing.allocator, std.testing.io, root, systems, system);
+        defer freeRomList(std.testing.allocator, roms);
+        try std.testing.expectEqual(@as(usize, if (std.mem.eql(u8, tag, "PS1")) 0 else 1), roms.len);
+        if (roms.len > 0) {
+            try std.testing.expectEqualStrings(tag, roms[0].system.tag);
+            try std.testing.expect(!roms[0].is_bundle);
+        }
+    }
+}
+
 var browse_warning_calls: usize = 0;
 
 var browse_warning_buf: [128]u8 = undefined;

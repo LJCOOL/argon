@@ -10,6 +10,18 @@ const publishAutosave = subject.TestAccess.publishAutosave;
 const resolveRunnerRomPath = subject.resolveRunnerRomPath;
 const std = @import("std");
 
+test "ZIP persistence paths use the archive name" {
+    var save_path_buf: [512]u8 = undefined;
+    var savestate_path_buf: [512]u8 = undefined;
+    var slot_dir_buf: [512]u8 = undefined;
+    var screenshot_path_buf: [512]u8 = undefined;
+    const paths = persistencePaths("GB", "/roms/Outer.zip", &save_path_buf, &savestate_path_buf, &slot_dir_buf, &screenshot_path_buf) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("Outer", paths.stem);
+    try std.testing.expect(std.mem.endsWith(u8, paths.save_path, "/GB/Outer.srm"));
+    try std.testing.expect(std.mem.endsWith(u8, paths.savestate_path, "/GB/Outer.auto"));
+    try std.testing.expect(std.mem.endsWith(u8, paths.savestate_slot_dir, "/GB/Outer/"));
+}
+
 test "resolveRunnerRomPath: preserves a direct ROM path" {
     var system = argon_mod.System{
         .tag = @constCast("GB"),
