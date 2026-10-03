@@ -15,6 +15,80 @@ const fixture_png = @embedFile("testdata/art_fixture_quad.png");
 
 const TestRom = struct { file_path: []const u8 };
 
+test "art worker loads adjacent Imgs covers and reuses resolved entries" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "Game.rev.gb", "Corrupt.gb", "Missing.gb", "Dotted.dir/NoExtension" };
+    try std.Io.Dir.createDirPath(tmp.dir, testing.io, "Roms/Imgs");
+    try std.Io.Dir.createDirPath(tmp.dir, testing.io, "Roms/Dotted.dir/Imgs");
+    for ([_][]const u8{ "Roms/Imgs/Game.rev.png", "Roms/Imgs/Corrupt.png", "Roms/Dotted.dir/Imgs/NoExtension.png" }) |path| {
+        try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = path, .data = fixture_png });
+    }
+    try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = "Roms/Corrupt.png", .data = "invalid image" });
+    const fixture = try makeRoms(&tmp, &names);
+    defer testing.allocator.free(fixture.roms);
+    defer testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |path| testing.allocator.free(path);
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    worker.post(makeWindowRequest(1, fixture.roms));
+    processPosted(&worker);
+    for ([_]usize{ 0, 1, 3 }) |index| {
+        try testing.expect(worker.frontWindow().getSource(index, fixture.paths[index]) != null);
+    }
+    try testing.expect(worker.frontWindow().isResolved(2, fixture.paths[2]));
+    try testing.expect(worker.frontWindow().getSource(2, fixture.paths[2]) == null);
+    const source = worker.frontWindow().getSource(0, fixture.paths[0]).?;
+    worker.post(makeWindowRequest(2, fixture.roms));
+    processPosted(&worker);
+    try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
+    try testing.expect(source == worker.frontWindow().getSource(0, fixture.paths[0]).?);
+
+    var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var cwd = try std.Io.Dir.cwd().openDir(testing.io, ".", .{});
+    defer cwd.close(testing.io);
+    const cwd_len = try cwd.realPath(testing.io, &cwd_buf);
+    const relative_path = try std.fs.path.relative(testing.allocator, cwd_buf[0..cwd_len], null, cwd_buf[0..cwd_len], fixture.paths[0]);
+    defer testing.allocator.free(relative_path);
+    var cache = art_mod.ArtCache.init(testing.allocator);
+    defer cache.deinit();
+    cache.loadArt(&cache.entries[0], 0, relative_path);
+    try testing.expect(cache.getSource(0, relative_path) != null);
+}
+
+test "art sidecar takes priority over a different valid Imgs cover" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.createDirPath(tmp.dir, testing.io, "Roms/Imgs");
+    try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = "Roms/Game.png", .data = fixture_png });
+    const bmp = [_]u8{
+        0x42, 0x4d, 58, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0,   0,
+        40,   0,    0,  0, 1, 0, 0, 0, 1, 0, 0,  0, 1,   0,
+        24,   0,    0,  0, 0, 0, 4, 0, 0, 0, 0,  0, 0,   0,
+        0,    0,    0,  0, 0, 0, 0, 0, 0, 0, 0,  0, 255, 0,
+        0,    0,
+    };
+    try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = "Roms/Imgs/Game.png", .data = &bmp });
+    try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = "Roms/Imgs/Other.png", .data = &bmp });
+    try std.Io.Dir.writeFile(tmp.dir, testing.io, .{ .sub_path = "Roms/Reference.png", .data = fixture_png });
+    const names = [_][]const u8{ "Game.gb", "Other.gb", "Reference.gb" };
+    const fixture = try makeRoms(&tmp, &names);
+    defer testing.allocator.free(fixture.roms);
+    defer testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |path| testing.allocator.free(path);
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    worker.post(makeWindowRequest(1, fixture.roms));
+    processPosted(&worker);
+    const preferred = worker.frontWindow().getPixels(0, fixture.paths[0]).?;
+    const alternative = worker.frontWindow().getPixels(1, fixture.paths[1]).?;
+    const reference = worker.frontWindow().getPixels(2, fixture.paths[2]).?;
+    try testing.expectEqualSlices(u8, reference, preferred);
+    try testing.expect(!std.mem.eql(u8, alternative, preferred));
+}
+
 fn writeArtFixture(tmp: *std.testing.TmpDir, names: []const []const u8, missing_art: []const usize) !void {
     try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "Roms");
     for (names, 0..) |nm, i| {

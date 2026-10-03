@@ -211,20 +211,25 @@ pub const ArtCache = struct {
         if (slot.source) |art_source| art_source.retain();
     }
 
-    /// Decodes the ROM PNG sidecar into an empty slot at the cache target size.
+    /// Decodes the PNG sidecar, falling back to adjacent Imgs artwork, into an empty slot at the cache target size.
     pub fn loadArt(self: *ArtCache, slot: *ArtEntry, rom_index: usize, file_path: []const u8) void {
         _ = self.decode_count.fetchAdd(1, .monotonic);
         slot.* = makeEntry(rom_index, file_path);
 
         var path_buf: [512]u8 = undefined;
-        const dot_pos = std.mem.lastIndexOfScalar(u8, file_path, '.') orelse file_path.len;
-        const stem = file_path[0..dot_pos];
-        const art_path = std.fmt.bufPrintZ(&path_buf, "{s}.png", .{stem}) catch return;
-
+        const basename = std.fs.path.basename(file_path);
+        const dot_pos = std.mem.lastIndexOfScalar(u8, basename, '.') orelse basename.len;
+        const stem = basename[0..dot_pos];
+        const directory = file_path[0 .. file_path.len - basename.len];
         var w: c_int = 0;
         var h: c_int = 0;
         var ch: c_int = 0;
-        const data = c.stbi_load(art_path.ptr, &w, &h, &ch, 4);
+        var data: [*c]u8 = null;
+        for ([_][]const u8{ "", "Imgs/" }) |subdirectory| {
+            const art_path = std.fmt.bufPrintZ(&path_buf, "{s}{s}{s}.png", .{ directory, subdirectory, stem }) catch continue;
+            data = c.stbi_load(art_path.ptr, &w, &h, &ch, 4);
+            if (data != null) break;
+        }
         if (data == null) return;
 
         const pixel_count: usize = @as(usize, @intCast(w)) * @as(usize, @intCast(h));
