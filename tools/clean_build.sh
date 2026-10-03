@@ -6,11 +6,13 @@ root=${1:-$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)}
 clean_patch() {
     patch_base=$1
     patch_path=$2
+    patch_root="$root/$patch_base"
+    patch_file="$root/$patch_path"
 
-    if patch --dry-run --batch -N -d "$root/$patch_base" -p1 < "$root/$patch_path" >/dev/null 2>&1; then
+    if git -C "$patch_root" apply --check --unidiff-zero "$patch_file" >/dev/null 2>&1; then
         :
-    elif patch --dry-run --batch -R -N -d "$root/$patch_base" -p1 < "$root/$patch_path" >/dev/null 2>&1; then
-        patch --batch -R -N -d "$root/$patch_base" -p1 < "$root/$patch_path" >/dev/null
+    elif git -C "$patch_root" apply --reverse --check --unidiff-zero "$patch_file" >/dev/null 2>&1; then
+        git -C "$patch_root" apply --reverse --unidiff-zero "$patch_file"
     else
         echo "[clean] cannot reverse $patch_path" >&2
         exit 1
