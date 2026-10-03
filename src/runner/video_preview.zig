@@ -120,24 +120,32 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
     row = 0;
     while (row < draw_height) : (row += 1) {
         const source_y = @min(@as(u32, @intCast((@as(u64, row) * frame.height) / draw_height)), frame.height - 1);
+        const scanline_coverage = display_effect.sourceBandCoverage(frame.height, draw_height, row);
+        const horizontal_grid_coverage = if (draw_height % frame.height == 0)
+            (if (source_y % cell_height == 0) @as(u8, 255) else 0)
+        else
+            display_effect.lcdGridCoverage(frame.height, draw_height, row, cell_height);
         var col: u32 = 0;
         while (col < draw_width) : (col += 1) {
             const source_x = @min(@as(u32, @intCast((@as(u64, col) * frame.width) / draw_width)), frame.width - 1);
             var color = coreFrameArgb(frame, source_x, source_y);
             switch (video_state.effect.active) {
                 .off => {},
-                .scanlines => if (display_effect.sourceBandDimmed(source_y)) {
-                    const red = display_effect.attenuateChannel(.scanlines, @intCast((color >> 16) & 0xff));
-                    const green = display_effect.attenuateChannel(.scanlines, @intCast((color >> 8) & 0xff));
-                    const blue = display_effect.attenuateChannel(.scanlines, @intCast(color & 0xff));
+                .scanlines => if (scanline_coverage != 0) {
+                    const red = display_effect.attenuateChannelCoverage(@intCast((color >> 16) & 0xff), scanline_coverage);
+                    const green = display_effect.attenuateChannelCoverage(@intCast((color >> 8) & 0xff), scanline_coverage);
+                    const blue = display_effect.attenuateChannelCoverage(@intCast(color & 0xff), scanline_coverage);
                     color = 0xff000000 | (@as(u32, red) << 16) | (@as(u32, green) << 8) | blue;
                 },
                 .lcd => {
-                    const lcd = display_effect.lcdOverlayPixel(
+                    const vertical_grid_coverage = if (draw_width % frame.width == 0)
+                        (if (source_x % cell_width == 0) @as(u8, 255) else 0)
+                    else
+                        display_effect.lcdGridCoverage(frame.width, draw_width, col, cell_width);
+                    const lcd = display_effect.lcdOverlayPixelCoverage(
                         source_x,
-                        source_y,
-                        source_x % cell_width == 0,
-                        source_y % cell_height == 0,
+                        vertical_grid_coverage,
+                        horizontal_grid_coverage,
                     );
                     color = blendArgb(color, lcd);
                 },

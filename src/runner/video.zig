@@ -1039,34 +1039,37 @@ fn handleMiGfxPresentFailure(context: *anyopaque) callconv(.c) void {
 }
 
 fn prepareMiGfxEffectSource(input: MiGfxFrameInput) ?mi_gfx.PlanSource {
-    const col_lut_rev = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..];
-    const row_lut = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..];
     switch (video_state.effect.active) {
         .off => return null,
         .scanlines => switch (input.format) {
             libretro.RETRO_PIXEL_FORMAT_XRGB8888 => {
-                var mask_rows: [device.config.screen_height]u32 = undefined;
-                var source_row: u32 = 0;
-                while (source_row < input.frame.height) : (source_row += 1) mask_rows[source_row] = source_row;
-                if (!mi_gfx.prepareScanlineMask(mask_rows[0..@as(usize, input.frame.height)])) return null;
-                const mask_bytes = std.math.mul(u32, input.frame.height, mi_gfx.scanlineMaskStrideBytes() orelse return null) catch return null;
-                return mi_gfx.scanlineMaskSource(input.frame.height, mask_bytes);
-            },
-            libretro.RETRO_PIXEL_FORMAT_RGB565 => {
-                var bounded_rows: [device.config.screen_height]u32 = undefined;
+                var coverage: [device.config.screen_height]u8 = undefined;
                 var row: u32 = 0;
                 while (row < input.safe_h) : (row += 1) {
-                    bounded_rows[row] = @min(row_lut[row], input.frame.height - 1);
+                    coverage[row] = display_effect.sourceBandCoverage(input.frame.height, input.draw_h, row);
                 }
-                var mask_rows: [device.config.screen_height]u32 = undefined;
-                fillMiGfxScanlineRows(mask_rows[0..], device.config.screen_height, input.y_offset, input.safe_h, bounded_rows[0..input.safe_h]);
-                if (!mi_gfx.prepareScanlineMask(mask_rows[0..device.config.screen_height])) return null;
+                if (!mi_gfx.prepareScanlineMask(coverage[0..input.safe_h])) return null;
+                const mask_bytes = std.math.mul(u32, input.safe_h, mi_gfx.scanlineMaskStrideBytes() orelse return null) catch return null;
+                return mi_gfx.scanlineMaskSource(input.safe_h, mask_bytes);
+            },
+            libretro.RETRO_PIXEL_FORMAT_RGB565 => {
+                if (input.y_offset > device.config.screen_height or input.safe_h > device.config.screen_height - input.y_offset) return null;
+                var coverage: [device.config.screen_height]u8 = @splat(0);
+                const destination_y = device.config.screen_height - input.y_offset - input.safe_h;
+                var row: u32 = 0;
+                while (row < input.safe_h) : (row += 1) {
+                    const draw_row = input.safe_h - 1 - row;
+                    coverage[destination_y + row] = display_effect.sourceBandCoverage(input.frame.height, input.draw_h, draw_row);
+                }
+                if (!mi_gfx.prepareScanlineMask(coverage[0..])) return null;
                 const mask_bytes = std.math.mul(u32, device.config.screen_height, mi_gfx.scanlineMaskStrideBytes() orelse return null) catch return null;
                 return mi_gfx.scanlineMaskSource(device.config.screen_height, mask_bytes);
             },
             else => return null,
         },
         .lcd => {
+            const col_lut_rev = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..];
+            const row_lut = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..];
             var bounded_cols: [device.config.screen_width]u32 = undefined;
             var bounded_rows: [device.config.screen_height]u32 = undefined;
             var col: u32 = 0;

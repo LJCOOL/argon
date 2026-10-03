@@ -96,6 +96,6 @@ test "rotated LCD mask preserves nonuniform reversed LUT boundaries" {
     ));
 
     try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 6, 0));
-    try std.testing.expectEqual(@as(u32, 0x38000000), readLcdPixel(mask, 4, 0));
+    try std.testing.expectEqual(@as(u32, 0x33000000), readLcdPixel(mask, 4, 0));
     try std.testing.expectEqual(@as(u32, 0x20000000), readLcdPixel(mask, 1, 0));
 }

@@ -446,19 +446,19 @@ pub fn lcdMaskStrideBytes() ?u32 {
     return LCD_MASK_STRIDE_BYTES;
 }
 
-/// Fills the scanline mask from source-row indices.
-pub fn prepareScanlineMask(source_rows: []const u32) bool {
+/// Fills the scanline mask from destination-row coverage values.
+pub fn prepareScanlineMask(coverage: []const u8) bool {
     const buffer = scanline_mask orelse return false;
-    if (source_rows.len == 0 or source_rows.len > MAX_STAGING_HEIGHT) return false;
+    if (coverage.len == 0 or coverage.len > MAX_STAGING_HEIGHT) return false;
 
-    const used_bytes = @as(usize, source_rows.len) * SCANLINE_MASK_STRIDE_BYTES;
+    const used_bytes = @as(usize, coverage.len) * SCANLINE_MASK_STRIDE_BYTES;
     @memset(buffer.vadd[0..used_bytes], 0);
-    for (source_rows, 0..) |source_row, row| {
+    for (coverage, 0..) |row_coverage, row| {
         const offset = row * @as(usize, SCANLINE_MASK_STRIDE_BYTES);
         std.mem.writeInt(
             u32,
             buffer.vadd[offset..][0..4],
-            display_effect.scanlineMaskPixel(source_row),
+            display_effect.scanlineMaskPixelCoverage(row_coverage),
             .little,
         );
     }
@@ -477,12 +477,7 @@ fn sameLcdMaskKey(left: LcdMaskKey, right: LcdMaskKey) bool {
         left.rotation == right.rotation;
 }
 
-fn lcdBoundaryAt(
-    mapped_source: []const u32,
-    index: usize,
-    cells_per_period: u32,
-    reverse: bool,
-) bool {
+fn lcdBoundaryAt(mapped_source: []const u32, index: usize, cells_per_period: u32, reverse: bool) bool {
     if (mapped_source.len == 0 or index >= mapped_source.len or cells_per_period == 0) return false;
     if (index == 0) return true;
     if (!reverse) return display_effect.lcdGridBoundary(mapped_source, index, cells_per_period);
@@ -490,6 +485,23 @@ fn lcdBoundaryAt(
     const mapped_index = mapped_source.len - 1 - index;
     return mapped_source[mapped_index] / cells_per_period !=
         mapped_source[mapped_index + 1] / cells_per_period;
+}
+
+fn isExpectedLcdLookup(mapped_source: []const u32, source_pixels: u32, draw_pixels: u32, reverse: bool) bool {
+    if (source_pixels == 0 or draw_pixels == 0 or mapped_source.len > draw_pixels) return false;
+
+    for (mapped_source, 0..) |mapped_pixel, index| {
+        const destination_index: u64 = if (reverse)
+            @as(u64, draw_pixels - 1) - index
+        else
+            index;
+        const expected = @min(
+            destination_index * @as(u64, source_pixels) / draw_pixels,
+            @as(u64, source_pixels - 1),
+        );
+        if (mapped_pixel != expected) return false;
+    }
+    return true;
 }
 
 fn buildLcdMask(
@@ -512,17 +524,16 @@ fn buildLcdMask(
     if (dst_w > SCREEN_WIDTH - dst_x or dst_h > SCREEN_HEIGHT - dst_y) return false;
     if (source_cols.len < @as(usize, @intCast(dst_w)) or
         source_rows.len < @as(usize, @intCast(dst_h))) return false;
-
     const rotated = rotation == .rotate_180;
     const mask_height = if (rotated) dst_h else SCREEN_HEIGHT;
     const used_bytes = @as(usize, mask_height) * LCD_MASK_STRIDE_BYTES;
     if (destination.len < used_bytes) return false;
     @memset(destination[0..used_bytes], 0);
 
-    const columns = source_cols[0..@as(usize, @intCast(dst_w))];
-    const rows = source_rows[0..@as(usize, @intCast(dst_h))];
     const cells_x = display_effect.lcdGridCellsPerPeriod(source_w, draw_w);
     const cells_y = display_effect.lcdGridCellsPerPeriod(source_h, draw_h);
+    const regular_columns = isExpectedLcdLookup(source_cols[0..dst_w], source_w, draw_w, true);
+    const regular_rows = isExpectedLcdLookup(source_rows[0..dst_h], source_h, draw_h, false);
 
     var local_y: u32 = 0;
     while (local_y < dst_h) : (local_y += 1) {
@@ -530,13 +541,28 @@ fn buildLcdMask(
         while (local_x < dst_w) : (local_x += 1) {
             const mask_x = if (rotated) dst_w - 1 - local_x else dst_x + local_x;
             const mask_y = if (rotated) dst_h - 1 - local_y else dst_y + local_y;
-            const vertical_grid = lcdBoundaryAt(columns, @intCast(local_x), cells_x, false);
-            const horizontal_grid = lcdBoundaryAt(rows, @intCast(local_y), cells_y, true);
+            const vertical_grid: u8 = if (regular_columns)
+                if (local_x == 0) 255 else display_effect.lcdGridCoverageReversed(source_w, draw_w, local_x, cells_x)
+            else if (lcdBoundaryAt(source_cols, local_x, cells_x, false))
+                @as(u8, 255)
+            else
+                @as(u8, 0);
+            const horizontal_grid: u8 = if (regular_rows)
+                if (local_y == 0)
+                    255
+                else if (rotated)
+                    display_effect.lcdGridCoverageReversed(source_h, draw_h, local_y, cells_y)
+                else
+                    display_effect.lcdGridCoverage(source_h, draw_h, local_y, cells_y)
+            else if (lcdBoundaryAt(source_rows, local_y, cells_y, rotated))
+                @as(u8, 255)
+            else
+                @as(u8, 0);
             const offset = @as(usize, mask_y) * LCD_MASK_STRIDE_BYTES + @as(usize, mask_x) * 4;
             std.mem.writeInt(
                 u32,
                 destination[offset..][0..4],
-                display_effect.lcdOverlayPixel(dst_x + local_x, dst_y + local_y, vertical_grid, horizontal_grid),
+                display_effect.lcdOverlayPixelCoverage(dst_x + local_x, vertical_grid, horizontal_grid),
                 .little,
             );
         }
@@ -544,7 +570,7 @@ fn buildLcdMask(
     return true;
 }
 
-/// Builds a cached ARGB8888 LCD mesh from source-to-destination lookup tables.
+/// Builds an LCD mask with antialiased grid boundaries; lookup spans must cover the destination region.
 pub fn prepareLcdMask(
     dst_x: u32,
     dst_y: u32,
@@ -660,7 +686,7 @@ pub fn submitArgb8888BlitToAddr(
     return mi_gfx_backend.waitFence(fence);
 }
 
-/// Submits an RGB565 frame and blends source-parity scanlines into its framebuffer output.
+/// Submits an RGB565 frame and blends coverage-weighted scanlines into its framebuffer output.
 pub fn submitScanlineBlitToAddr(
     dst_padd: u64,
     src_w: u32,
@@ -685,7 +711,7 @@ pub fn submitScanlineBlitToAddr(
     return submitScanlineOverlay(dst_padd, src_h, dst_x, dst_y, dst_w, dst_h, .none);
 }
 
-/// Submits an ARGB8888 frame and blends source-parity scanlines into its rotated output.
+/// Submits an ARGB8888 frame and blends coverage-weighted scanlines into its rotated output.
 pub fn submitArgb8888ScanlinesBlitToAddr(
     dst_padd: u64,
     src_w: u32,
