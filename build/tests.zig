@@ -183,10 +183,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     transition_tests_step.dependOn(&run_transition_tests.step);
 
     const updater_tests = b.addSystemCommand(&.{ "sh", "bootstrap/updater_test.sh" });
-    const profile_updater_tests = b.addSystemCommand(&.{ "sh", "bootstrap/profile_updater_test.sh" });
     const updater_tests_step = b.step("updater-tests", "Run bootstrap supervisor shell tests");
     updater_tests_step.dependOn(&updater_tests.step);
-    updater_tests_step.dependOn(&profile_updater_tests.step);
 
     const version_tests = b.addTest(.{
         .root_module = b.createModule(.{

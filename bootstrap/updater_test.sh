@@ -1,500 +1,195 @@
 #!/bin/sh
-set -u
-
+set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-UPDATER="$SCRIPT_DIR/updater"
+TMP=$(mktemp -d /tmp/argon-supervisor-test.XXXXXX)
+trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 PROFILE=armv7-neon-gnueabihf-glibc217
-TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/argon-updater-test.XXXXXX")
-
-cleanup() {
-    rm -rf "$TEST_ROOT"
-}
-trap cleanup EXIT HUP INT TERM
-
-fail() {
-    echo "updater test failed: $*" >&2
-    exit 1
-}
-
-assert_equal() {
-    expected=$1
-    actual=$2
-    [ "$expected" = "$actual" ] || fail "expected '$expected', got '$actual'"
-}
-
-assert_contains() {
-    needle=$1
-    file=$2
-    grep -F "$needle" "$file" >/dev/null 2>&1 || fail "'$needle' missing from $file"
-}
-
-prepare_case() {
-    case_name=$1
-    case_root="$TEST_ROOT/$case_name"
-    mkdir -p "$case_root/.argon/releases/1.2.3/common" "$case_root/.argon/releases/1.2.3/profiles/$PROFILE" "$case_root/.updates" "$case_root/.logs"
-    printf '1.2.3\n' > "$case_root/.updates/active-version"
-    fake_count="$case_root/count"
-    fake_helper_marker="$case_root/helper-invoked"
-    fake_signal="$case_root/signal"
-    fake_log="$case_root/supervisor.log"
-    fake_update_env="$case_root/update-env"
-    : > "$fake_count"
-    rm -f "$fake_helper_marker" "$fake_signal" "$fake_update_env"
-}
-
-write_fake() {
-    cat > "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" <<'EOF'
+fail() { printf 'FAIL: %s\n' "$*" >&2; cat "${CARD:-/dev/null}/log" "${CARD:-/dev/null}/output" "${EVENTS:-/dev/null}" >&2 2>/dev/null || :; exit 1; }
+contains() { grep -F "$1" "$2" > /dev/null || fail "$1 missing from $2"; }
+prepare() {
+    CARD=$TMP/$1
+    mkdir -p "$CARD/bin" "$CARD/.updates" "$CARD/.tmp_update/bootstrap/$PROFILE" "$CARD/dev"
+    export ARGON_ROOT=$CARD ARGON_SUPERVISOR_LOG=$CARD/log ARGON_LOOP_DEV_ROOT=$CARD/dev ARGON_BLOCK_DRIVERS=$CARD/drivers
+    export EVENTS=$CARD/events PROFILE
+    : > "$EVENTS"
+    printf '7 loop\n' > "$CARD/drivers"
+    printf '1.2.4\n' > "$CARD/.updates/active-version"
+    unset FAKE_MOUNT FAKE_LAUNCH FAKE_POWEROFF FAKE_HELPER ARGON_STABLE_SECONDS || :
+    export ARGON_RUNTIME_COMMAND_SECONDS=20 ARGON_BACKOFFS=0 ARGON_SAFE_FAILURES=2 ARGON_STOP_GRACE_SECONDS=0
+    for version in 1.2.3 1.2.4; do
+        release=$CARD/.argon/releases/$version
+        mkdir -p "$release/fixture/common" "$release/fixture/profiles/$PROFILE" "$release/.tmp_update"
+        printf image > "$release/runtime.sqfs"
+        printf module > "$release/.tmp_update/argon-miyoo-loop.ko"
+        printf 'version = "%s"\nprofile = "%s"\n' "$version" "$PROFILE" > "$release/fixture/release.toml"
+        cat > "$release/fixture/profiles/$PROFILE/argon" <<'INNER'
 #!/bin/sh
-count=$(cat "$FAKE_COUNT" 2>/dev/null || echo 0)
-count=$((count + 1))
-echo "$count" > "$FAKE_COUNT"
-case "${FAKE_MODE:-clean}" in
-    clean)
-        exit 0
-        ;;
-    already-running)
-        exit 75
-        ;;
-    library)
-        printf '%s\n' "$LD_LIBRARY_PATH" > "$FAKE_LIBRARY_PATH"
-        exit 0
-        ;;
-    environment)
-        printf '%s\n' "${ARGON_UPDATE_PENDING:-}" > "$FAKE_UPDATE_ENV"
-        exit 0
-        ;;
-    fail)
-        exit 1
-        ;;
+printf 'launch %s\n' "$ARGON_RELEASE_VERSION" >> "$EVENTS"
+printf '%s\n%s\n%s\n' "$ARGON_COMMON_ROOT" "$ARGON_PROFILE_ROOT" "$LD_LIBRARY_PATH" > "$ARGON_ROOT/environment"
+case "${FAKE_LAUNCH:-clean}" in
+    clean) exit 0 ;;
+    already) exit 75 ;;
+    active-fail) [ "$ARGON_RELEASE_VERSION" != 1.2.4 ] || exit 1; exit 0 ;;
+    both-fail) exit 1 ;;
+    stable)
+        if [ ! -f "$ARGON_ROOT/stable-seen" ]; then
+            : > "$ARGON_ROOT/stable-seen"
+            /bin/sleep 2
+        fi
+        exit 1 ;;
     wait)
-        trap 'echo term > "$FAKE_SIGNAL"; exit 143' TERM INT HUP
-        while :; do sleep 1; done
-        ;;
-    delayed-stop)
-        trap 'sleep 2; echo term > "$FAKE_SIGNAL"; exit 143' TERM INT HUP
-        while :; do sleep 1; done
-        ;;
-    launch-ignore)
-        echo "$$" > "$FAKE_PID"
-        trap ':' TERM INT HUP
-        kill -TERM "$PPID"
-        while :; do sleep 1; done
-        ;;
-    backoff-signal)
-        parent_pid=$PPID
-        (sleep 1; kill "-$FAKE_SIGNAL_NAME" "$parent_pid" 2>/dev/null || :) &
-        exit 1
-        ;;
+        trap 'printf terminated >> "$ARGON_ROOT/terminated"; exit 143' TERM INT HUP
+        while :; do /bin/sleep 1; done ;;
 esac
-exit 2
-EOF
-    chmod 755 "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon"
-}
-
-write_fake_helper() {
-    mkdir -p "$case_root/.tmp_update"
-    cat > "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon-update" <<'EOF'
+INNER
+        chmod 755 "$release/fixture/profiles/$PROFILE/argon"
+    done
+    cat > "$CARD/.tmp_update/bootstrap/$PROFILE/argon-update" <<'INNER'
 #!/bin/sh
-: > "$FAKE_HELPER_MARKER"
-if [ "${FAKE_HELPER_MODE:-}" = signal-parent ]; then
-    parent_pid=$PPID
-    echo "$$" > "$FAKE_HELPER_PID"
-    (
-        sleep 1
-        kill -TERM "$parent_pid" 2>/dev/null || :
-    ) &
-    sleep "${FAKE_HELPER_DELAY:-3}"
-    : > "$FAKE_HELPER_COMPLETE"
-    exit 0
+printf 'helper %s\n' "${1:-update}" >> "$EVENTS"
+[ "${FAKE_HELPER:-}" != failure ] || exit 1
+if [ "${1:-}" = --rollback ] || [ -f "$ARGON_ROOT/.updates/rollback" ]; then
+    old=$(cat "$ARGON_ROOT/.updates/active-version" 2>/dev/null || :)
+    target=$(cat "$ARGON_ROOT/.updates/previous-version") || exit 1
+    printf '%s\n' "$target" > "$ARGON_ROOT/.updates/active-version"
+    printf '%s\n' "$old" > "$ARGON_ROOT/.updates/previous-version"
+    rm -f "$ARGON_ROOT/.updates/rollback"
+else
+    rm -f "$ARGON_ROOT/argon.zip"
 fi
-if [ "${FAKE_HELPER_MODE:-}" = reject ]; then
-    mkdir -p "$ARGON_ROOT/.updates/rejected"
-    mv "$ARGON_ROOT/argon.zip" "$ARGON_ROOT/.updates/rejected/argon.zip"
-    exit 0
-fi
-if [ "${FAKE_HELPER_CREATE_BINARY:-0}" -eq 1 ]; then
-    cat > "$FAKE_BINARY" <<'ARGON_EOF'
+INNER
+    chmod 755 "$CARD/.tmp_update/bootstrap/$PROFILE/argon-update"
+    cat > "$CARD/bin/mount" <<'INNER'
 #!/bin/sh
-exit 0
-ARGON_EOF
-    chmod 755 "$FAKE_BINARY"
+printf 'mount %s\n' "$*" >> "$EVENTS"
+image=$5
+point=$6
+version=$(basename "$(dirname "$image")")
+case "${FAKE_MOUNT:-}" in
+    active-fail) [ "$version" != 1.2.4 ] || exit 1 ;;
+    both-fail) exit 1 ;;
+    timeout) exec /bin/sleep 20 ;;
+esac
+cp -Rp "$(dirname "$image")/fixture/." "$point/"
+if [ "${FAKE_MOUNT:-}" = wrong-marker ] && [ "$version" = 1.2.4 ]; then
+    printf 'wrong\n' > "$point/release.toml"
 fi
-exit "${FAKE_HELPER_STATUS:-0}"
-EOF
-    chmod 755 "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon-update"
+INNER
+    cat > "$CARD/bin/umount" <<'INNER'
+#!/bin/sh
+printf 'umount %s\n' "$*" >> "$EVENTS"
+rm -rf "$1/common" "$1/profiles" "$1/release.toml"
+INNER
+    cat > "$CARD/bin/insmod" <<'INNER'
+#!/bin/sh
+printf 'insmod %s\n' "$*" >> "$EVENTS"
+printf '7 loop\n' > "$ARGON_BLOCK_DRIVERS"
+INNER
+    cat > "$CARD/bin/mknod" <<'INNER'
+#!/bin/sh
+printf 'mknod %s\n' "$*" >> "$EVENTS"
+INNER
+    cat > "$CARD/bin/busybox" <<'INNER'
+#!/bin/sh
+printf 'busybox %s\n' "$*" >> "$EVENTS"
+[ "${FAKE_POWEROFF:-}" != failure ] || exit 1
+INNER
+    cat > "$CARD/bin/sync" <<'INNER'
+#!/bin/sh
+printf 'sync\n' >> "$EVENTS"
+INNER
+    cat > "$CARD/bin/sleep" <<'INNER'
+#!/bin/sh
+exec /bin/sleep 0.05
+INNER
+    chmod 755 "$CARD/bin/"*
 }
-
-run_bounded() {
-    "$@" > "$case_root/output" 2>&1 &
-    process=$!
+run_case() {
+    PATH="$CARD/bin:$PATH" "$SCRIPT_DIR/updater" > "$CARD/output" 2>&1 &
+    pid=$!
     ticks=0
-    while kill -0 "$process" 2>/dev/null; do
-        if [ "$ticks" -ge 5 ]; then
-            kill -TERM "$process" 2>/dev/null || true
-            wait "$process" 2>/dev/null || true
-            return 124
+    while kill -0 "$pid" 2>/dev/null; do
+        if grep -q 'busybox poweroff' "$EVENTS" || { [ "${STOP_AFTER_LAUNCH:-0}" = 1 ] && grep -q '^launch' "$EVENTS"; }; then
+            /bin/sleep 0.2
+            kill -TERM "$pid" 2>/dev/null || :
+            break
         fi
-        sleep 1
         ticks=$((ticks + 1))
+        [ "$ticks" -lt 150 ] || { kill -KILL "$pid" 2>/dev/null || :; fail "supervisor hung: $CARD"; }
+        /bin/sleep 0.05
     done
-    wait "$process"
+    status=0
+    wait "$pid" || status=$?
 }
-
-run_launch_bounded() {
-    "$@" > "$case_root/output" 2>&1 &
-    process=$!
-    ticks=0
-    while kill -0 "$process" 2>/dev/null; do
-        if [ "$ticks" -ge 5 ]; then
-            kill -KILL "$process" 2>/dev/null || true
-            wait "$process" 2>/dev/null || true
-            return 124
-        fi
-        sleep 1
-        ticks=$((ticks + 1))
-    done
-    wait "$process"
+previous() { printf '1.2.3\n' > "$CARD/.updates/previous-version"; }
+shutdown_expected() {
+    contains 'busybox poweroff' "$EVENTS"
+    contains 'fatal: neither release could launch' "$CARD/log"
+    [ "$(grep -c '^launch' "$EVENTS" || :)" -le 2 ] || fail 'release retry loop'
+    sync_line=$(grep -n '^sync$' "$EVENTS" | tail -1 | cut -d: -f1)
+    power_line=$(grep -n '^busybox poweroff$' "$EVENTS" | head -1 | cut -d: -f1)
+    [ "$sync_line" -lt "$power_line" ] || fail 'poweroff preceded sync'
 }
-
-test_missing_binary() {
-    prepare_case missing
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    [ "$status" -ne 0 ] || fail "missing binary unexpectedly succeeded"
-    assert_contains "not executable" "$fake_log"
-}
-
-test_non_regular_binary() {
-    prepare_case non-regular
-    mkdir "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon"
-    chmod 755 "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_BACKOFFS=0 ARGON_SAFE_FAILURES=1 run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    [ "$status" -ne 0 ] || fail "non-regular binary unexpectedly succeeded"
-    assert_contains "not executable" "$fake_log"
-}
-
-test_clean_exit() {
-    prepare_case clean
-    write_fake
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_SIGNAL="$fake_signal" FAKE_MODE=clean run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 0 "$status"
-    assert_equal 1 "$(cat "$fake_count")"
-    assert_contains "supervisor start: root=$case_root" "$fake_log"
-    assert_contains "no update archive: $case_root/argon.zip" "$fake_log"
-    assert_contains "starting Argon: path=$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" "$fake_log"
-    assert_contains "Argon started: pid=" "$fake_log"
-    assert_contains "Argon exited: status=0 elapsed=" "$fake_log"
-    assert_contains "exit 0" "$fake_log"
-}
-
-test_fixed_library_path() {
-    prepare_case library
-    write_fake
-    fake_library_path="$case_root/library-path"
-    if LD_LIBRARY_PATH=/tmp/inherited ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_LIBRARY_PATH="$fake_library_path" FAKE_MODE=library run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 0 "$status"
-    assert_equal "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/lib:/lib:/config/lib:/customer/lib" "$(cat "$fake_library_path")"
-}
-
-test_marker_bypass() {
-    prepare_case marker
-    write_fake
-    mkdir -p "$case_root/.config"
-    : > "$case_root/.config/argon-disable-autostart"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_SIGNAL="$fake_signal" FAKE_MODE=clean run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 0 "$status"
-    assert_equal 0 "$(wc -c < "$fake_count" | tr -d ' ')"
-    assert_contains "disabled by marker" "$fake_log"
-}
-
-test_safe_mode() {
-    prepare_case safe
-    write_fake
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_BACKOFFS="0 0" ARGON_STABLE_SECONDS=60 ARGON_SAFE_FAILURES=2 FAKE_COUNT="$fake_count" FAKE_SIGNAL="$fake_signal" FAKE_MODE=fail run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 0 "$status"
-    assert_equal 2 "$(cat "$fake_count")"
-    [ -f "$case_root/.config/argon-disable-autostart" ] || fail "safe-mode marker missing"
-    assert_contains "safe mode" "$fake_log"
-    assert_contains "backoff 0s" "$fake_log"
-}
-
-test_signal_forwarding() {
-    prepare_case signal
-    write_fake
-    ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=1 FAKE_COUNT="$fake_count" FAKE_SIGNAL="$fake_signal" FAKE_MODE=wait "$UPDATER" > "$case_root/output" 2>&1 &
-    supervisor=$!
-    ticks=0
-    while [ ! -s "$fake_count" ]; do
-        [ "$ticks" -lt 5 ] || fail "fake Argon did not start"
-        sleep 1
-        ticks=$((ticks + 1))
-    done
-    kill -TERM "$supervisor"
-    wait "$supervisor" 2>/dev/null || true
-    [ -f "$fake_signal" ] || fail "supervisor did not forward TERM"
-}
-
-test_launch_window_signal() {
-    prepare_case launch-window
-    write_fake
-    fake_pid="$case_root/pid"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_PID="$fake_pid" FAKE_MODE=launch-ignore run_launch_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    if [ -s "$fake_pid" ]; then
-        kill -KILL "$(cat "$fake_pid")" 2>/dev/null || true
-    fi
-    assert_equal 143 "$status"
-}
-
-test_configured_stop_grace() {
-    prepare_case configured-grace
-    write_fake
-    ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=3 FAKE_COUNT="$fake_count" FAKE_SIGNAL="$fake_signal" FAKE_MODE=delayed-stop "$UPDATER" > "$case_root/output" 2>&1 &
-    supervisor=$!
-    ticks=0
-    while [ ! -s "$fake_count" ]; do
-        [ "$ticks" -lt 5 ] || fail "fake Argon did not start"
-        sleep 1
-        ticks=$((ticks + 1))
-    done
-    kill -TERM "$supervisor"
-    if wait "$supervisor"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 143 "$status"
-    [ -f "$fake_signal" ] || fail "configured grace killed delayed cleanup"
-}
-
-run_backoff_signal_case() {
-    signal=$1
-    expected=$2
-    case_name=$3
-    prepare_case "$case_name"
-    write_fake
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_BACKOFFS=3 ARGON_SAFE_FAILURES=2 FAKE_COUNT="$fake_count" FAKE_SIGNAL_NAME="$signal" FAKE_MODE=backoff-signal "$UPDATER" > "$case_root/output" 2>&1; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal "$expected" "$status"
-}
-
-test_signal_status_during_backoff() {
-    run_backoff_signal_case INT 130 interrupt-backoff
-    run_backoff_signal_case HUP 129 hup-backoff
-}
-
-test_helper_phase_signal_handling() {
-    prepare_case helper-signal
-    write_fake
-    write_fake_helper
-    : > "$case_root/argon.zip"
-    fake_helper_pid="$case_root/helper-pid"
-    fake_helper_complete="$case_root/helper-complete"
-    ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_PID="$fake_helper_pid" FAKE_HELPER_COMPLETE="$fake_helper_complete" FAKE_HELPER_MODE=signal-parent FAKE_HELPER_DELAY=3 FAKE_MODE=clean "$UPDATER" > "$case_root/output" 2>&1 &
-    supervisor=$!
-    ticks=0
-    while [ ! -s "$fake_helper_pid" ]; do
-        [ "$ticks" -lt 5 ] || fail "fake update helper did not start"
-        sleep 1
-        ticks=$((ticks + 1))
-    done
-    sleep 1
-    kill -0 "$supervisor" 2>/dev/null || fail "supervisor exited during helper phase"
-    if wait "$supervisor"; then
-        status=0
-    else
-        status=$?
-    fi
-    if [ -s "$fake_helper_pid" ]; then
-        kill -KILL "$(cat "$fake_helper_pid")" 2>/dev/null || true
-    fi
-    assert_equal 143 "$status"
-    [ -f "$fake_helper_complete" ] || fail "helper cleanup did not complete"
-    assert_equal 0 "$(wc -c < "$fake_count" | tr -d ' ')"
-}
-
-test_no_archive_skips_helper() {
-    prepare_case no-archive
-    write_fake
-    write_fake_helper
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=clean run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 0 "$status"
-    assert_equal 1 "$(cat "$fake_count")"
-    [ ! -f "$fake_helper_marker" ] || fail "helper ran without an archive"
-}
-
-test_initial_install_runs_helper_before_binary_check() {
-    prepare_case initial-install
-    write_fake_helper
-    : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_BINARY="$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_CREATE_BINARY=1 FAKE_HELPER_STATUS=0 run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 0 "$status"
-    [ -f "$fake_helper_marker" ] || fail "initial install helper did not run"
-    [ -x "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" ] || fail "initial install helper did not create Argon"
-}
-
-test_successful_update_starts_without_boot_check() {
-    prepare_case update-success
-    write_fake
-    write_fake_helper
-    : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_UPDATE_ENV="$fake_update_env" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=0 FAKE_MODE=environment run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 0 "$status"
-    assert_equal 1 "$(cat "$fake_count")"
-    assert_equal "" "$(cat "$fake_update_env")"
-    [ ! -e "$case_root/.updates/boot-ok" ] || fail "unexpected boot marker"
-}
-
-test_rejected_update_keeps_existing_argon_bootable() {
-    prepare_case rejected
-    write_fake
-    write_fake_helper
-    : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_MODE=reject FAKE_MODE=clean run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 0 "$status"
-    assert_equal 1 "$(cat "$fake_count")"
-    [ -f "$fake_helper_marker" ] || fail "rejected update helper did not run"
-    [ ! -f "$case_root/argon.zip" ] || fail "rejected archive remained active"
-    [ -f "$case_root/.updates/rejected/argon.zip" ] || fail "rejected archive was not quarantined"
-}
-
-test_unrecoverable_update_holds_without_argon() {
-    prepare_case unrecoverable
-    write_fake_helper
-    : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_BINARY="$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 124 "$status"
-    [ -f "$fake_helper_marker" ] || fail "unrecoverable update helper did not run"
-    assert_equal 0 "$(wc -c < "$fake_count" | tr -d ' ')"
-}
-
-test_unrecoverable_update_falls_back_to_argon() {
-    prepare_case unrecoverable-existing
-    write_fake
-    write_fake_helper
-    : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_UPDATE_ENV="$fake_update_env" FAKE_BINARY="$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=environment run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 124 "$status"
-    assert_equal 1 "$(cat "$fake_count")"
-    assert_equal "" "$(cat "$fake_update_env")"
-    [ -d "$case_root/.tmp_update" ] || fail "failed update released bootstrap cleanup"
-}
-
-test_unknown_update_status_falls_back_to_argon() {
-    prepare_case unknown-status
-    write_fake
-    write_fake_helper
-    : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_UPDATE_ENV="$fake_update_env" FAKE_BINARY="$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=99 FAKE_MODE=environment run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 124 "$status"
-    assert_equal 1 "$(cat "$fake_count")"
-    assert_equal "" "$(cat "$fake_update_env")"
-}
-
-test_failed_update_holds_after_argon_reports_already_running() {
-    prepare_case already-running
-    write_fake
-    write_fake_helper
-    : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_BINARY="$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=already-running run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 124 "$status"
-    assert_equal 1 "$(cat "$fake_count")"
-}
-
-test_failed_update_holds_when_safe_mode_marker_cannot_be_created() {
-    prepare_case marker-failure
-    write_fake
-    write_fake_helper
-    : > "$case_root/argon.zip"
-    : > "$case_root/.config"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_BACKOFFS=0 ARGON_SAFE_FAILURES=1 ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_BINARY="$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=fail run_bounded "$UPDATER"; then
-        status=0
-    else
-        status=$?
-    fi
-    assert_equal 124 "$status"
-    assert_equal 1 "$(cat "$fake_count")"
-}
-
-test_no_archive_skips_helper
-test_initial_install_runs_helper_before_binary_check
-test_successful_update_starts_without_boot_check
-test_rejected_update_keeps_existing_argon_bootable
-test_unrecoverable_update_holds_without_argon
-test_unrecoverable_update_falls_back_to_argon
-test_unknown_update_status_falls_back_to_argon
-test_failed_update_holds_after_argon_reports_already_running
-test_failed_update_holds_when_safe_mode_marker_cannot_be_created
-test_missing_binary
-test_non_regular_binary
-test_clean_exit
-test_fixed_library_path
-test_marker_bypass
-test_safe_mode
-test_signal_forwarding
-test_launch_window_signal
-test_configured_stop_grace
-test_signal_status_during_backoff
-test_helper_phase_signal_handling
-echo "updater tests passed"
+prepare clean; run_case
+[ "$status" = 0 ] || fail 'clean launch failed'
+contains 'launch 1.2.4' "$EVENTS"
+contains 'mount -t squashfs -o ro,loop' "$EVENTS"
+contains 'umount' "$EVENTS"
+contains '/tmp/argon-runtime.' "$CARD/environment"
+contains 'mknod' "$EVENTS"
+! grep -q insmod "$EVENTS" || fail 'already-loaded driver reloaded'
+prepare existing-node; ln -s /dev/null "$CARD/dev/loop-control"; run_case
+! grep -q 'mknod .*loop-control' "$EVENTS" || fail 'existing control node replaced'
+prepare module; : > "$CARD/drivers"; run_case
+contains "insmod $CARD/.argon/releases/1.2.4/.tmp_update/argon-miyoo-loop.ko max_loop=1" "$EVENTS"
+prepare update; : > "$CARD/argon.zip"; run_case
+[ "$(head -1 "$EVENTS")" = 'helper update' ] || fail 'mount preceded update'
+prepare manual; previous; : > "$CARD/.updates/rollback"; run_case
+contains 'launch 1.2.3' "$EVENTS"
+for outcome in active-fail wrong-marker; do
+    prepare "$outcome"; previous; export FAKE_MOUNT=$outcome; run_case
+    contains 'helper --rollback' "$EVENTS"
+    contains 'launch 1.2.3' "$EVENTS"
+    [ "$(cat "$CARD/.updates/active-version")" = 1.2.3 ] || fail 'fallback pointer unchanged'
+done
+prepare early; previous; export FAKE_LAUNCH=active-fail; run_case
+[ "$(grep -c '^launch' "$EVENTS")" = 2 ] || fail 'early fallback missing'
+contains 'launch 1.2.3' "$EVENTS"
+prepare missing-binary; previous; rm "$CARD/.argon/releases/1.2.4/fixture/profiles/$PROFILE/argon"; run_case
+contains 'launch 1.2.3' "$EVENTS"
+prepare non-executable; previous; chmod 644 "$CARD/.argon/releases/1.2.4/fixture/profiles/$PROFILE/argon"; run_case
+contains 'launch 1.2.3' "$EVENTS"
+prepare update-failure; : > "$CARD/argon.zip"; export FAKE_HELPER=failure; run_case
+contains 'launch 1.2.4' "$EVENTS"
+prepare both; previous; export FAKE_LAUNCH=both-fail; run_case; shutdown_expected
+prepare both-mount; previous; export FAKE_MOUNT=both-fail; run_case; shutdown_expected
+for pointer in missing malformed identical; do
+    prepare "$pointer"; export FAKE_MOUNT=active-fail
+    case "$pointer" in
+        malformed) printf bad > "$CARD/.updates/previous-version" ;;
+        identical) printf '1.2.4\n' > "$CARD/.updates/previous-version" ;;
+    esac
+    run_case; shutdown_expected
+done
+prepare invalid-active; previous; printf bad > "$CARD/.updates/active-version"; run_case
+contains 'launch 1.2.3' "$EVENTS"
+prepare helper-fail; previous; export FAKE_HELPER=failure FAKE_LAUNCH=active-fail; run_case; shutdown_expected
+prepare forced; export FAKE_POWEROFF=failure FAKE_MOUNT=both-fail; run_case; shutdown_expected
+contains 'busybox poweroff -f' "$EVENTS"
+prepare orderly; export FAKE_MOUNT=both-fail; run_case; shutdown_expected
+! grep -q 'poweroff -f' "$EVENTS" || fail 'successful shutdown forced'
+prepare timeout; previous; export FAKE_MOUNT=timeout; run_case; shutdown_expected
+[ "$(grep -c '^mount' "$EVENTS")" = 2 ] || fail 'timed out mount retried'
+[ "$(grep '^mount' "$EVENTS" | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" = 2 ] || fail 'mount directory reused'
+prepare already; export FAKE_LAUNCH=already; run_case
+[ "$status" = 75 ] || fail 'status 75 caused fallback'
+prepare stable; export FAKE_LAUNCH=stable ARGON_STABLE_SECONDS=1; run_case
+contains 'safe mode' "$CARD/log"
+! grep -q 'poweroff\|rollback' "$EVENTS" || fail 'stable launch rolled back'
+prepare signal; export FAKE_LAUNCH=wait STOP_AFTER_LAUNCH=1; run_case
+unset STOP_AFTER_LAUNCH
+[ "$status" = 143 ] || fail 'signal status lost'
+contains 'umount' "$EVENTS"
+prepare disabled; mkdir "$CARD/.config"; : > "$CARD/.config/argon-disable-autostart"; run_case
+[ ! -s "$EVENTS" ] || fail 'disabled autostart mounted runtime'
+printf 'updater tests passed\n'
