@@ -1,6 +1,18 @@
 //! Defines release ownership and temporary update layout contracts.
 
 const std = @import("std");
+const Version = @import("version.zig").Version;
+
+/// Names the Flip binary compatibility profile.
+pub const flip_profile_id = "armv7-neon-gnueabihf-glibc217";
+
+/// Formats the card-relative directory for one release version.
+pub fn releasePath(buf: []u8, version: Version) ![]const u8 {
+    if (version.beta) |beta| {
+        return std.fmt.bufPrint(buf, ".argon/releases/{d}.{d}.{d}B{d}", .{ version.major, version.minor, version.patch, beta });
+    }
+    return std.fmt.bufPrint(buf, ".argon/releases/{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
+}
 
 /// Names the archive consumed from the SD-card root.
 pub const archive_name = "argon.zip";
@@ -35,10 +47,29 @@ pub fn isAllowedPayloadPath(path: []const u8) bool {
     while (components.next()) |component| {
         if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return false;
     }
-    for (release_paths) |owned| {
-        if (std.mem.eql(u8, path, owned)) return true;
-        const directory_owned = std.mem.eql(u8, owned, ".system") or std.mem.eql(u8, owned, ".systems");
-        if (directory_owned and std.mem.startsWith(u8, path, owned) and path.len > owned.len and path[owned.len] == '/') return true;
+    if (std.mem.eql(u8, path, ".tmp_update/updater")) return true;
+    if (std.mem.startsWith(u8, path, ".tmp_update/bootstrap/")) {
+        var parts = std.mem.splitScalar(u8, path[".tmp_update/bootstrap/".len..], '/');
+        const profile = parts.next() orelse return false;
+        const file = parts.next() orelse return false;
+        return validProfileId(profile) and std.mem.eql(u8, file, "argon-update") and parts.next() == null;
     }
-    return false;
+    if (!std.mem.startsWith(u8, path, ".argon/releases/")) return false;
+    var parts = std.mem.splitScalar(u8, path[".argon/releases/".len..], '/');
+    const version_text = parts.next() orelse return false;
+    _ = Version.parse(version_text) catch return false;
+    const section = parts.next() orelse return false;
+    if (std.mem.eql(u8, section, "devices.toml")) return parts.next() == null;
+    if (std.mem.eql(u8, section, "common")) return parts.next() != null;
+    if (!std.mem.eql(u8, section, "profiles")) return false;
+    const profile = parts.next() orelse return false;
+    return validProfileId(profile) and parts.next() != null;
+}
+
+fn validProfileId(profile: []const u8) bool {
+    if (profile.len == 0) return false;
+    for (profile) |char| {
+        if (!std.ascii.isAlphanumeric(char) and char != '-' and char != '_') return false;
+    }
+    return true;
 }

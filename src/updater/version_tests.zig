@@ -42,28 +42,30 @@ test "version comparison is numeric and lexicographic by component" {
     try std.testing.expectEqual(std.math.Order.lt, old.compare(newer));
 }
 
-test "payload allowlist accepts only release-owned paths" {
-    try std.testing.expect(paths.isAllowedPayloadPath(".bin/argon"));
-    try std.testing.expect(paths.isAllowedPayloadPath(".systems/GB.system/lib/core.so"));
-    try std.testing.expect(!paths.isAllowedPayloadPath("Roms/Game.gb"));
-    try std.testing.expect(!paths.isAllowedPayloadPath("../.bin/argon"));
-    try std.testing.expect(!paths.isAllowedPayloadPath("/.bin/argon"));
+test "release path uses versioned Flip profile tree" {
+    var buf: [128]u8 = undefined;
+    try std.testing.expectEqualStrings(".argon/releases/1.2.3", try paths.releasePath(&buf, try Version.parse("1.2.3")));
+    try std.testing.expectEqualStrings("armv7-neon-gnueabihf-glibc217", paths.flip_profile_id);
 }
 
-test "payload allowlist rejects descendants of file-owned paths" {
-    try std.testing.expect(!paths.isAllowedPayloadPath(".bin/argon/extra"));
-    try std.testing.expect(!paths.isAllowedPayloadPath(".tmp_update/updater/extra"));
-    try std.testing.expect(!paths.isAllowedPayloadPath(".tmp_update/argon-update/extra"));
+test "payload allowlist accepts versioned release files and bootstrap entrypoints" {
+    try std.testing.expect(paths.isAllowedPayloadPath(".argon/releases/1.2.3/common/systems/GB.system/system.toml"));
+    try std.testing.expect(paths.isAllowedPayloadPath(".argon/releases/1.2.3/profiles/armv7-neon-gnueabihf-glibc217/argon"));
+    try std.testing.expect(paths.isAllowedPayloadPath(".argon/releases/1.2.3/profiles/arm64-linux/cores/example_libretro.so"));
+    try std.testing.expect(paths.isAllowedPayloadPath(".argon/releases/1.2.3/devices.toml"));
+    try std.testing.expect(paths.isAllowedPayloadPath(".tmp_update/updater"));
+    try std.testing.expect(paths.isAllowedPayloadPath(".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update"));
 }
 
-test "payload allowlist rejects dot traversal components" {
-    try std.testing.expect(!paths.isAllowedPayloadPath(".system/./theme.dat"));
-    try std.testing.expect(!paths.isAllowedPayloadPath(".systems/Game/../core.so"));
-}
-
-test "payload allowlist rejects repeated separators" {
-    try std.testing.expect(!paths.isAllowedPayloadPath(".system//theme.dat"));
-    try std.testing.expect(!paths.isAllowedPayloadPath(".systems/Game//core.so"));
+test "payload allowlist rejects traversal and user data" {
+    for ([_][]const u8{
+        "Roms/Game.gb", "Saves/game.sav", ".updates/active-version", ".bin/argon",
+        ".argon/releases/1.2.3/common/../Roms/game", ".argon/releases/1.2.3/common//theme",
+        ".argon/releases/../../Roms/game", ".argon/releases/bad/common/theme",
+        ".argon/releases/1.2.3/profiles/../common/theme", ".argon/releases/1.2.3/profiles//argon",
+        ".tmp_update/updater/extra", ".tmp_update/bootstrap/../argon-update",
+        "/.argon/releases/1.2.3/devices.toml",
+    }) |path| try std.testing.expect(!paths.isAllowedPayloadPath(path));
 }
 
 test "boot acknowledgement tolerates an existing absolute update directory" {
