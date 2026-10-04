@@ -96,6 +96,16 @@ pub fn main(init: std.process.Init) void {
         .log_file = stdout,
     };
 
+    const args = init.minimal.args.toSlice(init.arena.allocator()) catch std.process.exit(1);
+    if (args.len > 1) {
+        if (args.len != 2 or !std.mem.eql(u8, args[1], "--rollback")) std.process.exit(1);
+        const result = engine.requestRollback() catch |err| {
+            writeDiagnostic(io, stdout, "rollback:", err);
+            std.process.exit(1);
+        };
+        std.process.exit(exitCode(result));
+    }
+
     var presenter = updater_ui.Presenter.init(std.heap.c_allocator, io) catch |err| {
         writeDiagnostic(io, stdout, "display: progress unavailable", err);
         engine.progress = null;

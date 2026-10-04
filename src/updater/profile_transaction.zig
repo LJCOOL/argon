@@ -5,17 +5,24 @@ const fs_compat = @import("fs_compat.zig");
 const manifest = @import("manifest.zig");
 const paths = @import("paths.zig");
 const zip = @import("zip.zig");
+/// Exposes parsed release versions.
 pub const Version = @import("version.zig").Version;
 const legacy = @import("transaction.zig");
 
+/// Reports installation, recovery, rejection, or absence of work.
 pub const RunResult = enum { committed, rolled_back, rejected, no_update };
+/// Shares updater progress contracts with the display.
 pub const OperationKind = legacy.OperationKind;
+/// Shares updater progress contracts with the display.
 pub const ProgressStage = legacy.ProgressStage;
+/// Shares updater progress contracts with the display.
 pub const FailureKind = legacy.FailureKind;
+/// Shares updater progress contracts with the display.
 pub const ProgressEvent = legacy.ProgressEvent;
+/// Shares updater progress contracts with the display.
 pub const ProgressSink = legacy.ProgressSink;
 
-/// Coordinates one format 2 Flip release update.
+/// Installs format 3 releases and recovers durable rollback requests.
 pub const Engine = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -25,11 +32,14 @@ pub const Engine = struct {
     log_file: ?std.Io.File = null,
     progress: ?ProgressSink = null,
 
+    /// Recovers pending operations and installs one verified image release.
     pub fn run(self: *Engine) !RunResult {
         self.emit(.{ .stage = .checking_package });
         var root = try std.Io.Dir.openDirAbsolute(self.io, self.layout.root, .{ .iterate = true });
         defer root.close(self.io);
         try fs_compat.createDirPath(self.io, root, ".updates");
+        const rollback_result = try self.rollback();
+        if (rollback_result == .rolled_back) return rollback_result;
         var recovered: ?RunResult = null;
         if (try self.readVersion(root, ".updates/profile-journal")) |interrupted| {
             self.emit(.{ .stage = .recovering_transaction });
@@ -64,7 +74,10 @@ pub const Engine = struct {
             return .rejected;
         };
         defer candidate.deinit(self.allocator);
-        if (candidate.format != 2) return error.UnsupportedFormat;
+        if (candidate.format != 3) {
+            try self.quarantineArchive(root);
+            return .rejected;
+        }
 
         const stage = ".updates/staging-release";
         self.emit(.{ .stage = .preparing_files });
@@ -88,6 +101,72 @@ pub const Engine = struct {
         try self.completeRelease(root, candidate.version);
         self.emit(.{ .stage = .ready_to_launch });
         return .committed;
+    }
+
+    /// Durably requests rollback, then completes or recovers the pointer swap.
+    pub fn requestRollback(engine: *Engine) !RunResult {
+        var root = try std.Io.Dir.openDirAbsolute(engine.io, engine.layout.root, .{});
+        defer root.close(engine.io);
+        try fs_compat.createDirPath(engine.io, root, ".updates");
+        if ((try fs_compat.pathKind(engine.io, root, ".updates/rollback")) == null) {
+            const request = try root.createFile(engine.io, ".updates/rollback", .{});
+            defer request.close(engine.io);
+            try fs_compat.syncFile(request);
+            var updates = try root.openDir(engine.io, ".updates", .{});
+            defer updates.close(engine.io);
+            if (fs_compat.syncError(fs_compat.syncDirectoryErrno(updates))) |err| return err;
+        }
+        return engine.rollback();
+    }
+
+    /// Completes a requested source-to-target pointer swap without repeating it.
+    pub fn rollback(self: *Engine) !RunResult {
+        var root = try std.Io.Dir.openDirAbsolute(self.io, self.layout.root, .{ .iterate = true });
+        defer root.close(self.io);
+        const journal_path = ".updates/rollback-journal";
+        var source: ?Version = null;
+        var target: Version = undefined;
+        if ((try fs_compat.pathKind(self.io, root, journal_path)) != null) {
+            const bytes = try root.readFileAlloc(self.io, journal_path, self.allocator, std.Io.Limit.limited(128));
+            defer self.allocator.free(bytes);
+            var lines = std.mem.splitScalar(u8, std.mem.trim(u8, bytes, "\r\n"), '\n');
+            const from = lines.next() orelse return error.InvalidVersion;
+            const to = lines.next() orelse return error.InvalidVersion;
+            if (lines.next() != null) return error.InvalidVersion;
+            if (!std.mem.eql(u8, from, "-")) source = try Version.parse(from);
+            target = try Version.parse(to);
+        } else {
+            if ((try fs_compat.pathKind(self.io, root, ".updates/rollback")) == null) return .no_update;
+            source = self.readVersion(root, ".updates/active-version") catch |err| switch (err) {
+                error.InvalidVersion => null,
+                else => return err,
+            };
+            target = (try self.readVersion(root, ".updates/previous-version")) orelse return error.NoPreviousRelease;
+            if (source) |old| if (old.compare(target) == .eq) return error.NoPreviousRelease;
+            var release_buf: [128]u8 = undefined;
+            const release = try paths.releasePath(&release_buf, target);
+            const image = try std.fmt.allocPrint(self.allocator, "{s}/runtime.sqfs", .{release});
+            defer self.allocator.free(image);
+            if ((try fs_compat.pathKind(self.io, root, image)) != .file) return error.NoPreviousRelease;
+            var source_buf: [64]u8 = undefined;
+            var target_buf: [64]u8 = undefined;
+            const journal = try std.fmt.allocPrint(self.allocator, "{s}{s}", .{
+                if (source) |old| try versionLine(&source_buf, old) else "-\n",
+                try versionLine(&target_buf, target),
+            });
+            defer self.allocator.free(journal);
+            try self.writeAtomic(root, journal_path, journal);
+        }
+        if (source) |old| {
+            if (old.compare(target) == .eq) return error.NoPreviousRelease;
+            var buf: [64]u8 = undefined;
+            try self.writeAtomic(root, ".updates/previous-version", try versionLine(&buf, old));
+        } else try self.removeFile(root, ".updates/previous-version");
+        var buf: [64]u8 = undefined;
+        try self.writeAtomic(root, ".updates/active-version", try versionLine(&buf, target));
+        try self.removeFile(root, ".updates/rollback");
+        try self.removeFile(root, journal_path);
+        return .rolled_back;
     }
 
     fn completeRelease(self: *Engine, root: std.Io.Dir, version: Version) !void {

@@ -25,6 +25,7 @@ fn write(dir: std.Io.Dir, path: []const u8, data: []const u8, mode: u16) !void {
     try file.writeStreamingAll(std.testing.io, data);
 }
 
+/// Builds a format 3 test archive and copies it to the fixture card.
 pub fn packageFixture(tmp: std.Io.Dir, root: []const u8, version: []const u8) !void {
     const profile = paths.flip_profile_id;
     const argon = try std.fmt.allocPrint(std.testing.allocator, "dist/profiles/{s}/argon", .{profile});
@@ -38,6 +39,7 @@ pub fn packageFixture(tmp: std.Io.Dir, root: []const u8, version: []const u8) !v
     try write(tmp, "dist/common/systems/GB.system/system.toml", "core = \"core\"\n", 0o644);
     try write(tmp, "dist/devices.toml", "[flip]\nprofile = \"armv7-neon-gnueabihf-glibc217\"\n", 0o644);
     try write(tmp, "dist/.tmp_update/updater", "#!/bin/sh\n", 0o755);
+    try write(tmp, "dist/.tmp_update/argon-miyoo-loop.ko", "module", 0o644);
     try write(tmp, bootstrap, &arm_elf, 0o755);
     const profile_helper = try std.fmt.allocPrint(std.testing.allocator, "dist/profiles/{s}/argon-update", .{profile});
     defer std.testing.allocator.free(profile_helper);
@@ -83,9 +85,9 @@ test "fresh Flip archive publishes a versioned release" {
     const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(active);
     try std.testing.expectEqualStrings("1.2.3\n", active);
-    const launcher = try tmp.dir.readFileAlloc(std.testing.io, "card/.argon/releases/1.2.3/profiles/armv7-neon-gnueabihf-glibc217/argon", std.testing.allocator, std.Io.Limit.limited(64));
-    defer std.testing.allocator.free(launcher);
-    try std.testing.expectEqualSlices(u8, &arm_elf, launcher);
+    const image = try tmp.dir.readFileAlloc(std.testing.io, "card/.argon/releases/1.2.3/runtime.sqfs", std.testing.allocator, std.Io.Limit.limited(1024 * 1024));
+    defer std.testing.allocator.free(image);
+    try std.testing.expectEqualStrings("hsqs", image[0..4]);
 }
 
 test "verified update publishes bootstrap files before returning" {
@@ -307,4 +309,51 @@ test "interrupted stage leaves a newer replacement archive usable" {
     const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(active);
     try std.testing.expectEqualStrings("1.2.5\n", active);
+}
+
+test "rollback journal recovery finishes a fixed swap exactly once" {
+    for (0..4) |phase| {
+        var tmp = std.testing.tmpDir(.{ .iterate = true });
+        defer tmp.cleanup();
+        var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const len = try tmp.dir.realPath(std.testing.io, &root_buf);
+        const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root_buf[0..len]});
+        defer std.testing.allocator.free(card);
+        try write(tmp.dir, "card/.argon/releases/1.2.3/runtime.sqfs", "old", 0o644);
+        try write(tmp.dir, "card/.argon/releases/1.2.4/runtime.sqfs", "new", 0o644);
+        try write(tmp.dir, "card/.updates/rollback", "", 0o644);
+        try write(tmp.dir, "card/.updates/active-version", if (phase == 3) "1.2.3\n" else "1.2.4\n", 0o644);
+        try write(tmp.dir, "card/.updates/previous-version", if (phase >= 2) "1.2.4\n" else "1.2.3\n", 0o644);
+        if (phase != 0) try write(tmp.dir, "card/.updates/rollback-journal", "1.2.4\n1.2.3\n", 0o644);
+        var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+        try std.testing.expectEqual(subject.RunResult.rolled_back, try engine.rollback());
+        const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
+        defer std.testing.allocator.free(active);
+        try std.testing.expectEqualStrings("1.2.3\n", active);
+        const previous = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/previous-version", std.testing.allocator, std.Io.Limit.limited(64));
+        defer std.testing.allocator.free(previous);
+        try std.testing.expectEqualStrings("1.2.4\n", previous);
+        try std.testing.expectEqual(subject.RunResult.no_update, try engine.rollback());
+        try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.updates/rollback-journal", .{}));
+        try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.updates/rollback", .{}));
+    }
+}
+
+test "rollback rejects missing or identical previous versions without mutation" {
+    for ([_]?[]const u8{ null, "1.2.4\n" }) |previous| {
+        var tmp = std.testing.tmpDir(.{ .iterate = true });
+        defer tmp.cleanup();
+        var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const len = try tmp.dir.realPath(std.testing.io, &root_buf);
+        const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root_buf[0..len]});
+        defer std.testing.allocator.free(card);
+        try write(tmp.dir, "card/.updates/active-version", "1.2.4\n", 0o644);
+        try write(tmp.dir, "card/.updates/rollback", "", 0o644);
+        if (previous) |value| try write(tmp.dir, "card/.updates/previous-version", value, 0o644);
+        var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+        try std.testing.expectError(error.NoPreviousRelease, engine.rollback());
+        const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
+        defer std.testing.allocator.free(active);
+        try std.testing.expectEqualStrings("1.2.4\n", active);
+    }
 }
