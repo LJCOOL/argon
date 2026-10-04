@@ -45,6 +45,15 @@ test "native helper installs, commits, updates, and falls back while preserving 
     const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(active);
     try std.testing.expectEqualStrings("1.2.3\n", active);
+
+    try fixture.packageFixture(tmp.dir, root, "1.2.4");
+    try std.testing.expectEqual(@as(u8, 2), try runHelper(card));
+    try fixture.packageFixture(tmp.dir, root, "1.2.5");
+    try write(tmp.dir, "card/.updates/boot-ok", "1.2.4\n");
+    try std.testing.expectEqual(@as(u8, 2), try runHelper(card));
+    const replacement_active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(replacement_active);
+    try std.testing.expectEqualStrings("1.2.5\n", replacement_active);
     for ([_]struct { path: []const u8, expected: []const u8 }{
         .{ .path = "card/Saves/GB/game.sav", .expected = "save" },
         .{ .path = "card/Roms/GB/game.gb", .expected = "rom" },

@@ -19,6 +19,8 @@ Put `dist/argon.zip` at `/argon.zip` on the card. Copy `dist/.tmp_update/updater
 
 For later updates, replace `/argon.zip` and reboot. The shell runs the active profile's native updater. That updater verifies the complete archive, stages `common/` and `profiles/` under `/.argon/releases/<version>/`, and atomically selects the new version. The launcher receives `ARGON_COMMON_ROOT`, `ARGON_PROFILE_ROOT`, and `ARGON_RELEASE_VERSION` and writes that version to `/.updates/boot-ok` after initialization. The next helper run commits it.
 
+If another `argon.zip` arrives while a release is waiting for its boot check, the helper completes that boot check first. It retains an archive for a different version and applies it in the same run. A failed pending release is rolled back before the replacement archive is validated.
+
 One prior complete release is retained. If a pending launcher exits or fails to acknowledge within the boot timeout, the shell runs the prior profile's helper to roll back and then starts the prior launcher. The default boot timeout is 30 seconds; `ARGON_BOOT_TIMEOUT_SECONDS` can override it. An update from one device can be installed before another device has ever booted; this Flip-only phase packages only the Flip profile.
 
 ROMs, BIOS, saves, save states, settings, and logs stay at `/Roms`, `/Bios`, `/Saves`, `/.data`, and `/.logs`. The updater never owns these paths.

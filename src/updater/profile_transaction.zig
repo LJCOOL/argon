@@ -30,16 +30,21 @@ pub const Engine = struct {
         var root = try std.Io.Dir.openDirAbsolute(self.io, self.layout.root, .{ .iterate = true });
         defer root.close(self.io);
         try fs_compat.createDirPath(self.io, root, ".updates");
+        var recovered: ?RunResult = null;
         if (try self.readVersion(root, ".updates/profile-journal")) |interrupted| {
             self.emit(.{ .stage = .recovering_transaction });
             if ((try self.readVersion(root, ".updates/pending-version")) == null) {
-                return self.rollbackInterrupted(root, interrupted);
+                recovered = try self.rollbackInterrupted(root, interrupted);
+            } else {
+                try self.removeFile(root, ".updates/profile-journal");
             }
-            try self.removeFile(root, ".updates/profile-journal");
         }
         if (try self.readVersion(root, ".updates/pending-version")) |pending| {
             self.emit(.{ .stage = .recovering_transaction });
-            return self.resolvePending(root, pending);
+            recovered = try self.resolvePending(root, pending);
+        }
+        if (recovered) |result| {
+            if ((try fs_compat.pathKind(self.io, root, paths.archive_name)) == null) return result;
         }
         const current = try self.readVersion(root, ".updates/active-version");
         self.emit(.{ .operation = if (current == null) .install else .update });
@@ -120,7 +125,7 @@ pub const Engine = struct {
         try self.removeFile(root, ".updates/previous-version");
         try self.removeFile(root, ".updates/boot-ok");
         try self.removeFile(root, ".updates/pending-version");
-        try self.quarantineArchive(root);
+        if (try self.archiveMatchesVersion(root, pending)) try self.quarantineArchive(root);
         return .rolled_back;
     }
 
@@ -158,7 +163,7 @@ pub const Engine = struct {
             try self.removeFile(root, ".updates/previous-version");
         }
         try self.removeFile(root, ".updates/profile-journal");
-        try self.quarantineArchive(root);
+        if (try self.archiveMatchesVersion(root, interrupted)) try self.quarantineArchive(root);
         return .rolled_back;
     }
 

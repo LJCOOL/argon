@@ -236,7 +236,7 @@ test "corrupt archive is rejected before release activation" {
     rejected.close(std.testing.io);
 }
 
-test "boot commit preserves a newer archive placed during pending boot" {
+test "boot commit applies a newer archive placed during pending boot" {
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -255,8 +255,30 @@ test "boot commit preserves a newer archive placed during pending boot" {
     try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
     try write(tmp.dir, "card/.updates/boot-ok", "1.2.3\n", 0o644);
     try packageFixture(tmp.dir, root, "1.2.4");
-    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
-    const pending_archive = try tmp.dir.openFile(std.testing.io, "card/argon.zip", .{});
-    pending_archive.close(std.testing.io);
     try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(active);
+    try std.testing.expectEqualStrings("1.2.4\n", active);
+}
+
+test "failed pending boot keeps and applies a newer archive" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const root = root_buf[0..root_len];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+    try packageFixture(tmp.dir, root, "1.2.3");
+    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    try write(tmp.dir, "card/.updates/boot-ok", "1.2.3\n", 0o644);
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    try packageFixture(tmp.dir, root, "1.2.4");
+    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    try packageFixture(tmp.dir, root, "1.2.5");
+    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(active);
+    try std.testing.expectEqualStrings("1.2.5\n", active);
 }
