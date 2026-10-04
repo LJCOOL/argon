@@ -86,7 +86,6 @@ pub const update_transaction_path = _shared.update_transaction_path;
 /// Re-exports the installed release version record.
 pub const update_installed_version_path = _shared.update_installed_version_path;
 /// Re-exports the successful-boot marker.
-pub const update_boot_ok_path = _shared.update_boot_ok_path;
 /// Re-exports the update status record.
 pub const update_status_path = _shared.update_status_path;
 

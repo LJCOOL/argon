@@ -30,7 +30,6 @@ const Worker = struct {
 /// Maps transaction outcomes to the supervisor shell protocol.
 pub fn exitCode(result: transaction.RunResult) u8 {
     return switch (result) {
-        .activated_pending => 2,
         .committed, .rolled_back, .rejected, .no_update => 0,
     };
 }

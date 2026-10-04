@@ -150,14 +150,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     device_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = target, .optimize = optimize, .link_libc = true }));
     mi_gfx_backend_mod.addImport("device", device_mod);
 
-    const launcher_update_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/update.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "device", .module = device_mod }},
-    });
-    exe.root_module.addImport("update", launcher_update_mod);
-
     const flip_backend_mod = b.createModule(.{
         .root_source_file = b.path("src/devices/flip_backend.zig"),
         .target = target,

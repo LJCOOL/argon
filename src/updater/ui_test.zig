@@ -275,6 +275,23 @@ test "updater palette falls back when theme files are unavailable" {
     try std.testing.expectEqual(@as(u32, 0xffe14b58), palette.accent);
 }
 
+test "updater reads the active release theme from the card without shell environment" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, ".updates");
+    try tmp.dir.createDirPath(std.testing.io, ".data");
+    try tmp.dir.createDirPath(std.testing.io, ".argon/releases/1.2.3/common/system");
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = ".updates/active-version", .data = "1.2.3\n" });
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = ".data/settings.toml", .data = "theme = \"Test Theme\"\n" });
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = ".argon/releases/1.2.3/common/system/themes.toml", .data = "[[theme]]\nname = \"Test Theme\"\nbackground = \"#102030\"\nforeground = \"#e0f0ff\"\naccent = \"#ff8000\"\n" });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const palette = ui.loadPaletteAtCardRoot(std.testing.io, std.testing.allocator, root_buf[0..root_len]);
+    try std.testing.expectEqual(@as(u32, 0xff102030), palette.background);
+    try std.testing.expectEqual(@as(u32, 0xffe0f0ff), palette.foreground);
+    try std.testing.expectEqual(@as(u32, 0xffff8000), palette.accent);
+}
+
 test "updater frame keeps elements in device screen order" {
     const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
     defer std.testing.allocator.free(pixels);

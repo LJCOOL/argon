@@ -1,6 +1,6 @@
 # Argon bootstrap supervisor
 
-`bootstrap/updater` is the stable Mini Flip entrypoint at `/.tmp_update/updater` on the SD card. It selects the active release from `/.updates/active-version`, starts the launcher at `/.argon/releases/<version>/profiles/armv7-neon-gnueabihf-glibc217/argon`, and writes diagnostics to `/.logs/argon-supervisor.log`. The entrypoint is seeded on a fresh card and is not replaced by later updates.
+`bootstrap/updater` is the Mini Flip entrypoint at `/.tmp_update/updater` on the SD card. It selects the active release from `/.updates/active-version`, starts the launcher at `/.argon/releases/<version>/profiles/armv7-neon-gnueabihf-glibc217/argon`, and writes diagnostics to `/.logs/argon-supervisor.log`. Every successful update replaces this entrypoint and the card-root bootstrap helper from the verified archive.
 
 ## Fresh card
 
@@ -17,11 +17,11 @@ Put `dist/argon.zip` at `/argon.zip` on the card. Copy `dist/.tmp_update/updater
 
 ## Update and recovery
 
-For later updates, replace `/argon.zip` and reboot. The shell runs the active profile's native updater. That updater verifies the complete archive, stages `common/` and `profiles/` under `/.argon/releases/<version>/`, and atomically selects the new version. The launcher receives `ARGON_COMMON_ROOT`, `ARGON_PROFILE_ROOT`, and `ARGON_RELEASE_VERSION` and writes that version to `/.updates/boot-ok` after initialization. The next helper run commits it.
+For later updates, replace `/argon.zip` and reboot. The shell runs the active profile's native updater. That updater verifies the complete archive, stages every payload including `.tmp_update/` under `/.argon/releases/<version>/`, publishes the card-root `.tmp_update` files, and selects the new version. The launcher receives `ARGON_COMMON_ROOT`, `ARGON_PROFILE_ROOT`, and `ARGON_RELEASE_VERSION`.
 
-If another `argon.zip` arrives while a release is waiting for its boot check, the helper completes that boot check first. It retains an archive for a different version and applies it in the same run. A failed pending release is rolled back before the replacement archive is validated.
+The update journal completes an interrupted publication on the next run. If a different `argon.zip` is present, the helper then processes it in the same run.
 
-One prior complete release is retained. If a pending launcher exits or fails to acknowledge within the boot timeout, the shell runs the prior profile's helper to roll back and then starts the prior launcher. The default boot timeout is 30 seconds; `ARGON_BOOT_TIMEOUT_SECONDS` can override it. An update from one device can be installed before another device has ever booted; this Flip-only phase packages only the Flip profile.
+One prior complete release is retained for a future manual restore mechanism. There is no after-boot health check or automatic rollback. This phase packages only the Flip profile.
 
 ROMs, BIOS, saves, save states, settings, and logs stay at `/Roms`, `/Bios`, `/Saves`, `/.data`, and `/.logs`. The updater never owns these paths.
 
@@ -33,4 +33,4 @@ ROMs, BIOS, saves, save states, settings, and logs stay at `/Roms`, `/Bios`, `/S
 - Five rapid failures create `/.config/argon-disable-autostart`.
 - `TERM`, `INT`, and `HUP` are forwarded to the child, with a five-second grace period before `KILL`.
 
-The native helper returns `2` when a release is pending and `0` for commit, rollback, rejection, or no update. An unrecoverable helper failure returns `1` and is recorded in the supervisor log.
+The native helper returns `0` for a successful update, rejected archive, or no update. An unrecoverable helper failure returns `1` and is recorded in the supervisor log.

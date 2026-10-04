@@ -22,7 +22,7 @@ fn runHelper(card: []const u8) !u8 {
     return switch (result.term) { .exited => |code| code, else => error.HelperDidNotExit };
 }
 
-test "native helper installs, commits, updates, and falls back while preserving user files" {
+test "native helper installs and updates immediately while preserving user files" {
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -35,22 +35,16 @@ test "native helper installs, commits, updates, and falls back while preserving 
     try write(tmp.dir, "card/.data/settings.toml", "settings");
 
     try fixture.packageFixture(tmp.dir, root, "1.2.3");
-    try std.testing.expectEqual(@as(u8, 2), try runHelper(card));
-    try write(tmp.dir, "card/.updates/boot-ok", "1.2.3\n");
     try std.testing.expectEqual(@as(u8, 0), try runHelper(card));
 
     try fixture.packageFixture(tmp.dir, root, "1.2.4");
-    try std.testing.expectEqual(@as(u8, 2), try runHelper(card));
     try std.testing.expectEqual(@as(u8, 0), try runHelper(card));
     const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(active);
-    try std.testing.expectEqualStrings("1.2.3\n", active);
+    try std.testing.expectEqualStrings("1.2.4\n", active);
 
-    try fixture.packageFixture(tmp.dir, root, "1.2.4");
-    try std.testing.expectEqual(@as(u8, 2), try runHelper(card));
     try fixture.packageFixture(tmp.dir, root, "1.2.5");
-    try write(tmp.dir, "card/.updates/boot-ok", "1.2.4\n");
-    try std.testing.expectEqual(@as(u8, 2), try runHelper(card));
+    try std.testing.expectEqual(@as(u8, 0), try runHelper(card));
     const replacement_active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(replacement_active);
     try std.testing.expectEqualStrings("1.2.5\n", replacement_active);

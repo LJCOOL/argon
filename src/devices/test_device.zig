@@ -102,7 +102,6 @@ pub const update_transaction_path = update_dir_path ++ "/transaction";
 /// Identifies host-test installed version state.
 pub const update_installed_version_path = update_dir_path ++ "/installed-version";
 /// Identifies host-test boot acknowledgement.
-pub const update_boot_ok_path = update_dir_path ++ "/boot-ok";
 /// Identifies host-test update status.
 pub const update_status_path = update_dir_path ++ "/status";
 /// Identifies the host-test hall-sensor node.

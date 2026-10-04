@@ -5,10 +5,10 @@ const fs_compat = @import("fs_compat.zig");
 const manifest = @import("manifest.zig");
 const paths = @import("paths.zig");
 const zip = @import("zip.zig");
-const Version = @import("version.zig").Version;
+pub const Version = @import("version.zig").Version;
 const legacy = @import("transaction.zig");
 
-pub const RunResult = legacy.RunResult;
+pub const RunResult = enum { committed, rolled_back, rejected, no_update };
 pub const OperationKind = legacy.OperationKind;
 pub const ProgressStage = legacy.ProgressStage;
 pub const FailureKind = legacy.FailureKind;
@@ -33,22 +33,22 @@ pub const Engine = struct {
         var recovered: ?RunResult = null;
         if (try self.readVersion(root, ".updates/profile-journal")) |interrupted| {
             self.emit(.{ .stage = .recovering_transaction });
-            if ((try self.readVersion(root, ".updates/pending-version")) == null) {
-                recovered = try self.rollbackInterrupted(root, interrupted);
+            var interrupted_path_buf: [128]u8 = undefined;
+            const interrupted_path = try paths.releasePath(&interrupted_path_buf, interrupted);
+            if ((try fs_compat.pathKind(self.io, root, interrupted_path)) == .directory) {
+                try self.completeRelease(root, interrupted);
+                recovered = .committed;
             } else {
+                try self.removeTree(root, ".updates/staging-release");
                 try self.removeFile(root, ".updates/profile-journal");
+                recovered = .rolled_back;
             }
-        }
-        if (try self.readVersion(root, ".updates/pending-version")) |pending| {
-            self.emit(.{ .stage = .recovering_transaction });
-            recovered = try self.resolvePending(root, pending);
         }
         if (recovered) |result| {
             if ((try fs_compat.pathKind(self.io, root, paths.archive_name)) == null) return result;
         }
         const current = try self.readVersion(root, ".updates/active-version");
         self.emit(.{ .operation = if (current == null) .install else .update });
-        const older_fallback = try self.readVersion(root, ".updates/previous-version");
         const input = root.openFile(self.io, paths.archive_name, .{}) catch |err| switch (err) {
             error.FileNotFound => return .no_update,
             else => return err,
@@ -72,7 +72,6 @@ pub const Engine = struct {
         try fs_compat.createDirPath(self.io, root, stage);
         self.emit(.{ .stage = .installing_files });
         for (candidate.files) |record| {
-            if (std.mem.startsWith(u8, record.path, ".tmp_update/")) continue;
             try self.stageFile(root, stage, &archive, record);
         }
         try self.syncTree(root, stage);
@@ -82,51 +81,40 @@ pub const Engine = struct {
         try fs_compat.createDirPath(self.io, root, ".argon/releases");
         if ((try fs_compat.pathKind(self.io, root, release_path)) != null) return error.ReleaseAlreadyExists;
         var version_buf: [64]u8 = undefined;
-        const version_text = try versionLine(&version_buf, candidate.version);
-        try self.writeAtomic(root, ".updates/profile-journal", version_text);
-        if (current) |old| {
-            var old_buf: [64]u8 = undefined;
-            try self.writeAtomic(root, ".updates/previous-version", try versionLine(&old_buf, old));
-        }
+        try self.writeAtomic(root, ".updates/profile-journal", try versionLine(&version_buf, candidate.version));
         self.emit(.{ .stage = .activating_release });
         try root.rename(stage, root, release_path, self.io);
         try self.syncParent(root, release_path);
-        try self.writeAtomic(root, ".updates/active-version", version_text);
-        try self.writeAtomic(root, ".updates/pending-version", version_text);
-        try self.removeFile(root, ".updates/profile-journal");
-        if (older_fallback) |older| {
-            if (current == null or older.compare(current.?) != .eq) {
-                var older_path_buf: [128]u8 = undefined;
-                try self.removeTree(root, try paths.releasePath(&older_path_buf, older));
-            }
-        }
+        try self.completeRelease(root, candidate.version);
         self.emit(.{ .stage = .ready_to_launch });
-        return .activated_pending;
+        return .committed;
     }
 
-    fn resolvePending(self: *Engine, root: std.Io.Dir, pending: Version) !RunResult {
-        const boot_ok = self.readVersion(root, ".updates/boot-ok") catch null;
-        if (boot_ok != null and boot_ok.?.compare(pending) == .eq) {
-            self.emit(.{ .stage = .committing });
-            try self.removeFile(root, ".updates/pending-version");
-            try self.removeFile(root, ".updates/boot-ok");
-            if (try self.archiveMatchesVersion(root, pending)) try self.removeFile(root, paths.archive_name);
-            return .committed;
-        }
-        const previous = try self.readVersion(root, ".updates/previous-version");
-        if (previous) |old| {
-            var line_buf: [64]u8 = undefined;
-            try self.writeAtomic(root, ".updates/active-version", try versionLine(&line_buf, old));
-        } else {
-            try self.removeFile(root, ".updates/active-version");
+    fn completeRelease(self: *Engine, root: std.Io.Dir, version: Version) !void {
+        self.emit(.{ .stage = .committing });
+        const current = try self.readVersion(root, ".updates/active-version");
+        if (current == null or current.?.compare(version) != .eq) {
+            if (current) |old| {
+                var previous_buf: [64]u8 = undefined;
+                try self.writeAtomic(root, ".updates/previous-version", try versionLine(&previous_buf, old));
+            } else try self.removeFile(root, ".updates/previous-version");
         }
         var release_buf: [128]u8 = undefined;
-        try self.removeTree(root, try paths.releasePath(&release_buf, pending));
-        try self.removeFile(root, ".updates/previous-version");
-        try self.removeFile(root, ".updates/boot-ok");
+        const release_path = try paths.releasePath(&release_buf, version);
+        const helper_source = try std.fmt.allocPrint(self.allocator, "{s}/.tmp_update/bootstrap/{s}/argon-update", .{ release_path, paths.flip_profile_id });
+        defer self.allocator.free(helper_source);
+        const helper_target = ".tmp_update/bootstrap/" ++ paths.flip_profile_id ++ "/argon-update";
+        try self.publishBootstrapFile(root, helper_source, helper_target);
+        const hook_source = try std.fmt.allocPrint(self.allocator, "{s}/.tmp_update/updater", .{release_path});
+        defer self.allocator.free(hook_source);
+        try self.publishBootstrapFile(root, hook_source, ".tmp_update/updater");
+        var active_buf: [64]u8 = undefined;
+        try self.writeAtomic(root, ".updates/active-version", try versionLine(&active_buf, version));
         try self.removeFile(root, ".updates/pending-version");
-        if (try self.archiveMatchesVersion(root, pending)) try self.quarantineArchive(root);
-        return .rolled_back;
+        try self.removeFile(root, ".updates/boot-ok");
+        try self.pruneReleases(root, version);
+        if (try self.archiveMatchesVersion(root, version)) try self.removeFile(root, paths.archive_name);
+        try self.removeFile(root, ".updates/profile-journal");
     }
 
     fn archiveMatchesVersion(self: *Engine, root: std.Io.Dir, expected: Version) !bool {
@@ -145,26 +133,32 @@ pub const Engine = struct {
         return parsed.version.compare(expected) == .eq;
     }
 
-    fn rollbackInterrupted(self: *Engine, root: std.Io.Dir, interrupted: Version) !RunResult {
-        const active = try self.readVersion(root, ".updates/active-version");
-        if (active != null and active.?.compare(interrupted) == .eq) {
-            const previous = try self.readVersion(root, ".updates/previous-version");
-            if (previous) |old| {
-                var line_buf: [64]u8 = undefined;
-                try self.writeAtomic(root, ".updates/active-version", try versionLine(&line_buf, old));
-            } else try self.removeFile(root, ".updates/active-version");
-        }
-        var release_buf: [128]u8 = undefined;
-        try self.removeTree(root, try paths.releasePath(&release_buf, interrupted));
-        try self.removeTree(root, ".updates/staging-release");
-        const restored = try self.readVersion(root, ".updates/active-version");
+    fn publishBootstrapFile(self: *Engine, root: std.Io.Dir, source: []const u8, target: []const u8) !void {
+        if ((try fs_compat.pathKind(self.io, root, source)) != .file) return error.MissingPayload;
+        if (try fs_compat.pathKind(self.io, root, target)) |kind| if (kind != .file) return error.UnsafePath;
+        try fs_compat.copyFile(self.io, root, source, root, target);
+        const published = try root.openFile(self.io, target, .{});
+        defer published.close(self.io);
+        try fs_compat.syncFile(published);
+        try self.syncParent(root, target);
+        try self.syncParent(root, ".tmp_update");
+    }
+
+    fn pruneReleases(self: *Engine, root: std.Io.Dir, active: Version) !void {
         const previous = try self.readVersion(root, ".updates/previous-version");
-        if (restored != null and previous != null and restored.?.compare(previous.?) == .eq) {
-            try self.removeFile(root, ".updates/previous-version");
+        var releases = try root.openDir(self.io, ".argon/releases", .{ .iterate = true });
+        defer releases.close(self.io);
+        var iterator = releases.iterate();
+        while (try iterator.next(self.io)) |entry| {
+            if (entry.kind != .directory) continue;
+            const candidate = Version.parse(entry.name) catch continue;
+            if (candidate.compare(active) == .eq) continue;
+            if (previous != null and candidate.compare(previous.?) == .eq) continue;
+            const path = try std.fmt.allocPrint(self.allocator, ".argon/releases/{s}", .{entry.name});
+            defer self.allocator.free(path);
+            try self.removeTree(root, path);
         }
-        try self.removeFile(root, ".updates/profile-journal");
-        if (try self.archiveMatchesVersion(root, interrupted)) try self.quarantineArchive(root);
-        return .rolled_back;
+        try self.syncParent(root, ".argon/releases/unused");
     }
 
     fn quarantineArchive(self: *Engine, root: std.Io.Dir) !void {

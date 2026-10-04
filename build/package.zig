@@ -54,7 +54,6 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     const optimize = config.optimize;
     const version = config.version;
     const updater_exe = production.updater;
-    const test_dev_mod = host.device;
     const test_step = host.aggregate;
     const install_host_updater = host.install_updater;
     const install_package_exe = tools.install_generator;
@@ -217,19 +216,12 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     const package_step = b.step("package", "Assemble deterministic Argon update archive");
     package_step.dependOn(&run_package.step);
 
-    const updater_integration_update_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/update.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "device", .module = test_dev_mod }},
-    });
     const updater_integration_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/updater/integration_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
-            .imports = &.{.{ .name = "update", .module = updater_integration_update_mod }},
         }),
     });
     modules.addUpdaterFsCompat(b, updater_integration_tests.root_module);

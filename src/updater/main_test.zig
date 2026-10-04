@@ -18,17 +18,12 @@ test "helper maps safe outcomes to zero" {
     try std.testing.expectEqual(@as(u8, 0), exitCode(.rolled_back));
 }
 
-test "helper maps activated pending to two" {
-    try std.testing.expectEqual(@as(u8, 2), exitCode(.activated_pending));
-}
-
 test "helper maps unrecoverable outcomes to one" {
     try std.testing.expectEqual(@as(u8, 1), errorExitCode(error.RecoveryFailed));
 }
 
 test "final state selects ready stage for safe transaction results" {
     const safe_results = [_]transaction.RunResult{
-        .activated_pending,
         .committed,
         .rolled_back,
         .no_update,

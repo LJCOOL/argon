@@ -79,7 +79,7 @@ test "fresh Flip archive publishes a versioned release" {
         .target = "flip",
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };
-    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(active);
     try std.testing.expectEqualStrings("1.2.3\n", active);
@@ -88,7 +88,28 @@ test "fresh Flip archive publishes a versioned release" {
     try std.testing.expectEqualSlices(u8, &arm_elf, launcher);
 }
 
-test "pending Flip update falls back to the previous healthy release" {
+test "verified update publishes bootstrap files before returning" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const root = root_buf[0..root_len];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    try write(tmp.dir, "card/.tmp_update/updater", "old hook", 0o755);
+    try packageFixture(tmp.dir, root, "1.2.3");
+    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    const hook = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/updater", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(hook);
+    try std.testing.expectEqualStrings("#!/bin/sh\n", hook);
+    const helper = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(helper);
+    try std.testing.expectEqualSlices(u8, &arm_elf, helper);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.updates/pending-version", .{}));
+}
+
+test "update retains one previous release without a boot check" {
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -104,20 +125,30 @@ test "pending Flip update falls back to the previous healthy release" {
         .target = "flip",
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };
-    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
-    try write(tmp.dir, "card/.updates/boot-ok", "1.2.3\n", 0o644);
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
 
     try packageFixture(tmp.dir, root, "1.2.4");
-    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
-    try std.testing.expectEqual(subject.RunResult.rolled_back, try engine.run());
+    try write(tmp.dir, "card/.tmp_update/updater", "stale hook", 0o755);
+    try write(tmp.dir, "card/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", "stale helper", 0o755);
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    const hook = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/updater", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(hook);
+    try std.testing.expectEqualStrings("#!/bin/sh\n", hook);
+    const helper = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(helper);
+    try std.testing.expectEqualSlices(u8, &arm_elf, helper);
+    try std.testing.expectEqual(subject.RunResult.no_update, try engine.run());
     const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(active);
-    try std.testing.expectEqualStrings("1.2.3\n", active);
-    try std.testing.expectError(error.FileNotFound, tmp.dir.openDir(std.testing.io, "card/.argon/releases/1.2.4", .{}));
+    try std.testing.expectEqualStrings("1.2.4\n", active);
+    const previous = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/previous-version", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(previous);
+    try std.testing.expectEqualStrings("1.2.3\n", previous);
+    const old = try tmp.dir.openDir(std.testing.io, "card/.argon/releases/1.2.3", .{});
+    old.close(std.testing.io);
 }
 
-test "stale boot marker never commits a newer release" {
+test "old boot markers do not control activation" {
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -127,13 +158,11 @@ test "stale boot marker never commits a newer release" {
     defer std.testing.allocator.free(card);
     var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
     try packageFixture(tmp.dir, root, "1.2.3");
-    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
-    try write(tmp.dir, "card/.updates/boot-ok", "1.2.3\n", 0o644);
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
-    try packageFixture(tmp.dir, root, "1.2.4");
-    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
     try write(tmp.dir, "card/.updates/boot-ok", "1.2.3\n", 0o644);
-    try std.testing.expectEqual(subject.RunResult.rolled_back, try engine.run());
+    try packageFixture(tmp.dir, root, "1.2.4");
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.updates/boot-ok", .{}));
 }
 
 test "interrupted staging is discarded before a complete install" {
@@ -147,7 +176,7 @@ test "interrupted staging is discarded before a complete install" {
     try write(tmp.dir, "card/.updates/staging-release/common/partial", "incomplete", 0o644);
     try packageFixture(tmp.dir, root, "1.2.3");
     var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
-    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.argon/releases/1.2.3/common/partial", .{}));
 }
 
@@ -168,33 +197,30 @@ test "third release removes the oldest fallback" {
     };
     for ([_][]const u8{ "1.2.3", "1.2.4" }) |version| {
         try packageFixture(tmp.dir, root, version);
-        try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
-        const marker = try std.fmt.allocPrint(std.testing.allocator, "{s}\n", .{version});
-        defer std.testing.allocator.free(marker);
-        try write(tmp.dir, "card/.updates/boot-ok", marker, 0o644);
         try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     }
     try packageFixture(tmp.dir, root, "1.2.5");
-    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     try std.testing.expectError(error.FileNotFound, tmp.dir.openDir(std.testing.io, "card/.argon/releases/1.2.3", .{}));
     const prior = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/previous-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(prior);
     try std.testing.expectEqualStrings("1.2.4\n", prior);
 }
 
-test "interrupted activation restores the prior active version" {
+test "interrupted activation finishes publishing bootstrap and active version" {
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
     const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
     const root = root_buf[0..root_len];
-    try packageFixture(tmp.dir, root, "1.2.4");
     const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
     defer std.testing.allocator.free(card);
-    try write(tmp.dir, "card/.updates/active-version", "1.2.4\n", 0o644);
-    try write(tmp.dir, "card/.updates/previous-version", "1.2.3\n", 0o644);
+    try write(tmp.dir, "card/.updates/active-version", "1.2.3\n", 0o644);
     try write(tmp.dir, "card/.updates/profile-journal", "1.2.4\n", 0o644);
+    try write(tmp.dir, "card/.tmp_update/updater", "old hook", 0o755);
     try write(tmp.dir, "card/.argon/releases/1.2.4/profiles/armv7-neon-gnueabihf-glibc217/argon", &arm_elf, 0o755);
+    try write(tmp.dir, "card/.argon/releases/1.2.4/.tmp_update/updater", "new hook", 0o755);
+    try write(tmp.dir, "card/.argon/releases/1.2.4/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
     var engine = subject.Engine{
         .allocator = std.testing.allocator,
         .io = std.testing.io,
@@ -202,11 +228,14 @@ test "interrupted activation restores the prior active version" {
         .target = "flip",
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };
-    try std.testing.expectEqual(subject.RunResult.rolled_back, try engine.run());
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(active);
-    try std.testing.expectEqualStrings("1.2.3\n", active);
-    try std.testing.expectError(error.FileNotFound, tmp.dir.openDir(std.testing.io, "card/.argon/releases/1.2.4", .{}));
+    try std.testing.expectEqualStrings("1.2.4\n", active);
+    const hook = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/updater", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(hook);
+    try std.testing.expectEqualStrings("new hook", hook);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.updates/profile-journal", .{}));
 }
 
 test "corrupt archive is rejected before release activation" {
@@ -236,7 +265,7 @@ test "corrupt archive is rejected before release activation" {
     rejected.close(std.testing.io);
 }
 
-test "boot commit applies a newer archive placed during pending boot" {
+test "consecutive update archives activate without a boot check" {
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -252,16 +281,15 @@ test "boot commit applies a newer archive placed during pending boot" {
         .target = "flip",
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };
-    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
-    try write(tmp.dir, "card/.updates/boot-ok", "1.2.3\n", 0o644);
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     try packageFixture(tmp.dir, root, "1.2.4");
-    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(active);
     try std.testing.expectEqualStrings("1.2.4\n", active);
 }
 
-test "failed pending boot keeps and applies a newer archive" {
+test "interrupted stage leaves a newer replacement archive usable" {
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -271,13 +299,11 @@ test "failed pending boot keeps and applies a newer archive" {
     defer std.testing.allocator.free(card);
     var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
     try packageFixture(tmp.dir, root, "1.2.3");
-    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
-    try write(tmp.dir, "card/.updates/boot-ok", "1.2.3\n", 0o644);
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
-    try packageFixture(tmp.dir, root, "1.2.4");
-    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    try write(tmp.dir, "card/.updates/profile-journal", "1.2.4\n", 0o644);
+    try write(tmp.dir, "card/.updates/staging-release/common/partial", "partial", 0o644);
     try packageFixture(tmp.dir, root, "1.2.5");
-    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(active);
     try std.testing.expectEqualStrings("1.2.5\n", active);
