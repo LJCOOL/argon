@@ -4,7 +4,7 @@
 
 ## Fresh card
 
-Install SquashFS tools 4.7.4 and put `mksquashfs` and `unsquashfs` on PATH. Build the ARM launcher and cores, then assemble the distribution and archive:
+Install SquashFS tools 4.7.5 and put `mksquashfs` and `unsquashfs` on PATH. Build the ARM launcher and cores, then assemble the distribution and archive:
 
 ```sh
 zig build
@@ -79,7 +79,7 @@ zig build loop-probe-dist
 
 Copy the contents of `dist/loop-probe/.tmp_update/` to the card's `/.tmp_update/`, then boot once. The overlay includes the tested module, fixture, and probe-enabled updater. It leaves the module loaded until reboot and writes `/.logs/argon-loop-probe.log`. The report suppresses repeat loads; delete it after reboot to try again. This overlay is an experimental diagnostic, not a production update mechanism.
 
-The 4 KiB fixture contains `probe.txt` with `argon-squashfs-probe-v1` and a trailing newline. Recreate it with SquashFS tools 4.7.4:
+The tested 4 KiB fixture was built with SquashFS tools 4.7.4. It contains `probe.txt` with `argon-squashfs-probe-v1` and a trailing newline. Recreate it with the current pinned SquashFS tools 4.7.5:
 
 ```sh
 mkdir -p /tmp/argon-probe-source

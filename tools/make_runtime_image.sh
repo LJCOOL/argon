@@ -6,8 +6,8 @@ OUTPUT=$2
 VERSION=$3
 PROFILE=armv7-neon-gnueabihf-glibc217
 case "$VERSION" in ''|*[!0-9.B]*) printf 'invalid release version\n' >&2; exit 1 ;; esac
-command -v mksquashfs > /dev/null || { printf 'Install SquashFS tools 4.7.4 and add mksquashfs to PATH\n' >&2; exit 1; }
-mksquashfs -version 2>&1 | grep '^mksquashfs version 4\.7\.4 ' > /dev/null || { printf 'SquashFS tools 4.7.4 required\n' >&2; exit 1; }
+command -v mksquashfs > /dev/null || { printf 'Install SquashFS tools 4.7.5 and add mksquashfs to PATH\n' >&2; exit 1; }
+mksquashfs -version 2>&1 | grep '^mksquashfs version 4\.7\.5 ' > /dev/null || { printf 'SquashFS tools 4.7.5 required\n' >&2; exit 1; }
 [ -d "$SOURCE/common" ] && [ -d "$SOURCE/profiles/$PROFILE" ] || { printf 'runtime source roots missing\n' >&2; exit 1; }
 unsafe=$(find "$SOURCE/common" "$SOURCE/profiles/$PROFILE" ! -type d ! -type f -print)
 [ -z "$unsafe" ] || { printf 'runtime contains symlinks or special files\n' >&2; exit 1; }
