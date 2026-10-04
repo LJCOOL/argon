@@ -60,6 +60,11 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     const package_exe = tools.install_generator.artifact;
 
     const dist_step = b.step("dist", "Assemble SD card deployment folder into dist/");
+    const assembly_step = b.step("dist-stage", "Stage validated runtime source files");
+    const image_tests = b.addSystemCommand(&.{ "sh", "tools/make_runtime_image_test.sh" });
+    const image_tests_step = b.step("runtime-image-tests", "Verify deterministic runtime images");
+    image_tests_step.dependOn(&image_tests.step);
+    const loop_probe_step = b.step("loop-probe-dist", "Assemble the optional Mini Flip loop probe overlay");
     const profile_dir = "dist/profiles/armv7-neon-gnueabihf-glibc217";
     const common_dir = "dist/common";
 
@@ -115,7 +120,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     };
 
     const preflight = b.addSystemCommand(&.{ "sh", "-c", preflight_script });
-    dist_step.dependOn(&preflight.step);
+    assembly_step.dependOn(&preflight.step);
 
     const mk_bin = b.addSystemCommand(&.{
         "sh", "-c", "mkdir -p " ++ profile_dir ++ " " ++ profile_dir ++ "/cores",
@@ -126,7 +131,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         "sh", "-c", "cp -p zig-out/bin/argon " ++ profile_dir ++ "/argon",
     });
     cp_argon.step.dependOn(&mk_bin.step);
-    dist_step.dependOn(&cp_argon.step);
+    assembly_step.dependOn(&cp_argon.step);
 
     const mk_themes_dir = b.addSystemCommand(&.{
         "sh", "-c", "mkdir -p " ++ common_dir ++ "/system",
@@ -136,7 +141,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         "sh", "-c", "cp -p src/ui/assets/themes.toml " ++ common_dir ++ "/system/themes.toml",
     });
     cp_themes.step.dependOn(&mk_themes_dir.step);
-    dist_step.dependOn(&cp_themes.step);
+    assembly_step.dependOn(&cp_themes.step);
 
     inline for (system_packages, 0..) |pkg, pkg_index| {
         const system_dir = common_dir ++ "/systems/" ++ pkg.tag ++ ".system";
@@ -148,7 +153,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
             "sh", "-c", "cp -p systems/" ++ pkg.tag ++ ".system/system.toml " ++ system_dir ++ "/system.toml",
         });
         cp_toml.step.dependOn(&mk_system_dir.step);
-        dist_step.dependOn(&cp_toml.step);
+        assembly_step.dependOn(&cp_toml.step);
 
         const cp_bezels = b.addSystemCommand(&.{
             "sh", "-c",
@@ -157,7 +162,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
                 " && cp -p systems/" ++ pkg.tag ++ ".system/bezels/*.png " ++ system_dir ++ "/bezels/; fi",
         });
         cp_bezels.step.dependOn(&mk_system_dir.step);
-        dist_step.dependOn(&cp_bezels.step);
+        assembly_step.dependOn(&cp_bezels.step);
 
         if (pkg.core != null and pkg.core_src_tag != null) {
             const already_packaged = comptime blk: {
@@ -175,7 +180,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
                     "sh", "-c", "cp -p " ++ core_src ++ " " ++ core_dst,
                 });
                 cp_core.step.dependOn(&cp_argon.step);
-                dist_step.dependOn(&cp_core.step);
+                assembly_step.dependOn(&cp_core.step);
             }
         }
     }
@@ -189,25 +194,50 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         "sh", "-c", "cp -p bootstrap/updater dist/.tmp_update/updater",
     });
     cp_updater.step.dependOn(&mk_tmp_update.step);
-    dist_step.dependOn(&cp_updater.step);
+    assembly_step.dependOn(&cp_updater.step);
+
+    const cp_loop_module = b.addSystemCommand(&.{
+        "cp", "-p", "bootstrap/argon-miyoo-loop.ko", "dist/.tmp_update/argon-miyoo-loop.ko",
+    });
+    cp_loop_module.step.dependOn(&mk_tmp_update.step);
+    assembly_step.dependOn(&cp_loop_module.step);
+
+    const mk_loop_probe = b.addSystemCommand(&.{
+        "sh", "-c", "mkdir -p dist/loop-probe/.tmp_update",
+    });
+    loop_probe_step.dependOn(&mk_loop_probe.step);
+
+    inline for (.{
+        .{ "bootstrap/updater", "dist/loop-probe/.tmp_update/updater" },
+        .{ "bootstrap/argon-miyoo-loop.ko", "dist/loop-probe/.tmp_update/argon-miyoo-loop.ko" },
+        .{ "bootstrap/argon-filesystem-probe.sqfs", "dist/loop-probe/.tmp_update/argon-filesystem-probe.sqfs" },
+    }) |file| {
+        const copy_file = b.addSystemCommand(&.{ "cp", "-p", file[0], file[1] });
+        copy_file.step.dependOn(&mk_loop_probe.step);
+        loop_probe_step.dependOn(&copy_file.step);
+    }
 
     const cp_bootstrap_helper = b.addSystemCommand(&.{ "cp", "-p" });
     cp_bootstrap_helper.addFileArg(updater_exe.getEmittedBin());
     cp_bootstrap_helper.addArg("dist/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
     cp_bootstrap_helper.step.dependOn(&mk_tmp_update.step);
-    dist_step.dependOn(&cp_bootstrap_helper.step);
+    assembly_step.dependOn(&cp_bootstrap_helper.step);
 
     const cp_profile_helper = b.addSystemCommand(&.{ "cp", "-p" });
     cp_profile_helper.addFileArg(updater_exe.getEmittedBin());
     cp_profile_helper.addArg(profile_dir ++ "/argon-update");
     cp_profile_helper.step.dependOn(&mk_bin.step);
-    dist_step.dependOn(&cp_profile_helper.step);
+    assembly_step.dependOn(&cp_profile_helper.step);
 
     const cp_devices = b.addSystemCommand(&.{
         "sh", "-c", "cp -p bootstrap/devices-flip.toml dist/devices.toml",
     });
     cp_devices.step.dependOn(&mk_bin.step);
-    dist_step.dependOn(&cp_devices.step);
+    assembly_step.dependOn(&cp_devices.step);
+
+    const run_image = b.addSystemCommand(&.{ "sh", "tools/make_runtime_image.sh", "dist", "dist/runtime.sqfs", version });
+    run_image.step.dependOn(assembly_step);
+    dist_step.dependOn(&run_image.step);
 
     const run_package = b.addRunArtifact(package_exe);
     run_package.addArgs(&.{ "dist", "dist/argon.zip", version });

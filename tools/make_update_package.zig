@@ -23,14 +23,33 @@ pub fn makePackage(
     version_text: []const u8,
 ) !void {
     const version = PackageVersion.parse(version_text) catch return error.InvalidVersion;
-    const files = try collectFiles(allocator, io, dist);
-    defer deinitFiles(allocator, files);
-    try validateFlipCoverage(files);
-    try validateFlipCoreMappings(allocator, io, dist, files);
-    try validateFlipBinaries(allocator, io, dist, files);
+    const source_files = try collectFiles(allocator, io, dist, true);
+    defer deinitFiles(allocator, source_files);
+    try validateFlipCoverage(source_files);
+    try validateFlipCoreMappings(allocator, io, dist, source_files);
+    try validateFlipBinaries(allocator, io, dist, source_files);
     const registry = try dist.readFileAlloc(io, "devices.toml", allocator, std.Io.Limit.limited(4096));
     defer allocator.free(registry);
     try manifest.validateFlipRegistry(registry);
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try dist.realPath(io, &root_buf);
+    const root = root_buf[0..root_len];
+    const image_path = try std.fmt.allocPrint(allocator, "{s}/runtime.sqfs", .{root});
+    defer allocator.free(image_path);
+    const result = try std.process.run(allocator, io, .{
+        .argv = &.{ "sh", "-c", @embedFile("make_runtime_image.sh"), "make_runtime_image", root, image_path, version_text },
+    });
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+    switch (result.term) {
+        .exited => |code| if (code != 0) {
+            try std.Io.File.stderr().writeStreamingAll(io, result.stderr);
+            return error.ImageBuildFailed;
+        },
+        else => return error.ImageBuildFailed,
+    }
+    const files = try collectFiles(allocator, io, dist, false);
+    defer deinitFiles(allocator, files);
 
     var manifest_bytes = std.Io.Writer.Allocating.init(allocator);
     defer manifest_bytes.deinit();
@@ -111,6 +130,7 @@ fn validateFlipElf(bytes: []const u8) !void {
 fn validateFlipCoverage(files: []const PackageFile) !void {
     for ([_][]const u8{
         "devices.toml",
+        ".tmp_update/argon-miyoo-loop.ko",
         ".tmp_update/updater",
         ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
         "profiles/armv7-neon-gnueabihf-glibc217/argon",
@@ -160,7 +180,7 @@ fn copyHelper(io: std.Io, dist: std.Io.Dir, source_path: []const u8, destination
     try output.interface.flush();
 }
 
-fn collectFiles(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir) ![]PackageFile {
+fn collectFiles(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, include_runtime: bool) ![]PackageFile {
     var files: std.ArrayList(PackageFile) = .empty;
     errdefer deinitFiles(allocator, files.items);
     var walker = try dist.walk(allocator);
@@ -168,6 +188,7 @@ fn collectFiles(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir) ![]P
 
     while (try walker.next(io)) |entry| {
         if (entry.kind != .file or !isAllowedPayloadPath(entry.path)) continue;
+        if (!include_runtime and (std.mem.startsWith(u8, entry.path, "common/") or std.mem.startsWith(u8, entry.path, "profiles/"))) continue;
         try validateManifestPath(entry.path);
         const file = try dist.openFile(io, entry.path, .{});
         defer file.close(io);
@@ -211,7 +232,9 @@ fn isAllowedPayloadPath(path: []const u8) bool {
     while (parts.next()) |part| {
         if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
     }
-    if (std.mem.eql(u8, path, "devices.toml") or std.mem.eql(u8, path, ".tmp_update/updater")) return true;
+    if (std.mem.eql(u8, path, "runtime.sqfs") or std.mem.eql(u8, path, "devices.toml") or
+        std.mem.eql(u8, path, ".tmp_update/updater") or
+        std.mem.eql(u8, path, ".tmp_update/argon-miyoo-loop.ko")) return true;
     if (std.mem.startsWith(u8, path, "common/")) return true;
     if (std.mem.startsWith(u8, path, "profiles/")) {
         var profile_parts = std.mem.splitScalar(u8, path["profiles/".len..], '/');
@@ -228,7 +251,7 @@ fn isAllowedPayloadPath(path: []const u8) bool {
 }
 
 fn writeManifest(writer: *std.Io.Writer, version: PackageVersion, files: []const PackageFile) !void {
-    try writer.print("format = 2\nversion = \"{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
+    try writer.print("format = 3\nversion = \"{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
     if (version.beta) |beta| try writer.print("B{d}", .{beta});
     try writer.writeAll("\"\nprofiles = [\"armv7-neon-gnueabihf-glibc217\"]\nminimum_updater = \"1.0.0\"\n");
     for (files) |file| {

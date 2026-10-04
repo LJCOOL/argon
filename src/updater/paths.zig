@@ -46,14 +46,15 @@ pub fn isAllowedPayloadPath(path: []const u8) bool {
     while (components.next()) |component| {
         if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return false;
     }
-    if (std.mem.eql(u8, path, ".tmp_update/updater")) return true;
+    if (std.mem.eql(u8, path, ".tmp_update/updater") or
+        std.mem.eql(u8, path, ".tmp_update/argon-miyoo-loop.ko")) return true;
     if (std.mem.startsWith(u8, path, ".tmp_update/bootstrap/")) {
         var parts = std.mem.splitScalar(u8, path[".tmp_update/bootstrap/".len..], '/');
         const profile = parts.next() orelse return false;
         const file = parts.next() orelse return false;
         return validProfileId(profile) and std.mem.eql(u8, file, "argon-update") and parts.next() == null;
     }
-    if (std.mem.eql(u8, path, "devices.toml")) return true;
+    if (std.mem.eql(u8, path, "devices.toml") or std.mem.eql(u8, path, "runtime.sqfs")) return true;
     var parts = std.mem.splitScalar(u8, path, '/');
     const section = parts.next() orelse return false;
     if (std.mem.eql(u8, section, "common")) return parts.next() != null;

@@ -218,7 +218,9 @@ fn isAllowedPayloadPath(path: []const u8) bool {
     while (parts.next()) |part| {
         if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
     }
-    if (std.mem.eql(u8, path, "devices.toml") or std.mem.eql(u8, path, ".tmp_update/updater")) return true;
+    if (std.mem.eql(u8, path, "runtime.sqfs") or std.mem.eql(u8, path, "devices.toml") or
+        std.mem.eql(u8, path, ".tmp_update/updater") or
+        std.mem.eql(u8, path, ".tmp_update/argon-miyoo-loop.ko")) return true;
     if (std.mem.startsWith(u8, path, "common/")) return true;
     if (std.mem.startsWith(u8, path, "profiles/")) {
         var profile_parts = std.mem.splitScalar(u8, path["profiles/".len..], '/');

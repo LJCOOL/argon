@@ -36,6 +36,7 @@ const PackageFixture = struct {
         try fixture.write("devices.toml", "[flip]\nprofile = \"armv7-neon-gnueabihf-glibc217\"\n", 0o644);
         try fixture.write("profiles/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
         try fixture.write(".tmp_update/updater", "bootstrap", 0o755);
+        try fixture.write(".tmp_update/argon-miyoo-loop.ko", "module", 0o644);
         try fixture.write(".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
         return fixture;
     }
@@ -108,14 +109,11 @@ const PackageFixture = struct {
 
     fn releasePaths(_: *const PackageFixture) []const []const u8 {
         return &.{
+            ".tmp_update/argon-miyoo-loop.ko",
             ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
             ".tmp_update/updater",
-            "common/system/themes.toml",
-            "common/systems/GB.system/system.toml",
             "devices.toml",
-            "profiles/armv7-neon-gnueabihf-glibc217/argon",
-            "profiles/armv7-neon-gnueabihf-glibc217/argon-update",
-            "profiles/armv7-neon-gnueabihf-glibc217/cores/core_libretro.so",
+            "runtime.sqfs",
         };
     }
 
@@ -198,7 +196,7 @@ test "package manifest lists every release-owned payload file" {
     var bytes: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer bytes.deinit();
     try archive.copyEntry(std.testing.io, entry, &bytes.writer);
-    try std.testing.expect(std.mem.indexOf(u8, bytes.written(), "format = 2\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes.written(), "format = 3\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, bytes.written(), "profiles = [\"armv7-neon-gnueabihf-glibc217\"]\n") != null);
 }
 
@@ -288,7 +286,7 @@ test "package preserves executable mode for argon and helper files" {
     defer fixture.deinit();
     var archive = try fixture.makeArchive("1.2.3");
     defer archive.deinit();
-    try fixture.expectMode(archive, "payload/profiles/armv7-neon-gnueabihf-glibc217/argon", 0o755);
+    try fixture.expectMode(archive, "payload/runtime.sqfs", 0o644);
     try fixture.expectMode(archive, "payload/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", 0o755);
 }
 
@@ -299,8 +297,8 @@ test "package escapes quote and newline filenames for native parser" {
     try fixture.write("common/system/theme\ncontrol.toml", "newline", 0o644);
     var archive = try fixture.makeArchive("1.2.3");
     defer archive.deinit();
-    try fixture.expectManifestPath(archive, "common/system/theme\"quoted.toml");
-    try fixture.expectManifestPath(archive, "common/system/theme\ncontrol.toml");
+    try fixture.expectNoEntry(archive, "payload/common/system/theme\"quoted.toml");
+    try fixture.expectNoEntry(archive, "payload/common/system/theme\ncontrol.toml");
     try fixture.expectReadableByUpdateReader(archive);
 }
 

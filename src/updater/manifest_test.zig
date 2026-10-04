@@ -37,7 +37,7 @@ const duplicatePathText = validManifestText ++
     "sha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
 
 const unsupportedFormatText =
-    "format = 3\n" ++
+    "format = 4\n" ++
     "version = \"1.2.3\"\n" ++
     "target = \"flip\"\n" ++
     "minimum_updater = \"1.0.0\"\n\n" ++
@@ -278,4 +278,30 @@ fn appendStored(archive: *std.ArrayList(u8), central: *std.ArrayList(u8), name: 
     std.mem.writeInt(u32, central_header[42..46], @intCast(local_offset), .little);
     try central.appendSlice(std.testing.allocator, &central_header);
     try central.appendSlice(std.testing.allocator, name);
+}
+
+test "image manifest requires exact outer payload coverage and modes" {
+    var text: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer text.deinit();
+    try text.writer.writeAll("format = 3\nversion = \"1.2.3\"\nprofiles = [\"armv7-neon-gnueabihf-glibc217\"]\nminimum_updater = \"1.0.0\"\n");
+    for ([_][]const u8{
+        "runtime.sqfs",        "devices.toml",                                                     ".tmp_update/argon-miyoo-loop.ko",
+        ".tmp_update/updater", ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
+    }) |path| {
+        const mode: u32 = if (std.mem.endsWith(u8, path, "/updater") or std.mem.endsWith(u8, path, "/argon-update")) 493 else 420;
+        try text.writer.print("\n[[file]]\npath = \"{s}\"\nsize = 3\nmode = {d}\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n", .{ path, mode });
+    }
+    var candidate = try subject.parseManifest(std.testing.allocator, text.written());
+    defer candidate.deinit(std.testing.allocator);
+    try subject.validateImageCoverage(candidate);
+    candidate.files[0].mode = 493;
+    try std.testing.expectError(error.ModeMismatch, subject.validateImageCoverage(candidate));
+    candidate.files[0].mode = 420;
+    const all = candidate.files;
+    candidate.files = all[1..];
+    try std.testing.expectError(error.MissingProfile, subject.validateImageCoverage(candidate));
+    candidate.files = all;
+    std.testing.allocator.free(candidate.files[0].path);
+    candidate.files[0].path = try std.testing.allocator.dupe(u8, "common/system/themes.toml");
+    try std.testing.expectError(error.UnexpectedPayload, subject.validateImageCoverage(candidate));
 }

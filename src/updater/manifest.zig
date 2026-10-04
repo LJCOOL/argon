@@ -48,7 +48,7 @@ pub const Manifest = struct {
     version: Version,
     /// Stores the target device name.
     target: []u8,
-    /// Lists every runtime profile included in a format 2 release.
+    /// Lists the runtime profiles included in a release.
     profiles: [][]u8,
     /// Stores the minimum updater version accepted by the release.
     minimum_updater: Version,
@@ -130,7 +130,7 @@ pub fn parseManifest(allocator: std.mem.Allocator, bytes: []const u8) !Manifest 
                 if (has_format) return error.DuplicateField;
                 manifest.format = try parseDecimal(u16, assignment.value);
                 has_format = true;
-                if (manifest.format != 1 and manifest.format != 2) return error.UnsupportedFormat;
+                if (manifest.format != 1 and manifest.format != 2 and manifest.format != 3) return error.UnsupportedFormat;
             } else if (std.mem.eql(u8, assignment.key, "version")) {
                 if (has_version) return error.DuplicateField;
                 const value = try parseString(allocator, assignment.value);
@@ -165,7 +165,7 @@ pub fn parseManifest(allocator: std.mem.Allocator, bytes: []const u8) !Manifest 
     }
     if (!has_format or !has_version or !has_minimum_updater) return error.MissingField;
     if (manifest.format == 1 and !has_target) return error.MissingField;
-    if (manifest.format == 2 and (!has_profiles or has_target)) return error.InvalidField;
+    if (manifest.format >= 2 and (!has_profiles or has_target)) return error.InvalidField;
     manifest.files = try files.toOwnedSlice(allocator);
     return manifest;
 }
@@ -221,7 +221,38 @@ pub fn validateArchive(
         try validateFlipRegistry(registry_bytes.written());
         try validateCoreMappings(allocator, io, archive, manifest);
     }
+    if (manifest.format == 3) {
+        try validateImageCoverage(manifest);
+        const entry = archive.find("payload/devices.toml") orelse return error.MissingProfile;
+        var registry: std.Io.Writer.Allocating = .init(allocator);
+        defer registry.deinit();
+        try archive.copyEntry(io, entry, &registry.writer);
+        try validateFlipRegistry(registry.written());
+    }
     return manifest;
+}
+
+/// Requires the complete Mini Flip image payload and excludes loose runtime files.
+pub fn validateImageCoverage(candidate: Manifest) !void {
+    if (candidate.profiles.len != 1 or !std.mem.eql(u8, candidate.profiles[0], paths.flip_profile_id)) return error.MissingProfile;
+    const required = [_][]const u8{
+        "runtime.sqfs",        "devices.toml",                                                       ".tmp_update/argon-miyoo-loop.ko",
+        ".tmp_update/updater", ".tmp_update/bootstrap/" ++ paths.flip_profile_id ++ "/argon-update",
+    };
+    for (candidate.files) |record| {
+        var allowed = false;
+        for (required) |path| if (std.mem.eql(u8, path, record.path)) {
+            allowed = true;
+            break;
+        };
+        if (!allowed) return error.UnexpectedPayload;
+    }
+    for (required) |path| {
+        const record = findRecord(candidate.files, path) orelse return error.MissingProfile;
+        const mode: u32 = if (std.mem.endsWith(u8, path, "/updater") or std.mem.endsWith(u8, path, "/argon-update")) 0o755 else 0o644;
+        if (record.mode != mode) return error.ModeMismatch;
+        if (record.size == 0) return error.SizeMismatch;
+    }
 }
 
 /// Returns the default libretro core named by one system metadata file.
