@@ -60,7 +60,9 @@ fn validateFlipCoreMappings(allocator: std.mem.Allocator, io: std.Io, dist: std.
         const metadata = try dist.readFileAlloc(io, file.path, allocator, std.Io.Limit.limited(64 * 1024));
         defer allocator.free(metadata);
         const core = try manifest.coreNameFromSystem(metadata);
-        const core_path = try std.fmt.allocPrint(allocator, "profiles/armv7-neon-gnueabihf-glibc217/cores/{s}_libretro.so", .{core});
+        var lower_buf: [80]u8 = undefined;
+        for (core, 0..) |char, index| lower_buf[index] = std.ascii.toLower(char);
+        const core_path = try std.fmt.allocPrint(allocator, "profiles/armv7-neon-gnueabihf-glibc217/cores/{s}_libretro.so", .{lower_buf[0..core.len]});
         defer allocator.free(core_path);
         if (!hasPackageFile(files, core_path)) return error.MissingCore;
     }

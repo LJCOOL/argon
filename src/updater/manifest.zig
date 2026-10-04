@@ -255,9 +255,11 @@ fn validateCoreMappings(allocator: std.mem.Allocator, io: std.Io, archive: *cons
         defer metadata.deinit();
         try archive.copyEntry(io, entry, &metadata.writer);
         const core = try coreNameFromSystem(metadata.written());
+        var lower_buf: [80]u8 = undefined;
+        for (core, 0..) |char, index| lower_buf[index] = std.ascii.toLower(char);
         var buf: [256]u8 = undefined;
         for (candidate.profiles) |profile| {
-            const core_path = try std.fmt.bufPrint(&buf, "profiles/{s}/cores/{s}_libretro.so", .{ profile, core });
+            const core_path = try std.fmt.bufPrint(&buf, "profiles/{s}/cores/{s}_libretro.so", .{ profile, lower_buf[0..core.len] });
             if (findRecord(candidate.files, core_path) == null) return error.MissingCore;
         }
     }

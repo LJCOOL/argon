@@ -239,6 +239,15 @@ test "package rejects system metadata without its selected core" {
     try std.testing.expectError(error.MissingCore, fixture.makeArchive("1.2.3"));
 }
 
+test "package resolves mixed-case core names to lowercase filenames" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.write("common/systems/GB.system/system.toml", "core = \"CoRe\"\n", 0o644);
+    var archive = try fixture.makeArchive("1.2.3");
+    defer archive.deinit();
+    try fixture.expectReadableByUpdateReader(archive);
+}
+
 test "package manifest preserves a terminal beta version" {
     var fixture = try PackageFixture.releaseTree();
     defer fixture.deinit();
