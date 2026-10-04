@@ -49,10 +49,10 @@ test "release path uses versioned Flip profile tree" {
 }
 
 test "payload allowlist accepts versioned release files and bootstrap entrypoints" {
-    try std.testing.expect(paths.isAllowedPayloadPath(".argon/releases/1.2.3/common/systems/GB.system/system.toml"));
-    try std.testing.expect(paths.isAllowedPayloadPath(".argon/releases/1.2.3/profiles/armv7-neon-gnueabihf-glibc217/argon"));
-    try std.testing.expect(paths.isAllowedPayloadPath(".argon/releases/1.2.3/profiles/arm64-linux/cores/example_libretro.so"));
-    try std.testing.expect(paths.isAllowedPayloadPath(".argon/releases/1.2.3/devices.toml"));
+    try std.testing.expect(paths.isAllowedPayloadPath("common/systems/GB.system/system.toml"));
+    try std.testing.expect(paths.isAllowedPayloadPath("profiles/armv7-neon-gnueabihf-glibc217/argon"));
+    try std.testing.expect(paths.isAllowedPayloadPath("profiles/arm64-linux/cores/example_libretro.so"));
+    try std.testing.expect(paths.isAllowedPayloadPath("devices.toml"));
     try std.testing.expect(paths.isAllowedPayloadPath(".tmp_update/updater"));
     try std.testing.expect(paths.isAllowedPayloadPath(".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update"));
 }
@@ -60,9 +60,9 @@ test "payload allowlist accepts versioned release files and bootstrap entrypoint
 test "payload allowlist rejects traversal and user data" {
     for ([_][]const u8{
         "Roms/Game.gb", "Saves/game.sav", ".updates/active-version", ".bin/argon",
-        ".argon/releases/1.2.3/common/../Roms/game", ".argon/releases/1.2.3/common//theme",
-        ".argon/releases/../../Roms/game", ".argon/releases/bad/common/theme",
-        ".argon/releases/1.2.3/profiles/../common/theme", ".argon/releases/1.2.3/profiles//argon",
+        "common/../Roms/game", "common//theme",
+        ".argon/releases/../../Roms/game", ".argon/releases/1.2.3/common/theme",
+        "profiles/../common/theme", "profiles//argon",
         ".tmp_update/updater/extra", ".tmp_update/bootstrap/../argon-update",
         "/.argon/releases/1.2.3/devices.toml",
     }) |path| try std.testing.expect(!paths.isAllowedPayloadPath(path));

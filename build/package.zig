@@ -61,6 +61,8 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     const package_exe = tools.install_generator.artifact;
 
     const dist_step = b.step("dist", "Assemble SD card deployment folder into dist/");
+    const profile_dir = "dist/profiles/armv7-neon-gnueabihf-glibc217";
+    const common_dir = "dist/common";
 
     const SystemPackage = struct {
         tag: []const u8,
@@ -117,22 +119,29 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     dist_step.dependOn(&preflight.step);
 
     const mk_bin = b.addSystemCommand(&.{
-        "sh", "-c", "mkdir -p dist/.bin",
+        "sh", "-c", "mkdir -p " ++ profile_dir ++ " " ++ profile_dir ++ "/cores",
     });
     mk_bin.step.dependOn(&preflight.step);
 
     const cp_argon = b.addSystemCommand(&.{
-        "sh", "-c", "cp -p zig-out/bin/argon dist/.bin/argon",
+        "sh", "-c", "cp -p zig-out/bin/argon " ++ profile_dir ++ "/argon",
     });
     cp_argon.step.dependOn(&mk_bin.step);
     dist_step.dependOn(&cp_argon.step);
 
-    inline for (system_packages) |pkg| {
-        const system_dir = "dist/.systems/" ++ pkg.tag ++ ".system";
-        const mk_dirs_cmd = if (pkg.core != null)
-            "mkdir -p " ++ system_dir ++ "/lib"
-        else
-            "mkdir -p " ++ system_dir;
+    const mk_themes_dir = b.addSystemCommand(&.{
+        "sh", "-c", "mkdir -p " ++ common_dir ++ "/system",
+    });
+    mk_themes_dir.step.dependOn(&preflight.step);
+    const cp_themes = b.addSystemCommand(&.{
+        "sh", "-c", "cp -p src/ui/assets/themes.toml " ++ common_dir ++ "/system/themes.toml",
+    });
+    cp_themes.step.dependOn(&mk_themes_dir.step);
+    dist_step.dependOn(&cp_themes.step);
+
+    inline for (system_packages, 0..) |pkg, pkg_index| {
+        const system_dir = common_dir ++ "/systems/" ++ pkg.tag ++ ".system";
+        const mk_dirs_cmd = "mkdir -p " ++ system_dir;
         const mk_system_dir = b.addSystemCommand(&.{ "sh", "-c", mk_dirs_cmd });
         mk_system_dir.step.dependOn(&preflight.step);
 
@@ -141,17 +150,6 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         });
         cp_toml.step.dependOn(&mk_system_dir.step);
         dist_step.dependOn(&cp_toml.step);
-
-        const mk_themes_dir = b.addSystemCommand(&.{
-            "sh", "-c", "mkdir -p dist/.system",
-        });
-        mk_themes_dir.step.dependOn(&preflight.step);
-
-        const cp_themes = b.addSystemCommand(&.{
-            "sh", "-c", "cp -p src/ui/assets/themes.toml dist/.system/themes.toml",
-        });
-        cp_themes.step.dependOn(&mk_themes_dir.step);
-        dist_step.dependOn(&cp_themes.step);
 
         const cp_bezels = b.addSystemCommand(&.{
             "sh", "-c",
@@ -163,19 +161,28 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         dist_step.dependOn(&cp_bezels.step);
 
         if (pkg.core != null and pkg.core_src_tag != null) {
-            const core_src = "zig-out/cores/" ++ pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
-            const core_dst = system_dir ++ "/lib/" ++ pkg.core.?;
-            const cp_core = b.addSystemCommand(&.{
-                "sh", "-c", "cp -p " ++ core_src ++ " " ++ core_dst,
-            });
-            cp_core.step.dependOn(&mk_system_dir.step);
-            cp_core.step.dependOn(&cp_argon.step);
-            dist_step.dependOn(&cp_core.step);
+            const already_packaged = comptime blk: {
+                for (system_packages[0..pkg_index]) |earlier| {
+                    if (earlier.core) |core| {
+                        if (std.mem.eql(u8, core, pkg.core.?)) break :blk true;
+                    }
+                }
+                break :blk false;
+            };
+            if (!already_packaged) {
+                const core_src = "zig-out/cores/" ++ pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
+                const core_dst = profile_dir ++ "/cores/" ++ pkg.core.?;
+                const cp_core = b.addSystemCommand(&.{
+                    "sh", "-c", "cp -p " ++ core_src ++ " " ++ core_dst,
+                });
+                cp_core.step.dependOn(&cp_argon.step);
+                dist_step.dependOn(&cp_core.step);
+            }
         }
     }
 
     const mk_tmp_update = b.addSystemCommand(&.{
-        "sh", "-c", "mkdir -p dist/.tmp_update",
+        "sh", "-c", "mkdir -p dist/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217",
     });
     mk_tmp_update.step.dependOn(&preflight.step);
 
@@ -184,6 +191,12 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     });
     cp_updater.step.dependOn(&mk_tmp_update.step);
     dist_step.dependOn(&cp_updater.step);
+
+    const cp_devices = b.addSystemCommand(&.{
+        "sh", "-c", "cp -p bootstrap/devices-flip.toml dist/devices.toml",
+    });
+    cp_devices.step.dependOn(&mk_bin.step);
+    dist_step.dependOn(&cp_devices.step);
 
     const run_package = b.addRunArtifact(package_exe);
     run_package.addArgs(&.{ "dist", "dist/argon.zip", version });

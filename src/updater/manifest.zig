@@ -23,6 +23,9 @@ pub const Error = error{
     SizeMismatch,
     ModeMismatch,
     HashMismatch,
+    MissingProfile,
+    InvalidDeviceRegistry,
+    MissingCore,
 };
 
 /// Stores one release-owned payload record with its activation metadata.
@@ -45,6 +48,8 @@ pub const Manifest = struct {
     version: Version,
     /// Stores the target device name.
     target: []u8,
+    /// Lists every runtime profile included in a format 2 release.
+    profiles: [][]u8,
     /// Stores the minimum updater version accepted by the release.
     minimum_updater: Version,
     /// Stores all release-owned payload records.
@@ -53,6 +58,8 @@ pub const Manifest = struct {
     /// Releases every string and record owned by the manifest.
     pub fn deinit(self: *Manifest, allocator: std.mem.Allocator) void {
         allocator.free(self.target);
+        for (self.profiles) |profile| allocator.free(profile);
+        allocator.free(self.profiles);
         for (self.files) |file| allocator.free(file.path);
         allocator.free(self.files);
         self.* = undefined;
@@ -73,6 +80,7 @@ pub fn parseManifest(allocator: std.mem.Allocator, bytes: []const u8) !Manifest 
         .format = 0,
         .version = undefined,
         .target = &.{},
+        .profiles = &.{},
         .minimum_updater = undefined,
         .files = &.{},
     };
@@ -84,6 +92,7 @@ pub fn parseManifest(allocator: std.mem.Allocator, bytes: []const u8) !Manifest 
     var has_format = false;
     var has_version = false;
     var has_target = false;
+    var has_profiles = false;
     var has_minimum_updater = false;
     var current: ?ParsedRecord = null;
     errdefer {
@@ -121,7 +130,7 @@ pub fn parseManifest(allocator: std.mem.Allocator, bytes: []const u8) !Manifest 
                 if (has_format) return error.DuplicateField;
                 manifest.format = try parseDecimal(u16, assignment.value);
                 has_format = true;
-                if (manifest.format != 1) return error.UnsupportedFormat;
+                if (manifest.format != 1 and manifest.format != 2) return error.UnsupportedFormat;
             } else if (std.mem.eql(u8, assignment.key, "version")) {
                 if (has_version) return error.DuplicateField;
                 const value = try parseString(allocator, assignment.value);
@@ -133,6 +142,10 @@ pub fn parseManifest(allocator: std.mem.Allocator, bytes: []const u8) !Manifest 
                 if (has_target) return error.DuplicateField;
                 manifest.target = try parseString(allocator, assignment.value);
                 has_target = true;
+            } else if (std.mem.eql(u8, assignment.key, "profiles")) {
+                if (has_profiles) return error.DuplicateField;
+                manifest.profiles = try parseProfiles(allocator, assignment.value);
+                has_profiles = true;
             } else if (std.mem.eql(u8, assignment.key, "minimum_updater")) {
                 if (has_minimum_updater) return error.DuplicateField;
                 const value = try parseString(allocator, assignment.value);
@@ -150,7 +163,9 @@ pub fn parseManifest(allocator: std.mem.Allocator, bytes: []const u8) !Manifest 
         try appendRecord(allocator, &files, record);
         current = null;
     }
-    if (!has_format or !has_version or !has_target or !has_minimum_updater) return error.MissingField;
+    if (!has_format or !has_version or !has_minimum_updater) return error.MissingField;
+    if (manifest.format == 1 and !has_target) return error.MissingField;
+    if (manifest.format == 2 and (!has_profiles or has_target)) return error.InvalidField;
     manifest.files = try files.toOwnedSlice(allocator);
     return manifest;
 }
@@ -174,7 +189,7 @@ pub fn validateArchive(
     var manifest = try parseManifest(allocator, manifest_bytes);
     errdefer manifest.deinit(allocator);
 
-    if (!std.mem.eql(u8, manifest.target, target)) return error.TargetMismatch;
+    if (manifest.format == 1 and !std.mem.eql(u8, manifest.target, target)) return error.TargetMismatch;
     if (manifest.minimum_updater.compare(updater_version) == .gt) return error.UpdaterTooOld;
     if (current_version) |installed| {
         if (manifest.version.compare(installed) != .gt) return error.NotNewer;
@@ -197,7 +212,115 @@ pub fn validateArchive(
     for (manifest.files) |record| {
         if (!hasPayloadEntry(archive, record.path)) return error.MissingPayload;
     }
+    if (manifest.format == 2) {
+        try validateProfileCoverage(manifest);
+        const registry_entry = archive.find("payload/devices.toml") orelse return error.MissingProfile;
+        var registry_bytes: std.Io.Writer.Allocating = .init(allocator);
+        defer registry_bytes.deinit();
+        try archive.copyEntry(io, registry_entry, &registry_bytes.writer);
+        try validateFlipRegistry(registry_bytes.written());
+        try validateCoreMappings(allocator, io, archive, manifest);
+    }
     return manifest;
+}
+
+/// Returns the default libretro core named by one system metadata file.
+pub fn coreNameFromSystem(bytes: []const u8) ![]const u8 {
+    var lines = std.mem.splitScalar(u8, bytes, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, stripComment(raw), " \t\r");
+        if (line.len == 0) continue;
+        if (line[0] == '[') break;
+        const assignment = splitAssignment(line) catch return error.InvalidField;
+        if (!std.mem.eql(u8, assignment.key, "core")) continue;
+        const value = assignment.value;
+        if (value.len < 3 or value[0] != '"' or value[value.len - 1] != '"') return error.InvalidField;
+        const core = value[1 .. value.len - 1];
+        if (core.len > 80) return error.InvalidField;
+        for (core) |char| {
+            if (!std.ascii.isAlphanumeric(char) and char != '_') return error.InvalidField;
+        }
+        return core;
+    }
+    return error.MissingCore;
+}
+
+fn validateCoreMappings(allocator: std.mem.Allocator, io: std.Io, archive: *const zip.Archive, candidate: Manifest) !void {
+    for (candidate.files) |record| {
+        if (!std.mem.startsWith(u8, record.path, "common/systems/") or !std.mem.endsWith(u8, record.path, "/system.toml")) continue;
+        const entry_name = try std.fmt.allocPrint(allocator, "payload/{s}", .{record.path});
+        defer allocator.free(entry_name);
+        const entry = archive.find(entry_name) orelse return error.MissingPayload;
+        var metadata: std.Io.Writer.Allocating = .init(allocator);
+        defer metadata.deinit();
+        try archive.copyEntry(io, entry, &metadata.writer);
+        const core = try coreNameFromSystem(metadata.written());
+        var buf: [256]u8 = undefined;
+        for (candidate.profiles) |profile| {
+            const core_path = try std.fmt.bufPrint(&buf, "profiles/{s}/cores/{s}_libretro.so", .{ profile, core });
+            if (findRecord(candidate.files, core_path) == null) return error.MissingCore;
+        }
+    }
+}
+
+/// Checks the first release's Mini Flip mapping before native code runs.
+pub fn validateFlipRegistry(bytes: []const u8) !void {
+    var in_flip = false;
+    var found = false;
+    var lines = std.mem.splitScalar(u8, bytes, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, stripComment(raw), " \t\r");
+        if (line.len == 0) continue;
+        if (line[0] == '[') {
+            in_flip = std.mem.eql(u8, line, "[flip]");
+            continue;
+        }
+        if (!in_flip) continue;
+        const assignment = splitAssignment(line) catch return error.InvalidDeviceRegistry;
+        if (std.mem.eql(u8, assignment.key, "profile")) {
+            if (found or !std.mem.eql(u8, assignment.value, "\"armv7-neon-gnueabihf-glibc217\"")) return error.InvalidDeviceRegistry;
+            found = true;
+        }
+    }
+    if (!found) return error.InvalidDeviceRegistry;
+}
+
+fn parseProfiles(allocator: std.mem.Allocator, value: []const u8) ![][]u8 {
+    if (value.len < 3 or value[0] != '[' or value[value.len - 1] != ']') return error.InvalidField;
+    var result: std.ArrayList([]u8) = .empty;
+    errdefer {
+        for (result.items) |profile| allocator.free(profile);
+        result.deinit(allocator);
+    }
+    var parts = std.mem.splitScalar(u8, value[1 .. value.len - 1], ',');
+    while (parts.next()) |part| {
+        const profile = try parseString(allocator, std.mem.trim(u8, part, " \t"));
+        errdefer allocator.free(profile);
+        if (profile.len == 0) return error.InvalidField;
+        for (profile) |char| {
+            if (!std.ascii.isAlphanumeric(char) and char != '-' and char != '_') return error.InvalidField;
+        }
+        for (result.items) |existing| if (std.mem.eql(u8, existing, profile)) return error.DuplicateField;
+        try result.append(allocator, profile);
+    }
+    if (result.items.len == 0) return error.InvalidField;
+    return result.toOwnedSlice(allocator);
+}
+
+fn validateProfileCoverage(candidate: Manifest) !void {
+    if (findRecord(candidate.files, "devices.toml") == null or findRecord(candidate.files, ".tmp_update/updater") == null) return error.MissingProfile;
+    var has_flip = false;
+    for (candidate.profiles) |profile| {
+        if (std.mem.eql(u8, profile, paths.flip_profile_id)) has_flip = true;
+        var buf: [256]u8 = undefined;
+        for ([_][]const u8{ "argon", "argon-update" }) |name| {
+            const path = try std.fmt.bufPrint(&buf, "profiles/{s}/{s}", .{ profile, name });
+            if (findRecord(candidate.files, path) == null) return error.MissingProfile;
+        }
+        const helper = try std.fmt.bufPrint(&buf, ".tmp_update/bootstrap/{s}/argon-update", .{profile});
+        if (findRecord(candidate.files, helper) == null) return error.MissingProfile;
+    }
+    if (!has_flip) return error.MissingProfile;
 }
 
 fn appendRecord(allocator: std.mem.Allocator, files: *std.ArrayList(FileRecord), parsed: ParsedRecord) !void {

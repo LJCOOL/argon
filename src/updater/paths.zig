@@ -1,13 +1,12 @@
 //! Defines release ownership and temporary update layout contracts.
 
 const std = @import("std");
-const Version = @import("version.zig").Version;
 
 /// Names the Flip binary compatibility profile.
 pub const flip_profile_id = "armv7-neon-gnueabihf-glibc217";
 
 /// Formats the card-relative directory for one release version.
-pub fn releasePath(buf: []u8, version: Version) ![]const u8 {
+pub fn releasePath(buf: []u8, version: anytype) ![]const u8 {
     if (version.beta) |beta| {
         return std.fmt.bufPrint(buf, ".argon/releases/{d}.{d}.{d}B{d}", .{ version.major, version.minor, version.patch, beta });
     }
@@ -54,12 +53,9 @@ pub fn isAllowedPayloadPath(path: []const u8) bool {
         const file = parts.next() orelse return false;
         return validProfileId(profile) and std.mem.eql(u8, file, "argon-update") and parts.next() == null;
     }
-    if (!std.mem.startsWith(u8, path, ".argon/releases/")) return false;
-    var parts = std.mem.splitScalar(u8, path[".argon/releases/".len..], '/');
-    const version_text = parts.next() orelse return false;
-    _ = Version.parse(version_text) catch return false;
+    if (std.mem.eql(u8, path, "devices.toml")) return true;
+    var parts = std.mem.splitScalar(u8, path, '/');
     const section = parts.next() orelse return false;
-    if (std.mem.eql(u8, section, "devices.toml")) return parts.next() == null;
     if (std.mem.eql(u8, section, "common")) return parts.next() != null;
     if (!std.mem.eql(u8, section, "profiles")) return false;
     const profile = parts.next() orelse return false;
