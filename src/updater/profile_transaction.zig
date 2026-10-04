@@ -31,6 +31,8 @@ pub const Engine = struct {
     updater_version: Version,
     log_file: ?std.Io.File = null,
     progress: ?ProgressSink = null,
+    /// Injects failures after directory syncs for durability tests.
+    sync_parent_hook: ?*const fn ([]const u8) anyerror!void = null,
 
     /// Recovers pending operations and installs one verified image release.
     pub fn run(self: *Engine) !RunResult {
@@ -299,6 +301,7 @@ pub const Engine = struct {
         if (try fs_compat.pathKind(self.io, root, path)) |kind| {
             if (kind != .file) return error.UnsafePath;
             try root.deleteFile(self.io, path);
+            try self.syncParent(root, path);
         }
     }
 
@@ -307,6 +310,7 @@ pub const Engine = struct {
         var directory = try root.openDir(self.io, parent, .{ .iterate = true });
         defer directory.close(self.io);
         if (fs_compat.syncError(fs_compat.syncDirectoryErrno(directory))) |err| return err;
+        if (self.sync_parent_hook) |hook| try hook(path);
     }
 
     fn syncTree(self: *Engine, root: std.Io.Dir, path: []const u8) !void {

@@ -235,7 +235,9 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     cp_devices.step.dependOn(&mk_bin.step);
     assembly_step.dependOn(&cp_devices.step);
 
-    const run_image = b.addSystemCommand(&.{ "sh", "tools/make_runtime_image.sh", "dist", "dist/runtime.sqfs", version });
+    const run_image = b.addRunArtifact(package_exe);
+    run_image.addArgs(&.{ "--image-only", "dist", version });
+    run_image.addFileArg(updater_exe.getEmittedBin());
     run_image.step.dependOn(assembly_step);
     dist_step.dependOn(&run_image.step);
 

@@ -23,6 +23,34 @@ pub fn makePackage(
     version_text: []const u8,
 ) !void {
     const version = PackageVersion.parse(version_text) catch return error.InvalidVersion;
+    try buildImage(allocator, io, dist, version_text);
+    const files = try collectFiles(allocator, io, dist, false);
+    defer deinitFiles(allocator, files);
+
+    var manifest_bytes = std.Io.Writer.Allocating.init(allocator);
+    defer manifest_bytes.deinit();
+    try writeManifest(&manifest_bytes.writer, version, files);
+
+    var writer = try zip_writer.Writer.init(allocator, io, archive_file);
+    defer writer.deinit();
+    try writer.addBytes("manifest.toml", manifest_bytes.written(), 0o644, .stored);
+    for (files) |file| {
+        const source = try dist.openFile(io, file.path, .{});
+        defer source.close(io);
+        const entry_name = try std.fmt.allocPrint(allocator, "payload/{s}", .{file.path});
+        defer allocator.free(entry_name);
+        try writer.addFile(entry_name, source, .{
+            .size = file.size,
+            .crc32 = file.crc32,
+            .mode = file.mode,
+            .compression = .stored,
+        });
+    }
+    try writer.finish();
+}
+
+fn buildImage(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, version_text: []const u8) !void {
+    _ = PackageVersion.parse(version_text) catch return error.InvalidVersion;
     const source_files = try collectFiles(allocator, io, dist, true);
     defer deinitFiles(allocator, source_files);
     try validateFlipCoverage(source_files);
@@ -48,29 +76,6 @@ pub fn makePackage(
         },
         else => return error.ImageBuildFailed,
     }
-    const files = try collectFiles(allocator, io, dist, false);
-    defer deinitFiles(allocator, files);
-
-    var manifest_bytes = std.Io.Writer.Allocating.init(allocator);
-    defer manifest_bytes.deinit();
-    try writeManifest(&manifest_bytes.writer, version, files);
-
-    var writer = try zip_writer.Writer.init(allocator, io, archive_file);
-    defer writer.deinit();
-    try writer.addBytes("manifest.toml", manifest_bytes.written(), 0o644, .stored);
-    for (files) |file| {
-        const source = try dist.openFile(io, file.path, .{});
-        defer source.close(io);
-        const entry_name = try std.fmt.allocPrint(allocator, "payload/{s}", .{file.path});
-        defer allocator.free(entry_name);
-        try writer.addFile(entry_name, source, .{
-            .size = file.size,
-            .crc32 = file.crc32,
-            .mode = file.mode,
-            .compression = .stored,
-        });
-    }
-    try writer.finish();
 }
 
 fn validateFlipCoreMappings(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, files: []const PackageFile) !void {
@@ -145,13 +150,20 @@ fn hasPackageFile(files: []const PackageFile, path: []const u8) bool {
     return false;
 }
 
-/// Runs the host packager with `dist`, output archive, and version arguments.
+/// Builds a verified image or archive from the runtime source and native helper.
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len != 5) return error.InvalidArguments;
 
     const io = init.io;
+    if (std.mem.eql(u8, args[1], "--image-only")) {
+        const source = try std.Io.Dir.cwd().openDir(io, args[2], .{ .iterate = true });
+        defer source.close(io);
+        try copyHelper(io, source, args[4], ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
+        try copyHelper(io, source, args[4], "profiles/armv7-neon-gnueabihf-glibc217/argon-update");
+        return buildImage(allocator, io, source, args[3]);
+    }
     const dist = try std.Io.Dir.cwd().openDir(io, args[1], .{ .iterate = true });
     defer dist.close(io);
     const archive = try std.Io.Dir.cwd().createFile(io, args[2], .{ .truncate = true });

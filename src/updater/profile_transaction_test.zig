@@ -357,3 +357,59 @@ test "rollback rejects missing or identical previous versions without mutation" 
         try std.testing.expectEqualStrings("1.2.4\n", active);
     }
 }
+
+fn stopAfterRequestDeletion(path: []const u8) !void {
+    if (std.mem.eql(u8, path, ".updates/rollback")) return error.TestInterruption;
+}
+
+test "rollback durably removes request before deleting journal" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root_buf[0..len]});
+    defer std.testing.allocator.free(card);
+    try write(tmp.dir, "card/.argon/releases/1.2.3/runtime.sqfs", "old", 0o644);
+    try write(tmp.dir, "card/.updates/active-version", "1.2.4\n", 0o644);
+    try write(tmp.dir, "card/.updates/previous-version", "1.2.3\n", 0o644);
+    try write(tmp.dir, "card/.updates/rollback", "", 0o644);
+    var engine = subject.Engine{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .layout = paths.Layout.init(card),
+        .target = "flip",
+        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .sync_parent_hook = stopAfterRequestDeletion,
+    };
+    try std.testing.expectError(error.TestInterruption, engine.rollback());
+    const journal = try tmp.dir.openFile(std.testing.io, "card/.updates/rollback-journal", .{});
+    journal.close(std.testing.io);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.updates/rollback", .{}));
+    engine.sync_parent_hook = null;
+    try std.testing.expectEqual(subject.RunResult.rolled_back, try engine.rollback());
+    try std.testing.expectEqual(subject.RunResult.no_update, try engine.rollback());
+    const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(active);
+    try std.testing.expectEqualStrings("1.2.3\n", active);
+}
+
+test "image-only generator validates ELF before creating an image" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const root = root_buf[0..len];
+    try packageFixture(tmp.dir, root, "1.2.3");
+    try tmp.dir.deleteFile(std.testing.io, "dist/runtime.sqfs");
+    try write(tmp.dir, "dist/profiles/armv7-neon-gnueabihf-glibc217/argon", "invalid ELF", 0o755);
+    const generator = std.mem.span(std.c.getenv("ARGON_PACKAGE_GENERATOR") orelse return error.MissingPackageGenerator);
+    const dist = try std.fmt.allocPrint(std.testing.allocator, "{s}/dist", .{root});
+    defer std.testing.allocator.free(dist);
+    const helper = try std.fmt.allocPrint(std.testing.allocator, "{s}/helper", .{root});
+    defer std.testing.allocator.free(helper);
+    const result = try std.process.run(std.testing.allocator, std.testing.io, .{ .argv = &.{ generator, "--image-only", dist, "1.2.3", helper } });
+    defer std.testing.allocator.free(result.stdout);
+    defer std.testing.allocator.free(result.stderr);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "InvalidElf") != null);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "dist/runtime.sqfs", .{}));
+}

@@ -12,7 +12,7 @@ zig build cores
 zig build package -Dversion=1.2.3
 ```
 
-`zig build dist` stages runtime files and creates `dist/runtime.sqfs`. `zig build package` also validates the launcher/core compatibility and creates `dist/argon.zip`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
+`zig build dist` stages runtime files and creates `dist/runtime.sqfs`. Both commands validate launcher/core compatibility before image creation. `zig build package` also creates `dist/argon.zip`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
 
 Copy `dist/argon.zip` to `/argon.zip` on the card. Copy `dist/.tmp_update/updater` to `/.tmp_update/updater` and `dist/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update` to the matching card path. Preserve executable modes. Format 3 requires a clean installation with these matching bootstrap files; the old directory updater cannot install it.
 
