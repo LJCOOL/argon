@@ -419,7 +419,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_updater_transaction_mod = b.createModule(.{
-        .root_source_file = b.path("src/updater/transaction.zig"),
+        .root_source_file = b.path("src/updater/profile_transaction.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{.{ .name = "paths.zig", .module = host_updater_paths_mod }},

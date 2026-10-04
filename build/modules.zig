@@ -423,7 +423,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
 
     const updater_transaction_mod = b.createModule(.{
-        .root_source_file = b.path("src/updater/transaction.zig"),
+        .root_source_file = b.path("src/updater/profile_transaction.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "paths.zig", .module = updater_paths_mod }},

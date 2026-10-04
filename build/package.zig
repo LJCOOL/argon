@@ -232,4 +232,20 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         "Run end-to-end package installation tests",
     );
     updater_integration_tests_step.dependOn(&run_updater_integration_tests.step);
+
+    const profile_transaction_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/profile_transaction_test.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    modules.addUpdaterFsCompat(b, profile_transaction_tests.root_module);
+    const run_profile_transaction_tests = b.addRunArtifact(profile_transaction_tests);
+    run_profile_transaction_tests.step.dependOn(&install_package_exe.step);
+    run_profile_transaction_tests.setEnvironmentVariable("ARGON_PACKAGE_GENERATOR", "zig-out/bin/make_update_package");
+    const profile_transaction_tests_step = b.step("profile-transaction-tests", "Run versioned Flip update tests");
+    profile_transaction_tests_step.dependOn(&run_profile_transaction_tests.step);
+    test_step.dependOn(&run_profile_transaction_tests.step);
 }
