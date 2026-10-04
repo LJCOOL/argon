@@ -54,13 +54,14 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     const optimize = config.optimize;
     const version = config.version;
     const updater_exe = production.updater;
-    const test_dev_mod = host.device;
     const test_step = host.aggregate;
     const install_host_updater = host.install_updater;
     const install_package_exe = tools.install_generator;
     const package_exe = tools.install_generator.artifact;
 
     const dist_step = b.step("dist", "Assemble SD card deployment folder into dist/");
+    const profile_dir = "dist/profiles/armv7-neon-gnueabihf-glibc217";
+    const common_dir = "dist/common";
 
     const SystemPackage = struct {
         tag: []const u8,
@@ -117,22 +118,29 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     dist_step.dependOn(&preflight.step);
 
     const mk_bin = b.addSystemCommand(&.{
-        "sh", "-c", "mkdir -p dist/.bin",
+        "sh", "-c", "mkdir -p " ++ profile_dir ++ " " ++ profile_dir ++ "/cores",
     });
     mk_bin.step.dependOn(&preflight.step);
 
     const cp_argon = b.addSystemCommand(&.{
-        "sh", "-c", "cp -p zig-out/bin/argon dist/.bin/argon",
+        "sh", "-c", "cp -p zig-out/bin/argon " ++ profile_dir ++ "/argon",
     });
     cp_argon.step.dependOn(&mk_bin.step);
     dist_step.dependOn(&cp_argon.step);
 
-    inline for (system_packages) |pkg| {
-        const system_dir = "dist/.systems/" ++ pkg.tag ++ ".system";
-        const mk_dirs_cmd = if (pkg.core != null)
-            "mkdir -p " ++ system_dir ++ "/lib"
-        else
-            "mkdir -p " ++ system_dir;
+    const mk_themes_dir = b.addSystemCommand(&.{
+        "sh", "-c", "mkdir -p " ++ common_dir ++ "/system",
+    });
+    mk_themes_dir.step.dependOn(&preflight.step);
+    const cp_themes = b.addSystemCommand(&.{
+        "sh", "-c", "cp -p src/ui/assets/themes.toml " ++ common_dir ++ "/system/themes.toml",
+    });
+    cp_themes.step.dependOn(&mk_themes_dir.step);
+    dist_step.dependOn(&cp_themes.step);
+
+    inline for (system_packages, 0..) |pkg, pkg_index| {
+        const system_dir = common_dir ++ "/systems/" ++ pkg.tag ++ ".system";
+        const mk_dirs_cmd = "mkdir -p " ++ system_dir;
         const mk_system_dir = b.addSystemCommand(&.{ "sh", "-c", mk_dirs_cmd });
         mk_system_dir.step.dependOn(&preflight.step);
 
@@ -141,17 +149,6 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         });
         cp_toml.step.dependOn(&mk_system_dir.step);
         dist_step.dependOn(&cp_toml.step);
-
-        const mk_themes_dir = b.addSystemCommand(&.{
-            "sh", "-c", "mkdir -p dist/.system",
-        });
-        mk_themes_dir.step.dependOn(&preflight.step);
-
-        const cp_themes = b.addSystemCommand(&.{
-            "sh", "-c", "cp -p src/ui/assets/themes.toml dist/.system/themes.toml",
-        });
-        cp_themes.step.dependOn(&mk_themes_dir.step);
-        dist_step.dependOn(&cp_themes.step);
 
         const cp_bezels = b.addSystemCommand(&.{
             "sh", "-c",
@@ -163,19 +160,28 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         dist_step.dependOn(&cp_bezels.step);
 
         if (pkg.core != null and pkg.core_src_tag != null) {
-            const core_src = "zig-out/cores/" ++ pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
-            const core_dst = system_dir ++ "/lib/" ++ pkg.core.?;
-            const cp_core = b.addSystemCommand(&.{
-                "sh", "-c", "cp -p " ++ core_src ++ " " ++ core_dst,
-            });
-            cp_core.step.dependOn(&mk_system_dir.step);
-            cp_core.step.dependOn(&cp_argon.step);
-            dist_step.dependOn(&cp_core.step);
+            const already_packaged = comptime blk: {
+                for (system_packages[0..pkg_index]) |earlier| {
+                    if (earlier.core) |core| {
+                        if (std.mem.eql(u8, core, pkg.core.?)) break :blk true;
+                    }
+                }
+                break :blk false;
+            };
+            if (!already_packaged) {
+                const core_src = "zig-out/cores/" ++ pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
+                const core_dst = profile_dir ++ "/cores/" ++ pkg.core.?;
+                const cp_core = b.addSystemCommand(&.{
+                    "sh", "-c", "cp -p " ++ core_src ++ " " ++ core_dst,
+                });
+                cp_core.step.dependOn(&cp_argon.step);
+                dist_step.dependOn(&cp_core.step);
+            }
         }
     }
 
     const mk_tmp_update = b.addSystemCommand(&.{
-        "sh", "-c", "mkdir -p dist/.tmp_update",
+        "sh", "-c", "mkdir -p dist/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217",
     });
     mk_tmp_update.step.dependOn(&preflight.step);
 
@@ -185,6 +191,24 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     cp_updater.step.dependOn(&mk_tmp_update.step);
     dist_step.dependOn(&cp_updater.step);
 
+    const cp_bootstrap_helper = b.addSystemCommand(&.{ "cp", "-p" });
+    cp_bootstrap_helper.addFileArg(updater_exe.getEmittedBin());
+    cp_bootstrap_helper.addArg("dist/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
+    cp_bootstrap_helper.step.dependOn(&mk_tmp_update.step);
+    dist_step.dependOn(&cp_bootstrap_helper.step);
+
+    const cp_profile_helper = b.addSystemCommand(&.{ "cp", "-p" });
+    cp_profile_helper.addFileArg(updater_exe.getEmittedBin());
+    cp_profile_helper.addArg(profile_dir ++ "/argon-update");
+    cp_profile_helper.step.dependOn(&mk_bin.step);
+    dist_step.dependOn(&cp_profile_helper.step);
+
+    const cp_devices = b.addSystemCommand(&.{
+        "sh", "-c", "cp -p bootstrap/devices-flip.toml dist/devices.toml",
+    });
+    cp_devices.step.dependOn(&mk_bin.step);
+    dist_step.dependOn(&cp_devices.step);
+
     const run_package = b.addRunArtifact(package_exe);
     run_package.addArgs(&.{ "dist", "dist/argon.zip", version });
     run_package.addFileArg(updater_exe.getEmittedBin());
@@ -192,19 +216,12 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     const package_step = b.step("package", "Assemble deterministic Argon update archive");
     package_step.dependOn(&run_package.step);
 
-    const updater_integration_update_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/update.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "device", .module = test_dev_mod }},
-    });
     const updater_integration_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/updater/integration_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
-            .imports = &.{.{ .name = "update", .module = updater_integration_update_mod }},
         }),
     });
     modules.addUpdaterFsCompat(b, updater_integration_tests.root_module);
@@ -219,4 +236,22 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         "Run end-to-end package installation tests",
     );
     updater_integration_tests_step.dependOn(&run_updater_integration_tests.step);
+
+    const profile_transaction_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/updater/profile_transaction_test.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    modules.addUpdaterFsCompat(b, profile_transaction_tests.root_module);
+    const run_profile_transaction_tests = b.addRunArtifact(profile_transaction_tests);
+    run_profile_transaction_tests.step.dependOn(&install_package_exe.step);
+    run_profile_transaction_tests.setEnvironmentVariable("ARGON_PACKAGE_GENERATOR", "zig-out/bin/make_update_package");
+    const profile_transaction_tests_step = b.step("profile-transaction-tests", "Run versioned Flip update tests");
+    profile_transaction_tests_step.dependOn(&run_profile_transaction_tests.step);
+    const transaction_tests_step = b.step("transaction-tests", "Run current Flip transaction tests");
+    transaction_tests_step.dependOn(&run_profile_transaction_tests.step);
+    test_step.dependOn(&run_profile_transaction_tests.step);
 }

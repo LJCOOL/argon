@@ -3,6 +3,7 @@ set -u
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 UPDATER="$SCRIPT_DIR/updater"
+PROFILE=armv7-neon-gnueabihf-glibc217
 TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/argon-updater-test.XXXXXX")
 
 cleanup() {
@@ -30,7 +31,8 @@ assert_contains() {
 prepare_case() {
     case_name=$1
     case_root="$TEST_ROOT/$case_name"
-    mkdir -p "$case_root/.bin" "$case_root/.logs"
+    mkdir -p "$case_root/.argon/releases/1.2.3/common" "$case_root/.argon/releases/1.2.3/profiles/$PROFILE" "$case_root/.updates" "$case_root/.logs"
+    printf '1.2.3\n' > "$case_root/.updates/active-version"
     fake_count="$case_root/count"
     fake_helper_marker="$case_root/helper-invoked"
     fake_signal="$case_root/signal"
@@ -41,7 +43,7 @@ prepare_case() {
 }
 
 write_fake() {
-    cat > "$case_root/.bin/argon" <<'EOF'
+    cat > "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" <<'EOF'
 #!/bin/sh
 count=$(cat "$FAKE_COUNT" 2>/dev/null || echo 0)
 count=$((count + 1))
@@ -57,7 +59,7 @@ case "${FAKE_MODE:-clean}" in
         printf '%s\n' "$LD_LIBRARY_PATH" > "$FAKE_LIBRARY_PATH"
         exit 0
         ;;
-    pending)
+    environment)
         printf '%s\n' "${ARGON_UPDATE_PENDING:-}" > "$FAKE_UPDATE_ENV"
         exit 0
         ;;
@@ -86,12 +88,12 @@ case "${FAKE_MODE:-clean}" in
 esac
 exit 2
 EOF
-    chmod 755 "$case_root/.bin/argon"
+    chmod 755 "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon"
 }
 
 write_fake_helper() {
     mkdir -p "$case_root/.tmp_update"
-    cat > "$case_root/.tmp_update/argon-update" <<'EOF'
+    cat > "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon-update" <<'EOF'
 #!/bin/sh
 : > "$FAKE_HELPER_MARKER"
 if [ "${FAKE_HELPER_MODE:-}" = signal-parent ]; then
@@ -119,7 +121,7 @@ ARGON_EOF
 fi
 exit "${FAKE_HELPER_STATUS:-0}"
 EOF
-    chmod 755 "$case_root/.tmp_update/argon-update"
+    chmod 755 "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon-update"
 }
 
 run_bounded() {
@@ -167,8 +169,8 @@ test_missing_binary() {
 
 test_non_regular_binary() {
     prepare_case non-regular
-    mkdir "$case_root/.bin/argon"
-    chmod 755 "$case_root/.bin/argon"
+    mkdir "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon"
+    chmod 755 "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon"
     if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_BACKOFFS=0 ARGON_SAFE_FAILURES=1 run_bounded "$UPDATER"; then
         status=0
     else
@@ -190,7 +192,7 @@ test_clean_exit() {
     assert_equal 1 "$(cat "$fake_count")"
     assert_contains "supervisor start: root=$case_root" "$fake_log"
     assert_contains "no update archive: $case_root/argon.zip" "$fake_log"
-    assert_contains "starting Argon: path=$case_root/.bin/argon update_pending=0" "$fake_log"
+    assert_contains "starting Argon: path=$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" "$fake_log"
     assert_contains "Argon started: pid=" "$fake_log"
     assert_contains "Argon exited: status=0 elapsed=" "$fake_log"
     assert_contains "exit 0" "$fake_log"
@@ -206,7 +208,7 @@ test_fixed_library_path() {
         status=$?
     fi
     assert_equal 0 "$status"
-    assert_equal "/lib:/config/lib:/customer/lib" "$(cat "$fake_library_path")"
+    assert_equal "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/lib:/lib:/config/lib:/customer/lib" "$(cat "$fake_library_path")"
 }
 
 test_marker_bypass() {
@@ -358,29 +360,30 @@ test_initial_install_runs_helper_before_binary_check() {
     prepare_case initial-install
     write_fake_helper
     : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_CREATE_BINARY=1 FAKE_HELPER_STATUS=0 run_bounded "$UPDATER"; then
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_BINARY="$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_CREATE_BINARY=1 FAKE_HELPER_STATUS=0 run_bounded "$UPDATER"; then
         status=0
     else
         status=$?
     fi
     assert_equal 0 "$status"
     [ -f "$fake_helper_marker" ] || fail "initial install helper did not run"
-    [ -x "$case_root/.bin/argon" ] || fail "initial install helper did not create Argon"
+    [ -x "$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" ] || fail "initial install helper did not create Argon"
 }
 
-test_pending_helper_exports_update_environment() {
-    prepare_case pending
+test_successful_update_starts_without_boot_check() {
+    prepare_case update-success
     write_fake
     write_fake_helper
     : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_UPDATE_ENV="$fake_update_env" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=2 FAKE_MODE=pending run_bounded "$UPDATER"; then
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" FAKE_COUNT="$fake_count" FAKE_UPDATE_ENV="$fake_update_env" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=0 FAKE_MODE=environment run_bounded "$UPDATER"; then
         status=0
     else
         status=$?
     fi
     assert_equal 0 "$status"
     assert_equal 1 "$(cat "$fake_count")"
-    assert_equal 1 "$(cat "$fake_update_env")"
+    assert_equal "" "$(cat "$fake_update_env")"
+    [ ! -e "$case_root/.updates/boot-ok" ] || fail "unexpected boot marker"
 }
 
 test_rejected_update_keeps_existing_argon_bootable() {
@@ -404,7 +407,7 @@ test_unrecoverable_update_holds_without_argon() {
     prepare_case unrecoverable
     write_fake_helper
     : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 run_bounded "$UPDATER"; then
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_BINARY="$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 run_bounded "$UPDATER"; then
         status=0
     else
         status=$?
@@ -419,7 +422,7 @@ test_unrecoverable_update_falls_back_to_argon() {
     write_fake
     write_fake_helper
     : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_UPDATE_ENV="$fake_update_env" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=pending run_bounded "$UPDATER"; then
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_UPDATE_ENV="$fake_update_env" FAKE_BINARY="$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=environment run_bounded "$UPDATER"; then
         status=0
     else
         status=$?
@@ -435,7 +438,7 @@ test_unknown_update_status_falls_back_to_argon() {
     write_fake
     write_fake_helper
     : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_UPDATE_ENV="$fake_update_env" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=99 FAKE_MODE=pending run_bounded "$UPDATER"; then
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_UPDATE_ENV="$fake_update_env" FAKE_BINARY="$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=99 FAKE_MODE=environment run_bounded "$UPDATER"; then
         status=0
     else
         status=$?
@@ -450,7 +453,7 @@ test_failed_update_holds_after_argon_reports_already_running() {
     write_fake
     write_fake_helper
     : > "$case_root/argon.zip"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=already-running run_bounded "$UPDATER"; then
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_BINARY="$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=already-running run_bounded "$UPDATER"; then
         status=0
     else
         status=$?
@@ -465,7 +468,7 @@ test_failed_update_holds_when_safe_mode_marker_cannot_be_created() {
     write_fake_helper
     : > "$case_root/argon.zip"
     : > "$case_root/.config"
-    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_BACKOFFS=0 ARGON_SAFE_FAILURES=1 ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_BINARY="$case_root/.bin/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=fail run_bounded "$UPDATER"; then
+    if ARGON_ROOT="$case_root" ARGON_SUPERVISOR_LOG="$fake_log" ARGON_BACKOFFS=0 ARGON_SAFE_FAILURES=1 ARGON_STOP_GRACE_SECONDS=0 FAKE_COUNT="$fake_count" FAKE_BINARY="$case_root/.argon/releases/1.2.3/profiles/$PROFILE/argon" FAKE_HELPER_MARKER="$fake_helper_marker" FAKE_HELPER_STATUS=1 FAKE_MODE=fail run_bounded "$UPDATER"; then
         status=0
     else
         status=$?
@@ -476,7 +479,7 @@ test_failed_update_holds_when_safe_mode_marker_cannot_be_created() {
 
 test_no_archive_skips_helper
 test_initial_install_runs_helper_before_binary_check
-test_pending_helper_exports_update_environment
+test_successful_update_starts_without_boot_check
 test_rejected_update_keeps_existing_argon_bootable
 test_unrecoverable_update_holds_without_argon
 test_unrecoverable_update_falls_back_to_argon

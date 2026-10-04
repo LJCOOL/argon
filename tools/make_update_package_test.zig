@@ -8,6 +8,20 @@ const zip_writer = subject.TestAccess.zip_writer;
 
 const NativeArchive = std.meta.Child(@typeInfo(@TypeOf(manifest.validateArchive)).@"fn".params[2].type.?);
 
+const arm_elf = blk: {
+    var bytes: [52]u8 = @splat(0);
+    @memcpy(bytes[0..4], "\x7fELF");
+    bytes[4] = 1;
+    bytes[5] = 1;
+    bytes[6] = 1;
+    std.mem.writeInt(u16, bytes[16..18], 3, .little);
+    std.mem.writeInt(u16, bytes[18..20], 40, .little);
+    std.mem.writeInt(u32, bytes[20..24], 1, .little);
+    std.mem.writeInt(u32, bytes[36..40], 0x05000400, .little);
+    std.mem.writeInt(u16, bytes[40..42], 52, .little);
+    break :blk bytes;
+};
+
 const PackageFixture = struct {
     tmp: std.testing.TmpDir,
     archive_index: usize = 0,
@@ -15,12 +29,14 @@ const PackageFixture = struct {
     fn releaseTree() !PackageFixture {
         var fixture = PackageFixture{ .tmp = std.testing.tmpDir(.{ .iterate = true }) };
         errdefer fixture.deinit();
-        try fixture.write(".bin/argon", "argon-binary", 0o755);
-        try fixture.write(".system/themes.toml", "themes", 0o644);
-        try fixture.write(".systems/GB.system/system.toml", "system", 0o644);
-        try fixture.write(".systems/GB.system/lib/core.so", "core", 0o755);
+        try fixture.write("profiles/armv7-neon-gnueabihf-glibc217/argon", &arm_elf, 0o755);
+        try fixture.write("common/system/themes.toml", "themes", 0o644);
+        try fixture.write("common/systems/GB.system/system.toml", "core = \"core\"\n", 0o644);
+        try fixture.write("profiles/armv7-neon-gnueabihf-glibc217/cores/core_libretro.so", &arm_elf, 0o755);
+        try fixture.write("devices.toml", "[flip]\nprofile = \"armv7-neon-gnueabihf-glibc217\"\n", 0o644);
+        try fixture.write("profiles/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
         try fixture.write(".tmp_update/updater", "bootstrap", 0o755);
-        try fixture.write(".tmp_update/argon-update", "helper", 0o755);
+        try fixture.write(".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
         return fixture;
     }
 
@@ -77,11 +93,11 @@ const PackageFixture = struct {
         defer output.close(std.testing.io);
         var writer = try zip_writer.Writer.init(std.testing.allocator, std.testing.io, output);
         defer writer.deinit();
-        const source = try self.tmp.dir.openFile(std.testing.io, ".bin/argon", .{});
+        const source = try self.tmp.dir.openFile(std.testing.io, "profiles/armv7-neon-gnueabihf-glibc217/argon", .{});
         defer source.close(std.testing.io);
-        try writer.addFile("payload/.bin/argon", source, .{
-            .size = "argon-binary".len,
-            .crc32 = std.hash.Crc32.hash("argon-binary"),
+        try writer.addFile("payload/profiles/armv7-neon-gnueabihf-glibc217/argon", source, .{
+            .size = arm_elf.len,
+            .crc32 = std.hash.Crc32.hash(&arm_elf),
             .mode = 0o755,
             .compression = .deflate,
         });
@@ -92,12 +108,14 @@ const PackageFixture = struct {
 
     fn releasePaths(_: *const PackageFixture) []const []const u8 {
         return &.{
-            ".bin/argon",
-            ".system/themes.toml",
-            ".systems/GB.system/lib/core.so",
-            ".systems/GB.system/system.toml",
-            ".tmp_update/argon-update",
+            ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
             ".tmp_update/updater",
+            "common/system/themes.toml",
+            "common/systems/GB.system/system.toml",
+            "devices.toml",
+            "profiles/armv7-neon-gnueabihf-glibc217/argon",
+            "profiles/armv7-neon-gnueabihf-glibc217/argon-update",
+            "profiles/armv7-neon-gnueabihf-glibc217/cores/core_libretro.so",
         };
     }
 
@@ -176,6 +194,58 @@ test "package manifest lists every release-owned payload file" {
     var archive = try fixture.makeArchive("1.2.3");
     defer archive.deinit();
     try fixture.expectManifestPaths(archive, fixture.releasePaths());
+    const entry = archive.find("manifest.toml") orelse return error.TestUnexpectedResult;
+    var bytes: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer bytes.deinit();
+    try archive.copyEntry(std.testing.io, entry, &bytes.writer);
+    try std.testing.expect(std.mem.indexOf(u8, bytes.written(), "format = 2\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes.written(), "profiles = [\"armv7-neon-gnueabihf-glibc217\"]\n") != null);
+}
+
+test "package rejects a missing Flip launcher" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.tmp.dir.deleteFile(std.testing.io, "profiles/armv7-neon-gnueabihf-glibc217/argon");
+    try std.testing.expectError(error.MissingProfile, fixture.makeArchive("1.2.3"));
+}
+
+test "package rejects a missing device registry" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.tmp.dir.deleteFile(std.testing.io, "devices.toml");
+    try std.testing.expectError(error.MissingProfile, fixture.makeArchive("1.2.3"));
+}
+
+test "package rejects a registry that selects an absent profile" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.write("devices.toml", "[flip]\nprofile = \"other-profile\"\n", 0o644);
+    try std.testing.expectError(error.InvalidDeviceRegistry, fixture.makeArchive("1.2.3"));
+}
+
+test "package rejects a launcher built for another ELF machine" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    var wrong = arm_elf;
+    std.mem.writeInt(u16, wrong[18..20], 62, .little);
+    try fixture.write("profiles/armv7-neon-gnueabihf-glibc217/argon", &wrong, 0o755);
+    try std.testing.expectError(error.InvalidElf, fixture.makeArchive("1.2.3"));
+}
+
+test "package rejects system metadata without its selected core" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.tmp.dir.deleteFile(std.testing.io, "profiles/armv7-neon-gnueabihf-glibc217/cores/core_libretro.so");
+    try std.testing.expectError(error.MissingCore, fixture.makeArchive("1.2.3"));
+}
+
+test "package resolves mixed-case core names to lowercase filenames" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.write("common/systems/GB.system/system.toml", "core = \"CoRe\"\n", 0o644);
+    var archive = try fixture.makeArchive("1.2.3");
+    defer archive.deinit();
+    try fixture.expectReadableByUpdateReader(archive);
 }
 
 test "package manifest preserves a terminal beta version" {
@@ -218,19 +288,19 @@ test "package preserves executable mode for argon and helper files" {
     defer fixture.deinit();
     var archive = try fixture.makeArchive("1.2.3");
     defer archive.deinit();
-    try fixture.expectMode(archive, "payload/.bin/argon", 0o755);
-    try fixture.expectMode(archive, "payload/.tmp_update/argon-update", 0o755);
+    try fixture.expectMode(archive, "payload/profiles/armv7-neon-gnueabihf-glibc217/argon", 0o755);
+    try fixture.expectMode(archive, "payload/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", 0o755);
 }
 
 test "package escapes quote and newline filenames for native parser" {
     var fixture = try PackageFixture.releaseTree();
     defer fixture.deinit();
-    try fixture.write(".system/theme\"quoted.toml", "quoted", 0o644);
-    try fixture.write(".system/theme\ncontrol.toml", "newline", 0o644);
+    try fixture.write("common/system/theme\"quoted.toml", "quoted", 0o644);
+    try fixture.write("common/system/theme\ncontrol.toml", "newline", 0o644);
     var archive = try fixture.makeArchive("1.2.3");
     defer archive.deinit();
-    try fixture.expectManifestPath(archive, ".system/theme\"quoted.toml");
-    try fixture.expectManifestPath(archive, ".system/theme\ncontrol.toml");
+    try fixture.expectManifestPath(archive, "common/system/theme\"quoted.toml");
+    try fixture.expectManifestPath(archive, "common/system/theme\ncontrol.toml");
     try fixture.expectReadableByUpdateReader(archive);
 }
 
@@ -239,18 +309,18 @@ test "zip writer streams readable raw-deflate entries" {
     defer fixture.deinit();
     var archive = try fixture.makeDeflatedArchive();
     defer archive.deinit();
-    const entry = archive.find("payload/.bin/argon") orelse return error.TestUnexpectedResult;
+    const entry = archive.find("payload/profiles/armv7-neon-gnueabihf-glibc217/argon") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(.deflate, entry.compression);
     var bytes: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer bytes.deinit();
     try archive.copyEntry(std.testing.io, entry, &bytes.writer);
-    try std.testing.expectEqualStrings("argon-binary", bytes.written());
+    try std.testing.expectEqualSlices(u8, &arm_elf, bytes.written());
 }
 
 test "package streams payloads larger than its buffers" {
     var fixture = try PackageFixture.releaseTree();
     defer fixture.deinit();
-    try fixture.writeSized(".bin/argon", 64 * 1024 + 1, 0o755);
+    try fixture.writeSized("common/system/themes.toml", 64 * 1024 + 1, 0o644);
     var archive = try fixture.makeArchive("1.2.3");
     defer archive.deinit();
     try fixture.expectReadableByUpdateReader(archive);

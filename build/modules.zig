@@ -147,15 +147,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .optimize = optimize,
     });
     device_mod.addImport("build_options", build_options.createModule());
+    device_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = target, .optimize = optimize, .link_libc = true }));
     mi_gfx_backend_mod.addImport("device", device_mod);
-
-    const launcher_update_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/update.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "device", .module = device_mod }},
-    });
-    exe.root_module.addImport("update", launcher_update_mod);
 
     const flip_backend_mod = b.createModule(.{
         .root_source_file = b.path("src/devices/flip_backend.zig"),
@@ -405,6 +398,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .optimize = optimize,
     });
     updater_device_mod.addImport("build_options", build_options.createModule());
+    updater_device_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = target, .optimize = optimize, .link_libc = true }));
 
     const updater_theme_mod = b.createModule(.{
         .root_source_file = b.path("src/ui/theme.zig"),
@@ -423,7 +417,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
 
     const updater_transaction_mod = b.createModule(.{
-        .root_source_file = b.path("src/updater/transaction.zig"),
+        .root_source_file = b.path("src/updater/profile_transaction.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "paths.zig", .module = updater_paths_mod }},

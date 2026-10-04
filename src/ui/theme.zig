@@ -81,11 +81,14 @@ pub fn resolveThemeAt(io: std.Io, allocator: std.mem.Allocator, settings_path: [
 
 /// Loads themes from the active device settings and theme files, falling back to defaults.
 pub fn resolveTheme(io: std.Io, allocator: std.mem.Allocator) Theme {
+    const roots = device.release_paths.Roots.fromEnvironment() catch return Theme{};
+    var themes_path_buf: [512]u8 = undefined;
+    const themes_path = roots.themeFile(&themes_path_buf) catch return Theme{};
     return resolveThemeAt(
         io,
         allocator,
         device.data_path ++ "/settings.toml",
-        device.system_path ++ "/themes.toml",
+        themes_path,
     );
 }
 

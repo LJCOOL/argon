@@ -133,7 +133,9 @@ pub fn loadSettings(io: std.Io, allocator: std.mem.Allocator) Settings {
             if (theme_name) |name| {
                 result.current_theme_name = allocator.dupe(u8, name) catch @panic("OOM");
 
-                const themes_path = device.system_path ++ "/themes.toml";
+                var themes_path_buf: [512]u8 = undefined;
+                const roots = device.release_paths.Roots.fromEnvironment() catch return result;
+                const themes_path = roots.themeFile(&themes_path_buf) catch return result;
                 var themes_buf: [4096]u8 = undefined;
                 const themes_file = std.Io.Dir.openFileAbsolute(io, themes_path, .{}) catch null;
                 if (themes_file) |tf| {
@@ -160,7 +162,10 @@ pub fn loadSettings(io: std.Io, allocator: std.mem.Allocator) Settings {
 
 /// Scans system metadata and renders the existing fatal screen on failure.
 pub fn scanSystems(allocator: std.mem.Allocator, io: std.Io, surface: *z2d.Surface, fd_int: i32) ![]argon_mod.System {
-    return argon_mod.scanSystems(allocator, io, device.systems_path) catch |e| {
+    const roots = try device.release_paths.Roots.fromEnvironment();
+    var systems_path_buf: [512]u8 = undefined;
+    const systems_path = try roots.systemsDir(&systems_path_buf);
+    return argon_mod.scanSystems(allocator, io, systems_path) catch |e| {
         log.err("scanSystems failed");
         showFatalError(surface, io, allocator, fd_int, "scanSystems failed");
         return e;

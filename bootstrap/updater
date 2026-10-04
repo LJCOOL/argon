@@ -9,9 +9,12 @@ STOP_GRACE_SECONDS=${ARGON_STOP_GRACE_SECONDS:-5}
 LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib
 # The MI GFX background cache defaults to enabled. Set it to 0 to disable it.
 ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE=${ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE:-1}
-BIN=$ROOT/.bin/argon
+PROFILE=armv7-neon-gnueabihf-glibc217
+BIN=
 UPDATE_ARCHIVE=$ROOT/argon.zip
-UPDATE_HELPER=$ROOT/.tmp_update/argon-update
+BOOTSTRAP_HELPER=$ROOT/.tmp_update/bootstrap/$PROFILE/argon-update
+UPDATE_HELPER=$BOOTSTRAP_HELPER
+ACTIVE_VERSION=$ROOT/.updates/active-version
 MARKER=$ROOT/.config/argon-disable-autostart
 
 mkdir -p "$ROOT/.logs" "$(dirname "$LOG")" || exit 1
@@ -21,7 +24,54 @@ log() {
     printf '%s\n' "$*" >> "$LOG"
 }
 
-log "supervisor start: root=$ROOT bin=$BIN helper=$UPDATE_HELPER archive=$UPDATE_ARCHIVE"
+valid_version() (
+    value=$1
+    case "$value" in ''|*[!0-9.B]*|*..*) exit 1 ;; esac
+    base=${value%%B*}
+    if [ "$base" != "$value" ]; then
+        beta=${value#*B}
+        case "$beta" in ''|*[!0-9]*) exit 1 ;; esac
+        case "$base" in *B*) exit 1 ;; esac
+    fi
+    old_ifs=$IFS
+    IFS=.
+    set -- $base
+    IFS=$old_ifs
+    [ "$#" -eq 3 ] || exit 1
+    for part do
+        case "$part" in ''|*[!0-9]*) exit 1 ;; esac
+    done
+    exit 0
+)
+
+read_version() {
+    [ -f "$1" ] || return 1
+    version=$(cat "$1") || return 1
+    valid_version "$version" || return 1
+    printf '%s\n' "$version"
+}
+
+select_release() {
+    selected=$(read_version "$ACTIVE_VERSION") || return 1
+    ARGON_RELEASE_VERSION=$selected
+    ARGON_COMMON_ROOT=$ROOT/.argon/releases/$selected/common
+    ARGON_PROFILE_ROOT=$ROOT/.argon/releases/$selected/profiles/$PROFILE
+    BIN=$ARGON_PROFILE_ROOT/argon
+    [ -d "$ARGON_COMMON_ROOT" ] && [ -d "$ARGON_PROFILE_ROOT" ] || return 1
+    LD_LIBRARY_PATH=$ARGON_PROFILE_ROOT/lib:/lib:/config/lib:/customer/lib
+    return 0
+}
+
+choose_helper() {
+    UPDATE_HELPER=$BOOTSTRAP_HELPER
+    current=$(read_version "$ACTIVE_VERSION") || current=
+    if [ -n "$current" ]; then
+        candidate=$ROOT/.argon/releases/$current/profiles/$PROFILE/argon-update
+        [ ! -x "$candidate" ] || UPDATE_HELPER=$candidate
+    fi
+}
+
+log "supervisor start: root=$ROOT archive=$UPDATE_ARCHIVE profile=$PROFILE"
 
 if [ -f "$MARKER" ]; then
     log "autostart disabled by marker: $MARKER"
@@ -70,20 +120,31 @@ trap 'forward_signal TERM' TERM
 trap 'forward_signal INT' INT
 trap 'forward_signal HUP' HUP
 
-update_pending=0
 update_failed=0
-unset ARGON_UPDATE_PENDING
-if [ -f "$UPDATE_ARCHIVE" ]; then
-    log "update archive found: $UPDATE_ARCHIVE"
+if [ -f "$UPDATE_ARCHIVE" ] || [ -f "$ROOT/.updates/profile-journal" ]; then
+    choose_helper
+    if [ ! -x "$UPDATE_HELPER" ]; then
+        log "fatal: updater helper is not executable: $UPDATE_HELPER"
+        exit 1
+    fi
+    if [ -f "$UPDATE_ARCHIVE" ]; then
+        log "update archive found: $UPDATE_ARCHIVE"
+    else
+        log "update recovery required"
+    fi
+    if select_release; then
+        export ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION
+    else
+        unset ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION
+    fi
     log "starting update helper: $UPDATE_HELPER"
+    LD_LIBRARY_PATH=$(dirname "$UPDATE_HELPER")/lib:/lib:/config/lib:/customer/lib
+    export LD_LIBRARY_PATH
     "$UPDATE_HELPER" >> "$LOG" 2>&1
     update_status=$?
     log "update helper exited: status=$update_status"
     case "$update_status" in
         0)
-            ;;
-        2)
-            update_pending=1
             ;;
         1)
             log "update helper reported an unrecoverable failure"
@@ -100,13 +161,19 @@ fi
 
 [ "$stopping" -eq 0 ] || exit "$signal_status"
 
+if ! select_release; then
+    log "fatal: active Flip release is missing or invalid"
+    [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
+    exit 1
+fi
+
 if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
     log "fatal: Argon binary is not executable: $BIN"
     [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
     exit 1
 fi
 
-export ROOT LD_LIBRARY_PATH
+export ROOT LD_LIBRARY_PATH ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION
 export ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE
 cd "$ROOT" || {
     log "fatal: could not change directory to $ROOT"
@@ -131,13 +198,8 @@ while :; do
     [ "$stopping" -eq 0 ] || exit "$signal_status"
 
     started=$(date +%s)
-    if [ "$update_pending" -eq 1 ]; then
-        log "starting Argon: path=$BIN update_pending=1"
-        ARGON_UPDATE_PENDING=1 "$BIN" >> "$LOG" 2>&1 &
-    else
-        log "starting Argon: path=$BIN update_pending=0"
-        "$BIN" >> "$LOG" 2>&1 &
-    fi
+    log "starting Argon: path=$BIN"
+    "$BIN" >> "$LOG" 2>&1 &
     child_pid=$!
     log "Argon started: pid=$child_pid"
     if [ "$stopping" -ne 0 ]; then

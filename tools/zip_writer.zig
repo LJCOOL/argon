@@ -214,18 +214,22 @@ fn validateName(name: []const u8) !void {
 
 fn isAllowedPayloadPath(path: []const u8) bool {
     if (path.len == 0 or path[0] == '/' or std.mem.indexOfScalar(u8, path, '\\') != null) return false;
-    if (std.mem.eql(u8, path, ".") or std.mem.eql(u8, path, "..")) return false;
-    if (std.mem.eql(u8, path, ".system") or std.mem.eql(u8, path, ".systems")) return false;
-    if (std.mem.startsWith(u8, path, "./") or std.mem.startsWith(u8, path, "../")) return false;
-    if (std.mem.indexOf(u8, path, "/../") != null or std.mem.endsWith(u8, path, "/..")) return false;
-    var components = std.mem.splitScalar(u8, path, '/');
-    while (components.next()) |component| {
-        if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return false;
+    var parts = std.mem.splitScalar(u8, path, '/');
+    while (parts.next()) |part| {
+        if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
     }
-    for ([_][]const u8{ ".bin/argon", ".system", ".systems", ".tmp_update/updater", ".tmp_update/argon-update" }) |owned| {
-        if (std.mem.eql(u8, path, owned)) return true;
-        const directory_owned = std.mem.eql(u8, owned, ".system") or std.mem.eql(u8, owned, ".systems");
-        if (directory_owned and std.mem.startsWith(u8, path, owned) and path.len > owned.len and path[owned.len] == '/') return true;
+    if (std.mem.eql(u8, path, "devices.toml") or std.mem.eql(u8, path, ".tmp_update/updater")) return true;
+    if (std.mem.startsWith(u8, path, "common/")) return true;
+    if (std.mem.startsWith(u8, path, "profiles/")) {
+        var profile_parts = std.mem.splitScalar(u8, path["profiles/".len..], '/');
+        const profile = profile_parts.next() orelse return false;
+        return profile.len != 0 and profile_parts.next() != null;
+    }
+    if (std.mem.startsWith(u8, path, ".tmp_update/bootstrap/")) {
+        var bootstrap_parts = std.mem.splitScalar(u8, path[".tmp_update/bootstrap/".len..], '/');
+        const profile = bootstrap_parts.next() orelse return false;
+        const file = bootstrap_parts.next() orelse return false;
+        return profile.len != 0 and std.mem.eql(u8, file, "argon-update") and bootstrap_parts.next() == null;
     }
     return false;
 }

@@ -14,7 +14,7 @@ const validManifestText =
     "target = \"flip\"\n" ++
     "minimum_updater = \"1.0.0\"\n\n" ++
     "[[file]]\n" ++
-    "path = \".bin/argon\"\n" ++
+    "path = \"profiles/armv7-neon-gnueabihf-glibc217/argon\"\n" ++
     "size = 3\n" ++
     "mode = 493\n" ++
     "sha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
@@ -24,44 +24,44 @@ const missingVersionText =
     "target = \"flip\"\n" ++
     "minimum_updater = \"1.0.0\"\n\n" ++
     "[[file]]\n" ++
-    "path = \".bin/argon\"\n" ++
+    "path = \"profiles/armv7-neon-gnueabihf-glibc217/argon\"\n" ++
     "size = 3\n" ++
     "mode = 493\n" ++
     "sha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
 
 const duplicatePathText = validManifestText ++
     "\n[[file]]\n" ++
-    "path = \".bin/argon\"\n" ++
+    "path = \"profiles/armv7-neon-gnueabihf-glibc217/argon\"\n" ++
     "size = 3\n" ++
     "mode = 493\n" ++
     "sha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
 
-const formatTwoText =
-    "format = 2\n" ++
+const unsupportedFormatText =
+    "format = 3\n" ++
     "version = \"1.2.3\"\n" ++
     "target = \"flip\"\n" ++
     "minimum_updater = \"1.0.0\"\n\n" ++
-    "[[file]]\npath = \".bin/argon\"\nsize = 3\nmode = 493\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
+    "[[file]]\npath = \"profiles/armv7-neon-gnueabihf-glibc217/argon\"\nsize = 3\nmode = 493\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
 
 const otherTargetText =
     "format = 1\nversion = \"1.2.3\"\ntarget = \"other\"\nminimum_updater = \"1.0.0\"\n\n" ++
-    "[[file]]\npath = \".bin/argon\"\nsize = 3\nmode = 493\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
+    "[[file]]\npath = \"profiles/armv7-neon-gnueabihf-glibc217/argon\"\nsize = 3\nmode = 493\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
 
 const newerUpdaterFloorText =
     "format = 1\nversion = \"1.2.3\"\ntarget = \"flip\"\nminimum_updater = \"9.0.0\"\n\n" ++
-    "[[file]]\npath = \".bin/argon\"\nsize = 3\nmode = 493\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
+    "[[file]]\npath = \"profiles/armv7-neon-gnueabihf-glibc217/argon\"\nsize = 3\nmode = 493\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
 
 const wrongSizeText =
     "format = 1\nversion = \"1.2.3\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n\n" ++
-    "[[file]]\npath = \".bin/argon\"\nsize = 4\nmode = 493\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
+    "[[file]]\npath = \"profiles/armv7-neon-gnueabihf-glibc217/argon\"\nsize = 4\nmode = 493\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
 
 const wrongModeText =
     "format = 1\nversion = \"1.2.3\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n\n" ++
-    "[[file]]\npath = \".bin/argon\"\nsize = 3\nmode = 420\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
+    "[[file]]\npath = \"profiles/armv7-neon-gnueabihf-glibc217/argon\"\nsize = 3\nmode = 420\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
 
 const wrongHashText =
     "format = 1\nversion = \"1.2.3\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n\n" ++
-    "[[file]]\npath = \".bin/argon\"\nsize = 3\nmode = 493\nsha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\n";
+    "[[file]]\npath = \"profiles/armv7-neon-gnueabihf-glibc217/argon\"\nsize = 3\nmode = 493\nsha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\n";
 
 const userDataRecordText =
     "format = 1\nversion = \"1.2.3\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n\n" ++
@@ -95,8 +95,8 @@ const ArchiveFixture = struct {
         var central: std.ArrayList(u8) = .empty;
         defer central.deinit(std.testing.allocator);
         try appendStored(&archive, &central, "manifest.toml", manifest_text, 0o100644);
-        if (include_payload) try appendStored(&archive, &central, "payload/.bin/argon", "abc", 0o100755);
-        if (include_payload and extra_payload) try appendStored(&archive, &central, "payload/.system/extra", "x", 0o100644);
+        if (include_payload) try appendStored(&archive, &central, "payload/profiles/armv7-neon-gnueabihf-glibc217/argon", "abc", 0o100755);
+        if (include_payload and extra_payload) try appendStored(&archive, &central, "payload/common/system/extra", "x", 0o100644);
         const central_offset = archive.items.len;
         try archive.appendSlice(std.testing.allocator, central.items);
         var end: [22]u8 = @splat(0);
@@ -172,6 +172,15 @@ test "manifest parses scalar fields and file records" {
     try std.testing.expectEqual(@as(usize, 1), manifest.files.len);
 }
 
+test "format 2 manifest lists runtime profiles without a device target" {
+    const text = "format = 2\nversion = \"1.2.3\"\nprofiles = [\"armv7-neon-gnueabihf-glibc217\"]\nminimum_updater = \"1.0.0\"\n";
+    var parsed = try parseManifest(std.testing.allocator, text);
+    defer parsed.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(u16, 2), parsed.format);
+    try std.testing.expectEqual(@as(usize, 1), parsed.profiles.len);
+    try std.testing.expectEqualStrings("armv7-neon-gnueabihf-glibc217", parsed.profiles[0]);
+}
+
 test "manifest rejects missing required fields and duplicate records" {
     try expectManifestError(missingVersionText, error.MissingField);
     try expectManifestError(duplicatePathText, error.DuplicateFile);
@@ -183,7 +192,7 @@ test "manifest rejects duplicate keys and malformed versions" {
 }
 
 test "manifest rejects unsupported format target and updater floor" {
-    try expectManifestError(formatTwoText, error.UnsupportedFormat);
+    try expectManifestError(unsupportedFormatText, error.UnsupportedFormat);
     try expectManifestError(otherTargetText, error.TargetMismatch);
     try expectManifestError(newerUpdaterFloorText, error.UpdaterTooOld);
 }

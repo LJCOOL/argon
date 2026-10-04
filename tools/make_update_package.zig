@@ -25,6 +25,12 @@ pub fn makePackage(
     const version = PackageVersion.parse(version_text) catch return error.InvalidVersion;
     const files = try collectFiles(allocator, io, dist);
     defer deinitFiles(allocator, files);
+    try validateFlipCoverage(files);
+    try validateFlipCoreMappings(allocator, io, dist, files);
+    try validateFlipBinaries(allocator, io, dist, files);
+    const registry = try dist.readFileAlloc(io, "devices.toml", allocator, std.Io.Limit.limited(4096));
+    defer allocator.free(registry);
+    try manifest.validateFlipRegistry(registry);
 
     var manifest_bytes = std.Io.Writer.Allocating.init(allocator);
     defer manifest_bytes.deinit();
@@ -48,6 +54,77 @@ pub fn makePackage(
     try writer.finish();
 }
 
+fn validateFlipCoreMappings(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, files: []const PackageFile) !void {
+    for (files) |file| {
+        if (!std.mem.startsWith(u8, file.path, "common/systems/") or !std.mem.endsWith(u8, file.path, "/system.toml")) continue;
+        const metadata = try dist.readFileAlloc(io, file.path, allocator, std.Io.Limit.limited(64 * 1024));
+        defer allocator.free(metadata);
+        const core = try manifest.coreNameFromSystem(metadata);
+        var lower_buf: [80]u8 = undefined;
+        for (core, 0..) |char, index| lower_buf[index] = std.ascii.toLower(char);
+        const core_path = try std.fmt.allocPrint(allocator, "profiles/armv7-neon-gnueabihf-glibc217/cores/{s}_libretro.so", .{lower_buf[0..core.len]});
+        defer allocator.free(core_path);
+        if (!hasPackageFile(files, core_path)) return error.MissingCore;
+    }
+}
+
+fn validateFlipBinaries(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, files: []const PackageFile) !void {
+    for (files) |file| {
+        const profile_prefix = "profiles/armv7-neon-gnueabihf-glibc217/";
+        const helper_path = ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update";
+        const profile_binary = std.mem.eql(u8, file.path, profile_prefix ++ "argon") or
+            std.mem.eql(u8, file.path, profile_prefix ++ "argon-update") or
+            (std.mem.startsWith(u8, file.path, profile_prefix ++ "cores/") and std.mem.endsWith(u8, file.path, ".so"));
+        if (!profile_binary and !std.mem.eql(u8, file.path, helper_path)) continue;
+        const bytes = try dist.readFileAlloc(io, file.path, allocator, std.Io.Limit.limited(128 * 1024 * 1024));
+        defer allocator.free(bytes);
+        try validateFlipElf(bytes);
+    }
+}
+
+fn validateFlipElf(bytes: []const u8) !void {
+    if (bytes.len < 52 or !std.mem.eql(u8, bytes[0..4], "\x7fELF")) return error.InvalidElf;
+    if (bytes[4] != 1 or bytes[5] != 1 or bytes[6] != 1) return error.InvalidElf;
+    const kind = std.mem.readInt(u16, bytes[16..18], .little);
+    if (kind != 2 and kind != 3) return error.InvalidElf;
+    if (std.mem.readInt(u16, bytes[18..20], .little) != 40) return error.InvalidElf;
+    if (std.mem.readInt(u32, bytes[20..24], .little) != 1) return error.InvalidElf;
+    if (std.mem.readInt(u16, bytes[40..42], .little) != 52) return error.InvalidElf;
+    const flags = std.mem.readInt(u32, bytes[36..40], .little);
+    if ((flags & 0xff000000) != 0x05000000 or (flags & 0x400) == 0) return error.InvalidElf;
+    var offset: usize = 0;
+    while (std.mem.indexOf(u8, bytes[offset..], "GLIBC_")) |relative| {
+        offset += relative + "GLIBC_".len;
+        var end = offset;
+        while (end < bytes.len and (std.ascii.isDigit(bytes[end]) or bytes[end] == '.')) : (end += 1) {}
+        const version = bytes[offset..end];
+        if (std.mem.startsWith(u8, version, "2.")) {
+            var minor_end: usize = 2;
+            while (minor_end < version.len and std.ascii.isDigit(version[minor_end])) : (minor_end += 1) {}
+            const minor = std.fmt.parseInt(u32, version[2..minor_end], 10) catch return error.InvalidElf;
+            if (minor > 17) return error.IncompatibleLibc;
+        } else if (version.len != 0) return error.IncompatibleLibc;
+        offset = end;
+    }
+}
+
+fn validateFlipCoverage(files: []const PackageFile) !void {
+    for ([_][]const u8{
+        "devices.toml",
+        ".tmp_update/updater",
+        ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
+        "profiles/armv7-neon-gnueabihf-glibc217/argon",
+        "profiles/armv7-neon-gnueabihf-glibc217/argon-update",
+    }) |required| {
+        if (!hasPackageFile(files, required)) return error.MissingProfile;
+    }
+}
+
+fn hasPackageFile(files: []const PackageFile, path: []const u8) bool {
+    for (files) |file| if (std.mem.eql(u8, file.path, path)) return true;
+    return false;
+}
+
 /// Runs the host packager with `dist`, output archive, and version arguments.
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
@@ -59,11 +136,12 @@ pub fn main(init: std.process.Init) !void {
     defer dist.close(io);
     const archive = try std.Io.Dir.cwd().createFile(io, args[2], .{ .truncate = true });
     defer archive.close(io);
-    try copyHelper(io, dist, args[4]);
+    try copyHelper(io, dist, args[4], ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
+    try copyHelper(io, dist, args[4], "profiles/armv7-neon-gnueabihf-glibc217/argon-update");
     try makePackage(allocator, io, dist, archive, args[3]);
 }
 
-fn copyHelper(io: std.Io, dist: std.Io.Dir, source_path: []const u8) !void {
+fn copyHelper(io: std.Io, dist: std.Io.Dir, source_path: []const u8, destination_path: []const u8) !void {
     const source = if (std.fs.path.isAbsolute(source_path))
         try std.Io.Dir.openFileAbsolute(io, source_path, .{})
     else
@@ -71,7 +149,7 @@ fn copyHelper(io: std.Io, dist: std.Io.Dir, source_path: []const u8) !void {
     defer source.close(io);
     const source_stat = try source.stat(io);
     if (source_stat.kind != .file) return error.InvalidHelper;
-    const destination = try dist.createFile(io, ".tmp_update/argon-update", .{ .truncate = true });
+    const destination = try dist.createFile(io, destination_path, .{ .truncate = true });
     defer destination.close(io);
     try destination.setPermissions(io, .fromMode(source_stat.permissions.toMode() & 0o7777));
     var input_buffer: [64 * 1024]u8 = undefined;
@@ -129,26 +207,30 @@ fn lessPackageFile(_: void, lhs: PackageFile, rhs: PackageFile) bool {
 
 fn isAllowedPayloadPath(path: []const u8) bool {
     if (path.len == 0 or path[0] == '/' or std.mem.indexOfScalar(u8, path, '\\') != null) return false;
-    if (std.mem.eql(u8, path, ".") or std.mem.eql(u8, path, "..")) return false;
-    if (std.mem.eql(u8, path, ".system") or std.mem.eql(u8, path, ".systems")) return false;
-    if (std.mem.startsWith(u8, path, "./") or std.mem.startsWith(u8, path, "../")) return false;
-    if (std.mem.indexOf(u8, path, "/../") != null or std.mem.endsWith(u8, path, "/..")) return false;
-    var components = std.mem.splitScalar(u8, path, '/');
-    while (components.next()) |component| {
-        if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return false;
+    var parts = std.mem.splitScalar(u8, path, '/');
+    while (parts.next()) |part| {
+        if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
     }
-    for ([_][]const u8{ ".bin/argon", ".system", ".systems", ".tmp_update/updater", ".tmp_update/argon-update" }) |owned| {
-        if (std.mem.eql(u8, path, owned)) return true;
-        const directory_owned = std.mem.eql(u8, owned, ".system") or std.mem.eql(u8, owned, ".systems");
-        if (directory_owned and std.mem.startsWith(u8, path, owned) and path.len > owned.len and path[owned.len] == '/') return true;
+    if (std.mem.eql(u8, path, "devices.toml") or std.mem.eql(u8, path, ".tmp_update/updater")) return true;
+    if (std.mem.startsWith(u8, path, "common/")) return true;
+    if (std.mem.startsWith(u8, path, "profiles/")) {
+        var profile_parts = std.mem.splitScalar(u8, path["profiles/".len..], '/');
+        const profile = profile_parts.next() orelse return false;
+        return profile.len != 0 and profile_parts.next() != null;
+    }
+    if (std.mem.startsWith(u8, path, ".tmp_update/bootstrap/")) {
+        var bootstrap_parts = std.mem.splitScalar(u8, path[".tmp_update/bootstrap/".len..], '/');
+        const profile = bootstrap_parts.next() orelse return false;
+        const file = bootstrap_parts.next() orelse return false;
+        return profile.len != 0 and std.mem.eql(u8, file, "argon-update") and bootstrap_parts.next() == null;
     }
     return false;
 }
 
 fn writeManifest(writer: *std.Io.Writer, version: PackageVersion, files: []const PackageFile) !void {
-    try writer.print("format = 1\nversion = \"{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
+    try writer.print("format = 2\nversion = \"{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
     if (version.beta) |beta| try writer.print("B{d}", .{beta});
-    try writer.writeAll("\"\ntarget = \"flip\"\nminimum_updater = \"1.0.0\"\n");
+    try writer.writeAll("\"\nprofiles = [\"armv7-neon-gnueabihf-glibc217\"]\nminimum_updater = \"1.0.0\"\n");
     for (files) |file| {
         const digest_text = std.fmt.bytesToHex(file.sha256, .lower);
         try writer.writeAll("\n[[file]]\npath = \"");

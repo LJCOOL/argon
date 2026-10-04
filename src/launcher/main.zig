@@ -10,7 +10,6 @@ const browse = @import("browse");
 const log = @import("log");
 const runner = @import("runner");
 const daemon = @import("daemon");
-const update = @import("update");
 const atlas = @import("atlas");
 const screen_mod = @import("screen");
 const tmpfs = @import("tmpfs");
@@ -187,7 +186,7 @@ pub fn main(init: std.process.Init) !void {
     defer argon_mod.freeSystems(allocator, systems);
 
     var info_buf: [128]u8 = undefined;
-    const info_msg = std.fmt.bufPrint(&info_buf, "found {d} systems at {s}", .{ systems.len, device.systems_path }) catch "found systems";
+    const info_msg = std.fmt.bufPrint(&info_buf, "found {d} systems", .{systems.len}) catch "found systems";
     log.info(info_msg);
     {
         const ms = @divTrunc(screen_mod.getMonotonicNs() - boot_start_ns, 1_000_000);
@@ -346,11 +345,6 @@ pub fn main(init: std.process.Init) !void {
     defer if (background_cache) |*cache| cache.deinit();
 
     {
-        if (std.c.getenv("ARGON_UPDATE_PENDING")) |pending| {
-            if (std.mem.len(pending) > 0 and !update.acknowledgeBoot(io)) {
-                log.err("update boot acknowledgement failed");
-            }
-        }
         const ms = @divTrunc(screen_mod.getMonotonicNs() - boot_start_ns, 1_000_000);
         const msg = std.fmt.bufPrint(&boot_log_buf, "boot: entering main loop +{d} ms", .{ms}) catch "boot: entering main loop";
         log.info(msg);

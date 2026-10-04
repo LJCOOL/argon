@@ -35,12 +35,26 @@ pub const Palette = struct {
 
 /// Loads the selected launcher theme, or returns the built-in updater palette.
 pub fn loadPalette(io: std.Io, allocator: std.mem.Allocator) Palette {
-    return loadPaletteAt(
-        io,
-        allocator,
-        device.data_path ++ "/settings.toml",
-        device.system_path ++ "/themes.toml",
-    );
+    const root = if (std.c.getenv("ARGON_ROOT")) |value| std.mem.span(value) else device.sdcard_path;
+    return loadPaletteAtCardRoot(io, allocator, root);
+}
+
+/// Resolves the selected theme from the card's active release record.
+pub fn loadPaletteAtCardRoot(io: std.Io, allocator: std.mem.Allocator, card_root: []const u8) Palette {
+    var version_path_buf: [512]u8 = undefined;
+    const version_path = std.fmt.bufPrint(&version_path_buf, "{s}/.updates/active-version", .{card_root}) catch return Palette{};
+    const version_file = std.Io.Dir.openFileAbsolute(io, version_path, .{}) catch return Palette{};
+    defer version_file.close(io);
+    var version_buf: [64]u8 = undefined;
+    const amount = version_file.readPositionalAll(io, &version_buf, 0) catch return Palette{};
+    if (amount == 0 or amount == version_buf.len) return Palette{};
+    const version_text = std.mem.trim(u8, version_buf[0..amount], " \t\r\n");
+    _ = transaction.Version.parse(version_text) catch return Palette{};
+    var settings_path_buf: [512]u8 = undefined;
+    const settings_path = std.fmt.bufPrint(&settings_path_buf, "{s}/.data/settings.toml", .{card_root}) catch return Palette{};
+    var themes_path_buf: [512]u8 = undefined;
+    const themes_path = std.fmt.bufPrint(&themes_path_buf, "{s}/.argon/releases/{s}/common/system/themes.toml", .{ card_root, version_text }) catch return Palette{};
+    return loadPaletteAt(io, allocator, settings_path, themes_path);
 }
 
 /// Loads a theme palette from explicit settings and theme files.

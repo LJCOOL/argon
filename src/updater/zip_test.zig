@@ -82,11 +82,11 @@ const ZipFixture = struct {
         const name = switch (kind) {
             .absolute => "/.bin/argon",
             .traversal => "../.bin/argon",
-            .dot_traversal => "payload/.system/./theme.dat",
-            .repeated_separator => "payload/.system//theme.dat",
-            .directory => "payload/.system/",
-            .special => "payload/.system/special",
-            else => "payload/.bin/argon",
+            .dot_traversal => "payload/common/system/./theme.dat",
+            .repeated_separator => "payload/common/system//theme.dat",
+            .directory => "payload/common/system/",
+            .special => "payload/common/system/special",
+            else => "payload/profiles/armv7-neon-gnueabihf-glibc217/argon",
         };
         const data = if (kind == .deflate_empty) "" else "argon";
         var fixture = try init(kind, name, data);
@@ -227,15 +227,15 @@ fn writeU32(bytes: []u8, value: u32) void {
 }
 
 test "zip opens and streams a stored entry" {
-    var fixture = try ZipFixture.stored("payload/.bin/argon", "argon");
+    var fixture = try ZipFixture.stored("payload/profiles/armv7-neon-gnueabihf-glibc217/argon", "argon");
     defer fixture.deinit();
-    try fixture.expectEntry("payload/.bin/argon", "argon");
+    try fixture.expectEntry("payload/profiles/armv7-neon-gnueabihf-glibc217/argon", "argon");
 }
 
 test "zip opens and streams a deflate entry" {
-    var fixture = try ZipFixture.deflate("payload/.system/theme.dat", "theme");
+    var fixture = try ZipFixture.deflate("payload/common/system/theme.dat", "theme");
     defer fixture.deinit();
-    try fixture.expectEntry("payload/.system/theme.dat", "theme");
+    try fixture.expectEntry("payload/common/system/theme.dat", "theme");
 }
 
 test "zip rejects encrypted and zip64 entries" {

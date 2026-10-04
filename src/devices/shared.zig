@@ -68,7 +68,5 @@ pub const update_rejected_path = update_dir_path ++ "/rejected";
 pub const update_transaction_path = update_dir_path ++ "/transaction";
 /// Identifies the installed release version record.
 pub const update_installed_version_path = update_dir_path ++ "/installed-version";
-/// Identifies the successful-boot marker.
-pub const update_boot_ok_path = update_dir_path ++ "/boot-ok";
 /// Identifies the update status record.
 pub const update_status_path = update_dir_path ++ "/status";

@@ -65,15 +65,18 @@ fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {
         return;
     }
     var path_buf: [512]u8 = undefined;
-    const path = std.fmt.bufPrintZ(&path_buf, "{s}/{s}.system/{s}", .{
-        device.systems_path,
-        system_tag,
-        paths[path_index],
-    }) catch {
+    const roots = device.release_paths.Roots.fromEnvironment() catch {
         video.reloadOverlay(allocator, "");
         osd.settings_overlay_label = "None";
         return;
     };
+    const overlay_path = roots.overlayFile(path_buf[0 .. path_buf.len - 1], system_tag, paths[path_index]) catch {
+        video.reloadOverlay(allocator, "");
+        osd.settings_overlay_label = "None";
+        return;
+    };
+    path_buf[overlay_path.len] = 0;
+    const path: [:0]const u8 = path_buf[0..overlay_path.len :0];
     video.reloadOverlay(allocator, path);
     const stem = std.fs.path.stem(paths[path_index]);
     osd.setSettingsOverlayLabel(stem);

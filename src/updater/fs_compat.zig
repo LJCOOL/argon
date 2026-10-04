@@ -135,6 +135,7 @@ pub fn copyFile(
         error.WriteFailed => return writer.err.?,
     };
     try writer.flush();
+    try syncFile(atomic.file);
     try atomic.replace(io);
 }
 
