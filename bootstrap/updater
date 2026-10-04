@@ -150,6 +150,11 @@ if [ -f "$UPDATE_ARCHIVE" ] || [ -f "$PENDING_VERSION" ] || [ -f "$ROOT/.updates
     else
         log "update recovery required"
     fi
+    if select_release; then
+        export ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION
+    else
+        unset ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION
+    fi
     log "starting update helper: $UPDATE_HELPER"
     LD_LIBRARY_PATH=$(dirname "$UPDATE_HELPER")/lib:/lib:/config/lib:/customer/lib
     export LD_LIBRARY_PATH
