@@ -1,4 +1,4 @@
-//! Exercises the installed native helper with a format 2 Flip archive.
+//! Exercises image installation and rollback through the native helper.
 
 const std = @import("std");
 const fixture = @import("profile_transaction_test.zig");
@@ -11,15 +11,23 @@ fn write(dir: std.Io.Dir, path: []const u8, data: []const u8) !void {
 }
 
 fn runHelper(card: []const u8) !u8 {
+    return runHelperArgument(card, null);
+}
+
+fn runHelperArgument(card: []const u8, argument: ?[]const u8) !u8 {
     const helper = std.mem.span(std.c.getenv("ARGON_HOST_UPDATE_HELPER") orelse return error.MissingHostHelper);
     var environment = std.process.Environ.Map.init(std.testing.allocator);
     defer environment.deinit();
     try environment.put("ARGON_ROOT", card);
     try environment.put("PATH", std.mem.span(std.c.getenv("PATH") orelse "/usr/bin:/bin"));
-    const result = try std.process.run(std.testing.allocator, std.testing.io, .{ .argv = &.{helper}, .environ_map = &environment });
+    var argv: [2][]const u8 = .{ helper, argument orelse "" };
+    const result = try std.process.run(std.testing.allocator, std.testing.io, .{ .argv = argv[0..if (argument == null) @as(usize, 1) else 2], .environ_map = &environment });
     defer std.testing.allocator.free(result.stdout);
     defer std.testing.allocator.free(result.stderr);
-    return switch (result.term) { .exited => |code| code, else => error.HelperDidNotExit };
+    return switch (result.term) {
+        .exited => |code| code,
+        else => error.HelperDidNotExit,
+    };
 }
 
 test "native helper installs and updates immediately while preserving user files" {
@@ -48,6 +56,20 @@ test "native helper installs and updates immediately while preserving user files
     const replacement_active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(replacement_active);
     try std.testing.expectEqualStrings("1.2.5\n", replacement_active);
+    const image = try tmp.dir.readFileAlloc(std.testing.io, "card/.argon/releases/1.2.5/runtime.sqfs", std.testing.allocator, std.Io.Limit.limited(1024 * 1024));
+    defer std.testing.allocator.free(image);
+    const expected_image = try tmp.dir.readFileAlloc(std.testing.io, "dist/runtime.sqfs", std.testing.allocator, std.Io.Limit.limited(1024 * 1024));
+    defer std.testing.allocator.free(expected_image);
+    try std.testing.expectEqualSlices(u8, expected_image, image);
+    try std.testing.expectEqual(@as(u8, 1), try runHelperArgument(card, "--unknown"));
+    try std.testing.expectEqual(@as(u8, 0), try runHelperArgument(card, "--rollback"));
+    try std.testing.expectEqual(@as(u8, 0), try runHelper(card));
+    const rolled = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(rolled);
+    try std.testing.expectEqualStrings("1.2.4\n", rolled);
+    const previous = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/previous-version", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(previous);
+    try std.testing.expectEqualStrings("1.2.5\n", previous);
     for ([_]struct { path: []const u8, expected: []const u8 }{
         .{ .path = "card/Saves/GB/game.sav", .expected = "save" },
         .{ .path = "card/Roms/GB/game.gb", .expected = "rom" },

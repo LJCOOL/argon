@@ -251,7 +251,7 @@ test "corrupt archive is rejected before release activation" {
     defer std.testing.allocator.free(card);
     const archive = try tmp.dir.readFileAlloc(std.testing.io, "card/argon.zip", std.testing.allocator, std.Io.Limit.limited(1024 * 1024));
     defer std.testing.allocator.free(archive);
-    const offset = std.mem.indexOf(u8, archive, "\x7fELF") orelse return error.TestUnexpectedResult;
+    const offset = std.mem.indexOf(u8, archive, "hsqs") orelse return error.TestUnexpectedResult;
     archive[offset + 10] ^= 0xff;
     try write(tmp.dir, "card/argon.zip", archive, 0o644);
     var engine = subject.Engine{

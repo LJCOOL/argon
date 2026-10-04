@@ -1,27 +1,32 @@
 # Argon bootstrap supervisor
 
-`bootstrap/updater` is the Mini Flip entrypoint at `/.tmp_update/updater` on the SD card. It selects the active release from `/.updates/active-version`, starts the launcher at `/.argon/releases/<version>/profiles/armv7-neon-gnueabihf-glibc217/argon`, and writes diagnostics to `/.logs/argon-supervisor.log`. Every successful update replaces this entrypoint and the card-root bootstrap helper from the verified archive.
+`bootstrap/updater` is the Mini Flip entrypoint at `/.tmp_update/updater` on the SD card. Stock Miyoo Linux boots normally. The bootstrap mounts the selected Argon runtime image read-only beneath `/tmp`, launches Argon from that mount, and writes diagnostics to `/.logs/argon-supervisor.log`.
 
 ## Fresh card
 
-Build the ARM launcher and cores, then assemble the distribution:
+Install SquashFS tools 4.7.4 and put `mksquashfs` and `unsquashfs` on PATH. Build the ARM launcher and cores, then assemble the distribution and archive:
 
 ```sh
 zig build
 zig build cores
-zig build dist
 zig build package -Dversion=1.2.3
 ```
 
-Put `dist/argon.zip` at `/argon.zip` on the card. Copy `dist/.tmp_update/updater` to `/.tmp_update/updater` and `dist/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update` to the matching card path. Preserve executable modes. The archive contains the launcher, updater, common system metadata, themes, and deduplicated profile cores.
+`zig build dist` stages runtime files and creates `dist/runtime.sqfs`. `zig build package` also validates the launcher/core compatibility and creates `dist/argon.zip`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
+
+Copy `dist/argon.zip` to `/argon.zip` on the card. Copy `dist/.tmp_update/updater` to `/.tmp_update/updater` and `dist/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update` to the matching card path. Preserve executable modes. Format 3 requires a clean installation with these matching bootstrap files; the old directory updater cannot install it.
+
+The archive contains `runtime.sqfs`, `devices.toml`, `.tmp_update/argon-miyoo-loop.ko`, the shell updater, and the profile bootstrap helper. The image contains Argon, cores, libraries, common system metadata, themes, and `release.toml`. The module and update helpers remain outside the image. This release supports only the Mini Flip profile `armv7-neon-gnueabihf-glibc217`.
 
 ## Update and recovery
 
-For later updates, replace `/argon.zip` and reboot. The shell runs the active profile's native updater. That updater verifies the complete archive, stages every payload including `.tmp_update/` under `/.argon/releases/<version>/`, publishes the card-root `.tmp_update` files, and selects the new version. The launcher receives `ARGON_COMMON_ROOT`, `ARGON_PROFILE_ROOT`, and `ARGON_RELEASE_VERSION`.
+For later updates, replace `/argon.zip` and reboot. The card-root native helper verifies manifest sizes and SHA-256 digests, stages the complete release under `/.updates/staging-release/`, syncs it, and renames it to `/.argon/releases/<version>/`. It publishes the matching card-root bootstrap files and atomically updates `/.updates/active-version`. The prior release remains selected by `/.updates/previous-version`; older releases are pruned.
 
-The update journal completes an interrupted publication on the next run. If a different `argon.zip` is present, the helper then processes it in the same run.
+Before launch, bootstrap loads the release's Miyoo loop module if block major 7 is absent, creates missing loop device nodes, mounts the image read-only, and checks its version/profile marker. Argon receives `ARGON_COMMON_ROOT`, `ARGON_PROFILE_ROOT`, and `ARGON_RELEASE_VERSION` from the mounted image.
 
-One prior complete release is retained for a future manual restore mechanism. There is no after-boot health check or automatic rollback. This phase packages only the Flip profile.
+The update journal completes interrupted publication on the next run. A different `argon.zip` can then be processed in the same run. To request manual rollback, create an empty `/.updates/rollback` file and reboot. The rollback journal records a fixed source and target so interruption cannot swap the versions twice. Rollback leaves the card-root bootstrap installed; its format 3 contract supports the retained image.
+
+If the active release cannot mount, validate, or launch successfully, bootstrap tries the distinct previous release once. An abnormal launcher exit before the default 60-second stability threshold counts as an early launch failure. If neither release launches, bootstrap logs the failure, syncs the card, and requests BusyBox poweroff. A failed orderly request triggers `busybox poweroff -f`. If a shutdown request returns control, bootstrap waits without relaunching Argon.
 
 ROMs, BIOS, saves, save states, settings, and logs stay at `/Roms`, `/Bios`, `/Saves`, `/.data`, and `/.logs`. The updater never owns these paths.
 
@@ -29,8 +34,56 @@ ROMs, BIOS, saves, save states, settings, and logs stay at `/Roms`, `/Bios`, `/S
 
 - Launcher exit `0` ends the supervisor successfully.
 - Launcher exit `75` indicates another launcher instance and ends with `75`.
-- Other exits use bounded backoff (`1, 2, 4, 8, 16, 30` seconds by default).
-- Five rapid failures create `/.config/argon-disable-autostart`.
-- `TERM`, `INT`, and `HUP` are forwarded to the child, with a five-second grace period before `KILL`.
+- After a stable launch, abnormal exits retain bounded backoff and safe mode. Five rapid failures create `/.config/argon-disable-autostart`.
+- `TERM`, `INT`, and `HUP` reach the child, with a five-second grace period before `KILL`. Completed runtime mounts are cleaned up on exit.
+- An existing disable-autostart marker skips ordinary runtime mounting and launch.
 
-The native helper returns `0` for a successful update, rejected archive, or no update. An unrecoverable helper failure returns `1` and is recorded in the supervisor log.
+The native helper returns `0` for an update, rollback, rejected archive, or no work. Unrecoverable errors return `1`. It accepts `--rollback` to request and complete a rollback directly.
+
+## Verification
+
+```sh
+zig build test
+zig build runtime-image-tests
+zig build updater-integration-tests
+sh bootstrap/updater_test.sh
+```
+
+Host tests mock mount, module, node, and poweroff commands. On the Mini Flip, verify a clean image install, launcher/core startup, writable saves/settings/logs, a second-image update, manual rollback, invalid-active fallback, and early launcher failure. Deliberately make both retained releases unlaunchable and confirm real device poweroff. Record boot latency, peak update storage, and game/core load behavior. Host checks cannot establish hardware shutdown behavior.
+
+## Temporary filesystem-image probe
+
+This optional diagnostic tests the firmware mount capability independently of the normal runtime image.
+
+Copy `bootstrap/updater` to `/.tmp_update/updater` and `bootstrap/argon-filesystem-probe.sqfs` to `/.tmp_update/argon-filesystem-probe.sqfs` on the card. Preserve the updater's executable mode. Boot once, then read `/.logs/argon-filesystem-probe.log` from the card.
+
+The probe runs before update handling. It records kernel identity, filesystems, loop devices, mounts, tools, and kernel configuration when available. It attempts `mount -t squashfs -o ro,loop` at a temporary directory, checks `probe.txt`, and unmounts it. A `mount-test: PASS` confirms mounting and reading a gzip SquashFS 4.0 image. A failure includes the mount command's diagnostic output. Mount and unmount commands have a two-second deadline. A timeout logs the process status and wait channel, sends KILL, and continues startup without waiting for termination. A timed-out mount leaves its temporary directory for inspection; reboot clears it. Normal startup continues either way.
+
+An existing nonempty report prevents repeat probes. Empty reports are retried. The header appears before probe execution, and shell tracing records each probe command. Delete the report to run again. The inventory runs only when its fixture image is present. Updates may replace the temporary bootstrap. The probe records loaded modules, searches `/lib/modules`, `/usr/lib/modules`, `/config`, `/customer`, and `/vendor` for `loop.ko*` and module indexes, and runs `modinfo loop` when available. It records kernel messages and skips mounting if block major 7 has no registered loop driver. Timed-out commands also record the process stack when accessible. This inventory probe does not load modules or create device nodes.
+
+## Temporary loop-module probe
+
+This one-shot experiment loads a candidate `loop.ko` from the SD card. A kernel-module ABI mismatch can hang or crash the device. The module and SquashFS image are read from the card. Module state and `/dev` nodes disappear at reboot. A forced restart should restore the stock firmware, though an abrupt power-off can risk the card's FAT filesystem.
+
+Copy the candidate module from the feasibility report to `/.tmp_update/argon-miyoo-loop.ko`. Keep `/.tmp_update/argon-filesystem-probe.sqfs` beside it, and install the updated `bootstrap/updater` as `/.tmp_update/updater`, preserving its executable mode. Boot once, then read `/.logs/argon-loop-probe.log` from the card. The probe requests one loop device, creates missing `/dev/loop-control` and `/dev/loop0` nodes on the temporary `/dev`, attempts a read-only SquashFS mount, reads `probe.txt`, and unmounts it. It leaves the module loaded until reboot and continues normal startup after reported command failures or timeouts. It runs before the autostart marker check so the explicitly supplied module can be tested with Argon autostart disabled.
+
+The separate report avoids changing the earlier inventory log. A nonempty `argon-loop-probe.log` prevents another attempt. To retry, reboot the device, delete that report, and boot again with both files present. A `mount-test: PASS` confirms that this module loaded, the image mounted, and its marker was read on that boot. It does not test updates or rollback behavior.
+
+The tested Mini Flip boot loaded the module, registered loop block major 7, mounted the fixture read-only, and read its marker. The boot log also reported that the SD card FAT volume was not cleanly unmounted. Back up the card and run a filesystem check before further experiments. The module hash is `5b885d465a00ebb4a56ac9d3dff50a685848d66d41c9e35199244fcfb9ab37c3`; its kernel banner matches the device, though installed-kernel byte identity remains unverified.
+
+Build a development overlay with the module and fixture at the card-root paths expected by the probe:
+
+```sh
+zig build loop-probe-dist
+```
+
+Copy the contents of `dist/loop-probe/.tmp_update/` to the card's `/.tmp_update/`, then boot once. The overlay includes the tested module, fixture, and probe-enabled updater. It leaves the module loaded until reboot and writes `/.logs/argon-loop-probe.log`. The report suppresses repeat loads; delete it after reboot to try again. This overlay is an experimental diagnostic, not a production update mechanism.
+
+The 4 KiB fixture contains `probe.txt` with `argon-squashfs-probe-v1` and a trailing newline. Recreate it with SquashFS tools 4.7.4:
+
+```sh
+mkdir -p /tmp/argon-probe-source
+printf 'argon-squashfs-probe-v1\n' > /tmp/argon-probe-source/probe.txt
+mksquashfs /tmp/argon-probe-source bootstrap/argon-filesystem-probe.sqfs \
+  -noappend -comp gzip -all-root -mkfs-time 0 -all-time 0 -no-xattrs -no-progress
+```
