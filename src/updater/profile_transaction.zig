@@ -26,19 +26,23 @@ pub const Engine = struct {
     progress: ?ProgressSink = null,
 
     pub fn run(self: *Engine) !RunResult {
+        self.emit(.{ .stage = .checking_package });
         var root = try std.Io.Dir.openDirAbsolute(self.io, self.layout.root, .{ .iterate = true });
         defer root.close(self.io);
         try fs_compat.createDirPath(self.io, root, ".updates");
         if (try self.readVersion(root, ".updates/profile-journal")) |interrupted| {
+            self.emit(.{ .stage = .recovering_transaction });
             if ((try self.readVersion(root, ".updates/pending-version")) == null) {
                 return self.rollbackInterrupted(root, interrupted);
             }
             try self.removeFile(root, ".updates/profile-journal");
         }
         if (try self.readVersion(root, ".updates/pending-version")) |pending| {
+            self.emit(.{ .stage = .recovering_transaction });
             return self.resolvePending(root, pending);
         }
         const current = try self.readVersion(root, ".updates/active-version");
+        self.emit(.{ .operation = if (current == null) .install else .update });
         const older_fallback = try self.readVersion(root, ".updates/previous-version");
         const input = root.openFile(self.io, paths.archive_name, .{}) catch |err| switch (err) {
             error.FileNotFound => return .no_update,
@@ -49,6 +53,7 @@ pub const Engine = struct {
             return .rejected;
         };
         defer archive.deinit();
+        self.emit(.{ .stage = .verifying_release });
         var candidate = manifest.validateArchive(self.allocator, self.io, &archive, self.target, self.updater_version, current) catch {
             try self.quarantineArchive(root);
             return .rejected;
@@ -57,12 +62,15 @@ pub const Engine = struct {
         if (candidate.format != 2) return error.UnsupportedFormat;
 
         const stage = ".updates/staging-release";
+        self.emit(.{ .stage = .preparing_files });
         try self.removeTree(root, stage);
         try fs_compat.createDirPath(self.io, root, stage);
+        self.emit(.{ .stage = .installing_files });
         for (candidate.files) |record| {
             if (std.mem.startsWith(u8, record.path, ".tmp_update/")) continue;
             try self.stageFile(root, stage, &archive, record);
         }
+        try self.syncTree(root, stage);
 
         var release_buf: [128]u8 = undefined;
         const release_path = try paths.releasePath(&release_buf, candidate.version);
@@ -70,12 +78,14 @@ pub const Engine = struct {
         if ((try fs_compat.pathKind(self.io, root, release_path)) != null) return error.ReleaseAlreadyExists;
         var version_buf: [64]u8 = undefined;
         const version_text = try versionLine(&version_buf, candidate.version);
+        try self.writeAtomic(root, ".updates/profile-journal", version_text);
         if (current) |old| {
             var old_buf: [64]u8 = undefined;
             try self.writeAtomic(root, ".updates/previous-version", try versionLine(&old_buf, old));
         }
-        try self.writeAtomic(root, ".updates/profile-journal", version_text);
+        self.emit(.{ .stage = .activating_release });
         try root.rename(stage, root, release_path, self.io);
+        try self.syncParent(root, release_path);
         try self.writeAtomic(root, ".updates/active-version", version_text);
         try self.writeAtomic(root, ".updates/pending-version", version_text);
         try self.removeFile(root, ".updates/profile-journal");
@@ -85,12 +95,14 @@ pub const Engine = struct {
                 try self.removeTree(root, try paths.releasePath(&older_path_buf, older));
             }
         }
+        self.emit(.{ .stage = .ready_to_launch });
         return .activated_pending;
     }
 
     fn resolvePending(self: *Engine, root: std.Io.Dir, pending: Version) !RunResult {
         const boot_ok = self.readVersion(root, ".updates/boot-ok") catch null;
         if (boot_ok != null and boot_ok.?.compare(pending) == .eq) {
+            self.emit(.{ .stage = .committing });
             try self.removeFile(root, ".updates/pending-version");
             try self.removeFile(root, ".updates/boot-ok");
             if (try self.archiveMatchesVersion(root, pending)) try self.removeFile(root, paths.archive_name);
@@ -140,6 +152,11 @@ pub const Engine = struct {
         var release_buf: [128]u8 = undefined;
         try self.removeTree(root, try paths.releasePath(&release_buf, interrupted));
         try self.removeTree(root, ".updates/staging-release");
+        const restored = try self.readVersion(root, ".updates/active-version");
+        const previous = try self.readVersion(root, ".updates/previous-version");
+        if (restored != null and previous != null and restored.?.compare(previous.?) == .eq) {
+            try self.removeFile(root, ".updates/previous-version");
+        }
         try self.removeFile(root, ".updates/profile-journal");
         try self.quarantineArchive(root);
         return .rolled_back;
@@ -150,6 +167,8 @@ pub const Engine = struct {
         try fs_compat.createDirPath(self.io, root, ".updates/rejected");
         try self.removeFile(root, ".updates/rejected/argon.zip");
         try root.rename(paths.archive_name, root, ".updates/rejected/argon.zip", self.io);
+        try self.syncParent(root, paths.archive_name);
+        try self.syncParent(root, ".updates/rejected/argon.zip");
     }
 
     fn stageFile(self: *Engine, root: std.Io.Dir, stage: []const u8, archive: *const zip.Archive, record: manifest.FileRecord) !void {
@@ -188,6 +207,7 @@ pub const Engine = struct {
         try file.writeStreamingAll(self.io, data);
         try fs_compat.syncFile(file);
         try root.rename(temp, root, path, self.io);
+        try self.syncParent(root, path);
     }
 
     fn removeTree(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
@@ -202,6 +222,30 @@ pub const Engine = struct {
             if (kind != .file) return error.UnsafePath;
             try root.deleteFile(self.io, path);
         }
+    }
+
+    fn syncParent(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
+        const parent = std.fs.path.dirname(path) orelse ".";
+        var directory = try root.openDir(self.io, parent, .{ .iterate = true });
+        defer directory.close(self.io);
+        if (fs_compat.syncError(fs_compat.syncDirectoryErrno(directory))) |err| return err;
+    }
+
+    fn syncTree(self: *Engine, root: std.Io.Dir, path: []const u8) !void {
+        var directory = try root.openDir(self.io, path, .{ .iterate = true });
+        defer directory.close(self.io);
+        var iterator = directory.iterate();
+        while (try iterator.next(self.io)) |entry| {
+            if (entry.kind != .directory) continue;
+            const child = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ path, entry.name });
+            defer self.allocator.free(child);
+            try self.syncTree(root, child);
+        }
+        if (fs_compat.syncError(fs_compat.syncDirectoryErrno(directory))) |err| return err;
+    }
+
+    fn emit(self: *Engine, event: ProgressEvent) void {
+        if (self.progress) |sink| sink.publish(event);
     }
 };
 

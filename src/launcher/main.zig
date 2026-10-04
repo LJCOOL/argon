@@ -187,7 +187,7 @@ pub fn main(init: std.process.Init) !void {
     defer argon_mod.freeSystems(allocator, systems);
 
     var info_buf: [128]u8 = undefined;
-    const info_msg = std.fmt.bufPrint(&info_buf, "found {d} systems at {s}", .{ systems.len, device.systems_path }) catch "found systems";
+    const info_msg = std.fmt.bufPrint(&info_buf, "found {d} systems", .{systems.len}) catch "found systems";
     log.info(info_msg);
     {
         const ms = @divTrunc(screen_mod.getMonotonicNs() - boot_start_ns, 1_000_000);
@@ -347,8 +347,11 @@ pub fn main(init: std.process.Init) !void {
 
     {
         if (std.c.getenv("ARGON_UPDATE_PENDING")) |pending| {
-            if (std.mem.len(pending) > 0 and !update.acknowledgeBoot(io)) {
-                log.err("update boot acknowledgement failed");
+            if (std.mem.len(pending) > 0) {
+                const release_version = std.c.getenv("ARGON_RELEASE_VERSION");
+                if (release_version == null or !update.acknowledgeBoot(io, std.mem.span(release_version.?))) {
+                    log.err("update boot acknowledgement failed");
+                }
             }
         }
         const ms = @divTrunc(screen_mod.getMonotonicNs() - boot_start_ns, 1_000_000);

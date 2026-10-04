@@ -147,6 +147,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .optimize = optimize,
     });
     device_mod.addImport("build_options", build_options.createModule());
+    device_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = target, .optimize = optimize, .link_libc = true }));
     mi_gfx_backend_mod.addImport("device", device_mod);
 
     const launcher_update_mod = b.createModule(.{
@@ -405,6 +406,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .optimize = optimize,
     });
     updater_device_mod.addImport("build_options", build_options.createModule());
+    updater_device_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = target, .optimize = optimize, .link_libc = true }));
 
     const updater_theme_mod = b.createModule(.{
         .root_source_file = b.path("src/ui/theme.zig"),

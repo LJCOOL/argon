@@ -4,7 +4,8 @@ const std = @import("std");
 const device = @import("device");
 
 /// Atomically writes a boot-success marker at an absolute path.
-pub fn acknowledgeBootAt(io: std.Io, marker_path: []const u8) bool {
+pub fn acknowledgeBootAt(io: std.Io, marker_path: []const u8, version: []const u8) bool {
+    if (version.len == 0 or version.len > 64 or std.mem.indexOfAny(u8, version, "\r\n/") != null) return false;
     const parent = std.fs.path.dirname(marker_path) orelse return false;
     const basename = std.fs.path.basename(marker_path);
     if (basename.len == 0) return false;
@@ -17,7 +18,8 @@ pub fn acknowledgeBootAt(io: std.Io, marker_path: []const u8) bool {
     defer atomic_file.deinit(io);
     var output_buffer: [16]u8 = undefined;
     var output = atomic_file.file.writer(io, &output_buffer);
-    output.interface.writeAll("ok\n") catch return false;
+    output.interface.writeAll(version) catch return false;
+    output.interface.writeAll("\n") catch return false;
     output.interface.flush() catch return false;
     atomic_file.file.sync(io) catch return false;
     atomic_file.replace(io) catch return false;
@@ -26,8 +28,8 @@ pub fn acknowledgeBootAt(io: std.Io, marker_path: []const u8) bool {
 }
 
 /// Atomically writes the boot-success marker at the active device path.
-pub fn acknowledgeBoot(io: std.Io) bool {
-    return acknowledgeBootAt(io, device.update_boot_ok_path);
+pub fn acknowledgeBoot(io: std.Io, version: []const u8) bool {
+    return acknowledgeBootAt(io, device.update_boot_ok_path, version);
 }
 
 fn syncDirectory(directory: std.Io.Dir, io: std.Io) !void {

@@ -35,11 +35,14 @@ pub const Palette = struct {
 
 /// Loads the selected launcher theme, or returns the built-in updater palette.
 pub fn loadPalette(io: std.Io, allocator: std.mem.Allocator) Palette {
+    const roots = device.release_paths.Roots.fromEnvironment() catch return Palette.fromTheme(.{});
+    var themes_path_buf: [512]u8 = undefined;
+    const themes_path = roots.themeFile(&themes_path_buf) catch return Palette.fromTheme(.{});
     return loadPaletteAt(
         io,
         allocator,
         device.data_path ++ "/settings.toml",
-        device.system_path ++ "/themes.toml",
+        themes_path,
     );
 }
 

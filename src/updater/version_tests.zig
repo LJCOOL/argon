@@ -83,7 +83,7 @@ test "boot acknowledgement tolerates an existing absolute update directory" {
 
     try std.Io.Dir.createDirAbsolute(std.testing.io, root, .default_dir);
     try std.Io.Dir.createDirAbsolute(std.testing.io, update_dir, .default_dir);
-    try std.testing.expect(update.acknowledgeBootAt(std.testing.io, marker));
+    try std.testing.expect(update.acknowledgeBootAt(std.testing.io, marker, "1.2.3"));
 }
 
 test "boot acknowledgement creates a marker atomically" {
@@ -92,10 +92,10 @@ test "boot acknowledgement creates a marker atomically" {
     const marker = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/.updates/boot-ok", .{tmp.sub_path});
     defer std.testing.allocator.free(marker);
 
-    try std.testing.expect(update.acknowledgeBootAt(std.testing.io, marker));
+    try std.testing.expect(update.acknowledgeBootAt(std.testing.io, marker, "1.2.3"));
     const content = try tmp.dir.readFileAlloc(std.testing.io, ".updates/boot-ok", std.testing.allocator, std.Io.Limit.limited(16));
     defer std.testing.allocator.free(content);
-    try std.testing.expectEqualStrings("ok\n", content);
+    try std.testing.expectEqualStrings("1.2.3\n", content);
 }
 
 test "boot acknowledgement refuses a symlinked update directory" {
@@ -112,7 +112,7 @@ test "boot acknowledgement refuses a symlinked update directory" {
 
     const marker = try std.fmt.allocPrint(std.testing.allocator, "{s}/.updates/boot-ok", .{root_buffer[0..root_path_len]});
     defer std.testing.allocator.free(marker);
-    try std.testing.expect(!update.acknowledgeBootAt(std.testing.io, marker));
+    try std.testing.expect(!update.acknowledgeBootAt(std.testing.io, marker, "1.2.3"));
     try std.testing.expectError(error.FileNotFound, outside_tmp.dir.openFile(std.testing.io, "boot-ok", .{}));
 }
 
@@ -134,11 +134,11 @@ test "boot acknowledgement replaces a marker symlink without following it" {
     const root_path_len = try root_tmp.dir.realPath(std.testing.io, &root_buffer);
     const marker = try std.fmt.allocPrint(std.testing.allocator, "{s}/.updates/boot-ok", .{root_buffer[0..root_path_len]});
     defer std.testing.allocator.free(marker);
-    try std.testing.expect(update.acknowledgeBootAt(std.testing.io, marker));
+    try std.testing.expect(update.acknowledgeBootAt(std.testing.io, marker, "1.2.3"));
 
     const content = try root_tmp.dir.readFileAlloc(std.testing.io, ".updates/boot-ok", std.testing.allocator, std.Io.Limit.limited(16));
     defer std.testing.allocator.free(content);
-    try std.testing.expectEqualStrings("ok\n", content);
+    try std.testing.expectEqualStrings("1.2.3\n", content);
     const outside_content = try outside_tmp.dir.readFileAlloc(std.testing.io, "sentinel", std.testing.allocator, std.Io.Limit.limited(16));
     defer std.testing.allocator.free(outside_content);
     try std.testing.expectEqualStrings("untouched", outside_content);
@@ -162,7 +162,7 @@ test "boot acknowledgement does not follow a temporary marker symlink" {
     const root_path_len = try root_tmp.dir.realPath(std.testing.io, &root_buffer);
     const marker = try std.fmt.allocPrint(std.testing.allocator, "{s}/.updates/boot-ok", .{root_buffer[0..root_path_len]});
     defer std.testing.allocator.free(marker);
-    try std.testing.expect(update.acknowledgeBootAt(std.testing.io, marker));
+    try std.testing.expect(update.acknowledgeBootAt(std.testing.io, marker, "1.2.3"));
 
     const content = try outside_tmp.dir.readFileAlloc(std.testing.io, "sentinel", std.testing.allocator, std.Io.Limit.limited(16));
     defer std.testing.allocator.free(content);

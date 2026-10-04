@@ -19,6 +19,8 @@ pub const config: DeviceConfig = switch (build_ops.device) {
 };
 
 const _shared = @import("shared.zig");
+/// Resolves files in the selected versioned release.
+pub const release_paths = @import("release_paths");
 /// Re-exports the mounted SD-card root path.
 pub const sdcard_path = _shared.sdcard_path;
 /// Re-exports the ROM collection directory.

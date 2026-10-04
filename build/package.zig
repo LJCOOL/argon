@@ -192,6 +192,18 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     cp_updater.step.dependOn(&mk_tmp_update.step);
     dist_step.dependOn(&cp_updater.step);
 
+    const cp_bootstrap_helper = b.addSystemCommand(&.{ "cp", "-p" });
+    cp_bootstrap_helper.addFileArg(updater_exe.getEmittedBin());
+    cp_bootstrap_helper.addArg("dist/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
+    cp_bootstrap_helper.step.dependOn(&mk_tmp_update.step);
+    dist_step.dependOn(&cp_bootstrap_helper.step);
+
+    const cp_profile_helper = b.addSystemCommand(&.{ "cp", "-p" });
+    cp_profile_helper.addFileArg(updater_exe.getEmittedBin());
+    cp_profile_helper.addArg(profile_dir ++ "/argon-update");
+    cp_profile_helper.step.dependOn(&mk_bin.step);
+    dist_step.dependOn(&cp_profile_helper.step);
+
     const cp_devices = b.addSystemCommand(&.{
         "sh", "-c", "cp -p bootstrap/devices-flip.toml dist/devices.toml",
     });
@@ -247,5 +259,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     run_profile_transaction_tests.setEnvironmentVariable("ARGON_PACKAGE_GENERATOR", "zig-out/bin/make_update_package");
     const profile_transaction_tests_step = b.step("profile-transaction-tests", "Run versioned Flip update tests");
     profile_transaction_tests_step.dependOn(&run_profile_transaction_tests.step);
+    const transaction_tests_step = b.step("transaction-tests", "Run current Flip transaction tests");
+    transaction_tests_step.dependOn(&run_profile_transaction_tests.step);
     test_step.dependOn(&run_profile_transaction_tests.step);
 }

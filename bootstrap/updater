@@ -6,12 +6,19 @@ BACKOFFS=${ARGON_BACKOFFS:-"1 2 4 8 16 30"}
 STABLE_SECONDS=${ARGON_STABLE_SECONDS:-60}
 SAFE_FAILURES=${ARGON_SAFE_FAILURES:-5}
 STOP_GRACE_SECONDS=${ARGON_STOP_GRACE_SECONDS:-5}
+BOOT_TIMEOUT_SECONDS=${ARGON_BOOT_TIMEOUT_SECONDS:-30}
 LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib
 # The MI GFX background cache defaults to enabled. Set it to 0 to disable it.
 ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE=${ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE:-1}
-BIN=$ROOT/.bin/argon
+PROFILE=armv7-neon-gnueabihf-glibc217
+BIN=
 UPDATE_ARCHIVE=$ROOT/argon.zip
-UPDATE_HELPER=$ROOT/.tmp_update/argon-update
+BOOTSTRAP_HELPER=$ROOT/.tmp_update/bootstrap/$PROFILE/argon-update
+UPDATE_HELPER=$BOOTSTRAP_HELPER
+ACTIVE_VERSION=$ROOT/.updates/active-version
+PREVIOUS_VERSION=$ROOT/.updates/previous-version
+PENDING_VERSION=$ROOT/.updates/pending-version
+BOOT_OK=$ROOT/.updates/boot-ok
 MARKER=$ROOT/.config/argon-disable-autostart
 
 mkdir -p "$ROOT/.logs" "$(dirname "$LOG")" || exit 1
@@ -21,7 +28,62 @@ log() {
     printf '%s\n' "$*" >> "$LOG"
 }
 
-log "supervisor start: root=$ROOT bin=$BIN helper=$UPDATE_HELPER archive=$UPDATE_ARCHIVE"
+valid_version() (
+    value=$1
+    case "$value" in ''|*[!0-9.B]*|*..*) exit 1 ;; esac
+    base=${value%%B*}
+    if [ "$base" != "$value" ]; then
+        beta=${value#*B}
+        case "$beta" in ''|*[!0-9]*) exit 1 ;; esac
+        case "$base" in *B*) exit 1 ;; esac
+    fi
+    old_ifs=$IFS
+    IFS=.
+    set -- $base
+    IFS=$old_ifs
+    [ "$#" -eq 3 ] || exit 1
+    for part do
+        case "$part" in ''|*[!0-9]*) exit 1 ;; esac
+    done
+    exit 0
+)
+
+read_version() {
+    [ -f "$1" ] || return 1
+    version=$(cat "$1") || return 1
+    valid_version "$version" || return 1
+    printf '%s\n' "$version"
+}
+
+select_release() {
+    selected=$(read_version "$ACTIVE_VERSION") || return 1
+    ARGON_RELEASE_VERSION=$selected
+    ARGON_COMMON_ROOT=$ROOT/.argon/releases/$selected/common
+    ARGON_PROFILE_ROOT=$ROOT/.argon/releases/$selected/profiles/$PROFILE
+    BIN=$ARGON_PROFILE_ROOT/argon
+    [ -d "$ARGON_COMMON_ROOT" ] && [ -d "$ARGON_PROFILE_ROOT" ] || return 1
+    LD_LIBRARY_PATH=$ARGON_PROFILE_ROOT/lib:/lib:/config/lib:/customer/lib
+    return 0
+}
+
+choose_helper() {
+    UPDATE_HELPER=$BOOTSTRAP_HELPER
+    if [ -f "$PENDING_VERSION" ] || [ -f "$ROOT/.updates/profile-journal" ]; then
+        previous=$(read_version "$PREVIOUS_VERSION") || previous=
+        if [ -n "$previous" ]; then
+            candidate=$ROOT/.argon/releases/$previous/profiles/$PROFILE/argon-update
+            [ ! -x "$candidate" ] || UPDATE_HELPER=$candidate
+        fi
+    else
+        current=$(read_version "$ACTIVE_VERSION") || current=
+        if [ -n "$current" ]; then
+            candidate=$ROOT/.argon/releases/$current/profiles/$PROFILE/argon-update
+            [ ! -x "$candidate" ] || UPDATE_HELPER=$candidate
+        fi
+    fi
+}
+
+log "supervisor start: root=$ROOT archive=$UPDATE_ARCHIVE profile=$PROFILE"
 
 if [ -f "$MARKER" ]; then
     log "autostart disabled by marker: $MARKER"
@@ -29,6 +91,7 @@ if [ -f "$MARKER" ]; then
 fi
 
 child_pid=
+watchdog_pid=
 stopping=0
 pending_signal=TERM
 signal_status=143
@@ -56,6 +119,9 @@ forward_signal() {
     if [ -n "$child_pid" ]; then
         terminate_child "$signal"
     fi
+    if [ -n "$watchdog_pid" ]; then
+        kill "$watchdog_pid" 2>/dev/null || :
+    fi
 }
 
 hold_boot_after_update_failure() {
@@ -73,9 +139,20 @@ trap 'forward_signal HUP' HUP
 update_pending=0
 update_failed=0
 unset ARGON_UPDATE_PENDING
-if [ -f "$UPDATE_ARCHIVE" ]; then
-    log "update archive found: $UPDATE_ARCHIVE"
+if [ -f "$UPDATE_ARCHIVE" ] || [ -f "$PENDING_VERSION" ] || [ -f "$ROOT/.updates/profile-journal" ]; then
+    choose_helper
+    if [ ! -x "$UPDATE_HELPER" ]; then
+        log "fatal: updater helper is not executable: $UPDATE_HELPER"
+        exit 1
+    fi
+    if [ -f "$UPDATE_ARCHIVE" ]; then
+        log "update archive found: $UPDATE_ARCHIVE"
+    else
+        log "update recovery required"
+    fi
     log "starting update helper: $UPDATE_HELPER"
+    LD_LIBRARY_PATH=$(dirname "$UPDATE_HELPER")/lib:/lib:/config/lib:/customer/lib
+    export LD_LIBRARY_PATH
     "$UPDATE_HELPER" >> "$LOG" 2>&1
     update_status=$?
     log "update helper exited: status=$update_status"
@@ -100,13 +177,40 @@ fi
 
 [ "$stopping" -eq 0 ] || exit "$signal_status"
 
-if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
-    log "fatal: Argon binary is not executable: $BIN"
-    [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
-    exit 1
+recover_missing_pending_release() {
+    [ -f "$PENDING_VERSION" ] || return 1
+    log "pending release files missing; requesting rollback"
+    choose_helper
+    [ -x "$UPDATE_HELPER" ] || return 1
+    LD_LIBRARY_PATH=$(dirname "$UPDATE_HELPER")/lib:/lib:/config/lib:/customer/lib
+    export LD_LIBRARY_PATH
+    "$UPDATE_HELPER" >> "$LOG" 2>&1 || return 1
+    [ ! -f "$PENDING_VERSION" ] || return 1
+    update_pending=0
+    select_release || return 1
+    [ -f "$BIN" ] && [ -x "$BIN" ]
+}
+
+if ! select_release; then
+    if ! recover_missing_pending_release; then
+        log "fatal: active Flip release is missing or invalid"
+        [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
+        exit 1
+    fi
+fi
+if [ -f "$PENDING_VERSION" ]; then
+    update_pending=1
 fi
 
-export ROOT LD_LIBRARY_PATH
+if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
+    if ! recover_missing_pending_release; then
+        log "fatal: Argon binary is not executable: $BIN"
+        [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
+        exit 1
+    fi
+fi
+
+export ROOT LD_LIBRARY_PATH ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION
 export ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE
 cd "$ROOT" || {
     log "fatal: could not change directory to $ROOT"
@@ -140,11 +244,30 @@ while :; do
     fi
     child_pid=$!
     log "Argon started: pid=$child_pid"
+    if [ "$update_pending" -eq 1 ]; then
+        watched_pid=$child_pid
+        (
+            sleep "$BOOT_TIMEOUT_SECONDS" || exit 0
+            acknowledged=$(read_version "$BOOT_OK") || acknowledged=
+            if [ "$acknowledged" != "$ARGON_RELEASE_VERSION" ]; then
+                log "pending release boot timeout: version=$ARGON_RELEASE_VERSION pid=$watched_pid"
+                kill -TERM "$watched_pid" 2>/dev/null || exit 0
+                sleep "$STOP_GRACE_SECONDS" || exit 0
+                kill -KILL "$watched_pid" 2>/dev/null || :
+            fi
+        ) &
+        watchdog_pid=$!
+    fi
     if [ "$stopping" -ne 0 ]; then
         terminate_child "$pending_signal"
     fi
     wait "$child_pid"
     status=$?
+    if [ -n "$watchdog_pid" ]; then
+        kill "$watchdog_pid" 2>/dev/null || :
+        wait "$watchdog_pid" 2>/dev/null || :
+        watchdog_pid=
+    fi
     child_pid=
 
     if [ "$stopping" -ne 0 ]; then
@@ -154,6 +277,29 @@ while :; do
     finished=$(date +%s)
     elapsed=$((finished - started))
     log "Argon exited: status=$status elapsed=${elapsed}s"
+    if [ "$update_pending" -eq 1 ]; then
+        acknowledged=$(read_version "$BOOT_OK") || acknowledged=
+        if [ "$acknowledged" != "$ARGON_RELEASE_VERSION" ]; then
+            log "pending release failed boot acknowledgement: version=$ARGON_RELEASE_VERSION status=$status"
+            choose_helper
+            if [ ! -x "$UPDATE_HELPER" ]; then
+                log "fatal: recovery helper is not executable: $UPDATE_HELPER"
+                exit 1
+            fi
+            LD_LIBRARY_PATH=$(dirname "$UPDATE_HELPER")/lib:/lib:/config/lib:/customer/lib
+            export LD_LIBRARY_PATH
+            "$UPDATE_HELPER" >> "$LOG" 2>&1
+            recovery_status=$?
+            if [ "$recovery_status" -eq 0 ] && select_release; then
+                update_pending=0
+                failure_count=0
+                log "fallback release selected: version=$ARGON_RELEASE_VERSION"
+                continue
+            fi
+            log "fatal: pending release recovery failed: status=$recovery_status"
+            exit 1
+        fi
+    fi
     if [ "$status" -eq 0 ]; then
         if [ "$update_failed" -ne 0 ]; then
             log "Argon exit 0 after update failure; holding boot"

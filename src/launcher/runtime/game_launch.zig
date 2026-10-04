@@ -16,6 +16,7 @@ const recents = @import("recents");
 const art_worker = @import("art_worker");
 const linux = std.os.linux;
 const input_map = @import("input_map");
+var core_error_message: [320]u8 = undefined;
 
 /// Writes resume marker; failures return silently.
 pub fn writeLastGame(system_tag: []const u8, rom_path: []const u8) void {
@@ -53,7 +54,10 @@ pub fn selectOverlayPath(buf: []u8, system: *const argon_mod.System, scale_mode:
     const array: []const []const u8 = if (scale_mode == .integer) system.overlays_integer else system.overlays_fit;
     const real_idx = overlay_index - 1;
     if (real_idx >= array.len) return null;
-    return std.fmt.bufPrintZ(buf, "{s}/{s}.system/{s}", .{ device.systems_path, system.tag, array[real_idx] }) catch null;
+    const roots = device.release_paths.Roots.fromEnvironment() catch return null;
+    const path = roots.overlayFile(buf[0 .. buf.len - 1], system.tag, array[real_idx]) catch return null;
+    buf[path.len] = 0;
+    return buf[0..path.len :0];
 }
 
 /// Returns an existing or generated playlist; failures return null.
@@ -307,10 +311,21 @@ pub fn launchGame(
     };
 
     var core_buf: [512]u8 = undefined;
-    const core_so_path = std.fmt.bufPrintZ(&core_buf, "{s}/{s}.system/lib/{s}_libretro.so", .{ device.systems_path, system.tag, lower_core }) catch {
-        if (marker_arm) clearLastGame();
+    const roots = device.release_paths.Roots.fromEnvironment() catch {
+        banner_out.* = "Release profile is unavailable";
         return null;
     };
+    const core_path = roots.coreFile(core_buf[0 .. core_buf.len - 1], lower_core) catch {
+        if (marker_arm) clearLastGame();
+        banner_out.* = "Core path is invalid";
+        return null;
+    };
+    core_buf[core_path.len] = 0;
+    const core_so_path: [:0]const u8 = core_buf[0..core_path.len :0];
+    if (!device.release_paths.coreAvailable(io, core_so_path)) {
+        banner_out.* = std.fmt.bufPrint(&core_error_message, "Core {s} unavailable for {s}", .{ system.core, system.tag }) catch "Core unavailable";
+        return null;
+    }
     var saves_dir_buf: [512]u8 = undefined;
     const saves_dir = std.fmt.bufPrintZ(&saves_dir_buf, "{s}/{s}/", .{ device.saves_path, system.tag }) catch {
         if (marker_arm) clearLastGame();

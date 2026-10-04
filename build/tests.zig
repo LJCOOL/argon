@@ -34,6 +34,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .target = b.graph.host,
         .optimize = optimize,
     });
+    test_dev_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = b.graph.host, .optimize = optimize, .link_libc = true }));
 
     const host_core_frame_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/core_frame.zig"),
@@ -64,6 +65,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const install_host_updater = b.addInstallArtifact(host_updater_exe, .{});
 
     const test_step = b.step("test", "Run all host-side tests");
+    const release_paths_tests = b.addTest(.{
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/shared/release_paths_test.zig"), .target = b.graph.host, .optimize = optimize, .link_libc = true }),
+    });
+    const run_release_paths_tests = b.addRunArtifact(release_paths_tests);
+    test_step.dependOn(&run_release_paths_tests.step);
+    const release_paths_tests_step = b.step("release-paths-tests", "Run active release path tests");
+    release_paths_tests_step.dependOn(&run_release_paths_tests.step);
 
     const host_archive_file_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/archive_file.zig"),
@@ -175,8 +183,10 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     transition_tests_step.dependOn(&run_transition_tests.step);
 
     const updater_tests = b.addSystemCommand(&.{ "sh", "bootstrap/updater_test.sh" });
+    const profile_updater_tests = b.addSystemCommand(&.{ "sh", "bootstrap/profile_updater_test.sh" });
     const updater_tests_step = b.step("updater-tests", "Run bootstrap supervisor shell tests");
     updater_tests_step.dependOn(&updater_tests.step);
+    updater_tests_step.dependOn(&profile_updater_tests.step);
 
     const version_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -225,19 +235,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_manifest_tests.step);
     const manifest_tests_step = b.step("manifest-tests", "Run updater manifest validation tests");
     manifest_tests_step.dependOn(&run_manifest_tests.step);
-
-    const transaction_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/updater/transaction_test.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-        }),
-    });
-    modules.addUpdaterFsCompat(b, transaction_tests.root_module);
-    const run_transaction_tests = b.addRunArtifact(transaction_tests);
-    test_step.dependOn(&run_transaction_tests.step);
-    const transaction_tests_step = b.step("transaction-tests", "Run transactional updater tests");
-    transaction_tests_step.dependOn(&run_transaction_tests.step);
 
     const updater_fs_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1487,6 +1484,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .optimize = optimize,
     });
     brick_sim_device_mod.addImport("build_options", build_options.createModule());
+    brick_sim_device_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = b.graph.host, .optimize = optimize, .link_libc = true }));
     const brick_sim_charging_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/power/charging_render.zig"),
         .target = b.graph.host,

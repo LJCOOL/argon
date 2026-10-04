@@ -51,7 +51,9 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
         device.config.KEY_A => {
             if (payload.selected >= screen_mod.system_settings_entries.len) {} else if (std.mem.eql(u8, screen_mod.system_settings_entries[payload.selected].name, "Theme")) {
                 ctx.saved_theme = ctx.theme;
-                const themes_path = device.system_path ++ "/themes.toml";
+                var themes_path_buf: [512]u8 = undefined;
+                const roots = device.release_paths.Roots.fromEnvironment() catch device.release_paths.Roots{ .common = "", .profile = "" };
+                const themes_path = roots.themeFile(&themes_path_buf) catch "";
                 var themes_buf: [4096]u8 = undefined;
                 const themes_file = std.Io.Dir.openFileAbsolute(ctx.io, themes_path, .{}) catch {
                     return .{ .push = screen_mod.Screen{ .theme_browser = .{

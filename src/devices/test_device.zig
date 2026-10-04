@@ -1,6 +1,8 @@
 //! Supplies host-test device values and paths.
 
 const Config = @import("config.zig");
+/// Resolves files in the selected versioned release.
+pub const release_paths = @import("release_paths");
 
 /// Re-exports configuration shape for host tests.
 pub const DeviceConfig = Config.DeviceConfig;

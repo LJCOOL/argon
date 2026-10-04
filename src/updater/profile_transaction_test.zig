@@ -25,7 +25,7 @@ fn write(dir: std.Io.Dir, path: []const u8, data: []const u8, mode: u16) !void {
     try file.writeStreamingAll(std.testing.io, data);
 }
 
-fn packageFixture(tmp: std.Io.Dir, root: []const u8, version: []const u8) !void {
+pub fn packageFixture(tmp: std.Io.Dir, root: []const u8, version: []const u8) !void {
     const profile = paths.flip_profile_id;
     const argon = try std.fmt.allocPrint(std.testing.allocator, "dist/profiles/{s}/argon", .{profile});
     defer std.testing.allocator.free(argon);
@@ -115,6 +115,40 @@ test "pending Flip update falls back to the previous healthy release" {
     defer std.testing.allocator.free(active);
     try std.testing.expectEqualStrings("1.2.3\n", active);
     try std.testing.expectError(error.FileNotFound, tmp.dir.openDir(std.testing.io, "card/.argon/releases/1.2.4", .{}));
+}
+
+test "stale boot marker never commits a newer release" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const root = root_buf[0..root_len];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+    try packageFixture(tmp.dir, root, "1.2.3");
+    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    try write(tmp.dir, "card/.updates/boot-ok", "1.2.3\n", 0o644);
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    try packageFixture(tmp.dir, root, "1.2.4");
+    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    try write(tmp.dir, "card/.updates/boot-ok", "1.2.3\n", 0o644);
+    try std.testing.expectEqual(subject.RunResult.rolled_back, try engine.run());
+}
+
+test "interrupted staging is discarded before a complete install" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const root = root_buf[0..root_len];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    try write(tmp.dir, "card/.updates/staging-release/common/partial", "incomplete", 0o644);
+    try packageFixture(tmp.dir, root, "1.2.3");
+    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+    try std.testing.expectEqual(subject.RunResult.activated_pending, try engine.run());
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.argon/releases/1.2.3/common/partial", .{}));
 }
 
 test "third release removes the oldest fallback" {
