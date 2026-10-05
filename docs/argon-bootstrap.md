@@ -7,16 +7,39 @@
 Install SquashFS tools 4.7.5 and put `mksquashfs` and `unsquashfs` on PATH. Build the ARM launcher and cores, then assemble the distribution and archive:
 
 ```sh
-zig build
-zig build cores
-zig build package -Dversion=1.2.3
+zig build -Doptimize=ReleaseFast
+zig build cores -Doptimize=ReleaseFast
+zig build package -Doptimize=ReleaseFast -Dversion=1.2.3
 ```
 
-`zig build dist` stages runtime files and creates `dist/runtime.sqfs`. Both commands validate launcher/core compatibility before image creation. `zig build package` also creates `dist/argon.zip`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
+`zig build dist` stages runtime files and creates `dist/runtime.sqfs`. Both commands validate launcher/core compatibility before image creation. `zig build package` creates `dist/argon.zip`, `dist/argon-seed.zip`, and `dist/argon-release.json`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
 
-Copy `dist/argon.zip` to `/argon.zip` on the card. Copy `dist/.tmp_update/updater` to `/.tmp_update/updater` and `dist/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update` to the matching card path. Preserve executable modes. Format 3 requires a clean installation with these matching bootstrap files; the old directory updater cannot install it.
+Extract `dist/argon-seed.zip` into the card root, then copy `dist/argon.zip` to `/argon.zip`. The seed installs `.tmp_update/updater`, `.tmp_update/argon-miyoo-loop.ko`, and `.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update`. Preserve the helpers' executable modes. Format 3 requires a clean installation with these matching bootstrap files; the old directory updater cannot install it.
 
 The archive contains `runtime.sqfs`, `devices.toml`, `.tmp_update/argon-miyoo-loop.ko`, the shell updater, and the profile bootstrap helper. The image contains Argon, cores, libraries, common system metadata, themes, and `release.toml`. The module and update helpers remain outside the image. This release supports only the Mini Flip profile `armv7-neon-gnueabihf-glibc217`.
+
+## GitHub Actions and local act runs
+
+Pull requests and branch pushes run the host, package, runtime-image, and bootstrap checks. Pushing a version tag such as `v1.2.3` runs those checks, builds the launcher and cores, and packages the three installer assets. Tags accept three unsigned decimal components and an optional uppercase beta suffix, such as `v1.2.3B1`. Hosted beta releases are marked as prereleases.
+
+The workflows install Zig 0.16.0 and SquashFS tools 4.7.5 from verified upstream archives. Build and check jobs have read-only repository permission. After checks, packaging, and source cleanup succeed, a separate job creates a GitHub Release with individually downloadable `argon.zip`, `argon-seed.zip`, and `argon-release.json` assets. An existing release causes publication to fail rather than replace its assets.
+
+For local runs, install [act](https://nektosact.com/installation/index.html) and start a Docker-compatible engine. Run commands from the repository root. Initialize recursive submodules and ensure core submodules are clean before running:
+
+```sh
+git submodule update --init --recursive
+git submodule foreach --recursive 'git status --short'
+act pull_request -W .github/workflows/checks.yml
+act push -W .github/workflows/package.yml -e .github/act/tag-push.json
+```
+
+Change `ref` in `.github/act/tag-push.json` to test another version. Keep its `"act": true` field: it skips the publishing job locally. The job also rejects an `ACT` environment marker before any Release mutation. Local packaging needs no publishing token.
+
+`.actrc` maps Ubuntu 22.04 to `catthehacker/ubuntu:act-22.04` and enables the artifact server at `.act/artifacts/`. On Apple Silicon, add `--container-architecture linux/amd64` if the selected image or tool requires it. The package command writes all three files into `dist/` inside the runner. act uploads a wrapper bundle containing those files under `.act/artifacts/`; extract that wrapper once to retrieve them. There is no separate `.act/argon.zip` output. A native `zig build package` leaves the three files directly in the local `dist/` directory.
+
+act uses local working files, so it includes uncommitted changes. It does not guarantee a clean checkout. Checks and builds apply the project's known core patches and attempt `zig build clean` afterward, including failure paths once setup succeeds. Cleanup failure prevents successful publication. Keep unrelated edits out of core submodules before running; cleanup reverses known patches and does not reset arbitrary changes.
+
+If using act's downloaded wrapper, replace the `dist/` source paths with the extracted files. The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write root `.tmp_update`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
 
 ## Update and recovery
 
