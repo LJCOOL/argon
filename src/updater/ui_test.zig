@@ -198,7 +198,7 @@ test "updater install frame fills the fixed palette and renders copy" {
     try std.testing.expect(countNonBackgroundInRows(pixels, 270, 320) > 0);
 }
 
-test "updater frame uses the supplied theme palette" {
+test "updater frame uses the supplied palette" {
     const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
     defer std.testing.allocator.free(pixels);
 
@@ -218,78 +218,6 @@ test "updater frame uses the supplied theme palette" {
     try std.testing.expect(countPixels(pixels, expected_background) > pixel_count / 2);
     try expectPixelPresent(pixels, expected_foreground);
     try expectPixelPresent(pixels, expected_accent);
-}
-
-test "updater palette falls back for missing theme colors" {
-    const palette = ui.Palette.fromTheme(.{
-        .background = 0,
-        .foreground = 0xff102030,
-        .accent = 0,
-    });
-
-    try std.testing.expectEqual(@as(u32, 0xff12101a), palette.background);
-    try std.testing.expectEqual(@as(u32, 0xff102030), palette.foreground);
-    try std.testing.expectEqual(@as(u32, 0xffe14b58), palette.accent);
-}
-
-test "updater loads the selected theme palette from settings files" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
-        .sub_path = "settings.toml",
-        .data = "theme = \"Test Theme\"\n",
-    });
-    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
-        .sub_path = "themes.toml",
-        .data = "[[theme]]\n" ++
-            "name = \"Test Theme\"\n" ++
-            "background = \"#102030\"\n" ++
-            "foreground = \"#e0f0ff\"\n" ++
-            "accent = \"#ff8000\"\n",
-    });
-
-    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
-    const settings_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/settings.toml", .{root_buf[0..root_len]});
-    defer std.testing.allocator.free(settings_path);
-    const themes_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/themes.toml", .{root_buf[0..root_len]});
-    defer std.testing.allocator.free(themes_path);
-
-    const palette = ui.loadPaletteAt(std.testing.io, std.testing.allocator, settings_path, themes_path);
-    try std.testing.expectEqual(@as(u32, 0xff102030), palette.background);
-    try std.testing.expectEqual(@as(u32, 0xffe0f0ff), palette.foreground);
-    try std.testing.expectEqual(@as(u32, 0xffff8000), palette.accent);
-}
-
-test "updater palette falls back when theme files are unavailable" {
-    const palette = ui.loadPaletteAt(
-        std.testing.io,
-        std.testing.allocator,
-        "/definitely/missing/argon-settings.toml",
-        "/definitely/missing/argon-themes.toml",
-    );
-
-    try std.testing.expectEqual(@as(u32, 0xff12101a), palette.background);
-    try std.testing.expectEqual(@as(u32, 0xffc5a8ff), palette.foreground);
-    try std.testing.expectEqual(@as(u32, 0xffe14b58), palette.accent);
-}
-
-test "updater reads the active release theme from the card without shell environment" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.createDirPath(std.testing.io, ".updates");
-    try tmp.dir.createDirPath(std.testing.io, ".data");
-    try tmp.dir.createDirPath(std.testing.io, ".argon/releases/1.2.3/common/system");
-    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = ".updates/active-version", .data = "1.2.3\n" });
-    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = ".data/settings.toml", .data = "theme = \"Test Theme\"\n" });
-    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = ".argon/releases/1.2.3/common/system/themes.toml", .data = "[[theme]]\nname = \"Test Theme\"\nbackground = \"#102030\"\nforeground = \"#e0f0ff\"\naccent = \"#ff8000\"\n" });
-    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
-    const palette = ui.loadPaletteAtCardRoot(std.testing.io, std.testing.allocator, root_buf[0..root_len]);
-    try std.testing.expectEqual(@as(u32, 0xff102030), palette.background);
-    try std.testing.expectEqual(@as(u32, 0xffe0f0ff), palette.foreground);
-    try std.testing.expectEqual(@as(u32, 0xffff8000), palette.accent);
 }
 
 test "updater frame keeps elements in device screen order" {

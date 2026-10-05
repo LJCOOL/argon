@@ -432,7 +432,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "transaction", .module = host_updater_transaction_mod },
-            .{ .name = "theme", .module = host_theme_mod },
             .{ .name = "ui", .module = host_ui_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "z2d", .module = host_z2d_mod },

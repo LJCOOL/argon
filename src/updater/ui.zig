@@ -6,7 +6,6 @@ const builtin = @import("builtin");
 const device = @import("device");
 const fb = @import("fb");
 const shared_ui = @import("ui");
-const theme_mod = @import("theme");
 const transaction = @import("transaction");
 const Layout = @import("ui_layout");
 const settings = @import("settings");
@@ -21,46 +20,7 @@ pub const Palette = struct {
     foreground: u32 = 0xffc5a8ff,
     /// Gives the accent ARGB color.
     accent: u32 = 0xffe14b58,
-
-    /// Converts a resolved theme into updater colors, replacing missing values with defaults.
-    pub fn fromTheme(resolved: theme_mod.Theme) Palette {
-        const fallback = Palette{};
-        return .{
-            .background = if (resolved.background == 0) fallback.background else resolved.background,
-            .foreground = if (resolved.foreground == 0) fallback.foreground else resolved.foreground,
-            .accent = if (resolved.accent == 0) fallback.accent else resolved.accent,
-        };
-    }
 };
-
-/// Loads the selected launcher theme, or returns the built-in updater palette.
-pub fn loadPalette(io: std.Io, allocator: std.mem.Allocator) Palette {
-    const root = if (std.c.getenv("ARGON_ROOT")) |value| std.mem.span(value) else device.sdcard_path;
-    return loadPaletteAtCardRoot(io, allocator, root);
-}
-
-/// Resolves the selected theme from the card's active release record.
-pub fn loadPaletteAtCardRoot(io: std.Io, allocator: std.mem.Allocator, card_root: []const u8) Palette {
-    var version_path_buf: [512]u8 = undefined;
-    const version_path = std.fmt.bufPrint(&version_path_buf, "{s}/.updates/active-version", .{card_root}) catch return Palette{};
-    const version_file = std.Io.Dir.openFileAbsolute(io, version_path, .{}) catch return Palette{};
-    defer version_file.close(io);
-    var version_buf: [64]u8 = undefined;
-    const amount = version_file.readPositionalAll(io, &version_buf, 0) catch return Palette{};
-    if (amount == 0 or amount == version_buf.len) return Palette{};
-    const version_text = std.mem.trim(u8, version_buf[0..amount], " \t\r\n");
-    _ = transaction.Version.parse(version_text) catch return Palette{};
-    var settings_path_buf: [512]u8 = undefined;
-    const settings_path = std.fmt.bufPrint(&settings_path_buf, "{s}/.data/settings.toml", .{card_root}) catch return Palette{};
-    var themes_path_buf: [512]u8 = undefined;
-    const themes_path = std.fmt.bufPrint(&themes_path_buf, "{s}/.argon/releases/{s}/common/system/themes.toml", .{ card_root, version_text }) catch return Palette{};
-    return loadPaletteAt(io, allocator, settings_path, themes_path);
-}
-
-/// Loads a theme palette from explicit settings and theme files.
-pub fn loadPaletteAt(io: std.Io, allocator: std.mem.Allocator, settings_path: []const u8, themes_path: []const u8) Palette {
-    return Palette.fromTheme(theme_mod.resolveThemeAt(io, allocator, settings_path, themes_path));
-}
 
 /// Holds the semantic progress values needed to draw one updater frame.
 pub const FrameState = struct {
@@ -124,23 +84,17 @@ pub const Presenter = struct {
     row_bytes: usize,
     /// Stores the framebuffer page geometry returned by setup.
     var_info: fb.FbVarScreenInfo = undefined,
-    /// Stores the palette used for each rendered frame.
-    palette: Palette,
     layout: Layout,
     /// Identifies the page currently displayed when double buffering is active.
     db_page: u1 = 0,
 
     /// Opens the configured framebuffer and allocates the updater surface.
     pub fn init(allocator: std.mem.Allocator, io: std.Io) !Presenter {
-        return initAtWithPalette(allocator, io, device.config.fb_device, loadPalette(io, allocator));
+        return initAt(allocator, io, device.config.fb_device);
     }
 
     /// Opens an explicit framebuffer path for production or deterministic tests.
     pub fn initAt(allocator: std.mem.Allocator, io: std.Io, fb_path: [:0]const u8) !Presenter {
-        return initAtWithPalette(allocator, io, fb_path, .{});
-    }
-
-    fn initAtWithPalette(allocator: std.mem.Allocator, io: std.Io, fb_path: [:0]const u8, palette: Palette) !Presenter {
         var surface = try z2d.Surface.init(
             .image_surface_argb,
             allocator,
@@ -184,7 +138,6 @@ pub const Presenter = struct {
             .line_length = fixed_info.line_length,
             .row_bytes = row_bytes,
             .var_info = var_info,
-            .palette = palette,
             .layout = loadLayout(io, allocator),
         };
         var setup_info = var_info;
@@ -211,7 +164,7 @@ pub const Presenter = struct {
     pub fn draw(self: *Presenter, state: FrameState, spinner_phase: f64) !void {
         var ctx = z2d.Context.init(self.io, self.allocator, &self.surface);
         defer ctx.deinit();
-        try renderFrameWithLayout(&ctx, &self.surface, state, spinner_phase, self.palette, self.layout);
+        try renderFrameWithLayout(&ctx, &self.surface, state, spinner_phase, .{}, self.layout);
 
         if (self.surface != .image_surface_argb) return error.UnsupportedSurface;
         const raw_bytes = std.mem.sliceAsBytes(self.surface.image_surface_argb.buf);
@@ -312,7 +265,7 @@ pub fn renderFrame(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, 
     return renderFrameWithPalette(ctx, surface, state, spinner_phase, .{});
 }
 
-/// Renders one updater frame with the supplied theme palette.
+/// Renders one updater frame with the supplied palette.
 pub fn renderFrameWithPalette(ctx: *z2d.Context, surface: *z2d.Surface, state: FrameState, spinner_phase: f64, palette: Palette) !void {
     return renderFrameWithLayout(ctx, surface, state, spinner_phase, palette, Layout.init(@intCast(surface.getWidth()), @intCast(surface.getHeight()), null, device.config.default_ui_scale));
 }

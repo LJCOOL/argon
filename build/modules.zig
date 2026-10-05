@@ -400,16 +400,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     updater_device_mod.addImport("build_options", build_options.createModule());
     updater_device_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = target, .optimize = optimize, .link_libc = true }));
 
-    const updater_theme_mod = b.createModule(.{
-        .root_source_file = b.path("src/ui/theme.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "toml", .module = platform_mod },
-            .{ .name = "device", .module = updater_device_mod },
-        },
-    });
-
     const updater_paths_mod = b.createModule(.{
         .root_source_file = b.path("src/updater/paths.zig"),
         .target = target,
@@ -451,7 +441,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .imports = &.{
             .{ .name = "device", .module = updater_device_mod },
             .{ .name = "transaction", .module = updater_transaction_mod },
-            .{ .name = "theme", .module = updater_theme_mod },
             .{ .name = "ui", .module = updater_shared_ui_mod },
             .{ .name = "atlas", .module = updater_atlas_mod },
             .{ .name = "z2d", .module = z2d_mod },
