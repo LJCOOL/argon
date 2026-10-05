@@ -1,0 +1,101 @@
+name: Tagged package
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Validate release tag
+        id: version
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: sh tools/ci/version.sh "${RELEASE_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+      - name: Install pinned tools
+        id: setup
+        run: sh tools/ci/setup.sh
+      - name: Test CI helpers
+        run: sh tools/ci/helpers_test.sh
+      - name: Run checks and clean sources
+        run: sh tools/ci/check.sh
+      - name: Build launcher
+        run: zig build -Doptimize=ReleaseFast
+      - name: Build cores
+        run: zig build cores -Doptimize=ReleaseFast
+      - name: Package installer assets
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: zig build package -Doptimize=ReleaseFast -Dversion="$VERSION"
+      - name: Clean core sources
+        if: always() && steps.setup.outcome == 'success'
+        run: zig build clean
+      - name: Verify complete bundle
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path('dist')
+          metadata = json.loads((root / 'argon-release.json').read_text())
+          assert metadata['schema'] == 2 and metadata['version'] == os.environ['VERSION']
+          assert metadata['application']['destination'] == 'argon.zip'
+          assert metadata['seed']['writeRoots'] == ['.tmp_update']
+          for key, name in [('application', 'argon.zip'), ('seed', 'argon-seed.zip')]:
+              assert metadata[key]['asset'] == name
+              assert hashlib.sha256((root / name).read_bytes()).hexdigest() == metadata[key]['sha256']
+          PY
+      - name: Upload installer bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: argon-${{ steps.version.outputs.version }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            dist/argon.zip
+            dist/argon-seed.zip
+            dist/argon-release.json
+  publish:
+    needs: package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.act
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Reject local publishing
+        run: |
+          if [ -n "${ACT:-}" ]; then
+            echo 'Release publishing is disabled under act' >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: argon-${{ needs.package.outputs.version }}
+          path: release
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_REF: ${{ github.ref }}
+          PRERELEASE: ${{ needs.package.outputs.prerelease }}
+        run: |
+          set -eu
+          if [ -n "${ACT:-}" ]; then exit 1; fi
+          tag=${RELEASE_REF#refs/tags/}
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to replace assets" >&2
+            exit 1
+          fi
+          set -- "$tag" release/argon.zip release/argon-seed.zip release/argon-release.json --verify-tag --title "Argon $tag" --generate-notes
+          if [ "$PRERELEASE" = true ]; then set -- "$@" --prerelease; fi
+          gh release create "$@"
