@@ -21,6 +21,7 @@ pub fn createTools(b: *std.Build, config: modules.Config) Tools {
         .root_source_file = b.path("src/updater/manifest.zig"),
         .target = b.graph.host,
         .optimize = optimize,
+        .link_libc = true,
     });
     modules.addUpdaterFsCompat(b, package_manifest_mod);
     const package_writer_mod = b.createModule(.{
