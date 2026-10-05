@@ -24,7 +24,7 @@ Pull requests and branch pushes run the host, package, runtime-image, and bootst
 
 The workflows install Zig 0.16.0 and SquashFS tools 4.7.5 from verified upstream archives. Build and check jobs have read-only repository permission. After checks, packaging, and source cleanup succeed, a separate job creates a GitHub Release with individually downloadable `argon.zip`, `argon-seed.zip`, and `argon-release.json` assets. An existing release causes publication to fail rather than replace its assets.
 
-For local runs, install [act](https://nektosact.com/installation/index.html) and start a Docker-compatible engine. Run commands from the repository root. Initialize recursive submodules and ensure core submodules are clean before running:
+For local runs, install [act](https://nektosact.com/installation/index.html) and start a Docker-compatible engine. Run commands from the root of a normal checkout. Linked worktrees can contain Git pointers that resolve outside act's container, preventing patch checks and cleanup. Initialize recursive submodules and ensure core submodules are clean before running:
 
 ```sh
 git submodule update --init --recursive
