@@ -22,7 +22,7 @@ test "simulated Brick charging screen renders a native full frame" {
     try std.testing.expectEqual(@as(u32, 48), layout.px(Layout.body_font));
     var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, device.config.screen_width, device.config.screen_height);
     defer surface.deinit(std.testing.allocator);
-    try charging_render.drawFrame(std.testing.allocator, std.testing.io, &surface, layout, 50, true, 0xff000000, 0xffffffff);
+    try charging_render.drawFrame(std.testing.allocator, std.testing.io, &surface, layout, 50, true, 0xff000000, 0xffffffff, 0xffffffff);
     const pixels = surface.image_surface_argb.buf;
     try std.testing.expectEqual(@as(usize, 786_432), pixels.len);
     const bg: z2d.pixel.ARGB = @bitCast(@as(u32, 0xff000000));

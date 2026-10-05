@@ -17,7 +17,7 @@ test "Flip frame draws battery bolt and percentage at original anchor" {
     var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
     defer surface.deinit(std.testing.allocator);
     @memset(surface.image_surface_argb.buf, @bitCast(@as(u32, 0xff000000)));
-    try drawFrame(std.testing.allocator, std.testing.io, &surface, layout, 50, false, 0xff000000, 0xffffffff);
+    try drawFrame(std.testing.allocator, std.testing.io, &surface, layout, 50, false, 0xff000000, 0xffffffff, 0xffffffff);
     const pixels = surface.image_surface_argb.buf;
     const bg: z2d.pixel.ARGB = @bitCast(@as(u32, 0xff000000));
     try std.testing.expect(!std.meta.eql(bg, logicalPixel(pixels, 752, 560, 350, 255)));
@@ -34,12 +34,30 @@ test "Flip frame draws battery bolt and percentage at original anchor" {
     try std.testing.expect(glyph_min_x >= 352 and glyph_min_x <= 356);
 }
 
+test "percentage glyphs use the theme accent" {
+    const layout = Layout.init(752, 560, null, 2);
+    var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
+    defer surface.deinit(std.testing.allocator);
+    const accent: u32 = 0xff00ff00;
+    try drawFrame(std.testing.allocator, std.testing.io, &surface, layout, 50, false, 0xff000000, 0xffffffff, accent);
+    var coloured_pixels: usize = 0;
+    for (352..430) |x| for (290..340) |y| {
+        const pixel = logicalPixel(surface.image_surface_argb.buf, 752, 560, @intCast(x), @intCast(y));
+        if (pixel.g > 0) {
+            try std.testing.expectEqual(@as(u8, 0), pixel.r);
+            try std.testing.expectEqual(@as(u8, 0), pixel.b);
+            coloured_pixels += 1;
+        }
+    };
+    try std.testing.expect(coloured_pixels > 30);
+}
+
 test "Brick frame draws native 3x content inside viewport" {
     const layout = Layout.init(1024, 768, null, 3);
     var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 1024, 768);
     defer surface.deinit(std.testing.allocator);
     @memset(surface.image_surface_argb.buf, @bitCast(@as(u32, 0xff000000)));
-    try drawFrame(std.testing.allocator, std.testing.io, &surface, layout, 50, true, 0xff000000, 0xffffffff);
+    try drawFrame(std.testing.allocator, std.testing.io, &surface, layout, 50, true, 0xff000000, 0xffffffff, 0xffffffff);
     const pixels = surface.image_surface_argb.buf;
     const bg: z2d.pixel.ARGB = @bitCast(@as(u32, 0xff000000));
     try std.testing.expect(!std.meta.eql(bg, logicalPixel(pixels, 1024, 768, 475, 350)));

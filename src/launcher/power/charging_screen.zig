@@ -57,6 +57,7 @@ pub fn run(
     db_var_info: *fb_mod.FbVarScreenInfo,
     theme_bg: u32,
     theme_fg: u32,
+    theme_accent: u32,
     buf_size: u64,
     power_worker: *daemon.PowerWorker,
     layout: Layout,
@@ -74,7 +75,7 @@ pub fn run(
         if (try pollPoweroff(power_worker)) |result| return result;
         const now: i64 = @as(i64, @intCast(monotonicNs()));
 
-        charging_render.drawFrame(allocator, io, sfc, layout, ch_pct, idle_warning_active, theme_bg, theme_fg) catch return .normal;
+        charging_render.drawFrame(allocator, io, sfc, layout, ch_pct, idle_warning_active, theme_bg, theme_fg, theme_accent) catch return .normal;
 
         {
             const ch_raw = std.mem.sliceAsBytes(sfc.image_surface_argb.buf);

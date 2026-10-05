@@ -6,8 +6,8 @@ const atlas = @import("atlas");
 const Layout = @import("ui_layout");
 const charging_layout = @import("charging_layout.zig");
 
-/// Draws battery charge and optional shutdown warning using scaled layout and theme colours; propagates rendering errors.
-pub fn drawFrame(allocator: std.mem.Allocator, io: std.Io, sfc: *z2d.Surface, layout: Layout, pct: u8, warning_active: bool, theme_bg: u32, theme_fg: u32) !void {
+/// Draws battery charge with accent-coloured percentage and optional shutdown warning; uses scaled geometry and propagates rendering errors.
+pub fn drawFrame(allocator: std.mem.Allocator, io: std.Io, sfc: *z2d.Surface, layout: Layout, pct: u8, warning_active: bool, theme_bg: u32, theme_fg: u32, theme_accent: u32) !void {
     const geometry = charging_layout.geometry(layout);
     const scale: f64 = @floatFromInt(layout.scale);
     const ch_body_w = geometry.body_width;
@@ -86,7 +86,7 @@ pub fn drawFrame(allocator: std.mem.Allocator, io: std.Io, sfc: *z2d.Surface, la
     const pct_str = std.fmt.bufPrint(&pct_buf, "{d}%", .{pct}) catch "?%";
     const ch_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(sfc.image_surface_argb.buf));
     const ch_atl = atlas.getAtlas(.regular, geometry.font_size);
-    atlas.drawTextClipped(ch_atl, ch_pixels, layout.screen_width, pct_str, @floatCast(geometry.pct_x), @floatCast(pct_y), 0xFFFFFFFF, geometry.clip_left, geometry.clip_right);
+    atlas.drawTextClipped(ch_atl, ch_pixels, layout.screen_width, pct_str, @floatCast(geometry.pct_x), @floatCast(pct_y), theme_accent, geometry.clip_left, geometry.clip_right);
 
     if (warning_active) {
         const ch_warn_text: []const u8 = "POWERING OFF SOON";
