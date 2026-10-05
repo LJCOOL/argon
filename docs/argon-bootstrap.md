@@ -33,6 +33,17 @@ act pull_request -W .github/workflows/checks.yml
 act push -W .github/workflows/package.yml -e .github/act/tag-push.json
 ```
 
+With Podman on macOS, start its machine and point act at the forwarded socket:
+
+```sh
+podman machine start
+export DOCKER_HOST="unix://$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')"
+act pull_request -W .github/workflows/checks.yml --container-daemon-socket=-
+act push -W .github/workflows/package.yml -e .github/act/tag-push.json --container-daemon-socket=-
+```
+
+The socket mount is disabled because these jobs do not invoke Docker inside their runners. Add the machine name to `podman machine start` and `podman machine inspect` if using a nondefault machine.
+
 Change `ref` in `.github/act/tag-push.json` to test another version. Keep its `"act": true` field: it skips the publishing job locally. The job also rejects an `ACT` environment marker before any Release mutation. Local packaging needs no publishing token.
 
 `.actrc` maps Ubuntu 22.04 to `catthehacker/ubuntu:act-22.04` and enables the artifact server at `.act/artifacts/`. On Apple Silicon, add `--container-architecture linux/amd64` if the selected image or tool requires it. The package command writes all three files into `dist/` inside the runner. act uploads a wrapper bundle containing those files under `.act/artifacts/`; extract that wrapper once to retrieve them. There is no separate `.act/argon.zip` output. A native `zig build package` leaves the three files directly in the local `dist/` directory.
