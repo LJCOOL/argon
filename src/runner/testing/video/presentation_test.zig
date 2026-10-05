@@ -983,6 +983,7 @@ test "direct software presentation preserves padded framebuffer rows and accepts
         defer tmp.cleanup();
         var file = try tmp.dir.createFile(std.testing.io, "fb", .{ .read = true });
         defer file.close(std.testing.io);
+        try file.setLength(std.testing.io, line_length * device.config.screen_height);
         framebuffer.fb_fd = @intCast(file.handle);
         framebuffer.mmap_ptr = null;
         presentSoftwareBuffer(0);

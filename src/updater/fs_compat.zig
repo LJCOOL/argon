@@ -10,6 +10,7 @@ const ShimStat = extern struct {
 extern fn argon_fstatat(dir_fd: std.posix.fd_t, path: [*:0]const u8, follow_symlinks: c_int, result: *ShimStat) c_int;
 extern fn argon_fstat(file_fd: std.posix.fd_t, result: *ShimStat) c_int;
 extern fn argon_fsync(file_fd: std.posix.fd_t) c_int;
+extern fn argon_fsync_directory(dir_fd: std.posix.fd_t) c_int;
 
 /// Contains the file kind, byte size, and permission bits returned by the shim.
 pub const Stat = struct {
@@ -39,9 +40,9 @@ pub fn statFile(file: std.Io.File) !Stat {
     return convertStat(shim_stat);
 }
 
-/// Runs `fsync` on an open directory and returns its raw errno, or zero on success.
+/// Durably synchronizes directory entries and returns raw errno, accepting handles opened without iteration.
 pub fn syncDirectoryErrno(directory: std.Io.Dir) c_int {
-    return argon_fsync(directory.handle);
+    return argon_fsync_directory(directory.handle);
 }
 
 /// Maps a raw `fsync` errno to the updater's durable-write error policy.
