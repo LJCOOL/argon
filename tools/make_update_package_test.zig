@@ -323,3 +323,82 @@ test "package streams payloads larger than its buffers" {
     defer archive.deinit();
     try fixture.expectReadableByUpdateReader(archive);
 }
+
+fn readBundleFile(fixture: *PackageFixture, path: []const u8) ![]u8 {
+    return fixture.tmp.dir.readFileAlloc(std.testing.io, path, std.testing.allocator, .limited(1024 * 1024));
+}
+
+fn verifyBundle(fixture: *PackageFixture, version: []const u8) !void {
+    const json = try readBundleFile(fixture, "argon-release.json");
+    defer std.testing.allocator.free(json);
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, json, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings(version, parsed.value.object.get("version").?.string);
+    const names = [_][]const u8{ "argon.zip", "argon-seed.zip" };
+    const fields = [_][]const u8{ "application", "seed" };
+    for (names, fields) |name, field| {
+        const bytes = try readBundleFile(fixture, name);
+        defer std.testing.allocator.free(bytes);
+        var hash: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(bytes, &hash, .{});
+        try std.testing.expectEqualStrings(&std.fmt.bytesToHex(hash, .lower), parsed.value.object.get(field).?.object.get("sha256").?.string);
+        try std.testing.expectEqualStrings(name, parsed.value.object.get(field).?.object.get("asset").?.string);
+    }
+    var application = try NativeArchive.open(std.testing.allocator, std.testing.io, try fixture.tmp.dir.openFile(std.testing.io, names[0], .{}));
+    defer application.deinit();
+    var seed = try NativeArchive.open(std.testing.allocator, std.testing.io, try fixture.tmp.dir.openFile(std.testing.io, names[1], .{}));
+    defer seed.deinit();
+    for (seed.entries) |entry| {
+        const path = try std.fmt.allocPrint(std.testing.allocator, "payload/{s}", .{entry.name});
+        defer std.testing.allocator.free(path);
+        const matching = application.find(path) orelse return error.TestUnexpectedResult;
+        var a: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer a.deinit();
+        var b: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer b.deinit();
+        try application.copyEntry(std.testing.io, matching, &a.writer);
+        try seed.copyEntry(std.testing.io, entry, &b.writer);
+        try std.testing.expectEqualSlices(u8, a.written(), b.written());
+    }
+    var toml: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer toml.deinit();
+    try application.copyEntry(std.testing.io, application.find("manifest.toml").?, &toml.writer);
+    var release = try manifest.parseManifest(std.testing.allocator, toml.written());
+    defer release.deinit(std.testing.allocator);
+    try std.testing.expectEqual(try manifest.Version.parse(version), release.version);
+}
+
+test "release bundle contains matching version and helpers" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.3");
+    try verifyBundle(&fixture, "1.2.3");
+}
+
+test "failed bundle keeps manifest from describing mixed outputs" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.3");
+    try fixture.tmp.dir.deleteFile(std.testing.io, ".tmp_update/updater");
+    try std.testing.expectError(error.MissingProfile, subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.4"));
+    try verifyBundle(&fixture, "1.2.3");
+    try fixture.write(".tmp_update/updater", "bootstrap", 0o755);
+    try fixture.tmp.dir.deleteFile(std.testing.io, "argon-seed.zip");
+    try fixture.tmp.dir.createDir(std.testing.io, "argon-seed.zip", .default_dir);
+    if (subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.4")) |_| {
+        return error.TestUnexpectedResult;
+    } else |_| {}
+    try std.testing.expectError(error.FileNotFound, fixture.tmp.dir.statFile(std.testing.io, "argon-release.json", .{}));
+    inline for (.{ "argon.zip.tmp", "argon-seed.zip.tmp", "argon-release.json.tmp" }) |path| {
+        try std.testing.expectError(error.FileNotFound, fixture.tmp.dir.statFile(std.testing.io, path, .{}));
+    }
+}
+
+test "bundle regeneration replaces all companions" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.3");
+    try fixture.write(".tmp_update/updater", "new bootstrap", 0o755);
+    try subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.4");
+    try verifyBundle(&fixture, "1.2.4");
+}

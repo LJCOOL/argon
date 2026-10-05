@@ -246,10 +246,10 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     dist_step.dependOn(&run_image.step);
 
     const run_package = b.addRunArtifact(package_exe);
-    run_package.addArgs(&.{ "dist", "dist/argon.zip", version });
+    run_package.addArgs(&.{ "--release-bundle", "dist", version });
     run_package.addFileArg(updater_exe.getEmittedBin());
     run_package.step.dependOn(dist_step);
-    const package_step = b.step("package", "Assemble deterministic Argon update archive");
+    const package_step = b.step("package", "Assemble deterministic installer release bundle");
     package_step.dependOn(&run_package.step);
 
     const updater_integration_tests = b.addTest(.{

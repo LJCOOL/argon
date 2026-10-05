@@ -3,6 +3,7 @@
 const std = @import("std");
 const manifest = @import("manifest");
 const zip_writer = @import("zip_writer");
+const release_bundle = @import("release_bundle.zig");
 
 const PackageVersion = manifest.Version;
 
@@ -47,6 +48,38 @@ pub fn makePackage(
         });
     }
     try writer.finish();
+}
+
+/// Generates both archives and publishes their metadata last, invalidating stale metadata before replacing final archives.
+pub fn makeReleaseBundle(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, version_text: []const u8) !void {
+    _ = PackageVersion.parse(version_text) catch return error.InvalidVersion;
+    const names = .{ "argon.zip", "argon-seed.zip", "argon-release.json" };
+    defer inline for (names) |name| {
+        dist.deleteFile(io, name ++ ".tmp") catch {};
+    };
+    {
+        const file = try dist.createFile(io, "argon.zip.tmp", .{});
+        defer file.close(io);
+        try makePackage(allocator, io, dist, file, version_text);
+    }
+    {
+        const file = try dist.createFile(io, "argon-seed.zip.tmp", .{});
+        defer file.close(io);
+        try release_bundle.makeSeed(allocator, io, dist, file);
+    }
+    {
+        const file = try dist.createFile(io, "argon-release.json.tmp", .{});
+        defer file.close(io);
+        var buffer: [4096]u8 = undefined;
+        var output = file.writer(io, &buffer);
+        try release_bundle.writeReleaseManifest(allocator, io, dist, "argon.zip.tmp", "argon-seed.zip.tmp", version_text, &output.interface);
+        try output.interface.flush();
+    }
+    dist.deleteFile(io, "argon-release.json") catch |err| switch (err) {
+        error.FileNotFound => {},
+        else => return err,
+    };
+    inline for (names) |name| try dist.rename(name ++ ".tmp", dist, name, io);
 }
 
 fn buildImage(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, version_text: []const u8) !void {
@@ -163,6 +196,13 @@ pub fn main(init: std.process.Init) !void {
         try copyHelper(io, source, args[4], ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
         try copyHelper(io, source, args[4], "profiles/armv7-neon-gnueabihf-glibc217/argon-update");
         return buildImage(allocator, io, source, args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "--release-bundle")) {
+        const source = try std.Io.Dir.cwd().openDir(io, args[2], .{ .iterate = true });
+        defer source.close(io);
+        try copyHelper(io, source, args[4], ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
+        try copyHelper(io, source, args[4], "profiles/armv7-neon-gnueabihf-glibc217/argon-update");
+        return makeReleaseBundle(allocator, io, source, args[3]);
     }
     const dist = try std.Io.Dir.cwd().openDir(io, args[1], .{ .iterate = true });
     defer dist.close(io);
