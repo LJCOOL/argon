@@ -1,9 +1,8 @@
-//! Exercises charging render behavior and regression cases.
+//! Exercises charging-screen hierarchy, theme colours, and state changes.
 
 const subject = @import("charging_render.zig");
 const Layout = subject.TestAccess.Layout;
 const atlas = subject.TestAccess.atlas;
-const drawFrame = subject.drawFrame;
 const std = @import("std");
 const z2d = subject.TestAccess.z2d;
 
@@ -12,65 +11,82 @@ fn logicalPixel(pixels: []const z2d.pixel.ARGB, width: u32, height: u32, x: u32,
     return pixels[@as(usize, @intCast(pos.y)) * width + @as(usize, @intCast(pos.x))];
 }
 
-test "Flip frame draws battery bolt and percentage at original anchor" {
+test "charging status centres accent percentage and includes a bottom power hint" {
+    for ([_]Layout{ Layout.init(752, 560, null, 2), Layout.init(1024, 768, null, 3), Layout.init(320, 240, null, 1) }) |layout| {
+        for ([_]u8{ 0, 50, 100 }) |pct| {
+            var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, @intCast(layout.screen_width), @intCast(layout.screen_height));
+            defer surface.deinit(std.testing.allocator);
+            try subject.drawFrame(std.testing.allocator, std.testing.io, &surface, layout, pct, false, 0xff000000, 0xffff0000, 0xff00ff00);
+            const cx = layout.origin_x + layout.px(layout.viewport_width) / 2;
+            const cy = layout.origin_y + layout.px(layout.viewport_height) / 2;
+            var accent_count: usize = 0;
+            var min_x = layout.screen_width;
+            var max_x: u32 = 0;
+            var hint_count: usize = 0;
+            for (0..layout.screen_height) |y| for (0..layout.screen_width) |x| {
+                const pixel = logicalPixel(surface.image_surface_argb.buf, layout.screen_width, layout.screen_height, @intCast(x), @intCast(y));
+                if (y >= cy - layout.px(40) and y < cy + layout.px(4) and pixel.g > 0) {
+                    try std.testing.expectEqual(@as(u8, 0), pixel.r);
+                    try std.testing.expectEqual(@as(u8, 0), pixel.b);
+                    accent_count += 1;
+                    min_x = @min(min_x, @as(u32, @intCast(x)));
+                    max_x = @max(max_x, @as(u32, @intCast(x)));
+                }
+                if (y > layout.screen_height - layout.px(45) and pixel.r > 0) hint_count += 1;
+            };
+            try std.testing.expect(accent_count > 30);
+            try std.testing.expect(@abs(@as(i64, min_x) + max_x - 2 * @as(i64, cx)) <= layout.px(4));
+            try std.testing.expect(hint_count > 30);
+        }
+    }
+}
+
+test "shutdown warning adds foreground text without moving status or hint" {
+    const layout = Layout.init(752, 560, null, 2);
+    var normal = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
+    defer normal.deinit(std.testing.allocator);
+    var warning = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
+    defer warning.deinit(std.testing.allocator);
+    try subject.drawFrame(std.testing.allocator, std.testing.io, &normal, layout, 50, false, 0xff000000, 0xffff0000, 0xff00ff00);
+    try subject.drawFrame(std.testing.allocator, std.testing.io, &warning, layout, 50, true, 0xff000000, 0xffff0000, 0xff00ff00);
+    var changed: usize = 0;
+    for (0..560) |y| for (0..752) |x| {
+        const before = logicalPixel(normal.image_surface_argb.buf, 752, 560, @intCast(x), @intCast(y));
+        const after = logicalPixel(warning.image_surface_argb.buf, 752, 560, @intCast(x), @intCast(y));
+        if (!std.meta.eql(before, after)) {
+            try std.testing.expect(y >= 340 and y < 415);
+            try std.testing.expectEqual(@as(u8, 0), after.g);
+            try std.testing.expectEqual(@as(u8, 0), after.b);
+            changed += 1;
+        }
+    };
+    try std.testing.expect(changed > 30);
+}
+
+test "full charge replaces the charging label" {
+    const layout = Layout.init(752, 560, null, 2);
+    var charging = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
+    defer charging.deinit(std.testing.allocator);
+    var full = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
+    defer full.deinit(std.testing.allocator);
+    try subject.drawFrame(std.testing.allocator, std.testing.io, &charging, layout, 99, false, 0xff000000, 0xffff0000, 0xff00ff00);
+    try subject.drawFrame(std.testing.allocator, std.testing.io, &full, layout, 100, false, 0xff000000, 0xffff0000, 0xff00ff00);
+    var changed: usize = 0;
+    for (300..345) |y| for (150..600) |x| {
+        if (!std.meta.eql(logicalPixel(charging.image_surface_argb.buf, 752, 560, @intCast(x), @intCast(y)), logicalPixel(full.image_surface_argb.buf, 752, 560, @intCast(x), @intCast(y)))) changed += 1;
+    };
+    try std.testing.expect(changed > 30);
+}
+
+test "battery fill follows empty partial and full charge" {
     const layout = Layout.init(752, 560, null, 2);
     var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
     defer surface.deinit(std.testing.allocator);
-    @memset(surface.image_surface_argb.buf, @bitCast(@as(u32, 0xff000000)));
-    try drawFrame(std.testing.allocator, std.testing.io, &surface, layout, 50, false, 0xff000000, 0xffffffff, 0xffffffff);
-    const pixels = surface.image_surface_argb.buf;
-    const bg: z2d.pixel.ARGB = @bitCast(@as(u32, 0xff000000));
-    try std.testing.expect(!std.meta.eql(bg, logicalPixel(pixels, 752, 560, 350, 255)));
-    try std.testing.expect(!std.meta.eql(bg, logicalPixel(pixels, 752, 560, 312, 256)));
-    var glyph_count: usize = 0;
-    var glyph_min_x: usize = 752;
-    for (352..430) |x| for (290..340) |y| {
-        if (!std.meta.eql(bg, logicalPixel(pixels, 752, 560, @intCast(x), @intCast(y)))) {
-            glyph_count += 1;
-            glyph_min_x = @min(glyph_min_x, x);
-        }
-    };
-    try std.testing.expect(glyph_count > 30);
-    try std.testing.expect(glyph_min_x >= 352 and glyph_min_x <= 356);
-}
-
-test "percentage glyphs use the theme accent" {
-    const layout = Layout.init(752, 560, null, 2);
-    var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
-    defer surface.deinit(std.testing.allocator);
-    const accent: u32 = 0xff00ff00;
-    try drawFrame(std.testing.allocator, std.testing.io, &surface, layout, 50, false, 0xff000000, 0xffffffff, accent);
-    var coloured_pixels: usize = 0;
-    for (352..430) |x| for (290..340) |y| {
-        const pixel = logicalPixel(surface.image_surface_argb.buf, 752, 560, @intCast(x), @intCast(y));
-        if (pixel.g > 0) {
-            try std.testing.expectEqual(@as(u8, 0), pixel.r);
-            try std.testing.expectEqual(@as(u8, 0), pixel.b);
-            coloured_pixels += 1;
-        }
-    };
-    try std.testing.expect(coloured_pixels > 30);
-}
-
-test "Brick frame draws native 3x content inside viewport" {
-    const layout = Layout.init(1024, 768, null, 3);
-    var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 1024, 768);
-    defer surface.deinit(std.testing.allocator);
-    @memset(surface.image_surface_argb.buf, @bitCast(@as(u32, 0xff000000)));
-    try drawFrame(std.testing.allocator, std.testing.io, &surface, layout, 50, true, 0xff000000, 0xffffffff, 0xffffffff);
-    const pixels = surface.image_surface_argb.buf;
-    const bg: z2d.pixel.ARGB = @bitCast(@as(u32, 0xff000000));
-    try std.testing.expect(!std.meta.eql(bg, logicalPixel(pixels, 1024, 768, 475, 350)));
-    try std.testing.expect(!std.meta.eql(bg, logicalPixel(pixels, 1024, 768, 416, 348)));
-    var glyph_count: usize = 0;
-    var glyph_min_x: usize = 1024;
-    for (475..590) |x| for (410..475) |y| {
-        if (!std.meta.eql(bg, logicalPixel(pixels, 1024, 768, @intCast(x), @intCast(y)))) {
-            glyph_count += 1;
-            glyph_min_x = @min(glyph_min_x, x);
-        }
-    };
-    try std.testing.expect(glyph_count > 50);
-    try std.testing.expect(glyph_min_x >= 475 and glyph_min_x <= 482);
-    try std.testing.expect(std.meta.eql(bg, logicalPixel(pixels, 1024, 768, 1023, 767)));
+    for ([_]u8{ 0, 50, 100 }) |pct| {
+        try subject.drawFrame(std.testing.allocator, std.testing.io, &surface, layout, pct, false, 0xff000000, 0xffff0000, 0xff00ff00);
+        const left = logicalPixel(surface.image_surface_argb.buf, 752, 560, 355, 176);
+        const right = logicalPixel(surface.image_surface_argb.buf, 752, 560, 410, 176);
+        try std.testing.expectEqual(@as(u8, if (pct > 0) 255 else 0), left.r);
+        try std.testing.expectEqual(@as(u8, if (pct == 100) 255 else 0), right.r);
+    }
 }

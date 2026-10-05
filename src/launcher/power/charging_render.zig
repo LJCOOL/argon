@@ -3,6 +3,7 @@
 const std = @import("std");
 const z2d = @import("z2d");
 const atlas = @import("atlas");
+const widgets = @import("widgets");
 const Layout = @import("ui_layout");
 const charging_layout = @import("charging_layout.zig");
 
@@ -10,99 +11,36 @@ const charging_layout = @import("charging_layout.zig");
 pub fn drawFrame(allocator: std.mem.Allocator, io: std.Io, sfc: *z2d.Surface, layout: Layout, pct: u8, warning_active: bool, theme_bg: u32, theme_fg: u32, theme_accent: u32) !void {
     const geometry = charging_layout.geometry(layout);
     const scale: f64 = @floatFromInt(layout.scale);
-    const ch_body_w = geometry.body_width;
-    const ch_body_h = geometry.body_height;
-    const ch_body_r = geometry.body_radius;
-    const ch_cx = geometry.center_x;
-    const ch_body_left = geometry.body_left;
-    const ch_body_right = ch_body_left + ch_body_w;
-    const ch_icon_top = geometry.body_top;
-    const ch_body_bottom = ch_icon_top + ch_body_h;
-    const pct_y = geometry.pct_y;
-    const ch_bolt_cx = geometry.bolt_x;
-    const ch_bolt_top = geometry.bolt_top;
-    const ch_bolt_bot = ch_icon_top + 21.0 * scale;
-    const ch_bolt_mid = ch_icon_top + 12.0 * scale;
+    var ctx = z2d.Context.init(io, allocator, sfc);
+    defer ctx.deinit();
+    ctx.translate(@floatFromInt(layout.screen_width), @floatFromInt(layout.screen_height));
+    ctx.rotate(std.math.pi);
+    @memset(sfc.image_surface_argb.buf, @bitCast(theme_bg));
 
-    var ch_ctx = z2d.Context.init(io, allocator, sfc);
-    defer ch_ctx.deinit();
-    ch_ctx.translate(
-        @as(f64, @floatFromInt(layout.screen_width)),
-        @as(f64, @floatFromInt(layout.screen_height)),
-    );
-    ch_ctx.rotate(std.math.pi);
+    const saved_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(saved_target);
+    atlas.setPixelTarget(.software);
+    const transform = ctx.getTransformation();
+    ctx.scale(scale, scale);
+    try widgets.drawBattery(&ctx, geometry.body_left / scale, geometry.body_top / scale, geometry.body_width / scale, geometry.body_height / scale, geometry.body_radius / scale, @as(f64, @floatFromInt(@min(pct, 100))) / 100.0, theme_fg);
+    ctx.setTransformation(transform);
 
-    const ch_bg_argb: z2d.pixel.ARGB = .{
-        .b = @truncate(theme_bg),
-        .g = @truncate(theme_bg >> 8),
-        .r = @truncate(theme_bg >> 16),
-        .a = @truncate(theme_bg >> 24),
-    };
-    @memset(sfc.image_surface_argb.buf, @bitCast(ch_bg_argb));
-
-    const ch_fg_argb: z2d.pixel.ARGB = .{
-        .b = @truncate(theme_fg),
-        .g = @truncate(theme_fg >> 8),
-        .r = @truncate(theme_fg >> 16),
-        .a = @truncate(theme_fg >> 24),
-    };
-    ch_ctx.resetPath();
-    ch_ctx.setLineWidth(1.0 * scale);
-    ch_ctx.setSourceToPixel(.{ .argb = ch_fg_argb });
-    try ch_ctx.moveTo(ch_body_left + ch_body_r, ch_icon_top);
-    try ch_ctx.lineTo(ch_body_right - ch_body_r, ch_icon_top);
-    try ch_ctx.arc(ch_body_right - ch_body_r, ch_icon_top + ch_body_r, ch_body_r, 3.0 * std.math.pi / 2.0, 0.0);
-    try ch_ctx.lineTo(ch_body_right, ch_body_bottom - ch_body_r);
-    try ch_ctx.arc(ch_body_right - ch_body_r, ch_body_bottom - ch_body_r, ch_body_r, 0.0, std.math.pi / 2.0);
-    try ch_ctx.lineTo(ch_body_left + ch_body_r, ch_body_bottom);
-    try ch_ctx.arc(ch_body_left + ch_body_r, ch_body_bottom - ch_body_r, ch_body_r, std.math.pi / 2.0, std.math.pi);
-    try ch_ctx.lineTo(ch_body_left, ch_icon_top + ch_body_r);
-    try ch_ctx.arc(ch_body_left + ch_body_r, ch_icon_top + ch_body_r, ch_body_r, std.math.pi, 3.0 * std.math.pi / 2.0);
-    try ch_ctx.closePath();
-    try ch_ctx.stroke();
-
-    if (pct > 0) {
-        const ch_fill_w: f64 = (@as(f64, @floatFromInt(pct)) / 100.0) * ch_body_w;
-        ch_ctx.resetPath();
-        ch_ctx.setSourceToPixel(.{ .argb = ch_fg_argb });
-        try ch_ctx.moveTo(ch_body_left, ch_icon_top);
-        try ch_ctx.lineTo(ch_body_left + ch_fill_w, ch_icon_top);
-        try ch_ctx.lineTo(ch_body_left + ch_fill_w, ch_body_bottom);
-        try ch_ctx.lineTo(ch_body_left, ch_body_bottom);
-        try ch_ctx.closePath();
-        try ch_ctx.fill();
-    }
-
-    ch_ctx.resetPath();
-    ch_ctx.setSourceToPixel(.{ .argb = ch_fg_argb });
-    try ch_ctx.moveTo(ch_bolt_cx + 7.0 * scale, ch_bolt_top);
-    try ch_ctx.lineTo(ch_bolt_cx - 6.0 * scale, ch_bolt_mid);
-    try ch_ctx.lineTo(ch_bolt_cx + 6.0 * scale, ch_bolt_mid);
-    try ch_ctx.lineTo(ch_bolt_cx - 7.0 * scale, ch_bolt_bot);
-    try ch_ctx.closePath();
-    try ch_ctx.fill();
-
+    const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(sfc.image_surface_argb.buf));
+    const percentage_atlas = atlas.getAtlas(.bold, geometry.font_size);
+    const supporting_atlas = atlas.getAtlas(.regular, geometry.supporting_font_size);
     var pct_buf: [8]u8 = undefined;
-    const pct_str = std.fmt.bufPrint(&pct_buf, "{d}%", .{pct}) catch "?%";
-    const ch_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(sfc.image_surface_argb.buf));
-    const ch_atl = atlas.getAtlas(.regular, geometry.font_size);
-    atlas.drawTextClipped(ch_atl, ch_pixels, layout.screen_width, pct_str, @floatCast(geometry.pct_x), @floatCast(pct_y), theme_accent, geometry.clip_left, geometry.clip_right);
+    const percentage = std.fmt.bufPrint(&pct_buf, "{d}%", .{@min(pct, 100)}) catch unreachable;
+    drawCentred(percentage_atlas, pixels, layout.screen_width, percentage, geometry.pct_y, theme_accent, geometry);
+    drawCentred(supporting_atlas, pixels, layout.screen_width, if (pct >= 100) "Fully charged" else "Charging", geometry.label_y, theme_fg, geometry);
+    if (warning_active) drawCentred(supporting_atlas, pixels, layout.screen_width, "Powering off soon", geometry.warning_y, theme_fg, geometry);
 
-    if (warning_active) {
-        const ch_warn_text: []const u8 = "POWERING OFF SOON";
-        const ch_warn_w = atlas.measureText(ch_atl, ch_warn_text);
-        atlas.drawTextClipped(
-            ch_atl,
-            ch_pixels,
-            layout.screen_width,
-            ch_warn_text,
-            @floatCast(ch_cx - ch_warn_w / 2.0),
-            @floatCast(geometry.center_y + 6.0 * scale),
-            0xFFFFFFFF,
-            geometry.clip_left,
-            geometry.clip_right,
-        );
-    }
+    const hint_width = atlas.measureText(supporting_atlas, "POWER") + atlas.measureText(supporting_atlas, "Continue") + @as(f32, @floatCast(10 * scale));
+    try widgets.drawLauncherHintScaled(&ctx, pixels, layout.screen_width, geometry.center_x - hint_width / 2, geometry.hint_y, "POWER", null, "Continue", .rounded_rect, 14, 7, theme_fg, theme_bg, theme_fg, layout.scale);
+}
+
+fn drawCentred(font: *const atlas.Atlas, pixels: []u32, width: u32, text: []const u8, y: f64, colour: u32, geometry: charging_layout.Geometry) void {
+    const x = geometry.center_x - atlas.measureText(font, text) / 2;
+    atlas.drawTextClipped(font, pixels, width, text, @floatCast(x), @floatCast(y), colour, geometry.clip_left, geometry.clip_right);
 }
 
 const ModuleTestOwner = @This();

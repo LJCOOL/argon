@@ -850,6 +850,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "ui", .module = ui_mod },
             .{ .name = "atlas", .module = atlas_mod },
+            .{ .name = "widgets", .module = widgets_mod },
             .{ .name = "input", .module = input_mod },
             .{ .name = "tmpfs", .module = tmpfs_mod },
             .{ .name = "daemon", .module = daemon_mod },

@@ -1483,6 +1483,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "ui_layout", .module = host_chrome_layout_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
+            .{ .name = "widgets", .module = host_widgets_mod },
         },
     });
     const brick_sim_tests = b.addTest(.{
@@ -1875,6 +1876,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "ui_layout", .module = host_chrome_layout_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "atlas", .module = host_atlas_mod },
+                .{ .name = "widgets", .module = host_widgets_mod },
             },
         }),
     });
@@ -1916,6 +1918,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const charging_screen_module = test_module.create(b, frame_loop_tests.root_module, b.path("src/launcher/power/charging_screen_test.zig"));
     charging_screen_module.addImport("ui_layout", host_chrome_layout_mod);
+    charging_screen_module.addImport("widgets", host_widgets_mod);
     const charging_screen_suite = b.addTest(.{ .root_module = charging_screen_module });
     const run_charging_screen_suite = b.addRunArtifact(charging_screen_suite);
     test_step.dependOn(&run_charging_screen_suite.step);

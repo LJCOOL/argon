@@ -26,12 +26,12 @@ test "simulated Brick charging screen renders a native full frame" {
     const pixels = surface.image_surface_argb.buf;
     try std.testing.expectEqual(@as(usize, 786_432), pixels.len);
     const bg: z2d.pixel.ARGB = @bitCast(@as(u32, 0xff000000));
-    try std.testing.expect(!std.meta.eql(bg, pixels[350 * device.config.screen_width + 475])); // battery
+    try std.testing.expect(!std.meta.eql(bg, pixels[(device.config.screen_height - 1 - 200) * device.config.screen_width + (device.config.screen_width - 1 - 510)])); // battery
     var text_pixels: usize = 0;
-    for (410..475) |y| for (475..590) |x| {
+    for (380..465) |y| for (435..595) |x| {
         if (!std.meta.eql(bg, pixels[y * device.config.screen_width + x])) text_pixels += 1;
     };
-    try std.testing.expect(text_pixels > 50); // 50% glyphs at 3x
+    try std.testing.expect(text_pixels > 50); // charging text at 3x
     try std.testing.expect(std.meta.eql(bg, pixels[0]));
     try std.testing.expect(std.meta.eql(bg, pixels[pixels.len - 1]));
 }
