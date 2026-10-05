@@ -19,6 +19,29 @@ for tag in 1.2.3 v1.2 v1.2.3extra v1.2.3B v1.2.3B-1 v1.2.3b1 v1.2.3.4 v429496729
         exit 1
     fi
 done
+mkdir -p "$fixture/tools"
+cat > "$fixture/tools/zig" <<'STUB'
+#!/bin/sh
+printf '0.16.0\n'
+STUB
+for tool in mksquashfs unsquashfs; do
+    cat > "$fixture/tools/$tool" <<'STUB'
+#!/bin/sh
+tool=${0##*/}
+printf '%s version %s (2026/03/01)\n' "$tool" "${SQUASHFS_VERSION:-4.7.5}"
+if [ "$tool" = unsquashfs ]; then exit "${UNSQUASHFS_STATUS:-1}"; fi
+STUB
+done
+chmod +x "$fixture/tools/"*
+sh "$ci_dir/verify-tools.sh" "$fixture/tools"
+if SQUASHFS_VERSION=4.7.4 sh "$ci_dir/verify-tools.sh" "$fixture/tools" >/dev/null 2>&1; then
+    echo 'accepted wrong SquashFS version' >&2
+    exit 1
+fi
+if UNSQUASHFS_STATUS=2 sh "$ci_dir/verify-tools.sh" "$fixture/tools" >/dev/null 2>&1; then
+    echo 'accepted unexpected tool failure' >&2
+    exit 1
+fi
 mkdir -p "$fixture/bin" "$fixture/bootstrap"
 cat > "$fixture/bin/zig" <<'STUB'
 #!/bin/sh

@@ -50,6 +50,7 @@ pub const Writer = struct {
     output_buffer: []u8,
     central: std.ArrayList(CentralEntry) = .empty,
     finished: bool = false,
+    /// Restricts entry names to the three card-relative bootstrap seed paths.
     seed: bool = false,
 
     /// Initializes a writer over an already-created output file.

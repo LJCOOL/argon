@@ -38,13 +38,6 @@ mkdir -p "$ci_tools/squashfs"
 tar -xzf "$ci_tools/squashfs.tar.gz" -C "$ci_tools/squashfs" --strip-components=1
 make -C "$ci_tools/squashfs/squashfs-tools" -j2
 install -m 0755 "$ci_tools/squashfs/squashfs-tools/mksquashfs" "$ci_tools/squashfs/squashfs-tools/unsquashfs" "$ci_tools/bin/"
-[ "$("$ci_tools/bin/zig" version)" = 0.16.0 ]
-for tool in mksquashfs unsquashfs; do
-    "$ci_tools/bin/$tool" -version > "$ci_tools/$tool-version.txt" 2>&1
-    head -n 1 "$ci_tools/$tool-version.txt"
-    case "$(head -n 1 "$ci_tools/$tool-version.txt")" in
-        "$tool version 4.7.5 "*) ;;
-        *) echo "unexpected $tool version" >&2; exit 1 ;;
-    esac
-done
+ci_scripts=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+sh "$ci_scripts/verify-tools.sh" "$ci_tools/bin"
 printf '%s\n' "$ci_tools/bin" >> "$GITHUB_PATH"
