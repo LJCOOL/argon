@@ -43,6 +43,10 @@ pub fn createTools(b: *std.Build, config: modules.Config) Tools {
     const run_package_tests = b.addRunArtifact(package_tests);
     const package_tests_step = b.step("package-tests", "Run release package tests");
     package_tests_step.dependOn(&run_package_tests.step);
+    const release_tests = b.addTest(.{
+        .root_module = test_module.create(b, package_module, b.path("tools/release_bundle_test.zig")),
+    });
+    package_tests_step.dependOn(&b.addRunArtifact(release_tests).step);
 
     const package_exe = b.addExecutable(.{ .name = "make_update_package", .root_module = package_module });
     const install_package_exe = b.addInstallArtifact(package_exe, .{});

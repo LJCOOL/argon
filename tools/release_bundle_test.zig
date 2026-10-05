@@ -1,0 +1,126 @@
+//! Verifies installer seed contents, safety, determinism, and release hashes.
+
+const std = @import("std");
+const subject = @import("release_bundle.zig");
+const manifest = @import("manifest");
+const Archive = std.meta.Child(@typeInfo(@TypeOf(manifest.validateArchive)).@"fn".params[2].type.?);
+const io = std.testing.io;
+const allocator = std.testing.allocator;
+const paths = [_][]const u8{
+    ".tmp_update/argon-miyoo-loop.ko",
+    ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
+    ".tmp_update/updater",
+};
+const contents = [_][]const u8{ "module", "native helper", "shell helper" };
+
+fn write(dir: std.Io.Dir, path: []const u8, bytes: []const u8) !void {
+    if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| try dir.createDirPath(io, path[0..i]);
+    const file = try dir.createFile(io, path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, bytes);
+}
+
+fn fixture() !std.testing.TmpDir {
+    var tmp = std.testing.tmpDir(.{});
+    errdefer tmp.cleanup();
+    for (paths, contents) |path, bytes| try write(tmp.dir, path, bytes);
+    return tmp;
+}
+
+fn seed(dir: std.Io.Dir, name: []const u8) !Archive {
+    const output = try dir.createFile(io, name, .{});
+    defer output.close(io);
+    try subject.makeSeed(allocator, io, dir, output);
+    return Archive.open(allocator, io, try dir.openFile(io, name, .{}));
+}
+
+fn read(dir: std.Io.Dir, path: []const u8) ![]u8 {
+    const file = try dir.openFile(io, path, .{});
+    defer file.close(io);
+    const bytes = try allocator.alloc(u8, @intCast((try file.stat(io)).size));
+    errdefer allocator.free(bytes);
+    try std.testing.expectEqual(bytes.len, try file.readPositionalAll(io, bytes, 0));
+    return bytes;
+}
+
+test "seed contains matching bootstrap files" {
+    var tmp = try fixture();
+    defer tmp.cleanup();
+    var archive = try seed(tmp.dir, "seed.zip");
+    defer archive.deinit();
+    try std.testing.expectEqual(3, archive.entries.len);
+    for (archive.entries, paths, contents, 0..) |entry, path, bytes, i| {
+        try std.testing.expectEqualStrings(path, entry.name);
+        try std.testing.expectEqual(@as(u32, if (i == 0) 0o644 else 0o755), entry.mode);
+        try std.testing.expectEqual(.stored, entry.compression);
+        var output: std.Io.Writer.Allocating = .init(allocator);
+        defer output.deinit();
+        try archive.copyEntry(io, entry, &output.writer);
+        try std.testing.expectEqualStrings(bytes, output.written());
+    }
+}
+
+test "seed metadata is deterministic" {
+    var tmp = try fixture();
+    defer tmp.cleanup();
+    var first = try seed(tmp.dir, "first.zip");
+    first.deinit();
+    for (paths) |path| {
+        const file = try tmp.dir.openFile(io, path, .{});
+        defer file.close(io);
+        try file.setTimestampsNow(io);
+    }
+    var second = try seed(tmp.dir, "second.zip");
+    second.deinit();
+    const a = try read(tmp.dir, "first.zip");
+    defer allocator.free(a);
+    const b = try read(tmp.dir, "second.zip");
+    defer allocator.free(b);
+    try std.testing.expectEqualSlices(u8, a, b);
+}
+
+test "seed rejects missing and symlink inputs" {
+    var tmp = try fixture();
+    defer tmp.cleanup();
+    try tmp.dir.deleteFile(io, paths[2]);
+    try std.testing.expectError(error.FileNotFound, seed(tmp.dir, "missing.zip"));
+    try tmp.dir.symLink(io, "argon-miyoo-loop.ko", paths[2], .{});
+    try std.testing.expectError(error.InvalidSeedInput, seed(tmp.dir, "symlink.zip"));
+    try tmp.dir.deleteFile(io, paths[2]);
+    try tmp.dir.createDir(io, paths[2], .default_dir);
+    try std.testing.expectError(error.InvalidSeedInput, seed(tmp.dir, "directory.zip"));
+}
+
+test "seed enforces decoded size limits" {
+    var tmp = try fixture();
+    defer tmp.cleanup();
+    const file = try tmp.dir.createFile(io, paths[0], .{});
+    defer file.close(io);
+    try file.setLength(io, 64 * 1024 * 1024 + 1);
+    try std.testing.expectError(error.SeedTooLarge, seed(tmp.dir, "large.zip"));
+}
+
+test "release JSON hashes complete archives" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try write(tmp.dir, "application.tmp", "abc");
+    try write(tmp.dir, "seed.tmp", "");
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
+    try subject.writeReleaseManifest(allocator, io, tmp.dir, "application.tmp", "seed.tmp", "1.2.3B1", &output.writer);
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, output.written(), .{});
+    defer parsed.deinit();
+    const root = parsed.value.object;
+    try std.testing.expectEqual(2, root.get("schema").?.integer);
+    try std.testing.expectEqualStrings("1.2.3B1", root.get("version").?.string);
+    const app = root.get("application").?.object;
+    try std.testing.expectEqualStrings("argon.zip", app.get("asset").?.string);
+    try std.testing.expectEqualStrings("argon.zip", app.get("destination").?.string);
+    try std.testing.expectEqualStrings("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", app.get("sha256").?.string);
+    const boot = root.get("seed").?.object;
+    try std.testing.expectEqualStrings("argon-seed.zip", boot.get("asset").?.string);
+    try std.testing.expectEqualStrings("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", boot.get("sha256").?.string);
+    try std.testing.expectEqual(1, boot.get("writeRoots").?.array.items.len);
+    try std.testing.expectEqualStrings(".tmp_update", boot.get("writeRoots").?.array.items[0].string);
+    try std.testing.expectError(error.InvalidVersion, subject.writeReleaseManifest(allocator, io, tmp.dir, "application.tmp", "seed.tmp", "invalid", &output.writer));
+}

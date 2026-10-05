@@ -50,6 +50,7 @@ pub const Writer = struct {
     output_buffer: []u8,
     central: std.ArrayList(CentralEntry) = .empty,
     finished: bool = false,
+    seed: bool = false,
 
     /// Initializes a writer over an already-created output file.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, file: std.Io.File) !Writer {
@@ -61,6 +62,13 @@ pub const Writer = struct {
             .output = file.writer(io, output_buffer),
             .output_buffer = output_buffer,
         };
+    }
+
+    /// Initializes a writer restricted to card-relative bootstrap seed entries.
+    pub fn initSeed(allocator: std.mem.Allocator, io: std.Io, file: std.Io.File) !Writer {
+        var writer = try init(allocator, io, file);
+        writer.seed = true;
+        return writer;
     }
 
     /// Adds a byte slice as a regular archive entry in call order.
@@ -113,7 +121,11 @@ pub const Writer = struct {
 
     fn addReader(self: *Writer, name: []const u8, reader: *std.Io.Reader, info: FileInfo) !void {
         if (self.finished) return error.ArchiveFinished;
-        try validateName(name);
+        if (self.seed) {
+            if (!std.mem.eql(u8, name, ".tmp_update/updater") and
+                !std.mem.eql(u8, name, ".tmp_update/argon-miyoo-loop.ko") and
+                !std.mem.eql(u8, name, ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update")) return error.UnsafePath;
+        } else try validateName(name);
         for (self.central.items) |entry| {
             if (std.mem.eql(u8, entry.name, name)) return error.DuplicateEntry;
         }
