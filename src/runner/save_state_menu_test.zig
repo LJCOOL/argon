@@ -69,20 +69,20 @@ test "Save States navigation starts lerp and retargets from its current position
     menu.preview_cards[0] = .{ .entry_index = 0, .pixels = retained_preview };
 
     const started_ns: u64 = 10_000;
-    menu.selectAt(1, started_ns, std.testing.allocator);
+    subject.TestAccess.selectAt(&menu, 1, started_ns, std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), menu.selected);
     try std.testing.expect(menu.preview_cards[0].pixels != null);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.0), menu.selectionPositionAt(started_ns), 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.0), subject.TestAccess.selectionPositionAt(&menu, started_ns), 0.0001);
 
     const retarget_ns = started_ns + selection_animation_duration_ns / 2;
-    const in_flight_position = menu.selectionPositionAt(retarget_ns);
+    const in_flight_position = subject.TestAccess.selectionPositionAt(&menu, retarget_ns);
     // The first range evicts entry 3; keep the host test's next preview cached.
     menu.preview_cards[3].entry_index = 3;
-    menu.selectAt(2, retarget_ns, std.testing.allocator);
+    subject.TestAccess.selectAt(&menu, 2, retarget_ns, std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 2), menu.selected);
     try std.testing.expect(menu.preview_cards[0].pixels != null);
-    try std.testing.expectApproxEqAbs(in_flight_position, menu.selectionPositionAt(retarget_ns), 0.0001);
-    try std.testing.expectApproxEqAbs(@as(f32, 2.0), menu.selectionPositionAt(retarget_ns + selection_animation_duration_ns), 0.0001);
+    try std.testing.expectApproxEqAbs(in_flight_position, subject.TestAccess.selectionPositionAt(&menu, retarget_ns), 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 2.0), subject.TestAccess.selectionPositionAt(&menu, retarget_ns + selection_animation_duration_ns), 0.0001);
 }
 
 test "Save States Right input begins the selection animation" {

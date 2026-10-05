@@ -733,6 +733,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .root_source_file = b.path("src/runner/signal_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
+            .link_libc = true,
         }),
     });
     const run_signal_tests = b.addRunArtifact(signal_tests);

@@ -51,8 +51,9 @@ pub fn createLayout(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
     });
 }
 
-/// Attaches updater filesystem compatibility code with its required C standard.
+/// Attaches updater filesystem compatibility code with libc and its required C standard.
 pub fn addUpdaterFsCompat(b: *std.Build, module: *std.Build.Module) void {
+    module.link_libc = true;
     module.addCSourceFile(.{
         .file = b.path("src/updater/fs_compat.c"),
         .flags = &[_][]const u8{"-std=c99"},

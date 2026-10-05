@@ -981,7 +981,7 @@ test "direct software presentation preserves padded framebuffer rows and accepts
     if (comptime builtin.os.tag == .linux) {
         var tmp = std.testing.tmpDir(.{});
         defer tmp.cleanup();
-        var file = try tmp.dir.createFile(std.testing.io, "fb", .{});
+        var file = try tmp.dir.createFile(std.testing.io, "fb", .{ .read = true });
         defer file.close(std.testing.io);
         framebuffer.fb_fd = @intCast(file.handle);
         framebuffer.mmap_ptr = null;

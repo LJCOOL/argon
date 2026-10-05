@@ -739,6 +739,10 @@ const ModuleTestOwner = @This();
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const Entry = ModuleTestOwner.Entry;
+    /// Supplies timed selection changes for navigation regression tests.
+    pub const selectAt = Menu.selectAt;
+    /// Supplies interpolated selection positions for navigation regression tests.
+    pub const selectionPositionAt = Menu.selectionPositionAt;
     /// Provides the original declaration for regression tests.
     pub const UiLayout = ModuleTestOwner.UiLayout;
     /// Provides the original declaration for regression tests.
