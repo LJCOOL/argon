@@ -738,3 +738,16 @@ test "applyIntent: launch refreshes recents_roms from fixture" {
     try testing.expect(std.mem.endsWith(u8, ctx.recents_roms[0].file_path, "Sonic.gb"));
     try testing.expectEqualStrings("GB", ctx.recents_roms[0].system.tag);
 }
+
+test "settling a resumed selection resets vertical cover state" {
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.view_mode = .vertical_coverflow;
+    ctx.cover_transition.retarget(2);
+    ctx.cover_transition.sample(0.5);
+    ctx.settleTo(7);
+    try std.testing.expect(ctx.cover_transition.cards[0] == null);
+    try std.testing.expectEqual(@as(usize, 7), ctx.cover_transition.cards[1].?.index);
+    try std.testing.expectEqual(@as(f32, 0), ctx.cover_transition.cards[1].?.position);
+    try std.testing.expectEqual(@as(f32, 1), ctx.cover_transition.cards[1].?.opacity);
+}

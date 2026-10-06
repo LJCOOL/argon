@@ -311,7 +311,7 @@ pub const FrameLoop = struct {
             const layered_candidate = target.lease != null and !dev_screenshot.pending() and switch (ctx.screen) {
                 .rom_browse => switch (ctx.view_mode) {
                     .list => false,
-                    .horizontal_coverflow => true,
+                    .horizontal_coverflow, .vertical_coverflow => true,
                 },
                 else => false,
             };
@@ -385,6 +385,7 @@ pub const FrameLoop = struct {
                 .art_identity = frame_data.art_identity,
                 .art_snapshot_identity = frame_data.art_snapshot_identity,
                 .foreground_pixels = foreground_pixels,
+                .foreground_zctx = if (foreground_zctx_initialized) &foreground_zctx else null,
                 .transition = transition_offsets,
             };
 
@@ -404,7 +405,7 @@ pub const FrameLoop = struct {
             };
 
             var cached_background = false;
-            if (layered_frame and ctx.view_mode == .horizontal_coverflow and target.lease != null) {
+            if (layered_frame and ctx.view_mode != .list and target.lease != null) {
                 switch (ctx.screen) {
                     .rom_browse => {
                         if (self.deps.background_cache) |cache| {
@@ -744,6 +745,9 @@ pub const FrameLoop = struct {
                     ctx.current_pos = ctx.anim_start_pos + (ctx.target_pos - ctx.anim_start_pos) * eased;
                     ctx.current_scroll = ctx.anim_start_scroll + (ctx.targetScroll() - ctx.anim_start_scroll) * eased;
                 }
+            }
+            if (ctx.view_mode == .vertical_coverflow and ctx.screen == .rom_browse) {
+                ctx.cover_transition.sample(1.0 - std.math.pow(f32, 1.0 - @min(ctx.anim_t, 1), 3.0));
             }
             ctx.frame_deadline += FRAME_NS;
             const now = screen_mod.getMonotonicNs();

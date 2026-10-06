@@ -96,6 +96,7 @@ test "rom browser clips long list text to the list viewport" {
     frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.foreground_zctx = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -174,6 +175,7 @@ test "rom browser animates rows and clips them vertically" {
     frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.foreground_zctx = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -257,6 +259,7 @@ test "last visible ROM retains all glyph pixels" {
     frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.foreground_zctx = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -427,6 +430,7 @@ test "rom browser list transition shifts selected row left in visual space" {
     frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.foreground_zctx = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -502,6 +506,7 @@ test "rom list selection bar renders at its interpolated position" {
     frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.foreground_zctx = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -556,6 +561,7 @@ test "Brick ROM list selection uses 66 pixel rows inside the centered viewport" 
     frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.foreground_zctx = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -636,6 +642,7 @@ fn initHorizontalRenderTest(
     frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.foreground_zctx = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = zctx;
     frame_mod.frame.sfc = surface;
@@ -843,6 +850,7 @@ test "rom browser horizontal coverflow leaves missing art blank with a stale sna
     frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.foreground_zctx = null;
     frame_mod.frame.transition = .{};
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
@@ -951,6 +959,7 @@ test "rom browser horizontal coverflow moves cards and title without a position 
     frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.art_plan = null;
     frame_mod.frame.foreground_pixels = null;
+    frame_mod.frame.foreground_zctx = null;
     frame_mod.frame.zctx = &zctx;
     frame_mod.frame.sfc = &surface;
     frame_mod.frame.pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
@@ -1021,6 +1030,7 @@ test "horizontal title fades with covers in software and foreground frames" {
     defer {
         frame_mod.frame.art_plan = null;
         frame_mod.frame.foreground_pixels = null;
+        frame_mod.frame.foreground_zctx = null;
         frame_mod.frame.transition = .{};
     }
     for ([_]atlas.PixelTarget{ .software, .hardware, .foreground }) |target| {
@@ -1044,4 +1054,150 @@ test "horizontal title fades with covers in software and foreground frames" {
             try std.testing.expectEqual(opacity, brightest);
         }
     }
+}
+
+test "vertical coverflow renders a centered cover beside a clipped game list" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752, 560);
+    zctx.rotate(std.math.pi);
+    var cache: art_mod.ArtCache = undefined;
+    var ctx: Ctx = undefined;
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First"), .file_path = @constCast("/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Selected game with a very long name that must stay in its list panel"), .file_path = @constCast("/selected.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Last"), .file_path = @constCast("/last.gb"), .system = undefined, .is_bundle = false },
+    };
+    try initHorizontalRenderTest(allocator, &surface, &zctx, &roms, &ctx, &cache);
+    defer cache.deinit();
+    defer ctx.deinit();
+    ctx.view_mode = .vertical_coverflow;
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    try render(&ctx, &ctx.screen.rom_browse);
+    const accent = ui.argbFromU32(ctx.theme.accent);
+    try std.testing.expectEqual(accent, logicalPixel(&surface, 392, 112));
+    try std.testing.expectEqual(accent, logicalPixel(&surface, 735, 455));
+    try std.testing.expectEqual(ui.argbFromU32(ctx.theme.background), logicalPixel(&surface, 500, 80));
+    try std.testing.expectEqual(accent, logicalPixel(&surface, 20, 125));
+    try std.testing.expectEqual(ui.argbFromU32(ctx.theme.background), logicalPixel(&surface, 370, 125));
+}
+
+test "vertical hardware plans retain only visible covers and match software bounds" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First"), .file_path = @constCast("/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Selected"), .file_path = @constCast("/selected.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Last"), .file_path = @constCast("/last.gb"), .system = undefined, .is_bundle = false },
+    };
+    var ctx: Ctx = undefined;
+    var cache: art_mod.ArtCache = undefined;
+    try initHorizontalRenderTest(allocator, &surface, &zctx, &roms, &ctx, &cache);
+    defer ctx.deinit();
+    defer cache.deinit();
+    ctx.view_mode = .vertical_coverflow;
+    for (cache.entries[0..roms.len]) |*entry| {
+        const source = entry.source.?;
+        source.mma = .{ .padd = 0x1000, .vadd = source.pixels.ptr, .alloc_bytes = @intCast(source.byte_len) };
+    }
+    defer for (cache.entries[0..roms.len]) |*entry| {
+        entry.source.?.mma = null;
+    };
+    const coverflow = @import("coverflow");
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    atlas.setPixelTarget(.hardware);
+    ctx.cover_transition.retarget(2);
+    for ([_]f32{ 0, 0.25, 0.5, 0.75, 1 }) |progress| {
+        ctx.cover_transition.sample(progress);
+        for ([_]u8{ 0, 128, 255 }) |opacity| {
+            frame_mod.frame.transition = .{ .list_x = -500, .coverflow_y = -500, .coverflow_opacity = opacity };
+            var plan: art_frame_plan.Plan = .{};
+            defer plan.release();
+            try std.testing.expect(subject.buildArtPlan(&ctx, &ctx.screen.rom_browse, &plan));
+            try std.testing.expectEqual(@as(u8, if (progress == 0 or progress == 1) 1 else 2), plan.len);
+            if (progress == 0 or progress == 1) {
+                try std.testing.expectEqual(cache.entries[if (progress == 0) @as(usize, 1) else 2].source.?, plan.ops[0].source);
+                try std.testing.expectEqual(opacity, plan.ops[0].opacity);
+                try std.testing.expectEqual(@as(i32, 112), plan.ops[0].logical_rect.y);
+            } else if (progress == 0.5 and opacity == 255) {
+                try std.testing.expectEqual(cache.entries[1].source.?, plan.ops[0].source);
+                try std.testing.expectEqual(cache.entries[2].source.?, plan.ops[1].source);
+                try std.testing.expectEqual(@as(u8, 128), plan.ops[0].opacity);
+                try std.testing.expectEqual(@as(u8, 128), plan.ops[1].opacity);
+                try std.testing.expectEqual(@as(i32, 88), plan.ops[0].logical_rect.y);
+                try std.testing.expectEqual(@as(i32, 136), plan.ops[1].logical_rect.y);
+            }
+            for (plan.ops[0..plan.len]) |op| {
+                try std.testing.expect(op.logical_rect.x >= 392);
+                try std.testing.expect(op.logical_rect.y >= 64);
+                try std.testing.expect(@as(i64, op.logical_rect.x) + op.logical_rect.width <= 736);
+                try std.testing.expect(@as(i64, op.logical_rect.y) + op.logical_rect.height <= 504);
+            }
+            @memset(surface.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+            coverflow.renderVerticalCoverflow(&surface, frame_mod.frame.layout, roms, ctx.cover_transition.cards, &cache, opacity);
+            if (progress == 0.5 and opacity == 255) {
+                try std.testing.expectEqual(@as(u8, 128), surface.image_surface_argb.buf[95 * 752 + 500].a);
+                try std.testing.expectEqual(@as(u8, 128), surface.image_surface_argb.buf[465 * 752 + 500].a);
+            }
+            for (0..560) |y| {
+                for (0..752) |x| {
+                    if (surface.image_surface_argb.buf[y * 752 + x].a == 0) continue;
+                    var contained = false;
+                    for (plan.ops[0..plan.len]) |op| {
+                        const rect = op.logical_rect;
+                        if (x >= rect.x and y >= rect.y and x < @as(i64, rect.x) + rect.width and y < @as(i64, rect.y) + rect.height) contained = true;
+                    }
+                    try std.testing.expect(contained);
+                }
+            }
+        }
+    }
+    cache.entries[2].source.?.mma = null;
+    cache.entries[2].path[0] = 'x';
+    var missing: art_frame_plan.Plan = .{};
+    defer missing.release();
+    try std.testing.expect(subject.buildArtPlan(&ctx, &ctx.screen.rom_browse, &missing));
+    try std.testing.expectEqual(@as(u8, 0), missing.len);
+}
+
+test "vertical layered rendering puts the selection bar and text in the foreground" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var foreground = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer foreground.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    var foreground_zctx = z2d.Context.init(std.testing.io, allocator, &foreground);
+    defer foreground_zctx.deinit();
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First"), .file_path = @constCast("/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Selected"), .file_path = @constCast("/selected.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Last"), .file_path = @constCast("/last.gb"), .system = undefined, .is_bundle = false },
+    };
+    var ctx: Ctx = undefined;
+    var cache: art_mod.ArtCache = undefined;
+    try initHorizontalRenderTest(allocator, &surface, &zctx, &roms, &ctx, &cache);
+    defer ctx.deinit();
+    defer cache.deinit();
+    ctx.view_mode = .vertical_coverflow;
+    var plan: art_frame_plan.Plan = .{};
+    frame_mod.frame.art_plan = &plan;
+    frame_mod.frame.foreground_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(foreground.image_surface_argb.buf));
+    frame_mod.frame.foreground_zctx = &foreground_zctx;
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    atlas.setPixelTarget(.foreground);
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    @memset(foreground.image_surface_argb.buf, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+    try render(&ctx, &ctx.screen.rom_browse);
+    try std.testing.expectEqual(ui.argbFromU32(ctx.theme.accent), foreground.image_surface_argb.buf[125 * 752 + 340]);
+    try std.testing.expectEqual(ui.argbFromU32(ctx.theme.background), surface.image_surface_argb.buf[125 * 752 + 340]);
 }

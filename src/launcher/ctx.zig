@@ -27,6 +27,8 @@ const ReturnFrame = struct {
     anim_t: f32,
     anim_start_pos: f32,
     animating: bool,
+    /// Preserves vertical cover positions and opacity through selection changes.
+    cover_transition: view_mode.CoverTransition,
     frame_deadline: i64,
     saved_theme: theme_mod.Theme,
 };
@@ -42,6 +44,8 @@ pub const Ctx = struct {
     anim_t: f32,
     anim_start_pos: f32,
     animating: bool,
+    /// Preserves vertical cover positions and opacity through selection changes.
+    cover_transition: view_mode.CoverTransition,
     frame_deadline: i64,
     banner_msg: ?[]const u8,
     /// Holds a logical-orientation background; the frame loop converts for presentation.
@@ -136,6 +140,7 @@ pub const Ctx = struct {
             .anim_t = 1.0,
             .anim_start_pos = initial_position,
             .animating = false,
+            .cover_transition = .settled(selectionIndex(boot.screen)),
             .frame_deadline = screen_mod.getMonotonicNs(),
             .banner_msg = null,
             .bg_pixels = null,
@@ -208,6 +213,7 @@ pub const Ctx = struct {
 
     /// Starts interpolation from the current position to an index.
     pub fn startLerp(ctx: *Ctx, target_idx: usize) void {
+        if (ctx.view_mode == .vertical_coverflow and ctx.screen == .rom_browse) ctx.cover_transition.retarget(target_idx);
         ctx.anim_start_pos = ctx.current_pos;
         ctx.anim_start_scroll = ctx.current_scroll;
         ctx.target_pos = @as(f32, @floatFromInt(target_idx));
@@ -231,6 +237,7 @@ pub const Ctx = struct {
         ctx.anim_start_pos = target;
         ctx.anim_t = 1.0;
         ctx.animating = false;
+        ctx.cover_transition = .settled(target_idx);
     }
 
     /// Selects a completed game's entry in the active ROM browser, when present.
@@ -265,6 +272,7 @@ pub const Ctx = struct {
             .anim_t = ctx.anim_t,
             .anim_start_pos = ctx.anim_start_pos,
             .animating = ctx.animating,
+            .cover_transition = ctx.cover_transition,
             .frame_deadline = ctx.frame_deadline,
             .saved_theme = ctx.saved_theme,
         };
@@ -291,6 +299,7 @@ pub const Ctx = struct {
         ctx.anim_t = frame.anim_t;
         ctx.anim_start_pos = frame.anim_start_pos;
         ctx.animating = frame.animating;
+        ctx.cover_transition = frame.cover_transition;
         ctx.frame_deadline = frame.frame_deadline;
         ctx.saved_theme = frame.saved_theme;
         discarded.deinitOwned(ctx.allocator);

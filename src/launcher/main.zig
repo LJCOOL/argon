@@ -314,9 +314,7 @@ pub fn main(init: std.process.Init) !void {
         .flat => |idx| {
             ctx.screen.rom_browse.selected = idx;
             ctx.screen.rom_browse.scroll = idx;
-            ctx.current_pos = @floatFromInt(idx);
-            ctx.target_pos = @floatFromInt(idx);
-            ctx.animating = false;
+            ctx.settleTo(idx);
         },
         .console => |match| {
             ctx.screen = boot.consoleResumeScreen(consoles, match.console_index, resume_plan.console_roms, match.rom_index);

@@ -513,6 +513,75 @@ pub fn buildHorizontalCardPlan(
     return plan.valid;
 }
 
+/// Places a whole cover inside the right content panel, clamping movement and transition offsets before rounding.
+pub fn verticalCardRect(layout: anytype, position: f32, transition_x: f64) art_frame_plan.Rect {
+    const left = layout.origin_x + layout.px(layout.viewport_width) / 2 + layout.px(8);
+    const right = layout.origin_x + layout.px(layout.viewport_width) - layout.px(8);
+    const top = layout.origin_y + layout.px(32);
+    const bottom = layout.origin_y + layout.px(layout.viewport_height - 28);
+    const size = @min(layout.px(180), @min(right - left, bottom - top));
+    const travel = @as(f32, @floatFromInt(bottom - top - size));
+    const y = @as(f32, @floatFromInt(top)) + travel * (std.math.clamp(position, -1, 1) + 1) / 2;
+    const x = @as(f64, @floatFromInt(left + (right - left - size) / 2)) + transition_x;
+    return .{
+        .x = @intFromFloat(std.math.clamp(x, @as(f64, @floatFromInt(left)), @as(f64, @floatFromInt(right - size)))),
+        .y = @intFromFloat(@round(y)),
+        .width = size,
+        .height = size,
+    };
+}
+
+fn placementForRect(rect: art_frame_plan.Rect) HorizontalPlacement {
+    const x = @as(f32, @floatFromInt(rect.x));
+    const y = @as(f32, @floatFromInt(rect.y));
+    const width = @as(f32, @floatFromInt(rect.width));
+    const height = @as(f32, @floatFromInt(rect.height));
+    return .{
+        .quad = .{ .{ .x = x, .y = y }, .{ .x = x + width, .y = y }, .{ .x = x + width, .y = y + height }, .{ .x = x, .y = y + height } },
+        .bounds = .{ .min_x = x, .min_y = y, .max_x = x + width, .max_y = y + height },
+        .width = width,
+        .height = height,
+        .scale = 1,
+    };
+}
+
+fn rectFitsScreen(layout: anytype, rect: art_frame_plan.Rect) bool {
+    return rect.width > 0 and rect.height > 0 and rect.x >= 0 and rect.y >= 0 and
+        @as(i64, rect.x) + rect.width <= layout.screen_width and
+        @as(i64, rect.y) + rect.height <= layout.screen_height;
+}
+
+/// Renders at most two fully contained covers using their current positions and opacity.
+pub fn renderVerticalCoverflow(sfc: *z2d.Surface, layout: anytype, roms: anytype, cards: anytype, art_cache: ?*const art_mod.ArtCache, opacity: u8) void {
+    const cache = art_cache orelse return;
+    for (cards) |entry| {
+        const card = entry orelse continue;
+        if (card.index >= roms.len) continue;
+        const alpha: u8 = @intFromFloat(@round(std.math.clamp(card.opacity, 0, 1) * @as(f32, @floatFromInt(opacity))));
+        if (alpha == 0) continue;
+        const source = cache.getSource(card.index, roms[card.index].file_path) orelse continue;
+        const rect = verticalCardRect(layout, card.position, 0);
+        if (!rectFitsScreen(layout, rect)) continue;
+        drawScaledImageNative(sfc, source.pixels, source.width, source.height, placementForRect(rect), layout.screen_width, layout.screen_height, 0, 0, layout.screen_width, layout.screen_height, alpha);
+    }
+}
+
+/// Retains up to two visible covers; rejects any destination extending beyond the screen before hardware submission.
+pub fn buildVerticalCardPlan(roms: anytype, layout: anytype, cards: anytype, art_cache: ?*const art_mod.ArtCache, plan: *art_frame_plan.Plan) bool {
+    const cache = art_cache orelse return false;
+    for (cards) |entry| {
+        const card = entry orelse continue;
+        if (card.index >= roms.len) continue;
+        const opacity: u8 = @intFromFloat(@round(std.math.clamp(card.opacity, 0, 1) * 255));
+        if (opacity == 0) continue;
+        const source = cache.getSource(card.index, roms[card.index].file_path) orelse continue;
+        const rect = verticalCardRect(layout, card.position, 0);
+        if (!rectFitsScreen(layout, rect)) return false;
+        if (!plan.append(.{ .source = source, .logical_rect = rect, .source_orientation = .software_rotated, .opacity = opacity })) return false;
+    }
+    return plan.valid;
+}
+
 const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.

@@ -499,3 +499,26 @@ test "center blit keeps cached artwork orientation on both targets" {
         }
     }
 }
+
+test "vertical covers stay wholly inside their panel throughout movement and transitions" {
+    for ([_]TestLayout{ TestLayout.init(752, 560, 2), TestLayout.init(1025, 769, 3), TestLayout.init(752, 560, 1) }) |layout| {
+        for (0..101) |step| {
+            const position = @as(f32, @floatFromInt(step)) / 50 - 1;
+            for ([_]f64{ -2000, -70, 0, 70, 2000 }) |offset| {
+                const rect = subject.verticalCardRect(layout, position, offset);
+                try std.testing.expect(rect.x >= @as(i32, @intCast(layout.origin_x + layout.px(layout.viewport_width) / 2)));
+                try std.testing.expect(rect.y >= @as(i32, @intCast(layout.origin_y + layout.px(32))));
+                try std.testing.expect(@as(i64, rect.x) + rect.width <= layout.origin_x + layout.px(layout.viewport_width));
+                try std.testing.expect(@as(i64, rect.y) + rect.height <= layout.origin_y + layout.px(layout.viewport_height - 28));
+            }
+        }
+    }
+    const layout = TestLayout.init(752, 560, 2);
+    const top = subject.verticalCardRect(layout, -1, 0);
+    const center = subject.verticalCardRect(layout, 0, 0);
+    const bottom = subject.verticalCardRect(layout, 1, 0);
+    try std.testing.expectEqual(@as(i32, 64), top.y);
+    try std.testing.expectEqual(@as(i32, 112), center.y);
+    try std.testing.expectEqual(@as(i32, 160), bottom.y);
+    try std.testing.expectEqual(@as(u32, 344), center.width);
+}

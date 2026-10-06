@@ -244,7 +244,7 @@ test "quiet launcher status iterations do not discover controls" {
 }
 
 test "list and coverflow animations remain continuous across repeats and reversal" {
-    for ([_]@TypeOf(@as(input_dispatch.Ctx, undefined).view_mode){ .list, .horizontal_coverflow }) |mode| {
+    for ([_]@TypeOf(@as(input_dispatch.Ctx, undefined).view_mode){ .list, .vertical_coverflow, .horizontal_coverflow }) |mode| {
         var ctx = input_dispatch.Ctx.init(.{
             .allocator = std.testing.allocator,
             .io = std.testing.io,
@@ -274,6 +274,13 @@ test "list and coverflow animations remain continuous across repeats and reversa
         ctx.snapTo(2);
         subject.TestAccess.advanceAnimation(&loop, &ctx);
         try std.testing.expect(ctx.current_scroll > 0 and ctx.current_scroll < 1);
+        if (mode == .vertical_coverflow) {
+            try std.testing.expectEqual(@as(usize, 1), ctx.cover_transition.cards[0].?.index);
+            try std.testing.expectEqual(@as(usize, 2), ctx.cover_transition.cards[1].?.index);
+            try std.testing.expect(ctx.cover_transition.cards[0].?.position < 0);
+            try std.testing.expect(ctx.cover_transition.cards[1].?.position > 0);
+            try std.testing.expect(ctx.cover_transition.cards[1].?.opacity > 0);
+        }
         try std.testing.expectApproxEqAbs(@as(f32, 1), ctx.current_pos - ctx.current_scroll, 0.0001);
 
         const previous_scroll = ctx.current_scroll;
@@ -297,6 +304,11 @@ test "list and coverflow animations remain continuous across repeats and reversa
         while (ctx.animating) subject.TestAccess.advanceAnimation(&loop, &ctx);
         try std.testing.expectEqual(@as(f32, 0), ctx.current_scroll);
         try std.testing.expectEqual(@as(f32, 0), ctx.current_pos);
+        if (mode == .vertical_coverflow) {
+            try std.testing.expect(ctx.cover_transition.cards[0] == null);
+            try std.testing.expectEqual(@as(usize, 0), ctx.cover_transition.cards[1].?.index);
+            try std.testing.expectEqual(@as(f32, 1), ctx.cover_transition.cards[1].?.opacity);
+        }
     }
 }
 
@@ -305,7 +317,7 @@ test "shoulder navigation renders intermediate animation frames and settles at i
     const input = @import("input");
     const RomEntry = @typeInfo(@FieldType(@FieldType(@import("screen").Screen, "rom_browse"), "roms")).pointer.child;
     var roms: [32]RomEntry = undefined;
-    for ([_]@TypeOf(@as(input_dispatch.Ctx, undefined).view_mode){ .list, .horizontal_coverflow }) |mode| {
+    for ([_]@TypeOf(@as(input_dispatch.Ctx, undefined).view_mode){ .list, .vertical_coverflow, .horizontal_coverflow }) |mode| {
         var ctx = input_dispatch.Ctx.init(.{
             .allocator = std.testing.allocator,
             .io = std.testing.io,

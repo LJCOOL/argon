@@ -92,20 +92,29 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
             }
             return;
         },
-        .list => {},
+        .list, .vertical_coverflow => {},
     }
 
+    if (ctx.view_mode == .vertical_coverflow and f.art_plan == null) {
+        coverflow_mod.renderVerticalCoverflow(f.sfc, f.layout, state.roms, ctx.cover_transition.cards, if (f.art_snap_valid) f.art_snap else null, f.transition.coverflow_opacity);
+    }
+    const list_zctx = if (f.art_plan != null) f.foreground_zctx orelse f.zctx else f.zctx;
+    const list_pixels = if (f.art_plan != null) f.foreground_pixels orelse f.pixels else f.pixels;
+    const list_right = if (ctx.view_mode == .vertical_coverflow)
+        f.metrics.clip_left + (f.metrics.clip_right - f.metrics.clip_left) / 2.0 - @as(f64, @floatFromInt(f.layout.px(8)))
+    else
+        f.metrics.clip_right;
     const list_x = f.transition.list_x;
     const scroll_position: f32 = if (ctx.animating) ctx.current_scroll else @floatFromInt(state.scroll);
     const capacity = @min(ctx.max_visible, f.metrics.list_capacity);
     const clip_top: f64 = @floatFromInt(f.metrics.list_top);
     const clip_bottom = clip_top + @as(f64, @floatFromInt(capacity * f.metrics.row_pitch)) + f.metrics.bar_midpoint_offset;
-    const panel_width = f.metrics.clip_right - f.metrics.clip_left;
+    const panel_width = list_right - f.metrics.clip_left;
     if (state.selected < state.roms.len) {
         const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(state.selected);
         const bar_y = f.metrics.selectionBarYAt(selection_position - scroll_position, 0);
         const bar_h: f64 = @as(f64, @floatFromInt(f.metrics.row_pitch));
-        try widgets.drawSelectedRow(f.zctx, f.metrics.clip_left + f.metrics.bar_margin_x + list_x, bar_y, panel_width - 2.0 * f.metrics.bar_margin_x, bar_h, f.metrics.bar_radius, selectedRowFill(ctx.theme));
+        try widgets.drawSelectedRow(list_zctx, f.metrics.clip_left + f.metrics.bar_margin_x + list_x, bar_y, panel_width - 2.0 * f.metrics.bar_margin_x, bar_h, f.metrics.bar_radius, selectedRowFill(ctx.theme));
     }
 
     var idx: usize = @intFromFloat(@max(0, @floor(scroll_position)));
@@ -122,7 +131,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         } else 0.0;
 
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        atlas.drawTextClippedRect(atl, f.pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(y + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + list_x), @floatCast(f.metrics.clip_right + list_x), @floatCast(clip_top), @floatCast(clip_bottom));
+        atlas.drawTextClippedRect(atl, list_pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(y + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + list_x), @floatCast(list_right + list_x), @floatCast(clip_top), @floatCast(clip_bottom));
     }
 }
 
@@ -142,6 +151,7 @@ pub fn buildArtPlan(ctx: *Ctx, payload: *RomBrowseState, plan: *art_frame_plan.P
             f.transition.coverflow_y,
             plan,
         ),
+        .vertical_coverflow => coverflow_mod.buildVerticalCardPlan(payload.roms, f.layout, ctx.cover_transition.cards, f.art_snap, plan),
         .list => false,
     };
     if (built) for (plan.ops[0..plan.len]) |*op| {

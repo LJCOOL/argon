@@ -107,6 +107,8 @@ pub const Frame = struct {
     art_plan: ?*art_frame_plan.Plan = null,
     /// Receives card-overlapping text and other foreground content for layered frames.
     foreground_pixels: ?[]u32 = null,
+    /// Receives vector content alongside foreground text when hardware artwork uses a cached background.
+    foreground_zctx: ?*z2d.Context = null,
     /// Carries visual-space launcher layer displacement for the current frame.
     transition: launcher_transition.Offsets = .{},
 };

@@ -36,7 +36,7 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
                 selected + @min(step, last - selected);
             if (payload.selected == previous_selected) return null;
 
-            if (ctx.view_mode == .list) {
+            if (ctx.view_mode != .horizontal_coverflow) {
                 const row = previous_selected -| previous_scroll;
                 const max_scroll = payload.roms.len -| @max(ctx.max_visible, 1);
                 payload.scroll = @min(payload.selected -| row, max_scroll);
@@ -181,6 +181,7 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
         },
         device.config.KEY_START => {
             ctx.view_mode = ctx.view_mode.next();
+            ctx.settleTo(payload.selected);
             settings.writeSetting(
                 ctx.io,
                 ctx.allocator,

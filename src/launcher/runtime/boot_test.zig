@@ -36,6 +36,7 @@ test "boot context can deinitialize its initial screen" {
 }
 
 test "boot view parsing prefers valid view_mode" {
+    try std.testing.expectEqual(view_mode.BrowseView.vertical_coverflow, parseViewMode("view_mode = \"vertical_coverflow\"\n"));
     try std.testing.expectEqual(view_mode.BrowseView.horizontal_coverflow, parseViewMode("view_mode = \"horizontal_coverflow\"\nshow_art = \"false\"\n"));
 }
 
