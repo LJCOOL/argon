@@ -31,6 +31,7 @@ pub fn nextScale(layout: Layout, current: u8) u8 {
 
 /// Clamps settings; failed loads return empty.
 pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEvent) ?Intent {
+    const entries = screen_mod.systemSettingsEntries();
     switch (event.code) {
         device.config.KEY_UP => {
             if (payload.selected > 0) {
@@ -41,7 +42,7 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
             }
         },
         device.config.KEY_DOWN => {
-            if (payload.selected + 1 < screen_mod.system_settings_entries.len) {
+            if (payload.selected + 1 < entries.len) {
                 const previous_scroll = payload.scroll;
                 payload.selected += 1;
                 if (payload.selected >= payload.scroll + ctx.max_visible) payload.scroll += 1;
@@ -49,7 +50,7 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
             }
         },
         device.config.KEY_A => {
-            if (payload.selected >= screen_mod.system_settings_entries.len) {} else if (std.mem.eql(u8, screen_mod.system_settings_entries[payload.selected].name, "Theme")) {
+            if (payload.selected >= entries.len) {} else if (std.mem.eql(u8, entries[payload.selected].name, "Theme")) {
                 ctx.saved_theme = ctx.theme;
                 var themes_path_buf: [512]u8 = undefined;
                 const roots = device.release_paths.Roots.fromEnvironment() catch device.release_paths.Roots{ .common = "", .profile = "" };
@@ -92,13 +93,13 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
                         .load_result = .loaded,
                     } } };
                 }
-            } else if (std.mem.eql(u8, screen_mod.system_settings_entries[payload.selected].name, "Button Layout")) {
+            } else if (std.mem.eql(u8, entries[payload.selected].name, "Button Layout")) {
                 ctx.saved_button_layout = ctx.button_layout;
                 return .{ .push = .{ .button_layout = .{
                     .selected = if (ctx.button_layout == .playstation) 1 else 0,
                     .scroll = 0,
                 } } };
-            } else if (std.mem.eql(u8, screen_mod.system_settings_entries[payload.selected].name, "UI Scale")) {
+            } else if (std.mem.eql(u8, entries[payload.selected].name, "UI Scale")) {
                 const layout = Layout.init(device.config.screen_width, device.config.screen_height, ctx.ui_scale, device.config.default_ui_scale);
                 const chosen = nextScale(layout, ctx.ui_scale);
                 if (chosen != ctx.ui_scale) {

@@ -22,10 +22,11 @@ fn selectedRowTextColour(theme: anytype) u32 {
 
 /// Consumes system-settings payload, bounds visible entries, and writes setting labels through caller-owned launcher frame.
 pub fn render(ctx: *Ctx, payload: *SystemSettingsState) !void {
+    const entries = screen_mod.systemSettingsEntries();
     const f = &frame_mod.frame;
     const list_x = f.transition.list_x;
 
-    if (payload.selected < screen_mod.system_settings_entries.len) {
+    if (payload.selected < entries.len) {
         const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(payload.selected);
         const bar_y = f.metrics.selectionBarYAt(selection_position, payload.scroll);
         const bar_w: f64 = f.metrics.clip_right - f.metrics.clip_left - 2.0 * f.metrics.bar_margin_x;
@@ -34,9 +35,9 @@ pub fn render(ctx: *Ctx, payload: *SystemSettingsState) !void {
     }
 
     var ss_visible: usize = 0;
-    while (ss_visible < @min(ctx.max_visible, f.metrics.list_capacity) and payload.scroll + ss_visible < screen_mod.system_settings_entries.len) : (ss_visible += 1) {
+    while (ss_visible < @min(ctx.max_visible, f.metrics.list_capacity) and payload.scroll + ss_visible < entries.len) : (ss_visible += 1) {
         const idx = payload.scroll + ss_visible;
-        const ss_entry = screen_mod.system_settings_entries[idx];
+        const ss_entry = entries[idx];
         const ss_y: u32 = @intCast(f.metrics.rowTop(ss_visible));
         const ss_is_sel = idx == payload.selected;
 
@@ -56,7 +57,7 @@ pub fn renderSystemSettingsBreadcrumb(ctx: *Ctx, payload: *SystemSettingsState) 
     _ = payload;
     const f = &frame_mod.frame;
     const bread_atl = atlas.getAtlas(.bold, @floatFromInt(f.metrics.breadcrumb_font));
-    atlas.drawText(bread_atl, f.pixels, f.screen_width, "SYSTEM SETTINGS", @floatCast(f.metrics.clip_left + @as(f64, @floatFromInt(f.layout.px(6)))), @floatCast(@as(f64, @floatFromInt(f.layout.origin_y + f.layout.px(2))) + f.transition.header_y), ctx.theme.foreground);
+    atlas.drawText(bread_atl, f.pixels, f.screen_width, "PREFERENCES", @floatCast(f.metrics.clip_left + @as(f64, @floatFromInt(f.layout.px(6)))), @floatCast(@as(f64, @floatFromInt(f.layout.origin_y + f.layout.px(2))) + f.transition.header_y), ctx.theme.foreground);
 }
 
 const ModuleTestOwner = @This();
