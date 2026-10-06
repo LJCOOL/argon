@@ -83,6 +83,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
         } else {
             const labels = [_][]const u8{ "Scaling", "Overlay", "Effect" };
             const values = [_][]const u8{ scaleModeLabel(settings_scale_mode), settingsOverlayValue(settings_scale_mode, settings_overlay_label), display_effect.label(settings_display_effect) };
+            widgets.drawSelectedRow(&ctx, 12 * scale, (26.0 + settingsSelectionPosition() * 24.0) * scale, 176 * scale, 20 * scale, 3 * scale, accent) catch {};
             for (labels, values, 0..) |label, value, index| {
                 const y = (32.0 + @as(f64, @floatFromInt(index)) * 24.0) * scale;
                 const selected = switch (settings_focus) {
@@ -91,7 +92,6 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
                     .effect => index == 2,
                 };
                 const disabled = index == 1 and settings_scale_mode == .stretch;
-                if (selected) widgets.drawSelectedRow(&ctx, 12 * scale, (26.0 + @as(f64, @floatFromInt(index)) * 24.0) * scale, 176 * scale, 20 * scale, 3 * scale, accent) catch {};
                 const text_color = if (selected) ui.accentTextColour(accent, bg, fg) else fg;
                 atlas.drawTextUpright(body, pixels, width, label, @floatCast(16 * scale), @floatCast(y), text_color);
                 var buf: [96]u8 = undefined;
@@ -297,6 +297,7 @@ fn playStationGlyph(action: input_map.Action) widgets.PlayStationGlyph {
 /// Resets settings focus and invalidates its tile when the settings card opens.
 pub fn beginSettingsCard() void {
     settings_focus = .scaling;
+    settings_selection = .{};
     settings_card_tile_ready = false;
 }
 
@@ -327,12 +328,43 @@ pub const nextOverlayIndex = settings_ops.nextOverlayIndex;
 /// Selects the previous one-based overlay index, wrapping through zero.
 pub const previousOverlayIndex = settings_ops.previousOverlayIndex;
 
-/// Changes focus and invalidates the settings tile when the row changes.
-pub fn setSettingsFocus(focus: SettingsFocus) bool {
+const SettingsSelection = struct {
+    position: f64 = 0,
+    start_position: f64 = 0,
+    start_ns: i64 = 0,
+    moving: bool = false,
+};
+
+var settings_selection: SettingsSelection = .{};
+var settings_frame_ns: i64 = 0;
+
+fn settingsSelectionPosition() f64 {
+    return if (settings_selection.moving) settings_selection.position else @floatFromInt(@intFromEnum(settings_focus));
+}
+
+fn advanceSettingsSelection(now_ns: i64) void {
+    if (!settings_selection.moving) return;
+    const progress = std.math.clamp(@as(f64, @floatFromInt(now_ns - settings_selection.start_ns)) / 120_000_000.0, 0, 1);
+    const target: f64 = @floatFromInt(@intFromEnum(settings_focus));
+    const eased = 1.0 - std.math.pow(f64, 1.0 - progress, 3.0);
+    settings_selection.position = settings_selection.start_position + (target - settings_selection.start_position) * eased;
+    settings_selection.moving = progress < 1;
+    settings_card_tile_ready = false;
+}
+
+fn setSettingsFocusAt(focus: SettingsFocus, now_ns: i64) bool {
     if (settings_focus == focus) return false;
+    advanceSettingsSelection(now_ns);
+    const position = settingsSelectionPosition();
+    settings_selection = .{ .position = position, .start_position = position, .start_ns = now_ns, .moving = true };
     settings_focus = focus;
     settings_card_tile_ready = false;
     return true;
+}
+
+/// Animates focus changes from the current highlight position and invalidates the settings tile.
+pub fn setSettingsFocus(focus: SettingsFocus) bool {
+    return setSettingsFocusAt(focus, settings_frame_ns);
 }
 
 /// Stores an overlay stem, truncating long labels with an ellipsis.
@@ -471,6 +503,8 @@ pub fn triggerOsd(osd_type: OsdType, level: u8, disc_num: u8, duration_ns: i64, 
 
 /// Advances animation through visible states; warning segment changes invalidate strip readiness.
 pub fn updateAnimState(now_ns: i64) void {
+    settings_frame_ns = now_ns;
+    advanceSettingsSelection(now_ns);
     switch (anim_state) {
         .appearing => {
             const elapsed = now_ns - anim_start_ns;
@@ -708,6 +742,8 @@ pub fn startDismissal(now_ns: i64) void {
 
 /// Resets active OSD, animation, caches, glyph state, and tile readiness.
 pub fn resetAnimState() void {
+    settings_selection = .{};
+    settings_frame_ns = 0;
     active_osd = .none;
     anim_state = .idle;
     anim_t = 0.0;
@@ -810,9 +846,8 @@ pub fn renderCardTile(
         const effect_value = display_effect.label(settings_display_effect);
         const row_values = [_][]const u8{ mode_value, overlay_value, effect_value };
 
-        for (row_y, row_selected) |y, selected| {
-            if (selected) widgets.drawSelectedRow(&settings_ctx, SETTINGS_ROW_X, y, SETTINGS_ROW_W, SETTINGS_ROW_H, SETTINGS_ROW_R, accent) catch {};
-        }
+        const selection_y = SETTINGS_ROW_1_Y + settingsSelectionPosition() * (SETTINGS_ROW_H + SETTINGS_ROW_GAP);
+        widgets.drawSelectedRow(&settings_ctx, SETTINGS_ROW_X, selection_y, SETTINGS_ROW_W, SETTINGS_ROW_H, SETTINGS_ROW_R, accent) catch {};
 
         const header_y = centeredSettingsTextY(header_atl, "DISPLAY", SETTINGS_TOP_PADDING, SETTINGS_HEADER_H);
         atlas.drawTextUpright(header_atl, settings_pixels, settings_card_pixels_width, "DISPLAY", @floatCast(SETTINGS_HEADER_X), @floatCast(header_y), fg);
@@ -919,6 +954,10 @@ const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides deterministic focus timing for regression tests.
+    pub const setSettingsFocusAt = ModuleTestOwner.setSettingsFocusAt;
+    /// Returns the rendered highlight position for regression tests.
+    pub const settingsSelectionPosition = ModuleTestOwner.settingsSelectionPosition;
     /// Provides the original declaration for regression tests.
     pub const HINTS_ROW_H = ModuleTestOwner.HINTS_ROW_H;
     /// Provides the original declaration for regression tests.

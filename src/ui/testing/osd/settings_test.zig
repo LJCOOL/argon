@@ -139,6 +139,8 @@ test "changing settings button layout invalidates its cached tile" {
 }
 
 test "changing settings focus invalidates only the settings tile" {
+    defer beginSettingsCard();
+    beginSettingsCard();
     const old_focus = (&subject.settings_focus).*;
     const old_ready = (&subject.settings_card_tile_ready).*;
     defer {
@@ -456,4 +458,45 @@ test "settings card opens focused on scaling" {
     const settings_focus_at_open = (&subject.settings_focus).*;
     try std.testing.expectEqual(SettingsFocus.scaling, settings_focus_at_open);
     try std.testing.expect(!(&subject.settings_card_tile_ready).*);
+}
+
+test "settings highlight begins navigation at its previous row" {
+    defer beginSettingsCard();
+    beginSettingsCard();
+    try std.testing.expect(setSettingsFocus(.overlay));
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    const y: usize = @intFromFloat(SETTINGS_ROW_1_Y + 10);
+    try std.testing.expectEqual(ui.argbFromU32(0xffe94560), subject.settings_card_tile[y * SETTINGS_CARD_TILE_W + 20]);
+}
+
+test "settings highlight eases for 120 milliseconds and retargets continuously" {
+    defer beginSettingsCard();
+    beginSettingsCard();
+    _ = subject.TestAccess.setSettingsFocusAt(.overlay, 1_000_000_000);
+    subject.updateAnimState(1_060_000_000);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.875), subject.TestAccess.settingsSelectionPosition(), 0.000001);
+    subject.settings_card_tile_ready = true;
+    _ = subject.TestAccess.setSettingsFocusAt(.scaling, 1_060_000_000);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.875), subject.TestAccess.settingsSelectionPosition(), 0.000001);
+    subject.updateAnimState(1_120_000_000);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.109375), subject.TestAccess.settingsSelectionPosition(), 0.000001);
+    try std.testing.expect(!subject.settings_card_tile_ready);
+    subject.updateAnimState(1_180_000_000);
+    try std.testing.expectEqual(@as(f64, 0), subject.TestAccess.settingsSelectionPosition());
+    _ = subject.TestAccess.setSettingsFocusAt(.effect, 1_180_000_000);
+    beginSettingsCard();
+    try std.testing.expectEqual(@as(f64, 0), subject.TestAccess.settingsSelectionPosition());
+}
+
+test "settings layouts render the highlight between rows during navigation" {
+    defer beginSettingsCard();
+    beginSettingsCard();
+    _ = subject.TestAccess.setSettingsFocusAt(.overlay, 1_000_000_000);
+    subject.updateAnimState(1_060_000_000);
+    const accent = 0xffe94560;
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
+    try std.testing.expectEqual(ui.argbFromU32(accent), subject.settings_card_tile[85 * SETTINGS_CARD_TILE_W + 20]);
+    const brick = Layout.init(1024, 768, null, 3);
+    const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
+    try std.testing.expectEqual(ui.argbFromU32(accent), tile.pixels[145 * tile.width + 45]);
 }
