@@ -21,17 +21,15 @@ fn headerBandHeight(layout: Layout) u32 {
     return layout.px(25);
 }
 
-/// Tints header bands around active strips.
+/// Tints header and footer bands throughout OSD animations.
 pub fn drawTints(ctx: *Ctx, sfc: *z2d.Surface, layout: Layout) void {
-    if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {
-        const strip_band_tint: z2d.pixel.ARGB = .{
-            .b = @truncate(ctx.theme.background),
-            .g = @truncate(ctx.theme.background >> 8),
-            .r = @truncate(ctx.theme.background >> 16),
-            .a = @truncate(ctx.theme.background >> 24),
-        };
-        blur.applyTintRegion(sfc.image_surface_argb.buf, layout.screen_width, layout.origin_y, layout.origin_y + headerBandHeight(layout) - 1, layout.origin_x, layout.origin_x + layout.px(layout.viewport_width) - 1, strip_band_tint, blur.TINT_OPACITY);
-    }
+    const strip_band_tint: z2d.pixel.ARGB = .{
+        .b = @truncate(ctx.theme.background),
+        .g = @truncate(ctx.theme.background >> 8),
+        .r = @truncate(ctx.theme.background >> 16),
+        .a = @truncate(ctx.theme.background >> 24),
+    };
+    blur.applyTintRegion(sfc.image_surface_argb.buf, layout.screen_width, layout.origin_y, layout.origin_y + headerBandHeight(layout) - 1, layout.origin_x, layout.origin_x + layout.px(layout.viewport_width) - 1, strip_band_tint, blur.TINT_OPACITY);
 
     const header_band_y_start = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
     const header_band_tint: z2d.pixel.ARGB = .{
@@ -56,10 +54,8 @@ pub fn drawTintOverlay(ctx: *Ctx, pixels: []u32, layout: Layout) void {
         .a = blur.TINT_OPACITY,
     };
 
-    if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {
-        const header_end = @min(headerBandHeight(layout), height);
-        tintOverlayRect(pixels, layout, layout.origin_y, layout.origin_y + header_end, tint);
-    }
+    const header_end = @min(headerBandHeight(layout), height);
+    tintOverlayRect(pixels, layout, layout.origin_y, layout.origin_y + header_end, tint);
 
     const footer_start = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
     tintOverlayRect(pixels, layout, footer_start, layout.origin_y + layout.px(layout.viewport_height), tint);

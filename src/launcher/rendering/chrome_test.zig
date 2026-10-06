@@ -7,6 +7,47 @@ const headerBandHeight = subject.TestAccess.headerBandHeight;
 const std = @import("std");
 const tintOverlayRect = subject.TestAccess.tintOverlayRect;
 const z2d = subject.TestAccess.z2d;
+const Ctx = @import("input_dispatch").Ctx;
+const osd = @import("osd");
+
+test "software header tint remains visible throughout strip animations" {
+    try expectHeaderTint(false);
+}
+
+test "layered header tint remains visible throughout strip animations" {
+    try expectHeaderTint(true);
+}
+
+fn expectHeaderTint(layered: bool) !void {
+    osd.resetAnimState();
+    defer osd.resetAnimState();
+    const layout = Layout.init(752, 560, null, 2);
+    var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
+    defer surface.deinit(std.testing.allocator);
+    const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    var ctx: Ctx = undefined;
+    ctx.theme = .{ .background = 0xff808080 };
+    const header_index = @as(usize, layout.origin_y) * layout.screen_width + layout.origin_x;
+    const footer_index = @as(usize, layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height)) * layout.screen_width + layout.origin_x;
+
+    for ([_]osd.OsdType{ .volume, .brightness, .warning }) |kind| {
+        osd.active_osd = kind;
+        for ([_]osd.OsdAnimState{ .appearing, .visible, .dismissing }) |phase| {
+            osd.anim_state = phase;
+            if (layered) {
+                @memset(pixels, 0);
+                subject.drawTintOverlay(&ctx, pixels, layout);
+                try std.testing.expectEqual(@as(u32, 0xcc666666), pixels[header_index]);
+                try std.testing.expectEqual(@as(u32, 0xcc666666), pixels[footer_index]);
+            } else {
+                @memset(surface.image_surface_argb.buf, .{ .a = 255, .r = 0, .g = 0, .b = 0 });
+                subject.drawTints(&ctx, &surface, layout);
+                try std.testing.expectEqual(@as(u8, 102), surface.image_surface_argb.buf[header_index].r);
+                try std.testing.expectEqual(@as(u8, 102), surface.image_surface_argb.buf[footer_index].r);
+            }
+        }
+    }
+}
 
 test "chrome bands and battery anchor preserve Flip and fit Brick" {
     const flip = Layout.init(752, 560, null, 2);

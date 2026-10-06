@@ -21,6 +21,52 @@ const vol_brt = subject.TestAccess.vol_brt;
 const backend = @import("backend");
 
 const tmpfs = @import("tmpfs");
+const chrome = @import("chrome");
+const z2d = @import("z2d");
+
+test "OSD dismissal restores chrome before the launcher becomes idle" {
+    osd.resetAnimState();
+    defer osd.resetAnimState();
+    var ctx = input_dispatch.Ctx.init(.{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .in_fd_int = 0,
+        .systems = &.{},
+        .max_visible = 5,
+        .theme = .{ .background = 0xff808080, .foreground = 0xffffffff },
+        .current_theme_name = null,
+        .saved_theme = .{},
+        .view_mode = .list,
+        .osd_last_read = 0,
+        .brt_osd_last_read = 0,
+        .screen = .{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } },
+    });
+    defer ctx.deinit();
+    const layout = activeLayout(&ctx);
+    var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
+    defer surface.deinit(std.testing.allocator);
+    const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    var zctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer zctx.deinit();
+    const footer_index = @as(usize, layout.origin_y + layout.px(layout.viewport_height - @import("render_frame").Layout.footer_height)) * layout.screen_width;
+
+    for ([_]bool{ false, true }) |layered| {
+        @memset(surface.image_surface_argb.buf, .{ .a = if (layered) 0 else 255, .r = 0, .g = 0, .b = 0 });
+        osd.active_osd = .volume;
+        osd.anim_state = .dismissing;
+        osd.anim_start_ns = 0;
+        try std.testing.expect(subject.TestAccess.prepareChrome(&ctx, &surface, layout, layered) == null);
+        try std.testing.expectEqual(osd.OsdType.none, osd.active_osd);
+        try std.testing.expectEqual(@as(u8, 102), surface.image_surface_argb.buf[0].r);
+        try chrome.drawFooter(&zctx, pixels, layout.screen_width, .console_list, ctx.theme, false, .nintendo, 0, layout, false);
+        var footer_drawn = false;
+        for (surface.image_surface_argb.buf[footer_index..]) |pixel| {
+            if (pixel.r > 102) footer_drawn = true;
+        }
+        try std.testing.expect(footer_drawn);
+        try std.testing.expectEqual(@as(i32, 2_000), pollTimeoutMs(.{ .now_ns = 0 }));
+    }
+}
 
 test "active layout refreshes after a UI scale selection" {
     var ctx = input_dispatch.Ctx.init(.{

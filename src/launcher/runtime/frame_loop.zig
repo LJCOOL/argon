@@ -42,6 +42,17 @@ fn activeLayout(ctx: *const input_dispatch.Ctx) render_frame.Layout {
     return render_frame.Layout.init(device.config.screen_width, device.config.screen_height, ctx.ui_scale, device.config.default_ui_scale);
 }
 
+fn prepareChrome(ctx: *input_dispatch.Ctx, surface: *z2d.Surface, layout: render_frame.Layout, layered: bool) ?chrome.OsdStripFrame {
+    const strip = chrome.prepareOsdStrip(ctx, layout);
+    if (layered) {
+        const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+        chrome.drawTintOverlay(ctx, pixels, layout);
+    } else {
+        chrome.drawTints(ctx, surface, layout);
+    }
+    return strip;
+}
+
 const TargetOrientation = enum { software, hardware };
 
 fn renderTargetOrientation(has_hardware_lease: bool) TargetOrientation {
@@ -433,11 +444,7 @@ pub const FrameLoop = struct {
             const chrome_surface = if (layered_frame) foreground_surface.? else target.surface;
             const chrome_pixels = if (layered_frame) foreground_pixels.? else pixels;
             const chrome_zctx = if (layered_frame) &foreground_zctx else &zctx;
-            if (layered_frame) {
-                chrome.drawTintOverlay(ctx, chrome_pixels, layout);
-            } else {
-                chrome.drawTints(ctx, target.surface, layout);
-            }
+            const osd_strip = prepareChrome(ctx, chrome_surface, layout, layered_frame);
 
             switch (ctx.screen) {
                 .console_list => |*st| try render_mod.renderConsoleListBreadcrumb(ctx, st),
@@ -453,7 +460,7 @@ pub const FrameLoop = struct {
             self.updateStatus(ctx);
             const headphone_plugged = runner.headphoneState() orelse false;
             try chrome.drawBattery(chrome_zctx, ctx.theme.foreground, headphone_plugged, transition_offsets.header_y, layout);
-            if (chrome.prepareOsdStrip(ctx, layout)) |strip| {
+            if (osd_strip) |strip| {
                 chrome.compositeOsdStrip(chrome_surface, strip);
             }
 
@@ -812,6 +819,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const ControlIteration = ModuleTestOwner.ControlIteration;
     /// Provides the original declaration for regression tests.
     pub const activeLayout = ModuleTestOwner.activeLayout;
+    /// Prepares OSD state and tint bands through the production frame path.
+    pub const prepareChrome = ModuleTestOwner.prepareChrome;
     /// Provides the original declaration for regression tests.
     pub const idle = ModuleTestOwner.idle;
     /// Provides the original declaration for regression tests.
