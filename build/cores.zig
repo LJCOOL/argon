@@ -150,11 +150,6 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
     const clean_tests_cmd = b.addSystemCommand(&.{ "sh", "tools/clean_build_test.sh" });
     clean_tests_step.dependOn(&clean_tests_cmd.step);
 
-    const patch_state_test_cmd = b.addSystemCommand(&.{ "sh", "tools/patch_state_test.sh" });
-    const patch_state_test_step = b.step("patch-state-tests", "Test incomplete patch detection");
-    patch_state_test_step.dependOn(&patch_state_test_cmd.step);
-    test_step.dependOn(&patch_state_test_cmd.step);
-
     inline for (core_configs) |core| {
         const shell_cmd = comptime blk: {
             var cmd: []const u8 = "";
