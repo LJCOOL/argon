@@ -33,7 +33,7 @@ pub const MuteSyncResult = enum {
     failed,
 };
 
-/// Consumes one notification, reads the state once, and applies transitions only.
+/// Applies headphone state, passing muted and whether to show the volume OSD; initialization stays silent.
 pub fn consumeAndApply(
     state: *MuteSyncState,
     force: bool,
@@ -60,7 +60,7 @@ pub fn consumeAndApply(
     if (state.last) |last| {
         if (last == muted) return .unchanged;
     }
-    if (!apply(muted)) {
+    if (!apply(muted, state.last != null)) {
         rearm();
         return .failed;
     }

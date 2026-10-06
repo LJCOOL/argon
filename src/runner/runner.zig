@@ -171,14 +171,14 @@ fn restoreMuteNotification() void {
     device_notify.restore();
 }
 
-fn applyHeadphoneState(muted: bool) bool {
+fn applyHeadphoneState(muted: bool, show_volume_osd: bool) bool {
     if (!audio.trySetInternalMute(muted)) return false;
     audio.setHeadphoneBoost(muted);
     vol_brt.setHeadphone(muted);
 
     const level = vol_brt.currentVolumePercent();
     audio.setVolumeLevel(level);
-    video.notifyVolumeChange(level);
+    if (show_volume_osd) video.notifyVolumeChange(level);
     return true;
 }
 

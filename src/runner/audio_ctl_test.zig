@@ -159,21 +159,21 @@ fn syncReportFailure() void {
     sync_failures += 1;
 }
 
-fn syncApply(muted: bool) bool {
+fn syncApply(muted: bool, show_volume_osd: bool) bool {
     sync_gpio_calls += 1;
     sync_gain_calls += 1;
     sync_volume_calls += 1;
-    sync_ui_calls += 1;
+    if (show_volume_osd) sync_ui_calls += 1;
     sync_applied_value = muted;
     return true;
 }
 
-fn syncApplyFailure(_: bool) bool {
+fn syncApplyFailure(_: bool, _: bool) bool {
     sync_gpio_calls += 1;
     return false;
 }
 
-test "consumeAndApply reads and applies one changed notification" {
+test "consumeAndApply initializes audio without a volume OSD" {
     var state = MuteSyncState{};
     sync_consumed = 0;
     sync_rearmed = 0;
@@ -188,7 +188,7 @@ test "consumeAndApply reads and applies one changed notification" {
     try testing.expectEqual(@as(u32, 1), sync_gpio_calls);
     try testing.expectEqual(@as(u32, 1), sync_gain_calls);
     try testing.expectEqual(@as(u32, 1), sync_volume_calls);
-    try testing.expectEqual(@as(u32, 1), sync_ui_calls);
+    try testing.expectEqual(@as(u32, 0), sync_ui_calls);
     try testing.expect(sync_applied_value);
     try testing.expectEqual(@as(u32, 0), sync_rearmed);
 }
@@ -215,10 +215,25 @@ test "consumeAndApply force synchronizes without a notification" {
     var state = MuteSyncState{};
     sync_consumed = 0;
     sync_gpio_calls = 0;
+    sync_ui_calls = 0;
 
     try testing.expectEqual(.applied, consumeAndApply(&state, true, syncConsume, syncRearm, syncReadTrue, 0, syncReportFailure, syncApply));
     try testing.expectEqual(@as(u32, 1), sync_consumed);
     try testing.expectEqual(@as(u32, 1), sync_gpio_calls);
+    try testing.expectEqual(@as(u32, 0), sync_ui_calls);
+}
+
+test "consumeAndApply shows volume OSD for a later headphone transition" {
+    var state = MuteSyncState{ .last = false };
+    sync_ui_calls = 0;
+    sync_volume_calls = 0;
+
+    try testing.expectEqual(.applied, consumeAndApply(&state, false, syncConsume, syncRearm, syncReadTrue, 0, syncReportFailure, syncApply));
+    try testing.expectEqual(@as(?bool, true), state.last);
+    try testing.expectEqual(@as(u32, 1), sync_volume_calls);
+    try testing.expectEqual(@as(u32, 1), sync_ui_calls);
+    try testing.expectEqual(.unchanged, consumeAndApply(&state, true, syncConsume, syncRearm, syncReadTrue, 1, syncReportFailure, syncApply));
+    try testing.expectEqual(@as(u32, 1), sync_ui_calls);
 }
 
 test "consumeAndApply does not repeat unchanged hardware state" {
@@ -241,4 +256,7 @@ test "consumeAndApply retains notification when GPIO application fails" {
     try testing.expectEqual(@as(?bool, null), state.last);
     try testing.expectEqual(@as(u32, 1), sync_gpio_calls);
     try testing.expectEqual(@as(u32, 1), sync_rearmed);
+    sync_ui_calls = 0;
+    try testing.expectEqual(.applied, consumeAndApply(&state, true, syncConsume, syncRearm, syncReadTrue, 1, syncReportFailure, syncApply));
+    try testing.expectEqual(@as(u32, 0), sync_ui_calls);
 }
