@@ -138,7 +138,7 @@ pub const CARD_H = geometry_ops.CARD_H;
 /// Standard card corner radius (pixels).
 pub const CARD_R: f64 = ui.CARD_RADIUS;
 /// Standard card alpha (0–255).
-pub const CARD_ALPHA: u8 = ui.CARD_ALPHA;
+pub const CARD_ALPHA: u8 = 204;
 /// Card bottom margin (pixels).
 pub const CARD_MARGIN_BOTTOM = geometry_ops.CARD_MARGIN_BOTTOM;
 
@@ -245,7 +245,7 @@ pub const STRIP_Y_OFFSCREEN = geometry_ops.STRIP_Y_OFFSCREEN;
 pub const STRIP_SLIDE_DISTANCE = geometry_ops.STRIP_SLIDE_DISTANCE;
 
 /// Strip backdrop alpha (0–255).
-pub const STRIP_BACKDROP_ALPHA: u8 = 204;
+pub const STRIP_BACKDROP_ALPHA: u8 = CARD_ALPHA;
 
 /// Module-owned strip pixels for compositing.
 pub var strip_tile: [STRIP_W * STRIP_H]z2d.pixel.ARGB = undefined;
@@ -899,7 +899,7 @@ pub fn renderFfBadgeTile(
     var ctx = z2d.Context.init(io, allocator, &sfc);
     defer ctx.deinit();
 
-    widgets.drawBadge(&ctx, 0.0, 0.0, @floatFromInt(FF_BADGE_W), @floatFromInt(BADGE_H), accent, CARD_ALPHA, .filled, 0.0) catch {
+    widgets.drawBadge(&ctx, 0.0, 0.0, @floatFromInt(FF_BADGE_W), @floatFromInt(BADGE_H), accent, ui.CARD_ALPHA, .filled, 0.0) catch {
         drew_ok = false;
     };
 
