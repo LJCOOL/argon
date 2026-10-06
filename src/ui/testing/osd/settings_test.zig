@@ -500,3 +500,12 @@ test "settings layouts render the highlight between rows during navigation" {
     const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
     try std.testing.expectEqual(ui.argbFromU32(accent), tile.pixels[145 * tile.width + 45]);
 }
+
+test "settings highlight snaps to its selected row with animations Off" {
+    subject.animations_enabled = false;
+    defer subject.animations_enabled = true;
+    beginSettingsCard();
+    defer beginSettingsCard();
+    try std.testing.expect(subject.TestAccess.setSettingsFocusAt(.overlay, 1_000));
+    try std.testing.expectEqual(@as(f64, 1), subject.TestAccess.settingsSelectionPosition());
+}

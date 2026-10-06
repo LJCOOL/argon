@@ -1075,6 +1075,7 @@ test "vertical coverflow renders a centered cover beside a clipped game list" {
     defer cache.deinit();
     defer ctx.deinit();
     ctx.view_mode = .vertical_coverflow;
+    ctx.noteMarquee();
     @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
     try render(&ctx, &ctx.screen.rom_browse);
     const accent = ui.argbFromU32(ctx.theme.accent);
@@ -1200,4 +1201,40 @@ test "vertical layered rendering puts the selection bar and text in the foregrou
     try render(&ctx, &ctx.screen.rom_browse);
     try std.testing.expectEqual(ui.argbFromU32(ctx.theme.accent), foreground.image_surface_argb.buf[125 * 752 + 340]);
     try std.testing.expectEqual(ui.argbFromU32(ctx.theme.background), surface.image_surface_argb.buf[125 * 752 + 340]);
+}
+
+test "Animations Off keeps overflowing coverflow titles and list labels stationary" {
+    const osd = @import("osd");
+    osd.animations_enabled = false;
+    defer osd.animations_enabled = true;
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752, 560);
+    zctx.rotate(std.math.pi);
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First"), .file_path = @constCast("/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Selected game with a very long name that must stay in its list panel and overflow the title viewport"), .file_path = @constCast("/selected.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Last"), .file_path = @constCast("/last.gb"), .system = undefined, .is_bundle = false },
+    };
+    var cache: art_mod.ArtCache = undefined;
+    var ctx: Ctx = undefined;
+    try initHorizontalRenderTest(allocator, &surface, &zctx, &roms, &ctx, &cache);
+    defer cache.deinit();
+    defer ctx.deinit();
+    const expected = try allocator.alloc(u32, frame_mod.frame.pixels.len);
+    defer allocator.free(expected);
+    for ([_]@TypeOf(ctx.view_mode){ .list, .vertical_coverflow, .horizontal_coverflow }) |mode| {
+        ctx.view_mode = mode;
+        ctx.marquee_start_ns = @import("screen").getMonotonicNs();
+        @memset(frame_mod.frame.pixels, ctx.theme.background);
+        try render(&ctx, &ctx.screen.rom_browse);
+        @memcpy(expected, frame_mod.frame.pixels);
+        ctx.marquee_start_ns -= 2_000_000_000;
+        @memset(frame_mod.frame.pixels, ctx.theme.background);
+        try render(&ctx, &ctx.screen.rom_browse);
+        try std.testing.expectEqualSlices(u32, expected, frame_mod.frame.pixels);
+    }
 }

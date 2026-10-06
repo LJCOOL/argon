@@ -18,6 +18,7 @@ pub const SettingsEntry = struct {
 pub const system_settings_entries = [_]SettingsEntry{
     .{ .name = "Theme", .description = "Change theme colours" },
     .{ .name = "Button Layout", .description = "Choose face button layout" },
+    .{ .name = "Animations", .description = "Enable or disable interface animations" },
     .{ .name = "UI Scale", .description = "Choose interface size" },
 };
 
@@ -32,6 +33,9 @@ pub fn systemSettingsEntries() []const SettingsEntry {
 
 /// Names displayed by the button-layout selector.
 pub const button_layout_options = [_][]const u8{ "Nintendo", "PlayStation" };
+
+/// Names displayed by the animation selector.
+pub const animation_options = [_][]const u8{ "On", "Off" };
 
 /// Reports theme loading result.
 pub const ThemeLoadResult = enum(u2) {
@@ -88,6 +92,12 @@ pub const Screen = union(enum) {
         /// Button-layout row scroll position.
         scroll: usize,
     },
+    animations: struct {
+        /// Selects On or Off.
+        selected: usize,
+        /// Tracks the visible option rows.
+        scroll: usize,
+    },
     theme_browser: struct {
         /// Selected theme index.
         selected: usize,
@@ -103,7 +113,7 @@ pub const Screen = union(enum) {
     /// Releases owned screen resources while preserving borrowed projections.
     pub fn deinitOwned(self: *Screen, allocator: std.mem.Allocator) void {
         switch (self.*) {
-            .console_list, .system_settings, .button_layout => {},
+            .console_list, .system_settings, .button_layout, .animations => {},
             .rom_browse => |*state| {
                 if (state.roms_owned) {
                     browse.freeRomList(allocator, state.roms);

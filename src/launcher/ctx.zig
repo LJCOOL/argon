@@ -81,6 +81,9 @@ pub const Ctx = struct {
     /// Owns complete screens saved for one-level return navigation.
     return_stack: std.ArrayListUnmanaged(ReturnFrame),
 
+    /// Stores the animation preference before previewing changes.
+    saved_animations_enabled: bool = true,
+
     /// Supplies initial state and borrowed dependencies.
     pub const BootArgs = struct {
         allocator: std.mem.Allocator,
@@ -112,6 +115,7 @@ pub const Ctx = struct {
             .system_settings => |state| state.selected,
             .theme_browser => |state| state.selected,
             .button_layout => |state| state.selected,
+            .animations => |state| state.selected,
         };
     }
 
@@ -211,8 +215,17 @@ pub const Ctx = struct {
         }
     }
 
+    /// Reports whether launcher and runner UI motion is enabled.
+    pub fn animationsEnabled(_: *const Ctx) bool {
+        return osd.animations_enabled;
+    }
+
     /// Starts interpolation from the current position to an index.
     pub fn startLerp(ctx: *Ctx, target_idx: usize) void {
+        if (!osd.animations_enabled) {
+            ctx.settleTo(target_idx);
+            return;
+        }
         if (ctx.view_mode == .vertical_coverflow and ctx.screen == .rom_browse) ctx.cover_transition.retarget(target_idx);
         ctx.anim_start_pos = ctx.current_pos;
         ctx.anim_start_scroll = ctx.current_scroll;
@@ -256,7 +269,7 @@ pub const Ctx = struct {
 
     /// Resets marquee timing using the monotonic clock.
     pub fn noteMarquee(ctx: *Ctx) void {
-        ctx.marquee_start_ns = screen_mod.getMonotonicNs();
+        ctx.marquee_start_ns = if (osd.animations_enabled) screen_mod.getMonotonicNs() else 0;
     }
 
     /// Pushes the active screen and transfers ownership of the replacement payload.
@@ -303,6 +316,10 @@ pub const Ctx = struct {
         ctx.frame_deadline = frame.frame_deadline;
         ctx.saved_theme = frame.saved_theme;
         discarded.deinitOwned(ctx.allocator);
+        if (!osd.animations_enabled) {
+            ctx.settleTo(selectionIndex(ctx.screen));
+            ctx.marquee_start_ns = 0;
+        }
     }
 
     /// Resets launch-boundary OSD state while retaining cached control values.
@@ -336,6 +353,10 @@ pub const Ctx = struct {
                 ctx.screen = s;
                 ctx.settleTo(next_position);
                 discarded.deinitOwned(ctx.allocator);
+                if (!osd.animations_enabled) {
+                    ctx.settleTo(selectionIndex(ctx.screen));
+                    ctx.marquee_start_ns = 0;
+                }
                 ctx.frame_deadline = screen_mod.getMonotonicNs();
             },
             .push => |s| ctx.pushScreen(s),

@@ -43,7 +43,7 @@ pub fn render(ctx: *Ctx, payload: *ConsoleListState) !void {
         const is_sel = idx == payload.selected;
 
         const atl = atlas.getAtlas(.regular, @as(f64, @floatFromInt(f.metrics.body_font)));
-        const marquee_offset: f64 = if (is_sel) blk: {
+        const marquee_offset: f64 = if (is_sel and ctx.animationsEnabled()) blk: {
             const tw = atlas.measureText(atl, entry.display_name);
             const vp_w = f.metrics.clip_right - f.metrics.clip_left - 2.0 * (f.metrics.bar_margin_x + f.metrics.bar_radius);
             break :blk marquee.computeMarqueeOffsetScaled(tw, vp_w, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);

@@ -660,6 +660,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const mi_gfx_tests_step = b.step("mi-gfx-tests", "Run MI_GFX ABI contract tests");
     mi_gfx_tests_step.dependOn(&run_mi_gfx_tests.step);
 
+    host_power_mod.addImport("settings", host_settings_mod);
     host_settings_mod.addImport("osd", host_osd_mod);
     host_settings_mod.addImport("display_effect", host_display_effect_mod);
 
@@ -1845,6 +1846,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .imports = renderer_test_imports,
         }),
     });
+    rom_renderer_tests.root_module.addImport("osd", host_osd_mod);
     const run_rom_renderer_tests = b.addRunArtifact(rom_renderer_tests);
     const run_button_layout_renderer_tests = b.addRunArtifact(button_layout_renderer_tests);
     run_rom_renderer_tests.step.name = "run rom_renderer_tests";

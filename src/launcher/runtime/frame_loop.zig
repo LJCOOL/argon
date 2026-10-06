@@ -305,8 +305,8 @@ pub const FrameLoop = struct {
             }
 
             const now_ns = screen_mod.getMonotonicNs();
-            const transition_offsets = self.launch.transitionState().offsets(now_ns, render_mod.transitionLayout(ctx, layout));
-            const transition_frame_complete = self.launch.transitionState().isComplete(now_ns);
+            const transition_offsets = self.launch.transitionState().offsets(if (osd.animations_enabled) now_ns else self.launch.transitionState().deadlineNs(), render_mod.transitionLayout(ctx, layout));
+            const transition_frame_complete = !osd.animations_enabled or self.launch.transitionState().isComplete(now_ns);
             var returning_frame_complete = false;
             const layered_candidate = target.lease != null and !dev_screenshot.pending() and switch (ctx.screen) {
                 .rom_browse => switch (ctx.view_mode) {
@@ -436,6 +436,7 @@ pub const FrameLoop = struct {
                 .rom_browse => |*st| try render_mod.renderRomBrowse(ctx, st),
                 .system_settings => |*st| try render_mod.renderSystemSettings(ctx, st),
                 .button_layout => |*st| try render_mod.renderButtonLayout(ctx, st),
+                .animations => |*st| try render_mod.renderAnimations(ctx, st),
                 .theme_browser => |*st| try render_mod.renderThemeBrowser(ctx, st),
             }
 
@@ -452,6 +453,7 @@ pub const FrameLoop = struct {
                 .rom_browse => |*st| try render_mod.renderRomBrowseBreadcrumb(ctx, st),
                 .system_settings => |*st| try render_mod.renderSystemSettingsBreadcrumb(ctx, st),
                 .button_layout => |*st| try render_mod.renderButtonLayoutBreadcrumb(ctx, st),
+                .animations => |*st| try render_mod.renderAnimationsBreadcrumb(ctx, st),
                 .theme_browser => |*st| try render_mod.renderThemeBrowserBreadcrumb(ctx, st),
             }
 

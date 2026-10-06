@@ -366,6 +366,12 @@ pub fn parseUiScale(content: []const u8) ?u8 {
     return if (scale > 0) scale else null;
 }
 
+/// Reads the animation preference; absent or unrecognized values keep animations enabled.
+pub fn parseAnimations(content: []const u8) bool {
+    const value = platform.parseStringSetting(content, "animations") orelse return true;
+    return !std.mem.eql(u8, value, "off");
+}
+
 const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.

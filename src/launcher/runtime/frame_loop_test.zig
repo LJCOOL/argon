@@ -370,3 +370,41 @@ test "shoulder navigation renders intermediate animation frames and settles at i
         }
     }
 }
+
+test "Animations Off settles list and both coverflow modes without intermediate frames" {
+    osd.animations_enabled = false;
+    defer osd.animations_enabled = true;
+    for ([_]@TypeOf(@as(input_dispatch.Ctx, undefined).view_mode){ .list, .vertical_coverflow, .horizontal_coverflow }) |mode| {
+        var ctx = input_dispatch.Ctx.init(.{
+            .allocator = std.testing.allocator,
+            .io = std.testing.io,
+            .in_fd_int = 0,
+            .systems = &.{},
+            .max_visible = 2,
+            .theme = .{},
+            .current_theme_name = null,
+            .saved_theme = .{},
+            .view_mode = mode,
+            .osd_last_read = 0,
+            .brt_osd_last_read = 0,
+            .screen = .{ .rom_browse = .{
+                .consoles = &.{},
+                .console_selected = 0,
+                .console_scroll = 0,
+                .roms = &.{},
+                .selected = 2,
+                .scroll = 1,
+            } },
+        });
+        defer ctx.deinit();
+        ctx.snapTo(2);
+        ctx.noteMarquee();
+        try std.testing.expect(!ctx.animating);
+        try std.testing.expectEqual(@as(f32, 2), ctx.current_pos);
+        try std.testing.expectEqual(@as(f32, 1), ctx.current_scroll);
+        try std.testing.expectEqual(@as(i64, 0), ctx.marquee_start_ns);
+        var loop: FrameLoop = undefined;
+        subject.TestAccess.advanceAnimation(&loop, &ctx);
+        try std.testing.expectEqual(@as(f32, 2), ctx.current_pos);
+    }
+}

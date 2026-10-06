@@ -45,5 +45,6 @@ pub fn dispatch(ctx: *Ctx, event: input_mod.InputEvent) ?Intent {
         .system_settings => |*s| handler_system_settings.handle(ctx, s, mapped_event),
         .theme_browser => |*s| handler_theme_browser.handle(ctx, s, mapped_event),
         .button_layout => |*s| handler_button_layout.handle(ctx, s, mapped_event),
+        .animations => |*s| @import("screens/animations/handler.zig").handle(ctx, s, mapped_event),
     };
 }

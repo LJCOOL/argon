@@ -242,3 +242,49 @@ test "theme_browser: KEY_B reverts saved theme" {
     try testing.expect(!osd.hints_card_tile_ready);
     try testing.expect(!osd.settings_card_tile_ready);
 }
+
+test "Animations submenu previews Off immediately and cancels to On" {
+    osd.animations_enabled = true;
+    defer osd.animations_enabled = true;
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_SELECT)));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    try testing.expect(ctx.screen == .animations);
+    try testing.expectEqual(@as(usize, 0), ctx.screen.animations.selected);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    try testing.expect(!osd.animations_enabled);
+    try testing.expect(!ctx.animating);
+    try testing.expectEqual(@as(f32, 1), ctx.current_pos);
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expect(osd.animations_enabled);
+}
+
+test "Animations confirmation preserves Off and returning preferences settle immediately" {
+    osd.animations_enabled = true;
+    defer osd.animations_enabled = true;
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_SELECT)));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expect(!osd.animations_enabled);
+    try testing.expect(!ctx.animating);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
+    try testing.expectEqual(@as(f32, 1), ctx.current_pos);
+    try testing.expect(!ctx.animating);
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    try testing.expectEqual(@as(usize, 1), ctx.screen.animations.selected);
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
+    try testing.expect(osd.animations_enabled);
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
+    try testing.expect(!osd.animations_enabled);
+}

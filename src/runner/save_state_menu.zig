@@ -13,6 +13,7 @@ const atlas = @import("atlas");
 const footer = @import("footer");
 const theme_mod = @import("theme");
 const UiLayout = @import("ui_layout");
+const osd = @import("osd");
 
 const preview_cache_count = 5;
 const max_preview_width: u32 = @as(u32, device.config.screen_width) * 4;
@@ -215,6 +216,7 @@ pub const Menu = struct {
     }
 
     fn selectionPositionAt(self: *const Menu, now_ns: u64) f32 {
+        if (!osd.animations_enabled) return @floatFromInt(self.selected);
         if (self.selection_animation) |animation| {
             return interpolatedSelectionPosition(
                 animation.from_position,
@@ -232,7 +234,7 @@ pub const Menu = struct {
         self.selected = target;
         const range = previewRangeForPositions(self.entries.len, from_position, target_position);
         const required_card_count = range.last_index - range.first_index + 1;
-        if (required_card_count > self.preview_cards.len) {
+        if (!osd.animations_enabled or required_card_count > self.preview_cards.len) {
             // Snap when the animation's full card range exceeds the cache capacity.
             self.selection_animation = null;
             self.ensurePreviewRange(allocator, target_position, target_position);
@@ -370,6 +372,7 @@ pub const Menu = struct {
     /// Reports when a close or successful-load transition is complete.
     pub fn transitionComplete(self: *const Menu, now_ns: i64) bool {
         if (self.transition != .closing and self.transition != .loading) return false;
+        if (!osd.animations_enabled) return true;
         const now: u64 = if (now_ns < 0) 0 else @intCast(now_ns);
         return now -| self.transition_started_ns >= transition_duration_ns;
     }
@@ -408,7 +411,7 @@ pub const Menu = struct {
         @memset(pixels[0..required], theme.background);
 
         const now: u64 = if (now_ns < 0) 0 else @intCast(now_ns);
-        const transition_t = @min(1.0, @as(f32, @floatFromInt(now -| self.transition_started_ns)) / @as(f32, @floatFromInt(transition_duration_ns)));
+        const transition_t = if (!osd.animations_enabled) @as(f32, 1) else @min(1.0, @as(f32, @floatFromInt(now -| self.transition_started_ns)) / @as(f32, @floatFromInt(transition_duration_ns)));
         const entry_t = if (self.transition == .entry) easeOutCubic(transition_t) else 1.0;
         const last_entry: i64 = @intCast(self.entries.len - 1);
         const selection_position = @max(0.0, @min(@as(f32, @floatFromInt(last_entry)), self.selectionPositionAt(now)));

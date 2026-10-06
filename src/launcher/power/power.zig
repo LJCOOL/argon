@@ -6,6 +6,7 @@ const builtin = @import("builtin");
 const device = @import("device");
 const fb_mod = @import("fb");
 const vol_brt = @import("vol_brt");
+const settings = @import("settings");
 
 /// Gives configured framebuffer byte count.
 pub const fb_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
@@ -265,6 +266,18 @@ pub fn renderCrtFadeFrame(t: f32, src: *const [fb_size]u8, dest: *[fb_size]u8) v
     }
 }
 
+fn shutdownAnimationsEnabled() bool {
+    const fd_raw = linux.open(device.data_path ++ "/settings.toml", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) return true;
+    const fd: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd);
+    var buf: [8192]u8 = undefined;
+    const count: isize = @bitCast(linux.read(fd, &buf, buf.len));
+    if (count <= 0) return true;
+    return settings.parseAnimations(buf[0..@intCast(count)]);
+}
+
 /// Animates shutdown for owner and returns resume ownership to the caller.
 pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
     const stop_ret = linux.kill(owner_pid, linux.SIG.STOP);
@@ -289,6 +302,15 @@ pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
 
     var vinfo: fb_mod.FbVarScreenInfo = undefined;
     _ = linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo));
+
+    if (!shutdownAnimationsEnabled()) {
+        _ = linux.llseek(fd, 0, null, 0);
+        _ = linux.write(fd, &fb_zero_buf, fb_size);
+        vinfo.yoffset = 0;
+        vinfo.activate = fb_mod.FB_ACTIVATE_NOW;
+        _ = linux.ioctl(fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(&vinfo));
+        return hold;
+    }
 
     const SQUEEZE_NS: i64 = 300_000_000;
     const FADE_NS: i64 = 200_000_000;

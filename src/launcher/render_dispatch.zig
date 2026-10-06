@@ -69,7 +69,7 @@ pub fn screenKind(ctx: *Ctx) footer.ScreenKind {
             .rom_browse,
         .system_settings => .system_settings,
         .theme_browser => .theme_browser,
-        .button_layout => .button_layout,
+        .button_layout, .animations => .button_layout,
     };
 }
 
@@ -85,6 +85,10 @@ pub const renderSystemSettingsBreadcrumb = render_system_settings.renderSystemSe
 pub const renderButtonLayout = render_button_layout.render;
 /// Renders the button-layout breadcrumb into the shared frame.
 pub const renderButtonLayoutBreadcrumb = render_button_layout.renderButtonLayoutBreadcrumb;
+/// Renders animation options into the shared frame.
+pub const renderAnimations = @import("screens/animations/render.zig").render;
+/// Renders the animation preference breadcrumb.
+pub const renderAnimationsBreadcrumb = @import("screens/animations/render.zig").renderAnimationsBreadcrumb;
 /// Renders console-list payload into the shared frame.
 pub const renderConsoleList = render_console_list.render;
 /// Renders the console-list breadcrumb into the shared frame.

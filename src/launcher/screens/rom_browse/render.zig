@@ -37,7 +37,7 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixel
     const title_atlas = atlas.getAtlas(.bold, geometry.font_size);
     const title_width = @as(f64, atlas.measureText(title_atlas, state.roms[selected].display_name));
     const title_viewport = geometry.clip_right - geometry.clip_left;
-    const title_offset = marquee.computeMarqueeOffsetScaled(title_width, title_viewport, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
+    const title_offset = if (!ctx.animationsEnabled()) 0 else marquee.computeMarqueeOffsetScaled(title_width, title_viewport, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
     const title_x = (geometry.clip_left + geometry.clip_right - title_width) / 2.0 + transition_x - title_offset;
     atlas.drawTextClippedOpacity(
         title_atlas,
@@ -125,7 +125,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         const is_sel = idx == state.selected;
 
         const atl = atlas.getAtlas(.regular, @as(f64, @floatFromInt(f.metrics.body_font)));
-        const marquee_offset: f64 = if (is_sel) blk: {
+        const marquee_offset: f64 = if (is_sel and ctx.animationsEnabled()) blk: {
             const tw = atlas.measureText(atl, entry.display_name);
             break :blk marquee.computeMarqueeOffsetScaled(tw, panel_width - 2.0 * (f.metrics.bar_margin_x + f.metrics.bar_radius), ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
         } else 0.0;

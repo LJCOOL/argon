@@ -406,3 +406,19 @@ test "Save States menu close action completes its runner animation" {
     try std.testing.expect(!menu.transitionComplete(@intCast(closes_at - 1)));
     try std.testing.expect(menu.transitionComplete(@intCast(closes_at)));
 }
+
+test "Save States Off snaps selection and completes close without delay" {
+    const osd = @import("osd");
+    osd.animations_enabled = false;
+    defer osd.animations_enabled = true;
+    var menu = try testMenu();
+    defer menu.deinit(std.testing.allocator);
+    menu.selected = 2;
+    menu.selection_animation = .{ .from_position = 0, .started_ns = 1_000 };
+    try std.testing.expectEqual(@as(f32, 2), subject.TestAccess.selectionPositionAt(&menu, 1_000));
+    menu.transition = .closing;
+    menu.transition_started_ns = 1_000;
+    try std.testing.expect(menu.transitionComplete(1_000));
+    menu.transition = .none;
+    try std.testing.expect(!menu.transitionComplete(1_000));
+}

@@ -35,7 +35,7 @@ pub const ArtSchedule = struct {
     /// Prepares the current screen's artwork requests.
     pub fn prepare(self: *ArtSchedule, ctx: *input_dispatch.Ctx, fast: fast_scroll.State, worker: *art_worker_mod.ArtWorker, art_frame: art_worker_mod.ArtSnapshot) void {
         switch (ctx.screen) {
-            .console_list, .system_settings, .theme_browser, .button_layout => {},
+            .console_list, .system_settings, .theme_browser, .button_layout, .animations => {},
             .rom_browse => |state| {
                 if (state.roms.len > 0) {
                     const roms_ptr: usize = @intFromPtr(state.roms.ptr);

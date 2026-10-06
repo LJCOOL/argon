@@ -570,6 +570,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     runner_mod.addImport("log", log_mod);
     power_mod.addImport("log", log_mod);
+    power_mod.addImport("settings", settings_mod);
 
     const art_worker_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/artwork/art_worker.zig"),

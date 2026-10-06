@@ -2094,6 +2094,11 @@ pub fn renderCrtShutdown() void {
         @memcpy(&framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
     }
 
+    if (!osd.animations_enabled) {
+        @memset(&framebuffer.pixel_bufs[0], 0);
+        presentFrame();
+        return;
+    }
     const t0 = nowNs();
     const SQUEEZE_NS: u64 = 300_000_000;
     while (true) {

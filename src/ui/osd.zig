@@ -343,6 +343,10 @@ fn settingsSelectionPosition() f64 {
 }
 
 fn advanceSettingsSelection(now_ns: i64) void {
+    if (!animations_enabled) {
+        settings_selection.moving = false;
+        return;
+    }
     if (!settings_selection.moving) return;
     const progress = std.math.clamp(@as(f64, @floatFromInt(now_ns - settings_selection.start_ns)) / 120_000_000.0, 0, 1);
     const target: f64 = @floatFromInt(@intFromEnum(settings_focus));
@@ -356,7 +360,7 @@ fn setSettingsFocusAt(focus: SettingsFocus, now_ns: i64) bool {
     if (settings_focus == focus) return false;
     advanceSettingsSelection(now_ns);
     const position = settingsSelectionPosition();
-    settings_selection = .{ .position = position, .start_position = position, .start_ns = now_ns, .moving = true };
+    settings_selection = .{ .position = position, .start_position = position, .start_ns = now_ns, .moving = animations_enabled };
     settings_focus = focus;
     settings_card_tile_ready = false;
     return true;
@@ -418,6 +422,9 @@ pub const clampOverlayIndexForMode = settings_ops.clampOverlayIndexForMode;
 /// OSD card tile content selection.
 pub const CardType = geometry_ops.CardType;
 
+/// Enables UI motion across the launcher and runner.
+pub var animations_enabled: bool = true;
+
 /// OSD animation phase selection.
 pub const OsdAnimState = enum { idle, appearing, visible, dismissing, held_visible };
 
@@ -477,8 +484,8 @@ pub fn triggerOsd(osd_type: OsdType, level: u8, disc_num: u8, duration_ns: i64, 
 
         if (anim_state == .dismissing) {
             // Re-anchor interrupted dismissal at the current timestamp.
-            anim_state = .appearing;
-            anim_t = 0.0;
+            anim_state = if (animations_enabled) .appearing else .visible;
+            anim_t = if (animations_enabled) 0.0 else 1.0;
             anim_start_ns = now;
         }
         card_tile_ready = false;
@@ -491,8 +498,8 @@ pub fn triggerOsd(osd_type: OsdType, level: u8, disc_num: u8, duration_ns: i64, 
     active_osd = osd_type;
     osd_level_cache = level;
     disc_num_cache = disc_num;
-    anim_state = .appearing;
-    anim_t = 0.0;
+    anim_state = if (animations_enabled) .appearing else .visible;
+    anim_t = if (animations_enabled) 0.0 else 1.0;
     anim_start_ns = now;
     hide_at_ns = now + duration_ns;
     card_tile_ready = false;
@@ -505,6 +512,17 @@ pub fn triggerOsd(osd_type: OsdType, level: u8, disc_num: u8, duration_ns: i64, 
 pub fn updateAnimState(now_ns: i64) void {
     settings_frame_ns = now_ns;
     advanceSettingsSelection(now_ns);
+    if (!animations_enabled) {
+        if (anim_state == .appearing) {
+            anim_state = .visible;
+            anim_t = 1;
+        }
+        if (anim_state == .dismissing) {
+            anim_state = .idle;
+            active_osd = .none;
+            hide_at_ns = 0;
+        }
+    }
     switch (anim_state) {
         .appearing => {
             const elapsed = now_ns - anim_start_ns;
@@ -539,9 +557,7 @@ pub fn updateAnimState(now_ns: i64) void {
                 return;
             }
             if (now_ns >= hide_at_ns) {
-                anim_state = .dismissing;
-                anim_t = 0.0;
-                anim_start_ns = now_ns;
+                startDismissal(now_ns);
             }
         },
         .held_visible => {},
@@ -735,6 +751,13 @@ pub fn renderStripTile(
 /// Starts dismissal at `now_ns` unless idle, resetting progress and re-anchoring animation.
 pub fn startDismissal(now_ns: i64) void {
     if (anim_state == .idle) return;
+    if (!animations_enabled) {
+        anim_state = .idle;
+        active_osd = .none;
+        hide_at_ns = 0;
+        anim_t = 1;
+        return;
+    }
     anim_state = .dismissing;
     anim_t = 0.0;
     anim_start_ns = now_ns;

@@ -384,6 +384,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     const settings_content = settings_mod.readFileAlloc(params.io, allocator, device.data_path ++ "/settings.toml");
     const requested_ui_scale: ?u8 = if (settings_content) |content| blk: {
         defer allocator.free(content);
+        osd.animations_enabled = settings_mod.parseAnimations(content);
         break :blk settings_mod.parseUiScale(content);
     } else null;
     video.setUiScale(requested_ui_scale);

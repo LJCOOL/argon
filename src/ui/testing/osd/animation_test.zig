@@ -350,3 +350,36 @@ test "activeOsdIsStrip: strip types true, others false" {
     (&subject.active_osd).* = .none;
     try std.testing.expect(!activeOsdIsStrip());
 }
+
+test "disabled animations show and dismiss overlays immediately but preserve visibility deadlines" {
+    subject.animations_enabled = false;
+    defer subject.animations_enabled = true;
+    resetAnimState();
+    defer resetAnimState();
+    triggerOsd(.volume, 5, 0, 1_000, 100);
+    try std.testing.expectEqual(OsdAnimState.visible, subject.anim_state);
+    try std.testing.expectEqual(@as(f32, 1), subject.anim_t);
+    subject.updateAnimState(1_099);
+    try std.testing.expectEqual(OsdAnimState.visible, subject.anim_state);
+    subject.updateAnimState(1_100);
+    try std.testing.expectEqual(OsdAnimState.idle, subject.anim_state);
+    triggerOsd(.settings, 0, 0, 1_000, 2_000);
+    subject.updateAnimState(20_000);
+    try std.testing.expectEqual(OsdAnimState.held_visible, subject.anim_state);
+    subject.startDismissal(20_000);
+    try std.testing.expectEqual(OsdAnimState.idle, subject.anim_state);
+}
+
+test "disabled animations retrigger a dismissing overlay at its final position" {
+    resetAnimState();
+    defer resetAnimState();
+    subject.animations_enabled = true;
+    defer subject.animations_enabled = true;
+    triggerOsd(.volume, 5, 0, 1_000, 100);
+    subject.startDismissal(500);
+    subject.animations_enabled = false;
+    triggerOsd(.volume, 6, 0, 1_000, 501);
+    try std.testing.expectEqual(OsdAnimState.visible, subject.anim_state);
+    try std.testing.expectEqual(@as(f32, 1), subject.anim_t);
+    try std.testing.expectEqual(@as(i64, 1_501), subject.hide_at_ns);
+}

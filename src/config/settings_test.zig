@@ -282,3 +282,16 @@ test "UI scale setting persists as a parseable integer preference" {
     try testing.expectEqualStrings("ui_scale = 3\n[GB]\nscale_mode = \"integer\"\n", buf[0..replaced]);
     try testing.expectError(error.InvalidScale, writeUiScaleBuf("", 0, &buf));
 }
+
+test "animations preference defaults on and roundtrips off without changing other settings" {
+    try testing.expect(subject.parseAnimations(""));
+    try testing.expect(subject.parseAnimations("animations = \"invalid\""));
+    var buf: [1024]u8 = undefined;
+    const n = try writeSettingBuf("button_layout = \"nintendo\"\n[GB]\nscale_mode = \"fit\"\n", "animations", "off", &buf);
+    try testing.expect(!subject.parseAnimations(buf[0..n]));
+    try testing.expect(std.mem.indexOf(u8, buf[0..n], "button_layout = \"nintendo\"") != null);
+    try testing.expect(std.mem.indexOf(u8, buf[0..n], "scale_mode = \"fit\"") != null);
+    var enabled_buf: [1024]u8 = undefined;
+    const m = try writeSettingBuf(buf[0..n], "animations", "on", &enabled_buf);
+    try testing.expect(subject.parseAnimations(enabled_buf[0..m]));
+}
