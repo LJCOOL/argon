@@ -52,7 +52,7 @@ case "$2" in
         exit "${CHECK_STATUS:-0}" ;;
     clean)
         touch "$CLEAN_MARKER"
-        exit "${CLEAN_STATUS:-0}" ;;
+        exit 99 ;;
     *) exit 99 ;;
 esac
 STUB
@@ -66,24 +66,21 @@ export PATH="$fixture/bin:$PATH"
 export CLEAN_MARKER="$fixture/cleaned" BOOTSTRAP_MARKER="$fixture/bootstrap-ran"
 cd "$fixture"
 sh "$ci_dir/check.sh"
-[ -f "$CLEAN_MARKER" ] && [ -f "$BOOTSTRAP_MARKER" ]
-for scenario in check bootstrap cleanup both; do
+[ ! -f "$CLEAN_MARKER" ] && [ -f "$BOOTSTRAP_MARKER" ]
+for scenario in check bootstrap; do
     rm -f "$CLEAN_MARKER" "$BOOTSTRAP_MARKER"
-    CHECK_STATUS=0 BOOTSTRAP_STATUS=0 CLEAN_STATUS=0
+    CHECK_STATUS=0 BOOTSTRAP_STATUS=0
     case "$scenario" in
         check) CHECK_STATUS=17 ;;
         bootstrap) BOOTSTRAP_STATUS=19 ;;
-        cleanup) CLEAN_STATUS=23 ;;
-        both) CHECK_STATUS=17; CLEAN_STATUS=23 ;;
     esac
-    export CHECK_STATUS BOOTSTRAP_STATUS CLEAN_STATUS
+    export CHECK_STATUS BOOTSTRAP_STATUS
     status=0
     sh "$ci_dir/check.sh" || status=$?
-    [ "$status" -ne 0 ] && [ -f "$CLEAN_MARKER" ] || { echo "$scenario lost failure or cleanup" >&2; exit 1; }
+    [ "$status" -ne 0 ] && [ ! -f "$CLEAN_MARKER" ] || { echo "$scenario lost failure or cleaned sources" >&2; exit 1; }
     case "$scenario" in
-        check|both) [ "$status" -eq 17 ] && [ ! -f "$BOOTSTRAP_MARKER" ] ;;
+        check) [ "$status" -eq 17 ] && [ ! -f "$BOOTSTRAP_MARKER" ] ;;
         bootstrap) [ "$status" -eq 19 ] ;;
-        cleanup) [ "$status" -eq 23 ] ;;
     esac
 done
 printf 'CI helper fixtures passed\n'

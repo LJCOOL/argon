@@ -18,5 +18,5 @@ jobs:
         run: sh tools/ci/setup.sh
       - name: Test CI helpers
         run: sh tools/ci/helpers_test.sh
-      - name: Run checks and clean sources
+      - name: Run checks
         run: sh tools/ci/check.sh

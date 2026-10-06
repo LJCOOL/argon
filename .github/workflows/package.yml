@@ -26,7 +26,7 @@ jobs:
         run: sh tools/ci/setup.sh
       - name: Test CI helpers
         run: sh tools/ci/helpers_test.sh
-      - name: Run checks and clean sources
+      - name: Run checks
         run: sh tools/ci/check.sh
       - name: Build launcher
         run: zig build -Doptimize=ReleaseFast
@@ -36,9 +36,6 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: zig build package -Doptimize=ReleaseFast -Dversion="$VERSION"
-      - name: Clean core sources
-        if: always() && steps.setup.outcome == 'success'
-        run: zig build clean
       - name: Verify complete bundle
         env:
           VERSION: ${{ steps.version.outputs.version }}

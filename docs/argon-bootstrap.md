@@ -22,9 +22,9 @@ The archive contains `runtime.sqfs`, `devices.toml`, `.tmp_update/argon-miyoo-lo
 
 Pull requests and branch pushes run the host, package, runtime-image, and bootstrap checks. Pushing a version tag such as `v1.2.3` runs those checks, builds the launcher and cores, and packages the three installer assets. Tags accept three unsigned decimal components and an optional uppercase beta suffix, such as `v1.2.3B1`. Hosted beta releases are marked as prereleases.
 
-The workflows install Zig 0.16.0 and SquashFS tools 4.7.5 from verified upstream archives. Build and check jobs have read-only repository permission. After checks, packaging, and source cleanup succeed, a separate job creates a GitHub Release with individually downloadable `argon.zip`, `argon-seed.zip`, and `argon-release.json` assets. An existing release causes publication to fail rather than replace its assets.
+The workflows install Zig 0.16.0 and SquashFS tools 4.7.5 from verified upstream archives. Build and check jobs have read-only repository permission. After checks and packaging succeed, a separate job creates a GitHub Release with individually downloadable `argon.zip`, `argon-seed.zip`, and `argon-release.json` assets. An existing release causes publication to fail rather than replace its assets.
 
-For local runs, install [act](https://nektosact.com/installation/index.html) and start a Docker-compatible engine. Run commands from the root of a normal checkout. Linked worktrees can contain Git pointers that resolve outside act's container, preventing patch checks and cleanup. Initialize recursive submodules and ensure core submodules are clean before running:
+For local runs, install [act](https://nektosact.com/installation/index.html) and start a Docker-compatible engine. Run commands from the root of a normal checkout. Linked worktrees can contain Git pointers that resolve outside act's container, preventing patch checks. Initialize recursive submodules and ensure core submodules are clean before running:
 
 ```sh
 git submodule update --init --recursive
@@ -48,7 +48,7 @@ Change `ref` in `.github/act/tag-push.json` to test another version. Keep its `"
 
 `.actrc` maps Ubuntu 22.04 to `catthehacker/ubuntu:act-22.04` and enables the artifact server at `.act/artifacts/`. On Apple Silicon, add `--container-architecture linux/amd64` if the selected image or tool requires it. The package command writes all three files into `dist/` inside the runner. act uploads a wrapper bundle containing those files under `.act/artifacts/`; extract that wrapper once to retrieve them. There is no separate `.act/argon.zip` output. A native `zig build package` leaves the three files directly in the local `dist/` directory.
 
-act uses local working files, so it includes uncommitted changes. It does not guarantee a clean checkout. Checks and builds apply the project's known core patches and attempt `zig build clean` afterward, including failure paths once setup succeeds. Cleanup failure prevents successful publication. Keep unrelated edits out of core submodules before running; cleanup reverses known patches and does not reset arbitrary changes.
+act uses local working files, so it includes uncommitted changes. It does not guarantee a clean checkout. Checks and builds apply the project's known core patches and leave them in place. The workflows do not run `zig build clean`. Keep unrelated edits out of core submodules before running.
 
 If using act's downloaded wrapper, replace the `dist/` source paths with the extracted files. The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write root `.tmp_update`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
 
