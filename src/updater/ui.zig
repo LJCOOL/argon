@@ -22,6 +22,19 @@ pub const Palette = struct {
     accent: u32 = 0xffe14b58,
 };
 
+/// Loads saved theme colours without accessing release files.
+pub fn loadPalette(io: std.Io, allocator: std.mem.Allocator) Palette {
+    return loadPaletteAt(io, allocator, device.data_path ++ "/settings.toml");
+}
+
+/// Loads a complete settings snapshot, falling back to the built-in palette when unavailable.
+pub fn loadPaletteAt(io: std.Io, allocator: std.mem.Allocator, path: []const u8) Palette {
+    const content = settings.readFileAlloc(io, allocator, path) orelse return .{};
+    defer allocator.free(content);
+    const theme = settings.parseThemeSnapshot(content) orelse return .{};
+    return .{ .background = theme.background, .foreground = theme.foreground, .accent = theme.accent };
+}
+
 /// Holds the semantic progress values needed to draw one updater frame.
 pub const FrameState = struct {
     /// Identifies whether the frame describes a first install or an update.
@@ -84,7 +97,10 @@ pub const Presenter = struct {
     row_bytes: usize,
     /// Stores the framebuffer page geometry returned by setup.
     var_info: fb.FbVarScreenInfo = undefined,
+    /// Stores the dimensions and scale used to render frames.
     layout: Layout,
+    /// Stores the selected theme snapshot for every frame.
+    palette: Palette,
     /// Identifies the page currently displayed when double buffering is active.
     db_page: u1 = 0,
 
@@ -139,6 +155,7 @@ pub const Presenter = struct {
             .row_bytes = row_bytes,
             .var_info = var_info,
             .layout = loadLayout(io, allocator),
+            .palette = loadPalette(io, allocator),
         };
         var setup_info = var_info;
         if (fb.setupDoubleBuffer(fd, &setup_info)) {
@@ -164,7 +181,7 @@ pub const Presenter = struct {
     pub fn draw(self: *Presenter, state: FrameState, spinner_phase: f64) !void {
         var ctx = z2d.Context.init(self.io, self.allocator, &self.surface);
         defer ctx.deinit();
-        try renderFrameWithLayout(&ctx, &self.surface, state, spinner_phase, .{}, self.layout);
+        try renderFrameWithLayout(&ctx, &self.surface, state, spinner_phase, self.palette, self.layout);
 
         if (self.surface != .image_surface_argb) return error.UnsupportedSurface;
         const raw_bytes = std.mem.sliceAsBytes(self.surface.image_surface_argb.buf);

@@ -336,3 +336,24 @@ test "updater selects persisted scale and falls back for invalid settings" {
     try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "settings.toml", .data = "ui_scale = nonsense\n" });
     try std.testing.expectEqual(@as(u8, 3), ui.loadLayoutAt(std.testing.io, std.testing.allocator, path, 1024, 768, 3).scale);
 }
+
+test "updater loads snapshot without theme files and rejects incomplete colours" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(path);
+    const settings_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/settings.toml", .{path});
+    defer std.testing.allocator.free(settings_path);
+    try std.testing.expectEqualDeep(ui.Palette{}, ui.loadPaletteAt(std.testing.io, std.testing.allocator, settings_path));
+    const fixtures = [_][]const u8{
+        "theme = \"Custom\"\ntheme_background = \"#FF123456\"\ntheme_foreground = \"#FFABCDEF\"\ntheme_accent = \"#00112233\"\n",
+        "theme_background = \"#FF123456\"\n",
+        "theme_background = \"#GG123456\"\ntheme_foreground = \"#FFABCDEF\"\ntheme_accent = \"#00112233\"\n",
+        "[GBA]\ntheme_background = \"#FF123456\"\ntheme_foreground = \"#FFABCDEF\"\ntheme_accent = \"#00112233\"\n",
+    };
+    for (fixtures, 0..) |fixture, i| {
+        try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "settings.toml", .data = fixture });
+        const expected: ui.Palette = if (i == 0) .{ .background = 0xff123456, .foreground = 0xffabcdef, .accent = 0x00112233 } else .{};
+        try std.testing.expectEqualDeep(expected, ui.loadPaletteAt(std.testing.io, std.testing.allocator, settings_path));
+    }
+}

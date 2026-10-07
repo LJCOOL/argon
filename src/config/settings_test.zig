@@ -295,3 +295,16 @@ test "animations preference defaults on and roundtrips off without changing othe
     const m = try writeSettingBuf(buf[0..n], "animations", "on", &enabled_buf);
     try testing.expect(subject.parseAnimations(enabled_buf[0..m]));
 }
+
+test "theme snapshot replaces colours and preserves unrelated sections" {
+    var buf: [2048]u8 = undefined;
+    const content = "theme = \"Old\"\ntheme_background = \"#FFFFFFFF\"\nui_scale = 2\n[GBA]\ntheme_background = \"section value\"\n";
+    const n = try subject.writeThemeBuf(testing.allocator, content, "New", .{ .background = 0xff123456, .foreground = 0xffabcdef, .accent = 0x00112233 }, &buf);
+    const result = buf[0..n];
+    try testing.expectEqualStrings("New", platform.parseStringSetting(result, "theme").?);
+    try testing.expectEqualStrings("#FF123456", platform.parseStringSetting(result, "theme_background").?);
+    try testing.expectEqualStrings("#FFABCDEF", platform.parseStringSetting(result, "theme_foreground").?);
+    try testing.expectEqualStrings("#00112233", platform.parseStringSetting(result, "theme_accent").?);
+    try testing.expectEqual(@as(?u8, 2), parseUiScale(result));
+    try testing.expect(std.mem.indexOf(u8, result, "[GBA]\ntheme_background = \"section value\"\n") != null);
+}
