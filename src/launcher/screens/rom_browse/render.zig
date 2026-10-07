@@ -130,8 +130,9 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
             break :blk marquee.computeMarqueeOffsetScaled(tw, panel_width - 2.0 * (f.metrics.bar_margin_x + f.metrics.bar_radius), ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
         } else 0.0;
 
+        const text_inset = if (is_sel) f.metrics.bar_margin_x + f.metrics.bar_radius else 0.0;
         const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        atlas.drawTextClippedRect(atl, list_pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(y + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + list_x), @floatCast(list_right + list_x), @floatCast(clip_top), @floatCast(clip_bottom));
+        atlas.drawTextClippedRect(atl, list_pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(y + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + text_inset + list_x), @floatCast(list_right - text_inset + list_x), @floatCast(clip_top), @floatCast(clip_bottom));
     }
 }
 
