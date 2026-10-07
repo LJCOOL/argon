@@ -38,7 +38,7 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixel
     const title_width = @as(f64, atlas.measureText(title_atlas, state.roms[selected].display_name));
     const title_viewport = geometry.clip_right - geometry.clip_left;
     const title_offset = marquee.computeMarqueeOffsetScaled(title_width, title_viewport, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
-    const title_x = (geometry.clip_left + geometry.clip_right - title_width) / 2.0 + transition_x - title_offset;
+    const title_x = @max(geometry.clip_left, (geometry.clip_left + geometry.clip_right - title_width) / 2.0) + transition_x - title_offset;
     atlas.drawTextClippedOpacity(
         title_atlas,
         pixels,
@@ -195,6 +195,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const frame_mod = ModuleTestOwner.frame_mod;
     /// Provides the original declaration for regression tests.
     pub const horizontalMetadataGeometry = ModuleTestOwner.horizontalMetadataGeometry;
+    /// Provides the original declaration for regression tests.
+    pub const renderHorizontalMetadata = ModuleTestOwner.renderHorizontalMetadata;
     /// Provides the original declaration for regression tests.
     pub const selectedRowFill = ModuleTestOwner.selectedRowFill;
     /// Provides the original declaration for regression tests.

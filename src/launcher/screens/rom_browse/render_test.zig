@@ -1318,3 +1318,35 @@ test "Animations Off still scrolls overflowing coverflow titles and list labels"
         try std.testing.expect(!std.mem.eql(u32, expected, frame_mod.frame.pixels));
     }
 }
+
+test "horizontal titles start overflowing labels at the left margin and center fitting labels" {
+    const allocator = std.testing.allocator;
+    const pixels = try allocator.alloc(u32, 752 * 560);
+    defer allocator.free(pixels);
+    const expected = try allocator.alloc(u32, pixels.len);
+    defer allocator.free(expected);
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    frame_mod.frame.layout = frame_mod.Layout.init(752, 560, null, 2);
+    frame_mod.frame.screen_width = 752;
+    frame_mod.frame.transition = .{};
+    const geometry = horizontalMetadataGeometry(frame_mod.frame.layout);
+    const title_atlas = atlas.getAtlas(.bold, geometry.font_size);
+    for ([_]atlas.PixelTarget{ .software, .foreground }) |target| {
+        atlas.setPixelTarget(target);
+        for ([_][]const u8{ "Short title", "The beginning of this very long title must remain visible before scrolling starts across the horizontal coverflow viewport" }) |title| {
+            var roms = [_]browse.RomEntry{.{ .display_name = @constCast(title), .file_path = @constCast("/title.gb"), .system = undefined, .is_bundle = false }};
+            var state: @FieldType(@import("screen").Screen, "rom_browse") = .{ .consoles = &.{}, .console_selected = 0, .console_scroll = 0, .roms = &roms, .selected = 0, .scroll = 0 };
+            var ctx: Ctx = undefined;
+            ctx.theme = .{ .foreground = 0xffffffff };
+            ctx.marquee_start_ns = @import("screen").getMonotonicNs();
+            @memset(pixels, 0);
+            @memset(expected, 0);
+            subject.TestAccess.renderHorizontalMetadata(&ctx, &state, pixels, 0, 0);
+            const width = atlas.measureText(title_atlas, title);
+            const x: f32 = if (width > 720) 16 else (752 - width) / 2;
+            atlas.drawTextClippedOpacity(title_atlas, expected, 752, title, x, geometry.baseline_y, ctx.theme.foreground, 16, 736, 255);
+            try std.testing.expectEqualSlices(u32, expected, pixels);
+        }
+    }
+}
