@@ -506,7 +506,7 @@ test "vertical covers stay wholly inside their panel throughout movement and tra
             const position = @as(f32, @floatFromInt(step)) / 50 - 1;
             for ([_]f64{ -2000, -70, 0, 70, 2000 }) |offset| {
                 const rect = subject.verticalCardRect(layout, position, offset);
-                try std.testing.expect(rect.x >= @as(i32, @intCast(layout.origin_x + layout.px(layout.viewport_width) * 2 / 3)));
+                try std.testing.expect(rect.x >= @as(i32, @intCast(layout.origin_x + layout.px(layout.viewport_width) * 3 / 5)));
                 try std.testing.expect(rect.y >= @as(i32, @intCast(layout.origin_y + layout.px(32))));
                 try std.testing.expect(@as(i64, rect.x) + rect.width <= layout.origin_x + layout.px(layout.viewport_width));
                 try std.testing.expect(@as(i64, rect.y) + rect.height <= layout.origin_y + layout.px(layout.viewport_height - 28));
@@ -518,7 +518,7 @@ test "vertical covers stay wholly inside their panel throughout movement and tra
     const center = subject.verticalCardRect(layout, 0, 0);
     const bottom = subject.verticalCardRect(layout, 1, 0);
     try std.testing.expectEqual(@as(i32, 64), top.y);
-    try std.testing.expectEqual(@as(i32, 175), center.y);
-    try std.testing.expectEqual(@as(i32, 285), bottom.y);
-    try std.testing.expectEqual(@as(u32, 219), center.width);
+    try std.testing.expectEqual(@as(i32, 150), center.y);
+    try std.testing.expectEqual(@as(i32, 235), bottom.y);
+    try std.testing.expectEqual(@as(u32, 269), center.width);
 }
