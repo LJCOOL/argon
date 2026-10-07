@@ -101,7 +101,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     const list_zctx = if (f.art_plan != null) f.foreground_zctx orelse f.zctx else f.zctx;
     const list_pixels = if (f.art_plan != null) f.foreground_pixels orelse f.pixels else f.pixels;
     const list_right = if (ctx.view_mode == .vertical_coverflow)
-        f.metrics.clip_left + (f.metrics.clip_right - f.metrics.clip_left) / 2.0 - @as(f64, @floatFromInt(f.layout.px(8)))
+        f.metrics.clip_left + (f.metrics.clip_right - f.metrics.clip_left) * 2.0 / 3.0 - @as(f64, @floatFromInt(f.layout.px(8)))
     else
         f.metrics.clip_right;
     const list_x = f.transition.list_x;
