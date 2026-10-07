@@ -957,7 +957,7 @@ pub fn renderFfBadgeTile(
     var ctx = z2d.Context.init(io, allocator, &sfc);
     defer ctx.deinit();
 
-    widgets.drawBadge(&ctx, 0.0, 0.0, @floatFromInt(FF_BADGE_W), @floatFromInt(BADGE_H), accent, ui.CARD_ALPHA, .filled, 0.0) catch {
+    widgets.drawBadge(&ctx, 0.0, 0.0, @floatFromInt(FF_BADGE_W), @floatFromInt(BADGE_H), accent, 255, .filled, 0.0) catch {
         drew_ok = false;
     };
 

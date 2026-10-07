@@ -260,5 +260,5 @@ test "runner OSD tiles render supplied theme colours" {
 
     renderFfBadgeTile(std.testing.io, std.testing.allocator, "FF", bg, fg, accent);
     try std.testing.expect((&subject.ff_badge_tile_ready).*);
-    try expectTilePixel(&(&subject.ff_badge_tile).*, ui.withAlpha(ui.argbFromU32(accent), ui.CARD_ALPHA));
+    try expectTilePixel(&(&subject.ff_badge_tile).*, ui.withAlpha(ui.argbFromU32(accent), 255));
 }
