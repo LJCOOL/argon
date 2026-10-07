@@ -437,6 +437,7 @@ pub const FrameLoop = struct {
                 .system_settings => |*st| try render_mod.renderSystemSettings(ctx, st),
                 .button_layout => |*st| try render_mod.renderButtonLayout(ctx, st),
                 .animations => |*st| try render_mod.renderAnimations(ctx, st),
+                .font => |*st| try render_mod.renderFont(ctx, st),
                 .theme_browser => |*st| try render_mod.renderThemeBrowser(ctx, st),
             }
 
@@ -454,6 +455,7 @@ pub const FrameLoop = struct {
                 .system_settings => |*st| try render_mod.renderSystemSettingsBreadcrumb(ctx, st),
                 .button_layout => |*st| try render_mod.renderButtonLayoutBreadcrumb(ctx, st),
                 .animations => |*st| try render_mod.renderAnimationsBreadcrumb(ctx, st),
+                .font => |*st| try render_mod.renderFontBreadcrumb(ctx, st),
                 .theme_browser => |*st| try render_mod.renderThemeBrowserBreadcrumb(ctx, st),
             }
 

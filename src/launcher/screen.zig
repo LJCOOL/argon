@@ -18,6 +18,7 @@ pub const SettingsEntry = struct {
 pub const system_settings_entries = [_]SettingsEntry{
     .{ .name = "Animations", .description = "Enable or disable interface animations" },
     .{ .name = "Button Layout", .description = "Choose face button layout" },
+    .{ .name = "Font", .description = "Choose interface font" },
     .{ .name = "Theme", .description = "Change theme colours" },
     .{ .name = "UI Scale", .description = "Choose interface size" },
 };
@@ -92,6 +93,12 @@ pub const Screen = union(enum) {
         /// Button-layout row scroll position.
         scroll: usize,
     },
+    font: struct {
+        /// Selects a bundled font row.
+        selected: usize,
+        /// Tracks the visible font rows.
+        scroll: usize,
+    },
     animations: struct {
         /// Selects On or Off.
         selected: usize,
@@ -113,7 +120,7 @@ pub const Screen = union(enum) {
     /// Releases owned screen resources while preserving borrowed projections.
     pub fn deinitOwned(self: *Screen, allocator: std.mem.Allocator) void {
         switch (self.*) {
-            .console_list, .system_settings, .button_layout, .animations => {},
+            .console_list, .system_settings, .button_layout, .animations, .font => {},
             .rom_browse => |*state| {
                 if (state.roms_owned) {
                     browse.freeRomList(allocator, state.roms);
@@ -148,3 +155,6 @@ pub fn getMonotonicNs() i64 {
     _ = std.c.clock_gettime(.MONOTONIC, &ts);
     return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
 }
+
+/// Names displayed by the font selector.
+pub const font_options = [_][]const u8{ "Exo 2", "Roboto" };

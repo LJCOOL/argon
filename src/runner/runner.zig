@@ -385,6 +385,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     const requested_ui_scale: ?u8 = if (settings_content) |content| blk: {
         defer allocator.free(content);
         osd.animations_enabled = settings_mod.parseAnimations(content);
+        const atlas = @import("atlas");
+        atlas.setFont(atlas.fontFromName(settings_mod.parseFont(content)));
         break :blk settings_mod.parseUiScale(content);
     } else null;
     video.setUiScale(requested_ui_scale);

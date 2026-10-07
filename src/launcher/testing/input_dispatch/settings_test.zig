@@ -81,7 +81,7 @@ test "system_settings: KEY_A drill-in reads themes (missing branch)" {
     defer ctx.deinit();
     const consoles = try makeConsoles(allocator, &systems[0], 1);
     defer browse.freeConsoleList(allocator, consoles);
-    ctx.screen = .{ .system_settings = .{ .selected = 2, .scroll = 0 } };
+    ctx.screen = .{ .system_settings = .{ .selected = 3, .scroll = 0 } };
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
@@ -283,4 +283,43 @@ test "Animations confirmation preserves Off and returning preferences settle imm
     try testing.expect(osd.animations_enabled);
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
     try testing.expect(!osd.animations_enabled);
+}
+
+test "font selector previews and cancels the saved choice" {
+    const atlas = osd.TestAccess.atlas;
+    defer atlas.setFont(.exo2);
+    atlas.setFont(.exo2);
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_SELECT)));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    try testing.expect(ctx.screen == .font);
+    osd.ff_badge_tile_ready = true;
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
+    try testing.expectEqual(atlas.Font.roboto, atlas.currentFont());
+    try testing.expect(!osd.ff_badge_tile_ready);
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
+    try testing.expectEqual(atlas.Font.exo2, atlas.currentFont());
+    try testing.expect(ctx.screen == .system_settings);
+}
+
+test "font confirmation retains choice and later cancellation restores it" {
+    const atlas = osd.TestAccess.atlas;
+    defer atlas.setFont(.exo2);
+    atlas.setFont(.exo2);
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.screen = .{ .system_settings = .{ .selected = 2, .scroll = 0 } };
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expectEqual(atlas.Font.roboto, atlas.currentFont());
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
+    try testing.expectEqual(atlas.Font.exo2, atlas.currentFont());
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
+    try testing.expectEqual(atlas.Font.roboto, atlas.currentFont());
 }

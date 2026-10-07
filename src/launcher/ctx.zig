@@ -83,6 +83,8 @@ pub const Ctx = struct {
 
     /// Stores the animation preference before previewing changes.
     saved_animations_enabled: bool = true,
+    /// Restores the active font when preview is cancelled.
+    saved_font: @import("atlas").Font = .exo2,
 
     /// Supplies initial state and borrowed dependencies.
     pub const BootArgs = struct {
@@ -116,6 +118,7 @@ pub const Ctx = struct {
             .theme_browser => |state| state.selected,
             .button_layout => |state| state.selected,
             .animations => |state| state.selected,
+            .font => |state| state.selected,
         };
     }
 

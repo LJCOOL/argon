@@ -260,10 +260,78 @@ pub const FontStyle = enum {
     bold,
 };
 
+/// Selects a bundled interface font.
+pub const Font = enum {
+    /// Uses Exo 2 regular and bold italic faces.
+    exo2,
+    /// Uses Roboto regular and bold italic faces.
+    roboto,
+};
+
+var active_font: Font = .exo2;
+
+/// Changes the font used for subsequent atlas requests.
+pub fn setFont(font: Font) void {
+    active_font = font;
+}
+
+/// Reports the active interface font.
+pub fn currentFont() Font {
+    return active_font;
+}
+
+/// Resolves saved identifiers, defaulting unknown values to Exo 2.
+pub fn fontFromName(name: []const u8) Font {
+    return std.meta.stringToEnum(Font, name) orelse .exo2;
+}
+
+const roboto_regular_14 = loadAtlas(@embedFile("assets/atlas_roboto_regular_14.atlas"));
+const roboto_regular_16 = loadAtlas(@embedFile("assets/atlas_roboto_regular_16.atlas"));
+const roboto_regular_28 = loadAtlas(@embedFile("assets/atlas_roboto_regular_28.atlas"));
+const roboto_regular_32 = loadAtlas(@embedFile("assets/atlas_roboto_regular_32.atlas"));
+const roboto_regular_36 = loadAtlas(@embedFile("assets/atlas_roboto_regular_36.atlas"));
+const roboto_regular_42 = loadAtlas(@embedFile("assets/atlas_roboto_regular_42.atlas"));
+const roboto_regular_48 = loadAtlas(@embedFile("assets/atlas_roboto_regular_48.atlas"));
+const roboto_bold_15 = loadAtlas(@embedFile("assets/atlas_roboto_bold_15.atlas"));
+const roboto_bold_16 = loadAtlas(@embedFile("assets/atlas_roboto_bold_16.atlas"));
+const roboto_bold_18 = loadAtlas(@embedFile("assets/atlas_roboto_bold_18.atlas"));
+const roboto_bold_28 = loadAtlas(@embedFile("assets/atlas_roboto_bold_28.atlas"));
+const roboto_bold_30 = loadAtlas(@embedFile("assets/atlas_roboto_bold_30.atlas"));
+const roboto_bold_32 = loadAtlas(@embedFile("assets/atlas_roboto_bold_32.atlas"));
+const roboto_bold_36 = loadAtlas(@embedFile("assets/atlas_roboto_bold_36.atlas"));
+const roboto_bold_45 = loadAtlas(@embedFile("assets/atlas_roboto_bold_45.atlas"));
+const roboto_bold_48 = loadAtlas(@embedFile("assets/atlas_roboto_bold_48.atlas"));
+const roboto_bold_54 = loadAtlas(@embedFile("assets/atlas_roboto_bold_54.atlas"));
+
 /// Returns an atlas only for an exact supported pixel size.
 pub fn findAtlas(style: FontStyle, font_size: f64) ?*const Atlas {
     if (!std.math.isFinite(font_size) or font_size < 0 or font_size > 255 or @floor(font_size) != font_size) return null;
     const size: u8 = @intFromFloat(font_size);
+    if (active_font == .roboto) return switch (style) {
+        .regular => switch (size) {
+            14 => &roboto_regular_14,
+            16 => &roboto_regular_16,
+            28 => &roboto_regular_28,
+            32 => &roboto_regular_32,
+            36 => &roboto_regular_36,
+            42 => &roboto_regular_42,
+            48 => &roboto_regular_48,
+            else => null,
+        },
+        .bold => switch (size) {
+            15 => &roboto_bold_15,
+            16 => &roboto_bold_16,
+            18 => &roboto_bold_18,
+            28 => &roboto_bold_28,
+            30 => &roboto_bold_30,
+            32 => &roboto_bold_32,
+            36 => &roboto_bold_36,
+            45 => &roboto_bold_45,
+            48 => &roboto_bold_48,
+            54 => &roboto_bold_54,
+            else => null,
+        },
+    };
     return switch (style) {
         .regular => switch (size) {
             14 => &regular_14,

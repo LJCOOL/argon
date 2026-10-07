@@ -308,3 +308,23 @@ test "theme snapshot replaces colours and preserves unrelated sections" {
     try testing.expectEqual(@as(?u8, 2), parseUiScale(result));
     try testing.expect(std.mem.indexOf(u8, result, "[GBA]\ntheme_background = \"section value\"\n") != null);
 }
+
+test "font preference preserves known choices and defaults unknown values" {
+    try testing.expectEqualStrings("exo2", subject.parseFont(""));
+    try testing.expectEqualStrings("roboto", subject.parseFont("font = \"roboto\""));
+    try testing.expectEqualStrings("exo2", subject.parseFont("font = \"unknown\""));
+}
+
+test "font setting round trips without changing other preferences" {
+    var buf: [512]u8 = undefined;
+    const n = try writeSettingBuf("animations = \"off\"\n[GB]\nscale_mode = \"fit\"\n", "font", "roboto", &buf);
+    try testing.expectEqualStrings("roboto", subject.parseFont(buf[0..n]));
+    try testing.expect(!subject.parseAnimations(buf[0..n]));
+    try testing.expect(std.mem.indexOf(u8, buf[0..n], "scale_mode = \"fit\"") != null);
+}
+
+test "Roboto preference round trips" {
+    var buf: [256]u8 = undefined;
+    const n = try writeSettingBuf("", "font", "roboto", &buf);
+    try testing.expectEqualStrings("roboto", subject.parseFont(buf[0..n]));
+}

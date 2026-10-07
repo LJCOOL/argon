@@ -673,6 +673,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "art", .module = art_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "osd", .module = osd_mod },
+            .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "tmpfs", .module = tmpfs_mod },
             .{ .name = "theme", .module = theme_mod },
             .{ .name = "settings", .module = settings_mod },
@@ -822,6 +823,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "scheduler", .module = scheduler_mod },
             .{ .name = "vol_brt", .module = vol_brt_mod },
             .{ .name = "osd", .module = osd_mod },
+            .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "device_notify", .module = device_notify_mod },
         },
     });

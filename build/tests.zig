@@ -1157,6 +1157,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         }),
     });
 
+    ctx_tests.root_module.addImport("atlas", host_atlas_mod);
     ctx_tests.root_module.addCSourceFile(.{
         .file = b.path("src/launcher/artwork/stb_image_impl.c"),
         .flags = &[_][]const u8{"-std=c99"},
@@ -1184,6 +1185,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "art", .module = host_art_mod },
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "osd", .module = host_osd_mod },
+                .{ .name = "atlas", .module = host_atlas_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "tmpfs", .module = host_tmpfs_mod },
                 .{ .name = "theme", .module = host_theme_mod },
@@ -1285,6 +1287,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "console_settings", .module = host_console_settings_mod },
                 .{ .name = "tmpfs", .module = host_tmpfs_mod },
                 .{ .name = "osd", .module = host_osd_mod },
+                .{ .name = "atlas", .module = host_atlas_mod },
                 .{ .name = "log", .module = test_log_mod },
                 .{ .name = "recents", .module = host_recents_mod },
                 .{ .name = "art_worker", .module = host_art_worker_mod },
@@ -1314,6 +1317,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "console_settings", .module = host_console_settings_mod },
             .{ .name = "tmpfs", .module = host_tmpfs_mod },
             .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "log", .module = test_log_mod },
             .{ .name = "recents", .module = host_recents_mod },
             .{ .name = "art_worker", .module = host_art_worker_mod },
@@ -1336,6 +1340,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "display_effect", .module = host_display_effect_mod },
             .{ .name = "tmpfs", .module = host_tmpfs_mod },
             .{ .name = "theme", .module = host_theme_mod },
@@ -1577,6 +1582,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "input_map", .module = host_input_map_mod },
             .{ .name = "launcher_transition", .module = host_launcher_transition_mod },
             .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "pending_launch", .module = host_pending_launch_mod },
             .{ .name = "runner", .module = test_runner_mod },
             .{ .name = "screen", .module = host_screen_mod },
@@ -1630,6 +1636,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "input_map", .module = host_input_map_mod },
             .{ .name = "log", .module = test_log_mod },
             .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "toml", .module = platform_mod },
             .{ .name = "scheduler", .module = host_scheduler_mod },
             .{ .name = "screen", .module = host_screen_mod },
@@ -1670,6 +1677,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "console_settings", .module = host_console_settings_mod },
             .{ .name = "tmpfs", .module = host_tmpfs_mod },
             .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "input_map", .module = host_input_map_mod },
             .{ .name = "art_worker", .module = host_art_worker_mod },
             .{ .name = "dar", .module = host_dar_mod },

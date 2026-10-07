@@ -71,6 +71,7 @@ test "settings to theme uses nested stack restoration" {
     ctx.applyIntent(enter_settings);
     _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     const enter_theme = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
     try testing.expect(enter_theme == .push);
     try testing.expect(enter_theme.push == .theme_browser);
@@ -145,6 +146,7 @@ test "nested theme detour restores each cancellation snapshot" {
     ctx.applyIntent(open_settings);
     try testing.expect(ctx.screen == .system_settings);
 
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     const open_inner_theme = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;

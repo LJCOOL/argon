@@ -99,6 +99,10 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
                     .selected = if (ctx.button_layout == .playstation) 1 else 0,
                     .scroll = 0,
                 } } };
+            } else if (std.mem.eql(u8, entries[payload.selected].name, "Font")) {
+                const atlas = @import("atlas");
+                ctx.saved_font = atlas.currentFont();
+                return .{ .push = .{ .font = .{ .selected = @intFromEnum(ctx.saved_font), .scroll = 0 } } };
             } else if (std.mem.eql(u8, entries[payload.selected].name, "Animations")) {
                 ctx.saved_animations_enabled = @import("osd").animations_enabled;
                 return .{ .push = .{ .animations = .{

@@ -16,6 +16,8 @@ const FontStyle = struct {
 };
 
 const FONT_STYLES = [_]FontStyle{
+    .{ .name = "Roboto Regular", .file_path = "src/ui/assets/Roboto-Regular.ttf", .prefix = "atlas_roboto_regular_", .sizes = &REGULAR_SIZES },
+    .{ .name = "Roboto Bold Italic", .file_path = "src/ui/assets/Roboto-BoldItalic.ttf", .prefix = "atlas_roboto_bold_", .sizes = &BOLD_SIZES },
     .{ .name = "Regular", .file_path = "src/ui/assets/Exo2-Regular.ttf", .prefix = "atlas_regular_", .sizes = &REGULAR_SIZES },
     .{ .name = "BoldItalic", .file_path = "src/ui/assets/Exo2-BoldItalic.ttf", .prefix = "atlas_bold_", .sizes = &BOLD_SIZES },
 };
@@ -69,6 +71,7 @@ pub fn main(init: std.process.Init) !void {
 
     var total_size: usize = 0;
     var total_glyphs: usize = 0;
+    var total_files: usize = 0;
 
     for (FONT_STYLES) |style| {
         const font_data = try std.Io.Dir.cwd().readFileAlloc(io, style.file_path, gpa, .unlimited);
@@ -87,6 +90,7 @@ pub fn main(init: std.process.Init) !void {
             std.debug.print("generating {s}{s}{d}.atlas ... ", .{ output_dir, style.prefix, font_size });
 
             const result = try generateAtlas(io, gpa, font_data, &ttf, font_size, filename);
+            total_files += 1;
             total_size += result.file_size;
             total_glyphs += result.glyph_count;
 
@@ -98,7 +102,7 @@ pub fn main(init: std.process.Init) !void {
         total_size,
         @as(f64, @floatFromInt(total_size)) / 1024.0,
         total_glyphs,
-        REGULAR_SIZES.len + BOLD_SIZES.len,
+        total_files,
     });
 }
 

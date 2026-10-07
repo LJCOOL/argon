@@ -125,6 +125,7 @@ fn parseViewMode(content: []const u8) view_mode.BrowseView {
 pub fn loadSettings(io: std.Io, allocator: std.mem.Allocator) Settings {
     var result = Settings{};
     osd.animations_enabled = true;
+    atlas.setFont(.exo2);
     const settings_path = device.data_path ++ "/settings.toml";
     const settings_content = settings.readFileAlloc(io, allocator, settings_path);
     if (settings_content) |content| {
@@ -157,6 +158,7 @@ pub fn loadSettings(io: std.Io, allocator: std.mem.Allocator) Settings {
             result.button_layout = input_map.parseSetting(content);
             result.ui_scale = settings.parseUiScale(content);
             osd.animations_enabled = settings.parseAnimations(content);
+            atlas.setFont(atlas.fontFromName(settings.parseFont(content)));
         }
     }
     return result;

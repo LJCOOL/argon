@@ -81,3 +81,48 @@ test "text preserves glyph coverage on a transparent foreground" {
     }
     try std.testing.expect(antialiased);
 }
+
+test "saved Roboto selects readable regular and bold atlases at every interface size" {
+    defer subject.setFont(.exo2);
+    subject.setFont(subject.fontFromName("roboto"));
+    try std.testing.expectEqual(subject.Font.roboto, subject.currentFont());
+    for ([_]u8{ 14, 16, 28, 32, 36, 42, 48 }) |size| {
+        const selected = getAtlas(.regular, @floatFromInt(size));
+        const glyph = subject.getGlyph(selected, 'A').?;
+        try std.testing.expect(glyph.bitmap_w > 0);
+        try std.testing.expect(glyph.bitmap_h > 0);
+        try std.testing.expect(subject.measureText(selected, "Preferences") > 0);
+    }
+    for ([_]u8{ 15, 16, 18, 28, 30, 32, 36, 45, 48, 54 }) |size| {
+        const selected = getAtlas(.bold, @floatFromInt(size));
+        try std.testing.expect(subject.getGlyph(selected, 'A').?.bitmap_w > 0);
+    }
+    try std.testing.expect(!std.mem.eql(u8, getAtlas(.regular, 32).pixels, getAtlas(.bold, 32).pixels));
+    try std.testing.expect(findAtlas(.regular, 54) == null);
+    try std.testing.expect(findAtlas(.bold, 42) == null);
+}
+
+test "Roboto titles use slanted bold glyphs" {
+    defer subject.setFont(.exo2);
+    subject.setFont(.roboto);
+    const selected = getAtlas(.bold, 48);
+    const glyph = subject.getGlyph(selected, 'I').?;
+    var top_sum: usize = 0;
+    var top_count: usize = 0;
+    var bottom_sum: usize = 0;
+    var bottom_count: usize = 0;
+    for (0..glyph.bitmap_w) |x| {
+        const top = (@as(usize, glyph.bitmap_y) * selected.header.atlas_width) + glyph.bitmap_x + x;
+        const bottom = (@as(usize, glyph.bitmap_y + glyph.bitmap_h - 1) * selected.header.atlas_width) + glyph.bitmap_x + x;
+        if (selected.pixels[top] > 32) {
+            top_sum += x;
+            top_count += 1;
+        }
+        if (selected.pixels[bottom] > 32) {
+            bottom_sum += x;
+            bottom_count += 1;
+        }
+    }
+    try std.testing.expect(top_count > 0 and bottom_count > 0);
+    try std.testing.expect(top_sum / top_count > bottom_sum / bottom_count + 2);
+}

@@ -69,7 +69,7 @@ pub fn screenKind(ctx: *Ctx) footer.ScreenKind {
             .rom_browse,
         .system_settings => .system_settings,
         .theme_browser => .theme_browser,
-        .button_layout, .animations => .button_layout,
+        .button_layout, .animations, .font => .button_layout,
     };
 }
 
@@ -111,3 +111,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const launcher_transition = ModuleTestOwner.launcher_transition;
 } else struct {};
+
+/// Renders the bundled font selector.
+pub const renderFont = @import("screens/font/render.zig").render;
+/// Renders the font selector breadcrumb.
+pub const renderFontBreadcrumb = @import("screens/font/render.zig").renderFontBreadcrumb;

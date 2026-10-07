@@ -411,3 +411,10 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const platform = ModuleTestOwner.platform;
 } else struct {};
+
+/// Reads the interface font identifier; absent or unknown choices default to Exo 2.
+pub fn parseFont(content: []const u8) []const u8 {
+    const value = platform.parseStringSetting(content, "font") orelse return "exo2";
+    if (std.mem.eql(u8, value, "roboto")) return "roboto";
+    return "exo2";
+}
