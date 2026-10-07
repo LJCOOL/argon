@@ -262,3 +262,22 @@ test "runner OSD tiles render supplied theme colours" {
     try std.testing.expect((&subject.ff_badge_tile_ready).*);
     try expectTilePixel(&(&subject.ff_badge_tile).*, ui.withAlpha(ui.argbFromU32(accent), 255));
 }
+
+test "runner light backgrounds increase card and strip tint at the threshold" {
+    defer subject.setRunnerBackgroundTint(0xff101010);
+    const cases = [_]struct { bg: u32, alpha: u8 }{
+        .{ .bg = 0xff7f7f7f, .alpha = 204 },
+        .{ .bg = 0xff808080, .alpha = 230 },
+        .{ .bg = 0xffffffff, .alpha = 230 },
+    };
+    for (cases) |case| {
+        subject.setRunnerBackgroundTint(case.bg);
+        for ([_]Layout{ Layout.init(752, 560, null, 2), Layout.init(1024, 768, null, 3) }) |layout| {
+            for ([_]CardType{ .settings, .hints, .volume }) |kind| {
+                const tile = renderLayoutTile(std.testing.io, std.testing.allocator, layout, kind, 5, case.bg, 0xff101010, 0xffe94560);
+                const pixel = tile.pixels[@as(usize, tile.width) * (tile.height - 2) + tile.width / 2];
+                try std.testing.expectEqual(case.alpha, pixel.a);
+            }
+        }
+    }
+}

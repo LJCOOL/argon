@@ -69,7 +69,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
     defer ctx.deinit();
     const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(storage));
     if (kind == .hints or kind == .settings) {
-        widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 6 * scale, bg, CARD_ALPHA) catch {};
+        widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 6 * scale, bg, background_alpha) catch {};
         const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
         atlas.drawTextUpright(header, pixels, width, if (kind == .hints) "HOTKEYS" else "DISPLAY", @floatCast(12 * scale), @floatCast(6 * scale), fg);
         const body = atlas.getAtlas(.regular, @floatCast(14 * scale));
@@ -107,7 +107,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
             widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 142 * scale, 100 * scale, "A", "Apply", .circle, .filled, 10, 0, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale) catch {};
         }
     } else {
-        widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 0, bg, STRIP_BACKDROP_ALPHA) catch {};
+        widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 0, bg, background_alpha) catch {};
         const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
         var label: []const u8 = switch (kind) {
             .volume => "VOLUME",
@@ -139,6 +139,18 @@ pub const CARD_H = geometry_ops.CARD_H;
 pub const CARD_R: f64 = ui.CARD_RADIUS;
 /// Standard card alpha (0–255).
 pub const CARD_ALPHA: u8 = 204;
+
+var background_alpha: u8 = CARD_ALPHA;
+
+/// Selects 90% tint for light runner backgrounds and 80% otherwise, invalidating tiles when opacity changes.
+pub fn setRunnerBackgroundTint(bg: u32) void {
+    const color = ui.argbFromU32(bg);
+    const sum = @as(u32, color.r) + color.g + color.b;
+    const next: u8 = if (sum >= 128 * 3) 230 else CARD_ALPHA;
+    if (background_alpha == next) return;
+    background_alpha = next;
+    invalidateThemeTiles();
+}
 /// Card bottom margin (pixels).
 pub const CARD_MARGIN_BOTTOM = geometry_ops.CARD_MARGIN_BOTTOM;
 
@@ -703,10 +715,10 @@ pub fn renderStripTile(
         drew_ok = false;
     };
     ctx.setSourceToPixel(.{ .argb = .{
-        .b = @intCast(@as(u32, bg_argb.b) * STRIP_BACKDROP_ALPHA / 255),
-        .g = @intCast(@as(u32, bg_argb.g) * STRIP_BACKDROP_ALPHA / 255),
-        .r = @intCast(@as(u32, bg_argb.r) * STRIP_BACKDROP_ALPHA / 255),
-        .a = STRIP_BACKDROP_ALPHA,
+        .b = @intCast(@as(u32, bg_argb.b) * background_alpha / 255),
+        .g = @intCast(@as(u32, bg_argb.g) * background_alpha / 255),
+        .r = @intCast(@as(u32, bg_argb.r) * background_alpha / 255),
+        .a = background_alpha,
     } });
     ctx.fill() catch {
         drew_ok = false;
@@ -808,7 +820,7 @@ pub fn renderCardTile(
         defer hints_ctx.deinit();
 
         const hints_card_h: f64 = @floatFromInt(HINTS_CARD_TILE_H);
-        widgets.drawCard(&hints_ctx, 0.0, 0.0, @floatFromInt(HINTS_CARD_TILE_W), hints_card_h, CARD_R, bg, CARD_ALPHA) catch {
+        widgets.drawCard(&hints_ctx, 0.0, 0.0, @floatFromInt(HINTS_CARD_TILE_W), hints_card_h, CARD_R, bg, background_alpha) catch {
             drew_ok = false;
         };
 
@@ -853,7 +865,7 @@ pub fn renderCardTile(
 
         const settings_card_h: f64 = @floatFromInt(SETTINGS_CARD_TILE_H);
         const settings_card_w: f64 = @floatFromInt(SETTINGS_CARD_TILE_W);
-        widgets.drawCard(&settings_ctx, 0.0, 0.0, settings_card_w, settings_card_h, CARD_R, bg, CARD_ALPHA) catch {};
+        widgets.drawCard(&settings_ctx, 0.0, 0.0, settings_card_w, settings_card_h, CARD_R, bg, background_alpha) catch {};
 
         const atl = atlas.getAtlas(.regular, 28.0);
         const header_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE);

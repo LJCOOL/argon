@@ -1897,6 +1897,7 @@ pub fn dismissIdleWarning() void {
 /// Updates OSD colors using packed values.
 pub fn setOsdThemeColours(bg: u32, fg: u32, accent: u32) void {
     const changed = framebuffer.g_osd_bg != bg or framebuffer.g_osd_fg != fg or framebuffer.g_osd_accent != accent;
+    osd.setRunnerBackgroundTint(bg);
     framebuffer.g_osd_bg = bg;
     framebuffer.g_osd_fg = fg;
     framebuffer.g_osd_accent = accent;
