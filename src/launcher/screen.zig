@@ -14,11 +14,11 @@ pub const SettingsEntry = struct {
     description: []const u8,
 };
 
-/// Built-in system-settings entries.
+/// Lists built-in preferences alphabetically, with developer-only UI Scale last.
 pub const system_settings_entries = [_]SettingsEntry{
-    .{ .name = "Theme", .description = "Change theme colours" },
-    .{ .name = "Button Layout", .description = "Choose face button layout" },
     .{ .name = "Animations", .description = "Enable or disable interface animations" },
+    .{ .name = "Button Layout", .description = "Choose face button layout" },
+    .{ .name = "Theme", .description = "Change theme colours" },
     .{ .name = "UI Scale", .description = "Choose interface size" },
 };
 

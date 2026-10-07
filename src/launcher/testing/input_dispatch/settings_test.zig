@@ -81,7 +81,7 @@ test "system_settings: KEY_A drill-in reads themes (missing branch)" {
     defer ctx.deinit();
     const consoles = try makeConsoles(allocator, &systems[0], 1);
     defer browse.freeConsoleList(allocator, consoles);
-    ctx.screen = .{ .system_settings = .{ .selected = 0, .scroll = 0 } };
+    ctx.screen = .{ .system_settings = .{ .selected = 2, .scroll = 0 } };
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
 
@@ -249,8 +249,6 @@ test "Animations submenu previews Off immediately and cancels to On" {
     var ctx = testCtx(&.{});
     defer ctx.deinit();
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_SELECT)));
-    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
-    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
     try testing.expect(ctx.screen == .animations);
     try testing.expectEqual(@as(usize, 0), ctx.screen.animations.selected);
@@ -269,18 +267,16 @@ test "Animations confirmation preserves Off and returning preferences settle imm
     var ctx = testCtx(&.{});
     defer ctx.deinit();
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_SELECT)));
-    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
-    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
     _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
     try testing.expect(ctx.screen == .system_settings);
     try testing.expect(!osd.animations_enabled);
     try testing.expect(!ctx.animating);
-    _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     try testing.expectEqual(@as(f32, 1), ctx.current_pos);
     try testing.expect(!ctx.animating);
-    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_UP)));
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
     try testing.expectEqual(@as(usize, 1), ctx.screen.animations.selected);
     _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
