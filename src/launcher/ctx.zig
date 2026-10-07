@@ -269,7 +269,7 @@ pub const Ctx = struct {
 
     /// Resets marquee timing using the monotonic clock.
     pub fn noteMarquee(ctx: *Ctx) void {
-        ctx.marquee_start_ns = if (osd.animations_enabled) screen_mod.getMonotonicNs() else 0;
+        ctx.marquee_start_ns = screen_mod.getMonotonicNs();
     }
 
     /// Pushes the active screen and transfers ownership of the replacement payload.
@@ -318,7 +318,7 @@ pub const Ctx = struct {
         discarded.deinitOwned(ctx.allocator);
         if (!osd.animations_enabled) {
             ctx.settleTo(selectionIndex(ctx.screen));
-            ctx.marquee_start_ns = 0;
+            ctx.noteMarquee();
         }
     }
 
@@ -355,7 +355,7 @@ pub const Ctx = struct {
                 discarded.deinitOwned(ctx.allocator);
                 if (!osd.animations_enabled) {
                     ctx.settleTo(selectionIndex(ctx.screen));
-                    ctx.marquee_start_ns = 0;
+                    ctx.noteMarquee();
                 }
                 ctx.frame_deadline = screen_mod.getMonotonicNs();
             },

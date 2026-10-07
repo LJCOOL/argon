@@ -1283,7 +1283,7 @@ test "vertical layered rendering puts the selection bar and text in the foregrou
     try std.testing.expectEqual(ui.argbFromU32(ctx.theme.background), surface.image_surface_argb.buf[125 * 752 + 340]);
 }
 
-test "Animations Off keeps overflowing coverflow titles and list labels stationary" {
+test "Animations Off still scrolls overflowing coverflow titles and list labels" {
     const osd = @import("osd");
     osd.animations_enabled = false;
     defer osd.animations_enabled = true;
@@ -1315,6 +1315,6 @@ test "Animations Off keeps overflowing coverflow titles and list labels stationa
         ctx.marquee_start_ns -= 2_000_000_000;
         @memset(frame_mod.frame.pixels, ctx.theme.background);
         try render(&ctx, &ctx.screen.rom_browse);
-        try std.testing.expectEqualSlices(u32, expected, frame_mod.frame.pixels);
+        try std.testing.expect(!std.mem.eql(u32, expected, frame_mod.frame.pixels));
     }
 }

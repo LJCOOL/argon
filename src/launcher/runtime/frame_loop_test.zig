@@ -402,7 +402,7 @@ test "Animations Off settles list and both coverflow modes without intermediate 
         try std.testing.expect(!ctx.animating);
         try std.testing.expectEqual(@as(f32, 2), ctx.current_pos);
         try std.testing.expectEqual(@as(f32, 1), ctx.current_scroll);
-        try std.testing.expectEqual(@as(i64, 0), ctx.marquee_start_ns);
+        try std.testing.expect(ctx.marquee_start_ns > 0);
         var loop: FrameLoop = undefined;
         subject.TestAccess.advanceAnimation(&loop, &ctx);
         try std.testing.expectEqual(@as(f32, 2), ctx.current_pos);
