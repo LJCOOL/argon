@@ -24,6 +24,7 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
         patches_base: []const u8 = "",
 
         uses_cxx: bool = false,
+        c_wrapper: []const u8 = "",
     };
 
     const core_configs = [_]CoreConfig{
@@ -123,6 +124,7 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
 
         .{
             .name = "dsperate",
+            .c_wrapper = "tools/zig-cc-wrapper.sh",
             .dir = "src/runner/dsperate",
             .makefile = "Makefile.libretro",
             .output = "dsperate_libretro.so",
@@ -146,6 +148,9 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
     const clean_cmd = b.addSystemCommand(&.{ "sh", "tools/clean_build.sh" });
     clean_step.dependOn(&clean_cmd.step);
 
+    const patch_tests_cmd = b.addSystemCommand(&.{ "sh", "tools/apply_patch_test.sh" });
+    test_step.dependOn(&patch_tests_cmd.step);
+
     const clean_tests_step = b.step("clean-tests", "Test build cleanup");
     const clean_tests_cmd = b.addSystemCommand(&.{ "sh", "tools/clean_build_test.sh" });
     clean_tests_step.dependOn(&clean_tests_cmd.step);
@@ -162,13 +167,14 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             if (cmd.len > 0) cmd = cmd ++ " && ";
 
             const cc_wrapper = if (core.uses_cxx) "tools/zig-cxx-wrapper.sh" else "tools/zig-cc-wrapper.sh";
+            const c_wrapper = if (core.c_wrapper.len > 0) core.c_wrapper else cc_wrapper;
             cmd = cmd ++
                 "CFLAGS='" ++ core.neon_cflags ++ "' " ++
                 "make -C '" ++ core.dir ++ "'" ++
                 " -f '" ++ core.makefile ++ "'" ++
                 " platform=" ++ core.platform ++
                 core.extra_make_args ++
-                " CC=\"$(pwd)/" ++ cc_wrapper ++ " -target " ++ core_target ++ "\"" ++
+                " CC=\"$(pwd)/" ++ c_wrapper ++ " -target " ++ core_target ++ "\"" ++
                 " CXX=\"$(pwd)/" ++ cc_wrapper ++ " -target " ++ core_target ++ "\"" ++
                 " AS=\"$(pwd)/tools/zig-cc-wrapper.sh -target " ++ core_target ++ "\"" ++
                 " -j4";

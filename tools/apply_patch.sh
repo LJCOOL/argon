@@ -13,7 +13,7 @@ echo "[patch] $patch_path"
 new_files_absent() {
     awk '
         $1 == "---" { new_file = ($2 == "/dev/null") }
-        $1 == "+++" && new_file { sub(/^[^/]*\//, "", $2); print $2 }
+        $1 == "+++" && new_file { print substr($2, index($2, "/") + 1) }
     ' "$patch_path" | while IFS= read -r created_path; do
         if [ -e "$patch_base/$created_path" ] || [ -L "$patch_base/$created_path" ]; then return 1; fi
     done

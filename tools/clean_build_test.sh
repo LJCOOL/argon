@@ -66,6 +66,8 @@ git -C "$fixture_supafaust" add .
 git -C "$fixture_supafaust" commit -qm initial
 
 make_fixture_repo "$fixture_dsperate"
+copy_head_file "$source_dsperate" src/core/crypto/aes.c "$fixture_dsperate" src/core/crypto/aes.c
+copy_head_file "$source_dsperate" src/core/io/dsi_font.cpp "$fixture_dsperate" src/core/io/dsi_font.cpp
 copy_head_file "$source_dsperate" CMakeLists.txt "$fixture_dsperate" CMakeLists.txt
 copy_head_file "$source_dsperate" src/core/CMakeLists.txt "$fixture_dsperate" src/core/CMakeLists.txt
 copy_head_file "$source_dsperate" src/core/gpu/gpu.cpp "$fixture_dsperate" src/core/gpu/gpu.cpp
