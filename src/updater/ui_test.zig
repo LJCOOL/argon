@@ -10,9 +10,8 @@ const Layout = @import("ui_layout");
 const screen_width = 752;
 const screen_height = 560;
 const pixel_count = screen_width * screen_height;
-const argon_dark_background = z2d.pixel.ARGB{ .a = 0xff, .r = 0x12, .g = 0x10, .b = 0x1a };
-const argon_dark_foreground = z2d.pixel.ARGB{ .a = 0xff, .r = 0xc5, .g = 0xa8, .b = 0xff };
-const argon_dark_accent = z2d.pixel.ARGB{ .a = 0xff, .r = 0xe1, .g = 0x4b, .b = 0x58 };
+const black = z2d.pixel.ARGB{ .a = 0xff, .r = 0, .g = 0, .b = 0 };
+const white = z2d.pixel.ARGB{ .a = 0xff, .r = 0xff, .g = 0xff, .b = 0xff };
 
 const RowRun = struct {
     first: usize,
@@ -55,7 +54,7 @@ fn countPixels(pixels: []const z2d.pixel.ARGB, expected: z2d.pixel.ARGB) usize {
 fn countNonBackgroundInRows(pixels: []const z2d.pixel.ARGB, first_row: usize, last_row: usize) usize {
     var count: usize = 0;
     for (pixels[first_row * screen_width .. last_row * screen_width]) |pixel| {
-        if (!std.meta.eql(pixel, argon_dark_background)) count += 1;
+        if (!std.meta.eql(pixel, black)) count += 1;
     }
     return count;
 }
@@ -189,11 +188,10 @@ test "updater install frame fills the fixed palette and renders copy" {
     ui.applyEvent(&state, .{ .stage = .installing_files });
     try renderInto(pixels, state, 0.0);
 
-    try std.testing.expect(countPixels(pixels, argon_dark_background) > pixel_count / 2);
-    try expectPixelPresent(pixels, argon_dark_background);
-    try expectPixelPresent(pixels, argon_dark_foreground);
-    try expectPixelPresent(pixels, argon_dark_accent);
-    try std.testing.expect(countPixels(pixels, argon_dark_foreground) > 20);
+    try std.testing.expect(countPixels(pixels, black) > pixel_count / 2);
+    try expectPixelPresent(pixels, black);
+    try expectPixelPresent(pixels, white);
+    try std.testing.expect(countPixels(pixels, white) > 20);
     try std.testing.expect(countNonBackgroundInRows(pixels, 200, 270) > 0);
     try std.testing.expect(countNonBackgroundInRows(pixels, 270, 320) > 0);
 }
@@ -232,20 +230,11 @@ test "updater frame keeps elements in device screen order" {
     atlas.setPixelTarget(.hardware);
     try renderInto(pixels, state, 0.0);
 
-    var accent_runs: [4]RowRun = undefined;
-    const accent_run_count = try collectRowRuns(pixels, argon_dark_accent, &accent_runs);
-    try std.testing.expectEqual(@as(usize, 1), accent_run_count);
-
-    var foreground_runs: [6]RowRun = undefined;
-    const foreground_run_count = try collectRowRuns(pixels, argon_dark_foreground, &foreground_runs);
-    try std.testing.expectEqual(@as(usize, 3), foreground_run_count);
-    const first_text_pixels = countPixels(pixels[foreground_runs[0].first * screen_width .. (foreground_runs[0].last + 1) * screen_width], argon_dark_foreground);
-    const second_text_pixels = countPixels(pixels[foreground_runs[1].first * screen_width .. (foreground_runs[1].last + 1) * screen_width], argon_dark_foreground);
-    const third_text_pixels = countPixels(pixels[foreground_runs[2].first * screen_width .. (foreground_runs[2].last + 1) * screen_width], argon_dark_foreground);
-
-    try std.testing.expect(first_text_pixels < second_text_pixels);
-    try std.testing.expect(second_text_pixels < third_text_pixels);
-    try std.testing.expect(accent_runs[0].last < foreground_runs[0].first);
+    var runs: [4]RowRun = undefined;
+    const run_count = try collectRowRuns(pixels, white, &runs);
+    try std.testing.expectEqual(@as(usize, 3), run_count);
+    try std.testing.expect(runs[0].last < runs[1].first);
+    try std.testing.expect(runs[1].last < runs[2].first);
 }
 
 test "updater update frame changes with spinner phase and title" {
@@ -267,21 +256,19 @@ test "updater update frame changes with spinner phase and title" {
     ui.applyEvent(&update_state, .{ .stage = .installing_files });
     try renderInto(update, update_state, 0.0);
 
-    try expectPixelPresent(update, argon_dark_accent);
+    try expectPixelPresent(update, white);
     try std.testing.expect(!std.mem.eql(z2d.pixel.ARGB, first, second));
     try std.testing.expect(!std.mem.eql(z2d.pixel.ARGB, first, update));
-    try std.testing.expect(countPixels(update, argon_dark_foreground) > 20);
+    try std.testing.expect(countPixels(update, white) > 20);
 }
 
 test "updater renders full native frames at Flip and Brick scales" {
-    for ([_]struct { width: u32, height: u32, scale: u8, spinner: Bounds, text: [3]Bounds }{
+    for ([_]struct { width: u32, height: u32, scale: u8, spinner: Bounds, text: [2]Bounds }{
         .{ .width = 752, .height = 560, .scale = 2, .spinner = .{ .left = 351, .top = 134, .right = 401, .bottom = 184 }, .text = .{
-            .{ .left = 304, .top = 213, .right = 446, .bottom = 231 },
             .{ .left = 238, .top = 253, .right = 512, .bottom = 276 },
             .{ .left = 217, .top = 300, .right = 534, .bottom = 324 },
         } },
         .{ .width = 1024, .height = 768, .scale = 3, .spinner = .{ .left = 474, .top = 165, .right = 550, .bottom = 242 }, .text = .{
-            .{ .left = 404, .top = 283, .right = 618, .bottom = 311 },
             .{ .left = 305, .top = 342, .right = 717, .bottom = 378 },
             .{ .left = 275, .top = 413, .right = 750, .bottom = 450 },
         } },
@@ -295,19 +282,18 @@ test "updater renders full native frames at Flip and Brick scales" {
         defer ctx.deinit();
         const layout = Layout.init(panel.width, panel.height, null, panel.scale);
         try ui.renderFrameWithLayout(&ctx, &surface, .{}, 0, .{}, layout);
-        try std.testing.expect(countPixels(pixels, argon_dark_background) > count / 2);
-        try std.testing.expect(countPixels(pixels, argon_dark_foreground) > 20);
-        try std.testing.expect(countPixels(pixels, argon_dark_accent) > 20);
-        const spinner = colorBounds(pixels, panel.width, 0, panel.height - 1, argon_dark_accent).?;
+        try std.testing.expect(countPixels(pixels, black) > count / 2);
+        try std.testing.expect(countPixels(pixels, white) > 20);
+        const spinner = colorBounds(pixels, panel.width, 0, panel.spinner.bottom, white).?;
         try std.testing.expectEqualDeep(panel.spinner, spinner);
         var text_run_start: ?usize = null;
         var run_count: usize = 0;
-        for (0..panel.height) |row| {
-            const has_text = colorBounds(pixels, panel.width, row, row, argon_dark_foreground) != null;
+        for (panel.spinner.bottom + 1..panel.height) |row| {
+            const has_text = colorBounds(pixels, panel.width, row, row, white) != null;
             if (has_text and text_run_start == null) text_run_start = row;
             if (!has_text and text_run_start != null) {
                 try std.testing.expect(run_count < panel.text.len);
-                const bounds = colorBounds(pixels, panel.width, text_run_start.?, row - 1, argon_dark_foreground).?;
+                const bounds = colorBounds(pixels, panel.width, text_run_start.?, row - 1, white).?;
                 try std.testing.expectEqualDeep(panel.text[run_count], bounds);
                 try std.testing.expect(bounds.left >= layout.origin_x and bounds.right < layout.origin_x + layout.viewport_width * layout.scale);
                 try std.testing.expect(bounds.top >= layout.origin_y and bounds.bottom < layout.origin_y + layout.viewport_height * layout.scale);
@@ -315,7 +301,7 @@ test "updater renders full native frames at Flip and Brick scales" {
                 text_run_start = null;
             }
         }
-        try std.testing.expectEqual(@as(usize, 3), run_count);
+        try std.testing.expectEqual(@as(usize, 2), run_count);
         try std.testing.expect(spinner.left >= layout.origin_x and spinner.right < layout.origin_x + layout.viewport_width * layout.scale);
         try std.testing.expect(spinner.top >= layout.origin_y and spinner.bottom < layout.origin_y + layout.viewport_height * layout.scale);
     }
@@ -335,25 +321,4 @@ test "updater selects persisted scale and falls back for invalid settings" {
     try std.testing.expectEqual(@as(u8, 3), ui.loadLayoutAt(std.testing.io, std.testing.allocator, path, 1024, 768, 3).scale);
     try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "settings.toml", .data = "ui_scale = nonsense\n" });
     try std.testing.expectEqual(@as(u8, 3), ui.loadLayoutAt(std.testing.io, std.testing.allocator, path, 1024, 768, 3).scale);
-}
-
-test "updater loads snapshot without theme files and rejects incomplete colours" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
-    defer std.testing.allocator.free(path);
-    const settings_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/settings.toml", .{path});
-    defer std.testing.allocator.free(settings_path);
-    try std.testing.expectEqualDeep(ui.Palette{}, ui.loadPaletteAt(std.testing.io, std.testing.allocator, settings_path));
-    const fixtures = [_][]const u8{
-        "theme = \"Custom\"\ntheme_background = \"#FF123456\"\ntheme_foreground = \"#FFABCDEF\"\ntheme_accent = \"#00112233\"\n",
-        "theme_background = \"#FF123456\"\n",
-        "theme_background = \"#GG123456\"\ntheme_foreground = \"#FFABCDEF\"\ntheme_accent = \"#00112233\"\n",
-        "[GBA]\ntheme_background = \"#FF123456\"\ntheme_foreground = \"#FFABCDEF\"\ntheme_accent = \"#00112233\"\n",
-    };
-    for (fixtures, 0..) |fixture, i| {
-        try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "settings.toml", .data = fixture });
-        const expected: ui.Palette = if (i == 0) .{ .background = 0xff123456, .foreground = 0xffabcdef, .accent = 0x00112233 } else .{};
-        try std.testing.expectEqualDeep(expected, ui.loadPaletteAt(std.testing.io, std.testing.allocator, settings_path));
-    }
 }

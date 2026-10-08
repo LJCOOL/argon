@@ -54,7 +54,7 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
 
                 ctx.theme = .{ .background = chosen.background, .foreground = chosen.foreground, .accent = chosen.accent };
 
-                settings.writeTheme(ctx.io, ctx.allocator, chosen.name, ctx.theme, log.info);
+                settings.writeSetting(ctx.io, ctx.allocator, "theme", chosen.name, log.info);
 
                 if (ctx.current_theme_name) |old| ctx.allocator.free(old);
                 ctx.current_theme_name = ctx.allocator.dupe(u8, chosen.name) catch @panic("OOM");

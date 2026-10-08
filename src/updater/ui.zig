@@ -15,25 +15,12 @@ const linux = std.os.linux;
 /// Stores the ARGB colors used to draw updater frames.
 pub const Palette = struct {
     /// Gives the background ARGB color.
-    background: u32 = 0xff12101a,
+    background: u32 = 0xff000000,
     /// Gives the foreground ARGB color.
-    foreground: u32 = 0xffc5a8ff,
+    foreground: u32 = 0xffffffff,
     /// Gives the accent ARGB color.
-    accent: u32 = 0xffe14b58,
+    accent: u32 = 0xffffffff,
 };
-
-/// Loads saved theme colours without accessing release files.
-pub fn loadPalette(io: std.Io, allocator: std.mem.Allocator) Palette {
-    return loadPaletteAt(io, allocator, device.data_path ++ "/settings.toml");
-}
-
-/// Loads a complete settings snapshot, falling back to the built-in palette when unavailable.
-pub fn loadPaletteAt(io: std.Io, allocator: std.mem.Allocator, path: []const u8) Palette {
-    const content = settings.readFileAlloc(io, allocator, path) orelse return .{};
-    defer allocator.free(content);
-    const theme = settings.parseThemeSnapshot(content) orelse return .{};
-    return .{ .background = theme.background, .foreground = theme.foreground, .accent = theme.accent };
-}
 
 /// Holds the semantic progress values needed to draw one updater frame.
 pub const FrameState = struct {
@@ -99,7 +86,7 @@ pub const Presenter = struct {
     var_info: fb.FbVarScreenInfo = undefined,
     /// Stores the dimensions and scale used to render frames.
     layout: Layout,
-    /// Stores the selected theme snapshot for every frame.
+    /// Stores the fixed black and white palette for every frame.
     palette: Palette,
     /// Identifies the page currently displayed when double buffering is active.
     db_page: u1 = 0,
@@ -155,7 +142,7 @@ pub const Presenter = struct {
             .row_bytes = row_bytes,
             .var_info = var_info,
             .layout = loadLayout(io, allocator),
-            .palette = loadPalette(io, allocator),
+            .palette = .{},
         };
         var setup_info = var_info;
         if (fb.setupDoubleBuffer(fd, &setup_info)) {
@@ -326,7 +313,6 @@ pub fn renderFrameWithLayout(ctx: *z2d.Context, surface: *z2d.Surface, state: Fr
     const spinner_screen_y = center_y + 60.0 * scale;
     const title_screen_y = center_y - 27.5 * scale;
     const summary_screen_y = center_y - 2.5 * scale;
-    const note_screen_y = center_y + 20.0 * scale;
 
     const spinner_transform = ctx.getTransformation();
     const spinner_factor = scale / 2.0;
@@ -338,11 +324,9 @@ pub fn renderFrameWithLayout(ctx: *z2d.Context, surface: *z2d.Surface, state: Fr
     const supporting_atlas = atlas.getAtlas(.regular, 14.0 * scale);
     const title_text = title(state);
     const summary_text = summary(state);
-    const note_text = "Please wait";
 
     const title_x = center_x - @as(f64, @floatCast(atlas.measureText(title_atlas, title_text))) / 2.0;
     const summary_x = center_x - @as(f64, @floatCast(atlas.measureText(supporting_atlas, summary_text))) / 2.0;
-    const note_x = center_x - @as(f64, @floatCast(atlas.measureText(supporting_atlas, note_text))) / 2.0;
 
     const saved_pixel_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(saved_pixel_target);
@@ -350,5 +334,4 @@ pub fn renderFrameWithLayout(ctx: *z2d.Context, surface: *z2d.Surface, state: Fr
 
     atlas.drawText(title_atlas, pixels, width, title_text, @floatCast(title_x), @floatCast(title_screen_y), palette.foreground);
     atlas.drawText(supporting_atlas, pixels, width, summary_text, @floatCast(summary_x), @floatCast(summary_screen_y), palette.foreground);
-    atlas.drawText(supporting_atlas, pixels, width, note_text, @floatCast(note_x), @floatCast(note_screen_y), palette.foreground);
 }

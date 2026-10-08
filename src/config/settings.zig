@@ -29,31 +29,6 @@ pub fn writeSettingBuf(content: []const u8, key: []const u8, value: []const u8, 
     return writeSettingBufFormatted(content, key, value, out_buf, true);
 }
 
-/// Rewrites the selected theme and its ARGB snapshot while preserving other settings.
-pub fn writeThemeBuf(allocator: std.mem.Allocator, content: []const u8, name: []const u8, theme: platform.ThemeResult, out_buf: []u8) !usize {
-    const scratch = try allocator.alloc(u8, out_buf.len);
-    defer allocator.free(scratch);
-    var n = try writeSettingBuf(content, "theme", name, out_buf);
-    inline for (.{ "background", "foreground", "accent" }) |field| {
-        var hex_buf: [9]u8 = undefined;
-        const hex = try std.fmt.bufPrint(&hex_buf, "#{X:0>8}", .{@field(theme, field)});
-        n = try writeSettingBuf(out_buf[0..n], "theme_" ++ field, hex, scratch);
-        @memcpy(out_buf[0..n], scratch[0..n]);
-    }
-    return n;
-}
-
-/// Reads a complete ARGB snapshot; missing or invalid colours return null.
-pub fn parseThemeSnapshot(content: []const u8) ?platform.ThemeResult {
-    var theme: platform.ThemeResult = .{};
-    inline for (.{ "background", "foreground", "accent" }) |field| {
-        const value = platform.parseStringSetting(content, "theme_" ++ field) orelse return null;
-        if (value.len != 9 or value[0] != '#') return null;
-        @field(theme, field) = std.fmt.parseInt(u32, value[1..], 16) catch return null;
-    }
-    return theme;
-}
-
 /// Rewrites the UI scale as a TOML integer.
 pub fn writeUiScaleBuf(content: []const u8, scale: u8, out_buf: []u8) !usize {
     if (scale == 0) return error.InvalidScale;
@@ -109,6 +84,9 @@ fn writeSettingBufFormatted(content: []const u8, key: []const u8, value: []const
             continue;
         };
         const existing_key = std.mem.trim(u8, line[0..eq_idx], " \t");
+        if (std.mem.eql(u8, existing_key, "theme_background") or
+            std.mem.eql(u8, existing_key, "theme_foreground") or
+            std.mem.eql(u8, existing_key, "theme_accent")) continue;
         if (std.mem.eql(u8, existing_key, key)) {
             if (value.len == 0) {
                 continue;
@@ -255,7 +233,7 @@ fn fsyncAndLog(file: std.Io.File, io: std.Io, logger: ?*const fn ([]const u8) vo
 
 /// Persists one setting with best-effort logging.
 pub fn writeSetting(io: std.Io, allocator: std.mem.Allocator, key: []const u8, value: []const u8, logger: ?*const fn ([]const u8) void) void {
-    writeSettingInternal(io, allocator, key, value, null, null, logger);
+    writeSettingInternal(io, allocator, key, value, null, logger);
 }
 
 /// Persists an integer UI scale preference.
@@ -263,15 +241,10 @@ pub fn writeUiScale(io: std.Io, allocator: std.mem.Allocator, scale: u8, logger:
     if (scale == 0) return;
     var value_buf: [3]u8 = undefined;
     const value = std.fmt.bufPrint(&value_buf, "{d}", .{scale}) catch unreachable;
-    writeSettingInternal(io, allocator, "ui_scale", value, scale, null, logger);
+    writeSettingInternal(io, allocator, "ui_scale", value, scale, logger);
 }
 
-/// Persists the selected theme name and colours in one settings write.
-pub fn writeTheme(io: std.Io, allocator: std.mem.Allocator, name: []const u8, theme: platform.ThemeResult, logger: ?*const fn ([]const u8) void) void {
-    writeSettingInternal(io, allocator, "theme", name, null, theme, logger);
-}
-
-fn writeSettingInternal(io: std.Io, allocator: std.mem.Allocator, key: []const u8, value: []const u8, raw_scale: ?u8, theme: ?platform.ThemeResult, logger: ?*const fn ([]const u8) void) void {
+fn writeSettingInternal(io: std.Io, allocator: std.mem.Allocator, key: []const u8, value: []const u8, raw_scale: ?u8, logger: ?*const fn ([]const u8) void) void {
     if (comptime builtin.os.tag != .linux) return;
     const path = device.data_path ++ "/settings.toml";
     std.Io.Dir.createDirAbsolute(io, device.data_path, .default_dir) catch {};
@@ -299,9 +272,7 @@ fn writeSettingInternal(io: std.Io, allocator: std.mem.Allocator, key: []const u
 
     const out = allocator.alloc(u8, n + key.len + value.len + 128) catch return;
     defer allocator.free(out);
-    const written = (if (theme) |snapshot|
-        writeThemeBuf(allocator, content[0..n], value, snapshot, out)
-    else if (raw_scale) |scale|
+    const written = (if (raw_scale) |scale|
         writeUiScaleBuf(content[0..n], scale, out)
     else
         writeSettingBuf(content[0..n], key, value, out)) catch {
