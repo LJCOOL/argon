@@ -34,7 +34,7 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixel
     const f = &frame_mod.frame;
     const selected = @min(state.selected, state.roms.len - 1);
     const geometry = horizontalMetadataGeometry(f.layout);
-    const title_atlas = atlas.getAtlas(.bold, geometry.font_size);
+    const title_atlas = atlas.getAtlas(.regular, geometry.font_size);
     const title_width = @as(f64, atlas.measureText(title_atlas, state.roms[selected].display_name));
     const title_viewport = geometry.clip_right - geometry.clip_left;
     const title_offset = marquee.computeMarqueeOffsetScaled(title_width, title_viewport, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
@@ -46,7 +46,7 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixel
         state.roms[selected].display_name,
         @floatCast(title_x),
         geometry.baseline_y + @as(f32, @floatCast(transition_y)),
-        ctx.theme.foreground,
+        ctx.theme.accent,
         @floatCast(geometry.clip_left + transition_x),
         @floatCast(geometry.clip_right + transition_x),
         f.transition.coverflow_opacity,

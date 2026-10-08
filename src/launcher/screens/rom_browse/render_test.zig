@@ -1073,7 +1073,7 @@ test "rom browser horizontal coverflow moves cards and title without a position 
             for (0..752) |x| {
                 const pixel = logicalPixel(&surface, x, y);
                 if (std.meta.eql(pixel, accent) and x >= 256 and x < 496) accent_min_y[sample] = @min(accent_min_y[sample], y);
-                if (y >= 450 and pixel.r > 0xc0 and pixel.g > 0xc0 and pixel.b > 0xc0) metadata_min_y[sample] = @min(metadata_min_y[sample], y);
+                if (y >= 450 + @as(usize, @intFromFloat(coverflow_y)) and std.meta.eql(pixel, accent)) metadata_min_y[sample] = @min(metadata_min_y[sample], y);
                 if (y >= position_band_start and !std.meta.eql(pixel, background)) position_band_pixels[sample] += 1;
             }
         }
@@ -1102,6 +1102,7 @@ test "horizontal title fades with covers in software and foreground frames" {
     var ctx: Ctx = undefined;
     var cache: art_mod.ArtCache = undefined;
     try initHorizontalRenderTest(allocator, &surface, &zctx, &roms, &ctx, &cache);
+    ctx.theme.accent = 0xffffffff;
     defer ctx.deinit();
     defer cache.deinit();
     const previous_target = atlas.pixelTarget();
@@ -1331,21 +1332,21 @@ test "horizontal titles start overflowing labels at the left margin and center f
     frame_mod.frame.screen_width = 752;
     frame_mod.frame.transition = .{};
     const geometry = horizontalMetadataGeometry(frame_mod.frame.layout);
-    const title_atlas = atlas.getAtlas(.bold, geometry.font_size);
+    const title_atlas = atlas.getAtlas(.regular, geometry.font_size);
     for ([_]atlas.PixelTarget{ .software, .foreground }) |target| {
         atlas.setPixelTarget(target);
         for ([_][]const u8{ "Short title", "The beginning of this very long title must remain visible before scrolling starts across the horizontal coverflow viewport" }) |title| {
             var roms = [_]browse.RomEntry{.{ .display_name = @constCast(title), .file_path = @constCast("/title.gb"), .system = undefined, .is_bundle = false }};
             var state: @FieldType(@import("screen").Screen, "rom_browse") = .{ .consoles = &.{}, .console_selected = 0, .console_scroll = 0, .roms = &roms, .selected = 0, .scroll = 0 };
             var ctx: Ctx = undefined;
-            ctx.theme = .{ .foreground = 0xffffffff };
+            ctx.theme = .{ .foreground = 0xffffffff, .accent = 0xff4477aa };
             ctx.marquee_start_ns = @import("screen").getMonotonicNs();
             @memset(pixels, 0);
             @memset(expected, 0);
             subject.TestAccess.renderHorizontalMetadata(&ctx, &state, pixels, 0, 0);
             const width = atlas.measureText(title_atlas, title);
             const x: f32 = if (width > 720) 16 else (752 - width) / 2;
-            atlas.drawTextClippedOpacity(title_atlas, expected, 752, title, x, geometry.baseline_y, ctx.theme.foreground, 16, 736, 255);
+            atlas.drawTextClippedOpacity(title_atlas, expected, 752, title, x, geometry.baseline_y, ctx.theme.accent, 16, 736, 255);
             try std.testing.expectEqualSlices(u32, expected, pixels);
         }
     }
