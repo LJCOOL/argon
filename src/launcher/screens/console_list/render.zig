@@ -1,7 +1,5 @@
 //! Renders console-list state into launcher frame.
 
-const std = @import("std");
-const device = @import("device");
 const screen_mod = @import("screen");
 const atlas = @import("atlas");
 const ctx_mod = @import("input_dispatch");
@@ -59,8 +57,7 @@ pub fn render(ctx: *Ctx, payload: *ConsoleListState) !void {
 pub fn renderConsoleListBreadcrumb(ctx: *Ctx, payload: *ConsoleListState) !void {
     _ = payload;
     const f = &frame_mod.frame;
-    var bread_buf: [64]u8 = undefined;
-    const bread_text = std.fmt.bufPrint(&bread_buf, "{s} - LIBRARY", .{device.config.device_display_name}) catch "MINI FLIP - LIBRARY";
+    const bread_text = "LIBRARY";
     atlas.drawText(atlas.getAtlas(.bold, @floatFromInt(f.metrics.breadcrumb_font)), f.pixels, f.screen_width, bread_text, @floatCast(f.metrics.clip_left + @as(f64, @floatFromInt(f.layout.px(6)))), @floatCast(@as(f64, @floatFromInt(f.layout.origin_y + f.layout.px(2))) + f.transition.header_y), ctx.theme.foreground);
 }
 

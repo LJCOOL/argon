@@ -1,10 +1,7 @@
 //! Renders ROM-browser state into launcher frame.
 
-const std = @import("std");
-
 const art_mod = @import("art");
 const art_frame_plan = @import("art_frame_plan");
-const device = @import("device");
 const screen_mod = @import("screen");
 
 const atlas = @import("atlas");
@@ -166,15 +163,14 @@ pub fn renderRomBrowseBreadcrumb(ctx: *Ctx, payload: *RomBrowseState) !void {
     const f = &frame_mod.frame;
     const state = payload;
 
-    var bread_buf: [64]u8 = undefined;
     const bread_text_gl = if (state.is_recents)
-        std.fmt.bufPrint(&bread_buf, "{s} - RECENTS", .{device.config.device_display_name}) catch "MINI FLIP - RECENTS"
+        "RECENTS"
     else if (state.consoles.len > 0)
-        std.fmt.bufPrint(&bread_buf, "{s} - {s}", .{ device.config.device_display_name, state.consoles[state.console_selected].system.tag }) catch "MINI FLIP"
+        state.consoles[state.console_selected].system.tag
     else if (state.roms.len > 0)
-        std.fmt.bufPrint(&bread_buf, "{s} - {s}", .{ device.config.device_display_name, state.roms[state.selected].system.tag }) catch "MINI FLIP"
+        state.roms[state.selected].system.tag
     else
-        std.fmt.bufPrint(&bread_buf, "{s}", .{device.config.device_display_name}) catch "MINI FLIP";
+        "";
     const breadcrumb_pixels = if (f.art_plan != null) f.foreground_pixels orelse f.pixels else f.pixels;
     atlas.drawText(atlas.getAtlas(.bold, @floatFromInt(f.metrics.breadcrumb_font)), breadcrumb_pixels, f.screen_width, bread_text_gl, @floatCast(f.metrics.clip_left + @as(f64, @floatFromInt(f.layout.px(6)))), @floatCast(@as(f64, @floatFromInt(f.layout.origin_y + f.layout.px(2))) + f.transition.header_y), ctx.theme.foreground);
 }
