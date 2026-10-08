@@ -37,7 +37,7 @@ fn testArtSource(
 
 test "Brick coverflow title uses scaled native bounds" {
     const bounds = horizontalMetadataGeometry(frame_mod.Layout.init(1024, 768, null, 3));
-    try std.testing.expectEqual(@as(f32, 693), bounds.baseline_y);
+    try std.testing.expectEqual(@as(f32, 681), bounds.baseline_y);
     try std.testing.expectEqual(@as(f64, 24), bounds.clip_left);
     try std.testing.expectEqual(@as(f64, 999), bounds.clip_right);
     try std.testing.expectEqual(@as(f64, 48), bounds.font_size);
@@ -1073,7 +1073,7 @@ test "rom browser horizontal coverflow moves cards and title without a position 
             for (0..752) |x| {
                 const pixel = logicalPixel(&surface, x, y);
                 if (std.meta.eql(pixel, accent) and x >= 256 and x < 496) accent_min_y[sample] = @min(accent_min_y[sample], y);
-                if (y >= 450 + @as(usize, @intFromFloat(coverflow_y)) and std.meta.eql(pixel, accent)) metadata_min_y[sample] = @min(metadata_min_y[sample], y);
+                if (y >= 442 + @as(usize, @intFromFloat(coverflow_y)) and std.meta.eql(pixel, accent)) metadata_min_y[sample] = @min(metadata_min_y[sample], y);
                 if (y >= position_band_start and !std.meta.eql(pixel, background)) position_band_pixels[sample] += 1;
             }
         }
@@ -1123,7 +1123,7 @@ test "horizontal title fades with covers in software and foreground frames" {
             @memset(frame_mod.frame.pixels, if (target == .foreground) 0 else 0xff000000);
             try render(&ctx, &ctx.screen.rom_browse);
             var brightest: u8 = 0;
-            for (450..495) |y| {
+            for (442..495) |y| {
                 for (0..752) |x| {
                     const position = atlas.sourcePixelPosition(target, 752, 560, @intCast(x), @intCast(y));
                     const pixel = frame_mod.frame.pixels[@as(usize, @intCast(position.y)) * 752 + @as(usize, @intCast(position.x))];

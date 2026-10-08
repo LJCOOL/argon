@@ -27,7 +27,7 @@ fn selectedRowTextColour(theme: anytype) u32 {
     return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
 }
 
-const HORIZONTAL_TITLE_Y: f32 = 450.0;
+const HORIZONTAL_TITLE_Y: f32 = 442.0;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
 fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixels: []u32, transition_x: f64, transition_y: f64) void {
