@@ -772,6 +772,7 @@ test "BlitThread releases a failed plan without fencing or panning" {
         .ptr = &source,
         .len = source.len,
         .gfx_submit_plan = testPlanSubmitFailure,
+        .gfx_release_before_pan = true,
         .gfx_dst_padd = 0x2000,
         .gfx_context = @ptrCast(&state),
         .gfx_on_fence_ctx = testFenceCallback,
@@ -967,4 +968,42 @@ test "discardPending wakes an idle waiter after releasing a contextual job" {
     try std.testing.expect(woke_before_cleanup);
     try std.testing.expectEqual(@as(u32, 1), state.completions);
     try std.testing.expectEqual(@as(u32, 0), state.errors);
+}
+
+test "BlitThread can release plan resources after fences before panning" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var timing: BlitTiming = .{};
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+    };
+    var state = TestCallbackState{
+        .pan_yoffset = &worker.var_info.yoffset,
+        .pan_yoffset_value = 1,
+    };
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .gfx_submit_plan = testPlanSubmit,
+        .gfx_release_before_pan = true,
+        .gfx_dst_padd = 0x2000,
+        .gfx_context = @ptrCast(&state),
+        .gfx_on_fence_ctx = testFenceCallback,
+        .gfx_on_fence_context = @ptrCast(&state),
+        .gfx_on_complete_ctx = testContextComplete,
+        .timing = &timing,
+    }, 1);
+
+    try std.testing.expectEqual(@as(u32, 1), state.submits);
+    try std.testing.expectEqual(@as(u32, 1), state.fences);
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
+    try std.testing.expectEqual(@as(u32, 0), state.errors);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 's', 'f', 'c' }, state.events[0..state.event_count]);
+    try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
+    try std.testing.expect(timing.worker_start_ns <= timing.gfx_submit_done_ns);
+    try std.testing.expect(timing.gfx_submit_done_ns <= timing.fence_done_ns);
+    try std.testing.expect(timing.fence_done_ns <= timing.pan_done_ns);
 }

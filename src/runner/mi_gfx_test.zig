@@ -306,3 +306,44 @@ test "MI_GFX LCD mask preparation requires initialized hardware" {
 test {
     _ = @import("testing/mi_gfx/implementation_test.zig");
 }
+
+test "staging screen offsets stay within their allocation" {
+    var source = mi_gfx.PlanSource{ .kind = .staging, .padd = 0x100000, .width = 256, .height = 192, .stride_bytes = 1024, .used_bytes = 196608 };
+    try std.testing.expectEqual(@as(?u32, 196608), mi_gfx.stagingFlushBytes(0x100000, 393216, source));
+    source.padd += 196608;
+    try std.testing.expectEqual(@as(?u32, 393216), mi_gfx.stagingFlushBytes(0x100000, 393216, source));
+    try std.testing.expectEqual(@as(?u32, null), mi_gfx.stagingFlushBytes(0x100000, 393215, source));
+    source.padd = 0xffff0;
+    try std.testing.expectEqual(@as(?u32, null), mi_gfx.stagingFlushBytes(0x100000, 393216, source));
+    source.padd = 0x100001;
+    try std.testing.expectEqual(@as(?u32, null), mi_gfx.stagingFlushBytes(0x100000, 393216, source));
+    source.padd = 0x100000;
+    source.kind = .overlay;
+    try std.testing.expectEqual(@as(?u32, null), mi_gfx.stagingFlushBytes(0x100000, 393216, source));
+}
+
+test "native scaled full-page primary permits overlays without clear" {
+    var plan = mi_gfx.FramePlan{ .clear_required = false };
+    const source = mi_gfx.PlanSource{ .kind = .staging, .padd = 0x100000, .width = 256, .height = 192, .stride_bytes = 1024, .used_bytes = 196608 };
+    var main = mi_gfx.PrimaryOperation{ .source = source, .format = .argb8888, .dst_x = 0, .dst_y = 0, .dst_w = 752, .dst_h = 560, .rotation = .rotate_180 };
+    try std.testing.expect(plan.append(.{ .primary = main }));
+    main.dst_x = 376;
+    main.dst_y = 280;
+    main.dst_w = 376;
+    main.dst_h = 280;
+    main.source.padd += 196608;
+    try std.testing.expect(plan.append(.{ .primary = main }));
+    try std.testing.expect(plan.validate());
+    try std.testing.expectEqual(@as(?u32, 393216), mi_gfx.planStagingFlushBytes(&plan, 0x100000, 393216));
+    try std.testing.expectEqual(@as(?u32, null), mi_gfx.planStagingFlushBytes(&plan, 0x100000, 393215));
+    plan.ops[0].primary.dst_w -= 1;
+    try std.testing.expect(!plan.validate());
+}
+
+test {
+    _ = @import("mi_gfx_queue.zig");
+}
+
+test {
+    _ = @import("source_lease.zig");
+}

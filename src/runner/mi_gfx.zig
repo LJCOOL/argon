@@ -102,7 +102,7 @@ pub const FramePlan = struct {
 
         if (self.clear_required) {
             if (self.op_count == 0 or !isFullPageClear(self.ops[0])) return false;
-        } else if (self.op_count != 1 or !isCompleteFullFrame(self.ops[0])) {
+        } else if (self.op_count == 0 or !isCompleteFullFrame(self.ops[0])) {
             return false;
         }
 
@@ -151,7 +151,13 @@ var osd_layer: ?mi_gfx_backend.MmaBuffer = null;
 var badge_layer: ?mi_gfx_backend.MmaBuffer = null;
 var lcd_mask_key: ?LcdMaskKey = null;
 var lcd_mask_dirty = false;
-var source_pool_mutex: std.atomic.Mutex = .unlocked;
+var source_pool_lease: @import("source_lease.zig").Lease = .{};
+var source_pool_io: std.Io = if (@import("builtin").is_test) std.testing.io else undefined;
+
+/// Configures synchronization before framebuffer workers start.
+pub fn setIo(io: std.Io) void {
+    source_pool_io = io;
+}
 var frame_lease: FrameLease = .{};
 
 /// Supplies optional device diagnostics to the shared MI_GFX backend.
@@ -371,19 +377,19 @@ fn sourceCapacityBytes(kind: SourceKind) u32 {
 
 /// Holds the runner staging buffer until the worker finishes its hardware job.
 pub fn acquireStaging() void {
-    while (!source_pool_mutex.tryLock()) std.atomic.spinLoopHint();
+    source_pool_lease.acquire(source_pool_io);
 }
 
 /// Releases the staging buffer after hardware submission completes.
 pub fn releaseStaging() callconv(.c) void {
-    source_pool_mutex.unlock();
+    source_pool_lease.release(source_pool_io);
 }
 
 /// Holds the complete reusable MI_GFX source pool for one frame plan.
 pub fn acquireFrameLease() ?*FrameLease {
-    while (!source_pool_mutex.tryLock()) std.atomic.spinLoopHint();
+    source_pool_lease.acquire(source_pool_io);
     if (!isInitialized()) {
-        source_pool_mutex.unlock();
+        source_pool_lease.release(source_pool_io);
         return null;
     }
 
@@ -394,7 +400,7 @@ pub fn acquireFrameLease() ?*FrameLease {
 /// Releases the complete reusable MI_GFX source pool after plan completion.
 pub fn releaseFrameLease(context: *anyopaque) callconv(.c) void {
     _ = context;
-    source_pool_mutex.unlock();
+    source_pool_lease.release(source_pool_io);
 }
 
 /// Flushes CPU writes from the runner staging allocation before MI_GFX reads them.
@@ -410,21 +416,38 @@ pub fn submitFramePlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
     if (!lease.plan.validate()) return -2;
     if (!hasPhysicalPlanSources(&lease.plan)) return -1;
 
-    var index: u8 = 0;
-    while (index < lease.plan.op_count) : (index += 1) {
-        const operation = lease.plan.ops[@as(usize, @intCast(index))];
-        const source = planOperationSource(operation);
-        if (!flushPlanSource(source)) return -1;
-
-        var fence: u16 = 0;
-        const submit_rc = submitPlanOperation(operation, dst_padd, &fence);
-        if (submit_rc != 0) return submit_rc;
-
-        const wait_rc = mi_gfx_backend.waitFence(fence);
-        if (wait_rc != 0) return wait_rc;
+    if (staging) |*buffer| {
+        const flush_bytes = planStagingFlushBytes(&lease.plan, buffer.padd, buffer.alloc_bytes) orelse return -1;
+        if (flush_bytes != 0) mi_gfx_backend.flushMma(buffer, flush_bytes);
+    } else {
+        if ((planStagingFlushBytes(&lease.plan, 0, 0) orelse return -1) != 0) return -1;
     }
-    return 0;
+    var submission = PlanSubmission{ .plan = &lease.plan, .destination = dst_padd };
+    return @import("mi_gfx_queue.zig").execute(&submission, lease.plan.op_count, .{
+        .flush = PlanSubmission.flush,
+        .submit = PlanSubmission.submit,
+        .wait = PlanSubmission.wait,
+    });
 }
+
+const PlanSubmission = struct {
+    plan: *const FramePlan,
+    destination: u64,
+    fn get(context: *anyopaque) *PlanSubmission {
+        return @ptrCast(@alignCast(context));
+    }
+    fn flush(context: *anyopaque, index: u8) bool {
+        const source = planOperationSource(get(context).plan.ops[index]);
+        return source.kind == .staging or flushPlanSource(source);
+    }
+    fn submit(context: *anyopaque, index: u8, fence: *u16) i32 {
+        const state = get(context);
+        return submitPlanOperation(state.plan.ops[index], state.destination, fence);
+    }
+    fn wait(_: *anyopaque, fence: u16) i32 {
+        return mi_gfx_backend.waitFence(fence);
+    }
+};
 
 /// Reports whether the scanline mask allocation is ready.
 pub fn scanlineMaskAvailable() bool {
@@ -878,8 +901,8 @@ fn submitLcdOverlay(dst_padd: u64, rotation: mi_gfx_backend.Rotation) i32 {
 
 /// Releases the runner staging allocation while keeping MI_GFX open.
 pub fn deinitMma() void {
-    while (!source_pool_mutex.tryLock()) std.atomic.spinLoopHint();
-    defer source_pool_mutex.unlock();
+    source_pool_lease.acquire(source_pool_io);
+    defer source_pool_lease.release(source_pool_io);
 
     if (badge_layer) |*buffer| mi_gfx_backend.freeMma(buffer);
     badge_layer = null;
@@ -983,16 +1006,9 @@ fn isFullPageClear(operation: PlanOperation) bool {
 fn isCompleteFullFrame(operation: PlanOperation) bool {
     return switch (operation) {
         .primary => |primary| primary.format == .argb8888 and
-            primary.rotation == .none and
             primary.source.kind == .staging and
-            primary.source.width == SCREEN_WIDTH and
-            primary.source.height == SCREEN_HEIGHT and
-            primary.source.stride_bytes == SCREEN_STRIDE_BYTES and
-            primary.source.used_bytes == STAGING_MAX_BYTES and
-            primary.dst_x == 0 and
-            primary.dst_y == 0 and
-            primary.dst_w == SCREEN_WIDTH and
-            primary.dst_h == SCREEN_HEIGHT,
+            primary.dst_x == 0 and primary.dst_y == 0 and
+            primary.dst_w == SCREEN_WIDTH and primary.dst_h == SCREEN_HEIGHT,
         .blend => false,
     };
 }
@@ -1012,11 +1028,31 @@ fn hasPhysicalPlanSources(plan: *const FramePlan) bool {
     return true;
 }
 
+/// Flush from the allocation base through an offset staging surface.
+pub fn stagingFlushBytes(base: u64, allocation_bytes: u32, source: PlanSource) ?u32 {
+    if (source.kind != .staging or !isValidPlanSource(source) or source.padd < base) return null;
+    const offset = source.padd - base;
+    const footprint = @as(u64, source.height) * source.stride_bytes;
+    if (offset > allocation_bytes or footprint > @as(u64, allocation_bytes) - offset) return null;
+    return @intCast(offset + source.used_bytes);
+}
+
+/// Validate every staging source and flush the combined prefix only once.
+pub fn planStagingFlushBytes(plan: *const FramePlan, base: u64, allocation_bytes: u32) ?u32 {
+    if (plan.op_count > plan.ops.len) return null;
+    var bytes: u32 = 0;
+    for (plan.ops[0..plan.op_count]) |op| {
+        const source = planOperationSource(op);
+        if (source.kind == .staging) bytes = @max(bytes, stagingFlushBytes(base, allocation_bytes, source) orelse return null);
+    }
+    return bytes;
+}
+
 fn flushPlanSource(source: PlanSource) bool {
     switch (source.kind) {
         .staging => if (staging) |*buffer| {
-            if (buffer.padd != source.padd) return false;
-            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            const flush_bytes = stagingFlushBytes(buffer.padd, buffer.alloc_bytes, source) orelse return false;
+            mi_gfx_backend.flushMma(buffer, flush_bytes);
             return true;
         } else return false,
         .overlay => if (overlay_layer) |*buffer| {

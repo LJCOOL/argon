@@ -33,6 +33,16 @@ pub const RETRO_ENVIRONMENT_GET_LOG_INTERFACE: c_uint = 27;
 /// Requests the configured save directory.
 pub const RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: c_uint = 31;
 
+/// Marks experimental libretro environment commands.
+pub const RETRO_ENVIRONMENT_EXPERIMENTAL: c_uint = 0x10000;
+/// Requests the current audio and video enable mask.
+pub const RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE: c_uint = 47 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+
+/// Enables video delivery through the audio/video mask.
+pub const RETRO_AV_ENABLE_VIDEO: u32 = 1;
+/// Enables audio delivery through the audio/video mask.
+pub const RETRO_AV_ENABLE_AUDIO: u32 = 2;
+
 /// Identifies the 0RGB1555 pixel format.
 pub const RETRO_PIXEL_FORMAT_0RGB1555: u32 = 0;
 /// Identifies the XRGB8888 pixel format.
@@ -53,6 +63,21 @@ pub const RETRO_DEVICE_ID_POINTER_X: c_uint = 0;
 pub const RETRO_DEVICE_ID_POINTER_Y: c_uint = 1;
 /// Identifies the pointer pressed query.
 pub const RETRO_DEVICE_ID_POINTER_PRESSED: c_uint = 2;
+
+/// Describes the presentation requested for the next core frame.
+pub const AvIntent = enum {
+    normal,
+    suppress_video,
+    require_video,
+};
+
+/// Publishes the requested presentation for the next core frame.
+pub fn setAvIntent(intent: AvIntent) void {
+    env_state.av_enable_mask = switch (intent) {
+        .normal, .require_video => RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO,
+        .suppress_video => RETRO_AV_ENABLE_AUDIO,
+    };
+}
 
 /// Identifies the B joypad button.
 pub const RETRO_DEVICE_ID_JOYPAD_B: u16 = 0;
@@ -158,13 +183,34 @@ pub const env_state = struct {
     /// Stores the selected core pixel format.
     pub var pixel_format: u32 = RETRO_PIXEL_FORMAT_0RGB1555;
 
+    pub var av_enable_mask: u32 = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+
     /// Stores optional disk-control callback.
     pub var disk_control_callback: ?c.retro_disk_control_callback = null;
 };
 
+/// Private synchronous handoff; pointers are borrowed only during the call.
+pub const ARGON_ENVIRONMENT_DS_NATIVE_FRAME: c_uint = 0x20000001;
+pub const DsNativeFrame = extern struct {
+    version: u32,
+    top: ?[*]const u32,
+    bottom: ?[*]const u32,
+};
+pub var ds_native_present: ?*const fn (*const DsNativeFrame) bool = null;
+
 /// Handles environment commands through C ABI.
 pub fn environmentCallback(cmd: c_uint, data: ?*anyopaque) callconv(.c) bool {
     return switch (cmd) {
+        ARGON_ENVIRONMENT_DS_NATIVE_FRAME => blk: {
+            const d = data orelse break :blk false;
+            const present = ds_native_present orelse break :blk false;
+            break :blk present(@ptrCast(@alignCast(d)));
+        },
+        RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE => blk: {
+            const output = data orelse break :blk false;
+            @as(*u32, @ptrCast(@alignCast(output))).* = env_state.av_enable_mask;
+            break :blk true;
+        },
         RETRO_ENVIRONMENT_GET_CAN_DUPE => blk: {
             if (data) |d| @as(*bool, @ptrCast(@alignCast(d))).* = true;
             break :blk true;
@@ -223,4 +269,53 @@ pub fn environmentCallback(cmd: c_uint, data: ?*anyopaque) callconv(.c) bool {
         },
         else => false,
     };
+}
+
+test "audio video environment returns current masks" {
+    try std.testing.expectEqual(@as(c_uint, 65583), RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE);
+    var mask: u32 = 0;
+    setAvIntent(.normal);
+    try std.testing.expect(environmentCallback(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &mask));
+    try std.testing.expectEqual(@as(u32, 3), mask);
+
+    setAvIntent(.suppress_video);
+    try std.testing.expect(environmentCallback(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &mask));
+    try std.testing.expectEqual(@as(u32, 2), mask);
+
+    setAvIntent(.require_video);
+    try std.testing.expect(environmentCallback(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &mask));
+    try std.testing.expectEqual(@as(u32, 3), mask);
+}
+
+test "audio video environment rejects null output without writing" {
+    setAvIntent(.suppress_video);
+    try std.testing.expect(!environmentCallback(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, null));
+    var mask: u32 = 0;
+    try std.testing.expect(environmentCallback(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &mask));
+    try std.testing.expectEqual(@as(u32, 2), mask);
+}
+
+test "audio video intent resets to normal between sessions" {
+    setAvIntent(.suppress_video);
+    setAvIntent(.normal);
+    var mask: u32 = 0;
+    try std.testing.expect(environmentCallback(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &mask));
+    try std.testing.expectEqual(@as(u32, 3), mask);
+}
+
+test "native DS environment handoff is optional and rejects invalid data" {
+    ds_native_present = null;
+    defer ds_native_present = null;
+    var frame = DsNativeFrame{ .version = 1, .top = null, .bottom = null };
+    try std.testing.expect(!environmentCallback(ARGON_ENVIRONMENT_DS_NATIVE_FRAME, &frame));
+    const Hook = struct {
+        fn present(f: *const DsNativeFrame) bool {
+            return f.version == 1;
+        }
+    };
+    ds_native_present = Hook.present;
+    try std.testing.expect(!environmentCallback(ARGON_ENVIRONMENT_DS_NATIVE_FRAME, null));
+    try std.testing.expect(environmentCallback(ARGON_ENVIRONMENT_DS_NATIVE_FRAME, &frame));
+    frame.version = 2;
+    try std.testing.expect(!environmentCallback(ARGON_ENVIRONMENT_DS_NATIVE_FRAME, &frame));
 }

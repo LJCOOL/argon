@@ -93,6 +93,20 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const rom_zip_tests_step = b.step("rom-zip-tests", "Run cartridge ZIP loading tests");
     rom_zip_tests_step.dependOn(&run_rom_zip_tests.step);
 
+    const ds_native_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/runner/ds_native_video.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(ds_native_tests).step);
+
+    const ds_clock_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/runner/ds_cpu_clock_test.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(ds_clock_tests).step);
+
     const core_frame_tests = b.addTest(.{ .root_module = test_module.create(b, host_core_frame_mod, b.path("src/shared/core_frame_test.zig")) });
     const run_core_frame_tests = b.addRunArtifact(core_frame_tests);
     run_core_frame_tests.step.name = "run core_frame_tests";

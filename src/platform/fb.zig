@@ -317,6 +317,8 @@ pub const BlitJob = struct {
     gfx_on_fence_job: ?GfxJobFn = null,
     /// Releases contextual hardware resources after completion or discard.
     gfx_on_complete_ctx: ?GfxContextFn = null,
+    /// Release source ownership after the final fence, before the page flip.
+    gfx_release_before_pan: bool = false,
     /// Releases callback-owned state after completion or discard.
     gfx_on_complete_job: ?GfxJobFn = null,
     /// Identifies the framebuffer page associated with this job's callbacks.
@@ -461,6 +463,14 @@ pub const BlitThread = struct {
                 return;
             }
             invokeFence(&job);
+            if (job.gfx_release_before_pan) {
+                invokeComplete(&job);
+                // The source context can now be reused by the producer.
+                job.gfx_context = null;
+                job.gfx_on_complete = null;
+                job.gfx_on_complete_ctx = null;
+                job.gfx_on_complete_job = null;
+            }
             self.panToPageIndex(page);
             self.pan_ns_total += nowNs() - t0;
             self.pan_count += 1;

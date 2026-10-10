@@ -9,6 +9,7 @@ const core_frame = @import("core_frame");
 
 /// Gives the default page count.
 pub const NUM_PAGES: u32 = 3;
+pub const DEFAULT_PAGES: u32 = 3;
 /// Gives one page size in bytes.
 pub const BUF_SIZE: usize = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 /// Identifies a contiguous nontransparent overlay run in framebuffer pixels.
@@ -26,7 +27,7 @@ pub const FramebufferState = struct {
     /// Stores the open framebuffer descriptor.
     fb_fd: i32 = -1,
     /// Stores the active page count.
-    active_pages: u32 = NUM_PAGES,
+    active_pages: u32 = DEFAULT_PAGES,
     /// Stores kernel framebuffer geometry.
     db_var_info: fb_mod.FbVarScreenInfo = undefined,
     /// Stores framebuffer row stride in bytes.
