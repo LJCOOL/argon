@@ -220,3 +220,29 @@ pub fn previous(effect: DisplayEffect) DisplayEffect {
         .lcd => .crt,
     };
 }
+
+/// Returns the effect matching a known system's original display, or Off for unknown systems.
+pub fn systemEffect(system_tag: []const u8) DisplayEffect {
+    for ([_][]const u8{ "GB", "GBA", "GG", "DS" }) |tag| {
+        if (std.mem.eql(u8, system_tag, tag)) return .lcd;
+    }
+    for ([_][]const u8{ "NES", "SNES", "SMS", "MD", "PS1" }) |tag| {
+        if (std.mem.eql(u8, system_tag, tag)) return .crt;
+    }
+    return .off;
+}
+
+/// Disables effects that do not match the system's original display.
+pub fn forSystem(effect: DisplayEffect, system_tag: []const u8) DisplayEffect {
+    return if (effect == systemEffect(system_tag)) effect else .off;
+}
+
+/// Advances between Off and the effect matching the system's original display.
+pub fn nextForSystem(effect: DisplayEffect, system_tag: []const u8) DisplayEffect {
+    return if (forSystem(effect, system_tag) == .off) systemEffect(system_tag) else .off;
+}
+
+/// Reverses between Off and the effect matching the system's original display.
+pub fn previousForSystem(effect: DisplayEffect, system_tag: []const u8) DisplayEffect {
+    return nextForSystem(effect, system_tag);
+}

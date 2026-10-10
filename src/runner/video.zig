@@ -619,6 +619,7 @@ fn miGfxOsdStateForTile(tile: MiGfxTile) MiGfxOsdState {
 }
 
 fn activeMiGfxOsdState() MiGfxOsdState {
+    if (!osd.osdShouldRender()) return .inactive;
     const ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, requested_ui_scale, device.config.default_ui_scale);
     osd.ensureLayout(ui_layout);
     if (!osd.usesLegacyFlipTiles(ui_layout)) {

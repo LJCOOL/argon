@@ -92,7 +92,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
                     .overlay => index == 2,
                     .effect => index == 3,
                 };
-                const disabled = (index == 1 and settings_scale_mode == .integer) or (index == 2 and settings_scale_mode == .stretch);
+                const disabled = (index == 1 and settings_scale_mode == .integer) or (index == 2 and settings_scale_mode == .stretch) or (index == 3 and display_effect.systemEffect(settings_system_tag) == .off);
                 const text_color = if (disabled) mutedSettingsTextColour(if (selected) ui.accentTextColour(accent, bg, fg) else fg, if (selected) accent else bg) else if (selected) ui.accentTextColour(accent, bg, fg) else fg;
                 atlas.drawTextUpright(body, pixels, width, label, @floatCast(14 * scale), @floatCast(y), text_color);
                 var buf: [96]u8 = undefined;
@@ -103,6 +103,11 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
                     widgets.drawTriangle(&ctx, 128 * scale, arrow_y, 4 * scale, 6 * scale, .left, .filled, if (selected) text_color else accent, 0) catch {};
                     widgets.drawTriangle(&ctx, 258 * scale, arrow_y, 4 * scale, 6 * scale, .right, .filled, if (selected) text_color else accent, 0) catch {};
                 }
+            }
+            if (settings_button_layout == .playstation) {
+                widgets.drawPlayStationControllerHintScaled(&ctx, pixels, width, 14 * scale, 142 * scale, playStationGlyph(.auxiliary), "Hide", .circle, .filled, 10, 0, fg, bg, fg, layout.scale) catch {};
+            } else {
+                widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 14 * scale, 142 * scale, input_map.label(settings_button_layout, .auxiliary), "Hide", .circle, .filled, 10, 0, fg, bg, fg, layout.scale) catch {};
             }
             widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 140 * scale, 142 * scale, "B", "Cancel", .circle, .filled, 10, 0, fg, bg, fg, layout.scale) catch {};
             widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 222 * scale, 142 * scale, "A", "Apply", .circle, .filled, 10, 0, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale) catch {};
@@ -309,6 +314,7 @@ fn playStationGlyph(action: input_map.Action) widgets.PlayStationGlyph {
 
 /// Resets settings focus and invalidates its tile when the settings card opens.
 pub fn beginSettingsCard() void {
+    settings_hidden = false;
     settings_focus = .scaling;
     settings_selection = .{};
     settings_card_tile_ready = false;
@@ -403,6 +409,12 @@ pub fn setSettingsOverlayLabel(stem: []const u8) void {
 pub var settings_scale_mode: ScaleMode = .fit;
 /// Selected display effect.
 pub var settings_display_effect: DisplayEffect = .off;
+
+/// Identifies the system whose display effects are available.
+pub var settings_system_tag: []const u8 = "";
+
+/// Hides the settings card while the preview button remains held.
+pub var settings_hidden: bool = false;
 /// Module-owned overlay label formatting buffer.
 pub var settings_overlay_label_buf: [64]u8 = undefined;
 /// Current overlay display label.
@@ -607,7 +619,7 @@ pub const getAnimatedStripY = geometry_ops.getAnimatedStripY;
 
 /// Reports whether active OSD content should be composited.
 pub fn osdShouldRender() bool {
-    return active_osd != .none;
+    return active_osd != .none and !(active_osd == .settings and settings_hidden);
 }
 
 /// Maps active OSD type to tile content; `.none` falls back to volume.
@@ -884,7 +896,7 @@ pub fn renderCardTile(
         const row_y = [_]f64{ SETTINGS_ROW_1_Y, SETTINGS_ROW_2_Y, SETTINGS_ROW_3_Y, SETTINGS_ROW_4_Y };
         const row_labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect" };
         const row_selected = [_]bool{ settings_focus == .scaling, settings_focus == .filter, settings_focus == .overlay, settings_focus == .effect };
-        const row_disabled = [_]bool{ false, settings_scale_mode == .integer, overlay_disabled, false };
+        const row_disabled = [_]bool{ false, settings_scale_mode == .integer, overlay_disabled, display_effect.systemEffect(settings_system_tag) == .off };
         const mode_value = scaleModeLabel(settings_scale_mode);
         const overlay_value = settingsOverlayValue(settings_scale_mode, settings_overlay_label);
         const effect_value = display_effect.label(settings_display_effect);
@@ -922,6 +934,11 @@ pub fn renderCardTile(
         }
 
         {
+            if (settings_button_layout == .playstation) {
+                widgets.drawPlayStationControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, SETTINGS_LABEL_X, SETTINGS_FOOTER_BASELINE + 18.0, playStationGlyph(.auxiliary), "Hide", .circle, .filled, .tile, 14.0, 0.0, fg, bg, fg) catch {};
+            } else {
+                widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, SETTINGS_LABEL_X, SETTINGS_FOOTER_BASELINE + 18.0, input_map.label(settings_button_layout, .auxiliary), "Hide", .circle, .filled, .tile, 14.0, 0.0, fg, bg) catch {};
+            }
             const circle_r: f64 = 16.0;
             const circle_d: f64 = 32.0;
             const circle_gap: f64 = 6.0;

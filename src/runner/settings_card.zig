@@ -39,6 +39,10 @@ fn buttonBit(button: input_map.FaceButton) u32 {
     return @as(u32, 1) << @as(u5, @intCast(id));
 }
 
+fn previewHeld(layout: input_map.ButtonLayout, buttons: u32) bool {
+    return buttons & buttonBit(input_map.buttonForAction(layout, .auxiliary)) != 0;
+}
+
 /// Applies theme colors to settings card.
 pub fn setTheme(background: u32, foreground: u32, accent: u32) void {
     theme_background = background;
@@ -122,7 +126,7 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
         "display_effect",
     );
     defer if (saved_effect) |value| allocator.free(value);
-    display_effect = if (saved_effect) |value| display_effect_mod.fromString(value) else .off;
+    display_effect = display_effect_mod.forSystem(if (saved_effect) |value| display_effect_mod.fromString(value) else .off, params.system_tag);
     const saved_filter = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", params.system_tag, "scaling_filter");
     defer if (saved_filter) |value| allocator.free(value);
     scaling_filter = if (saved_filter) |value| osd.ScalingFilter.fromString(value) else .nearest;
@@ -131,6 +135,7 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     overlay_index = 0;
     osd.settings_scale_mode = scale_mode;
     osd.settings_display_effect = display_effect;
+    osd.settings_system_tag = params.system_tag;
     osd.beginSettingsCard();
     osd.settings_overlay_label = "None";
     const paths: []const []const u8 = switch (scale_mode) {
@@ -167,6 +172,11 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
     if (osd.anim_state == .held_visible) {
         const pressed = input.button_state & ~previous_buttons;
         previous_buttons = input.button_state;
+        osd.settings_hidden = previewHeld(params.button_layout, input.button_state);
+        if (osd.settings_hidden) {
+            video.compositeAndSubmitSettingsFrame();
+            return;
+        }
         const up_bit: u32 = @as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_UP));
         const down_bit: u32 = @as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN));
         const left_bit: u32 = @as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT));
@@ -190,6 +200,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
                 .overlay_index = @intCast(overlay_index),
                 .overlay_count = @intCast(overlay_count),
                 .effect = osd.settings_display_effect,
+                .system_tag = system_tag,
                 .filter = osd.settings_scaling_filter,
             };
             const after = osd.applySettingsInput(before, input_direction);
@@ -230,7 +241,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
             overlay_index = if (saved_index) |value| std.fmt.parseInt(usize, value, 10) catch 0 else 0;
             const saved_effect = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "display_effect");
             defer if (saved_effect) |value| allocator.free(value);
-            display_effect = if (saved_effect) |value| display_effect_mod.fromString(value) else .off;
+            display_effect = display_effect_mod.forSystem(if (saved_effect) |value| display_effect_mod.fromString(value) else .off, params.system_tag);
             const saved_filter = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "scaling_filter");
             defer if (saved_filter) |value| allocator.free(value);
             scaling_filter = if (saved_filter) |value| osd.ScalingFilter.fromString(value) else .nearest;
@@ -249,6 +260,8 @@ const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides preview input reduction for regression tests.
+    pub const previewHeld = ModuleTestOwner.previewHeld;
     /// Borrows original mutable storage for regression tests.
     pub const theme_accent = &ModuleTestOwner.theme_accent;
     /// Borrows original mutable storage for regression tests.

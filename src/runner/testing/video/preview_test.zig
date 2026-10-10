@@ -147,6 +147,11 @@ test "settings XRGB retained snapshots build a centered animated card plan" {
     osd.anim_state = .held_visible;
     osd.anim_t = 0.5;
     osd.settings_card_tile_ready = true;
+    const old_hidden = osd.settings_hidden;
+    defer osd.settings_hidden = old_hidden;
+    osd.settings_hidden = true;
+    try std.testing.expect(activeMiGfxOsdTile() == null);
+    osd.settings_hidden = false;
     const tile = activeMiGfxOsdTile() orelse return error.ExpectedSettingsTile;
     const source_pixel: u32 = 0;
     var lease: mi_gfx.FrameLease = .{};

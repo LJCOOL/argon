@@ -1961,6 +1961,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_runner_suite.step);
 
     const settings_card_module = test_module.create(b, save_state_menu_tests.root_module, b.path("src/runner/settings_card_test.zig"));
+    settings_card_module.addImport("input_map", host_input_map_mod);
     const settings_card_suite = b.addTest(.{ .root_module = settings_card_module });
     const run_settings_card_suite = b.addRunArtifact(settings_card_suite);
     test_step.dependOn(&run_settings_card_suite.step);

@@ -16,3 +16,13 @@ test "settings card stores all theme colours" {
     try std.testing.expectEqual(@as(u32, 0xfff0f0f0), subject.TestAccess.theme_foreground.*);
     try std.testing.expectEqual(@as(u32, 0xffe94560), subject.TestAccess.theme_accent.*);
 }
+
+test "preview hold follows the configured auxiliary button" {
+    const x: u32 = 1 << 9;
+    const y: u32 = 1 << 1;
+    try std.testing.expect(subject.TestAccess.previewHeld(.nintendo, x));
+    try std.testing.expect(!subject.TestAccess.previewHeld(.nintendo, y));
+    try std.testing.expect(subject.TestAccess.previewHeld(.playstation, y));
+    try std.testing.expect(!subject.TestAccess.previewHeld(.playstation, x));
+    try std.testing.expect(!subject.TestAccess.previewHeld(.playstation, 0));
+}

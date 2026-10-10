@@ -36,7 +36,7 @@ pub fn parseConsoleOverridesFromContent(content: []const u8, system_tag: []const
     return .{
         .scale_mode = scale,
         .overlay_index = overlay_idx,
-        .display_effect = effect,
+        .display_effect = display_effect.forSystem(effect, system_tag),
         .scaling_filter = filter,
     };
 }
@@ -66,7 +66,7 @@ pub fn readConsoleOverrides(io: std.Io, allocator: std.mem.Allocator, system_tag
     return .{
         .scale_mode = scale,
         .overlay_index = overlay_idx,
-        .display_effect = effect,
+        .display_effect = display_effect.forSystem(effect, system_tag),
         .scaling_filter = filter,
     };
 }

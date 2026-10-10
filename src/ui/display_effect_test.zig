@@ -92,3 +92,19 @@ test "CRT coverage cache invalidates on source destination and visible row chang
     try std.testing.expect(cache.prepare(0, 4, 4) == null);
     try std.testing.expectEqualSlices(u8, &.{ 0, 0 }, cache.prepare(4, 2, 2).?);
 }
+
+test "system effect cycling stays within the original display type" {
+    for ([_][]const u8{ "GB", "GBA", "GG", "DS" }) |tag| {
+        try std.testing.expectEqual(DisplayEffect.lcd, subject.nextForSystem(.off, tag));
+        try std.testing.expectEqual(DisplayEffect.off, subject.nextForSystem(.lcd, tag));
+        try std.testing.expectEqual(DisplayEffect.lcd, subject.previousForSystem(.off, tag));
+        try std.testing.expectEqual(DisplayEffect.off, subject.previousForSystem(.lcd, tag));
+    }
+    for ([_][]const u8{ "NES", "SNES", "SMS", "MD", "PS1" }) |tag| {
+        try std.testing.expectEqual(DisplayEffect.crt, subject.nextForSystem(.off, tag));
+        try std.testing.expectEqual(DisplayEffect.off, subject.nextForSystem(.crt, tag));
+        try std.testing.expectEqual(DisplayEffect.crt, subject.previousForSystem(.off, tag));
+        try std.testing.expectEqual(DisplayEffect.off, subject.previousForSystem(.crt, tag));
+    }
+    try std.testing.expectEqual(DisplayEffect.off, subject.nextForSystem(.off, "CUSTOM"));
+}

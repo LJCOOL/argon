@@ -497,3 +497,49 @@ test "settings highlight snaps to its selected row with animations Off" {
     try std.testing.expect(subject.TestAccess.setSettingsFocusAt(.filter, 1_000));
     try std.testing.expectEqual(@as(f64, 1), subject.TestAccess.settingsSelectionPosition());
 }
+
+test "held preview hides settings and release restores the same selection" {
+    const old_active = subject.active_osd;
+    const old_hidden = subject.settings_hidden;
+    const old_focus = subject.settings_focus;
+    defer {
+        subject.active_osd = old_active;
+        subject.settings_hidden = old_hidden;
+        subject.settings_focus = old_focus;
+    }
+    subject.active_osd = .settings;
+    subject.settings_focus = .effect;
+    subject.settings_hidden = true;
+    try std.testing.expect(!subject.osdShouldRender());
+    subject.settings_hidden = false;
+    try std.testing.expect(subject.osdShouldRender());
+    try std.testing.expectEqual(subject.SettingsFocus.effect, subject.settings_focus);
+    subject.settings_hidden = true;
+    subject.beginSettingsCard();
+    try std.testing.expect(subject.osdShouldRender());
+}
+
+test "Hide hint changes its glyph with the button layout" {
+    const old_layout = subject.TestAccess.settings_button_layout.*;
+    defer setSettingsButtonLayout(old_layout);
+    for ([_]Layout{ Layout.init(752, 560, null, 2), Layout.init(1024, 768, null, 3) }) |layout| {
+        const legacy = subject.usesLegacyFlipTiles(layout);
+        const x: usize = if (legacy) 28 else 14 * @as(usize, layout.scale);
+        const y: usize = if (legacy) @intFromFloat(SETTINGS_FOOTER_BASELINE + 8.0) else 134 * @as(usize, layout.scale);
+        var nintendo: [24 * 24]u32 = undefined;
+        setSettingsButtonLayout(.nintendo);
+        const first = renderLayoutTile(std.testing.io, std.testing.allocator, layout, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+        for (0..24) |row| {
+            for (0..24) |col| nintendo[row * 24 + col] = @bitCast(first.pixels[(y + row) * first.width + x + col]);
+        }
+        setSettingsButtonLayout(.playstation);
+        const second = renderLayoutTile(std.testing.io, std.testing.allocator, layout, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+        var changed = false;
+        for (0..24) |row| {
+            for (0..24) |col| {
+                if (nintendo[row * 24 + col] != @as(u32, @bitCast(second.pixels[(y + row) * second.width + x + col]))) changed = true;
+            }
+        }
+        try std.testing.expect(changed);
+    }
+}

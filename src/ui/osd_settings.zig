@@ -27,6 +27,8 @@ pub const SettingsNavigationState = struct {
     overlay_count: usize,
     /// Stores the selected display effect.
     effect: DisplayEffect = .off,
+    /// Identifies the system whose display effects are available.
+    system_tag: []const u8 = "",
 };
 
 /// Moves settings focus vertically and clamps at the first or last row.
@@ -61,7 +63,7 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
             .overlay => {
                 if (state.scale_mode != .stretch) result.overlay_index = previousOverlayIndex(state.overlay_index, state.overlay_count);
             },
-            .effect => result.effect = display_effect.previous(state.effect),
+            .effect => result.effect = display_effect.previousForSystem(state.effect, state.system_tag),
         },
         .right => switch (state.focus) {
             .scaling => result.scale_mode = scaleModeNext(state.scale_mode),
@@ -71,7 +73,7 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
             .overlay => {
                 if (state.scale_mode != .stretch) result.overlay_index = nextOverlayIndex(state.overlay_index, state.overlay_count);
             },
-            .effect => result.effect = display_effect.next(state.effect),
+            .effect => result.effect = display_effect.nextForSystem(state.effect, state.system_tag),
         },
     }
     return result;

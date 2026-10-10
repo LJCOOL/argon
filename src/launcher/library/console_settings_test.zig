@@ -176,3 +176,18 @@ test "console overrides default the filter and retain the shared saved selection
     const saved = parseConsoleOverridesFromContent("[GBA]\nscale_mode = \"integer\"\nscaling_filter = \"bilinear\"\n", "GBA", null);
     try std.testing.expectEqual(subject.TestAccess.osd.ScalingFilter.bilinear, saved.scaling_filter);
 }
+
+test "console overrides reject effects for the wrong display type" {
+    const handhelds = [_][]const u8{ "GB", "GBA", "GG", "DS" };
+    const consoles = [_][]const u8{ "NES", "SNES", "SMS", "MD", "PS1" };
+    var buf: [128]u8 = undefined;
+    for (handhelds) |tag| {
+        const content = try std.fmt.bufPrint(&buf, "[{s}]\ndisplay_effect = \"crt\"\n", .{tag});
+        try std.testing.expectEqual(display_effect.DisplayEffect.off, parseConsoleOverridesFromContent(content, tag, null).display_effect);
+    }
+    for (consoles) |tag| {
+        const content = try std.fmt.bufPrint(&buf, "[{s}]\ndisplay_effect = \"lcd\"\n", .{tag});
+        try std.testing.expectEqual(display_effect.DisplayEffect.off, parseConsoleOverridesFromContent(content, tag, null).display_effect);
+    }
+    try std.testing.expectEqual(display_effect.DisplayEffect.off, parseConsoleOverridesFromContent("[CUSTOM]\ndisplay_effect = \"crt\"\n", "CUSTOM", null).display_effect);
+}

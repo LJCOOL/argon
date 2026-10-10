@@ -71,35 +71,20 @@ test "settings focus includes effect and clamps at both ends" {
     try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.scaling, .up));
 }
 
-test "settings input cycles only supported effect values" {
-    const result = applySettingsInput(.{
-        .focus = .effect,
-        .scale_mode = .fit,
-        .overlay_index = 0,
-        .overlay_count = 2,
-        .effect = .off,
-    }, .right);
-    try std.testing.expectEqual(ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
-    try std.testing.expectEqual(DisplayEffect.crt, result.effect);
-
-    const lcd = applySettingsInput(.{
-        .focus = .effect,
-        .scale_mode = .fit,
-        .overlay_index = 0,
-        .overlay_count = 2,
-        .effect = .crt,
-    }, .right);
-    try std.testing.expectEqual(DisplayEffect.lcd, lcd.effect);
-
-    const wrapped = applySettingsInput(.{
-        .focus = .effect,
-        .scale_mode = .fit,
-        .overlay_index = 0,
-        .overlay_count = 2,
-        .effect = .lcd,
-    }, .right);
-    try std.testing.expectEqual(DisplayEffect.off, wrapped.effect);
+test "settings input cycles effects for the selected system" {
+    for ([_][]const u8{ "GBA", "NES" }, [_]DisplayEffect{ .lcd, .crt }) |tag, expected| {
+        const state = subject.SettingsNavigationState{
+            .focus = .effect,
+            .scale_mode = .fit,
+            .overlay_index = 0,
+            .overlay_count = 2,
+            .system_tag = tag,
+        };
+        const enabled = applySettingsInput(state, .right);
+        try std.testing.expectEqual(expected, enabled.effect);
+        try std.testing.expectEqual(DisplayEffect.off, applySettingsInput(enabled, .right).effect);
+        try std.testing.expectEqual(expected, applySettingsInput(state, .left).effect);
+    }
 }
 
 test "overlay index cycling wraps and handles empty choices" {
