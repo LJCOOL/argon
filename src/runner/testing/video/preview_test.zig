@@ -107,12 +107,12 @@ test "launcher preview composes a native frame with temporary settings" {
         destination,
         .{ .x = 0, .y = 0, .width = device.config.screen_width, .height = device.config.screen_height },
         frame,
-        .{ .scale_mode = .stretch, .display_effect = .scanlines },
+        .{ .scale_mode = .stretch, .display_effect = .crt },
     ));
 
-    try std.testing.expectEqual(@as(u32, 0xff123456), destination[0]);
-    try std.testing.expectEqual(@as(u32, 0xff0d2740), destination[@as(usize, device.config.screen_width) * (device.config.screen_height / 2)]);
-    try std.testing.expectEqual(@as(u32, 0xff0d2740), destination[pixel_count - 1]);
+    try std.testing.expectEqual(@as(u32, 0xff0f2d4b), destination[0]);
+    try std.testing.expectEqual(destination[0], destination[@as(usize, device.config.screen_width) * (device.config.screen_height / 2)]);
+    try std.testing.expectEqual(destination[0], destination[pixel_count - 1]);
     try std.testing.expectEqual(expected_scale, scale_state.*);
     try std.testing.expectEqual(display_effect.DisplayEffect.lcd, video_state.effect.active);
     try std.testing.expectEqual(spans[0..].ptr, framebuffer.overlay_spans.?.ptr);
@@ -223,7 +223,7 @@ test "temporary preview failures restore active video state" {
     @memset(&scale_state.row_lut, 9);
     @memset(&scale_state.col_lut_rev, 11);
     const expected_scale = scale_state.*;
-    video_state.effect.active = .scanlines;
+    video_state.effect.active = .crt;
     var original_spans = [_]OverlaySpan{.{ .dst_offset = 0, .len = 1, .pixels_offset = 0 }};
     var original_pixels = [_]u32{0x7f123456};
     framebuffer.overlay_spans = &original_spans;
@@ -258,7 +258,7 @@ test "temporary preview failures restore active video state" {
         ));
         if (use_failure) try std.testing.expect(failing.has_induced_failure);
         try std.testing.expect(std.meta.eql(expected_scale, scale_state.*));
-        try std.testing.expectEqual(display_effect.DisplayEffect.scanlines, video_state.effect.active);
+        try std.testing.expectEqual(display_effect.DisplayEffect.crt, video_state.effect.active);
         try std.testing.expect(framebuffer.overlay_spans.?.ptr == original_spans[0..].ptr);
         try std.testing.expect(framebuffer.overlay_pixels.?.ptr == original_pixels[0..].ptr);
         try std.testing.expectEqual(@as(u32, 0x7f123456), original_pixels[0]);
@@ -268,7 +268,20 @@ test "temporary preview failures restore active video state" {
     invalid_frame.pixels = &.{};
     try std.testing.expect(!renderCorePreviewWithSettings(allocator, &destination, .{ .x = 0, .y = 0, .width = 2, .height = 2 }, invalid_frame, .{ .scale_mode = .fit }));
     try std.testing.expect(std.meta.eql(expected_scale, scale_state.*));
-    try std.testing.expectEqual(display_effect.DisplayEffect.scanlines, video_state.effect.active);
+    try std.testing.expectEqual(display_effect.DisplayEffect.crt, video_state.effect.active);
     try std.testing.expect(framebuffer.overlay_spans.?.ptr == original_spans[0..].ptr);
     try std.testing.expect(framebuffer.overlay_pixels.?.ptr == original_pixels[0..].ptr);
+}
+
+test "CRT preview blends neighboring colors without blurring between rows" {
+    resetState();
+    defer resetState();
+    const pixels = [_]u32{ 0x00ff0000, 0x000000ff, 0x0000ff00, 0x0000ff00 };
+    const frame = core_frame.FrameView{ .pixels = std.mem.sliceAsBytes(&pixels), .width = 2, .height = 2, .format = .xrgb8888 };
+    var output: [4]u32 = undefined;
+    try std.testing.expect(renderCorePreviewWithSettings(std.testing.allocator, &output, .{ .x = 0, .y = 0, .width = 2, .height = 2 }, frame, .{ .scale_mode = .stretch, .display_effect = .crt }));
+    try std.testing.expect((output[0] & 255) > 0);
+    try std.testing.expect(((output[1] >> 16) & 255) > 0);
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), output[2]);
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), output[3]);
 }

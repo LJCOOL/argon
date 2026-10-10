@@ -1,13 +1,8 @@
-//! Defines display-effect policy, scanline attenuation, and LCD overlay pixels.
+//! Defines flat CRT beam coverage, display-effect settings, and LCD overlay pixels.
 const std = @import("std");
 
 /// Selects one supported display effect for the active viewport.
-pub const DisplayEffect = enum(u32) { off = 0, scanlines = 1, lcd = 2 };
-
-/// Gives the scanline dimming numerator.
-pub const SCANLINE_NUM: u16 = 3;
-/// Gives the scanline dimming denominator.
-pub const SCANLINE_DEN: u16 = 4;
+pub const DisplayEffect = enum(u32) { off = 0, crt = 1, lcd = 2 };
 
 const LCD_STRIPE_ALPHA: u32 = 0x16;
 const LCD_VERTICAL_GRID_ALPHA: u32 = 0x28;
@@ -15,34 +10,48 @@ const LCD_HORIZONTAL_GRID_ALPHA: u32 = 0x20;
 const LCD_CORNER_GRID_ALPHA: u32 = 0x38;
 const LCD_MIN_PITCH: u32 = 3;
 
-/// Reports whether a source-space band uses effect attenuation.
-pub fn sourceBandDimmed(source_index: u32) bool {
-    return (source_index & 1) != 0;
-}
-
-/// Returns the coverage of alternating dark source bands in one destination pixel.
-pub fn sourceBandCoverage(source_pixels: u32, destination_pixels: u32, destination_index: u32) u8 {
-    if (source_pixels == 0 or destination_pixels == 0 or destination_index >= destination_pixels) return 0;
-
-    const start = @as(u64, destination_index) * @as(u64, source_pixels);
-    const end = start + @as(u64, source_pixels);
-    var source_index = start / @as(u64, destination_pixels);
-    var source_start = source_index * @as(u64, destination_pixels);
-    var dark_pixels: u64 = 0;
-    while (source_start < end) : (source_index += 1) {
-        const source_end = source_start + @as(u64, destination_pixels);
-        if (sourceBandDimmed(@intCast(source_index))) {
-            dark_pixels += @min(end, source_end) - @max(start, source_start);
-        }
-        source_start = source_end;
+/// Integrates soft CRT gaps per source row; fades unresolved beams and rejects invalid coordinates.
+pub fn crtBeamCoverage(source_pixels: u32, destination_pixels: u32, destination_index: u32) u8 {
+    if (source_pixels == 0 or destination_pixels <= source_pixels or destination_index >= destination_pixels) return 0;
+    const source: f64 = @floatFromInt(source_pixels);
+    const destination: f64 = @floatFromInt(destination_pixels);
+    const strength = @min(1.0, destination / source - 1.0);
+    var coverage: f64 = 0;
+    for (0..8) |tap| {
+        const coordinate = (@as(f64, @floatFromInt(destination_index)) + (@as(f64, @floatFromInt(tap)) + 0.5) / 8.0) * source / destination;
+        const phase = coordinate - @floor(coordinate);
+        const distance = @abs(phase - 0.5) * 2.0;
+        coverage += distance * distance;
     }
-
-    return @intCast((dark_pixels * 255 + @as(u64, source_pixels) / 2) / @as(u64, source_pixels));
+    return @intFromFloat(@round(coverage * strength * 128.0 / 8.0));
 }
 
-/// Returns the ARGB8888 black mask pixel for a source row.
-pub fn scanlineMaskPixel(source_index: u32) u32 {
-    return if (sourceBandDimmed(source_index)) 0x40000000 else 0x00000000;
+/// Creates bounded CRT row storage that reuses coverage until source, draw, or visible height changes.
+pub fn CrtBeamCache(comptime capacity: usize) type {
+    return struct {
+        /// Stores the source height used for cached rows.
+        source_height: u32 = 0,
+        /// Stores the destination height used for cached rows.
+        draw_height: u32 = 0,
+        /// Stores the number of cached visible rows.
+        row_count: u32 = 0,
+        /// Holds coverage in logical destination-row order.
+        rows: [capacity]u8 = undefined,
+
+        /// Returns cached coverage; rejects empty geometry, excessive capacity, or visible rows beyond the draw height.
+        pub fn prepare(self: *@This(), source_height: u32, draw_height: u32, row_count: u32) ?[]const u8 {
+            if (source_height == 0 or draw_height == 0 or row_count == 0 or row_count > capacity or row_count > draw_height) return null;
+            if (self.source_height != source_height or self.draw_height != draw_height or self.row_count != row_count) {
+                for (self.rows[0..row_count], 0..) |*coverage, row| {
+                    coverage.* = crtBeamCoverage(source_height, draw_height, @intCast(row));
+                }
+                self.source_height = source_height;
+                self.draw_height = draw_height;
+                self.row_count = row_count;
+            }
+            return self.rows[0..row_count];
+        }
+    };
 }
 
 /// Returns a black mask pixel scaled to the supplied dark-band coverage.
@@ -51,20 +60,15 @@ pub fn scanlineMaskPixelCoverage(coverage: u8) u32 {
     return alpha << 24;
 }
 
-/// Applies the selected effect's exact integer channel attenuation.
-pub fn attenuateChannel(effect: DisplayEffect, value: u8) u8 {
-    return switch (effect) {
-        .off => value,
-        .scanlines => @intCast(@as(u16, value) * SCANLINE_NUM / SCANLINE_DEN),
-        .lcd => value,
-    };
-}
-
-/// Applies scanline attenuation according to a destination pixel's dark-band coverage.
-pub fn attenuateChannelCoverage(value: u8, coverage: u8) u8 {
-    const denominator: u32 = @as(u32, SCANLINE_DEN) * 255;
-    const remaining = denominator - @as(u32, SCANLINE_DEN - SCANLINE_NUM) * coverage;
-    return @intCast(@as(u32, value) * remaining / denominator);
+/// Attenuates opaque RGB channels with the same coverage and rounding as the hardware black overlay.
+pub fn attenuatePixelCoverage(color: u32, coverage: u8) u32 {
+    if (coverage == 0) return color | 0xff000000;
+    const alpha = @as(u32, coverage) * 0x40 / 255;
+    var result: u32 = 0xff000000;
+    inline for (.{ 0, 8, 16 }) |shift| {
+        result |= (((color >> shift) & 255) * (255 - alpha) / 255) << shift;
+    }
+    return result;
 }
 
 /// Returns a packed ARGB8888 LCD mesh pixel for one panel coordinate.
@@ -176,7 +180,7 @@ pub fn lcdGridBoundary(mapped_source: []const u32, index: usize, cells_per_perio
 
 /// Parses a persisted effect name, mapping every unsupported value to off.
 pub fn fromString(value: []const u8) DisplayEffect {
-    if (std.mem.eql(u8, value, "scanlines")) return .scanlines;
+    if (std.mem.eql(u8, value, "crt") or std.mem.eql(u8, value, "scanlines")) return .crt;
     if (std.mem.eql(u8, value, "lcd")) return .lcd;
     return .off;
 }
@@ -185,7 +189,7 @@ pub fn fromString(value: []const u8) DisplayEffect {
 pub fn toString(effect: DisplayEffect) []const u8 {
     return switch (effect) {
         .off => "off",
-        .scanlines => "scanlines",
+        .crt => "crt",
         .lcd => "lcd",
     };
 }
@@ -194,7 +198,7 @@ pub fn toString(effect: DisplayEffect) []const u8 {
 pub fn label(effect: DisplayEffect) []const u8 {
     return switch (effect) {
         .off => "Off",
-        .scanlines => "Scanlines",
+        .crt => "CRT",
         .lcd => "LCD",
     };
 }
@@ -202,8 +206,8 @@ pub fn label(effect: DisplayEffect) []const u8 {
 /// Advances through the supported effects cyclically.
 pub fn next(effect: DisplayEffect) DisplayEffect {
     return switch (effect) {
-        .off => .scanlines,
-        .scanlines => .lcd,
+        .off => .crt,
+        .crt => .lcd,
         .lcd => .off,
     };
 }
@@ -212,7 +216,7 @@ pub fn next(effect: DisplayEffect) DisplayEffect {
 pub fn previous(effect: DisplayEffect) DisplayEffect {
     return switch (effect) {
         .off => .lcd,
-        .scanlines => .off,
-        .lcd => .scanlines,
+        .crt => .off,
+        .lcd => .crt,
     };
 }

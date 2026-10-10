@@ -34,6 +34,7 @@ const ff = @import("ff.zig");
 const mi_gfx = @import("mi_gfx.zig");
 const video_state = @import("video_state.zig");
 const display_effect = @import("display_effect");
+var crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{};
 const scale_mod = @import("scale.zig");
 const transition = @import("transition.zig");
 
@@ -781,12 +782,23 @@ fn buildMiGfxFramePlan(
     resources: MiGfxPlanResources,
 ) bool {
     lease.plan = .{};
+    lease.crt_coverage = null;
     if (input.frame.width == 0 or input.frame.height == 0 or input.draw_w == 0 or input.draw_h == 0 or
         input.safe_w == 0 or input.safe_h == 0 or input.safe_w > input.draw_w or input.safe_h > input.draw_h or
         input.x_offset > device.config.screen_width or input.y_offset > device.config.screen_height or
         input.safe_w > device.config.screen_width - input.x_offset or input.safe_h > device.config.screen_height - input.y_offset)
     {
         return false;
+    }
+
+    if (resources.effect == .crt) {
+        const rows = crt_beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return false;
+        var coverage: [device.config.screen_height]u8 = @splat(0);
+        for (0..input.safe_h) |row| {
+            const physical_y = device.config.screen_height - 1 - input.y_offset - row;
+            coverage[physical_y] = rows[row];
+        }
+        lease.crt_coverage = coverage;
     }
 
     const clear_source = resources.clear_source orelse return false;
@@ -824,7 +836,7 @@ fn buildMiGfxFramePlan(
 
     switch (resources.effect) {
         .off => {},
-        .scanlines => {
+        .crt => {
             const source = resources.effect_source orelse return false;
             const dst_x = if (is_xrgb) destination.x else 0;
             const dst_y = if (is_xrgb) destination.y else 0;
@@ -870,6 +882,7 @@ fn buildMiGfxPlanThenStageCore(
     if (!buildMiGfxFramePlan(lease, input, resources)) return false;
     const core_source = resources.core_source orelse return false;
     if (input.filter != .nearest) {
+        if (resources.effect == .crt) return neon_ops.stageIntegerCrtFrame(staging_pixels, input.frame, core_source.stride_bytes / @sizeOf(u32), core_source.width, core_source.height);
         return neon_ops.stageIntegerCoreFrame(staging_pixels, input.frame, core_source.stride_bytes / @sizeOf(u32), core_source.width, core_source.height);
     }
     const col_lut_rev = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..];
@@ -885,6 +898,7 @@ fn buildMiGfxPlanThenStageCore(
         .col_lut_rev = col_lut_rev,
         .row_lut = row_lut,
         .filter = input.filter,
+        .crt = resources.effect == .crt,
     });
 }
 
@@ -1078,6 +1092,18 @@ fn presentMiGfxFailureFallback(job: *fb_mod.BlitJob, source: []const u8, source_
         restoreMiGfxScreenshotClaim(job);
         return false;
     }
+    if (job.gfx_context) |context| {
+        const lease: *const mi_gfx.FrameLease = @ptrCast(@alignCast(context));
+        if (lease.crt_coverage) |coverage| {
+            const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[page][0..]);
+            for (coverage, 0..) |row_coverage, row| {
+                if (row_coverage == 0) continue;
+                for (pixels[row * device.config.screen_width ..][0..device.config.screen_width]) |*pixel| {
+                    pixel.* = display_effect.attenuatePixelCoverage(pixel.*, row_coverage);
+                }
+            }
+        }
+    }
     presentSoftwareBuffer(page);
     if (capture_screenshot) {
         restoreMiGfxScreenshotClaim(job);
@@ -1107,25 +1133,22 @@ fn handleMiGfxPresentFailure(context: *anyopaque) callconv(.c) void {
 fn prepareMiGfxEffectSource(input: MiGfxFrameInput) ?mi_gfx.PlanSource {
     switch (video_state.effect.active) {
         .off => return null,
-        .scanlines => switch (if (input.filter != .nearest) libretro.RETRO_PIXEL_FORMAT_XRGB8888 else input.format) {
+        .crt => switch (if (input.filter != .nearest) libretro.RETRO_PIXEL_FORMAT_XRGB8888 else input.format) {
             libretro.RETRO_PIXEL_FORMAT_XRGB8888 => {
-                var coverage: [device.config.screen_height]u8 = undefined;
-                var row: u32 = 0;
-                while (row < input.safe_h) : (row += 1) {
-                    coverage[row] = display_effect.sourceBandCoverage(input.frame.height, input.draw_h, row);
-                }
-                if (!mi_gfx.prepareScanlineMask(coverage[0..input.safe_h])) return null;
+                const coverage = crt_beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return null;
+                if (!mi_gfx.prepareScanlineMask(coverage)) return null;
                 const mask_bytes = std.math.mul(u32, input.safe_h, mi_gfx.scanlineMaskStrideBytes() orelse return null) catch return null;
                 return mi_gfx.scanlineMaskSource(input.safe_h, mask_bytes);
             },
             libretro.RETRO_PIXEL_FORMAT_RGB565 => {
                 if (input.y_offset > device.config.screen_height or input.safe_h > device.config.screen_height - input.y_offset) return null;
+                const rows = crt_beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return null;
                 var coverage: [device.config.screen_height]u8 = @splat(0);
                 const destination_y = device.config.screen_height - input.y_offset - input.safe_h;
                 var row: u32 = 0;
                 while (row < input.safe_h) : (row += 1) {
                     const draw_row = input.safe_h - 1 - row;
-                    coverage[destination_y + row] = display_effect.sourceBandCoverage(input.frame.height, input.draw_h, draw_row);
+                    coverage[destination_y + row] = rows[draw_row];
                 }
                 if (!mi_gfx.prepareScanlineMask(coverage[0..])) return null;
                 const mask_bytes = std.math.mul(u32, device.config.screen_height, mi_gfx.scanlineMaskStrideBytes() orelse return null) catch return null;
@@ -2324,6 +2347,7 @@ fn renderNeonBaseFrame(back: u32, frame: SoftwareFrame, geometry: NeonViewportGe
     const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
     var filtered_geometry = geometry;
     filtered_geometry.filter = scale_state.effectiveFilter();
+    filtered_geometry.crt = video_state.effect.active == .crt;
     return neon_ops.renderNeonBaseFrame(destination, frame, filtered_geometry);
 }
 

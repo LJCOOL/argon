@@ -81,14 +81,14 @@ test "settings input cycles only supported effect values" {
     }, .right);
     try std.testing.expectEqual(ScaleMode.fit, result.scale_mode);
     try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
-    try std.testing.expectEqual(DisplayEffect.scanlines, result.effect);
+    try std.testing.expectEqual(DisplayEffect.crt, result.effect);
 
     const lcd = applySettingsInput(.{
         .focus = .effect,
         .scale_mode = .fit,
         .overlay_index = 0,
         .overlay_count = 2,
-        .effect = .scanlines,
+        .effect = .crt,
     }, .right);
     try std.testing.expectEqual(DisplayEffect.lcd, lcd.effect);
 

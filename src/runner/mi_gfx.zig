@@ -127,7 +127,10 @@ pub const FramePlan = struct {
 
 /// Retains the composition plan for a submitted frame.
 pub const FrameLease = struct {
+    /// Retains the submitted composition operations.
     plan: FramePlan = .{},
+    /// Retains physical-row CRT coverage for software recovery after a failed submission.
+    crt_coverage: ?[SCREEN_HEIGHT]u8 = null,
 };
 
 const LcdMaskKey = struct {

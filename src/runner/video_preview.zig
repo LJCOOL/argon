@@ -14,6 +14,7 @@ const overlay_ops = @import("video_overlay.zig");
 const OverlayData = overlay_ops.OverlayData;
 const framebuffer = &video_state.framebuffer;
 const scale_state = &video_state.scale;
+var crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{};
 
 /// Describes a runner-video preview region in destination pixels.
 pub const PreviewRect = struct {
@@ -32,24 +33,6 @@ pub const CorePreviewSettings = struct {
     display_effect: display_effect.DisplayEffect = .off,
     overlay_path: ?[:0]const u8 = null,
 };
-
-fn coreFrameArgb(frame: core_frame.FrameView, x: u32, y: u32) u32 {
-    const bytes_per_pixel = frame.format.bytesPerPixel();
-    const offset = (@as(usize, y) * frame.width + x) * bytes_per_pixel;
-    return switch (frame.format) {
-        .xrgb8888 => std.mem.readInt(u32, frame.pixels[offset..][0..4], .little) | 0xff000000,
-        .rgb565 => blk: {
-            const pixel = std.mem.readInt(u16, frame.pixels[offset..][0..2], .little);
-            const r5 = @as(u32, (pixel >> 11) & 0x1f);
-            const g6 = @as(u32, (pixel >> 5) & 0x3f);
-            const b5 = @as(u32, pixel & 0x1f);
-            const r = (r5 << 3) | (r5 >> 2);
-            const g = (g6 << 2) | (g6 >> 4);
-            const b = (b5 << 3) | (b5 >> 2);
-            break :blk 0xff000000 | (r << 16) | (g << 8) | b;
-        },
-    };
-}
 
 fn blendArgb(destination: u32, source: u32) u32 {
     const alpha = (source >> 24) & 0xff;
@@ -118,7 +101,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         }
     }
 
-    var filter_plan: filter_ops.Plan = .{};
+    var filter_plan: filter_ops.Plan = .{ .crt = video_state.effect.active == .crt };
     const selected_filter = scale_state.effectiveFilter();
     const software_frame = @import("video_frame.zig").SoftwareFrame{
         .bytes = frame.pixels.ptr,
@@ -128,13 +111,17 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         .bytes_per_pixel = bpp,
         .format = if (frame.format == .rgb565) .rgb565 else .xrgb8888,
     };
-    if (selected_filter != .nearest and !filter_plan.prepare(frame.width, frame.height, draw_width, draw_height, selected_filter)) return false;
+    if (!filter_plan.prepare(frame.width, frame.height, draw_width, draw_height, selected_filter)) return false;
+    const beam_rows = if (video_state.effect.active == .crt)
+        (crt_beam_cache.prepare(frame.height, draw_height, draw_height) orelse return false)
+    else
+        null;
     const cell_width = display_effect.lcdGridCellsPerPeriod(frame.width, draw_width);
     const cell_height = display_effect.lcdGridCellsPerPeriod(frame.height, draw_height);
     row = 0;
     while (row < draw_height) : (row += 1) {
         const source_y = @min(@as(u32, @intCast((@as(u64, row) * frame.height) / draw_height)), frame.height - 1);
-        const scanline_coverage = display_effect.sourceBandCoverage(frame.height, draw_height, row);
+        const scanline_coverage = if (beam_rows) |rows| rows[row] else 0;
         const horizontal_grid_coverage = if (draw_height % frame.height == 0)
             (if (source_y % cell_height == 0) @as(u8, 255) else 0)
         else
@@ -142,15 +129,10 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         var col: u32 = 0;
         while (col < draw_width) : (col += 1) {
             const source_x = @min(@as(u32, @intCast((@as(u64, col) * frame.width) / draw_width)), frame.width - 1);
-            var color = if (selected_filter == .nearest) coreFrameArgb(frame, source_x, source_y) else filter_plan.sample(software_frame, col, row);
+            var color = filter_plan.sample(software_frame, col, row);
             switch (video_state.effect.active) {
                 .off => {},
-                .scanlines => if (scanline_coverage != 0) {
-                    const red = display_effect.attenuateChannelCoverage(@intCast((color >> 16) & 0xff), scanline_coverage);
-                    const green = display_effect.attenuateChannelCoverage(@intCast((color >> 8) & 0xff), scanline_coverage);
-                    const blue = display_effect.attenuateChannelCoverage(@intCast(color & 0xff), scanline_coverage);
-                    color = 0xff000000 | (@as(u32, red) << 16) | (@as(u32, green) << 8) | blue;
-                },
+                .crt => color = display_effect.attenuatePixelCoverage(color, scanline_coverage),
                 .lcd => {
                     const vertical_grid_coverage = if (draw_width % frame.width == 0)
                         (if (source_x % cell_width == 0) @as(u8, 255) else 0)

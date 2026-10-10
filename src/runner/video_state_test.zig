@@ -36,7 +36,7 @@ test "reset clears selected display effect and raw snapshot metadata" {
         (&subject.osd_state).*.raw_snapshot_state = old_raw_snapshot_state;
     }
 
-    (&subject.effect).*.active = .scanlines;
+    (&subject.effect).*.active = .crt;
     (&subject.osd_state).*.raw_core_w = 320;
     (&subject.osd_state).*.raw_core_h = 240;
     (&subject.osd_state).*.raw_core_format = .rgb565;

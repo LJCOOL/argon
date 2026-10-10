@@ -1,4 +1,4 @@
-//! Selects integer prescales and samples cached bilinear weights for software fallback.
+//! Selects integer prescales, blends flat CRT pixels, and caches software interpolation weights.
 
 const std = @import("std");
 const osd = @import("osd");
@@ -57,6 +57,60 @@ pub fn pixel(frame: SoftwareFrame, x: u32, y: u32) u32 {
     return 0xff000000 | (((red << 3) | (red >> 2)) << 16) | (((green << 2) | (green >> 4)) << 8) | (blue << 3) | (blue >> 2);
 }
 
+const gamma_encode = blk: {
+    @setEvalBranchQuota(300000);
+    var table: [65536]u8 = undefined;
+    for (&table, 0..) |*value, energy| {
+        value.* = @intFromFloat(@min(255.0, @round(@sqrt(@as(f64, @floatFromInt(energy))))));
+    }
+    break :blk table;
+};
+
+/// Blends horizontal neighbors in approximate linear light; assume validated storage and bounded coordinates.
+pub fn crtPixel(frame: SoftwareFrame, x: u32, y: u32) u32 {
+    const left = pixel(frame, x -| 1, y);
+    const center = pixel(frame, x, y);
+    const right = pixel(frame, @min(x + 1, frame.width - 1), y);
+    return crtColor(left, center, right);
+}
+
+fn crtColor(left: u32, center: u32, right: u32) u32 {
+    var result: u32 = 0xff000000;
+    inline for (.{ 0, 8, 16 }) |shift| {
+        const a = (left >> shift) & 255;
+        const b = (center >> shift) & 255;
+        const c = (right >> shift) & 255;
+        const energy = (a * a + 6 * b * b + c * c + 4) / 8;
+        result |= @as(u32, gamma_encode[energy]) << shift;
+    }
+    return result;
+}
+
+/// Filters native rows into caller storage; rejects invalid frames or insufficient capacity. Assume source and destination do not overlap.
+pub fn prefilterCrtFrame(destination: []u32, frame: SoftwareFrame) ?SoftwareFrame {
+    if (!@import("video_frame.zig").validateSoftwareFrameSpan(frame, null)) return null;
+    const required = std.math.mul(usize, frame.width, frame.height) catch return null;
+    if (required > destination.len) return null;
+    for (0..frame.height) |y| {
+        var center = pixel(frame, 0, @intCast(y));
+        var left = center;
+        for (0..frame.width) |x| {
+            const right = pixel(frame, @intCast(@min(x + 1, frame.width - 1)), @intCast(y));
+            destination[y * frame.width + x] = crtColor(left, center, right);
+            left = center;
+            center = right;
+        }
+    }
+    return .{
+        .bytes = @ptrCast(destination.ptr),
+        .width = frame.width,
+        .height = frame.height,
+        .pitch = @as(usize, frame.width) * @sizeOf(u32),
+        .bytes_per_pixel = @sizeOf(u32),
+        .format = .xrgb8888,
+    };
+}
+
 fn mix(a: u32, b: u32, weight: u32) u32 {
     const inverse = 256 - weight;
     const rb = (((a & 0x00ff00ff) * inverse + (b & 0x00ff00ff) * weight + 0x00800080) >> 8) & 0x00ff00ff;
@@ -66,6 +120,8 @@ fn mix(a: u32, b: u32, weight: u32) u32 {
 
 /// Retains interpolation tables until dimensions or the filter change.
 pub const Plan = struct {
+    /// Blends native horizontal neighbors before interpolation when enabled.
+    crt: bool = false,
     /// Stores the cached source width.
     source_w: u32 = 0,
     /// Stores the cached source height.
@@ -95,15 +151,19 @@ pub const Plan = struct {
         return true;
     }
 
+    fn sourcePixel(self: *const Plan, frame: SoftwareFrame, x: u32, y: u32) u32 {
+        return if (self.crt) crtPixel(frame, x, y) else pixel(frame, x, y);
+    }
+
     /// Samples prepared output coordinates; assume the frame matches the prepared source geometry.
     pub fn sample(self: *const Plan, frame: SoftwareFrame, x: u32, y: u32) u32 {
         const column = self.columns[x];
         const row = self.rows[y];
-        const a = pixel(frame, column.first, row.first);
-        const top = if (column.last_weight == 0 or column.first == column.last) a else mix(a, pixel(frame, column.last, row.first), column.last_weight);
+        const a = self.sourcePixel(frame, column.first, row.first);
+        const top = if (column.last_weight == 0 or column.first == column.last) a else mix(a, self.sourcePixel(frame, column.last, row.first), column.last_weight);
         if (row.last_weight == 0 or row.first == row.last) return top;
-        const b = pixel(frame, column.first, row.last);
-        const bottom = if (column.last_weight == 0 or column.first == column.last) b else mix(b, pixel(frame, column.last, row.last), column.last_weight);
+        const b = self.sourcePixel(frame, column.first, row.last);
+        const bottom = if (column.last_weight == 0 or column.first == column.last) b else mix(b, self.sourcePixel(frame, column.last, row.last), column.last_weight);
         return mix(top, bottom, row.last_weight);
     }
 };

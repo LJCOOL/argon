@@ -120,7 +120,7 @@ test "MI_GFX frame plan orders clear effects overlay OSD and badge" {
             .overlay_source = .{ .kind = .overlay, .padd = 0, .width = 752, .height = 560, .stride_bytes = 3008, .used_bytes = 1684480 },
             .osd_source = .{ .kind = .osd, .padd = 0, .width = tile_w, .height = tile_h, .stride_bytes = 3008, .used_bytes = 120320 },
             .badge_source = .{ .kind = .badge, .padd = 0, .width = osd.FF_BADGE_W, .height = osd.BADGE_H, .stride_bytes = 320, .used_bytes = 10240 },
-            .effect = .scanlines,
+            .effect = .crt,
             .overlay_active = true,
             .osd_tile = tile,
             .badge_active = true,

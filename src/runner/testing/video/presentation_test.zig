@@ -322,7 +322,7 @@ test "MI_GFX source dimensions must fit the shared staging surface" {
     try std.testing.expect(!miGfxFrameEligible(wide));
 }
 
-test "normal fallback renders only the neon core image" {
+test "normal fallback renders CRT core pixels without UI layers" {
     const old_active = subject.TestAccess.mi_gfx_active.*.load(.acquire);
     const old_overlay_spans = framebuffer.overlay_spans;
     const old_overlay_pixels = framebuffer.overlay_pixels;
@@ -344,7 +344,7 @@ test "normal fallback renders only the neon core image" {
     framebuffer.overlay_spans = @constCast(&overlay_spans);
     framebuffer.overlay_pixels = @constCast(&overlay_pixels);
     osd.active_osd = .settings;
-    video_state.effect.active = .scanlines;
+    video_state.effect.active = .crt;
     ff.ff_active = true;
 
     const source = [_]u32{
@@ -376,10 +376,10 @@ test "normal fallback renders only the neon core image" {
     const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
     const top_left = (@as(usize, device.config.screen_height) - 2) * device.config.screen_width + (device.config.screen_width - 3);
     try std.testing.expectEqual(@as(u32, 0xff000000), pixels[0]);
-    try std.testing.expectEqual(@as(u32, 0xff445566), pixels[top_left]);
-    try std.testing.expectEqual(@as(u32, 0xff112233), pixels[top_left + 1]);
-    try std.testing.expectEqual(@as(u32, 0xffaabbcc), pixels[top_left - device.config.screen_width]);
-    try std.testing.expectEqual(@as(u32, 0xff778899), pixels[top_left - device.config.screen_width + 1]);
+    try std.testing.expectEqual(@as(u32, 0xff405061), pixels[top_left]);
+    try std.testing.expectEqual(@as(u32, 0xff1d2c3c), pixels[top_left + 1]);
+    try std.testing.expectEqual(@as(u32, 0xffa4b5c6), pixels[top_left - device.config.screen_width]);
+    try std.testing.expectEqual(@as(u32, 0xff7f8fa0), pixels[top_left - device.config.screen_width + 1]);
 }
 
 test "settings fallback renders the retained core without card layers" {
@@ -1640,4 +1640,39 @@ test "failed hardware bilinear submission rescales native staging before present
     try std.testing.expect(presentMiGfxFailureFallback(&job, std.mem.sliceAsBytes(&pixels), 16));
     const actual = std.mem.bytesAsSlice(u32, mapped);
     for ([_]u32{ 0xffffffff, 0xff808080, 0xff000000 }, actual[actual.len - 3 ..]) |expected, pixel| try std.testing.expectEqual(expected, pixel);
+}
+
+test "failed CRT hardware submissions retain captured beam gaps" {
+    resetState();
+    defer resetState();
+    const old_fb = .{ .fb_fd = framebuffer.fb_fd, .mmap_ptr = framebuffer.mmap_ptr };
+    defer {
+        framebuffer.fb_fd = old_fb.fb_fd;
+        framebuffer.mmap_ptr = old_fb.mmap_ptr;
+    }
+    framebuffer.fb_fd = -1;
+    framebuffer.mmap_ptr = null;
+    const staged = try std.testing.allocator.alloc(u32, device.config.screen_width * device.config.screen_height);
+    defer std.testing.allocator.free(staged);
+    @memset(staged, 0xffffffff);
+    const frame = SoftwareFrame{ .bytes = @ptrCast(staged.ptr), .width = 1, .height = 1, .pitch = 4, .bytes_per_pixel = 4, .format = .xrgb8888 };
+    for ([_]osd.ScalingFilter{ .nearest, .bilinear }) |selected_filter| {
+        var lease: mi_gfx.FrameLease = .{};
+        const native = selected_filter != .nearest;
+        const source_width: u32 = if (native) 1 else device.config.screen_width;
+        const source_height: u32 = if (native) 1 else device.config.screen_height;
+        const stride: u32 = if (native) 16 else device.config.screen_width * 4;
+        try std.testing.expect(buildMiGfxFramePlan(&lease, .{ .frame = frame, .back = 0, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .x_offset = 0, .y_offset = 0, .draw_w = 3, .draw_h = 4, .safe_w = 3, .safe_h = 4, .filter = selected_filter }, .{
+            .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
+            .core_source = .{ .kind = .staging, .padd = 0, .width = source_width, .height = source_height, .stride_bytes = stride, .used_bytes = stride * source_height },
+            .effect_source = .{ .kind = .scanline, .padd = 0, .width = 1, .height = 4, .stride_bytes = 16, .used_bytes = 64 },
+            .effect = .crt,
+        }));
+        video_state.effect.active = .off;
+        var job = fb_mod.BlitJob{ .ptr = &framebuffer.pixel_bufs[0], .len = buf_size, .gfx_callback_page = 0, .gfx_context = @ptrCast(&lease) };
+        try std.testing.expect(presentMiGfxFailureFallback(&job, std.mem.sliceAsBytes(staged), stride));
+        const output = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
+        try std.testing.expectEqual(@as(u32, 0xffededed), output[output.len - 1]);
+        try std.testing.expectEqual(@as(u32, 0xfffdfdfd), output[output.len - 1 - device.config.screen_width]);
+    }
 }

@@ -4,6 +4,8 @@ const std = @import("std");
 const osd = @import("osd");
 const filter_ops = @import("video_filter.zig");
 var filter_plan: filter_ops.Plan = .{};
+var crt_source_pixels: [device.config.screen_width * device.config.screen_height]u32 align(64) = undefined;
+var crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{};
 const device = @import("device");
 const libretro = @import("libretro.zig");
 const display_effect = @import("display_effect");
@@ -24,6 +26,10 @@ pub const NeonCoreInput = struct {
     col_lut_rev: []const u32,
     row_lut: []const u32,
     filter: osd.ScalingFilter = .nearest,
+    /// Applies horizontal CRT blending during sampling.
+    crt: bool = false,
+    /// Applies CRT beam attenuation for software presentation.
+    beam: bool = false,
 };
 
 /// Describes a bounded destination viewport and borrowed nearest-neighbour lookups.
@@ -35,6 +41,8 @@ pub const NeonViewportGeometry = struct {
     col_lut_rev: []const u32,
     row_lut: []const u32,
     filter: osd.ScalingFilter = .nearest,
+    /// Selects CRT blending and beam attenuation.
+    crt: bool = false,
 };
 
 /// Converts validated core pixels into reversed ARGB staging; rejects incompatible formats, alignment, storage, or geometry.
@@ -72,23 +80,40 @@ pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
         bounded_row_lut[row] = @min(input.row_lut[row], input.frame.height - 1);
     }
 
+    var source_frame = input.frame;
+    var source_format = input.format;
+    var direct_crt = input.crt;
+    if (input.crt and @as(u64, input.frame.width) * input.frame.height <= @as(u64, input.draw_w) * input.draw_h) {
+        if (filter_ops.prefilterCrtFrame(&crt_source_pixels, input.frame)) |prefiltered| {
+            source_frame = prefiltered;
+            source_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+            direct_crt = false;
+        }
+    }
+    const beam_rows = if (input.beam)
+        (crt_beam_cache.prepare(input.frame.height, input.draw_h, input.draw_h) orelse return false)
+    else
+        null;
+
     @memset(destination[0..destination_pixels], 0xff000000);
-    if (input.filter != .nearest) {
+    if (input.filter != .nearest or direct_crt) {
+        filter_plan.crt = direct_crt;
         if (!filter_plan.prepare(input.frame.width, input.frame.height, input.draw_w, input.draw_h, input.filter)) return false;
         for (0..input.draw_h) |y| {
+            const coverage = if (beam_rows) |rows| rows[y] else 0;
             const physical_y = device.config.screen_height - 1 - input.y_offset - y;
             for (0..input.draw_w) |x| {
                 const physical_x = input.destination_stride - 1 - input.x_offset - x;
-                destination[physical_y * input.destination_stride + physical_x] = filter_plan.sample(input.frame, @intCast(x), @intCast(y));
+                destination[physical_y * input.destination_stride + physical_x] = display_effect.attenuatePixelCoverage(filter_plan.sample(source_frame, @intCast(x), @intCast(y)), coverage);
             }
         }
         return true;
     }
 
-    switch (input.format) {
+    switch (source_format) {
         libretro.RETRO_PIXEL_FORMAT_RGB565 => c_neon.scale_neon_rgb565_to_bgra32(
-            @ptrCast(@alignCast(input.frame.bytes)),
-            @intCast(input.frame.pitch / @sizeOf(u16)),
+            @ptrCast(@alignCast(source_frame.bytes)),
+            @intCast(source_frame.pitch / @sizeOf(u16)),
             destination.ptr,
             input.destination_stride,
             device.config.screen_height,
@@ -101,8 +126,8 @@ pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
             @intFromEnum(display_effect.DisplayEffect.off),
         ),
         libretro.RETRO_PIXEL_FORMAT_XRGB8888 => c_neon.scale_neon_xrgb8888_to_bgra32(
-            @ptrCast(@alignCast(input.frame.bytes)),
-            @intCast(input.frame.pitch / @sizeOf(u32)),
+            @ptrCast(@alignCast(source_frame.bytes)),
+            @intCast(source_frame.pitch / @sizeOf(u32)),
             destination.ptr,
             input.destination_stride,
             device.config.screen_height,
@@ -114,6 +139,16 @@ pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
             input.y_offset,
         ),
         else => unreachable,
+    }
+    if (beam_rows) |rows| {
+        for (rows, 0..) |coverage, y| {
+            if (coverage == 0) continue;
+            const physical_y = device.config.screen_height - 1 - input.y_offset - y;
+            const first = physical_y * input.destination_stride + input.destination_stride - input.x_offset - input.draw_w;
+            for (destination[first..][0..input.draw_w]) |*color| {
+                color.* = display_effect.attenuatePixelCoverage(color.*, coverage);
+            }
+        }
     }
     return true;
 }
@@ -127,6 +162,17 @@ pub fn stageIntegerCoreFrame(destination: []u32, frame: SoftwareFrame, stride: u
     if (destination.len < required or @intFromPtr(frame.bytes) % frame.bytes_per_pixel != 0) return false;
     c_neon.prescale_neon_to_bgra32(frame.bytes, @intCast(frame.pitch), frame.width, frame.height, @intCast(frame.bytes_per_pixel), destination.ptr, stride, width / frame.width, height / frame.height);
     return true;
+}
+
+/// Blends native horizontal neighbors before integer enlargement; rejects invalid storage or staging geometry.
+pub fn stageIntegerCrtFrame(destination: []u32, frame: SoftwareFrame, stride: u32, width: u32, height: u32) bool {
+    if (!validateSoftwareFrameSpan(frame, null)) return false;
+    if (width == 0 or height == 0 or width > device.config.screen_width or height > device.config.screen_height or
+        stride < width or width % frame.width != 0 or height % frame.height != 0) return false;
+    const required = std.math.mul(usize, stride, height) catch return false;
+    if (destination.len < required) return false;
+    const prefiltered = filter_ops.prefilterCrtFrame(&crt_source_pixels, frame) orelse return false;
+    return stageIntegerCoreFrame(destination, prefiltered, stride, width, height);
 }
 
 /// Fills reversed-column and forward-row nearest-neighbour lookups; rejects invalid dimensions or insufficient storage.
@@ -190,6 +236,8 @@ pub fn renderNeonBaseFrame(destination: []u32, frame: SoftwareFrame, geometry: N
         .col_lut_rev = bounded_col_lut_rev[0..geometry.draw_w],
         .row_lut = bounded_row_lut[0..geometry.draw_h],
         .filter = geometry.filter,
+        .crt = geometry.crt,
+        .beam = geometry.crt,
     });
 }
 

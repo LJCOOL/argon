@@ -2,7 +2,6 @@
 
 const subject = @import("display_effect.zig");
 const DisplayEffect = subject.DisplayEffect;
-const attenuateChannel = subject.attenuateChannel;
 const fromString = subject.fromString;
 const label = subject.label;
 const lcdGridBoundary = subject.lcdGridBoundary;
@@ -10,96 +9,37 @@ const lcdGridCellsPerPeriod = subject.lcdGridCellsPerPeriod;
 const lcdOverlayPixel = subject.lcdOverlayPixel;
 const next = subject.next;
 const previous = subject.previous;
-const scanlineMaskPixel = subject.scanlineMaskPixel;
-const sourceBandDimmed = subject.sourceBandDimmed;
 const std = @import("std");
 const toString = subject.toString;
 
-test "source parity keeps repeated destination bands together" {
-    const source_indices = [_]u32{ 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3 };
-    const expected = [_]bool{ false, false, false, true, true, true, false, false, false, true, true, true };
-
-    for (source_indices, expected) |source_index, want_dimmed| {
-        try std.testing.expectEqual(want_dimmed, sourceBandDimmed(source_index));
-    }
-}
-
-test "source-space scanline bands stay constant across threefold expansion" {
-    const mapped_rows = [_]u32{ 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3 };
-    var dimmed_bands: u32 = 0;
-    var previous_dimmed = false;
-
-    for (mapped_rows, 0..) |source_row, index| {
-        const dimmed = sourceBandDimmed(source_row);
-        if (dimmed and !previous_dimmed) dimmed_bands += 1;
-        previous_dimmed = dimmed;
-        if (index == 3 or index == 4 or index == 5 or index == 9 or index == 10 or index == 11) {
-            try std.testing.expect(dimmed);
-        }
-    }
-
-    try std.testing.expectEqual(@as(u32, 2), dimmed_bands);
-}
-
-test "source-space parity follows native noninteger and downscaled mappings" {
-    const native = [_]u32{ 0, 1, 2, 3 };
-    const native_expected = [_]bool{ false, true, false, true };
-    const non_integer = [_]u32{ 0, 0, 1, 2, 2, 3 };
-    const non_integer_expected = [_]bool{ false, false, true, false, false, true };
-    const downscaled = [_]u32{ 0, 1, 3, 4, 6 };
-    const downscaled_expected = [_]bool{ false, true, true, false, false };
-
-    for (native, native_expected) |source_index, want_dimmed| {
-        try std.testing.expectEqual(want_dimmed, sourceBandDimmed(source_index));
-    }
-    for (non_integer, non_integer_expected) |source_index, want_dimmed| {
-        try std.testing.expectEqual(want_dimmed, sourceBandDimmed(source_index));
-    }
-    for (downscaled, downscaled_expected) |source_index, want_dimmed| {
-        try std.testing.expectEqual(want_dimmed, sourceBandDimmed(source_index));
-    }
-}
-
-test "attenuation preserves exact integer ratios" {
-    try std.testing.expectEqual(@as(u8, 100), attenuateChannel(.off, 100));
-    try std.testing.expectEqual(@as(u8, 75), attenuateChannel(.scanlines, 100));
-    try std.testing.expectEqual(@as(u8, 5), attenuateChannel(.scanlines, 7));
-}
-
-test "scanline mask alpha follows source row parity" {
-    try std.testing.expectEqual(@as(u32, 0x00000000), scanlineMaskPixel(0));
-    try std.testing.expectEqual(@as(u32, 0x40000000), scanlineMaskPixel(1));
-    try std.testing.expectEqual(@as(u32, 0x00000000), scanlineMaskPixel(2));
-    try std.testing.expectEqual(@as(u32, 0x40000000), scanlineMaskPixel(3));
-}
-
 test "display effect mode values match the scaler ABI" {
     try std.testing.expectEqual(@as(u32, 0), @intFromEnum(DisplayEffect.off));
-    try std.testing.expectEqual(@as(u32, 1), @intFromEnum(DisplayEffect.scanlines));
+    try std.testing.expectEqual(@as(u32, 1), @intFromEnum(DisplayEffect.crt));
     try std.testing.expectEqual(@as(u32, 2), @intFromEnum(DisplayEffect.lcd));
 }
 
 test "display effect strings expose only the supported modes" {
     try std.testing.expectEqual(DisplayEffect.off, fromString("off"));
     try std.testing.expectEqual(DisplayEffect.lcd, fromString("lcd"));
-    try std.testing.expectEqual(DisplayEffect.scanlines, fromString("scanlines"));
+    try std.testing.expectEqual(DisplayEffect.crt, fromString("scanlines"));
+    try std.testing.expectEqual(DisplayEffect.crt, fromString("crt"));
     try std.testing.expectEqual(DisplayEffect.off, fromString("unsupported"));
     try std.testing.expectEqual(DisplayEffect.off, fromString("unknown"));
     try std.testing.expectEqualStrings("off", toString(.off));
-    try std.testing.expectEqualStrings("scanlines", toString(.scanlines));
+    try std.testing.expectEqualStrings("crt", toString(.crt));
     try std.testing.expectEqualStrings("lcd", toString(.lcd));
     try std.testing.expectEqualStrings("Off", label(.off));
-    try std.testing.expectEqualStrings("Scanlines", label(.scanlines));
+    try std.testing.expectEqualStrings("CRT", label(.crt));
     try std.testing.expectEqualStrings("LCD", label(.lcd));
 }
 
-test "effect values cycle off scanlines and LCD" {
-    try std.testing.expectEqual(DisplayEffect.scanlines, next(.off));
-    try std.testing.expectEqual(DisplayEffect.lcd, next(.scanlines));
+test "effect values cycle off CRT and LCD" {
+    try std.testing.expectEqual(DisplayEffect.crt, next(.off));
+    try std.testing.expectEqual(DisplayEffect.lcd, next(.crt));
     try std.testing.expectEqual(DisplayEffect.off, next(.lcd));
     try std.testing.expectEqual(DisplayEffect.lcd, previous(.off));
-    try std.testing.expectEqual(DisplayEffect.off, previous(.scanlines));
-    try std.testing.expectEqual(DisplayEffect.scanlines, previous(.lcd));
+    try std.testing.expectEqual(DisplayEffect.off, previous(.crt));
+    try std.testing.expectEqual(DisplayEffect.crt, previous(.lcd));
 }
 
 test "LCD overlay encodes RGB stripes and mesh attenuation" {
@@ -122,4 +62,33 @@ test "LCD grid boundaries follow mapped source groups" {
     try std.testing.expect(!lcdGridBoundary(mapped[0..], 2, 2));
     try std.testing.expect(lcdGridBoundary(mapped[0..], 4, 2));
     try std.testing.expect(!lcdGridBoundary(mapped[0..], 6, 2));
+}
+
+test "CRT beam gaps repeat within every enlarged source row" {
+    const first = subject.crtBeamCoverage(2, 8, 0);
+    const center = subject.crtBeamCoverage(2, 8, 1);
+    try std.testing.expect(first > center);
+    for (0..4) |row| {
+        try std.testing.expectEqual(subject.crtBeamCoverage(2, 8, @intCast(row)), subject.crtBeamCoverage(2, 8, @intCast(row + 4)));
+    }
+    try std.testing.expectEqual(@as(u8, 0), subject.crtBeamCoverage(240, 240, 10));
+    try std.testing.expectEqual(@as(u8, 0), subject.crtBeamCoverage(480, 240, 10));
+}
+
+test "CRT software attenuation matches hardware overlay alpha rounding" {
+    try std.testing.expectEqual(@as(u32, 0xffefefef), subject.attenuatePixelCoverage(0xffffffff, 64));
+    try std.testing.expectEqual(@as(u32, 0xffdf0000), subject.attenuatePixelCoverage(0xffff0000, 128));
+    try std.testing.expectEqual(@as(u32, 0xff123456), subject.attenuatePixelCoverage(0xff123456, 0));
+}
+
+test "CRT coverage cache invalidates on source destination and visible row changes" {
+    var cache: subject.CrtBeamCache(8) = .{};
+    try std.testing.expectEqualSlices(u8, &.{ 75, 11, 11, 75 }, cache.prepare(1, 4, 4).?);
+    try std.testing.expectEqualSlices(u8, &.{ 75, 11, 11, 75 }, cache.prepare(1, 4, 4).?);
+    try std.testing.expectEqualSlices(u8, &.{ 43, 43, 43, 43 }, cache.prepare(2, 4, 4).?);
+    try std.testing.expectEqualSlices(u8, &.{ 75, 11, 11, 75, 75, 11, 11, 75 }, cache.prepare(2, 8, 8).?);
+    try std.testing.expectEqualSlices(u8, &.{ 75, 11 }, cache.prepare(2, 8, 2).?);
+    try std.testing.expect(cache.prepare(2, 10, 10) == null);
+    try std.testing.expect(cache.prepare(0, 4, 4) == null);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0 }, cache.prepare(4, 2, 2).?);
 }
