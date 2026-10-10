@@ -47,5 +47,5 @@ pub fn renderFontBreadcrumb(ctx: *Ctx, payload: *FontState) !void {
     _ = payload;
     const f = &frame_mod.frame;
     const bread_atl = atlas.getAtlas(.bold, @floatFromInt(f.metrics.breadcrumb_font));
-    atlas.drawText(bread_atl, f.pixels, f.screen_width, "FONT", @floatCast(f.metrics.clip_left + @as(f64, @floatFromInt(f.layout.px(6)))), @floatCast(@as(f64, @floatFromInt(f.layout.origin_y + f.layout.px(2))) + f.transition.header_y), ctx.theme.foreground);
+    atlas.drawText(bread_atl, f.pixels, f.screen_width, "FONT", @floatCast(f.metrics.clip_left + @as(f64, @floatFromInt(f.layout.px(6)))), @floatCast(@as(f64, @floatFromInt(f.layout.origin_y)) + f.transition.header_y), ctx.theme.foreground);
 }
