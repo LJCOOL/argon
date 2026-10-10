@@ -50,15 +50,15 @@ test "Brick settings tile draws the selected row at native scale" {
     (&subject.settings_focus).* = .scaling;
     const brick = Layout.init(1024, 768, null, 3);
     const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
-    try std.testing.expectEqual(ui.argbFromU32(0xffe94560), tile.pixels[105 * tile.width + 45]);
+    try std.testing.expectEqual(ui.argbFromU32(0xffe94560), tile.pixels[105 * tile.width + 38]);
 }
 
 test "settings card uses the approved expanded geometry" {
-    try std.testing.expectEqual(@as(u32, 400), SETTINGS_CARD_TILE_W);
-    try std.testing.expectEqual(@as(u32, 224), SETTINGS_CARD_TILE_H);
-    try std.testing.expectEqual(@as(f64, 40.0), SETTINGS_ROW_H);
-    try std.testing.expectEqual(@as(f64, 4.0), SETTINGS_ROW_GAP);
-    try std.testing.expectEqual(@as(f64, 184.0), SETTINGS_FOOTER_BASELINE);
+    try std.testing.expectEqual(@as(u32, 560), SETTINGS_CARD_TILE_W);
+    try std.testing.expectEqual(@as(u32, 312), SETTINGS_CARD_TILE_H);
+    try std.testing.expectEqual(@as(f64, 44.0), SETTINGS_ROW_H);
+    try std.testing.expectEqual(@as(f64, 8.0), SETTINGS_ROW_GAP);
+    try std.testing.expectEqual(@as(f64, 264.0), SETTINGS_FOOTER_BASELINE);
     try std.testing.expectEqual(CARD_W, @as(u32, 360));
     try std.testing.expectEqual(CARD_H, @as(u32, 120));
 }
@@ -150,12 +150,12 @@ test "changing settings focus invalidates only the settings tile" {
 
     (&subject.settings_focus).* = .scaling;
     (&subject.settings_card_tile_ready).* = true;
-    try std.testing.expect(setSettingsFocus(.overlay));
-    try std.testing.expectEqual(SettingsFocus.overlay, (&subject.settings_focus).*);
+    try std.testing.expect(setSettingsFocus(.filter));
+    try std.testing.expectEqual(SettingsFocus.filter, (&subject.settings_focus).*);
     try std.testing.expect(!(&subject.settings_card_tile_ready).*);
 
     (&subject.settings_card_tile_ready).* = true;
-    try std.testing.expect(!setSettingsFocus(.overlay));
+    try std.testing.expect(!setSettingsFocus(.filter));
     try std.testing.expect((&subject.settings_card_tile_ready).*);
 }
 
@@ -180,26 +180,14 @@ test "settings card highlights exactly the focused row" {
     (&subject.settings_display_effect).* = .off;
     (&subject.settings_overlay_label).* = "None";
 
-    (&subject.settings_focus).* = .scaling;
-    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
-    const row_1_center: usize = @intFromFloat(SETTINGS_ROW_1_Y + SETTINGS_ROW_H / 2.0);
-    const row_2_center: usize = @intFromFloat(SETTINGS_ROW_2_Y + SETTINGS_ROW_H / 2.0);
-    const row_3_center: usize = @intFromFloat(SETTINGS_ROW_3_Y + SETTINGS_ROW_H / 2.0);
-    try std.testing.expectEqual(ui.argbFromU32(accent), (&subject.settings_card_tile).*[row_1_center * SETTINGS_CARD_TILE_W + 180]);
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), (&subject.settings_card_tile).*[row_2_center * SETTINGS_CARD_TILE_W + 180]));
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), (&subject.settings_card_tile).*[row_3_center * SETTINGS_CARD_TILE_W + 180]));
-
-    (&subject.settings_focus).* = .overlay;
-    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), (&subject.settings_card_tile).*[row_1_center * SETTINGS_CARD_TILE_W + 180]));
-    try std.testing.expectEqual(ui.argbFromU32(accent), (&subject.settings_card_tile).*[row_2_center * SETTINGS_CARD_TILE_W + 180]);
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), (&subject.settings_card_tile).*[row_3_center * SETTINGS_CARD_TILE_W + 180]));
-
-    (&subject.settings_focus).* = .effect;
-    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), (&subject.settings_card_tile).*[row_1_center * SETTINGS_CARD_TILE_W + 180]));
-    try std.testing.expect(!std.meta.eql(ui.argbFromU32(accent), (&subject.settings_card_tile).*[row_2_center * SETTINGS_CARD_TILE_W + 180]));
-    try std.testing.expectEqual(ui.argbFromU32(accent), (&subject.settings_card_tile).*[row_3_center * SETTINGS_CARD_TILE_W + 180]);
+    for ([_]SettingsFocus{ .scaling, .filter, .overlay, .effect }, 0..) |focus, selected| {
+        subject.settings_focus = focus;
+        renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
+        for (0..4) |index| {
+            const y: usize = @intFromFloat(SETTINGS_ROW_1_Y + @as(f64, @floatFromInt(index)) * (SETTINGS_ROW_H + SETTINGS_ROW_GAP) + 20);
+            try std.testing.expectEqual(index == selected, std.meta.eql(ui.argbFromU32(accent), subject.settings_card_tile[y * SETTINGS_CARD_TILE_W + 20]));
+        }
+    }
 }
 
 test "settings card layout leaves room for footer controls" {
@@ -463,7 +451,7 @@ test "settings card opens focused on scaling" {
 test "settings highlight begins navigation at its previous row" {
     defer beginSettingsCard();
     beginSettingsCard();
-    try std.testing.expect(setSettingsFocus(.overlay));
+    try std.testing.expect(setSettingsFocus(.filter));
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
     const y: usize = @intFromFloat(SETTINGS_ROW_1_Y + 10);
     try std.testing.expectEqual(ui.argbFromU32(0xffe94560), subject.settings_card_tile[y * SETTINGS_CARD_TILE_W + 20]);
@@ -472,7 +460,7 @@ test "settings highlight begins navigation at its previous row" {
 test "settings highlight eases for 120 milliseconds and retargets continuously" {
     defer beginSettingsCard();
     beginSettingsCard();
-    _ = subject.TestAccess.setSettingsFocusAt(.overlay, 1_000_000_000);
+    _ = subject.TestAccess.setSettingsFocusAt(.filter, 1_000_000_000);
     subject.updateAnimState(1_060_000_000);
     try std.testing.expectApproxEqAbs(@as(f64, 0.875), subject.TestAccess.settingsSelectionPosition(), 0.000001);
     subject.settings_card_tile_ready = true;
@@ -491,14 +479,14 @@ test "settings highlight eases for 120 milliseconds and retargets continuously" 
 test "settings layouts render the highlight between rows during navigation" {
     defer beginSettingsCard();
     beginSettingsCard();
-    _ = subject.TestAccess.setSettingsFocusAt(.overlay, 1_000_000_000);
+    _ = subject.TestAccess.setSettingsFocusAt(.filter, 1_000_000_000);
     subject.updateAnimState(1_060_000_000);
     const accent = 0xffe94560;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
-    try std.testing.expectEqual(ui.argbFromU32(accent), subject.settings_card_tile[85 * SETTINGS_CARD_TILE_W + 20]);
+    try std.testing.expectEqual(ui.argbFromU32(accent), subject.settings_card_tile[105 * SETTINGS_CARD_TILE_W + 20]);
     const brick = Layout.init(1024, 768, null, 3);
     const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
-    try std.testing.expectEqual(ui.argbFromU32(accent), tile.pixels[145 * tile.width + 45]);
+    try std.testing.expectEqual(ui.argbFromU32(accent), tile.pixels[145 * tile.width + 38]);
 }
 
 test "settings highlight snaps to its selected row with animations Off" {
@@ -506,6 +494,6 @@ test "settings highlight snaps to its selected row with animations Off" {
     defer subject.animations_enabled = true;
     beginSettingsCard();
     defer beginSettingsCard();
-    try std.testing.expect(subject.TestAccess.setSettingsFocusAt(.overlay, 1_000));
+    try std.testing.expect(subject.TestAccess.setSettingsFocusAt(.filter, 1_000));
     try std.testing.expectEqual(@as(f64, 1), subject.TestAccess.settingsSelectionPosition());
 }

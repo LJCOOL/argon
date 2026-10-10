@@ -6,8 +6,8 @@ const mi_gfx = @import("mi_gfx.zig");
 test "OSD layer allocation fits native Brick hints tile" {
     const dimensions = mi_gfx.osdLayerDimensions(1024, 3);
     try std.testing.expectEqual(@as(u32, 4096), dimensions.stride_bytes);
-    try std.testing.expectEqual(@as(u32, 408), dimensions.height);
-    try std.testing.expectEqual(@as(u32, 4096 * 408), dimensions.bytes);
+    try std.testing.expectEqual(@as(u32, 468), dimensions.height);
+    try std.testing.expectEqual(@as(u32, 4096 * 468), dimensions.bytes);
 }
 
 const DeinitMmaTestState = struct {
@@ -31,7 +31,7 @@ test "MI_GFX staging stride is aligned and padded" {
 test "MI_GFX source pool has full-frame ARGB staging and layer capacity" {
     try std.testing.expectEqual(@as(?u32, 3008), mi_gfx.stagingArgb8888StrideBytes(752));
     try std.testing.expectEqual(@as(u32, 1_687_552), mi_gfx.stagingAllocationBytes());
-    try std.testing.expectEqual(@as(u32, 3008 * 272), mi_gfx.osdLayerStorageBytes());
+    try std.testing.expectEqual(@as(u32, 3008 * 312), mi_gfx.osdLayerStorageBytes());
     try std.testing.expectEqual(@as(u32, 752 * 560 * 4), mi_gfx.overlayLayerUsedBytes());
 }
 

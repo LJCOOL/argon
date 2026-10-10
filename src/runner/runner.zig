@@ -104,6 +104,8 @@ pub const GameParams = struct {
     autoload: bool,
 
     scale_mode: osd.ScaleMode,
+    /// Carries the shared Fit and Stretch filter.
+    scaling_filter: osd.ScalingFilter = .nearest,
 
     /// Carries the selected per-system display effect.
     display_effect: display_effect.DisplayEffect,
@@ -617,6 +619,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     video.setScaleParams(params.scale_mode, params.aspect_ratio_override, av_info.geometry);
     video.setDisplayEffect(params.display_effect);
+    video.setScalingFilter(params.scaling_filter);
     libretro.ds_native_present = if (std.mem.eql(u8, params.core_name, "dsperate")) video.presentNativeDs else null;
     defer libretro.ds_native_present = null;
 

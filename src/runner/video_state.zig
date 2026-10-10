@@ -68,6 +68,11 @@ pub const FramebufferState = struct {
 
 /// Owns scaled geometry and lookup tables.
 pub const ScaleState = struct {
+    /// Stores the selected viewport mode.
+    mode: @import("osd").ScaleMode = .fit,
+    /// Retains the shared Fit and Stretch filter.
+    filter: @import("osd").ScalingFilter = .nearest,
+
     /// Stores scaled draw width in pixels.
     scale_draw_w: u32 = 0,
     /// Stores scaled draw height in pixels.
@@ -94,6 +99,10 @@ pub const ScaleState = struct {
     base_w: u32 = 0,
     /// Stores unscaled source height in pixels.
     base_h: u32 = 0,
+    /// Uses exact pixel replication for Integer while retaining the selected filter.
+    pub fn effectiveFilter(self: *const ScaleState) @import("osd").ScalingFilter {
+        return if (self.mode == .integer) .nearest else self.filter;
+    }
 };
 
 /// Owns the selected display effect.
@@ -207,6 +216,8 @@ pub var transition: TransitionState = .{};
 /// Resets scale, OSD, and frame state.
 pub fn resetState() void {
     save_state_frame.clear();
+    scale.mode = .fit;
+    scale.filter = .nearest;
     scale.scale_ready = false;
     scale.base_w = 0;
     scale.base_h = 0;

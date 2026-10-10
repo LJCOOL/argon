@@ -18,14 +18,14 @@ const scaleModePrev = subject.scaleModePrev;
 const scaleModeToString = subject.scaleModeToString;
 const std = @import("std");
 
-test "settings card exposes a three-row focus model" {
+test "settings card exposes a four-row focus model" {
     try std.testing.expect(@hasDecl(@This(), "SettingsFocus"));
 }
 
 test "settings focus moves vertically without wrapping" {
     try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.scaling, .up));
-    try std.testing.expectEqual(SettingsFocus.overlay, moveSettingsFocus(.scaling, .down));
-    try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.overlay, .up));
+    try std.testing.expectEqual(SettingsFocus.filter, moveSettingsFocus(.scaling, .down));
+    try std.testing.expectEqual(SettingsFocus.filter, moveSettingsFocus(.overlay, .up));
     try std.testing.expectEqual(SettingsFocus.effect, moveSettingsFocus(.overlay, .down));
 }
 
@@ -166,4 +166,25 @@ test "clampOverlayIndexForMode: stretch preserves, fit/integer reset out-of-rang
 
     try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.fit, 3, 2));
     try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.integer, 5, 1));
+}
+
+test "fit and stretch share a filter while integer retains it without edits" {
+    var state = SettingsNavigationState{ .focus = .filter, .scale_mode = .fit, .overlay_index = 0, .overlay_count = 1 };
+    state = applySettingsInput(state, .right);
+    try std.testing.expectEqual(subject.ScalingFilter.sharp_bilinear, state.filter);
+    state.scale_mode = .stretch;
+    state = applySettingsInput(state, .right);
+    try std.testing.expectEqual(subject.ScalingFilter.bilinear, state.filter);
+    state.scale_mode = .integer;
+    const disabled = applySettingsInput(state, .right);
+    try std.testing.expectEqual(subject.ScalingFilter.bilinear, disabled.filter);
+    state.scale_mode = .fit;
+    state = applySettingsInput(state, .right);
+    try std.testing.expectEqual(subject.ScalingFilter.nearest, state.filter);
+}
+
+test "saved shimmerless selection migrates to sharp bilinear" {
+    const migrated = subject.ScalingFilter.fromString("sharp_shimmerless");
+    try std.testing.expectEqualStrings("Sharp Bilinear", migrated.label());
+    try std.testing.expectEqualStrings("sharp_bilinear", migrated.toString());
 }

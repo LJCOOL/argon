@@ -13,6 +13,7 @@ const log = @import("log.zig");
 const input_map = @import("input_map");
 
 var scale_mode: osd.ScaleMode = .fit;
+var scaling_filter: osd.ScalingFilter = .nearest;
 var display_effect: osd.DisplayEffect = .off;
 var overlay_index: u32 = 0;
 var overlay_count: u32 = 0;
@@ -122,6 +123,11 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     );
     defer if (saved_effect) |value| allocator.free(value);
     display_effect = if (saved_effect) |value| display_effect_mod.fromString(value) else .off;
+    const saved_filter = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", params.system_tag, "scaling_filter");
+    defer if (saved_filter) |value| allocator.free(value);
+    scaling_filter = if (saved_filter) |value| osd.ScalingFilter.fromString(value) else .nearest;
+    osd.settings_scaling_filter = scaling_filter;
+    video.setScalingFilter(scaling_filter);
     overlay_index = 0;
     osd.settings_scale_mode = scale_mode;
     osd.settings_display_effect = display_effect;
@@ -184,11 +190,17 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
                 .overlay_index = @intCast(overlay_index),
                 .overlay_count = @intCast(overlay_count),
                 .effect = osd.settings_display_effect,
+                .filter = osd.settings_scaling_filter,
             };
             const after = osd.applySettingsInput(before, input_direction);
             _ = osd.setSettingsFocus(after.focus);
             if (after.scale_mode != before.scale_mode) {
                 applyScaleMode(params, allocator, after.scale_mode);
+            } else if (after.filter != before.filter) {
+                scaling_filter = after.filter;
+                osd.settings_scaling_filter = scaling_filter;
+                video.setScalingFilter(scaling_filter);
+                osd.settings_card_tile_ready = false;
             } else if (after.overlay_index != before.overlay_index) {
                 overlay_index = @intCast(after.overlay_index);
                 loadOverlay(allocator, params);
@@ -202,6 +214,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
         }
         if (pressed & apply_bit != 0) {
             settings.writeSectionSetting(params.io, allocator, system_tag, "scale_mode", osd.scaleModeToString(scale_mode), log.info);
+            settings.writeSectionSetting(params.io, allocator, system_tag, "scaling_filter", scaling_filter.toString(), log.info);
             var index_buf: [4]u8 = undefined;
             const index_text = std.fmt.bufPrint(&index_buf, "{}", .{overlay_index}) catch "0";
             settings.writeSectionSetting(params.io, allocator, system_tag, "overlay_index", index_text, log.info);
@@ -218,6 +231,11 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
             const saved_effect = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "display_effect");
             defer if (saved_effect) |value| allocator.free(value);
             display_effect = if (saved_effect) |value| display_effect_mod.fromString(value) else .off;
+            const saved_filter = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "scaling_filter");
+            defer if (saved_filter) |value| allocator.free(value);
+            scaling_filter = if (saved_filter) |value| osd.ScalingFilter.fromString(value) else .nearest;
+            osd.settings_scaling_filter = scaling_filter;
+            video.setScalingFilter(scaling_filter);
             applyScaleMode(params, allocator, scale_mode);
             osd.settings_display_effect = display_effect;
             video.setDisplayEffect(display_effect);

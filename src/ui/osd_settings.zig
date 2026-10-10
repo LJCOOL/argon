@@ -5,7 +5,7 @@ const display_effect = @import("display_effect");
 const DisplayEffect = display_effect.DisplayEffect;
 
 /// Selects the currently focused row in the settings card.
-pub const SettingsFocus = enum { scaling, overlay, effect };
+pub const SettingsFocus = enum { scaling, filter, overlay, effect };
 
 /// Selects vertical movement within the settings card.
 pub const SettingsFocusDirection = enum { up, down };
@@ -19,6 +19,8 @@ pub const SettingsNavigationState = struct {
     focus: SettingsFocus,
     /// Stores the current scaling choice.
     scale_mode: ScaleMode,
+    /// Stores the shared Fit and Stretch filter.
+    filter: ScalingFilter = .nearest,
     /// Stores the selected one-based overlay index.
     overlay_index: usize,
     /// Stores the number of overlay choices including zero.
@@ -32,11 +34,13 @@ pub fn moveSettingsFocus(focus: SettingsFocus, direction: SettingsFocusDirection
     return switch (direction) {
         .up => switch (focus) {
             .scaling => .scaling,
-            .overlay => .scaling,
+            .filter => .scaling,
+            .overlay => .filter,
             .effect => .overlay,
         },
         .down => switch (focus) {
-            .scaling => .overlay,
+            .scaling => .filter,
+            .filter => .overlay,
             .overlay => .effect,
             .effect => .effect,
         },
@@ -51,6 +55,9 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
         .down => result.focus = moveSettingsFocus(state.focus, .down),
         .left => switch (state.focus) {
             .scaling => result.scale_mode = scaleModePrev(state.scale_mode),
+            .filter => if (state.scale_mode != .integer) {
+                result.filter = state.filter.previous();
+            },
             .overlay => {
                 if (state.scale_mode != .stretch) result.overlay_index = previousOverlayIndex(state.overlay_index, state.overlay_count);
             },
@@ -58,6 +65,9 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
         },
         .right => switch (state.focus) {
             .scaling => result.scale_mode = scaleModeNext(state.scale_mode),
+            .filter => if (state.scale_mode != .integer) {
+                result.filter = state.filter.next();
+            },
             .overlay => {
                 if (state.scale_mode != .stretch) result.overlay_index = nextOverlayIndex(state.overlay_index, state.overlay_count);
             },
@@ -147,3 +157,49 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const DisplayEffect = ModuleTestOwner.DisplayEffect;
 } else struct {};
+
+/// Selects pixel interpolation independently of viewport dimensions.
+pub const ScalingFilter = enum {
+    nearest,
+    sharp_bilinear,
+    bilinear,
+
+    /// Parses persisted values, defaulting missing or unknown choices to Nearest.
+    pub fn fromString(value: []const u8) ScalingFilter {
+        if (std.mem.eql(u8, value, "sharp_bilinear") or std.mem.eql(u8, value, "sharp_shimmerless")) return .sharp_bilinear;
+        if (std.mem.eql(u8, value, "bilinear")) return .bilinear;
+        return .nearest;
+    }
+
+    /// Returns the stable spelling stored in settings.
+    pub fn toString(self: ScalingFilter) []const u8 {
+        return @tagName(self);
+    }
+
+    /// Returns the name displayed in the filter row.
+    pub fn label(self: ScalingFilter) []const u8 {
+        return switch (self) {
+            .nearest => "Nearest",
+            .sharp_bilinear => "Sharp Bilinear",
+            .bilinear => "Bilinear",
+        };
+    }
+
+    /// Advances the filter selection with wrapping.
+    pub fn next(self: ScalingFilter) ScalingFilter {
+        return switch (self) {
+            .nearest => .sharp_bilinear,
+            .sharp_bilinear => .bilinear,
+            .bilinear => .nearest,
+        };
+    }
+
+    /// Reverses the filter selection with wrapping.
+    pub fn previous(self: ScalingFilter) ScalingFilter {
+        return switch (self) {
+            .nearest => .bilinear,
+            .sharp_bilinear => .nearest,
+            .bilinear => .sharp_bilinear,
+        };
+    }
+};

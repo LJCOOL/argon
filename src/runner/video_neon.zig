@@ -1,6 +1,9 @@
 //! Stages core pixels and renders bounded NEON fallback images into caller storage.
 
 const std = @import("std");
+const osd = @import("osd");
+const filter_ops = @import("video_filter.zig");
+var filter_plan: filter_ops.Plan = .{};
 const device = @import("device");
 const libretro = @import("libretro.zig");
 const display_effect = @import("display_effect");
@@ -20,6 +23,7 @@ pub const NeonCoreInput = struct {
     y_offset: u32,
     col_lut_rev: []const u32,
     row_lut: []const u32,
+    filter: osd.ScalingFilter = .nearest,
 };
 
 /// Describes a bounded destination viewport and borrowed nearest-neighbour lookups.
@@ -30,6 +34,7 @@ pub const NeonViewportGeometry = struct {
     draw_h: u32,
     col_lut_rev: []const u32,
     row_lut: []const u32,
+    filter: osd.ScalingFilter = .nearest,
 };
 
 /// Converts validated core pixels into reversed ARGB staging; rejects incompatible formats, alignment, storage, or geometry.
@@ -68,6 +73,17 @@ pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
     }
 
     @memset(destination[0..destination_pixels], 0xff000000);
+    if (input.filter != .nearest) {
+        if (!filter_plan.prepare(input.frame.width, input.frame.height, input.draw_w, input.draw_h, input.filter)) return false;
+        for (0..input.draw_h) |y| {
+            const physical_y = device.config.screen_height - 1 - input.y_offset - y;
+            for (0..input.draw_w) |x| {
+                const physical_x = input.destination_stride - 1 - input.x_offset - x;
+                destination[physical_y * input.destination_stride + physical_x] = filter_plan.sample(input.frame, @intCast(x), @intCast(y));
+            }
+        }
+        return true;
+    }
 
     switch (input.format) {
         libretro.RETRO_PIXEL_FORMAT_RGB565 => c_neon.scale_neon_rgb565_to_bgra32(
@@ -99,6 +115,17 @@ pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
         ),
         else => unreachable,
     }
+    return true;
+}
+
+/// Converts and replicates native pixels into upright staging; rejects invalid integer factors, storage, pitch, or alignment.
+pub fn stageIntegerCoreFrame(destination: []u32, frame: SoftwareFrame, stride: u32, width: u32, height: u32) bool {
+    if (!validateSoftwareFrameSpan(frame, null)) return false;
+    if (width == 0 or height == 0 or width > device.config.screen_width or height > device.config.screen_height or stride < width or
+        width % frame.width != 0 or height % frame.height != 0) return false;
+    const required = std.math.mul(usize, stride, height) catch return false;
+    if (destination.len < required or @intFromPtr(frame.bytes) % frame.bytes_per_pixel != 0) return false;
+    c_neon.prescale_neon_to_bgra32(frame.bytes, @intCast(frame.pitch), frame.width, frame.height, @intCast(frame.bytes_per_pixel), destination.ptr, stride, width / frame.width, height / frame.height);
     return true;
 }
 
@@ -162,6 +189,7 @@ pub fn renderNeonBaseFrame(destination: []u32, frame: SoftwareFrame, geometry: N
         .y_offset = geometry.y_offset,
         .col_lut_rev = bounded_col_lut_rev[0..geometry.draw_w],
         .row_lut = bounded_row_lut[0..geometry.draw_h],
+        .filter = geometry.filter,
     });
 }
 

@@ -1524,3 +1524,120 @@ test "CRT shutdown keeps direct presentation outside the normal video path" {
     try std.testing.expect(std.mem.indexOf(u8, render_body, "tryBuildMiGfxFramePlan") == null);
     try std.testing.expect(std.mem.indexOf(u8, render_body, "buildMiGfxFramePlan") == null);
 }
+
+test "MI_GFX bilinear plans resize native pixels into the viewport" {
+    const source_pixel: u32 = 0;
+    var lease: mi_gfx.FrameLease = .{};
+    try std.testing.expect(buildMiGfxFramePlan(
+        &lease,
+        .{
+            .frame = .{
+                .bytes = @ptrCast(&source_pixel),
+                .width = 320,
+                .height = 240,
+                .pitch = 320 * 4,
+                .bytes_per_pixel = 4,
+                .format = .xrgb8888,
+            },
+            .back = 0,
+            .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
+            .x_offset = 12,
+            .y_offset = 20,
+            .draw_w = 640,
+            .draw_h = 480,
+            .safe_w = 640,
+            .safe_h = 480,
+            .filter = .bilinear,
+        },
+        .{
+            .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
+            .core_source = .{ .kind = .staging, .padd = 0, .width = 320, .height = 240, .stride_bytes = device.config.screen_width * 4, .used_bytes = device.config.screen_width * 240 * 4 },
+        },
+    ));
+
+    const primary = lease.plan.ops[1].primary;
+    try std.testing.expectEqual(@as(u32, 320), primary.source.width);
+    try std.testing.expectEqual(@as(u32, 240), primary.source.height);
+    try std.testing.expectEqual(@as(u32, 100), primary.dst_x);
+    try std.testing.expectEqual(@as(u32, 60), primary.dst_y);
+    try std.testing.expectEqual(@as(u32, 640), primary.dst_w);
+    try std.testing.expectEqual(@as(u32, 480), primary.dst_h);
+    try std.testing.expect(primary.rotation == .rotate_180);
+}
+
+test "hardware bilinear staging preserves native pixels without calling the CPU scaler" {
+    const pixels = [_]u32{ 0x00112233, 0x00445566 };
+    var lease: mi_gfx.FrameLease = .{};
+    var staging: [device.config.screen_width * device.config.screen_height]u32 = undefined;
+    const input = MiGfxFrameInput{ .frame = .{ .bytes = @ptrCast(&pixels), .width = 2, .height = 1, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 }, .back = 0, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .x_offset = 0, .y_offset = 0, .draw_w = 3, .draw_h = 1, .safe_w = 3, .safe_h = 1, .filter = .bilinear };
+    const resources = MiGfxPlanResources{
+        .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
+        .core_source = .{ .kind = .staging, .padd = 0, .width = 2, .height = 1, .stride_bytes = device.config.screen_width * 4, .used_bytes = device.config.screen_width * 4 },
+    };
+    try std.testing.expect(buildMiGfxPlanThenStageCore(&lease, input, resources, &staging, rejectCpuScaling));
+    try std.testing.expectEqualSlices(u32, &.{ 0xff112233, 0xff445566 }, staging[0..2]);
+}
+
+test "hardware sharp bilinear stages integer pixels without calling the CPU scaler" {
+    const pixels = [_]u32{ 0x00112233, 0x00445566 };
+    var lease: mi_gfx.FrameLease = .{};
+    var staging: [device.config.screen_width * device.config.screen_height]u32 = undefined;
+    const input = MiGfxFrameInput{ .frame = .{ .bytes = @ptrCast(&pixels), .width = 2, .height = 1, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 }, .back = 0, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .x_offset = 0, .y_offset = 0, .draw_w = 5, .draw_h = 1, .safe_w = 5, .safe_h = 1, .filter = .sharp_bilinear };
+    const resources = MiGfxPlanResources{
+        .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
+        .core_source = .{ .kind = .staging, .padd = 0, .width = 4, .height = 1, .stride_bytes = device.config.screen_width * 4, .used_bytes = device.config.screen_width * 4 },
+    };
+    try std.testing.expect(buildMiGfxPlanThenStageCore(&lease, input, resources, &staging, rejectCpuScaling));
+    try std.testing.expectEqualSlices(u32, &.{ 0xff112233, 0xff112233, 0xff445566, 0xff445566 }, staging[0..4]);
+}
+
+fn rejectCpuScaling(_: []u32, _: NeonCoreInput) bool {
+    return false;
+}
+
+test "failed hardware bilinear submission rescales native staging before presentation" {
+    resetState();
+    defer resetState();
+    const mapped = try std.testing.allocator.alloc(u8, buf_size);
+    defer std.testing.allocator.free(mapped);
+    const pixels = [_]u32{ 0xff000000, 0xffffffff, 0, 0 };
+    var lease: mi_gfx.FrameLease = .{};
+    try std.testing.expect(buildMiGfxFramePlan(&lease, .{
+        .frame = .{ .bytes = @ptrCast(&pixels), .width = 2, .height = 1, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 },
+        .back = 0,
+        .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
+        .x_offset = 0,
+        .y_offset = 0,
+        .draw_w = 3,
+        .draw_h = 1,
+        .safe_w = 3,
+        .safe_h = 1,
+        .filter = .bilinear,
+    }, .{
+        .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
+        .core_source = .{ .kind = .staging, .padd = 0, .width = 2, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
+    }));
+    const old_fb = .{
+        .fb_fd = framebuffer.fb_fd,
+        .mmap_ptr = framebuffer.mmap_ptr,
+        .mmap_size = framebuffer.mmap_size,
+        .fb_line_length = framebuffer.fb_line_length,
+        .db_var_info = framebuffer.db_var_info,
+        .db_page = framebuffer.db_page,
+    };
+    defer inline for (std.meta.fields(@TypeOf(old_fb))) |field| {
+        @field(framebuffer.*, field.name) = @field(old_fb, field.name);
+    };
+    const old_active = subject.TestAccess.mi_gfx_active.*.load(.acquire);
+    defer subject.TestAccess.mi_gfx_active.*.store(old_active, .release);
+    framebuffer.fb_fd = 0;
+    framebuffer.mmap_ptr = mapped.ptr;
+    framebuffer.mmap_size = mapped.len;
+    framebuffer.fb_line_length = device.config.screen_width * 4;
+    framebuffer.db_var_info.yres = device.config.screen_height;
+    framebuffer.db_var_info.yres_virtual = device.config.screen_height;
+    var job = fb_mod.BlitJob{ .ptr = &framebuffer.pixel_bufs[0], .len = buf_size, .gfx_callback_page = 0, .gfx_context = @ptrCast(&lease) };
+    try std.testing.expect(presentMiGfxFailureFallback(&job, std.mem.sliceAsBytes(&pixels), 16));
+    const actual = std.mem.bytesAsSlice(u32, mapped);
+    for ([_]u32{ 0xffffffff, 0xff808080, 0xff000000 }, actual[actual.len - 3 ..]) |expected, pixel| try std.testing.expectEqual(expected, pixel);
+}

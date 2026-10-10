@@ -13,8 +13,8 @@ pub fn usesLegacyFlipTiles(layout: Layout) bool {
 
 /// Computes the animated tile position for the selected card.
 pub fn layoutTilePosition(layout: Layout, kind: CardType, progress: f32, appearing: bool) TilePosition {
-    const tile_width = if (kind == .hints or kind == .settings) layout.px(200) else layout.px(layout.viewport_width);
-    const tile_height = if (kind == .hints) layout.px(136) else if (kind == .settings) layout.px(112) else layout.px(28);
+    const tile_width = if (kind == .settings) layout.px(280) else if (kind == .hints) layout.px(200) else layout.px(layout.viewport_width);
+    const tile_height = if (kind == .hints) layout.px(136) else if (kind == .settings) layout.px(156) else layout.px(28);
     const bottom_margin = if (kind == .hints or kind == .settings) layout.px(40) else 0;
     const final_y = layout.origin_y + layout.px(layout.viewport_height) - bottom_margin - tile_height;
     const offscreen_y = layout.origin_y + layout.px(layout.viewport_height + 10);
@@ -50,9 +50,9 @@ pub const HINTS_CARD_Y_FINAL: u32 = 560 - CARD_MARGIN_BOTTOM - HINTS_CARD_H;
 /// Off-screen hints-card top coordinate (pixels).
 pub const HINTS_CARD_Y_OFFSCREEN: u32 = 560 + SLIDE_OFFSET;
 /// Settings card width (pixels).
-pub const SETTINGS_CARD_W: u32 = 400;
+pub const SETTINGS_CARD_W: u32 = 560;
 /// Settings card height (pixels).
-pub const SETTINGS_CARD_H: u32 = 224;
+pub const SETTINGS_CARD_H: u32 = 312;
 /// Settings card tile width (pixels).
 pub const SETTINGS_CARD_TILE_W: u32 = SETTINGS_CARD_W;
 /// Settings card tile height (pixels).

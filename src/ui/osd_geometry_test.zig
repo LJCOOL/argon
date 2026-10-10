@@ -84,13 +84,13 @@ test "HINTS_CARD geometry: bottom edge within margin (D-16)" {
 }
 
 test "adaptive OSD positions clamp progress in both directions" {
-    const cases = [_]struct { layout: Layout, strip_x: u32, card_x: u32, strip_y: u32, hints_y: u32, settings_y: u32, offscreen_y: u32 }{
-        .{ .layout = Layout.init(752, 560, null, 2), .strip_x = 0, .card_x = 176, .strip_y = 504, .hints_y = 208, .settings_y = 256, .offscreen_y = 580 },
-        .{ .layout = Layout.init(1025, 769, null, 3), .strip_x = 1, .card_x = 212, .strip_y = 684, .hints_y = 240, .settings_y = 312, .offscreen_y = 798 },
+    const cases = [_]struct { layout: Layout, strip_x: u32, card_x: u32, settings_x: u32, strip_y: u32, hints_y: u32, settings_y: u32, offscreen_y: u32 }{
+        .{ .layout = Layout.init(752, 560, null, 2), .strip_x = 0, .card_x = 176, .settings_x = 96, .strip_y = 504, .hints_y = 208, .settings_y = 168, .offscreen_y = 580 },
+        .{ .layout = Layout.init(1025, 769, null, 3), .strip_x = 1, .card_x = 212, .settings_x = 92, .strip_y = 684, .hints_y = 240, .settings_y = 180, .offscreen_y = 798 },
     };
     for (cases) |case| {
         for ([_]CardType{ .volume, .brightness, .disc, .warning, .hints, .settings }) |kind| {
-            const x = if (kind == .hints or kind == .settings) case.card_x else case.strip_x;
+            const x = if (kind == .settings) case.settings_x else if (kind == .hints) case.card_x else case.strip_x;
             const y = if (kind == .hints) case.hints_y else if (kind == .settings) case.settings_y else case.strip_y;
             for ([_]bool{ true, false }) |appearing| {
                 try std.testing.expectEqualDeep(TilePosition{ .x = x, .y = if (appearing) case.offscreen_y else y }, layoutTilePosition(case.layout, kind, -1, appearing));

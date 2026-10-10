@@ -122,8 +122,8 @@ test "launcher preview composes a native frame with temporary settings" {
 const CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.CARD_W) / 2;
 
 test "settings card compositor centers and clears its independent bounds" {
-    try std.testing.expectEqual(@as(u32, 400), osd.SETTINGS_CARD_TILE_W);
-    try std.testing.expectEqual(@as(u32, 224), osd.SETTINGS_CARD_TILE_H);
+    try std.testing.expectEqual(@as(u32, 560), osd.SETTINGS_CARD_TILE_W);
+    try std.testing.expectEqual(@as(u32, 312), osd.SETTINGS_CARD_TILE_H);
     try std.testing.expectEqual(
         (device.config.screen_width - osd.SETTINGS_CARD_TILE_W) / 2,
         SETTINGS_CARD_X_LOGICAL,

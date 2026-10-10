@@ -169,3 +169,10 @@ test "selectOverlayPath: empty arrays return null" {
     try std.testing.expect(replicaSelectOverlayPath(&buf, .fit, 1, overlays_fit, overlays_integer) == null);
     try std.testing.expect(replicaSelectOverlayPath(&buf, .integer, 1, overlays_fit, overlays_integer) == null);
 }
+
+test "console overrides default the filter and retain the shared saved selection" {
+    const defaults = parseConsoleOverridesFromContent("[GBA]\n", "GBA", null);
+    try std.testing.expectEqual(subject.TestAccess.osd.ScalingFilter.nearest, defaults.scaling_filter);
+    const saved = parseConsoleOverridesFromContent("[GBA]\nscale_mode = \"integer\"\nscaling_filter = \"bilinear\"\n", "GBA", null);
+    try std.testing.expectEqual(subject.TestAccess.osd.ScalingFilter.bilinear, saved.scaling_filter);
+}

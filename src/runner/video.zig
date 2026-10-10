@@ -490,6 +490,7 @@ const MiGfxFrameInput = struct {
     safe_h: u32,
     col_lut_rev: []const u32 = &.{},
     row_lut: []const u32 = &.{},
+    filter: osd.ScalingFilter = .nearest,
 };
 
 const MiGfxLcdMaskRequest = struct {
@@ -801,18 +802,25 @@ fn buildMiGfxFramePlan(
     } })) return false;
 
     const destination = miGfxDestinationRect(input.x_offset, input.y_offset, input.safe_w, input.safe_h);
-    if (!mi_gfx.isValidArgb8888Blit(core_source.width, core_source.height, core_source.stride_bytes, 0, 0, device.config.screen_width, device.config.screen_height)) return false;
+    const hardware_scaled = input.filter != .nearest;
+    const dimensions = miGfxCoreDimensions(input) orelse return false;
+    const primary_dst_x = if (hardware_scaled) destination.x else 0;
+    const primary_dst_y = if (hardware_scaled) destination.y else 0;
+    const primary_dst_w = if (hardware_scaled) input.safe_w else device.config.screen_width;
+    const primary_dst_h = if (hardware_scaled) input.safe_h else device.config.screen_height;
+    if (hardware_scaled and (core_source.width != dimensions.width or core_source.height != dimensions.height or input.safe_w != input.draw_w or input.safe_h != input.draw_h)) return false;
+    if (!mi_gfx.isValidArgb8888Blit(core_source.width, core_source.height, core_source.stride_bytes, primary_dst_x, primary_dst_y, primary_dst_w, primary_dst_h)) return false;
     if (!lease.plan.append(.{ .primary = .{
         .source = core_source,
         .format = .argb8888,
-        .dst_x = 0,
-        .dst_y = 0,
-        .dst_w = device.config.screen_width,
-        .dst_h = device.config.screen_height,
-        .rotation = .none,
+        .dst_x = primary_dst_x,
+        .dst_y = primary_dst_y,
+        .dst_w = primary_dst_w,
+        .dst_h = primary_dst_h,
+        .rotation = if (hardware_scaled) .rotate_180 else .none,
     } })) return false;
 
-    const is_xrgb = input.format == libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const is_xrgb = input.format == libretro.RETRO_PIXEL_FORMAT_XRGB8888 or hardware_scaled;
 
     switch (resources.effect) {
         .off => {},
@@ -844,6 +852,14 @@ fn buildMiGfxFramePlan(
     return lease.plan.validate();
 }
 
+fn miGfxCoreDimensions(input: MiGfxFrameInput) ?@import("video_filter.zig").PrescaleGeometry {
+    return switch (input.filter) {
+        .nearest => .{ .width = device.config.screen_width, .height = device.config.screen_height },
+        .bilinear => .{ .width = input.frame.width, .height = input.frame.height },
+        .sharp_bilinear => @import("video_filter.zig").prescaleGeometry(input.frame.width, input.frame.height, input.draw_w, input.draw_h),
+    };
+}
+
 fn buildMiGfxPlanThenStageCore(
     lease: *mi_gfx.FrameLease,
     input: MiGfxFrameInput,
@@ -853,6 +869,9 @@ fn buildMiGfxPlanThenStageCore(
 ) bool {
     if (!buildMiGfxFramePlan(lease, input, resources)) return false;
     const core_source = resources.core_source orelse return false;
+    if (input.filter != .nearest) {
+        return neon_ops.stageIntegerCoreFrame(staging_pixels, input.frame, core_source.stride_bytes / @sizeOf(u32), core_source.width, core_source.height);
+    }
     const col_lut_rev = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..];
     const row_lut = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..];
     return stage_core(staging_pixels, .{
@@ -865,6 +884,7 @@ fn buildMiGfxPlanThenStageCore(
         .y_offset = input.y_offset,
         .col_lut_rev = col_lut_rev,
         .row_lut = row_lut,
+        .filter = input.filter,
     });
 }
 
@@ -1013,11 +1033,47 @@ fn copyStagedArgbFrameToFallbackPage(page: u32, source: []const u8, source_strid
     );
 }
 
+fn renderNativeBilinearFallback(page: u32, primary: mi_gfx.PrimaryOperation, source: []const u8) bool {
+    if (page >= NUM_PAGES) return false;
+    const frame = SoftwareFrame{
+        .bytes = source.ptr,
+        .width = primary.source.width,
+        .height = primary.source.height,
+        .pitch = primary.source.stride_bytes,
+        .bytes_per_pixel = 4,
+        .format = .xrgb8888,
+    };
+    if (!validateSoftwareFrameSpan(frame, source.len)) return false;
+    if (primary.dst_x > device.config.screen_width or primary.dst_w > device.config.screen_width - primary.dst_x or primary.dst_y > device.config.screen_height or primary.dst_h > device.config.screen_height - primary.dst_y) return false;
+    var plan: @import("video_filter.zig").Plan = .{};
+    if (!plan.prepare(frame.width, frame.height, primary.dst_w, primary.dst_h, .bilinear)) return false;
+    const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[page][0..]);
+    @memset(destination, 0xff000000);
+    for (0..primary.dst_h) |y| {
+        const physical_y = primary.dst_y + primary.dst_h - 1 - y;
+        for (0..primary.dst_w) |x| {
+            const physical_x = primary.dst_x + primary.dst_w - 1 - x;
+            destination[physical_y * device.config.screen_width + physical_x] = plan.sample(frame, @intCast(x), @intCast(y));
+        }
+    }
+    return true;
+}
+
 fn presentMiGfxFailureFallback(job: *fb_mod.BlitJob, source: []const u8, source_stride_bytes: usize) bool {
     const page = job.gfx_callback_page;
     const capture_screenshot = job.gfx_callback_capture_screenshot;
     disableMiGfx();
-    if (!copyStagedArgbFrameToFallbackPage(page, source, source_stride_bytes)) {
+    const copied = blk: {
+        if (job.gfx_context) |context| {
+            const lease: *mi_gfx.FrameLease = @ptrCast(@alignCast(context));
+            if (lease.plan.op_count >= 2 and lease.plan.ops[1] == .primary) {
+                const primary = lease.plan.ops[1].primary;
+                if (primary.rotation == .rotate_180) break :blk renderNativeBilinearFallback(page, primary, source);
+            }
+        }
+        break :blk copyStagedArgbFrameToFallbackPage(page, source, source_stride_bytes);
+    };
+    if (!copied) {
         argonrun_log.err("video: could not copy the staged MI_GFX frame for software fallback");
         restoreMiGfxScreenshotClaim(job);
         return false;
@@ -1051,7 +1107,7 @@ fn handleMiGfxPresentFailure(context: *anyopaque) callconv(.c) void {
 fn prepareMiGfxEffectSource(input: MiGfxFrameInput) ?mi_gfx.PlanSource {
     switch (video_state.effect.active) {
         .off => return null,
-        .scanlines => switch (input.format) {
+        .scanlines => switch (if (input.filter != .nearest) libretro.RETRO_PIXEL_FORMAT_XRGB8888 else input.format) {
             libretro.RETRO_PIXEL_FORMAT_XRGB8888 => {
                 var coverage: [device.config.screen_height]u8 = undefined;
                 var row: u32 = 0;
@@ -1090,7 +1146,7 @@ fn prepareMiGfxEffectSource(input: MiGfxFrameInput) ?mi_gfx.PlanSource {
             while (row < input.safe_h) : (row += 1) {
                 bounded_rows[row] = @min(row_lut[row], input.frame.height - 1);
             }
-            const destination = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565)
+            const destination = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565 and input.filter == .nearest)
                 miGfxRgb565LcdMaskRequest(input.x_offset, input.y_offset, input.safe_w, input.safe_h)
             else
                 MiGfxLcdMaskRequest{
@@ -1099,7 +1155,7 @@ fn prepareMiGfxEffectSource(input: MiGfxFrameInput) ?mi_gfx.PlanSource {
                     .dst_w = input.safe_w,
                     .dst_h = input.safe_h,
                 };
-            const rotation: @TypeOf(@as(mi_gfx.PrimaryOperation, undefined).rotation) = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565) .none else .rotate_180;
+            const rotation: @TypeOf(@as(mi_gfx.PrimaryOperation, undefined).rotation) = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565 and input.filter == .nearest) .none else .rotate_180;
             if (!mi_gfx.prepareLcdMask(
                 destination.dst_x,
                 destination.dst_y,
@@ -1114,8 +1170,8 @@ fn prepareMiGfxEffectSource(input: MiGfxFrameInput) ?mi_gfx.PlanSource {
                 rotation,
             )) return null;
             const mask_stride_bytes = mi_gfx.lcdMaskStrideBytes() orelse return null;
-            const source_width = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565) device.config.screen_width else destination.dst_w;
-            const source_height = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565) device.config.screen_height else input.safe_h;
+            const source_width = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565 and input.filter == .nearest) device.config.screen_width else destination.dst_w;
+            const source_height = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565 and input.filter == .nearest) device.config.screen_height else input.safe_h;
             const mask_bytes = std.math.mul(u32, source_height, mask_stride_bytes) catch return null;
             return mi_gfx.lcdMaskSource(source_width, source_height, mask_bytes);
         },
@@ -1167,12 +1223,15 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
     defer if (keep_lease) mi_gfx.releaseFrameLease(@ptrCast(lease));
     if (!miGfxLeaseStillActive()) return null;
 
-    const staging_stride_bytes = mi_gfx.stagingArgb8888StrideBytes(device.config.screen_width) orelse return null;
+    const dimensions = miGfxCoreDimensions(input) orelse return null;
+    const staging_stride_bytes = mi_gfx.stagingArgb8888StrideBytes(dimensions.width) orelse return null;
     const staging = mi_gfx.stagingPtr() orelse return null;
     ds_staged_preview.clear();
     const staging_pixels = @as([*]u32, @ptrCast(@alignCast(staging)))[0 .. mi_gfx.stagingAllocationBytes() / @sizeOf(u32)];
-    const staging_used_bytes = std.math.mul(u32, device.config.screen_height, staging_stride_bytes) catch return null;
-    const core_source = mi_gfx.stagingSource(.argb8888, device.config.screen_width, device.config.screen_height, staging_stride_bytes, staging_used_bytes) orelse return null;
+    const source_width = dimensions.width;
+    const source_height = dimensions.height;
+    const staging_used_bytes = std.math.mul(u32, source_height, staging_stride_bytes) catch return null;
+    const core_source = mi_gfx.stagingSource(.argb8888, source_width, source_height, staging_stride_bytes, staging_used_bytes) orelse return null;
     const effect_source = prepareMiGfxEffectSource(input);
     if (video_state.effect.active != .off and effect_source == null) return null;
 
@@ -1250,6 +1309,7 @@ fn tryBuildSettingsMiGfxFramePlan(back: u32, col_lut_rev: []const u32, row_lut: 
         .draw_h = draw_h,
         .safe_w = safe_w,
         .safe_h = safe_h,
+        .filter = scale_state.effectiveFilter(),
         .col_lut_rev = col_lut_rev,
         .row_lut = row_lut,
     });
@@ -1745,6 +1805,11 @@ pub fn computeIntegerRect(src_w: u32, src_h: u32) struct { draw_w: u32, draw_h: 
     return scale_mod.computeIntegerRect(src_w, src_h);
 }
 
+/// Selects interpolation for Fit and Stretch; Integer retains exact pixel replication.
+pub fn setScalingFilter(filter: osd.ScalingFilter) void {
+    scale_state.filter = filter;
+}
+
 /// Updates scaling geometry and lookup tables.
 pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, geo: libretro.c.retro_game_geometry) void {
     scale_mod.setScaleParams(scale_mode, aspect_override, geo);
@@ -1770,7 +1835,7 @@ fn handleNativeDsPresentFailure(_: *anyopaque) callconv(.c) void {
 
 /// Consumes borrowed native screens only when direct hardware presentation is available.
 pub fn presentNativeDs(native: *const libretro.DsNativeFrame) bool {
-    if (native.version != 1) return false;
+    if (native.version != 1 or scale_state.effectiveFilter() != .bilinear) return false;
     const top = native.top orelse return false;
     const bottom = native.bottom orelse return false;
     if (dev_screenshot.pending() or osd_state.raw_snapshot_state == .requested or
@@ -1945,6 +2010,7 @@ pub fn videoRefreshCallback(
         .draw_h = draw_h,
         .safe_w = safe_w,
         .safe_h = safe_h,
+        .filter = scale_state.effectiveFilter(),
         .col_lut_rev = col_lut_rev,
         .row_lut = row_lut,
     }), back, frame, .{
@@ -2256,7 +2322,9 @@ pub fn renderCorePreviewWithSettings(
 fn renderNeonBaseFrame(back: u32, frame: SoftwareFrame, geometry: NeonViewportGeometry) bool {
     if (back >= NUM_PAGES) return false;
     const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
-    return neon_ops.renderNeonBaseFrame(destination, frame, geometry);
+    var filtered_geometry = geometry;
+    filtered_geometry.filter = scale_state.effectiveFilter();
+    return neon_ops.renderNeonBaseFrame(destination, frame, filtered_geometry);
 }
 
 const ModuleTestOwner = @This();

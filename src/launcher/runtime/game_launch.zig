@@ -430,6 +430,7 @@ pub fn launchGame(
         .autoload = target_autoload,
         .scale_mode = overrides.scale_mode,
         .display_effect = overrides.display_effect,
+        .scaling_filter = overrides.scaling_filter,
         .aspect_ratio_override = system.aspect_ratio,
         .core_options = system.core_options,
         .requires_bios = system.requires_bios,

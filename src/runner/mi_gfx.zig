@@ -11,7 +11,7 @@ pub const OsdLayerDimensions = struct { stride_bytes: u32, height: u32, bytes: u
 /// Computes ARGB OSD storage dimensions for the configured screen and scale.
 pub fn osdLayerDimensions(screen_width: u32, ui_scale: u8) OsdLayerDimensions {
     const stride_bytes = screen_width * 4;
-    const height = @max(@as(u32, 272), @as(u32, ui_scale) * 136);
+    const height = @max(@as(u32, 312), @as(u32, ui_scale) * 156);
     return .{ .stride_bytes = stride_bytes, .height = height, .bytes = stride_bytes * height };
 }
 

@@ -63,4 +63,11 @@ void scale_neon_xrgb8888_to_bgra32(
     uint32_t        dst_col0,
     uint32_t        y_off);
 
+/* Convert RGB565 or XRGB8888 into opaque ARGB with exact integer replication; callers validate storage and alignment. */
+void prescale_neon_to_bgra32(
+    const void *source, uint32_t source_stride_bytes,
+    uint32_t source_width, uint32_t source_height, uint32_t bytes_per_pixel,
+    uint32_t *destination, uint32_t destination_stride,
+    uint32_t factor_x, uint32_t factor_y);
+
 #endif

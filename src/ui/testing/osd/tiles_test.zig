@@ -37,7 +37,7 @@ test "layout tiles render each overlay class at native Flip and Brick sizes" {
         .{ .kind = .disc, .flip_w = 752, .flip_h = 56, .brick_w = 1023, .brick_h = 84 },
         .{ .kind = .warning, .flip_w = 752, .flip_h = 56, .brick_w = 1023, .brick_h = 84 },
         .{ .kind = .hints, .flip_w = 400, .flip_h = 272, .brick_w = 600, .brick_h = 408 },
-        .{ .kind = .settings, .flip_w = 400, .flip_h = 224, .brick_w = 600, .brick_h = 336 },
+        .{ .kind = .settings, .flip_w = 560, .flip_h = 312, .brick_w = 840, .brick_h = 468 },
     };
     for (cases) |case| {
         for ([_]Layout{ Layout.init(752, 560, null, 2), Layout.init(1024, 768, null, 3) }) |layout| {

@@ -42,7 +42,7 @@ pub const usesLegacyFlipTiles = geometry_ops.usesLegacyFlipTiles;
 pub const layoutTilePosition = geometry_ops.layoutTilePosition;
 
 var layout_strip_pixels: [1024 * 84]z2d.pixel.ARGB = undefined;
-var layout_card_pixels: [600 * 408]z2d.pixel.ARGB = undefined;
+var layout_card_pixels: [840 * 468]z2d.pixel.ARGB = undefined;
 
 /// Renders an OSD tile at the selected UI scale. Legacy Flip tiles stay byte-for-byte unchanged.
 pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout, kind: CardType, level: u8, bg: u32, fg: u32, accent: u32) LayoutTile {
@@ -60,8 +60,8 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
     }
 
     const scale: f64 = @floatFromInt(layout.scale);
-    const width: u32 = if (kind == .hints or kind == .settings) layout.px(200) else layout.px(layout.viewport_width);
-    const height: u32 = if (kind == .hints) layout.px(136) else if (kind == .settings) layout.px(112) else layout.px(28);
+    const width: u32 = if (kind == .settings) layout.px(280) else if (kind == .hints) layout.px(200) else layout.px(layout.viewport_width);
+    const height: u32 = if (kind == .hints) layout.px(136) else if (kind == .settings) layout.px(156) else layout.px(28);
     const storage = if (kind == .hints or kind == .settings) layout_card_pixels[0 .. @as(usize, width) * height] else layout_strip_pixels[0 .. @as(usize, width) * height];
     @memset(storage, .{ .a = 0, .r = 0, .g = 0, .b = 0 });
     var surface = z2d.Surface{ .image_surface_argb = .{ .buf = storage, .width = @intCast(width), .height = @intCast(height) } };
@@ -81,30 +81,31 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
                 drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, key, label, if (index == 0) .auxiliary else null, fg, ui.accentTextColour(fg, bg, fg), fg, layout.scale) catch {};
             }
         } else {
-            const labels = [_][]const u8{ "Scaling", "Overlay", "Effect" };
-            const values = [_][]const u8{ scaleModeLabel(settings_scale_mode), settingsOverlayValue(settings_scale_mode, settings_overlay_label), display_effect.label(settings_display_effect) };
-            widgets.drawSelectedRow(&ctx, 12 * scale, (26.0 + settingsSelectionPosition() * 24.0) * scale, 176 * scale, 20 * scale, 3 * scale, accent) catch {};
+            const labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect" };
+            const values = [_][]const u8{ scaleModeLabel(settings_scale_mode), settings_scaling_filter.label(), settingsOverlayValue(settings_scale_mode, settings_overlay_label), display_effect.label(settings_display_effect) };
+            widgets.drawSelectedRow(&ctx, 12 * scale, (22.0 + settingsSelectionPosition() * 26.0) * scale, 256 * scale, 22 * scale, 3 * scale, accent) catch {};
             for (labels, values, 0..) |label, value, index| {
-                const y = (32.0 + @as(f64, @floatFromInt(index)) * 24.0) * scale;
+                const y = (27.0 + @as(f64, @floatFromInt(index)) * 26.0) * scale;
                 const selected = switch (settings_focus) {
                     .scaling => index == 0,
-                    .overlay => index == 1,
-                    .effect => index == 2,
+                    .filter => index == 1,
+                    .overlay => index == 2,
+                    .effect => index == 3,
                 };
-                const disabled = index == 1 and settings_scale_mode == .stretch;
-                const text_color = if (selected) ui.accentTextColour(accent, bg, fg) else fg;
-                atlas.drawTextUpright(body, pixels, width, label, @floatCast(16 * scale), @floatCast(y), text_color);
+                const disabled = (index == 1 and settings_scale_mode == .integer) or (index == 2 and settings_scale_mode == .stretch);
+                const text_color = if (disabled) mutedSettingsTextColour(if (selected) ui.accentTextColour(accent, bg, fg) else fg, if (selected) accent else bg) else if (selected) ui.accentTextColour(accent, bg, fg) else fg;
+                atlas.drawTextUpright(body, pixels, width, label, @floatCast(14 * scale), @floatCast(y), text_color);
                 var buf: [96]u8 = undefined;
-                const fitted = fitSettingsValueText(body, value, 76 * scale, &buf);
-                atlas.drawTextUpright(body, pixels, width, fitted, @floatCast(105 * scale), @floatCast(y), text_color);
+                const fitted = fitSettingsValueText(body, value, 117 * scale, &buf);
+                atlas.drawTextUpright(body, pixels, width, fitted, @floatCast(136 * scale), @floatCast(y), text_color);
                 if (!disabled) {
-                    const arrow_y = (36.0 + @as(f64, @floatFromInt(index)) * 24.0) * scale;
-                    widgets.drawTriangle(&ctx, 100 * scale, arrow_y, 4 * scale, 6 * scale, .left, .filled, accent, 0) catch {};
-                    widgets.drawTriangle(&ctx, 184 * scale, arrow_y, 4 * scale, 6 * scale, .right, .filled, accent, 0) catch {};
+                    const arrow_y = (32.0 + @as(f64, @floatFromInt(index)) * 26.0) * scale;
+                    widgets.drawTriangle(&ctx, 128 * scale, arrow_y, 4 * scale, 6 * scale, .left, .filled, if (selected) text_color else accent, 0) catch {};
+                    widgets.drawTriangle(&ctx, 258 * scale, arrow_y, 4 * scale, 6 * scale, .right, .filled, if (selected) text_color else accent, 0) catch {};
                 }
             }
-            widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 83 * scale, 100 * scale, "B", "Cancel", .circle, .filled, 10, 0, fg, bg, fg, layout.scale) catch {};
-            widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 142 * scale, 100 * scale, "A", "Apply", .circle, .filled, 10, 0, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale) catch {};
+            widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 140 * scale, 142 * scale, "B", "Cancel", .circle, .filled, 10, 0, fg, bg, fg, layout.scale) catch {};
+            widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 222 * scale, 142 * scale, "A", "Apply", .circle, .filled, 10, 0, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale) catch {};
         }
     } else {
         widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 0, bg, background_alpha) catch {};
@@ -410,6 +411,12 @@ pub var settings_overlay_label: []const u8 = "None";
 /// Video scaling mode selection.
 pub const ScaleMode = settings_ops.ScaleMode;
 
+/// Selects pixel interpolation for Fit and Stretch.
+pub const ScalingFilter = settings_ops.ScalingFilter;
+
+/// Stores the shared Fit and Stretch filter selection.
+pub var settings_scaling_filter: ScalingFilter = .nearest;
+
 /// Parses a mode string; unknown values return `.fit`.
 pub const scaleModeFromString = settings_ops.scaleModeFromString;
 
@@ -629,24 +636,25 @@ pub const stripFilledSegments = geometry_ops.stripFilledSegments;
 
 const SETTINGS_ROW_X: f64 = 12.0;
 const SETTINGS_ROW_W: f64 = @as(f64, @floatFromInt(SETTINGS_CARD_W)) - 24.0;
-const SETTINGS_ROW_H: f64 = 40.0;
+const SETTINGS_ROW_H: f64 = 44.0;
 const SETTINGS_ROW_R: f64 = 6.0;
 const SETTINGS_TOP_PADDING: f64 = 8.0;
 const SETTINGS_HEADER_H: f64 = 30.0;
 const SETTINGS_HEADER_ROW_GAP: f64 = 6.0;
-const SETTINGS_ROW_GAP: f64 = 4.0;
+const SETTINGS_ROW_GAP: f64 = 8.0;
 const SETTINGS_ROW_1_Y: f64 = SETTINGS_TOP_PADDING + SETTINGS_HEADER_H + SETTINGS_HEADER_ROW_GAP;
 const SETTINGS_ROW_2_Y: f64 = SETTINGS_ROW_1_Y + SETTINGS_ROW_H + SETTINGS_ROW_GAP;
 const SETTINGS_ROW_3_Y: f64 = SETTINGS_ROW_2_Y + SETTINGS_ROW_H + SETTINGS_ROW_GAP;
+const SETTINGS_ROW_4_Y: f64 = SETTINGS_ROW_3_Y + SETTINGS_ROW_H + SETTINGS_ROW_GAP;
 const SETTINGS_HEADER_X: f64 = 20.0;
 const SETTINGS_LABEL_X: f64 = 28.0;
-const SETTINGS_VALUE_TEXT_X: f64 = 198.0;
-const SETTINGS_VALUE_TEXT_W: f64 = 154.0;
-const SETTINGS_LEFT_ARROW_CX: f64 = 188.0;
-const SETTINGS_RIGHT_ARROW_CX: f64 = 362.0;
+const SETTINGS_VALUE_TEXT_X: f64 = 272.0;
+const SETTINGS_VALUE_TEXT_W: f64 = 234.0;
+const SETTINGS_LEFT_ARROW_CX: f64 = 256.0;
+const SETTINGS_RIGHT_ARROW_CX: f64 = 516.0;
 const SETTINGS_ARROW_W: f64 = 12.0;
 const SETTINGS_ARROW_H: f64 = 12.0;
-const SETTINGS_FOOTER_BASELINE: f64 = 184.0;
+const SETTINGS_FOOTER_BASELINE: f64 = 264.0;
 
 const HINTS_ROW_X: f64 = SETTINGS_ROW_X;
 const HINTS_ROW_W: f64 = @as(f64, @floatFromInt(HINTS_CARD_W)) - 24.0;
@@ -654,7 +662,7 @@ const HINTS_ROW_H: f64 = 40.0;
 const HINTS_TOP_PADDING: f64 = SETTINGS_TOP_PADDING;
 const HINTS_HEADER_H: f64 = SETTINGS_HEADER_H;
 const HINTS_HEADER_ROW_GAP: f64 = SETTINGS_HEADER_ROW_GAP;
-const HINTS_ROW_GAP: f64 = SETTINGS_ROW_GAP;
+const HINTS_ROW_GAP: f64 = 4.0;
 const HINTS_HEADER_X: f64 = SETTINGS_HEADER_X;
 const HINTS_ROW_1_Y: f64 = HINTS_TOP_PADDING + HINTS_HEADER_H + HINTS_HEADER_ROW_GAP;
 
@@ -868,18 +876,19 @@ pub fn renderCardTile(
         widgets.drawCard(&settings_ctx, 0.0, 0.0, settings_card_w, settings_card_h, CARD_R, bg, background_alpha) catch {};
 
         const atl = atlas.getAtlas(.regular, 28.0);
+        const row_atl = atlas.getAtlas(.regular, 28.0);
         const header_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE);
         const selected_text = ui.accentTextColour(accent, bg, fg);
         const overlay_disabled = settings_scale_mode == .stretch;
 
-        const row_y = [_]f64{ SETTINGS_ROW_1_Y, SETTINGS_ROW_2_Y, SETTINGS_ROW_3_Y };
-        const row_labels = [_][]const u8{ "Scaling", "Overlay", "Effect" };
-        const row_selected = [_]bool{ settings_focus == .scaling, settings_focus == .overlay, settings_focus == .effect };
-        const row_disabled = [_]bool{ false, overlay_disabled, false };
+        const row_y = [_]f64{ SETTINGS_ROW_1_Y, SETTINGS_ROW_2_Y, SETTINGS_ROW_3_Y, SETTINGS_ROW_4_Y };
+        const row_labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect" };
+        const row_selected = [_]bool{ settings_focus == .scaling, settings_focus == .filter, settings_focus == .overlay, settings_focus == .effect };
+        const row_disabled = [_]bool{ false, settings_scale_mode == .integer, overlay_disabled, false };
         const mode_value = scaleModeLabel(settings_scale_mode);
         const overlay_value = settingsOverlayValue(settings_scale_mode, settings_overlay_label);
         const effect_value = display_effect.label(settings_display_effect);
-        const row_values = [_][]const u8{ mode_value, overlay_value, effect_value };
+        const row_values = [_][]const u8{ mode_value, settings_scaling_filter.label(), overlay_value, effect_value };
 
         const selection_y = SETTINGS_ROW_1_Y + settingsSelectionPosition() * (SETTINGS_ROW_H + SETTINGS_ROW_GAP);
         widgets.drawSelectedRow(&settings_ctx, SETTINGS_ROW_X, selection_y, SETTINGS_ROW_W, SETTINGS_ROW_H, SETTINGS_ROW_R, accent) catch {};
@@ -895,15 +904,15 @@ pub fn renderCardTile(
             else
                 fg;
             const arrow_color = if (selected) selected_text else accent;
-            const text_y = centeredSettingsTextY(atl, label, y, SETTINGS_ROW_H);
-            atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, label, @floatCast(SETTINGS_LABEL_X), @floatCast(text_y), text_color);
+            const text_y = centeredSettingsTextY(row_atl, label, y, SETTINGS_ROW_H);
+            atlas.drawTextUpright(row_atl, settings_pixels, settings_card_pixels_width, label, @floatCast(SETTINGS_LABEL_X), @floatCast(text_y), text_color);
 
             var value_buf: [96]u8 = undefined;
-            const display_value = fitSettingsValueText(atl, value, SETTINGS_VALUE_TEXT_W, &value_buf);
-            const value_width = @as(f64, atlas.measureText(atl, display_value));
+            const display_value = fitSettingsValueText(row_atl, value, SETTINGS_VALUE_TEXT_W, &value_buf);
+            const value_width = @as(f64, atlas.measureText(row_atl, display_value));
             const value_x = SETTINGS_VALUE_TEXT_X + (SETTINGS_VALUE_TEXT_W - value_width) / 2.0;
-            const value_y = centeredSettingsTextY(atl, display_value, y, SETTINGS_ROW_H);
-            atlas.drawTextUpright(atl, settings_pixels, settings_card_pixels_width, display_value, @floatCast(value_x), @floatCast(value_y), text_color);
+            const value_y = centeredSettingsTextY(row_atl, display_value, y, SETTINGS_ROW_H);
+            atlas.drawTextUpright(row_atl, settings_pixels, settings_card_pixels_width, display_value, @floatCast(value_x), @floatCast(value_y), text_color);
 
             const arrow_cy = y + SETTINGS_ROW_H / 2.0;
             if (!disabled) {

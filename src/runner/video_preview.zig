@@ -7,6 +7,7 @@ const osd = @import("osd");
 const display_effect = @import("display_effect");
 const video_state = @import("video_state.zig");
 const scale_mod = @import("scale.zig");
+const filter_ops = @import("video_filter.zig");
 const libretro = @import("libretro.zig");
 const argonrun_log = @import("log.zig");
 const overlay_ops = @import("video_overlay.zig");
@@ -25,6 +26,8 @@ pub const PreviewRect = struct {
 /// Carries the launcher settings used to compose a retained core frame.
 pub const CorePreviewSettings = struct {
     scale_mode: osd.ScaleMode,
+    /// Selects interpolation shared by Fit and Stretch.
+    scaling_filter: osd.ScalingFilter = .nearest,
     aspect_ratio_override: ?[]const u8 = null,
     display_effect: display_effect.DisplayEffect = .off,
     overlay_path: ?[:0]const u8 = null,
@@ -115,6 +118,17 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         }
     }
 
+    var filter_plan: filter_ops.Plan = .{};
+    const selected_filter = scale_state.effectiveFilter();
+    const software_frame = @import("video_frame.zig").SoftwareFrame{
+        .bytes = frame.pixels.ptr,
+        .width = frame.width,
+        .height = frame.height,
+        .pitch = @as(usize, frame.width) * bpp,
+        .bytes_per_pixel = bpp,
+        .format = if (frame.format == .rgb565) .rgb565 else .xrgb8888,
+    };
+    if (selected_filter != .nearest and !filter_plan.prepare(frame.width, frame.height, draw_width, draw_height, selected_filter)) return false;
     const cell_width = display_effect.lcdGridCellsPerPeriod(frame.width, draw_width);
     const cell_height = display_effect.lcdGridCellsPerPeriod(frame.height, draw_height);
     row = 0;
@@ -128,7 +142,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         var col: u32 = 0;
         while (col < draw_width) : (col += 1) {
             const source_x = @min(@as(u32, @intCast((@as(u64, col) * frame.width) / draw_width)), frame.width - 1);
-            var color = coreFrameArgb(frame, source_x, source_y);
+            var color = if (selected_filter == .nearest) coreFrameArgb(frame, source_x, source_y) else filter_plan.sample(software_frame, col, row);
             switch (video_state.effect.active) {
                 .off => {},
                 .scanlines => if (scanline_coverage != 0) {
@@ -210,6 +224,7 @@ pub fn renderCorePreviewWithSettings(
     };
     scale_mod.setScaleParams(settings.scale_mode, settings.aspect_ratio_override, geometry);
     video_state.effect.active = settings.display_effect;
+    scale_state.filter = settings.scaling_filter;
 
     if (settings.overlay_path) |path| {
         switch (overlay_ops.decodeOverlay(allocator, path.ptr)) {

@@ -40,6 +40,7 @@
 #include <arm_neon.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "scale_neon.h"
 
@@ -261,6 +262,75 @@ void scale_neon_xrgb8888_to_bgra32(
 
         for (; dc < draw_w; dc++) {
             dst_row[dst_col0 + dc] = src_row[col_lut_rev[dc]] | 0xFF000000u;
+        }
+    }
+}
+
+static inline void repeat_pixel(uint32_t *destination, uint32_t pixel, uint32_t count) {
+    uint32_t index = 0;
+    const uint32x4_t repeated = vdupq_n_u32(pixel);
+    for (; index + 4 <= count; index += 4) vst1q_u32(destination + index, repeated);
+    for (; index < count; index++) destination[index] = pixel;
+}
+
+/* Replicate converted pixels horizontally, then copy each enlarged row vertically. */
+void prescale_neon_to_bgra32(
+    const void *source, uint32_t source_stride_bytes,
+    uint32_t source_width, uint32_t source_height, uint32_t bytes_per_pixel,
+    uint32_t *destination, uint32_t destination_stride,
+    uint32_t factor_x, uint32_t factor_y)
+{
+    for (uint32_t y = 0; y < source_height; y++) {
+        const uint8_t *row = (const uint8_t *)source + (uintptr_t)y * source_stride_bytes;
+        uint32_t *output = destination + (uintptr_t)y * factor_y * destination_stride;
+        uint32_t x = 0;
+        for (; x + 4 <= source_width; x += 4) {
+            const uint32x4_t colors = bytes_per_pixel == 2
+                ? rgb565x4_to_bgra(vld1_u16((const uint16_t *)row + x))
+                : vorrq_u32(vld1q_u32((const uint32_t *)row + x), vdupq_n_u32(0xff000000u));
+            uint32_t *target = output + (uintptr_t)x * factor_x;
+            switch (factor_x) {
+                case 1: vst1q_u32(target, colors); break;
+                case 2: {
+                    const uint32x4x2_t doubled = vzipq_u32(colors, colors);
+                    vst1q_u32(target, doubled.val[0]);
+                    vst1q_u32(target + 4, doubled.val[1]);
+                    break;
+                }
+                case 3: {
+                    const uint32x4x3_t tripled = { { colors, colors, colors } };
+                    vst3q_u32(target, tripled);
+                    break;
+                }
+                case 4: {
+                    const uint32x4x4_t quadrupled = { { colors, colors, colors, colors } };
+                    vst4q_u32(target, quadrupled);
+                    break;
+                }
+                default: {
+                    uint32_t pixels[4];
+                    vst1q_u32(pixels, colors);
+                    for (uint32_t lane = 0; lane < 4; lane++) repeat_pixel(target + lane * factor_x, pixels[lane], factor_x);
+                    break;
+                }
+            }
+        }
+        for (; x < source_width; x++) {
+            uint32_t color;
+            if (bytes_per_pixel == 2) {
+                const uint16_t pixel = ((const uint16_t *)row)[x];
+                const uint32_t r = (pixel >> 11) & 31;
+                const uint32_t g = (pixel >> 5) & 63;
+                const uint32_t b = pixel & 31;
+                color = 0xff000000u | (((r << 3) | (r >> 2)) << 16)
+                    | (((g << 2) | (g >> 4)) << 8) | (b << 3) | (b >> 2);
+            } else {
+                color = ((const uint32_t *)row)[x] | 0xff000000u;
+            }
+            repeat_pixel(output + x * factor_x, color, factor_x);
+        }
+        for (uint32_t copy = 1; copy < factor_y; copy++) {
+            memcpy(output + (uintptr_t)copy * destination_stride, output, (size_t)source_width * factor_x * sizeof(uint32_t));
         }
     }
 }
