@@ -2061,6 +2061,7 @@ pub fn compositeAndSubmitSettingsFrame() void {
         .format = osd_state.raw_core_format,
     };
     if (!validateSoftwareFrameSpan(frame, osd_state.raw_core_buf.len)) return;
+    _ = scale_mod.refreshLutsForSourceDimensions(frame.width, frame.height);
     const draw_w: u32 = if (scale_state.scale_ready) scale_state.scale_draw_w else @min(frame.width, @as(u32, device.config.screen_width));
     const draw_h: u32 = if (scale_state.scale_ready) scale_state.scale_draw_h else @min(frame.height, @as(u32, device.config.screen_height));
     const x_offset: u32 = if (scale_state.scale_ready) scale_state.scale_x_off else (device.config.screen_width - draw_w) / 2;

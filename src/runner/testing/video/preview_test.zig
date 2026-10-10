@@ -26,6 +26,36 @@ const renderCorePreviewWithSettings = subject.renderCorePreviewWithSettings;
 
 const tryBuildSettingsMiGfxFramePlan = subject.TestAccess.tryBuildSettingsMiGfxFramePlan;
 
+test "settings scaling uses retained dimensions after changing modes" {
+    resetState();
+    defer resetState();
+
+    const source = [_]u32{ 0x00112233, 0x00445566, 0x00778899, 0x00aabbcc };
+    osd_state.raw_snapshot_state = .ready;
+    osd_state.raw_core_w = 2;
+    osd_state.raw_core_h = 2;
+    osd_state.raw_core_pitch = 2 * @sizeOf(u32);
+    osd_state.raw_core_format = .xrgb8888;
+    @memcpy(osd_state.raw_core_buf[0..@sizeOf(@TypeOf(source))], std.mem.asBytes(&source));
+
+    for ([_]osd.ScaleMode{ .stretch, .fit, .integer }) |mode| {
+        subject.setScaleParams(mode, null, .{
+            .base_width = 4,
+            .base_height = 4,
+            .max_width = 4,
+            .max_height = 4,
+            .aspect_ratio = 1,
+        });
+        subject.compositeAndSubmitSettingsFrame();
+
+        const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
+        const x = device.config.screen_width - 1 - scale_state.scale_x_off - scale_state.scale_draw_w / 4;
+        const y = device.config.screen_height - 1 - scale_state.scale_y_off;
+        try std.testing.expectEqual(@as(u32, 0xff112233), pixels[@as(usize, y) * device.config.screen_width + x]);
+        try std.testing.expectEqual(@as(u32, 4), scale_state.base_w);
+    }
+}
+
 test "launcher preview composes a native frame with temporary settings" {
     const old_scale = scale_state.*;
     const old_effect = video_state.effect.active;
