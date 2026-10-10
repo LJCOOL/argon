@@ -160,6 +160,11 @@ fn envEquals(name: [*:0]const u8, expected: []const u8) bool {
     return std.mem.eql(u8, std.mem.span(value), expected);
 }
 
+fn invokeCore(retro_run: *const fn () callconv(.c) void, intent: libretro.AvIntent) void {
+    libretro.setAvIntent(intent);
+    retro_run();
+}
+
 var mute_sync_state = audio_ctl.MuteSyncState{};
 
 fn reportMuteReadFailure() void {
@@ -377,6 +382,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         argonrun_log.info(start_msg);
     }
 
+    libretro.setAvIntent(.normal);
+    defer libretro.setAvIntent(.normal);
     libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_0RGB1555;
 
     libretro.env_state.disk_control_callback = null;
@@ -610,8 +617,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     video.setScaleParams(params.scale_mode, params.aspect_ratio_override, av_info.geometry);
     video.setDisplayEffect(params.display_effect);
+    libretro.ds_native_present = if (std.mem.eql(u8, params.core_name, "dsperate")) video.presentNativeDs else null;
+    defer libretro.ds_native_present = null;
 
-    cpu_ctl.setCpuGovernorOndemand();
+    var ds_overclock = cpu_ctl.beginDsOverclock(params.core_name);
+    if (ds_overclock == null) cpu_ctl.setCpuGovernorOndemand();
+    defer if (ds_overclock) |*clock| clock.restore();
 
     {
         const prime_join_start_ns = monotonicNs();
@@ -641,7 +652,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         argonrun_log.info("runner: savestate write-only (fresh start)");
     }
 
-    // Retain the latest raw core frame because duplicate null callbacks can prevent captures requested during menus or shutdown.
+    // Track the latest core frame for menus and shutdown. Native DS reuses owned staging; other paths retain pixels for duplicate null callbacks.
     video.requestSaveStateFrame(allocator);
 
     const frame_target_ns: u64 = if (av_info.timing.fps > 0.0)
@@ -679,7 +690,11 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
         /// Runs the loaded core for exactly one frame.
         pub fn runCore(self: *@This()) void {
-            self.fns.retro_run();
+            const frame_limit: u8 = 6;
+            for (0..frame_limit) |_| {
+                invokeCore(self.fns.retro_run, .require_video);
+                if (video.rawSnapshotReady()) break;
+            }
             control_iteration.runSteadyStateControls(ControlIteration, false);
         }
 
@@ -835,11 +850,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 if (ds_benchmark_enabled) {
                     if (benchmark_window.hashSlotForNextFrame()) |slot| video.requestBenchmarkFrameHash(slot);
                     const core_start_ns = monotonicNs();
-                    fns.retro_run();
+                    invokeCore(fns.retro_run, .require_video);
                     control_iteration.runSteadyStateControls(ControlIteration, false);
                     benchmark_elapsed_ns = (monotonicNs() -| core_start_ns) -| video.takeBenchmarkHashCostNs();
                 } else {
-                    fns.retro_run();
+                    invokeCore(fns.retro_run, if (std.mem.eql(u8, params.core_name, "dsperate") and
+                        (video.skip_frame or video.ff_suppress_present)) .suppress_video else .normal);
                     control_iteration.runSteadyStateControls(ControlIteration, false);
                 }
             }
@@ -1146,7 +1162,11 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     if (should_exit or signal_mod.isShutdownRequested()) {
         video.requestSaveStateFrame(allocator);
-        fns.retro_run();
+        video.skip_frame = false;
+        for (0..6) |_| {
+            invokeCore(fns.retro_run, .require_video);
+            if (video.saveStateFrameView() != null) break;
+        }
     } else {
         video.clearSaveStateFrame();
     }
@@ -1168,7 +1188,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         &shutdown_middle,
     );
 
-    cpu_ctl.restoreCpuGovernor();
+    if (ds_overclock) |*clock| clock.restore() else cpu_ctl.restoreCpuGovernor();
 
     if (signal_mod.isShutdownRequested()) {
         if (!tmpfs.writeShutdownRequested(true)) argonrun_log.err("runner: failed to publish shutdown request");

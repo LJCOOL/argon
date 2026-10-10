@@ -248,6 +248,7 @@ fn captureSaveStateFrame(frame: SoftwareFrame) bool {
                 const destination_offset = std.math.mul(usize, @as(usize, row), row_bytes) catch return false;
                 @memcpy(retained.pixels[destination_offset..][0..row_bytes], frame.bytes[source_offset..][0..row_bytes]);
             }
+            ds_staged_preview.clear();
             return true;
         }
     }
@@ -275,6 +276,7 @@ fn captureSaveStateFrame(frame: SoftwareFrame) bool {
         .format = native_format,
         .pixels = pixels,
     });
+    ds_staged_preview.clear();
     return true;
 }
 
@@ -290,13 +292,21 @@ pub fn requestSaveStateFrame(allocator: std.mem.Allocator) void {
     video_state.save_state_frame.request(allocator);
 }
 
-/// Returns the retained packed frame used by the Save States menu.
+/// Materializes a native DS preview on demand, or returns the retained generic frame.
 pub fn saveStateFrameView() ?core_frame.FrameView {
+    if (ds_staged_preview.pixels != null) {
+        mi_gfx.acquireStaging();
+        defer mi_gfx.releaseStaging();
+        if (ds_staged_preview.composeInto(&ds_capture_layout)) {
+            return .{ .width = 512, .height = 384, .format = .xrgb8888, .pixels = std.mem.sliceAsBytes(&ds_capture_layout) };
+        }
+    }
     return video_state.save_state_frame.view();
 }
 
 /// Releases a pending capture or retained Save States frame.
 pub fn clearSaveStateFrame() void {
+    ds_staged_preview.clear();
     video_state.save_state_frame.clear();
 }
 
@@ -1159,6 +1169,7 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
 
     const staging_stride_bytes = mi_gfx.stagingArgb8888StrideBytes(device.config.screen_width) orelse return null;
     const staging = mi_gfx.stagingPtr() orelse return null;
+    ds_staged_preview.clear();
     const staging_pixels = @as([*]u32, @ptrCast(@alignCast(staging)))[0 .. mi_gfx.stagingAllocationBytes() / @sizeOf(u32)];
     const staging_used_bytes = std.math.mul(u32, device.config.screen_height, staging_stride_bytes) catch return null;
     const core_source = mi_gfx.stagingSource(.argb8888, device.config.screen_width, device.config.screen_height, staging_stride_bytes, staging_used_bytes) orelse return null;
@@ -1356,6 +1367,7 @@ fn tryPresentTransitionFrame() bool {
     var lease_held = true;
     defer if (lease_held) mi_gfx.releaseFrameLease(@ptrCast(lease));
 
+    ds_staged_preview.clear();
     if (!mi_gfx.stageFullArgb8888Frame(framebuffer.pixel_bufs[0][0..])) {
         disableMiGfx();
         return false;
@@ -1513,14 +1525,16 @@ fn initMiGfx() void {
 /// Opens framebuffer resources and loads overlays.
 pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u8) !void {
     framebuffer.g_io = io;
+    mi_gfx.setIo(io);
     framebuffer.g_allocator = allocator;
     framebuffer.fb_phys_addr = 0;
     mi_gfx_active.store(false, .release);
     blit_stage_timing_enabled = if (std.c.getenv("ARGON_BLIT_PROFILE")) |value| std.mem.len(value) > 0 else false;
 
+    framebuffer.active_pages = video_state.DEFAULT_PAGES;
     if (std.c.getenv("ARGON_PAGES")) |pages_env_z| {
         const pages_env = std.mem.span(pages_env_z);
-        const parsed = std.fmt.parseInt(u32, pages_env, 10) catch NUM_PAGES;
+        const parsed = std.fmt.parseInt(u32, pages_env, 10) catch video_state.DEFAULT_PAGES;
         framebuffer.active_pages = @min(3, parsed);
     }
     {
@@ -1653,6 +1667,7 @@ pub fn releaseMmaBuffers() void {
     mi_gfx_overlay_ready = false;
     stopMmaWorker();
     mi_gfx_active.store(false, .release);
+    ds_staged_preview.clear();
     mi_gfx.deinitMma();
     mi_gfx.closeDev();
     if (framebuffer.mmap_ptr) |p| {
@@ -1741,7 +1756,98 @@ pub fn setDisplayEffect(effect: display_effect.DisplayEffect) void {
     video_state.effect.active = effect;
 }
 
-/// Copies core frames into owned buffers.
+/// Native DS capture reads runner-owned staging only while holding its source lease.
+const ds_native = @import("ds_native_video.zig");
+var ds_staged_preview: ds_native.StagedPreview = .{};
+var ds_native_announced = false;
+var ds_capture_layout: [512 * 384]u32 = undefined;
+
+fn handleNativeDsPresentFailure(_: *anyopaque) callconv(.c) void {
+    // Borrowed core screens are no longer available here. Keep the previous
+    // display page and let the next frame take the standard software path.
+    disableMiGfx();
+}
+
+/// Consumes borrowed native screens only when direct hardware presentation is available.
+pub fn presentNativeDs(native: *const libretro.DsNativeFrame) bool {
+    if (native.version != 1) return false;
+    const top = native.top orelse return false;
+    const bottom = native.bottom orelse return false;
+    if (dev_screenshot.pending() or osd_state.raw_snapshot_state == .requested or
+        benchmark_hash_request != null or video_state.effect.active != .off) return false;
+    if (skip_frame or ff_suppress_present) return true;
+    if (!mi_gfx_active.load(.acquire) or !miGfxPresentReady() or !scale_state.scale_ready or
+        framebuffer.fb_fd < 0 or device.config.screen_width < 256 or device.config.screen_height < 384) return false;
+    const draw_w = scale_state.scale_draw_w;
+    const draw_h = scale_state.scale_draw_h;
+    const x = scale_state.scale_x_off;
+    const y = scale_state.scale_y_off;
+    if (draw_w == 0 or draw_h == 0 or x + draw_w > device.config.screen_width or
+        y + draw_h > device.config.screen_height) return false;
+    const state = activeMiGfxOsdState();
+    if (state == .unavailable) return false;
+    const tile = miGfxVisibleOsdTile(state);
+    const overlay = miGfxOverlayHasSpans();
+    // Fast-forward badge preparation follows the standard path.
+    if (ff.ff_active) return false;
+    const full_page = x == 0 and y == 0 and draw_w == device.config.screen_width and draw_h == device.config.screen_height;
+    const clear = if (full_page) null else mi_gfx.clearSource() orelse return false;
+    const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
+    framebuffer.blit_thread.waitUntilPageAvailable(back);
+    const lease = mi_gfx.acquireFrameLease() orelse return false;
+    var held = true;
+    defer if (held) mi_gfx.releaseFrameLease(@ptrCast(lease));
+    if (!miGfxLeaseStillActive()) return false;
+    if (overlay and !prepareMiGfxOverlayLayer()) return false;
+    if (tile) |t| if (!prepareMiGfxTileLayer(t.pixels, t.width, t.height)) return false;
+    const staging = mi_gfx.stagingPtr() orelse return false;
+    const bytes = ds_native.screen_pixels * 2 * 4;
+    if (mi_gfx.stagingAllocationBytes() < bytes) return false;
+    const pixels = @as([*]u32, @ptrCast(@alignCast(staging)))[0 .. ds_native.screen_pixels * 2];
+    const t0 = nowNs();
+    defer {
+        blit_ns_total += nowNs() - t0;
+        blit_frames += 1;
+    }
+    ds_staged_preview.clear();
+    ds_native.pack(pixels, top, bottom);
+    const source = mi_gfx.stagingSource(.argb8888, 256, 192, 256 * 4, ds_native.screen_pixels * 4) orelse return false;
+    var bottom_source = source;
+    bottom_source.padd += ds_native.screen_pixels * 4;
+    const main_dst = miGfxDestinationRect(x, y, draw_w, draw_h);
+    const small_x = (draw_w + 1) / 2;
+    const small_y = (draw_h + 1) / 2;
+    const small_dst = miGfxDestinationRect(x + small_x, y + small_y, draw_w - small_x, draw_h - small_y);
+    lease.plan = .{ .clear_required = !full_page };
+    if (clear) |clear_source| if (!lease.plan.append(.{ .primary = .{ .source = clear_source, .format = .argb8888, .dst_x = 0, .dst_y = 0, .dst_w = device.config.screen_width, .dst_h = device.config.screen_height, .rotation = .none } })) return false;
+    if (!lease.plan.append(.{ .primary = .{ .source = source, .format = .argb8888, .dst_x = main_dst.x, .dst_y = main_dst.y, .dst_w = draw_w, .dst_h = draw_h, .rotation = .rotate_180 } })) return false;
+    if (!lease.plan.append(.{ .primary = .{ .source = bottom_source, .format = .argb8888, .dst_x = small_dst.x, .dst_y = small_dst.y, .dst_w = draw_w - small_x, .dst_h = draw_h - small_y, .rotation = .rotate_180 } })) return false;
+    if (overlay and !appendMiGfxOverlay(lease, miGfxPageAddress(back))) return false;
+    if (tile) |t| if (!appendMiGfxOsd(lease, t)) return false;
+    if (!lease.plan.validate()) return false;
+    if (video_state.save_state_frame.tracking) {
+        ds_staged_preview.publish(pixels);
+    }
+    if (!miGfxLeaseStillActive()) return false;
+    framebuffer.blit_thread.submit(back, .{
+        .ptr = &framebuffer.pixel_bufs[back],
+        .len = buf_size,
+        .gfx_submit_plan = mi_gfx.submitFramePlan,
+        .gfx_dst_padd = miGfxPageAddress(back),
+        .gfx_context = @ptrCast(lease),
+        .gfx_on_error_job = handleNativeDsPresentFailure,
+        .gfx_on_complete_ctx = releaseMiGfxFramePlan,
+        .gfx_release_before_pan = true,
+    });
+    held = false;
+    framebuffer.db_page = back;
+    if (!ds_native_announced) {
+        argonrun_log.info("video: DS native presentation active (two 256x192 screens, MI_GFX scaling)");
+        ds_native_announced = true;
+    }
+    return true;
+}
+
 pub fn videoRefreshCallback(
     data: ?*const anyopaque,
     width: c_uint,

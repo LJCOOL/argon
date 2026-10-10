@@ -7,6 +7,10 @@ const modules = @import("modules.zig");
 pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Step) void {
     _ = config;
     const test_step = aggregate;
+    const ds_lto = b.option(bool, "ds-thinlto", "Enable ThinLTO for DSperate") orelse false;
+    const ds_pgo = b.option([]const u8, "ds-pgo", "DSperate PGO mode: off, generate, use") orelse "off";
+    const ds_profile_runtime = b.option([]const u8, "ds-profile-runtime", "Absolute ARM LLVM profile runtime archive for PGO training") orelse "";
+    const ds_profile = b.option([]const u8, "ds-profile", "Absolute LLVM profdata path for DSperate PGO") orelse "";
 
     const cores_step = b.step("cores", "Cross-compile all libretro cores for arm-linux-gnueabihf");
     const core_target = "arm-linux-gnueabihf.2.17.0";
@@ -133,12 +137,15 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             .uses_cxx = true,
             .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7 -O3 -DNDEBUG",
             .extra_make_args = " shared DSPERATE_JIT=1 DSPERATE_NEON=1 DSPERATE_HOST_ARM32=1 DSPERATE_A32_SUBSET=1" ++
-                " DSPERATE_R3D_THREADS_DEFAULT=3 DSPERATE_2D_THREAD_DEFAULT=1",
+                " DSPERATE_R3D_THREADS_DEFAULT=1 DSPERATE_2D_THREAD_DEFAULT=1",
             .patches = &.{
                 "vendor/patches/dsperate/0001-zig-clang-compat.patch",
                 "vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch",
                 "vendor/patches/dsperate/0003-fixed-worker-defaults.patch",
                 "vendor/patches/dsperate/0004-jit-per-cpu-entries.patch",
+                "vendor/patches/dsperate/0005-session-profiler.patch",
+                "vendor/patches/dsperate/0006-raster-edge-refresh.patch",
+                "vendor/patches/dsperate/0007-raster-substage-profiler.patch",
             },
             .patches_base = "vendor/cores/dsperate",
         },
@@ -182,6 +189,13 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
         };
 
         const make_cmd = b.addSystemCommand(&.{ "sh", "-c", shell_cmd });
+        if (comptime std.mem.eql(u8, core.name, "dsperate")) {
+            make_cmd.setEnvironmentVariable("DSPERATE_LTO", if (ds_lto) "1" else "0");
+            make_cmd.setEnvironmentVariable("DSPERATE_PGO", ds_pgo);
+            make_cmd.setEnvironmentVariable("DSPERATE_PROFILE", ds_profile);
+            make_cmd.setEnvironmentVariable("DSPERATE_PROFILE_RUNTIME", ds_profile_runtime);
+            make_cmd.setEnvironmentVariable("AR", "zig ar");
+        }
         const install_core = b.addInstallFile(
             b.path(core.dir ++ "/" ++ core.output),
             "cores/" ++ core.tag ++ "/" ++ core.output,
@@ -195,13 +209,17 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
         "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0001-zig-clang-compat.patch' && " ++
             "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch' && " ++
             "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch' && " ++
-            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0004-jit-per-cpu-entries.patch'",
+            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0004-jit-per-cpu-entries.patch' && " ++
+            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0005-session-profiler.patch' && " ++
+            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0006-raster-edge-refresh.patch' && " ++
+            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0007-raster-substage-profiler.patch'",
     });
     const dsperate_tests_cmd = b.addSystemCommand(&.{
         "make", "-C", "src/runner/dsperate", "-f", "Makefile.libretro", "host-test",
     });
     dsperate_tests_cmd.setEnvironmentVariable("ARGON_ROOT", "../../..");
     dsperate_tests_cmd.setEnvironmentVariable("HOST_CXX", "zig c++");
+    dsperate_tests_cmd.setEnvironmentVariable("AR", "zig ar");
     const dsperate_tests_step = b.step("dsperate-tests", "Run DSperate host adapter tests");
     dsperate_tests_cmd.step.dependOn(&dsperate_apply_patches_cmd.step);
     dsperate_tests_step.dependOn(&dsperate_tests_cmd.step);

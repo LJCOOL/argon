@@ -57,6 +57,9 @@ cp "$root/vendor/patches/dsperate/0001-zig-clang-compat.patch" "$tmp_root/vendor
 cp "$root/vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch" "$tmp_root/vendor/patches/dsperate/"
 cp "$root/vendor/patches/dsperate/0003-fixed-worker-defaults.patch" "$tmp_root/vendor/patches/dsperate/"
 cp "$root/vendor/patches/dsperate/0004-jit-per-cpu-entries.patch" "$tmp_root/vendor/patches/dsperate/"
+cp "$root/vendor/patches/dsperate/0005-session-profiler.patch" "$tmp_root/vendor/patches/dsperate/"
+cp "$root/vendor/patches/dsperate/0006-raster-edge-refresh.patch" "$tmp_root/vendor/patches/dsperate/"
+cp "$root/vendor/patches/dsperate/0007-raster-substage-profiler.patch" "$tmp_root/vendor/patches/dsperate/"
 cp "$root/vendor/patches/fceumm/0001-zig-no-undefined.patch" "$tmp_root/vendor/patches/fceumm/"
 
 make_fixture_repo "$fixture_supafaust"
@@ -72,10 +75,17 @@ copy_head_file "$source_dsperate" CMakeLists.txt "$fixture_dsperate" CMakeLists.
 copy_head_file "$source_dsperate" src/core/CMakeLists.txt "$fixture_dsperate" src/core/CMakeLists.txt
 copy_head_file "$source_dsperate" src/core/gpu/gpu.cpp "$fixture_dsperate" src/core/gpu/gpu.cpp
 copy_head_file "$source_dsperate" src/core/gpu/kernels_neon.cpp "$fixture_dsperate" src/core/gpu/kernels_neon.cpp
+copy_head_file "$source_dsperate" src/core/gpu/kernels_ref.cpp "$fixture_dsperate" src/core/gpu/kernels_ref.cpp
+copy_head_file "$source_dsperate" src/core/gpu/kernels.h "$fixture_dsperate" src/core/gpu/kernels.h
 copy_head_file "$source_dsperate" src/core/gpu/render3d.cpp "$fixture_dsperate" src/core/gpu/render3d.cpp
+copy_head_file "$source_dsperate" src/core/gpu/render3d.h "$fixture_dsperate" src/core/gpu/render3d.h
 copy_head_file "$source_dsperate" src/core/cpu/jit/jit.h "$fixture_dsperate" src/core/cpu/jit/jit.h
 copy_head_file "$source_dsperate" src/core/cpu/jit/runtime.cpp "$fixture_dsperate" src/core/cpu/jit/runtime.cpp
 copy_head_file "$source_dsperate" tests/kernels_test.cpp "$fixture_dsperate" tests/kernels_test.cpp
+copy_head_file "$source_dsperate" src/core/profile.h "$fixture_dsperate" src/core/profile.h
+copy_head_file "$source_dsperate" src/core/profile.cpp "$fixture_dsperate" src/core/profile.cpp
+copy_head_file "$source_dsperate" src/core/cpu/idle_loop.h "$fixture_dsperate" src/core/cpu/idle_loop.h
+copy_head_file "$source_dsperate" src/core/cpu/idle_loop.cpp "$fixture_dsperate" src/core/cpu/idle_loop.cpp
 git -C "$fixture_dsperate" add .
 git -C "$fixture_dsperate" commit -qm initial
 
@@ -94,6 +104,9 @@ patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate
 patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch" >/dev/null
 patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0003-fixed-worker-defaults.patch" >/dev/null
 patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0004-jit-per-cpu-entries.patch" >/dev/null
+patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0005-session-profiler.patch" >/dev/null
+patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0006-raster-edge-refresh.patch" >/dev/null
+patch --batch -N -d "$fixture_dsperate" -p1 < "$tmp_root/vendor/patches/dsperate/0007-raster-substage-profiler.patch" >/dev/null
 patch --batch -N -d "$fixture_fceumm" -p1 < "$tmp_root/vendor/patches/fceumm/0001-zig-no-undefined.patch" >/dev/null
 cp "$fixture_dsperate/src/core/gpu/render3d.cpp" "$fixture_dsperate/src/core/gpu/render3d.cpp.orig"
 printf '%s\n' keep > "$fixture_dsperate/unrelated.txt"
@@ -125,6 +138,9 @@ patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/ds
 patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch" >/dev/null
 patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0003-fixed-worker-defaults.patch" >/dev/null
 patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0004-jit-per-cpu-entries.patch" >/dev/null
+patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0005-session-profiler.patch" >/dev/null
+patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0006-raster-edge-refresh.patch" >/dev/null
+patch --batch -N -d "$root/vendor/cores/dsperate" -p1 < "$root/vendor/patches/dsperate/0007-raster-substage-profiler.patch" >/dev/null
 patch --batch -N -d "$root/vendor/cores/fceumm" -p1 < "$root/vendor/patches/fceumm/0001-zig-no-undefined.patch" >/dev/null
 cp "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp" "$root/vendor/cores/dsperate/src/core/gpu/render3d.cpp.orig"
 printf '%s\n' keep > "$root_sentinel"
