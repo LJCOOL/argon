@@ -164,7 +164,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
             "sh", "-c",
             "if [ -d systems/" ++ pkg.tag ++ ".system/bezels ]; then " ++
                 "mkdir -p " ++ system_dir ++ "/bezels" ++
-                " && cp -p systems/" ++ pkg.tag ++ ".system/bezels/*.png " ++ system_dir ++ "/bezels/; fi",
+                " && cp -Rp systems/" ++ pkg.tag ++ ".system/bezels/. " ++ system_dir ++ "/bezels/; fi",
         });
         cp_bezels.step.dependOn(&mk_system_dir.step);
         assembly_step.dependOn(&cp_bezels.step);
