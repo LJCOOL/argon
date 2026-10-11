@@ -7,7 +7,7 @@ const modules = @import("modules.zig");
 pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Step) void {
     _ = config;
     const test_step = aggregate;
-    const ds_lto = b.option(bool, "ds-thinlto", "Enable ThinLTO for DSperate") orelse false;
+    const ds_lto = b.option(bool, "ds-thinlto", "Enable ThinLTO for DSperate (default: true)") orelse true;
     const ds_pgo = b.option([]const u8, "ds-pgo", "DSperate PGO mode: off, generate, use") orelse "off";
     const ds_profile_runtime = b.option([]const u8, "ds-profile-runtime", "Absolute ARM LLVM profile runtime archive for PGO training") orelse "";
     const ds_profile = b.option([]const u8, "ds-profile", "Absolute LLVM profdata path for DSperate PGO") orelse "";
