@@ -171,3 +171,49 @@ test "game launch publishes autosave only after a successful save" {
     const content_len = try record.readPositionalAll(std.testing.io, &content_buf, 0);
     try std.testing.expectEqualStrings("GB\n/mnt/SDCARD/Roms/Metroid.gb\n", content_buf[0..content_len]);
 }
+
+test "device overlay sets reach launch path selection" {
+    const c = @cImport(@cInclude("stdlib.h"));
+    const previous_common = if (std.c.getenv("ARGON_COMMON_ROOT")) |value| try std.testing.allocator.dupeZ(u8, std.mem.span(value)) else null;
+    defer if (previous_common) |value| std.testing.allocator.free(value);
+    const previous_profile = if (std.c.getenv("ARGON_PROFILE_ROOT")) |value| try std.testing.allocator.dupeZ(u8, std.mem.span(value)) else null;
+    defer if (previous_profile) |value| std.testing.allocator.free(value);
+    defer {
+        if (previous_common) |value| {
+            _ = c.setenv("ARGON_COMMON_ROOT", value, 1);
+        } else {
+            _ = c.unsetenv("ARGON_COMMON_ROOT");
+        }
+        if (previous_profile) |value| {
+            _ = c.setenv("ARGON_PROFILE_ROOT", value, 1);
+        } else {
+            _ = c.unsetenv("ARGON_PROFILE_ROOT");
+        }
+    }
+    try std.testing.expectEqual(@as(c_int, 0), c.setenv("ARGON_COMMON_ROOT", "/card/.argon/releases/test/common", 1));
+    try std.testing.expectEqual(@as(c_int, 0), c.setenv("ARGON_PROFILE_ROOT", "/card/.argon/releases/test/profiles/flip", 1));
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "GBA.system");
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "GBA.system/system.toml",
+        .data = "name = \"GBA\"\ncore = \"gpSP\"\nextensions = [\".gba\"]\n[overlays.752x560]\nfit = [\"bezels/752x560/fit.png\"]\ninteger = [\"bezels/752x560/integer.png\"]\n[overlays.1024x768]\nfit = [\"bezels/1024x768/other.png\"]",
+    });
+    try tmp.dir.createDirPath(std.testing.io, "GB.system");
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "GB.system/system.toml",
+        .data = "name = \"GB\"\ncore = \"gambatte\"\nextensions = [\".gb\"]\n[overlays.1024x768]\nfit = [\"other.png\"]",
+    });
+    var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const n = try tmp.dir.realPath(std.testing.io, &abs_buf);
+    const systems = try argon_mod.scanSystems(std.testing.allocator, std.testing.io, abs_buf[0..n]);
+    defer argon_mod.freeSystems(std.testing.allocator, systems);
+    try std.testing.expectEqual(@as(usize, 2), systems.len);
+    var path_buf: [512]u8 = undefined;
+    try std.testing.expectEqualStrings("/card/.argon/releases/test/common/systems/GBA.system/bezels/752x560/fit.png", subject.selectOverlayPath(&path_buf, &systems[1], .fit, 1).?);
+    try std.testing.expectEqualStrings("/card/.argon/releases/test/common/systems/GBA.system/bezels/752x560/integer.png", subject.selectOverlayPath(&path_buf, &systems[1], .integer, 1).?);
+    try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .stretch, 1) == null);
+    try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .fit, 0) == null);
+    try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .fit, 2) == null);
+    try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[0], .fit, 1) == null);
+}

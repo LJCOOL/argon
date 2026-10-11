@@ -723,6 +723,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "toml", .module = platform_mod },
+                .{ .name = "device", .module = test_dev_mod },
             },
         }),
     });
@@ -916,6 +917,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "toml", .module = platform_mod },
+            .{ .name = "device", .module = test_dev_mod },
         },
     });
 

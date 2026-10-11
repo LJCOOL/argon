@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const platform = @import("toml");
+const device = @import("device");
 
 /// Re-exports parsed core option entries.
 pub const CoreOption = platform.CoreOption;
@@ -90,7 +91,10 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
     const n = try toml_file.readPositionalAll(io, &buf, 0);
     const content = buf[0..n];
 
-    const parsed = try platform.parse(allocator, content);
+    const parsed = try platform.parseForResolution(allocator, content, .{
+        .width = device.config.screen_width,
+        .height = device.config.screen_height,
+    });
     defer platform.freeParseResult(allocator, parsed);
 
     const tag = try allocator.dupe(u8, tag_raw);
