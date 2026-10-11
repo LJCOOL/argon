@@ -92,14 +92,7 @@ pub fn prefilterCrtFrame(destination: []u32, frame: SoftwareFrame) ?SoftwareFram
     const required = std.math.mul(usize, frame.width, frame.height) catch return null;
     if (required > destination.len) return null;
     for (0..frame.height) |y| {
-        var center = pixel(frame, 0, @intCast(y));
-        var left = center;
-        for (0..frame.width) |x| {
-            const right = pixel(frame, @intCast(@min(x + 1, frame.width - 1)), @intCast(y));
-            destination[y * frame.width + x] = crtColor(left, center, right);
-            left = center;
-            center = right;
-        }
+        filterCrtRow(destination[y * frame.width ..][0..frame.width], frame, @intCast(y));
     }
     return .{
         .bytes = @ptrCast(destination.ptr),
@@ -109,6 +102,38 @@ pub fn prefilterCrtFrame(destination: []u32, frame: SoftwareFrame) ?SoftwareFram
         .bytes_per_pixel = @sizeOf(u32),
         .format = .xrgb8888,
     };
+}
+
+fn squaredChannels(color: u32) [3]u32 {
+    var channels: [3]u32 = undefined;
+    inline for (.{ 0, 8, 16 }, 0..) |shift, i| {
+        const value = (color >> shift) & 255;
+        channels[i] = value * value;
+    }
+    return channels;
+}
+
+fn filterCrtRow(destination: []u32, frame: SoftwareFrame, y: u32) void {
+    var center = squaredChannels(pixel(frame, 0, y));
+    var left = center;
+    for (0..frame.width) |x| {
+        const right = if (x + 1 < frame.width) squaredChannels(pixel(frame, @intCast(x + 1), y)) else center;
+        var color: u32 = 0xff000000;
+        inline for (.{ 0, 8, 16 }, 0..) |shift, i| {
+            const energy = (left[i] + 6 * center[i] + right[i] + 4) / 8;
+            color |= @as(u32, gamma_encode[energy]) << shift;
+        }
+        destination[x] = color;
+        left = center;
+        center = right;
+    }
+}
+
+/// Filters one native row; rejects invalid frames, row indices, or capacity. Assume source and destination do not overlap.
+pub fn prefilterCrtRow(destination: []u32, frame: SoftwareFrame, y: u32) bool {
+    if (!@import("video_frame.zig").validateSoftwareFrameSpan(frame, null) or y >= frame.height or destination.len < frame.width) return false;
+    filterCrtRow(destination, frame, y);
+    return true;
 }
 
 fn mix(a: u32, b: u32, weight: u32) u32 {

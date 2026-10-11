@@ -145,6 +145,27 @@ const LcdMaskKey = struct {
     rotation: mi_gfx_backend.Rotation,
 };
 
+const ScanlineMaskCache = struct {
+    rows: [MAX_STAGING_HEIGHT]u8 = undefined,
+    row_count: usize = 0,
+
+    /// Updates mask bytes when coverage changes; assume bounded nonempty coverage and sufficient destination storage.
+    pub fn prepare(self: *@This(), destination: []u8, coverage: []const u8) bool {
+        if (self.row_count == coverage.len and std.mem.eql(u8, self.rows[0..self.row_count], coverage)) return false;
+        const used_bytes = coverage.len * SCANLINE_MASK_STRIDE_BYTES;
+        @memset(destination[0..used_bytes], 0);
+        for (coverage, 0..) |value, row| {
+            const offset = row * SCANLINE_MASK_STRIDE_BYTES;
+            std.mem.writeInt(u32, destination[offset..][0..4], display_effect.scanlineMaskPixelCoverage(value), .little);
+        }
+        @memcpy(self.rows[0..coverage.len], coverage);
+        self.row_count = coverage.len;
+        return true;
+    }
+};
+
+var scanline_mask_cache: ScanlineMaskCache = .{};
+
 var staging: ?mi_gfx_backend.MmaBuffer = null;
 var scanline_mask: ?mi_gfx_backend.MmaBuffer = null;
 var lcd_mask: ?mi_gfx_backend.MmaBuffer = null;
@@ -477,17 +498,7 @@ pub fn prepareScanlineMask(coverage: []const u8) bool {
     const buffer = scanline_mask orelse return false;
     if (coverage.len == 0 or coverage.len > MAX_STAGING_HEIGHT) return false;
 
-    const used_bytes = @as(usize, coverage.len) * SCANLINE_MASK_STRIDE_BYTES;
-    @memset(buffer.vadd[0..used_bytes], 0);
-    for (coverage, 0..) |row_coverage, row| {
-        const offset = row * @as(usize, SCANLINE_MASK_STRIDE_BYTES);
-        std.mem.writeInt(
-            u32,
-            buffer.vadd[offset..][0..4],
-            display_effect.scanlineMaskPixelCoverage(row_coverage),
-            .little,
-        );
-    }
+    _ = scanline_mask_cache.prepare(buffer.vadd[0..SCANLINE_MASK_MAX_BYTES], coverage);
     return true;
 }
 
@@ -921,6 +932,7 @@ pub fn deinitMma() void {
     lcd_mask_dirty = false;
     if (scanline_mask) |*buffer| mi_gfx_backend.freeMma(buffer);
     scanline_mask = null;
+    scanline_mask_cache = .{};
     if (staging) |*buffer| mi_gfx_backend.freeMma(buffer);
     staging = null;
 }
@@ -1192,6 +1204,8 @@ const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const ScanlineMaskCache = ModuleTestOwner.ScanlineMaskCache;
     /// Provides the original declaration for regression tests.
     pub const LCD_MASK_STRIDE_BYTES = ModuleTestOwner.LCD_MASK_STRIDE_BYTES;
     /// Provides the original declaration for regression tests.

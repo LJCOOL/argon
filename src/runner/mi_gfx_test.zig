@@ -347,3 +347,18 @@ test {
 test {
     _ = @import("source_lease.zig");
 }
+
+test "scanline mask cache refreshes changed coverage and row counts" {
+    var cache: mi_gfx.TestAccess.ScanlineMaskCache = .{};
+    var bytes = [_]u8{0xaa} ** 48;
+    try std.testing.expect(cache.prepare(&bytes, &.{ 0, 128 }));
+    try std.testing.expectEqual(@as(u32, 0x20000000), std.mem.readInt(u32, bytes[16..20], .little));
+    try std.testing.expectEqual(@as(u8, 0), bytes[31]);
+    try std.testing.expectEqual(@as(u8, 0xaa), bytes[32]);
+    try std.testing.expect(!cache.prepare(&bytes, &.{ 0, 128 }));
+    try std.testing.expect(cache.prepare(&bytes, &.{ 128, 0 }));
+    try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[16..20], .little));
+    try std.testing.expect(cache.prepare(&bytes, &.{128}));
+    cache = .{};
+    try std.testing.expect(cache.prepare(&bytes, &.{128}));
+}

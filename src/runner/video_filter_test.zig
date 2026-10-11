@@ -61,3 +61,26 @@ test "CRT source prefilter matches direct sampling across formats and filters" {
         try std.testing.expect(filter.prefilterCrtFrame(storage[0..5], frame) == null);
     }
 }
+
+test "CRT row filtering preserves edges and rejects invalid row storage" {
+    const pixels = [_]u32{ 0x00ff0000, 0x000000ff, 0xdeadbeef, 0x00202020, 0x00202020, 0xdeadbeef };
+    const frame = @import("video_frame.zig").SoftwareFrame{ .bytes = @ptrCast(&pixels), .width = 2, .height = 2, .pitch = 12, .bytes_per_pixel = 4, .format = .xrgb8888 };
+    var row = [_]u32{0x12345678} ** 3;
+    try std.testing.expect(filter.prefilterCrtRow(&row, frame, 0));
+    try std.testing.expectEqualSlices(u32, &.{ 0xffef005a, 0xff5a00ef, 0x12345678 }, &row);
+    try std.testing.expect(filter.prefilterCrtRow(&row, frame, 1));
+    try std.testing.expectEqualSlices(u32, &.{ 0xff202020, 0xff202020, 0x12345678 }, &row);
+    try std.testing.expect(!filter.prefilterCrtRow(row[0..1], frame, 0));
+    try std.testing.expect(!filter.prefilterCrtRow(&row, frame, 2));
+}
+
+test "sliding CRT energy matches independent pixel blending across row widths" {
+    var pixels: [17]u32 = undefined;
+    for (&pixels, 0..) |*color, i| color.* = @intCast((i * 7654321 + 12345) & 0xffffff);
+    for (1..18) |width| {
+        const frame = @import("video_frame.zig").SoftwareFrame{ .bytes = @ptrCast(&pixels), .width = @intCast(width), .height = 1, .pitch = 68, .bytes_per_pixel = 4, .format = .xrgb8888 };
+        var row: [17]u32 = undefined;
+        try std.testing.expect(filter.prefilterCrtRow(&row, frame, 0));
+        for (0..width) |x| try std.testing.expectEqual(filter.crtPixel(frame, @intCast(x), 0), row[x]);
+    }
+}
