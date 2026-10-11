@@ -48,6 +48,12 @@ fn stylusMode() bool {
     return touch_controls_enabled and button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) != 0;
 }
 
+/// Returns the current stylus position only while DS pointer movement is active.
+pub fn pointerPosition() ?struct { x: u8, y: u8 } {
+    if (!stylusMode()) return null;
+    return .{ .x = stylus_x, .y = stylus_y };
+}
+
 const PointerQuery = enum { x, y, pressed };
 
 fn pointerCoordinate(value: u8, max: u8) i16 {
@@ -66,10 +72,10 @@ fn pointerStateCallback(query: PointerQuery) i16 {
 
 fn advanceStylus() void {
     if (!stylusMode()) return;
-    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT) != 0) stylus_x -|= 4;
-    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT) != 0) stylus_x +|= 4;
-    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP) != 0) stylus_y -|= 4;
-    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN) != 0) stylus_y +|= 4;
+    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT) != 0) stylus_x -|= 2;
+    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT) != 0) stylus_x +|= 2;
+    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP) != 0) stylus_y -|= 2;
+    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN) != 0) stylus_y = @min(stylus_y +| 2, 191);
 }
 
 fn keycodeToJoypadId(code: u16) ?u5 {
@@ -131,6 +137,7 @@ pub fn init(touch_controls: bool) !void {
     menu_ff_used = false;
     menu_screenshot_used = false;
     menu_save_state_used = false;
+    menu_screen_swap_used = false;
     pending_save_state_open = false;
     r_chord_live = false;
     r_held = false;
@@ -143,6 +150,7 @@ pub fn init(touch_controls: bool) !void {
     menu_down_mono_ns = 0;
     menu_up_pending = false;
     pending_disc_swap = false;
+    pending_screen_swap = false;
     pending_settings_open = false;
     any_event_seen = false;
 }
@@ -216,6 +224,27 @@ var r_held: bool = false;
 var menu_up_pending: bool = false;
 
 var pending_disc_swap: bool = false;
+var pending_screen_swap: bool = false;
+
+/// Records whether Menu+R2 consumed the current Menu cycle.
+pub var menu_screen_swap_used: bool = false;
+
+/// Returns and clears the pending DS screen swap.
+pub fn consumePendingScreenSwap() bool {
+    const pending = pending_screen_swap;
+    pending_screen_swap = false;
+    return pending;
+}
+
+/// Consumes Menu+R2 events for DS games and queues at most one swap per Menu cycle.
+pub fn handleScreenSwapEvent(menu_is_held: bool, code: u16, value: i32) bool {
+    if (!touch_controls_enabled or !menu_is_held or code != device.config.KEY_R2) return false;
+    if (value == EV_KEY_DOWN and !menu_screen_swap_used) {
+        pending_screen_swap = true;
+        menu_screen_swap_used = true;
+    }
+    return true;
+}
 
 var pending_settings_open: bool = false;
 
@@ -293,6 +322,7 @@ pub fn setSaveStateMenuActive(active: bool) void {
     if (active) {
         pending_save_state_open = false;
         pending_disc_swap = false;
+        pending_screen_swap = false;
         pending_settings_open = false;
         pending_ff_toggle = false;
         pending_ff_hold = false;
@@ -305,6 +335,7 @@ pub fn setSaveStateMenuActive(active: bool) void {
     } else {
         pending_save_state_open = false;
         pending_disc_swap = false;
+        pending_screen_swap = false;
         pending_settings_open = false;
         pending_ff_toggle = false;
         pending_ff_hold = false;
@@ -490,6 +521,7 @@ pub fn inputPollCallback() callconv(.c) void {
                 menu_ff_used = false;
                 menu_screenshot_used = false;
                 menu_save_state_used = false;
+                menu_screen_swap_used = false;
             }
             continue;
         }
@@ -514,6 +546,7 @@ pub fn inputPollCallback() callconv(.c) void {
                     menu_ff_used = false;
                     menu_screenshot_used = false;
                     menu_save_state_used = false;
+                    menu_screen_swap_used = false;
                 }
                 continue;
             }
@@ -571,6 +604,12 @@ pub fn inputPollCallback() callconv(.c) void {
         )) continue;
 
         if (handleSaveStateOpenEvent(menu_held, ev.code, ev.value, &menu_save_state_used)) continue;
+
+        if (handleScreenSwapEvent(menu_held, ev.code, ev.value)) {
+            button_state &= ~joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2);
+            if (ev.value == EV_KEY_DOWN) suppressed_keys[device.config.KEY_R2] = true;
+            continue;
+        }
 
         if (ev.value == EV_KEY_DOWN and ev.code == device.config.KEY_SELECT and menu_held) {
             pending_disc_swap = true;

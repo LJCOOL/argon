@@ -443,3 +443,32 @@ test "requested capture timing records one positive copy interval" {
     try std.testing.expectEqual(@as(u64, 1), rawCaptureStats().count);
     try std.testing.expectEqual(@as(u64, 15), rawCaptureStats().total_ns);
 }
+
+test "swapped native software fallback preserves pixels hidden by the original inset" {
+    resetState();
+    defer resetState();
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const top = try std.testing.allocator.alloc(u32, 256 * 192);
+    defer std.testing.allocator.free(top);
+    const bottom = try std.testing.allocator.alloc(u32, 256 * 192);
+    defer std.testing.allocator.free(bottom);
+    @memset(top, 0xff112233);
+    @memset(bottom, 0xff445566);
+    top[150 * 256 + 200] = 0xffabcdef;
+    const native: libretro.DsNativeFrame = .{ .version = 1, .top = top.ptr, .bottom = bottom.ptr };
+    subject.toggleDsScreens();
+    requestRawSnapshot();
+    try std.testing.expect(subject.presentNativeDs(&native));
+    try std.testing.expect(rawSnapshotReady());
+    try std.testing.expectEqual(@as(u32, 0xff445566), std.mem.readInt(u32, osd_state.raw_core_buf[0..4], .little));
+    const offset = (342 * 512 + 456) * 4;
+    try std.testing.expectEqual(@as(u32, 0xffabcdef), std.mem.readInt(u32, osd_state.raw_core_buf[offset..][0..4], .little));
+    try std.testing.expectEqual(@as(u32, 0xffabcdef), top[150 * 256 + 200]);
+    try std.testing.expectEqual(@as(u32, 0xff445566), bottom[0]);
+    subject.toggleDsScreens();
+    try std.testing.expect(!subject.presentNativeDs(&native));
+    subject.toggleDsScreens();
+    resetState();
+    try std.testing.expect(!subject.presentNativeDs(&native));
+}

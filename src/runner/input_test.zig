@@ -264,6 +264,17 @@ test "stylus movement clamps at screen edges" {
     advanceStylus();
     try std.testing.expectEqual(@as(u8, 255), subject.TestAccess.stylus_x.*);
     try std.testing.expectEqual(@as(u8, 0), subject.TestAccess.stylus_y.*);
+    subject.TestAccess.stylus_y.* = 191;
+    (&subject.button_state).* = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
+        joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN);
+    advanceStylus();
+    try std.testing.expectEqual(@as(u8, 191), subject.TestAccess.stylus_y.*);
+    try std.testing.expectEqual(@as(u8, 191), subject.pointerPosition().?.y);
+    (&subject.button_state).* = 0;
+    try std.testing.expect(subject.pointerPosition() == null);
+    (&subject.button_state).* = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2);
+    subject.TestAccess.touch_controls_enabled.* = false;
+    try std.testing.expect(subject.pointerPosition() == null);
 }
 
 test "menuExitHolds: short press under 500ms exits" {
@@ -640,4 +651,79 @@ test "inputPollCallback consumes initial and repeat Menu+VOL events" {
     try std.testing.expectEqual(@as(u8, 5), vol_brt.br_level);
     try std.testing.expectEqual(@as(u8, 3), vol_brt.vol_speaker);
     try std.testing.expect(!(&subject.menu_vol_used).*);
+}
+
+test "Menu R2 queues one DS screen swap and consumes its Menu cycle" {
+    const old_enabled = subject.TestAccess.touch_controls_enabled.*;
+    const old_used = subject.menu_screen_swap_used;
+    defer {
+        subject.TestAccess.touch_controls_enabled.* = old_enabled;
+        subject.menu_screen_swap_used = old_used;
+        _ = subject.consumePendingScreenSwap();
+    }
+    subject.TestAccess.touch_controls_enabled.* = true;
+    subject.menu_screen_swap_used = false;
+    try std.testing.expect(!subject.handleScreenSwapEvent(false, device.config.KEY_R2, EV_KEY_DOWN));
+    try std.testing.expect(!subject.consumePendingScreenSwap());
+    try std.testing.expect(subject.handleScreenSwapEvent(true, device.config.KEY_R2, EV_KEY_DOWN));
+    try std.testing.expect(subject.menu_screen_swap_used);
+    try std.testing.expect(subject.consumePendingScreenSwap());
+    try std.testing.expect(!subject.consumePendingScreenSwap());
+    try std.testing.expect(subject.handleScreenSwapEvent(true, device.config.KEY_R2, 2));
+    try std.testing.expect(subject.handleScreenSwapEvent(true, device.config.KEY_R2, EV_KEY_DOWN));
+    try std.testing.expect(!subject.consumePendingScreenSwap());
+    subject.menu_screen_swap_used = false;
+    subject.TestAccess.touch_controls_enabled.* = false;
+    try std.testing.expect(!subject.handleScreenSwapEvent(true, device.config.KEY_R2, EV_KEY_DOWN));
+}
+
+test "screen swap chord suppresses R2 until release" {
+    var fds: [2]i32 = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(@ptrCast(&fds)));
+    defer {
+        _ = std.c.close(fds[0]);
+        _ = std.c.close(fds[1]);
+    }
+    try std.testing.expectEqual(@as(c_int, 0), std.c.fcntl(fds[0], std.c.F.SETFL, @as(c_int, @bitCast(std.c.O{ .NONBLOCK = true }))));
+    const old_fd = subject.event_fd;
+    const old_buttons = subject.button_state;
+    const old_enabled = subject.TestAccess.touch_controls_enabled.*;
+    const old_menu = subject.menu_held;
+    const old_used = subject.menu_screen_swap_used;
+    defer {
+        subject.event_fd = old_fd;
+        subject.button_state = old_buttons;
+        subject.TestAccess.touch_controls_enabled.* = old_enabled;
+        subject.menu_held = old_menu;
+        subject.menu_screen_swap_used = old_used;
+        _ = subject.consumePendingScreenSwap();
+        _ = subject.consumeMenuReleased();
+    }
+    subject.event_fd = fds[0];
+    subject.button_state = 0;
+    subject.TestAccess.touch_controls_enabled.* = true;
+    subject.menu_screen_swap_used = false;
+    subject.menu_held = true;
+    const chord = [_]InputEvent{
+        .{ .time_sec = 1, .time_usec = 0, .type = EV_KEY, .code = device.config.KEY_R2, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 1, .type = EV_KEY, .code = device.config.KEY_MENU, .value = EV_KEY_UP },
+        .{ .time_sec = 1, .time_usec = 2, .type = EV_KEY, .code = device.config.KEY_R2, .value = 2 },
+    };
+    const bytes = std.mem.sliceAsBytes(&chord);
+    try std.testing.expectEqual(@as(isize, @intCast(bytes.len)), std.c.write(fds[1], bytes.ptr, bytes.len));
+    inputPollCallback();
+    try std.testing.expect(subject.consumePendingScreenSwap());
+    try std.testing.expect(subject.menu_screen_swap_used);
+    try std.testing.expectEqual(@as(u32, 0), subject.button_state);
+    const release = InputEvent{ .time_sec = 1, .time_usec = 3, .type = EV_KEY, .code = device.config.KEY_R2, .value = EV_KEY_UP };
+    try std.testing.expectEqual(@as(isize, @sizeOf(InputEvent)), std.c.write(fds[1], @ptrCast(&release), @sizeOf(InputEvent)));
+    inputPollCallback();
+    try std.testing.expectEqual(@as(u32, 0), subject.button_state);
+    var press = release;
+    press.value = EV_KEY_DOWN;
+    try std.testing.expectEqual(@as(isize, @sizeOf(InputEvent)), std.c.write(fds[1], @ptrCast(&press), @sizeOf(InputEvent)));
+    inputPollCallback();
+    try std.testing.expectEqual(joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2), subject.button_state);
+    try std.testing.expectEqual(@as(isize, @sizeOf(InputEvent)), std.c.write(fds[1], @ptrCast(&release), @sizeOf(InputEvent)));
+    inputPollCallback();
 }

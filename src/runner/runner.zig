@@ -754,6 +754,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         var benchmark_elapsed_ns: ?u64 = null;
 
         input.inputPollCallback();
+        if (input.consumePendingScreenSwap()) video.toggleDsScreens();
 
         if (active_save_state_menu == null and input.consumePendingSaveStateOpen()) {
             input.setSaveStateMenuActive(true);
@@ -1144,7 +1145,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         if (input.consumeMenuReleased()) {
             const hold_us = (@as(i64, input.menu_up_ts_sec) - @as(i64, input.menu_down_ts_sec)) * 1_000_000 +
                 (@as(i64, input.menu_up_ts_usec) - @as(i64, input.menu_down_ts_usec));
-            const exit_ok = !input.saveStateMenuIsActive() and input.menuExitHolds(hold_us, input.menu_down_seen, input.menu_vol_used, input.menu_disc_used, input.menu_ff_used, input.menu_screenshot_used, input.menu_save_state_used) and
+            const exit_ok = !input.saveStateMenuIsActive() and !input.menu_screen_swap_used and input.menuExitHolds(hold_us, input.menu_down_seen, input.menu_vol_used, input.menu_disc_used, input.menu_ff_used, input.menu_screenshot_used, input.menu_save_state_used) and
                 osd.active_osd != .settings;
             input.menu_down_seen = false;
             input.menu_vol_used = false;
@@ -1152,6 +1153,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             input.menu_ff_used = false;
             input.menu_screenshot_used = false;
             input.menu_save_state_used = false;
+            input.menu_screen_swap_used = false;
             if (exit_ok) {
                 should_exit = true;
                 break;

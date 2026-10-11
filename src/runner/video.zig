@@ -31,6 +31,7 @@ const argonrun_log = @import("log.zig");
 const osd = @import("osd");
 const UiLayout = @import("ui_layout");
 const ff = @import("ff.zig");
+const runner_input = @import("input.zig");
 const mi_gfx = @import("mi_gfx.zig");
 const video_state = @import("video_state.zig");
 const display_effect = @import("display_effect");
@@ -1778,6 +1779,7 @@ pub fn deinit() void {
 /// Resets scale, OSD, and frame state.
 pub fn resetState() void {
     requested_ui_scale = null;
+    ds_screens_swapped = false;
     video_state.resetState();
     scale_state.scale_ready = false;
     scale_state.last_src_w = 0;
@@ -1849,6 +1851,16 @@ pub fn setDisplayEffect(effect: display_effect.DisplayEffect) void {
 const ds_native = @import("ds_native_video.zig");
 var ds_staged_preview: ds_native.StagedPreview = .{};
 var ds_native_announced = false;
+var ds_screens_swapped = false;
+var ds_swapped_layout: [512 * 384]u32 = undefined;
+var ds_software_packed: [ds_native.screen_pixels * 2]u32 = undefined;
+
+/// Toggles the enlarged and inset DS screens for the current game session.
+pub fn toggleDsScreens() void {
+    ds_screens_swapped = !ds_screens_swapped;
+}
+
+var ds_pointer_layout: [512 * 384]u32 = undefined;
 var ds_capture_layout: [512 * 384]u32 = undefined;
 
 fn handleNativeDsPresentFailure(_: *anyopaque) callconv(.c) void {
@@ -1857,8 +1869,22 @@ fn handleNativeDsPresentFailure(_: *anyopaque) callconv(.c) void {
     disableMiGfx();
 }
 
-/// Consumes borrowed native screens only when direct hardware presentation is available.
+/// Presents borrowed DS screens through hardware or composes the swapped layout for software presentation.
 pub fn presentNativeDs(native: *const libretro.DsNativeFrame) bool {
+    if (tryPresentNativeDs(native)) return true;
+    if (!ds_screens_swapped or native.version != 1) return false;
+    const top = native.top orelse return false;
+    const bottom = native.bottom orelse return false;
+    ds_native.pack(&ds_software_packed, top, bottom);
+    if (runner_input.pointerPosition()) |pointer| {
+        ds_native.drawPointer(ds_software_packed[ds_native.screen_pixels..], 256, pointer.x, pointer.y, framebuffer.g_osd_bg, framebuffer.g_osd_accent);
+    }
+    ds_native.composeLayout(&ds_swapped_layout, &ds_software_packed, true);
+    videoRefreshCallback(@ptrCast(&ds_swapped_layout), 512, 384, 512 * 4);
+    return true;
+}
+
+fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     if (native.version != 1 or scale_state.effectiveFilter() != .bilinear) return false;
     const top = native.top orelse return false;
     const bottom = native.bottom orelse return false;
@@ -1900,22 +1926,28 @@ pub fn presentNativeDs(native: *const libretro.DsNativeFrame) bool {
     }
     ds_staged_preview.clear();
     ds_native.pack(pixels, top, bottom);
+    if (runner_input.pointerPosition()) |pointer| {
+        ds_native.drawPointer(pixels[ds_native.screen_pixels..], 256, pointer.x, pointer.y, framebuffer.g_osd_bg, framebuffer.g_osd_accent);
+    }
     const source = mi_gfx.stagingSource(.argb8888, 256, 192, 256 * 4, ds_native.screen_pixels * 4) orelse return false;
     var bottom_source = source;
     bottom_source.padd += ds_native.screen_pixels * 4;
+    const main_source = if (ds_screens_swapped) bottom_source else source;
+    const inset_source = if (ds_screens_swapped) source else bottom_source;
     const main_dst = miGfxDestinationRect(x, y, draw_w, draw_h);
     const small_x = (draw_w + 1) / 2;
     const small_y = (draw_h + 1) / 2;
     const small_dst = miGfxDestinationRect(x + small_x, y + small_y, draw_w - small_x, draw_h - small_y);
     lease.plan = .{ .clear_required = !full_page };
     if (clear) |clear_source| if (!lease.plan.append(.{ .primary = .{ .source = clear_source, .format = .argb8888, .dst_x = 0, .dst_y = 0, .dst_w = device.config.screen_width, .dst_h = device.config.screen_height, .rotation = .none } })) return false;
-    if (!lease.plan.append(.{ .primary = .{ .source = source, .format = .argb8888, .dst_x = main_dst.x, .dst_y = main_dst.y, .dst_w = draw_w, .dst_h = draw_h, .rotation = .rotate_180 } })) return false;
-    if (!lease.plan.append(.{ .primary = .{ .source = bottom_source, .format = .argb8888, .dst_x = small_dst.x, .dst_y = small_dst.y, .dst_w = draw_w - small_x, .dst_h = draw_h - small_y, .rotation = .rotate_180 } })) return false;
+    if (!lease.plan.append(.{ .primary = .{ .source = main_source, .format = .argb8888, .dst_x = main_dst.x, .dst_y = main_dst.y, .dst_w = draw_w, .dst_h = draw_h, .rotation = .rotate_180 } })) return false;
+    if (!lease.plan.append(.{ .primary = .{ .source = inset_source, .format = .argb8888, .dst_x = small_dst.x, .dst_y = small_dst.y, .dst_w = draw_w - small_x, .dst_h = draw_h - small_y, .rotation = .rotate_180 } })) return false;
     if (overlay and !appendMiGfxOverlay(lease, miGfxPageAddress(back))) return false;
     if (tile) |t| if (!appendMiGfxOsd(lease, t)) return false;
     if (!lease.plan.validate()) return false;
     if (video_state.save_state_frame.tracking) {
         ds_staged_preview.publish(pixels);
+        ds_staged_preview.swapped = ds_screens_swapped;
     }
     if (!miGfxLeaseStillActive()) return false;
     framebuffer.blit_thread.submit(back, .{
@@ -1990,10 +2022,19 @@ pub fn videoRefreshCallback(
         blit_frames += 1;
     }
 
-    const frame = if (preflight_pending)
+    var frame = if (preflight_pending)
         (preflight_frame orelse return)
     else
         (validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format) orelse return);
+
+    if (!ds_screens_swapped and frame.width == 512 and frame.height == 384 and frame.format == .xrgb8888) {
+        if (runner_input.pointerPosition()) |pointer| {
+            copyRawCoreFrame(std.mem.sliceAsBytes(&ds_pointer_layout), frame.bytes[0 .. frame.pitch * frame.height], frame.pitch, 512, 384, 4);
+            ds_native.drawPointer(ds_pointer_layout[192 * 512 + 256 ..], 512, pointer.x, pointer.y, framebuffer.g_osd_bg, framebuffer.g_osd_accent);
+            frame.bytes = @ptrCast(&ds_pointer_layout);
+            frame.pitch = 512 * 4;
+        }
+    }
 
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
 
