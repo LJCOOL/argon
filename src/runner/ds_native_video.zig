@@ -1,5 +1,34 @@
 //! Native DS screen packing and the legacy layout used for captures.
 const std = @import("std");
+
+test "PiP blends the inset equally over the enlarged screen" {
+    const pixels = try std.testing.allocator.alloc(u32, 256 * 192 * 2);
+    defer std.testing.allocator.free(pixels);
+    const out = try std.testing.allocator.alloc(u32, 512 * 384);
+    defer std.testing.allocator.free(out);
+    @memset(pixels[0 .. 256 * 192], 0xff000000);
+    @memset(pixels[256 * 192 ..], 0xffffffff);
+    composeLayout(out, pixels, false);
+    try std.testing.expectEqual(@as(u32, 0xff808080), out[192 * 512 + 256]);
+    try std.testing.expectEqual(@as(u32, 0xff000000), out[0]);
+}
+
+test "single screen hides the inset and follows screen swapping in captures" {
+    const pixels = try std.testing.allocator.alloc(u32, screen_pixels * 2);
+    defer std.testing.allocator.free(pixels);
+    const out = try std.testing.allocator.alloc(u32, 512 * 384);
+    defer std.testing.allocator.free(out);
+    @memset(pixels[0..screen_pixels], 0xff112233);
+    @memset(pixels[screen_pixels..], 0xff445566);
+    var preview: StagedPreview = .{ .single_screen = true };
+    preview.publish(pixels);
+    try std.testing.expect(preview.composeInto(out));
+    try std.testing.expectEqual(@as(u32, 0xff112233), out[out.len - 1]);
+    preview.swapped = true;
+    try std.testing.expect(preview.composeInto(out));
+    try std.testing.expectEqual(@as(u32, 0xff445566), out[0]);
+    try std.testing.expectEqual(@as(u32, 0xff445566), out[out.len - 1]);
+}
 /// Counts pixels in one native DS screen.
 pub const screen_pixels = 256 * 192;
 /// Copies both borrowed screens into contiguous runner storage.
@@ -14,6 +43,11 @@ pub fn compose(out: []u32, pixels: []const u32) void {
 
 /// Composes packed screens, optionally enlarging the bottom screen and insetting the top screen.
 pub fn composeLayout(out: []u32, pixels: []const u32, swapped: bool) void {
+    composeSelectedLayout(out, pixels, swapped, false);
+}
+
+/// Enlarges the selected screen and optionally blends the other screen as a half-opacity inset.
+pub fn composeSelectedLayout(out: []u32, pixels: []const u32, swapped: bool, single_screen: bool) void {
     const main_offset: usize = if (swapped) screen_pixels else 0;
     const inset_offset: usize = if (swapped) 0 else screen_pixels;
     for (0..192) |y| for (0..256) |x| {
@@ -24,8 +58,17 @@ pub fn composeLayout(out: []u32, pixels: []const u32, swapped: bool) void {
         out[offset + 512] = pixel;
         out[offset + 513] = pixel;
     };
+    if (single_screen) return;
     for (0..192) |y| for (0..256) |x| {
-        out[(192 + y) * 512 + 256 + x] = pixels[inset_offset + y * 256 + x] | 0xff000000;
+        const offset = (192 + y) * 512 + 256 + x;
+        const foreground = pixels[inset_offset + y * 256 + x];
+        const background = out[offset];
+        var blended: u32 = 0xff000000;
+        inline for (.{ 0, 8, 16 }) |shift| {
+            const channel = (((foreground >> shift) & 0xff) * 128 + ((background >> shift) & 0xff) * 127 + 127) / 255;
+            blended |= channel << shift;
+        }
+        out[offset] = blended;
     };
 }
 /// Draws a theme crosshair clipped to a 256×192 screen; assume the supplied stride and storage fit.
@@ -63,8 +106,8 @@ test "native packing and legacy captures preserve layout" {
     compose(out, p);
     try std.testing.expectEqual(@as(u32, 0xff112233), out[0]);
     try std.testing.expectEqual(@as(u32, 0xff112233), out[383 * 512]);
-    try std.testing.expectEqual(@as(u32, 0xff445566), out[192 * 512 + 256]);
-    try std.testing.expectEqual(@as(u32, 0xff445566), out[out.len - 1]);
+    try std.testing.expectEqual(@as(u32, 0xff2b3c4d), out[192 * 512 + 256]);
+    try std.testing.expectEqual(@as(u32, 0xff2b3c4d), out[out.len - 1]);
 }
 
 /// References runner-owned staging until it is overwritten or freed.
@@ -72,6 +115,7 @@ test "native packing and legacy captures preserve layout" {
 pub const StagedPreview = struct {
     pixels: ?[]const u32 = null,
     swapped: bool = false,
+    single_screen: bool = false,
     /// Retains the packed screens until staging is reused.
     pub fn publish(self: *StagedPreview, pixels: []const u32) void {
         std.debug.assert(pixels.len == screen_pixels * 2);
@@ -84,7 +128,7 @@ pub const StagedPreview = struct {
     /// Composes retained screens, returning false when none exist.
     pub fn composeInto(self: *const StagedPreview, out: []u32) bool {
         const pixels = self.pixels orelse return false;
-        composeLayout(out, pixels, self.swapped);
+        composeSelectedLayout(out, pixels, self.swapped, self.single_screen);
         return true;
     }
 };
@@ -143,9 +187,9 @@ test "swapped layout enlarges the bottom screen and moves its pointer" {
     drawPointer(pixels[screen_pixels..], 256, 32, 24, 0xff000000, 0xffabcdef);
     composeLayout(out, pixels, true);
     try std.testing.expectEqual(@as(u32, 0xff445566), out[0]);
-    try std.testing.expectEqual(@as(u32, 0xff112233), out[192 * 512 + 256]);
+    try std.testing.expectEqual(@as(u32, 0xff2a3b4c), out[192 * 512 + 256]);
     try std.testing.expectEqual(@as(u32, 0xffabcdef), out[48 * 512 + 64]);
     composeLayout(out, pixels, false);
     try std.testing.expectEqual(@as(u32, 0xff112233), out[0]);
-    try std.testing.expectEqual(@as(u32, 0xffabcdef), out[216 * 512 + 288]);
+    try std.testing.expectEqual(@as(u32, 0xff5e7891), out[216 * 512 + 288]);
 }

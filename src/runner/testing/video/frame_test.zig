@@ -463,12 +463,12 @@ test "swapped native software fallback preserves pixels hidden by the original i
     try std.testing.expect(rawSnapshotReady());
     try std.testing.expectEqual(@as(u32, 0xff445566), std.mem.readInt(u32, osd_state.raw_core_buf[0..4], .little));
     const offset = (342 * 512 + 456) * 4;
-    try std.testing.expectEqual(@as(u32, 0xffabcdef), std.mem.readInt(u32, osd_state.raw_core_buf[offset..][0..4], .little));
+    try std.testing.expectEqual(@as(u32, 0xff7891ab), std.mem.readInt(u32, osd_state.raw_core_buf[offset..][0..4], .little));
     try std.testing.expectEqual(@as(u32, 0xffabcdef), top[150 * 256 + 200]);
     try std.testing.expectEqual(@as(u32, 0xff445566), bottom[0]);
     subject.toggleDsScreens();
-    try std.testing.expect(!subject.presentNativeDs(&native));
+    try std.testing.expect(subject.presentNativeDs(&native));
     subject.toggleDsScreens();
     resetState();
-    try std.testing.expect(!subject.presentNativeDs(&native));
+    try std.testing.expect(subject.presentNativeDs(&native));
 }

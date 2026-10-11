@@ -378,6 +378,7 @@ pub fn cancelRawSnapshot() void {
 
 /// Discards a retained settings preview frame.
 pub fn clearRawSnapshot() void {
+    ds_settings_packed_ready = false;
     osd_state.raw_snapshot_state = .empty;
     osd_state.raw_core_w = 0;
     osd_state.raw_core_h = 0;
@@ -1780,6 +1781,9 @@ pub fn deinit() void {
 pub fn resetState() void {
     requested_ui_scale = null;
     ds_screens_swapped = false;
+    ds_layout = .pip;
+    ds_settings_packed_ready = false;
+    ds_composing_software = false;
     video_state.resetState();
     scale_state.scale_ready = false;
     scale_state.last_src_w = 0;
@@ -1852,12 +1856,26 @@ const ds_native = @import("ds_native_video.zig");
 var ds_staged_preview: ds_native.StagedPreview = .{};
 var ds_native_announced = false;
 var ds_screens_swapped = false;
+var ds_layout: osd.DsLayout = .pip;
+var ds_composing_software = false;
 var ds_swapped_layout: [512 * 384]u32 = undefined;
 var ds_software_packed: [ds_native.screen_pixels * 2]u32 = undefined;
+var ds_settings_packed: [ds_native.screen_pixels * 2]u32 = undefined;
+var ds_settings_packed_ready = false;
 
 /// Toggles the enlarged and inset DS screens for the current game session.
 pub fn toggleDsScreens() void {
     ds_screens_swapped = !ds_screens_swapped;
+}
+
+/// Selects the DS composition for subsequent frames and recomposes the retained settings preview.
+pub fn setDsLayout(layout: osd.DsLayout) void {
+    ds_layout = layout;
+    ds_staged_preview.clear();
+    if (ds_settings_packed_ready and osd_state.raw_snapshot_state == .ready) {
+        ds_native.composeSelectedLayout(&ds_swapped_layout, &ds_settings_packed, ds_screens_swapped, layout == .single_screen);
+        @memcpy(osd_state.raw_core_buf[0..@sizeOf(@TypeOf(ds_swapped_layout))], std.mem.asBytes(&ds_swapped_layout));
+    }
 }
 
 var ds_pointer_layout: [512 * 384]u32 = undefined;
@@ -1869,17 +1887,23 @@ fn handleNativeDsPresentFailure(_: *anyopaque) callconv(.c) void {
     disableMiGfx();
 }
 
-/// Presents borrowed DS screens through hardware or composes the swapped layout for software presentation.
+/// Presents borrowed DS screens through hardware or composes the selected layout for software presentation.
 pub fn presentNativeDs(native: *const libretro.DsNativeFrame) bool {
     if (tryPresentNativeDs(native)) return true;
-    if (!ds_screens_swapped or native.version != 1) return false;
+    if (native.version != 1) return false;
     const top = native.top orelse return false;
     const bottom = native.bottom orelse return false;
     ds_native.pack(&ds_software_packed, top, bottom);
     if (runner_input.pointerPosition()) |pointer| {
         ds_native.drawPointer(ds_software_packed[ds_native.screen_pixels..], 256, pointer.x, pointer.y, framebuffer.g_osd_bg, framebuffer.g_osd_accent);
     }
-    ds_native.composeLayout(&ds_swapped_layout, &ds_software_packed, true);
+    if (osd_state.raw_snapshot_state == .requested) {
+        @memcpy(&ds_settings_packed, &ds_software_packed);
+        ds_settings_packed_ready = true;
+    }
+    ds_native.composeSelectedLayout(&ds_swapped_layout, &ds_software_packed, ds_screens_swapped, ds_layout == .single_screen);
+    ds_composing_software = true;
+    defer ds_composing_software = false;
     videoRefreshCallback(@ptrCast(&ds_swapped_layout), 512, 384, 512 * 4);
     return true;
 }
@@ -1934,6 +1958,12 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     bottom_source.padd += ds_native.screen_pixels * 4;
     const main_source = if (ds_screens_swapped) bottom_source else source;
     const inset_source = if (ds_screens_swapped) source else bottom_source;
+    const main_offset: usize = if (ds_screens_swapped) ds_native.screen_pixels else 0;
+    const inset_offset: usize = if (ds_screens_swapped) 0 else ds_native.screen_pixels;
+    for (pixels[main_offset..][0..ds_native.screen_pixels]) |*pixel| pixel.* |= 0xff000000;
+    if (ds_layout == .pip) {
+        for (pixels[inset_offset..][0..ds_native.screen_pixels]) |*pixel| pixel.* = (pixel.* & 0x00ffffff) | 0x80000000;
+    }
     const main_dst = miGfxDestinationRect(x, y, draw_w, draw_h);
     const small_x = (draw_w + 1) / 2;
     const small_y = (draw_h + 1) / 2;
@@ -1941,13 +1971,16 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     lease.plan = .{ .clear_required = !full_page };
     if (clear) |clear_source| if (!lease.plan.append(.{ .primary = .{ .source = clear_source, .format = .argb8888, .dst_x = 0, .dst_y = 0, .dst_w = device.config.screen_width, .dst_h = device.config.screen_height, .rotation = .none } })) return false;
     if (!lease.plan.append(.{ .primary = .{ .source = main_source, .format = .argb8888, .dst_x = main_dst.x, .dst_y = main_dst.y, .dst_w = draw_w, .dst_h = draw_h, .rotation = .rotate_180 } })) return false;
-    if (!lease.plan.append(.{ .primary = .{ .source = inset_source, .format = .argb8888, .dst_x = small_dst.x, .dst_y = small_dst.y, .dst_w = draw_w - small_x, .dst_h = draw_h - small_y, .rotation = .rotate_180 } })) return false;
+    if (ds_layout == .pip) {
+        if (!lease.plan.append(.{ .blend = .{ .source = inset_source, .dst_x = small_dst.x, .dst_y = small_dst.y, .dst_w = draw_w - small_x, .dst_h = draw_h - small_y, .rotation = .rotate_180 } })) return false;
+    }
     if (overlay and !appendMiGfxOverlay(lease, miGfxPageAddress(back))) return false;
     if (tile) |t| if (!appendMiGfxOsd(lease, t)) return false;
     if (!lease.plan.validate()) return false;
     if (video_state.save_state_frame.tracking) {
         ds_staged_preview.publish(pixels);
         ds_staged_preview.swapped = ds_screens_swapped;
+        ds_staged_preview.single_screen = ds_layout == .single_screen;
     }
     if (!miGfxLeaseStillActive()) return false;
     framebuffer.blit_thread.submit(back, .{
@@ -2027,7 +2060,7 @@ pub fn videoRefreshCallback(
     else
         (validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format) orelse return);
 
-    if (!ds_screens_swapped and frame.width == 512 and frame.height == 384 and frame.format == .xrgb8888) {
+    if (!ds_composing_software and !ds_screens_swapped and frame.width == 512 and frame.height == 384 and frame.format == .xrgb8888) {
         if (runner_input.pointerPosition()) |pointer| {
             copyRawCoreFrame(std.mem.sliceAsBytes(&ds_pointer_layout), frame.bytes[0 .. frame.pitch * frame.height], frame.pitch, 512, 384, 4);
             ds_native.drawPointer(ds_pointer_layout[192 * 512 + 256 ..], 512, pointer.x, pointer.y, framebuffer.g_osd_bg, framebuffer.g_osd_accent);

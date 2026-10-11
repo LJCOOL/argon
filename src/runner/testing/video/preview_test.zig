@@ -26,6 +26,29 @@ const renderCorePreviewWithSettings = subject.renderCorePreviewWithSettings;
 
 const tryBuildSettingsMiGfxFramePlan = subject.TestAccess.tryBuildSettingsMiGfxFramePlan;
 
+test "DS settings preview recomposes retained screens when the layout changes" {
+    resetState();
+    defer resetState();
+    const old_format = libretro.env_state.pixel_format;
+    defer libretro.env_state.pixel_format = old_format;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    const top = try std.testing.allocator.alloc(u32, 256 * 192);
+    defer std.testing.allocator.free(top);
+    const bottom = try std.testing.allocator.alloc(u32, 256 * 192);
+    defer std.testing.allocator.free(bottom);
+    @memset(top, 0xff000000);
+    @memset(bottom, 0xffffffff);
+    subject.requestRawSnapshot();
+    const native: libretro.DsNativeFrame = .{ .version = 1, .top = top.ptr, .bottom = bottom.ptr };
+    try std.testing.expect(subject.presentNativeDs(&native));
+    const offset = (192 * 512 + 256) * 4;
+    try std.testing.expectEqual(@as(u32, 0xff808080), std.mem.readInt(u32, osd_state.raw_core_buf[offset..][0..4], .little));
+    subject.setDsLayout(.single_screen);
+    try std.testing.expectEqual(@as(u32, 0xff000000), std.mem.readInt(u32, osd_state.raw_core_buf[offset..][0..4], .little));
+    subject.setDsLayout(.pip);
+    try std.testing.expectEqual(@as(u32, 0xff808080), std.mem.readInt(u32, osd_state.raw_core_buf[offset..][0..4], .little));
+}
+
 test "settings scaling uses retained dimensions after changing modes" {
     resetState();
     defer resetState();

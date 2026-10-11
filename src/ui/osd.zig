@@ -81,16 +81,21 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
                 drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, key, label, if (index == 0) .auxiliary else null, fg, ui.accentTextColour(fg, bg, fg), fg, layout.scale) catch {};
             }
         } else {
-            const labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect" };
-            const values = [_][]const u8{ scaleModeLabel(settings_scale_mode), settings_scaling_filter.label(), settingsOverlayValue(settings_scale_mode, settings_overlay_label), display_effect.label(settings_display_effect) };
-            widgets.drawSelectedRow(&ctx, 12 * scale, (22.0 + settingsSelectionPosition() * 26.0) * scale, 256 * scale, 22 * scale, 3 * scale, accent) catch {};
-            for (labels, values, 0..) |label, value, index| {
-                const y = (27.0 + @as(f64, @floatFromInt(index)) * 26.0) * scale;
+            const is_ds = std.mem.eql(u8, settings_system_tag, "DS");
+            const row_count: usize = if (is_ds) 5 else 4;
+            const row_step: f64 = if (is_ds) 21 else 26;
+            const row_height: f64 = if (is_ds) 18 else 22;
+            const labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect", "DS layout" };
+            const values = [_][]const u8{ scaleModeLabel(settings_scale_mode), settings_scaling_filter.label(), settingsOverlayValue(settings_scale_mode, settings_overlay_label), display_effect.label(settings_display_effect), settings_ds_layout.label() };
+            widgets.drawSelectedRow(&ctx, 12 * scale, (22.0 + settingsSelectionPosition() * row_step) * scale, 256 * scale, row_height * scale, 3 * scale, accent) catch {};
+            for (labels[0..row_count], values[0..row_count], 0..) |label, value, index| {
+                const y = (27.0 + @as(f64, @floatFromInt(index)) * row_step) * scale;
                 const selected = switch (settings_focus) {
                     .scaling => index == 0,
                     .filter => index == 1,
                     .overlay => index == 2,
                     .effect => index == 3,
+                    .ds_layout => index == 4,
                 };
                 const disabled = (index == 1 and settings_scale_mode == .integer) or (index == 2 and settings_scale_mode == .stretch) or (index == 3 and display_effect.systemEffect(settings_system_tag) == .off);
                 const text_color = if (disabled) mutedSettingsTextColour(if (selected) ui.accentTextColour(accent, bg, fg) else fg, if (selected) accent else bg) else if (selected) ui.accentTextColour(accent, bg, fg) else fg;
@@ -99,7 +104,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
                 const fitted = fitSettingsValueText(body, value, 117 * scale, &buf);
                 atlas.drawTextUpright(body, pixels, width, fitted, @floatCast(136 * scale), @floatCast(y), text_color);
                 if (!disabled) {
-                    const arrow_y = (32.0 + @as(f64, @floatFromInt(index)) * 26.0) * scale;
+                    const arrow_y = (32.0 + @as(f64, @floatFromInt(index)) * row_step) * scale;
                     widgets.drawTriangle(&ctx, 128 * scale, arrow_y, 4 * scale, 6 * scale, .left, .filled, if (selected) text_color else accent, 0) catch {};
                     widgets.drawTriangle(&ctx, 258 * scale, arrow_y, 4 * scale, 6 * scale, .right, .filled, if (selected) text_color else accent, 0) catch {};
                 }
@@ -134,6 +139,12 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
 
 /// Selects one supported display effect for launcher-facing settings.
 pub const DisplayEffect = display_effect.DisplayEffect;
+
+/// Selects the DS screen composition shown by the display card.
+pub const DsLayout = settings_ops.DsLayout;
+
+/// Stores the current DS layout selection.
+pub var settings_ds_layout: DsLayout = .pip;
 
 /// Standard OSD card width (pixels).
 pub const CARD_W = geometry_ops.CARD_W;
@@ -893,22 +904,26 @@ pub fn renderCardTile(
         const selected_text = ui.accentTextColour(accent, bg, fg);
         const overlay_disabled = settings_scale_mode == .stretch;
 
-        const row_y = [_]f64{ SETTINGS_ROW_1_Y, SETTINGS_ROW_2_Y, SETTINGS_ROW_3_Y, SETTINGS_ROW_4_Y };
-        const row_labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect" };
-        const row_selected = [_]bool{ settings_focus == .scaling, settings_focus == .filter, settings_focus == .overlay, settings_focus == .effect };
-        const row_disabled = [_]bool{ false, settings_scale_mode == .integer, overlay_disabled, display_effect.systemEffect(settings_system_tag) == .off };
+        const is_ds = std.mem.eql(u8, settings_system_tag, "DS");
+        const row_count: usize = if (is_ds) 5 else 4;
+        const row_step: f64 = if (is_ds) 42 else SETTINGS_ROW_H + SETTINGS_ROW_GAP;
+        const row_height: f64 = if (is_ds) 36 else SETTINGS_ROW_H;
+        const row_labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect", "DS layout" };
+        const row_selected = [_]bool{ settings_focus == .scaling, settings_focus == .filter, settings_focus == .overlay, settings_focus == .effect, settings_focus == .ds_layout };
+        const row_disabled = [_]bool{ false, settings_scale_mode == .integer, overlay_disabled, display_effect.systemEffect(settings_system_tag) == .off, false };
         const mode_value = scaleModeLabel(settings_scale_mode);
         const overlay_value = settingsOverlayValue(settings_scale_mode, settings_overlay_label);
         const effect_value = display_effect.label(settings_display_effect);
-        const row_values = [_][]const u8{ mode_value, settings_scaling_filter.label(), overlay_value, effect_value };
+        const row_values = [_][]const u8{ mode_value, settings_scaling_filter.label(), overlay_value, effect_value, settings_ds_layout.label() };
 
-        const selection_y = SETTINGS_ROW_1_Y + settingsSelectionPosition() * (SETTINGS_ROW_H + SETTINGS_ROW_GAP);
-        widgets.drawSelectedRow(&settings_ctx, SETTINGS_ROW_X, selection_y, SETTINGS_ROW_W, SETTINGS_ROW_H, SETTINGS_ROW_R, accent) catch {};
+        const selection_y = SETTINGS_ROW_1_Y + settingsSelectionPosition() * row_step;
+        widgets.drawSelectedRow(&settings_ctx, SETTINGS_ROW_X, selection_y, SETTINGS_ROW_W, row_height, SETTINGS_ROW_R, accent) catch {};
 
         const header_y = centeredSettingsTextY(header_atl, "DISPLAY", SETTINGS_TOP_PADDING, SETTINGS_HEADER_H);
         atlas.drawTextUpright(header_atl, settings_pixels, settings_card_pixels_width, "DISPLAY", @floatCast(SETTINGS_HEADER_X), @floatCast(header_y), fg);
 
-        for (row_y, row_labels, row_selected, row_disabled, row_values) |y, label, selected, disabled, value| {
+        for (row_labels[0..row_count], row_selected[0..row_count], row_disabled[0..row_count], row_values[0..row_count], 0..) |label, selected, disabled, value, index| {
+            const y = SETTINGS_ROW_1_Y + @as(f64, @floatFromInt(index)) * row_step;
             const text_color = if (disabled)
                 mutedSettingsTextColour(if (selected) selected_text else fg, if (selected) accent else bg)
             else if (selected)
@@ -916,17 +931,17 @@ pub fn renderCardTile(
             else
                 fg;
             const arrow_color = if (selected) selected_text else accent;
-            const text_y = centeredSettingsTextY(row_atl, label, y, SETTINGS_ROW_H);
+            const text_y = centeredSettingsTextY(row_atl, label, y, row_height);
             atlas.drawTextUpright(row_atl, settings_pixels, settings_card_pixels_width, label, @floatCast(SETTINGS_LABEL_X), @floatCast(text_y), text_color);
 
             var value_buf: [96]u8 = undefined;
             const display_value = fitSettingsValueText(row_atl, value, SETTINGS_VALUE_TEXT_W, &value_buf);
             const value_width = @as(f64, atlas.measureText(row_atl, display_value));
             const value_x = SETTINGS_VALUE_TEXT_X + (SETTINGS_VALUE_TEXT_W - value_width) / 2.0;
-            const value_y = centeredSettingsTextY(row_atl, display_value, y, SETTINGS_ROW_H);
+            const value_y = centeredSettingsTextY(row_atl, display_value, y, row_height);
             atlas.drawTextUpright(row_atl, settings_pixels, settings_card_pixels_width, display_value, @floatCast(value_x), @floatCast(value_y), text_color);
 
-            const arrow_cy = y + SETTINGS_ROW_H / 2.0;
+            const arrow_cy = y + row_height / 2.0;
             if (!disabled) {
                 widgets.drawTriangle(&settings_ctx, SETTINGS_LEFT_ARROW_CX, arrow_cy, SETTINGS_ARROW_W, SETTINGS_ARROW_H, .left, .filled, arrow_color, 0.0) catch {};
                 widgets.drawTriangle(&settings_ctx, SETTINGS_RIGHT_ARROW_CX, arrow_cy, SETTINGS_ARROW_W, SETTINGS_ARROW_H, .right, .filled, arrow_color, 0.0) catch {};

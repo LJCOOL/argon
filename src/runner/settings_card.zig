@@ -15,6 +15,7 @@ const input_map = @import("input_map");
 var scale_mode: osd.ScaleMode = .fit;
 var scaling_filter: osd.ScalingFilter = .nearest;
 var display_effect: osd.DisplayEffect = .off;
+var ds_layout: osd.DsLayout = .pip;
 var overlay_index: u32 = 0;
 var overlay_count: u32 = 0;
 var previous_buttons: u32 = 0;
@@ -106,9 +107,19 @@ fn applyScaleMode(params: anytype, allocator: std.mem.Allocator, new_mode: osd.S
     osd.settings_card_tile_ready = false;
 }
 
+/// Restores the saved DS layout for game startup or settings cancellation.
+pub fn restoreDsLayout(params: anytype, allocator: std.mem.Allocator) void {
+    const saved = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", params.system_tag, "ds_layout");
+    defer if (saved) |value| allocator.free(value);
+    ds_layout = if (saved) |value| osd.DsLayout.fromString(value) else .pip;
+    osd.settings_ds_layout = ds_layout;
+    video.setDsLayout(ds_layout);
+}
+
 /// Loads settings and initializes display state.
 pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     osd.setSettingsButtonLayout(params.button_layout);
+    restoreDsLayout(params, allocator);
     const saved_scale = settings.readSectionString(
         params.io,
         allocator,
@@ -202,6 +213,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
                 .effect = osd.settings_display_effect,
                 .system_tag = system_tag,
                 .filter = osd.settings_scaling_filter,
+                .ds_layout = osd.settings_ds_layout,
             };
             const after = osd.applySettingsInput(before, input_direction);
             _ = osd.setSettingsFocus(after.focus);
@@ -216,6 +228,11 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
                 overlay_index = @intCast(after.overlay_index);
                 loadOverlay(allocator, params);
                 osd.settings_card_tile_ready = false;
+            } else if (after.ds_layout != before.ds_layout) {
+                ds_layout = after.ds_layout;
+                osd.settings_ds_layout = ds_layout;
+                video.setDsLayout(ds_layout);
+                osd.settings_card_tile_ready = false;
             } else if (after.effect != before.effect) {
                 display_effect = after.effect;
                 osd.settings_display_effect = display_effect;
@@ -224,6 +241,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
             }
         }
         if (pressed & apply_bit != 0) {
+            if (std.mem.eql(u8, system_tag, "DS")) settings.writeSectionSetting(params.io, allocator, system_tag, "ds_layout", ds_layout.toString(), log.info);
             settings.writeSectionSetting(params.io, allocator, system_tag, "scale_mode", osd.scaleModeToString(scale_mode), log.info);
             settings.writeSectionSetting(params.io, allocator, system_tag, "scaling_filter", scaling_filter.toString(), log.info);
             var index_buf: [4]u8 = undefined;
@@ -233,6 +251,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
             osd.startDismissal(now);
         }
         if (pressed & cancel_bit != 0) {
+            restoreDsLayout(params, allocator);
             const saved_scale = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "scale_mode");
             defer if (saved_scale) |value| allocator.free(value);
             scale_mode = if (saved_scale) |value| osd.scaleModeFromString(value) else params.scale_mode;

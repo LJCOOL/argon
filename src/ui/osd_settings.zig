@@ -5,7 +5,33 @@ const display_effect = @import("display_effect");
 const DisplayEffect = display_effect.DisplayEffect;
 
 /// Selects the currently focused row in the settings card.
-pub const SettingsFocus = enum { scaling, filter, overlay, effect };
+pub const SettingsFocus = enum { scaling, filter, overlay, effect, ds_layout };
+
+/// Selects an enlarged DS screen alone or with a translucent inset.
+pub const DsLayout = enum {
+    pip,
+    single_screen,
+
+    /// Parses saved layouts, defaulting unknown values to PiP.
+    pub fn fromString(value: []const u8) DsLayout {
+        return if (std.mem.eql(u8, value, "single_screen")) .single_screen else .pip;
+    }
+
+    /// Returns the persisted spelling for this layout.
+    pub fn toString(self: DsLayout) []const u8 {
+        return @tagName(self);
+    }
+
+    /// Returns the settings label for this layout.
+    pub fn label(self: DsLayout) []const u8 {
+        return if (self == .pip) "PiP" else "Single screen";
+    }
+
+    /// Switches between the two supported layouts.
+    pub fn toggle(self: DsLayout) DsLayout {
+        return if (self == .pip) .single_screen else .pip;
+    }
+};
 
 /// Selects vertical movement within the settings card.
 pub const SettingsFocusDirection = enum { up, down };
@@ -29,6 +55,8 @@ pub const SettingsNavigationState = struct {
     effect: DisplayEffect = .off,
     /// Identifies the system whose display effects are available.
     system_tag: []const u8 = "",
+    /// Stores the selected DS screen composition.
+    ds_layout: DsLayout = .pip,
 };
 
 /// Moves settings focus vertically and clamps at the first or last row.
@@ -39,12 +67,14 @@ pub fn moveSettingsFocus(focus: SettingsFocus, direction: SettingsFocusDirection
             .filter => .scaling,
             .overlay => .filter,
             .effect => .overlay,
+            .ds_layout => .effect,
         },
         .down => switch (focus) {
             .scaling => .filter,
             .filter => .overlay,
             .overlay => .effect,
             .effect => .effect,
+            .ds_layout => .ds_layout,
         },
     };
 }
@@ -54,7 +84,7 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
     var result = state;
     switch (input) {
         .up => result.focus = moveSettingsFocus(state.focus, .up),
-        .down => result.focus = moveSettingsFocus(state.focus, .down),
+        .down => result.focus = if (state.focus == .effect and std.mem.eql(u8, state.system_tag, "DS")) .ds_layout else moveSettingsFocus(state.focus, .down),
         .left => switch (state.focus) {
             .scaling => result.scale_mode = scaleModePrev(state.scale_mode),
             .filter => if (state.scale_mode != .integer) {
@@ -64,6 +94,9 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
                 if (state.scale_mode != .stretch) result.overlay_index = previousOverlayIndex(state.overlay_index, state.overlay_count);
             },
             .effect => result.effect = display_effect.previousForSystem(state.effect, state.system_tag),
+            .ds_layout => if (std.mem.eql(u8, state.system_tag, "DS")) {
+                result.ds_layout = state.ds_layout.toggle();
+            },
         },
         .right => switch (state.focus) {
             .scaling => result.scale_mode = scaleModeNext(state.scale_mode),
@@ -74,6 +107,9 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
                 if (state.scale_mode != .stretch) result.overlay_index = nextOverlayIndex(state.overlay_index, state.overlay_count);
             },
             .effect => result.effect = display_effect.nextForSystem(state.effect, state.system_tag),
+            .ds_layout => if (std.mem.eql(u8, state.system_tag, "DS")) {
+                result.ds_layout = state.ds_layout.toggle();
+            },
         },
     }
     return result;

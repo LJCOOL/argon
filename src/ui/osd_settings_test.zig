@@ -18,6 +18,33 @@ const scaleModePrev = subject.scaleModePrev;
 const scaleModeToString = subject.scaleModeToString;
 const std = @import("std");
 
+test "DS layout navigates independently of the LCD effect" {
+    const state: SettingsNavigationState = .{
+        .focus = .effect,
+        .scale_mode = .fit,
+        .overlay_index = 0,
+        .overlay_count = 1,
+        .effect = .lcd,
+        .system_tag = "DS",
+    };
+    const focused = applySettingsInput(state, .down);
+    try std.testing.expectEqual(SettingsFocus.ds_layout, focused.focus);
+    const single = applySettingsInput(focused, .right);
+    try std.testing.expectEqual(subject.DsLayout.single_screen, single.ds_layout);
+    try std.testing.expectEqual(DisplayEffect.lcd, single.effect);
+    try std.testing.expectEqual(subject.DsLayout.pip, applySettingsInput(single, .left).ds_layout);
+    var other = state;
+    other.system_tag = "GBA";
+    try std.testing.expectEqual(SettingsFocus.effect, applySettingsInput(other, .down).focus);
+}
+
+test "DS layout restores saved values and defaults to PiP" {
+    try std.testing.expectEqual(subject.DsLayout.single_screen, subject.DsLayout.fromString("single_screen"));
+    try std.testing.expectEqual(subject.DsLayout.pip, subject.DsLayout.fromString("invalid"));
+    try std.testing.expectEqual(subject.DsLayout.pip, subject.DsLayout.fromString("pip"));
+    try std.testing.expectEqualStrings("single_screen", subject.DsLayout.single_screen.toString());
+}
+
 test "settings card exposes a four-row focus model" {
     try std.testing.expect(@hasDecl(@This(), "SettingsFocus"));
 }

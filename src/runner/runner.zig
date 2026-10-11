@@ -620,6 +620,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     video.setScaleParams(params.scale_mode, params.aspect_ratio_override, av_info.geometry);
     video.setDisplayEffect(params.display_effect);
     video.setScalingFilter(params.scaling_filter);
+    settings_card.restoreDsLayout(&params, allocator);
     libretro.ds_native_present = if (std.mem.eql(u8, params.core_name, "dsperate")) video.presentNativeDs else null;
     defer libretro.ds_native_present = null;
 
