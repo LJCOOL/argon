@@ -102,10 +102,10 @@ test "parse overlays section" {
     const allocator = std.testing.allocator;
     const content =
         \\name = "GBA"
-        \\[overlays]
+        \\[overlays.752x560]
         \\fit = ["bezels/fit.png"]
     ;
-    const result = try parse(allocator, content);
+    const result = try subject.parseForResolution(allocator, content, .{ .width = 752, .height = 560 });
     defer freeParseResult(allocator, result);
 
     try std.testing.expectEqual(@as(usize, 1), result.overlays_fit.len);
@@ -118,11 +118,11 @@ test "parse overlays section multiple entries" {
     const content =
         \\name = "GBA"
         \\aspect_ratio = "4:3"
-        \\[overlays]
+        \\[overlays.752x560]
         \\fit = ["bezels/fit.png"]
         \\integer = ["bezels/int.png"]
     ;
-    const result = try parse(allocator, content);
+    const result = try subject.parseForResolution(allocator, content, .{ .width = 752, .height = 560 });
     defer freeParseResult(allocator, result);
 
     try std.testing.expectEqualStrings("4:3", result.aspect_ratio.?);
@@ -136,10 +136,10 @@ test "parse overlays unknown keys silently ignored" {
     const allocator = std.testing.allocator;
     const content =
         \\name = "GBA"
-        \\[overlays]
+        \\[overlays.752x560]
         \\unknown_key = ["ignored.png"]
     ;
-    const result = try parse(allocator, content);
+    const result = try subject.parseForResolution(allocator, content, .{ .width = 752, .height = 560 });
     defer freeParseResult(allocator, result);
 
     try std.testing.expectEqual(@as(usize, 0), result.overlays_fit.len);
@@ -150,10 +150,10 @@ test "parse overlays multiple paths per key" {
     const allocator = std.testing.allocator;
     const content =
         \\name = "GBA"
-        \\[overlays]
+        \\[overlays.752x560]
         \\fit = ["primary.png", "fallback.png"]
     ;
-    const result = try parse(allocator, content);
+    const result = try subject.parseForResolution(allocator, content, .{ .width = 752, .height = 560 });
     defer freeParseResult(allocator, result);
 
     try std.testing.expectEqual(@as(usize, 2), result.overlays_fit.len);
@@ -166,9 +166,9 @@ test "parse overlays empty section" {
     const allocator = std.testing.allocator;
     const content =
         \\name = "GBA"
-        \\[overlays]
+        \\[overlays.752x560]
     ;
-    const result = try parse(allocator, content);
+    const result = try subject.parseForResolution(allocator, content, .{ .width = 752, .height = 560 });
     defer freeParseResult(allocator, result);
 
     try std.testing.expectEqual(@as(usize, 0), result.overlays_fit.len);
@@ -194,12 +194,12 @@ test "parse core_options and overlays sections independent" {
     const allocator = std.testing.allocator;
     const content =
         \\name = "SNES"
-        \\[overlays]
+        \\[overlays.752x560]
         \\fit = ["bezels/fit.png"]
         \\[core_options]
         \\snes9x_2005_overclock_cycles = "compatible"
     ;
-    const result = try parse(allocator, content);
+    const result = try subject.parseForResolution(allocator, content, .{ .width = 752, .height = 560 });
     defer freeParseResult(allocator, result);
 
     try std.testing.expectEqual(@as(usize, 1), result.overlays_fit.len);
@@ -446,13 +446,13 @@ test "parse realistic full system.toml" {
         \\aspect_ratio = "4:3"
         \\scale_mode = "fit"
         \\requires_bios = false
-        \\[overlays]
+        \\[overlays.752x560]
         \\fit = ["bezels/fit_snes.png"]
         \\integer = ["bezels/int_snes.png"]
         \\[core_options]
         \\snes9x_2005_overclock_cycles = "compatible"
     ;
-    const result = try parse(allocator, content);
+    const result = try subject.parseForResolution(allocator, content, .{ .width = 752, .height = 560 });
     defer freeParseResult(allocator, result);
 
     try std.testing.expect(result.name != null);
@@ -513,4 +513,96 @@ test "parse missing name and core" {
     try std.testing.expectEqual(@as(usize, 2), result.extensions.len);
     try std.testing.expectEqualStrings(".gba", result.extensions[0]);
     try std.testing.expectEqualStrings(".gbc", result.extensions[1]);
+}
+
+const resolution_fixture =
+    \\name = "GBA"
+    \\core = "gpSP"
+    \\extensions = [".gba"]
+    \\tags = ["ADVANCE"]
+    \\aspect_ratio = "3:2"
+    \\scale_mode = "fit"
+    \\[overlays.752x560]
+    \\fit = ["bezels/752x560/first.png", "bezels/752x560/second.png"]
+    \\integer = ["bezels/752x560/integer.png"]
+    \\[overlays.1024x768]
+    \\name = "Wrong name"
+    \\extensions = [".wrong"]
+    \\fit = ["bezels/1024x768/first.png"]
+    \\integer = ["bezels/1024x768/integer.png"]
+    \\[core_options]
+    \\frameskip = "disabled"
+;
+
+test "resolution sets select exact dimensions" {
+    const flip = try subject.parseForResolution(std.testing.allocator, resolution_fixture, .{ .width = 752, .height = 560 });
+    defer freeParseResult(std.testing.allocator, flip);
+    try std.testing.expectEqual(@as(usize, 2), flip.overlays_fit.len);
+    try std.testing.expectEqualStrings("bezels/752x560/first.png", flip.overlays_fit[0]);
+    try std.testing.expectEqualStrings("bezels/752x560/second.png", flip.overlays_fit[1]);
+    try std.testing.expectEqualStrings("bezels/752x560/integer.png", flip.overlays_integer[0]);
+    try std.testing.expectEqualStrings("GBA", flip.name.?);
+    try std.testing.expectEqualStrings(".gba", flip.extensions[0]);
+    try std.testing.expectEqualStrings("disabled", flip.core_options[0].value);
+    const brick = try subject.parseForResolution(std.testing.allocator, resolution_fixture, .{ .width = 1024, .height = 768 });
+    defer freeParseResult(std.testing.allocator, brick);
+    try std.testing.expectEqual(@as(usize, 1), brick.overlays_fit.len);
+    try std.testing.expectEqualStrings("bezels/1024x768/first.png", brick.overlays_fit[0]);
+    try std.testing.expectEqualStrings("bezels/1024x768/integer.png", brick.overlays_integer[0]);
+    try std.testing.expectEqualStrings("GBA", brick.name.?);
+    try std.testing.expectEqualStrings(".gba", brick.extensions[0]);
+}
+
+test "missing resolution set yields empty overlays" {
+    const result = try subject.parseForResolution(std.testing.allocator, resolution_fixture, .{ .width = 640, .height = 480 });
+    defer freeParseResult(std.testing.allocator, result);
+    try std.testing.expectEqual(@as(usize, 0), result.overlays_fit.len);
+    try std.testing.expectEqual(@as(usize, 0), result.overlays_integer.len);
+    try std.testing.expectEqualStrings("GBA", result.name.?);
+}
+
+test "omitted mode stays empty" {
+    const result = try subject.parseForResolution(std.testing.allocator, "[overlays.752x560]\nfit = [\"fit.png\"]\n[overlays.1024x768]\ninteger = [\"other.png\"]", .{ .width = 752, .height = 560 });
+    defer freeParseResult(std.testing.allocator, result);
+    try std.testing.expectEqual(@as(usize, 1), result.overlays_fit.len);
+    try std.testing.expectEqual(@as(usize, 0), result.overlays_integer.len);
+}
+
+test "legacy overlays are unavailable" {
+    const content = "[overlays]\nfit = [\"legacy.png\"]\ninteger = [\"legacy.png\"]";
+    const result = try subject.parseForResolution(std.testing.allocator, content, .{ .width = 752, .height = 560 });
+    defer freeParseResult(std.testing.allocator, result);
+    try std.testing.expectEqual(@as(usize, 0), result.overlays_fit.len);
+    try std.testing.expectEqual(@as(usize, 0), result.overlays_integer.len);
+}
+
+test "resolution-free parsing exposes only metadata" {
+    const result = try parse(std.testing.allocator, resolution_fixture);
+    defer freeParseResult(std.testing.allocator, result);
+    try std.testing.expectEqualStrings("GBA", result.name.?);
+    try std.testing.expectEqual(@as(usize, 0), result.overlays_fit.len);
+    try std.testing.expectEqual(@as(usize, 0), result.overlays_integer.len);
+    const legacy = try parse(std.testing.allocator, "[overlays]\nfit = [\"legacy.png\"]");
+    defer freeParseResult(std.testing.allocator, legacy);
+    try std.testing.expectEqual(@as(usize, 0), legacy.overlays_fit.len);
+}
+
+test "malformed and unknown tables cannot supply overlays or root metadata" {
+    for ([_][]const u8{ "overlays.0752x560", "overlays.752X560", "overlays.752x0", "overlays.752x560.extra", "unknown" }) |table| {
+        const content = try std.fmt.allocPrint(std.testing.allocator, "name = \"GBA\"\n[{s}]\nname = \"Wrong\"\nfit = [\"wrong.png\"]", .{table});
+        defer std.testing.allocator.free(content);
+        const result = try subject.parseForResolution(std.testing.allocator, content, .{ .width = 752, .height = 560 });
+        defer freeParseResult(std.testing.allocator, result);
+        try std.testing.expectEqualStrings("GBA", result.name.?);
+        try std.testing.expectEqual(@as(usize, 0), result.overlays_fit.len);
+    }
+}
+
+fn parseResolutionWithFailingAllocator(allocator: std.mem.Allocator) !void {
+    const result = try subject.parseForResolution(allocator, resolution_fixture, .{ .width = 752, .height = 560 });
+    defer freeParseResult(allocator, result);
+}
+
+test "resolution parsing releases every partial allocation" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, parseResolutionWithFailingAllocator, .{});
 }

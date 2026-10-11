@@ -41,13 +41,27 @@ pub const ParseResult = struct {
     touch_controls: bool = false,
 };
 
-/// Parses content and returns allocated fields.
+/// Identifies the device rendering dimensions used to select overlays.
+pub const Resolution = struct { width: u32, height: u32 };
+
+/// Parses owned system metadata without selecting an overlay set.
 pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
+    return parseSystem(allocator, content, null);
+}
+
+/// Parses owned system metadata and the overlay set matching the supplied positive rendering dimensions.
+pub fn parseForResolution(allocator: std.mem.Allocator, content: []const u8, resolution: Resolution) !ParseResult {
+    std.debug.assert(resolution.width > 0 and resolution.height > 0);
+    return parseSystem(allocator, content, resolution);
+}
+
+fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?Resolution) !ParseResult {
     var result = ParseResult{
         .name = null,
         .core = null,
         .extensions = &.{},
     };
+    errdefer freeParseResult(allocator, result);
 
     var extensions_list: std.ArrayList([]u8) = .empty;
     errdefer {
@@ -82,8 +96,13 @@ pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
         core_options_list.deinit(allocator);
     }
 
-    var inside_overlays: bool = false;
-    var inside_core_options: bool = false;
+    const Section = enum { root, overlays, core_options, ignored };
+    var section: Section = .root;
+    var overlay_table_buf: [48]u8 = undefined;
+    const overlay_table: ?[]const u8 = if (resolution) |size|
+        try std.fmt.bufPrint(&overlay_table_buf, "[overlays.{d}x{d}]", .{ size.width, size.height })
+    else
+        null;
 
     var lines = std.mem.splitScalar(u8, content, '\n');
     while (lines.next()) |raw_line| {
@@ -92,16 +111,12 @@ pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
         if (line.len == 0 or line[0] == '#') continue;
 
         if (line[0] == '[') {
-            if (std.mem.eql(u8, line, "[overlays]")) {
-                inside_overlays = true;
-                inside_core_options = false;
-            } else if (std.mem.eql(u8, line, "[core_options]")) {
-                inside_core_options = true;
-                inside_overlays = false;
-            } else {
-                inside_overlays = false;
-                inside_core_options = false;
-            }
+            section = if (overlay_table != null and std.mem.eql(u8, line, overlay_table.?))
+                .overlays
+            else if (std.mem.eql(u8, line, "[core_options]"))
+                .core_options
+            else
+                .ignored;
             continue;
         }
 
@@ -109,26 +124,28 @@ pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
         const key = std.mem.trim(u8, line[0..eq_idx], " \t");
         const val_raw = std.mem.trim(u8, line[eq_idx + 1 ..], " \t");
 
-        if (inside_overlays) {
+        if (section == .overlays) {
             if (key.len == 0) continue;
             if (std.mem.eql(u8, key, "fit")) {
                 try parseStringArray(allocator, val_raw, &overlays_fit_list);
             } else if (std.mem.eql(u8, key, "integer")) {
                 try parseStringArray(allocator, val_raw, &overlays_integer_list);
             }
-        } else if (inside_core_options) {
+        } else if (section == .core_options) {
             if (key.len == 0) continue;
             const value = try parseString(allocator, val_raw) orelse continue;
             errdefer allocator.free(value);
             const duped_key = try allocator.dupe(u8, key);
             errdefer allocator.free(duped_key);
             try core_options_list.append(allocator, CoreOption{ .key = duped_key, .value = value });
-        } else {
+        } else if (section == .root) {
             if (std.mem.eql(u8, key, "name")) {
                 if (result.name) |old| allocator.free(old);
+                result.name = null;
                 result.name = try parseString(allocator, val_raw) orelse continue;
             } else if (std.mem.eql(u8, key, "core")) {
                 if (result.core) |old| allocator.free(old);
+                result.core = null;
                 result.core = try parseString(allocator, val_raw) orelse continue;
             } else if (std.mem.eql(u8, key, "extensions")) {
                 for (extensions_list.items) |ext| allocator.free(ext);
@@ -140,9 +157,11 @@ pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
                 try parseStringArray(allocator, val_raw, &tags_list);
             } else if (std.mem.eql(u8, key, "aspect_ratio")) {
                 if (result.aspect_ratio) |old| allocator.free(old);
+                result.aspect_ratio = null;
                 result.aspect_ratio = try parseString(allocator, val_raw) orelse continue;
             } else if (std.mem.eql(u8, key, "scale_mode")) {
                 if (result.scale_mode) |old| allocator.free(old);
+                result.scale_mode = null;
                 result.scale_mode = try parseString(allocator, val_raw) orelse continue;
             } else if (std.mem.eql(u8, key, "requires_bios")) {
                 result.requires_bios = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
@@ -160,7 +179,7 @@ pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
     return result;
 }
 
-/// Frees `parse` fields with its allocator.
+/// Frees parsed system fields with the allocator that created them.
 pub fn freeParseResult(allocator: std.mem.Allocator, result: ParseResult) void {
     if (result.name) |n| allocator.free(n);
     if (result.core) |c| allocator.free(c);
