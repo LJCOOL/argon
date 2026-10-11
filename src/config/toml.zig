@@ -42,7 +42,12 @@ pub const ParseResult = struct {
 };
 
 /// Identifies the device rendering dimensions used to select overlays.
-pub const Resolution = struct { width: u32, height: u32 };
+pub const Resolution = struct {
+    /// Supplies the positive rendering width in pixels.
+    width: u32,
+    /// Supplies the positive rendering height in pixels.
+    height: u32,
+};
 
 /// Parses owned system metadata without selecting an overlay set.
 pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
