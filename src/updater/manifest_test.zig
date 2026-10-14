@@ -285,10 +285,10 @@ test "image manifest requires exact outer payload coverage and modes" {
     defer text.deinit();
     try text.writer.writeAll("format = 3\nversion = \"1.2.3\"\nprofiles = [\"armv7-neon-gnueabihf-glibc217\"]\nminimum_updater = \"1.0.0\"\n");
     for ([_][]const u8{
-        "runtime.sqfs",        "devices.toml",                                                     ".tmp_update/argon-miyoo-loop.ko",
-        ".tmp_update/updater", ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
+        "runtime.sqfs",           "devices.toml",                                              "boot/00-argon-miyoo-loop.ko", "boot/10-argon-early.ko", "boot/argon-early-start", "boot/argon-supervisor",
+        ".tmp_update/runtime.sh", "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
     }) |path| {
-        const mode: u32 = if (std.mem.endsWith(u8, path, "/updater") or std.mem.endsWith(u8, path, "/argon-update")) 493 else 420;
+        const mode: u32 = if (std.mem.endsWith(u8, path, "/runtime.sh") or std.mem.endsWith(u8, path, "/argon-update") or std.mem.endsWith(u8, path, "/argon-early-start") or std.mem.endsWith(u8, path, "/argon-supervisor")) 493 else 420;
         try text.writer.print("\n[[file]]\npath = \"{s}\"\nsize = 3\nmode = {d}\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n", .{ path, mode });
     }
     var candidate = try subject.parseManifest(std.testing.allocator, text.written());

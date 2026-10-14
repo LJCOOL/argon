@@ -128,7 +128,7 @@ fn validateFlipCoreMappings(allocator: std.mem.Allocator, io: std.Io, dist: std.
 fn validateFlipBinaries(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, files: []const PackageFile) !void {
     for (files) |file| {
         const profile_prefix = "profiles/armv7-neon-gnueabihf-glibc217/";
-        const helper_path = ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update";
+        const helper_path = "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update";
         const profile_binary = std.mem.eql(u8, file.path, profile_prefix ++ "argon") or
             std.mem.eql(u8, file.path, profile_prefix ++ "argon-update") or
             (std.mem.startsWith(u8, file.path, profile_prefix ++ "cores/") and std.mem.endsWith(u8, file.path, ".so"));
@@ -166,11 +166,8 @@ fn validateFlipElf(bytes: []const u8) !void {
 }
 
 fn validateFlipCoverage(files: []const PackageFile) !void {
-    for ([_][]const u8{
+    for (manifest.bootstrap_files ++ [_][]const u8{
         "devices.toml",
-        ".tmp_update/argon-miyoo-loop.ko",
-        ".tmp_update/updater",
-        ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
         "profiles/armv7-neon-gnueabihf-glibc217/argon",
         "profiles/armv7-neon-gnueabihf-glibc217/argon-update",
     }) |required| {
@@ -193,14 +190,14 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, args[1], "--image-only")) {
         const source = try std.Io.Dir.cwd().openDir(io, args[2], .{ .iterate = true });
         defer source.close(io);
-        try copyHelper(io, source, args[4], ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
+        try copyHelper(io, source, args[4], "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
         try copyHelper(io, source, args[4], "profiles/armv7-neon-gnueabihf-glibc217/argon-update");
         return buildImage(allocator, io, source, args[3]);
     }
     if (std.mem.eql(u8, args[1], "--release-bundle")) {
         const source = try std.Io.Dir.cwd().openDir(io, args[2], .{ .iterate = true });
         defer source.close(io);
-        try copyHelper(io, source, args[4], ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
+        try copyHelper(io, source, args[4], "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
         try copyHelper(io, source, args[4], "profiles/armv7-neon-gnueabihf-glibc217/argon-update");
         return makeReleaseBundle(allocator, io, source, args[3]);
     }
@@ -208,7 +205,7 @@ pub fn main(init: std.process.Init) !void {
     defer dist.close(io);
     const archive = try std.Io.Dir.cwd().createFile(io, args[2], .{ .truncate = true });
     defer archive.close(io);
-    try copyHelper(io, dist, args[4], ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
+    try copyHelper(io, dist, args[4], "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
     try copyHelper(io, dist, args[4], "profiles/armv7-neon-gnueabihf-glibc217/argon-update");
     try makePackage(allocator, io, dist, archive, args[3]);
 }
@@ -284,17 +281,16 @@ fn isAllowedPayloadPath(path: []const u8) bool {
     while (parts.next()) |part| {
         if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
     }
-    if (std.mem.eql(u8, path, "runtime.sqfs") or std.mem.eql(u8, path, "devices.toml") or
-        std.mem.eql(u8, path, ".tmp_update/updater") or
-        std.mem.eql(u8, path, ".tmp_update/argon-miyoo-loop.ko")) return true;
+    for (manifest.bootstrap_files) |allowed| if (std.mem.eql(u8, path, allowed)) return true;
+    if (std.mem.eql(u8, path, "runtime.sqfs") or std.mem.eql(u8, path, "devices.toml")) return true;
     if (std.mem.startsWith(u8, path, "common/")) return true;
     if (std.mem.startsWith(u8, path, "profiles/")) {
         var profile_parts = std.mem.splitScalar(u8, path["profiles/".len..], '/');
         const profile = profile_parts.next() orelse return false;
         return profile.len != 0 and profile_parts.next() != null;
     }
-    if (std.mem.startsWith(u8, path, ".tmp_update/bootstrap/")) {
-        var bootstrap_parts = std.mem.splitScalar(u8, path[".tmp_update/bootstrap/".len..], '/');
+    if (std.mem.startsWith(u8, path, "boot/bootstrap/")) {
+        var bootstrap_parts = std.mem.splitScalar(u8, path["boot/bootstrap/".len..], '/');
         const profile = bootstrap_parts.next() orelse return false;
         const file = bootstrap_parts.next() orelse return false;
         return profile.len != 0 and std.mem.eql(u8, file, "argon-update") and bootstrap_parts.next() == null;

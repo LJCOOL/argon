@@ -182,13 +182,11 @@ pub const Engine = struct {
         }
         var release_buf: [128]u8 = undefined;
         const release_path = try paths.releasePath(&release_buf, version);
-        const helper_source = try std.fmt.allocPrint(self.allocator, "{s}/.tmp_update/bootstrap/{s}/argon-update", .{ release_path, paths.flip_profile_id });
-        defer self.allocator.free(helper_source);
-        const helper_target = ".tmp_update/bootstrap/" ++ paths.flip_profile_id ++ "/argon-update";
-        try self.publishBootstrapFile(root, helper_source, helper_target);
-        const hook_source = try std.fmt.allocPrint(self.allocator, "{s}/.tmp_update/updater", .{release_path});
-        defer self.allocator.free(hook_source);
-        try self.publishBootstrapFile(root, hook_source, ".tmp_update/updater");
+        for (paths.bootstrap_files) |target| {
+            const source = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ release_path, target });
+            defer self.allocator.free(source);
+            try self.publishBootstrapFile(root, source, target);
+        }
         var active_buf: [64]u8 = undefined;
         try self.writeAtomic(root, ".updates/active-version", try versionLine(&active_buf, version));
         try self.removeFile(root, ".updates/pending-version");
@@ -222,6 +220,7 @@ pub const Engine = struct {
         defer published.close(self.io);
         try fs_compat.syncFile(published);
         try self.syncParent(root, target);
+        try self.syncParent(root, "boot");
         try self.syncParent(root, ".tmp_update");
     }
 

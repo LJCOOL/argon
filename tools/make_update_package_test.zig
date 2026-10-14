@@ -35,9 +35,12 @@ const PackageFixture = struct {
         try fixture.write("profiles/armv7-neon-gnueabihf-glibc217/cores/core_libretro.so", &arm_elf, 0o755);
         try fixture.write("devices.toml", "[flip]\nprofile = \"armv7-neon-gnueabihf-glibc217\"\n", 0o644);
         try fixture.write("profiles/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
-        try fixture.write(".tmp_update/updater", "bootstrap", 0o755);
-        try fixture.write(".tmp_update/argon-miyoo-loop.ko", "module", 0o644);
-        try fixture.write(".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
+        try fixture.write(".tmp_update/runtime.sh", "bootstrap", 0o755);
+        try fixture.write("boot/00-argon-miyoo-loop.ko", "module", 0o644);
+        try fixture.write("boot/10-argon-early.ko", "early module", 0o644);
+        try fixture.write("boot/argon-early-start", "early helper", 0o755);
+        try fixture.write("boot/argon-supervisor", "supervisor", 0o755);
+        try fixture.write("boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
         return fixture;
     }
 
@@ -109,9 +112,12 @@ const PackageFixture = struct {
 
     fn releasePaths(_: *const PackageFixture) []const []const u8 {
         return &.{
-            ".tmp_update/argon-miyoo-loop.ko",
-            ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
-            ".tmp_update/updater",
+            ".tmp_update/runtime.sh",
+            "boot/00-argon-miyoo-loop.ko",
+            "boot/10-argon-early.ko",
+            "boot/argon-early-start",
+            "boot/argon-supervisor",
+            "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
             "devices.toml",
             "runtime.sqfs",
         };
@@ -287,7 +293,7 @@ test "package preserves executable mode for argon and helper files" {
     var archive = try fixture.makeArchive("1.2.3");
     defer archive.deinit();
     try fixture.expectMode(archive, "payload/runtime.sqfs", 0o644);
-    try fixture.expectMode(archive, "payload/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", 0o755);
+    try fixture.expectMode(archive, "payload/boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", 0o755);
 }
 
 test "package escapes quote and newline filenames for native parser" {
@@ -379,10 +385,10 @@ test "failed bundle keeps manifest from describing mixed outputs" {
     var fixture = try PackageFixture.releaseTree();
     defer fixture.deinit();
     try subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.3");
-    try fixture.tmp.dir.deleteFile(std.testing.io, ".tmp_update/updater");
+    try fixture.tmp.dir.deleteFile(std.testing.io, ".tmp_update/runtime.sh");
     try std.testing.expectError(error.MissingProfile, subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.4"));
     try verifyBundle(&fixture, "1.2.3");
-    try fixture.write(".tmp_update/updater", "bootstrap", 0o755);
+    try fixture.write(".tmp_update/runtime.sh", "bootstrap", 0o755);
     try fixture.tmp.dir.deleteFile(std.testing.io, "argon-seed.zip");
     try fixture.tmp.dir.createDir(std.testing.io, "argon-seed.zip", .default_dir);
     if (subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.4")) |_| {
@@ -398,7 +404,7 @@ test "bundle regeneration replaces all companions" {
     var fixture = try PackageFixture.releaseTree();
     defer fixture.deinit();
     try subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.3");
-    try fixture.write(".tmp_update/updater", "new bootstrap", 0o755);
+    try fixture.write(".tmp_update/runtime.sh", "new bootstrap", 0o755);
     try subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.4");
     try verifyBundle(&fixture, "1.2.4");
 }

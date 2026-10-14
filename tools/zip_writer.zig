@@ -50,7 +50,7 @@ pub const Writer = struct {
     output_buffer: []u8,
     central: std.ArrayList(CentralEntry) = .empty,
     finished: bool = false,
-    /// Restricts entry names to the three card-relative bootstrap seed paths.
+    /// Restricts entry names to the declared card-relative bootstrap seed paths.
     seed: bool = false,
 
     /// Initializes a writer over an already-created output file.
@@ -123,9 +123,20 @@ pub const Writer = struct {
     fn addReader(self: *Writer, name: []const u8, reader: *std.Io.Reader, info: FileInfo) !void {
         if (self.finished) return error.ArchiveFinished;
         if (self.seed) {
-            if (!std.mem.eql(u8, name, ".tmp_update/updater") and
-                !std.mem.eql(u8, name, ".tmp_update/argon-miyoo-loop.ko") and
-                !std.mem.eql(u8, name, ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update")) return error.UnsafePath;
+            const allowed = [_][]const u8{
+                "boot/00-argon-miyoo-loop.ko",
+                "boot/10-argon-early.ko",
+                "boot/argon-early-start",
+                "boot/argon-supervisor",
+                "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
+                ".tmp_update/runtime.sh",
+            };
+            var valid = false;
+            for (allowed) |path| if (std.mem.eql(u8, name, path)) {
+                valid = true;
+                break;
+            };
+            if (!valid) return error.UnsafePath;
         } else try validateName(name);
         for (self.central.items) |entry| {
             if (std.mem.eql(u8, entry.name, name)) return error.DuplicateEntry;
@@ -231,6 +242,7 @@ fn isAllowedPayloadPath(path: []const u8) bool {
     while (parts.next()) |part| {
         if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
     }
+    for ([_][]const u8{ "boot/00-argon-miyoo-loop.ko", "boot/10-argon-early.ko", "boot/argon-early-start", "boot/argon-supervisor", "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", ".tmp_update/runtime.sh" }) |allowed| if (std.mem.eql(u8, path, allowed)) return true;
     if (std.mem.eql(u8, path, "runtime.sqfs") or std.mem.eql(u8, path, "devices.toml") or
         std.mem.eql(u8, path, ".tmp_update/updater") or
         std.mem.eql(u8, path, ".tmp_update/argon-miyoo-loop.ko")) return true;

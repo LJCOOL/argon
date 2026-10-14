@@ -32,14 +32,17 @@ pub fn packageFixture(tmp: std.Io.Dir, root: []const u8, version: []const u8) !v
     defer std.testing.allocator.free(argon);
     const core = try std.fmt.allocPrint(std.testing.allocator, "dist/profiles/{s}/cores/core_libretro.so", .{profile});
     defer std.testing.allocator.free(core);
-    const bootstrap = try std.fmt.allocPrint(std.testing.allocator, "dist/.tmp_update/bootstrap/{s}/argon-update", .{profile});
+    const bootstrap = try std.fmt.allocPrint(std.testing.allocator, "dist/boot/bootstrap/{s}/argon-update", .{profile});
     defer std.testing.allocator.free(bootstrap);
     try write(tmp, argon, &arm_elf, 0o755);
     try write(tmp, core, &arm_elf, 0o755);
     try write(tmp, "dist/common/systems/GB.system/system.toml", "core = \"core\"\n", 0o644);
     try write(tmp, "dist/devices.toml", "[flip]\nprofile = \"armv7-neon-gnueabihf-glibc217\"\n", 0o644);
-    try write(tmp, "dist/.tmp_update/updater", "#!/bin/sh\n", 0o755);
-    try write(tmp, "dist/.tmp_update/argon-miyoo-loop.ko", "module", 0o644);
+    try write(tmp, "dist/.tmp_update/runtime.sh", "#!/bin/sh\n", 0o755);
+    try write(tmp, "dist/boot/00-argon-miyoo-loop.ko", "module", 0o644);
+    try write(tmp, "dist/boot/10-argon-early.ko", "early module", 0o644);
+    try write(tmp, "dist/boot/argon-early-start", "early helper", 0o755);
+    try write(tmp, "dist/boot/argon-supervisor", "new supervisor", 0o755);
     try write(tmp, bootstrap, &arm_elf, 0o755);
     const profile_helper = try std.fmt.allocPrint(std.testing.allocator, "dist/profiles/{s}/argon-update", .{profile});
     defer std.testing.allocator.free(profile_helper);
@@ -98,22 +101,29 @@ test "verified update publishes bootstrap files before returning" {
     const root = root_buf[0..root_len];
     const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
     defer std.testing.allocator.free(card);
-    try write(tmp.dir, "card/.tmp_update/updater", "old hook", 0o755);
     try write(tmp.dir, "card/.tmp_update/runtime.sh", "permanent blocker", 0o755);
-    try write(tmp.dir, "card/.tmp_update/argon-supervisor", "private supervisor", 0o755);
+    try write(tmp.dir, "card/boot/argon-supervisor", "private supervisor", 0o755);
+    const running = try tmp.dir.openFile(std.testing.io, "card/boot/argon-supervisor", .{});
+    defer running.close(std.testing.io);
     try packageFixture(tmp.dir, root, "1.2.3");
     var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
-    const hook = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/updater", std.testing.allocator, std.Io.Limit.limited(64));
-    defer std.testing.allocator.free(hook);
-    try std.testing.expectEqualStrings("#!/bin/sh\n", hook);
     const blocker = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/runtime.sh", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(blocker);
-    try std.testing.expectEqualStrings("permanent blocker", blocker);
-    const supervisor = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/argon-supervisor", std.testing.allocator, std.Io.Limit.limited(64));
+    try std.testing.expectEqualStrings("#!/bin/sh\n", blocker);
+    const supervisor = try tmp.dir.readFileAlloc(std.testing.io, "card/boot/argon-supervisor", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(supervisor);
-    try std.testing.expectEqualStrings("private supervisor", supervisor);
-    const helper = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", std.testing.allocator, std.Io.Limit.limited(64));
+    try std.testing.expectEqualStrings("new supervisor", supervisor);
+    var running_bytes: [64]u8 = undefined;
+    const running_len = try running.readPositionalAll(std.testing.io, &running_bytes, 0);
+    try std.testing.expectEqualStrings("private supervisor", running_bytes[0..running_len]);
+    for ([_][]const u8{ "boot/00-argon-miyoo-loop.ko", "boot/10-argon-early.ko", "boot/argon-early-start" }) |path| {
+        var path_buf: [128]u8 = undefined;
+        const published = try tmp.dir.openFile(std.testing.io, try std.fmt.bufPrint(&path_buf, "card/{s}", .{path}), .{});
+        published.close(std.testing.io);
+    }
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.tmp_update/updater", .{}));
+    const helper = try tmp.dir.readFileAlloc(std.testing.io, "card/boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(helper);
     try std.testing.expectEqualSlices(u8, &arm_elf, helper);
     try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.updates/pending-version", .{}));
@@ -138,13 +148,13 @@ test "update retains one previous release without a boot check" {
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
 
     try packageFixture(tmp.dir, root, "1.2.4");
-    try write(tmp.dir, "card/.tmp_update/updater", "stale hook", 0o755);
-    try write(tmp.dir, "card/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", "stale helper", 0o755);
+    try write(tmp.dir, "card/.tmp_update/runtime.sh", "stale hook", 0o755);
+    try write(tmp.dir, "card/boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", "stale helper", 0o755);
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
-    const hook = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/updater", std.testing.allocator, std.Io.Limit.limited(64));
+    const hook = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/runtime.sh", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(hook);
     try std.testing.expectEqualStrings("#!/bin/sh\n", hook);
-    const helper = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", std.testing.allocator, std.Io.Limit.limited(64));
+    const helper = try tmp.dir.readFileAlloc(std.testing.io, "card/boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(helper);
     try std.testing.expectEqualSlices(u8, &arm_elf, helper);
     try std.testing.expectEqual(subject.RunResult.no_update, try engine.run());
@@ -227,10 +237,14 @@ test "interrupted activation finishes publishing bootstrap and active version" {
     defer std.testing.allocator.free(card);
     try write(tmp.dir, "card/.updates/active-version", "1.2.3\n", 0o644);
     try write(tmp.dir, "card/.updates/profile-journal", "1.2.4\n", 0o644);
-    try write(tmp.dir, "card/.tmp_update/updater", "old hook", 0o755);
+    try write(tmp.dir, "card/.tmp_update/runtime.sh", "old hook", 0o755);
     try write(tmp.dir, "card/.argon/releases/1.2.4/profiles/armv7-neon-gnueabihf-glibc217/argon", &arm_elf, 0o755);
-    try write(tmp.dir, "card/.argon/releases/1.2.4/.tmp_update/updater", "new hook", 0o755);
-    try write(tmp.dir, "card/.argon/releases/1.2.4/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
+    try write(tmp.dir, "card/.argon/releases/1.2.4/.tmp_update/runtime.sh", "new hook", 0o755);
+    try write(tmp.dir, "card/.argon/releases/1.2.4/boot/argon-supervisor", "new supervisor", 0o755);
+    try write(tmp.dir, "card/.argon/releases/1.2.4/boot/argon-early-start", "early helper", 0o755);
+    try write(tmp.dir, "card/.argon/releases/1.2.4/boot/00-argon-miyoo-loop.ko", "module", 0o644);
+    try write(tmp.dir, "card/.argon/releases/1.2.4/boot/10-argon-early.ko", "early module", 0o644);
+    try write(tmp.dir, "card/.argon/releases/1.2.4/boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
     var engine = subject.Engine{
         .allocator = std.testing.allocator,
         .io = std.testing.io,
@@ -242,7 +256,7 @@ test "interrupted activation finishes publishing bootstrap and active version" {
     const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(active);
     try std.testing.expectEqualStrings("1.2.4\n", active);
-    const hook = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/updater", std.testing.allocator, std.Io.Limit.limited(64));
+    const hook = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/runtime.sh", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(hook);
     try std.testing.expectEqualStrings("new hook", hook);
     try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.updates/profile-journal", .{}));
@@ -420,4 +434,41 @@ test "image-only generator validates ELF before creating an image" {
     defer std.testing.allocator.free(result.stderr);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "InvalidElf") != null);
     try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "dist/runtime.sqfs", .{}));
+}
+
+fn stopAfterEarlyHookPublication(path: []const u8) !void {
+    if (std.mem.eql(u8, path, "boot/10-argon-early.ko")) return error.TestInterruption;
+}
+
+test "interrupted boot publication keeps active version until recovery completes" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const root = root_buf[0..root_len];
+    try packageFixture(tmp.dir, root, "1.2.3");
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    var engine = subject.Engine{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .layout = paths.Layout.init(card),
+        .target = "flip",
+        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+    };
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    try packageFixture(tmp.dir, root, "1.2.4");
+    engine.sync_parent_hook = stopAfterEarlyHookPublication;
+    try std.testing.expectError(error.TestInterruption, engine.run());
+    const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(active);
+    try std.testing.expectEqualStrings("1.2.3\n", active);
+    const journal = try tmp.dir.openFile(std.testing.io, "card/.updates/profile-journal", .{});
+    journal.close(std.testing.io);
+    engine.sync_parent_hook = null;
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    const recovered = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
+    defer std.testing.allocator.free(recovered);
+    try std.testing.expectEqualStrings("1.2.4\n", recovered);
+    try std.testing.expectEqual(subject.RunResult.no_update, try engine.run());
 }

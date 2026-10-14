@@ -13,6 +13,21 @@ pub fn releasePath(buf: []u8, version: anytype) ![]const u8 {
     return std.fmt.bufPrint(buf, ".argon/releases/{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
 }
 
+/// Lists bootstrap files in publication order, with the asynchronous hook last.
+pub const bootstrap_files = [_][]const u8{
+    "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
+    "boot/argon-supervisor",
+    "boot/argon-early-start",
+    "boot/00-argon-miyoo-loop.ko",
+    ".tmp_update/runtime.sh",
+    "boot/10-argon-early.ko",
+};
+
+/// Returns the required permissions for a bootstrap payload.
+pub fn bootstrapMode(path: []const u8) u32 {
+    return if (std.mem.endsWith(u8, path, ".ko")) 0o644 else 0o755;
+}
+
 /// Names the archive consumed from the SD-card root.
 pub const archive_name = "argon.zip";
 
@@ -46,6 +61,7 @@ pub fn isAllowedPayloadPath(path: []const u8) bool {
     while (components.next()) |component| {
         if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return false;
     }
+    for (bootstrap_files) |allowed| if (std.mem.eql(u8, path, allowed)) return true;
     if (std.mem.eql(u8, path, ".tmp_update/updater") or
         std.mem.eql(u8, path, ".tmp_update/argon-miyoo-loop.ko")) return true;
     if (std.mem.startsWith(u8, path, ".tmp_update/bootstrap/")) {

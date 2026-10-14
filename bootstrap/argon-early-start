@@ -10,4 +10,4 @@ mkdir -p "$ROOT/.logs" || exit 1
 : >> "$REPORT" || exit 1
 uptime=$(cat /proc/uptime 2>/dev/null) || uptime=unavailable
 printf 'helper-entry uptime=%s\n' "$uptime" >> "$REPORT"
-exec /bin/sh "$ROOT/.tmp_update/argon-supervisor" >> "$REPORT" 2>&1
+exec /bin/sh "$ROOT/boot/argon-supervisor" >> "$REPORT" 2>&1

@@ -2,6 +2,12 @@
 
 const std = @import("std");
 const paths = @import("paths.zig");
+
+/// Lists the bootstrap files required by every image release.
+pub const bootstrap_files = paths.bootstrap_files;
+
+/// Returns the required permissions for a bootstrap payload.
+pub const bootstrapMode = paths.bootstrapMode;
 /// Exposes the release version contract used by manifest fields and package tools.
 pub const Version = @import("version.zig").Version;
 const zip = @import("zip.zig");
@@ -235,10 +241,7 @@ pub fn validateArchive(
 /// Requires the complete Mini Flip image payload and excludes loose runtime files.
 pub fn validateImageCoverage(candidate: Manifest) !void {
     if (candidate.profiles.len != 1 or !std.mem.eql(u8, candidate.profiles[0], paths.flip_profile_id)) return error.MissingProfile;
-    const required = [_][]const u8{
-        "runtime.sqfs",        "devices.toml",                                                       ".tmp_update/argon-miyoo-loop.ko",
-        ".tmp_update/updater", ".tmp_update/bootstrap/" ++ paths.flip_profile_id ++ "/argon-update",
-    };
+    const required = [_][]const u8{ "runtime.sqfs", "devices.toml" } ++ bootstrap_files;
     for (candidate.files) |record| {
         var allowed = false;
         for (required) |path| if (std.mem.eql(u8, path, record.path)) {
@@ -249,7 +252,7 @@ pub fn validateImageCoverage(candidate: Manifest) !void {
     }
     for (required) |path| {
         const record = findRecord(candidate.files, path) orelse return error.MissingProfile;
-        const mode: u32 = if (std.mem.endsWith(u8, path, "/updater") or std.mem.endsWith(u8, path, "/argon-update")) 0o755 else 0o644;
+        const mode: u32 = if (std.mem.eql(u8, path, "runtime.sqfs") or std.mem.eql(u8, path, "devices.toml")) 0o644 else bootstrapMode(path);
         if (record.mode != mode) return error.ModeMismatch;
         if (record.size == 0) return error.SizeMismatch;
     }

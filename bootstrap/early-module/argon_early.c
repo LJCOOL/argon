@@ -3,7 +3,7 @@
 #include <linux/module.h>
 
 static char *helper_argv[] = {
-    "/bin/sh", "/mnt/SDCARD/.tmp_update/argon-early-start", NULL
+    "/bin/sh", "/mnt/SDCARD/boot/argon-early-start", NULL
 };
 static char *helper_env[] = {
     "HOME=/", "PATH=/usr/bin:/bin:/usr/sbin:/sbin",

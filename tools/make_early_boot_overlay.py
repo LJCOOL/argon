@@ -15,7 +15,7 @@ INPUTS = {
 def arm_elf(data):
     return len(data) >= 52 and data[:6] == b'\x7fELF\x01\x01' and int.from_bytes(data[18:20], 'little') == 40
 
-def assemble(module_dir, blocker, supervisor, helper, output):
+def payloads_for(module_dir, blocker, supervisor, helper, loop):
     manifest = json.loads((module_dir / 'build-manifest.json').read_text())
     binary = (module_dir / 'argon-early.ko').read_bytes()
     if not arm_elf(binary):
@@ -28,20 +28,38 @@ def assemble(module_dir, blocker, supervisor, helper, output):
         raise ValueError('module digest mismatch')
     if hashlib.sha256((module_dir / 'kernel.config').read_bytes()).hexdigest() != manifest.get('configuration_sha256'):
         raise ValueError('kernel configuration digest mismatch')
+    if b'/mnt/SDCARD/boot/argon-early-start\0' not in binary:
+        raise ValueError('module helper path mismatch')
+    loop_binary = loop.read_bytes()
+    if hashlib.sha256(loop_binary).hexdigest() != '5b885d465a00ebb4a56ac9d3dff50a685848d66d41c9e35199244fcfb9ab37c3':
+        raise ValueError('loop module digest mismatch')
     payloads = {
-        'boot/argon-early.ko': (binary, 0o644),
+        'boot/10-argon-early.ko': (binary, 0o644),
         '.tmp_update/runtime.sh': (blocker.read_bytes(), 0o755),
-        '.tmp_update/updater': (blocker.read_bytes(), 0o755),
-        '.tmp_update/argon-supervisor': (supervisor.read_bytes(), 0o755),
-        '.tmp_update/argon-early-start': (helper.read_bytes(), 0o755),
+        'boot/00-argon-miyoo-loop.ko': (loop_binary, 0o644),
+        'boot/argon-supervisor': (supervisor.read_bytes(), 0o755),
+        'boot/argon-early-start': (helper.read_bytes(), 0o755),
     }
     package_manifest = dict(manifest, blocker_sha256=hashlib.sha256(payloads['.tmp_update/runtime.sh'][0]).hexdigest(),
-                            supervisor_sha256=hashlib.sha256(payloads['.tmp_update/argon-supervisor'][0]).hexdigest(),
-                            updater_sha256=hashlib.sha256(payloads['.tmp_update/updater'][0]).hexdigest(),
-                            helper_sha256=hashlib.sha256(payloads['.tmp_update/argon-early-start'][0]).hexdigest(),
+                            supervisor_sha256=hashlib.sha256(payloads['boot/argon-supervisor'][0]).hexdigest(),
+                            helper_sha256=hashlib.sha256(payloads['boot/argon-early-start'][0]).hexdigest(),
                             boot_mode='early-only')
-    payloads['.tmp_update/argon-early-build-manifest.json'] = (
+    payloads['boot/argon-early-build-manifest.json'] = (
         (json.dumps(package_manifest, indent=2) + '\n').encode(), 0o644)
+    return payloads
+
+def stage(module_dir, blocker, supervisor, helper, loop, destination):
+    payloads = payloads_for(module_dir, blocker, supervisor, helper, loop)
+    for name, (data, mode) in payloads.items():
+        if name.endswith('build-manifest.json'):
+            continue
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        target.chmod(mode)
+
+def assemble(module_dir, blocker, supervisor, helper, output, loop):
+    payloads = payloads_for(module_dir, blocker, supervisor, helper, loop)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix('.zip.tmp')
     with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED) as archive:
@@ -62,7 +80,14 @@ if __name__ == '__main__':
     parser.add_argument('--blocker', type=pathlib.Path, required=True)
     parser.add_argument('--supervisor', type=pathlib.Path, required=True)
     parser.add_argument('--helper', type=pathlib.Path, required=True)
-    parser.add_argument('--output', type=pathlib.Path, required=True)
+    parser.add_argument('--loop', type=pathlib.Path, default=pathlib.Path('bootstrap/argon-miyoo-loop.ko'))
+    parser.add_argument('--output', type=pathlib.Path)
+    parser.add_argument('--stage-dir', type=pathlib.Path)
     options = parser.parse_args()
-    assemble(options.module_dir, options.blocker, options.supervisor, options.helper, options.output)
-    print(options.output)
+    if bool(options.output) == bool(options.stage_dir):
+        parser.error('choose exactly one output or stage directory')
+    if options.stage_dir:
+        stage(options.module_dir, options.blocker, options.supervisor, options.helper, options.loop, options.stage_dir)
+    else:
+        assemble(options.module_dir, options.blocker, options.supervisor, options.helper, options.output, options.loop)
+        print(options.output)

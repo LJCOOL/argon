@@ -11,10 +11,11 @@ class HelperTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.temp.name)
+        (self.root / 'boot').mkdir()
         (self.root / '.tmp_update').mkdir()
         (self.root / '.config').mkdir()
         self.env = {'ARGON_ROOT': str(self.root)}
-        (self.root / '.tmp_update/argon-supervisor').write_text(
+        (self.root / 'boot/argon-supervisor').write_text(
             '#!/bin/sh\nprintf "supervised\\n" >> "$ROOT/invoked"\nexit 0\n')
 
     def tearDown(self):
@@ -43,7 +44,7 @@ class HelperTests(unittest.TestCase):
         self.assertEqual((self.root / 'invoked').read_text(), 'supervised\n')
 
     def test_missing_supervisor_returns_failure(self):
-        (self.root / '.tmp_update/argon-supervisor').unlink()
+        (self.root / 'boot/argon-supervisor').unlink()
         self.assertNotEqual(self.run_helper().returncode, 0)
         self.assertFalse((self.root / 'invoked').exists())
 

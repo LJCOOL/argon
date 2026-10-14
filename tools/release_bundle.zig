@@ -4,12 +4,15 @@ const std = @import("std");
 const zip = @import("zip_writer");
 const manifest = @import("manifest");
 const seed_files = .{
-    .{ ".tmp_update/argon-miyoo-loop.ko", 0o644 },
-    .{ ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", 0o755 },
-    .{ ".tmp_update/updater", 0o755 },
+    .{ "boot/00-argon-miyoo-loop.ko", 0o644 },
+    .{ "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", 0o755 },
+    .{ ".tmp_update/runtime.sh", 0o755 },
+    .{ "boot/10-argon-early.ko", 0o644 },
+    .{ "boot/argon-early-start", 0o755 },
+    .{ "boot/argon-supervisor", 0o755 },
 };
 
-/// Writes three regular bootstrap files with fixed metadata, rejecting unsafe inputs and oversized decoded content.
+/// Writes regular bootstrap files with fixed metadata, rejecting unsafe inputs and oversized decoded content.
 pub fn makeSeed(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, output: std.Io.File) !void {
     var writer = try zip.Writer.initSeed(allocator, io, output);
     defer writer.deinit();
@@ -74,7 +77,7 @@ pub fn writeReleaseManifest(allocator: std.mem.Allocator, io: std.Io, dist: std.
     try writer.print(
         "{{\n  \"schema\": 2,\n  \"version\": \"{s}\",\n" ++
             "  \"application\": {{\"asset\": \"argon.zip\", \"destination\": \"argon.zip\", \"sha256\": \"{s}\"}},\n" ++
-            "  \"seed\": {{\"asset\": \"argon-seed.zip\", \"sha256\": \"{s}\", \"writeRoots\": [\".tmp_update\"]}}\n}}\n",
+            "  \"seed\": {{\"asset\": \"argon-seed.zip\", \"sha256\": \"{s}\", \"writeRoots\": [\".tmp_update\", \"boot\"]}}\n}}\n",
         .{ version_text, application, seed },
     );
 }

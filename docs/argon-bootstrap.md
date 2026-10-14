@@ -1,6 +1,8 @@
 # Argon bootstrap supervisor
 
-`bootstrap/updater` is the Mini Flip entrypoint at `/.tmp_update/updater` on the SD card. Stock Miyoo Linux boots normally. The bootstrap mounts the selected Argon runtime image read-only beneath `/tmp`, launches Argon from that mount, and writes diagnostics to `/.logs/argon-supervisor.log`.
+Stock Miyoo Linux loads `/boot/00-argon-miyoo-loop.ko` followed by `/boot/10-argon-early.ko`. The early module starts `/boot/argon-early-start`, which executes `/boot/argon-supervisor`. The supervisor mounts the selected runtime image read-only beneath `/tmp`, launches Argon, and logs to `/.logs/argon-supervisor.log`. A permanent `/.tmp_update/runtime.sh` blocks the stock frontend.
+
+All Argon startup machinery lives in `/boot`; `.tmp_update` contains only the stock blocker. Runtime commands poll every 50 ms with a default two-second timeout. There is no stock-launch fallback or loop-driver availability check.
 
 ## Fresh card
 
@@ -14,9 +16,9 @@ zig build package -Doptimize=ReleaseFast -Dversion=1.2.3
 
 `zig build dist` stages runtime files and creates `dist/runtime.sqfs`. Both commands validate launcher/core compatibility before image creation. `zig build package` creates `dist/argon.zip`, `dist/argon-seed.zip`, and `dist/argon-release.json`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
 
-Extract `dist/argon-seed.zip` into the card root, then copy `dist/argon.zip` to `/argon.zip`. The seed installs `.tmp_update/updater`, `.tmp_update/argon-miyoo-loop.ko`, and `.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update`. Preserve the helpers' executable modes. Format 3 requires a clean installation with these matching bootstrap files; the old directory updater cannot install it.
+Extract `dist/argon-seed.zip` into the card root, then copy `dist/argon.zip` to `/argon.zip`. The seed installs both numbered modules, `boot/argon-early-start`, `boot/argon-supervisor`, `boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update`, and `.tmp_update/runtime.sh`. Preserve the helpers' executable modes. Format 3 requires a clean installation with these matching bootstrap files; the old directory updater cannot install it.
 
-The archive contains `runtime.sqfs`, `devices.toml`, `.tmp_update/argon-miyoo-loop.ko`, the shell updater, and the profile bootstrap helper. The image contains Argon, cores, libraries, common system metadata, themes, and `release.toml`. The module and update helpers remain outside the image. This release supports only the Mini Flip profile `armv7-neon-gnueabihf-glibc217`.
+The archive contains `runtime.sqfs`, `devices.toml`, and the complete boot payload from the seed. The image contains Argon, cores, libraries, common system metadata, themes, and `release.toml`. The module and update helpers remain outside the image. Packaging validates the checked-in early module and loop digests; rebuilding the module uses pinned inputs documented in [early boot](early-boot.md). This release supports only the Mini Flip profile `armv7-neon-gnueabihf-glibc217`.
 
 ## GitHub Actions and local act runs
 
@@ -50,13 +52,13 @@ Change `ref` in `.github/act/tag-push.json` to test another version. Keep its `"
 
 act uses local working files, so it includes uncommitted changes. It does not guarantee a clean checkout. Checks and builds apply the project's known core patches and leave them in place. The workflows do not run `zig build clean`. Keep unrelated edits out of core submodules before running.
 
-If using act's downloaded wrapper, replace the `dist/` source paths with the extracted files. The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write root `.tmp_update`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
+If using act's downloaded wrapper, replace the `dist/` source paths with the extracted files. The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write roots `.tmp_update` and `boot`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
 
 ## Update and recovery
 
-For later updates, replace `/argon.zip` and reboot. The card-root native helper verifies manifest sizes and SHA-256 digests, stages the complete release under `/.updates/staging-release/`, syncs it, and renames it to `/.argon/releases/<version>/`. It publishes the matching card-root bootstrap files and atomically updates `/.updates/active-version`. The prior release remains selected by `/.updates/previous-version`; older releases are pruned.
+For later updates, replace `/argon.zip` and reboot. The card-root native helper verifies manifest sizes and SHA-256 digests, stages the complete release under `/.updates/staging-release/`, syncs it, and renames it to `/.argon/releases/<version>/`. It atomically replaces the native helper, supervisor, early helper, loop module, stock blocker, and early module in that order, then atomically updates `/.updates/active-version`. The prior release remains selected by `/.updates/previous-version`; older releases are pruned.
 
-Before launch, bootstrap loads the release's Miyoo loop module if block major 7 is absent, creates missing loop device nodes, mounts the image read-only, and checks its version/profile marker. Argon receives `ARGON_COMMON_ROOT`, `ARGON_PROFILE_ROOT`, and `ARGON_RELEASE_VERSION` from the mounted image.
+The numbered boot modules load loop before dispatching the supervisor. Before launch, the supervisor creates missing loop device nodes, mounts the image read-only, and checks its version/profile marker. Argon receives `ARGON_COMMON_ROOT`, `ARGON_PROFILE_ROOT`, and `ARGON_RELEASE_VERSION` from the mounted image.
 
 The update journal completes interrupted publication on the next run. A different `argon.zip` can then be processed in the same run. To request manual rollback, create an empty `/.updates/rollback` file and reboot. The rollback journal records a fixed source and target so interruption cannot swap the versions twice. Rollback leaves the card-root bootstrap installed; its format 3 contract supports the retained image.
 

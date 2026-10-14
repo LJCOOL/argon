@@ -31,7 +31,7 @@ static int call_usermodehelper(char *path, char **argv, char **env, int wait) {
     assert(references == 1);
     assert(wait == UMH_NO_WAIT);
     assert(strcmp(path, "/bin/sh") == 0);
-    assert(strcmp(argv[1], "/mnt/SDCARD/.tmp_update/argon-early-start") == 0);
+    assert(strcmp(argv[1], "/mnt/SDCARD/boot/argon-early-start") == 0);
     assert(argv[2] == NULL);
     assert(strcmp(env[0], "HOME=/") == 0);
     saved_argv = argv;
@@ -41,7 +41,7 @@ static int call_usermodehelper(char *path, char **argv, char **env, int wait) {
     int result = fn(); \
     assert(result == DISPATCH_RESULT); \
     assert(references == (DISPATCH_RESULT == 0 ? 1 : 0)); \
-    if (!result) assert(strcmp(saved_argv[1], "/mnt/SDCARD/.tmp_update/argon-early-start") == 0); \
+    if (!result) assert(strcmp(saved_argv[1], "/mnt/SDCARD/boot/argon-early-start") == 0); \
     return 0; \
 }
 '''

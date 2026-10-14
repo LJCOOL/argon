@@ -29,7 +29,8 @@ class BlockerTests(unittest.TestCase):
         self.root = pathlib.Path(self.temp.name)
         directory = self.root / '.tmp_update'
         directory.mkdir()
-        for name in ('runtime.sh', 'updater'):
+        (self.root / 'boot').mkdir()
+        for name in ('runtime.sh',):
             script = directory / name
             script.write_bytes(BLOCKER.read_bytes())
             script.chmod(0o755)
@@ -48,12 +49,14 @@ class BlockerTests(unittest.TestCase):
         self.temp.cleanup()
 
     def start_stock(self, direct=False):
-        command = ['/bin/sh', str(self.root / '.tmp_update/updater')] if direct else ['/bin/sh', '-c', STOCK_BRANCH]
+        command = ['/bin/sh', str(self.root / '.tmp_update/runtime.sh')] if direct else ['/bin/sh', '-c', STOCK_BRANCH]
+        report = self.root / '.logs/argon-stock-block.log'
+        previous_size = report.stat().st_size if report.exists() else 0
         process = subprocess.Popen(command, env=self.env, start_new_session=True,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.processes.append(process)
         deadline = time.monotonic() + 3
-        while not (self.root / '.logs/argon-stock-block.log').exists():
+        while not report.exists() or report.stat().st_size <= previous_size:
             if process.poll() is not None or time.monotonic() > deadline:
                 self.fail('stock blocker did not reach its wait loop')
             time.sleep(0.01)
@@ -79,7 +82,7 @@ class BlockerTests(unittest.TestCase):
         self.assert_blocked(self.start_stock())
 
     def test_supervisor_exit_does_not_release_stock(self):
-        supervisor = self.root / '.tmp_update/argon-supervisor'
+        supervisor = self.root / 'boot/argon-supervisor'
         supervisor.write_text('#!/bin/sh\nprintf once >> "$ROOT/launched"\nexit 0\n')
         process = self.start_stock()
         result = subprocess.run(['/bin/sh', str(HELPER)], env=self.env, capture_output=True)

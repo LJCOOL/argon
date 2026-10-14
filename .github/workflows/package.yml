@@ -47,7 +47,7 @@ jobs:
           metadata = json.loads((root / 'argon-release.json').read_text())
           assert metadata['schema'] == 2 and metadata['version'] == os.environ['VERSION']
           assert metadata['application']['destination'] == 'argon.zip'
-          assert metadata['seed']['writeRoots'] == ['.tmp_update']
+          assert metadata['seed']['writeRoots'] == ['.tmp_update', 'boot']
           for key, name in [('application', 'argon.zip'), ('seed', 'argon-seed.zip')]:
               assert metadata[key]['asset'] == name
               assert hashlib.sha256((root / name).read_bytes()).hexdigest() == metadata[key]['sha256']

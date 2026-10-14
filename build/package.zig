@@ -191,21 +191,19 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     }
 
     const mk_tmp_update = b.addSystemCommand(&.{
-        "sh", "-c", "mkdir -p dist/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217",
+        "sh", "-c", "mkdir -p dist/boot/bootstrap/armv7-neon-gnueabihf-glibc217",
     });
     mk_tmp_update.step.dependOn(&preflight.step);
 
-    const cp_updater = b.addSystemCommand(&.{
-        "sh", "-c", "cp -p bootstrap/updater dist/.tmp_update/updater",
+    const module_dir = b.option([]const u8, "deployment-module-dir", "Verified deployment module artifacts") orelse "bootstrap/early-module/artifacts";
+    const stage_boot = b.addSystemCommand(&.{
+        "python3",      "tools/make_early_boot_overlay.py", "--module-dir", module_dir,
+        "--loop",       "bootstrap/argon-miyoo-loop.ko",    "--blocker",    "bootstrap/argon-stock-block",
+        "--supervisor", "bootstrap/argon-supervisor",       "--helper",     "bootstrap/argon-early-start",
+        "--stage-dir",  "dist",
     });
-    cp_updater.step.dependOn(&mk_tmp_update.step);
-    assembly_step.dependOn(&cp_updater.step);
-
-    const cp_loop_module = b.addSystemCommand(&.{
-        "cp", "-p", "bootstrap/argon-miyoo-loop.ko", "dist/.tmp_update/argon-miyoo-loop.ko",
-    });
-    cp_loop_module.step.dependOn(&mk_tmp_update.step);
-    assembly_step.dependOn(&cp_loop_module.step);
+    stage_boot.step.dependOn(&mk_tmp_update.step);
+    assembly_step.dependOn(&stage_boot.step);
 
     const mk_loop_probe = b.addSystemCommand(&.{
         "sh", "-c", "mkdir -p dist/loop-probe/.tmp_update",
@@ -224,7 +222,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
 
     const cp_bootstrap_helper = b.addSystemCommand(&.{ "cp", "-p" });
     cp_bootstrap_helper.addFileArg(updater_exe.getEmittedBin());
-    cp_bootstrap_helper.addArg("dist/.tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
+    cp_bootstrap_helper.addArg("dist/boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
     cp_bootstrap_helper.step.dependOn(&mk_tmp_update.step);
     assembly_step.dependOn(&cp_bootstrap_helper.step);
 

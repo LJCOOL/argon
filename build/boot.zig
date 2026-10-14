@@ -36,7 +36,7 @@ pub fn register(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     b.step("early-module-tests", "Verify module dispatch lifetime at the kernel boundary").dependOn(&module_tests.step);
     const overlay_tests = b.addSystemCommand(&.{ "python3", "tools/make_early_boot_overlay_test.py" });
     b.step("early-overlay-tests", "Verify experimental archive validation").dependOn(&overlay_tests.step);
-    const module_dir = b.option([]const u8, "early-module-dir", "Verified early module output directory") orelse ".zig-cache/early-module";
+    const module_dir = b.option([]const u8, "early-module-dir", "Verified early module output directory") orelse "bootstrap/early-module/artifacts";
     const overlay = b.addSystemCommand(&.{ "python3", "tools/make_early_boot_overlay.py", "--module-dir", module_dir, "--blocker", "bootstrap/argon-stock-block" });
     const supervisor_path = b.option([]const u8, "early-supervisor", "Reviewed early supervisor preserving local settings") orelse "bootstrap/argon-supervisor";
     overlay.addArgs(&.{ "--supervisor", supervisor_path, "--helper", "bootstrap/argon-early-start", "--output", "dist/early-boot/argon-early-only-boot.zip" });

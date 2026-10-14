@@ -9,7 +9,9 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; cat "${CARD:-/dev/null}/log" "${CARD:-/de
 contains() { grep -F "$1" "$2" > /dev/null || fail "$1 missing from $2"; }
 prepare() {
     CARD=$TMP/$1
-    mkdir -p "$CARD/bin" "$CARD/.updates" "$CARD/.tmp_update/bootstrap/$PROFILE" "$CARD/dev"
+    if [ "$SUPERVISOR" = "$SCRIPT_DIR/argon-supervisor" ]; then BOOTSTRAP_DIR=$CARD/boot/bootstrap/$PROFILE
+    else BOOTSTRAP_DIR=$CARD/.tmp_update/bootstrap/$PROFILE; fi
+    mkdir -p "$BOOTSTRAP_DIR" "$CARD/bin" "$CARD/.updates" "$CARD/.tmp_update/bootstrap/$PROFILE" "$CARD/dev"
     export ARGON_ROOT=$CARD ARGON_SUPERVISOR_LOG=$CARD/log ARGON_LOOP_DEV_ROOT=$CARD/dev ARGON_BLOCK_DRIVERS=$CARD/drivers
     export EVENTS=$CARD/events PROFILE
     export ARGON_BOOT_STATE_DIR=$CARD/coordination
@@ -51,7 +53,7 @@ esac
 INNER
         chmod 755 "$release/fixture/profiles/$PROFILE/argon"
     done
-    cat > "$CARD/.tmp_update/bootstrap/$PROFILE/argon-update" <<'INNER'
+    cat > "$BOOTSTRAP_DIR/argon-update" <<'INNER'
 #!/bin/sh
 printf 'helper %s\n' "${1:-update}" >> "$EVENTS"
 [ "${FAKE_HELPER:-}" != failure ] || exit 1
@@ -65,7 +67,7 @@ else
     rm -f "$ARGON_ROOT/argon.zip"
 fi
 INNER
-    chmod 755 "$CARD/.tmp_update/bootstrap/$PROFILE/argon-update"
+    chmod 755 "$BOOTSTRAP_DIR/argon-update"
     cat > "$CARD/bin/mount" <<'INNER'
 #!/bin/sh
 printf 'mount %s\n' "$*" >> "$EVENTS"

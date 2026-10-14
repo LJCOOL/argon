@@ -7,11 +7,14 @@ const Archive = std.meta.Child(@typeInfo(@TypeOf(manifest.validateArchive)).@"fn
 const io = std.testing.io;
 const allocator = std.testing.allocator;
 const paths = [_][]const u8{
-    ".tmp_update/argon-miyoo-loop.ko",
-    ".tmp_update/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
-    ".tmp_update/updater",
+    "boot/00-argon-miyoo-loop.ko",
+    "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
+    ".tmp_update/runtime.sh",
+    "boot/10-argon-early.ko",
+    "boot/argon-early-start",
+    "boot/argon-supervisor",
 };
-const contents = [_][]const u8{ "module", "native helper", "shell helper" };
+const contents = [_][]const u8{ "module", "native helper", "shell helper", "early module", "early helper", "supervisor" };
 
 fn write(dir: std.Io.Dir, path: []const u8, bytes: []const u8) !void {
     if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| try dir.createDirPath(io, path[0..i]);
@@ -48,10 +51,10 @@ test "seed contains matching bootstrap files" {
     defer tmp.cleanup();
     var archive = try seed(tmp.dir, "seed.zip");
     defer archive.deinit();
-    try std.testing.expectEqual(3, archive.entries.len);
+    try std.testing.expectEqual(6, archive.entries.len);
     for (archive.entries, paths, contents, 0..) |entry, path, bytes, i| {
         try std.testing.expectEqualStrings(path, entry.name);
-        try std.testing.expectEqual(@as(u32, if (i == 0) 0o644 else 0o755), entry.mode);
+        try std.testing.expectEqual(@as(u32, if (i == 0 or i == 3) 0o644 else 0o755), entry.mode);
         try std.testing.expectEqual(.stored, entry.compression);
         var output: std.Io.Writer.Allocating = .init(allocator);
         defer output.deinit();
@@ -120,7 +123,8 @@ test "release JSON hashes complete archives" {
     const boot = root.get("seed").?.object;
     try std.testing.expectEqualStrings("argon-seed.zip", boot.get("asset").?.string);
     try std.testing.expectEqualStrings("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", boot.get("sha256").?.string);
-    try std.testing.expectEqual(1, boot.get("writeRoots").?.array.items.len);
+    try std.testing.expectEqual(2, boot.get("writeRoots").?.array.items.len);
     try std.testing.expectEqualStrings(".tmp_update", boot.get("writeRoots").?.array.items[0].string);
+    try std.testing.expectEqualStrings("boot", boot.get("writeRoots").?.array.items[1].string);
     try std.testing.expectError(error.InvalidVersion, subject.writeReleaseManifest(allocator, io, tmp.dir, "application.tmp", "seed.tmp", "invalid", &output.writer));
 }
