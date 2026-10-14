@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+SUPERVISOR=${ARGON_TEST_SUPERVISOR:-$SCRIPT_DIR/updater}
 TMP=$(mktemp -d /tmp/argon-supervisor-test.XXXXXX)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 PROFILE=armv7-neon-gnueabihf-glibc217
@@ -14,7 +15,7 @@ prepare() {
     export ARGON_BOOT_STATE_DIR=$CARD/coordination
     if [ -n "${ARGON_TEST_COORDINATOR:-}" ]; then
         cp "$ARGON_TEST_COORDINATOR" "$CARD/.tmp_update/argon-boot"
-        cp "$SCRIPT_DIR/updater" "$CARD/.tmp_update/updater"
+        cp "$SUPERVISOR" "$CARD/.tmp_update/updater"
     fi
     : > "$EVENTS"
     printf '7 loop\n' > "$CARD/drivers"
@@ -120,7 +121,7 @@ run_case() {
         PATH="$CARD/bin:$PATH" "$ARGON_TEST_COORDINATOR" --entry early --root "$CARD" --updater "$CARD/.tmp_update/updater" --state-dir "$ARGON_BOOT_STATE_DIR" > "$CARD/early-output" 2>&1 &
         early_pid=$!
     fi
-    PATH="$CARD/bin:$PATH" "$SCRIPT_DIR/updater" > "$CARD/output" 2>&1 &
+    PATH="$CARD/bin:$PATH" "$SUPERVISOR" > "$CARD/output" 2>&1 &
     pid=$!
     ticks=0
     while kill -0 "$pid" 2>/dev/null; do

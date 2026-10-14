@@ -1,0 +1,601 @@
+#!/bin/sh
+export ARGON_PERF_LOG=0
+export ARGON_DS_CPU_MHZ=1800
+export DS_R3D_BINS=4
+
+ROOT=${ARGON_ROOT:-/mnt/SDCARD}
+
+LOG=${ARGON_SUPERVISOR_LOG:-$ROOT/.logs/argon-supervisor.log}
+BACKOFFS=${ARGON_BACKOFFS:-"1 2 4 8 16 30"}
+STABLE_SECONDS=${ARGON_STABLE_SECONDS:-60}
+SAFE_FAILURES=${ARGON_SAFE_FAILURES:-5}
+STOP_GRACE_SECONDS=${ARGON_STOP_GRACE_SECONDS:-5}
+LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib
+# The MI GFX background cache defaults to enabled. Set it to 0 to disable it.
+ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE=${ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE:-1}
+PROFILE=armv7-neon-gnueabihf-glibc217
+BIN=
+UPDATE_ARCHIVE=$ROOT/argon.zip
+BOOTSTRAP_HELPER=$ROOT/.tmp_update/bootstrap/$PROFILE/argon-update
+UPDATE_HELPER=$BOOTSTRAP_HELPER
+ACTIVE_VERSION=$ROOT/.updates/active-version
+MARKER=$ROOT/.config/argon-disable-autostart
+
+mkdir -p "$ROOT/.logs" "$(dirname "$LOG")" || exit 1
+: >> "$LOG" || exit 1
+
+log() {
+    printf '%s\n' "$*" >> "$LOG"
+}
+
+valid_version() (
+    value=$1
+    case "$value" in ''|*[!0-9.B]*|*..*) exit 1 ;; esac
+    base=${value%%B*}
+    if [ "$base" != "$value" ]; then
+        beta=${value#*B}
+        case "$beta" in ''|*[!0-9]*) exit 1 ;; esac
+        case "$base" in *B*) exit 1 ;; esac
+    fi
+    old_ifs=$IFS
+    IFS=.
+    set -- $base
+    IFS=$old_ifs
+    [ "$#" -eq 3 ] || exit 1
+    for part do
+        case "$part" in ''|*[!0-9]*) exit 1 ;; esac
+    done
+    exit 0
+)
+
+read_version() {
+    [ -f "$1" ] || return 1
+    version=$(cat "$1") || return 1
+    valid_version "$version" || return 1
+    printf '%s\n' "$version"
+}
+
+runtime_point=
+runtime_mounted=0
+LOOP_DEV_ROOT=${ARGON_LOOP_DEV_ROOT:-/dev}
+BLOCK_DRIVERS=${ARGON_BLOCK_DRIVERS:-/proc/devices}
+
+runtime_command() {
+    "$@" >> "$LOG" 2>&1 &
+    runtime_pid=$!
+    ticks=0
+    while kill -0 "$runtime_pid" 2>/dev/null; do
+        if [ "$ticks" -ge "${ARGON_RUNTIME_COMMAND_SECONDS:-2}" ]; then
+            log "runtime command timed out: $* pid=$runtime_pid"
+            cat "/proc/$runtime_pid/status" "/proc/$runtime_pid/wchan" >> "$LOG" 2>/dev/null || :
+            kill -KILL "$runtime_pid" 2>/dev/null || :
+            return 124
+        fi
+        sleep 1
+        ticks=$((ticks + 1))
+    done
+    wait "$runtime_pid"
+}
+
+cleanup_runtime() {
+    if [ "$runtime_mounted" -eq 1 ]; then
+        if ! runtime_command umount "$runtime_point"; then
+            log "runtime cleanup failed: $runtime_point"
+            return 1
+        fi
+        runtime_mounted=0
+    fi
+    if [ -n "$runtime_point" ]; then
+        rmdir "$runtime_point" 2>/dev/null || :
+        runtime_point=
+    fi
+}
+
+select_release() {
+    selected=$1
+    valid_version "$selected" || return 1
+    release=$ROOT/.argon/releases/$selected
+    [ -f "$release/runtime.sqfs" ] || { log "runtime image missing: $selected"; return 1; }
+    if ! grep -Eq '^[[:space:]]*7[[:space:]]+loop[[:space:]]*$' "$BLOCK_DRIVERS"; then
+        [ -f "$release/.tmp_update/argon-miyoo-loop.ko" ] || return 1
+        runtime_command insmod "$release/.tmp_update/argon-miyoo-loop.ko" max_loop=1 || return 1
+        grep -Eq '^[[:space:]]*7[[:space:]]+loop[[:space:]]*$' "$BLOCK_DRIVERS" || return 1
+    fi
+    for node in loop-control loop0; do
+        device=$LOOP_DEV_ROOT/$node
+        if [ -e "$device" ]; then
+            if [ "$node" = loop0 ]; then [ -b "$device" ] || return 1
+            else [ -c "$device" ] || return 1; fi
+        elif [ "$node" = loop0 ]; then
+            runtime_command mknod "$device" b 7 0 || return 1
+        else
+            runtime_command mknod "$device" c 10 237 || return 1
+        fi
+    done
+    runtime_point=$(mktemp -d /tmp/argon-runtime.XXXXXX) || return 1
+    runtime_command mount -t squashfs -o ro,loop "$release/runtime.sqfs" "$runtime_point"
+    mount_status=$?
+    if [ "$mount_status" -ne 0 ]; then
+        if [ "$mount_status" -eq 124 ]; then
+            log "leaving timed-out mount directory: $runtime_point"
+            runtime_point=
+        else
+            cleanup_runtime || :
+        fi
+        return 1
+    fi
+    runtime_mounted=1
+    expected=$(printf 'version = "%s"\nprofile = "%s"\n' "$selected" "$PROFILE")
+    actual=$(cat "$runtime_point/release.toml") || return 1
+    [ "$actual" = "$expected" ] || { log "runtime marker mismatch: $selected"; return 1; }
+    ARGON_RELEASE_VERSION=$selected
+    ARGON_COMMON_ROOT=$runtime_point/common
+    ARGON_PROFILE_ROOT=$runtime_point/profiles/$PROFILE
+    BIN=$ARGON_PROFILE_ROOT/argon
+    [ -d "$ARGON_COMMON_ROOT" ] && [ -f "$BIN" ] && [ -x "$BIN" ] || {
+        log "Argon binary is not executable: $BIN"
+        return 1
+    }
+    LD_LIBRARY_PATH=$ARGON_PROFILE_ROOT/lib:/lib:/config/lib:/customer/lib
+    export ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION LD_LIBRARY_PATH
+    return 0
+}
+
+choose_helper() {
+    UPDATE_HELPER=$BOOTSTRAP_HELPER
+}
+
+poweroff_failed_releases() {
+    [ "$stopping" -eq 0 ] || exit "$signal_status"
+    log "fatal: neither release could launch; powering off"
+    sync
+    if ! busybox poweroff >> "$LOG" 2>&1; then
+        log "orderly poweroff failed; requesting forced poweroff"
+        busybox poweroff -f >> "$LOG" 2>&1 || log "forced poweroff request failed"
+    fi
+    while [ "$stopping" -eq 0 ]; do sleep 1 || :; done
+    exit "$signal_status"
+}
+
+fallback_release() {
+    [ "$stopping" -eq 0 ] || exit "$signal_status"
+    [ "$previous_attempted" -eq 0 ] || poweroff_failed_releases
+    previous_attempted=1
+    [ -n "$previous" ] && [ "$previous" != "$active" ] || poweroff_failed_releases
+    cleanup_runtime || poweroff_failed_releases
+    [ -x "$BOOTSTRAP_HELPER" ] || poweroff_failed_releases
+    log "attempting previous release: $previous"
+    "$BOOTSTRAP_HELPER" --rollback >> "$LOG" 2>&1 || poweroff_failed_releases
+    selected=$(read_version "$ACTIVE_VERSION") || poweroff_failed_releases
+    [ "$selected" = "$previous" ] || poweroff_failed_releases
+    select_release "$previous" || poweroff_failed_releases
+}
+
+supervisor_uptime=$(cat /proc/uptime 2>/dev/null) || supervisor_uptime=unavailable
+log "supervisor-entry uptime=$supervisor_uptime"
+log "supervisor start: root=$ROOT archive=$UPDATE_ARCHIVE profile=$PROFILE"
+
+loop_module_probe() (
+    set -x
+    bounded_command() {
+        "$@" &
+        command_pid=$!
+        ticks=0
+        while kill -0 "$command_pid" 2>/dev/null; do
+            if [ "$ticks" -ge 2 ]; then
+                printf 'command timed out: %s; pid=%s\n' "$1" "$command_pid"
+                cat "/proc/$command_pid/status" "/proc/$command_pid/wchan" "/proc/$command_pid/stack" 2>/dev/null || :
+                kill -KILL "$command_pid" 2>/dev/null || :
+                return 124
+            fi
+            sleep 1
+            ticks=$((ticks + 1))
+        done
+        wait "$command_pid"
+    }
+    image=$ROOT/.tmp_update/argon-filesystem-probe.sqfs
+    module=$ROOT/.tmp_update/argon-miyoo-loop.ko
+    point=$(mktemp -d /tmp/argon-loop-probe.XXXXXX) || exit 0
+    mounted=0
+    mount_timed_out=0
+    cleanup_probe() {
+        if [ "$mounted" -eq 1 ]; then
+            bounded_command umount "$point" || {
+                printf 'cleanup: unmount failed at %s\n' "$point"
+                return
+            }
+        fi
+        [ "$mount_timed_out" -eq 0 ] || return
+        rmdir "$point"
+    }
+    trap cleanup_probe EXIT
+    trap 'exit 0' HUP INT TERM
+    printf 'kernel:\n'
+    uname -a
+    printf '\nmodule: %s\n' "$module"
+    printf '\nloop devices before load:\n'
+    ls -l /dev/loop* /dev/loop-control /sys/module/loop /sys/block/loop* 2>/dev/null || :
+    printf '\nmodule load: insmod max_loop=1\n'
+    if bounded_command insmod "$module" max_loop=1; then
+        printf 'module load: insmod returned success\n'
+    else
+        status=$?
+        if [ "$status" -eq 124 ]; then
+            printf 'module load: TIMEOUT; skipping mount\n'
+        else
+            printf 'module load: FAIL; status=%s\n' "$status"
+        fi
+        printf '\nkernel messages after module load:\n'
+        bounded_command dmesg || :
+        exit 0
+    fi
+    drivers=$(cat /proc/devices) || drivers=
+    printf '\nblock drivers after load:\n%s\n' "$drivers"
+    if ! printf '%s\n' "$drivers" | grep -Eq '^[[:space:]]*7[[:space:]]+loop[[:space:]]*$'; then
+        printf 'mount-test: skipped; loop block driver not registered\n'
+        bounded_command dmesg || :
+        exit 0
+    fi
+    if ! grep -Eq '^loop[[:space:]]' /proc/modules; then
+        printf 'mount-test: skipped; loop module absent from /proc/modules\n'
+        bounded_command dmesg || :
+        exit 0
+    fi
+    if ! command -v mknod >/dev/null 2>&1; then
+        printf 'mount-test: skipped; mknod unavailable\n'
+        exit 0
+    fi
+    if [ ! -e /dev/loop-control ]; then
+        mknod /dev/loop-control c 10 237 || {
+            printf 'mount-test: FAIL; could not create loop-control node\n'
+            exit 0
+        }
+    fi
+    if [ ! -c /dev/loop-control ]; then
+        printf 'mount-test: FAIL; /dev/loop-control is not a character device\n'
+        exit 0
+    fi
+    if [ ! -e /dev/loop0 ]; then
+        mknod /dev/loop0 b 7 0 || {
+            printf 'mount-test: FAIL; could not create loop0 node\n'
+            exit 0
+        }
+    fi
+    if [ ! -b /dev/loop0 ]; then
+        printf 'mount-test: FAIL; /dev/loop0 is not a block device\n'
+        exit 0
+    fi
+    printf '\nloop devices after load:\n'
+    ls -l /dev/loop* /sys/module/loop /sys/block/loop* 2>/dev/null || :
+    printf '\nmount-test: squashfs ro,loop\n'
+    if bounded_command mount -t squashfs -o ro,loop "$image" "$point"; then
+        mounted=1
+        if [ "$(cat "$point/probe.txt" 2>/dev/null)" = argon-squashfs-probe-v1 ]; then
+            printf 'mount-test: PASS; loaded module, mounted image, and read marker\n'
+        else
+            printf 'mount-test: FAIL; mounted but content did not match\n'
+        fi
+        grep -F " $point " /proc/mounts || :
+    else
+        status=$?
+        if [ "$status" -eq 124 ]; then
+            mount_timed_out=1
+            printf 'mount-test: TIMEOUT; leaving temporary directory %s\n' "$point"
+        else
+            printf 'mount-test: FAIL; mount command failed\n'
+        fi
+    fi
+    printf '\nkernel messages after mount attempt:\n'
+    bounded_command dmesg || :
+    exit 0
+)
+
+filesystem_probe() (
+    set -x
+    bounded_command() {
+        "$@" &
+        command_pid=$!
+        ticks=0
+        while kill -0 "$command_pid" 2>/dev/null; do
+            if [ "$ticks" -ge 2 ]; then
+                printf 'command timed out: %s; pid=%s\n' "$1" "$command_pid"
+                cat "/proc/$command_pid/status" "/proc/$command_pid/wchan" "/proc/$command_pid/stack" 2>/dev/null || :
+                kill -KILL "$command_pid" 2>/dev/null || :
+                return 124
+            fi
+            sleep 1
+            ticks=$((ticks + 1))
+        done
+        wait "$command_pid"
+    }
+    printf 'kernel:\n'
+    uname -a
+    printf '\nidentity:\n'
+    id
+    printf '\nfilesystems:\n'
+    cat /proc/filesystems
+    printf '\nloop devices:\n'
+    ls -l /dev/loop* /dev/block/loop* /sys/module/loop 2>/dev/null
+    printf '\nblock drivers:\n'
+    drivers=$(cat /proc/devices) || drivers=
+    printf '%s\n' "$drivers"
+    printf '\nloop sysfs:\n'
+    ls -ld /sys/block/loop* /sys/devices/virtual/block/loop* 2>/dev/null || :
+    printf '\nmounts:\n'
+    cat /proc/mounts
+    printf '\ntools:\n'
+    for tool in mount umount losetup busybox zcat find modinfo modprobe insmod dmesg; do
+        command -v "$tool" || :
+    done
+    printf '\nmount help:\n'
+    mount --help
+    printf '\nkernel configuration:\n'
+    if [ -r /proc/config.gz ]; then
+        zcat /proc/config.gz | grep -E 'CONFIG_(SQUASHFS|BLK_DEV_LOOP|EXT4_FS)'
+    else
+        printf 'unavailable\n'
+    fi
+    printf '\nloaded modules:\n'
+    cat /proc/modules
+    printf '\nloop module candidates:\n'
+    for directory in /lib/modules /usr/lib/modules /config /customer /vendor; do
+        if [ -d "$directory" ]; then
+            bounded_command find "$directory" -type f \( -name 'loop.ko*' -o -name modules.dep -o -name modules.builtin \) -print || :
+        fi
+    done
+    printf '\nloop module metadata:\n'
+    if command -v modinfo >/dev/null 2>&1; then
+        bounded_command modinfo loop || :
+    else
+        printf 'modinfo unavailable\n'
+    fi
+    printf '\nkernel messages:\n'
+    bounded_command dmesg || :
+    image=$ROOT/.tmp_update/argon-filesystem-probe.sqfs
+    if [ ! -f "$image" ]; then
+        printf '\nmount-test: skipped; image missing\n'
+        exit 0
+    fi
+    if ! printf '%s\n' "$drivers" | grep -Eq '^[[:space:]]*7[[:space:]]+loop[[:space:]]*$'; then
+        printf '\nmount-test: skipped; loop driver not registered\n'
+        exit 0
+    fi
+    point=$(mktemp -d /tmp/argon-filesystem-probe.XXXXXX) || exit 0
+    mounted=0
+    mount_timed_out=0
+    cleanup_probe() {
+        if [ "$mounted" -eq 1 ]; then
+            bounded_command umount "$point" || {
+                printf 'cleanup: unmount failed at %s\n' "$point"
+                return
+            }
+        fi
+        [ "$mount_timed_out" -eq 0 ] || return
+        rmdir "$point"
+    }
+    trap cleanup_probe EXIT
+    trap 'exit 0' HUP INT TERM
+    printf '\nmount-test: squashfs ro,loop\n'
+    if bounded_command mount -t squashfs -o ro,loop "$image" "$point"; then
+        mounted=1
+        if [ "$(cat "$point/probe.txt")" = argon-squashfs-probe-v1 ]; then
+            printf 'mount-test: PASS; mounted and read gzip SquashFS image\n'
+        else
+            printf 'mount-test: FAIL; mounted but content did not match\n'
+        fi
+        grep -F " $point " /proc/mounts || :
+    else
+        status=$?
+        if [ "$status" -eq 124 ]; then
+            mount_timed_out=1
+            printf 'mount-test: TIMEOUT; leaving temporary directory %s\n' "$point"
+        else
+            printf 'mount-test: FAIL; mount command failed\n'
+        fi
+    fi
+    printf '\nkernel messages after mount attempt:\n'
+    bounded_command dmesg || :
+    exit 0
+)
+
+loop_module=$ROOT/.tmp_update/argon-miyoo-loop.ko
+loop_module_report=$ROOT/.logs/argon-loop-probe.log
+if [ -f "$loop_module" ] && [ -f "$ROOT/.tmp_update/argon-filesystem-probe.sqfs" ] && [ ! -s "$loop_module_report" ]; then
+    if printf 'Argon loop module probe starting\n' > "$loop_module_report"; then
+        log "loop module probe starting: report=$loop_module_report"
+        loop_module_probe >> "$loop_module_report" 2>&1 || log "loop module probe exited with failure"
+        log "loop module probe returned: report=$loop_module_report"
+    else
+        log "loop module probe report could not be written: $loop_module_report"
+    fi
+fi
+
+if [ -f "$MARKER" ]; then
+    log "autostart disabled by marker: $MARKER"
+    exit 0
+fi
+
+probe_report=$ROOT/.logs/argon-filesystem-probe.log
+if [ -f "$ROOT/.tmp_update/argon-filesystem-probe.sqfs" ] && [ ! -s "$probe_report" ]; then
+    if printf 'Argon filesystem probe starting\n' > "$probe_report"; then
+        log "filesystem probe starting: report=$probe_report"
+        filesystem_probe >> "$probe_report" 2>&1 || log "filesystem probe exited with failure"
+        log "filesystem probe returned: report=$probe_report"
+    else
+        log "filesystem probe report could not be written: $probe_report"
+    fi
+fi
+
+child_pid=
+stopping=0
+pending_signal=TERM
+signal_status=143
+
+terminate_child() {
+    signal=$1
+    log "terminating Argon: signal=$signal pid=$child_pid"
+    if kill "-$signal" "$child_pid" 2>/dev/null; then
+        sleep "$STOP_GRACE_SECONDS"
+        log "escalating Argon termination: signal=KILL pid=$child_pid"
+        kill -KILL "$child_pid" 2>/dev/null || :
+    fi
+}
+
+forward_signal() {
+    signal=$1
+    log "signal received: signal=$signal child_pid=${child_pid:-none}"
+    stopping=1
+    pending_signal=$signal
+    case "$signal" in
+        INT) signal_status=130 ;;
+        HUP) signal_status=129 ;;
+        *) signal_status=143 ;;
+    esac
+    if [ -n "$child_pid" ]; then
+        terminate_child "$signal"
+    fi
+}
+
+hold_boot_after_update_failure() {
+    log "boot held after update failure"
+    while [ "$stopping" -eq 0 ]; do
+        sleep 1 || :
+    done
+    exit "$signal_status"
+}
+
+trap 'forward_signal TERM' TERM
+trap 'forward_signal INT' INT
+trap 'forward_signal HUP' HUP
+trap 'cleanup_runtime || :' EXIT
+
+update_failed=0
+if [ -f "$UPDATE_ARCHIVE" ] || [ -f "$ROOT/.updates/profile-journal" ] || [ -f "$ROOT/.updates/rollback" ] || [ -f "$ROOT/.updates/rollback-journal" ]; then
+    choose_helper
+    if [ ! -x "$UPDATE_HELPER" ]; then
+        log "fatal: updater helper is not executable: $UPDATE_HELPER"
+        poweroff_failed_releases
+    fi
+    if [ -f "$UPDATE_ARCHIVE" ]; then
+        log "update archive found: $UPDATE_ARCHIVE"
+    else
+        log "update recovery required"
+    fi
+    unset ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION
+    log "starting update helper: $UPDATE_HELPER"
+    LD_LIBRARY_PATH=$(dirname "$UPDATE_HELPER")/lib:/lib:/config/lib:/customer/lib
+    export LD_LIBRARY_PATH
+    "$UPDATE_HELPER" >> "$LOG" 2>&1
+    update_status=$?
+    log "update helper exited: status=$update_status"
+    case "$update_status" in
+        0)
+            ;;
+        1)
+            log "update helper reported an unrecoverable failure"
+            update_failed=1
+            ;;
+        *)
+            log "update helper exited with unexpected status $update_status"
+            update_failed=1
+            ;;
+    esac
+else
+    log "no update archive: $UPDATE_ARCHIVE"
+fi
+
+[ "$stopping" -eq 0 ] || exit "$signal_status"
+
+active=$(read_version "$ACTIVE_VERSION") || active=
+previous=$(read_version "$ROOT/.updates/previous-version") || previous=
+previous_attempted=0
+if [ -z "$active" ] || ! select_release "$active"; then
+    fallback_release
+fi
+
+export ROOT LD_LIBRARY_PATH ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION
+export ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE
+cd "$ROOT" || {
+    log "fatal: could not change directory to $ROOT"
+    exit 1
+}
+
+backoff_for_failure() {
+    wanted=$1
+    index=1
+    selected=30
+    for value in $BACKOFFS; do
+        selected=$value
+        [ "$index" -ge "$wanted" ] && break
+        index=$((index + 1))
+    done
+    printf '%s\n' "$selected"
+}
+
+failure_count=0
+launch_stable=0
+
+while :; do
+    [ "$stopping" -eq 0 ] || exit "$signal_status"
+
+    started=$(date +%s)
+    log "starting Argon: path=$BIN"
+    "$BIN" >> "$LOG" 2>&1 &
+    child_pid=$!
+    launcher_uptime=$(cat /proc/uptime 2>/dev/null) || launcher_uptime=unavailable
+    log "launcher-spawn uptime=$launcher_uptime pid=$child_pid"
+    log "Argon started: pid=$child_pid"
+    if [ "$stopping" -ne 0 ]; then
+        terminate_child "$pending_signal"
+    fi
+    wait "$child_pid"
+    status=$?
+    child_pid=
+
+    if [ "$stopping" -ne 0 ]; then
+        exit "$signal_status"
+    fi
+
+    finished=$(date +%s)
+    elapsed=$((finished - started))
+    log "Argon exited: status=$status elapsed=${elapsed}s"
+    if [ "$status" -eq 0 ]; then
+        log "Argon exit 0; supervisor stopping"
+        exit 0
+    fi
+    if [ "$status" -eq 75 ]; then
+        log "Argon exit 75; another instance is running"
+        exit 75
+    fi
+
+    if [ "$elapsed" -ge "$STABLE_SECONDS" ]; then
+        launch_stable=1
+        failure_count=0
+        log "Argon exit $status after ${elapsed}s; stable run reset"
+    elif [ "$launch_stable" -eq 0 ]; then
+        log "early launch failure: $ARGON_RELEASE_VERSION"
+        fallback_release
+        continue
+    else
+        failure_count=$((failure_count + 1))
+        log "Argon exit $status after ${elapsed}s; rapid failure $failure_count/$SAFE_FAILURES"
+    fi
+
+    backoff=$(backoff_for_failure "$failure_count")
+    log "retrying after backoff ${backoff}s"
+    if [ "$failure_count" -ge "$SAFE_FAILURES" ]; then
+        mkdir -p "$ROOT/.config" || {
+            [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
+            exit 1
+        }
+        : > "$MARKER" || {
+            [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
+            exit 1
+        }
+        log "safe mode enabled after $failure_count rapid failures: $MARKER"
+        [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
+        exit 0
+    fi
+
+    sleep "$backoff" || :
+done

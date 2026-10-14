@@ -1,0 +1,11 @@
+#!/bin/sh
+# Keep stock startup inside its runtime branch until poweroff.
+trap '' HUP INT TERM
+ROOT=${ARGON_ROOT:-/mnt/SDCARD}
+if mkdir -p "$ROOT/.logs" 2>/dev/null; then
+    uptime=$(cat /proc/uptime 2>/dev/null) || uptime=unavailable
+    printf 'stock-block-entry uptime=%s\n' "$uptime" >> "$ROOT/.logs/argon-stock-block.log" 2>/dev/null || :
+fi
+while :; do
+    sleep 60 || :
+done
