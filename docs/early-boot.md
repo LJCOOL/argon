@@ -55,6 +55,8 @@ sh tools/ci/check.sh
 zig build updater-integration-tests
 ```
 
-Checks cover the permanent stock blocker, helper dispatch, polling deadline, kernel API boundary, archive paths/modes/hashes, atomic boot publication, and interrupted updates. Run the shell and process checks on Linux when developing on macOS.
+Checks cover the permanent stock blocker, helper dispatch, kernel API boundary, archive paths/modes/hashes, atomic boot publication, and interrupted updates. Run the shell and process checks on Linux when developing on macOS.
+
+Runner input, video, and settings-card suites are optional host checks because Linux ARM64 LLVM cannot compile their C-varargs callback.
 
 To return to stock startup, power off and remove `boot/10-argon-early.ko` and `.tmp_update/runtime.sh`. This does not flash internal firmware.

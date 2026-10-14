@@ -596,7 +596,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     const run_video_tests = b.addRunArtifact(video_tests);
     run_video_tests.step.name = "run video_tests";
-    test_step.dependOn(&run_video_tests.step);
     const video_tests_step = b.step("video-tests", "Run runner video host tests");
     video_tests_step.dependOn(&run_video_tests.step);
 
@@ -864,7 +863,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     argonrun_input_tests.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
     const run_argonrun_input_tests = b.addRunArtifact(argonrun_input_tests);
-    test_step.dependOn(&run_argonrun_input_tests.step);
     const runner_input_tests_step = b.step("runner-input-tests", "Run runner input host tests");
     runner_input_tests_step.dependOn(&run_argonrun_input_tests.step);
 
@@ -1966,7 +1964,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     settings_card_module.addImport("input_map", host_input_map_mod);
     const settings_card_suite = b.addTest(.{ .root_module = settings_card_module });
     const run_settings_card_suite = b.addRunArtifact(settings_card_suite);
-    test_step.dependOn(&run_settings_card_suite.step);
+    b.step("runner-settings-card-tests", "Run runner settings card host tests").dependOn(&run_settings_card_suite.step);
 
     return .{ .aggregate = test_step, .device = test_dev_mod, .install_updater = install_host_updater };
 }
