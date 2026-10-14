@@ -30,8 +30,6 @@ pub fn register(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     b.step("early-helper-tests", "Verify direct early supervisor dispatch").dependOn(&helper_tests.step);
     const early_only_tests = b.addSystemCommand(&.{ "python3", "bootstrap/early_only_test.py" });
     b.step("early-only-tests", "Verify permanent stock blocking and early-only launch").dependOn(&early_only_tests.step);
-    const module_tests = b.addSystemCommand(&.{ "python3", "bootstrap/early_module_test.py" });
-    b.step("early-module-tests", "Verify module dispatch lifetime at the kernel boundary").dependOn(&module_tests.step);
     const overlay_tests = b.addSystemCommand(&.{ "python3", "tools/make_early_boot_overlay_test.py" });
     b.step("early-overlay-tests", "Verify experimental archive validation").dependOn(&overlay_tests.step);
     const module_dir = b.option([]const u8, "early-module-dir", "Verified early module output directory") orelse "bootstrap/early-module/artifacts";

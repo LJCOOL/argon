@@ -18,7 +18,7 @@ zig build package -Doptimize=ReleaseFast -Dversion=1.2.3
 
 Extract `dist/argon-seed.zip` into the card root, then copy `dist/argon.zip` to `/argon.zip`. The seed installs both numbered modules, `boot/argon-early-start`, `boot/argon-supervisor`, `boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update`, and `.tmp_update/runtime.sh`. Preserve the helpers' executable modes. Format 3 requires a clean installation with these matching bootstrap files; the old directory updater cannot install it.
 
-The archive contains `runtime.sqfs`, `devices.toml`, and the complete boot payload from the seed. The image contains Argon, cores, libraries, common system metadata, themes, and `release.toml`. The module and update helpers remain outside the image. Packaging validates the checked-in early module and loop digests; rebuilding the module uses pinned inputs documented in [early boot](early-boot.md). This release supports only the Mini Flip profile `armv7-neon-gnueabihf-glibc217`.
+The archive contains `runtime.sqfs`, `devices.toml`, and the complete boot payload from the seed. The image contains Argon, cores, libraries, common system metadata, themes, and `release.toml`. The module and update helpers remain outside the image. Packaging validates the checked-in early module and loop digests; the separate `argon-miyoo-modules` repository builds modules with pinned inputs documented in [early boot](early-boot.md). This release supports only the Mini Flip profile `armv7-neon-gnueabihf-glibc217`.
 
 ## GitHub Actions and local act runs
 

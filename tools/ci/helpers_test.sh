@@ -48,7 +48,7 @@ cat > "$fixture/bin/zig" <<'STUB'
 [ "$1" = build ] || exit 99
 case "$2" in
     test)
-        [ "$*" = 'build test package-tests runtime-image-tests early-only-tests early-helper-tests early-module-tests early-overlay-tests' ] || exit 99
+        [ "$*" = 'build test package-tests runtime-image-tests early-only-tests early-helper-tests early-overlay-tests' ] || exit 99
         exit "${CHECK_STATUS:-0}" ;;
     clean)
         touch "$CLEAN_MARKER"

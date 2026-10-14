@@ -35,15 +35,20 @@ The module's new `/boot` helper path requires a device trial. Inspect `.logs/arg
 
 `bootstrap/early-module/artifacts` stores the early module, effective kernel configuration, and build manifest. Packaging verifies their hashes, pinned source/compiler inputs, ARM ELF format, vermagic, helper path, and the tested loop digest.
 
-The kernel revision is `979122be45d470e959c2245c996fa93dea10069b` in linux-chenxing/linux-chenxing-vendor-slop. GCC 8.2.1 and the kernel archive are pinned in `bootstrap/early-module/inputs.json`; the Dockerfile pins its Ubuntu image. The rebuilt loop matches the device-tested binary exactly.
+The source, kernel-boundary test, pinned inputs, and container build live in the separate `argon-miyoo-modules` repository. Its `modules/early/` directory contains the early module; shared build tooling lives at the repository root.
+
+The kernel revision remains `979122be45d470e959c2245c996fa93dea10069b` in linux-chenxing/linux-chenxing-vendor-slop. GCC 8.2.1 and the kernel archive are pinned in that repository's `inputs.json`; its Dockerfile pins Ubuntu. The rebuilt loop matches the device-tested binary exactly.
+
+With both repositories checked out side by side:
 
 ```sh
-podman build --platform linux/amd64 -t localhost/argon-early-module:experiment bootstrap/early-module
-mkdir -p .zig-cache/early-module
+podman build --platform linux/amd64 -t localhost/argon-miyoo-modules ../argon-miyoo-modules
+mkdir -p ../argon-miyoo-modules/artifacts
 podman run --rm --platform linux/amd64 \
-  -v "$(pwd)/.zig-cache/early-module:/out" \
-  localhost/argon-early-module:experiment
-zig build early-boot-overlay -Dearly-module-dir="$PWD/.zig-cache/early-module"
+  -v "$(cd ../argon-miyoo-modules && pwd)/artifacts:/out" \
+  localhost/argon-miyoo-modules
+python3 ../argon-miyoo-modules/modules/early/test.py
+zig build early-boot-overlay -Dearly-module-dir="$(cd ../argon-miyoo-modules && pwd)/artifacts"
 ```
 
 Docker can replace Podman. Cached archives can be mounted under `/inputs` and selected with `ARGON_KERNEL_ARCHIVE` and `ARGON_TOOLCHAIN_ARCHIVE`; checksum validation remains mandatory. Use `-Ddeployment-module-dir=/absolute/verified/output` to stage another build in the standard package.
@@ -55,7 +60,7 @@ sh tools/ci/check.sh
 zig build updater-integration-tests
 ```
 
-Checks cover the permanent stock blocker, helper dispatch, kernel API boundary, archive paths/modes/hashes, atomic boot publication, and interrupted updates. Run the shell and process checks on Linux when developing on macOS.
+Checks cover the permanent stock blocker, helper dispatch, archive paths/modes/hashes, atomic boot publication, and interrupted updates. Run the shell and process checks on Linux when developing on macOS.
 
 Runner input, video, and settings-card suites are optional host checks because Linux ARM64 LLVM cannot compile their C-varargs callback.
 
