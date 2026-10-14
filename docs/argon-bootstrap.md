@@ -46,6 +46,15 @@ act push -W .github/workflows/package.yml -e .github/act/tag-push.json --contain
 
 The socket mount is disabled because these jobs do not invoke Docker inside their runners. Add the machine name to `podman machine start` and `podman machine inspect` if using a nondefault machine.
 
+If artifact uploads time out at `CreateArtifact`, check the address in act's `Start server on` message. A VPN can make act select an address that the Podman runner cannot reach. Pass the Mac's LAN address explicitly, using the active network interface in place of `en0` when necessary:
+
+```sh
+act push -W .github/workflows/package.yml -e .github/act/tag-push.json \
+  --container-daemon-socket=- --artifact-server-addr "$(ipconfig getifaddr en0)"
+```
+
+The address must belong to the Mac and be reachable from the runner. `localhost` and `0.0.0.0` do not solve this: act also advertises the binding address as the runner's artifact endpoint, while Podman runs inside a separate VM. A connection failure before `CreateArtifact` completes occurs before bundle bytes upload; changing compression or increasing upload timeouts does not fix the unreachable address.
+
 Change `ref` in `.github/act/tag-push.json` to test another version. Keep its `"act": true` field: it skips the publishing job locally. The job also rejects an `ACT` environment marker before any Release mutation. Local packaging needs no publishing token.
 
 `.actrc` maps Ubuntu 22.04 to `catthehacker/ubuntu:act-22.04` and enables the artifact server at `.act/artifacts/`. On Apple Silicon, add `--container-architecture linux/amd64` if the selected image or tool requires it. The package command writes all three files into `dist/` inside the runner. act uploads a wrapper bundle containing those files under `.act/artifacts/`; extract that wrapper once to retrieve them. There is no separate `.act/argon.zip` output. A native `zig build package` leaves the three files directly in the local `dist/` directory.

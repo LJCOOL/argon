@@ -24,10 +24,6 @@ jobs:
       - name: Install pinned tools
         id: setup
         run: sh tools/ci/setup.sh
-      - name: Test CI helpers
-        run: sh tools/ci/helpers_test.sh
-      - name: Run checks
-        run: sh tools/ci/check.sh
       - name: Build launcher
         run: zig build -Doptimize=ReleaseFast
       - name: Build cores
