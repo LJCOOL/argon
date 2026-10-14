@@ -4,6 +4,7 @@ const std = @import("std");
 const modules = @import("build/modules.zig");
 const tests = @import("build/tests.zig");
 const cores = @import("build/cores.zig");
+const boot = @import("build/boot.zig");
 const package = @import("build/package.zig");
 
 /// Registers application builds, host checks, core commands, and release packaging.
@@ -37,6 +38,7 @@ pub fn build(b: *std.Build) void {
         .z2d = z2d_dep.module("z2d"),
         .host_z2d = host_z2d_mod,
     };
+    boot.register(b, target, optimize);
     const production = modules.createProduction(b, config);
     b.installArtifact(production.launcher);
     b.installArtifact(production.updater);
