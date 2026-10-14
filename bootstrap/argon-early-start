@@ -1,0 +1,30 @@
+#!/bin/sh
+# Dispatch diagnostics or the early supervisor with an explicit environment.
+ROOT=${ARGON_ROOT:-/mnt/SDCARD}
+STATE=${ARGON_BOOT_STATE_DIR:-/tmp/argon-boot}
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib
+export ROOT PATH LD_LIBRARY_PATH
+REPORT=$ROOT/.logs/argon-early-boot.log
+mkdir -p "$ROOT/.logs" || exit 1
+: >> "$REPORT" || exit 1
+uptime=$(cat /proc/uptime 2>/dev/null) || uptime=unavailable
+printf 'helper-entry uptime=%s\n' "$uptime" >> "$REPORT"
+mode=diagnostic
+if [ -f "$ROOT/.config/argon-early-boot-mode" ]; then
+    mode=$(cat "$ROOT/.config/argon-early-boot-mode") || exit 1
+fi
+case "$mode" in
+    diagnostic)
+        printf 'diagnostic complete; normal startup continues\n' >> "$REPORT"
+        exit 0 ;;
+    launch) ;;
+    *) printf 'invalid mode; normal startup continues\n' >> "$REPORT"; exit 1 ;;
+esac
+if [ -f "$ROOT/.config/argon-disable-autostart" ]; then
+    printf 'autostart disabled; normal startup continues\n' >> "$REPORT"
+    exit 0
+fi
+COORDINATOR=$ROOT/.tmp_update/argon-boot
+[ -x "$COORDINATOR" ] || exit 1
+exec "$COORDINATOR" --entry early --root "$ROOT" --updater "$ROOT/.tmp_update/updater" --state-dir "$STATE" >> "$REPORT" 2>&1
