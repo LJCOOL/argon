@@ -130,6 +130,25 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertFalse(self.state.exists())
 
+    def test_bootstrap_replaced_during_update(self):
+        owner = self.start('early')
+        self.wait_for(lambda: self.count() == 1)
+        replacement = self.root / 'replacement'
+        replacement.write_text('#!/bin/sh\necho duplicate >> "$ARGON_ROOT/events"\nexit 0\n')
+        replacement.replace(self.updater)
+        waiter = self.start('normal')
+        self.release.touch()
+        self.assertEqual(owner.wait(timeout=3), 0)
+        self.assertEqual(waiter.wait(timeout=3), 0)
+        self.assertEqual(self.events.read_text(), 'start\n')
+
+    def test_log_write_failure_does_not_break_completion(self):
+        (self.root / '.logs').touch()
+        self.release.touch()
+        self.assertEqual(self.start('early').wait(timeout=3), 0)
+        self.assertEqual(self.start('normal').wait(timeout=3), 0)
+        self.assertEqual(self.count(), 1)
+
     def test_signal_forwarding(self):
         self.updater.write_text('#!/bin/sh\ntrap "exit 143" TERM\n'
                                 'echo start >> "$ARGON_ROOT/events"\nwhile :; do sleep 0.02; done\n')

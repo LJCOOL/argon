@@ -11,6 +11,11 @@ prepare() {
     mkdir -p "$CARD/bin" "$CARD/.updates" "$CARD/.tmp_update/bootstrap/$PROFILE" "$CARD/dev"
     export ARGON_ROOT=$CARD ARGON_SUPERVISOR_LOG=$CARD/log ARGON_LOOP_DEV_ROOT=$CARD/dev ARGON_BLOCK_DRIVERS=$CARD/drivers
     export EVENTS=$CARD/events PROFILE
+    export ARGON_BOOT_STATE_DIR=$CARD/coordination
+    if [ -n "${ARGON_TEST_COORDINATOR:-}" ]; then
+        cp "$ARGON_TEST_COORDINATOR" "$CARD/.tmp_update/argon-boot"
+        cp "$SCRIPT_DIR/updater" "$CARD/.tmp_update/updater"
+    fi
     : > "$EVENTS"
     printf '7 loop\n' > "$CARD/drivers"
     printf '1.2.4\n' > "$CARD/.updates/active-version"
@@ -94,6 +99,11 @@ INNER
 printf 'busybox %s\n' "$*" >> "$EVENTS"
 [ "${FAKE_POWEROFF:-}" != failure ] || exit 1
 INNER
+    cat > "$CARD/bin/killall" <<'INNER'
+#!/bin/sh
+[ "$1" = updateui ] || exit 1
+printf stopped > "$ARGON_ROOT/stock-ui-stopped"
+INNER
     cat > "$CARD/bin/sync" <<'INNER'
 #!/bin/sh
 printf 'sync\n' >> "$EVENTS"
@@ -105,6 +115,11 @@ INNER
     chmod 755 "$CARD/bin/"*
 }
 run_case() {
+    early_pid=
+    if [ -n "${ARGON_TEST_EARLY:-}" ]; then
+        PATH="$CARD/bin:$PATH" "$ARGON_TEST_COORDINATOR" --entry early --root "$CARD" --updater "$CARD/.tmp_update/updater" --state-dir "$ARGON_BOOT_STATE_DIR" > "$CARD/early-output" 2>&1 &
+        early_pid=$!
+    fi
     PATH="$CARD/bin:$PATH" "$SCRIPT_DIR/updater" > "$CARD/output" 2>&1 &
     pid=$!
     ticks=0
@@ -120,6 +135,9 @@ run_case() {
     done
     status=0
     wait "$pid" || status=$?
+    if [ -n "$early_pid" ]; then
+        wait "$early_pid" || :
+    fi
 }
 previous() { printf '1.2.3\n' > "$CARD/.updates/previous-version"; }
 shutdown_expected() {
@@ -192,4 +210,14 @@ unset STOP_AFTER_LAUNCH
 contains 'umount' "$EVENTS"
 prepare disabled; mkdir "$CARD/.config"; : > "$CARD/.config/argon-disable-autostart"; run_case
 [ ! -s "$EVENTS" ] || fail 'disabled autostart mounted runtime'
+prepare missing-loop
+printf 'no loop driver\n' > "$ARGON_BLOCK_DRIVERS"
+run_case
+[ "$status" = 0 ] || fail 'late loop loading failed'
+contains 'insmod' "$EVENTS"
+[ "$(grep -c '^launch' "$EVENTS")" = 1 ] || fail 'late loop load duplicated launcher'
+if [ -n "${ARGON_TEST_COORDINATOR:-}" ]; then
+    [ -f "$CARD/stock-ui-stopped" ] || fail 'stock update UI was not stopped'
+fi
+
 printf 'updater tests passed\n'

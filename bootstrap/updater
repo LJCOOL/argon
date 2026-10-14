@@ -4,6 +4,25 @@ export ARGON_DS_CPU_MHZ=1800
 export DS_R3D_BINS=4
 
 ROOT=${ARGON_ROOT:-/mnt/SDCARD}
+
+BOOT_STATE=${ARGON_BOOT_STATE_DIR:-/tmp/argon-boot}
+COORDINATOR=$ROOT/.tmp_update/argon-boot
+if [ "${1:-}" = --argon-supervisor ]; then
+    [ "$#" -eq 1 ] || exit 2
+    shift
+elif [ "$#" -ne 0 ]; then
+    exit 2
+elif [ -x "$COORDINATOR" ]; then
+    killall updateui 2>/dev/null || :
+    exec "$COORDINATOR" --entry normal --root "$ROOT" --updater "$ROOT/.tmp_update/updater" --state-dir "$BOOT_STATE"
+elif [ -e "$BOOT_STATE/started" ] || [ -e "$BOOT_STATE/owner.lock" ]; then
+    printf 'argon: coordinator unavailable with existing boot state; boot held\n' >&2
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
+    trap 'exit 129' HUP
+    while :; do sleep 1; done
+fi
+
 LOG=${ARGON_SUPERVISOR_LOG:-$ROOT/.logs/argon-supervisor.log}
 BACKOFFS=${ARGON_BACKOFFS:-"1 2 4 8 16 30"}
 STABLE_SECONDS=${ARGON_STABLE_SECONDS:-60}
@@ -170,6 +189,8 @@ fallback_release() {
     select_release "$previous" || poweroff_failed_releases
 }
 
+supervisor_uptime=$(cat /proc/uptime 2>/dev/null) || supervisor_uptime=unavailable
+log "supervisor-entry uptime=$supervisor_uptime"
 log "supervisor start: root=$ROOT archive=$UPDATE_ARCHIVE profile=$PROFILE"
 
 loop_module_probe() (
@@ -539,6 +560,8 @@ while :; do
     log "starting Argon: path=$BIN"
     "$BIN" >> "$LOG" 2>&1 &
     child_pid=$!
+    launcher_uptime=$(cat /proc/uptime 2>/dev/null) || launcher_uptime=unavailable
+    log "launcher-spawn uptime=$launcher_uptime pid=$child_pid"
     log "Argon started: pid=$child_pid"
     if [ "$stopping" -ne 0 ]; then
         terminate_child "$pending_signal"

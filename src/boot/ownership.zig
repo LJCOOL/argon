@@ -3,7 +3,9 @@ const std = @import("std");
 
 /// Records whether supervision began and its resulting exit status.
 pub const Completion = struct {
+    /// Distinguishes supervision from failure before execution.
     began: bool,
+    /// Preserves the supervisor or dispatch exit status.
     status: u8,
 };
 

@@ -14,6 +14,7 @@ const c = @cImport({
     @cInclude("stdlib.h");
     @cInclude("unistd.h");
     @cInclude("signal.h");
+    @cInclude("time.h");
 });
 
 var pending_signal = std.atomic.Value(c_int).init(0);
@@ -66,6 +67,21 @@ fn notify(fd: c_int, address: *const c.struct_sockaddr_un, number: c_int) void {
     _ = c.sendto(fd, &byte, 1, 0, @ptrCast(address), @sizeOf(c.struct_sockaddr_un));
 }
 
+fn logEvent(allocator: std.mem.Allocator, root: []const u8, event: []const u8) void {
+    var now: c.struct_timespec = undefined;
+    if (c.clock_gettime(c.CLOCK_MONOTONIC, &now) != 0) return;
+    var buffer: [128]u8 = undefined;
+    const text = std.fmt.bufPrint(&buffer, "{s} uptime={d}.{d:0>3}\n", .{ event, now.tv_sec, @divTrunc(now.tv_nsec, 1000000) }) catch return;
+    _ = c.write(c.STDOUT_FILENO, text.ptr, text.len);
+    const directory = path(allocator, root, ".logs") catch return;
+    _ = c.mkdir(directory.ptr, 0o755);
+    const filename = path(allocator, directory, "argon-boot.log") catch return;
+    const fd = c.open(filename.ptr, c.O_WRONLY | c.O_CREAT | c.O_APPEND, @as(c_uint, 0o644));
+    if (fd < 0) return;
+    defer _ = c.close(fd);
+    _ = c.write(fd, text.ptr, text.len);
+}
+
 fn signalStatus(number: c_int) u8 {
     return @intCast(128 + number);
 }
@@ -76,6 +92,7 @@ fn hold() u8 {
 }
 
 fn run(allocator: std.mem.Allocator, config: Config) !u8 {
+    logEvent(allocator, config.root, if (config.early) "early-entry" else "normal-entry");
     if (c.mkdir(config.state.ptr, 0o700) != 0 and c.access(config.state.ptr, c.F_OK) != 0) return error.StateUnavailable;
     const lock_path = try path(allocator, config.state, "owner.lock");
     const completion_path = try path(allocator, config.state, "completion");
@@ -102,6 +119,7 @@ fn run(allocator: std.mem.Allocator, config: Config) !u8 {
         _ = c.usleep(20000);
     }
 
+    logEvent(allocator, config.root, "ownership-acquired");
     const completed = readCompletion(completion_path) catch return hold();
     if (completed) |value| {
         if (value.began or config.early) return value.status;
@@ -122,6 +140,7 @@ fn run(allocator: std.mem.Allocator, config: Config) !u8 {
     const started = c.open(started_path.ptr, c.O_WRONLY | c.O_CREAT | c.O_EXCL, @as(c_uint, 0o600));
     if (started < 0) return hold();
     _ = c.close(started);
+    logEvent(allocator, config.root, "supervisor-start");
     const child = c.fork();
     if (child < 0) {
         _ = c.unlink(started_path.ptr);
