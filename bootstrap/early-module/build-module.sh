@@ -26,7 +26,7 @@ make HOSTCFLAGS="-O2 -fcommon" infinity2m_ssc011a_s01a_defconfig
 scripts/config --enable BLK_DEV --module BLK_DEV_LOOP --set-val BLK_DEV_LOOP_MIN_COUNT 8 --enable PM --disable KALLSYMS
 make HOSTCFLAGS="-O2 -fcommon" olddefconfig
 make HOSTCFLAGS="-O2 -fcommon" modules_prepare
-make HOSTCFLAGS="-O2 -fcommon" -j2 drivers/block/loop.ko
+make HOSTCFLAGS="-O2 -fcommon" -j2 M=drivers/block loop.ko
 make HOSTCFLAGS="-O2 -fcommon" -j2 M=/build/early-module modules
 STAGED=$(mktemp -d /build/output.XXXXXX)
 cp /build/early-module/argon_early.ko "$STAGED/argon-early.ko"

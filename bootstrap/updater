@@ -489,6 +489,10 @@ trap 'cleanup_runtime || :' EXIT
 
 update_failed=0
 if [ -f "$UPDATE_ARCHIVE" ] || [ -f "$ROOT/.updates/profile-journal" ] || [ -f "$ROOT/.updates/rollback" ] || [ -f "$ROOT/.updates/rollback-journal" ]; then
+    if [ "${ARGON_BOOT_ENTRY:-normal}" = early ]; then
+        log "maintenance arrived during early startup; deferring to normal entry"
+        exit 125
+    fi
     choose_helper
     if [ ! -x "$UPDATE_HELPER" ]; then
         log "fatal: updater helper is not executable: $UPDATE_HELPER"

@@ -40,6 +40,12 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(self.run_helper().returncode, 0)
         self.assertEqual((self.root / 'invoked').read_text(), 'supervised\n')
 
+    def test_pending_update_defers_to_normal_entry(self):
+        self.mode('launch')
+        (self.root / 'argon.zip').touch()
+        self.assertEqual(self.run_helper().returncode, 0)
+        self.assertFalse((self.root / 'invoked').exists())
+
     def test_disabled_autostart(self):
         self.mode('launch')
         (self.root / '.config/argon-disable-autostart').touch()

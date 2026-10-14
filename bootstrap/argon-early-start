@@ -25,6 +25,12 @@ if [ -f "$ROOT/.config/argon-disable-autostart" ]; then
     printf 'autostart disabled; normal startup continues\n' >> "$REPORT"
     exit 0
 fi
+for pending in argon.zip .updates/profile-journal .updates/rollback .updates/rollback-journal; do
+    if [ -e "$ROOT/$pending" ]; then
+        printf 'maintenance pending; normal startup owns this boot\n' >> "$REPORT"
+        exit 0
+    fi
+done
 COORDINATOR=$ROOT/.tmp_update/argon-boot
 [ -x "$COORDINATOR" ] || exit 1
 exec "$COORDINATOR" --entry early --root "$ROOT" --updater "$ROOT/.tmp_update/updater" --state-dir "$STATE" >> "$REPORT" 2>&1

@@ -130,6 +130,20 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertFalse(self.state.exists())
 
+    def test_late_maintenance_deferral_allows_normal(self):
+        self.updater.write_text('#!/bin/sh\nif [ "$ARGON_BOOT_ENTRY" = early ]; then exit 125; fi\necho start >> "$ARGON_ROOT/events"\nexit 0\n')
+        self.assertEqual(self.start('early').wait(timeout=3), 125)
+        self.assertEqual(self.start('normal').wait(timeout=3), 0)
+        self.assertEqual(self.count(), 1)
+
+    def test_pending_update_early_defers_normal_owns(self):
+        (self.root / 'argon.zip').touch()
+        self.assertEqual(self.start('early').wait(timeout=3), 0)
+        self.assertEqual(self.count(), 0)
+        self.release.touch()
+        self.assertEqual(self.start('normal').wait(timeout=3), 0)
+        self.assertEqual(self.count(), 1)
+
     def test_bootstrap_replaced_during_update(self):
         owner = self.start('early')
         self.wait_for(lambda: self.count() == 1)
@@ -150,15 +164,19 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(self.count(), 1)
 
     def test_signal_forwarding(self):
-        self.updater.write_text('#!/bin/sh\ntrap "exit 143" TERM\n'
+        self.updater.write_text('#!/bin/sh\ntrap "exit 143" TERM\ntrap "exit 130" INT\ntrap "exit 129" HUP\n'
                                 'echo start >> "$ARGON_ROOT/events"\nwhile :; do sleep 0.02; done\n')
-        owner = self.start('early')
-        self.wait_for(lambda: self.count() == 1)
-        waiter = self.start('normal')
-        time.sleep(0.1)
-        waiter.terminate()
-        self.assertEqual(owner.wait(timeout=3), 143)
-        self.assertEqual(waiter.wait(timeout=3), 143)
+        for number, status in ((signal.SIGTERM, 143), (signal.SIGINT, 130), (signal.SIGHUP, 129)):
+            with self.subTest(signal=number):
+                self.state = self.root / ('signal-' + str(number))
+                previous = self.count()
+                owner = self.start('early')
+                self.wait_for(lambda: self.count() == previous + 1)
+                waiter = self.start('normal')
+                time.sleep(0.1)
+                waiter.send_signal(number)
+                self.assertEqual(owner.wait(timeout=3), status)
+                self.assertEqual(waiter.wait(timeout=3), status)
 
 if __name__ == '__main__':
     unittest.main()

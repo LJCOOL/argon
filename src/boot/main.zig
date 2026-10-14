@@ -129,6 +129,15 @@ fn run(allocator: std.mem.Allocator, config: Config) !u8 {
         return hold();
     }
     if (notified != 0 or pending_signal.load(.monotonic) != 0) return signalStatus(pending_signal.load(.monotonic));
+    if (config.early) {
+        for ([_][]const u8{ "argon.zip", ".updates/profile-journal", ".updates/rollback", ".updates/rollback-journal" }) |relative| {
+            const filename = try path(allocator, config.root, relative);
+            if (c.access(filename.ptr, c.F_OK) == 0) {
+                logEvent(allocator, config.root, "maintenance-deferred");
+                return 0;
+            }
+        }
+    }
     if (c.access(config.updater.ptr, c.R_OK) != 0) {
         try publish(completion_path, temporary_path, .{ .began = false, .status = 1 });
         return 1;
@@ -137,6 +146,7 @@ fn run(allocator: std.mem.Allocator, config: Config) !u8 {
     if (c.bind(control, @ptrCast(&address), @sizeOf(c.struct_sockaddr_un)) != 0) return error.SocketUnavailable;
     defer _ = c.unlink(control_path.ptr);
     if (c.setenv("ARGON_ROOT", config.root.ptr, 1) != 0) return error.EnvironmentFailed;
+    if (c.setenv("ARGON_BOOT_ENTRY", if (config.early) "early" else "normal", 1) != 0) return error.EnvironmentFailed;
     const started = c.open(started_path.ptr, c.O_WRONLY | c.O_CREAT | c.O_EXCL, @as(c_uint, 0o600));
     if (started < 0) return hold();
     _ = c.close(started);
@@ -175,7 +185,9 @@ fn run(allocator: std.mem.Allocator, config: Config) !u8 {
         _ = c.usleep(20000);
     }
     const code: u8 = if ((status & 0x7f) == 0) @intCast((status >> 8) & 0xff) else @intCast(128 + (status & 0x7f));
-    try publish(completion_path, temporary_path, .{ .began = true, .status = code });
+    const began = !(config.early and code == 125);
+    if (!began) _ = c.unlink(started_path.ptr);
+    try publish(completion_path, temporary_path, .{ .began = began, .status = code });
     return code;
 }
 
