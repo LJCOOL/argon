@@ -31,6 +31,7 @@ prepare() {
         cat > "$release/fixture/profiles/$PROFILE/argon" <<'INNER'
 #!/bin/sh
 printf 'launch %s\n' "$ARGON_RELEASE_VERSION" >> "$EVENTS"
+printf '%s\n' "$DS_R3D_BINS" > "$ARGON_ROOT/raster-bins"
 printf '%s\n%s\n%s\n' "$ARGON_COMMON_ROOT" "$ARGON_PROFILE_ROOT" "$LD_LIBRARY_PATH" > "$ARGON_ROOT/environment"
 case "${FAKE_LAUNCH:-clean}" in
     clean) exit 0 ;;
@@ -152,6 +153,9 @@ shutdown_expected() {
 prepare clean; run_case
 [ "$status" = 0 ] || fail 'clean launch failed'
 contains 'launch 1.2.4' "$EVENTS"
+if [ "$SUPERVISOR" = "$SCRIPT_DIR/argon-supervisor" ]; then
+    [ "$(cat "$CARD/raster-bins")" = 2 ] || fail 'early supervisor did not preserve raster bins'
+fi
 contains 'mount -t squashfs -o ro,loop' "$EVENTS"
 contains 'umount' "$EVENTS"
 contains '/tmp/argon-runtime.' "$CARD/environment"
