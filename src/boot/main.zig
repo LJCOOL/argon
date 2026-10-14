@@ -68,10 +68,10 @@ fn notify(fd: c_int, address: *const c.struct_sockaddr_un, number: c_int) void {
 }
 
 fn logEvent(allocator: std.mem.Allocator, root: []const u8, event: []const u8) void {
-    var now: c.struct_timespec = undefined;
-    if (c.clock_gettime(c.CLOCK_MONOTONIC, &now) != 0) return;
+    var now: std.c.timespec = undefined;
+    if (c.clock_gettime(c.CLOCK_MONOTONIC, @ptrCast(&now)) != 0) return;
     var buffer: [128]u8 = undefined;
-    const text = std.fmt.bufPrint(&buffer, "{s} uptime={d}.{d:0>3}\n", .{ event, now.tv_sec, @divTrunc(now.tv_nsec, 1000000) }) catch return;
+    const text = std.fmt.bufPrint(&buffer, "{s} uptime={d}.{d:0>3}\n", .{ event, now.sec, @divTrunc(now.nsec, 1000000) }) catch return;
     _ = c.write(c.STDOUT_FILENO, text.ptr, text.len);
     const directory = path(allocator, root, ".logs") catch return;
     _ = c.mkdir(directory.ptr, 0o755);
