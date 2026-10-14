@@ -28,6 +28,8 @@ pub fn register(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     b.step("boot-coordinator", "Build the experimental ARM startup coordinator").dependOn(&b.addInstallArtifact(arm, .{}).step);
     const helper_tests = b.addSystemCommand(&.{ "python3", "bootstrap/early_helper_test.py", "bootstrap/argon-early-start" });
     b.step("early-helper-tests", "Verify direct early supervisor dispatch").dependOn(&helper_tests.step);
+    const runtime_tests = b.addSystemCommand(&.{ "python3", "bootstrap/early_runtime_test.py" });
+    b.step("early-runtime-tests", "Check fast command polling and two-second timeout").dependOn(&runtime_tests.step);
     const early_only_tests = b.addSystemCommand(&.{ "python3", "bootstrap/early_only_test.py" });
     b.step("early-only-tests", "Verify permanent stock blocking and early-only launch").dependOn(&early_only_tests.step);
     const module_tests = b.addSystemCommand(&.{ "python3", "bootstrap/early_module_test.py" });

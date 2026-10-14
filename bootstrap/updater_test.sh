@@ -164,7 +164,11 @@ contains 'mknod' "$EVENTS"
 prepare existing-node; ln -s /dev/null "$CARD/dev/loop-control"; run_case
 ! grep -q 'mknod .*loop-control' "$EVENTS" || fail 'existing control node replaced'
 prepare module; : > "$CARD/drivers"; run_case
-contains "insmod $CARD/.argon/releases/1.2.4/.tmp_update/argon-miyoo-loop.ko max_loop=1" "$EVENTS"
+if [ "$SUPERVISOR" = "$SCRIPT_DIR/argon-supervisor" ]; then
+    ! grep -q insmod "$EVENTS" || fail 'early supervisor tried to load loop'
+else
+    contains "insmod $CARD/.argon/releases/1.2.4/.tmp_update/argon-miyoo-loop.ko max_loop=1" "$EVENTS"
+fi
 prepare update; : > "$CARD/argon.zip"; run_case
 [ "$(head -1 "$EVENTS")" = 'helper update' ] || fail 'mount preceded update'
 prepare manual; previous; : > "$CARD/.updates/rollback"; run_case
@@ -201,7 +205,9 @@ prepare forced; export FAKE_POWEROFF=failure FAKE_MOUNT=both-fail; run_case; shu
 contains 'busybox poweroff -f' "$EVENTS"
 prepare orderly; export FAKE_MOUNT=both-fail; run_case; shutdown_expected
 ! grep -q 'poweroff -f' "$EVENTS" || fail 'successful shutdown forced'
-prepare timeout; previous; export FAKE_MOUNT=timeout; run_case; shutdown_expected
+prepare timeout; previous; export FAKE_MOUNT=timeout
+if [ "$SUPERVISOR" = "$SCRIPT_DIR/argon-supervisor" ]; then export ARGON_RUNTIME_COMMAND_SECONDS=2; fi
+run_case; shutdown_expected
 [ "$(grep -c '^mount' "$EVENTS")" = 2 ] || fail 'timed out mount retried'
 [ "$(grep '^mount' "$EVENTS" | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" = 2 ] || fail 'mount directory reused'
 prepare already; export FAKE_LAUNCH=already; run_case
@@ -219,8 +225,12 @@ prepare missing-loop
 printf 'no loop driver\n' > "$ARGON_BLOCK_DRIVERS"
 run_case
 [ "$status" = 0 ] || fail 'late loop loading failed'
-contains 'insmod' "$EVENTS"
-[ "$(grep -c '^launch' "$EVENTS")" = 1 ] || fail 'late loop load duplicated launcher'
+if [ "$SUPERVISOR" = "$SCRIPT_DIR/argon-supervisor" ]; then
+    ! grep -q insmod "$EVENTS" || fail 'early supervisor performed a loop availability check'
+else
+    contains 'insmod' "$EVENTS"
+fi
+[ "$(grep -c '^launch' "$EVENTS")" = 1 ] || fail 'loop handling duplicated launcher'
 if [ -n "${ARGON_TEST_COORDINATOR:-}" ]; then
     [ -f "$CARD/stock-ui-stopped" ] || fail 'stock update UI was not stopped'
 fi

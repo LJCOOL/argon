@@ -58,20 +58,20 @@ read_version() {
 runtime_point=
 runtime_mounted=0
 LOOP_DEV_ROOT=${ARGON_LOOP_DEV_ROOT:-/dev}
-BLOCK_DRIVERS=${ARGON_BLOCK_DRIVERS:-/proc/devices}
 
 runtime_command() {
     "$@" >> "$LOG" 2>&1 &
     runtime_pid=$!
     ticks=0
+    timeout_ticks=$((${ARGON_RUNTIME_COMMAND_SECONDS:-2} * 20))
     while kill -0 "$runtime_pid" 2>/dev/null; do
-        if [ "$ticks" -ge "${ARGON_RUNTIME_COMMAND_SECONDS:-2}" ]; then
+        if [ "$ticks" -ge "$timeout_ticks" ]; then
             log "runtime command timed out: $* pid=$runtime_pid"
             cat "/proc/$runtime_pid/status" "/proc/$runtime_pid/wchan" >> "$LOG" 2>/dev/null || :
             kill -KILL "$runtime_pid" 2>/dev/null || :
             return 124
         fi
-        sleep 1
+        sleep 0.05
         ticks=$((ticks + 1))
     done
     wait "$runtime_pid"
@@ -96,11 +96,6 @@ select_release() {
     valid_version "$selected" || return 1
     release=$ROOT/.argon/releases/$selected
     [ -f "$release/runtime.sqfs" ] || { log "runtime image missing: $selected"; return 1; }
-    if ! grep -Eq '^[[:space:]]*7[[:space:]]+loop[[:space:]]*$' "$BLOCK_DRIVERS"; then
-        [ -f "$release/.tmp_update/argon-miyoo-loop.ko" ] || return 1
-        runtime_command insmod "$release/.tmp_update/argon-miyoo-loop.ko" max_loop=1 || return 1
-        grep -Eq '^[[:space:]]*7[[:space:]]+loop[[:space:]]*$' "$BLOCK_DRIVERS" || return 1
-    fi
     for node in loop-control loop0; do
         device=$LOOP_DEV_ROOT/$node
         if [ -e "$device" ]; then
@@ -175,255 +170,10 @@ supervisor_uptime=$(cat /proc/uptime 2>/dev/null) || supervisor_uptime=unavailab
 log "supervisor-entry uptime=$supervisor_uptime"
 log "supervisor start: root=$ROOT archive=$UPDATE_ARCHIVE profile=$PROFILE"
 
-loop_module_probe() (
-    set -x
-    bounded_command() {
-        "$@" &
-        command_pid=$!
-        ticks=0
-        while kill -0 "$command_pid" 2>/dev/null; do
-            if [ "$ticks" -ge 2 ]; then
-                printf 'command timed out: %s; pid=%s\n' "$1" "$command_pid"
-                cat "/proc/$command_pid/status" "/proc/$command_pid/wchan" "/proc/$command_pid/stack" 2>/dev/null || :
-                kill -KILL "$command_pid" 2>/dev/null || :
-                return 124
-            fi
-            sleep 1
-            ticks=$((ticks + 1))
-        done
-        wait "$command_pid"
-    }
-    image=$ROOT/.tmp_update/argon-filesystem-probe.sqfs
-    module=$ROOT/.tmp_update/argon-miyoo-loop.ko
-    point=$(mktemp -d /tmp/argon-loop-probe.XXXXXX) || exit 0
-    mounted=0
-    mount_timed_out=0
-    cleanup_probe() {
-        if [ "$mounted" -eq 1 ]; then
-            bounded_command umount "$point" || {
-                printf 'cleanup: unmount failed at %s\n' "$point"
-                return
-            }
-        fi
-        [ "$mount_timed_out" -eq 0 ] || return
-        rmdir "$point"
-    }
-    trap cleanup_probe EXIT
-    trap 'exit 0' HUP INT TERM
-    printf 'kernel:\n'
-    uname -a
-    printf '\nmodule: %s\n' "$module"
-    printf '\nloop devices before load:\n'
-    ls -l /dev/loop* /dev/loop-control /sys/module/loop /sys/block/loop* 2>/dev/null || :
-    printf '\nmodule load: insmod max_loop=1\n'
-    if bounded_command insmod "$module" max_loop=1; then
-        printf 'module load: insmod returned success\n'
-    else
-        status=$?
-        if [ "$status" -eq 124 ]; then
-            printf 'module load: TIMEOUT; skipping mount\n'
-        else
-            printf 'module load: FAIL; status=%s\n' "$status"
-        fi
-        printf '\nkernel messages after module load:\n'
-        bounded_command dmesg || :
-        exit 0
-    fi
-    drivers=$(cat /proc/devices) || drivers=
-    printf '\nblock drivers after load:\n%s\n' "$drivers"
-    if ! printf '%s\n' "$drivers" | grep -Eq '^[[:space:]]*7[[:space:]]+loop[[:space:]]*$'; then
-        printf 'mount-test: skipped; loop block driver not registered\n'
-        bounded_command dmesg || :
-        exit 0
-    fi
-    if ! grep -Eq '^loop[[:space:]]' /proc/modules; then
-        printf 'mount-test: skipped; loop module absent from /proc/modules\n'
-        bounded_command dmesg || :
-        exit 0
-    fi
-    if ! command -v mknod >/dev/null 2>&1; then
-        printf 'mount-test: skipped; mknod unavailable\n'
-        exit 0
-    fi
-    if [ ! -e /dev/loop-control ]; then
-        mknod /dev/loop-control c 10 237 || {
-            printf 'mount-test: FAIL; could not create loop-control node\n'
-            exit 0
-        }
-    fi
-    if [ ! -c /dev/loop-control ]; then
-        printf 'mount-test: FAIL; /dev/loop-control is not a character device\n'
-        exit 0
-    fi
-    if [ ! -e /dev/loop0 ]; then
-        mknod /dev/loop0 b 7 0 || {
-            printf 'mount-test: FAIL; could not create loop0 node\n'
-            exit 0
-        }
-    fi
-    if [ ! -b /dev/loop0 ]; then
-        printf 'mount-test: FAIL; /dev/loop0 is not a block device\n'
-        exit 0
-    fi
-    printf '\nloop devices after load:\n'
-    ls -l /dev/loop* /sys/module/loop /sys/block/loop* 2>/dev/null || :
-    printf '\nmount-test: squashfs ro,loop\n'
-    if bounded_command mount -t squashfs -o ro,loop "$image" "$point"; then
-        mounted=1
-        if [ "$(cat "$point/probe.txt" 2>/dev/null)" = argon-squashfs-probe-v1 ]; then
-            printf 'mount-test: PASS; loaded module, mounted image, and read marker\n'
-        else
-            printf 'mount-test: FAIL; mounted but content did not match\n'
-        fi
-        grep -F " $point " /proc/mounts || :
-    else
-        status=$?
-        if [ "$status" -eq 124 ]; then
-            mount_timed_out=1
-            printf 'mount-test: TIMEOUT; leaving temporary directory %s\n' "$point"
-        else
-            printf 'mount-test: FAIL; mount command failed\n'
-        fi
-    fi
-    printf '\nkernel messages after mount attempt:\n'
-    bounded_command dmesg || :
-    exit 0
-)
-
-filesystem_probe() (
-    set -x
-    bounded_command() {
-        "$@" &
-        command_pid=$!
-        ticks=0
-        while kill -0 "$command_pid" 2>/dev/null; do
-            if [ "$ticks" -ge 2 ]; then
-                printf 'command timed out: %s; pid=%s\n' "$1" "$command_pid"
-                cat "/proc/$command_pid/status" "/proc/$command_pid/wchan" "/proc/$command_pid/stack" 2>/dev/null || :
-                kill -KILL "$command_pid" 2>/dev/null || :
-                return 124
-            fi
-            sleep 1
-            ticks=$((ticks + 1))
-        done
-        wait "$command_pid"
-    }
-    printf 'kernel:\n'
-    uname -a
-    printf '\nidentity:\n'
-    id
-    printf '\nfilesystems:\n'
-    cat /proc/filesystems
-    printf '\nloop devices:\n'
-    ls -l /dev/loop* /dev/block/loop* /sys/module/loop 2>/dev/null
-    printf '\nblock drivers:\n'
-    drivers=$(cat /proc/devices) || drivers=
-    printf '%s\n' "$drivers"
-    printf '\nloop sysfs:\n'
-    ls -ld /sys/block/loop* /sys/devices/virtual/block/loop* 2>/dev/null || :
-    printf '\nmounts:\n'
-    cat /proc/mounts
-    printf '\ntools:\n'
-    for tool in mount umount losetup busybox zcat find modinfo modprobe insmod dmesg; do
-        command -v "$tool" || :
-    done
-    printf '\nmount help:\n'
-    mount --help
-    printf '\nkernel configuration:\n'
-    if [ -r /proc/config.gz ]; then
-        zcat /proc/config.gz | grep -E 'CONFIG_(SQUASHFS|BLK_DEV_LOOP|EXT4_FS)'
-    else
-        printf 'unavailable\n'
-    fi
-    printf '\nloaded modules:\n'
-    cat /proc/modules
-    printf '\nloop module candidates:\n'
-    for directory in /lib/modules /usr/lib/modules /config /customer /vendor; do
-        if [ -d "$directory" ]; then
-            bounded_command find "$directory" -type f \( -name 'loop.ko*' -o -name modules.dep -o -name modules.builtin \) -print || :
-        fi
-    done
-    printf '\nloop module metadata:\n'
-    if command -v modinfo >/dev/null 2>&1; then
-        bounded_command modinfo loop || :
-    else
-        printf 'modinfo unavailable\n'
-    fi
-    printf '\nkernel messages:\n'
-    bounded_command dmesg || :
-    image=$ROOT/.tmp_update/argon-filesystem-probe.sqfs
-    if [ ! -f "$image" ]; then
-        printf '\nmount-test: skipped; image missing\n'
-        exit 0
-    fi
-    if ! printf '%s\n' "$drivers" | grep -Eq '^[[:space:]]*7[[:space:]]+loop[[:space:]]*$'; then
-        printf '\nmount-test: skipped; loop driver not registered\n'
-        exit 0
-    fi
-    point=$(mktemp -d /tmp/argon-filesystem-probe.XXXXXX) || exit 0
-    mounted=0
-    mount_timed_out=0
-    cleanup_probe() {
-        if [ "$mounted" -eq 1 ]; then
-            bounded_command umount "$point" || {
-                printf 'cleanup: unmount failed at %s\n' "$point"
-                return
-            }
-        fi
-        [ "$mount_timed_out" -eq 0 ] || return
-        rmdir "$point"
-    }
-    trap cleanup_probe EXIT
-    trap 'exit 0' HUP INT TERM
-    printf '\nmount-test: squashfs ro,loop\n'
-    if bounded_command mount -t squashfs -o ro,loop "$image" "$point"; then
-        mounted=1
-        if [ "$(cat "$point/probe.txt")" = argon-squashfs-probe-v1 ]; then
-            printf 'mount-test: PASS; mounted and read gzip SquashFS image\n'
-        else
-            printf 'mount-test: FAIL; mounted but content did not match\n'
-        fi
-        grep -F " $point " /proc/mounts || :
-    else
-        status=$?
-        if [ "$status" -eq 124 ]; then
-            mount_timed_out=1
-            printf 'mount-test: TIMEOUT; leaving temporary directory %s\n' "$point"
-        else
-            printf 'mount-test: FAIL; mount command failed\n'
-        fi
-    fi
-    printf '\nkernel messages after mount attempt:\n'
-    bounded_command dmesg || :
-    exit 0
-)
-
-loop_module=$ROOT/.tmp_update/argon-miyoo-loop.ko
-loop_module_report=$ROOT/.logs/argon-loop-probe.log
-if [ -f "$loop_module" ] && [ -f "$ROOT/.tmp_update/argon-filesystem-probe.sqfs" ] && [ ! -s "$loop_module_report" ]; then
-    if printf 'Argon loop module probe starting\n' > "$loop_module_report"; then
-        log "loop module probe starting: report=$loop_module_report"
-        loop_module_probe >> "$loop_module_report" 2>&1 || log "loop module probe exited with failure"
-        log "loop module probe returned: report=$loop_module_report"
-    else
-        log "loop module probe report could not be written: $loop_module_report"
-    fi
-fi
 
 if [ -f "$MARKER" ]; then
     log "autostart disabled by marker: $MARKER"
     exit 0
-fi
-
-probe_report=$ROOT/.logs/argon-filesystem-probe.log
-if [ -f "$ROOT/.tmp_update/argon-filesystem-probe.sqfs" ] && [ ! -s "$probe_report" ]; then
-    if printf 'Argon filesystem probe starting\n' > "$probe_report"; then
-        log "filesystem probe starting: report=$probe_report"
-        filesystem_probe >> "$probe_report" 2>&1 || log "filesystem probe exited with failure"
-        log "filesystem probe returned: report=$probe_report"
-    else
-        log "filesystem probe report could not be written: $probe_report"
-    fi
 fi
 
 child_pid=
