@@ -24,13 +24,13 @@ test "theme browser sorts names ignoring case and preserves selected palette" {
     subject.sortByName(themes[0..1]);
 }
 
-test "bundled SpruceOS theme resolves its default palette" {
+test "bundled Spruce theme resolves its default palette" {
     const content = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "src/ui/assets/themes.toml", std.testing.allocator, .limited(4096));
     defer std.testing.allocator.free(content);
     const themes = try platform.parseThemesArray(std.testing.allocator, content);
     defer platform.freeThemes(std.testing.allocator, themes);
-    const selected = resolveByName("SpruceOS", themes);
-    try std.testing.expectEqualStrings("SpruceOS", themes[selected.index].name);
+    const selected = resolveByName("Spruce", themes);
+    try std.testing.expectEqualStrings("Spruce", themes[selected.index].name);
     try std.testing.expectEqual(@as(u32, 0xff282828), selected.theme.background);
     try std.testing.expectEqual(@as(u32, 0xffebdbb2), selected.theme.foreground);
     try std.testing.expectEqual(@as(u32, 0xffd65d0e), selected.theme.accent);
@@ -166,7 +166,7 @@ test "bundled Nord themes use official dark and light palette roles" {
     try std.testing.expect(nord_light_found);
 }
 
-test "bundled MinUI themes use inverted monochrome palette roles" {
+test "bundled Min theme uses a dark monochrome palette" {
     const content = try std.Io.Dir.cwd().readFileAlloc(
         std.testing.io,
         "src/ui/assets/themes.toml",
@@ -177,24 +177,17 @@ test "bundled MinUI themes use inverted monochrome palette roles" {
     const themes = try platform.parseThemesArray(std.testing.allocator, content);
     defer platform.freeThemes(std.testing.allocator, themes);
 
-    var min_dark_found = false;
-    var min_light_found = false;
+    var min_found = false;
     for (themes) |theme| {
-        if (std.mem.eql(u8, theme.name, "Min Dark")) {
-            min_dark_found = true;
+        if (std.mem.eql(u8, theme.name, "Min")) {
+            min_found = true;
             try std.testing.expectEqual(@as(u32, 0xff000000), theme.background);
             try std.testing.expectEqual(@as(u32, 0xffffffff), theme.foreground);
             try std.testing.expectEqual(@as(u32, 0xffffffff), theme.accent);
-        } else if (std.mem.eql(u8, theme.name, "Min Light")) {
-            min_light_found = true;
-            try std.testing.expectEqual(@as(u32, 0xffffffff), theme.background);
-            try std.testing.expectEqual(@as(u32, 0xff000000), theme.foreground);
-            try std.testing.expectEqual(@as(u32, 0xff000000), theme.accent);
         }
     }
 
-    try std.testing.expect(min_dark_found);
-    try std.testing.expect(min_light_found);
+    try std.testing.expect(min_found);
 }
 
 test "parseThemesArray entry missing background" {
