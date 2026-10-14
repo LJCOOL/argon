@@ -1,14 +1,33 @@
-# Experimental early boot handoff
+# Early-only boot
 
-The stock Mini Flip startup script loads `/boot/*.ko` after SD mounting and LCD initialization. `argon-early.ko` queues an asynchronous shell helper and returns. The module stays loaded until reboot to keep its helper arguments valid. Removing the file disables dispatch on the next boot; do not attempt to unload it during the current boot.
+The device-confirmed `argon-early.ko` module asynchronously starts `.tmp_update/argon-early-start`, which executes the separate `.tmp_update/argon-supervisor`. The module and supervisor are the only launch path. There is no normal-entry fallback or startup coordinator.
 
-The first package defaults to diagnostics. It does not enable early Argon launch. The normal updater continues to start Argon through the coordinator, which owns updates and runtime mounting exclusively and stops stock `updateui`. Early launch is a separate card-side setting after the diagnostic succeeds.
+Stock `/customer/main` prefers `.tmp_update/runtime.sh` over its updater branch. The package installs a permanent blocker as runtime.sh and updater. That blocker ignores HUP, INT and TERM, and never returns because supervision ends. Logging and sleep failures do not exit it. The runtime branch avoids the stock `rm -rf .tmp_update` entirely, even if an update replaces updater with a standard release script.
 
-This is a cold-boot experiment. It does not provide suspend, and it cannot skip kernel boot, SD mounting, or the preceding LCD delay.
+The existing supervisor still handles runtime mounting, updates, rollback, retries and poweroff. Standard native update publication replaces updater and its native helper, but leaves runtime.sh and argon-supervisor intact. Missing early components leave stock blocked; repair happens from your computer with the device powered off.
+
+This experiment changes SD files only. It improves the available cold startup path and does not implement suspend. The earlier module load and asynchronous helper dispatch are confirmed on the device; this revised blocker/supervisor package still requires a fresh device trial.
+
+## Install
+
+1. Power off and back up the installed `.tmp_update/updater` and any existing `.tmp_update/runtime.sh` to your computer.
+2. Extract `argon-early-only-boot.zip` into the SD-card root. Explicitly replace existing files; do not skip collisions. Confirm `.tmp_update` contains runtime.sh, updater, argon-supervisor and argon-early-start.
+3. Keep the already-tested `/boot/argon-miyoo-loop.ko`. The package supplies the unchanged `/boot/argon-early.ko`.
+4. Old `.config/argon-early-boot-mode` settings and `.tmp_update/argon-boot` are unused. They may be removed; neither is needed to enable this package.
+5. Safely eject and boot. Early supervision runs immediately, including pending update or recovery work.
+6. Return the latest entries from `.logs/argon-early-boot.log`, `.logs/argon-supervisor.log`, and `.logs/argon-stock-block.log`.
+
+The new stock-block log records entry into the permanent blocker. Supervisor entry and launcher-spawn timestamps come from `/proc/uptime` and contain no signed fractional formatting. Compare fresh boots consistently; appended logs can contain records from earlier packages. Launcher spawn is not the first visible frame.
+
+Verify a single launcher, display, input, speaker/headphone audio, timezone, saves and orderly shutdown. Follow with an update and recovery trial. Exiting Argon or disabling autostart does not release stock startup; its blocker remains active.
+
+## Manual repair
+
+With the device powered off, remove `/boot/argon-early.ko` and `.tmp_update/runtime.sh`, then restore your saved original updater. If a runtime.sh existed before this experiment, restore that saved file instead. The unused experimental argon-supervisor, argon-early-start and manifest can also be removed. Keep the early loop module if desired.
 
 ## Build
 
-The original recorded kernel revision had a final-character typo. The verified revision is `979122be45d470e959c2245c996fa93dea10069b` in `linux-chenxing/linux-chenxing-vendor-slop`. Its archive SHA-256 exactly matches the original loop build record. `bootstrap/early-module/inputs.json` pins both kernel and GCC 8.2.1 archives; the Dockerfile pins its Ubuntu image. Host tools use `-fcommon` for compatibility with the old vendor device-tree compiler.
+The kernel revision is `979122be45d470e959c2245c996fa93dea10069b` in linux-chenxing/linux-chenxing-vendor-slop. The recorded source revision originally ended in 69d; the corrected 69b archive exactly matches the recorded source checksum. Both kernel and GCC 8.2.1 archives are pinned in `bootstrap/early-module/inputs.json`, and the Dockerfile pins its Ubuntu image. The rebuilt out-of-tree loop matches the device-tested binary exactly.
 
 ```sh
 podman build --platform linux/amd64 -t localhost/argon-early-module:experiment bootstrap/early-module
@@ -16,51 +35,21 @@ mkdir -p .zig-cache/early-module
 podman run --rm --platform linux/amd64 \
   -v "$(pwd)/.zig-cache/early-module:/out" \
   localhost/argon-early-module:experiment
-zig build early-boot-overlay -Doptimize=ReleaseSafe
+zig build early-boot-overlay
 ```
 
-Docker can replace Podman. The container downloads and verifies the archives. To use existing archives, mount their directory at `/inputs` and set `ARGON_KERNEL_ARCHIVE=/inputs/kernel.tar.gz` and `ARGON_TOOLCHAIN_ARCHIVE=/inputs/toolchain.tar.xz` in the container. It still checks their hashes.
+Docker can replace Podman. Existing archives can be mounted under `/inputs` and selected with `ARGON_KERNEL_ARCHIVE` and `ARGON_TOOLCHAIN_ARCHIVE`; checksum validation remains mandatory. Module outputs include the configuration, provenance manifest, early module and comparison loop.
 
-The builder writes `argon-early.ko`, `rebuilt-loop.ko`, `kernel.config`, and `build-manifest.json`. The manifest records compiler, imported symbols, configuration digest, module digest, and whether the rebuilt loop matches the device-tested binary. Investigate any loop difference before offering a device package. Matching vermagic alone does not prove runtime ABI safety.
+The ZIP is `dist/early-boot/argon-early-only-boot.zip`. It contains the early module, runtime/updater blockers, separate supervisor, direct helper and manifest. It contains no coordinator or mode file. Standard release packaging remains separate.
 
-`zig build early-boot-overlay -Dearly-module-dir=/absolute/module/output` accepts another verified build directory. The ZIP is `dist/early-boot/argon-early-boot.zip`. It contains only the early module, coordinator, dispatch script, compatible updater, and build manifest. It leaves standard release packaging unchanged.
+Use `-Dearly-module-dir=/absolute/module/output` for another verified build directory and `-Dearly-supervisor=/absolute/reviewed/supervisor` to preserve local settings. The delivered package retains DS_R3D_BINS=2. A compatible kernel banner alone is weaker evidence than the recorded checksums and exact loop comparison; device trials remain necessary for changed module code.
 
-## First device trial
-
-1. Back up the SD card and save its existing `.tmp_update/updater` on your computer.
-2. Ensure the one-shot boot-inventory wrapper has restored the original updater. Do not install this overlay over an active wrapper with a renamed original.
-3. Keep the tested `/boot/argon-miyoo-loop.ko` if already installed. Extract the experimental ZIP into the card root, merging `.tmp_update` and `boot`.
-4. Remove any existing `.config/argon-early-boot-mode` file for a diagnostic-first trial.
-5. Safely eject and boot the card. Normal Argon startup should continue.
-6. Reconnect the card and inspect `.logs/argon-early-boot.log`, `.logs/argon-boot.log`, `.logs/argon-supervisor.log`, and `update.log`.
-
-A `helper-entry` line followed by `diagnostic complete` establishes asynchronous userspace handoff. The helper records `/proc/uptime`; kernel dispatch acceptance alone does not establish helper execution. No `helper-entry` means dispatch is unproven: remove the early module and return the logs. The diagnostic is repeated each boot while its module is installed.
-
-## Enable early launch
-
-After reviewing a successful diagnostic, create a plain-text `.config/argon-early-boot-mode` containing exactly:
-
-```text
-launch
-```
-
-On the next boot, the early helper requests ownership and starts the existing supervisor. Normal updater entry waits instead of duplicating updates or mounting. Private supervisor status 125 means maintenance arrived before update processing; the coordinator publishes a pre-supervision deferral so normal entry can take over. If an update archive or recovery journal exists, early entry defers that boot entirely to normal entry, so publication cannot replace the waiting entry point before stock startup reaches it. A normal-entry winner remains supported. The existing `.config/argon-disable-autostart` marker disables early launch and preserves normal disabled-autostart behavior.
-
-Verify display, input, speaker/headphone audio, timezone, saves and game startup. Check that no stock frontend appears. Measure several boots with the same power-on method; a `powerkey` command-line difference can distinguish boot conditions. Compare coordinator ownership time and launcher-spawn uptime. Launcher spawn is not the first visible frame.
-
-Test normal startup with the early module removed, then disabled autostart, an update, rollback/recovery and orderly shutdown. Keep the supervisor's existing recovery paths available. Do not remove its update helpers or retained release images.
-
-## Failure and rollback
-
-The coordinator refuses to restart on ambiguous abandoned ownership. It holds the stock boot path and logs the reason, protecting surviving runtime or update operations. Persistent repeated black screens require removing the early module and restoring the saved updater before another trial.
-
-To undo the experiment, power off, delete `/boot/argon-early.ko` and `.config/argon-early-boot-mode`, then restore your backed-up `.tmp_update/updater`. The dispatch script, coordinator, and manifest can also be removed. Leave the tested early loop module if desired. No internal flash contents are modified.
-
-## Verification
+## Host verification
 
 ```sh
-zig build boot-coordination-tests boot-integration-tests early-helper-tests early-module-tests early-overlay-tests boot-coordinator
+zig build test early-only-tests early-helper-tests early-module-tests early-overlay-tests
 sh bootstrap/updater_test.sh
+ARGON_TEST_SUPERVISOR="$PWD/bootstrap/argon-supervisor" sh bootstrap/updater_test.sh
 ```
 
-The integration step runs real host processes and Unix sockets. For Linux validation on a macOS host, cross-compile `src/boot/main.zig` for the Linux runner and execute `bootstrap/early_boot_test.py` and `bootstrap/early_helper_test.py` inside that runner. Run the updater suite with `ARGON_TEST_COORDINATOR` pointing to that binary, with and without `ARGON_TEST_EARLY=1`. The module's host boundary test checks dispatch arguments and retained references; it does not simulate device ABI or hardware timing.
+The stock-block tests run real shell processes through the verified runtime/updater branch. They test update replacement, supervisor exit, missing supervisor, signals and failed log/sleep operations. The module boundary test checks asynchronous dispatch and retained references. Run the process and supervisor suites on Linux as well when developing on macOS.

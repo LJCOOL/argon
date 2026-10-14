@@ -15,11 +15,10 @@ INPUTS = {
 def arm_elf(data):
     return len(data) >= 52 and data[:6] == b'\x7fELF\x01\x01' and int.from_bytes(data[18:20], 'little') == 40
 
-def assemble(module_dir, coordinator, updater, helper, output):
+def assemble(module_dir, blocker, supervisor, helper, output):
     manifest = json.loads((module_dir / 'build-manifest.json').read_text())
     binary = (module_dir / 'argon-early.ko').read_bytes()
-    native = coordinator.read_bytes()
-    if not arm_elf(binary) or not arm_elf(native):
+    if not arm_elf(binary):
         raise ValueError('artifacts must be little-endian ARM ELF32')
     if VERMAGIC not in binary:
         raise ValueError('module vermagic mismatch')
@@ -31,14 +30,16 @@ def assemble(module_dir, coordinator, updater, helper, output):
         raise ValueError('kernel configuration digest mismatch')
     payloads = {
         'boot/argon-early.ko': (binary, 0o644),
-        '.tmp_update/argon-boot': (native, 0o755),
-        '.tmp_update/updater': (updater.read_bytes(), 0o755),
+        '.tmp_update/runtime.sh': (blocker.read_bytes(), 0o755),
+        '.tmp_update/updater': (blocker.read_bytes(), 0o755),
+        '.tmp_update/argon-supervisor': (supervisor.read_bytes(), 0o755),
         '.tmp_update/argon-early-start': (helper.read_bytes(), 0o755),
     }
-    package_manifest = dict(manifest, coordinator_sha256=hashlib.sha256(native).hexdigest(),
+    package_manifest = dict(manifest, blocker_sha256=hashlib.sha256(payloads['.tmp_update/runtime.sh'][0]).hexdigest(),
+                            supervisor_sha256=hashlib.sha256(payloads['.tmp_update/argon-supervisor'][0]).hexdigest(),
                             updater_sha256=hashlib.sha256(payloads['.tmp_update/updater'][0]).hexdigest(),
                             helper_sha256=hashlib.sha256(payloads['.tmp_update/argon-early-start'][0]).hexdigest(),
-                            default_mode='diagnostic')
+                            boot_mode='early-only')
     payloads['.tmp_update/argon-early-build-manifest.json'] = (
         (json.dumps(package_manifest, indent=2) + '\n').encode(), 0o644)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -58,10 +59,10 @@ def assemble(module_dir, coordinator, updater, helper, output):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--module-dir', type=pathlib.Path, required=True)
-    parser.add_argument('--coordinator', type=pathlib.Path, required=True)
-    parser.add_argument('--updater', type=pathlib.Path, required=True)
+    parser.add_argument('--blocker', type=pathlib.Path, required=True)
+    parser.add_argument('--supervisor', type=pathlib.Path, required=True)
     parser.add_argument('--helper', type=pathlib.Path, required=True)
     parser.add_argument('--output', type=pathlib.Path, required=True)
     options = parser.parse_args()
-    assemble(options.module_dir, options.coordinator, options.updater, options.helper, options.output)
+    assemble(options.module_dir, options.blocker, options.supervisor, options.helper, options.output)
     print(options.output)

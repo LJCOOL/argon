@@ -18,11 +18,11 @@ class OverlayTests(unittest.TestCase):
         self.root = pathlib.Path(self.temp.name)
         self.module = self.root / 'module'
         self.module.mkdir()
-        self.coordinator = self.root / 'coordinator'
+        self.blocker = self.root / 'blocker'
         header = bytearray(52)
         header[:6] = b'\x7fELF\x01\x01'
         header[18:20] = (40).to_bytes(2, 'little')
-        self.coordinator.write_bytes(header)
+        self.blocker.write_text('#!/bin/sh\nwhile :; do sleep 60; done\n')
         self.binary = self.module / 'argon-early.ko'
         self.binary.write_bytes(header + b'\0vermagic=4.9.84 SMP preempt mod_unload ARMv7 thumb2 p2v8 \0')
         (self.module / 'kernel.config').write_text('verified config\n')
@@ -34,9 +34,9 @@ class OverlayTests(unittest.TestCase):
             'configuration_sha256': hashlib.sha256((self.module / 'kernel.config').read_bytes()).hexdigest(),
         }
         self.write_manifest()
-        self.updater = self.root / 'updater'
+        self.supervisor = self.root / 'supervisor'
         self.helper = self.root / 'helper'
-        self.updater.write_text('#!/bin/sh\nexit 0\n')
+        self.supervisor.write_text('#!/bin/sh\nexit 0\n')
         self.helper.write_text('#!/bin/sh\nexit 0\n')
         self.output = self.root / 'overlay.zip'
 
@@ -47,15 +47,20 @@ class OverlayTests(unittest.TestCase):
         (self.module / 'build-manifest.json').write_text(json.dumps(self.manifest))
 
     def assemble(self):
-        self.overlay.assemble(self.module, self.coordinator, self.updater, self.helper, self.output)
+        self.overlay.assemble(self.module, self.blocker, self.supervisor, self.helper, self.output)
 
-    def test_verified_overlay_defaults_to_diagnostic(self):
+    def test_verified_overlay_is_early_only(self):
         self.assemble()
         with zipfile.ZipFile(self.output) as archive:
             self.assertIn('boot/argon-early.ko', archive.namelist())
-            self.assertIn('.tmp_update/argon-boot', archive.namelist())
+            self.assertEqual(set(archive.namelist()), {
+                'boot/argon-early.ko', '.tmp_update/runtime.sh', '.tmp_update/updater',
+                '.tmp_update/argon-supervisor', '.tmp_update/argon-early-start',
+                '.tmp_update/argon-early-build-manifest.json'})
+            self.assertEqual(archive.read('.tmp_update/runtime.sh'), archive.read('.tmp_update/updater'))
+            self.assertEqual(archive.read('.tmp_update/argon-supervisor'), self.supervisor.read_bytes())
             self.assertNotIn('.config/argon-early-boot-mode', archive.namelist())
-            self.assertEqual(archive.read('.tmp_update/updater'), self.updater.read_bytes())
+            self.assertEqual(archive.read('.tmp_update/updater'), self.blocker.read_bytes())
             self.assertTrue(archive.getinfo('.tmp_update/updater').external_attr >> 16 & 0o111)
 
     def test_modified_module_rejected(self):
@@ -77,8 +82,8 @@ class OverlayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.assemble()
 
-    def test_missing_coordinator_rejected(self):
-        self.coordinator.unlink()
+    def test_missing_supervisor_rejected(self):
+        self.supervisor.unlink()
         with self.assertRaises(FileNotFoundError):
             self.assemble()
 
