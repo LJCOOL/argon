@@ -126,3 +126,30 @@ test "Roboto titles use slanted bold glyphs" {
     try std.testing.expect(top_count > 0 and bottom_count > 0);
     try std.testing.expect(top_sum / top_count > bottom_sum / bottom_count + 2);
 }
+
+test "saved Iosevka selects readable regular and bold atlases at every interface size" {
+    defer subject.setFont(.exo2);
+    subject.setFont(subject.fontFromName("iosevka"));
+    try std.testing.expectEqualStrings("iosevka", @tagName(subject.currentFont()));
+    for ([_]u8{ 14, 16, 28, 32, 36, 42, 48 }) |size| {
+        const selected = getAtlas(.regular, @floatFromInt(size));
+        const glyph = subject.getGlyph(selected, 'A').?;
+        try std.testing.expect(glyph.bitmap_w > 0);
+        try std.testing.expect(glyph.bitmap_h > 0);
+        try std.testing.expect(subject.measureText(selected, "Preferences") > 0);
+    }
+    for ([_]u8{ 15, 16, 18, 28, 30, 32, 36, 45, 48, 54 }) |size| {
+        const selected = getAtlas(.bold, @floatFromInt(size));
+        try std.testing.expect(subject.getGlyph(selected, 'A').?.bitmap_w > 0);
+    }
+    try std.testing.expect(!std.mem.eql(u8, getAtlas(.regular, 32).pixels, getAtlas(.bold, 32).pixels));
+    try std.testing.expect(findAtlas(.regular, 54) == null);
+    try std.testing.expect(findAtlas(.bold, 42) == null);
+}
+
+test "Iosevka uses equal advances for narrow and wide letters" {
+    defer subject.setFont(.exo2);
+    subject.setFont(subject.fontFromName("iosevka"));
+    const selected = getAtlas(.regular, 32);
+    try std.testing.expectApproxEqAbs(subject.measureText(selected, "iii"), subject.measureText(selected, "WWW"), 0.01);
+}

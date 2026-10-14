@@ -328,3 +328,9 @@ test "Roboto preference round trips" {
     const n = try writeSettingBuf("", "font", "roboto", &buf);
     try testing.expectEqualStrings("roboto", subject.parseFont(buf[0..n]));
 }
+
+test "Iosevka preference round trips" {
+    var buf: [256]u8 = undefined;
+    const n = try writeSettingBuf("", "font", "iosevka", &buf);
+    try testing.expectEqualStrings("iosevka", subject.parseFont(buf[0..n]));
+}

@@ -157,4 +157,4 @@ pub fn getMonotonicNs() i64 {
 }
 
 /// Names displayed by the font selector.
-pub const font_options = [_][]const u8{ "Exo 2", "Roboto" };
+pub const font_options = [_][]const u8{ "Exo 2", "Roboto", "Iosevka" };

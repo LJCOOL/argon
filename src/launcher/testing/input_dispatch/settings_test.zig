@@ -323,3 +323,23 @@ test "font confirmation retains choice and later cancellation restores it" {
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
     try testing.expectEqual(atlas.Font.roboto, atlas.currentFont());
 }
+
+test "Iosevka confirmation retains choice and cancellation restores it" {
+    const atlas = osd.TestAccess.atlas;
+    defer atlas.setFont(.exo2);
+    atlas.setFont(.exo2);
+    var ctx = testCtx(&.{});
+    defer ctx.deinit();
+    ctx.screen = .{ .system_settings = .{ .selected = 2, .scroll = 0 } };
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    try testing.expect(ctx.screen == .system_settings);
+    try testing.expectEqualStrings("iosevka", @tagName(atlas.currentFont()));
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
+    _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
+    try testing.expectEqual(atlas.Font.roboto, atlas.currentFont());
+    ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
+    try testing.expectEqualStrings("iosevka", @tagName(atlas.currentFont()));
+}

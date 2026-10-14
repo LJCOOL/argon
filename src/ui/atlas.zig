@@ -266,6 +266,8 @@ pub const Font = enum {
     exo2,
     /// Uses Roboto regular and bold italic faces.
     roboto,
+    /// Uses Iosevka regular and bold italic faces.
+    iosevka,
 };
 
 var active_font: Font = .exo2;
@@ -303,6 +305,24 @@ const roboto_bold_45 = loadAtlas(@embedFile("assets/atlas_roboto_bold_45.atlas")
 const roboto_bold_48 = loadAtlas(@embedFile("assets/atlas_roboto_bold_48.atlas"));
 const roboto_bold_54 = loadAtlas(@embedFile("assets/atlas_roboto_bold_54.atlas"));
 
+const iosevka_regular_14 = loadAtlas(@embedFile("assets/atlas_iosevka_regular_14.atlas"));
+const iosevka_regular_16 = loadAtlas(@embedFile("assets/atlas_iosevka_regular_16.atlas"));
+const iosevka_regular_28 = loadAtlas(@embedFile("assets/atlas_iosevka_regular_28.atlas"));
+const iosevka_regular_32 = loadAtlas(@embedFile("assets/atlas_iosevka_regular_32.atlas"));
+const iosevka_regular_36 = loadAtlas(@embedFile("assets/atlas_iosevka_regular_36.atlas"));
+const iosevka_regular_42 = loadAtlas(@embedFile("assets/atlas_iosevka_regular_42.atlas"));
+const iosevka_regular_48 = loadAtlas(@embedFile("assets/atlas_iosevka_regular_48.atlas"));
+const iosevka_bold_15 = loadAtlas(@embedFile("assets/atlas_iosevka_bold_15.atlas"));
+const iosevka_bold_16 = loadAtlas(@embedFile("assets/atlas_iosevka_bold_16.atlas"));
+const iosevka_bold_18 = loadAtlas(@embedFile("assets/atlas_iosevka_bold_18.atlas"));
+const iosevka_bold_28 = loadAtlas(@embedFile("assets/atlas_iosevka_bold_28.atlas"));
+const iosevka_bold_30 = loadAtlas(@embedFile("assets/atlas_iosevka_bold_30.atlas"));
+const iosevka_bold_32 = loadAtlas(@embedFile("assets/atlas_iosevka_bold_32.atlas"));
+const iosevka_bold_36 = loadAtlas(@embedFile("assets/atlas_iosevka_bold_36.atlas"));
+const iosevka_bold_45 = loadAtlas(@embedFile("assets/atlas_iosevka_bold_45.atlas"));
+const iosevka_bold_48 = loadAtlas(@embedFile("assets/atlas_iosevka_bold_48.atlas"));
+const iosevka_bold_54 = loadAtlas(@embedFile("assets/atlas_iosevka_bold_54.atlas"));
+
 /// Returns an atlas only for an exact supported pixel size.
 pub fn findAtlas(style: FontStyle, font_size: f64) ?*const Atlas {
     if (!std.math.isFinite(font_size) or font_size < 0 or font_size > 255 or @floor(font_size) != font_size) return null;
@@ -329,6 +349,31 @@ pub fn findAtlas(style: FontStyle, font_size: f64) ?*const Atlas {
             45 => &roboto_bold_45,
             48 => &roboto_bold_48,
             54 => &roboto_bold_54,
+            else => null,
+        },
+    };
+    if (active_font == .iosevka) return switch (style) {
+        .regular => switch (size) {
+            14 => &iosevka_regular_14,
+            16 => &iosevka_regular_16,
+            28 => &iosevka_regular_28,
+            32 => &iosevka_regular_32,
+            36 => &iosevka_regular_36,
+            42 => &iosevka_regular_42,
+            48 => &iosevka_regular_48,
+            else => null,
+        },
+        .bold => switch (size) {
+            15 => &iosevka_bold_15,
+            16 => &iosevka_bold_16,
+            18 => &iosevka_bold_18,
+            28 => &iosevka_bold_28,
+            30 => &iosevka_bold_30,
+            32 => &iosevka_bold_32,
+            36 => &iosevka_bold_36,
+            45 => &iosevka_bold_45,
+            48 => &iosevka_bold_48,
+            54 => &iosevka_bold_54,
             else => null,
         },
     };

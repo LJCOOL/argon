@@ -16,6 +16,8 @@ const FontStyle = struct {
 };
 
 const FONT_STYLES = [_]FontStyle{
+    .{ .name = "Iosevka Regular", .file_path = "src/ui/assets/Iosevka-Regular.ttf", .prefix = "atlas_iosevka_regular_", .sizes = &REGULAR_SIZES },
+    .{ .name = "Iosevka Bold Italic", .file_path = "src/ui/assets/Iosevka-BoldItalic.ttf", .prefix = "atlas_iosevka_bold_", .sizes = &BOLD_SIZES },
     .{ .name = "Roboto Regular", .file_path = "src/ui/assets/Roboto-Regular.ttf", .prefix = "atlas_roboto_regular_", .sizes = &REGULAR_SIZES },
     .{ .name = "Roboto Bold Italic", .file_path = "src/ui/assets/Roboto-BoldItalic.ttf", .prefix = "atlas_roboto_bold_", .sizes = &BOLD_SIZES },
     .{ .name = "Regular", .file_path = "src/ui/assets/Exo2-Regular.ttf", .prefix = "atlas_regular_", .sizes = &REGULAR_SIZES },
