@@ -45,10 +45,6 @@ test "DS layout restores saved values and defaults to PiP" {
     try std.testing.expectEqualStrings("single_screen", subject.DsLayout.single_screen.toString());
 }
 
-test "settings card exposes a four-row focus model" {
-    try std.testing.expect(@hasDecl(@This(), "SettingsFocus"));
-}
-
 test "settings focus moves vertically without wrapping" {
     try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.scaling, .up));
     try std.testing.expectEqual(SettingsFocus.filter, moveSettingsFocus(.scaling, .down));

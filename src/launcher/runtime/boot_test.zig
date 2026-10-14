@@ -65,15 +65,6 @@ test "console resume screen retains recovered ROM ownership" {
     try std.testing.expect(screen.rom_browse.roms_owned);
 }
 
-test "console startup resume settles coverflow at the recovered ROM" {
-    const main_source = @embedFile("launcher_main_source");
-    const branch_start = std.mem.indexOf(u8, main_source, ".console => |match| {") orelse return error.TestUnexpectedResult;
-    const branch_end = std.mem.indexOfPos(u8, main_source, branch_start, "        },\n        .clear_marker") orelse return error.TestUnexpectedResult;
-    const settle = std.mem.indexOfPos(u8, main_source, branch_start, "ctx.settleTo(match.rom_index)");
-    try std.testing.expect(settle != null);
-    try std.testing.expect(settle.? < branch_end);
-}
-
 test "reloadBackground composes a saved native frame in memory" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

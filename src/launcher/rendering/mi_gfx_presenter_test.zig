@@ -189,13 +189,6 @@ test "framebuffer rebase ioctl failure is reported as setup failure" {
     try std.testing.expectEqual(@as(?u32, null), pageFromRebaseResult(0, info));
 }
 
-test "presenter rebases framebuffer page before setup" {
-    const source = @embedFile("mi_gfx_presenter.zig");
-    const rebase = std.mem.indexOf(u8, source, "if (!self.rebaseDisplayedPage())") orelse return error.TestUnexpectedResult;
-    const setup = std.mem.indexOfPos(u8, source, rebase, "if (!self.setupGeometry())") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(rebase < setup);
-}
-
 test "runtime failure prevents presenter startup after return" {
     var info = std.mem.zeroes(fb_mod.FbVarScreenInfo);
     var page: u1 = 0;

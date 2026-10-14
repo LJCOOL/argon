@@ -737,7 +737,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .imports = &.{.{ .name = "device", .module = test_dev_mod }},
         }),
     });
-    modules.addInputSourceFixtures(b, input_tests.root_module);
     const run_input_tests = b.addRunArtifact(input_tests);
     test_step.dependOn(&run_input_tests.step);
     const input_tests_step = b.step("input-tests", "Run launcher input host tests");
@@ -990,8 +989,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .optimize = optimize,
         .imports = &.{.{ .name = "device", .module = test_dev_mod }},
     });
-
-    modules.addInputSourceFixtures(b, host_input_mod);
 
     const host_device_notify_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/device_notify.zig"),
@@ -1561,7 +1558,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "log", .module = test_log_mod },
         },
     });
-    modules.addLauncherMainSourceFixture(b, host_boot_mod);
     const boot_tests = b.addTest(.{ .root_module = test_module.create(b, host_boot_mod, b.path("src/launcher/runtime/boot_test.zig")) });
     const run_boot_tests = b.addRunArtifact(boot_tests);
     run_boot_tests.step.name = "run boot_tests";
@@ -1606,7 +1602,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "log", .module = test_log_mod },
         },
     });
-    modules.addLauncherMainSourceFixture(b, host_launch_runtime_mod);
     const launch_runtime_tests = b.addTest(.{ .root_module = test_module.create(b, host_launch_runtime_mod, b.path("src/launcher/runtime/launch_runtime_test.zig")) });
     const run_launch_runtime_tests = b.addRunArtifact(launch_runtime_tests);
     run_launch_runtime_tests.step.name = "run launch_runtime_tests";

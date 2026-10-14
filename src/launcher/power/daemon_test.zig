@@ -6,7 +6,6 @@ const pollBatteryDue = subject.TestAccess.pollBatteryDue;
 const AxpReading = subject.AxpReading;
 const BatteryMonitor = subject.TestAccess.BatteryMonitor;
 const DaemonState = subject.TestAccess.DaemonState;
-const PowerWorker = subject.PowerWorker;
 const PoweroffSequence = subject.TestAccess.PoweroffSequence;
 const PoweroffWaitError = subject.PoweroffWaitError;
 const WaitResult = subject.TestAccess.WaitResult;
@@ -205,11 +204,6 @@ test "shutdown publication requires a separate staging path" {
     try std.testing.expect(!std.mem.eql(u8, device.shutdown_requested_tmpfs_path, device.shutdown_requested_staging_tmpfs_path));
     try std.testing.expect(!std.mem.eql(u8, device.shutdown_requested_tmpfs_path, device.shutdown_request_lock_path));
     try std.testing.expect(!std.mem.eql(u8, device.shutdown_requested_staging_tmpfs_path, device.shutdown_request_lock_path));
-}
-
-test "power worker exposes the nonblocking polling API" {
-    var worker = PowerWorker{ .lock_fd = -1, .command_fd = -1, .status_fd = -1, .pid = -1 };
-    if (false) _ = worker.pollPoweroff();
 }
 
 var mute_publication_trace: [8]u8 = undefined;

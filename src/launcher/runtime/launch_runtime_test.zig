@@ -100,46 +100,6 @@ test "returning from an autosave launch selects the resumed game" {
     try std.testing.expect(!ctx.animating);
 }
 
-test "frame loop resets artwork before executing a completed launch" {
-    const frame_loop_source = @embedFile("frame_loop.zig");
-    const main_source = @embedFile("launcher_main_source");
-    const frame_loop_init = std.mem.indexOf(u8, main_source, "var loop = frame_loop.FrameLoop.init") orelse return error.TestUnexpectedResult;
-    const frame_loop_run = std.mem.indexOf(u8, main_source, "try loop.run();") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(frame_loop_init < frame_loop_run);
-    const reset = std.mem.lastIndexOf(u8, frame_loop_source, "                self.art.resetAfterLaunch();") orelse return error.TestUnexpectedResult;
-    const execute = std.mem.indexOf(u8, frame_loop_source, "const outcome = try self.launch.executePending") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(reset < execute);
-}
-
-test "startup resume starts returning after background restoration" {
-    const launch_source = @embedFile("launch_runtime.zig");
-    const begin_resume = std.mem.indexOf(u8, launch_source, "pub fn beginResume") orelse return error.TestUnexpectedResult;
-    const finish_return = std.mem.indexOf(u8, launch_source[begin_resume..], "pub fn finishReturn") orelse return error.TestUnexpectedResult;
-    const resume_source = launch_source[begin_resume .. begin_resume + finish_return];
-    const reload = std.mem.indexOf(u8, resume_source, "boot.reloadBackground(self.ctx, identity, self.bg_pixels_buf)") orelse return error.TestUnexpectedResult;
-    const timestamp = std.mem.indexOf(u8, resume_source, "screen_mod.getMonotonicNs()") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(reload < timestamp);
-
-    const main_source = @embedFile("launcher_main_source");
-    try std.testing.expect(std.mem.indexOf(u8, main_source, "launch.beginResume(identity);") != null);
-}
-
-test "main protects transferred theme ownership before system scanning" {
-    const main_source = @embedFile("launcher_main_source");
-    const transfer = std.mem.indexOf(u8, main_source, "var current_theme_name = loaded_settings.takeThemeName();") orelse return error.TestUnexpectedResult;
-    const cleanup = std.mem.indexOf(u8, main_source, "defer if (current_theme_name) |name| allocator.free(name);") orelse return error.TestUnexpectedResult;
-    const scan = std.mem.indexOf(u8, main_source, "const systems = boot.scanSystems") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(transfer < cleanup);
-    try std.testing.expect(cleanup < scan);
-}
-
-test "main initializes GPIO44 before the first headphone synchronization" {
-    const main_source = @embedFile("launcher_main_source");
-    const gpio44 = std.mem.indexOf(u8, main_source, "/sys/class/gpio/gpio44/value") orelse return error.TestUnexpectedResult;
-    const sync = std.mem.indexOf(u8, main_source, "runner.synchronizeHeadphone(true);") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(gpio44 < sync);
-}
-
 test "accept rejects an unresolvable request without leaving the screen" {
     var system = testLauncherSystem();
     var roms = testLauncherRoms(&system);

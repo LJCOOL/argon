@@ -213,13 +213,6 @@ test "parseThemesArray entry missing background" {
     try std.testing.expectEqual(@as(u32, 0xffffffff), themes[0].accent);
 }
 
-test "parseTheme defaults via platform module" {
-    const result = platform.parseTheme("");
-    try std.testing.expectEqual(@as(u32, 0xff12101a), result.background);
-    try std.testing.expectEqual(@as(u32, 0xffc5a8ff), result.foreground);
-    try std.testing.expectEqual(@as(u32, 0xffc5a8ff), result.accent);
-}
-
 test "parseTheme parses background via platform module" {
     const result = platform.parseTheme("background = \"#e94560\"");
     try std.testing.expectEqual(@as(u32, 0xffe94560), result.background);

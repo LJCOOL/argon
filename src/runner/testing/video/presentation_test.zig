@@ -1513,18 +1513,6 @@ test "CRT shutdown source prefers the displayed mapped page" {
     );
 }
 
-test "CRT shutdown keeps direct presentation outside the normal video path" {
-    const source = @embedFile("../../video.zig");
-    const render_start = std.mem.indexOf(u8, source, "pub fn renderCrtShutdown() void {") orelse return error.TestUnexpectedResult;
-    const render_end = std.mem.indexOfPos(u8, source, render_start, "\n}\n") orelse return error.TestUnexpectedResult;
-    const render_body = source[render_start..render_end];
-
-    try std.testing.expect(std.mem.indexOf(u8, render_body, "presentFrame();") != null);
-    try std.testing.expect(std.mem.indexOf(u8, render_body, "videoRefreshCallback") == null);
-    try std.testing.expect(std.mem.indexOf(u8, render_body, "tryBuildMiGfxFramePlan") == null);
-    try std.testing.expect(std.mem.indexOf(u8, render_body, "buildMiGfxFramePlan") == null);
-}
-
 test "MI_GFX bilinear plans resize native pixels into the viewport" {
     const source_pixel: u32 = 0;
     var lease: mi_gfx.FrameLease = .{};

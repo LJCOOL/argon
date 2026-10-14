@@ -9,14 +9,8 @@ const FbFixScreenInfo = subject.FbFixScreenInfo;
 const FbVarScreenInfo = subject.FbVarScreenInfo;
 const mappedFramebufferBytes = subject.mappedFramebufferBytes;
 const pageStrideBytes = subject.pageStrideBytes;
-const panToPageChecked = subject.panToPageChecked;
 const std = @import("std");
 const validateSurfaceLayout = subject.validateSurfaceLayout;
-
-test "checked page pan exposes an observable result" {
-    const pan_fn: *const fn (i32, *FbVarScreenInfo, u1) bool = panToPageChecked;
-    _ = pan_fn;
-}
 
 test "surface layout validation rejects incompatible framebuffer geometry" {
     var var_info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);

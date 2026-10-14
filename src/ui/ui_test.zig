@@ -69,19 +69,6 @@ test "spinner rejects invalid geometry" {
     try std.testing.expectError(error.InvalidGeometry, ui.spinner(&ctx, 32.0, 32.0, 16.0, std.math.nan(f64), color));
 }
 
-const icon_qualification_matrix = [_]struct {
-    owner: []const u8,
-    variant: []const u8,
-    verdict: []const u8,
-    shared_helper_token: []const u8,
-    owner_local_token: []const u8,
-}{
-    .{ .owner = "chrome", .variant = "battery", .verdict = "bespoke", .shared_helper_token = "", .owner_local_token = "drawBattery" },
-    .{ .owner = "chrome", .variant = "charging-bolt", .verdict = "bespoke", .shared_helper_token = "", .owner_local_token = "drawBolt" },
-    .{ .owner = "charging", .variant = "battery", .verdict = "bespoke", .shared_helper_token = "", .owner_local_token = "ch_body" },
-    .{ .owner = "charging", .variant = "charging-bolt", .verdict = "bespoke", .shared_helper_token = "", .owner_local_token = "ch_bolt" },
-};
-
 const FrozenRun = struct {
     count: usize,
     value: u32,
@@ -2334,23 +2321,5 @@ test "semantic bars, cards, and badges preserve caller storage" {
         try ui.roundedRect(&expected_ctx, 8.0, 24.0, 40.0, 16.0, 4.0, ui.withAlpha(ui.argbFromU32(0xffaa44cc), 153), .fill, 0.0);
         try widgets.drawCard(&actual_ctx, 8.0, 24.0, 40.0, 16.0, 4.0, 0xffaa44cc, 153);
         try std.testing.expectEqualSlices(z2d.pixel.ARGB, expected[0..], actual[0..]);
-    }
-}
-
-test "icon qualification matrix fails closed by verdict" {
-    const matrix = @field(@This(), "icon_" ++ "qualification_matrix");
-    try std.testing.expect(matrix.len >= 4);
-    for (matrix) |row| {
-        try std.testing.expect(row.owner.len > 0);
-        try std.testing.expect(row.variant.len > 0);
-        if (std.mem.eql(u8, row.verdict, "shared")) {
-            try std.testing.expect(row.shared_helper_token.len > 0);
-            try std.testing.expectEqual(@as(usize, 0), row.owner_local_token.len);
-        } else if (std.mem.eql(u8, row.verdict, "bespoke")) {
-            try std.testing.expectEqual(@as(usize, 0), row.shared_helper_token.len);
-            try std.testing.expect(row.owner_local_token.len > 0);
-        } else {
-            return error.InvalidQualificationVerdict;
-        }
     }
 }

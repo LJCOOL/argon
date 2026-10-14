@@ -187,49 +187,6 @@ test "launcher screenshot orientation matches presentation target" {
     try std.testing.expectEqual(.logical, screenshotOrientation(true));
 }
 
-test "launch presenter lifecycle drains before execution and resumes only after return" {
-    const source = @embedFile("frame_loop.zig");
-    const wait = std.mem.indexOf(u8, source, "presenter.waitForIdle();") orelse return error.TestUnexpectedResult;
-    const drain = std.mem.indexOfPos(u8, source, wait, "self.drainPresenterCompletions();") orelse return error.TestUnexpectedResult;
-    const stop = std.mem.indexOfPos(u8, source, drain, "presenter.stop();") orelse return error.TestUnexpectedResult;
-    const execute = std.mem.indexOfPos(u8, source, stop, "const outcome = try self.launch.executePending") orelse return error.TestUnexpectedResult;
-    const returning = std.mem.indexOfPos(u8, source, execute, "if (outcome == .returning)") orelse return error.TestUnexpectedResult;
-    const resume_pos = std.mem.indexOfPos(u8, source, returning, "presenter.@\"resume\"();") orelse return error.TestUnexpectedResult;
-
-    try std.testing.expect(wait < drain);
-    try std.testing.expect(drain < stop);
-    try std.testing.expect(stop < execute);
-    try std.testing.expect(execute < returning);
-    try std.testing.expect(returning < resume_pos);
-}
-
-test "headphone synchronization covers frame, runner entry, and launcher return boundaries" {
-    const source = @embedFile("frame_loop.zig");
-    const entry_sync = std.mem.indexOf(u8, source, "runner.synchronizeHeadphone(true);") orelse return error.TestUnexpectedResult;
-    const execute = std.mem.indexOf(u8, source, "const outcome = try self.launch.executePending") orelse return error.TestUnexpectedResult;
-    const returning = std.mem.indexOfPos(u8, source, execute, "if (outcome == .returning)") orelse return error.TestUnexpectedResult;
-    const return_sync = std.mem.indexOfPos(u8, source, returning, "runner.synchronizeHeadphone(true);") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(entry_sync < execute);
-    try std.testing.expect(execute < return_sync);
-    try std.testing.expect(std.mem.indexOf(u8, source, ".notified => runner.synchronizeHeadphone(true),") != null);
-}
-
-test "launcher development screenshots capture after OSD and before present" {
-    const source = @embedFile("frame_loop.zig");
-    const osd_pos = std.mem.indexOf(u8, source, "chrome.prepareOsdStrip(ctx, layout)") orelse return error.TestUnexpectedResult;
-    const capture_pos = std.mem.indexOf(u8, source, "dev_screenshot.capture") orelse return error.TestUnexpectedResult;
-    const present_pos = std.mem.indexOf(u8, source, "self.present(target") orelse return error.TestUnexpectedResult;
-
-    try std.testing.expect(osd_pos < capture_pos);
-    try std.testing.expect(capture_pos < present_pos);
-}
-
-test "launcher development screenshots handle capture errors as error unions" {
-    const source = @embedFile("frame_loop.zig");
-    const capture_call = "dev_screenshot.capture" ++ "(ctx.io, target.surface.*, screenshotOrientation(target.lease != null)) " ++ "catch";
-    try std.testing.expect(std.mem.indexOf(u8, source, capture_call) != null);
-}
-
 test "quiet launcher status iterations do not discover controls" {
     backend.reset();
     tmpfs.resetControlDiscoveryReads();

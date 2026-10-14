@@ -60,18 +60,6 @@ pub fn addUpdaterFsCompat(b: *std.Build, module: *std.Build.Module) void {
     });
 }
 
-/// Embeds the actual launcher entry point for source-inspection assertions.
-pub fn addLauncherMainSourceFixture(b: *std.Build, module: *std.Build.Module) void {
-    module.addAnonymousImport("launcher_main_source", .{ .root_source_file = b.path("src/launcher/main.zig") });
-}
-
-/// Supplies production launcher sources for input integration assertions.
-pub fn addInputSourceFixtures(b: *std.Build, module: *std.Build.Module) void {
-    module.addAnonymousImport("launcher_frame_loop_source", .{ .root_source_file = b.path("src/launcher/runtime/frame_loop.zig") });
-    module.addAnonymousImport("launcher_input_runtime_source", .{ .root_source_file = b.path("src/launcher/runtime/input_runtime.zig") });
-    addLauncherMainSourceFixture(b, module);
-}
-
 /// Constructs complete launcher, updater, and scaler graphs with target-specific dependencies.
 pub fn createProduction(b: *std.Build, config: Config) Production {
     const target = config.target;
@@ -323,7 +311,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .root_source_file = b.path("src/input/input.zig"),
         .imports = &.{.{ .name = "device", .module = device_mod }},
     });
-    addInputSourceFixtures(b, input_mod);
     exe.root_module.addImport("input", input_mod);
 
     const device_notify_mod = b.createModule(.{
@@ -719,7 +706,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "log", .module = log_mod },
         },
     });
-    addLauncherMainSourceFixture(b, boot_mod);
     exe.root_module.addImport("boot", boot_mod);
 
     const pending_launch_mod = b.createModule(.{
@@ -764,7 +750,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "z2d", .module = z2d_mod },
         },
     });
-    addLauncherMainSourceFixture(b, launch_runtime_mod);
     exe.root_module.addImport("launch_runtime", launch_runtime_mod);
 
     const scheduler_mod = b.createModule(.{
