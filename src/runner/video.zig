@@ -378,6 +378,7 @@ pub fn cancelRawSnapshot() void {
 
 /// Discards a retained settings preview frame.
 pub fn clearRawSnapshot() void {
+    settings_background_ready = false;
     ds_settings_packed_ready = false;
     osd_state.raw_snapshot_state = .empty;
     osd_state.raw_core_w = 0;
@@ -1298,47 +1299,38 @@ fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*mi_gfx.FrameLease {
     return lease;
 }
 
-fn tryBuildSettingsMiGfxFramePlan(back: u32, col_lut_rev: []const u32, row_lut: []const u32) ?*mi_gfx.FrameLease {
-    if (back >= NUM_PAGES or osd_state.raw_snapshot_state != .ready or
-        osd_state.raw_core_w == 0 or osd_state.raw_core_h == 0 or osd_state.raw_core_pitch == 0 or
-        !scale_state.scale_ready)
-    {
-        return null;
+fn tryBuildSettingsMiGfxFramePlan() ?*mi_gfx.FrameLease {
+    if (!mi_gfx_active.load(.acquire) or !miGfxPresentReady()) return null;
+    const osd_plan_state = activeMiGfxOsdState();
+    if (osd_plan_state == .unavailable) return null;
+    const tile = miGfxVisibleOsdTile(osd_plan_state);
+    const lease = mi_gfx.acquireFrameLease() orelse return null;
+    var release_lease = true;
+    defer if (release_lease) mi_gfx.releaseFrameLease(@ptrCast(lease));
+    if (!miGfxLeaseStillActive()) return null;
+    ds_staged_preview.clear();
+    if (!mi_gfx.stageFullArgb8888Frame(std.mem.sliceAsBytes(&settings_background))) return null;
+    const stride = mi_gfx.stagingArgb8888StrideBytes(device.config.screen_width) orelse return null;
+    const source = mi_gfx.stagingSource(.argb8888, device.config.screen_width, device.config.screen_height, stride, stride * device.config.screen_height) orelse return null;
+    lease.plan = .{};
+    lease.crt_coverage = null;
+    lease.plan.clear_required = false;
+    if (!lease.plan.append(.{ .primary = .{
+        .source = source,
+        .format = .argb8888,
+        .dst_x = 0,
+        .dst_y = 0,
+        .dst_w = device.config.screen_width,
+        .dst_h = device.config.screen_height,
+        .rotation = .none,
+    } })) return null;
+    if (tile) |visible| {
+        if (!prepareMiGfxTileLayer(visible.pixels, visible.width, visible.height) or
+            !appendMiGfxOsd(lease, visible)) return null;
     }
-
-    const frame = SoftwareFrame{
-        .bytes = @ptrCast(@alignCast(&osd_state.raw_core_buf)),
-        .width = osd_state.raw_core_w,
-        .height = osd_state.raw_core_h,
-        .pitch = osd_state.raw_core_pitch,
-        .bytes_per_pixel = if (osd_state.raw_core_format == .rgb565) 2 else 4,
-        .format = osd_state.raw_core_format,
-    };
-    if (!validateSoftwareFrameSpan(frame, osd_state.raw_core_buf.len)) return null;
-
-    const draw_w = scale_state.scale_draw_w;
-    const draw_h = scale_state.scale_draw_h;
-    const x_offset = scale_state.scale_x_off;
-    const y_offset = scale_state.scale_y_off;
-    const safe_w = @min(draw_w, @as(u32, device.config.screen_width) -| x_offset);
-    const safe_h = @min(draw_h, @as(u32, device.config.screen_height) -| y_offset);
-    return tryBuildMiGfxFramePlan(.{
-        .frame = frame,
-        .back = back,
-        .format = switch (osd_state.raw_core_format) {
-            .xrgb8888 => libretro.RETRO_PIXEL_FORMAT_XRGB8888,
-            .rgb565 => libretro.RETRO_PIXEL_FORMAT_RGB565,
-        },
-        .x_offset = x_offset,
-        .y_offset = y_offset,
-        .draw_w = draw_w,
-        .draw_h = draw_h,
-        .safe_w = safe_w,
-        .safe_h = safe_h,
-        .filter = scale_state.effectiveFilter(),
-        .col_lut_rev = col_lut_rev,
-        .row_lut = row_lut,
-    });
+    if (!lease.plan.validate()) return null;
+    release_lease = false;
+    return lease;
 }
 
 fn queueMiGfxFramePlan(lease: *mi_gfx.FrameLease, back: u32, screenshot_pending: bool) void {
@@ -1712,6 +1704,7 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
 
 /// Replaces decoded overlay pixels from path.
 pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
+    settings_background_ready = false;
     releaseOverlay(allocator);
 
     if (path.len == 0) return;
@@ -1779,6 +1772,7 @@ pub fn deinit() void {
 
 /// Resets scale, OSD, and frame state.
 pub fn resetState() void {
+    settings_background_ready = false;
     requested_ui_scale = null;
     ds_screens_swapped = false;
     ds_layout = .pip;
@@ -1837,17 +1831,20 @@ pub fn computeIntegerRect(src_w: u32, src_h: u32) struct { draw_w: u32, draw_h: 
 
 /// Selects interpolation for Fit and Stretch; Integer retains exact pixel replication.
 pub fn setScalingFilter(filter: osd.ScalingFilter) void {
+    if (scale_state.filter != filter) settings_background_ready = false;
     scale_state.filter = filter;
 }
 
 /// Updates scaling geometry and lookup tables.
 pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, geo: libretro.c.retro_game_geometry) void {
+    settings_background_ready = false;
     scale_mod.setScaleParams(scale_mode, aspect_override, geo);
 }
 
 /// Selects the display effect used by subsequent video frames.
 pub fn setDisplayEffect(effect: display_effect.DisplayEffect) void {
     if (video_state.effect.active == effect) return;
+    settings_background_ready = false;
     video_state.effect.active = effect;
 }
 
@@ -1863,13 +1860,15 @@ var ds_software_packed: [ds_native.screen_pixels * 2]u32 = undefined;
 var ds_settings_packed: [ds_native.screen_pixels * 2]u32 = undefined;
 var ds_settings_packed_ready = false;
 
-/// Toggles the enlarged and inset DS screens for the current game session.
+/// Toggles DS screens and refreshes any retained settings preview.
 pub fn toggleDsScreens() void {
     ds_screens_swapped = !ds_screens_swapped;
+    setDsLayout(ds_layout);
 }
 
 /// Selects the DS composition for subsequent frames and recomposes the retained settings preview.
 pub fn setDsLayout(layout: osd.DsLayout) void {
+    settings_background_ready = false;
     ds_layout = layout;
     ds_staged_preview.clear();
     if (ds_settings_packed_ready and osd_state.raw_snapshot_state == .ready) {
@@ -2209,64 +2208,68 @@ pub fn renderDiscOsdIfActive() void {
     renderOsdAnimState();
 }
 
-/// Composites and submits the settings frame.
+var settings_background: [device.config.screen_width * device.config.screen_height]u32 align(64) = undefined;
+var settings_background_ready = false;
+
+fn prepareSettingsBackground() bool {
+    if (osd_state.raw_snapshot_state != .ready) return false;
+    const width = osd_state.raw_core_w;
+    const height = osd_state.raw_core_h;
+    const format: core_frame.PixelFormat = if (osd_state.raw_core_format == .rgb565) .rgb565 else .xrgb8888;
+    const count = std.math.mul(usize, width, height) catch return false;
+    const size = std.math.mul(usize, count, format.bytesPerPixel()) catch return false;
+    if (width == 0 or height == 0 or size > osd_state.raw_core_buf.len or
+        osd_state.raw_core_pitch != @as(usize, width) * format.bytesPerPixel()) return false;
+    if (settings_background_ready) return true;
+    _ = scale_mod.refreshLutsForSourceDimensions(width, height);
+    if (!preview_ops.renderCorePreview(&settings_background, .{
+        .x = 0,
+        .y = 0,
+        .width = device.config.screen_width,
+        .height = device.config.screen_height,
+    }, .{ .width = width, .height = height, .format = format, .pixels = osd_state.raw_core_buf[0..size] })) return false;
+    std.mem.reverse(u32, &settings_background);
+    settings_background_ready = true;
+    return true;
+}
+
+fn blendSettingsCard(back: u32) void {
+    const tile = miGfxVisibleOsdTile(activeMiGfxOsdState()) orelse return;
+    const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
+    for (0..tile.height) |y| {
+        for (0..tile.width) |x| {
+            const logical_x = tile.logical_x + x;
+            const logical_y = tile.logical_y + y;
+            if (logical_x >= device.config.screen_width or logical_y >= device.config.screen_height) continue;
+            const index = (device.config.screen_height - 1 - logical_y) * device.config.screen_width + device.config.screen_width - 1 - logical_x;
+            const source: u32 = @bitCast(tile.pixels[y * tile.width + x]);
+            const alpha = source >> 24;
+            const inverse = 255 - alpha;
+            var result: u32 = 0xff000000;
+            inline for (.{ 0, 8, 16 }) |shift| {
+                const channel = (((source >> shift) & 255) * alpha + ((pixels[index] >> shift) & 255) * inverse) / 255;
+                result |= channel << shift;
+            }
+            pixels[index] = result;
+        }
+    }
+}
+
+/// Submits the cached settings background with the current animated card.
 pub fn compositeAndSubmitSettingsFrame() void {
+    if (!prepareSettingsBackground()) return;
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
-    const screenshot_pending = dev_screenshot.pending();
-    if (osd_state.raw_snapshot_state != .ready or osd_state.raw_core_w == 0 or osd_state.raw_core_h == 0 or
-        osd_state.raw_core_pitch == 0) return;
-
-    const frame = SoftwareFrame{
-        .bytes = @ptrCast(@alignCast(&osd_state.raw_core_buf)),
-        .width = osd_state.raw_core_w,
-        .height = osd_state.raw_core_h,
-        .pitch = osd_state.raw_core_pitch,
-        .bytes_per_pixel = if (osd_state.raw_core_format == .rgb565) 2 else 4,
-        .format = osd_state.raw_core_format,
-    };
-    if (!validateSoftwareFrameSpan(frame, osd_state.raw_core_buf.len)) return;
-    _ = scale_mod.refreshLutsForSourceDimensions(frame.width, frame.height);
-    const draw_w: u32 = if (scale_state.scale_ready) scale_state.scale_draw_w else @min(frame.width, @as(u32, device.config.screen_width));
-    const draw_h: u32 = if (scale_state.scale_ready) scale_state.scale_draw_h else @min(frame.height, @as(u32, device.config.screen_height));
-    const x_offset: u32 = if (scale_state.scale_ready) scale_state.scale_x_off else (device.config.screen_width - draw_w) / 2;
-    const y_offset: u32 = if (scale_state.scale_ready) scale_state.scale_y_off else (device.config.screen_height - draw_h) / 2;
-    const safe_w = @min(draw_w, @as(u32, device.config.screen_width) -| x_offset);
-    const safe_h = @min(draw_h, @as(u32, device.config.screen_height) -| y_offset);
-
-    var fallback_col_lut_rev: [device.config.screen_width]u32 = undefined;
-    var fallback_row_lut: [device.config.screen_height]u32 = undefined;
-    var col_lut_rev: []const u32 = undefined;
-    var row_lut: []const u32 = undefined;
-    if (scale_state.scale_ready) {
-        col_lut_rev = scale_state.col_lut_rev[0..];
-        row_lut = scale_state.row_lut[0..];
-    } else {
-        if (!fillNeonFallbackLuts(&fallback_col_lut_rev, &fallback_row_lut, frame.width, frame.height, safe_w, safe_h)) return;
-        col_lut_rev = fallback_col_lut_rev[0..];
-        row_lut = fallback_row_lut[0..];
-    }
-
+    if (back >= NUM_PAGES) return;
     framebuffer.blit_thread.waitUntilPageAvailable(back);
-    switch (selectMiGfxPlanOrRenderNeonFallback(
-        tryBuildSettingsMiGfxFramePlan(back, col_lut_rev, row_lut),
-        back,
-        frame,
-        .{
-            .x_offset = x_offset,
-            .y_offset = y_offset,
-            .draw_w = safe_w,
-            .draw_h = safe_h,
-            .col_lut_rev = col_lut_rev,
-            .row_lut = row_lut,
-        },
-    )) {
-        .hardware => |lease| {
-            queueMiGfxFramePlan(lease, back, screenshot_pending);
-            framebuffer.db_page = back;
-        },
-        .software => submitVideoBuffer(back, screenshot_pending),
-        .failed => {},
+    const screenshot_pending = dev_screenshot.pending();
+    if (tryBuildSettingsMiGfxFramePlan()) |lease| {
+        queueMiGfxFramePlan(lease, back, screenshot_pending);
+        framebuffer.db_page = back;
+        return;
     }
+    @memcpy(framebuffer.pixel_bufs[back][0..], std.mem.sliceAsBytes(&settings_background));
+    blendSettingsCard(back);
+    submitVideoBuffer(back, screenshot_pending);
 }
 
 fn renderSqueezeFrame(t: f32) void {
@@ -2541,7 +2544,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const tryBuildMiGfxFramePlan = ModuleTestOwner.tryBuildMiGfxFramePlan;
     /// Provides the original declaration for regression tests.
-    pub const tryBuildSettingsMiGfxFramePlan = ModuleTestOwner.tryBuildSettingsMiGfxFramePlan;
+    pub const prepareSettingsBackground = ModuleTestOwner.prepareSettingsBackground;
     /// Provides the original declaration for regression tests.
     pub const video_state = ModuleTestOwner.video_state;
     /// Provides the original declaration for regression tests.

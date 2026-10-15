@@ -382,7 +382,9 @@ test "normal fallback renders CRT core pixels without UI layers" {
     try std.testing.expectEqual(@as(u32, 0xff7f8fa0), pixels[top_left - device.config.screen_width + 1]);
 }
 
-test "settings fallback renders the retained core without card layers" {
+test "settings fallback composites the card over the retained background" {
+    subject.clearRawSnapshot();
+    defer subject.clearRawSnapshot();
     const old_active = subject.TestAccess.mi_gfx_active.*.load(.acquire);
     const old_scale = scale_state.*;
     const old_snapshot_state = osd_state.raw_snapshot_state;
@@ -453,8 +455,21 @@ test "settings fallback renders the retained core without card layers" {
     const card_index = (@as(usize, device.config.screen_height) - 1 - osd.SETTINGS_CARD_Y_FINAL) * device.config.screen_width + (device.config.screen_width - 1 - SETTINGS_CARD_X_LOGICAL);
     const badge_index = (@as(usize, device.config.screen_height) - 1 - FF_BADGE_Y) * device.config.screen_width + (device.config.screen_width - 1 - FF_BADGE_X);
     try std.testing.expectEqual(@as(u32, 0xff112233), pixels[core_index]);
-    try std.testing.expectEqual(@as(u32, 0xff000000), pixels[card_index]);
+    try std.testing.expectEqual(@as(u32, 0xffccbbaa), pixels[card_index]);
     try std.testing.expectEqual(@as(u32, 0xff000000), pixels[badge_index]);
+
+    const changed_pixel: u32 = 0x00998877;
+    @memcpy(osd_state.raw_core_buf[0..4], std.mem.asBytes(&changed_pixel));
+    @memset(&osd.settings_card_tile, z2d.pixel.ARGB{ .b = 0xaa, .g = 0xbb, .r = 0xcc, .a = 0x80 });
+    compositeAndSubmitSettingsFrame();
+    try std.testing.expectEqual(@as(u32, 0xff112233), pixels[core_index]);
+    try std.testing.expectEqual(@as(u32, 0xff665d55), pixels[card_index]);
+
+    osd.anim_t = 0;
+    osd.anim_state = .appearing;
+    compositeAndSubmitSettingsFrame();
+    try std.testing.expectEqual(@as(u32, 0xff112233), pixels[core_index]);
+    try std.testing.expectEqual(@as(u32, 0xff000000), pixels[card_index]);
 }
 
 test "MI_GFX eligibility no longer depends on source format flags" {
@@ -1663,4 +1678,78 @@ test "failed CRT hardware submissions retain captured beam gaps" {
         try std.testing.expectEqual(@as(u32, 0xffededed), output[output.len - 1]);
         try std.testing.expectEqual(@as(u32, 0xfffdfdfd), output[output.len - 1 - device.config.screen_width]);
     }
+}
+
+test "settings background reuses composed pixels until display settings change" {
+    resetState();
+    defer resetState();
+    const old_osd = osd.active_osd;
+    defer osd.active_osd = old_osd;
+    osd.active_osd = .none;
+    subject.TestAccess.mi_gfx_active.*.store(false, .release);
+    osd_state.raw_snapshot_state = .ready;
+    osd_state.raw_core_w = 1;
+    osd_state.raw_core_h = 1;
+    osd_state.raw_core_format = .xrgb8888;
+    osd_state.raw_core_pitch = 4;
+    var color: u32 = 0x00112233;
+    @memcpy(osd_state.raw_core_buf[0..4], std.mem.asBytes(&color));
+    compositeAndSubmitSettingsFrame();
+    const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
+    const center = pixels.len / 2 + device.config.screen_width / 2;
+    try std.testing.expectEqual(@as(u32, 0xff112233), pixels[center]);
+
+    color = 0x00445566;
+    @memcpy(osd_state.raw_core_buf[0..4], std.mem.asBytes(&color));
+    compositeAndSubmitSettingsFrame();
+    try std.testing.expectEqual(@as(u32, 0xff112233), pixels[center]);
+
+    subject.setScalingFilter(.bilinear);
+    compositeAndSubmitSettingsFrame();
+    try std.testing.expectEqual(@as(u32, 0xff445566), pixels[center]);
+
+    color = 0x00778899;
+    @memcpy(osd_state.raw_core_buf[0..4], std.mem.asBytes(&color));
+    subject.setDisplayEffect(.lcd);
+    subject.setDisplayEffect(.off);
+    compositeAndSubmitSettingsFrame();
+    try std.testing.expectEqual(@as(u32, 0xff778899), pixels[center]);
+
+    color = 0x00aabbcc;
+    @memcpy(osd_state.raw_core_buf[0..4], std.mem.asBytes(&color));
+    subject.setDsLayout(.single_screen);
+    compositeAndSubmitSettingsFrame();
+    try std.testing.expectEqual(@as(u32, 0xffaabbcc), pixels[center]);
+
+    color = 0x00010203;
+    @memcpy(osd_state.raw_core_buf[0..4], std.mem.asBytes(&color));
+    subject.reloadOverlay(std.testing.allocator, "");
+    compositeAndSubmitSettingsFrame();
+    try std.testing.expectEqual(@as(u32, 0xff010203), pixels[center]);
+
+    color = 0x00040506;
+    @memcpy(osd_state.raw_core_buf[0..4], std.mem.asBytes(&color));
+    subject.setScaleParams(.stretch, null, .{ .base_width = 1, .base_height = 1, .max_width = 1, .max_height = 1, .aspect_ratio = 0 });
+    compositeAndSubmitSettingsFrame();
+    try std.testing.expectEqual(@as(u32, 0xff040506), pixels[center]);
+
+    color = 0x00102030;
+    @memcpy(osd_state.raw_core_buf[0..4], std.mem.asBytes(&color));
+    subject.toggleDsScreens();
+    compositeAndSubmitSettingsFrame();
+    try std.testing.expectEqual(@as(u32, 0xff102030), pixels[center]);
+
+    subject.clearRawSnapshot();
+    subject.requestRawSnapshot();
+    color = 0x00070809;
+    try std.testing.expect(subject.TestAccess.captureRawCoreFrame(.{
+        .bytes = std.mem.asBytes(&color).ptr,
+        .width = 1,
+        .height = 1,
+        .pitch = 4,
+        .bytes_per_pixel = 4,
+        .format = .xrgb8888,
+    }));
+    compositeAndSubmitSettingsFrame();
+    try std.testing.expectEqual(@as(u32, 0xff070809), pixels[center]);
 }

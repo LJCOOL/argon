@@ -24,7 +24,7 @@ const display_effect = subject.TestAccess.display_effect;
 
 const renderCorePreviewWithSettings = subject.renderCorePreviewWithSettings;
 
-const tryBuildSettingsMiGfxFramePlan = subject.TestAccess.tryBuildSettingsMiGfxFramePlan;
+const prepareSettingsBackground = subject.TestAccess.prepareSettingsBackground;
 
 test "DS settings preview recomposes retained screens when the layout changes" {
     resetState();
@@ -47,6 +47,9 @@ test "DS settings preview recomposes retained screens when the layout changes" {
     try std.testing.expectEqual(@as(u32, 0xff000000), std.mem.readInt(u32, osd_state.raw_core_buf[offset..][0..4], .little));
     subject.setDsLayout(.pip);
     try std.testing.expectEqual(@as(u32, 0xff808080), std.mem.readInt(u32, osd_state.raw_core_buf[offset..][0..4], .little));
+    subject.setDsLayout(.single_screen);
+    subject.toggleDsScreens();
+    try std.testing.expectEqual(@as(u32, 0xffffffff), std.mem.readInt(u32, osd_state.raw_core_buf[offset..][0..4], .little));
 }
 
 test "settings scaling uses retained dimensions after changing modes" {
@@ -214,7 +217,7 @@ test "settings XRGB retained snapshots build a centered animated card plan" {
     try std.testing.expectEqual(@as(u32, device.config.screen_height - tile.logical_y - tile.height), lease.plan.ops[2].blend.dst_y);
 }
 
-test "invalid retained settings snapshots select the software preview" {
+test "invalid retained settings snapshots cannot populate the background cache" {
     resetState();
     defer resetState();
 
@@ -227,7 +230,7 @@ test "invalid retained settings snapshots select the software preview" {
     osd_state.raw_core_h = 2;
     osd_state.raw_core_pitch = 1;
 
-    try std.testing.expect(tryBuildSettingsMiGfxFramePlan(0, &.{}, &.{}) == null);
+    try std.testing.expect(!prepareSettingsBackground());
 }
 
 test "temporary preview failures restore active video state" {
