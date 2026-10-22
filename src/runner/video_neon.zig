@@ -10,6 +10,7 @@ const device = @import("device");
 const libretro = @import("libretro.zig");
 const display_effect = @import("display_effect");
 const frame_ops = @import("video_frame.zig");
+const frame_request = device.frame_request;
 const SoftwareFrame = frame_ops.SoftwareFrame;
 const validateSoftwareFrameSpan = frame_ops.validateSoftwareFrameSpan;
 const c_neon = @cImport(@cInclude("scale_neon.h"));
@@ -163,18 +164,27 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
         else => unreachable,
     }
     if (source_format == libretro.RETRO_PIXEL_FORMAT_RGB565) {
-        if (beam_rows) |rows| {
-            for (rows, 0..) |coverage, y| {
-                if (coverage == 0) continue;
-                const physical_y = physical.y + device.panel_order.index(orientation, y, input.draw_h);
-                const first = physical_y * input.destination_stride + physical.x;
-                for (destination[first..][0..input.draw_w]) |*color| {
-                    color.* = display_effect.attenuatePixelCoverage(color.*, coverage);
-                }
-            }
-        }
+        if (beam_rows) |rows| attenuateBeamRows(orientation, destination, rows, input.destination_stride, physical);
     }
     return true;
+}
+
+/// Attenuates each logical draw row by its beam coverage inside the physical rectangle `physical`.
+pub fn attenuateBeamRows(
+    comptime orientation: device.PanelOrientation,
+    destination: []u32,
+    rows: []const u8,
+    stride: u32,
+    physical: frame_request.Rect,
+) void {
+    for (rows, 0..) |coverage, y| {
+        if (coverage == 0) continue;
+        const physical_y = physical.y + device.panel_order.index(orientation, y, rows.len);
+        const first = physical_y * stride + physical.x;
+        for (destination[first..][0..physical.width]) |*color| {
+            color.* = display_effect.attenuatePixelCoverage(color.*, coverage);
+        }
+    }
 }
 
 /// Converts and replicates native pixels into upright staging; rejects invalid integer factors, storage, pitch, or alignment.

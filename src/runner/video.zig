@@ -1792,10 +1792,22 @@ pub fn renderDiscOsdIfActive() void {
 var settings_background: [device.config.screen_width * device.config.screen_height]u32 align(64) = undefined;
 var settings_background_ready = false;
 
-fn toPanelOrder(comptime orientation: device.PanelOrientation, pixels: []u32) void {
-    if (comptime device.panel_order.reversesRows(orientation) and device.panel_order.reversesColumns(orientation)) {
-        std.mem.reverse(u32, pixels);
+fn toPanelOrder(comptime orientation: device.PanelOrientation, pixels: []u32, width: usize) void {
+    const rows = pixels.len / width;
+    if (comptime device.panel_order.reversesRows(orientation)) {
+        for (0..rows / 2) |row| {
+            const opposite = rows - 1 - row;
+            for (0..width) |col| std.mem.swap(u32, &pixels[row * width + col], &pixels[opposite * width + col]);
+        }
     }
+    if (comptime device.panel_order.reversesColumns(orientation)) {
+        for (0..rows) |row| std.mem.reverse(u32, pixels[row * width ..][0..width]);
+    }
+}
+
+fn panelPixelIndex(comptime orientation: device.PanelOrientation, logical_x: u32, logical_y: u32) usize {
+    const physical = device.panel_order.point(orientation, logical_x, logical_y, device.config.screen_width, device.config.screen_height);
+    return @as(usize, physical.y) * device.config.screen_width + physical.x;
 }
 
 fn prepareSettingsBackground() bool {
@@ -1815,7 +1827,7 @@ fn prepareSettingsBackground() bool {
         .width = device.config.screen_width,
         .height = device.config.screen_height,
     }, .{ .width = width, .height = height, .format = format, .pixels = osd_state.raw_core_buf[0..size] })) return false;
-    toPanelOrder(device.config.panel_orientation, &settings_background);
+    toPanelOrder(device.config.panel_orientation, &settings_background, device.config.screen_width);
     settings_background_ready = true;
     return true;
 }
@@ -1828,8 +1840,7 @@ fn blendSettingsCard(back: u32) void {
             const logical_x = tile.logical_x + x;
             const logical_y = tile.logical_y + y;
             if (logical_x >= device.config.screen_width or logical_y >= device.config.screen_height) continue;
-            const physical = device.panel_order.point(device.config.panel_orientation, @intCast(logical_x), @intCast(logical_y), device.config.screen_width, device.config.screen_height);
-            const index = @as(usize, physical.y) * device.config.screen_width + physical.x;
+            const index = panelPixelIndex(device.config.panel_orientation, @intCast(logical_x), @intCast(logical_y));
             const source: u32 = @bitCast(tile.pixels[y * tile.width + x]);
             const alpha = source >> 24;
             const inverse = 255 - alpha;
@@ -2071,6 +2082,10 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const fillScanlineRows = ModuleTestOwner.fillScanlineRows;
     /// Provides the original declaration for regression tests.
     pub const fillScanlineRowsFor = ModuleTestOwner.fillScanlineRowsFor;
+    /// Provides the original declaration for regression tests.
+    pub const toPanelOrder = ModuleTestOwner.toPanelOrder;
+    /// Provides the original declaration for regression tests.
+    pub const panelPixelIndex = ModuleTestOwner.panelPixelIndex;
     /// Provides the original declaration for regression tests.
     pub const framebuffer = ModuleTestOwner.framebuffer;
     /// Provides the original declaration for regression tests.

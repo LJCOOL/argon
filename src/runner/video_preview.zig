@@ -34,6 +34,12 @@ pub const CorePreviewSettings = struct {
     overlay_path: ?[:0]const u8 = null,
 };
 
+/// Maps a logical screen pixel on a `width` by `height` panel to its overlay staging offset.
+pub fn overlayOffset(comptime orientation: device.PanelOrientation, screen_x: u32, screen_y: u32, width: u32, height: u32) usize {
+    const physical = device.panel_order.point(orientation, screen_x, screen_y, width, height);
+    return @as(usize, physical.y) * width + physical.x;
+}
+
 fn blendArgb(destination: u32, source: u32) u32 {
     const alpha = (source >> 24) & 0xff;
     if (alpha == 0) return destination;
@@ -159,8 +165,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
             var overlay_col: u32 = 0;
             while (overlay_col < rect.width) : (overlay_col += 1) {
                 const screen_x = @min(@as(u32, @intCast((@as(u64, overlay_col) * width) / rect.width)), width - 1);
-                const physical = device.panel_order.point(device.config.panel_orientation, screen_x, screen_y, width, height);
-                const overlay_offset = @as(usize, physical.y) * width + physical.x;
+                const overlay_offset = overlayOffset(device.config.panel_orientation, screen_x, screen_y, width, height);
                 const destination_offset = (@as(usize, rect.y + overlay_row) * stride) + rect.x + overlay_col;
                 destination[destination_offset] = blendArgb(destination[destination_offset], overlay_ops.overlayPixelAt(framebuffer.overlay_spans.?, framebuffer.overlay_pixels.?, overlay_offset));
             }

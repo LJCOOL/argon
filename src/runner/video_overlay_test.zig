@@ -86,3 +86,33 @@ test "preprocessOverlayFor packs spans in each orientation's panel order" {
         try std.testing.expectEqualSlices(u32, &expected, overlay.pixels);
     }
 }
+
+test "preprocessOverlayFor stores each staging offset from the oriented source pixel" {
+    const width = 3;
+    const height = 2;
+    var rgba: [width * height * 4]u8 = undefined;
+    for (0..width * height) |i| {
+        rgba[i * 4 + 0] = @intCast(0x10 + i * 0x11);
+        rgba[i * 4 + 1] = @intCast(0x80 + i * 0x07);
+        rgba[i * 4 + 2] = @intCast(0x20 + i * 0x13);
+        rgba[i * 4 + 3] = if (i == 0 or i == 1 or i == 3) 0 else @intCast(0x90 + i);
+    }
+    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
+        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+        const overlay = try subject.preprocessOverlayFor(orientation, std.testing.allocator, &rgba, width, height);
+        defer {
+            std.testing.allocator.free(overlay.spans);
+            std.testing.allocator.free(overlay.pixels);
+        }
+        for (0..height) |row| {
+            for (0..width) |col| {
+                const src_row = device.panel_order.index(orientation, row, height);
+                const src_col = device.panel_order.index(orientation, col, width);
+                const base = (src_row * width + src_col) * 4;
+                const want: u32 = if (rgba[base + 3] == 0) 0 else @as(u32, rgba[base + 2]) |
+                    (@as(u32, rgba[base + 1]) << 8) | (@as(u32, rgba[base]) << 16) | (@as(u32, rgba[base + 3]) << 24);
+                try std.testing.expectEqual(want, subject.overlayPixelAt(overlay.spans, overlay.pixels, row * width + col));
+            }
+        }
+    }
+}

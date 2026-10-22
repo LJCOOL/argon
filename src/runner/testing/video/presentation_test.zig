@@ -1576,3 +1576,32 @@ test "a submission is applied to the worker job unchanged" {
     try std.testing.expectEqual(@as(?*anyopaque, @ptrCast(&token)), job.gfx_context);
     try std.testing.expect(job.gfx_on_complete_ctx == &Hooks.complete);
 }
+
+test "overlay offsets and settings pixel order follow each orientation" {
+    const preview = @import("../../video_preview.zig");
+    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
+        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+        const rotated = orientation == .rotated_180;
+        try std.testing.expectEqual(
+            @as(usize, if (rotated) 1 * 10 + 7 else 2 * 10 + 2),
+            preview.overlayOffset(orientation, 2, 2, 10, 4),
+        );
+
+        const width = device.config.screen_width;
+        const height = device.config.screen_height;
+        try std.testing.expectEqual(
+            @as(usize, if (rotated) (height - 1 - 5) * width + (width - 1 - 7) else 5 * width + 7),
+            subject.TestAccess.panelPixelIndex(orientation, 7, 5),
+        );
+
+        var pixels = [_]u32{ 1, 2, 3, 4, 5, 6 };
+        subject.TestAccess.toPanelOrder(orientation, &pixels, 3);
+        const expected = if (rotated) [_]u32{ 6, 5, 4, 3, 2, 1 } else [_]u32{ 1, 2, 3, 4, 5, 6 };
+        try std.testing.expectEqualSlices(u32, &expected, &pixels);
+
+        var odd = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+        subject.TestAccess.toPanelOrder(orientation, &odd, 3);
+        const odd_expected = if (rotated) [_]u32{ 9, 8, 7, 6, 5, 4, 3, 2, 1 } else [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+        try std.testing.expectEqualSlices(u32, &odd_expected, &odd);
+    }
+}

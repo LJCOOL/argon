@@ -454,3 +454,154 @@ test "NEON fallback lookups and staging follow each orientation" {
         try std.testing.expectEqual(@as(u32, 0xffff0000), top_left);
     }
 }
+
+const osd = @import("osd");
+
+fn stageMatrixCase(
+    comptime orientation: device.PanelOrientation,
+    allocator: std.mem.Allocator,
+    comptime format: u32,
+    filter: osd.ScalingFilter,
+    crt: bool,
+    beam: bool,
+) ![]u32 {
+    const src_w = 3;
+    const src_h = 3;
+    const draw_w = 7;
+    const draw_h = 7;
+    const stride = device.config.screen_width;
+    var rgb565: [src_w * src_h]u16 align(4) = undefined;
+    var xrgb: [src_w * src_h]u32 = undefined;
+    for (0..src_w * src_h) |i| {
+        rgb565[i] = @intCast(0x1234 + i * 0x0b3d);
+        xrgb[i] = 0x00102030 + @as(u32, @intCast(i)) * 0x00071329;
+    }
+    const frame = if (format == libretro.RETRO_PIXEL_FORMAT_RGB565) SoftwareFrame{
+        .bytes = @ptrCast(&rgb565),
+        .width = src_w,
+        .height = src_h,
+        .pitch = src_w * 2,
+        .bytes_per_pixel = 2,
+        .format = .rgb565,
+    } else SoftwareFrame{
+        .bytes = @ptrCast(&xrgb),
+        .width = src_w,
+        .height = src_h,
+        .pitch = src_w * 4,
+        .bytes_per_pixel = 4,
+        .format = .xrgb8888,
+    };
+    var logical_cols: [draw_w]u32 = undefined;
+    var physical_cols: [draw_w]u32 = undefined;
+    var rows: [draw_h]u32 = undefined;
+    for (0..draw_w) |i| logical_cols[i] = @intCast(i * src_w / draw_w);
+    for (0..draw_h) |i| rows[i] = @intCast(i * src_h / draw_h);
+    for (0..draw_w) |i| physical_cols[i] = logical_cols[device.panel_order.index(orientation, i, draw_w)];
+
+    const destination = try allocator.alloc(u32, stride * device.config.screen_height);
+    @memset(destination, 0xff000000);
+    try std.testing.expect(subject.stageNeonCoreFrameFor(orientation, destination, .{
+        .frame = frame,
+        .format = format,
+        .destination_stride = stride,
+        .draw_w = draw_w,
+        .draw_h = draw_h,
+        .x_offset = 5,
+        .y_offset = 3,
+        .col_lut_rev = &physical_cols,
+        .row_lut = &rows,
+        .filter = filter,
+        .crt = crt,
+        .beam = beam,
+    }));
+    return destination;
+}
+
+fn expectOrientationsAgree(
+    allocator: std.mem.Allocator,
+    comptime format: u32,
+    filter: osd.ScalingFilter,
+    crt: bool,
+    beam: bool,
+) !void {
+    const stride = device.config.screen_width;
+    const height = device.config.screen_height;
+    const upright = try stageMatrixCase(.upright, allocator, format, filter, crt, beam);
+    defer allocator.free(upright);
+    const rotated = try stageMatrixCase(.rotated_180, allocator, format, filter, crt, beam);
+    defer allocator.free(rotated);
+    var differing: usize = 0;
+    for (0..height) |y| {
+        for (0..stride) |x| {
+            const mapped = device.panel_order.point(.rotated_180, @intCast(x), @intCast(y), stride, height);
+            const want = upright[y * stride + x];
+            try std.testing.expectEqual(want, rotated[@as(usize, mapped.y) * stride + mapped.x]);
+            if (want != 0xff000000) differing += 1;
+        }
+    }
+    try std.testing.expect(differing >= 49);
+    var corner_pixels: usize = 0;
+    for (0..7) |y| {
+        for (0..7) |x| {
+            if (upright[(3 + y) * stride + 5 + x] != 0xff000000) corner_pixels += 1;
+        }
+    }
+    try std.testing.expect(corner_pixels >= 40);
+}
+
+test "NEON staging places pixels identically in both orientations for every path" {
+    const allocator = std.testing.allocator;
+    const rgb = libretro.RETRO_PIXEL_FORMAT_RGB565;
+    const xrgb = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    try expectOrientationsAgree(allocator, rgb, .nearest, false, false);
+    try expectOrientationsAgree(allocator, xrgb, .nearest, false, false);
+    try expectOrientationsAgree(allocator, rgb, .nearest, false, true);
+    try expectOrientationsAgree(allocator, xrgb, .nearest, false, true);
+    try expectOrientationsAgree(allocator, rgb, .nearest, true, true);
+    try expectOrientationsAgree(allocator, xrgb, .sharp_bilinear, false, false);
+    try expectOrientationsAgree(allocator, xrgb, .sharp_bilinear, true, true);
+    try expectOrientationsAgree(allocator, rgb, .sharp_bilinear, true, true);
+}
+
+test "upright NEON staging writes top-down at the requested offsets" {
+    const allocator = std.testing.allocator;
+    const stride = device.config.screen_width;
+    inline for (.{ libretro.RETRO_PIXEL_FORMAT_RGB565, libretro.RETRO_PIXEL_FORMAT_XRGB8888 }) |format| {
+        const upright = try stageMatrixCase(.upright, allocator, format, .nearest, false, false);
+        defer allocator.free(upright);
+        try std.testing.expectEqual(@as(u32, 0xff000000), upright[2 * stride + 5]);
+        try std.testing.expect(upright[3 * stride + 5] != 0xff000000);
+        try std.testing.expect(upright[9 * stride + 11] != 0xff000000);
+        try std.testing.expectEqual(@as(u32, 0xff000000), upright[10 * stride + 11]);
+        try std.testing.expectEqual(@as(u32, 0xff000000), upright[3 * stride + 4]);
+        try std.testing.expectEqual(@as(u32, 0xff000000), upright[3 * stride + 12]);
+        // The first source pixel covers the first three draw rows and columns.
+        try std.testing.expectEqual(upright[3 * stride + 5], upright[5 * stride + 7]);
+        try std.testing.expect(upright[3 * stride + 5] != upright[8 * stride + 5]);
+    }
+}
+
+test "beam attenuation lands on the oriented physical row" {
+    const display_effect = @import("display_effect");
+    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
+        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+        const rows = [_]u8{ 0, 255, 128 };
+        var pixels = [_]u32{0xffffffff} ** 50;
+        const physical = device.panel_order.rect(orientation, .{ .x = 4, .y = 1, .width = 3, .height = 3 }, 10, 5);
+        subject.attenuateBeamRows(orientation, &pixels, &rows, 10, physical);
+        const strong = display_effect.attenuatePixelCoverage(0xffffffff, 255);
+        const weak = display_effect.attenuatePixelCoverage(0xffffffff, 128);
+        const want_rows = switch (orientation) {
+            .upright => [_]u32{ 0xffffffff, strong, weak },
+            .rotated_180 => [_]u32{ weak, strong, 0xffffffff },
+        };
+        const first_row: usize = 1;
+        for (0..5) |y| {
+            for (0..10) |x| {
+                const inside = y >= first_row and y < first_row + 3 and x >= physical.x and x < physical.x + 3;
+                const want: u32 = if (inside) want_rows[y - first_row] else 0xffffffff;
+                try std.testing.expectEqual(want, pixels[y * 10 + x]);
+            }
+        }
+    }
+}
