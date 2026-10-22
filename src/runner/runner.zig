@@ -19,7 +19,7 @@ const input = @import("input.zig");
 const ff = @import("ff.zig");
 const argonrun_log = @import("log.zig");
 const device = @import("device");
-const platform = @import("toml");
+const toml = @import("toml");
 const vol_brt = @import("vol_brt");
 const tmpfs = @import("tmpfs");
 const input_map = @import("input_map");
@@ -118,7 +118,7 @@ pub const GameParams = struct {
 
     aspect_ratio_override: ?[]const u8,
 
-    core_options: []const platform.CoreOption,
+    core_options: []const toml.CoreOption,
 
     requires_bios: bool,
 
