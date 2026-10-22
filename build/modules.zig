@@ -114,7 +114,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .root_source_file = b.path("src/launcher/artwork/art.zig"),
         .link_libc = true,
     });
-    art_mod.addIncludePath(b.path("src/launcher/artwork"));
+    art_mod.addIncludePath(b.path("vendor/stb"));
     exe.root_module.addImport("art", art_mod);
 
     const art_frame_plan_mod = b.createModule(.{
@@ -128,7 +128,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .file = b.path("src/launcher/artwork/stb_image_impl.c"),
         .flags = &[_][]const u8{"-std=c99"},
     });
-    exe.root_module.addIncludePath(b.path("src/launcher/artwork"));
+    exe.root_module.addIncludePath(b.path("vendor/stb"));
 
     const device_mod = b.createModule(.{
         .root_source_file = b.path("src/devices/device.zig"),
@@ -576,7 +576,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .flags = scale_flags,
     });
     scale_neon_harness.root_module.addIncludePath(b.path("src/runner"));
-    runner_mod.addIncludePath(b.path("src/launcher/artwork"));
+    runner_mod.addIncludePath(b.path("vendor/stb"));
 
     exe.root_module.addImport("runner", runner_mod);
 
@@ -609,7 +609,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "log", .module = log_mod },
         },
     });
-    art_worker_mod.addIncludePath(b.path("src/launcher/artwork"));
+    art_worker_mod.addIncludePath(b.path("vendor/stb"));
     exe.root_module.addImport("art_worker", art_worker_mod);
 
     const device_chrome_layout_mod = createLayout(b, target, optimize);

@@ -638,7 +638,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     video_tests.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
     video_tests.root_module.addIncludePath(b.path("src/runner"));
-    video_tests.root_module.addIncludePath(b.path("src/launcher/artwork"));
+    video_tests.root_module.addIncludePath(b.path("vendor/stb"));
     video_tests.root_module.addCSourceFile(.{
         .file = b.path("src/runner/scale_neon.c"),
         .flags = &.{ "-std=c11", "-O3" },
@@ -676,7 +676,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     save_state_menu_tests.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
     save_state_menu_tests.root_module.addIncludePath(b.path("src/runner"));
-    save_state_menu_tests.root_module.addIncludePath(b.path("src/launcher/artwork"));
+    save_state_menu_tests.root_module.addIncludePath(b.path("vendor/stb"));
     save_state_menu_tests.root_module.addCSourceFile(.{
         .file = b.path("src/runner/scale_neon.c"),
         .flags = &.{ "-std=c11", "-O3" },
@@ -1105,7 +1105,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "device", .module = test_dev_mod },
         },
     });
-    host_art_mod.addIncludePath(b.path("src/launcher/artwork"));
+    host_art_mod.addIncludePath(b.path("vendor/stb"));
 
     const host_background_cache_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/rendering/background_cache.zig"),
@@ -1239,7 +1239,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .file = b.path("src/launcher/artwork/stb_image_impl.c"),
         .flags = &[_][]const u8{"-std=c99"},
     });
-    ctx_tests.root_module.addIncludePath(b.path("src/launcher/artwork"));
+    ctx_tests.root_module.addIncludePath(b.path("vendor/stb"));
     const run_ctx_tests = b.addRunArtifact(ctx_tests);
     run_ctx_tests.step.name = "run ctx_tests";
     const ctx_tests_step = b.step("ctx-tests", "Run launcher context ownership tests");
@@ -1282,7 +1282,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .file = b.path("src/launcher/artwork/stb_image_impl.c"),
         .flags = &[_][]const u8{"-std=c99"},
     });
-    dispatch_tests.root_module.addIncludePath(b.path("src/launcher/artwork"));
+    dispatch_tests.root_module.addIncludePath(b.path("vendor/stb"));
     const run_dispatch_tests = b.addRunArtifact(dispatch_tests);
     run_dispatch_tests.step.name = "run dispatch_tests";
     const dispatch_tests_step = b.step("dispatch-tests", "Run launcher input dispatch host tests");
@@ -1307,7 +1307,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .file = b.path("src/launcher/artwork/stb_image_impl.c"),
         .flags = &[_][]const u8{"-std=c99"},
     });
-    art_worker_tests.root_module.addIncludePath(b.path("src/launcher/artwork"));
+    art_worker_tests.root_module.addIncludePath(b.path("vendor/stb"));
     const run_art_worker_tests = b.addRunArtifact(art_worker_tests);
     run_art_worker_tests.step.name = "run art_worker_tests";
     const art_worker_tests_step = b.step("art-worker-tests", "Run launcher artwork worker host tests");
