@@ -573,11 +573,11 @@ fn activeOsdState() OsdState {
     const ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, requested_ui_scale, device.config.default_ui_scale);
     osd.ensureLayout(ui_layout);
     if (!osd.usesLegacyFlipTiles(ui_layout)) {
-        if (osd.active_osd == .none) return .inactive;
+        if (osd.get().active_osd == .none) return .inactive;
         const kind = osd.getActiveCardType();
-        const level = if (kind == .disc) osd.disc_num_cache else osd.osd_level_cache;
+        const level = if (kind == .disc) osd.get().disc_num_cache else osd.get().osd_level_cache;
         const tile = osd.renderLayoutTile(framebuffer.g_io, framebuffer.g_allocator, ui_layout, kind, level, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
-        const pos = osd.layoutTilePosition(ui_layout, kind, osd.anim_t, osd.anim_state != .dismissing);
+        const pos = osd.layoutTilePosition(ui_layout, kind, osd.get().anim_t, osd.get().anim_state != .dismissing);
         return osdStateForTile(.{
             .pixels = tile.pixels,
             .width = tile.width,
@@ -586,15 +586,15 @@ fn activeOsdState() OsdState {
             .logical_y = pos.y,
         });
     }
-    switch (osd.active_osd) {
+    switch (osd.get().active_osd) {
         .volume, .brightness, .disc, .warning => {
-            if (!osd.strip_tile_ready) {
+            if (!osd.get().strip_tile_ready) {
                 const card_type = osd.getActiveCardType();
-                const level = if (card_type == .disc) osd.disc_num_cache else osd.osd_level_cache;
+                const level = if (card_type == .disc) osd.get().disc_num_cache else osd.get().osd_level_cache;
                 osd.renderStripTile(framebuffer.g_io, framebuffer.g_allocator, card_type, level, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
             }
-            if (!osd.strip_tile_ready) return .unavailable;
-            const logical_y = osd.getAnimatedStripY(osd.anim_t, osd.anim_state != .dismissing);
+            if (!osd.get().strip_tile_ready) return .unavailable;
+            const logical_y = osd.getAnimatedStripY(osd.get().anim_t, osd.get().anim_state != .dismissing);
             const tile = OsdTile{
                 .pixels = osd.strip_tile[0..],
                 .width = osd.STRIP_W,
@@ -605,11 +605,11 @@ fn activeOsdState() OsdState {
             return osdStateForTile(tile);
         },
         .hints => {
-            if (!osd.hints_card_tile_ready) {
+            if (!osd.get().hints_card_tile_ready) {
                 osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .hints, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
             }
-            if (!osd.hints_card_tile_ready) return .unavailable;
-            const logical_y = osd.getAnimatedHintsCardY(osd.anim_t, osd.anim_state != .dismissing);
+            if (!osd.get().hints_card_tile_ready) return .unavailable;
+            const logical_y = osd.getAnimatedHintsCardY(osd.get().anim_t, osd.get().anim_state != .dismissing);
             const tile = OsdTile{
                 .pixels = osd.hints_card_tile[0..],
                 .width = osd.HINTS_CARD_TILE_W,
@@ -620,11 +620,11 @@ fn activeOsdState() OsdState {
             return osdStateForTile(tile);
         },
         .settings => {
-            if (!osd.settings_card_tile_ready) {
+            if (!osd.get().settings_card_tile_ready) {
                 osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .settings, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
             }
-            if (!osd.settings_card_tile_ready) return .unavailable;
-            const logical_y = osd.getAnimatedSettingsCardY(osd.anim_t, osd.anim_state != .dismissing);
+            if (!osd.get().settings_card_tile_ready) return .unavailable;
+            const logical_y = osd.getAnimatedSettingsCardY(osd.get().anim_t, osd.get().anim_state != .dismissing);
             const tile = OsdTile{
                 .pixels = osd.settings_card_tile[0..],
                 .width = osd.SETTINGS_CARD_TILE_W,
@@ -961,10 +961,10 @@ fn tryBeginHardwareFrame(input: FrameInput) ?*presenter.Frame {
     if (osd_tile) |tile| if (!prepareTileLayer(tile.pixels, tile.width, tile.height)) return null;
     if (badge_active) {
         const glyph = ff.ffBadgeGlyph(ff.ff_mode);
-        if (!osd.ff_badge_tile_ready or !std.mem.eql(u8, glyph, osd.ff_badge_last_glyph)) {
+        if (!osd.get().ff_badge_tile_ready or !std.mem.eql(u8, glyph, osd.get().ff_badge_last_glyph)) {
             osd.renderFfBadgeTile(framebuffer.g_io, framebuffer.g_allocator, glyph, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
-        if (!osd.ff_badge_tile_ready or !prepareBadgeLayer()) return null;
+        if (!osd.get().ff_badge_tile_ready or !prepareBadgeLayer()) return null;
     }
 
     if (!stageBegunCore(frame, input, video_state.effect.active == .crt, staged, stageNeonCoreFrame)) return null;
@@ -1404,8 +1404,8 @@ pub fn resetState() void {
     scale_state.base_w = 0;
     scale_state.base_h = 0;
 
-    osd.ff_badge_tile_ready = false;
-    osd.ff_badge_last_glyph = "";
+    osd.get().ff_badge_tile_ready = false;
+    osd.get().ff_badge_last_glyph = "";
     osd.resetAnimState();
 }
 
@@ -1739,7 +1739,7 @@ pub fn notifyIdleWarning() void {
 
 /// Dismisses the visible idle warning.
 pub fn dismissIdleWarning() void {
-    if (osd.active_osd == .warning and osd.anim_state == .visible) {
+    if (osd.get().active_osd == .warning and osd.get().anim_state == .visible) {
         osd.startDismissal(@as(i64, @intCast(nowNs())));
     }
 }
@@ -1767,11 +1767,11 @@ pub fn renderOsdAnimState() void {
     if (now_frame == osd_state.osd_anim_last_frame) return;
     osd_state.osd_anim_last_frame = now_frame;
 
-    const prev_anim_state = osd.anim_state;
-    const dismissed_type = osd.active_osd;
+    const prev_anim_state = osd.get().anim_state;
+    const dismissed_type = osd.get().active_osd;
     osd.updateAnimState(@as(i64, @intCast(now_ns)));
 
-    if (prev_anim_state == .dismissing and osd.anim_state == .idle) {
+    if (prev_anim_state == .dismissing and osd.get().anim_state == .idle) {
         osd_state.osd_clear_frames = 3;
         osd_state.osd_clear_type = dismissed_type;
     }
@@ -1975,7 +1975,7 @@ pub fn renderCrtShutdown() void {
         @memcpy(&framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
     }
 
-    if (!osd.animations_enabled) {
+    if (!osd.get().animations_enabled) {
         @memset(&framebuffer.pixel_bufs[0], 0);
         presentFrame();
         return;

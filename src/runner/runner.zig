@@ -393,7 +393,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     const settings_content = settings_mod.readFileAlloc(params.io, allocator, device.data_path ++ "/settings.toml");
     const requested_ui_scale: ?u8 = if (settings_content) |content| blk: {
         defer allocator.free(content);
-        osd.animations_enabled = settings_mod.parseAnimations(content);
+        osd.get().animations_enabled = settings_mod.parseAnimations(content);
         const atlas = @import("atlas");
         atlas.setFont(atlas.fontFromName(settings_mod.parseFont(content)));
         break :blk settings_mod.parseUiScale(content);
@@ -830,7 +830,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
         const settings_open_edge = input.consumePendingSettingsOpen();
         if (settings_open_edge) menu_hold_start_ns = 0;
-        const open_requested = !ds_benchmark_enabled and settings_open_edge and osd.active_osd != .settings;
+        const open_requested = !ds_benchmark_enabled and settings_open_edge and osd.get().active_osd != .settings;
         if (open_requested) {
             video.skip_frame = false;
             skip_count = 0;
@@ -839,7 +839,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         const capture_outcome = settings_snapshot.runOneFrame(open_requested, &capture_ops);
         const core_ran_this_loop = capture_outcome != .not_requested;
         if (settings_snapshot.shouldOpen(capture_outcome)) {
-            if (osd.active_osd == .hints) {
+            if (osd.get().active_osd == .hints) {
                 osd.startDismissal(@as(i64, @intCast(monotonicNs())));
             }
             settings_card.initialize(&params, allocator);
@@ -848,7 +848,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             argonrun_log.warn("runner: settings snapshot failed; card remains closed");
         }
 
-        if (osd.active_osd == .settings) {
+        if (osd.get().active_osd == .settings) {
             settings_card.handle(&params, allocator);
         } else {
             if (!core_ran_this_loop) {
@@ -874,14 +874,14 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             control_iteration.synchronizePendingHeadphone(PendingHeadphoneOps);
 
             {
-                if (input.r_chord_live and !chord_live_prev and osd.active_osd == .hints) osd.startDismissal(@as(i64, @intCast(monotonicNs())));
+                if (input.r_chord_live and !chord_live_prev and osd.get().active_osd == .hints) osd.startDismissal(@as(i64, @intCast(monotonicNs())));
                 chord_live_prev = input.r_chord_live;
 
                 if (input.menu_held) {
                     if (menu_hold_start_ns == 0) {
                         menu_hold_start_ns = monotonicNs();
                     } else if (monotonicNs() - menu_hold_start_ns >= 500_000_000) {
-                        if (osd.active_osd == .none and !input.r_chord_live) {
+                        if (osd.get().active_osd == .none and !input.r_chord_live) {
                             video.notifyHintOsd();
                         }
                     }
@@ -890,8 +890,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                         menu_hold_start_ns = 0;
                     }
 
-                    if (osd.active_osd == .hints and
-                        (osd.anim_state == .visible or osd.anim_state == .held_visible))
+                    if (osd.get().active_osd == .hints and
+                        (osd.get().anim_state == .visible or osd.get().anim_state == .held_visible))
                     {
                         osd.startDismissal(@as(i64, @intCast(monotonicNs())));
                     }
@@ -943,12 +943,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         const ff_toggle_edge = input.consumePendingFfToggle();
         const ff_hold_edge = input.consumePendingFfHold();
         if (ff.ff_momentary and !input.menu_held) ff.endHold();
-        if (osd.active_osd != .settings) {
+        if (osd.get().active_osd != .settings) {
             if (ff_toggle_edge) ff.tapToggle();
             if (ff_hold_edge and input.r_chord_live) ff.engageHold();
         }
 
-        const ff_pace_active = ff.ff_active and osd.active_osd != .settings;
+        const ff_pace_active = ff.ff_active and osd.get().active_osd != .settings;
 
         if (ff.ff_active != ff_prev_active) {
             if (ff.ff_active) {
@@ -979,7 +979,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             .enter_warning => {
                 idle_warning_active = true;
                 idle_warning_started_ns = idle_now_ns;
-                if (osd.active_osd == .settings) {} else {
+                if (osd.get().active_osd == .settings) {} else {
                     video.notifyIdleWarning();
                 }
             },
@@ -1147,7 +1147,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             const hold_us = (@as(i64, input.menu_up_ts_sec) - @as(i64, input.menu_down_ts_sec)) * 1_000_000 +
                 (@as(i64, input.menu_up_ts_usec) - @as(i64, input.menu_down_ts_usec));
             const exit_ok = !input.saveStateMenuIsActive() and !input.menu_screen_swap_used and input.menuExitHolds(hold_us, input.menu_down_seen, input.menu_vol_used, input.menu_disc_used, input.menu_ff_used, input.menu_screenshot_used, input.menu_save_state_used) and
-                osd.active_osd != .settings;
+                osd.get().active_osd != .settings;
             input.menu_down_seen = false;
             input.menu_vol_used = false;
             input.menu_disc_used = false;

@@ -53,7 +53,7 @@ pub fn setTheme(background: u32, foreground: u32, accent: u32) void {
 }
 
 fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {
-    const paths: []const []const u8 = switch (osd.settings_scale_mode) {
+    const paths: []const []const u8 = switch (osd.get().settings_scale_mode) {
         .integer => params.overlay_integer_paths,
         .fit => params.overlay_fit_paths,
         .stretch => &.{},
@@ -61,24 +61,24 @@ fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {
     overlay_count = paths.len + 1;
     if (overlay_index == 0) {
         video.reloadOverlay(allocator, "");
-        osd.settings_overlay_label = "None";
+        osd.get().settings_overlay_label = "None";
         return;
     }
     const path_index = overlay_index - 1;
     if (path_index >= paths.len) {
         video.reloadOverlay(allocator, "");
-        osd.settings_overlay_label = "None";
+        osd.get().settings_overlay_label = "None";
         return;
     }
     var path_buf: [512]u8 = undefined;
     const roots = device.release_paths.Roots.fromEnvironment() catch {
         video.reloadOverlay(allocator, "");
-        osd.settings_overlay_label = "None";
+        osd.get().settings_overlay_label = "None";
         return;
     };
     const overlay_path = roots.overlayFile(path_buf[0 .. path_buf.len - 1], system_tag, paths[path_index]) catch {
         video.reloadOverlay(allocator, "");
-        osd.settings_overlay_label = "None";
+        osd.get().settings_overlay_label = "None";
         return;
     };
     path_buf[overlay_path.len] = 0;
@@ -89,7 +89,7 @@ fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {
 }
 
 fn applyScaleMode(params: anytype, allocator: std.mem.Allocator, new_mode: osd.ScaleMode) void {
-    osd.settings_scale_mode = new_mode;
+    osd.get().settings_scale_mode = new_mode;
     scale_mode = new_mode;
 
     const paths: []const []const u8 = if (new_mode == .integer) params.overlay_integer_paths else params.overlay_fit_paths;
@@ -104,7 +104,7 @@ fn applyScaleMode(params: anytype, allocator: std.mem.Allocator, new_mode: osd.S
     };
     video.setScaleParams(scale_mode, params.aspect_ratio_override, geometry);
     loadOverlay(allocator, params);
-    osd.settings_card_tile_ready = false;
+    osd.get().settings_card_tile_ready = false;
 }
 
 /// Restores the saved DS layout for game startup or settings cancellation.
@@ -112,7 +112,7 @@ pub fn restoreDsLayout(params: anytype, allocator: std.mem.Allocator) void {
     const saved = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", params.system_tag, "ds_layout");
     defer if (saved) |value| allocator.free(value);
     ds_layout = if (saved) |value| osd.DsLayout.fromString(value) else .pip;
-    osd.settings_ds_layout = ds_layout;
+    osd.get().settings_ds_layout = ds_layout;
     video.setDsLayout(ds_layout);
 }
 
@@ -141,14 +141,14 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     const saved_filter = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", params.system_tag, "scaling_filter");
     defer if (saved_filter) |value| allocator.free(value);
     scaling_filter = if (saved_filter) |value| osd.ScalingFilter.fromString(value) else .nearest;
-    osd.settings_scaling_filter = scaling_filter;
+    osd.get().settings_scaling_filter = scaling_filter;
     video.setScalingFilter(scaling_filter);
     overlay_index = 0;
-    osd.settings_scale_mode = scale_mode;
-    osd.settings_display_effect = display_effect;
-    osd.settings_system_tag = params.system_tag;
+    osd.get().settings_scale_mode = scale_mode;
+    osd.get().settings_display_effect = display_effect;
+    osd.get().settings_system_tag = params.system_tag;
     osd.beginSettingsCard();
-    osd.settings_overlay_label = "None";
+    osd.get().settings_overlay_label = "None";
     const paths: []const []const u8 = switch (scale_mode) {
         .integer => params.overlay_integer_paths,
         .fit, .stretch => params.overlay_fit_paths,
@@ -176,15 +176,15 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
 pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
     const now = @as(i64, @intCast(monotonicNs()));
     video.renderOsdAnimState();
-    if (osd.anim_state == .idle) {
+    if (osd.get().anim_state == .idle) {
         video.clearRawSnapshot();
         return;
     }
-    if (osd.anim_state == .held_visible) {
+    if (osd.get().anim_state == .held_visible) {
         const pressed = input.button_state & ~previous_buttons;
         previous_buttons = input.button_state;
-        osd.settings_hidden = previewHeld(params.button_layout, input.button_state);
-        if (osd.settings_hidden) {
+        osd.get().settings_hidden = previewHeld(params.button_layout, input.button_state);
+        if (osd.get().settings_hidden) {
             video.compositeAndSubmitSettingsFrame();
             return;
         }
@@ -206,14 +206,14 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
             null;
         if (direction) |input_direction| {
             const before = osd.SettingsNavigationState{
-                .focus = osd.settings_focus,
-                .scale_mode = osd.settings_scale_mode,
+                .focus = osd.get().settings_focus,
+                .scale_mode = osd.get().settings_scale_mode,
                 .overlay_index = @intCast(overlay_index),
                 .overlay_count = @intCast(overlay_count),
-                .effect = osd.settings_display_effect,
+                .effect = osd.get().settings_display_effect,
                 .system_tag = system_tag,
-                .filter = osd.settings_scaling_filter,
-                .ds_layout = osd.settings_ds_layout,
+                .filter = osd.get().settings_scaling_filter,
+                .ds_layout = osd.get().settings_ds_layout,
             };
             const after = osd.applySettingsInput(before, input_direction);
             _ = osd.setSettingsFocus(after.focus);
@@ -221,23 +221,23 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
                 applyScaleMode(params, allocator, after.scale_mode);
             } else if (after.filter != before.filter) {
                 scaling_filter = after.filter;
-                osd.settings_scaling_filter = scaling_filter;
+                osd.get().settings_scaling_filter = scaling_filter;
                 video.setScalingFilter(scaling_filter);
-                osd.settings_card_tile_ready = false;
+                osd.get().settings_card_tile_ready = false;
             } else if (after.overlay_index != before.overlay_index) {
                 overlay_index = @intCast(after.overlay_index);
                 loadOverlay(allocator, params);
-                osd.settings_card_tile_ready = false;
+                osd.get().settings_card_tile_ready = false;
             } else if (after.ds_layout != before.ds_layout) {
                 ds_layout = after.ds_layout;
-                osd.settings_ds_layout = ds_layout;
+                osd.get().settings_ds_layout = ds_layout;
                 video.setDsLayout(ds_layout);
-                osd.settings_card_tile_ready = false;
+                osd.get().settings_card_tile_ready = false;
             } else if (after.effect != before.effect) {
                 display_effect = after.effect;
-                osd.settings_display_effect = display_effect;
+                osd.get().settings_display_effect = display_effect;
                 video.setDisplayEffect(display_effect);
-                osd.settings_card_tile_ready = false;
+                osd.get().settings_card_tile_ready = false;
             }
         }
         if (pressed & apply_bit != 0) {
@@ -264,10 +264,10 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
             const saved_filter = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "scaling_filter");
             defer if (saved_filter) |value| allocator.free(value);
             scaling_filter = if (saved_filter) |value| osd.ScalingFilter.fromString(value) else .nearest;
-            osd.settings_scaling_filter = scaling_filter;
+            osd.get().settings_scaling_filter = scaling_filter;
             video.setScalingFilter(scaling_filter);
             applyScaleMode(params, allocator, scale_mode);
-            osd.settings_display_effect = display_effect;
+            osd.get().settings_display_effect = display_effect;
             video.setDisplayEffect(display_effect);
             osd.startDismissal(now);
         }

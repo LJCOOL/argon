@@ -31,9 +31,9 @@ fn expectHeaderTint(layered: bool) !void {
     const footer_index = @as(usize, layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height)) * layout.screen_width + layout.origin_x;
 
     for ([_]osd.OsdType{ .volume, .brightness, .warning }) |kind| {
-        osd.active_osd = kind;
+        osd.get().active_osd = kind;
         for ([_]osd.OsdAnimState{ .appearing, .visible, .dismissing }) |phase| {
-            osd.anim_state = phase;
+            osd.get().anim_state = phase;
             if (layered) {
                 @memset(pixels, 0);
                 subject.drawTintOverlay(&ctx, pixels, layout);

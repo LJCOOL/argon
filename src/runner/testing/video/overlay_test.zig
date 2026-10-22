@@ -80,10 +80,10 @@ test "off-screen active OSD is not requested as a visible tile" {
     resetState();
     defer resetState();
 
-    osd.active_osd = .volume;
-    osd.anim_state = .appearing;
-    osd.anim_t = 0.0;
-    osd.strip_tile_ready = true;
+    osd.get().active_osd = .volume;
+    osd.get().anim_state = .appearing;
+    osd.get().anim_t = 0.0;
+    osd.get().strip_tile_ready = true;
     @memset(&osd.strip_tile, z2d.pixel.ARGB{ .b = 0, .g = 0, .r = 0, .a = 0 });
 
     const tile = activeOsdTile() orelse return error.ExpectedOffscreenOsdTile;
@@ -95,10 +95,10 @@ test "partially visible OSD requests a tile clipped at the screen bottom" {
     resetState();
     defer resetState();
 
-    osd.active_osd = .volume;
-    osd.anim_state = .appearing;
-    osd.anim_t = 0.5;
-    osd.strip_tile_ready = true;
+    osd.get().active_osd = .volume;
+    osd.get().anim_state = .appearing;
+    osd.get().anim_t = 0.5;
+    osd.get().strip_tile_ready = true;
     @memset(&osd.strip_tile, z2d.pixel.ARGB{ .b = 0, .g = 0, .r = 0, .a = 0 });
 
     const state = activeOsdState();
@@ -116,14 +116,14 @@ test "partially visible OSD requests a tile clipped at the screen bottom" {
     try std.testing.expectEqual(tile.height, rect.height);
 }
 test "dismissed OSD requests no tile" {
-    const old_active_osd = osd.active_osd;
+    const old_active_osd = osd.get().active_osd;
     const old_clear_frames = osd_state.osd_clear_frames;
     defer {
-        osd.active_osd = old_active_osd;
+        osd.get().active_osd = old_active_osd;
         osd_state.osd_clear_frames = old_clear_frames;
     }
 
-    osd.active_osd = .none;
+    osd.get().active_osd = .none;
     osd_state.osd_clear_frames = 2;
     try std.testing.expect(activeOsdTile() == null);
     try std.testing.expect(tileRect(visibleOsdTile(activeOsdState())) == null);
@@ -132,33 +132,33 @@ test "OSD theme update stores accent and invalidates changed tile colours" {
     const old_bg = framebuffer.g_osd_bg;
     const old_fg = framebuffer.g_osd_fg;
     const old_accent = framebuffer.g_osd_accent;
-    const old_card_ready = osd.card_tile_ready;
-    const old_ff_ready = osd.ff_badge_tile_ready;
-    const old_hints_ready = osd.hints_card_tile_ready;
-    const old_settings_ready = osd.settings_card_tile_ready;
-    const old_strip_ready = osd.strip_tile_ready;
+    const old_card_ready = osd.get().card_tile_ready;
+    const old_ff_ready = osd.get().ff_badge_tile_ready;
+    const old_hints_ready = osd.get().hints_card_tile_ready;
+    const old_settings_ready = osd.get().settings_card_tile_ready;
+    const old_strip_ready = osd.get().strip_tile_ready;
     defer {
         framebuffer.g_osd_bg = old_bg;
         framebuffer.g_osd_fg = old_fg;
         framebuffer.g_osd_accent = old_accent;
-        osd.card_tile_ready = old_card_ready;
-        osd.ff_badge_tile_ready = old_ff_ready;
-        osd.hints_card_tile_ready = old_hints_ready;
-        osd.settings_card_tile_ready = old_settings_ready;
-        osd.strip_tile_ready = old_strip_ready;
+        osd.get().card_tile_ready = old_card_ready;
+        osd.get().ff_badge_tile_ready = old_ff_ready;
+        osd.get().hints_card_tile_ready = old_hints_ready;
+        osd.get().settings_card_tile_ready = old_settings_ready;
+        osd.get().strip_tile_ready = old_strip_ready;
     }
 
-    osd.card_tile_ready = true;
-    osd.ff_badge_tile_ready = true;
-    osd.hints_card_tile_ready = true;
-    osd.settings_card_tile_ready = true;
-    osd.strip_tile_ready = true;
+    osd.get().card_tile_ready = true;
+    osd.get().ff_badge_tile_ready = true;
+    osd.get().hints_card_tile_ready = true;
+    osd.get().settings_card_tile_ready = true;
+    osd.get().strip_tile_ready = true;
     setOsdThemeColours(0xff101010, 0xfff0f0f0, 0xffe94560);
 
     try std.testing.expectEqual(@as(u32, 0xffe94560), framebuffer.g_osd_accent);
-    try std.testing.expect(!osd.card_tile_ready);
-    try std.testing.expect(!osd.ff_badge_tile_ready);
-    try std.testing.expect(!osd.hints_card_tile_ready);
-    try std.testing.expect(!osd.settings_card_tile_ready);
-    try std.testing.expect(!osd.strip_tile_ready);
+    try std.testing.expect(!osd.get().card_tile_ready);
+    try std.testing.expect(!osd.get().ff_badge_tile_ready);
+    try std.testing.expect(!osd.get().hints_card_tile_ready);
+    try std.testing.expect(!osd.get().settings_card_tile_ready);
+    try std.testing.expect(!osd.get().strip_tile_ready);
 }

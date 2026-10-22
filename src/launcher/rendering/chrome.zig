@@ -86,7 +86,7 @@ fn tintOverlayRange(pixels: []u32, start: usize, end: usize, tint: z2d.pixel.ARG
 
 /// Skips footer during active strips.
 pub fn drawFooter(zctx: *z2d.Context, pixels: []u32, screen_width: u32, kind: footer.ScreenKind, theme: anytype, recents_exist: bool, button_layout: input_map.ButtonLayout, footer_y_offset: f64, ui_layout: Layout, resume_available: bool) !void {
-    if (!osd.activeOsdIsStrip() or osd.anim_state == .idle) {
+    if (!osd.activeOsdIsStrip() or osd.get().anim_state == .idle) {
         try footer.drawFooterWithResume(zctx, pixels, screen_width, kind, theme, recents_exist, button_layout, footer_y_offset, ui_layout, resume_available);
     }
 }
@@ -196,7 +196,7 @@ pub const OsdStripFrame = struct {
 pub fn prepareOsdStrip(ctx: *Ctx, layout: Layout) ?OsdStripFrame {
     osd.updateAnimState(screen_mod.getMonotonicNs());
     if (!osd.osdShouldRender() or !osd.activeOsdIsStrip()) return null;
-    const position = osd.layoutTilePosition(layout, osd.getActiveCardType(), osd.anim_t, osd.anim_state != .dismissing);
+    const position = osd.layoutTilePosition(layout, osd.getActiveCardType(), osd.get().anim_t, osd.get().anim_state != .dismissing);
     const animated_y = position.y;
     if (animated_y >= device.config.screen_height) return null;
 
@@ -205,11 +205,11 @@ pub fn prepareOsdStrip(ctx: *Ctx, layout: Layout) ?OsdStripFrame {
     osd.ensureLayout(layout);
     const legacy_tile = osd.usesLegacyFlipTiles(layout);
     const tile = if (legacy_tile) blk: {
-        if (!osd.strip_tile_ready) {
-            osd.renderStripTile(ctx.io, ctx.allocator, card_type, osd.osd_level_cache, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent);
+        if (!osd.get().strip_tile_ready) {
+            osd.renderStripTile(ctx.io, ctx.allocator, card_type, osd.get().osd_level_cache, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent);
         }
         break :blk osd.LayoutTile{ .pixels = &osd.strip_tile, .width = osd.STRIP_W, .height = osd.STRIP_H };
-    } else osd.renderLayoutTile(ctx.io, ctx.allocator, layout, card_type, osd.osd_level_cache, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent);
+    } else osd.renderLayoutTile(ctx.io, ctx.allocator, layout, card_type, osd.get().osd_level_cache, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent);
     return .{
         .x = position.x,
         .y = animated_y,
@@ -217,7 +217,7 @@ pub fn prepareOsdStrip(ctx: *Ctx, layout: Layout) ?OsdStripFrame {
         .height = tile.height,
         .legacy_tile = legacy_tile,
         .card_type = card_type,
-        .level = osd.osd_level_cache,
+        .level = osd.get().osd_level_cache,
         .pixels = tile.pixels,
     };
 }

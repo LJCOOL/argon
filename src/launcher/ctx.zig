@@ -220,12 +220,12 @@ pub const Ctx = struct {
 
     /// Reports whether launcher and runner UI motion is enabled.
     pub fn animationsEnabled(_: *const Ctx) bool {
-        return osd.animations_enabled;
+        return osd.get().animations_enabled;
     }
 
     /// Starts interpolation from the current position to an index.
     pub fn startLerp(ctx: *Ctx, target_idx: usize) void {
-        if (!osd.animations_enabled) {
+        if (!osd.get().animations_enabled) {
             ctx.settleTo(target_idx);
             return;
         }
@@ -319,7 +319,7 @@ pub const Ctx = struct {
         ctx.frame_deadline = frame.frame_deadline;
         ctx.saved_theme = frame.saved_theme;
         discarded.deinitOwned(ctx.allocator);
-        if (!osd.animations_enabled) {
+        if (!osd.get().animations_enabled) {
             ctx.settleTo(selectionIndex(ctx.screen));
             ctx.noteMarquee();
         }
@@ -356,7 +356,7 @@ pub const Ctx = struct {
                 ctx.screen = s;
                 ctx.settleTo(next_position);
                 discarded.deinitOwned(ctx.allocator);
-                if (!osd.animations_enabled) {
+                if (!osd.get().animations_enabled) {
                     ctx.settleTo(selectionIndex(ctx.screen));
                     ctx.noteMarquee();
                 }

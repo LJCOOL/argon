@@ -56,23 +56,23 @@ test "1024x768 layout at two times uses viewport-width strip and returning to Fl
     try std.testing.expect(!usesLegacyFlipTiles(large));
     const large_tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .volume, 80, 0xff101010, 0xfff0f0f0, 0xffe94560);
     try std.testing.expectEqual(@as(u32, 1024), large_tile.width);
-    (&subject.strip_tile_ready).* = false;
+    subject.get().strip_tile_ready = false;
     const flip_tile = renderLayoutTile(std.testing.io, std.testing.allocator, flip, .volume, 80, 0xff101010, 0xfff0f0f0, 0xffe94560);
     try std.testing.expectEqual(@as(u32, 752), flip_tile.width);
-    try std.testing.expect((&subject.strip_tile_ready).*);
+    try std.testing.expect(subject.get().strip_tile_ready);
 }
 
 test "switching selected UI scale invalidates legacy OSD caches" {
     const flip = Layout.init(752, 560, null, 2);
     const smaller = Layout.init(752, 560, 1, 2);
     ensureLayout(flip);
-    (&subject.strip_tile_ready).* = true;
-    (&subject.hints_card_tile_ready).* = true;
-    (&subject.settings_card_tile_ready).* = true;
+    subject.get().strip_tile_ready = true;
+    subject.get().hints_card_tile_ready = true;
+    subject.get().settings_card_tile_ready = true;
     ensureLayout(smaller);
-    try std.testing.expect(!(&subject.strip_tile_ready).*);
-    try std.testing.expect(!(&subject.hints_card_tile_ready).*);
-    try std.testing.expect(!(&subject.settings_card_tile_ready).*);
+    try std.testing.expect(!subject.get().strip_tile_ready);
+    try std.testing.expect(!subject.get().hints_card_tile_ready);
+    try std.testing.expect(!subject.get().settings_card_tile_ready);
     ensureLayout(flip);
 }
 
@@ -110,19 +110,19 @@ test "1024x768 layout hotkey tile fills scaled badges with the foreground colour
 }
 
 test "theme invalidation clears every themed tile cache" {
-    (&subject.card_tile_ready).* = true;
-    (&subject.ff_badge_tile_ready).* = true;
-    (&subject.hints_card_tile_ready).* = true;
-    (&subject.settings_card_tile_ready).* = true;
-    (&subject.strip_tile_ready).* = true;
+    subject.get().card_tile_ready = true;
+    subject.get().ff_badge_tile_ready = true;
+    subject.get().hints_card_tile_ready = true;
+    subject.get().settings_card_tile_ready = true;
+    subject.get().strip_tile_ready = true;
 
     invalidateThemeTiles();
 
-    try std.testing.expect(!(&subject.card_tile_ready).*);
-    try std.testing.expect(!(&subject.ff_badge_tile_ready).*);
-    try std.testing.expect(!(&subject.hints_card_tile_ready).*);
-    try std.testing.expect(!(&subject.settings_card_tile_ready).*);
-    try std.testing.expect(!(&subject.strip_tile_ready).*);
+    try std.testing.expect(!subject.get().card_tile_ready);
+    try std.testing.expect(!subject.get().ff_badge_tile_ready);
+    try std.testing.expect(!subject.get().hints_card_tile_ready);
+    try std.testing.expect(!subject.get().settings_card_tile_ready);
+    try std.testing.expect(!subject.get().strip_tile_ready);
 }
 
 fn expectTilePixel(tile: []const z2d.pixel.ARGB, expected: z2d.pixel.ARGB) !void {
@@ -208,21 +208,21 @@ test "save state hotkey renders two separate badges" {
 }
 
 test "hotkey face hint follows button layout" {
-    const old_layout = subject.TestAccess.settings_button_layout.*;
+    const old_layout = subject.get().settings_button_layout;
     defer setSettingsButtonLayout(old_layout);
     setSettingsButtonLayout(.nintendo);
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
     var nintendo: [HINTS_CARD_TILE_W * 40]z2d.pixel.ARGB = undefined;
     @memcpy(&nintendo, (&subject.hints_card_tile).*[44 * HINTS_CARD_TILE_W .. 84 * HINTS_CARD_TILE_W]);
-    (&subject.hints_card_tile_ready).* = true;
+    subject.get().hints_card_tile_ready = true;
     setSettingsButtonLayout(.playstation);
-    try std.testing.expect(!(&subject.hints_card_tile_ready).*);
+    try std.testing.expect(!subject.get().hints_card_tile_ready);
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
     try std.testing.expect(!std.mem.eql(u8, std.mem.sliceAsBytes(&nintendo), std.mem.sliceAsBytes((&subject.hints_card_tile).*[44 * HINTS_CARD_TILE_W .. 84 * HINTS_CARD_TILE_W])));
 }
 
 test "PlayStation save state hotkey draws square" {
-    const old_layout = subject.TestAccess.settings_button_layout.*;
+    const old_layout = subject.get().settings_button_layout;
     defer setSettingsButtonLayout(old_layout);
     setSettingsButtonLayout(.playstation);
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
@@ -247,19 +247,19 @@ test "runner OSD tiles render supplied theme colours" {
     const accent = 0xffe94560;
 
     renderStripTile(std.testing.io, std.testing.allocator, .volume, 80, bg, fg, accent);
-    try std.testing.expect((&subject.strip_tile_ready).*);
+    try std.testing.expect(subject.get().strip_tile_ready);
     try expectTilePixel(&(&subject.strip_tile).*, ui.argbFromU32(accent));
 
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, bg, fg, accent);
-    try std.testing.expect((&subject.hints_card_tile_ready).*);
+    try std.testing.expect(subject.get().hints_card_tile_ready);
     try expectTilePixel(&(&subject.hints_card_tile).*, ui.argbFromU32(fg));
 
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
-    try std.testing.expect((&subject.settings_card_tile_ready).*);
+    try std.testing.expect(subject.get().settings_card_tile_ready);
     try expectTilePixel(&(&subject.settings_card_tile).*, ui.argbFromU32(accent));
 
     renderFfBadgeTile(std.testing.io, std.testing.allocator, "FF", bg, fg, accent);
-    try std.testing.expect((&subject.ff_badge_tile_ready).*);
+    try std.testing.expect(subject.get().ff_badge_tile_ready);
     try expectTilePixel(&(&subject.ff_badge_tile).*, ui.withAlpha(ui.argbFromU32(accent), 255));
 }
 

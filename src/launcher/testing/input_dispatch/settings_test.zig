@@ -128,11 +128,11 @@ test "theme_browser: KEY_UP/DOWN previews theme into ctx.theme" {
     ctx.theme.background = 0xdeadbeef;
     ctx.theme.foreground = 0xcafebabe;
     ctx.theme.accent = 0x11223344;
-    osd.card_tile_ready = true;
-    osd.ff_badge_tile_ready = true;
-    osd.strip_tile_ready = true;
-    osd.hints_card_tile_ready = true;
-    osd.settings_card_tile_ready = true;
+    osd.get().card_tile_ready = true;
+    osd.get().ff_badge_tile_ready = true;
+    osd.get().strip_tile_ready = true;
+    osd.get().hints_card_tile_ready = true;
+    osd.get().settings_card_tile_ready = true;
 
     const up_intent = dispatch(&ctx, keyEvent(device.config.KEY_UP));
     try testing.expect(up_intent == null);
@@ -142,17 +142,17 @@ test "theme_browser: KEY_UP/DOWN previews theme into ctx.theme" {
     try testing.expectEqual(@as(u32, 0xff12101a), ctx.theme.background);
     try testing.expectEqual(@as(u32, 0xff9d7fe8), ctx.theme.foreground);
     try testing.expectEqual(@as(u32, 0xff445566), ctx.theme.accent);
-    try testing.expect(!osd.card_tile_ready);
-    try testing.expect(!osd.ff_badge_tile_ready);
-    try testing.expect(!osd.strip_tile_ready);
-    try testing.expect(!osd.hints_card_tile_ready);
-    try testing.expect(!osd.settings_card_tile_ready);
+    try testing.expect(!osd.get().card_tile_ready);
+    try testing.expect(!osd.get().ff_badge_tile_ready);
+    try testing.expect(!osd.get().strip_tile_ready);
+    try testing.expect(!osd.get().hints_card_tile_ready);
+    try testing.expect(!osd.get().settings_card_tile_ready);
 
-    osd.card_tile_ready = true;
-    osd.ff_badge_tile_ready = true;
-    osd.strip_tile_ready = true;
-    osd.hints_card_tile_ready = true;
-    osd.settings_card_tile_ready = true;
+    osd.get().card_tile_ready = true;
+    osd.get().ff_badge_tile_ready = true;
+    osd.get().strip_tile_ready = true;
+    osd.get().hints_card_tile_ready = true;
+    osd.get().settings_card_tile_ready = true;
     ctx.settleTo(0);
     const down_intent = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     try testing.expect(down_intent == null);
@@ -162,11 +162,11 @@ test "theme_browser: KEY_UP/DOWN previews theme into ctx.theme" {
     try testing.expectEqual(@as(u32, 0xff12101a), ctx.theme.background);
     try testing.expectEqual(@as(u32, 0xff9d7fe8), ctx.theme.foreground);
     try testing.expectEqual(@as(u32, 0xffe94560), ctx.theme.accent);
-    try testing.expect(!osd.card_tile_ready);
-    try testing.expect(!osd.ff_badge_tile_ready);
-    try testing.expect(!osd.strip_tile_ready);
-    try testing.expect(!osd.hints_card_tile_ready);
-    try testing.expect(!osd.settings_card_tile_ready);
+    try testing.expect(!osd.get().card_tile_ready);
+    try testing.expect(!osd.get().ff_badge_tile_ready);
+    try testing.expect(!osd.get().strip_tile_ready);
+    try testing.expect(!osd.get().hints_card_tile_ready);
+    try testing.expect(!osd.get().settings_card_tile_ready);
 }
 
 test "theme_browser: KEY_A persists selection" {
@@ -185,11 +185,11 @@ test "theme_browser: KEY_A persists selection" {
     } };
     ctx.current_theme_name = null;
     ctx.saved_theme = .{};
-    osd.card_tile_ready = true;
-    osd.ff_badge_tile_ready = true;
-    osd.strip_tile_ready = true;
-    osd.hints_card_tile_ready = true;
-    osd.settings_card_tile_ready = true;
+    osd.get().card_tile_ready = true;
+    osd.get().ff_badge_tile_ready = true;
+    osd.get().strip_tile_ready = true;
+    osd.get().hints_card_tile_ready = true;
+    osd.get().settings_card_tile_ready = true;
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
     defer allocator.free(ctx.current_theme_name.?);
@@ -199,11 +199,11 @@ test "theme_browser: KEY_A persists selection" {
     try testing.expectEqual(@as(u32, 0xff12101a), ctx.saved_theme.background);
     try testing.expectEqual(@as(u32, 0xffc5a8ff), ctx.saved_theme.foreground);
     try testing.expectEqual(@as(u32, 0xffe14b58), ctx.saved_theme.accent);
-    try testing.expect(!osd.card_tile_ready);
-    try testing.expect(!osd.ff_badge_tile_ready);
-    try testing.expect(!osd.strip_tile_ready);
-    try testing.expect(!osd.hints_card_tile_ready);
-    try testing.expect(!osd.settings_card_tile_ready);
+    try testing.expect(!osd.get().card_tile_ready);
+    try testing.expect(!osd.get().ff_badge_tile_ready);
+    try testing.expect(!osd.get().strip_tile_ready);
+    try testing.expect(!osd.get().hints_card_tile_ready);
+    try testing.expect(!osd.get().settings_card_tile_ready);
 }
 
 test "theme_browser: KEY_B reverts saved theme" {
@@ -223,11 +223,11 @@ test "theme_browser: KEY_B reverts saved theme" {
 
     ctx.theme = .{ .background = 0xff12101a, .foreground = 0xff9d7fe8, .accent = 0xffe94560 };
     ctx.saved_theme = .{ .background = 0xff111111, .foreground = 0xff222222, .accent = 0xff3366cc };
-    osd.card_tile_ready = true;
-    osd.ff_badge_tile_ready = true;
-    osd.strip_tile_ready = true;
-    osd.hints_card_tile_ready = true;
-    osd.settings_card_tile_ready = true;
+    osd.get().card_tile_ready = true;
+    osd.get().ff_badge_tile_ready = true;
+    osd.get().strip_tile_ready = true;
+    osd.get().hints_card_tile_ready = true;
+    osd.get().settings_card_tile_ready = true;
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_B)) orelse return error.ExpectedIntent;
 
@@ -236,16 +236,16 @@ test "theme_browser: KEY_B reverts saved theme" {
     try testing.expectEqual(@as(u32, 0xff111111), ctx.theme.background);
     try testing.expectEqual(@as(u32, 0xff222222), ctx.theme.foreground);
     try testing.expectEqual(@as(u32, 0xff3366cc), ctx.theme.accent);
-    try testing.expect(!osd.card_tile_ready);
-    try testing.expect(!osd.ff_badge_tile_ready);
-    try testing.expect(!osd.strip_tile_ready);
-    try testing.expect(!osd.hints_card_tile_ready);
-    try testing.expect(!osd.settings_card_tile_ready);
+    try testing.expect(!osd.get().card_tile_ready);
+    try testing.expect(!osd.get().ff_badge_tile_ready);
+    try testing.expect(!osd.get().strip_tile_ready);
+    try testing.expect(!osd.get().hints_card_tile_ready);
+    try testing.expect(!osd.get().settings_card_tile_ready);
 }
 
 test "Animations submenu previews Off immediately and cancels to On" {
-    osd.animations_enabled = true;
-    defer osd.animations_enabled = true;
+    osd.get().animations_enabled = true;
+    defer osd.get().animations_enabled = true;
     var ctx = testCtx(&.{});
     defer ctx.deinit();
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_SELECT)));
@@ -253,17 +253,17 @@ test "Animations submenu previews Off immediately and cancels to On" {
     try testing.expect(ctx.screen == .animations);
     try testing.expectEqual(@as(usize, 0), ctx.screen.animations.selected);
     _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
-    try testing.expect(!osd.animations_enabled);
+    try testing.expect(!osd.get().animations_enabled);
     try testing.expect(!ctx.animating);
     try testing.expectEqual(@as(f32, 1), ctx.current_pos);
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
     try testing.expect(ctx.screen == .system_settings);
-    try testing.expect(osd.animations_enabled);
+    try testing.expect(osd.get().animations_enabled);
 }
 
 test "Animations confirmation preserves Off and returning preferences settle immediately" {
-    osd.animations_enabled = true;
-    defer osd.animations_enabled = true;
+    osd.get().animations_enabled = true;
+    defer osd.get().animations_enabled = true;
     var ctx = testCtx(&.{});
     defer ctx.deinit();
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_SELECT)));
@@ -271,7 +271,7 @@ test "Animations confirmation preserves Off and returning preferences settle imm
     _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
     try testing.expect(ctx.screen == .system_settings);
-    try testing.expect(!osd.animations_enabled);
+    try testing.expect(!osd.get().animations_enabled);
     try testing.expect(!ctx.animating);
     _ = dispatch(&ctx, keyEvent(device.config.KEY_DOWN));
     try testing.expectEqual(@as(f32, 1), ctx.current_pos);
@@ -280,9 +280,9 @@ test "Animations confirmation preserves Off and returning preferences settle imm
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
     try testing.expectEqual(@as(usize, 1), ctx.screen.animations.selected);
     _ = dispatch(&ctx, keyEvent(device.config.KEY_UP));
-    try testing.expect(osd.animations_enabled);
+    try testing.expect(osd.get().animations_enabled);
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
-    try testing.expect(!osd.animations_enabled);
+    try testing.expect(!osd.get().animations_enabled);
 }
 
 test "font selector previews and cancels the saved choice" {
@@ -296,10 +296,10 @@ test "font selector previews and cancels the saved choice" {
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_A)));
     try testing.expect(ctx.screen == .font);
-    osd.ff_badge_tile_ready = true;
+    osd.get().ff_badge_tile_ready = true;
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_DOWN)));
     try testing.expectEqual(atlas.Font.roboto, atlas.currentFont());
-    try testing.expect(!osd.ff_badge_tile_ready);
+    try testing.expect(!osd.get().ff_badge_tile_ready);
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
     try testing.expectEqual(atlas.Font.exo2, atlas.currentFont());
     try testing.expect(ctx.screen == .system_settings);

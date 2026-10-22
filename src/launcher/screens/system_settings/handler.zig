@@ -105,9 +105,9 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
                 ctx.saved_font = atlas.currentFont();
                 return .{ .push = .{ .font = .{ .selected = @intFromEnum(ctx.saved_font), .scroll = 0 } } };
             } else if (std.mem.eql(u8, entries[payload.selected].name, "Animations")) {
-                ctx.saved_animations_enabled = @import("osd").animations_enabled;
+                ctx.saved_animations_enabled = @import("osd").get().animations_enabled;
                 return .{ .push = .{ .animations = .{
-                    .selected = if (@import("osd").animations_enabled) 0 else 1,
+                    .selected = if (@import("osd").get().animations_enabled) 0 else 1,
                     .scroll = 0,
                 } } };
             } else if (std.mem.eql(u8, entries[payload.selected].name, "UI Scale")) {

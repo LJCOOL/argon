@@ -45,9 +45,9 @@ const input_map = subject.TestAccess.input_map;
 const setSettingsFocus = subject.setSettingsFocus;
 
 test "1024x768 layout settings tile draws the selected row at native scale" {
-    const previous = (&subject.settings_focus).*;
-    defer (&subject.settings_focus).* = previous;
-    (&subject.settings_focus).* = .scaling;
+    const previous = subject.get().settings_focus;
+    defer subject.get().settings_focus = previous;
+    subject.get().settings_focus = .scaling;
     const large = Layout.init(1024, 768, null, 3);
     const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
     try std.testing.expectEqual(ui.argbFromU32(0xffe94560), tile.pixels[105 * tile.width + 38]);
@@ -123,65 +123,65 @@ fn hasSettingsPixelColor(color: z2d.pixel.ARGB, x_start: u32, x_end: u32, y_star
 }
 
 test "changing settings button layout invalidates its cached tile" {
-    const old_layout = subject.TestAccess.settings_button_layout.*;
-    const old_ready = (&subject.settings_card_tile_ready).*;
+    const old_layout = subject.get().settings_button_layout;
+    const old_ready = subject.get().settings_card_tile_ready;
     defer {
-        subject.TestAccess.settings_button_layout.* = old_layout;
-        (&subject.settings_card_tile_ready).* = old_ready;
+        subject.get().settings_button_layout = old_layout;
+        subject.get().settings_card_tile_ready = old_ready;
     }
 
-    subject.TestAccess.settings_button_layout.* = .nintendo;
-    (&subject.settings_card_tile_ready).* = true;
+    subject.get().settings_button_layout = .nintendo;
+    subject.get().settings_card_tile_ready = true;
     setSettingsButtonLayout(.playstation);
 
-    try std.testing.expectEqual(input_map.ButtonLayout.playstation, subject.TestAccess.settings_button_layout.*);
-    try std.testing.expect(!(&subject.settings_card_tile_ready).*);
+    try std.testing.expectEqual(input_map.ButtonLayout.playstation, subject.get().settings_button_layout);
+    try std.testing.expect(!subject.get().settings_card_tile_ready);
 }
 
 test "changing settings focus invalidates only the settings tile" {
     defer beginSettingsCard();
     beginSettingsCard();
-    const old_focus = (&subject.settings_focus).*;
-    const old_ready = (&subject.settings_card_tile_ready).*;
+    const old_focus = subject.get().settings_focus;
+    const old_ready = subject.get().settings_card_tile_ready;
     defer {
-        (&subject.settings_focus).* = old_focus;
-        (&subject.settings_card_tile_ready).* = old_ready;
+        subject.get().settings_focus = old_focus;
+        subject.get().settings_card_tile_ready = old_ready;
     }
 
-    (&subject.settings_focus).* = .scaling;
-    (&subject.settings_card_tile_ready).* = true;
+    subject.get().settings_focus = .scaling;
+    subject.get().settings_card_tile_ready = true;
     try std.testing.expect(setSettingsFocus(.filter));
-    try std.testing.expectEqual(SettingsFocus.filter, (&subject.settings_focus).*);
-    try std.testing.expect(!(&subject.settings_card_tile_ready).*);
+    try std.testing.expectEqual(SettingsFocus.filter, subject.get().settings_focus);
+    try std.testing.expect(!subject.get().settings_card_tile_ready);
 
-    (&subject.settings_card_tile_ready).* = true;
+    subject.get().settings_card_tile_ready = true;
     try std.testing.expect(!setSettingsFocus(.filter));
-    try std.testing.expect((&subject.settings_card_tile_ready).*);
+    try std.testing.expect(subject.get().settings_card_tile_ready);
 }
 
 test "settings card highlights exactly the focused row" {
-    const old_focus = (&subject.settings_focus).*;
-    const old_scale = (&subject.settings_scale_mode).*;
-    const old_effect = (&subject.settings_display_effect).*;
-    const old_label = (&subject.settings_overlay_label).*;
-    const old_ready = (&subject.settings_card_tile_ready).*;
+    const old_focus = subject.get().settings_focus;
+    const old_scale = subject.get().settings_scale_mode;
+    const old_effect = subject.get().settings_display_effect;
+    const old_label = subject.get().settings_overlay_label;
+    const old_ready = subject.get().settings_card_tile_ready;
     defer {
-        (&subject.settings_focus).* = old_focus;
-        (&subject.settings_scale_mode).* = old_scale;
-        (&subject.settings_display_effect).* = old_effect;
-        (&subject.settings_overlay_label).* = old_label;
-        (&subject.settings_card_tile_ready).* = old_ready;
+        subject.get().settings_focus = old_focus;
+        subject.get().settings_scale_mode = old_scale;
+        subject.get().settings_display_effect = old_effect;
+        subject.get().settings_overlay_label = old_label;
+        subject.get().settings_card_tile_ready = old_ready;
     }
 
     const bg = 0xff101010;
     const fg = 0xfff0f0f0;
     const accent = 0xffe94560;
-    (&subject.settings_scale_mode).* = .fit;
-    (&subject.settings_display_effect).* = .off;
-    (&subject.settings_overlay_label).* = "None";
+    subject.get().settings_scale_mode = .fit;
+    subject.get().settings_display_effect = .off;
+    subject.get().settings_overlay_label = "None";
 
     for ([_]SettingsFocus{ .scaling, .filter, .overlay, .effect }, 0..) |focus, selected| {
-        subject.settings_focus = focus;
+        subject.get().settings_focus = focus;
         renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
         for (0..4) |index| {
             const y: usize = @intFromFloat(SETTINGS_ROW_1_Y + @as(f64, @floatFromInt(index)) * (SETTINGS_ROW_H + SETTINGS_ROW_GAP) + 20);
@@ -196,23 +196,23 @@ test "settings card layout leaves room for footer controls" {
 }
 
 test "settings card keeps unselected row content inside each row" {
-    const old_focus = (&subject.settings_focus).*;
-    const old_scale = (&subject.settings_scale_mode).*;
-    const old_effect = (&subject.settings_display_effect).*;
-    const old_label = (&subject.settings_overlay_label).*;
-    const old_ready = (&subject.settings_card_tile_ready).*;
+    const old_focus = subject.get().settings_focus;
+    const old_scale = subject.get().settings_scale_mode;
+    const old_effect = subject.get().settings_display_effect;
+    const old_label = subject.get().settings_overlay_label;
+    const old_ready = subject.get().settings_card_tile_ready;
     defer {
-        (&subject.settings_focus).* = old_focus;
-        (&subject.settings_scale_mode).* = old_scale;
-        (&subject.settings_display_effect).* = old_effect;
-        (&subject.settings_overlay_label).* = old_label;
-        (&subject.settings_card_tile_ready).* = old_ready;
+        subject.get().settings_focus = old_focus;
+        subject.get().settings_scale_mode = old_scale;
+        subject.get().settings_display_effect = old_effect;
+        subject.get().settings_overlay_label = old_label;
+        subject.get().settings_card_tile_ready = old_ready;
     }
 
-    (&subject.settings_focus).* = .effect;
-    (&subject.settings_scale_mode).* = .fit;
-    (&subject.settings_display_effect).* = .off;
-    (&subject.settings_overlay_label).* = "None";
+    subject.get().settings_focus = .effect;
+    subject.get().settings_scale_mode = .fit;
+    subject.get().settings_display_effect = .off;
+    subject.get().settings_overlay_label = "None";
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     try std.testing.expect(hasOpaqueSettingsPixel(0, SETTINGS_CARD_TILE_W, @intFromFloat(SETTINGS_ROW_1_Y), @intFromFloat(SETTINGS_ROW_1_Y + SETTINGS_ROW_H)));
@@ -222,46 +222,46 @@ test "settings card keeps unselected row content inside each row" {
 }
 
 test "settings card keeps display heading in the header band" {
-    const old_focus = (&subject.settings_focus).*;
-    const old_scale = (&subject.settings_scale_mode).*;
-    const old_effect = (&subject.settings_display_effect).*;
-    const old_label = (&subject.settings_overlay_label).*;
-    const old_ready = (&subject.settings_card_tile_ready).*;
+    const old_focus = subject.get().settings_focus;
+    const old_scale = subject.get().settings_scale_mode;
+    const old_effect = subject.get().settings_display_effect;
+    const old_label = subject.get().settings_overlay_label;
+    const old_ready = subject.get().settings_card_tile_ready;
     defer {
-        (&subject.settings_focus).* = old_focus;
-        (&subject.settings_scale_mode).* = old_scale;
-        (&subject.settings_display_effect).* = old_effect;
-        (&subject.settings_overlay_label).* = old_label;
-        (&subject.settings_card_tile_ready).* = old_ready;
+        subject.get().settings_focus = old_focus;
+        subject.get().settings_scale_mode = old_scale;
+        subject.get().settings_display_effect = old_effect;
+        subject.get().settings_overlay_label = old_label;
+        subject.get().settings_card_tile_ready = old_ready;
     }
 
-    (&subject.settings_focus).* = .scaling;
-    (&subject.settings_scale_mode).* = .fit;
-    (&subject.settings_display_effect).* = .off;
-    (&subject.settings_overlay_label).* = "None";
+    subject.get().settings_focus = .scaling;
+    subject.get().settings_scale_mode = .fit;
+    subject.get().settings_display_effect = .off;
+    subject.get().settings_overlay_label = "None";
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     try std.testing.expect(hasOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, 0, @intFromFloat(SETTINGS_ROW_1_Y)));
 }
 
 test "settings card reserves top padding above the display heading" {
-    const old_focus = (&subject.settings_focus).*;
-    const old_scale = (&subject.settings_scale_mode).*;
-    const old_effect = (&subject.settings_display_effect).*;
-    const old_label = (&subject.settings_overlay_label).*;
-    const old_ready = (&subject.settings_card_tile_ready).*;
+    const old_focus = subject.get().settings_focus;
+    const old_scale = subject.get().settings_scale_mode;
+    const old_effect = subject.get().settings_display_effect;
+    const old_label = subject.get().settings_overlay_label;
+    const old_ready = subject.get().settings_card_tile_ready;
     defer {
-        (&subject.settings_focus).* = old_focus;
-        (&subject.settings_scale_mode).* = old_scale;
-        (&subject.settings_display_effect).* = old_effect;
-        (&subject.settings_overlay_label).* = old_label;
-        (&subject.settings_card_tile_ready).* = old_ready;
+        subject.get().settings_focus = old_focus;
+        subject.get().settings_scale_mode = old_scale;
+        subject.get().settings_display_effect = old_effect;
+        subject.get().settings_overlay_label = old_label;
+        subject.get().settings_card_tile_ready = old_ready;
     }
 
-    (&subject.settings_focus).* = .effect;
-    (&subject.settings_scale_mode).* = .fit;
-    (&subject.settings_display_effect).* = .off;
-    (&subject.settings_overlay_label).* = "None";
+    subject.get().settings_focus = .effect;
+    subject.get().settings_scale_mode = .fit;
+    subject.get().settings_display_effect = .off;
+    subject.get().settings_overlay_label = "None";
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     try expectNoOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, 0, 8);
@@ -269,23 +269,23 @@ test "settings card reserves top padding above the display heading" {
 }
 
 test "settings card leaves breathing room below the display heading" {
-    const old_focus = (&subject.settings_focus).*;
-    const old_scale = (&subject.settings_scale_mode).*;
-    const old_effect = (&subject.settings_display_effect).*;
-    const old_label = (&subject.settings_overlay_label).*;
-    const old_ready = (&subject.settings_card_tile_ready).*;
+    const old_focus = subject.get().settings_focus;
+    const old_scale = subject.get().settings_scale_mode;
+    const old_effect = subject.get().settings_display_effect;
+    const old_label = subject.get().settings_overlay_label;
+    const old_ready = subject.get().settings_card_tile_ready;
     defer {
-        (&subject.settings_focus).* = old_focus;
-        (&subject.settings_scale_mode).* = old_scale;
-        (&subject.settings_display_effect).* = old_effect;
-        (&subject.settings_overlay_label).* = old_label;
-        (&subject.settings_card_tile_ready).* = old_ready;
+        subject.get().settings_focus = old_focus;
+        subject.get().settings_scale_mode = old_scale;
+        subject.get().settings_display_effect = old_effect;
+        subject.get().settings_overlay_label = old_label;
+        subject.get().settings_card_tile_ready = old_ready;
     }
 
-    (&subject.settings_focus).* = .effect;
-    (&subject.settings_scale_mode).* = .fit;
-    (&subject.settings_display_effect).* = .off;
-    (&subject.settings_overlay_label).* = "None";
+    subject.get().settings_focus = .effect;
+    subject.get().settings_scale_mode = .fit;
+    subject.get().settings_display_effect = .off;
+    subject.get().settings_overlay_label = "None";
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     const heading = findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, 8, @intFromFloat(SETTINGS_ROW_1_Y)) orelse return error.ExpectedDisplayHeading;
@@ -294,23 +294,23 @@ test "settings card leaves breathing room below the display heading" {
 }
 
 test "settings display heading matches the volume typography scale" {
-    const old_focus = (&subject.settings_focus).*;
-    const old_scale = (&subject.settings_scale_mode).*;
-    const old_effect = (&subject.settings_display_effect).*;
-    const old_label = (&subject.settings_overlay_label).*;
-    const old_ready = (&subject.settings_card_tile_ready).*;
+    const old_focus = subject.get().settings_focus;
+    const old_scale = subject.get().settings_scale_mode;
+    const old_effect = subject.get().settings_display_effect;
+    const old_label = subject.get().settings_overlay_label;
+    const old_ready = subject.get().settings_card_tile_ready;
     defer {
-        (&subject.settings_focus).* = old_focus;
-        (&subject.settings_scale_mode).* = old_scale;
-        (&subject.settings_display_effect).* = old_effect;
-        (&subject.settings_overlay_label).* = old_label;
-        (&subject.settings_card_tile_ready).* = old_ready;
+        subject.get().settings_focus = old_focus;
+        subject.get().settings_scale_mode = old_scale;
+        subject.get().settings_display_effect = old_effect;
+        subject.get().settings_overlay_label = old_label;
+        subject.get().settings_card_tile_ready = old_ready;
     }
 
-    (&subject.settings_focus).* = .effect;
-    (&subject.settings_scale_mode).* = .fit;
-    (&subject.settings_display_effect).* = .off;
-    (&subject.settings_overlay_label).* = "None";
+    subject.get().settings_focus = .effect;
+    subject.get().settings_scale_mode = .fit;
+    subject.get().settings_display_effect = .off;
+    subject.get().settings_overlay_label = "None";
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     const bounds = findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, 8, 38) orelse return error.ExpectedDisplayHeading;
@@ -318,23 +318,23 @@ test "settings display heading matches the volume typography scale" {
 }
 
 test "settings card places cancel left of apply" {
-    const old_focus = (&subject.settings_focus).*;
-    const old_scale = (&subject.settings_scale_mode).*;
-    const old_effect = (&subject.settings_display_effect).*;
-    const old_label = (&subject.settings_overlay_label).*;
-    const old_ready = (&subject.settings_card_tile_ready).*;
+    const old_focus = subject.get().settings_focus;
+    const old_scale = subject.get().settings_scale_mode;
+    const old_effect = subject.get().settings_display_effect;
+    const old_label = subject.get().settings_overlay_label;
+    const old_ready = subject.get().settings_card_tile_ready;
     defer {
-        (&subject.settings_focus).* = old_focus;
-        (&subject.settings_scale_mode).* = old_scale;
-        (&subject.settings_display_effect).* = old_effect;
-        (&subject.settings_overlay_label).* = old_label;
-        (&subject.settings_card_tile_ready).* = old_ready;
+        subject.get().settings_focus = old_focus;
+        subject.get().settings_scale_mode = old_scale;
+        subject.get().settings_display_effect = old_effect;
+        subject.get().settings_overlay_label = old_label;
+        subject.get().settings_card_tile_ready = old_ready;
     }
 
-    (&subject.settings_focus).* = .effect;
-    (&subject.settings_scale_mode).* = .fit;
-    (&subject.settings_display_effect).* = .off;
-    (&subject.settings_overlay_label).* = "None";
+    subject.get().settings_focus = .effect;
+    subject.get().settings_scale_mode = .fit;
+    subject.get().settings_display_effect = .off;
+    subject.get().settings_overlay_label = "None";
     const accent = 0xffe94560;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
 
@@ -344,26 +344,26 @@ test "settings card places cancel left of apply" {
 }
 
 test "settings card renders cancel hint filled" {
-    const old_focus = (&subject.settings_focus).*;
-    const old_scale = (&subject.settings_scale_mode).*;
-    const old_effect = (&subject.settings_display_effect).*;
-    const old_label = (&subject.settings_overlay_label).*;
-    const old_ready = (&subject.settings_card_tile_ready).*;
+    const old_focus = subject.get().settings_focus;
+    const old_scale = subject.get().settings_scale_mode;
+    const old_effect = subject.get().settings_display_effect;
+    const old_label = subject.get().settings_overlay_label;
+    const old_ready = subject.get().settings_card_tile_ready;
     defer {
-        (&subject.settings_focus).* = old_focus;
-        (&subject.settings_scale_mode).* = old_scale;
-        (&subject.settings_display_effect).* = old_effect;
-        (&subject.settings_overlay_label).* = old_label;
-        (&subject.settings_card_tile_ready).* = old_ready;
+        subject.get().settings_focus = old_focus;
+        subject.get().settings_scale_mode = old_scale;
+        subject.get().settings_display_effect = old_effect;
+        subject.get().settings_overlay_label = old_label;
+        subject.get().settings_card_tile_ready = old_ready;
     }
 
     const bg = 0xff101010;
     const fg = 0xfff0f0f0;
     const accent = 0xffe94560;
-    (&subject.settings_focus).* = .effect;
-    (&subject.settings_scale_mode).* = .fit;
-    (&subject.settings_display_effect).* = .off;
-    (&subject.settings_overlay_label).* = "None";
+    subject.get().settings_focus = .effect;
+    subject.get().settings_scale_mode = .fit;
+    subject.get().settings_display_effect = .off;
+    subject.get().settings_overlay_label = "None";
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
 
     const atl = atlas.getAtlas(.regular, 28.0);
@@ -396,17 +396,17 @@ test "settings card renders cancel hint filled" {
 }
 
 test "settings card renders PlayStation glyphs for apply and cancel" {
-    const old_layout = subject.TestAccess.settings_button_layout.*;
+    const old_layout = subject.get().settings_button_layout;
     defer setSettingsButtonLayout(old_layout);
 
     const bg = 0xff101010;
     const fg = 0xfff0f0f0;
     const accent = 0xffe94560;
     setSettingsButtonLayout(.playstation);
-    (&subject.settings_focus).* = .effect;
-    (&subject.settings_scale_mode).* = .fit;
-    (&subject.settings_display_effect).* = .off;
-    (&subject.settings_overlay_label).* = "None";
+    subject.get().settings_focus = .effect;
+    subject.get().settings_scale_mode = .fit;
+    subject.get().settings_display_effect = .off;
+    subject.get().settings_overlay_label = "None";
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
 
     const atl = atlas.getAtlas(.regular, 28.0);
@@ -433,19 +433,19 @@ test "settings card renders PlayStation glyphs for apply and cancel" {
 }
 
 test "settings card opens focused on scaling" {
-    const old_focus = (&subject.settings_focus).*;
-    const old_ready = (&subject.settings_card_tile_ready).*;
+    const old_focus = subject.get().settings_focus;
+    const old_ready = subject.get().settings_card_tile_ready;
     defer {
-        (&subject.settings_focus).* = old_focus;
-        (&subject.settings_card_tile_ready).* = old_ready;
+        subject.get().settings_focus = old_focus;
+        subject.get().settings_card_tile_ready = old_ready;
     }
 
-    (&subject.settings_focus).* = .effect;
-    (&subject.settings_card_tile_ready).* = true;
+    subject.get().settings_focus = .effect;
+    subject.get().settings_card_tile_ready = true;
     beginSettingsCard();
-    const settings_focus_at_open = (&subject.settings_focus).*;
+    const settings_focus_at_open = subject.get().settings_focus;
     try std.testing.expectEqual(SettingsFocus.scaling, settings_focus_at_open);
-    try std.testing.expect(!(&subject.settings_card_tile_ready).*);
+    try std.testing.expect(!subject.get().settings_card_tile_ready);
 }
 
 test "settings highlight begins navigation at its previous row" {
@@ -463,12 +463,12 @@ test "settings highlight eases for 120 milliseconds and retargets continuously" 
     _ = subject.TestAccess.setSettingsFocusAt(.filter, 1_000_000_000);
     subject.updateAnimState(1_060_000_000);
     try std.testing.expectApproxEqAbs(@as(f64, 0.875), subject.TestAccess.settingsSelectionPosition(), 0.000001);
-    subject.settings_card_tile_ready = true;
+    subject.get().settings_card_tile_ready = true;
     _ = subject.TestAccess.setSettingsFocusAt(.scaling, 1_060_000_000);
     try std.testing.expectApproxEqAbs(@as(f64, 0.875), subject.TestAccess.settingsSelectionPosition(), 0.000001);
     subject.updateAnimState(1_120_000_000);
     try std.testing.expectApproxEqAbs(@as(f64, 0.109375), subject.TestAccess.settingsSelectionPosition(), 0.000001);
-    try std.testing.expect(!subject.settings_card_tile_ready);
+    try std.testing.expect(!subject.get().settings_card_tile_ready);
     subject.updateAnimState(1_180_000_000);
     try std.testing.expectEqual(@as(f64, 0), subject.TestAccess.settingsSelectionPosition());
     _ = subject.TestAccess.setSettingsFocusAt(.effect, 1_180_000_000);
@@ -490,8 +490,8 @@ test "settings layouts render the highlight between rows during navigation" {
 }
 
 test "settings highlight snaps to its selected row with animations Off" {
-    subject.animations_enabled = false;
-    defer subject.animations_enabled = true;
+    subject.get().animations_enabled = false;
+    defer subject.get().animations_enabled = true;
     beginSettingsCard();
     defer beginSettingsCard();
     try std.testing.expect(subject.TestAccess.setSettingsFocusAt(.filter, 1_000));
@@ -499,28 +499,28 @@ test "settings highlight snaps to its selected row with animations Off" {
 }
 
 test "held preview hides settings and release restores the same selection" {
-    const old_active = subject.active_osd;
-    const old_hidden = subject.settings_hidden;
-    const old_focus = subject.settings_focus;
+    const old_active = subject.get().active_osd;
+    const old_hidden = subject.get().settings_hidden;
+    const old_focus = subject.get().settings_focus;
     defer {
-        subject.active_osd = old_active;
-        subject.settings_hidden = old_hidden;
-        subject.settings_focus = old_focus;
+        subject.get().active_osd = old_active;
+        subject.get().settings_hidden = old_hidden;
+        subject.get().settings_focus = old_focus;
     }
-    subject.active_osd = .settings;
-    subject.settings_focus = .effect;
-    subject.settings_hidden = true;
+    subject.get().active_osd = .settings;
+    subject.get().settings_focus = .effect;
+    subject.get().settings_hidden = true;
     try std.testing.expect(!subject.osdShouldRender());
-    subject.settings_hidden = false;
+    subject.get().settings_hidden = false;
     try std.testing.expect(subject.osdShouldRender());
-    try std.testing.expectEqual(subject.SettingsFocus.effect, subject.settings_focus);
-    subject.settings_hidden = true;
+    try std.testing.expectEqual(subject.SettingsFocus.effect, subject.get().settings_focus);
+    subject.get().settings_hidden = true;
     subject.beginSettingsCard();
     try std.testing.expect(subject.osdShouldRender());
 }
 
 test "Hide hint changes its glyph with the button layout" {
-    const old_layout = subject.TestAccess.settings_button_layout.*;
+    const old_layout = subject.get().settings_button_layout;
     defer setSettingsButtonLayout(old_layout);
     for ([_]Layout{ Layout.init(752, 560, null, 2), Layout.init(1024, 768, null, 3) }) |layout| {
         const legacy = subject.usesLegacyFlipTiles(layout);

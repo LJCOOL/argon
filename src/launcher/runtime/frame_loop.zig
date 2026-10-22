@@ -321,8 +321,8 @@ pub const FrameLoop = struct {
             }
 
             const now_ns = screen_mod.getMonotonicNs();
-            const transition_offsets = self.launch.transitionState().offsets(if (osd.animations_enabled) now_ns else self.launch.transitionState().deadlineNs(), render_mod.transitionLayout(ctx, layout));
-            const transition_frame_complete = !osd.animations_enabled or self.launch.transitionState().isComplete(now_ns);
+            const transition_offsets = self.launch.transitionState().offsets(if (osd.get().animations_enabled) now_ns else self.launch.transitionState().deadlineNs(), render_mod.transitionLayout(ctx, layout));
+            const transition_frame_complete = !osd.get().animations_enabled or self.launch.transitionState().isComplete(now_ns);
             var returning_frame_complete = false;
             const layered_candidate = target.lease != null and !dev_screenshot.pending() and switch (ctx.screen) {
                 .rom_browse => switch (ctx.view_mode) {
@@ -580,7 +580,7 @@ pub const FrameLoop = struct {
         self.input.idle_last_activity_ns = now_ns;
         self.idle_warning_active = false;
         self.idle_warning_started_ns = 0;
-        if (osd.active_osd == .warning) osd.resetAnimState();
+        if (osd.get().active_osd == .warning) osd.resetAnimState();
     }
 
     fn processIdle(self: *FrameLoop, ctx: *input_dispatch.Ctx) !bool {

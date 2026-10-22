@@ -54,11 +54,11 @@ test "OSD dismissal restores chrome before the launcher becomes idle" {
 
     for ([_]bool{ false, true }) |layered| {
         @memset(surface.image_surface_argb.buf, .{ .a = if (layered) 0 else 255, .r = 0, .g = 0, .b = 0 });
-        osd.active_osd = .volume;
-        osd.anim_state = .dismissing;
-        osd.anim_start_ns = 0;
+        osd.get().active_osd = .volume;
+        osd.get().anim_state = .dismissing;
+        osd.get().anim_start_ns = 0;
         try std.testing.expect(subject.TestAccess.prepareChrome(&ctx, &surface, layout, layered) == null);
-        try std.testing.expectEqual(osd.OsdType.none, osd.active_osd);
+        try std.testing.expectEqual(osd.OsdType.none, osd.get().active_osd);
         try std.testing.expectEqual(@as(u8, 102), surface.image_surface_argb.buf[0].r);
         try chrome.drawFooter(&zctx, pixels, layout.screen_width, .console_list, ctx.theme, false, .nintendo, 0, layout, false);
         var footer_drawn = false;
@@ -110,7 +110,7 @@ test "game return restarts launcher idle time and clears a pending warning" {
     try std.testing.expectEqual(returned_ns, input.idleLastActivityNs());
     try std.testing.expect(!loop.idle_warning_active);
     try std.testing.expectEqual(@as(i64, 0), loop.idle_warning_started_ns);
-    try std.testing.expectEqual(osd.OsdType.none, osd.active_osd);
+    try std.testing.expectEqual(osd.OsdType.none, osd.get().active_osd);
     try std.testing.expectEqual(idle.IdleAction.noop, idle.checkIdleTimerState(input.idleLastActivityNs(), loop.idle_warning_active, loop.idle_warning_started_ns, returned_ns + 119_000_000_000));
     try std.testing.expectEqual(idle.IdleAction.enter_warning, idle.checkIdleTimerState(input.idleLastActivityNs(), loop.idle_warning_active, loop.idle_warning_started_ns, returned_ns + 120_000_000_000));
 }
@@ -126,7 +126,7 @@ test "game return preserves other OSD content" {
     loop.idle_warning_started_ns = 0;
     osd.triggerOsd(.volume, 50, 0, 1_000_000_000, 1);
     resetIdleAfterReturn(&loop, 2);
-    try std.testing.expectEqual(osd.OsdType.volume, osd.active_osd);
+    try std.testing.expectEqual(osd.OsdType.volume, osd.get().active_osd);
 }
 
 test "runner shutdown requests poweroff only while the worker is running" {
@@ -330,8 +330,8 @@ test "shoulder navigation renders intermediate animation frames and settles at i
 }
 
 test "Animations Off settles list and both coverflow modes without intermediate frames" {
-    osd.animations_enabled = false;
-    defer osd.animations_enabled = true;
+    osd.get().animations_enabled = false;
+    defer osd.get().animations_enabled = true;
     for ([_]@TypeOf(@as(input_dispatch.Ctx, undefined).view_mode){ .list, .vertical_coverflow, .horizontal_coverflow }) |mode| {
         var ctx = input_dispatch.Ctx.init(.{
             .allocator = std.testing.allocator,

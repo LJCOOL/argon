@@ -274,14 +274,14 @@ test "normal fallback renders CRT core pixels without UI layers" {
     const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
     const old_overlay_spans = framebuffer.overlay_spans;
     const old_overlay_pixels = framebuffer.overlay_pixels;
-    const old_active_osd = osd.active_osd;
+    const old_active_osd = osd.get().active_osd;
     const old_effect = video_state.effect.active;
     const old_ff_active = ff.ff_active;
     defer {
         subject.TestAccess.presenter_active.*.store(old_active, .release);
         framebuffer.overlay_spans = old_overlay_spans;
         framebuffer.overlay_pixels = old_overlay_pixels;
-        osd.active_osd = old_active_osd;
+        osd.get().active_osd = old_active_osd;
         video_state.effect.active = old_effect;
         ff.ff_active = old_ff_active;
     }
@@ -291,7 +291,7 @@ test "normal fallback renders CRT core pixels without UI layers" {
     const overlay_pixels = [_]u32{0xffaabbcc};
     framebuffer.overlay_spans = @constCast(&overlay_spans);
     framebuffer.overlay_pixels = @constCast(&overlay_pixels);
-    osd.active_osd = .settings;
+    osd.get().active_osd = .settings;
     video_state.effect.active = .crt;
     ff.ff_active = true;
 
@@ -340,15 +340,15 @@ test "settings fallback composites the card over the retained background" {
     const old_raw_core_h = osd_state.raw_core_h;
     const old_raw_core_format = osd_state.raw_core_format;
     const old_raw_core_pitch = osd_state.raw_core_pitch;
-    const old_active_osd = osd.active_osd;
-    const old_anim_state = osd.anim_state;
-    const old_anim_t = osd.anim_t;
-    const old_settings_tile_ready = osd.settings_card_tile_ready;
+    const old_active_osd = osd.get().active_osd;
+    const old_anim_state = osd.get().anim_state;
+    const old_anim_t = osd.get().anim_t;
+    const old_settings_tile_ready = osd.get().settings_card_tile_ready;
     const old_settings_tile = osd.settings_card_tile;
     const old_ff_active = ff.ff_active;
-    const old_ff_tile_ready = osd.ff_badge_tile_ready;
+    const old_ff_tile_ready = osd.get().ff_badge_tile_ready;
     const old_ff_tile = osd.ff_badge_tile;
-    const old_ff_last_glyph = osd.ff_badge_last_glyph;
+    const old_ff_last_glyph = osd.get().ff_badge_last_glyph;
     const old_db_enabled = framebuffer.db_enabled;
     defer {
         subject.TestAccess.presenter_active.*.store(old_active, .release);
@@ -358,15 +358,15 @@ test "settings fallback composites the card over the retained background" {
         osd_state.raw_core_h = old_raw_core_h;
         osd_state.raw_core_format = old_raw_core_format;
         osd_state.raw_core_pitch = old_raw_core_pitch;
-        osd.active_osd = old_active_osd;
-        osd.anim_state = old_anim_state;
-        osd.anim_t = old_anim_t;
-        osd.settings_card_tile_ready = old_settings_tile_ready;
+        osd.get().active_osd = old_active_osd;
+        osd.get().anim_state = old_anim_state;
+        osd.get().anim_t = old_anim_t;
+        osd.get().settings_card_tile_ready = old_settings_tile_ready;
         osd.settings_card_tile = old_settings_tile;
         ff.ff_active = old_ff_active;
-        osd.ff_badge_tile_ready = old_ff_tile_ready;
+        osd.get().ff_badge_tile_ready = old_ff_tile_ready;
         osd.ff_badge_tile = old_ff_tile;
-        osd.ff_badge_last_glyph = old_ff_last_glyph;
+        osd.get().ff_badge_last_glyph = old_ff_last_glyph;
         framebuffer.db_enabled = old_db_enabled;
     }
 
@@ -386,15 +386,15 @@ test "settings fallback composites the card over the retained background" {
     osd_state.raw_core_pitch = @sizeOf(u32);
     const source_pixel: u32 = 0x00112233;
     @memcpy(osd_state.raw_core_buf[0..@sizeOf(u32)], std.mem.asBytes(&source_pixel));
-    osd.active_osd = .settings;
-    osd.anim_state = .held_visible;
-    osd.anim_t = 1.0;
+    osd.get().active_osd = .settings;
+    osd.get().anim_state = .held_visible;
+    osd.get().anim_t = 1.0;
     @memset(&osd.settings_card_tile, z2d.pixel.ARGB{ .b = 0xaa, .g = 0xbb, .r = 0xcc, .a = 0xff });
-    osd.settings_card_tile_ready = true;
+    osd.get().settings_card_tile_ready = true;
     ff.ff_active = true;
     @memset(&osd.ff_badge_tile, z2d.pixel.ARGB{ .b = 0x44, .g = 0x55, .r = 0x66, .a = 0xff });
-    osd.ff_badge_tile_ready = true;
-    osd.ff_badge_last_glyph = ff.ffBadgeGlyph(ff.ff_mode);
+    osd.get().ff_badge_tile_ready = true;
+    osd.get().ff_badge_last_glyph = ff.ffBadgeGlyph(ff.ff_mode);
 
     compositeAndSubmitSettingsFrame();
 
@@ -413,8 +413,8 @@ test "settings fallback composites the card over the retained background" {
     try std.testing.expectEqual(@as(u32, 0xff112233), pixels[core_index]);
     try std.testing.expectEqual(@as(u32, 0xff665d55), pixels[card_index]);
 
-    osd.anim_t = 0;
-    osd.anim_state = .appearing;
+    osd.get().anim_t = 0;
+    osd.get().anim_state = .appearing;
     compositeAndSubmitSettingsFrame();
     try std.testing.expectEqual(@as(u32, 0xff112233), pixels[core_index]);
     try std.testing.expectEqual(@as(u32, 0xff000000), pixels[card_index]);
@@ -904,7 +904,7 @@ test "stage timing is disabled by default without extra callback clocks" {
     const old_skip_frame = (&subject.skip_frame).*;
     const old_ff_suppress_present = (&subject.ff_suppress_present).*;
     const old_ff_active = ff.ff_active;
-    const old_active_osd = osd.active_osd;
+    const old_active_osd = osd.get().active_osd;
     defer {
         (&subject.blit_stage_timing_enabled).* = old_blit_stage_timing_enabled;
         subject.TestAccess.test_now_ns.* = old_test_now_ns;
@@ -916,7 +916,7 @@ test "stage timing is disabled by default without extra callback clocks" {
         (&subject.skip_frame).* = old_skip_frame;
         (&subject.ff_suppress_present).* = old_ff_suppress_present;
         ff.ff_active = old_ff_active;
-        osd.active_osd = old_active_osd;
+        osd.get().active_osd = old_active_osd;
     }
 
     try std.testing.expect(!(&subject.blit_stage_timing_enabled).*);
@@ -931,7 +931,7 @@ test "stage timing is disabled by default without extra callback clocks" {
     (&subject.skip_frame).* = false;
     (&subject.ff_suppress_present).* = false;
     ff.ff_active = false;
-    osd.active_osd = .none;
+    osd.get().active_osd = .none;
 
     const pixel: u16 = 0;
     videoRefreshCallback(&pixel, 1, 1, @sizeOf(@TypeOf(pixel)));
@@ -953,7 +953,7 @@ test "enabled stage timing accumulates every callback stage" {
     const old_skip_frame = (&subject.skip_frame).*;
     const old_ff_suppress_present = (&subject.ff_suppress_present).*;
     const old_ff_active = ff.ff_active;
-    const old_active_osd = osd.active_osd;
+    const old_active_osd = osd.get().active_osd;
     const old_blit_ns_total = (&subject.blit_ns_total).*;
     const old_blit_frames = (&subject.blit_frames).*;
     const old_scale_ns_total = (&subject.scale_ns_total).*;
@@ -973,7 +973,7 @@ test "enabled stage timing accumulates every callback stage" {
         (&subject.skip_frame).* = old_skip_frame;
         (&subject.ff_suppress_present).* = old_ff_suppress_present;
         ff.ff_active = old_ff_active;
-        osd.active_osd = old_active_osd;
+        osd.get().active_osd = old_active_osd;
         (&subject.blit_ns_total).* = old_blit_ns_total;
         (&subject.blit_frames).* = old_blit_frames;
         (&subject.scale_ns_total).* = old_scale_ns_total;
@@ -996,7 +996,7 @@ test "enabled stage timing accumulates every callback stage" {
     (&subject.skip_frame).* = false;
     (&subject.ff_suppress_present).* = false;
     ff.ff_active = false;
-    osd.active_osd = .none;
+    osd.get().active_osd = .none;
     (&subject.blit_ns_total).* = 0;
     (&subject.blit_frames).* = 0;
     (&subject.scale_ns_total).* = 0;
@@ -1061,17 +1061,17 @@ test "unprofiled frame log reports raw capture counters" {
 }
 
 test "settings software fallback consumes pending development screenshots" {
-    const old_active_osd = osd.active_osd;
-    const old_anim_state = osd.anim_state;
-    const old_anim_t = osd.anim_t;
-    const old_settings_tile_ready = osd.settings_card_tile_ready;
+    const old_active_osd = osd.get().active_osd;
+    const old_anim_state = osd.get().anim_state;
+    const old_anim_t = osd.get().anim_t;
+    const old_settings_tile_ready = osd.get().settings_card_tile_ready;
     const old_io = framebuffer.g_io;
     const old_allocator = framebuffer.g_allocator;
     defer {
-        osd.active_osd = old_active_osd;
-        osd.anim_state = old_anim_state;
-        osd.anim_t = old_anim_t;
-        osd.settings_card_tile_ready = old_settings_tile_ready;
+        osd.get().active_osd = old_active_osd;
+        osd.get().anim_state = old_anim_state;
+        osd.get().anim_t = old_anim_t;
+        osd.get().settings_card_tile_ready = old_settings_tile_ready;
         framebuffer.g_io = old_io;
         framebuffer.g_allocator = old_allocator;
     }
@@ -1086,12 +1086,12 @@ test "settings software fallback consumes pending development screenshots" {
 
     framebuffer.g_io = std.testing.io;
     framebuffer.g_allocator = std.testing.allocator;
-    osd.active_osd = .settings;
-    osd.anim_state = .held_visible;
-    osd.anim_t = 1.0;
-    if (!osd.settings_card_tile_ready) {
+    osd.get().active_osd = .settings;
+    osd.get().anim_state = .held_visible;
+    osd.get().anim_t = 1.0;
+    if (!osd.get().settings_card_tile_ready) {
         @memset(&osd.settings_card_tile, z2d.pixel.ARGB{ .b = 0x10, .g = 0x20, .r = 0x30, .a = 0xff });
-        osd.settings_card_tile_ready = true;
+        osd.get().settings_card_tile_ready = true;
     }
 
     dev_screenshot.request();
@@ -1360,9 +1360,9 @@ fn rejectCpuScaling(_: []u32, _: NeonCoreInput) bool {
 test "settings background reuses composed pixels until display settings change" {
     resetState();
     defer resetState();
-    const old_osd = osd.active_osd;
-    defer osd.active_osd = old_osd;
-    osd.active_osd = .none;
+    const old_osd = osd.get().active_osd;
+    defer osd.get().active_osd = old_osd;
+    osd.get().active_osd = .none;
     subject.TestAccess.presenter_active.*.store(false, .release);
     osd_state.raw_snapshot_state = .ready;
     osd_state.raw_core_w = 1;

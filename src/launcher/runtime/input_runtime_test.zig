@@ -141,10 +141,10 @@ test "control callbacks publish changed values to launcher state and OSD" {
     var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
     var runtime = testInputRuntime(&ctx, &launch);
     const ops = runtime.drainOps();
-    const old_osd = osd.active_osd;
+    const old_osd = osd.get().active_osd;
     const old_volume = vol_brt.vol_speaker;
     const old_brightness = vol_brt.br_level;
-    defer osd.active_osd = old_osd;
+    defer osd.get().active_osd = old_osd;
     defer vol_brt.vol_speaker = old_volume;
     defer vol_brt.br_level = old_brightness;
 
@@ -153,15 +153,15 @@ test "control callbacks publish changed values to launcher state and OSD" {
     const before = ctx.frame_deadline;
     ops.on_volume(ops.context, 1);
     try std.testing.expectEqual(@as(u8, 30), ctx.osd_last_read);
-    try std.testing.expectEqual(osd.OsdType.volume, osd.active_osd);
+    try std.testing.expectEqual(osd.OsdType.volume, osd.get().active_osd);
     try std.testing.expect(ctx.frame_deadline >= before);
 
     vol_brt.br_level = 5;
     ctx.brt_osd_last_read = 0;
-    osd.active_osd = .none;
+    osd.get().active_osd = .none;
     ops.on_brightness(ops.context, 1);
     try std.testing.expectEqual(@as(u8, 60), ctx.brt_osd_last_read);
-    try std.testing.expectEqual(osd.OsdType.brightness, osd.active_osd);
+    try std.testing.expectEqual(osd.OsdType.brightness, osd.get().active_osd);
 }
 
 test "control callbacks ignore unchanged adjustments" {
@@ -170,17 +170,17 @@ test "control callbacks ignore unchanged adjustments" {
     var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
     var runtime = testInputRuntime(&ctx, &launch);
     const ops = runtime.drainOps();
-    const old_osd = osd.active_osd;
+    const old_osd = osd.get().active_osd;
     const old_volume = vol_brt.vol_speaker;
-    defer osd.active_osd = old_osd;
+    defer osd.get().active_osd = old_osd;
     defer vol_brt.vol_speaker = old_volume;
 
     vol_brt.vol_speaker = 0;
     ctx.osd_last_read = 77;
-    osd.active_osd = .none;
+    osd.get().active_osd = .none;
     ops.on_volume(ops.context, -1);
     try std.testing.expectEqual(@as(u8, 77), ctx.osd_last_read);
-    try std.testing.expectEqual(osd.OsdType.none, osd.active_osd);
+    try std.testing.expectEqual(osd.OsdType.none, osd.get().active_osd);
 }
 
 test "control callbacks ignore failed adjustments" {
@@ -188,18 +188,18 @@ test "control callbacks ignore failed adjustments" {
     defer ctx.deinit();
     var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
     var runtime = testInputRuntime(&ctx, &launch);
-    const old_osd = osd.active_osd;
-    defer osd.active_osd = old_osd;
+    const old_osd = osd.get().active_osd;
+    defer osd.get().active_osd = old_osd;
 
     ctx.osd_last_read = 41;
     ctx.brt_osd_last_read = 42;
-    osd.active_osd = .none;
+    osd.get().active_osd = .none;
     const before = ctx.frame_deadline;
     publishVolume(&runtime, .failed);
     publishBrightness(&runtime, .failed);
     try std.testing.expectEqual(@as(u8, 41), ctx.osd_last_read);
     try std.testing.expectEqual(@as(u8, 42), ctx.brt_osd_last_read);
-    try std.testing.expectEqual(osd.OsdType.none, osd.active_osd);
+    try std.testing.expectEqual(osd.OsdType.none, osd.get().active_osd);
     try std.testing.expectEqual(before, ctx.frame_deadline);
 }
 

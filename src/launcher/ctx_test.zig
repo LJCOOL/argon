@@ -655,25 +655,25 @@ test "applyIntent: launch re-arms OSD from cached control values" {
     defer ctx.deinit();
 
     osd.resetAnimState();
-    osd.active_osd = .volume;
-    osd.anim_state = .visible;
-    osd.anim_t = 0.8;
-    osd.anim_start_ns = 1000;
-    osd.hide_at_ns = 5000;
-    osd.osd_level_cache = 75;
-    osd.disc_num_cache = 2;
+    osd.get().active_osd = .volume;
+    osd.get().anim_state = .visible;
+    osd.get().anim_t = 0.8;
+    osd.get().anim_start_ns = 1000;
+    osd.get().hide_at_ns = 5000;
+    osd.get().osd_level_cache = 75;
+    osd.get().disc_num_cache = 2;
 
     ctx.osd_last_read = 42;
     ctx.brt_osd_last_read = 42;
     ctx.applyIntent(.{ .launch = .{ .autosave = .{ .system_tag = "GB", .rom_path = "x" } } });
 
-    try testing.expectEqual(osd.OsdType.none, osd.active_osd);
-    try testing.expectEqual(osd.OsdAnimState.idle, osd.anim_state);
-    try testing.expectEqual(@as(f32, 0.0), osd.anim_t);
-    try testing.expectEqual(@as(i64, 0), osd.anim_start_ns);
-    try testing.expectEqual(@as(i64, 0), osd.hide_at_ns);
-    try testing.expectEqual(@as(u8, 0), osd.osd_level_cache);
-    try testing.expectEqual(@as(u8, 0), osd.disc_num_cache);
+    try testing.expectEqual(osd.OsdType.none, osd.get().active_osd);
+    try testing.expectEqual(osd.OsdAnimState.idle, osd.get().anim_state);
+    try testing.expectEqual(@as(f32, 0.0), osd.get().anim_t);
+    try testing.expectEqual(@as(i64, 0), osd.get().anim_start_ns);
+    try testing.expectEqual(@as(i64, 0), osd.get().hide_at_ns);
+    try testing.expectEqual(@as(u8, 0), osd.get().osd_level_cache);
+    try testing.expectEqual(@as(u8, 0), osd.get().disc_num_cache);
 
     try testing.expectEqual(@as(u8, 42), ctx.osd_last_read);
     try testing.expectEqual(@as(u8, 42), ctx.brt_osd_last_read);
