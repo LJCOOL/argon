@@ -305,6 +305,7 @@ test "MI_GFX LCD mask preparation requires initialized hardware" {
 
 test {
     _ = @import("testing/mi_gfx/implementation_test.zig");
+    _ = @import("flip_frame_presenter_test.zig");
 }
 
 test "staging screen offsets stay within their allocation" {

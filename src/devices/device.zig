@@ -13,6 +13,9 @@ pub const config: DeviceConfig = switch (build_ops.device) {
     .flip => @import("flip.zig").config,
 };
 
+/// Describes frames in device-neutral terms for the frame presenter.
+pub const frame_request = @import("frame_request.zig");
+
 const _outputs = switch (build_ops.device) {
     .flip => @import("mi_outputs.zig"),
 };

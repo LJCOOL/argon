@@ -581,6 +581,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "display_effect", .module = host_display_effect_mod },
             .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
             .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "fb", .module = host_fb_mod },
         },
     });
     test_dev_mod.addImport("mi_gfx", host_mi_gfx_mod);
@@ -719,6 +720,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
                 .{ .name = "device", .module = test_dev_mod },
+                .{ .name = "fb", .module = host_fb_mod },
             },
         }),
     });

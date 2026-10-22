@@ -4,6 +4,9 @@ const Config = @import("config.zig");
 /// Resolves files in the selected versioned release.
 pub const release_paths = @import("release_paths");
 
+/// Describes frames in device-neutral terms for the frame presenter.
+pub const frame_request = @import("frame_request.zig");
+
 const outputs = @import("mi_outputs.zig");
 /// Resolves the launcher frame presenter for host tests.
 pub const Presenter = outputs.Presenter;

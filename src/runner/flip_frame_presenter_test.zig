@@ -1,0 +1,517 @@
+//! Tests Flip frame request acceptance, plan building, and software recovery.
+
+const std = @import("std");
+const device = @import("device");
+const display_effect = @import("display_effect");
+const fb = @import("fb");
+const mi_gfx = @import("mi_gfx");
+
+const presenter = mi_gfx.frame_presenter;
+const types = device.frame_request;
+const FrameRequest = types.FrameRequest;
+
+const screen_width = device.config.screen_width;
+const screen_height = device.config.screen_height;
+const full_page_bytes = @as(usize, screen_width) * screen_height * 4;
+
+const clear_source = mi_gfx.PlanSource{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 };
+
+fn stagedSource(width: u32, height: u32, stride_bytes: u32) mi_gfx.PlanSource {
+    return .{ .kind = .staging, .padd = 0, .width = width, .height = height, .stride_bytes = stride_bytes, .used_bytes = stride_bytes * height };
+}
+
+fn fullStagedSource() mi_gfx.PlanSource {
+    return stagedSource(screen_width, screen_height, screen_width * 4);
+}
+
+fn overlaySource() mi_gfx.PlanSource {
+    return .{ .kind = .overlay, .padd = 0, .width = screen_width, .height = screen_height, .stride_bytes = screen_width * 4, .used_bytes = screen_width * screen_height * 4 };
+}
+
+fn tileSource(rect: types.Rect) mi_gfx.PlanSource {
+    return .{ .kind = .osd, .padd = 0, .width = rect.width, .height = rect.height, .stride_bytes = 3008, .used_bytes = rect.height * 3008 };
+}
+
+fn badgeSource(rect: types.Rect) mi_gfx.PlanSource {
+    return .{ .kind = .badge, .padd = 0, .width = rect.width, .height = rect.height, .stride_bytes = 320, .used_bytes = rect.height * 320 };
+}
+
+fn viewport(x_offset: u32, y_offset: u32, width: u32, height: u32) types.Viewport {
+    return .{ .x_offset = x_offset, .y_offset = y_offset, .draw_width = width, .draw_height = height, .safe_width = width, .safe_height = height };
+}
+
+fn coreFrame(source_width: u32, source_height: u32, format: types.PixelFormat) types.CoreFrame {
+    return .{
+        .source_width = source_width,
+        .source_height = source_height,
+        .source_format = format,
+        .staged = .{ .width = screen_width, .height = screen_height, .stride_bytes = screen_width * 4 },
+        .staging = .composed,
+        .viewport = viewport(12, 20, 640, 480),
+        .effect = .none,
+    };
+}
+
+fn coreRequest(core: types.CoreFrame) FrameRequest {
+    return .{ .content = .{ .core = core } };
+}
+
+fn sourcesFor(core: mi_gfx.PlanSource) presenter.Sources {
+    return .{ .clear = clear_source, .core = core };
+}
+
+test "requests need every resource their content and layers use" {
+    const available = presenter.Availability{ .clear_source = true, .overlay_layer = true, .osd_layer = true, .badge_layer = true };
+    var request = coreRequest(coreFrame(320, 240, .xrgb8888));
+    try std.testing.expect(presenter.accepts(&request, available));
+
+    var overlay = request;
+    overlay.overlay = true;
+    try std.testing.expect(presenter.accepts(&overlay, available));
+    var without_overlay = available;
+    without_overlay.overlay_layer = false;
+    try std.testing.expect(!presenter.accepts(&overlay, without_overlay));
+
+    var tile = request;
+    tile.osd = .{ .x = 0, .y = 0, .width = 80, .height = 40 };
+    try std.testing.expect(presenter.accepts(&tile, available));
+    var without_osd = available;
+    without_osd.osd_layer = false;
+    try std.testing.expect(!presenter.accepts(&tile, without_osd));
+
+    var badge = request;
+    badge.badge = .{ .x = 664, .y = 8, .width = 64, .height = 32 };
+    try std.testing.expect(presenter.accepts(&badge, available));
+    var without_badge = available;
+    without_badge.badge_layer = false;
+    try std.testing.expect(!presenter.accepts(&badge, without_badge));
+
+    var without_clear = available;
+    without_clear.clear_source = false;
+    try std.testing.expect(!presenter.accepts(&request, without_clear));
+}
+
+test "effect requests need their mask resources" {
+    const available = presenter.Availability{ .clear_source = true };
+    const coverage = [_]u8{0} ** 4;
+    const columns = [_]u32{0};
+    const rows = [_]u32{0};
+
+    var scanlines = coreRequest(coreFrame(320, 240, .xrgb8888));
+    scanlines.content.core.effect = .{ .crt = .{ .beam_coverage = &coverage } };
+    var no_scanline_mask = available;
+    no_scanline_mask.scanline_mask = false;
+    try std.testing.expect(!presenter.accepts(&scanlines, no_scanline_mask));
+    try std.testing.expect(presenter.accepts(&scanlines, available));
+
+    var lcd = coreRequest(coreFrame(320, 240, .xrgb8888));
+    lcd.content.core.effect = .{ .lcd = .{ .source_columns = &columns, .source_rows = &rows } };
+    var no_lcd_mask = available;
+    no_lcd_mask.lcd_mask = false;
+    try std.testing.expect(!presenter.accepts(&lcd, no_lcd_mask));
+    try std.testing.expect(presenter.accepts(&lcd, available));
+}
+
+test "core source dimensions must fit the shared staging surface" {
+    const available = presenter.Availability{ .clear_source = true };
+    var request = coreRequest(coreFrame(screen_width, screen_height, .xrgb8888));
+    try std.testing.expect(presenter.accepts(&request, available));
+
+    request.content.core.source_height = screen_height + 1;
+    try std.testing.expect(!presenter.accepts(&request, available));
+
+    request.content.core.source_height = screen_height;
+    request.content.core.source_width = screen_width + 1;
+    try std.testing.expect(!presenter.accepts(&request, available));
+}
+
+test "acceptance does not depend on the core pixel format" {
+    const available = presenter.Availability{ .clear_source = true, .overlay_layer = true, .osd_layer = true, .badge_layer = true };
+    for ([_]types.PixelFormat{ .rgb565, .xrgb8888 }) |format| {
+        var core = coreFrame(320, 240, format);
+        core.viewport = viewport(3, 0, 746, 560);
+        const request = coreRequest(core);
+        try std.testing.expect(presenter.accepts(&request, available));
+    }
+}
+
+test "display images and dual screens need a clear source only when partial" {
+    const none = presenter.Availability{};
+    const image = FrameRequest{ .content = .display_image };
+    try std.testing.expect(presenter.accepts(&image, none));
+
+    const placement = types.Rect{ .x = 0, .y = 0, .width = screen_width, .height = screen_height };
+    const screen = types.StagedImage{ .width = 256, .height = 192, .stride_bytes = 1024 };
+    const full = FrameRequest{ .content = .{ .dual_screen = .{ .placement = placement, .screen = screen, .swapped = false, .inset = true, .full_display = true } } };
+    const partial = FrameRequest{ .content = .{ .dual_screen = .{ .placement = placement, .screen = screen, .swapped = false, .inset = true, .full_display = false } } };
+    try std.testing.expect(presenter.accepts(&full, none));
+    try std.testing.expect(!presenter.accepts(&partial, none));
+    try std.testing.expect(presenter.accepts(&partial, .{ .clear_source = true }));
+}
+
+test "xrgb composed primary submits a pre-scaled staging frame 1:1" {
+    var frame: presenter.Frame = .{};
+    const request = coreRequest(coreFrame(320, 240, .xrgb8888));
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, request.content.core, sourcesFor(fullStagedSource())));
+
+    const primary = frame.plan.ops[1].primary;
+    try std.testing.expectEqual(@as(u32, screen_width), primary.source.width);
+    try std.testing.expectEqual(@as(u32, screen_height), primary.source.height);
+    try std.testing.expectEqual(@as(u32, 0), primary.dst_x);
+    try std.testing.expectEqual(@as(u32, 0), primary.dst_y);
+    try std.testing.expectEqual(@as(u32, screen_width), primary.dst_w);
+    try std.testing.expectEqual(@as(u32, screen_height), primary.dst_h);
+    try std.testing.expect(primary.rotation == .none);
+}
+
+test "core plans use the staged ARGB source for RGB565 input" {
+    var frame: presenter.Frame = .{};
+    const request = coreRequest(coreFrame(320, 240, .rgb565));
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, request.content.core, sourcesFor(fullStagedSource())));
+
+    const primary = frame.plan.ops[1].primary;
+    try std.testing.expectEqual(mi_gfx.PlanFormat.argb8888, primary.format);
+    try std.testing.expectEqual(@as(u32, screen_width * 4), primary.source.stride_bytes);
+    try std.testing.expectEqual(@as(u32, 0), primary.dst_x);
+    try std.testing.expectEqual(@as(u32, 0), primary.dst_y);
+    try std.testing.expectEqual(@as(u32, screen_width), primary.dst_w);
+    try std.testing.expectEqual(@as(u32, screen_height), primary.dst_h);
+    try std.testing.expect(primary.rotation == .none);
+}
+
+test "equivalent live and retained requests share one plan shape" {
+    var live: presenter.Frame = .{};
+    var retained: presenter.Frame = .{};
+    var core = coreFrame(2, 2, .rgb565);
+    core.viewport = viewport(0, 0, 2, 2);
+    var live_request = coreRequest(core);
+    var retained_request = coreRequest(core);
+    live_request.page = 0;
+    retained_request.page = 1;
+
+    try std.testing.expect(presenter.buildCorePlan(&live, &live_request, core, sourcesFor(fullStagedSource())));
+    try std.testing.expect(presenter.buildCorePlan(&retained, &retained_request, core, sourcesFor(fullStagedSource())));
+
+    try std.testing.expectEqual(@as(u8, 2), live.plan.op_count);
+    try std.testing.expectEqual(live.plan.op_count, retained.plan.op_count);
+    try std.testing.expectEqual(mi_gfx.PlanFormat.argb8888, live.plan.ops[1].primary.format);
+    try std.testing.expectEqual(live.plan.ops[1].primary.format, retained.plan.ops[1].primary.format);
+    try std.testing.expectEqual(live.plan.ops[0].primary.source.kind, retained.plan.ops[0].primary.source.kind);
+    try std.testing.expectEqual(live.plan.ops[1].primary.source.kind, retained.plan.ops[1].primary.source.kind);
+}
+
+test "plans reject an empty visible viewport" {
+    var frame: presenter.Frame = .{};
+    var core = coreFrame(1, 1, .xrgb8888);
+    core.viewport = viewport(0, 0, 1, 1);
+    const accepted = coreRequest(core);
+    try std.testing.expect(presenter.buildCorePlan(&frame, &accepted, core, sourcesFor(fullStagedSource())));
+
+    core.viewport.safe_width = 0;
+    const rejected = coreRequest(core);
+    try std.testing.expect(!presenter.buildCorePlan(&frame, &rejected, core, sourcesFor(fullStagedSource())));
+}
+
+test "native bilinear plans resize native pixels into the viewport" {
+    var frame: presenter.Frame = .{};
+    var core = coreFrame(320, 240, .xrgb8888);
+    core.staging = .native;
+    core.staged = .{ .width = 320, .height = 240, .stride_bytes = screen_width * 4 };
+    const request = coreRequest(core);
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, sourcesFor(stagedSource(320, 240, screen_width * 4))));
+
+    const primary = frame.plan.ops[1].primary;
+    try std.testing.expectEqual(@as(u32, 320), primary.source.width);
+    try std.testing.expectEqual(@as(u32, 240), primary.source.height);
+    try std.testing.expectEqual(@as(u32, 100), primary.dst_x);
+    try std.testing.expectEqual(@as(u32, 60), primary.dst_y);
+    try std.testing.expectEqual(@as(u32, 640), primary.dst_w);
+    try std.testing.expectEqual(@as(u32, 480), primary.dst_h);
+    try std.testing.expect(primary.rotation == .rotate_180);
+}
+
+test "native plans reject a clipped viewport" {
+    var frame: presenter.Frame = .{};
+    var core = coreFrame(320, 240, .xrgb8888);
+    core.staging = .native;
+    core.viewport.safe_width = 600;
+    const request = coreRequest(core);
+    try std.testing.expect(!presenter.buildCorePlan(&frame, &request, core, sourcesFor(stagedSource(320, 240, screen_width * 4))));
+}
+
+test "frame plan orders clear effects overlay OSD and badge" {
+    const tile = types.Rect{ .x = 100, .y = 200, .width = 80, .height = 40 };
+    const badge = types.Rect{ .x = 664, .y = 8, .width = 64, .height = 32 };
+    const coverage = [_]u8{0x40} ** 480;
+    var core = coreFrame(320, 240, .xrgb8888);
+    core.effect = .{ .crt = .{ .beam_coverage = &coverage } };
+    var request = coreRequest(core);
+    request.overlay = true;
+    request.osd = tile;
+    request.badge = badge;
+    var frame: presenter.Frame = .{};
+
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
+        .clear = clear_source,
+        .core = stagedSource(320, 240, 1280),
+        .effect = .{ .kind = .scanline, .padd = 0, .width = 1, .height = 240, .stride_bytes = 16, .used_bytes = 3840 },
+        .overlay = overlaySource(),
+        .osd = tileSource(tile),
+        .badge = badgeSource(badge),
+    }));
+
+    const plan = &frame.plan;
+    try std.testing.expectEqual(mi_gfx.SourceKind.clear, plan.ops[0].primary.source.kind);
+    try std.testing.expectEqual(mi_gfx.SourceKind.overlay, plan.ops[3].blend.source.kind);
+    try std.testing.expectEqual(@as(u32, screen_width - tile.x - tile.width), plan.ops[4].blend.dst_x);
+    try std.testing.expectEqual(@as(u32, screen_height - tile.y - tile.height), plan.ops[4].blend.dst_y);
+    try std.testing.expectEqual(mi_gfx.SourceKind.badge, plan.ops[5].blend.source.kind);
+    try std.testing.expectEqual(@as(u8, 6), plan.op_count);
+    try std.testing.expect(frame.crt_coverage != null);
+}
+
+test "off-screen OSD keeps a clear-and-core plan" {
+    var core = coreFrame(320, 240, .xrgb8888);
+    core.viewport = viewport(0, 0, screen_width, screen_height);
+    var request = coreRequest(core);
+    request.osd = .{ .x = 0, .y = screen_height, .width = screen_width, .height = 96 };
+    var frame: presenter.Frame = .{};
+
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
+        .clear = clear_source,
+        .core = stagedSource(320, 240, 1280),
+    }));
+    try std.testing.expectEqual(@as(u8, 2), frame.plan.op_count);
+}
+
+test "partially visible OSD clips its tile at the screen bottom" {
+    var core = coreFrame(320, 240, .xrgb8888);
+    core.viewport = viewport(0, 0, screen_width, screen_height);
+    const tile = types.Rect{ .x = 0, .y = 513, .width = screen_width, .height = screen_height - 513 };
+    var request = coreRequest(core);
+    request.osd = tile;
+    var frame: presenter.Frame = .{};
+
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
+        .clear = clear_source,
+        .core = stagedSource(320, 240, 1280),
+        .osd = tileSource(tile),
+    }));
+
+    try std.testing.expectEqual(@as(u8, 3), frame.plan.op_count);
+    try std.testing.expectEqual(mi_gfx.SourceKind.osd, frame.plan.ops[2].blend.source.kind);
+    try std.testing.expectEqual(tile.height, frame.plan.ops[2].blend.source.height);
+    try std.testing.expectEqual(tile.height * 3008, frame.plan.ops[2].blend.source.used_bytes);
+    try std.testing.expectEqual(tile.width, frame.plan.ops[2].blend.dst_w);
+    try std.testing.expectEqual(tile.height, frame.plan.ops[2].blend.dst_h);
+    try std.testing.expectEqual(@as(u32, 0), frame.plan.ops[2].blend.dst_y);
+}
+
+test "dismissed OSD keeps the clear and omits a tile" {
+    var core = coreFrame(320, 240, .xrgb8888);
+    core.viewport = viewport(0, 0, 752, 560);
+    const request = coreRequest(core);
+    var frame: presenter.Frame = .{};
+
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
+        .clear = clear_source,
+        .core = stagedSource(320, 240, 1280),
+    }));
+    try std.testing.expectEqual(mi_gfx.SourceKind.clear, frame.plan.ops[0].primary.source.kind);
+    try std.testing.expectEqual(@as(u8, 2), frame.plan.op_count);
+}
+
+test "settings card tile builds a centered animated card plan" {
+    const tile = types.Rect{ .x = 226, .y = 380, .width = 300, .height = 120 };
+    var core = coreFrame(320, 240, .xrgb8888);
+    core.viewport = viewport(56, 40, 640, 480);
+    var request = coreRequest(core);
+    request.osd = tile;
+    var frame: presenter.Frame = .{};
+
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
+        .clear = clear_source,
+        .core = stagedSource(320, 240, 1280),
+        .osd = tileSource(tile),
+    }));
+
+    try std.testing.expectEqual(@as(u8, 3), frame.plan.op_count);
+    try std.testing.expectEqual(tile.width, frame.plan.ops[2].blend.dst_w);
+    try std.testing.expectEqual(tile.height, frame.plan.ops[2].blend.dst_h);
+    try std.testing.expectEqual(@as(u32, screen_width - tile.x - tile.width), frame.plan.ops[2].blend.dst_x);
+    try std.testing.expectEqual(@as(u32, screen_height - tile.y - tile.height), frame.plan.ops[2].blend.dst_y);
+}
+
+test "display image plans skip the clear and keep the OSD tile" {
+    const tile = types.Rect{ .x = 226, .y = 380, .width = 300, .height = 120 };
+    var request = FrameRequest{ .content = .display_image };
+    request.osd = tile;
+    var frame: presenter.Frame = .{};
+
+    try std.testing.expect(presenter.buildDisplayImagePlan(&frame, &request, .{
+        .core = fullStagedSource(),
+        .osd = tileSource(tile),
+    }));
+
+    try std.testing.expect(!frame.plan.clear_required);
+    try std.testing.expectEqual(@as(u8, 2), frame.plan.op_count);
+    try std.testing.expect(frame.plan.ops[0].primary.rotation == .none);
+    try std.testing.expectEqual(@as(u32, screen_width), frame.plan.ops[0].primary.dst_w);
+    try std.testing.expectEqual(mi_gfx.SourceKind.osd, frame.plan.ops[1].blend.source.kind);
+}
+
+test "dual-screen plans place the main screen and a swapped inset" {
+    const placement = types.Rect{ .x = 8, .y = 4, .width = 600, .height = 400 };
+    const screen = types.StagedImage{ .width = 256, .height = 192, .stride_bytes = 1024 };
+    const top = stagedSource(256, 192, 1024);
+    var frame: presenter.Frame = .{};
+    var request = FrameRequest{ .content = .{ .dual_screen = .{ .placement = placement, .screen = screen, .swapped = true, .inset = true, .full_display = false } } };
+    request.overlay = true;
+
+    try std.testing.expect(presenter.buildDualScreenPlan(&frame, &request, request.content.dual_screen, .{
+        .clear = clear_source,
+        .core = top,
+        .overlay = overlaySource(),
+    }));
+
+    try std.testing.expect(frame.plan.clear_required);
+    try std.testing.expectEqual(@as(u8, 4), frame.plan.op_count);
+    try std.testing.expectEqual(mi_gfx.SourceKind.clear, frame.plan.ops[0].primary.source.kind);
+    try std.testing.expectEqual(@as(u64, 1024 * 192), frame.plan.ops[1].primary.source.padd);
+    try std.testing.expectEqual(@as(u64, 0), frame.plan.ops[2].blend.source.padd);
+    try std.testing.expectEqual(@as(u32, 300), frame.plan.ops[2].blend.dst_w);
+    try std.testing.expectEqual(@as(u32, 200), frame.plan.ops[2].blend.dst_h);
+    try std.testing.expectEqual(mi_gfx.SourceKind.overlay, frame.plan.ops[3].blend.source.kind);
+
+    var full = FrameRequest{ .content = .{ .dual_screen = .{ .placement = .{ .x = 0, .y = 0, .width = screen_width, .height = screen_height }, .screen = screen, .swapped = false, .inset = false, .full_display = true } } };
+    full.overlay = false;
+    try std.testing.expect(presenter.buildDualScreenPlan(&frame, &full, full.content.dual_screen, .{ .core = top }));
+    try std.testing.expect(!frame.plan.clear_required);
+    try std.testing.expectEqual(@as(u8, 1), frame.plan.op_count);
+}
+
+test "panel rectangles use the rotated physical viewport" {
+    const full = presenter.panelRect(3, 0, 746, 560);
+    try std.testing.expectEqual(@as(u32, 3), full.x);
+    try std.testing.expectEqual(@as(u32, 0), full.y);
+
+    const centered = presenter.panelRect(10, 20, 100, 200);
+    try std.testing.expectEqual(@as(u32, 642), centered.x);
+    try std.testing.expectEqual(@as(u32, 340), centered.y);
+}
+
+test "RGB565 LCD mask uses fitted viewport dimensions" {
+    const mask = presenter.lcdMaskRect(10, 20, 640, 480);
+
+    try std.testing.expectEqual(@as(u32, 102), mask.dst_x);
+    try std.testing.expectEqual(@as(u32, 60), mask.dst_y);
+    try std.testing.expectEqual(@as(u32, 640), mask.dst_w);
+    try std.testing.expectEqual(@as(u32, 480), mask.dst_h);
+}
+
+test "display layout rejects padded stride and incompatible height" {
+    const packed_line_length = screen_width * device.config.bytes_per_pixel;
+    try std.testing.expect(presenter.layoutCompatible(packed_line_length, screen_height));
+    try std.testing.expect(!presenter.layoutCompatible(packed_line_length + device.config.bytes_per_pixel, screen_height));
+    try std.testing.expect(!presenter.layoutCompatible(packed_line_length, screen_height - 1));
+}
+
+test "an unbound display is not ready" {
+    try std.testing.expect(!presenter.displayReady());
+}
+
+test "attaching a frame wires submission, context, and release" {
+    var frame: presenter.Frame = .{ .page = 2 };
+    var job = fb.BlitJob{ .ptr = undefined, .len = 0 };
+
+    presenter.attachToJob(&job, &frame);
+
+    try std.testing.expect(job.gfx_submit_plan != null);
+    try std.testing.expect(job.gfx_on_complete_ctx != null);
+    try std.testing.expectEqual(@as(?*anyopaque, @ptrCast(&frame)), job.gfx_context);
+}
+
+fn recoveryPage() ![]u8 {
+    const page = try std.testing.allocator.alloc(u8, full_page_bytes);
+    @memset(page, 0x5a);
+    return page;
+}
+
+test "recovery copies the staged frame into the page" {
+    const page = try recoveryPage();
+    defer std.testing.allocator.free(page);
+    const staged = try std.testing.allocator.alloc(u8, full_page_bytes);
+    defer std.testing.allocator.free(staged);
+    @memset(staged, 0x3c);
+    staged[0] = 0x33;
+    staged[1] = 0x22;
+    staged[2] = 0x11;
+    staged[3] = 0xff;
+
+    try std.testing.expect(presenter.recoverFrom(null, page, staged, screen_width * @sizeOf(u32)));
+
+    try std.testing.expectEqualSlices(u8, staged, page);
+}
+
+test "recovery rejects an undersized staged frame" {
+    const page = try recoveryPage();
+    defer std.testing.allocator.free(page);
+    const undersized = [_]u8{0};
+
+    try std.testing.expect(!presenter.recoverFrom(null, page, &undersized, @sizeOf(u32)));
+}
+
+test "native bilinear recovery rescales staged pixels into the page" {
+    const page = try recoveryPage();
+    defer std.testing.allocator.free(page);
+    const pixels = [_]u32{ 0xff000000, 0xffffffff, 0, 0 };
+    var core = coreFrame(2, 1, .xrgb8888);
+    core.staging = .native;
+    core.viewport = viewport(0, 0, 3, 1);
+    core.staged = .{ .width = 2, .height = 1, .stride_bytes = 16 };
+    const request = coreRequest(core);
+    var frame: presenter.Frame = .{};
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, sourcesFor(stagedSource(2, 1, 16))));
+
+    try std.testing.expect(presenter.recoverFrom(&frame, page, std.mem.sliceAsBytes(&pixels), 16));
+
+    const actual = std.mem.bytesAsSlice(u32, page);
+    for ([_]u32{ 0xffffffff, 0xff808080, 0xff000000 }, actual[actual.len - 3 ..]) |expected, pixel| {
+        try std.testing.expectEqual(expected, pixel);
+    }
+}
+
+test "recovery retains captured CRT beam gaps" {
+    const page = try recoveryPage();
+    defer std.testing.allocator.free(page);
+    const staged = try std.testing.allocator.alloc(u32, screen_width * screen_height);
+    defer std.testing.allocator.free(staged);
+    @memset(staged, 0xffffffff);
+
+    var cache: display_effect.CrtBeamCache(screen_height) = .{};
+    const beam = cache.prepare(1, 4, 4).?;
+    for ([_]types.Staging{ .composed, .native }) |staging| {
+        var core = coreFrame(1, 1, .xrgb8888);
+        core.staging = staging;
+        core.viewport = viewport(0, 0, 3, 4);
+        core.effect = .{ .crt = .{ .beam_coverage = beam } };
+        const native = staging == .native;
+        const source_width: u32 = if (native) 1 else screen_width;
+        const source_height: u32 = if (native) 1 else screen_height;
+        const stride: u32 = if (native) 16 else screen_width * 4;
+        core.staged = .{ .width = source_width, .height = source_height, .stride_bytes = stride };
+        const request = coreRequest(core);
+        var frame: presenter.Frame = .{};
+        try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
+            .clear = clear_source,
+            .core = stagedSource(source_width, source_height, stride),
+            .effect = .{ .kind = .scanline, .padd = 0, .width = 1, .height = 4, .stride_bytes = 16, .used_bytes = 64 },
+        }));
+
+        try std.testing.expect(presenter.recoverFrom(&frame, page, std.mem.sliceAsBytes(staged), stride));
+
+        const output = std.mem.bytesAsSlice(u32, page);
+        try std.testing.expectEqual(@as(u32, 0xffededed), output[output.len - 1]);
+        try std.testing.expectEqual(@as(u32, 0xfffdfdfd), output[output.len - 1 - screen_width]);
+    }
+}

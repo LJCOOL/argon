@@ -131,6 +131,8 @@ pub const FrameLease = struct {
     plan: FramePlan = .{},
     /// Retains physical-row CRT coverage for software recovery after a failed submission.
     crt_coverage: ?[SCREEN_HEIGHT]u8 = null,
+    /// Names the display page the frame presents into.
+    page: u32 = 0,
 };
 
 const LcdMaskKey = struct {
@@ -1199,6 +1201,9 @@ fn isValidBlitFor(
 pub fn pagePhysicalAddress(base: u64, page: u32, yres: u32, line_length: u32) u64 {
     return mi_gfx_backend.pagePhysicalAddress(base, page, yres, line_length);
 }
+
+/// Composes and presents runner frames for the device presenter contract.
+pub const frame_presenter = @import("flip_frame_presenter.zig");
 
 const ModuleTestOwner = @This();
 

@@ -527,6 +527,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "display_effect", .module = display_effect_mod },
             .{ .name = "mi_gfx_backend", .module = mi_gfx_backend_mod },
             .{ .name = "device", .module = device_mod },
+            .{ .name = "fb", .module = fb_mod },
         },
     });
     device_mod.addImport("mi_gfx", mi_gfx_mod);
