@@ -147,26 +147,26 @@ fn footerGeometry(layout: Layout) FooterGeometry {
     };
 }
 
-test "footer geometry preserves Flip and scales Brick inside viewport" {
+test "footer geometry preserves Flip and scales 1024x768 layout inside viewport" {
     const flip = footerGeometry(Layout.init(752, 560, null, 2));
     try std.testing.expectEqual(@as(u32, 504), flip.top);
     try std.testing.expectEqual(@as(f64, 532), flip.center_y);
     try std.testing.expectEqual(@as(f64, 740), flip.right);
     try std.testing.expectEqual(@as(u32, 28), flip.font_size);
     try std.testing.expectEqual(@as(f64, 32), flip.circle_diameter);
-    const brick = footerGeometry(Layout.init(1024, 768, null, 3));
-    try std.testing.expectEqual(@as(u32, 684), brick.top);
-    try std.testing.expectEqual(@as(f64, 726), brick.center_y);
-    try std.testing.expectEqual(@as(f64, 1005), brick.right);
-    try std.testing.expectEqual(@as(u32, 42), brick.font_size);
-    try std.testing.expectEqual(@as(f64, 48), brick.circle_diameter);
+    const large = footerGeometry(Layout.init(1024, 768, null, 3));
+    try std.testing.expectEqual(@as(u32, 684), large.top);
+    try std.testing.expectEqual(@as(f64, 726), large.center_y);
+    try std.testing.expectEqual(@as(f64, 1005), large.right);
+    try std.testing.expectEqual(@as(u32, 42), large.font_size);
+    try std.testing.expectEqual(@as(f64, 48), large.circle_diameter);
 }
 
 fn planHints(hints: []const ButtonHint, button_layout: input_map.ButtonLayout, atl: *const atlas.Atlas, ui_layout: Layout) HintPlan {
     return planHintsReserved(hints, button_layout, atl, ui_layout, 0);
 }
 
-test "Brick save-state footer pixels fit inside its viewport" {
+test "1024x768 layout save-state footer pixels fit inside its viewport" {
     const layout = Layout.init(1024, 768, null, 3);
     const theme: theme_mod.Theme = .{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
     const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, @as(usize, layout.screen_width) * layout.screen_height);

@@ -57,7 +57,7 @@ test "coverflow stays stationary when leaving and returning" {
     try std.testing.expectApproxEqAbs(0.0, state.offsets(4_000 + DURATION_NS, layout).coverflow_y, 0.001);
 }
 
-test "Brick transition uses scaled header footer and viewport travel" {
+test "1024x768 layout transition uses scaled header footer and viewport travel" {
     var state = State{};
     state.begin(.leaving, 0);
     const layout = Layout{ .list_width = 1023.0, .coverflow_height = 768.0, .header_travel = 75.0, .footer_travel = 84.0 };

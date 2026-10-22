@@ -19,7 +19,7 @@ test "button-layout selected row uses accent and readable text" {
     try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
 }
 
-test "Brick button-layout row follows 66 pixel pitch and list transition" {
+test "1024x768 layout button-layout row follows 66 pixel pitch and list transition" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 1024, 768);
     defer surface.deinit(allocator);

@@ -152,22 +152,22 @@ test "destination validation rejects unaligned and overflowing physical pages" {
     try std.testing.expect(validDestination(0x1_0000, 1, 560, 3008, 3_368_960, 3_368_960));
 }
 
-test "presenter geometry supports Brick and rejects invalid physical sizes" {
-    const brick = presentationGeometry(1024, 768, 4).?;
-    try std.testing.expectEqual(@as(u32, 4096), brick.stride_bytes);
-    try std.testing.expectEqual(@as(u32, 3_145_728), brick.pixel_bytes);
-    try std.testing.expectEqual(@as(u32, 3_145_728), brick.allocation_bytes);
+test "presenter geometry supports 1024x768 layout and rejects invalid physical sizes" {
+    const large = presentationGeometry(1024, 768, 4).?;
+    try std.testing.expectEqual(@as(u32, 4096), large.stride_bytes);
+    try std.testing.expectEqual(@as(u32, 3_145_728), large.pixel_bytes);
+    try std.testing.expectEqual(@as(u32, 3_145_728), large.allocation_bytes);
     try std.testing.expect(presentationGeometry(0, 768, 4) == null);
     try std.testing.expect(presentationGeometry(1024, 0, 4) == null);
     try std.testing.expect(presentationGeometry(1024, 768, 0) == null);
     try std.testing.expect(presentationGeometry(std.math.maxInt(u32), 768, 4) == null);
 }
 
-test "Brick destination validates the second physical framebuffer page" {
-    const brick = presentationGeometry(1024, 768, 4).?;
-    try std.testing.expect(validDestinationForGeometry(0x10000, 1, 768, 4096, 6_291_456, 6_291_456, 768, brick));
-    try std.testing.expect(!validDestinationForGeometry(0x10000, 1, 768, 4096, 6_000_000, 6_291_456, 768, brick));
-    try std.testing.expect(!validDestinationForGeometry(0x10000, 1, 768, 3008, 6_291_456, 6_291_456, 768, brick));
+test "1024x768 layout destination validates the second physical framebuffer page" {
+    const large = presentationGeometry(1024, 768, 4).?;
+    try std.testing.expect(validDestinationForGeometry(0x10000, 1, 768, 4096, 6_291_456, 6_291_456, 768, large));
+    try std.testing.expect(!validDestinationForGeometry(0x10000, 1, 768, 4096, 6_000_000, 6_291_456, 768, large));
+    try std.testing.expect(!validDestinationForGeometry(0x10000, 1, 768, 3008, 6_291_456, 6_291_456, 768, large));
 }
 
 test "framebuffer yoffset rebase selects the actual displayed page" {

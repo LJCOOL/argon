@@ -262,7 +262,7 @@ test "updater update frame changes with spinner phase and title" {
     try std.testing.expect(countPixels(update, white) > 20);
 }
 
-test "updater renders full native frames at Flip and Brick scales" {
+test "updater renders full native frames at Flip and 1024x768 layout scales" {
     for ([_]struct { width: u32, height: u32, scale: u8, spinner: Bounds, text: [2]Bounds }{
         .{ .width = 752, .height = 560, .scale = 2, .spinner = .{ .left = 351, .top = 134, .right = 401, .bottom = 184 }, .text = .{
             .{ .left = 238, .top = 253, .right = 512, .bottom = 276 },

@@ -35,7 +35,7 @@ fn testArtSource(
     return source;
 }
 
-test "Brick coverflow title uses scaled native bounds" {
+test "1024x768 layout coverflow title uses scaled native bounds" {
     const bounds = horizontalMetadataGeometry(frame_mod.Layout.init(1024, 768, null, 3));
     try std.testing.expectEqual(@as(f32, 681), bounds.baseline_y);
     try std.testing.expectEqual(@as(f64, 24), bounds.clip_left);
@@ -609,7 +609,7 @@ test "rom list selection bar renders at its interpolated position" {
     try std.testing.expect(std.meta.eql(ui.argbFromU32(ctx.theme.background), logicalPixel(&surface, 700, 145)));
 }
 
-test "Brick ROM list selection uses 66 pixel rows inside the centered viewport" {
+test "1024x768 layout ROM list selection uses 66 pixel rows inside the centered viewport" {
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 1024, 768);
     defer surface.deinit(allocator);

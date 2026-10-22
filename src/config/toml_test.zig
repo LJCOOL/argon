@@ -544,13 +544,13 @@ test "resolution sets select exact dimensions" {
     try std.testing.expectEqualStrings("GBA", flip.name.?);
     try std.testing.expectEqualStrings(".gba", flip.extensions[0]);
     try std.testing.expectEqualStrings("disabled", flip.core_options[0].value);
-    const brick = try subject.parseForResolution(std.testing.allocator, resolution_fixture, .{ .width = 1024, .height = 768 });
-    defer freeParseResult(std.testing.allocator, brick);
-    try std.testing.expectEqual(@as(usize, 1), brick.overlays_fit.len);
-    try std.testing.expectEqualStrings("bezels/1024x768/first.png", brick.overlays_fit[0]);
-    try std.testing.expectEqualStrings("bezels/1024x768/integer.png", brick.overlays_integer[0]);
-    try std.testing.expectEqualStrings("GBA", brick.name.?);
-    try std.testing.expectEqualStrings(".gba", brick.extensions[0]);
+    const large = try subject.parseForResolution(std.testing.allocator, resolution_fixture, .{ .width = 1024, .height = 768 });
+    defer freeParseResult(std.testing.allocator, large);
+    try std.testing.expectEqual(@as(usize, 1), large.overlays_fit.len);
+    try std.testing.expectEqualStrings("bezels/1024x768/first.png", large.overlays_fit[0]);
+    try std.testing.expectEqualStrings("bezels/1024x768/integer.png", large.overlays_integer[0]);
+    try std.testing.expectEqualStrings("GBA", large.name.?);
+    try std.testing.expectEqualStrings(".gba", large.extensions[0]);
 }
 
 test "missing resolution set yields empty overlays" {

@@ -72,7 +72,7 @@ test "MI_GFX scanline blend options use source alpha" {
     try std.testing.expectEqual(@as(u32, 0xFFFFFFFF), options.u32GlobalSrcConstColor);
 }
 
-test "Brick submit options clip physical destination and preserve orientation" {
+test "1024x768 layout submit options clip physical destination and preserve orientation" {
     const primary = primaryArgb8888SubmitOptionsForDisplay(.rotate_180, 1024, 768);
     try std.testing.expectEqual(@as(u32, 1024), primary.clip_rect.u32Width);
     try std.testing.expectEqual(@as(u32, 768), primary.clip_rect.u32Height);

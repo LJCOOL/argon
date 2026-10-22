@@ -8,7 +8,7 @@ const std = @import("std");
 const ui = subject.TestAccess.ui;
 const z2d = subject.TestAccess.z2d;
 
-test "launcher hint circles rasterize at Flip and Brick sizes" {
+test "launcher hint circles rasterize at Flip and 1024x768 layout sizes" {
     for ([_]u8{ 2, 3 }) |ui_scale| {
         var pixels: [128 * 128]z2d.pixel.ARGB = undefined;
         @memset(&pixels, ui.argbFromU32(0xff000000));

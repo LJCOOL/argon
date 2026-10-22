@@ -44,12 +44,12 @@ const input_map = subject.TestAccess.input_map;
 
 const setSettingsFocus = subject.setSettingsFocus;
 
-test "Brick settings tile draws the selected row at native scale" {
+test "1024x768 layout settings tile draws the selected row at native scale" {
     const previous = (&subject.settings_focus).*;
     defer (&subject.settings_focus).* = previous;
     (&subject.settings_focus).* = .scaling;
-    const brick = Layout.init(1024, 768, null, 3);
-    const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    const large = Layout.init(1024, 768, null, 3);
+    const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
     try std.testing.expectEqual(ui.argbFromU32(0xffe94560), tile.pixels[105 * tile.width + 38]);
 }
 
@@ -484,8 +484,8 @@ test "settings layouts render the highlight between rows during navigation" {
     const accent = 0xffe94560;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
     try std.testing.expectEqual(ui.argbFromU32(accent), subject.settings_card_tile[105 * SETTINGS_CARD_TILE_W + 20]);
-    const brick = Layout.init(1024, 768, null, 3);
-    const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
+    const large = Layout.init(1024, 768, null, 3);
+    const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
     try std.testing.expectEqual(ui.argbFromU32(accent), tile.pixels[145 * tile.width + 38]);
 }
 

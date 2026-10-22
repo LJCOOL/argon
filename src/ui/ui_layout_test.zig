@@ -7,13 +7,13 @@ const row_pitch = subject.row_pitch;
 
 const std = @import("std");
 
-test "Flip and Brick defaults scale row and body font" {
+test "Flip and 1024x768 layout defaults scale row and body font" {
     const flip = Layout.init(752, 560, null, 2);
     try std.testing.expectEqual(@as(u32, 44), flip.px(row_pitch));
     try std.testing.expectEqual(@as(u32, 32), flip.px(body_font));
-    const brick = Layout.init(1024, 768, null, 3);
-    try std.testing.expectEqual(@as(u32, 66), brick.px(row_pitch));
-    try std.testing.expectEqual(@as(u32, 48), brick.px(body_font));
+    const large = Layout.init(1024, 768, null, 3);
+    try std.testing.expectEqual(@as(u32, 66), large.px(row_pitch));
+    try std.testing.expectEqual(@as(u32, 48), large.px(body_font));
 }
 
 test "viewport floors design dimensions and centers physical remainder" {
@@ -34,9 +34,9 @@ test "fit rejects a scale when largest dialog cannot fit" {
     const flip = Layout.init(752, 560, null, 2);
     try std.testing.expect(flip.fits(2));
     try std.testing.expect(!flip.fits(3));
-    const brick = Layout.init(1024, 768, null, 3);
-    try std.testing.expect(brick.fits(3));
-    try std.testing.expect(!brick.fits(4));
+    const large = Layout.init(1024, 768, null, 3);
+    try std.testing.expect(large.fits(3));
+    try std.testing.expect(!large.fits(4));
 }
 
 test "one-row content state fits at its exact height and rejects one unit less" {

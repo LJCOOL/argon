@@ -161,18 +161,18 @@ fn initWorker(worker: *ArtWorker) void {
 
 test "art targets and byte budgets follow largest offered UI scale" {
     const flip = art_mod.targetForScale(2);
-    const brick = art_mod.targetForScale(3);
+    const large = art_mod.targetForScale(3);
     try testing.expectEqual(@as(u32, 360), flip.width);
     try testing.expectEqual(@as(u32, 360), flip.height);
-    try testing.expectEqual(@as(u32, 540), brick.width);
-    try testing.expectEqual(@as(u32, 540), brick.height);
+    try testing.expectEqual(@as(u32, 540), large.width);
+    try testing.expectEqual(@as(u32, 540), large.height);
     try testing.expectEqual(@as(usize, 518_400), flip.bytes_per_source);
-    try testing.expectEqual(@as(usize, 1_166_400), brick.bytes_per_source);
+    try testing.expectEqual(@as(usize, 1_166_400), large.bytes_per_source);
     try testing.expectEqual(flip.bytes_per_source * art_mod.CACHE_SIZE, flip.window_budget);
-    try testing.expectEqual(brick.bytes_per_source * art_mod.CACHE_SIZE, brick.window_budget);
+    try testing.expectEqual(large.bytes_per_source * art_mod.CACHE_SIZE, large.window_budget);
 }
 
-test "art worker reuses sliding windows at Flip and Brick decode targets" {
+test "art worker reuses sliding windows at Flip and 1024x768 layout decode targets" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb", "F.gb", "G.gb", "H.gb" };

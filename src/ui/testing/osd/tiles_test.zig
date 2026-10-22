@@ -30,32 +30,32 @@ const renderStripTile = subject.renderStripTile;
 
 const usesLegacyFlipTiles = subject.usesLegacyFlipTiles;
 
-test "layout tiles render each overlay class at native Flip and Brick sizes" {
-    const cases = [_]struct { kind: CardType, flip_w: u32, flip_h: u32, brick_w: u32, brick_h: u32 }{
-        .{ .kind = .volume, .flip_w = 752, .flip_h = 56, .brick_w = 1023, .brick_h = 84 },
-        .{ .kind = .brightness, .flip_w = 752, .flip_h = 56, .brick_w = 1023, .brick_h = 84 },
-        .{ .kind = .disc, .flip_w = 752, .flip_h = 56, .brick_w = 1023, .brick_h = 84 },
-        .{ .kind = .warning, .flip_w = 752, .flip_h = 56, .brick_w = 1023, .brick_h = 84 },
-        .{ .kind = .hints, .flip_w = 400, .flip_h = 272, .brick_w = 600, .brick_h = 408 },
-        .{ .kind = .settings, .flip_w = 560, .flip_h = 312, .brick_w = 840, .brick_h = 468 },
+test "layout tiles render each overlay class at native Flip and 1024x768 layout sizes" {
+    const cases = [_]struct { kind: CardType, flip_w: u32, flip_h: u32, large_w: u32, large_h: u32 }{
+        .{ .kind = .volume, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
+        .{ .kind = .brightness, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
+        .{ .kind = .disc, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
+        .{ .kind = .warning, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
+        .{ .kind = .hints, .flip_w = 400, .flip_h = 272, .large_w = 600, .large_h = 408 },
+        .{ .kind = .settings, .flip_w = 560, .flip_h = 312, .large_w = 840, .large_h = 468 },
     };
     for (cases) |case| {
         for ([_]Layout{ Layout.init(752, 560, null, 2), Layout.init(1024, 768, null, 3) }) |layout| {
             const tile = renderLayoutTile(std.testing.io, std.testing.allocator, layout, case.kind, 5, 0xff101010, 0xfff0f0f0, 0xffe94560);
-            try std.testing.expectEqual(if (layout.scale == 2) case.flip_w else case.brick_w, tile.width);
-            try std.testing.expectEqual(if (layout.scale == 2) case.flip_h else case.brick_h, tile.height);
+            try std.testing.expectEqual(if (layout.scale == 2) case.flip_w else case.large_w, tile.width);
+            try std.testing.expectEqual(if (layout.scale == 2) case.flip_h else case.large_h, tile.height);
             try std.testing.expect(tile.pixels.len >= @as(usize, tile.width) * tile.height);
             try std.testing.expect(std.mem.indexOfScalar(u8, std.mem.sliceAsBytes(tile.pixels[0 .. @as(usize, tile.width) * tile.height]), 0xff) != null);
         }
     }
 }
 
-test "Brick at two times uses viewport-width strip and returning to Flip redraws legacy tile" {
-    const brick = Layout.init(1024, 768, 2, 3);
+test "1024x768 layout at two times uses viewport-width strip and returning to Flip redraws legacy tile" {
+    const large = Layout.init(1024, 768, 2, 3);
     const flip = Layout.init(752, 560, null, 2);
-    try std.testing.expect(!usesLegacyFlipTiles(brick));
-    const brick_tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .volume, 80, 0xff101010, 0xfff0f0f0, 0xffe94560);
-    try std.testing.expectEqual(@as(u32, 1024), brick_tile.width);
+    try std.testing.expect(!usesLegacyFlipTiles(large));
+    const large_tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .volume, 80, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    try std.testing.expectEqual(@as(u32, 1024), large_tile.width);
     (&subject.strip_tile_ready).* = false;
     const flip_tile = renderLayoutTile(std.testing.io, std.testing.allocator, flip, .volume, 80, 0xff101010, 0xfff0f0f0, 0xffe94560);
     try std.testing.expectEqual(@as(u32, 752), flip_tile.width);
@@ -78,33 +78,33 @@ test "switching selected UI scale invalidates legacy OSD caches" {
 
 test "missing and invalid OSD preferences use device default scale" {
     for ([_]?u8{ null, 0, 4 }) |requested| {
-        const brick = Layout.init(1024, 768, requested, 3);
-        const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .volume, 50, 0xff101010, 0xfff0f0f0, 0xffe94560);
-        try std.testing.expectEqual(@as(u8, 3), brick.scale);
+        const large = Layout.init(1024, 768, requested, 3);
+        const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .volume, 50, 0xff101010, 0xfff0f0f0, 0xffe94560);
+        try std.testing.expectEqual(@as(u8, 3), large.scale);
         try std.testing.expectEqual(@as(u32, 1023), tile.width);
         try std.testing.expectEqual(@as(u32, 84), tile.height);
     }
 }
 
-test "layout overlay positions preserve Flip and fit centered Brick viewport" {
+test "layout overlay positions preserve Flip and fit centered 1024x768 layout viewport" {
     const flip = Layout.init(752, 560, null, 2);
-    const brick = Layout.init(1025, 769, null, 3);
+    const large = Layout.init(1025, 769, null, 3);
     const flip_strip = layoutTilePosition(flip, .volume, 1, true);
     try std.testing.expectEqual(@as(u32, 0), flip_strip.x);
     try std.testing.expectEqual(@as(u32, 504), flip_strip.y);
     for ([_]CardType{ .volume, .brightness, .disc, .warning, .hints, .settings }) |kind| {
-        const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, kind, 5, 0xff101010, 0xfff0f0f0, 0xffe94560);
-        const pos = layoutTilePosition(brick, kind, 1, true);
-        try std.testing.expect(pos.x >= brick.origin_x);
-        try std.testing.expect(pos.y >= brick.origin_y);
-        try std.testing.expect(pos.x + tile.width <= brick.origin_x + brick.px(brick.viewport_width));
-        try std.testing.expect(pos.y + tile.height <= brick.origin_y + brick.px(brick.viewport_height));
+        const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, kind, 5, 0xff101010, 0xfff0f0f0, 0xffe94560);
+        const pos = layoutTilePosition(large, kind, 1, true);
+        try std.testing.expect(pos.x >= large.origin_x);
+        try std.testing.expect(pos.y >= large.origin_y);
+        try std.testing.expect(pos.x + tile.width <= large.origin_x + large.px(large.viewport_width));
+        try std.testing.expect(pos.y + tile.height <= large.origin_y + large.px(large.viewport_height));
     }
 }
 
-test "Brick hotkey tile fills scaled badges with the foreground colour" {
-    const brick = Layout.init(1024, 768, null, 3);
-    const tile = renderLayoutTile(std.testing.io, std.testing.allocator, brick, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+test "1024x768 layout hotkey tile fills scaled badges with the foreground colour" {
+    const large = Layout.init(1024, 768, null, 3);
+    const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
     const pixel = tile.pixels[123 * tile.width + 39];
     try std.testing.expectEqual(ui.argbFromU32(0xfff0f0f0), pixel);
 }

@@ -8,10 +8,10 @@ test "full-screen ARGB8888 geometry uses the launcher stride" {
     try std.testing.expectEqual(@as(?u32, 1_687_552), mi_gfx.allocationBytes(1_684_480));
 }
 
-test "Brick physical surface validates against device independent limits" {
-    const brick = mi_gfx.Surface{ .padd = 0x1000, .width = 1024, .height = 768, .stride_bytes = 4096, .format = .argb8888 };
-    try std.testing.expect(mi_gfx.isValidSurfaceForDisplay(brick, 3_145_728, 1024, 768));
-    try std.testing.expect(!mi_gfx.isValidSurfaceForDisplay(brick, 3_145_728, 752, 560));
+test "1024x768 layout physical surface validates against device independent limits" {
+    const large = mi_gfx.Surface{ .padd = 0x1000, .width = 1024, .height = 768, .stride_bytes = 4096, .format = .argb8888 };
+    try std.testing.expect(mi_gfx.isValidSurfaceForDisplay(large, 3_145_728, 1024, 768));
+    try std.testing.expect(!mi_gfx.isValidSurfaceForDisplay(large, 3_145_728, 752, 560));
 }
 
 test "cache flush range is aligned and bounded by the allocation" {

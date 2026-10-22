@@ -13,7 +13,7 @@ test "launcher list pitch uses the shared 44 pixel contract" {
     try std.testing.expectEqual(@as(u32, 44), LIST_PITCH);
 }
 
-test "launcher metrics preserve Flip geometry and expand Brick rows" {
+test "launcher metrics preserve Flip geometry and expand 1024x768 layout rows" {
     const flip = LauncherMetrics.init(Layout.init(752, 560, null, 2));
     try std.testing.expectEqual(@as(u32, 44), flip.row_pitch);
     try std.testing.expectEqual(@as(u32, 32), flip.body_font);
@@ -21,15 +21,15 @@ test "launcher metrics preserve Flip geometry and expand Brick rows" {
     try std.testing.expectEqual(@as(usize, 9), flip.list_capacity);
     try std.testing.expectEqual(@as(f64, 8), flip.bar_margin_x);
     try std.testing.expectEqual(@as(f64, 752), flip.clip_right);
-    const brick = LauncherMetrics.init(Layout.init(1024, 768, null, 3));
-    try std.testing.expectEqual(@as(u32, 66), brick.row_pitch);
-    try std.testing.expectEqual(@as(u32, 48), brick.body_font);
-    try std.testing.expectEqual(@as(u32, 82), brick.list_top);
-    try std.testing.expectEqual(@as(usize, 8), brick.list_capacity);
-    try std.testing.expectEqual(@as(f64, 1023), brick.clip_right);
+    const large = LauncherMetrics.init(Layout.init(1024, 768, null, 3));
+    try std.testing.expectEqual(@as(u32, 66), large.row_pitch);
+    try std.testing.expectEqual(@as(u32, 48), large.body_font);
+    try std.testing.expectEqual(@as(u32, 82), large.list_top);
+    try std.testing.expectEqual(@as(usize, 8), large.list_capacity);
+    try std.testing.expectEqual(@as(f64, 1023), large.clip_right);
 }
 
-test "Brick selected bar follows scaled row midpoint and scroll" {
+test "1024x768 layout selected bar follows scaled row midpoint and scroll" {
     const metrics = LauncherMetrics.init(Layout.init(1024, 768, null, 3));
     try std.testing.expectApproxEqAbs(@as(f64, 166.0), metrics.selectionBarYAt(1.0, 0), 0.001);
     try std.testing.expectApproxEqAbs(@as(f64, 166.0), metrics.selectionBarYAt(2.0, 1), 0.001);

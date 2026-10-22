@@ -49,14 +49,14 @@ fn expectHeaderTint(layered: bool) !void {
     }
 }
 
-test "chrome bands and battery anchor preserve Flip and fit Brick" {
+test "chrome bands and battery anchor preserve Flip and fit 1024x768 layout" {
     const flip = Layout.init(752, 560, null, 2);
-    const brick = Layout.init(1024, 768, null, 3);
+    const large = Layout.init(1024, 768, null, 3);
     try std.testing.expectEqual(@as(u32, 50), headerBandHeight(flip));
     try std.testing.expectEqual(@as(u32, 504), flip.origin_y + flip.px(flip.viewport_height - Layout.footer_height));
-    try std.testing.expectEqual(@as(u32, 75), headerBandHeight(brick));
-    try std.testing.expectEqual(@as(u32, 684), brick.origin_y + brick.px(brick.viewport_height - Layout.footer_height));
-    try std.testing.expectEqual(@as(u32, 1023), brick.origin_x + brick.px(brick.viewport_width));
+    try std.testing.expectEqual(@as(u32, 75), headerBandHeight(large));
+    try std.testing.expectEqual(@as(u32, 684), large.origin_y + large.px(large.viewport_height - Layout.footer_height));
+    try std.testing.expectEqual(@as(u32, 1023), large.origin_x + large.px(large.viewport_width));
 }
 
 test "chrome tint stays within a centered nondivisible viewport" {

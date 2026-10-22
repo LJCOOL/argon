@@ -72,22 +72,22 @@ const TestLayout = struct {
     }
 };
 
-test "Brick coverflow cards fit centered native viewport and preserve Flip bounds" {
+test "1024x768 layout coverflow cards fit centered native viewport and preserve Flip bounds" {
     const flip = horizontalPlacementForLayout(TestLayout.init(752, 560, 2), 0, 0);
     try std.testing.expectEqual(@as(f32, 196), flip.bounds.min_x);
     try std.testing.expectEqual(@as(f32, 82), flip.bounds.min_y);
     try std.testing.expectEqual(@as(f32, 556), flip.bounds.max_x);
     try std.testing.expectEqual(@as(f32, 360), flip.width);
     try std.testing.expectEqual(@as(f32, 360), flip.height);
-    const brick = TestLayout.init(1024, 768, 3);
+    const large = TestLayout.init(1024, 768, 3);
     for ([_]f32{ -1, 0, 1 }) |relative| {
-        const card = horizontalPlacementForLayout(brick, relative, 0);
-        try std.testing.expect(card.bounds.min_x >= @as(f32, @floatFromInt(brick.origin_x)));
-        try std.testing.expect(card.bounds.max_x <= @as(f32, @floatFromInt(brick.origin_x + brick.px(brick.viewport_width))));
-        try std.testing.expect(card.bounds.min_y >= @as(f32, @floatFromInt(brick.origin_y)));
-        try std.testing.expect(card.bounds.max_y <= @as(f32, @floatFromInt(brick.origin_y + brick.px(brick.viewport_height))));
+        const card = horizontalPlacementForLayout(large, relative, 0);
+        try std.testing.expect(card.bounds.min_x >= @as(f32, @floatFromInt(large.origin_x)));
+        try std.testing.expect(card.bounds.max_x <= @as(f32, @floatFromInt(large.origin_x + large.px(large.viewport_width))));
+        try std.testing.expect(card.bounds.min_y >= @as(f32, @floatFromInt(large.origin_y)));
+        try std.testing.expect(card.bounds.max_y <= @as(f32, @floatFromInt(large.origin_y + large.px(large.viewport_height))));
     }
-    const selected = horizontalPlacementForLayout(brick, 0, 0);
+    const selected = horizontalPlacementForLayout(large, 0, 0);
     try std.testing.expectEqual(@as(f32, 540), selected.width);
     try std.testing.expectEqual(@as(f32, 540), selected.height);
 }
@@ -134,7 +134,7 @@ test "stacked cards keep the hardware plan inside centered viewport remainder" {
     plan.release();
 }
 
-test "Brick software card pixels match hardware plan rectangle" {
+test "1024x768 layout software card pixels match hardware plan rectangle" {
     const allocator = std.testing.allocator;
     const layout = TestLayout.init(1024, 768, 3);
     const placement = horizontalPlacementForLayoutWithTransition(layout, 0, 0, 0);
