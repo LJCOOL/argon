@@ -25,13 +25,10 @@ pub const TilePosition = geometry_ops.TilePosition;
 
 const TileLayoutKey = struct { scale: u8, width: u32, height: u32 };
 
-/// Holds every logical OSD value; pixel buffers stay module-level because of their size.
+/// Holds public logical OSD values; pixel buffers and the overlay label buffer stay module-level.
 pub const OsdState = struct {
-    last_tile_layout: ?TileLayoutKey = null,
-    background_alpha: u8 = CARD_ALPHA,
+    /// Controller layout used for settings card hints.
     settings_button_layout: input_map.ButtonLayout = .nintendo,
-    settings_selection: SettingsSelection = .{},
-    settings_frame_ns: i64 = 0,
     /// Stores the current DS layout selection.
     settings_ds_layout: DsLayout = .pip,
     /// Standard card tile readiness flag for compositor use.
@@ -40,8 +37,11 @@ pub const OsdState = struct {
     ff_badge_tile_ready: bool = false,
     /// Last successfully rendered badge glyph.
     ff_badge_last_glyph: []const u8 = "",
+    /// Hints card tile readiness flag.
     hints_card_tile_ready: bool = false,
+    /// Settings card tile readiness flag.
     settings_card_tile_ready: bool = false,
+    /// Volume and brightness strip tile readiness flag.
     strip_tile_ready: bool = false,
     /// Selected settings row.
     settings_focus: SettingsFocus = .scaling,
@@ -59,18 +59,31 @@ pub const OsdState = struct {
     settings_scaling_filter: ScalingFilter = .nearest,
     /// Enables UI motion across the launcher and runner.
     animations_enabled: bool = true,
+    /// Active OSD content type.
     active_osd: OsdType = .none,
+    /// Current OSD animation phase.
     anim_state: OsdAnimState = .idle,
     /// Animation progress, from zero through one.
     anim_t: f32 = 0.0,
+    /// Animation start timestamp (monotonic nanoseconds).
     anim_start_ns: i64 = 0,
+    /// OSD hide deadline (monotonic nanoseconds).
     hide_at_ns: i64 = 0,
     /// Active OSD level or warning segment count.
     osd_level_cache: u8 = 0,
+    /// Active disc number.
     disc_num_cache: u8 = 0,
 };
 
+const Internal = struct {
+    last_tile_layout: ?TileLayoutKey = null,
+    background_alpha: u8 = CARD_ALPHA,
+    settings_selection: SettingsSelection = .{},
+    settings_frame_ns: i64 = 0,
+};
+
 var osd_state: OsdState = .{};
+var internal: Internal = .{};
 
 /// Returns the single owner of logical OSD state; callers read and write through it.
 pub fn get() *OsdState {
@@ -80,15 +93,16 @@ pub fn get() *OsdState {
 /// Restores logical OSD state to defaults; pixel buffers keep stale contents until redrawn.
 pub fn resetState() void {
     osd_state = .{};
+    internal = .{};
 }
 
 /// Applies layout changes and invalidates cached OSD tiles.
 pub fn ensureLayout(layout: Layout) void {
     const next = TileLayoutKey{ .scale = layout.scale, .width = layout.viewport_width, .height = layout.viewport_height };
-    if (osd_state.last_tile_layout) |previous| {
+    if (internal.last_tile_layout) |previous| {
         if (previous.scale != next.scale or previous.width != next.width or previous.height != next.height) invalidateThemeTiles();
     }
-    osd_state.last_tile_layout = next;
+    internal.last_tile_layout = next;
 }
 
 /// Reports whether the layout uses original Flip tile geometry.
@@ -125,7 +139,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
     defer ctx.deinit();
     const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(storage));
     if (kind == .hints or kind == .settings) {
-        widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 6 * scale, bg, osd_state.background_alpha) catch {};
+        widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 6 * scale, bg, internal.background_alpha) catch {};
         const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
         atlas.drawTextUpright(header, pixels, width, if (kind == .hints) "HOTKEYS" else "DISPLAY", @floatCast(12 * scale), @floatCast(6 * scale), fg);
         const body = atlas.getAtlas(.regular, @floatCast(14 * scale));
@@ -174,7 +188,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
             widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 222 * scale, 142 * scale, "A", "Apply", .circle, .filled, 10, 0, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale) catch {};
         }
     } else {
-        widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 0, bg, osd_state.background_alpha) catch {};
+        widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 0, bg, internal.background_alpha) catch {};
         const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
         var label: []const u8 = switch (kind) {
             .volume => "VOLUME",
@@ -217,8 +231,8 @@ pub fn setRunnerBackgroundTint(bg: u32) void {
     const color = ui.argbFromU32(bg);
     const sum = @as(u32, color.r) + color.g + color.b;
     const next: u8 = if (sum >= 128 * 3) 230 else CARD_ALPHA;
-    if (osd_state.background_alpha == next) return;
-    osd_state.background_alpha = next;
+    if (internal.background_alpha == next) return;
+    internal.background_alpha = next;
     invalidateThemeTiles();
 }
 /// Card bottom margin (pixels).
@@ -367,7 +381,7 @@ fn playStationGlyph(action: input_map.Action) widgets.PlayStationGlyph {
 pub fn beginSettingsCard() void {
     osd_state.settings_hidden = false;
     osd_state.settings_focus = .scaling;
-    osd_state.settings_selection = .{};
+    internal.settings_selection = .{};
     osd_state.settings_card_tile_ready = false;
 }
 
@@ -405,20 +419,20 @@ const SettingsSelection = struct {
 
 
 fn settingsSelectionPosition() f64 {
-    return if (osd_state.settings_selection.moving) osd_state.settings_selection.position else @floatFromInt(@intFromEnum(osd_state.settings_focus));
+    return if (internal.settings_selection.moving) internal.settings_selection.position else @floatFromInt(@intFromEnum(osd_state.settings_focus));
 }
 
 fn advanceSettingsSelection(now_ns: i64) void {
     if (!osd_state.animations_enabled) {
-        osd_state.settings_selection.moving = false;
+        internal.settings_selection.moving = false;
         return;
     }
-    if (!osd_state.settings_selection.moving) return;
-    const progress = std.math.clamp(@as(f64, @floatFromInt(now_ns - osd_state.settings_selection.start_ns)) / 120_000_000.0, 0, 1);
+    if (!internal.settings_selection.moving) return;
+    const progress = std.math.clamp(@as(f64, @floatFromInt(now_ns - internal.settings_selection.start_ns)) / 120_000_000.0, 0, 1);
     const target: f64 = @floatFromInt(@intFromEnum(osd_state.settings_focus));
     const eased = 1.0 - std.math.pow(f64, 1.0 - progress, 3.0);
-    osd_state.settings_selection.position = osd_state.settings_selection.start_position + (target - osd_state.settings_selection.start_position) * eased;
-    osd_state.settings_selection.moving = progress < 1;
+    internal.settings_selection.position = internal.settings_selection.start_position + (target - internal.settings_selection.start_position) * eased;
+    internal.settings_selection.moving = progress < 1;
     osd_state.settings_card_tile_ready = false;
 }
 
@@ -426,7 +440,7 @@ fn setSettingsFocusAt(focus: SettingsFocus, now_ns: i64) bool {
     if (osd_state.settings_focus == focus) return false;
     advanceSettingsSelection(now_ns);
     const position = settingsSelectionPosition();
-    osd_state.settings_selection = .{ .position = position, .start_position = position, .start_ns = now_ns, .moving = osd_state.animations_enabled };
+    internal.settings_selection = .{ .position = position, .start_position = position, .start_ns = now_ns, .moving = osd_state.animations_enabled };
     osd_state.settings_focus = focus;
     osd_state.settings_card_tile_ready = false;
     return true;
@@ -434,7 +448,7 @@ fn setSettingsFocusAt(focus: SettingsFocus, now_ns: i64) bool {
 
 /// Animates focus changes from the current highlight position and invalidates the settings tile.
 pub fn setSettingsFocus(focus: SettingsFocus) bool {
-    return setSettingsFocusAt(focus, osd_state.settings_frame_ns);
+    return setSettingsFocusAt(focus, internal.settings_frame_ns);
 }
 
 /// Stores an overlay stem, truncating long labels with an ellipsis.
@@ -560,7 +574,7 @@ pub fn triggerOsd(osd_type: OsdType, level: u8, disc_num: u8, duration_ns: i64, 
 
 /// Advances animation through visible states; warning segment changes invalidate strip readiness.
 pub fn updateAnimState(now_ns: i64) void {
-    osd_state.settings_frame_ns = now_ns;
+    internal.settings_frame_ns = now_ns;
     advanceSettingsSelection(now_ns);
     if (!osd_state.animations_enabled) {
         if (osd_state.anim_state == .appearing) {
@@ -754,10 +768,10 @@ pub fn renderStripTile(
         drew_ok = false;
     };
     ctx.setSourceToPixel(.{ .argb = .{
-        .b = @intCast(@as(u32, bg_argb.b) * osd_state.background_alpha / 255),
-        .g = @intCast(@as(u32, bg_argb.g) * osd_state.background_alpha / 255),
-        .r = @intCast(@as(u32, bg_argb.r) * osd_state.background_alpha / 255),
-        .a = osd_state.background_alpha,
+        .b = @intCast(@as(u32, bg_argb.b) * internal.background_alpha / 255),
+        .g = @intCast(@as(u32, bg_argb.g) * internal.background_alpha / 255),
+        .r = @intCast(@as(u32, bg_argb.r) * internal.background_alpha / 255),
+        .a = internal.background_alpha,
     } });
     ctx.fill() catch {
         drew_ok = false;
@@ -816,8 +830,8 @@ pub fn startDismissal(now_ns: i64) void {
 
 /// Resets active OSD, animation, caches, glyph state, and tile readiness.
 pub fn resetAnimState() void {
-    osd_state.settings_selection = .{};
-    osd_state.settings_frame_ns = 0;
+    internal.settings_selection = .{};
+    internal.settings_frame_ns = 0;
     osd_state.active_osd = .none;
     osd_state.anim_state = .idle;
     osd_state.anim_t = 0.0;
@@ -859,7 +873,7 @@ pub fn renderCardTile(
         defer hints_ctx.deinit();
 
         const hints_card_h: f64 = @floatFromInt(HINTS_CARD_TILE_H);
-        widgets.drawCard(&hints_ctx, 0.0, 0.0, @floatFromInt(HINTS_CARD_TILE_W), hints_card_h, CARD_R, bg, osd_state.background_alpha) catch {
+        widgets.drawCard(&hints_ctx, 0.0, 0.0, @floatFromInt(HINTS_CARD_TILE_W), hints_card_h, CARD_R, bg, internal.background_alpha) catch {
             drew_ok = false;
         };
 
@@ -904,7 +918,7 @@ pub fn renderCardTile(
 
         const settings_card_h: f64 = @floatFromInt(SETTINGS_CARD_TILE_H);
         const settings_card_w: f64 = @floatFromInt(SETTINGS_CARD_TILE_W);
-        widgets.drawCard(&settings_ctx, 0.0, 0.0, settings_card_w, settings_card_h, CARD_R, bg, osd_state.background_alpha) catch {};
+        widgets.drawCard(&settings_ctx, 0.0, 0.0, settings_card_w, settings_card_h, CARD_R, bg, internal.background_alpha) catch {};
 
         const atl = atlas.getAtlas(.regular, 28.0);
         const row_atl = atlas.getAtlas(.regular, 28.0);

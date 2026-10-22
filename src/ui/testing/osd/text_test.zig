@@ -7,8 +7,7 @@ const subject = fixtures.subject;
 const setSettingsOverlayLabel = subject.setSettingsOverlayLabel;
 
 test "settings overlay labels retain a truncated stem" {
-    const old_label = subject.get().settings_overlay_label;
-    defer subject.get().settings_overlay_label = old_label;
+    defer subject.resetState();
 
     setSettingsOverlayLabel("overlay-name-that-is-much-longer-than-the-settings-label-buffer-and-needs-truncation");
 

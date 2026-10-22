@@ -410,7 +410,7 @@ test "Save States menu close action completes its runner animation" {
 test "Save States Off snaps selection and completes close without delay" {
     const osd = @import("osd");
     osd.get().animations_enabled = false;
-    defer osd.get().animations_enabled = true;
+    defer osd.resetState();
     var menu = try testMenu();
     defer menu.deinit(std.testing.allocator);
     menu.selected = 2;

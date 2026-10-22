@@ -274,14 +274,13 @@ test "normal fallback renders CRT core pixels without UI layers" {
     const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
     const old_overlay_spans = framebuffer.overlay_spans;
     const old_overlay_pixels = framebuffer.overlay_pixels;
-    const old_active_osd = osd.get().active_osd;
     const old_effect = video_state.effect.active;
     const old_ff_active = ff.ff_active;
+    defer osd.resetState();
     defer {
         subject.TestAccess.presenter_active.*.store(old_active, .release);
         framebuffer.overlay_spans = old_overlay_spans;
         framebuffer.overlay_pixels = old_overlay_pixels;
-        osd.get().active_osd = old_active_osd;
         video_state.effect.active = old_effect;
         ff.ff_active = old_ff_active;
     }
@@ -340,16 +339,11 @@ test "settings fallback composites the card over the retained background" {
     const old_raw_core_h = osd_state.raw_core_h;
     const old_raw_core_format = osd_state.raw_core_format;
     const old_raw_core_pitch = osd_state.raw_core_pitch;
-    const old_active_osd = osd.get().active_osd;
-    const old_anim_state = osd.get().anim_state;
-    const old_anim_t = osd.get().anim_t;
-    const old_settings_tile_ready = osd.get().settings_card_tile_ready;
     const old_settings_tile = osd.settings_card_tile;
     const old_ff_active = ff.ff_active;
-    const old_ff_tile_ready = osd.get().ff_badge_tile_ready;
     const old_ff_tile = osd.ff_badge_tile;
-    const old_ff_last_glyph = osd.get().ff_badge_last_glyph;
     const old_db_enabled = framebuffer.db_enabled;
+    defer osd.resetState();
     defer {
         subject.TestAccess.presenter_active.*.store(old_active, .release);
         scale_state.* = old_scale;
@@ -358,15 +352,9 @@ test "settings fallback composites the card over the retained background" {
         osd_state.raw_core_h = old_raw_core_h;
         osd_state.raw_core_format = old_raw_core_format;
         osd_state.raw_core_pitch = old_raw_core_pitch;
-        osd.get().active_osd = old_active_osd;
-        osd.get().anim_state = old_anim_state;
-        osd.get().anim_t = old_anim_t;
-        osd.get().settings_card_tile_ready = old_settings_tile_ready;
         osd.settings_card_tile = old_settings_tile;
         ff.ff_active = old_ff_active;
-        osd.get().ff_badge_tile_ready = old_ff_tile_ready;
         osd.ff_badge_tile = old_ff_tile;
-        osd.get().ff_badge_last_glyph = old_ff_last_glyph;
         framebuffer.db_enabled = old_db_enabled;
     }
 
@@ -904,7 +892,7 @@ test "stage timing is disabled by default without extra callback clocks" {
     const old_skip_frame = (&subject.skip_frame).*;
     const old_ff_suppress_present = (&subject.ff_suppress_present).*;
     const old_ff_active = ff.ff_active;
-    const old_active_osd = osd.get().active_osd;
+    defer osd.resetState();
     defer {
         (&subject.blit_stage_timing_enabled).* = old_blit_stage_timing_enabled;
         subject.TestAccess.test_now_ns.* = old_test_now_ns;
@@ -916,7 +904,6 @@ test "stage timing is disabled by default without extra callback clocks" {
         (&subject.skip_frame).* = old_skip_frame;
         (&subject.ff_suppress_present).* = old_ff_suppress_present;
         ff.ff_active = old_ff_active;
-        osd.get().active_osd = old_active_osd;
     }
 
     try std.testing.expect(!(&subject.blit_stage_timing_enabled).*);
@@ -953,13 +940,13 @@ test "enabled stage timing accumulates every callback stage" {
     const old_skip_frame = (&subject.skip_frame).*;
     const old_ff_suppress_present = (&subject.ff_suppress_present).*;
     const old_ff_active = ff.ff_active;
-    const old_active_osd = osd.get().active_osd;
     const old_blit_ns_total = (&subject.blit_ns_total).*;
     const old_blit_frames = (&subject.blit_frames).*;
     const old_scale_ns_total = (&subject.scale_ns_total).*;
     const old_scale_frames = (&subject.scale_frames).*;
     const old_raw_capture_ns_total = (&subject.raw_capture_ns_total).*;
     const old_submission_ns_total = (&subject.submission_ns_total).*;
+    defer osd.resetState();
     defer {
         (&subject.blit_stage_timing_enabled).* = old_blit_stage_timing_enabled;
         subject.TestAccess.test_now_ns.* = old_test_now_ns;
@@ -973,7 +960,6 @@ test "enabled stage timing accumulates every callback stage" {
         (&subject.skip_frame).* = old_skip_frame;
         (&subject.ff_suppress_present).* = old_ff_suppress_present;
         ff.ff_active = old_ff_active;
-        osd.get().active_osd = old_active_osd;
         (&subject.blit_ns_total).* = old_blit_ns_total;
         (&subject.blit_frames).* = old_blit_frames;
         (&subject.scale_ns_total).* = old_scale_ns_total;
@@ -1061,17 +1047,10 @@ test "unprofiled frame log reports raw capture counters" {
 }
 
 test "settings software fallback consumes pending development screenshots" {
-    const old_active_osd = osd.get().active_osd;
-    const old_anim_state = osd.get().anim_state;
-    const old_anim_t = osd.get().anim_t;
-    const old_settings_tile_ready = osd.get().settings_card_tile_ready;
     const old_io = framebuffer.g_io;
     const old_allocator = framebuffer.g_allocator;
+    defer osd.resetState();
     defer {
-        osd.get().active_osd = old_active_osd;
-        osd.get().anim_state = old_anim_state;
-        osd.get().anim_t = old_anim_t;
-        osd.get().settings_card_tile_ready = old_settings_tile_ready;
         framebuffer.g_io = old_io;
         framebuffer.g_allocator = old_allocator;
     }
@@ -1360,8 +1339,7 @@ fn rejectCpuScaling(_: []u32, _: NeonCoreInput) bool {
 test "settings background reuses composed pixels until display settings change" {
     resetState();
     defer resetState();
-    const old_osd = osd.get().active_osd;
-    defer osd.get().active_osd = old_osd;
+    defer osd.resetState();
     osd.get().active_osd = .none;
     subject.TestAccess.presenter_active.*.store(false, .release);
     osd_state.raw_snapshot_state = .ready;

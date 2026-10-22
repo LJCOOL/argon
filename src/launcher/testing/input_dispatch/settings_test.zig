@@ -245,7 +245,7 @@ test "theme_browser: KEY_B reverts saved theme" {
 
 test "Animations submenu previews Off immediately and cancels to On" {
     osd.get().animations_enabled = true;
-    defer osd.get().animations_enabled = true;
+    defer osd.resetState();
     var ctx = testCtx(&.{});
     defer ctx.deinit();
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_SELECT)));
@@ -263,7 +263,7 @@ test "Animations submenu previews Off immediately and cancels to On" {
 
 test "Animations confirmation preserves Off and returning preferences settle immediately" {
     osd.get().animations_enabled = true;
-    defer osd.get().animations_enabled = true;
+    defer osd.resetState();
     var ctx = testCtx(&.{});
     defer ctx.deinit();
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_SELECT)));

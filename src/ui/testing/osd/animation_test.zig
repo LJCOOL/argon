@@ -25,12 +25,7 @@ fn ffBadgeNeedsRender(glyph: []const u8) bool {
 }
 
 test "FF badge lifecycle preserves failed state and retries" {
-    const old_ready = subject.get().ff_badge_tile_ready;
-    const old_glyph = subject.get().ff_badge_last_glyph;
-    defer {
-        subject.get().ff_badge_tile_ready = old_ready;
-        subject.get().ff_badge_last_glyph = old_glyph;
-    }
+    defer subject.resetState();
 
     subject.get().ff_badge_tile_ready = true;
     subject.get().ff_badge_last_glyph = "old";
@@ -353,7 +348,7 @@ test "activeOsdIsStrip: strip types true, others false" {
 
 test "disabled animations show and dismiss overlays immediately but preserve visibility deadlines" {
     subject.get().animations_enabled = false;
-    defer subject.get().animations_enabled = true;
+    defer subject.resetState();
     resetAnimState();
     defer resetAnimState();
     triggerOsd(.volume, 5, 0, 1_000, 100);
@@ -374,7 +369,7 @@ test "disabled animations retrigger a dismissing overlay at its final position" 
     resetAnimState();
     defer resetAnimState();
     subject.get().animations_enabled = true;
-    defer subject.get().animations_enabled = true;
+    defer subject.resetState();
     triggerOsd(.volume, 5, 0, 1_000, 100);
     subject.startDismissal(500);
     subject.get().animations_enabled = false;

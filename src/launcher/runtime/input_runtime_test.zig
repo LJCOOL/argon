@@ -141,10 +141,9 @@ test "control callbacks publish changed values to launcher state and OSD" {
     var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
     var runtime = testInputRuntime(&ctx, &launch);
     const ops = runtime.drainOps();
-    const old_osd = osd.get().active_osd;
     const old_volume = vol_brt.vol_speaker;
     const old_brightness = vol_brt.br_level;
-    defer osd.get().active_osd = old_osd;
+    defer osd.resetState();
     defer vol_brt.vol_speaker = old_volume;
     defer vol_brt.br_level = old_brightness;
 
@@ -170,9 +169,8 @@ test "control callbacks ignore unchanged adjustments" {
     var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
     var runtime = testInputRuntime(&ctx, &launch);
     const ops = runtime.drainOps();
-    const old_osd = osd.get().active_osd;
     const old_volume = vol_brt.vol_speaker;
-    defer osd.get().active_osd = old_osd;
+    defer osd.resetState();
     defer vol_brt.vol_speaker = old_volume;
 
     vol_brt.vol_speaker = 0;
@@ -188,8 +186,7 @@ test "control callbacks ignore failed adjustments" {
     defer ctx.deinit();
     var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
     var runtime = testInputRuntime(&ctx, &launch);
-    const old_osd = osd.get().active_osd;
-    defer osd.get().active_osd = old_osd;
+    defer osd.resetState();
 
     ctx.osd_last_read = 41;
     ctx.brt_osd_last_read = 42;

@@ -116,10 +116,9 @@ test "partially visible OSD requests a tile clipped at the screen bottom" {
     try std.testing.expectEqual(tile.height, rect.height);
 }
 test "dismissed OSD requests no tile" {
-    const old_active_osd = osd.get().active_osd;
     const old_clear_frames = osd_state.osd_clear_frames;
+    defer osd.resetState();
     defer {
-        osd.get().active_osd = old_active_osd;
         osd_state.osd_clear_frames = old_clear_frames;
     }
 
@@ -132,20 +131,11 @@ test "OSD theme update stores accent and invalidates changed tile colours" {
     const old_bg = framebuffer.g_osd_bg;
     const old_fg = framebuffer.g_osd_fg;
     const old_accent = framebuffer.g_osd_accent;
-    const old_card_ready = osd.get().card_tile_ready;
-    const old_ff_ready = osd.get().ff_badge_tile_ready;
-    const old_hints_ready = osd.get().hints_card_tile_ready;
-    const old_settings_ready = osd.get().settings_card_tile_ready;
-    const old_strip_ready = osd.get().strip_tile_ready;
+    defer osd.resetState();
     defer {
         framebuffer.g_osd_bg = old_bg;
         framebuffer.g_osd_fg = old_fg;
         framebuffer.g_osd_accent = old_accent;
-        osd.get().card_tile_ready = old_card_ready;
-        osd.get().ff_badge_tile_ready = old_ff_ready;
-        osd.get().hints_card_tile_ready = old_hints_ready;
-        osd.get().settings_card_tile_ready = old_settings_ready;
-        osd.get().strip_tile_ready = old_strip_ready;
     }
 
     osd.get().card_tile_ready = true;

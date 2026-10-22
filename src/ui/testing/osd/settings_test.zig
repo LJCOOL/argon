@@ -45,8 +45,7 @@ const input_map = subject.TestAccess.input_map;
 const setSettingsFocus = subject.setSettingsFocus;
 
 test "1024x768 layout settings tile draws the selected row at native scale" {
-    const previous = subject.get().settings_focus;
-    defer subject.get().settings_focus = previous;
+    defer subject.resetState();
     subject.get().settings_focus = .scaling;
     const large = Layout.init(1024, 768, null, 3);
     const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
@@ -123,12 +122,7 @@ fn hasSettingsPixelColor(color: z2d.pixel.ARGB, x_start: u32, x_end: u32, y_star
 }
 
 test "changing settings button layout invalidates its cached tile" {
-    const old_layout = subject.get().settings_button_layout;
-    const old_ready = subject.get().settings_card_tile_ready;
-    defer {
-        subject.get().settings_button_layout = old_layout;
-        subject.get().settings_card_tile_ready = old_ready;
-    }
+    defer subject.resetState();
 
     subject.get().settings_button_layout = .nintendo;
     subject.get().settings_card_tile_ready = true;
@@ -141,12 +135,7 @@ test "changing settings button layout invalidates its cached tile" {
 test "changing settings focus invalidates only the settings tile" {
     defer beginSettingsCard();
     beginSettingsCard();
-    const old_focus = subject.get().settings_focus;
-    const old_ready = subject.get().settings_card_tile_ready;
-    defer {
-        subject.get().settings_focus = old_focus;
-        subject.get().settings_card_tile_ready = old_ready;
-    }
+    defer subject.resetState();
 
     subject.get().settings_focus = .scaling;
     subject.get().settings_card_tile_ready = true;
@@ -160,18 +149,7 @@ test "changing settings focus invalidates only the settings tile" {
 }
 
 test "settings card highlights exactly the focused row" {
-    const old_focus = subject.get().settings_focus;
-    const old_scale = subject.get().settings_scale_mode;
-    const old_effect = subject.get().settings_display_effect;
-    const old_label = subject.get().settings_overlay_label;
-    const old_ready = subject.get().settings_card_tile_ready;
-    defer {
-        subject.get().settings_focus = old_focus;
-        subject.get().settings_scale_mode = old_scale;
-        subject.get().settings_display_effect = old_effect;
-        subject.get().settings_overlay_label = old_label;
-        subject.get().settings_card_tile_ready = old_ready;
-    }
+    defer subject.resetState();
 
     const bg = 0xff101010;
     const fg = 0xfff0f0f0;
@@ -196,18 +174,7 @@ test "settings card layout leaves room for footer controls" {
 }
 
 test "settings card keeps unselected row content inside each row" {
-    const old_focus = subject.get().settings_focus;
-    const old_scale = subject.get().settings_scale_mode;
-    const old_effect = subject.get().settings_display_effect;
-    const old_label = subject.get().settings_overlay_label;
-    const old_ready = subject.get().settings_card_tile_ready;
-    defer {
-        subject.get().settings_focus = old_focus;
-        subject.get().settings_scale_mode = old_scale;
-        subject.get().settings_display_effect = old_effect;
-        subject.get().settings_overlay_label = old_label;
-        subject.get().settings_card_tile_ready = old_ready;
-    }
+    defer subject.resetState();
 
     subject.get().settings_focus = .effect;
     subject.get().settings_scale_mode = .fit;
@@ -222,18 +189,7 @@ test "settings card keeps unselected row content inside each row" {
 }
 
 test "settings card keeps display heading in the header band" {
-    const old_focus = subject.get().settings_focus;
-    const old_scale = subject.get().settings_scale_mode;
-    const old_effect = subject.get().settings_display_effect;
-    const old_label = subject.get().settings_overlay_label;
-    const old_ready = subject.get().settings_card_tile_ready;
-    defer {
-        subject.get().settings_focus = old_focus;
-        subject.get().settings_scale_mode = old_scale;
-        subject.get().settings_display_effect = old_effect;
-        subject.get().settings_overlay_label = old_label;
-        subject.get().settings_card_tile_ready = old_ready;
-    }
+    defer subject.resetState();
 
     subject.get().settings_focus = .scaling;
     subject.get().settings_scale_mode = .fit;
@@ -245,18 +201,7 @@ test "settings card keeps display heading in the header band" {
 }
 
 test "settings card reserves top padding above the display heading" {
-    const old_focus = subject.get().settings_focus;
-    const old_scale = subject.get().settings_scale_mode;
-    const old_effect = subject.get().settings_display_effect;
-    const old_label = subject.get().settings_overlay_label;
-    const old_ready = subject.get().settings_card_tile_ready;
-    defer {
-        subject.get().settings_focus = old_focus;
-        subject.get().settings_scale_mode = old_scale;
-        subject.get().settings_display_effect = old_effect;
-        subject.get().settings_overlay_label = old_label;
-        subject.get().settings_card_tile_ready = old_ready;
-    }
+    defer subject.resetState();
 
     subject.get().settings_focus = .effect;
     subject.get().settings_scale_mode = .fit;
@@ -269,18 +214,7 @@ test "settings card reserves top padding above the display heading" {
 }
 
 test "settings card leaves breathing room below the display heading" {
-    const old_focus = subject.get().settings_focus;
-    const old_scale = subject.get().settings_scale_mode;
-    const old_effect = subject.get().settings_display_effect;
-    const old_label = subject.get().settings_overlay_label;
-    const old_ready = subject.get().settings_card_tile_ready;
-    defer {
-        subject.get().settings_focus = old_focus;
-        subject.get().settings_scale_mode = old_scale;
-        subject.get().settings_display_effect = old_effect;
-        subject.get().settings_overlay_label = old_label;
-        subject.get().settings_card_tile_ready = old_ready;
-    }
+    defer subject.resetState();
 
     subject.get().settings_focus = .effect;
     subject.get().settings_scale_mode = .fit;
@@ -294,18 +228,7 @@ test "settings card leaves breathing room below the display heading" {
 }
 
 test "settings display heading matches the volume typography scale" {
-    const old_focus = subject.get().settings_focus;
-    const old_scale = subject.get().settings_scale_mode;
-    const old_effect = subject.get().settings_display_effect;
-    const old_label = subject.get().settings_overlay_label;
-    const old_ready = subject.get().settings_card_tile_ready;
-    defer {
-        subject.get().settings_focus = old_focus;
-        subject.get().settings_scale_mode = old_scale;
-        subject.get().settings_display_effect = old_effect;
-        subject.get().settings_overlay_label = old_label;
-        subject.get().settings_card_tile_ready = old_ready;
-    }
+    defer subject.resetState();
 
     subject.get().settings_focus = .effect;
     subject.get().settings_scale_mode = .fit;
@@ -318,18 +241,7 @@ test "settings display heading matches the volume typography scale" {
 }
 
 test "settings card places cancel left of apply" {
-    const old_focus = subject.get().settings_focus;
-    const old_scale = subject.get().settings_scale_mode;
-    const old_effect = subject.get().settings_display_effect;
-    const old_label = subject.get().settings_overlay_label;
-    const old_ready = subject.get().settings_card_tile_ready;
-    defer {
-        subject.get().settings_focus = old_focus;
-        subject.get().settings_scale_mode = old_scale;
-        subject.get().settings_display_effect = old_effect;
-        subject.get().settings_overlay_label = old_label;
-        subject.get().settings_card_tile_ready = old_ready;
-    }
+    defer subject.resetState();
 
     subject.get().settings_focus = .effect;
     subject.get().settings_scale_mode = .fit;
@@ -344,18 +256,7 @@ test "settings card places cancel left of apply" {
 }
 
 test "settings card renders cancel hint filled" {
-    const old_focus = subject.get().settings_focus;
-    const old_scale = subject.get().settings_scale_mode;
-    const old_effect = subject.get().settings_display_effect;
-    const old_label = subject.get().settings_overlay_label;
-    const old_ready = subject.get().settings_card_tile_ready;
-    defer {
-        subject.get().settings_focus = old_focus;
-        subject.get().settings_scale_mode = old_scale;
-        subject.get().settings_display_effect = old_effect;
-        subject.get().settings_overlay_label = old_label;
-        subject.get().settings_card_tile_ready = old_ready;
-    }
+    defer subject.resetState();
 
     const bg = 0xff101010;
     const fg = 0xfff0f0f0;
@@ -396,8 +297,7 @@ test "settings card renders cancel hint filled" {
 }
 
 test "settings card renders PlayStation glyphs for apply and cancel" {
-    const old_layout = subject.get().settings_button_layout;
-    defer setSettingsButtonLayout(old_layout);
+    defer subject.resetState();
 
     const bg = 0xff101010;
     const fg = 0xfff0f0f0;
@@ -433,12 +333,7 @@ test "settings card renders PlayStation glyphs for apply and cancel" {
 }
 
 test "settings card opens focused on scaling" {
-    const old_focus = subject.get().settings_focus;
-    const old_ready = subject.get().settings_card_tile_ready;
-    defer {
-        subject.get().settings_focus = old_focus;
-        subject.get().settings_card_tile_ready = old_ready;
-    }
+    defer subject.resetState();
 
     subject.get().settings_focus = .effect;
     subject.get().settings_card_tile_ready = true;
@@ -491,7 +386,7 @@ test "settings layouts render the highlight between rows during navigation" {
 
 test "settings highlight snaps to its selected row with animations Off" {
     subject.get().animations_enabled = false;
-    defer subject.get().animations_enabled = true;
+    defer subject.resetState();
     beginSettingsCard();
     defer beginSettingsCard();
     try std.testing.expect(subject.TestAccess.setSettingsFocusAt(.filter, 1_000));
@@ -499,14 +394,7 @@ test "settings highlight snaps to its selected row with animations Off" {
 }
 
 test "held preview hides settings and release restores the same selection" {
-    const old_active = subject.get().active_osd;
-    const old_hidden = subject.get().settings_hidden;
-    const old_focus = subject.get().settings_focus;
-    defer {
-        subject.get().active_osd = old_active;
-        subject.get().settings_hidden = old_hidden;
-        subject.get().settings_focus = old_focus;
-    }
+    defer subject.resetState();
     subject.get().active_osd = .settings;
     subject.get().settings_focus = .effect;
     subject.get().settings_hidden = true;
@@ -520,8 +408,7 @@ test "held preview hides settings and release restores the same selection" {
 }
 
 test "Hide hint changes its glyph with the button layout" {
-    const old_layout = subject.get().settings_button_layout;
-    defer setSettingsButtonLayout(old_layout);
+    defer subject.resetState();
     for ([_]Layout{ Layout.init(752, 560, null, 2), Layout.init(1024, 768, null, 3) }) |layout| {
         const legacy = subject.usesLegacyFlipTiles(layout);
         const x: usize = if (legacy) 28 else 14 * @as(usize, layout.scale);

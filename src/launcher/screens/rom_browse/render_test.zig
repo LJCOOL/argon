@@ -1287,7 +1287,7 @@ test "vertical layered rendering puts the selection bar and text in the foregrou
 test "Animations Off still scrolls overflowing coverflow titles and list labels" {
     const osd = @import("osd");
     osd.get().animations_enabled = false;
-    defer osd.get().animations_enabled = true;
+    defer osd.resetState();
     const allocator = std.testing.allocator;
     var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
     defer surface.deinit(allocator);

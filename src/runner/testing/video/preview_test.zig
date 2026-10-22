@@ -158,23 +158,13 @@ test "settings card compositor centers and clears its independent bounds" {
 }
 
 test "settings XRGB retained snapshots request a centered animated card" {
-    const old_active_osd = osd.get().active_osd;
-    const old_anim_state = osd.get().anim_state;
-    const old_anim_t = osd.get().anim_t;
-    const old_settings_tile_ready = osd.get().settings_card_tile_ready;
-    defer {
-        osd.get().active_osd = old_active_osd;
-        osd.get().anim_state = old_anim_state;
-        osd.get().anim_t = old_anim_t;
-        osd.get().settings_card_tile_ready = old_settings_tile_ready;
-    }
+    defer osd.resetState();
 
     osd.get().active_osd = .settings;
     osd.get().anim_state = .held_visible;
     osd.get().anim_t = 0.5;
     osd.get().settings_card_tile_ready = true;
-    const old_hidden = osd.get().settings_hidden;
-    defer osd.get().settings_hidden = old_hidden;
+    defer osd.resetState();
     osd.get().settings_hidden = true;
     try std.testing.expect(activeOsdTile() == null);
     osd.get().settings_hidden = false;

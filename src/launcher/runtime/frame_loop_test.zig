@@ -331,7 +331,7 @@ test "shoulder navigation renders intermediate animation frames and settles at i
 
 test "Animations Off settles list and both coverflow modes without intermediate frames" {
     osd.get().animations_enabled = false;
-    defer osd.get().animations_enabled = true;
+    defer osd.resetState();
     for ([_]@TypeOf(@as(input_dispatch.Ctx, undefined).view_mode){ .list, .vertical_coverflow, .horizontal_coverflow }) |mode| {
         var ctx = input_dispatch.Ctx.init(.{
             .allocator = std.testing.allocator,
