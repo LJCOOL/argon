@@ -6,6 +6,7 @@ const tests = @import("build/tests.zig");
 const cores = @import("build/cores.zig");
 const boot = @import("build/boot.zig");
 const package = @import("build/package.zig");
+const device_profiles = @import("build/device_profiles.zig");
 
 /// Registers application builds, host checks, core commands, and release packaging.
 pub fn build(b: *std.Build) void {
@@ -16,13 +17,8 @@ pub fn build(b: *std.Build) void {
     const build_options = b.addOptions();
     build_options.addOption(Device, "device", device);
 
-    const target = b.resolveTargetQuery(.{
-        .cpu_arch = .arm,
-        .os_tag = .linux,
-        .abi = .gnueabihf,
-        .glibc_version = .{ .major = 2, .minor = 17, .patch = 0 },
-        .cpu_model = .{ .explicit = &std.Target.arm.cpu.cortex_a7 },
-    });
+    const profile = device_profiles.profileFor(device);
+    const target = b.resolveTargetQuery(profile.targetQuery());
 
     const optimize = b.standardOptimizeOption(.{});
 

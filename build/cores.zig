@@ -2,18 +2,20 @@
 
 const std = @import("std");
 const modules = @import("modules.zig");
+const device_profiles = @import("device_profiles.zig");
 
 /// Registers core commands and preserves their existing aggregate test dependencies.
 pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Step) void {
-    _ = config;
+    const profile = device_profiles.profileFor(config.device);
+    const core_target = profile.core_target;
+    const simd_cflags = std.mem.join(b.allocator, " ", profile.simd_cflags) catch @panic("OOM");
     const test_step = aggregate;
     const ds_lto = b.option(bool, "ds-thinlto", "Enable ThinLTO for DSperate (default: true)") orelse true;
     const ds_pgo = b.option([]const u8, "ds-pgo", "DSperate PGO mode: off, generate, use") orelse "off";
     const ds_profile_runtime = b.option([]const u8, "ds-profile-runtime", "Absolute ARM LLVM profile runtime archive for PGO training") orelse "";
     const ds_profile = b.option([]const u8, "ds-profile", "Absolute LLVM profdata path for DSperate PGO") orelse "";
 
-    const cores_step = b.step("cores", "Cross-compile all libretro cores for arm-linux-gnueabihf");
-    const core_target = "arm-linux-gnueabihf.2.17.0";
+    const cores_step = b.step("cores", "Cross-compile all libretro cores for the device profile target");
 
     const CoreConfig = struct {
         name: []const u8,
@@ -23,7 +25,9 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
         tag: []const u8,
         platform: []const u8 = "classic_armv7_a7",
         extra_make_args: []const u8 = "",
-        neon_cflags: []const u8 = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm",
+        simd: bool = true,
+        tuned: bool = false,
+        extra_cflags: []const u8 = "",
         patches: []const []const u8 = &.{},
         patches_base: []const u8 = "",
 
@@ -34,7 +38,7 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
     const core_configs = [_]CoreConfig{
         .{ .name = "gambatte", .dir = "vendor/cores/gambatte", .makefile = "Makefile.libretro", .output = "gambatte_libretro.so", .tag = "GB", .platform = "unix", .uses_cxx = true },
 
-        .{ .name = "gpsp", .dir = "vendor/cores/gpsp", .makefile = "Makefile", .output = "gpsp_libretro.so", .tag = "GBA", .platform = "unix", .extra_make_args = " arch=arm CPU_ARCH=arm HAVE_DYNAREC=1", .neon_cflags = "" },
+        .{ .name = "gpsp", .dir = "vendor/cores/gpsp", .makefile = "Makefile", .output = "gpsp_libretro.so", .tag = "GBA", .platform = "unix", .extra_make_args = " arch=arm CPU_ARCH=arm HAVE_DYNAREC=1", .simd = false },
         .{
             .name = "fceumm",
             .dir = "vendor/cores/fceumm",
@@ -56,8 +60,8 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             .tag = "SNES",
             .platform = "unix",
 
-            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7" ++
-                " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
+            .tuned = true,
+            .extra_cflags = " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
                 " -Ofast -DNDEBUG" ++
                 " -fno-stack-protector -fno-ident" ++
                 " -falign-functions=1 -falign-jumps=1 -falign-loops=1" ++
@@ -75,8 +79,8 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             .tag = "SNES",
             .platform = "unix",
             .uses_cxx = true,
-            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7" ++
-                " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
+            .tuned = true,
+            .extra_cflags = " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
                 " -Ofast -DNDEBUG" ++
                 " -fno-stack-protector -fno-ident" ++
                 " -falign-functions=1 -falign-jumps=1 -falign-loops=1" ++
@@ -98,8 +102,8 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             .tag = "MD",
             .platform = "unix",
 
-            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7" ++
-                " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
+            .tuned = true,
+            .extra_cflags = " -ffast-math -fsingle-precision-constant -fomit-frame-pointer" ++
                 " -Ofast -DNDEBUG" ++
                 " -fno-stack-protector -fno-ident" ++
                 " -falign-functions=1 -falign-jumps=1 -falign-loops=1" ++
@@ -120,8 +124,8 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             .tag = "PS1",
             .platform = "unix",
 
-            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7" ++
-                " -ffast-math -fsingle-precision-constant -fomit-frame-pointer",
+            .tuned = true,
+            .extra_cflags = " -ffast-math -fsingle-precision-constant -fomit-frame-pointer",
             .extra_make_args = " DYNAREC=ari64 BUILTIN_GPU=neon HAVE_NEON_ASM=1 HAVE_CHD=1 HAVE_PHYSICAL_CDROM=0 USE_ASYNC_CDROM=0 USE_LIBRETRO_VFS=1" ++
                 " HAVE_NEON=1 CPU_ARCH=arm ARCH=arm OPTIMIZE=\"-Ofast -DNDEBUG=1\"",
         },
@@ -135,7 +139,8 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             .tag = "DS",
             .platform = "unix",
             .uses_cxx = true,
-            .neon_cflags = "-mfpu=neon-vfpv4 -mfloat-abi=hard -marm -mcpu=cortex_a7 -O3 -DNDEBUG",
+            .tuned = true,
+            .extra_cflags = " -O3 -DNDEBUG",
             .extra_make_args = " shared DSPERATE_JIT=1 DSPERATE_NEON=1 DSPERATE_HOST_ARM32=1 DSPERATE_A32_SUBSET=1" ++
                 " DSPERATE_R3D_THREADS_DEFAULT=1 DSPERATE_2D_THREAD_DEFAULT=1",
             .patches = &.{
@@ -163,7 +168,7 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
     clean_tests_step.dependOn(&clean_tests_cmd.step);
 
     inline for (core_configs) |core| {
-        const shell_cmd = comptime blk: {
+        const patch_cmd = comptime blk: {
             var cmd: []const u8 = "";
             const patch_base = if (core.patches_base.len > 0) core.patches_base else core.dir;
 
@@ -172,21 +177,27 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
                 cmd = cmd ++ "sh tools/apply_patch.sh '" ++ patch_base ++ "' '" ++ patch_path ++ "'";
             }
             if (cmd.len > 0) cmd = cmd ++ " && ";
-
-            const cc_wrapper = if (core.uses_cxx) "tools/zig-cxx-wrapper.sh" else "tools/zig-cc-wrapper.sh";
-            const c_wrapper = if (core.c_wrapper.len > 0) core.c_wrapper else cc_wrapper;
-            cmd = cmd ++
-                "CFLAGS='" ++ core.neon_cflags ++ "' " ++
-                "make -C '" ++ core.dir ++ "'" ++
-                " -f '" ++ core.makefile ++ "'" ++
-                " platform=" ++ core.platform ++
-                core.extra_make_args ++
-                " CC=\"$(pwd)/" ++ c_wrapper ++ " -target " ++ core_target ++ "\"" ++
-                " CXX=\"$(pwd)/" ++ cc_wrapper ++ " -target " ++ core_target ++ "\"" ++
-                " AS=\"$(pwd)/tools/zig-cc-wrapper.sh -target " ++ core_target ++ "\"" ++
-                " -j4";
             break :blk cmd;
         };
+
+        const cc_wrapper = if (core.uses_cxx) "tools/zig-cxx-wrapper.sh" else "tools/zig-cc-wrapper.sh";
+        const c_wrapper = if (core.c_wrapper.len > 0) core.c_wrapper else cc_wrapper;
+        const cflags = b.fmt("{s}{s}{s}{s}", .{
+            if (core.simd) simd_cflags else "",
+            if (core.tuned) " " else "",
+            if (core.tuned) profile.cpu_cflag else "",
+            core.extra_cflags,
+        });
+        const shell_cmd = b.fmt(
+            "{s}CFLAGS='{s}' make -C '{s}' -f '{s}' platform={s}{s}" ++
+                " CC=\"$(pwd)/{s} -target {s}\"" ++
+                " CXX=\"$(pwd)/{s} -target {s}\"" ++
+                " AS=\"$(pwd)/tools/zig-cc-wrapper.sh -target {s}\" -j4",
+            .{
+                patch_cmd, cflags,      core.dir,   core.makefile, core.platform, core.extra_make_args,
+                c_wrapper, core_target, cc_wrapper, core_target,   core_target,
+            },
+        );
 
         const make_cmd = b.addSystemCommand(&.{ "sh", "-c", shell_cmd });
         if (comptime std.mem.eql(u8, core.name, "dsperate")) {

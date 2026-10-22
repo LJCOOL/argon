@@ -1,6 +1,7 @@
 //! Constructs application module graphs and shared build configuration.
 
 const std = @import("std");
+const device_profiles = @import("device_profiles.zig");
 
 /// Selects the supported device configuration.
 pub const Device = enum { flip };
@@ -539,9 +540,15 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("build_options", build_options.createModule());
     runner_mod.addIncludePath(b.path("vendor/libretro-common/include"));
 
+    const scale_flags = std.mem.concat(b.allocator, []const u8, &.{
+        &.{"-std=c11"},
+        device_profiles.profileFor(config.device).simd_cflags,
+        &.{"-O3"},
+    }) catch @panic("OOM");
+
     runner_mod.addCSourceFile(.{
         .file = b.path("src/runner/scale_neon.c"),
-        .flags = &[_][]const u8{ "-std=c11", "-mfpu=neon-vfpv4", "-mfloat-abi=hard", "-marm", "-O3" },
+        .flags = scale_flags,
     });
     runner_mod.addIncludePath(b.path("src/runner"));
 
@@ -556,7 +563,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     scale_neon_harness.root_module.addCSourceFile(.{
         .file = b.path("src/runner/scale_neon.c"),
-        .flags = &[_][]const u8{ "-std=c11", "-mfpu=neon-vfpv4", "-mfloat-abi=hard", "-marm", "-O3" },
+        .flags = scale_flags,
     });
     scale_neon_harness.root_module.addIncludePath(b.path("src/runner"));
     runner_mod.addIncludePath(b.path("src/launcher/artwork"));
