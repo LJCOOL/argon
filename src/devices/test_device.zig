@@ -20,6 +20,12 @@ pub const AudioSink = outputs.AudioSink;
 /// Resolves the display-memory allocator for artwork.
 pub const DisplayMemory = outputs.DisplayMemory;
 
+const output_contract = @import("output_contract.zig");
+comptime {
+    output_contract.require("FramePresenter", FramePresenter, &output_contract.frame_presenter);
+    output_contract.require("AudioSink", AudioSink, &output_contract.audio_sink);
+}
+
 /// Re-exports configuration shape for host tests.
 pub const DeviceConfig = Config.DeviceConfig;
 

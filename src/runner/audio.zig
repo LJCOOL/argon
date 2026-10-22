@@ -281,7 +281,7 @@ fn writeiFramesNative(data: [*c]const i16, frames: usize) void {
 /// Primes audio and reports availability.
 pub fn primeOnce(sample_rate: u32) bool {
     _ = sample_rate;
-    mi_ao.logFn = miaoLog;
+    mi_ao.setLogger(miaoLog);
     pcm_native_rate = 48000;
     pcm_native_channels = 1;
     pcm_period_frames = WRITER_PERIOD_FRAMES;

@@ -31,6 +31,12 @@ pub const AudioSink = _outputs.AudioSink;
 /// Selects the display-memory allocator for artwork.
 pub const DisplayMemory = _outputs.DisplayMemory;
 
+const output_contract = @import("output_contract.zig");
+comptime {
+    output_contract.require("FramePresenter", FramePresenter, &output_contract.frame_presenter);
+    output_contract.require("AudioSink", AudioSink, &output_contract.audio_sink);
+}
+
 const _shared = @import("shared.zig");
 /// Resolves files in the selected versioned release.
 pub const release_paths = @import("release_paths");
