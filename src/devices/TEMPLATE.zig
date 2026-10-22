@@ -97,7 +97,7 @@ pub const device_display_name: []const u8 = ???;
 /// Exposes the placeholder CPU clock controls; reuse or replace the SigmaStar helpers.
 pub const cpu_clock = ???;
 
-/// Enables the placeholder speaker amplifier; becomes a no-op without the capability.
+/// Enables the placeholder speaker amplifier; called only when `capabilities.speaker_amp` is true.
 pub fn enableSpeakerAmp() void {
     ???;
 }
