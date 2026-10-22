@@ -4,6 +4,22 @@ const Config = @import("config.zig");
 /// Resolves files in the selected versioned release.
 pub const release_paths = @import("release_paths");
 
+const outputs = @import("mi_outputs.zig");
+/// Resolves the launcher frame presenter for host tests.
+pub const Presenter = outputs.Presenter;
+/// Resolves the presenter frame-submission descriptor.
+pub const PresenterSubmitInfo = outputs.PresenterSubmitInfo;
+/// Resolves the presenter per-frame slot lease.
+pub const PresenterLease = outputs.PresenterLease;
+/// Resolves the presenter frame-completion report.
+pub const PresenterCompletion = outputs.PresenterCompletion;
+/// Resolves the runner frame composition backend.
+pub const FramePresenter = outputs.FramePresenter;
+/// Resolves the runner audio output.
+pub const AudioSink = outputs.AudioSink;
+/// Resolves the display-memory allocator for artwork.
+pub const DisplayMemory = outputs.DisplayMemory;
+
 /// Re-exports configuration shape for host tests.
 pub const DeviceConfig = Config.DeviceConfig;
 

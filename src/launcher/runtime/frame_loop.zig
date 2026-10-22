@@ -26,7 +26,6 @@ const background_cache = @import("background_cache");
 const art_worker_mod = @import("art_worker");
 const boot = @import("boot");
 const daemon = @import("daemon");
-const mi_gfx_presenter = @import("mi_gfx_presenter");
 const vol_brt = @import("vol_brt");
 
 const log = @import("log");
@@ -91,7 +90,7 @@ fn copyBackgroundForTarget(
 const RenderTarget = struct {
     surface: *z2d.Surface,
     pixels: []u32,
-    lease: ?mi_gfx_presenter.Lease,
+    lease: ?device.PresenterLease,
     acquire_wait_ns: u64,
 };
 
@@ -183,7 +182,7 @@ pub const Dependencies = struct {
     /// Enables periodic frame performance logging.
     perf_log_enabled: bool,
     /// Owns the optional launcher MI GFX presentation path.
-    presenter: ?*mi_gfx_presenter.Presenter = null,
+    presenter: ?*device.Presenter = null,
     /// Owns an optional full-screen background source for horizontal coverflow.
     background_cache: ?*background_cache.BackgroundCache = null,
 };
@@ -223,7 +222,7 @@ pub const FrameLoop = struct {
     /// Identifies the screen represented by performance samples.
     perf_screen_kind: ?[]const u8 = null,
     /// Stores completed presenter samples until they are accounted.
-    completion_buffer: [COMPLETION_CAPACITY]mi_gfx_presenter.Completion = undefined,
+    completion_buffer: [COMPLETION_CAPACITY]device.PresenterCompletion = undefined,
     /// Reports whether the current hardware lease was submitted.
     lease_submitted: bool = false,
     /// Stores the last rendered background color.
@@ -606,11 +605,11 @@ pub const FrameLoop = struct {
         screen_kind: ?[]const u8,
         plan: *art_frame_plan.Plan,
         layered_frame: bool,
-    ) !?mi_gfx_presenter.Completion {
+    ) !?device.PresenterCompletion {
         const render_done_ns = screen_mod.getMonotonicNs();
         if (target.lease) |lease| {
             const presenter = self.deps.presenter.?;
-            const info: mi_gfx_presenter.SubmitInfo = .{
+            const info: device.PresenterSubmitInfo = .{
                 .frame_start_ns = frame_start_ns,
                 .acquire_wait_ns = target.acquire_wait_ns,
                 .render_done_ns = render_done_ns,
@@ -693,7 +692,7 @@ pub const FrameLoop = struct {
         };
     }
 
-    fn accountPerformance(self: *FrameLoop, sample: mi_gfx_presenter.Completion) void {
+    fn accountPerformance(self: *FrameLoop, sample: device.PresenterCompletion) void {
         const screen_kind = sample.screen_kind;
         if (screen_kind) |kind| {
             if (self.perf_screen_kind == null or !std.mem.eql(u8, self.perf_screen_kind.?, kind)) {

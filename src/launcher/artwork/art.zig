@@ -4,7 +4,7 @@ const std = @import("std");
 const log = @import("log");
 const builtin = @import("builtin");
 const linux = std.os.linux;
-const mi_gfx_backend = @import("mi_gfx_backend");
+const display_memory = @import("device").DisplayMemory;
 
 const c = @cImport({
     @cInclude("stb_image.h");
@@ -53,7 +53,7 @@ pub const ArtSource = struct {
     width: u32,
     height: u32,
     stride_bytes: u32,
-    mma: ?mi_gfx_backend.MmaBuffer = null,
+    mma: ?display_memory.Buffer = null,
     references: std.atomic.Value(u32) = .init(1),
     dirty: std.atomic.Value(bool) = .init(true),
 
@@ -69,7 +69,7 @@ pub const ArtSource = struct {
         std.debug.assert(previous > 0);
         if (previous != 1) return;
         if (self.mma) |*buffer| {
-            mi_gfx_backend.freeMma(buffer);
+            display_memory.free(buffer);
         } else {
             self.allocator.free(self.pixels);
         }
@@ -79,8 +79,8 @@ pub const ArtSource = struct {
     /// Moves pixels into graphics memory; returns false when allocation or graphics availability prevents promotion.
     pub fn promoteToMma(self: *ArtSource) bool {
         if (self.mma != null) return true;
-        if (!mi_gfx_backend.isOpen() or self.byte_len > std.math.maxInt(u32)) return false;
-        var buffer = mi_gfx_backend.allocMma(@intCast(self.byte_len)) orelse return false;
+        if (!display_memory.isOpen() or self.byte_len > std.math.maxInt(u32)) return false;
+        var buffer = display_memory.alloc(@intCast(self.byte_len)) orelse return false;
         @memcpy(buffer.vadd[0..self.byte_len], self.pixels);
         self.allocator.free(self.pixels);
         self.pixels = buffer.vadd[0..self.byte_len];
@@ -94,7 +94,7 @@ pub const ArtSource = struct {
         var buffer = self.mma orelse return true;
         const heap_pixels = self.allocator.alloc(u8, self.byte_len) catch return false;
         @memcpy(heap_pixels, self.pixels);
-        mi_gfx_backend.freeMma(&buffer);
+        display_memory.free(&buffer);
         self.mma = null;
         self.pixels = heap_pixels;
         self.dirty.store(false, .release);
@@ -110,9 +110,9 @@ pub const ArtSource = struct {
     /// Flushes dirty graphics pixels once; returns false when graphics storage is unavailable.
     pub fn flushForGfx(self: *ArtSource) bool {
         const buffer = self.mma orelse return false;
-        if (!mi_gfx_backend.isOpen()) return false;
+        if (!display_memory.isOpen()) return false;
         if (self.dirty.swap(false, .acq_rel)) {
-            mi_gfx_backend.flushMma(&buffer, @intCast(self.byte_len));
+            display_memory.flush(&buffer, @intCast(self.byte_len));
         }
         return true;
     }

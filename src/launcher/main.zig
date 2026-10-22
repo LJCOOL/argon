@@ -27,7 +27,6 @@ const input_runtime = @import("input_runtime");
 const art_schedule = @import("art_schedule");
 const boot = @import("boot");
 const frame_loop = @import("frame_loop");
-const mi_gfx_presenter = @import("mi_gfx_presenter");
 const device_notify = @import("device_notify");
 
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
@@ -234,7 +233,7 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    var presenter = mi_gfx_presenter.Presenter.init(
+    var presenter = device.Presenter.init(
         allocator,
         io,
         fd_int,

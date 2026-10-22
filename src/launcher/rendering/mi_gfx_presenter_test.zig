@@ -1,6 +1,6 @@
 //! Exercises mi gfx presenter behavior and regression cases.
 
-const subject = @import("mi_gfx_presenter.zig");
+const subject = @import("mi_gfx_presenter");
 const initPresenterState = subject.TestAccess.initPresenterState;
 const acquireSlot = subject.TestAccess.acquireSlot;
 const cancelSlot = subject.TestAccess.cancelSlot;

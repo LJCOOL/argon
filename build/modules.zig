@@ -112,7 +112,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     const art_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/artwork/art.zig"),
         .link_libc = true,
-        .imports = &.{.{ .name = "mi_gfx_backend", .module = mi_gfx_backend_mod }},
     });
     art_mod.addIncludePath(b.path("src/launcher/artwork"));
     exe.root_module.addImport("art", art_mod);
@@ -138,6 +137,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     device_mod.addImport("build_options", build_options.createModule());
     device_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = target, .optimize = optimize, .link_libc = true }));
     mi_gfx_backend_mod.addImport("device", device_mod);
+    art_mod.addImport("device", device_mod);
+    device_mod.addImport("mi_gfx_backend", mi_gfx_backend_mod);
     argon_named_mod.addImport("device", device_mod);
 
     const flip_backend_mod = b.createModule(.{
@@ -478,7 +479,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "z2d", .module = z2d_mod },
         },
     });
-    exe.root_module.addImport("mi_gfx_presenter", mi_gfx_presenter_mod);
+    device_mod.addImport("mi_gfx_presenter", mi_gfx_presenter_mod);
 
     const core_frame_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/core_frame.zig"),
@@ -514,7 +515,26 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("archive_file", archive_file_mod);
 
     runner_mod.addImport("backend", flip_backend_mod);
-    runner_mod.addImport("mi_gfx_backend", mi_gfx_backend_mod);
+    const mi_gfx_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/mi_gfx.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "mi_gfx_queue", .module = b.createModule(.{ .root_source_file = b.path("src/runner/mi_gfx_queue.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "source_lease", .module = b.createModule(.{ .root_source_file = b.path("src/runner/source_lease.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "display_effect", .module = display_effect_mod },
+            .{ .name = "mi_gfx_backend", .module = mi_gfx_backend_mod },
+            .{ .name = "device", .module = device_mod },
+        },
+    });
+    device_mod.addImport("mi_gfx", mi_gfx_mod);
+    device_mod.addImport("mi_ao", b.createModule(.{
+        .root_source_file = b.path("src/runner/mi_ao.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }));
 
     runner_mod.addImport("build_options", build_options.createModule());
     runner_mod.addIncludePath(b.path("vendor/libretro-common/include"));
@@ -958,7 +978,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "boot", .module = boot_mod },
             .{ .name = "daemon", .module = daemon_mod },
-            .{ .name = "mi_gfx_presenter", .module = mi_gfx_presenter_mod },
             .{ .name = "background_cache", .module = background_cache_mod },
             .{ .name = "tmpfs", .module = tmpfs_mod },
             .{ .name = "vol_brt", .module = vol_brt_mod },

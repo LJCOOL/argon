@@ -1,7 +1,7 @@
 //! Tests runner MI_GFX validation, mask generation, and submission guards.
 
 const std = @import("std");
-const mi_gfx = @import("mi_gfx.zig");
+const mi_gfx = @import("mi_gfx");
 
 test "OSD layer allocation fits native 1024x768 layout hints tile" {
     const dimensions = mi_gfx.osdLayerDimensions(1024, 3);
@@ -338,14 +338,6 @@ test "native scaled full-page primary permits overlays without clear" {
     try std.testing.expectEqual(@as(?u32, null), mi_gfx.planStagingFlushBytes(&plan, 0x100000, 393215));
     plan.ops[0].primary.dst_w -= 1;
     try std.testing.expect(!plan.validate());
-}
-
-test {
-    _ = @import("mi_gfx_queue.zig");
-}
-
-test {
-    _ = @import("source_lease.zig");
 }
 
 test "scanline mask cache refreshes changed coverage and row counts" {

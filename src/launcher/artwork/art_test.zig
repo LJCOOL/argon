@@ -1,6 +1,6 @@
 //! Exercises art behavior and regression cases.
 
-const subject = @import("art.zig");
+const subject = @import("art");
 const scaleImageContained = subject.scaleImageContained;
 const std = @import("std");
 

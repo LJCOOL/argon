@@ -175,7 +175,7 @@ var osd_layer: ?mi_gfx_backend.MmaBuffer = null;
 var badge_layer: ?mi_gfx_backend.MmaBuffer = null;
 var lcd_mask_key: ?LcdMaskKey = null;
 var lcd_mask_dirty = false;
-var source_pool_lease: @import("source_lease.zig").Lease = .{};
+var source_pool_lease: @import("source_lease").Lease = .{};
 var source_pool_io: std.Io = if (@import("builtin").is_test) std.testing.io else undefined;
 
 /// Configures synchronization before framebuffer workers start.
@@ -447,7 +447,7 @@ pub fn submitFramePlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
         if ((planStagingFlushBytes(&lease.plan, 0, 0) orelse return -1) != 0) return -1;
     }
     var submission = PlanSubmission{ .plan = &lease.plan, .destination = dst_padd };
-    return @import("mi_gfx_queue.zig").execute(&submission, lease.plan.op_count, .{
+    return @import("mi_gfx_queue").execute(&submission, lease.plan.op_count, .{
         .flush = PlanSubmission.flush,
         .submit = PlanSubmission.submit,
         .wait = PlanSubmission.wait,

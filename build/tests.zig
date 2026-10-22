@@ -534,7 +534,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .link_libc = true,
     });
     host_mi_gfx_backend_mod.addImport("device", test_dev_mod);
-
     const host_mi_gfx_presenter_mod = b.createModule(.{
         .root_source_file = b.path("src/launcher/rendering/mi_gfx_presenter.zig"),
         .target = b.graph.host,
@@ -547,6 +546,43 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "z2d", .module = host_z2d_mod },
         },
     });
+
+    test_dev_mod.addImport("mi_gfx_backend", host_mi_gfx_backend_mod);
+    test_dev_mod.addImport("mi_gfx_presenter", host_mi_gfx_presenter_mod);
+    const host_mi_gfx_queue_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/mi_gfx_queue.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const host_source_lease_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/source_lease.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    for ([_]*std.Build.Module{ host_mi_gfx_queue_mod, host_source_lease_mod }) |subject_mod| {
+        const subject_tests = b.addTest(.{ .root_module = subject_mod });
+        test_step.dependOn(&b.addRunArtifact(subject_tests).step);
+    }
+    const host_mi_gfx_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/mi_gfx.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "mi_gfx_queue", .module = host_mi_gfx_queue_mod },
+            .{ .name = "source_lease", .module = host_source_lease_mod },
+            .{ .name = "display_effect", .module = host_display_effect_mod },
+            .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+            .{ .name = "device", .module = test_dev_mod },
+        },
+    });
+    test_dev_mod.addImport("mi_gfx", host_mi_gfx_mod);
+    test_dev_mod.addImport("mi_ao", b.createModule(.{
+        .root_source_file = b.path("src/runner/mi_ao.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+    }));
 
     const mi_gfx_presenter_tests = b.addTest(.{ .root_module = test_module.create(b, host_mi_gfx_presenter_mod, b.path("src/launcher/rendering/mi_gfx_presenter_test.zig")) });
     const run_mi_gfx_presenter_tests = b.addRunArtifact(mi_gfx_presenter_tests);
@@ -567,6 +603,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     host_mi_gfx_presenter_mod.addImport("log", test_log_mod);
     mi_gfx_presenter_tests.root_module.addImport("log", test_log_mod);
+    mi_gfx_presenter_tests.root_module.addImport("mi_gfx_presenter", host_mi_gfx_presenter_mod);
 
     const video_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -664,6 +701,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .optimize = optimize,
             .link_libc = true,
             .imports = &.{
+                .{ .name = "mi_gfx", .module = host_mi_gfx_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
                 .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
                 .{ .name = "device", .module = test_dev_mod },
@@ -1049,7 +1087,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .link_libc = true,
         .imports = &.{
             .{ .name = "log", .module = test_log_mod },
-            .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+            .{ .name = "device", .module = test_dev_mod },
         },
     });
     host_art_mod.addIncludePath(b.path("src/launcher/artwork"));
@@ -1883,10 +1921,12 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     test_step.dependOn(&run_shared_tmpfs_tests.step);
 
     const art_suite = b.addTest(.{ .root_module = test_module.create(b, host_art_mod, b.path("src/launcher/artwork/art_test.zig")) });
+    art_suite.root_module.addImport("art", host_art_mod);
     const run_art_suite = b.addRunArtifact(art_suite);
     test_step.dependOn(&run_art_suite.step);
 
     const art_frame_plan_suite = b.addTest(.{ .root_module = test_module.create(b, host_art_frame_plan_mod, b.path("src/launcher/rendering/art_frame_plan_test.zig")) });
+    art_frame_plan_suite.root_module.addImport("art_frame_plan", host_art_frame_plan_mod);
     const run_art_frame_plan_suite = b.addRunArtifact(art_frame_plan_suite);
     test_step.dependOn(&run_art_frame_plan_suite.step);
 

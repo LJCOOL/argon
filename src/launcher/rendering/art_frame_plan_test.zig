@@ -1,6 +1,6 @@
 //! Exercises art frame plan behavior and regression cases.
 
-const subject = @import("art_frame_plan.zig");
+const subject = @import("art_frame_plan");
 const LayerPhase = subject.LayerPhase;
 const Plan = subject.Plan;
 const art = subject.TestAccess.art;

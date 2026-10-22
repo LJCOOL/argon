@@ -13,6 +13,24 @@ pub const config: DeviceConfig = switch (build_ops.device) {
     .flip => @import("flip.zig").config,
 };
 
+const _outputs = switch (build_ops.device) {
+    .flip => @import("mi_outputs.zig"),
+};
+/// Selects the launcher frame presenter for the build.
+pub const Presenter = _outputs.Presenter;
+/// Selects the presenter frame-submission descriptor.
+pub const PresenterSubmitInfo = _outputs.PresenterSubmitInfo;
+/// Selects the presenter per-frame slot lease.
+pub const PresenterLease = _outputs.PresenterLease;
+/// Selects the presenter frame-completion report.
+pub const PresenterCompletion = _outputs.PresenterCompletion;
+/// Selects the runner frame composition backend.
+pub const FramePresenter = _outputs.FramePresenter;
+/// Selects the runner audio output.
+pub const AudioSink = _outputs.AudioSink;
+/// Selects the display-memory allocator for artwork.
+pub const DisplayMemory = _outputs.DisplayMemory;
+
 const _shared = @import("shared.zig");
 /// Resolves files in the selected versioned release.
 pub const release_paths = @import("release_paths");
