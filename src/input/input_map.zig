@@ -3,6 +3,7 @@
 const std = @import("std");
 const device = @import("device");
 const input = @import("input");
+const buttons = input.buttons;
 const platform = @import("toml");
 
 /// Selects the physical face-button convention.
@@ -65,11 +66,11 @@ pub fn parseSetting(content: []const u8) ButtonLayout {
 pub fn normalizeEvent(layout: ButtonLayout, event_value: input.InputEvent) input.InputEvent {
     if (layout == .nintendo or event_value.type != input.EV_KEY) return event_value;
     var result = event_value;
-    result.code = switch (event_value.code) {
-        device.config.KEY_A => device.config.KEY_B,
-        device.config.KEY_B => device.config.KEY_A,
-        device.config.KEY_X => device.config.KEY_Y,
-        device.config.KEY_Y => device.config.KEY_X,
+    result.code = switch (buttons.fromKeycode(event_value.code)) {
+        .a => buttons.keycode(.b),
+        .b => buttons.keycode(.a),
+        .x => buttons.keycode(.y),
+        .y => buttons.keycode(.x),
         else => event_value.code,
     };
     return result;

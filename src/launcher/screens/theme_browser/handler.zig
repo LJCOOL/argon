@@ -1,7 +1,7 @@
 //! Handles theme previews and navigation.
 
-const device = @import("device");
 const input_mod = @import("input");
+const buttons = input_mod.buttons;
 const screen_mod = @import("screen");
 const settings = @import("settings");
 const osd = @import("osd");
@@ -19,8 +19,8 @@ fn invalidateThemedOsdTiles() void {
 
 /// Previews themes; A persists; B restores.
 pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEvent) ?Intent {
-    switch (event.code) {
-        device.config.KEY_UP => {
+    switch (buttons.fromKeycode(event.code)) {
+        .up => {
             if (payload.selected > 0) {
                 const previous_scroll = payload.scroll;
                 payload.selected -= 1;
@@ -34,7 +34,7 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
                 }
             }
         },
-        device.config.KEY_DOWN => {
+        .down => {
             if (payload.selected + 1 < payload.themes.len) {
                 const previous_scroll = payload.scroll;
                 payload.selected += 1;
@@ -48,7 +48,7 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
                 }
             }
         },
-        device.config.KEY_A => {
+        .a => {
             if (payload.selected < payload.themes.len) {
                 const chosen = payload.themes[payload.selected];
 
@@ -63,7 +63,7 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
             }
             return .{ .pop = {} };
         },
-        device.config.KEY_B => {
+        .b => {
             ctx.theme = ctx.saved_theme;
             invalidateThemedOsdTiles();
             return .{ .pop = {} };

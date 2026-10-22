@@ -1,8 +1,8 @@
 //! Handles ROM browsing, launches, and navigation.
 
 const std = @import("std");
-const device = @import("device");
 const input_mod = @import("input");
+const buttons = input_mod.buttons;
 const screen_mod = @import("screen");
 const browse = @import("browse");
 const settings = @import("settings");
@@ -22,15 +22,15 @@ fn moveSelection(ctx: *Ctx, payload: *RomBrowseState, previous_scroll: usize) vo
 
 /// Maps ROM-browser input to navigation or launch intents; invalid events return null.
 pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) ?Intent {
-    switch (event.code) {
-        device.config.KEY_L, device.config.KEY_R => {
+    switch (buttons.fromKeycode(event.code)) {
+        .l1, .r1 => {
             if (event.value != input_mod.EV_KEY_DOWN or payload.roms.len == 0) return null;
             const step = if (ctx.view_mode == .horizontal_coverflow) 10 else @max(ctx.max_visible, 1);
             const previous_scroll = payload.scroll;
             const previous_selected = payload.selected;
             const last = payload.roms.len - 1;
             const selected = @min(previous_selected, last);
-            payload.selected = if (event.code == device.config.KEY_L)
+            payload.selected = if (buttons.fromKeycode(event.code) == .l1)
                 selected -| step
             else
                 selected + @min(step, last - selected);
@@ -48,7 +48,7 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
             ctx.noteMarquee();
             moveSelection(ctx, payload, previous_scroll);
         },
-        device.config.KEY_UP => {
+        .up => {
             if (ctx.view_mode != .horizontal_coverflow) {
                 if (payload.selected > 0) {
                     const previous_scroll = payload.scroll;
@@ -60,7 +60,7 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
                 }
             }
         },
-        device.config.KEY_DOWN => {
+        .down => {
             if (ctx.view_mode != .horizontal_coverflow) {
                 if (payload.selected + 1 < payload.roms.len) {
                     const previous_scroll = payload.scroll;
@@ -72,9 +72,9 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
                 }
             }
         },
-        device.config.KEY_LEFT, device.config.KEY_RIGHT => {
+        .left, .right => {
             if (ctx.view_mode == .horizontal_coverflow) {
-                if (event.code == device.config.KEY_LEFT) {
+                if (buttons.fromKeycode(event.code) == .left) {
                     if (payload.selected > 0) {
                         const previous_scroll = payload.scroll;
                         payload.selected -= 1;
@@ -93,7 +93,7 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
                 }
             }
         },
-        device.config.KEY_A => launch_gl_a: {
+        .a => launch_gl_a: {
             if (payload.selected >= payload.roms.len) break :launch_gl_a;
             const entry = payload.roms[payload.selected];
 
@@ -136,7 +136,7 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
                 .autoload = true,
             } } };
         },
-        device.config.KEY_Y => launch_gl_y: {
+        .y => launch_gl_y: {
             if (payload.selected >= payload.roms.len) break :launch_gl_y;
             const entry = payload.roms[payload.selected];
 
@@ -147,7 +147,7 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
                 .capture_restore = true,
             } } };
         },
-        device.config.KEY_B => {
+        .b => {
             if (payload.root_roms) |root_roms| {
                 const root_selected = payload.root_selected;
                 const root_scroll = payload.root_scroll;
@@ -179,7 +179,7 @@ pub fn handle(ctx: *Ctx, payload: *RomBrowseState, event: input_mod.InputEvent) 
                 } } };
             }
         },
-        device.config.KEY_START => {
+        .start => {
             ctx.view_mode = ctx.view_mode.next();
             ctx.settleTo(payload.selected);
             settings.writeSetting(

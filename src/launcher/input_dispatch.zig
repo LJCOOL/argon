@@ -1,8 +1,8 @@
 //! Routes input and applies launcher intents.
 
 const ctx_mod = @import("ctx.zig");
-const device = @import("device");
 const input_mod = @import("input");
+const buttons = input_mod.buttons;
 const input_map = @import("input_map");
 const autosave = @import("autosave");
 
@@ -29,8 +29,8 @@ fn resumeLatest(ctx: *Ctx) ?Intent {
 
 /// Routes global shortcuts before forwarding unhandled events to the active screen.
 pub fn dispatch(ctx: *Ctx, event: input_mod.InputEvent) ?Intent {
-    if (event.code == device.config.KEY_MENU) return resumeLatest(ctx);
-    if (event.code == device.config.KEY_SELECT) {
+    if (buttons.fromKeycode(event.code) == .menu) return resumeLatest(ctx);
+    if (buttons.fromKeycode(event.code) == .select) {
         switch (ctx.screen) {
             .system_settings => return null,
             else => {},

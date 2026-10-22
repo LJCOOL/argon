@@ -1,7 +1,7 @@
 //! Handles font previews, confirmation, and cancellation.
 
-const device = @import("device");
 const input = @import("input");
+const buttons = input.buttons;
 const atlas = @import("atlas");
 const settings = @import("settings");
 const log = @import("log");
@@ -10,10 +10,10 @@ const screen = @import("screen");
 
 /// Previews bundled fonts; A saves the choice and B restores the previous preference.
 pub fn handle(ctx: *ctx_mod.Ctx, payload: *@FieldType(screen.Screen, "font"), event: input.InputEvent) ?ctx_mod.Intent {
-    switch (event.code) {
-        device.config.KEY_UP, device.config.KEY_DOWN => {
+    switch (buttons.fromKeycode(event.code)) {
+        .up, .down => {
             var selected = payload.selected;
-            if (event.code == device.config.KEY_UP) {
+            if (buttons.fromKeycode(event.code) == .up) {
                 if (selected == 0) return null;
                 selected -= 1;
             } else {
@@ -26,11 +26,11 @@ pub fn handle(ctx: *ctx_mod.Ctx, payload: *@FieldType(screen.Screen, "font"), ev
             ctx.snapTo(payload.selected);
             ctx.noteMarquee();
         },
-        device.config.KEY_A => {
+        .a => {
             settings.writeSetting(ctx.io, ctx.allocator, "font", @tagName(atlas.currentFont()), log.info);
             return .{ .pop = {} };
         },
-        device.config.KEY_B => {
+        .b => {
             atlas.setFont(ctx.saved_font);
             @import("osd").invalidateThemeTiles();
             ctx.noteMarquee();

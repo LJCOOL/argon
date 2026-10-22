@@ -1004,6 +1004,12 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     run_device_notify_tests.step.name = "run device_notify_tests";
     test_step.dependOn(&run_device_notify_tests.step);
 
+    const buttons_tests = b.addTest(.{ .root_module = test_module.create(b, host_input_mod, b.path("src/input/buttons_test.zig")) });
+    const run_buttons_tests = b.addRunArtifact(buttons_tests);
+    const buttons_tests_step = b.step("buttons-tests", "Run logical button mapping tests");
+    buttons_tests_step.dependOn(&run_buttons_tests.step);
+    test_step.dependOn(&run_buttons_tests.step);
+
     const host_input_map_mod = b.createModule(.{
         .root_source_file = b.path("src/input/input_map.zig"),
         .target = b.graph.host,

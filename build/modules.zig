@@ -493,6 +493,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .link_libc = true,
     });
     runner_mod.addImport("device", device_mod);
+    runner_mod.addImport("input", input_mod);
     runner_mod.addImport("dev_screenshot", dev_screenshot_mod);
     runner_mod.addImport("fb", fb_mod);
     runner_mod.addImport("z2d", z2d_mod);
@@ -823,6 +824,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .optimize = optimize,
     });
     daemon_mod.addImport("device", device_mod);
+    daemon_mod.addImport("input", input_mod);
     daemon_mod.addImport("vol_brt", vol_brt_mod);
     daemon_mod.addImport("power", power_mod);
     daemon_mod.addImport("lifecycle", b.createModule(.{

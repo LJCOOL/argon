@@ -3,6 +3,7 @@
 const std = @import("std");
 const device = @import("device");
 const input = @import("input");
+const buttons = input.buttons;
 const screen = @import("screen");
 
 const input_dispatch = @import("input_dispatch");
@@ -61,10 +62,10 @@ fn fastDirection(direction: dar.NavDir) fast_scroll.Direction {
 
 fn keyCodeForDirection(direction: dar.NavDir) u16 {
     return switch (direction) {
-        .up => device.config.KEY_UP,
-        .right => device.config.KEY_RIGHT,
-        .down => device.config.KEY_DOWN,
-        .left => device.config.KEY_LEFT,
+        .up => buttons.keycode(.up),
+        .right => buttons.keycode(.right),
+        .down => buttons.keycode(.down),
+        .left => buttons.keycode(.left),
     };
 }
 

@@ -4,6 +4,7 @@ const std = @import("std");
 const linux = std.os.linux;
 const builtin = @import("builtin");
 const device = @import("device");
+const buttons = @import("input").buttons;
 const vol_brt = @import("vol_brt");
 const power = @import("power");
 const lifecycle = @import("lifecycle");
@@ -797,7 +798,7 @@ fn checkHallSensor(state: *DaemonState, status_fd: i32) bool {
 fn handleButtonEvent(ev: InputEvent, state: *DaemonState) void {
     if (ev.type != EV_KEY) return;
 
-    if (ev.code == device.config.KEY_POWER) {
+    if (buttons.fromKeycode(ev.code) == .power) {
         if (ev.value == 1) {
             power.daemonLog("KEY_POWER down");
 

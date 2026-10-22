@@ -3,6 +3,7 @@
 const std = @import("std");
 const device = @import("device");
 const input_mod = @import("input");
+const buttons = input_mod.buttons;
 const screen_mod = @import("screen");
 const theme_mod = @import("theme");
 const toml = @import("toml");
@@ -32,8 +33,8 @@ pub fn nextScale(layout: Layout, current: u8) u8 {
 /// Clamps settings; failed loads return empty.
 pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEvent) ?Intent {
     const entries = screen_mod.systemSettingsEntries();
-    switch (event.code) {
-        device.config.KEY_UP => {
+    switch (buttons.fromKeycode(event.code)) {
+        .up => {
             if (payload.selected > 0) {
                 const previous_scroll = payload.scroll;
                 payload.selected -= 1;
@@ -41,7 +42,7 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
                 if (payload.scroll != previous_scroll) ctx.settleTo(payload.selected) else ctx.snapTo(payload.selected);
             }
         },
-        device.config.KEY_DOWN => {
+        .down => {
             if (payload.selected + 1 < entries.len) {
                 const previous_scroll = payload.scroll;
                 payload.selected += 1;
@@ -49,7 +50,7 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
                 if (payload.scroll != previous_scroll) ctx.settleTo(payload.selected) else ctx.snapTo(payload.selected);
             }
         },
-        device.config.KEY_A => {
+        .a => {
             if (payload.selected >= entries.len) {} else if (std.mem.eql(u8, entries[payload.selected].name, "Theme")) {
                 ctx.saved_theme = ctx.theme;
                 var themes_path_buf: [512]u8 = undefined;
@@ -119,7 +120,7 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
                 }
             }
         },
-        device.config.KEY_B => {
+        .b => {
             return .{ .pop = {} };
         },
         else => {},

@@ -4,6 +4,9 @@ const std = @import("std");
 const linux = std.os.linux;
 const device = @import("device");
 
+/// Logical button mapping for the active device.
+pub const buttons = @import("buttons.zig");
+
 /// Linux key event type.
 pub const EV_KEY: u16 = 0x01;
 /// Linux key-press event value.
@@ -308,7 +311,7 @@ pub fn drainLauncherEvents(
                         115,
                         114,
                         1,
-                        device.config.KEY_Y,
+                        buttons.keycode(.y),
                         ops.screenshot_enabled,
                     );
                     result.state = event_result.state;

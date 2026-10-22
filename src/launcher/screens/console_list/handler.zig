@@ -1,8 +1,8 @@
 //! Handles console navigation and screen transitions.
 
 const std = @import("std");
-const device = @import("device");
 const input_mod = @import("input");
+const buttons = input_mod.buttons;
 const screen_mod = @import("screen");
 const browse = @import("browse");
 const log = @import("log");
@@ -16,8 +16,8 @@ const ConsoleListState = @FieldType(screen_mod.Screen, "console_list");
 
 /// Clamps selection; failures return null.
 pub fn handle(ctx: *Ctx, payload: *ConsoleListState, event: input_mod.InputEvent) ?Intent {
-    switch (event.code) {
-        device.config.KEY_UP => {
+    switch (buttons.fromKeycode(event.code)) {
+        .up => {
             if (payload.selected > 0) {
                 const previous_scroll = payload.scroll;
                 payload.selected -= 1;
@@ -26,7 +26,7 @@ pub fn handle(ctx: *Ctx, payload: *ConsoleListState, event: input_mod.InputEvent
                 if (payload.scroll != previous_scroll) ctx.settleTo(payload.selected) else ctx.snapTo(payload.selected);
             }
         },
-        device.config.KEY_DOWN => {
+        .down => {
             if (payload.selected + 1 < payload.consoles.len) {
                 const previous_scroll = payload.scroll;
                 payload.selected += 1;
@@ -35,7 +35,7 @@ pub fn handle(ctx: *Ctx, payload: *ConsoleListState, event: input_mod.InputEvent
                 if (payload.scroll != previous_scroll) ctx.settleTo(payload.selected) else ctx.snapTo(payload.selected);
             }
         },
-        device.config.KEY_A => {
+        .a => {
             if (payload.selected < payload.consoles.len) {
                 const console = payload.consoles[payload.selected];
                 log.info("KEY_A: buildRomList start");
@@ -67,7 +67,7 @@ pub fn handle(ctx: *Ctx, payload: *ConsoleListState, event: input_mod.InputEvent
                 };
             }
         },
-        device.config.KEY_Y => {
+        .y => {
             if (!(ctx.recents_roms.len > 0)) return null;
 
             const recents_copy = recents.dupeRecentsList(ctx.allocator, ctx.recents_roms) catch |e| {
@@ -96,7 +96,7 @@ pub fn handle(ctx: *Ctx, payload: *ConsoleListState, event: input_mod.InputEvent
                 },
             };
         },
-        device.config.KEY_B => {},
+        .b => {},
         else => {},
     }
     return null;

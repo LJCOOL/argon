@@ -1,9 +1,9 @@
 //! Renders the charging screen until exit.
 
 const std = @import("std");
-const device = @import("device");
 const z2d = @import("z2d");
 const input = @import("input");
+const buttons = input.buttons;
 const tmpfs = @import("tmpfs");
 const daemon = @import("daemon");
 const fb_mod = @import("fb");
@@ -122,7 +122,7 @@ pub fn run(
                 if (ch_ev.type == input.EV_KEY) {
                     idle_last_activity_ns = now;
                 }
-                if (ch_ev.type == input.EV_KEY and ch_ev.value == input.EV_KEY_DOWN and ch_ev.code == device.config.KEY_POWER) {
+                if (ch_ev.type == input.EV_KEY and ch_ev.value == input.EV_KEY_DOWN and buttons.fromKeycode(ch_ev.code) == .power) {
                     input.drainInput(in_fd_int);
                     break;
                 }

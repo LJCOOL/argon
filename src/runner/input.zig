@@ -2,6 +2,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const device = @import("device");
+const buttons = @import("input").buttons;
 const libretro = @import("libretro.zig");
 const vol_brt = @import("vol_brt");
 const dev_screenshot = @import("dev_screenshot");
@@ -79,21 +80,21 @@ fn advanceStylus() void {
 }
 
 fn keycodeToJoypadId(code: u16) ?u5 {
-    return switch (code) {
-        device.config.KEY_UP => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_UP),
-        device.config.KEY_DOWN => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN),
-        device.config.KEY_LEFT => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT),
-        device.config.KEY_RIGHT => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT),
-        device.config.KEY_A => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_A),
-        device.config.KEY_B => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_B),
-        device.config.KEY_X => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_X),
-        device.config.KEY_Y => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_Y),
-        device.config.KEY_L => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_L),
-        device.config.KEY_R => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R),
-        device.config.KEY_L2 => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_L2),
-        device.config.KEY_R2 => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R2),
-        device.config.KEY_SELECT => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_SELECT),
-        device.config.KEY_START => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_START),
+    return switch (buttons.fromKeycode(code)) {
+        .up => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_UP),
+        .down => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN),
+        .left => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT),
+        .right => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT),
+        .a => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_A),
+        .b => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_B),
+        .x => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_X),
+        .y => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_Y),
+        .l1 => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_L),
+        .r1 => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R),
+        .l2 => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_L2),
+        .r2 => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R2),
+        .select => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_SELECT),
+        .start => @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_START),
 
         else => null,
     };
@@ -238,7 +239,7 @@ pub fn consumePendingScreenSwap() bool {
 
 /// Consumes Menu+R2 events for DS games and queues at most one swap per Menu cycle.
 pub fn handleScreenSwapEvent(menu_is_held: bool, code: u16, value: i32) bool {
-    if (!touch_controls_enabled or !menu_is_held or code != device.config.KEY_R2) return false;
+    if (!touch_controls_enabled or !menu_is_held or buttons.fromKeycode(code) != .r2) return false;
     if (value == EV_KEY_DOWN and !menu_screen_swap_used) {
         pending_screen_swap = true;
         menu_screen_swap_used = true;
@@ -378,13 +379,13 @@ fn isSuppressedKey(code: u16, value: i32) bool {
 }
 
 fn saveStateMenuEventForKey(code: u16) ?SaveStateMenuEvent {
-    return switch (code) {
-        device.config.KEY_LEFT => .left,
-        device.config.KEY_RIGHT => .right,
-        device.config.KEY_Y => .save,
-        device.config.KEY_A => .load,
-        device.config.KEY_X => .delete,
-        device.config.KEY_B => .close,
+    return switch (buttons.fromKeycode(code)) {
+        .left => .left,
+        .right => .right,
+        .y => .save,
+        .a => .load,
+        .x => .delete,
+        .b => .close,
         else => null,
     };
 }
@@ -465,7 +466,7 @@ pub fn consumeMenuReleased() bool {
 }
 
 fn isDevScreenshotChord(menu_is_held: bool, code: u16, value: i32, enabled: bool) bool {
-    return enabled and menu_is_held and code == device.config.KEY_Y and value == EV_KEY_DOWN;
+    return enabled and menu_is_held and buttons.fromKeycode(code) == .y and value == EV_KEY_DOWN;
 }
 
 fn handleDevScreenshotEvent(
@@ -475,7 +476,7 @@ fn handleDevScreenshotEvent(
     enabled: bool,
     used: *bool,
 ) bool {
-    if (!enabled or !menu_is_held or code != device.config.KEY_Y) return false;
+    if (!enabled or !menu_is_held or buttons.fromKeycode(code) != .y) return false;
     if (isDevScreenshotChord(menu_is_held, code, value, enabled) and !used.*) {
         used.* = true;
         dev_screenshot.request();
@@ -490,7 +491,7 @@ pub fn handleSaveStateOpenEvent(
     value: i32,
     used: *bool,
 ) bool {
-    if (!menu_is_held or code != device.config.KEY_X) return false;
+    if (!menu_is_held or buttons.fromKeycode(code) != .x) return false;
     if (!used.* and value == EV_KEY_DOWN and !pending_save_state_open) pending_save_state_open = true;
     used.* = true;
     return true;
@@ -512,7 +513,7 @@ pub fn inputPollCallback() callconv(.c) void {
         trackPhysicalKey(ev.code, ev.value);
 
         if (!save_state_menu_active and isSuppressedKey(ev.code, ev.value)) {
-            if (ev.code == device.config.KEY_MENU and ev.value == EV_KEY_UP) {
+            if (buttons.fromKeycode(ev.code) == .menu and ev.value == EV_KEY_UP) {
                 menu_held = false;
                 menu_up_pending = false;
                 menu_down_seen = false;
@@ -526,7 +527,7 @@ pub fn inputPollCallback() callconv(.c) void {
             continue;
         }
 
-        if (ev.code == device.config.KEY_MENU) {
+        if (buttons.fromKeycode(ev.code) == .menu) {
             if (save_state_menu_active) {
                 if (ev.value == EV_KEY_DOWN) {
                     menu_held = true;
@@ -588,7 +589,7 @@ pub fn inputPollCallback() callconv(.c) void {
         }
 
         if (save_state_menu_active) {
-            if (menu_held and ev.code == device.config.KEY_X) menu_save_state_used = true;
+            if (menu_held and buttons.fromKeycode(ev.code) == .x) menu_save_state_used = true;
             if (!menu_held and ev.value == EV_KEY_DOWN) {
                 if (saveStateMenuEventForKey(ev.code)) |event| queueSaveStateMenuEvent(event);
             }
@@ -607,11 +608,11 @@ pub fn inputPollCallback() callconv(.c) void {
 
         if (handleScreenSwapEvent(menu_held, ev.code, ev.value)) {
             button_state &= ~joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2);
-            if (ev.value == EV_KEY_DOWN) suppressed_keys[device.config.KEY_R2] = true;
+            if (ev.value == EV_KEY_DOWN) suppressed_keys[buttons.keycode(.r2)] = true;
             continue;
         }
 
-        if (ev.value == EV_KEY_DOWN and ev.code == device.config.KEY_SELECT and menu_held) {
+        if (ev.value == EV_KEY_DOWN and buttons.fromKeycode(ev.code) == .select and menu_held) {
             pending_disc_swap = true;
             menu_disc_used = true;
             const select_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_SELECT);
@@ -619,14 +620,14 @@ pub fn inputPollCallback() callconv(.c) void {
             continue;
         }
 
-        if (ev.value == EV_KEY_DOWN and ev.code == device.config.KEY_START and menu_held) {
+        if (ev.value == EV_KEY_DOWN and buttons.fromKeycode(ev.code) == .start and menu_held) {
             pending_settings_open = true;
             const start_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_START);
             button_state &= ~(@as(u32, 1) << start_id);
             continue;
         }
 
-        if (ev.value == EV_KEY_DOWN and ev.code == device.config.KEY_R and menu_held) {
+        if (ev.value == EV_KEY_DOWN and buttons.fromKeycode(ev.code) == .r1 and menu_held) {
             menu_ff_used = true;
             r_chord_live = true;
             r_held = true;
@@ -636,7 +637,7 @@ pub fn inputPollCallback() callconv(.c) void {
             continue;
         }
 
-        if (ev.code == device.config.KEY_R and r_chord_live) {
+        if (buttons.fromKeycode(ev.code) == .r1 and r_chord_live) {
             if (ev.value == EV_KEY_UP) {
                 r_held = false;
                 r_chord_release_ts_sec = ev.time_sec;
@@ -648,11 +649,11 @@ pub fn inputPollCallback() callconv(.c) void {
         }
 
         if ((ev.value == EV_KEY_DOWN or ev.value == 2) and menu_held and
-            (ev.code == device.config.KEY_VOL_UP or ev.code == device.config.KEY_VOL_DOWN))
+            (buttons.fromKeycode(ev.code) == .volume_up or buttons.fromKeycode(ev.code) == .volume_down))
         {
             menu_vol_used = true;
 
-            const sign: i32 = if (ev.code == device.config.KEY_VOL_UP) 1 else -1;
+            const sign: i32 = if (buttons.fromKeycode(ev.code) == .volume_up) 1 else -1;
             switch (vol_brt.adjustBrightness(sign)) {
                 .changed => |level| pending_brightness = level,
                 else => {},
@@ -661,9 +662,9 @@ pub fn inputPollCallback() callconv(.c) void {
         }
 
         if ((ev.value == EV_KEY_DOWN or ev.value == 2) and !menu_held and
-            (ev.code == device.config.KEY_VOL_UP or ev.code == device.config.KEY_VOL_DOWN))
+            (buttons.fromKeycode(ev.code) == .volume_up or buttons.fromKeycode(ev.code) == .volume_down))
         {
-            const sign: i32 = if (ev.code == device.config.KEY_VOL_UP) 1 else -1;
+            const sign: i32 = if (buttons.fromKeycode(ev.code) == .volume_up) 1 else -1;
             switch (vol_brt.adjustVolume(sign)) {
                 .changed => |level| pending_volume = level,
                 else => {},
@@ -672,12 +673,12 @@ pub fn inputPollCallback() callconv(.c) void {
 
         if (ev.value == EV_KEY_DOWN) {
             if (keycodeToJoypadId(ev.code)) |id| {
-                if (ev.code == device.config.KEY_R) r_held = true;
+                if (buttons.fromKeycode(ev.code) == .r1) r_held = true;
                 button_state |= (@as(u32, 1) << id);
             }
         } else if (ev.value == EV_KEY_UP) {
             if (keycodeToJoypadId(ev.code)) |id| {
-                if (ev.code == device.config.KEY_R) r_held = false;
+                if (buttons.fromKeycode(ev.code) == .r1) r_held = false;
                 button_state &= ~(@as(u32, 1) << id);
             }
         }

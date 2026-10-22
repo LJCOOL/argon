@@ -5,6 +5,7 @@ const linux = std.os.linux;
 const z2d = @import("z2d");
 const device = @import("device");
 const input_mod = @import("input");
+const buttons = input_mod.buttons;
 const input_dispatch = @import("input_dispatch");
 const screen_mod = @import("screen");
 
@@ -113,11 +114,11 @@ pub const InputRuntime = struct {
             if (ioctl_signed >= 0) {
                 const keys = input_mod.stateFromKeyBitmap(
                     bitmap,
-                    device.config.KEY_MENU,
-                    device.config.KEY_UP,
-                    device.config.KEY_RIGHT,
-                    device.config.KEY_DOWN,
-                    device.config.KEY_LEFT,
+                    buttons.keycode(.menu),
+                    buttons.keycode(.up),
+                    buttons.keycode(.right),
+                    buttons.keycode(.down),
+                    buttons.keycode(.left),
                 );
                 self.restoreKeyState(keys);
                 self.event_state = .{ .menu_held = keys.menu_held };
@@ -344,11 +345,11 @@ pub const InputRuntime = struct {
 };
 
 fn navDirForCode(code: u16) ?dar.NavDir {
-    return switch (code) {
-        device.config.KEY_UP => .up,
-        device.config.KEY_RIGHT => .right,
-        device.config.KEY_DOWN => .down,
-        device.config.KEY_LEFT => .left,
+    return switch (buttons.fromKeycode(code)) {
+        .up => .up,
+        .right => .right,
+        .down => .down,
+        .left => .left,
         else => null,
     };
 }
