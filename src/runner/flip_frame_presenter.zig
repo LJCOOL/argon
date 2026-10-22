@@ -4,8 +4,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const device = @import("device");
 const fb = @import("fb");
-const mi_gfx = @import("mi_gfx.zig");
-const mi_gfx_backend = @import("mi_gfx_backend");
+const flip_gfx = @import("flip_gfx.zig");
+const flip_gfx_backend = @import("flip_gfx_backend");
 const display_effect = @import("display_effect");
 
 const request_types = device.frame_request;
@@ -13,27 +13,27 @@ const request_types = device.frame_request;
 /// Describes one frame for a presenter without addresses or composition details.
 pub const FrameRequest = request_types.FrameRequest;
 /// Names a retained composition layer: overlay, osd, or badge.
-pub const Layer = mi_gfx.Layer;
+pub const Layer = flip_gfx.Layer;
 /// Holds one frame's staging and composition state until released.
-pub const Frame = mi_gfx.FrameLease;
+pub const Frame = flip_gfx.FrameLease;
 /// Describes the OSD layer stride, height, and allocation size.
-pub const OsdLayerDimensions = mi_gfx.OsdLayerDimensions;
+pub const OsdLayerDimensions = flip_gfx.OsdLayerDimensions;
 /// Computes ARGB OSD storage dimensions for a screen width and UI scale.
-pub const osdLayerDimensions = mi_gfx.osdLayerDimensions;
+pub const osdLayerDimensions = flip_gfx.osdLayerDimensions;
 /// Supplies the I/O instance used for staging synchronization.
-pub const setIo = mi_gfx.setIo;
+pub const setIo = flip_gfx.setIo;
 /// Returns the writable bytes of a layer, or null when unavailable.
-pub const layerBytes = mi_gfx.layerBytes;
+pub const layerBytes = flip_gfx.layerBytes;
 /// Returns a layer's ARGB8888 stride in bytes, or null when unavailable.
-pub const layerStrideBytes = mi_gfx.layerStrideBytes;
+pub const layerStrideBytes = flip_gfx.layerStrideBytes;
 /// Takes the staging allocation for a caller that reads it outside a frame.
-pub const acquireStaging = mi_gfx.acquireStaging;
+pub const acquireStaging = flip_gfx.acquireStaging;
 /// Releases staging taken by `acquireStaging`; callable from a completion callback.
-pub const releaseStaging = mi_gfx.releaseStaging;
+pub const releaseStaging = flip_gfx.releaseStaging;
 /// Releases a frame after its job completes; callable from the worker thread.
-pub const releaseFrame = mi_gfx.releaseFrameLease;
+pub const releaseFrame = flip_gfx.releaseFrameLease;
 /// Returns the padded ARGB8888 staging stride for a width, or null when too wide.
-pub const stagingStrideBytes = mi_gfx.stagingArgb8888StrideBytes;
+pub const stagingStrideBytes = flip_gfx.stagingArgb8888StrideBytes;
 
 const screen_width: u32 = device.config.screen_width;
 const screen_height: u32 = device.config.screen_height;
@@ -78,12 +78,12 @@ pub const Availability = struct {
 
 /// Holds the source descriptors one plan composes from.
 pub const Sources = struct {
-    clear: ?mi_gfx.PlanSource = null,
-    core: ?mi_gfx.PlanSource = null,
-    effect: ?mi_gfx.PlanSource = null,
-    overlay: ?mi_gfx.PlanSource = null,
-    osd: ?mi_gfx.PlanSource = null,
-    badge: ?mi_gfx.PlanSource = null,
+    clear: ?flip_gfx.PlanSource = null,
+    core: ?flip_gfx.PlanSource = null,
+    effect: ?flip_gfx.PlanSource = null,
+    overlay: ?flip_gfx.PlanSource = null,
+    osd: ?flip_gfx.PlanSource = null,
+    badge: ?flip_gfx.PlanSource = null,
 };
 
 /// Locates a display rectangle on the physical panel.
@@ -101,7 +101,7 @@ fn log(msg: []const u8) void {
 /// Installs the diagnostic log sink, or clears it with null.
 pub fn setLogger(sink: ?*const fn (msg: []const u8) void) void {
     log_fn = sink;
-    mi_gfx.setLogger(sink);
+    flip_gfx.setLogger(sink);
 }
 
 /// Reports whether a framebuffer stride and height allow tightly packed page addressing.
@@ -137,7 +137,7 @@ pub fn init(layout: DisplayLayout) bool {
         return false;
     }
     if (layout.virtual_rows < layout.rows * layout.page_count) return false;
-    if (!mi_gfx.loadLibs() or !mi_gfx.initMma()) return false;
+    if (!flip_gfx.loadLibs() or !flip_gfx.initMma()) return false;
     display_base = base;
     log("video: MI_GFX present active");
     return true;
@@ -145,14 +145,14 @@ pub fn init(layout: DisplayLayout) bool {
 
 /// Releases hardware composition resources and forgets the bound framebuffer.
 pub fn deinit() void {
-    mi_gfx.deinitMma();
-    mi_gfx.closeDev();
+    flip_gfx.deinitMma();
+    flip_gfx.closeDev();
     display_base = 0;
 }
 
 /// Reports whether composition resources are allocated.
 pub fn isInitialized() bool {
-    return mi_gfx.isInitialized();
+    return flip_gfx.isInitialized();
 }
 
 /// Reports whether the bound framebuffer can receive tightly packed pages.
@@ -161,7 +161,7 @@ pub fn displayReady() bool {
 }
 
 fn pageAddress(page: u32) u64 {
-    return mi_gfx.pagePhysicalAddress(display_base, page, display_rows, display_line_length);
+    return flip_gfx.pagePhysicalAddress(display_base, page, display_rows, display_line_length);
 }
 
 /// Converts a logical rectangle origin into its physical panel corner.
@@ -204,26 +204,26 @@ pub fn accepts(request: *const FrameRequest, available: Availability) bool {
 }
 
 fn currentAvailability() Availability {
-    const clear = mi_gfx.clearSource();
+    const clear = flip_gfx.clearSource();
     return .{
-        .clear_source = if (clear) |source| mi_gfx.isValidPlanSource(source) else false,
-        .overlay_layer = mi_gfx.layerBytes(.overlay) != null,
-        .osd_layer = mi_gfx.layerBytes(.osd) != null,
-        .badge_layer = mi_gfx.layerBytes(.badge) != null,
-        .scanline_mask = mi_gfx.scanlineMaskAvailable(),
-        .lcd_mask = mi_gfx.lcdMaskAvailable(),
+        .clear_source = if (clear) |source| flip_gfx.isValidPlanSource(source) else false,
+        .overlay_layer = flip_gfx.layerBytes(.overlay) != null,
+        .osd_layer = flip_gfx.layerBytes(.osd) != null,
+        .badge_layer = flip_gfx.layerBytes(.badge) != null,
+        .scanline_mask = flip_gfx.scanlineMaskAvailable(),
+        .lcd_mask = flip_gfx.lcdMaskAvailable(),
     };
 }
 
-fn layerSourceFor(layer: Layer, rect: request_types.Rect) ?mi_gfx.PlanSource {
-    const stride_bytes = mi_gfx.layerStrideBytes(layer) orelse return null;
+fn layerSourceFor(layer: Layer, rect: request_types.Rect) ?flip_gfx.PlanSource {
+    const stride_bytes = flip_gfx.layerStrideBytes(layer) orelse return null;
     const used_bytes = std.math.mul(u32, rect.height, stride_bytes) catch return null;
-    return mi_gfx.layerSource(layer, rect.width, rect.height, used_bytes);
+    return flip_gfx.layerSource(layer, rect.width, rect.height, used_bytes);
 }
 
 fn layerSources(request: *const FrameRequest) Sources {
     return .{
-        .overlay = if (request.overlay) mi_gfx.layerSource(.overlay, screen_width, screen_height, mi_gfx.overlayLayerUsedBytes()) else null,
+        .overlay = if (request.overlay) flip_gfx.layerSource(.overlay, screen_width, screen_height, flip_gfx.overlayLayerUsedBytes()) else null,
         .osd = if (request.osd) |rect| layerSourceFor(.osd, rect) else null,
         .badge = if (request.badge) |rect| layerSourceFor(.badge, rect) else null,
     };
@@ -231,12 +231,12 @@ fn layerSources(request: *const FrameRequest) Sources {
 
 fn appendBlend(
     frame: *Frame,
-    source: ?mi_gfx.PlanSource,
+    source: ?flip_gfx.PlanSource,
     dst_x: u32,
     dst_y: u32,
     dst_w: u32,
     dst_h: u32,
-    rotation: mi_gfx_backend.Rotation,
+    rotation: flip_gfx_backend.Rotation,
 ) bool {
     const source_value = source orelse return false;
     return frame.plan.append(.{ .blend = .{
@@ -249,7 +249,7 @@ fn appendBlend(
     } });
 }
 
-fn appendTile(frame: *Frame, source: ?mi_gfx.PlanSource, rect: request_types.Rect) bool {
+fn appendTile(frame: *Frame, source: ?flip_gfx.PlanSource, rect: request_types.Rect) bool {
     if (rect.width == 0 or rect.height == 0 or rect.x > screen_width or
         rect.width > screen_width - rect.x or rect.y > screen_height or
         rect.height > screen_height - rect.y)
@@ -278,7 +278,7 @@ fn appendLayers(frame: *Frame, request: *const FrameRequest, sources: Sources) b
     return true;
 }
 
-fn appendClear(frame: *Frame, source: mi_gfx.PlanSource) bool {
+fn appendClear(frame: *Frame, source: flip_gfx.PlanSource) bool {
     return frame.plan.append(.{ .primary = .{
         .source = source,
         .format = .argb8888,
@@ -330,7 +330,7 @@ pub fn buildCorePlan(frame: *Frame, request: *const FrameRequest, core: request_
     const primary_dst_w = if (native) viewport.safe_width else screen_width;
     const primary_dst_h = if (native) viewport.safe_height else screen_height;
     if (native and (viewport.safe_width != viewport.draw_width or viewport.safe_height != viewport.draw_height)) return false;
-    if (!mi_gfx.isValidArgb8888Blit(core_source.width, core_source.height, core_source.stride_bytes, primary_dst_x, primary_dst_y, primary_dst_w, primary_dst_h)) return false;
+    if (!flip_gfx.isValidArgb8888Blit(core_source.width, core_source.height, core_source.stride_bytes, primary_dst_x, primary_dst_y, primary_dst_w, primary_dst_h)) return false;
     if (!frame.plan.append(.{ .primary = .{
         .source = core_source,
         .format = .argb8888,
@@ -350,7 +350,7 @@ pub fn buildCorePlan(frame: *Frame, request: *const FrameRequest, core: request_
             const dst_y = if (upright_effect) destination.y else 0;
             const dst_w = if (upright_effect) viewport.safe_width else screen_width;
             const dst_h = if (upright_effect) viewport.safe_height else screen_height;
-            const rotation: mi_gfx_backend.Rotation = if (upright_effect) .rotate_180 else .none;
+            const rotation: flip_gfx_backend.Rotation = if (upright_effect) .rotate_180 else .none;
             if (!appendBlend(frame, source, dst_x, dst_y, dst_w, dst_h, rotation)) return false;
         },
     }
@@ -417,16 +417,16 @@ fn effectFormat(core: request_types.CoreFrame) request_types.PixelFormat {
 }
 
 /// Loads the effect mask a core frame needs and describes it, or returns null when unavailable.
-pub fn prepareEffectSource(core: request_types.CoreFrame) ?mi_gfx.PlanSource {
+pub fn prepareEffectSource(core: request_types.CoreFrame) ?flip_gfx.PlanSource {
     const viewport = core.viewport;
     switch (core.effect) {
         .none => return null,
         .crt => |crt| switch (effectFormat(core)) {
             .xrgb8888 => {
                 if (crt.beam_coverage.len < viewport.safe_height) return null;
-                if (!mi_gfx.prepareScanlineMask(crt.beam_coverage[0..viewport.safe_height])) return null;
-                const mask_bytes = std.math.mul(u32, viewport.safe_height, mi_gfx.scanlineMaskStrideBytes() orelse return null) catch return null;
-                return mi_gfx.scanlineMaskSource(viewport.safe_height, mask_bytes);
+                if (!flip_gfx.prepareScanlineMask(crt.beam_coverage[0..viewport.safe_height])) return null;
+                const mask_bytes = std.math.mul(u32, viewport.safe_height, flip_gfx.scanlineMaskStrideBytes() orelse return null) catch return null;
+                return flip_gfx.scanlineMaskSource(viewport.safe_height, mask_bytes);
             },
             .rgb565 => {
                 if (viewport.y_offset > screen_height or viewport.safe_height > screen_height - viewport.y_offset) return null;
@@ -438,9 +438,9 @@ pub fn prepareEffectSource(core: request_types.CoreFrame) ?mi_gfx.PlanSource {
                     const draw_row = viewport.safe_height - 1 - row;
                     coverage[destination_y + row] = crt.beam_coverage[draw_row];
                 }
-                if (!mi_gfx.prepareScanlineMask(coverage[0..])) return null;
-                const mask_bytes = std.math.mul(u32, screen_height, mi_gfx.scanlineMaskStrideBytes() orelse return null) catch return null;
-                return mi_gfx.scanlineMaskSource(screen_height, mask_bytes);
+                if (!flip_gfx.prepareScanlineMask(coverage[0..])) return null;
+                const mask_bytes = std.math.mul(u32, screen_height, flip_gfx.scanlineMaskStrideBytes() orelse return null) catch return null;
+                return flip_gfx.scanlineMaskSource(screen_height, mask_bytes);
             },
         },
         .lcd => |lcd| {
@@ -452,8 +452,8 @@ pub fn prepareEffectSource(core: request_types.CoreFrame) ?mi_gfx.PlanSource {
             for (0..viewport.safe_height) |row| bounded_rows[row] = @min(lcd.source_rows[row], core.source_height - 1);
             const destination = lcdMaskRect(viewport.x_offset, viewport.y_offset, viewport.safe_width, viewport.safe_height);
             const upright = core.source_format == .rgb565 and core.staging == .cpu_scaled;
-            const rotation: mi_gfx_backend.Rotation = if (upright) .none else .rotate_180;
-            if (!mi_gfx.prepareLcdMask(
+            const rotation: flip_gfx_backend.Rotation = if (upright) .none else .rotate_180;
+            if (!flip_gfx.prepareLcdMask(
                 destination.dst_x,
                 destination.dst_y,
                 destination.dst_w,
@@ -466,25 +466,25 @@ pub fn prepareEffectSource(core: request_types.CoreFrame) ?mi_gfx.PlanSource {
                 viewport.draw_height,
                 rotation,
             )) return null;
-            const mask_stride_bytes = mi_gfx.lcdMaskStrideBytes() orelse return null;
+            const mask_stride_bytes = flip_gfx.lcdMaskStrideBytes() orelse return null;
             const source_width = if (upright) screen_width else destination.dst_w;
             const source_height = if (upright) screen_height else viewport.safe_height;
             const mask_bytes = std.math.mul(u32, source_height, mask_stride_bytes) catch return null;
-            return mi_gfx.lcdMaskSource(source_width, source_height, mask_bytes);
+            return flip_gfx.lcdMaskSource(source_width, source_height, mask_bytes);
         },
     }
 }
 
-fn stagedSource(image: request_types.StagedImage) ?mi_gfx.PlanSource {
+fn stagedSource(image: request_types.StagedImage) ?flip_gfx.PlanSource {
     const used_bytes = std.math.mul(u32, image.height, image.stride_bytes) catch return null;
-    return mi_gfx.stagingSource(.argb8888, image.width, image.height, image.stride_bytes, used_bytes);
+    return flip_gfx.stagingSource(.argb8888, image.width, image.height, image.stride_bytes, used_bytes);
 }
 
 fn beginCore(frame: *Frame, request: *const FrameRequest, core: request_types.CoreFrame) bool {
-    const stride_bytes = mi_gfx.stagingArgb8888StrideBytes(core.staged.width) orelse return false;
+    const stride_bytes = flip_gfx.stagingArgb8888StrideBytes(core.staged.width) orelse return false;
     if (stride_bytes != core.staged.stride_bytes) return false;
     var sources = layerSources(request);
-    sources.clear = mi_gfx.clearSource();
+    sources.clear = flip_gfx.clearSource();
     sources.core = stagedSource(core.staged) orelse return false;
     sources.effect = prepareEffectSource(core);
     if (core.effect != .none and sources.effect == null) return false;
@@ -492,7 +492,7 @@ fn beginCore(frame: *Frame, request: *const FrameRequest, core: request_types.Co
 }
 
 fn beginDisplayImage(frame: *Frame, request: *const FrameRequest) bool {
-    const stride_bytes = mi_gfx.stagingArgb8888StrideBytes(screen_width) orelse return false;
+    const stride_bytes = flip_gfx.stagingArgb8888StrideBytes(screen_width) orelse return false;
     var sources = layerSources(request);
     sources.core = stagedSource(.{ .width = screen_width, .height = screen_height, .stride_bytes = stride_bytes }) orelse return false;
     return buildDisplayImagePlan(frame, request, sources);
@@ -501,9 +501,9 @@ fn beginDisplayImage(frame: *Frame, request: *const FrameRequest) bool {
 fn beginDualScreen(frame: *Frame, request: *const FrameRequest, dual: request_types.DualScreen) bool {
     const screen_bytes = std.math.mul(u32, dual.screen.height, dual.screen.stride_bytes) catch return false;
     const both_bytes = std.math.mul(u32, screen_bytes, 2) catch return false;
-    if (mi_gfx.stagingAllocationBytes() < both_bytes) return false;
+    if (flip_gfx.stagingAllocationBytes() < both_bytes) return false;
     var sources = layerSources(request);
-    sources.clear = mi_gfx.clearSource();
+    sources.clear = flip_gfx.clearSource();
     sources.core = stagedSource(dual.screen) orelse return false;
     return buildDualScreenPlan(frame, request, dual, sources);
 }
@@ -511,7 +511,7 @@ fn beginDualScreen(frame: *Frame, request: *const FrameRequest, dual: request_ty
 /// Prepares a frame for a request and returns it holding the staging pool, or null when unavailable.
 pub fn beginFrame(request: *const FrameRequest) ?*Frame {
     if (!accepts(request, currentAvailability())) return null;
-    const frame = mi_gfx.acquireFrameLease() orelse return null;
+    const frame = flip_gfx.acquireFrameLease() orelse return null;
     frame.page = request.page;
     const planned = switch (request.content) {
         .core => |core| beginCore(frame, request, core),
@@ -519,7 +519,7 @@ pub fn beginFrame(request: *const FrameRequest) ?*Frame {
         .dual_screen => |dual| beginDualScreen(frame, request, dual),
     };
     if (!planned) {
-        mi_gfx.releaseFrameLease(@ptrCast(frame));
+        flip_gfx.releaseFrameLease(@ptrCast(frame));
         return null;
     }
     return frame;
@@ -527,29 +527,29 @@ pub fn beginFrame(request: *const FrameRequest) ?*Frame {
 
 /// Releases a frame that will not be presented.
 pub fn cancelFrame(frame: *Frame) void {
-    mi_gfx.releaseFrameLease(@ptrCast(frame));
+    flip_gfx.releaseFrameLease(@ptrCast(frame));
 }
 
 /// Returns the staging memory as ARGB8888 pixels, or null when unallocated.
 pub fn stagingPixels(frame: *Frame) ?[]u32 {
     _ = frame;
-    const pointer = mi_gfx.stagingPtr() orelse return null;
-    return @as([*]u32, @ptrCast(@alignCast(pointer)))[0 .. mi_gfx.stagingAllocationBytes() / @sizeOf(u32)];
+    const pointer = flip_gfx.stagingPtr() orelse return null;
+    return @as([*]u32, @ptrCast(@alignCast(pointer)))[0 .. flip_gfx.stagingAllocationBytes() / @sizeOf(u32)];
 }
 
 /// Copies one complete display-native image into staging and returns success.
 pub fn stageFullFrame(frame: *Frame, pixels: []const u8) bool {
     _ = frame;
-    return mi_gfx.stageFullArgb8888Frame(pixels);
+    return flip_gfx.stageFullArgb8888Frame(pixels);
 }
 
 /// Describes how a worker presents the frame asynchronously and releases it on completion.
 pub fn submission(frame: *Frame) request_types.Submission {
     return .{
-        .run = mi_gfx.submitFramePlan,
+        .run = flip_gfx.submitFramePlan,
         .token = pageAddress(frame.page),
         .context = @ptrCast(frame),
-        .complete = mi_gfx.releaseFrameLease,
+        .complete = flip_gfx.releaseFrameLease,
     };
 }
 
@@ -557,11 +557,11 @@ pub fn submission(frame: *Frame) request_types.Submission {
 pub fn present(frame: *Frame) Status {
     const destination = pageAddress(frame.page);
     if (destination == 0) {
-        mi_gfx.releaseFrameLease(@ptrCast(frame));
+        flip_gfx.releaseFrameLease(@ptrCast(frame));
         return .unavailable;
     }
-    const result = mi_gfx.submitFramePlan(@ptrCast(frame), destination);
-    mi_gfx.releaseFrameLease(@ptrCast(frame));
+    const result = flip_gfx.submitFramePlan(@ptrCast(frame), destination);
+    flip_gfx.releaseFrameLease(@ptrCast(frame));
     return if (result == 0) .presented else .failed;
 }
 
@@ -614,7 +614,7 @@ fn sampleBilinear(source: []const u8, stride_bytes: usize, column: BilinearTap, 
     return mixOpaque(top, bottom, row.weight);
 }
 
-fn renderNativeBilinear(page: []u8, primary: mi_gfx.PrimaryOperation, source: []const u8) bool {
+fn renderNativeBilinear(page: []u8, primary: flip_gfx.PrimaryOperation, source: []const u8) bool {
     const stride_bytes: usize = primary.source.stride_bytes;
     const width = primary.source.width;
     const height = primary.source.height;
@@ -671,14 +671,14 @@ pub fn recoverFrom(frame: ?*const Frame, page: []u8, source: []const u8, source_
 
 /// Rebuilds a failed frame's final pixels from staging into a display page.
 pub fn recoverFrame(frame: ?*const Frame, page: []u8) bool {
-    const stride_bytes = mi_gfx.stagingArgb8888StrideBytes(screen_width) orelse {
+    const stride_bytes = flip_gfx.stagingArgb8888StrideBytes(screen_width) orelse {
         log("video: MI_GFX staging stride unavailable for software fallback");
         return false;
     };
-    const staging = mi_gfx.stagingPtr() orelse {
+    const staging = flip_gfx.stagingPtr() orelse {
         log("video: MI_GFX staging buffer unavailable for software fallback");
         return false;
     };
-    const source = @as([*]const u8, @ptrCast(staging))[0..mi_gfx.stagingAllocationBytes()];
+    const source = @as([*]const u8, @ptrCast(staging))[0..flip_gfx.stagingAllocationBytes()];
     return recoverFrom(frame, page, source, stride_bytes);
 }

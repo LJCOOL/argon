@@ -225,7 +225,7 @@ pub fn pageStrideBytes(var_info: FbVarScreenInfo, fixed: FbFixScreenInfo) ?usize
 }
 
 /// Submits one frame to a selected physical framebuffer page.
-pub const GfxSubmitFn = *const fn (
+pub const HwSubmitFn = *const fn (
     dst_padd: u64,
     src_w: u32,
     src_h: u32,
@@ -237,7 +237,7 @@ pub const GfxSubmitFn = *const fn (
 ) callconv(.c) i32;
 
 /// Submits a source physical buffer into a selected physical framebuffer page.
-pub const GfxSubmitFromAddrFn = *const fn (
+pub const HwSubmitFromAddrFn = *const fn (
     src_padd: u64,
     dst_padd: u64,
     src_w: u32,
@@ -251,33 +251,33 @@ pub const GfxSubmitFromAddrFn = *const fn (
 ) callconv(.c) i32;
 
 /// Waits for a submitted hardware fence.
-pub const GfxWaitFn = *const fn (fence: u16) callconv(.c) i32;
+pub const HwWaitFn = *const fn (fence: u16) callconv(.c) i32;
 
 /// Flushes caller-owned source bytes before a hardware submission.
-pub const GfxFlushFn = *const fn (context: *anyopaque, used_bytes: u32) callconv(.c) void;
+pub const HwFlushFn = *const fn (context: *anyopaque, used_bytes: u32) callconv(.c) void;
 
 /// Notifies a caller-owned context about a hardware job event.
-pub const GfxContextFn = *const fn (context: *anyopaque) callconv(.c) void;
+pub const HwContextFn = *const fn (context: *anyopaque) callconv(.c) void;
 
 /// Executes a complete ordered hardware plan against a physical destination page.
-pub const GfxPlanFn = *const fn (context: *anyopaque, dst_padd: u64) callconv(.c) i32;
+pub const HwPlanFn = *const fn (context: *anyopaque, dst_padd: u64) callconv(.c) i32;
 
 /// Captures worker and hardware presentation timestamps for one job.
 pub const BlitTiming = struct {
     worker_start_ns: u64 = 0,
-    gfx_submit_done_ns: u64 = 0,
+    hw_submit_done_ns: u64 = 0,
     fence_done_ns: u64 = 0,
     pan_done_ns: u64 = 0,
 };
 
 /// Disables a failed optional hardware presenter.
-pub const GfxErrorFn = *const fn () callconv(.c) void;
+pub const HwErrorFn = *const fn () callconv(.c) void;
 
 /// Releases resources owned by a completed or discarded hardware job.
-pub const GfxCompleteFn = *const fn () callconv(.c) void;
+pub const HwCompleteFn = *const fn () callconv(.c) void;
 
 /// Receives a worker-owned job copy; the pointer remains valid only during the callback.
-pub const GfxJobFn = *const fn (job: *anyopaque) callconv(.c) void;
+pub const HwJobFn = *const fn (job: *anyopaque) callconv(.c) void;
 
 /// Describes one software or hardware frame submission.
 pub const BlitJob = struct {
@@ -292,63 +292,63 @@ pub const BlitJob = struct {
     /// Gives the destination stride for explicitly laid-out rows.
     copy_dst_stride: usize = 0,
     /// Gives the source physical address for a contextual hardware submission.
-    gfx_src_padd: u64 = 0,
+    hw_src_padd: u64 = 0,
     /// Optionally executes a complete ordered hardware plan.
-    gfx_submit_plan: ?GfxPlanFn = null,
+    hw_submit_plan: ?HwPlanFn = null,
     /// Optionally submits a source buffer into a physical destination.
-    gfx_submit_from_addr: ?GfxSubmitFromAddrFn = null,
+    hw_submit_from_addr: ?HwSubmitFromAddrFn = null,
     /// Waits for a contextual hardware submission fence.
-    gfx_wait: ?GfxWaitFn = null,
+    hw_wait: ?HwWaitFn = null,
     /// Flushes the contextual source buffer before submission.
-    gfx_flush: ?GfxFlushFn = null,
+    hw_flush: ?HwFlushFn = null,
     /// Gives the number of source bytes to flush.
-    gfx_flush_bytes: u32 = 0,
+    hw_flush_bytes: u32 = 0,
     /// Supplies the context passed to contextual callbacks.
-    gfx_context: ?*anyopaque = null,
+    hw_context: ?*anyopaque = null,
     /// Reports a contextual hardware failure.
-    gfx_on_error_ctx: ?GfxContextFn = null,
+    hw_on_error_ctx: ?HwContextFn = null,
     /// Reports a hardware failure with this submitted job's callback state.
-    gfx_on_error_job: ?GfxJobFn = null,
+    hw_on_error_job: ?HwJobFn = null,
     /// Reports successful completion of a complete plan after its final fence.
-    gfx_on_fence_ctx: ?GfxContextFn = null,
+    hw_on_fence_ctx: ?HwContextFn = null,
     /// Supplies the context passed to the post-fence callback.
-    gfx_on_fence_context: ?*anyopaque = null,
+    hw_on_fence_context: ?*anyopaque = null,
     /// Reports the final fence with this submitted job's callback state.
-    gfx_on_fence_job: ?GfxJobFn = null,
+    hw_on_fence_job: ?HwJobFn = null,
     /// Releases contextual hardware resources after completion or discard.
-    gfx_on_complete_ctx: ?GfxContextFn = null,
+    hw_on_complete_ctx: ?HwContextFn = null,
     /// Release source ownership after the final fence, before the page flip.
-    gfx_release_before_pan: bool = false,
+    hw_release_before_pan: bool = false,
     /// Releases callback-owned state after completion or discard.
-    gfx_on_complete_job: ?GfxJobFn = null,
+    hw_on_complete_job: ?HwJobFn = null,
     /// Identifies the framebuffer page associated with this job's callbacks.
-    gfx_callback_page: u32 = 0,
+    hw_callback_page: u32 = 0,
     /// Tracks a screenshot claim owned by this job's callbacks.
-    gfx_callback_capture_screenshot: bool = false,
+    hw_callback_capture_screenshot: bool = false,
     /// Receives worker and hardware timing points.
     timing: ?*BlitTiming = null,
     /// Optionally submits the frame through a hardware blitter.
-    gfx_submit_to_addr: ?GfxSubmitFn = null,
+    hw_submit_to_addr: ?HwSubmitFn = null,
     /// Gives the destination physical framebuffer address.
-    gfx_dst_padd: u64 = 0,
+    hw_dst_padd: u64 = 0,
     /// Gives the staged source width.
-    gfx_src_w: u32 = 0,
+    hw_src_w: u32 = 0,
     /// Gives the staged source height.
-    gfx_src_h: u32 = 0,
+    hw_src_h: u32 = 0,
     /// Gives the staged source stride in bytes.
-    gfx_src_stride: u32 = 0,
+    hw_src_stride: u32 = 0,
     /// Gives the destination rectangle’s left edge.
-    gfx_dst_x: u32 = 0,
+    hw_dst_x: u32 = 0,
     /// Gives the destination rectangle’s top edge.
-    gfx_dst_y: u32 = 0,
+    hw_dst_y: u32 = 0,
     /// Gives the destination rectangle’s width.
-    gfx_dst_w: u32 = 0,
+    hw_dst_w: u32 = 0,
     /// Gives the destination rectangle’s height.
-    gfx_dst_h: u32 = 0,
+    hw_dst_h: u32 = 0,
     /// Receives hardware submission failures.
-    gfx_on_error: ?GfxErrorFn = null,
+    hw_on_error: ?HwErrorFn = null,
     /// Releases hardware resources after completion or replacement.
-    gfx_on_complete: ?GfxCompleteFn = null,
+    hw_on_complete: ?HwCompleteFn = null,
 };
 
 /// Coordinates asynchronous framebuffer blits.
@@ -416,45 +416,45 @@ pub const BlitThread = struct {
     }
 
     fn invokeError(job: *BlitJob) void {
-        if (job.gfx_on_error) |on_error| on_error();
-        if (job.gfx_on_error_ctx) |on_error| {
-            if (job.gfx_context) |context| on_error(context);
+        if (job.hw_on_error) |on_error| on_error();
+        if (job.hw_on_error_ctx) |on_error| {
+            if (job.hw_context) |context| on_error(context);
         }
-        if (job.gfx_on_error_job) |on_error| on_error(@ptrCast(job));
+        if (job.hw_on_error_job) |on_error| on_error(@ptrCast(job));
     }
 
     fn invokeFence(job: *BlitJob) void {
-        if (job.gfx_on_fence_ctx) |on_fence| {
-            if (job.gfx_on_fence_context) |context| on_fence(context);
+        if (job.hw_on_fence_ctx) |on_fence| {
+            if (job.hw_on_fence_context) |context| on_fence(context);
         }
-        if (job.gfx_on_fence_job) |on_fence| on_fence(@ptrCast(job));
+        if (job.hw_on_fence_job) |on_fence| on_fence(@ptrCast(job));
     }
 
     fn invokeComplete(job: *BlitJob) void {
-        if (job.gfx_on_complete) |on_complete| on_complete();
-        if (job.gfx_on_complete_ctx) |on_complete| {
-            if (job.gfx_context) |context| on_complete(context);
+        if (job.hw_on_complete) |on_complete| on_complete();
+        if (job.hw_on_complete_ctx) |on_complete| {
+            if (job.hw_context) |context| on_complete(context);
         }
-        if (job.gfx_on_complete_job) |on_complete| on_complete(@ptrCast(job));
+        if (job.hw_on_complete_job) |on_complete| on_complete(@ptrCast(job));
     }
 
     fn executeJob(self: *BlitThread, initial_job: BlitJob, page: u32) void {
         // Keep callbacks in this worker-owned copy; callbacks must not retain its pointer.
         var job = initial_job;
-        job.gfx_callback_page = page;
+        job.hw_callback_page = page;
         const t0 = nowNs();
 
-        if (job.gfx_submit_plan) |submit_plan| {
-            if (job.gfx_context == null) {
+        if (job.hw_submit_plan) |submit_plan| {
+            if (job.hw_context == null) {
                 invokeError(&job);
                 invokeComplete(&job);
                 return;
             }
 
             if (job.timing) |timing| timing.worker_start_ns = t0;
-            const submit_rc = submit_plan(job.gfx_context.?, job.gfx_dst_padd);
+            const submit_rc = submit_plan(job.hw_context.?, job.hw_dst_padd);
             if (job.timing) |timing| {
-                timing.gfx_submit_done_ns = nowNs();
+                timing.hw_submit_done_ns = nowNs();
                 timing.fence_done_ns = nowNs();
             }
             if (submit_rc != 0) {
@@ -463,13 +463,13 @@ pub const BlitThread = struct {
                 return;
             }
             invokeFence(&job);
-            if (job.gfx_release_before_pan) {
+            if (job.hw_release_before_pan) {
                 invokeComplete(&job);
                 // The source context can now be reused by the producer.
-                job.gfx_context = null;
-                job.gfx_on_complete = null;
-                job.gfx_on_complete_ctx = null;
-                job.gfx_on_complete_job = null;
+                job.hw_context = null;
+                job.hw_on_complete = null;
+                job.hw_on_complete_ctx = null;
+                job.hw_on_complete_job = null;
             }
             self.panToPageIndex(page);
             self.pan_ns_total += nowNs() - t0;
@@ -479,37 +479,37 @@ pub const BlitThread = struct {
             return;
         }
 
-        if (job.gfx_submit_from_addr) |gfx_submit| {
-            if (job.gfx_context == null) {
+        if (job.hw_submit_from_addr) |gfx_submit| {
+            if (job.hw_context == null) {
                 invokeError(&job);
                 invokeComplete(&job);
                 return;
             }
 
             if (job.timing) |timing| timing.worker_start_ns = t0;
-            if (job.gfx_flush) |gfx_flush| gfx_flush(job.gfx_context.?, job.gfx_flush_bytes);
+            if (job.hw_flush) |hw_flush| hw_flush(job.hw_context.?, job.hw_flush_bytes);
 
             var fence: u16 = 0;
             const submit_rc = gfx_submit(
-                job.gfx_src_padd,
-                job.gfx_dst_padd,
-                job.gfx_src_w,
-                job.gfx_src_h,
-                job.gfx_src_stride,
-                job.gfx_dst_x,
-                job.gfx_dst_y,
-                job.gfx_dst_w,
-                job.gfx_dst_h,
+                job.hw_src_padd,
+                job.hw_dst_padd,
+                job.hw_src_w,
+                job.hw_src_h,
+                job.hw_src_stride,
+                job.hw_dst_x,
+                job.hw_dst_y,
+                job.hw_dst_w,
+                job.hw_dst_h,
                 &fence,
             );
-            if (job.timing) |timing| timing.gfx_submit_done_ns = nowNs();
+            if (job.timing) |timing| timing.hw_submit_done_ns = nowNs();
             if (submit_rc != 0) {
                 invokeError(&job);
                 invokeComplete(&job);
                 return;
             }
 
-            const wait_rc = if (job.gfx_wait) |gfx_wait| gfx_wait(fence) else -1;
+            const wait_rc = if (job.hw_wait) |hw_wait| hw_wait(fence) else -1;
             if (job.timing) |timing| timing.fence_done_ns = nowNs();
             if (wait_rc != 0) {
                 invokeError(&job);
@@ -525,16 +525,16 @@ pub const BlitThread = struct {
             return;
         }
 
-        if (job.gfx_submit_to_addr) |gfx_submit| {
+        if (job.hw_submit_to_addr) |gfx_submit| {
             const rc = gfx_submit(
-                job.gfx_dst_padd,
-                job.gfx_src_w,
-                job.gfx_src_h,
-                job.gfx_src_stride,
-                job.gfx_dst_x,
-                job.gfx_dst_y,
-                job.gfx_dst_w,
-                job.gfx_dst_h,
+                job.hw_dst_padd,
+                job.hw_src_w,
+                job.hw_src_h,
+                job.hw_src_stride,
+                job.hw_dst_x,
+                job.hw_dst_y,
+                job.hw_dst_w,
+                job.hw_dst_h,
             );
             if (rc == 0) {
                 self.panToPageIndex(page);
@@ -652,7 +652,7 @@ pub const BlitThread = struct {
             if (page >= 0) {
                 self.in_flight_page.store(page, .release);
                 const job = self.jobs[@intCast(page)];
-                const context_address = if (job.gfx_context) |context| @intFromPtr(context) else 0;
+                const context_address = if (job.hw_context) |context| @intFromPtr(context) else 0;
                 self.in_flight_context.store(context_address, .release);
                 self.mutex.unlock(self.io);
                 self.executeJob(job, @intCast(page));

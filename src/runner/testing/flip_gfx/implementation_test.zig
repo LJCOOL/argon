@@ -1,6 +1,6 @@
 //! Exercises mi gfx behavior and regression cases.
 
-const subject = @import("mi_gfx");
+const subject = @import("flip_gfx");
 const LCD_MASK_STRIDE_BYTES = subject.TestAccess.LCD_MASK_STRIDE_BYTES;
 const SCREEN_HEIGHT = subject.TestAccess.SCREEN_HEIGHT;
 const STAGING_ALLOC_BYTES = subject.TestAccess.STAGING_ALLOC_BYTES;

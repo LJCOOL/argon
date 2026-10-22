@@ -543,30 +543,30 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         },
     });
 
-    const host_mi_gfx_backend_mod = b.createModule(.{
-        .root_source_file = b.path("src/platform/mi_gfx.zig"),
+    const host_flip_gfx_backend_mod = b.createModule(.{
+        .root_source_file = b.path("src/platform/flip_gfx_backend.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
     });
-    host_mi_gfx_backend_mod.addImport("device", test_dev_mod);
-    const host_mi_gfx_presenter_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/rendering/mi_gfx_presenter.zig"),
+    host_flip_gfx_backend_mod.addImport("device", test_dev_mod);
+    const host_flip_gfx_presenter_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/rendering/flip_gfx_presenter.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "fb", .module = host_fb_mod },
-            .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+            .{ .name = "flip_gfx_backend", .module = host_flip_gfx_backend_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
         },
     });
 
-    test_dev_mod.addImport("mi_gfx_backend", host_mi_gfx_backend_mod);
-    test_dev_mod.addImport("mi_gfx_presenter", host_mi_gfx_presenter_mod);
-    const host_mi_gfx_queue_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/mi_gfx_queue.zig"),
+    test_dev_mod.addImport("flip_gfx_backend", host_flip_gfx_backend_mod);
+    test_dev_mod.addImport("flip_gfx_presenter", host_flip_gfx_presenter_mod);
+    const host_flip_gfx_queue_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/flip_gfx_queue.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
@@ -575,45 +575,45 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .target = b.graph.host,
         .optimize = optimize,
     });
-    for ([_]*std.Build.Module{ host_mi_gfx_queue_mod, host_source_lease_mod }) |subject_mod| {
+    for ([_]*std.Build.Module{ host_flip_gfx_queue_mod, host_source_lease_mod }) |subject_mod| {
         const subject_tests = b.addTest(.{ .root_module = subject_mod });
         test_step.dependOn(&b.addRunArtifact(subject_tests).step);
     }
-    const host_mi_gfx_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/mi_gfx.zig"),
+    const host_flip_gfx_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/flip_gfx.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{
-            .{ .name = "mi_gfx_queue", .module = host_mi_gfx_queue_mod },
+            .{ .name = "flip_gfx_queue", .module = host_flip_gfx_queue_mod },
             .{ .name = "source_lease", .module = host_source_lease_mod },
             .{ .name = "display_effect", .module = host_display_effect_mod },
-            .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+            .{ .name = "flip_gfx_backend", .module = host_flip_gfx_backend_mod },
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "fb", .module = host_fb_mod },
         },
     });
-    test_dev_mod.addImport("mi_gfx", host_mi_gfx_mod);
+    test_dev_mod.addImport("flip_gfx", host_flip_gfx_mod);
     const host_audio_periods_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/audio_periods.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
-    const host_mi_ao_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/mi_ao.zig"),
+    const host_flip_ao_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/flip_ao.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
     });
-    host_mi_ao_mod.addImport("audio_periods", host_audio_periods_mod);
-    test_dev_mod.addImport("mi_ao", host_mi_ao_mod);
+    host_flip_ao_mod.addImport("audio_periods", host_audio_periods_mod);
+    test_dev_mod.addImport("flip_ao", host_flip_ao_mod);
 
-    const mi_gfx_presenter_tests = b.addTest(.{ .root_module = test_module.create(b, host_mi_gfx_presenter_mod, b.path("src/launcher/rendering/mi_gfx_presenter_test.zig")) });
-    const run_mi_gfx_presenter_tests = b.addRunArtifact(mi_gfx_presenter_tests);
-    run_mi_gfx_presenter_tests.step.name = "run mi_gfx_presenter_tests";
-    const mi_gfx_presenter_tests_step = b.step("launcher-mi-gfx-presenter-tests", "Run launcher MI GFX presenter host tests");
-    mi_gfx_presenter_tests_step.dependOn(&run_mi_gfx_presenter_tests.step);
-    test_step.dependOn(&run_mi_gfx_presenter_tests.step);
+    const flip_gfx_presenter_tests = b.addTest(.{ .root_module = test_module.create(b, host_flip_gfx_presenter_mod, b.path("src/launcher/rendering/flip_gfx_presenter_test.zig")) });
+    const run_flip_gfx_presenter_tests = b.addRunArtifact(flip_gfx_presenter_tests);
+    run_flip_gfx_presenter_tests.step.name = "run flip_gfx_presenter_tests";
+    const flip_gfx_presenter_tests_step = b.step("launcher-mi-gfx-presenter-tests", "Run launcher MI GFX presenter host tests");
+    flip_gfx_presenter_tests_step.dependOn(&run_flip_gfx_presenter_tests.step);
+    test_step.dependOn(&run_flip_gfx_presenter_tests.step);
 
     const test_libretro_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/test_libretro.zig"),
@@ -625,9 +625,9 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .target = b.graph.host,
         .optimize = optimize,
     });
-    host_mi_gfx_presenter_mod.addImport("log", test_log_mod);
-    mi_gfx_presenter_tests.root_module.addImport("log", test_log_mod);
-    mi_gfx_presenter_tests.root_module.addImport("mi_gfx_presenter", host_mi_gfx_presenter_mod);
+    host_flip_gfx_presenter_mod.addImport("log", test_log_mod);
+    flip_gfx_presenter_tests.root_module.addImport("log", test_log_mod);
+    flip_gfx_presenter_tests.root_module.addImport("flip_gfx_presenter", host_flip_gfx_presenter_mod);
 
     const video_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -642,7 +642,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "osd", .module = host_osd_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
-                .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+                .{ .name = "flip_gfx_backend", .module = host_flip_gfx_backend_mod },
                 .{ .name = "core_frame", .module = host_core_frame_mod },
             },
         }),
@@ -679,7 +679,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "osd", .module = host_osd_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
-                .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+                .{ .name = "flip_gfx_backend", .module = host_flip_gfx_backend_mod },
                 .{ .name = "vol_brt", .module = host_vol_brt_mod },
                 .{ .name = "atlas", .module = host_atlas_mod },
             },
@@ -702,42 +702,42 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const save_state_menu_tests_step = b.step("save-state-menu-tests", "Run in-runner Save States menu tests");
     save_state_menu_tests_step.dependOn(&run_save_state_menu_tests.step);
 
-    const mi_gfx_backend_tests = b.addTest(.{
+    const flip_gfx_backend_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/platform/mi_gfx_test.zig"),
+            .root_source_file = b.path("src/platform/flip_gfx_backend_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
-            .imports = &.{.{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod }},
+            .imports = &.{.{ .name = "flip_gfx_backend", .module = host_flip_gfx_backend_mod }},
         }),
     });
-    const run_mi_gfx_backend_tests = b.addRunArtifact(mi_gfx_backend_tests);
-    run_mi_gfx_backend_tests.step.name = "run mi_gfx_backend_tests";
-    test_step.dependOn(&run_mi_gfx_backend_tests.step);
+    const run_flip_gfx_backend_tests = b.addRunArtifact(flip_gfx_backend_tests);
+    run_flip_gfx_backend_tests.step.name = "run flip_gfx_backend_tests";
+    test_step.dependOn(&run_flip_gfx_backend_tests.step);
 
-    const mi_gfx_backend_tests_step = b.step("mi-gfx-backend-tests", "Run shared MI GFX backend contract tests");
-    mi_gfx_backend_tests_step.dependOn(&run_mi_gfx_backend_tests.step);
+    const flip_gfx_backend_tests_step = b.step("mi-gfx-backend-tests", "Run shared MI GFX backend contract tests");
+    flip_gfx_backend_tests_step.dependOn(&run_flip_gfx_backend_tests.step);
 
-    const mi_gfx_tests = b.addTest(.{
+    const flip_gfx_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/mi_gfx_test.zig"),
+            .root_source_file = b.path("src/runner/flip_gfx_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
             .imports = &.{
-                .{ .name = "mi_gfx", .module = host_mi_gfx_mod },
+                .{ .name = "flip_gfx", .module = host_flip_gfx_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
-                .{ .name = "mi_gfx_backend", .module = host_mi_gfx_backend_mod },
+                .{ .name = "flip_gfx_backend", .module = host_flip_gfx_backend_mod },
                 .{ .name = "device", .module = test_dev_mod },
                 .{ .name = "fb", .module = host_fb_mod },
             },
         }),
     });
-    const run_mi_gfx_tests = b.addRunArtifact(mi_gfx_tests);
-    run_mi_gfx_tests.step.name = "run mi_gfx_tests";
-    test_step.dependOn(&run_mi_gfx_tests.step);
-    const mi_gfx_tests_step = b.step("mi-gfx-tests", "Run MI_GFX ABI contract tests");
-    mi_gfx_tests_step.dependOn(&run_mi_gfx_tests.step);
+    const run_flip_gfx_tests = b.addRunArtifact(flip_gfx_tests);
+    run_flip_gfx_tests.step.name = "run flip_gfx_tests";
+    test_step.dependOn(&run_flip_gfx_tests.step);
+    const flip_gfx_tests_step = b.step("mi-gfx-tests", "Run MI_GFX ABI contract tests");
+    flip_gfx_tests_step.dependOn(&run_flip_gfx_tests.step);
 
     host_power_mod.addImport("settings", host_settings_mod);
     host_settings_mod.addImport("osd", host_osd_mod);
@@ -1139,8 +1139,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .optimize = optimize,
         .imports = &.{.{ .name = "art", .module = host_art_mod }},
     });
-    host_mi_gfx_presenter_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
-    mi_gfx_presenter_tests.root_module.addImport("art_frame_plan", host_art_frame_plan_mod);
+    host_flip_gfx_presenter_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
+    flip_gfx_presenter_tests.root_module.addImport("art_frame_plan", host_art_frame_plan_mod);
 
     const host_shared_tmpfs_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/tmpfs.zig"),
@@ -1846,7 +1846,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "art_worker", .module = host_art_worker_mod },
                 .{ .name = "boot", .module = host_boot_mod },
                 .{ .name = "daemon", .module = host_daemon_mod },
-                .{ .name = "mi_gfx_presenter", .module = host_mi_gfx_presenter_mod },
+                .{ .name = "flip_gfx_presenter", .module = host_flip_gfx_presenter_mod },
                 .{ .name = "background_cache", .module = host_background_cache_mod },
                 .{ .name = "tmpfs", .module = host_tmpfs_mod },
                 .{ .name = "vol_brt", .module = host_vol_brt_mod },

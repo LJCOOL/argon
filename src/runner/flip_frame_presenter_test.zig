@@ -3,9 +3,9 @@
 const std = @import("std");
 const device = @import("device");
 const display_effect = @import("display_effect");
-const mi_gfx = @import("mi_gfx");
+const flip_gfx = @import("flip_gfx");
 
-const presenter = mi_gfx.frame_presenter;
+const presenter = flip_gfx.frame_presenter;
 const types = device.frame_request;
 const FrameRequest = types.FrameRequest;
 
@@ -13,25 +13,25 @@ const screen_width = device.config.screen_width;
 const screen_height = device.config.screen_height;
 const full_page_bytes = @as(usize, screen_width) * screen_height * 4;
 
-const clear_source = mi_gfx.PlanSource{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 };
+const clear_source = flip_gfx.PlanSource{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 };
 
-fn stagedSource(width: u32, height: u32, stride_bytes: u32) mi_gfx.PlanSource {
+fn stagedSource(width: u32, height: u32, stride_bytes: u32) flip_gfx.PlanSource {
     return .{ .kind = .staging, .padd = 0, .width = width, .height = height, .stride_bytes = stride_bytes, .used_bytes = stride_bytes * height };
 }
 
-fn fullStagedSource() mi_gfx.PlanSource {
+fn fullStagedSource() flip_gfx.PlanSource {
     return stagedSource(screen_width, screen_height, screen_width * 4);
 }
 
-fn overlaySource() mi_gfx.PlanSource {
+fn overlaySource() flip_gfx.PlanSource {
     return .{ .kind = .overlay, .padd = 0, .width = screen_width, .height = screen_height, .stride_bytes = screen_width * 4, .used_bytes = screen_width * screen_height * 4 };
 }
 
-fn tileSource(rect: types.Rect) mi_gfx.PlanSource {
+fn tileSource(rect: types.Rect) flip_gfx.PlanSource {
     return .{ .kind = .osd, .padd = 0, .width = rect.width, .height = rect.height, .stride_bytes = 3008, .used_bytes = rect.height * 3008 };
 }
 
-fn badgeSource(rect: types.Rect) mi_gfx.PlanSource {
+fn badgeSource(rect: types.Rect) flip_gfx.PlanSource {
     return .{ .kind = .badge, .padd = 0, .width = rect.width, .height = rect.height, .stride_bytes = 320, .used_bytes = rect.height * 320 };
 }
 
@@ -55,7 +55,7 @@ fn coreRequest(core: types.CoreFrame) FrameRequest {
     return .{ .content = .{ .core = core } };
 }
 
-fn sourcesFor(core: mi_gfx.PlanSource) presenter.Sources {
+fn sourcesFor(core: flip_gfx.PlanSource) presenter.Sources {
     return .{ .clear = clear_source, .core = core };
 }
 
@@ -169,7 +169,7 @@ test "core plans use the staged ARGB source for RGB565 input" {
     try std.testing.expect(presenter.buildCorePlan(&frame, &request, request.content.core, sourcesFor(fullStagedSource())));
 
     const primary = frame.plan.ops[1].primary;
-    try std.testing.expectEqual(mi_gfx.PlanFormat.argb8888, primary.format);
+    try std.testing.expectEqual(flip_gfx.PlanFormat.argb8888, primary.format);
     try std.testing.expectEqual(@as(u32, screen_width * 4), primary.source.stride_bytes);
     try std.testing.expectEqual(@as(u32, 0), primary.dst_x);
     try std.testing.expectEqual(@as(u32, 0), primary.dst_y);
@@ -193,7 +193,7 @@ test "equivalent live and retained requests share one plan shape" {
 
     try std.testing.expectEqual(@as(u8, 2), live.plan.op_count);
     try std.testing.expectEqual(live.plan.op_count, retained.plan.op_count);
-    try std.testing.expectEqual(mi_gfx.PlanFormat.argb8888, live.plan.ops[1].primary.format);
+    try std.testing.expectEqual(flip_gfx.PlanFormat.argb8888, live.plan.ops[1].primary.format);
     try std.testing.expectEqual(live.plan.ops[1].primary.format, retained.plan.ops[1].primary.format);
     try std.testing.expectEqual(live.plan.ops[0].primary.source.kind, retained.plan.ops[0].primary.source.kind);
     try std.testing.expectEqual(live.plan.ops[1].primary.source.kind, retained.plan.ops[1].primary.source.kind);
@@ -260,11 +260,11 @@ test "frame plan orders clear effects overlay OSD and badge" {
     }));
 
     const plan = &frame.plan;
-    try std.testing.expectEqual(mi_gfx.SourceKind.clear, plan.ops[0].primary.source.kind);
-    try std.testing.expectEqual(mi_gfx.SourceKind.overlay, plan.ops[3].blend.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.clear, plan.ops[0].primary.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.overlay, plan.ops[3].blend.source.kind);
     try std.testing.expectEqual(@as(u32, screen_width - tile.x - tile.width), plan.ops[4].blend.dst_x);
     try std.testing.expectEqual(@as(u32, screen_height - tile.y - tile.height), plan.ops[4].blend.dst_y);
-    try std.testing.expectEqual(mi_gfx.SourceKind.badge, plan.ops[5].blend.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.badge, plan.ops[5].blend.source.kind);
     try std.testing.expectEqual(@as(u8, 6), plan.op_count);
     try std.testing.expect(frame.crt_coverage != null);
 }
@@ -298,7 +298,7 @@ test "partially visible OSD clips its tile at the screen bottom" {
     }));
 
     try std.testing.expectEqual(@as(u8, 3), frame.plan.op_count);
-    try std.testing.expectEqual(mi_gfx.SourceKind.osd, frame.plan.ops[2].blend.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.osd, frame.plan.ops[2].blend.source.kind);
     try std.testing.expectEqual(tile.height, frame.plan.ops[2].blend.source.height);
     try std.testing.expectEqual(tile.height * 3008, frame.plan.ops[2].blend.source.used_bytes);
     try std.testing.expectEqual(tile.width, frame.plan.ops[2].blend.dst_w);
@@ -316,7 +316,7 @@ test "dismissed OSD keeps the clear and omits a tile" {
         .clear = clear_source,
         .core = stagedSource(320, 240, 1280),
     }));
-    try std.testing.expectEqual(mi_gfx.SourceKind.clear, frame.plan.ops[0].primary.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.clear, frame.plan.ops[0].primary.source.kind);
     try std.testing.expectEqual(@as(u8, 2), frame.plan.op_count);
 }
 
@@ -356,7 +356,7 @@ test "display image plans skip the clear and keep the OSD tile" {
     try std.testing.expectEqual(@as(u8, 2), frame.plan.op_count);
     try std.testing.expect(frame.plan.ops[0].primary.rotation == .none);
     try std.testing.expectEqual(@as(u32, screen_width), frame.plan.ops[0].primary.dst_w);
-    try std.testing.expectEqual(mi_gfx.SourceKind.osd, frame.plan.ops[1].blend.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.osd, frame.plan.ops[1].blend.source.kind);
 }
 
 test "dual-screen plans place the main screen and a swapped inset" {
@@ -375,12 +375,12 @@ test "dual-screen plans place the main screen and a swapped inset" {
 
     try std.testing.expect(frame.plan.clear_required);
     try std.testing.expectEqual(@as(u8, 4), frame.plan.op_count);
-    try std.testing.expectEqual(mi_gfx.SourceKind.clear, frame.plan.ops[0].primary.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.clear, frame.plan.ops[0].primary.source.kind);
     try std.testing.expectEqual(@as(u64, 1024 * 192), frame.plan.ops[1].primary.source.padd);
     try std.testing.expectEqual(@as(u64, 0), frame.plan.ops[2].blend.source.padd);
     try std.testing.expectEqual(@as(u32, 300), frame.plan.ops[2].blend.dst_w);
     try std.testing.expectEqual(@as(u32, 200), frame.plan.ops[2].blend.dst_h);
-    try std.testing.expectEqual(mi_gfx.SourceKind.overlay, frame.plan.ops[3].blend.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.overlay, frame.plan.ops[3].blend.source.kind);
 
     var full = FrameRequest{ .content = .{ .dual_screen = .{ .placement = .{ .x = 0, .y = 0, .width = screen_width, .height = screen_height }, .screen = screen, .swapped = false, .inset = false, .full_display = true } } };
     full.overlay = false;
@@ -425,9 +425,9 @@ test "a submission carries the frame, its page token, and release" {
     const submission = presenter.submission(&frame);
 
     try std.testing.expectEqual(@as(*anyopaque, @ptrCast(&frame)), submission.context);
-    try std.testing.expectEqual(mi_gfx.pagePhysicalAddress(0, 2, 0, 0), submission.token);
-    try std.testing.expect(submission.run == &mi_gfx.submitFramePlan);
-    try std.testing.expect(submission.complete == &mi_gfx.releaseFrameLease);
+    try std.testing.expectEqual(flip_gfx.pagePhysicalAddress(0, 2, 0, 0), submission.token);
+    try std.testing.expect(submission.run == &flip_gfx.submitFramePlan);
+    try std.testing.expect(submission.complete == &flip_gfx.releaseFrameLease);
 }
 
 fn recoveryPage() ![]u8 {

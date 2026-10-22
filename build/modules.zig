@@ -88,8 +88,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     const platform_mod = b.createModule(.{ .root_source_file = b.path("src/config/toml.zig") });
     exe.root_module.addImport("toml", platform_mod);
 
-    const mi_gfx_backend_mod = b.createModule(.{
-        .root_source_file = b.path("src/platform/mi_gfx.zig"),
+    const flip_gfx_backend_mod = b.createModule(.{
+        .root_source_file = b.path("src/platform/flip_gfx_backend.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -137,9 +137,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     device_mod.addImport("build_options", build_options.createModule());
     device_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = target, .optimize = optimize, .link_libc = true }));
-    mi_gfx_backend_mod.addImport("device", device_mod);
+    flip_gfx_backend_mod.addImport("device", device_mod);
     art_mod.addImport("device", device_mod);
-    device_mod.addImport("mi_gfx_backend", mi_gfx_backend_mod);
+    device_mod.addImport("flip_gfx_backend", flip_gfx_backend_mod);
     argon_named_mod.addImport("device", device_mod);
 
     const flip_backend_mod = b.createModule(.{
@@ -468,20 +468,20 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
 
-    const mi_gfx_presenter_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/rendering/mi_gfx_presenter.zig"),
+    const flip_gfx_presenter_mod = b.createModule(.{
+        .root_source_file = b.path("src/launcher/rendering/flip_gfx_presenter.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "fb", .module = fb_mod },
-            .{ .name = "mi_gfx_backend", .module = mi_gfx_backend_mod },
+            .{ .name = "flip_gfx_backend", .module = flip_gfx_backend_mod },
             .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
             .{ .name = "z2d", .module = z2d_mod },
         },
     });
-    device_mod.addImport("mi_gfx_presenter", mi_gfx_presenter_mod);
+    device_mod.addImport("flip_gfx_presenter", flip_gfx_presenter_mod);
 
     const core_frame_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/core_frame.zig"),
@@ -517,34 +517,34 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("archive_file", archive_file_mod);
 
     runner_mod.addImport("backend", flip_backend_mod);
-    const mi_gfx_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/mi_gfx.zig"),
+    const flip_gfx_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/flip_gfx.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{
-            .{ .name = "mi_gfx_queue", .module = b.createModule(.{ .root_source_file = b.path("src/runner/mi_gfx_queue.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "flip_gfx_queue", .module = b.createModule(.{ .root_source_file = b.path("src/runner/flip_gfx_queue.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "source_lease", .module = b.createModule(.{ .root_source_file = b.path("src/runner/source_lease.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "display_effect", .module = display_effect_mod },
-            .{ .name = "mi_gfx_backend", .module = mi_gfx_backend_mod },
+            .{ .name = "flip_gfx_backend", .module = flip_gfx_backend_mod },
             .{ .name = "device", .module = device_mod },
             .{ .name = "fb", .module = fb_mod },
         },
     });
-    device_mod.addImport("mi_gfx", mi_gfx_mod);
+    device_mod.addImport("flip_gfx", flip_gfx_mod);
     const audio_periods_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/audio_periods.zig"),
         .target = target,
         .optimize = optimize,
     });
-    const mi_ao_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/mi_ao.zig"),
+    const flip_ao_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/flip_ao.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
     });
-    mi_ao_mod.addImport("audio_periods", audio_periods_mod);
-    device_mod.addImport("mi_ao", mi_ao_mod);
+    flip_ao_mod.addImport("audio_periods", audio_periods_mod);
+    device_mod.addImport("flip_ao", flip_ao_mod);
     runner_mod.addImport("audio_periods", audio_periods_mod);
 
     runner_mod.addImport("build_options", build_options.createModule());
@@ -588,7 +588,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .optimize = optimize,
     });
     log_mod.addImport("device", device_mod);
-    mi_gfx_presenter_mod.addImport("log", log_mod);
+    flip_gfx_presenter_mod.addImport("log", log_mod);
     exe.root_module.addImport("log", log_mod);
     browse_mod.addImport("log", log_mod);
 

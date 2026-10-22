@@ -22,7 +22,7 @@ pub const panel_order = @import("panel_order.zig");
 pub const frame_request = @import("frame_request.zig");
 
 const _outputs = switch (build_ops.device) {
-    .flip => @import("mi_outputs.zig"),
+    .flip => @import("flip_outputs.zig"),
 };
 /// Selects the launcher frame presenter for the build.
 pub const Presenter = _outputs.Presenter;

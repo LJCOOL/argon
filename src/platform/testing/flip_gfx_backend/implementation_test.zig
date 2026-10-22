@@ -1,6 +1,6 @@
 //! Exercises mi gfx behavior and regression cases.
 
-const subject = @import("mi_gfx_backend");
+const subject = @import("flip_gfx_backend");
 const GfxOpt = subject.TestAccess.GfxOpt;
 const MmaBuffer = subject.MmaBuffer;
 const allocationBytes = subject.allocationBytes;

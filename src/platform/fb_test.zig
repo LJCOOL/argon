@@ -47,10 +47,10 @@ test "BlitJob defaults to the software copy path" {
     const source = [_]u8{0};
     const job = BlitJob{ .ptr = &source, .len = source.len };
 
-    try std.testing.expect(job.gfx_submit_to_addr == null);
-    try std.testing.expectEqual(@as(u64, 0), job.gfx_dst_padd);
-    try std.testing.expect(job.gfx_on_error == null);
-    try std.testing.expect(job.gfx_on_complete == null);
+    try std.testing.expect(job.hw_submit_to_addr == null);
+    try std.testing.expectEqual(@as(u64, 0), job.hw_dst_padd);
+    try std.testing.expect(job.hw_on_error == null);
+    try std.testing.expect(job.hw_on_complete == null);
 }
 
 test "BlitThread copies explicit software rows without copying destination padding" {
@@ -160,7 +160,7 @@ var test_gfx_job_page: u32 = 0;
 
 fn testGfxJobError(job_context: *anyopaque) callconv(.c) void {
     const job: *BlitJob = @ptrCast(@alignCast(job_context));
-    test_gfx_job_page = job.gfx_callback_page;
+    test_gfx_job_page = job.hw_callback_page;
 }
 
 const LeaseFailureCallbackState = struct {
@@ -192,7 +192,7 @@ const JobCallbackRaceState = struct {
 };
 
 fn jobCallbackRaceState(job: *BlitJob) *JobCallbackRaceState {
-    return @ptrCast(@alignCast(job.gfx_context.?));
+    return @ptrCast(@alignCast(job.hw_context.?));
 }
 
 fn testJobCallbackPlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
@@ -209,7 +209,7 @@ fn testJobCallbackError(job_context: *anyopaque) callconv(.c) void {
     const job: *BlitJob = @ptrCast(@alignCast(job_context));
     const state = jobCallbackRaceState(job);
     state.error_id.store(state.id, .release);
-    state.error_capture.store(job.gfx_callback_capture_screenshot, .release);
+    state.error_capture.store(job.hw_callback_capture_screenshot, .release);
 }
 
 fn testJobCallbackFence(job_context: *anyopaque) callconv(.c) void {
@@ -361,8 +361,8 @@ test "BlitThread pans after a successful hardware submission" {
     executeJob(&worker, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_submit_to_addr = testGfxSubmit,
-        .gfx_on_complete = testGfxComplete,
+        .hw_submit_to_addr = testGfxSubmit,
+        .hw_on_complete = testGfxComplete,
     }, 0);
 
     try std.testing.expectEqual(@as(u32, 1), test_gfx_submit_calls);
@@ -392,9 +392,9 @@ test "BlitThread does not pan an unrendered fallback after hardware failure" {
     executeJob(&worker, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_submit_to_addr = testGfxSubmitFailure,
-        .gfx_on_error = testGfxError,
-        .gfx_on_complete = testGfxComplete,
+        .hw_submit_to_addr = testGfxSubmitFailure,
+        .hw_on_error = testGfxError,
+        .hw_on_complete = testGfxComplete,
     }, 0);
 
     try std.testing.expectEqual(@as(u32, 1), test_gfx_error_calls);
@@ -413,10 +413,10 @@ test "BlitThread runs staged fallback callback before releasing its frame lease"
     executeJob(&worker, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_submit_to_addr = testGfxSubmitFailure,
-        .gfx_context = @ptrCast(&state),
-        .gfx_on_error_ctx = testFallbackWhileLeaseHeld,
-        .gfx_on_complete_ctx = testReleaseLeaseAfterFallback,
+        .hw_submit_to_addr = testGfxSubmitFailure,
+        .hw_context = @ptrCast(&state),
+        .hw_on_error_ctx = testFallbackWhileLeaseHeld,
+        .hw_on_complete_ctx = testReleaseLeaseAfterFallback,
     }, 0);
 
     try std.testing.expect(state.fallback_saw_lease_held);
@@ -435,9 +435,9 @@ test "BlitThread job failure callback receives the executing page" {
     executeJob(&worker, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_submit_to_addr = testGfxSubmitFailure,
-        .gfx_on_error_job = testGfxJobError,
-        .gfx_callback_page = 1,
+        .hw_submit_to_addr = testGfxSubmitFailure,
+        .hw_on_error_job = testGfxJobError,
+        .hw_callback_page = 1,
     }, 2);
 
     try std.testing.expectEqual(@as(u32, 2), test_gfx_job_page);
@@ -482,11 +482,11 @@ test "BlitThread preserves in-flight callback state when a later job reuses its 
     worker.submit(0, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_submit_plan = testJobCallbackPlan,
-        .gfx_context = @ptrCast(&first_state),
-        .gfx_on_error_job = testJobCallbackError,
-        .gfx_on_complete_job = testJobCallbackComplete,
-        .gfx_callback_capture_screenshot = true,
+        .hw_submit_plan = testJobCallbackPlan,
+        .hw_context = @ptrCast(&first_state),
+        .hw_on_error_job = testJobCallbackError,
+        .hw_on_complete_job = testJobCallbackComplete,
+        .hw_callback_capture_screenshot = true,
     });
 
     while (!first_started.load(.acquire)) std.atomic.spinLoopHint();
@@ -494,11 +494,11 @@ test "BlitThread preserves in-flight callback state when a later job reuses its 
     worker.submit(0, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_submit_plan = testJobCallbackPlan,
-        .gfx_context = @ptrCast(&second_state),
-        .gfx_on_error_job = testJobCallbackError,
-        .gfx_on_fence_job = testJobCallbackFence,
-        .gfx_on_complete_job = testJobCallbackComplete,
+        .hw_submit_plan = testJobCallbackPlan,
+        .hw_context = @ptrCast(&second_state),
+        .hw_on_error_job = testJobCallbackError,
+        .hw_on_fence_job = testJobCallbackFence,
+        .hw_on_complete_job = testJobCallbackComplete,
     });
     first_release.store(true, .release);
     worker.waitUntilIdle();
@@ -536,8 +536,8 @@ test "BlitThread does not allow an in-flight page to be reused" {
     worker.submit(1, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_submit_plan = testPageReusePlan,
-        .gfx_context = @ptrCast(&job_state),
+        .hw_submit_plan = testPageReusePlan,
+        .hw_context = @ptrCast(&job_state),
     });
     while (!job_started.load(.acquire)) std.atomic.spinLoopHint();
 
@@ -570,7 +570,7 @@ test "BlitThread releases an inactive pending page without waiting" {
     worker.submit(0, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_on_complete = testGfxComplete,
+        .hw_on_complete = testGfxComplete,
     });
     worker.waitUntilPageAvailable(0);
 
@@ -599,18 +599,18 @@ test "BlitThread stop drains a queued job before returning" {
     worker.submit(0, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_submit_plan = testPageReusePlan,
-        .gfx_context = @ptrCast(&first_state),
+        .hw_submit_plan = testPageReusePlan,
+        .hw_context = @ptrCast(&first_state),
     });
     while (!first_started.load(.acquire)) std.atomic.spinLoopHint();
 
     worker.submit(1, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_submit_plan = testPlanSubmit,
-        .gfx_context = @ptrCast(&queued_state),
-        .gfx_on_error_ctx = testContextError,
-        .gfx_on_complete_ctx = testContextComplete,
+        .hw_submit_plan = testPlanSubmit,
+        .hw_context = @ptrCast(&queued_state),
+        .hw_on_error_ctx = testContextError,
+        .hw_on_complete_ctx = testContextComplete,
     });
     first_release.store(true, .release);
     worker.stop();
@@ -634,8 +634,8 @@ test "BlitThread drainAndStop cleans up an inactive pending job" {
     worker.submit(0, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_context = @ptrCast(&completed),
-        .gfx_on_complete_ctx = complete,
+        .hw_context = @ptrCast(&completed),
+        .hw_on_complete_ctx = complete,
     });
     worker.drainAndStop();
 
@@ -660,14 +660,14 @@ test "BlitThread completes a successful contextual hardware job with timing" {
     executeJob(&worker, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_src_padd = 0x1000,
-        .gfx_submit_from_addr = testSubmitFromAddr,
-        .gfx_wait = testWait,
-        .gfx_flush = testContextFlush,
-        .gfx_flush_bytes = source.len,
-        .gfx_context = @ptrCast(&test_callback_state),
-        .gfx_on_error_ctx = testContextError,
-        .gfx_on_complete_ctx = testContextComplete,
+        .hw_src_padd = 0x1000,
+        .hw_submit_from_addr = testSubmitFromAddr,
+        .hw_wait = testWait,
+        .hw_flush = testContextFlush,
+        .hw_flush_bytes = source.len,
+        .hw_context = @ptrCast(&test_callback_state),
+        .hw_on_error_ctx = testContextError,
+        .hw_on_complete_ctx = testContextComplete,
         .timing = &timing,
     }, 0);
 
@@ -676,8 +676,8 @@ test "BlitThread completes a successful contextual hardware job with timing" {
     try std.testing.expectEqual(@as(u32, 1), test_callback_state.completions);
     try std.testing.expectEqual(@as(u32, 0), test_callback_state.errors);
     try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
-    try std.testing.expect(timing.worker_start_ns <= timing.gfx_submit_done_ns);
-    try std.testing.expect(timing.gfx_submit_done_ns <= timing.fence_done_ns);
+    try std.testing.expect(timing.worker_start_ns <= timing.hw_submit_done_ns);
+    try std.testing.expect(timing.hw_submit_done_ns <= timing.fence_done_ns);
     try std.testing.expect(timing.fence_done_ns <= timing.pan_done_ns);
     try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** source.len), mapped[0..]);
 }
@@ -699,12 +699,12 @@ test "BlitThread releases a failed contextual hardware job without panning" {
     executeJob(&worker, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_src_padd = 0x1000,
-        .gfx_submit_from_addr = testSubmitFromAddrFailure,
-        .gfx_wait = testWait,
-        .gfx_context = @ptrCast(&test_callback_state),
-        .gfx_on_error_ctx = testContextError,
-        .gfx_on_complete_ctx = testContextComplete,
+        .hw_src_padd = 0x1000,
+        .hw_submit_from_addr = testSubmitFromAddrFailure,
+        .hw_wait = testWait,
+        .hw_context = @ptrCast(&test_callback_state),
+        .hw_on_error_ctx = testContextError,
+        .hw_on_complete_ctx = testContextComplete,
     }, 0);
 
     try std.testing.expectEqual(@as(u32, 1), test_callback_state.submits);
@@ -732,12 +732,12 @@ test "BlitThread fences a successful plan before panning and completing" {
     executeJob(&worker, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_submit_plan = testPlanSubmit,
-        .gfx_dst_padd = 0x2000,
-        .gfx_context = @ptrCast(&state),
-        .gfx_on_fence_ctx = testFenceCallback,
-        .gfx_on_fence_context = @ptrCast(&state),
-        .gfx_on_complete_ctx = testContextComplete,
+        .hw_submit_plan = testPlanSubmit,
+        .hw_dst_padd = 0x2000,
+        .hw_context = @ptrCast(&state),
+        .hw_on_fence_ctx = testFenceCallback,
+        .hw_on_fence_context = @ptrCast(&state),
+        .hw_on_complete_ctx = testContextComplete,
         .timing = &timing,
     }, 1);
 
@@ -747,8 +747,8 @@ test "BlitThread fences a successful plan before panning and completing" {
     try std.testing.expectEqual(@as(u32, 0), state.errors);
     try std.testing.expectEqualSlices(u8, &[_]u8{ 's', 'f', 'p', 'c' }, state.events[0..state.event_count]);
     try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
-    try std.testing.expect(timing.worker_start_ns <= timing.gfx_submit_done_ns);
-    try std.testing.expect(timing.gfx_submit_done_ns <= timing.fence_done_ns);
+    try std.testing.expect(timing.worker_start_ns <= timing.hw_submit_done_ns);
+    try std.testing.expect(timing.hw_submit_done_ns <= timing.fence_done_ns);
     try std.testing.expect(timing.fence_done_ns <= timing.pan_done_ns);
 }
 
@@ -765,14 +765,14 @@ test "BlitThread releases a failed plan without fencing or panning" {
     executeJob(&worker, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_submit_plan = testPlanSubmitFailure,
-        .gfx_release_before_pan = true,
-        .gfx_dst_padd = 0x2000,
-        .gfx_context = @ptrCast(&state),
-        .gfx_on_fence_ctx = testFenceCallback,
-        .gfx_on_fence_context = @ptrCast(&state),
-        .gfx_on_error_ctx = testContextError,
-        .gfx_on_complete_ctx = testContextComplete,
+        .hw_submit_plan = testPlanSubmitFailure,
+        .hw_release_before_pan = true,
+        .hw_dst_padd = 0x2000,
+        .hw_context = @ptrCast(&state),
+        .hw_on_fence_ctx = testFenceCallback,
+        .hw_on_fence_context = @ptrCast(&state),
+        .hw_on_error_ctx = testContextError,
+        .hw_on_complete_ctx = testContextComplete,
     }, 1);
 
     try std.testing.expectEqual(@as(u32, 1), state.submits);
@@ -798,22 +798,22 @@ test "BlitThread completes a replaced pending contextual job once" {
     worker.submit(0, .{
         .ptr = &first_source,
         .len = first_source.len,
-        .gfx_src_padd = 0x1000,
-        .gfx_submit_from_addr = testSubmitFromAddr,
-        .gfx_wait = testWait,
-        .gfx_context = @ptrCast(&first_state),
-        .gfx_on_error_ctx = testContextError,
-        .gfx_on_complete_ctx = testContextComplete,
+        .hw_src_padd = 0x1000,
+        .hw_submit_from_addr = testSubmitFromAddr,
+        .hw_wait = testWait,
+        .hw_context = @ptrCast(&first_state),
+        .hw_on_error_ctx = testContextError,
+        .hw_on_complete_ctx = testContextComplete,
     });
     worker.submit(1, .{
         .ptr = &second_source,
         .len = second_source.len,
-        .gfx_src_padd = 0x2000,
-        .gfx_submit_from_addr = testSubmitFromAddrFailure,
-        .gfx_wait = testWait,
-        .gfx_context = @ptrCast(&second_state),
-        .gfx_on_error_ctx = testContextError,
-        .gfx_on_complete_ctx = testContextComplete,
+        .hw_src_padd = 0x2000,
+        .hw_submit_from_addr = testSubmitFromAddrFailure,
+        .hw_wait = testWait,
+        .hw_context = @ptrCast(&second_state),
+        .hw_on_error_ctx = testContextError,
+        .hw_on_complete_ctx = testContextComplete,
     });
 
     try std.testing.expectEqual(@as(u32, 1), first_state.completions);
@@ -840,22 +840,22 @@ test "BlitThread completes a replaced pending plan once without fencing" {
     worker.submit(0, .{
         .ptr = &first_source,
         .len = first_source.len,
-        .gfx_submit_plan = testPlanSubmit,
-        .gfx_dst_padd = 0x1000,
-        .gfx_context = @ptrCast(&first_state),
-        .gfx_on_fence_ctx = testFenceCallback,
-        .gfx_on_fence_context = @ptrCast(&first_state),
-        .gfx_on_complete_ctx = testContextComplete,
+        .hw_submit_plan = testPlanSubmit,
+        .hw_dst_padd = 0x1000,
+        .hw_context = @ptrCast(&first_state),
+        .hw_on_fence_ctx = testFenceCallback,
+        .hw_on_fence_context = @ptrCast(&first_state),
+        .hw_on_complete_ctx = testContextComplete,
     });
     worker.submit(1, .{
         .ptr = &second_source,
         .len = second_source.len,
-        .gfx_submit_plan = testPlanSubmit,
-        .gfx_dst_padd = 0x2000,
-        .gfx_context = @ptrCast(&second_state),
-        .gfx_on_fence_ctx = testFenceCallback,
-        .gfx_on_fence_context = @ptrCast(&second_state),
-        .gfx_on_complete_ctx = testContextComplete,
+        .hw_submit_plan = testPlanSubmit,
+        .hw_dst_padd = 0x2000,
+        .hw_context = @ptrCast(&second_state),
+        .hw_on_fence_ctx = testFenceCallback,
+        .hw_on_fence_context = @ptrCast(&second_state),
+        .hw_on_complete_ctx = testContextComplete,
     });
 
     try std.testing.expectEqual(@as(u32, 0), first_state.submits);
@@ -930,12 +930,12 @@ test "discardPending wakes an idle waiter after releasing a contextual job" {
     worker.submit(0, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_src_padd = 0x1000,
-        .gfx_submit_from_addr = testSubmitFromAddr,
-        .gfx_wait = testWait,
-        .gfx_context = @ptrCast(&state),
-        .gfx_on_error_ctx = testContextError,
-        .gfx_on_complete_ctx = testContextComplete,
+        .hw_src_padd = 0x1000,
+        .hw_submit_from_addr = testSubmitFromAddr,
+        .hw_wait = testWait,
+        .hw_context = @ptrCast(&state),
+        .hw_on_error_ctx = testContextError,
+        .hw_on_complete_ctx = testContextComplete,
     });
 
     var started = std.atomic.Value(bool).init(false);
@@ -981,13 +981,13 @@ test "BlitThread can release plan resources after fences before panning" {
     executeJob(&worker, .{
         .ptr = &source,
         .len = source.len,
-        .gfx_submit_plan = testPlanSubmit,
-        .gfx_release_before_pan = true,
-        .gfx_dst_padd = 0x2000,
-        .gfx_context = @ptrCast(&state),
-        .gfx_on_fence_ctx = testFenceCallback,
-        .gfx_on_fence_context = @ptrCast(&state),
-        .gfx_on_complete_ctx = testContextComplete,
+        .hw_submit_plan = testPlanSubmit,
+        .hw_release_before_pan = true,
+        .hw_dst_padd = 0x2000,
+        .hw_context = @ptrCast(&state),
+        .hw_on_fence_ctx = testFenceCallback,
+        .hw_on_fence_context = @ptrCast(&state),
+        .hw_on_complete_ctx = testContextComplete,
         .timing = &timing,
     }, 1);
 
@@ -997,7 +997,7 @@ test "BlitThread can release plan resources after fences before panning" {
     try std.testing.expectEqual(@as(u32, 0), state.errors);
     try std.testing.expectEqualSlices(u8, &[_]u8{ 's', 'f', 'c' }, state.events[0..state.event_count]);
     try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
-    try std.testing.expect(timing.worker_start_ns <= timing.gfx_submit_done_ns);
-    try std.testing.expect(timing.gfx_submit_done_ns <= timing.fence_done_ns);
+    try std.testing.expect(timing.worker_start_ns <= timing.hw_submit_done_ns);
+    try std.testing.expect(timing.hw_submit_done_ns <= timing.fence_done_ns);
     try std.testing.expect(timing.fence_done_ns <= timing.pan_done_ns);
 }

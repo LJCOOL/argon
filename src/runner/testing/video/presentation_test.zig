@@ -118,8 +118,8 @@ test "hardware screenshot completes when the mapped page is unavailable" {
     var job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[0],
         .len = buf_size,
-        .gfx_callback_page = 0,
-        .gfx_callback_capture_screenshot = true,
+        .hw_callback_page = 0,
+        .hw_callback_capture_screenshot = true,
     };
     capturePendingHardwareFrame(@ptrCast(&job));
 
@@ -621,12 +621,12 @@ test "job replacement restores its screenshot claim" {
     var job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[0],
         .len = buf_size,
-        .gfx_callback_capture_screenshot = true,
+        .hw_callback_capture_screenshot = true,
     };
     restoreScreenshotClaim(&job);
 
     try std.testing.expect(dev_screenshot.pending());
-    try std.testing.expect(!job.gfx_callback_capture_screenshot);
+    try std.testing.expect(!job.hw_callback_capture_screenshot);
 }
 
 test "frame boundary rejects a presenter disabled while waiting" {
@@ -684,7 +684,7 @@ test "failed hardware submission presents the recovered frame" {
     var failed_job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[1],
         .len = buf_size,
-        .gfx_callback_page = 1,
+        .hw_callback_page = 1,
     };
 
     try std.testing.expect(finishFailedFrame(&failed_job, true));
@@ -706,13 +706,13 @@ test "failed frame recovery restores its claimed screenshot request" {
     var failed_job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[1],
         .len = buf_size,
-        .gfx_callback_page = 1,
-        .gfx_callback_capture_screenshot = true,
+        .hw_callback_page = 1,
+        .hw_callback_capture_screenshot = true,
     };
     try std.testing.expect(!finishFailedFrame(&failed_job, false));
 
     try std.testing.expect(dev_screenshot.pending());
-    try std.testing.expect(!failed_job.gfx_callback_capture_screenshot);
+    try std.testing.expect(!failed_job.hw_callback_capture_screenshot);
 }
 
 test "a failed submission without staged pixels restores its screenshot claim" {
@@ -728,14 +728,14 @@ test "a failed submission without staged pixels restores its screenshot claim" {
     var failed_job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[1],
         .len = buf_size,
-        .gfx_callback_page = 1,
-        .gfx_callback_capture_screenshot = true,
+        .hw_callback_page = 1,
+        .hw_callback_capture_screenshot = true,
     };
     handlePresentFailure(@ptrCast(&failed_job));
 
     try std.testing.expect(!subject.TestAccess.presenter_active.*.load(.acquire));
     try std.testing.expect(dev_screenshot.pending());
-    try std.testing.expect(!failed_job.gfx_callback_capture_screenshot);
+    try std.testing.expect(!failed_job.hw_callback_capture_screenshot);
 }
 test "settings fallback rejects a retained span larger than its buffer" {
     const old_scale = scale_state.*;
@@ -1244,15 +1244,15 @@ test "shutdown screenshot boundary observes drained worker output" {
     Worker.blit.submit(0, .{
         .ptr = &framebuffer.pixel_bufs[0],
         .len = 1,
-        .gfx_submit_plan = Worker.firstPlan,
-        .gfx_context = @ptrCast(&Worker.first_started),
+        .hw_submit_plan = Worker.firstPlan,
+        .hw_context = @ptrCast(&Worker.first_started),
     });
     while (!Worker.first_started.load(.acquire)) std.atomic.spinLoopHint();
     Worker.blit.submit(1, .{
         .ptr = &framebuffer.pixel_bufs[1],
         .len = 1,
-        .gfx_submit_plan = Worker.queuedPlan,
-        .gfx_context = @ptrCast(&Worker.queued_submits),
+        .hw_submit_plan = Worker.queuedPlan,
+        .hw_context = @ptrCast(&Worker.queued_submits),
     });
 
     var middle = Middle{};
@@ -1571,10 +1571,10 @@ test "a submission is applied to the worker job unchanged" {
 
     subject.TestAccess.applySubmission(&job, .{ .run = Hooks.run, .token = 77, .context = @ptrCast(&token), .complete = Hooks.complete });
 
-    try std.testing.expect(job.gfx_submit_plan == &Hooks.run);
-    try std.testing.expectEqual(@as(u64, 77), job.gfx_dst_padd);
-    try std.testing.expectEqual(@as(?*anyopaque, @ptrCast(&token)), job.gfx_context);
-    try std.testing.expect(job.gfx_on_complete_ctx == &Hooks.complete);
+    try std.testing.expect(job.hw_submit_plan == &Hooks.run);
+    try std.testing.expectEqual(@as(u64, 77), job.hw_dst_padd);
+    try std.testing.expectEqual(@as(?*anyopaque, @ptrCast(&token)), job.hw_context);
+    try std.testing.expect(job.hw_on_complete_ctx == &Hooks.complete);
 }
 
 test "overlay offsets and settings pixel order follow each orientation" {

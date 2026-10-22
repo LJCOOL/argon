@@ -790,8 +790,8 @@ fn hardwareCaptureSurface(page: u32) ?z2d.Surface {
 
 fn capturePendingHardwareFrame(context: *anyopaque) callconv(.c) void {
     const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
-    if (!job.gfx_callback_capture_screenshot) return;
-    const page = job.gfx_callback_page;
+    if (!job.hw_callback_capture_screenshot) return;
+    const page = job.hw_callback_page;
 
     if (hardwareCaptureSurface(page)) |surface| {
         dev_screenshot.capture(framebuffer.g_io, surface, dev_screenshot.CaptureOrientation.forPanel(device.config.panel_orientation)) catch {
@@ -802,11 +802,11 @@ fn capturePendingHardwareFrame(context: *anyopaque) callconv(.c) void {
     } else {
         argonrun_log.err("video: development screenshot capture failed; mapped page unavailable");
         dev_screenshot.completeClaim();
-        job.gfx_callback_capture_screenshot = false;
+        job.hw_callback_capture_screenshot = false;
         return;
     }
     dev_screenshot.completeClaim();
-    job.gfx_callback_capture_screenshot = false;
+    job.hw_callback_capture_screenshot = false;
 }
 
 fn pageFlipReady() bool {
@@ -830,14 +830,14 @@ fn claimScreenshotAtFrameBoundary() bool {
 }
 
 fn restoreScreenshotClaim(job: *fb_mod.BlitJob) void {
-    if (!job.gfx_callback_capture_screenshot) return;
+    if (!job.hw_callback_capture_screenshot) return;
     dev_screenshot.restoreClaim();
-    job.gfx_callback_capture_screenshot = false;
+    job.hw_callback_capture_screenshot = false;
 }
 
 fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
-    const page = job.gfx_callback_page;
-    const capture_screenshot = job.gfx_callback_capture_screenshot;
+    const page = job.hw_callback_page;
+    const capture_screenshot = job.hw_callback_capture_screenshot;
     disablePresenter();
     if (!recovered) {
         argonrun_log.err("video: could not recover the failed hardware frame for software presentation");
@@ -854,8 +854,8 @@ fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
 
 fn handlePresentFailure(context: *anyopaque) callconv(.c) void {
     const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
-    const page = job.gfx_callback_page;
-    const frame: ?*const presenter.Frame = if (job.gfx_context) |held| @ptrCast(@alignCast(held)) else null;
+    const page = job.hw_callback_page;
+    const frame: ?*const presenter.Frame = if (job.hw_context) |held| @ptrCast(@alignCast(held)) else null;
     const recovered = page < NUM_PAGES and presenter.recoverFrame(frame, framebuffer.pixel_bufs[page][0..]);
     _ = finishFailedFrame(job, recovered);
 }
@@ -992,10 +992,10 @@ fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
 }
 
 fn applySubmission(job: *fb_mod.BlitJob, submission: request_types.Submission) void {
-    job.gfx_submit_plan = submission.run;
-    job.gfx_dst_padd = submission.token;
-    job.gfx_context = submission.context;
-    job.gfx_on_complete_ctx = submission.complete;
+    job.hw_submit_plan = submission.run;
+    job.hw_dst_padd = submission.token;
+    job.hw_context = submission.context;
+    job.hw_on_complete_ctx = submission.complete;
 }
 
 fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bool) void {
@@ -1003,11 +1003,11 @@ fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bo
     var job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[back],
         .len = buf_size,
-        .gfx_on_error_job = handlePresentFailure,
-        .gfx_on_complete_job = releaseJobScreenshotClaim,
-        .gfx_on_fence_job = if (capture_screenshot) capturePendingHardwareFrame else null,
-        .gfx_callback_page = back,
-        .gfx_callback_capture_screenshot = capture_screenshot,
+        .hw_on_error_job = handlePresentFailure,
+        .hw_on_complete_job = releaseJobScreenshotClaim,
+        .hw_on_fence_job = if (capture_screenshot) capturePendingHardwareFrame else null,
+        .hw_callback_page = back,
+        .hw_callback_capture_screenshot = capture_screenshot,
     };
     applySubmission(&job, presenter.submission(frame));
     framebuffer.blit_thread.submit(back, job);
@@ -1568,8 +1568,8 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     var job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[back],
         .len = buf_size,
-        .gfx_on_error_job = handleNativeDsPresentFailure,
-        .gfx_release_before_pan = true,
+        .hw_on_error_job = handleNativeDsPresentFailure,
+        .hw_release_before_pan = true,
     };
     applySubmission(&job, presenter.submission(frame));
     framebuffer.blit_thread.submit(back, job);

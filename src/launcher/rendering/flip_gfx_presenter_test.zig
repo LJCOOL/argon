@@ -1,6 +1,6 @@
 //! Exercises mi gfx presenter behavior and regression cases.
 
-const subject = @import("mi_gfx_presenter");
+const subject = @import("flip_gfx_presenter");
 const initPresenterState = subject.TestAccess.initPresenterState;
 const acquireSlot = subject.TestAccess.acquireSlot;
 const cancelSlot = subject.TestAccess.cancelSlot;
@@ -237,7 +237,7 @@ test "rebase rejects offsets outside valid framebuffer pages" {
 }
 
 test "layer and panel rotations follow panel orientation" {
-    const Rotation = subject.TestAccess.mi_gfx_backend.Rotation;
+    const Rotation = subject.TestAccess.flip_gfx_backend.Rotation;
     try std.testing.expectEqual(Rotation.rotate_180, subject.TestAccess.panelRotation(.rotated_180));
     try std.testing.expectEqual(Rotation.none, subject.TestAccess.panelRotation(.upright));
     try std.testing.expectEqual(Rotation.none, subject.TestAccess.layerRotation(.rotated_180, .native_order));

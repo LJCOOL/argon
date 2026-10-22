@@ -1,7 +1,7 @@
 //! Binds display and audio output types to the MI implementations.
 
-const gfx_backend = @import("mi_gfx_backend");
-const launcher_presenter = @import("mi_gfx_presenter");
+const gfx_backend = @import("flip_gfx_backend");
+const launcher_presenter = @import("flip_gfx_presenter");
 
 /// Provides the launcher's asynchronous frame presenter.
 pub const Presenter = launcher_presenter.Presenter;
@@ -12,9 +12,9 @@ pub const PresenterLease = launcher_presenter.Lease;
 /// Reports timing for a completed presenter frame.
 pub const PresenterCompletion = launcher_presenter.Completion;
 
-const mi_gfx = @import("mi_gfx");
-const flip = mi_gfx.frame_presenter;
-const mi_ao = @import("mi_ao");
+const flip_gfx = @import("flip_gfx");
+const flip = flip_gfx.frame_presenter;
+const flip_ao = @import("flip_ao");
 
 /// Contract a device implements to compose and present runner frames.
 pub const FramePresenter = struct {
@@ -85,21 +85,21 @@ pub const FramePresenter = struct {
 /// Contract a device implements to stream runner audio.
 pub const AudioSink = struct {
     /// Reports whether the audio output libraries are loaded.
-    pub const isLoaded = mi_ao.isLoaded;
+    pub const isLoaded = flip_ao.isLoaded;
     /// Selects mono or interleaved stereo sample layout.
-    pub const Channels = mi_ao.Channels;
+    pub const Channels = flip_ao.Channels;
     /// Loads and configures the output for a rate, layout, and latency in ms; returns success.
-    pub const prime = mi_ao.prime;
+    pub const prime = flip_ao.prime;
     /// Starts the send session at a rate, channel layout, and latency target.
-    pub const beginSend = mi_ao.beginSend;
+    pub const beginSend = flip_ao.beginSend;
     /// Sends interleaved samples with volume limiting and returns success.
-    pub const sendAndLimit = mi_ao.sendAndLimit;
+    pub const sendAndLimit = flip_ao.sendAndLimit;
     /// Stops the send session.
-    pub const stopSend = mi_ao.stopSend;
+    pub const stopSend = flip_ao.stopSend;
 
     /// Installs the diagnostic log sink, or clears it with null.
     pub fn setLogger(log_fn: ?*const fn (msg: []const u8) void) void {
-        mi_ao.logFn = log_fn;
+        flip_ao.logFn = log_fn;
     }
 };
 

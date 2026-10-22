@@ -2,7 +2,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const argonrun_log = @import("log.zig");
-const mi_ao = @import("device").AudioSink;
+const audio_sink = @import("device").AudioSink;
 const audio_periods = @import("audio_periods");
 const audio_perf = @import("audio_perf.zig");
 const audio_ctl = @import("audio_ctl.zig");
@@ -20,7 +20,7 @@ const c = @cImport({
     @cInclude("sys/wait.h");
 });
 
-fn miaoLog(m: []const u8) void {
+fn sinkLog(m: []const u8) void {
     argonrun_log.info(m);
 }
 
@@ -244,7 +244,7 @@ var stat_frames_in: u64 = 0;
 
 fn outputStaged(buf: [*]const i16, frames: usize) void {
     switch (audio_ctl.output) {
-        .mi_ao => if (!mi_ao.sendAndLimit(buf, @intCast(frames))) performance_counters.noteSendFailure(),
+        .sink => if (!audio_sink.sendAndLimit(buf, @intCast(frames))) performance_counters.noteSendFailure(),
         .none => {},
     }
 }
@@ -288,15 +288,15 @@ fn writeiFramesNative(data: [*c]const i16, frames: usize) void {
 /// Primes audio and reports availability.
 pub fn primeOnce(sample_rate: u32) bool {
     _ = sample_rate;
-    mi_ao.setLogger(miaoLog);
+    audio_sink.setLogger(sinkLog);
     pcm_native_rate = 48000;
     pcm_native_channels = 1;
     pcm_period_frames = WRITER_PERIOD_FRAMES;
-    if (mi_ao.prime(48000, .mono, PRIME_LATENCY_MS)) {
-        argonrun_log.info("audio: MI_AO primed (background)");
+    if (audio_sink.prime(48000, .mono, PRIME_LATENCY_MS)) {
+        argonrun_log.info("audio: output primed (background)");
         return true;
     }
-    argonrun_log.warn("audio: MI_AO prime failed — running silent");
+    argonrun_log.warn("audio: output prime failed — running silent");
     return false;
 }
 
@@ -346,9 +346,9 @@ pub fn startGame(core_sample_rate: u32) void {
     stat_ring_peak_frames = 0;
     stat_frames_in = 0;
 
-    if (mi_ao.isLoaded()) {
-        mi_ao.beginSend(48000, .mono, 25);
-        audio_ctl.output = .mi_ao;
+    if (audio_sink.isLoaded()) {
+        audio_sink.beginSend(48000, .mono, 25);
+        audio_ctl.output = .sink;
     }
 }
 
@@ -361,7 +361,7 @@ pub fn performanceStats() audio_perf.Snapshot {
 pub fn stopGame() void {
     writer_start_attempted = false;
     stopWriterThread();
-    if (audio_ctl.output == .mi_ao) mi_ao.stopSend();
+    if (audio_ctl.output == .sink) audio_sink.stopSend();
     audio_ctl.output = .none;
 }
 

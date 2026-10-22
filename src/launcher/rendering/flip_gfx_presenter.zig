@@ -5,7 +5,7 @@ const builtin = @import("builtin");
 const linux = std.os.linux;
 const device = @import("device");
 const fb_mod = @import("fb");
-const mi_gfx_backend = @import("mi_gfx_backend");
+const flip_gfx_backend = @import("flip_gfx_backend");
 const art_frame_plan = @import("art_frame_plan");
 const z2d = @import("z2d");
 const log = @import("log");
@@ -16,9 +16,9 @@ const Geometry = struct { stride_bytes: u32, pixel_bytes: u32, allocation_bytes:
 
 fn presentationGeometry(width: u32, height: u32, bytes_per_pixel: u32) ?Geometry {
     if (height == 0) return null;
-    const stride_bytes = mi_gfx_backend.strideBytes(bytes_per_pixel, width) orelse return null;
+    const stride_bytes = flip_gfx_backend.strideBytes(bytes_per_pixel, width) orelse return null;
     const pixel_bytes = std.math.mul(u32, stride_bytes, height) catch return null;
-    const allocation_bytes = mi_gfx_backend.allocationBytes(pixel_bytes) orelse return null;
+    const allocation_bytes = flip_gfx_backend.allocationBytes(pixel_bytes) orelse return null;
     return .{ .stride_bytes = stride_bytes, .pixel_bytes = pixel_bytes, .allocation_bytes = allocation_bytes };
 }
 
@@ -223,14 +223,14 @@ pub const Counters = struct {
     failed: u32 = 0,
 };
 
-fn panelRotation(comptime panel: device.PanelOrientation) mi_gfx_backend.Rotation {
+fn panelRotation(comptime panel: device.PanelOrientation) flip_gfx_backend.Rotation {
     return switch (panel) {
         .upright => .none,
         .rotated_180 => .rotate_180,
     };
 }
 
-fn layerRotation(comptime panel: device.PanelOrientation, orientation: art_frame_plan.LayerSourceOrientation) mi_gfx_backend.Rotation {
+fn layerRotation(comptime panel: device.PanelOrientation, orientation: art_frame_plan.LayerSourceOrientation) flip_gfx_backend.Rotation {
     return switch (orientation) {
         .native_order => .none,
         .card_local => panelRotation(panel),
@@ -251,8 +251,8 @@ const JobContext = struct {
     presenter: *Presenter,
     slot: u1,
     destination_page: u1,
-    buffer: *mi_gfx_backend.MmaBuffer,
-    foreground_buffer: *mi_gfx_backend.MmaBuffer,
+    buffer: *flip_gfx_backend.MmaBuffer,
+    foreground_buffer: *flip_gfx_backend.MmaBuffer,
     info: SubmitInfo,
     plan: art_frame_plan.Plan = .{},
     layered: bool = false,
@@ -275,9 +275,9 @@ pub const Presenter = struct {
     fixed: fb_mod.FbFixScreenInfo = undefined,
     mapped_ptr: ?[*]u8 = null,
     mapped_size: usize = 0,
-    mma: [SLOT_COUNT]mi_gfx_backend.MmaBuffer = undefined,
+    mma: [SLOT_COUNT]flip_gfx_backend.MmaBuffer = undefined,
     mma_owned: [SLOT_COUNT]bool = .{ false, false },
-    foreground_mma: [SLOT_COUNT]mi_gfx_backend.MmaBuffer = undefined,
+    foreground_mma: [SLOT_COUNT]flip_gfx_backend.MmaBuffer = undefined,
     foreground_mma_owned: [SLOT_COUNT]bool = .{ false, false },
     surfaces: [SLOT_COUNT]z2d.Surface = undefined,
     foreground_surfaces: [SLOT_COUNT]z2d.Surface = undefined,
@@ -377,13 +377,13 @@ pub const Presenter = struct {
     fn freeResources(self: *Presenter) void {
         for (&self.mma, 0..) |*buffer, slot| {
             if (self.mma_owned[slot]) {
-                mi_gfx_backend.freeMma(buffer);
+                flip_gfx_backend.freeMma(buffer);
                 buffer.* = undefined;
                 self.mma_owned[slot] = false;
                 self.surfaces[slot] = undefined;
             }
             if (self.foreground_mma_owned[slot]) {
-                mi_gfx_backend.freeMma(&self.foreground_mma[slot]);
+                flip_gfx_backend.freeMma(&self.foreground_mma[slot]);
                 self.foreground_mma[slot] = undefined;
                 self.foreground_mma_owned[slot] = false;
                 self.foreground_surfaces[slot] = undefined;
@@ -395,7 +395,7 @@ pub const Presenter = struct {
             self.mapped_size = 0;
         }
         if (self.gfx_opened) {
-            mi_gfx_backend.close();
+            flip_gfx_backend.close();
             self.gfx_opened = false;
         }
         self.releaseQuarantine();
@@ -408,15 +408,15 @@ pub const Presenter = struct {
     }
 
     fn setupMma(self: *Presenter) bool {
-        if (!mi_gfx_backend.loadLibs()) return false;
-        if (!mi_gfx_backend.open()) return false;
+        if (!flip_gfx_backend.loadLibs()) return false;
+        if (!flip_gfx_backend.open()) return false;
         self.gfx_opened = true;
 
         for (&self.mma, 0..) |*buffer, slot| {
-            buffer.* = mi_gfx_backend.allocMma(MMA_BYTES) orelse return false;
+            buffer.* = flip_gfx_backend.allocMma(MMA_BYTES) orelse return false;
             self.mma_owned[slot] = true;
 
-            const bytes = mi_gfx_backend.mappedSlice(buffer);
+            const bytes = flip_gfx_backend.mappedSlice(buffer);
             if (bytes.len < SCREEN_PIXEL_BYTES or @intFromPtr(bytes.ptr) % @alignOf(z2d.pixel.ARGB) != 0) return false;
             const aligned_bytes: []align(@alignOf(z2d.pixel.ARGB)) u8 = @alignCast(bytes);
             const pixels = std.mem.bytesAsSlice(
@@ -431,9 +431,9 @@ pub const Presenter = struct {
                 @intCast(SCREEN_HEIGHT),
             );
 
-            self.foreground_mma[slot] = mi_gfx_backend.allocMma(MMA_BYTES) orelse return false;
+            self.foreground_mma[slot] = flip_gfx_backend.allocMma(MMA_BYTES) orelse return false;
             self.foreground_mma_owned[slot] = true;
-            const foreground_bytes = mi_gfx_backend.mappedSlice(&self.foreground_mma[slot]);
+            const foreground_bytes = flip_gfx_backend.mappedSlice(&self.foreground_mma[slot]);
             if (foreground_bytes.len < SCREEN_PIXEL_BYTES or
                 @intFromPtr(foreground_bytes.ptr) % @alignOf(z2d.pixel.ARGB) != 0) return false;
             const aligned_foreground: []align(@alignOf(z2d.pixel.ARGB)) u8 = @alignCast(foreground_bytes);
@@ -617,7 +617,7 @@ pub const Presenter = struct {
     /// Flushes the used portion of one launcher MMA source buffer.
     fn flushJobSource(context: *anyopaque, used_bytes: u32) callconv(.c) void {
         const job: *JobContext = @ptrCast(@alignCast(context));
-        mi_gfx_backend.flushMma(job.buffer, used_bytes);
+        flip_gfx_backend.flushMma(job.buffer, used_bytes);
     }
 
     fn validLayerPlan(plan: *const art_frame_plan.Plan) bool {
@@ -626,7 +626,7 @@ pub const Presenter = struct {
             const buffer = background.mma orelse return false;
             if (background.physicalAddress() != buffer.padd or background.width != SCREEN_WIDTH or
                 background.height != SCREEN_HEIGHT or background.stride_bytes != SCREEN_STRIDE_BYTES) return false;
-            if (!mi_gfx_backend.isValidSurface(.{
+            if (!flip_gfx_backend.isValidSurface(.{
                 .padd = buffer.padd,
                 .width = background.width,
                 .height = background.height,
@@ -639,14 +639,14 @@ pub const Presenter = struct {
             const physical_address = op.source.physicalAddress() orelse return false;
             if (physical_address != buffer.padd or
                 physicalLayerPositionFor(device.config.panel_orientation, op.logical_rect) == null) return false;
-            const source = mi_gfx_backend.Surface{
+            const source = flip_gfx_backend.Surface{
                 .padd = buffer.padd,
                 .width = op.source.width,
                 .height = op.source.height,
                 .stride_bytes = op.source.stride_bytes,
                 .format = .argb8888,
             };
-            if (!mi_gfx_backend.isValidSurface(source, buffer.alloc_bytes)) return false;
+            if (!flip_gfx_backend.isValidSurface(source, buffer.alloc_bytes)) return false;
         }
         return true;
     }
@@ -657,7 +657,7 @@ pub const Presenter = struct {
         const position = physicalLayerPositionFor(device.config.panel_orientation, op.logical_rect) orelse return -1;
         const rotation = layerRotation(device.config.panel_orientation, op.source_orientation);
         var fence: u16 = 0;
-        const result = mi_gfx_backend.submitArgb8888OpacityBlendAtFromAddr(
+        const result = flip_gfx_backend.submitArgb8888OpacityBlendAtFromAddr(
             source_buffer.padd,
             dst_padd,
             op.source.width,
@@ -673,7 +673,7 @@ pub const Presenter = struct {
         );
         if (result != 0) {
             if (last_fence.*) |accepted_fence| {
-                if (mi_gfx_backend.waitFence(accepted_fence) == 0) job.undrained_command = false;
+                if (flip_gfx_backend.waitFence(accepted_fence) == 0) job.undrained_command = false;
             }
             return result;
         }
@@ -695,14 +695,14 @@ pub const Presenter = struct {
             if (!background.flushForGfx()) return -1;
             break :blk background.mma.?.padd;
         } else blk: {
-            mi_gfx_backend.flushMma(job.buffer, SCREEN_PIXEL_BYTES);
+            flip_gfx_backend.flushMma(job.buffer, SCREEN_PIXEL_BYTES);
             break :blk job.buffer.padd;
         };
-        mi_gfx_backend.flushMma(job.foreground_buffer, SCREEN_PIXEL_BYTES);
+        flip_gfx_backend.flushMma(job.foreground_buffer, SCREEN_PIXEL_BYTES);
 
         var last_fence: ?u16 = null;
         var fence: u16 = 0;
-        const base_rc = mi_gfx_backend.submitArgb8888PrimaryFromAddr(
+        const base_rc = flip_gfx_backend.submitArgb8888PrimaryFromAddr(
             base_padd,
             dst_padd,
             SCREEN_WIDTH,
@@ -727,7 +727,7 @@ pub const Presenter = struct {
         }
 
         fence = 0;
-        const foreground_rc = mi_gfx_backend.submitArgb8888PremultipliedBlendFromAddr(
+        const foreground_rc = flip_gfx_backend.submitArgb8888PremultipliedBlendFromAddr(
             job.foreground_buffer.padd,
             dst_padd,
             SCREEN_WIDTH,
@@ -742,7 +742,7 @@ pub const Presenter = struct {
         );
         if (foreground_rc != 0) {
             if (last_fence) |accepted_fence| {
-                if (mi_gfx_backend.waitFence(accepted_fence) == 0) job.undrained_command = false;
+                if (flip_gfx_backend.waitFence(accepted_fence) == 0) job.undrained_command = false;
             }
             return foreground_rc;
         }
@@ -757,7 +757,7 @@ pub const Presenter = struct {
         }
 
         const final_fence = last_fence orelse return -1;
-        const wait_rc = mi_gfx_backend.waitFence(final_fence);
+        const wait_rc = flip_gfx_backend.waitFence(final_fence);
         if (wait_rc == 0) job.undrained_command = false;
         return wait_rc;
     }
@@ -828,12 +828,12 @@ pub const Presenter = struct {
                 .acquire_wait_ns = job.info.acquire_wait_ns,
                 .render_ns = duration(job.info.render_done_ns, job.info.frame_start_ns),
                 .hardware_submit_ns = duration(
-                    @intCast(job.timing.gfx_submit_done_ns),
+                    @intCast(job.timing.hw_submit_done_ns),
                     @intCast(job.timing.worker_start_ns),
                 ),
                 .fence_ns = duration(
                     @intCast(job.timing.fence_done_ns),
-                    @intCast(job.timing.gfx_submit_done_ns),
+                    @intCast(job.timing.hw_submit_done_ns),
                 ),
                 .pan_ns = duration(
                     @intCast(job.timing.pan_done_ns),
@@ -865,7 +865,7 @@ pub const Presenter = struct {
         }
 
         const expected_pixels = @as(usize, SCREEN_PIXEL_BYTES) / @sizeOf(u32);
-        const source = mi_gfx_backend.Surface{
+        const source = flip_gfx_backend.Surface{
             .padd = lease.source_padd,
             .width = SCREEN_WIDTH,
             .height = SCREEN_HEIGHT,
@@ -876,7 +876,7 @@ pub const Presenter = struct {
         const valid = lease.surface == &self.surfaces[lease.slot] and
             lease.source_padd == self.mma[lease.slot].padd and
             lease.pixels.len == expected_pixels and
-            mi_gfx_backend.isValidSurface(source, MMA_BYTES) and
+            flip_gfx_backend.isValidSurface(source, MMA_BYTES) and
             validDestination(
                 @intCast(self.fixed.smem_start),
                 destination_page,
@@ -890,7 +890,7 @@ pub const Presenter = struct {
             self.mutex.unlock(self.io);
             return false;
         }
-        const destination = mi_gfx_backend.pagePhysicalAddress(
+        const destination = flip_gfx_backend.pagePhysicalAddress(
             @intCast(self.fixed.smem_start),
             @intCast(destination_page),
             self.var_info.yres,
@@ -916,22 +916,22 @@ pub const Presenter = struct {
         self.worker.submit(@intCast(destination_page), .{
             .ptr = @ptrCast(lease.pixels.ptr),
             .len = lease.pixels.len * @sizeOf(u32),
-            .gfx_src_padd = lease.source_padd,
-            .gfx_submit_from_addr = mi_gfx_backend.submitArgb8888FromAddr,
-            .gfx_wait = mi_gfx_backend.waitFence,
-            .gfx_flush = flushJobSource,
-            .gfx_flush_bytes = SCREEN_PIXEL_BYTES,
-            .gfx_dst_padd = destination,
-            .gfx_src_w = SCREEN_WIDTH,
-            .gfx_src_h = SCREEN_HEIGHT,
-            .gfx_src_stride = SCREEN_STRIDE_BYTES,
-            .gfx_dst_x = 0,
-            .gfx_dst_y = 0,
-            .gfx_dst_w = SCREEN_WIDTH,
-            .gfx_dst_h = SCREEN_HEIGHT,
-            .gfx_context = &self.jobs[lease.slot],
-            .gfx_on_error_ctx = onJobError,
-            .gfx_on_complete_ctx = onJobComplete,
+            .hw_src_padd = lease.source_padd,
+            .hw_submit_from_addr = flip_gfx_backend.submitArgb8888FromAddr,
+            .hw_wait = flip_gfx_backend.waitFence,
+            .hw_flush = flushJobSource,
+            .hw_flush_bytes = SCREEN_PIXEL_BYTES,
+            .hw_dst_padd = destination,
+            .hw_src_w = SCREEN_WIDTH,
+            .hw_src_h = SCREEN_HEIGHT,
+            .hw_src_stride = SCREEN_STRIDE_BYTES,
+            .hw_dst_x = 0,
+            .hw_dst_y = 0,
+            .hw_dst_w = SCREEN_WIDTH,
+            .hw_dst_h = SCREEN_HEIGHT,
+            .hw_context = &self.jobs[lease.slot],
+            .hw_on_error_ctx = onJobError,
+            .hw_on_complete_ctx = onJobComplete,
             .timing = &self.jobs[lease.slot].timing,
         });
         return true;
@@ -961,14 +961,14 @@ pub const Presenter = struct {
         }
 
         const expected_pixels = @as(usize, SCREEN_PIXEL_BYTES) / @sizeOf(u32);
-        const base_source = mi_gfx_backend.Surface{
+        const base_source = flip_gfx_backend.Surface{
             .padd = lease.source_padd,
             .width = SCREEN_WIDTH,
             .height = SCREEN_HEIGHT,
             .stride_bytes = SCREEN_STRIDE_BYTES,
             .format = .argb8888,
         };
-        const foreground_source = mi_gfx_backend.Surface{
+        const foreground_source = flip_gfx_backend.Surface{
             .padd = lease.foreground_padd,
             .width = SCREEN_WIDTH,
             .height = SCREEN_HEIGHT,
@@ -979,11 +979,11 @@ pub const Presenter = struct {
         const valid = lease.surface == &self.surfaces[lease.slot] and
             lease.source_padd == self.mma[lease.slot].padd and
             lease.pixels.len == expected_pixels and
-            mi_gfx_backend.isValidSurface(base_source, MMA_BYTES) and
+            flip_gfx_backend.isValidSurface(base_source, MMA_BYTES) and
             lease.foreground_surface == &self.foreground_surfaces[lease.slot] and
             lease.foreground_padd == self.foreground_mma[lease.slot].padd and
             lease.foreground_pixels.len == expected_pixels and
-            mi_gfx_backend.isValidSurface(foreground_source, MMA_BYTES) and
+            flip_gfx_backend.isValidSurface(foreground_source, MMA_BYTES) and
             validDestination(
                 @intCast(self.fixed.smem_start),
                 destination_page,
@@ -997,7 +997,7 @@ pub const Presenter = struct {
             self.mutex.unlock(self.io);
             return false;
         }
-        const destination = mi_gfx_backend.pagePhysicalAddress(
+        const destination = flip_gfx_backend.pagePhysicalAddress(
             @intCast(self.fixed.smem_start),
             @intCast(destination_page),
             self.var_info.yres,
@@ -1025,12 +1025,12 @@ pub const Presenter = struct {
         self.worker.submit(@intCast(destination_page), .{
             .ptr = @ptrCast(lease.pixels.ptr),
             .len = lease.pixels.len * @sizeOf(u32),
-            .gfx_src_padd = lease.source_padd,
-            .gfx_submit_plan = submitLayeredJob,
-            .gfx_dst_padd = destination,
-            .gfx_context = &self.jobs[lease.slot],
-            .gfx_on_error_ctx = onJobError,
-            .gfx_on_complete_ctx = onJobComplete,
+            .hw_src_padd = lease.source_padd,
+            .hw_submit_plan = submitLayeredJob,
+            .hw_dst_padd = destination,
+            .hw_context = &self.jobs[lease.slot],
+            .hw_on_error_ctx = onJobError,
+            .hw_on_complete_ctx = onJobComplete,
             .timing = &self.jobs[lease.slot].timing,
         });
         return true;
@@ -1102,7 +1102,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const SCREEN_HEIGHT = ModuleTestOwner.SCREEN_HEIGHT;
     /// Provides the original declaration for regression tests.
-    pub const mi_gfx_backend = ModuleTestOwner.mi_gfx_backend;
+    pub const flip_gfx_backend = ModuleTestOwner.flip_gfx_backend;
     /// Provides the original declaration for regression tests.
     pub const art_frame_plan = ModuleTestOwner.art_frame_plan;
     /// Provides the original declaration for regression tests.

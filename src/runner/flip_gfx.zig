@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const display_effect = @import("display_effect");
-const mi_gfx_backend = @import("mi_gfx_backend");
+const flip_gfx_backend = @import("flip_gfx_backend");
 const device = @import("device");
 
 /// Describes the OSD layer stride, height, and allocation size.
@@ -21,7 +21,7 @@ const SCREEN_STRIDE_BYTES: u32 = SCREEN_WIDTH * 4;
 const MAX_STAGING_WIDTH: u32 = SCREEN_WIDTH;
 const MAX_STAGING_HEIGHT: u32 = SCREEN_HEIGHT;
 const STAGING_MAX_BYTES: u32 = SCREEN_HEIGHT * SCREEN_STRIDE_BYTES;
-const STAGING_ALLOC_BYTES: u32 = mi_gfx_backend.allocationBytes(STAGING_MAX_BYTES).?;
+const STAGING_ALLOC_BYTES: u32 = flip_gfx_backend.allocationBytes(STAGING_MAX_BYTES).?;
 const RGB565_BYTES_PER_PIXEL: u32 = 2;
 const ARGB8888_BYTES_PER_PIXEL: u32 = 4;
 const SCANLINE_MASK_STRIDE_BYTES: u32 = 16;
@@ -60,7 +60,7 @@ pub const PrimaryOperation = struct {
     dst_y: u32,
     dst_w: u32,
     dst_h: u32,
-    rotation: mi_gfx_backend.Rotation,
+    rotation: flip_gfx_backend.Rotation,
 };
 
 /// Describes an ARGB blend with destination geometry and rotation.
@@ -70,7 +70,7 @@ pub const BlendOperation = struct {
     dst_y: u32,
     dst_w: u32,
     dst_h: u32,
-    rotation: mi_gfx_backend.Rotation,
+    rotation: flip_gfx_backend.Rotation,
 };
 
 /// Carries one primary copy or ARGB blend operation.
@@ -144,7 +144,7 @@ const LcdMaskKey = struct {
     dst_y: u32,
     dst_w: u32,
     dst_h: u32,
-    rotation: mi_gfx_backend.Rotation,
+    rotation: flip_gfx_backend.Rotation,
 };
 
 const ScanlineMaskCache = struct {
@@ -168,13 +168,13 @@ const ScanlineMaskCache = struct {
 
 var scanline_mask_cache: ScanlineMaskCache = .{};
 
-var staging: ?mi_gfx_backend.MmaBuffer = null;
-var scanline_mask: ?mi_gfx_backend.MmaBuffer = null;
-var lcd_mask: ?mi_gfx_backend.MmaBuffer = null;
-var clear_source: ?mi_gfx_backend.MmaBuffer = null;
-var overlay_layer: ?mi_gfx_backend.MmaBuffer = null;
-var osd_layer: ?mi_gfx_backend.MmaBuffer = null;
-var badge_layer: ?mi_gfx_backend.MmaBuffer = null;
+var staging: ?flip_gfx_backend.MmaBuffer = null;
+var scanline_mask: ?flip_gfx_backend.MmaBuffer = null;
+var lcd_mask: ?flip_gfx_backend.MmaBuffer = null;
+var clear_source: ?flip_gfx_backend.MmaBuffer = null;
+var overlay_layer: ?flip_gfx_backend.MmaBuffer = null;
+var osd_layer: ?flip_gfx_backend.MmaBuffer = null;
+var badge_layer: ?flip_gfx_backend.MmaBuffer = null;
 var lcd_mask_key: ?LcdMaskKey = null;
 var lcd_mask_dirty = false;
 var source_pool_lease: @import("source_lease").Lease = .{};
@@ -188,43 +188,43 @@ var frame_lease: FrameLease = .{};
 
 /// Supplies optional device diagnostics to the shared MI_GFX backend.
 pub fn setLogger(log_fn: ?*const fn (msg: []const u8) void) void {
-    mi_gfx_backend.setLogger(log_fn);
+    flip_gfx_backend.setLogger(log_fn);
 }
 
 /// Loads the vendor MI_SYS and MI_GFX libraries.
 pub fn loadLibs() bool {
-    return mi_gfx_backend.loadLibs();
+    return flip_gfx_backend.loadLibs();
 }
 
 /// Opens MI_GFX and allocates the runner's reusable source pool.
 pub fn initMma() bool {
     if (isInitialized()) return true;
-    if (!mi_gfx_backend.open()) return false;
+    if (!flip_gfx_backend.open()) return false;
 
-    staging = mi_gfx_backend.allocMma(STAGING_MAX_BYTES);
+    staging = flip_gfx_backend.allocMma(STAGING_MAX_BYTES);
     if (staging == null) {
         deinitMma();
-        mi_gfx_backend.close();
+        flip_gfx_backend.close();
         return false;
     }
-    scanline_mask = mi_gfx_backend.allocMma(SCANLINE_MASK_MAX_BYTES);
-    lcd_mask = mi_gfx_backend.allocMma(LCD_MASK_MAX_BYTES);
-    clear_source = mi_gfx_backend.allocMma(CLEAR_SOURCE_STRIDE_BYTES);
+    scanline_mask = flip_gfx_backend.allocMma(SCANLINE_MASK_MAX_BYTES);
+    lcd_mask = flip_gfx_backend.allocMma(LCD_MASK_MAX_BYTES);
+    clear_source = flip_gfx_backend.allocMma(CLEAR_SOURCE_STRIDE_BYTES);
     if (clear_source) |*buffer| {
         for (0..CLEAR_SOURCE_STRIDE_BYTES / @sizeOf(u32)) |pixel| {
             const offset = pixel * @sizeOf(u32);
             std.mem.writeInt(u32, buffer.vadd[offset..][0..4], 0xff000000, .little);
         }
     }
-    overlay_layer = mi_gfx_backend.allocMma(OVERLAY_LAYER_MAX_BYTES);
-    osd_layer = mi_gfx_backend.allocMma(OSD_LAYER_MAX_BYTES);
-    badge_layer = mi_gfx_backend.allocMma(BADGE_LAYER_MAX_BYTES);
+    overlay_layer = flip_gfx_backend.allocMma(OVERLAY_LAYER_MAX_BYTES);
+    osd_layer = flip_gfx_backend.allocMma(OSD_LAYER_MAX_BYTES);
+    badge_layer = flip_gfx_backend.allocMma(BADGE_LAYER_MAX_BYTES);
     return true;
 }
 
 /// Reports whether MI_GFX and the runner staging buffer are ready.
 pub fn isInitialized() bool {
-    return mi_gfx_backend.isOpen() and staging != null;
+    return flip_gfx_backend.isOpen() and staging != null;
 }
 
 /// Returns the mapped runner staging allocation.
@@ -365,7 +365,7 @@ pub fn isFullArgb8888FrameSize(source_len: usize) bool {
     return source_len >= @as(usize, STAGING_MAX_BYTES);
 }
 
-fn layerBuffer(layer: Layer) ?mi_gfx_backend.MmaBuffer {
+fn layerBuffer(layer: Layer) ?flip_gfx_backend.MmaBuffer {
     return switch (layer) {
         .overlay => overlay_layer,
         .osd => osd_layer,
@@ -431,7 +431,7 @@ pub fn releaseFrameLease(context: *anyopaque) callconv(.c) void {
 
 /// Flushes CPU writes from the runner staging allocation before MI_GFX reads them.
 pub fn flushStaging(bytes: u32) void {
-    if (staging) |*buffer| mi_gfx_backend.flushMma(buffer, bytes);
+    if (staging) |*buffer| flip_gfx_backend.flushMma(buffer, bytes);
 }
 
 /// Executes a validated frame plan in append order without owning the destination page.
@@ -444,12 +444,12 @@ pub fn submitFramePlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
 
     if (staging) |*buffer| {
         const flush_bytes = planStagingFlushBytes(&lease.plan, buffer.padd, buffer.alloc_bytes) orelse return -1;
-        if (flush_bytes != 0) mi_gfx_backend.flushMma(buffer, flush_bytes);
+        if (flush_bytes != 0) flip_gfx_backend.flushMma(buffer, flush_bytes);
     } else {
         if ((planStagingFlushBytes(&lease.plan, 0, 0) orelse return -1) != 0) return -1;
     }
     var submission = PlanSubmission{ .plan = &lease.plan, .destination = dst_padd };
-    return @import("mi_gfx_queue").execute(&submission, lease.plan.op_count, .{
+    return @import("flip_gfx_queue").execute(&submission, lease.plan.op_count, .{
         .flush = PlanSubmission.flush,
         .submit = PlanSubmission.submit,
         .wait = PlanSubmission.wait,
@@ -471,7 +471,7 @@ const PlanSubmission = struct {
         return submitPlanOperation(state.plan.ops[index], state.destination, fence);
     }
     fn wait(_: *anyopaque, fence: u16) i32 {
-        return mi_gfx_backend.waitFence(fence);
+        return flip_gfx_backend.waitFence(fence);
     }
 };
 
@@ -555,7 +555,7 @@ fn buildLcdMask(
     source_h: u32,
     draw_w: u32,
     draw_h: u32,
-    rotation: mi_gfx_backend.Rotation,
+    rotation: flip_gfx_backend.Rotation,
 ) bool {
     if (source_w == 0 or source_h == 0 or draw_w == 0 or draw_h == 0) return false;
     if (dst_w == 0 or dst_h == 0) return false;
@@ -621,7 +621,7 @@ pub fn prepareLcdMask(
     source_h: u32,
     draw_w: u32,
     draw_h: u32,
-    rotation: mi_gfx_backend.Rotation,
+    rotation: flip_gfx_backend.Rotation,
 ) bool {
     const buffer = lcd_mask orelse return false;
     if (!isInitialized()) return false;
@@ -677,7 +677,7 @@ pub fn submitBlitToAddr(
 
     flushStaging(src_h * src_stride_bytes);
     var fence: u16 = 0;
-    const rc_blit = mi_gfx_backend.submitRgb565FromAddr(
+    const rc_blit = flip_gfx_backend.submitRgb565FromAddr(
         staging.?.padd,
         dst_padd,
         src_w,
@@ -690,7 +690,7 @@ pub fn submitBlitToAddr(
         &fence,
     );
     if (rc_blit != 0) return rc_blit;
-    return mi_gfx_backend.waitFence(fence);
+    return flip_gfx_backend.waitFence(fence);
 }
 
 /// Submits the runner's pre-scaled ARGB8888 staging buffer through MI_GFX.
@@ -709,7 +709,7 @@ pub fn submitArgb8888BlitToAddr(
 
     flushStaging(src_h * src_stride_bytes);
     var fence: u16 = 0;
-    const rc_blit = mi_gfx_backend.submitArgb8888FromAddr(
+    const rc_blit = flip_gfx_backend.submitArgb8888FromAddr(
         staging.?.padd,
         dst_padd,
         src_w,
@@ -722,7 +722,7 @@ pub fn submitArgb8888BlitToAddr(
         &fence,
     );
     if (rc_blit != 0) return rc_blit;
-    return mi_gfx_backend.waitFence(fence);
+    return flip_gfx_backend.waitFence(fence);
 }
 
 /// Submits an RGB565 frame and blends coverage-weighted scanlines into its framebuffer output.
@@ -832,14 +832,14 @@ fn submitScanlineOverlay(
     dst_y: u32,
     dst_w: u32,
     dst_h: u32,
-    rotation: mi_gfx_backend.Rotation,
+    rotation: flip_gfx_backend.Rotation,
 ) i32 {
     if (!isInitialized() or !scanlineMaskAvailable() or dst_padd == 0) return -1;
     if (!isValidArgb8888Blit(1, src_h, SCANLINE_MASK_STRIDE_BYTES, dst_x, dst_y, dst_w, dst_h)) return -2;
 
-    if (scanline_mask) |*buffer| mi_gfx_backend.flushMma(buffer, src_h * SCANLINE_MASK_STRIDE_BYTES);
+    if (scanline_mask) |*buffer| flip_gfx_backend.flushMma(buffer, src_h * SCANLINE_MASK_STRIDE_BYTES);
     var fence: u16 = 0;
-    const rc_blend = mi_gfx_backend.submitArgb8888BlendFromAddr(
+    const rc_blend = flip_gfx_backend.submitArgb8888BlendFromAddr(
         scanline_mask.?.padd,
         dst_padd,
         1,
@@ -853,7 +853,7 @@ fn submitScanlineOverlay(
         &fence,
     );
     if (rc_blend != 0) return rc_blend;
-    return mi_gfx_backend.waitFence(fence);
+    return flip_gfx_backend.waitFence(fence);
 }
 
 fn isValidLcdMaskBlit(
@@ -873,7 +873,7 @@ fn isValidLcdMaskBlit(
     return true;
 }
 
-fn submitLcdOverlay(dst_padd: u64, rotation: mi_gfx_backend.Rotation) i32 {
+fn submitLcdOverlay(dst_padd: u64, rotation: flip_gfx_backend.Rotation) i32 {
     if (!isInitialized() or !lcdMaskAvailable() or dst_padd == 0) return -1;
     const key = lcd_mask_key orelse return -1;
     if (key.rotation != rotation) return -2;
@@ -894,11 +894,11 @@ fn submitLcdOverlay(dst_padd: u64, rotation: mi_gfx_backend.Rotation) i32 {
     )) return -2;
 
     if (lcd_mask_dirty) {
-        if (lcd_mask) |*buffer| mi_gfx_backend.flushMma(buffer, source_h * LCD_MASK_STRIDE_BYTES);
+        if (lcd_mask) |*buffer| flip_gfx_backend.flushMma(buffer, source_h * LCD_MASK_STRIDE_BYTES);
         lcd_mask_dirty = false;
     }
     var fence: u16 = 0;
-    const rc_blend = mi_gfx_backend.submitArgb8888BlendFromAddr(
+    const rc_blend = flip_gfx_backend.submitArgb8888BlendFromAddr(
         lcd_mask.?.padd,
         dst_padd,
         source_w,
@@ -912,7 +912,7 @@ fn submitLcdOverlay(dst_padd: u64, rotation: mi_gfx_backend.Rotation) i32 {
         &fence,
     );
     if (rc_blend != 0) return rc_blend;
-    return mi_gfx_backend.waitFence(fence);
+    return flip_gfx_backend.waitFence(fence);
 }
 
 /// Releases the runner staging allocation while keeping MI_GFX open.
@@ -920,33 +920,33 @@ pub fn deinitMma() void {
     source_pool_lease.acquire(source_pool_io);
     defer source_pool_lease.release(source_pool_io);
 
-    if (badge_layer) |*buffer| mi_gfx_backend.freeMma(buffer);
+    if (badge_layer) |*buffer| flip_gfx_backend.freeMma(buffer);
     badge_layer = null;
-    if (osd_layer) |*buffer| mi_gfx_backend.freeMma(buffer);
+    if (osd_layer) |*buffer| flip_gfx_backend.freeMma(buffer);
     osd_layer = null;
-    if (overlay_layer) |*buffer| mi_gfx_backend.freeMma(buffer);
+    if (overlay_layer) |*buffer| flip_gfx_backend.freeMma(buffer);
     overlay_layer = null;
-    if (clear_source) |*buffer| mi_gfx_backend.freeMma(buffer);
+    if (clear_source) |*buffer| flip_gfx_backend.freeMma(buffer);
     clear_source = null;
-    if (lcd_mask) |*buffer| mi_gfx_backend.freeMma(buffer);
+    if (lcd_mask) |*buffer| flip_gfx_backend.freeMma(buffer);
     lcd_mask = null;
     lcd_mask_key = null;
     lcd_mask_dirty = false;
-    if (scanline_mask) |*buffer| mi_gfx_backend.freeMma(buffer);
+    if (scanline_mask) |*buffer| flip_gfx_backend.freeMma(buffer);
     scanline_mask = null;
     scanline_mask_cache = .{};
-    if (staging) |*buffer| mi_gfx_backend.freeMma(buffer);
+    if (staging) |*buffer| flip_gfx_backend.freeMma(buffer);
     staging = null;
 }
 
 /// Closes MI_GFX after the runner has released its staging allocation.
 pub fn closeDev() void {
-    mi_gfx_backend.close();
+    flip_gfx_backend.close();
 }
 
 /// Reports whether the vendor libraries loaded successfully.
 pub fn isLoaded() bool {
-    return mi_gfx_backend.isLoaded();
+    return flip_gfx_backend.isLoaded();
 }
 
 /// Computes the padded RGB565 runner staging stride in bytes.
@@ -962,7 +962,7 @@ pub fn stagingArgb8888StrideBytes(width: u32) ?u32 {
 fn stagingStrideBytesFor(bytes_per_pixel: u32, width: u32) ?u32 {
     if (width == 0 or width > MAX_STAGING_WIDTH) return null;
     const stride_pixels = std.math.add(u32, width, 7) catch return null;
-    return mi_gfx_backend.strideBytes(bytes_per_pixel, stride_pixels & ~@as(u32, 7));
+    return flip_gfx_backend.strideBytes(bytes_per_pixel, stride_pixels & ~@as(u32, 7));
 }
 
 /// Validates a bounded physical source used by a frame plan.
@@ -1069,37 +1069,37 @@ fn flushPlanSource(source: PlanSource) bool {
     switch (source.kind) {
         .staging => if (staging) |*buffer| {
             const flush_bytes = stagingFlushBytes(buffer.padd, buffer.alloc_bytes, source) orelse return false;
-            mi_gfx_backend.flushMma(buffer, flush_bytes);
+            flip_gfx_backend.flushMma(buffer, flush_bytes);
             return true;
         } else return false,
         .overlay => if (overlay_layer) |*buffer| {
             if (buffer.padd != source.padd) return false;
-            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            flip_gfx_backend.flushMma(buffer, source.used_bytes);
             return true;
         } else return false,
         .osd => if (osd_layer) |*buffer| {
             if (buffer.padd != source.padd) return false;
-            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            flip_gfx_backend.flushMma(buffer, source.used_bytes);
             return true;
         } else return false,
         .badge => if (badge_layer) |*buffer| {
             if (buffer.padd != source.padd) return false;
-            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            flip_gfx_backend.flushMma(buffer, source.used_bytes);
             return true;
         } else return false,
         .clear => if (clear_source) |*buffer| {
             if (buffer.padd != source.padd) return false;
-            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            flip_gfx_backend.flushMma(buffer, source.used_bytes);
             return true;
         } else return false,
         .scanline => if (scanline_mask) |*buffer| {
             if (buffer.padd != source.padd) return false;
-            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            flip_gfx_backend.flushMma(buffer, source.used_bytes);
             return true;
         } else return false,
         .lcd => if (lcd_mask) |*buffer| {
             if (buffer.padd != source.padd) return false;
-            mi_gfx_backend.flushMma(buffer, source.used_bytes);
+            flip_gfx_backend.flushMma(buffer, source.used_bytes);
             return true;
         } else return false,
     }
@@ -1108,7 +1108,7 @@ fn flushPlanSource(source: PlanSource) bool {
 fn submitPlanOperation(operation: PlanOperation, dst_padd: u64, fence: *u16) i32 {
     return switch (operation) {
         .primary => |primary| switch (primary.format) {
-            .rgb565 => mi_gfx_backend.submitRgb565FromAddr(
+            .rgb565 => flip_gfx_backend.submitRgb565FromAddr(
                 primary.source.padd,
                 dst_padd,
                 primary.source.width,
@@ -1120,7 +1120,7 @@ fn submitPlanOperation(operation: PlanOperation, dst_padd: u64, fence: *u16) i32
                 primary.dst_h,
                 fence,
             ),
-            .argb8888 => mi_gfx_backend.submitArgb8888PrimaryFromAddr(
+            .argb8888 => flip_gfx_backend.submitArgb8888PrimaryFromAddr(
                 primary.source.padd,
                 dst_padd,
                 primary.source.width,
@@ -1134,7 +1134,7 @@ fn submitPlanOperation(operation: PlanOperation, dst_padd: u64, fence: *u16) i32
                 fence,
             ),
         },
-        .blend => |blend| mi_gfx_backend.submitArgb8888BlendFromAddr(
+        .blend => |blend| flip_gfx_backend.submitArgb8888BlendFromAddr(
             blend.source.padd,
             dst_padd,
             blend.source.width,
@@ -1199,7 +1199,7 @@ fn isValidBlitFor(
 
 /// Computes a framebuffer page's physical address without narrowing arithmetic.
 pub fn pagePhysicalAddress(base: u64, page: u32, yres: u32, line_length: u32) u64 {
-    return mi_gfx_backend.pagePhysicalAddress(base, page, yres, line_length);
+    return flip_gfx_backend.pagePhysicalAddress(base, page, yres, line_length);
 }
 
 /// Composes and presents runner frames for the device presenter contract.

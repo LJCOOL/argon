@@ -9,7 +9,7 @@ pub var pcm_volume_q: u32 = 512;
 pub var pcm_headphone_boost_db: f64 = 0.0;
 
 /// Identifies the active audio transport.
-pub const Output = enum { none, mi_ao };
+pub const Output = enum { none, sink };
 /// Selects the active audio transport.
 pub var output: Output = .none;
 
