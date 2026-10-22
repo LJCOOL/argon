@@ -410,6 +410,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .target = b.graph.host,
         .optimize = optimize,
     });
+    host_atlas_mod.addImport("device", test_dev_mod);
 
     const host_fb_mod = b.createModule(.{
         .root_source_file = b.path("src/platform/fb.zig"),

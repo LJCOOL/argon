@@ -10,6 +10,7 @@ const art_frame_plan = subject.TestAccess.art_frame_plan;
 const art_mod = subject.TestAccess.art_mod;
 const atlas = subject.TestAccess.atlas;
 const blitCard = subject.TestAccess.blitCard;
+const device = subject.TestAccess.device;
 const buildHorizontalCardPlan = subject.buildHorizontalCardPlan;
 const drawScaledCard = subject.TestAccess.drawScaledCard;
 const drawScaledImageForLayout = subject.TestAccess.drawScaledImageForLayout;
@@ -521,4 +522,59 @@ test "vertical covers stay wholly inside their panel throughout movement and tra
     try std.testing.expectEqual(@as(i32, 150), center.y);
     try std.testing.expectEqual(@as(i32, 235), bottom.y);
     try std.testing.expectEqual(@as(u32, 269), center.width);
+}
+
+fn panelCardPixel(
+    comptime panel: device.PanelOrientation,
+    destination: []const z2d.pixel.ARGB,
+    target: atlas.PixelTarget,
+    logical_x: i32,
+    logical_y: i32,
+) z2d.pixel.ARGB {
+    const physical = atlas.sourcePixelPositionFor(panel, target, SCREEN_W, SCREEN_H, logical_x, logical_y);
+    return destination[@as(usize, @intCast(physical.y)) * SCREEN_W + @as(usize, @intCast(physical.x))];
+}
+
+test "native-order card sources reach logical positions for every orientation" {
+    const card_w = art_mod.CARD_SEL_W;
+    const card_h = art_mod.CARD_SEL_H;
+    const source = try std.testing.allocator.alloc(u8, @as(usize, card_w) * card_h * 4);
+    defer std.testing.allocator.free(source);
+    const source_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, source);
+    const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
+    defer std.testing.allocator.free(destination);
+    var surface: z2d.Surface = .{ .image_surface_argb = .{ .buf = destination, .width = SCREEN_W, .height = SCREEN_H } };
+    const corners = [_]z2d.pixel.ARGB{
+        .{ .b = 0x11, .g = 0x22, .r = 0xc1, .a = 0xff },
+        .{ .b = 0x33, .g = 0x44, .r = 0xc2, .a = 0xff },
+        .{ .b = 0x55, .g = 0x66, .r = 0xc3, .a = 0xff },
+        .{ .b = 0x77, .g = 0x88, .r = 0xc4, .a = 0xff },
+    };
+    const local = [_][2]u32{ .{ 0, 0 }, .{ card_w - 1, 0 }, .{ 0, card_h - 1 }, .{ card_w - 1, card_h - 1 } };
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+
+    inline for ([_]device.PanelOrientation{ .rotated_180, .upright }) |panel| {
+        @memset(source_pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+        for (corners, local) |pixel, at| {
+            const native = device.panel_order.point(panel, at[0], at[1], card_w, card_h);
+            source_pixels[@as(usize, native.y) * card_w + native.x] = pixel;
+        }
+        for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
+            for ([_]bool{ false, true }) |blit| {
+                @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+                atlas.setPixelTarget(target);
+                if (blit) {
+                    subject.TestAccess.blitCardFor(panel, &surface, source, card_w, card_h, true, @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y));
+                } else {
+                    subject.TestAccess.drawScaledImageNativeFor(panel, &surface, source, card_w, card_h, horizontalPlacement(0.0, 0.0), SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H, 255);
+                }
+                for (corners, local) |expected, at| {
+                    const x: i32 = @as(i32, @intFromFloat(H_SEL_X)) + @as(i32, @intCast(at[0]));
+                    const y: i32 = @as(i32, @intFromFloat(H_SEL_Y)) + @as(i32, @intCast(at[1]));
+                    try std.testing.expectEqual(expected, panelCardPixel(panel, destination, target, x, y));
+                }
+            }
+        }
+    }
 }

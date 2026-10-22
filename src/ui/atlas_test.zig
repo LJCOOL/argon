@@ -153,3 +153,63 @@ test "Iosevka uses equal advances for narrow and wide letters" {
     const selected = getAtlas(.regular, 32);
     try std.testing.expectApproxEqAbs(subject.measureText(selected, "iii"), subject.measureText(selected, "WWW"), 0.01);
 }
+
+const PanelOrientation = subject.TestAccess.device.PanelOrientation;
+
+test "source positions follow panel order for every orientation" {
+    inline for ([_]PanelOrientation{ .rotated_180, .upright }) |panel| {
+        const rotated = panel == .rotated_180;
+        const software = subject.sourcePixelPositionFor(panel, .software, 752, 560, 17, 23);
+        try std.testing.expectEqual(if (rotated) PixelPosition{ .x = 734, .y = 536 } else PixelPosition{ .x = 17, .y = 23 }, software);
+        try std.testing.expectEqual(PixelPosition{ .x = 17, .y = 23 }, subject.sourcePixelPositionFor(panel, .hardware, 752, 560, 17, 23));
+        try std.testing.expectEqual(PixelPosition{ .x = 17, .y = 23 }, subject.sourcePixelPositionFor(panel, .foreground, 752, 560, 17, 23));
+        const origin = subject.sourceRectOriginFor(panel, .software, 752, 560, 10, 20, 240, 360);
+        try std.testing.expectEqual(if (rotated) PixelPosition{ .x = 502, .y = 180 } else PixelPosition{ .x = 10, .y = 20 }, origin);
+        try std.testing.expectEqual(PixelPosition{ .x = 10, .y = 20 }, subject.sourceRectOriginFor(panel, .hardware, 752, 560, 10, 20, 240, 360));
+    }
+}
+
+const TextBounds = struct { min_x: usize, max_x: usize };
+
+fn drawnBounds(pixels: []const u32, width: usize) ?TextBounds {
+    var bounds: ?TextBounds = null;
+    for (pixels, 0..) |pixel, index| {
+        if (pixel == 0) continue;
+        const x = index % width;
+        if (bounds) |*b| {
+            b.min_x = @min(b.min_x, x);
+            b.max_x = @max(b.max_x, x);
+        } else bounds = .{ .min_x = x, .max_x = x };
+    }
+    return bounds;
+}
+
+test "text lands on the panel side that matches each orientation" {
+    const previous_target = pixelTarget();
+    defer setPixelTarget(previous_target);
+    inline for ([_]PanelOrientation{ .rotated_180, .upright }) |panel| {
+        const rotated = panel == .rotated_180;
+        var pixels = [_]u32{0} ** (96 * 48);
+        setPixelTarget(.software);
+        subject.TestAccess.drawTextRouted(panel, getAtlas(.bold, 32), &pixels, 96, "Ti", 4, 32, 0xffffffff, null, null, null, null, 255);
+        const bounds = drawnBounds(&pixels, 96).?;
+        if (rotated) try std.testing.expect(bounds.min_x >= 48) else try std.testing.expect(bounds.max_x < 48);
+
+        var hardware = [_]u32{0} ** (96 * 48);
+        setPixelTarget(.hardware);
+        subject.TestAccess.drawTextRouted(panel, getAtlas(.bold, 32), &hardware, 96, "Ti", 4, 32, 0xffffffff, null, null, null, null, 255);
+        try std.testing.expect(drawnBounds(&hardware, 96).?.max_x < 48);
+    }
+}
+
+test "clipped text keeps its logical bounds in every orientation" {
+    const previous_target = pixelTarget();
+    defer setPixelTarget(previous_target);
+    setPixelTarget(.software);
+    inline for ([_]PanelOrientation{ .rotated_180, .upright }) |panel| {
+        var pixels = [_]u32{0} ** (96 * 48);
+        subject.TestAccess.drawTextRouted(panel, getAtlas(.bold, 32), &pixels, 96, "Title", 4, 32, 0xffffffff, 0, 20, 0, 48, 255);
+        const bounds = drawnBounds(&pixels, 96).?;
+        if (panel == .rotated_180) try std.testing.expect(bounds.min_x >= 76) else try std.testing.expect(bounds.max_x < 20);
+    }
+}

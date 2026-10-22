@@ -1,6 +1,8 @@
 //! Exercises frame loop behavior and regression cases.
 
 const subject = @import("frame_loop.zig");
+const dev_screenshot = subject.TestAccess.dev_screenshot;
+const device = subject.TestAccess.device;
 const resetIdleAfterReturn = subject.TestAccess.resetIdleAfterReturn;
 const ControlIteration = subject.TestAccess.ControlIteration;
 const FrameLoop = subject.FrameLoop;
@@ -183,7 +185,7 @@ test "software fallback keeps the existing rotation" {
 }
 
 test "launcher screenshot orientation matches presentation target" {
-    try std.testing.expectEqual(.framebuffer_rotated_180, screenshotOrientation(false));
+    try std.testing.expectEqual(.panel_reversed, screenshotOrientation(false));
     try std.testing.expectEqual(.logical, screenshotOrientation(true));
 }
 
@@ -270,7 +272,6 @@ test "list and coverflow animations remain continuous across repeats and reversa
 }
 
 test "shoulder navigation renders intermediate animation frames and settles at its target" {
-    const device = @import("device");
     const input = @import("input");
     const RomEntry = @typeInfo(@FieldType(@FieldType(@import("screen").Screen, "rom_browse"), "roms")).pointer.child;
     var roms: [32]RomEntry = undefined;
@@ -363,5 +364,37 @@ test "Animations Off settles list and both coverflow modes without intermediate 
         var loop: FrameLoop = undefined;
         subject.TestAccess.advanceAnimation(&loop, &ctx);
         try std.testing.expectEqual(@as(f32, 2), ctx.current_pos);
+    }
+}
+
+test "software rotation and screenshot orientation follow the panel" {
+    inline for ([_]device.PanelOrientation{ .rotated_180, .upright }) |panel| {
+        const rotated = panel == .rotated_180;
+        try std.testing.expectEqual(rotated, subject.TestAccess.shouldApplySoftwareRotationFor(panel, false));
+        try std.testing.expect(!subject.TestAccess.shouldApplySoftwareRotationFor(panel, true));
+        try std.testing.expectEqual(if (rotated) dev_screenshot.CaptureOrientation.panel_reversed else .logical, subject.TestAccess.screenshotOrientationFor(panel, false));
+        try std.testing.expectEqual(dev_screenshot.CaptureOrientation.logical, subject.TestAccess.screenshotOrientationFor(panel, true));
+    }
+}
+
+test "background copy reverses pixel order only for a rotated panel" {
+    const count = @as(usize, device.config.screen_width) * device.config.screen_height;
+    const source = try std.testing.allocator.alloc(z2d.pixel.ARGB, count);
+    defer std.testing.allocator.free(source);
+    const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, count);
+    defer std.testing.allocator.free(destination);
+    for (source, 0..) |*pixel, i| pixel.* = .{ .r = @truncate(i), .g = @truncate(i >> 8), .b = @truncate(i >> 16), .a = 0xff };
+
+    inline for ([_]device.PanelOrientation{ .rotated_180, .upright }) |panel| {
+        @memset(destination, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+        subject.TestAccess.copyBackgroundForTargetFor(panel, destination, source, true);
+        const first = if (panel == .rotated_180) count - 1 else 0;
+        const last = count - 1 - first;
+        try std.testing.expectEqual(source[0], destination[first]);
+        try std.testing.expectEqual(source[count - 1], destination[last]);
+        try std.testing.expectEqual(source[12345], destination[if (panel == .rotated_180) count - 1 - 12345 else 12345]);
+
+        subject.TestAccess.copyBackgroundForTargetFor(panel, destination, source, false);
+        try std.testing.expectEqual(source[12345], destination[12345]);
     }
 }

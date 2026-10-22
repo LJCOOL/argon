@@ -19,6 +19,14 @@ pub fn point(comptime o: PanelOrientation, x: u32, y: u32, w: u32, h: u32) struc
     };
 }
 
+/// Maps a logical span start to its physical start; allows spans extending past the panel.
+pub fn spanStart(comptime o: PanelOrientation, start: i32, extent: u32, len: u32) i32 {
+    return switch (o) {
+        .upright => start,
+        .rotated_180 => @as(i32, @intCast(len)) - start - @as(i32, @intCast(extent)),
+    };
+}
+
 /// Maps a logical rectangle on a `w` by `h` panel to its physical rectangle; assumes it fits the panel.
 pub fn rect(comptime o: PanelOrientation, r: Rect, w: u32, h: u32) Rect {
     return switch (o) {

@@ -126,6 +126,10 @@ pub fn blendRenderedBackground(buf: []z2d.pixel.ARGB, background: u32) bool {
 
 /// Loads a native frame record or a legacy fixed-size RGB565 image into ARGB storage.
 pub fn loadScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, path: [:0]const u8, background: u32) bool {
+    return loadScreenshotBgFor(device.config.panel_orientation, allocator, buf, path, background);
+}
+
+fn loadScreenshotBgFor(comptime panel: device.PanelOrientation, allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, path: [:0]const u8, background: u32) bool {
     const pixel_count: usize = @as(usize, device.config.screen_width) * @as(usize, device.config.screen_height);
     const expected_bytes = pixel_count * 2;
     if (buf.len != pixel_count) {
@@ -229,8 +233,8 @@ pub fn loadScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, pat
         return false;
     }
 
-    // Legacy captures use the framebuffer's 180-degree physical layout; store
-    // them in the same logical orientation as decoded native core frames.
+    // Legacy captures use the panel's physical layout; store them in the
+    // same logical orientation as decoded native core frames.
     var i: usize = 0;
     while (i < buf.len) : (i += 1) {
         const pixel: u16 = @as(u16, raw[i * 2]) | (@as(u16, raw[i * 2 + 1]) << 8);
@@ -240,7 +244,7 @@ pub fn loadScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, pat
         const r8: u8 = (r5 << 3) | (r5 >> 2);
         const g8: u8 = (g6 << 2) | (g6 >> 4);
         const b8: u8 = (b5 << 3) | (b5 >> 2);
-        buf[buf.len - 1 - i] = blendedPixel(r8, g8, b8, background, need_dim);
+        buf[device.panel_order.index(panel, i, buf.len)] = blendedPixel(r8, g8, b8, background, need_dim);
     }
     return true;
 }
@@ -259,6 +263,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const core_frame = ModuleTestOwner.core_frame;
     /// Provides the original declaration for regression tests.
     pub const device = ModuleTestOwner.device;
+    /// Provides the original declaration for regression tests.
+    pub const loadScreenshotBgFor = ModuleTestOwner.loadScreenshotBgFor;
     /// Provides the original declaration for regression tests.
     pub const z2d = ModuleTestOwner.z2d;
 } else struct {};

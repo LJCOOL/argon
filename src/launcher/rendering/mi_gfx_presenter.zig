@@ -223,6 +223,20 @@ pub const Counters = struct {
     failed: u32 = 0,
 };
 
+fn panelRotation(comptime panel: device.PanelOrientation) mi_gfx_backend.Rotation {
+    return switch (panel) {
+        .upright => .none,
+        .rotated_180 => .rotate_180,
+    };
+}
+
+fn layerRotation(comptime panel: device.PanelOrientation, orientation: art_frame_plan.LayerSourceOrientation) mi_gfx_backend.Rotation {
+    return switch (orientation) {
+        .native_order => .none,
+        .card_local => panelRotation(panel),
+    };
+}
+
 const JobContext = struct {
     presenter: *Presenter,
     slot: u1,
@@ -640,10 +654,7 @@ pub const Presenter = struct {
         if (op.opacity == 0) return 0;
         const source_buffer = op.source.mma orelse return -1;
         const position = physicalLayerPosition(op.logical_rect) orelse return -1;
-        const rotation: mi_gfx_backend.Rotation = switch (op.source_orientation) {
-            .software_rotated => .none,
-            .card_local => .rotate_180,
-        };
+        const rotation = layerRotation(device.config.panel_orientation, op.source_orientation);
         var fence: u16 = 0;
         const result = mi_gfx_backend.submitArgb8888OpacityBlendAtFromAddr(
             source_buffer.padd,
@@ -700,7 +711,7 @@ pub const Presenter = struct {
             0,
             SCREEN_WIDTH,
             SCREEN_HEIGHT,
-            .rotate_180,
+            panelRotation(device.config.panel_orientation),
             &fence,
         );
         if (base_rc != 0) return base_rc;
@@ -725,7 +736,7 @@ pub const Presenter = struct {
             0,
             SCREEN_WIDTH,
             SCREEN_HEIGHT,
-            .rotate_180,
+            panelRotation(device.config.panel_orientation),
             &fence,
         );
         if (foreground_rc != 0) {
@@ -1089,6 +1100,12 @@ const ModuleTestOwner = @This();
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const SCREEN_HEIGHT = ModuleTestOwner.SCREEN_HEIGHT;
+    /// Provides the original declaration for regression tests.
+    pub const mi_gfx_backend = ModuleTestOwner.mi_gfx_backend;
+    /// Provides the original declaration for regression tests.
+    pub const panelRotation = ModuleTestOwner.panelRotation;
+    /// Provides the original declaration for regression tests.
+    pub const layerRotation = ModuleTestOwner.layerRotation;
     /// Provides the original declaration for regression tests.
     pub const SlotState = ModuleTestOwner.SlotState;
     /// Provides the original declaration for regression tests.

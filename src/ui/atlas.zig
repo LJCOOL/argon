@@ -1,12 +1,14 @@
 //! Provides glyph atlases and text rendering.
 
 const std = @import("std");
+const device = @import("device");
+const panel_order = device.panel_order;
 
 /// Selects whether launcher pixels are prepared for software or hardware presentation.
 pub const PixelTarget = enum {
-    /// Stores logical pixels already rotated for direct software presentation.
+    /// Stores pixels in panel scan order for direct software presentation.
     software,
-    /// Stores logical pixels for the MI GFX 180-degree rotation.
+    /// Stores logical pixels for hardware presentation to reorder.
     hardware,
     /// Stores unrotated premultiplied pixels for foreground composition.
     foreground,
@@ -34,24 +36,26 @@ pub fn pixelTarget() PixelTarget {
 
 /// Maps a logical pixel to its source position for the selected presentation target.
 pub fn sourcePixelPosition(target: PixelTarget, screen_width: u32, screen_height: u32, logical_x: i32, logical_y: i32) PixelPosition {
-    if (target == .software) {
-        return .{
-            .x = @as(i32, @intCast(screen_width)) - logical_x - 1,
-            .y = @as(i32, @intCast(screen_height)) - logical_y - 1,
-        };
-    }
-    return .{ .x = logical_x, .y = logical_y };
+    return sourcePixelPositionFor(device.config.panel_orientation, target, screen_width, screen_height, logical_x, logical_y);
+}
+
+/// Maps a logical pixel to its source position on a panel with the given orientation.
+pub fn sourcePixelPositionFor(comptime panel: device.PanelOrientation, target: PixelTarget, screen_width: u32, screen_height: u32, logical_x: i32, logical_y: i32) PixelPosition {
+    return sourceRectOriginFor(panel, target, screen_width, screen_height, logical_x, logical_y, 1, 1);
 }
 
 /// Maps a logical rectangle's top-left origin to its source position.
 pub fn sourceRectOrigin(target: PixelTarget, screen_width: u32, screen_height: u32, logical_x: i32, logical_y: i32, rect_width: u32, rect_height: u32) PixelPosition {
-    if (target == .software) {
-        return .{
-            .x = @as(i32, @intCast(screen_width)) - logical_x - @as(i32, @intCast(rect_width)),
-            .y = @as(i32, @intCast(screen_height)) - logical_y - @as(i32, @intCast(rect_height)),
-        };
-    }
-    return .{ .x = logical_x, .y = logical_y };
+    return sourceRectOriginFor(device.config.panel_orientation, target, screen_width, screen_height, logical_x, logical_y, rect_width, rect_height);
+}
+
+/// Maps a logical rectangle's top-left origin on a panel with the given orientation.
+pub fn sourceRectOriginFor(comptime panel: device.PanelOrientation, target: PixelTarget, screen_width: u32, screen_height: u32, logical_x: i32, logical_y: i32, rect_width: u32, rect_height: u32) PixelPosition {
+    if (target != .software) return .{ .x = logical_x, .y = logical_y };
+    return .{
+        .x = panel_order.spanStart(panel, logical_x, rect_width, screen_width),
+        .y = panel_order.spanStart(panel, logical_y, rect_height, screen_height),
+    };
 }
 
 /// Describes an atlas asset's binary header.
@@ -500,7 +504,7 @@ fn drawTextCore(
                     @as(i32, @intFromFloat(y - glyph.bearing_y)) + @as(i32, @intCast(gy)),
                 };
                 if (clip_min_y) |min_y| {
-                    const logical_y: f32 = @floatFromInt(if (rotate_coords_180) @as(i32, @intCast(screen_height)) - 1 - py else py);
+                    const logical_y: f32 = @floatFromInt(panel_order.spanStart(if (rotate_coords_180) .rotated_180 else .upright, py, 1, screen_height));
                     if (logical_y < min_y or logical_y >= clip_max_y.?) continue;
                 }
                 if (px < 0 or py < 0) continue;
@@ -541,7 +545,32 @@ fn drawTextCore(
     }
 }
 
-/// Draws text using rotated device orientation.
+fn drawTextRouted(
+    comptime panel: device.PanelOrientation,
+    atlas: *const Atlas,
+    pixels: []u32,
+    screen_width: u32,
+    text: []const u8,
+    x: f32,
+    y: f32,
+    color: u32,
+    clip_min_x: ?f32,
+    clip_max_x: ?f32,
+    clip_min_y: ?f32,
+    clip_max_y: ?f32,
+    opacity: u8,
+) void {
+    if (screen_width == 0 or pixels.len == 0) return;
+    const screen_height: u32 = @intCast(pixels.len / screen_width);
+    const foreground = pixelTarget() == .foreground;
+    if (pixelTarget() == .software and panel_order.reversesRows(panel)) {
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, clip_min_x, clip_max_x, clip_min_y, clip_max_y, true, foreground, opacity);
+    } else {
+        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, clip_min_x, clip_max_x, clip_min_y, clip_max_y, false, foreground, opacity);
+    }
+}
+
+/// Draws text in the active pixel target, reordered for the panel when targeting software.
 pub fn drawText(
     atlas: *const Atlas,
     pixels: []u32,
@@ -551,16 +580,10 @@ pub fn drawText(
     y: f32,
     color: u32,
 ) void {
-    if (screen_width == 0 or pixels.len == 0) return;
-    const screen_height = @as(u32, @intCast(pixels.len / screen_width));
-    if (pixelTarget() == .software) {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, true, pixelTarget() == .foreground, 255);
-    } else {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, false, pixelTarget() == .foreground, 255);
-    }
+    drawTextRouted(device.config.panel_orientation, atlas, pixels, screen_width, text, x, y, color, null, null, null, null, 255);
 }
 
-/// Draws rotated text while limiting glyph pixels to logical horizontal bounds.
+/// Draws text while limiting glyph pixels to logical horizontal bounds.
 pub fn drawTextClipped(
     atlas: *const Atlas,
     pixels: []u32,
@@ -588,13 +611,7 @@ pub fn drawTextClippedOpacity(
     max_x: f32,
     opacity: u8,
 ) void {
-    if (screen_width == 0 or pixels.len == 0) return;
-    const screen_height = @as(u32, @intCast(pixels.len / screen_width));
-    if (pixelTarget() == .software) {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, null, null, true, pixelTarget() == .foreground, opacity);
-    } else {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, null, null, false, pixelTarget() == .foreground, opacity);
-    }
+    drawTextRouted(device.config.panel_orientation, atlas, pixels, screen_width, text, x, y, color, min_x, max_x, null, null, opacity);
 }
 
 /// Draws text upright in pixels.
@@ -650,11 +667,15 @@ pub fn drawTextClippedRect(
     min_y: f32,
     max_y: f32,
 ) void {
-    if (screen_width == 0 or pixels.len == 0) return;
-    const screen_height: u32 = @intCast(pixels.len / screen_width);
-    if (pixelTarget() == .software) {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, min_y, max_y, true, pixelTarget() == .foreground, 255);
-    } else {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, min_x, max_x, min_y, max_y, false, pixelTarget() == .foreground, 255);
-    }
+    drawTextRouted(device.config.panel_orientation, atlas, pixels, screen_width, text, x, y, color, min_x, max_x, min_y, max_y, 255);
 }
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const device = ModuleTestOwner.device;
+    /// Provides the original declaration for regression tests.
+    pub const drawTextRouted = ModuleTestOwner.drawTextRouted;
+} else struct {};

@@ -14,14 +14,14 @@ var next_index: u32 = 1;
 pub const CaptureOrientation = enum {
     /// Indicates that pixels already use logical top-left screen coordinates.
     logical,
-    /// Indicates that pixels use the framebuffer's 180-degree physical layout.
-    framebuffer_rotated_180,
+    /// Indicates that pixels use the panel's reversed physical scan order.
+    panel_reversed,
 
     /// Selects the capture orientation for pixels stored in the given panel orientation.
     pub fn forPanel(comptime panel: device.PanelOrientation) CaptureOrientation {
         return switch (panel) {
             .upright => .logical,
-            .rotated_180 => .framebuffer_rotated_180,
+            .rotated_180 => .panel_reversed,
         };
     }
 };
@@ -114,7 +114,7 @@ fn captureInDirectory(
         const path = try std.fmt.bufPrint(&path_buf, "{s}/argon-{d:0>4}.png", .{ directory, candidate });
         std.Io.Dir.accessAbsolute(io, path, .{}) catch |err| switch (err) {
             error.FileNotFound => {
-                const rotate_for_export = orientation == .framebuffer_rotated_180;
+                const rotate_for_export = orientation == .panel_reversed;
                 if (rotate_for_export) {
                     try rotateSurface180(surface);
                 }

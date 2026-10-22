@@ -101,3 +101,33 @@ test "loadScreenshotBg: rejects an oversized raw screenshot" {
     @memset(raw, 0xFF);
     try expectUnchangedInvalidScreenshot(raw);
 }
+
+test "loadScreenshotBg: legacy raw pixels follow panel order" {
+    const pixel_count: usize = @as(usize, device.config.screen_width) * @as(usize, device.config.screen_height);
+    const raw = try std.testing.allocator.alloc(u8, pixel_count * 2);
+    defer std.testing.allocator.free(raw);
+    @memset(raw, 0);
+    // First physical pixel is pure red, last is pure blue.
+    raw[0] = 0x00;
+    raw[1] = 0xF8;
+    raw[raw.len - 2] = 0x1F;
+    raw[raw.len - 1] = 0x00;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "legacy.raw", .data = raw });
+    var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const path = try tempScreenshotPath(&tmp, &path_buf, "legacy.raw");
+    const pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(pixels);
+
+    inline for ([_]device.PanelOrientation{ .rotated_180, .upright }) |panel| {
+        try std.testing.expect(subject.TestAccess.loadScreenshotBgFor(panel, std.testing.allocator, pixels, path, 0x000000));
+        const red_index = if (panel == .rotated_180) pixel_count - 1 else 0;
+        const blue_index = pixel_count - 1 - red_index;
+        try std.testing.expect(pixels[red_index].r > 0);
+        try std.testing.expectEqual(@as(u8, 0), pixels[red_index].b);
+        try std.testing.expect(pixels[blue_index].b > 0);
+        try std.testing.expectEqual(@as(u8, 0), pixels[blue_index].r);
+    }
+}

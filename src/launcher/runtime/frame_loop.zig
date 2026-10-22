@@ -59,11 +59,19 @@ fn renderTargetOrientation(has_hardware_lease: bool) TargetOrientation {
 }
 
 fn shouldApplySoftwareRotation(has_hardware_lease: bool) bool {
-    return renderTargetOrientation(has_hardware_lease) == .software;
+    return shouldApplySoftwareRotationFor(device.config.panel_orientation, has_hardware_lease);
+}
+
+fn shouldApplySoftwareRotationFor(comptime panel: device.PanelOrientation, has_hardware_lease: bool) bool {
+    return renderTargetOrientation(has_hardware_lease) == .software and device.panel_order.reversesRows(panel);
 }
 
 fn screenshotOrientation(has_hardware_lease: bool) dev_screenshot.CaptureOrientation {
-    return if (has_hardware_lease) .logical else .framebuffer_rotated_180;
+    return screenshotOrientationFor(device.config.panel_orientation, has_hardware_lease);
+}
+
+fn screenshotOrientationFor(comptime panel: device.PanelOrientation, has_hardware_lease: bool) dev_screenshot.CaptureOrientation {
+    return if (has_hardware_lease) .logical else dev_screenshot.CaptureOrientation.forPanel(panel);
 }
 
 fn copyBackgroundForTarget(
@@ -71,19 +79,28 @@ fn copyBackgroundForTarget(
     logical_pixels: []const z2d.pixel.ARGB,
     rotate_for_software: bool,
 ) void {
+    copyBackgroundForTargetFor(device.config.panel_orientation, destination, logical_pixels, rotate_for_software);
+}
+
+fn copyBackgroundForTargetFor(
+    comptime panel: device.PanelOrientation,
+    destination: []z2d.pixel.ARGB,
+    logical_pixels: []const z2d.pixel.ARGB,
+    reorder_for_panel: bool,
+) void {
     const width = @as(usize, device.config.screen_width);
     const height = @as(usize, device.config.screen_height);
     const pixel_count = width * height;
     if (destination.len < pixel_count or logical_pixels.len < pixel_count) return;
 
-    if (!rotate_for_software) {
+    if (!reorder_for_panel) {
         @memcpy(destination[0..pixel_count], logical_pixels[0..pixel_count]);
         return;
     }
 
     var source_index: usize = 0;
     while (source_index < pixel_count) : (source_index += 1) {
-        destination[pixel_count - 1 - source_index] = logical_pixels[source_index];
+        destination[device.panel_order.index(panel, source_index, pixel_count)] = logical_pixels[source_index];
     }
 }
 
@@ -836,6 +853,16 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const input_runtime = ModuleTestOwner.input_runtime;
     /// Provides the original declaration for regression tests.
     pub const osd = ModuleTestOwner.osd;
+    /// Provides the original declaration for regression tests.
+    pub const dev_screenshot = ModuleTestOwner.dev_screenshot;
+    /// Provides the original declaration for regression tests.
+    pub const device = ModuleTestOwner.device;
+    /// Provides the original declaration for regression tests.
+    pub const copyBackgroundForTargetFor = ModuleTestOwner.copyBackgroundForTargetFor;
+    /// Provides the original declaration for regression tests.
+    pub const screenshotOrientationFor = ModuleTestOwner.screenshotOrientationFor;
+    /// Provides the original declaration for regression tests.
+    pub const shouldApplySoftwareRotationFor = ModuleTestOwner.shouldApplySoftwareRotationFor;
     /// Provides the original declaration for regression tests.
     pub const renderTargetOrientation = ModuleTestOwner.renderTargetOrientation;
     /// Provides the original declaration for regression tests.

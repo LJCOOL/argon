@@ -316,6 +316,24 @@ fn drawScaledImageNative(
     clip_bottom: u32,
     opacity: u8,
 ) void {
+    drawScaledImageNativeFor(device.config.panel_orientation, dst_sfc, source, source_w, source_h, placement, screen_w, screen_h, clip_left, clip_top, clip_right, clip_bottom, opacity);
+}
+
+fn drawScaledImageNativeFor(
+    comptime panel: device.PanelOrientation,
+    dst_sfc: *z2d.Surface,
+    source: []const u8,
+    source_w: u32,
+    source_h: u32,
+    placement: HorizontalPlacement,
+    screen_w: u32,
+    screen_h: u32,
+    clip_left: u32,
+    clip_top: u32,
+    clip_right: u32,
+    clip_bottom: u32,
+    opacity: u8,
+) void {
     if (opacity == 0) return;
     const expected_byte_len = @as(usize, source_w) * @as(usize, source_h) * 4;
     if (source.len != expected_byte_len) return;
@@ -339,7 +357,7 @@ fn drawScaledImageNative(
 
         var source_y: u32 = @intFromFloat(@floor(source_y_ratio * @as(f32, @floatFromInt(source_h))));
         if (source_y >= source_h) source_y = source_h - 1;
-        source_y = source_h - 1 - source_y;
+        source_y = @intCast(device.panel_order.index(panel, source_y, source_h));
 
         var logical_x = min_x;
         while (logical_x <= max_x) : (logical_x += 1) {
@@ -348,11 +366,11 @@ fn drawScaledImageNative(
 
             var source_x: u32 = @intFromFloat(@floor(source_x_ratio * @as(f32, @floatFromInt(source_w))));
             if (source_x >= source_w) source_x = source_w - 1;
-            source_x = source_w - 1 - source_x;
+            source_x = @intCast(device.panel_order.index(panel, source_x, source_w));
             const src = source_pixels[@as(usize, source_y) * source_w + source_x];
             if (src.a == 0) continue;
 
-            const destination = atlas.sourcePixelPosition(atlas.pixelTarget(), screen_w, screen_h, logical_x, logical_y);
+            const destination = atlas.sourcePixelPositionFor(panel, atlas.pixelTarget(), screen_w, screen_h, logical_x, logical_y);
             if (destination.x < 0 or destination.y < 0 or destination.x >= @as(i32, @intCast(screen_w)) or destination.y >= @as(i32, @intCast(screen_h))) continue;
             const dst_index = @as(usize, @intCast(destination.y)) * screen_w + @as(usize, @intCast(destination.x));
             if (dst_index >= dst_buf.len) continue;
@@ -378,7 +396,20 @@ fn blitCard(
     art_pixels: []const u8,
     card_w: u32,
     card_h: u32,
-    source_is_software_rotated: bool,
+    source_is_native_order: bool,
+    dest_x: i32,
+    dest_y: i32,
+) void {
+    blitCardFor(device.config.panel_orientation, dst_sfc, art_pixels, card_w, card_h, source_is_native_order, dest_x, dest_y);
+}
+
+fn blitCardFor(
+    comptime panel: device.PanelOrientation,
+    dst_sfc: *z2d.Surface,
+    art_pixels: []const u8,
+    card_w: u32,
+    card_h: u32,
+    source_is_native_order: bool,
     dest_x: i32,
     dest_y: i32,
 ) void {
@@ -393,7 +424,7 @@ fn blitCard(
         .height = @intCast(card_h),
     } };
 
-    if (atlas.pixelTarget() == .hardware and source_is_software_rotated) {
+    if (atlas.pixelTarget() == .hardware and source_is_native_order) {
         const source = @as([*]const z2d.pixel.ARGB, @ptrCast(@alignCast(art_pixels.ptr)))[0 .. art_pixels.len / @sizeOf(z2d.pixel.ARGB)];
         const dst_buf = dst_sfc.image_surface_argb.buf;
         for (0..card_h) |logical_y| {
@@ -402,8 +433,8 @@ fn blitCard(
                 const dst_y = dest_y + @as(i32, @intCast(logical_y));
                 if (dst_x < 0 or dst_y < 0 or dst_x >= @as(i32, @intCast(SCREEN_W)) or dst_y >= @as(i32, @intCast(SCREEN_H))) continue;
 
-                const source_x = card_w - 1 - @as(u32, @intCast(logical_x));
-                const source_y = card_h - 1 - @as(u32, @intCast(logical_y));
+                const source_x: u32 = @intCast(device.panel_order.index(panel, logical_x, card_w));
+                const source_y: u32 = @intCast(device.panel_order.index(panel, logical_y, card_h));
                 const src = source[@as(usize, source_y) * card_w + source_x];
                 if (src.a == 0) continue;
                 const dst_index = @as(usize, @intCast(dst_y)) * SCREEN_W + @as(usize, @intCast(dst_x));
@@ -417,7 +448,7 @@ fn blitCard(
         return;
     }
 
-    const destination = atlas.sourceRectOrigin(atlas.pixelTarget(), SCREEN_W, SCREEN_H, dest_x, dest_y, card_w, card_h);
+    const destination = atlas.sourceRectOriginFor(panel, atlas.pixelTarget(), SCREEN_W, SCREEN_H, dest_x, dest_y, card_w, card_h);
     dst_sfc.composite(&art_sfc, .src_over, destination.x, destination.y, .{});
 }
 
@@ -507,7 +538,7 @@ pub fn buildHorizontalCardPlan(
         if (!plan.append(.{
             .source = source,
             .logical_rect = horizontalLogicalRect(placement),
-            .source_orientation = .software_rotated,
+            .source_orientation = .native_order,
         })) return false;
         plan.ops[@as(usize, plan.len) - 1].opacity = horizontalScrollOpacity(card.relative);
     }
@@ -578,7 +609,7 @@ pub fn buildVerticalCardPlan(roms: anytype, layout: anytype, cards: anytype, art
         const source = cache.getSource(card.index, roms[card.index].file_path) orelse continue;
         const rect = verticalCardRect(layout, card.position, 0);
         if (!rectFitsScreen(layout, rect)) return false;
-        if (!plan.append(.{ .source = source, .logical_rect = rect, .source_orientation = .software_rotated, .opacity = opacity })) return false;
+        if (!plan.append(.{ .source = source, .logical_rect = rect, .source_orientation = .native_order, .opacity = opacity })) return false;
     }
     return plan.valid;
 }
@@ -605,6 +636,12 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const atlas = ModuleTestOwner.atlas;
     /// Provides the original declaration for regression tests.
     pub const blitCard = ModuleTestOwner.blitCard;
+    /// Provides the original declaration for regression tests.
+    pub const blitCardFor = ModuleTestOwner.blitCardFor;
+    /// Provides the original declaration for regression tests.
+    pub const device = ModuleTestOwner.device;
+    /// Provides the original declaration for regression tests.
+    pub const drawScaledImageNativeFor = ModuleTestOwner.drawScaledImageNativeFor;
     /// Provides the original declaration for regression tests.
     pub const drawScaledCard = ModuleTestOwner.drawScaledCard;
     /// Provides the original declaration for regression tests.

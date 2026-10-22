@@ -13,8 +13,8 @@ pub const Rect = struct {
     height: u32,
 };
 
-/// Identifies source pixels as software-rotated or local to the card.
-pub const LayerSourceOrientation = enum { software_rotated, card_local };
+/// Identifies source pixels as stored in panel order or local to the card.
+pub const LayerSourceOrientation = enum { native_order, card_local };
 /// Places layer composition before or after foreground rendering.
 pub const LayerPhase = enum { before_foreground, after_foreground };
 

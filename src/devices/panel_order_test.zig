@@ -49,3 +49,12 @@ test "rotated rect maps the full panel to itself and empty edge rect to origin" 
 test "upright index keeps the last entry in place" {
     try std.testing.expectEqual(@as(usize, 9), panel_order.index(.upright, 9, 10));
 }
+
+test "spanStart mirrors spans that extend past the panel" {
+    try std.testing.expectEqual(@as(i32, 502), panel_order.spanStart(.rotated_180, 10, 240, 752));
+    try std.testing.expectEqual(@as(i32, 734), panel_order.spanStart(.rotated_180, 17, 1, 752));
+    try std.testing.expectEqual(@as(i32, 761), panel_order.spanStart(.rotated_180, -10, 1, 752));
+    try std.testing.expectEqual(@as(i32, -9), panel_order.spanStart(.rotated_180, 760, 1, 752));
+    try std.testing.expectEqual(@as(i32, -10), panel_order.spanStart(.upright, -10, 1, 752));
+    try std.testing.expectEqual(@as(i32, 10), panel_order.spanStart(.upright, 10, 240, 752));
+}

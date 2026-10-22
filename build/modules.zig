@@ -193,6 +193,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .root_source_file = b.path("src/ui/atlas.zig"),
         .imports = &.{
             .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "device", .module = device_mod },
         },
     });
     exe.root_module.addImport("atlas", atlas_mod);
@@ -418,7 +419,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .root_source_file = b.path("src/ui/atlas.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "z2d", .module = z2d_mod }},
+        .imports = &.{ .{ .name = "z2d", .module = z2d_mod }, .{ .name = "device", .module = updater_device_mod } },
     });
 
     const updater_fb_mod = b.createModule(.{

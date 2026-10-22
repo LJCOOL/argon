@@ -234,3 +234,13 @@ test "rebase rejects offsets outside valid framebuffer pages" {
     info.yres = 0;
     try std.testing.expectEqual(@as(?u32, null), pageFromRebaseResult(0, info));
 }
+
+test "layer and panel rotations follow panel orientation" {
+    const Rotation = subject.TestAccess.mi_gfx_backend.Rotation;
+    try std.testing.expectEqual(Rotation.rotate_180, subject.TestAccess.panelRotation(.rotated_180));
+    try std.testing.expectEqual(Rotation.none, subject.TestAccess.panelRotation(.upright));
+    try std.testing.expectEqual(Rotation.none, subject.TestAccess.layerRotation(.rotated_180, .native_order));
+    try std.testing.expectEqual(Rotation.rotate_180, subject.TestAccess.layerRotation(.rotated_180, .card_local));
+    try std.testing.expectEqual(Rotation.none, subject.TestAccess.layerRotation(.upright, .native_order));
+    try std.testing.expectEqual(Rotation.none, subject.TestAccess.layerRotation(.upright, .card_local));
+}

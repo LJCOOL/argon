@@ -4,7 +4,8 @@ const std = @import("std");
 const log = @import("log");
 const builtin = @import("builtin");
 const linux = std.os.linux;
-const display_memory = @import("device").DisplayMemory;
+const device = @import("device");
+const display_memory = device.DisplayMemory;
 
 const c = @cImport({
     @cInclude("stb_image.h");
@@ -304,8 +305,20 @@ pub fn monotonicNs() i64 {
     return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
 }
 
-/// Scales RGBA pixels into allocated output.
+/// Scales RGBA pixels into allocated output stored in panel order.
 pub fn scaleImage(
+    allocator: std.mem.Allocator,
+    src: [*]u8,
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+) ![]u8 {
+    return scaleImageFor(device.config.panel_orientation, allocator, src, src_w, src_h, dst_w, dst_h);
+}
+
+fn scaleImageFor(
+    comptime panel: device.PanelOrientation,
     allocator: std.mem.Allocator,
     src: [*]u8,
     src_w: u32,
@@ -339,7 +352,8 @@ pub fn scaleImage(
             const s01 = (sy1 * src_w + sx0) * 4;
             const s11 = (sy1 * src_w + sx1) * 4;
 
-            const di = ((dst_h - 1 - dy) * dst_w + (dst_w - 1 - dx)) * 4;
+            const out = device.panel_order.point(panel, dx, dy, dst_w, dst_h);
+            const di = (@as(usize, out.y) * dst_w + out.x) * 4;
 
             var ch: u32 = 0;
             while (ch < 4) : (ch += 1) {
@@ -384,3 +398,13 @@ pub fn scaleImageContained(allocator: std.mem.Allocator, src: [*]u8, src_w: u32,
     }
     return output;
 }
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (builtin.is_test) struct {
+    /// Names the panel orientation type used by order-aware helpers.
+    pub const PanelOrientation = device.PanelOrientation;
+    /// Provides the original declaration for regression tests.
+    pub const scaleImageFor = ModuleTestOwner.scaleImageFor;
+} else struct {};

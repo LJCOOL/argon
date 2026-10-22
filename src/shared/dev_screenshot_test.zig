@@ -142,7 +142,7 @@ test "rotated captures encode logical PNG scanline order" {
     const name = try std.fmt.bufPrint(&name_buf, "argon-{d:0>4}.png", .{subject.TestAccess.next_index.*});
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const path_len = try tmp.dir.realPath(std.testing.io, &path_buf);
-    try captureInDirectory(std.testing.io, surface, path_buf[0..path_len], .framebuffer_rotated_180);
+    try captureInDirectory(std.testing.io, surface, path_buf[0..path_len], .panel_reversed);
 
     const png = try tmp.dir.readFileAlloc(std.testing.io, name, std.testing.allocator, std.Io.Limit.limited(4096));
     defer std.testing.allocator.free(png);
@@ -183,5 +183,5 @@ test "rotated captures encode logical PNG scanline order" {
 
 test "capture orientation follows panel orientation" {
     try std.testing.expectEqual(subject.CaptureOrientation.logical, subject.CaptureOrientation.forPanel(.upright));
-    try std.testing.expectEqual(subject.CaptureOrientation.framebuffer_rotated_180, subject.CaptureOrientation.forPanel(.rotated_180));
+    try std.testing.expectEqual(subject.CaptureOrientation.panel_reversed, subject.CaptureOrientation.forPanel(.rotated_180));
 }
