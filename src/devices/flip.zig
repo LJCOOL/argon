@@ -12,7 +12,7 @@ pub const config = Config.DeviceConfig{
     .bytes_per_pixel = 4,
     .fb_device = "/dev/fb0",
     .input_device = "/dev/input/event0",
-    .fb_rotated_180 = true,
+    .panel_orientation = .rotated_180,
     .device_display_name = "MINI FLIP",
     .capabilities = .{
         .headphone_jack = true,
@@ -51,8 +51,6 @@ pub const bytes_per_pixel: u32 = 4;
 pub const fb_device = "/dev/fb0";
 /// Selects the input event node.
 pub const input_device = "/dev/input/event0";
-/// Indicates framebuffer output rotates 180 degrees.
-pub const fb_rotated_180: bool = true;
 
 /// Gives Linux keycode for left shoulder.
 pub const KEY_L: u16 = 18;

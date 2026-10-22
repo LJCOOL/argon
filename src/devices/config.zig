@@ -12,6 +12,14 @@ pub const Capabilities = struct {
     overclock: bool,
 };
 
+/// Describes how the panel scans relative to the upright logical screen.
+pub const PanelOrientation = enum {
+    /// Panel scan order matches the logical screen.
+    upright,
+    /// Panel scan order is rotated 180 degrees from the logical screen.
+    rotated_180,
+};
+
 /// Groups hardware values for one target.
 pub const DeviceConfig = struct {
     /// Sets framebuffer width in pixels.
@@ -26,8 +34,8 @@ pub const DeviceConfig = struct {
     fb_device: [:0]const u8,
     /// Selects the input event node.
     input_device: [:0]const u8,
-    /// Reports whether output rotates 180 degrees.
-    fb_rotated_180: bool,
+    /// Describes the panel scan order relative to the logical screen.
+    panel_orientation: PanelOrientation,
     /// Names the device for diagnostics.
     device_display_name: [:0]const u8,
     /// Declares the optional hardware present on this device.

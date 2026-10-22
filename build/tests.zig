@@ -106,6 +106,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     }) });
     test_step.dependOn(&b.addRunArtifact(ds_clock_tests).step);
 
+    const panel_order_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/devices/panel_order_test.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(panel_order_tests).step);
+
     const audio_periods_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/runner/audio_periods_test.zig"),
         .target = b.graph.host,
