@@ -97,3 +97,11 @@ pub const amixer_path = _hw.amixer_path;
 pub const axp_test_path = _hw.axp_test_path;
 /// Re-exports the device display name.
 pub const device_display_name = _hw.device_display_name;
+/// Re-exports the CPU PLL clock controls.
+pub const cpu_clock = _hw.cpu_clock;
+/// Re-exports whether CPU overclocking is available.
+pub const overclock_supported = _hw.overclock_supported;
+/// Re-exports the speaker amplifier enable operation.
+pub const enableSpeakerAmp = _hw.enableSpeakerAmp;
+/// Re-exports the headphone jack read operation.
+pub const readHeadphonePlugged = _hw.readHeadphonePlugged;

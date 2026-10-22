@@ -1,5 +1,7 @@
 //! Defines Mini Flip hardware paths.
 
+const std = @import("std");
+const linux = std.os.linux;
 const Config = @import("config.zig");
 
 /// Supplies the Mini Flip hardware configuration.
@@ -152,3 +154,66 @@ pub const axp_test_path = "/customer/app/axp_test";
 
 /// Names the device for diagnostics.
 pub const device_display_name: []const u8 = "MINI FLIP";
+
+/// Exposes the SigmaStar PLL clock controls.
+pub const cpu_clock = @import("flip_cpu_clock.zig");
+
+/// Reports whether the CPU PLL overclock path can run on this build.
+pub const overclock_supported: bool = @import("builtin").os.tag == .linux and @import("builtin").cpu.arch == .arm;
+
+/// Exports GPIO44, configures it as an output and drives the speaker amplifier on.
+/// Ignores sysfs failures.
+pub fn enableSpeakerAmp() void {
+    const dir_path: [*:0]const u8 = "/sys/class/gpio/gpio44/direction";
+    const d_r = linux.open(dir_path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (@as(isize, @bitCast(d_r)) < 0) {
+        const exp_path: [*:0]const u8 = "/sys/class/gpio/export";
+        const xr = linux.open(exp_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+        if (@as(isize, @bitCast(xr)) >= 0) {
+            const xf: i32 = @intCast(xr);
+            _ = linux.write(xf, "44", 2);
+            _ = linux.close(xf);
+        }
+    } else {
+        _ = linux.close(@as(i32, @intCast(d_r)));
+    }
+    const dw = linux.open(dir_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+    if (@as(isize, @bitCast(dw)) >= 0) {
+        const df: i32 = @intCast(dw);
+        _ = linux.write(df, "out", 3);
+        _ = linux.close(df);
+    }
+    const val_path: [*:0]const u8 = "/sys/class/gpio/gpio44/value";
+    const vr = linux.open(val_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+    if (@as(isize, @bitCast(vr)) >= 0) {
+        const vf: i32 = @intCast(vr);
+        _ = linux.write(vf, "1", 1);
+        _ = linux.close(vf);
+    }
+}
+
+/// Reads the headphone jack line, returning true when a plug is present.
+/// Exports GPIO45 and returns null when the line is not yet readable.
+pub fn readHeadphonePlugged() ?bool {
+    const val_path: [*:0]const u8 = "/sys/class/gpio/gpio45/value";
+    const fd_raw = linux.open(val_path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) {
+        const exp_raw = linux.open("/sys/class/gpio/export", .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+        const exp_i: isize = @bitCast(exp_raw);
+        if (exp_i >= 0) {
+            const exp_fd: i32 = @intCast(exp_i);
+            _ = linux.write(exp_fd, "45", 2);
+            _ = linux.close(exp_fd);
+        }
+        return null;
+    }
+    const fd: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd);
+
+    var buf: [4]u8 = undefined;
+    const n_raw = linux.read(fd, &buf, buf.len);
+    const n_i: isize = @bitCast(n_raw);
+    if (n_i <= 0) return null;
+    return buf[0] == '0';
+}

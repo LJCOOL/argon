@@ -630,7 +630,7 @@ const DaemonState = struct {
     critical_battery_triggered: bool = false,
     battery_monitor: BatteryMonitor = .{},
 
-    gpio45_prev: i8 = -1,
+    headphone_prev: i8 = -1,
     pending_mute: ?bool = null,
     scan_counter: u8 = 0,
 
@@ -658,8 +658,8 @@ fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd
 
     initBattery();
 
-    checkGpio45(&state);
-    power.daemonLog("gpio45: jack detect initialized");
+    checkHeadphone(&state);
+    power.daemonLog("headphone: jack detect initialized");
 
     _ = writeWorkerByte(status_fd, encodeWorkerEvent(.ready));
 
@@ -728,7 +728,7 @@ fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd
         state.scan_counter += 1;
         if (state.scan_counter >= 5) {
             state.scan_counter = 0;
-            checkGpio45(&state);
+            checkHeadphone(&state);
         }
     }
 }
@@ -869,7 +869,7 @@ fn publishPendingMute(state: *DaemonState, ops: MutePublicationOps) bool {
 
     state.pending_mute = null;
     if (!ops.signal(state.owner_pid)) {
-        power.daemonLog("gpio45: published headphone state but SIGUSR1 failed");
+        power.daemonLog("headphone: published headphone state but SIGUSR1 failed");
     }
     return true;
 }
@@ -975,38 +975,18 @@ fn completeWorkerPowerOff(status_fd: i32, owner_hold: ?*power.OwnerHold) void {
     });
 }
 
-fn checkGpio45(state: *DaemonState) void {
-    const val_path: [*:0]const u8 = "/sys/class/gpio/gpio45/value";
-    const fd_raw = linux.open(val_path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-    const fd_i: isize = @bitCast(fd_raw);
-    if (fd_i < 0) {
-        const exp_raw = linux.open("/sys/class/gpio/export", .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
-        const exp_i: isize = @bitCast(exp_raw);
-        if (exp_i >= 0) {
-            const exp_fd: i32 = @intCast(exp_i);
-            _ = linux.write(exp_fd, "45", 2);
-            _ = linux.close(exp_fd);
-        }
-        return;
-    }
-    const fd: i32 = @intCast(fd_i);
-    defer _ = linux.close(fd);
+fn checkHeadphone(state: *DaemonState) void {
+    const plugged = device.readHeadphonePlugged() orelse return;
+    const val: i8 = if (plugged) 0 else 1;
 
-    var buf: [4]u8 = undefined;
-    const n_raw = linux.read(fd, &buf, buf.len);
-    const n_i: isize = @bitCast(n_raw);
-    if (n_i <= 0) return;
-    const val: i8 = if (buf[0] == '0') 0 else 1;
-
-    const prev = state.gpio45_prev;
+    const prev = state.headphone_prev;
     if (prev < 0 or prev != val) {
-        const plugged = (val == 0);
         if (prev >= 0) {
-            power.daemonLogFmt("gpio45: headphone {s}", .{if (plugged) "detected" else "removed"});
+            power.daemonLogFmt("headphone: {s}", .{if (plugged) "detected" else "removed"});
         }
         state.pending_mute = plugged;
     }
-    state.gpio45_prev = val;
+    state.headphone_prev = val;
     _ = publishPendingMute(state, .{ .write = writeTmpfsAudioMute, .signal = signalOwner });
 }
 

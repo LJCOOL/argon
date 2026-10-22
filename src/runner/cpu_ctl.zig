@@ -94,12 +94,11 @@ pub fn removePidFile() void {
     _ = linux.unlinkat(linux.AT.FDCWD, path, 0);
 }
 
-const pll = @import("ds_cpu_clock.zig");
-const builtin = @import("builtin");
+const pll = device.cpu_clock;
 
 /// Owns a temporary DS clock change and the hardware mapping used to restore it.
 pub const DsOverclock = struct {
-    mapping: [*]u8,
+    mapping: pll.Mapping,
     previous: pll.Settings,
     governor: [32]u8,
     governor_len: usize,
@@ -112,7 +111,7 @@ pub const DsOverclock = struct {
     pub fn restore(self: *DsOverclock) void {
         if (!self.active) return;
         self.active = false;
-        const regs: [*]volatile u16 = @ptrCast(@alignCast(self.mapping));
+        const regs = self.mapping.regs;
         var frequency_buf: [24]u8 = undefined;
         const previous_khz = std.fmt.bufPrint(&frequency_buf, "{d}", .{self.previous.mhz() * 1000}) catch "1200000";
         // Keep the kernel's nominal frequency consistent where it supports this rate.
@@ -137,7 +136,7 @@ pub const DsOverclock = struct {
             self.previous.mhz(), if (actual) |clock| clock.mhz() else 0, self.governor[0..self.governor_len], restored,
         }) catch "cpu: DS clock restoration attempted";
         argonrun_log.info(message);
-        _ = linux.munmap(self.mapping, pll.map_size);
+        self.mapping.unmap();
     }
 };
 
@@ -150,9 +149,7 @@ pub fn beginDsOverclock(core: []const u8) ?DsOverclock {
             argonrun_log.warn("cpu: ARGON_DS_CPU_MHZ ignored; supported experimental range is 1500-1800");
         return null;
     };
-    if (comptime builtin.os.tag != .linux or builtin.cpu.arch != .arm or
-        !std.mem.eql(u8, device.config.device_display_name, "MINI FLIP"))
-    {
+    if (comptime !device.overclock_supported) {
         argonrun_log.warn("cpu: DS overclock unavailable on this device");
         return null;
     }
@@ -169,22 +166,16 @@ pub fn beginDsOverclock(core: []const u8) ?DsOverclock {
         argonrun_log.warn("cpu: DS overclock not applied; cannot capture governor");
         return null;
     }
-    const fd_raw: isize = @bitCast(linux.open("/dev/mem", .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0));
-    if (fd_raw < 0) {
-        argonrun_log.warn("cpu: DS overclock not applied; /dev/mem open failed");
+    const mapping = pll.mapRegisters() catch |e| {
+        switch (e) {
+            error.OpenFailed => argonrun_log.warn("cpu: DS overclock not applied; /dev/mem open failed"),
+            error.MapFailed => argonrun_log.warn("cpu: DS overclock not applied; PLL mapping failed"),
+        }
         return null;
-    }
-    const fd: i32 = @intCast(fd_raw);
-    defer _ = linux.close(fd);
-    const mapped = linux.mmap(null, pll.map_size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, pll.physical_address);
-    if (linux.errno(mapped) != .SUCCESS) {
-        argonrun_log.warn("cpu: DS overclock not applied; PLL mapping failed");
-        return null;
-    }
-    const mapping: [*]u8 = @ptrFromInt(mapped);
-    const regs: [*]volatile u16 = @ptrCast(@alignCast(mapping));
+    };
+    const regs = mapping.regs;
     const previous = pll.read(regs) catch {
-        _ = linux.munmap(mapping, pll.map_size);
+        mapping.unmap();
         argonrun_log.warn("cpu: DS overclock not applied; invalid PLL readback");
         return null;
     };

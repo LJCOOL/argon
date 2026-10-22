@@ -116,3 +116,22 @@ pub const amixer_path = "/usr/bin/amixer";
 pub const axp_test_path = "/customer/app/axp_test";
 /// Names the host-test device in diagnostics.
 pub const device_display_name: []const u8 = "TEST HOST";
+
+/// Exposes the CPU clock helpers for host tests.
+pub const cpu_clock = @import("flip_cpu_clock.zig");
+/// Reports that host tests never overclock.
+pub const overclock_supported: bool = false;
+
+/// Does nothing on the host.
+pub fn enableSpeakerAmp() void {}
+
+/// Reports no headphone line on the host.
+pub fn readHeadphonePlugged() ?bool {
+    return null;
+}
+
+test "host device exposes no headphone line or overclock" {
+    try @import("std").testing.expectEqual(@as(?bool, null), readHeadphonePlugged());
+    try @import("std").testing.expect(!overclock_supported);
+    enableSpeakerAmp();
+}

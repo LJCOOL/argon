@@ -66,7 +66,7 @@ pub fn main(init: std.process.Init) !void {
     const perf_log_enabled: bool = if (std.c.getenv("ARGON_PERF_LOG")) |v| std.mem.len(v) > 0 else false;
 
     {
-        const card_fd_raw = linux.open("/proc/asound/cards", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+        const card_fd_raw = linux.open(device.alsa_card_dir ++ "/cards", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
         const card_fd_i: isize = @bitCast(card_fd_raw);
         if (card_fd_i >= 0) {
             const card_fd: i32 = @intCast(card_fd_i);
@@ -100,34 +100,7 @@ pub fn main(init: std.process.Init) !void {
 
     const allocator = std.heap.c_allocator;
 
-    {
-        const dir_path: [*:0]const u8 = "/sys/class/gpio/gpio44/direction";
-        const d_r = linux.open(dir_path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-        if (@as(isize, @bitCast(d_r)) < 0) {
-            const exp_path: [*:0]const u8 = "/sys/class/gpio/export";
-            const xr = linux.open(exp_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
-            if (@as(isize, @bitCast(xr)) >= 0) {
-                const xf: i32 = @intCast(xr);
-                _ = linux.write(xf, "44", 2);
-                _ = linux.close(xf);
-            }
-        } else {
-            _ = linux.close(@as(i32, @intCast(d_r)));
-        }
-        const dw = linux.open(dir_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
-        if (@as(isize, @bitCast(dw)) >= 0) {
-            const df: i32 = @intCast(dw);
-            _ = linux.write(df, "out", 3);
-            _ = linux.close(df);
-        }
-        const val_path: [*:0]const u8 = "/sys/class/gpio/gpio44/value";
-        const vr = linux.open(val_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
-        if (@as(isize, @bitCast(vr)) >= 0) {
-            const vf: i32 = @intCast(vr);
-            _ = linux.write(vf, "1", 1);
-            _ = linux.close(vf);
-        }
-    }
+    device.enableSpeakerAmp();
 
     runner.synchronizeHeadphone(true);
 
