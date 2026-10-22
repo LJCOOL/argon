@@ -308,9 +308,9 @@ pub fn drainLauncherEvents(
                     const event_result = processLauncherEvent(
                         event,
                         result.state,
-                        115,
-                        114,
-                        1,
+                        buttons.keycode(.volume_up),
+                        buttons.keycode(.volume_down),
+                        buttons.keycode(.menu),
                         buttons.keycode(.y),
                         ops.screenshot_enabled,
                     );
