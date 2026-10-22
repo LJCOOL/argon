@@ -106,6 +106,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     }) });
     test_step.dependOn(&b.addRunArtifact(ds_clock_tests).step);
 
+    const audio_periods_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/runner/audio_periods_test.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(audio_periods_tests).step);
+
     const test_device_tests = b.addTest(.{ .root_module = test_dev_mod });
     test_step.dependOn(&b.addRunArtifact(test_device_tests).step);
 
@@ -577,12 +584,19 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         },
     });
     test_dev_mod.addImport("mi_gfx", host_mi_gfx_mod);
-    test_dev_mod.addImport("mi_ao", b.createModule(.{
+    const host_audio_periods_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/audio_periods.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
+    const host_mi_ao_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/mi_ao.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
-    }));
+    });
+    host_mi_ao_mod.addImport("audio_periods", host_audio_periods_mod);
+    test_dev_mod.addImport("mi_ao", host_mi_ao_mod);
 
     const mi_gfx_presenter_tests = b.addTest(.{ .root_module = test_module.create(b, host_mi_gfx_presenter_mod, b.path("src/launcher/rendering/mi_gfx_presenter_test.zig")) });
     const run_mi_gfx_presenter_tests = b.addRunArtifact(mi_gfx_presenter_tests);
@@ -920,6 +934,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "backend", .module = test_backend_mod },
+                .{ .name = "audio_periods", .module = host_audio_periods_mod },
                 .{ .name = "tmpfs", .module = b.createModule(.{
                     .root_source_file = b.path("src/shared/tmpfs.zig"),
                     .target = b.graph.host,

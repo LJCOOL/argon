@@ -1,0 +1,16 @@
+//! Converts a latency target into audio device period sizing.
+
+const std = @import("std");
+
+/// Fixed count of periods the device ring holds.
+pub const ring_periods: u32 = 4;
+
+/// Period sizing: samples per period and ring period count.
+pub const Periods = struct { pt_num: u32, frm_num: u32 };
+
+/// Maps latency to four periods, each a power-of-two floor of latency / 4 samples.
+pub fn periodsForLatency(sample_rate: u32, latency_ms: u32) Periods {
+    const total: u64 = @as(u64, sample_rate) * latency_ms / 1000;
+    const per_period: u32 = @intCast(@min(@max(total / ring_periods, 1), std.math.maxInt(u32)));
+    return .{ .pt_num = std.math.floorPowerOfTwo(u32, per_period), .frm_num = ring_periods };
+}

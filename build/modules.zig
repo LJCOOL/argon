@@ -530,12 +530,20 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
     device_mod.addImport("mi_gfx", mi_gfx_mod);
-    device_mod.addImport("mi_ao", b.createModule(.{
+    const audio_periods_mod = b.createModule(.{
+        .root_source_file = b.path("src/runner/audio_periods.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const mi_ao_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/mi_ao.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-    }));
+    });
+    mi_ao_mod.addImport("audio_periods", audio_periods_mod);
+    device_mod.addImport("mi_ao", mi_ao_mod);
+    runner_mod.addImport("audio_periods", audio_periods_mod);
 
     runner_mod.addImport("build_options", build_options.createModule());
     runner_mod.addIncludePath(b.path("vendor/libretro-common/include"));

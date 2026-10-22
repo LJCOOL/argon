@@ -3,6 +3,7 @@ const std = @import("std");
 const linux = std.os.linux;
 const argonrun_log = @import("log.zig");
 const mi_ao = @import("device").AudioSink;
+const audio_periods = @import("audio_periods");
 const audio_perf = @import("audio_perf.zig");
 const audio_ctl = @import("audio_ctl.zig");
 const AudioCtl = audio_ctl.module(@import("backend"));
@@ -110,6 +111,10 @@ fn ringPush(data: [*]const i16, frames: usize) void {
 const WRITER_PERIOD_FRAMES: u32 = 512;
 /// Device latency target that yields 512-frame periods at 48 kHz.
 const PRIME_LATENCY_MS: u32 = 43;
+
+comptime {
+    std.debug.assert(audio_periods.periodsForLatency(48000, PRIME_LATENCY_MS).pt_num == WRITER_PERIOD_FRAMES);
+}
 
 var pcm_period_frames: u32 = WRITER_PERIOD_FRAMES;
 var writer_chunk: [4096]i16 = undefined;
