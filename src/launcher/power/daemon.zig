@@ -734,6 +734,7 @@ fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd
 }
 
 fn readHallValue() bool {
+    if (comptime !device.config.capabilities.lid_sensor) return false;
     const fd_raw = linux.open(device.hall_sensor_sysfs, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
     const fd_i: isize = @bitCast(fd_raw);
     if (fd_i < 0) return false;
@@ -976,6 +977,7 @@ fn completeWorkerPowerOff(status_fd: i32, owner_hold: ?*power.OwnerHold) void {
 }
 
 fn checkHeadphone(state: *DaemonState) void {
+    if (comptime !device.config.capabilities.headphone_jack) return;
     const plugged = device.readHeadphonePlugged() orelse return;
     const val: i8 = if (plugged) 0 else 1;
 
@@ -1036,6 +1038,10 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const BatteryMonitor = ModuleTestOwner.BatteryMonitor;
     /// Provides the original declaration for regression tests.
     pub const DaemonState = ModuleTestOwner.DaemonState;
+    /// Provides the original declaration for regression tests.
+    pub const checkHeadphone = ModuleTestOwner.checkHeadphone;
+    /// Provides the original declaration for regression tests.
+    pub const readHallValue = ModuleTestOwner.readHallValue;
     /// Provides the original declaration for regression tests.
     pub const PoweroffSequence = ModuleTestOwner.PoweroffSequence;
     /// Provides the original declaration for regression tests.

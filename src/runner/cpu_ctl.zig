@@ -149,7 +149,7 @@ pub fn beginDsOverclock(core: []const u8) ?DsOverclock {
             argonrun_log.warn("cpu: ARGON_DS_CPU_MHZ ignored; supported experimental range is 1500-1800");
         return null;
     };
-    if (comptime !device.overclock_supported) {
+    if (comptime !device.config.capabilities.overclock) {
         argonrun_log.warn("cpu: DS overclock unavailable on this device");
         return null;
     }

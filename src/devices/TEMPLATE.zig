@@ -29,6 +29,12 @@ pub const config = Config.DeviceConfig{
     .input_device = ???,
     .fb_rotated_180 = ???,
     .device_display_name = ???,
+    .capabilities = .{
+        .headphone_jack = ???,
+        .speaker_amp = ???,
+        .lid_sensor = ???,
+        .overclock = ???,
+    },
 
 
 
@@ -88,6 +94,18 @@ pub const device_display_name: []const u8 = ???;
 
 
 
+/// Exposes the placeholder CPU clock controls; reuse or replace the SigmaStar helpers.
+pub const cpu_clock = ???;
+
+/// Enables the placeholder speaker amplifier; becomes a no-op without the capability.
+pub fn enableSpeakerAmp() void {
+    ???;
+}
+
+/// Reads the placeholder headphone line; null when unreadable or absent.
+pub fn readHeadphonePlugged() ?bool {
+    return ???;
+}
 
 comptime {
     _ = @typeInfo(Config.DeviceConfig);

@@ -3,6 +3,8 @@
 const build_ops = @import("build_options");
 const ConfigType = @import("config.zig");
 
+/// Re-exports the optional-hardware flags shape.
+pub const Capabilities = ConfigType.Capabilities;
 /// Re-exports the compile-time device configuration shape.
 pub const DeviceConfig = ConfigType.DeviceConfig;
 
@@ -99,8 +101,6 @@ pub const axp_test_path = _hw.axp_test_path;
 pub const device_display_name = _hw.device_display_name;
 /// Re-exports the CPU PLL clock controls.
 pub const cpu_clock = _hw.cpu_clock;
-/// Re-exports whether CPU overclocking is available.
-pub const overclock_supported = _hw.overclock_supported;
 /// Re-exports the speaker amplifier enable operation.
 pub const enableSpeakerAmp = _hw.enableSpeakerAmp;
 /// Re-exports the headphone jack read operation.

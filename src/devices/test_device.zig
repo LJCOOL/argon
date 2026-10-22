@@ -17,6 +17,12 @@ pub const config = DeviceConfig{
     .input_device = "/dev/input/event0",
     .fb_rotated_180 = true,
     .device_display_name = "TEST HOST",
+    .capabilities = .{
+        .headphone_jack = false,
+        .speaker_amp = false,
+        .lid_sensor = false,
+        .overclock = false,
+    },
     .KEY_L = 18,
     .KEY_L2 = 15,
     .KEY_R2 = 14,
@@ -119,8 +125,6 @@ pub const device_display_name: []const u8 = "TEST HOST";
 
 /// Exposes the CPU clock helpers for host tests.
 pub const cpu_clock = @import("flip_cpu_clock.zig");
-/// Reports that host tests never overclock.
-pub const overclock_supported: bool = false;
 
 /// Does nothing on the host.
 pub fn enableSpeakerAmp() void {}
@@ -130,8 +134,11 @@ pub fn readHeadphonePlugged() ?bool {
     return null;
 }
 
-test "host device exposes no headphone line or overclock" {
+test "host device declares no optional hardware" {
     try @import("std").testing.expectEqual(@as(?bool, null), readHeadphonePlugged());
-    try @import("std").testing.expect(!overclock_supported);
+    try @import("std").testing.expect(!config.capabilities.overclock);
+    try @import("std").testing.expect(!config.capabilities.headphone_jack);
+    try @import("std").testing.expect(!config.capabilities.speaker_amp);
+    try @import("std").testing.expect(!config.capabilities.lid_sensor);
     enableSpeakerAmp();
 }

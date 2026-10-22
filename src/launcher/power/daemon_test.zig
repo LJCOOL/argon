@@ -328,3 +328,10 @@ test "AXP parsing rejects invalid readings" {
     try std.testing.expectEqual(@as(u8, 84), reading.pct);
     try std.testing.expect(reading.charging);
 }
+
+test "absent lid sensor and headphone jack are skipped" {
+    var state = DaemonState{ .owner_pid = 0 };
+    try std.testing.expect(!subject.TestAccess.readHallValue());
+    subject.TestAccess.checkHeadphone(&state);
+    try std.testing.expectEqual(@as(i8, -1), state.headphone_prev);
+}

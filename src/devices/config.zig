@@ -1,5 +1,17 @@
 //! Defines compile-time display, input, device settings.
 
+/// Declares which optional hardware a device has; generic code skips absent hardware.
+pub const Capabilities = struct {
+    /// Device has a headphone jack with a readable detect line.
+    headphone_jack: bool,
+    /// Device has a speaker amplifier that must be enabled at boot.
+    speaker_amp: bool,
+    /// Device has a lid sensor that triggers power-off when closed.
+    lid_sensor: bool,
+    /// Device supports the experimental CPU PLL overclock path on this build.
+    overclock: bool,
+};
+
 /// Groups hardware values for one target.
 pub const DeviceConfig = struct {
     /// Sets framebuffer width in pixels.
@@ -18,6 +30,8 @@ pub const DeviceConfig = struct {
     fb_rotated_180: bool,
     /// Names the device for diagnostics.
     device_display_name: [:0]const u8,
+    /// Declares the optional hardware present on this device.
+    capabilities: Capabilities,
 
     /// Supplies Linux keycode for left shoulder.
     KEY_L: u16,

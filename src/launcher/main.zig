@@ -100,7 +100,7 @@ pub fn main(init: std.process.Init) !void {
 
     const allocator = std.heap.c_allocator;
 
-    device.enableSpeakerAmp();
+    if (comptime device.config.capabilities.speaker_amp) device.enableSpeakerAmp();
 
     runner.synchronizeHeadphone(true);
 

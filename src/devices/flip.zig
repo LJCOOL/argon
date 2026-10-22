@@ -14,6 +14,12 @@ pub const config = Config.DeviceConfig{
     .input_device = "/dev/input/event0",
     .fb_rotated_180 = true,
     .device_display_name = "MINI FLIP",
+    .capabilities = .{
+        .headphone_jack = true,
+        .speaker_amp = true,
+        .lid_sensor = true,
+        .overclock = @import("builtin").os.tag == .linux and @import("builtin").cpu.arch == .arm,
+    },
 
     .KEY_L = 18,
     .KEY_L2 = 15,
@@ -157,9 +163,6 @@ pub const device_display_name: []const u8 = "MINI FLIP";
 
 /// Exposes the SigmaStar PLL clock controls.
 pub const cpu_clock = @import("flip_cpu_clock.zig");
-
-/// Reports whether the CPU PLL overclock path can run on this build.
-pub const overclock_supported: bool = @import("builtin").os.tag == .linux and @import("builtin").cpu.arch == .arm;
 
 /// Exports GPIO44, configures it as an output and drives the speaker amplifier on.
 /// Ignores sysfs failures.
