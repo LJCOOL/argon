@@ -27,3 +27,25 @@ test "upright keeps indices, points, and rects" {
     try std.testing.expect(!panel_order.reversesRows(o));
     try std.testing.expect(!panel_order.reversesColumns(o));
 }
+
+test "rotated point maps interior and is an involution" {
+    const o = .rotated_180;
+    const p = panel_order.point(o, 1, 2, 752, 560);
+    try std.testing.expectEqual(@as(u32, 750), p.x);
+    try std.testing.expectEqual(@as(u32, 557), p.y);
+    const back = panel_order.point(o, p.x, p.y, 752, 560);
+    try std.testing.expectEqual(@as(u32, 1), back.x);
+    try std.testing.expectEqual(@as(u32, 2), back.y);
+}
+
+test "rotated rect maps the full panel to itself and empty edge rect to origin" {
+    const o = .rotated_180;
+    const full = Rect{ .x = 0, .y = 0, .width = 752, .height = 560 };
+    try std.testing.expectEqual(full, panel_order.rect(o, full, 752, 560));
+    const empty = panel_order.rect(o, .{ .x = 752, .y = 560, .width = 0, .height = 0 }, 752, 560);
+    try std.testing.expectEqual(Rect{ .x = 0, .y = 0, .width = 0, .height = 0 }, empty);
+}
+
+test "upright index keeps the last entry in place" {
+    try std.testing.expectEqual(@as(usize, 9), panel_order.index(.upright, 9, 10));
+}
