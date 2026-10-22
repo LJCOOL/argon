@@ -159,9 +159,37 @@ pub fn loadLibs() bool {
     return true;
 }
 
-/// Configures the device and reports success.
-pub fn prime(sample_rate: u32, mono: bool, pt_num: u32, frm_num: u32) bool {
+/// Selects mono or interleaved stereo sample layout.
+pub const Channels = enum { mono, stereo };
+
+/// Fixed count of periods the device ring holds.
+const ring_periods: u32 = 4;
+
+/// Period sizing in samples per period and ring period count.
+pub const Periods = struct { pt_num: u32, frm_num: u32 };
+
+/// Converts a latency target to device periods.
+/// The ring holds four periods; each is latency / 4 samples rounded down to a power of two.
+/// Example: 48000 Hz at 43 ms yields 516 samples, rounded to 512 x 4.
+pub fn periodsForLatency(sample_rate: u32, latency_ms: u32) Periods {
+    const total: u64 = @as(u64, sample_rate) * latency_ms / 1000;
+    const per_period: u32 = @intCast(@max(total / ring_periods, 1));
+    return .{ .pt_num = std.math.floorPowerOfTwo(u32, per_period), .frm_num = ring_periods };
+}
+
+test "periodsForLatency maps 48 kHz 43 ms to 512 by 4" {
+    const p = periodsForLatency(48000, 43);
+    try std.testing.expectEqual(@as(u32, 512), p.pt_num);
+    try std.testing.expectEqual(@as(u32, 4), p.frm_num);
+}
+
+/// Configures the device for a rate, layout, and latency target, and reports success.
+pub fn prime(sample_rate: u32, channels: Channels, latency_ms: u32) bool {
     if (!loadLibs()) return false;
+    const mono = channels == .mono;
+    const periods = periodsForLatency(sample_rate, latency_ms);
+    const pt_num = periods.pt_num;
+    const frm_num = periods.frm_num;
     var attr: AudioAttr = .{
         .eSamplerate = @intCast(sample_rate),
         .eBitwidth = 0,
@@ -185,11 +213,12 @@ pub fn prime(sample_rate: u32, mono: bool, pt_num: u32, frm_num: u32) bool {
 }
 
 /// Starts owned output with busy target.
-pub fn beginOwn(sample_rate: u32, mono: bool, pt_num: u32, frm_num: u32, target_ms: u32) bool {
-    if (!prime(sample_rate, mono, pt_num, frm_num)) return false;
+pub fn beginOwn(sample_rate: u32, channels: Channels, latency_ms: u32, target_ms: u32) bool {
+    if (!prime(sample_rate, channels, latency_ms)) return false;
+    const mono = channels == .mono;
     sound_mode = if (mono) 0 else 1;
-    const channels: u32 = if (mono) 1 else 2;
-    byte_rate = sample_rate * channels * 2;
+    const channel_count: u32 = if (mono) 1 else 2;
+    byte_rate = sample_rate * channel_count * 2;
     target_busy_bytes = byte_rate * target_ms / 1000;
     active = true;
     return true;
@@ -257,10 +286,11 @@ pub fn setVolume(dev: i32, db: i32) void {
 }
 
 /// Starts shared output without reinitializing libraries.
-pub fn beginSend(sample_rate: u32, mono: bool, target_ms: u32) void {
+pub fn beginSend(sample_rate: u32, channels: Channels, target_ms: u32) void {
+    const mono = channels == .mono;
     sound_mode = if (mono) 0 else 1;
-    const channels: u32 = if (mono) 1 else 2;
-    byte_rate = sample_rate * channels * 2;
+    const channel_count: u32 = if (mono) 1 else 2;
+    byte_rate = sample_rate * channel_count * 2;
     target_busy_bytes = byte_rate * target_ms / 1000;
     active = true;
 }

@@ -108,6 +108,8 @@ fn ringPush(data: [*]const i16, frames: usize) void {
 }
 
 const WRITER_PERIOD_FRAMES: u32 = 512;
+/// Device latency target that yields 512-frame periods at 48 kHz.
+const PRIME_LATENCY_MS: u32 = 43;
 
 var pcm_period_frames: u32 = WRITER_PERIOD_FRAMES;
 var writer_chunk: [4096]i16 = undefined;
@@ -285,7 +287,7 @@ pub fn primeOnce(sample_rate: u32) bool {
     pcm_native_rate = 48000;
     pcm_native_channels = 1;
     pcm_period_frames = WRITER_PERIOD_FRAMES;
-    if (mi_ao.prime(48000, true, WRITER_PERIOD_FRAMES, 4)) {
+    if (mi_ao.prime(48000, .mono, PRIME_LATENCY_MS)) {
         argonrun_log.info("audio: MI_AO primed (background)");
         return true;
     }
@@ -340,7 +342,7 @@ pub fn startGame(core_sample_rate: u32) void {
     stat_frames_in = 0;
 
     if (mi_ao.isLoaded()) {
-        mi_ao.beginSend(48000, true, 25);
+        mi_ao.beginSend(48000, .mono, 25);
         audio_ctl.output = .mi_ao;
     }
 }

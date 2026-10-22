@@ -116,7 +116,9 @@ pub const FramePresenter = struct {
 pub const AudioSink = struct {
     /// Reports whether the audio output libraries are loaded.
     pub const isLoaded = mi_ao.isLoaded;
-    /// Loads and configures the output for a rate and period sizing; returns success.
+    /// Selects mono or interleaved stereo sample layout.
+    pub const Channels = mi_ao.Channels;
+    /// Loads and configures the output for a rate, layout, and latency in ms; returns success.
     pub const prime = mi_ao.prime;
     /// Starts the send session at a rate, channel layout, and latency target.
     pub const beginSend = mi_ao.beginSend;

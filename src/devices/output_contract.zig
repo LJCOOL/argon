@@ -16,7 +16,7 @@ pub const frame_presenter = [_][]const u8{
 
 /// Lists the members every `AudioSink` must declare.
 pub const audio_sink = [_][]const u8{
-    "isLoaded", "prime", "beginSend", "sendAndLimit", "stopSend", "setLogger",
+    "Channels", "isLoaded", "prime", "beginSend", "sendAndLimit", "stopSend", "setLogger",
 };
 
 /// Fails compilation with every missing member of `Backend` named in one message.
