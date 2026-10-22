@@ -2,6 +2,10 @@
 
 const std = @import("std");
 const Layout = @import("ui_layout");
+const device = @import("device");
+
+const SCREEN_W: u32 = device.config.screen_width;
+const SCREEN_H: u32 = device.config.screen_height;
 
 /// Identifies a tile position in physical pixels.
 pub const TilePosition = struct { x: u32, y: u32 };
@@ -46,9 +50,9 @@ pub const HINTS_CARD_TILE_W: u32 = HINTS_CARD_W;
 /// Hints card tile height (pixels).
 pub const HINTS_CARD_TILE_H: u32 = HINTS_CARD_H;
 /// Final hints-card top coordinate (pixels).
-pub const HINTS_CARD_Y_FINAL: u32 = 560 - CARD_MARGIN_BOTTOM - HINTS_CARD_H;
+pub const HINTS_CARD_Y_FINAL: u32 = SCREEN_H - CARD_MARGIN_BOTTOM - HINTS_CARD_H;
 /// Off-screen hints-card top coordinate (pixels).
-pub const HINTS_CARD_Y_OFFSCREEN: u32 = 560 + SLIDE_OFFSET;
+pub const HINTS_CARD_Y_OFFSCREEN: u32 = SCREEN_H + SLIDE_OFFSET;
 /// Settings card width (pixels).
 pub const SETTINGS_CARD_W: u32 = 560;
 /// Settings card height (pixels).
@@ -58,17 +62,17 @@ pub const SETTINGS_CARD_TILE_W: u32 = SETTINGS_CARD_W;
 /// Settings card tile height (pixels).
 pub const SETTINGS_CARD_TILE_H: u32 = SETTINGS_CARD_H;
 /// Final settings-card top coordinate (pixels).
-pub const SETTINGS_CARD_Y_FINAL: u32 = 560 - CARD_MARGIN_BOTTOM - SETTINGS_CARD_H;
+pub const SETTINGS_CARD_Y_FINAL: u32 = SCREEN_H - CARD_MARGIN_BOTTOM - SETTINGS_CARD_H;
 /// Off-screen settings-card top coordinate (pixels).
-pub const SETTINGS_CARD_Y_OFFSCREEN: u32 = 560 + SLIDE_OFFSET;
+pub const SETTINGS_CARD_Y_OFFSCREEN: u32 = SCREEN_H + SLIDE_OFFSET;
 /// Strip width (pixels).
-pub const STRIP_W: u32 = 752;
+pub const STRIP_W: u32 = SCREEN_W;
 /// Strip height (pixels).
 pub const STRIP_H: u32 = 56;
 /// Final strip top coordinate (pixels).
-pub const STRIP_Y_FINAL: u32 = 560 - STRIP_H;
+pub const STRIP_Y_FINAL: u32 = SCREEN_H - STRIP_H;
 /// Off-screen strip top coordinate (pixels).
-pub const STRIP_Y_OFFSCREEN: u32 = 560 + SLIDE_OFFSET;
+pub const STRIP_Y_OFFSCREEN: u32 = SCREEN_H + SLIDE_OFFSET;
 /// Strip slide distance (pixels).
 pub const STRIP_SLIDE_DISTANCE: u32 = STRIP_Y_OFFSCREEN - STRIP_Y_FINAL;
 /// OSD card tile content selection.
@@ -78,10 +82,10 @@ pub const CardType = enum { volume, brightness, disc, warning, hints, settings }
 pub const SLIDE_OFFSET: u32 = 20;
 
 /// Standard card off-screen top coordinate (pixels).
-pub const CARD_Y_OFFSCREEN: u32 = 560 + SLIDE_OFFSET;
+pub const CARD_Y_OFFSCREEN: u32 = SCREEN_H + SLIDE_OFFSET;
 
 /// Standard card final top coordinate (pixels).
-pub const CARD_Y_FINAL: u32 = 560 - CARD_MARGIN_BOTTOM - CARD_H;
+pub const CARD_Y_FINAL: u32 = SCREEN_H - CARD_MARGIN_BOTTOM - CARD_H;
 
 /// Standard card slide distance (pixels).
 pub const SLIDE_DISTANCE: u32 = CARD_Y_OFFSCREEN - CARD_Y_FINAL;

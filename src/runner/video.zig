@@ -1688,7 +1688,7 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
         },
         .wrong_size => |size| {
             var size_buf: [80]u8 = undefined;
-            const size_msg = std.fmt.bufPrint(&size_buf, "video: overlay rejected, expected 752x560 got {d}x{d}", .{ size.width, size.height }) catch "video: overlay rejected (wrong size)";
+            const size_msg = std.fmt.bufPrint(&size_buf, "video: overlay rejected, expected {d}x{d} got {d}x{d}", .{ device.config.screen_width, device.config.screen_height, size.width, size.height }) catch "video: overlay rejected (wrong size)";
             argonrun_log.info(size_msg);
             return;
         },
@@ -1699,7 +1699,9 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
     };
     framebuffer.overlay_spans = overlay.spans;
     framebuffer.overlay_pixels = overlay.pixels;
-    argonrun_log.info("video: overlay loaded 752x560");
+    var loaded_buf: [48]u8 = undefined;
+    const loaded_msg = std.fmt.bufPrint(&loaded_buf, "video: overlay loaded {d}x{d}", .{ device.config.screen_width, device.config.screen_height }) catch "video: overlay loaded";
+    argonrun_log.info(loaded_msg);
 }
 
 /// Replaces decoded overlay pixels from path.
@@ -1717,7 +1719,7 @@ pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
         },
         .wrong_size => |size| {
             var sz_buf: [80]u8 = undefined;
-            const sz_msg = std.fmt.bufPrint(&sz_buf, "reloadOverlay: overlay rejected, expected 752x560 got {d}x{d}", .{ size.width, size.height }) catch "reloadOverlay: overlay rejected (wrong size)";
+            const sz_msg = std.fmt.bufPrint(&sz_buf, "reloadOverlay: overlay rejected, expected {d}x{d} got {d}x{d}", .{ device.config.screen_width, device.config.screen_height, size.width, size.height }) catch "reloadOverlay: overlay rejected (wrong size)";
             argonrun_log.warn(sz_msg);
             return;
         },

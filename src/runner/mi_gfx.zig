@@ -15,8 +15,8 @@ pub fn osdLayerDimensions(screen_width: u32, ui_scale: u8) OsdLayerDimensions {
     return .{ .stride_bytes = stride_bytes, .height = height, .bytes = stride_bytes * height };
 }
 
-const SCREEN_WIDTH: u32 = 752;
-const SCREEN_HEIGHT: u32 = 560;
+const SCREEN_WIDTH: u32 = device.config.screen_width;
+const SCREEN_HEIGHT: u32 = device.config.screen_height;
 const SCREEN_STRIDE_BYTES: u32 = SCREEN_WIDTH * 4;
 const MAX_STAGING_WIDTH: u32 = SCREEN_WIDTH;
 const MAX_STAGING_HEIGHT: u32 = SCREEN_HEIGHT;
@@ -358,7 +358,7 @@ pub fn stageFullArgb8888Frame(source: []const u8) bool {
     return true;
 }
 
-/// Reports whether a source contains at least one complete 752x560 ARGB8888 frame.
+/// Reports whether a source contains at least one complete full-screen ARGB8888 frame.
 pub fn isFullArgb8888FrameSize(source_len: usize) bool {
     return source_len >= @as(usize, STAGING_MAX_BYTES);
 }

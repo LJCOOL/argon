@@ -5,9 +5,10 @@ const z2d = @import("z2d");
 const art_mod = @import("art");
 const art_frame_plan = @import("art_frame_plan");
 const atlas = @import("atlas");
+const device = @import("device");
 
-const SCREEN_W: u32 = 752;
-const SCREEN_H: u32 = 560;
+const SCREEN_W: u32 = device.config.screen_width;
+const SCREEN_H: u32 = device.config.screen_height;
 
 const H_SEL_X: f32 = 196.0;
 const H_SEL_Y: f32 = 82.0;

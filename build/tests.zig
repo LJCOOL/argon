@@ -520,6 +520,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "ui", .module = host_ui_mod },
             .{ .name = "widgets", .module = host_widgets_mod },
             .{ .name = "display_effect", .module = host_display_effect_mod },
+            .{ .name = "device", .module = test_dev_mod },
         },
     });
 
@@ -689,6 +690,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "ui", .module = host_ui_mod },
                 .{ .name = "widgets", .module = host_widgets_mod },
                 .{ .name = "display_effect", .module = host_display_effect_mod },
+                .{ .name = "device", .module = test_dev_mod },
             },
         }),
     });
@@ -1403,6 +1405,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "device", .module = test_dev_mod },
         },
     });
     const coverflow_tests = b.addTest(.{ .root_module = test_module.create(b, host_coverflow_mod, b.path("src/launcher/rendering/coverflow_test.zig")) });

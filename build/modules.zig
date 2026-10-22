@@ -223,6 +223,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "ui", .module = ui_mod },
             .{ .name = "widgets", .module = widgets_mod },
             .{ .name = "display_effect", .module = display_effect_mod },
+            .{ .name = "device", .module = device_mod },
         },
     });
     exe.root_module.addImport("osd", osd_mod);
@@ -366,6 +367,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
             .{ .name = "atlas", .module = atlas_mod },
             .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "device", .module = device_mod },
         },
     });
     exe.root_module.addImport("coverflow", coverflow_mod);
