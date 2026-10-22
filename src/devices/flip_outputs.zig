@@ -1,4 +1,4 @@
-//! Binds display and audio output types to the MI implementations.
+//! Binds display and audio output types to the Flip backend.
 
 const gfx_backend = @import("flip_gfx_backend");
 const launcher_presenter = @import("flip_gfx_presenter");

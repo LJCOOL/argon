@@ -169,8 +169,8 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
     return true;
 }
 
-/// Attenuates each logical draw row by its beam coverage inside the physical rectangle `physical`.
-/// Assume `rows.len == physical.height` and `physical.width` equals the draw width.
+/// Attenuates logical draw rows by beam coverage inside the physical rectangle.
+/// Assume `rows.len == physical.height` and `physical.width` equals draw width.
 pub fn attenuateBeamRows(
     comptime orientation: device.PanelOrientation,
     destination: []u32,

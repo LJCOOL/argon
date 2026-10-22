@@ -198,7 +198,7 @@ pub const Dependencies = struct {
     art_worker: *art_worker_mod.ArtWorker,
     /// Enables periodic frame performance logging.
     perf_log_enabled: bool,
-    /// Owns the optional launcher MI GFX presentation path.
+    /// Owns the optional launcher hardware presentation path.
     presenter: ?*device.Presenter = null,
     /// Owns an optional full-screen background source for horizontal coverflow.
     background_cache: ?*background_cache.BackgroundCache = null,
@@ -226,9 +226,9 @@ pub const FrameLoop = struct {
     perf_render_ns: u64 = 0,
     /// Accumulates presenter slot wait duration for the active screen.
     perf_acquire_wait_ns: u64 = 0,
-    /// Accumulates MI GFX submission duration for the active screen.
+    /// Accumulates hardware submission duration for the active screen.
     perf_hardware_submit_ns: u64 = 0,
-    /// Accumulates MI GFX fence duration for the active screen.
+    /// Accumulates hardware fence duration for the active screen.
     perf_fence_ns: u64 = 0,
     /// Accumulates framebuffer page-pan duration for the active screen.
     perf_pan_ns: u64 = 0,

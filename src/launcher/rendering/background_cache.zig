@@ -1,4 +1,4 @@
-//! Reuses the logical launcher background as a full-screen MI GFX source.
+//! Reuses the logical launcher background as a full-screen hardware source.
 
 const std = @import("std");
 const art = @import("art");
