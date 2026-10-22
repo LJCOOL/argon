@@ -74,8 +74,8 @@ pub const FramePresenter = struct {
     pub const beginFrame = flip.beginFrame;
     /// Releases a prepared frame that will not be presented.
     pub const cancelFrame = flip.cancelFrame;
-    /// Wires an asynchronous worker job to present and release a prepared frame.
-    pub const attachToJob = flip.attachToJob;
+    /// Describes how a worker presents a prepared frame asynchronously and releases it.
+    pub const submission = flip.submission;
     /// Presents a prepared frame synchronously, releases it, and reports the outcome.
     pub const present = flip.present;
     /// Rebuilds a failed frame's final pixels into a display page for software presentation.

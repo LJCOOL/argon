@@ -705,8 +705,8 @@ fn sourceFormat(frame: SoftwareFrame) request_types.PixelFormat {
     };
 }
 
-fn effectRequest(input: FrameInput) ?request_types.Effect {
-    return switch (video_state.effect.active) {
+fn effectRequest(active: display_effect.DisplayEffect, input: FrameInput) ?request_types.Effect {
+    return switch (active) {
         .off => .none,
         .crt => .{ .crt = .{ .beam_coverage = crt_beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return null } },
         .lcd => .{ .lcd = .{
@@ -854,6 +854,69 @@ fn releaseJobScreenshotClaim(context: *anyopaque) callconv(.c) void {
     restoreScreenshotClaim(job);
 }
 
+fn coreFrameRequest(
+    input: FrameInput,
+    staged: request_types.StagedImage,
+    effect: request_types.Effect,
+    overlay: bool,
+    osd_tile: ?OsdTile,
+    badge: bool,
+) FrameRequest {
+    return .{
+        .content = .{ .core = .{
+            .source_width = input.frame.width,
+            .source_height = input.frame.height,
+            .source_format = sourceFormat(input.frame),
+            .staged = staged,
+            .staging = if (input.filter == .nearest) .cpu_scaled else .device_scaled,
+            .viewport = .{
+                .x_offset = input.x_offset,
+                .y_offset = input.y_offset,
+                .draw_width = input.draw_w,
+                .draw_height = input.draw_h,
+                .safe_width = input.safe_w,
+                .safe_height = input.safe_h,
+            },
+            .effect = effect,
+        } },
+        .page = input.back,
+        .overlay = overlay,
+        .osd = tileRect(osd_tile),
+        .badge = if (badge) badgeRect() else null,
+    };
+}
+
+fn settingsFrameRequest(back: u32, tile: ?OsdTile) FrameRequest {
+    return .{ .content = .display_image, .page = back, .osd = tileRect(tile) };
+}
+
+fn transitionFrameRequest() FrameRequest {
+    return .{ .content = .display_image, .page = 0 };
+}
+
+fn dualScreenRequest(
+    rect: request_types.Rect,
+    swapped: bool,
+    inset: bool,
+    full_display: bool,
+    back: u32,
+    overlay: bool,
+    tile: ?OsdTile,
+) FrameRequest {
+    return .{
+        .content = .{ .dual_screen = .{
+            .placement = rect,
+            .screen = .{ .width = 256, .height = 192, .stride_bytes = 256 * 4 },
+            .swapped = swapped,
+            .inset = inset,
+            .full_display = full_display,
+        } },
+        .page = back,
+        .overlay = overlay,
+        .osd = tileRect(tile),
+    };
+}
+
 fn tryBeginHardwareFrame(input: FrameInput) ?*presenter.Frame {
     const overlay_active = overlayHasSpans();
     const osd_plan_state = activeOsdState();
@@ -874,29 +937,8 @@ fn tryBeginHardwareFrame(input: FrameInput) ?*presenter.Frame {
     const dimensions = coreDimensions(input) orelse return null;
     const staging_stride_bytes = presenter.stagingStrideBytes(dimensions.width) orelse return null;
     const staged = request_types.StagedImage{ .width = dimensions.width, .height = dimensions.height, .stride_bytes = staging_stride_bytes };
-    const effect = effectRequest(input) orelse return null;
-    const request = FrameRequest{
-        .content = .{ .core = .{
-            .source_width = input.frame.width,
-            .source_height = input.frame.height,
-            .source_format = sourceFormat(input.frame),
-            .staged = staged,
-            .staging = if (input.filter == .nearest) .composed else .native,
-            .viewport = .{
-                .x_offset = input.x_offset,
-                .y_offset = input.y_offset,
-                .draw_width = input.draw_w,
-                .draw_height = input.draw_h,
-                .safe_width = input.safe_w,
-                .safe_height = input.safe_h,
-            },
-            .effect = effect,
-        } },
-        .page = input.back,
-        .overlay = overlay_active,
-        .osd = tileRect(osd_tile),
-        .badge = if (badge_active) badgeRect() else null,
-    };
+    const effect = effectRequest(video_state.effect.active, input) orelse return null;
+    const request = coreFrameRequest(input, staged, effect, overlay_active, osd_tile, badge_active);
 
     const frame = presenter.beginFrame(&request) orelse return null;
     var keep_frame = false;
@@ -924,7 +966,7 @@ fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
     const osd_plan_state = activeOsdState();
     if (osd_plan_state == .unavailable) return null;
     const tile = visibleOsdTile(osd_plan_state);
-    const request = FrameRequest{ .content = .display_image, .page = back, .osd = tileRect(tile) };
+    const request = settingsFrameRequest(back, tile);
     const frame = presenter.beginFrame(&request) orelse return null;
     var keep_frame = false;
     defer if (!keep_frame) presenter.cancelFrame(frame);
@@ -938,6 +980,13 @@ fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
     return frame;
 }
 
+fn applySubmission(job: *fb_mod.BlitJob, submission: request_types.Submission) void {
+    job.gfx_submit_plan = submission.run;
+    job.gfx_dst_padd = submission.token;
+    job.gfx_context = submission.context;
+    job.gfx_on_complete_ctx = submission.complete;
+}
+
 fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bool) void {
     const capture_screenshot = screenshot_pending and claimScreenshotAtFrameBoundary();
     var job = fb_mod.BlitJob{
@@ -949,7 +998,7 @@ fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bo
         .gfx_callback_page = back,
         .gfx_callback_capture_screenshot = capture_screenshot,
     };
-    presenter.attachToJob(&job, frame);
+    applySubmission(&job, presenter.submission(frame));
     framebuffer.blit_thread.submit(back, job);
 }
 
@@ -1029,7 +1078,7 @@ fn tryPresentTransitionFrame() bool {
         return false;
     }
 
-    const request = FrameRequest{ .content = .display_image, .page = 0 };
+    const request = transitionFrameRequest();
     const frame = presenter.beginFrame(&request) orelse {
         disablePresenter();
         return false;
@@ -1473,18 +1522,7 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     const full_page = x == 0 and y == 0 and draw_w == device.config.screen_width and draw_h == device.config.screen_height;
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     framebuffer.blit_thread.waitUntilPageAvailable(back);
-    const request = FrameRequest{
-        .content = .{ .dual_screen = .{
-            .placement = .{ .x = x, .y = y, .width = draw_w, .height = draw_h },
-            .screen = .{ .width = 256, .height = 192, .stride_bytes = 256 * 4 },
-            .swapped = ds_screens_swapped,
-            .inset = ds_layout == .pip,
-            .full_display = full_page,
-        } },
-        .page = back,
-        .overlay = overlay,
-        .osd = tileRect(tile),
-    };
+    const request = dualScreenRequest(.{ .x = x, .y = y, .width = draw_w, .height = draw_h }, ds_screens_swapped, ds_layout == .pip, full_page, back, overlay, tile);
     const frame = presenter.beginFrame(&request) orelse return false;
     var held = true;
     defer if (held) presenter.cancelFrame(frame);
@@ -1522,7 +1560,7 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
         .gfx_on_error_job = handleNativeDsPresentFailure,
         .gfx_release_before_pan = true,
     };
-    presenter.attachToJob(&job, frame);
+    applySubmission(&job, presenter.submission(frame));
     framebuffer.blit_thread.submit(back, job);
     held = false;
     framebuffer.db_page = back;
@@ -2041,6 +2079,22 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const visibleOsdTile = ModuleTestOwner.visibleOsdTile;
     /// Provides the original declaration for regression tests.
     pub const request_types = ModuleTestOwner.request_types;
+    /// Provides the original declaration for regression tests.
+    pub const coreFrameRequest = ModuleTestOwner.coreFrameRequest;
+    /// Provides the original declaration for regression tests.
+    pub const settingsFrameRequest = ModuleTestOwner.settingsFrameRequest;
+    /// Provides the original declaration for regression tests.
+    pub const transitionFrameRequest = ModuleTestOwner.transitionFrameRequest;
+    /// Provides the original declaration for regression tests.
+    pub const dualScreenRequest = ModuleTestOwner.dualScreenRequest;
+    /// Provides the original declaration for regression tests.
+    pub const effectRequest = ModuleTestOwner.effectRequest;
+    /// Provides the original declaration for regression tests.
+    pub const sourceFormat = ModuleTestOwner.sourceFormat;
+    /// Provides the original declaration for regression tests.
+    pub const badgeRect = ModuleTestOwner.badgeRect;
+    /// Provides the original declaration for regression tests.
+    pub const applySubmission = ModuleTestOwner.applySubmission;
     /// Provides the original declaration for regression tests.
     pub const presenterStillActive = ModuleTestOwner.presenterStillActive;
     /// Borrows original mutable storage for regression tests.

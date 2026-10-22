@@ -34,12 +34,12 @@ pub const StagedImage = struct {
     stride_bytes: u32,
 };
 
-/// Selects how staged core pixels relate to the viewport.
+/// Selects who scales staged core pixels into the viewport.
 pub const Staging = enum {
-    /// Staged pixels already cover the whole panel with the viewport applied.
-    composed,
-    /// Staged pixels are native; the presenter scales them into the visible viewport.
-    native,
+    /// The caller scaled and positioned the pixels; the staged image covers the whole display.
+    cpu_scaled,
+    /// The caller staged unscaled pixels; the presenter scales them into the viewport.
+    device_scaled,
 };
 
 /// Selects the display effect a core frame needs and carries its inputs.
@@ -59,9 +59,9 @@ pub const Effect = union(enum) {
 
     /// Carries the source mapping the LCD grid follows.
     pub const Lcd = struct {
-        /// Maps visible columns, counted from the right edge, to source columns.
+        /// Lists the source column behind each visible column in the caller's sampling order.
         source_columns: []const u32,
-        /// Maps visible rows, counted from the top, to source rows.
+        /// Lists the source row behind each visible row in the caller's sampling order.
         source_rows: []const u32,
     };
 };
@@ -88,7 +88,7 @@ pub const CoreFrame = struct {
 pub const DualScreen = struct {
     /// Places the main screen on the display.
     placement: Rect,
-    /// Describes one staged screen; the second screen follows it contiguously.
+    /// Describes one staged screen; the second screen is staged immediately after the first.
     screen: StagedImage,
     /// Makes the second staged screen the main screen.
     swapped: bool,
@@ -120,4 +120,16 @@ pub const FrameRequest = struct {
     osd: ?Rect = null,
     /// Places the fast-forward badge when one is shown.
     badge: ?Rect = null,
+};
+
+/// Describes how a worker thread submits a prepared frame and releases it afterwards.
+pub const Submission = struct {
+    /// Presents the frame; returns zero on success.
+    run: *const fn (context: *anyopaque, token: u64) callconv(.c) i32,
+    /// Passes the device-defined destination through to `run` unchanged.
+    token: u64,
+    /// Identifies the prepared frame for `run` and `complete`.
+    context: *anyopaque,
+    /// Releases the frame once the worker is done with it.
+    complete: *const fn (context: *anyopaque) callconv(.c) void,
 };

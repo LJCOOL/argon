@@ -119,9 +119,10 @@ fn readDisplayBase(fd: i32) u64 {
 
 /// Opens hardware composition for a framebuffer layout and returns whether frames can be presented.
 pub fn init(layout: DisplayLayout) bool {
-    display_base = readDisplayBase(layout.fd);
+    display_base = 0;
     display_line_length = layout.line_length_bytes;
     display_rows = layout.rows;
+    const base = readDisplayBase(layout.fd);
     if (std.c.getenv("ARGON_MI_GFX")) |value| {
         if (std.mem.eql(u8, std.mem.span(value), "0")) {
             log("video: MI_GFX disabled by ARGON_MI_GFX=0");
@@ -129,7 +130,7 @@ pub fn init(layout: DisplayLayout) bool {
         }
     }
     if (!layout.buffered or !layout.mapped) return false;
-    if (layout.page_count < 2 or display_base == 0) return false;
+    if (layout.page_count < 2 or base == 0) return false;
     if (layout.rows != screen_height) return false;
     if (layout.line_length_bytes != screen_width * device.config.bytes_per_pixel) {
         log("video: framebuffer stride mismatch; MI_GFX disabled");
@@ -137,6 +138,7 @@ pub fn init(layout: DisplayLayout) bool {
     }
     if (layout.virtual_rows < layout.rows * layout.page_count) return false;
     if (!mi_gfx.loadLibs() or !mi_gfx.initMma()) return false;
+    display_base = base;
     log("video: MI_GFX present active");
     return true;
 }
@@ -322,7 +324,7 @@ pub fn buildCorePlan(frame: *Frame, request: *const FrameRequest, core: request_
     if (!appendClear(frame, clear_source)) return false;
 
     const destination = panelRect(viewport.x_offset, viewport.y_offset, viewport.safe_width, viewport.safe_height);
-    const native = core.staging == .native;
+    const native = core.staging == .device_scaled;
     const primary_dst_x = if (native) destination.x else 0;
     const primary_dst_y = if (native) destination.y else 0;
     const primary_dst_w = if (native) viewport.safe_width else screen_width;
@@ -411,7 +413,7 @@ pub fn buildDualScreenPlan(frame: *Frame, request: *const FrameRequest, dual: re
 }
 
 fn effectFormat(core: request_types.CoreFrame) request_types.PixelFormat {
-    return if (core.staging == .native) .xrgb8888 else core.source_format;
+    return if (core.staging == .device_scaled) .xrgb8888 else core.source_format;
 }
 
 /// Loads the effect mask a core frame needs and describes it, or returns null when unavailable.
@@ -449,7 +451,7 @@ pub fn prepareEffectSource(core: request_types.CoreFrame) ?mi_gfx.PlanSource {
             for (0..viewport.safe_width) |col| bounded_cols[col] = @min(lcd.source_columns[col], core.source_width - 1);
             for (0..viewport.safe_height) |row| bounded_rows[row] = @min(lcd.source_rows[row], core.source_height - 1);
             const destination = lcdMaskRect(viewport.x_offset, viewport.y_offset, viewport.safe_width, viewport.safe_height);
-            const upright = core.source_format == .rgb565 and core.staging == .composed;
+            const upright = core.source_format == .rgb565 and core.staging == .cpu_scaled;
             const rotation: mi_gfx_backend.Rotation = if (upright) .none else .rotate_180;
             if (!mi_gfx.prepareLcdMask(
                 destination.dst_x,
@@ -541,12 +543,14 @@ pub fn stageFullFrame(frame: *Frame, pixels: []const u8) bool {
     return mi_gfx.stageFullArgb8888Frame(pixels);
 }
 
-/// Wires a worker job to submit the frame asynchronously and release it on completion.
-pub fn attachToJob(job: *fb.BlitJob, frame: *Frame) void {
-    job.gfx_submit_plan = mi_gfx.submitFramePlan;
-    job.gfx_dst_padd = pageAddress(frame.page);
-    job.gfx_context = @ptrCast(frame);
-    job.gfx_on_complete_ctx = mi_gfx.releaseFrameLease;
+/// Describes how a worker presents the frame asynchronously and releases it on completion.
+pub fn submission(frame: *Frame) request_types.Submission {
+    return .{
+        .run = mi_gfx.submitFramePlan,
+        .token = pageAddress(frame.page),
+        .context = @ptrCast(frame),
+        .complete = mi_gfx.releaseFrameLease,
+    };
 }
 
 /// Presents the frame synchronously, releases it, and reports the outcome.

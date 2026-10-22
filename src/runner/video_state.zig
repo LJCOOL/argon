@@ -32,8 +32,6 @@ pub const FramebufferState = struct {
     db_var_info: fb_mod.FbVarScreenInfo = undefined,
     /// Stores framebuffer row stride in bytes.
     fb_line_length: u32 = 0,
-    /// Stores the physical framebuffer base address.
-    fb_phys_addr: u64 = 0,
     /// Reports whether page blitting is active.
     db_enabled: bool = false,
     /// Owns asynchronous page submission state.

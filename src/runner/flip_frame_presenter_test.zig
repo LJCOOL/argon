@@ -3,7 +3,6 @@
 const std = @import("std");
 const device = @import("device");
 const display_effect = @import("display_effect");
-const fb = @import("fb");
 const mi_gfx = @import("mi_gfx");
 
 const presenter = mi_gfx.frame_presenter;
@@ -46,7 +45,7 @@ fn coreFrame(source_width: u32, source_height: u32, format: types.PixelFormat) t
         .source_height = source_height,
         .source_format = format,
         .staged = .{ .width = screen_width, .height = screen_height, .stride_bytes = screen_width * 4 },
-        .staging = .composed,
+        .staging = .cpu_scaled,
         .viewport = viewport(12, 20, 640, 480),
         .effect = .none,
     };
@@ -215,7 +214,7 @@ test "plans reject an empty visible viewport" {
 test "native bilinear plans resize native pixels into the viewport" {
     var frame: presenter.Frame = .{};
     var core = coreFrame(320, 240, .xrgb8888);
-    core.staging = .native;
+    core.staging = .device_scaled;
     core.staged = .{ .width = 320, .height = 240, .stride_bytes = screen_width * 4 };
     const request = coreRequest(core);
     try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, sourcesFor(stagedSource(320, 240, screen_width * 4))));
@@ -233,7 +232,7 @@ test "native bilinear plans resize native pixels into the viewport" {
 test "native plans reject a clipped viewport" {
     var frame: presenter.Frame = .{};
     var core = coreFrame(320, 240, .xrgb8888);
-    core.staging = .native;
+    core.staging = .device_scaled;
     core.viewport.safe_width = 600;
     const request = coreRequest(core);
     try std.testing.expect(!presenter.buildCorePlan(&frame, &request, core, sourcesFor(stagedSource(320, 240, screen_width * 4))));
@@ -420,15 +419,15 @@ test "an unbound display is not ready" {
     try std.testing.expect(!presenter.displayReady());
 }
 
-test "attaching a frame wires submission, context, and release" {
+test "a submission carries the frame, its page token, and release" {
     var frame: presenter.Frame = .{ .page = 2 };
-    var job = fb.BlitJob{ .ptr = undefined, .len = 0 };
 
-    presenter.attachToJob(&job, &frame);
+    const submission = presenter.submission(&frame);
 
-    try std.testing.expect(job.gfx_submit_plan != null);
-    try std.testing.expect(job.gfx_on_complete_ctx != null);
-    try std.testing.expectEqual(@as(?*anyopaque, @ptrCast(&frame)), job.gfx_context);
+    try std.testing.expectEqual(@as(*anyopaque, @ptrCast(&frame)), submission.context);
+    try std.testing.expectEqual(mi_gfx.pagePhysicalAddress(0, 2, 0, 0), submission.token);
+    try std.testing.expect(submission.run == &mi_gfx.submitFramePlan);
+    try std.testing.expect(submission.complete == &mi_gfx.releaseFrameLease);
 }
 
 fn recoveryPage() ![]u8 {
@@ -466,7 +465,7 @@ test "native bilinear recovery rescales staged pixels into the page" {
     defer std.testing.allocator.free(page);
     const pixels = [_]u32{ 0xff000000, 0xffffffff, 0, 0 };
     var core = coreFrame(2, 1, .xrgb8888);
-    core.staging = .native;
+    core.staging = .device_scaled;
     core.viewport = viewport(0, 0, 3, 1);
     core.staged = .{ .width = 2, .height = 1, .stride_bytes = 16 };
     const request = coreRequest(core);
@@ -490,12 +489,12 @@ test "recovery retains captured CRT beam gaps" {
 
     var cache: display_effect.CrtBeamCache(screen_height) = .{};
     const beam = cache.prepare(1, 4, 4).?;
-    for ([_]types.Staging{ .composed, .native }) |staging| {
+    for ([_]types.Staging{ .cpu_scaled, .device_scaled }) |staging| {
         var core = coreFrame(1, 1, .xrgb8888);
         core.staging = staging;
         core.viewport = viewport(0, 0, 3, 4);
         core.effect = .{ .crt = .{ .beam_coverage = beam } };
-        const native = staging == .native;
+        const native = staging == .device_scaled;
         const source_width: u32 = if (native) 1 else screen_width;
         const source_height: u32 = if (native) 1 else screen_height;
         const stride: u32 = if (native) 16 else screen_width * 4;
