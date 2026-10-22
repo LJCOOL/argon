@@ -7,6 +7,8 @@ const RawSnapshotState = subject.RawSnapshotState;
 const display_effect = subject.TestAccess.display_effect;
 const resetState = subject.resetState;
 const std = @import("std");
+const device = @import("device");
+const scale = @import("scale.zig");
 
 test "framebuffer state stores accent beside background and foreground" {
     const state: FramebufferState = .{
@@ -61,4 +63,18 @@ test "reset clears a pending raw snapshot" {
     resetState();
 
     try std.testing.expectEqual(RawSnapshotState.empty, (&subject.osd_state).*.raw_snapshot_state);
+}
+
+test "physical column lookup follows each orientation" {
+    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
+        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+        const logical = [_]u32{ 10, 20, 30, 40 };
+        var physical: [4]u32 = undefined;
+        scale.fillPhysicalColumnLut(orientation, &physical, &logical, 4);
+        const expected = switch (orientation) {
+            .rotated_180 => [_]u32{ 40, 30, 20, 10 },
+            .upright => [_]u32{ 10, 20, 30, 40 },
+        };
+        try std.testing.expectEqualSlices(u32, &expected, &physical);
+    }
 }

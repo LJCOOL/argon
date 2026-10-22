@@ -70,6 +70,25 @@ void scale_neon_xrgb8888_beam_to_bgra32(
     const uint32_t *col_lut_rev, const uint32_t *row_lut,
     uint32_t dst_col0, uint32_t y_off, const uint8_t *beam_rows);
 
+/* Upright-panel variants of the scalers above: identical except destination rows run top to bottom. */
+void scale_neon_rgb565_to_bgra32_upright(
+    const uint16_t *src, uint32_t src_stride_u16, uint32_t *dst,
+    uint32_t fb_w, uint32_t fb_h, uint32_t draw_w, uint32_t draw_h,
+    const uint32_t *col_lut_rev, const uint32_t *row_lut,
+    uint32_t dst_col0, uint32_t y_off, uint32_t effect_mode);
+
+void scale_neon_xrgb8888_to_bgra32_upright(
+    const uint32_t *src, uint32_t src_stride_u32, uint32_t *dst,
+    uint32_t fb_w, uint32_t fb_h, uint32_t draw_w, uint32_t draw_h,
+    const uint32_t *col_lut_rev, const uint32_t *row_lut,
+    uint32_t dst_col0, uint32_t y_off);
+
+void scale_neon_xrgb8888_beam_to_bgra32_upright(
+    const uint32_t *src, uint32_t src_stride_u32, uint32_t *dst,
+    uint32_t fb_w, uint32_t fb_h, uint32_t draw_w, uint32_t draw_h,
+    const uint32_t *col_lut_rev, const uint32_t *row_lut,
+    uint32_t dst_col0, uint32_t y_off, const uint8_t *beam_rows);
+
 /* Convert RGB565 or XRGB8888 into opaque ARGB with exact integer replication; callers validate storage and alignment. */
 void prescale_neon_to_bgra32(
     const void *source, uint32_t source_stride_bytes,

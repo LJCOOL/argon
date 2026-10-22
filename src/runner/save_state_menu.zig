@@ -684,9 +684,12 @@ fn savedStateFileRemains(path: [:0]const u8) bool {
 }
 
 fn physicalIndex(width: u32, height: u32, logical_x: u32, logical_y: u32) usize {
-    const physical_x = width - 1 - logical_x;
-    const physical_y = height - 1 - logical_y;
-    return @as(usize, physical_y) * width + physical_x;
+    return physicalIndexFor(device.config.panel_orientation, width, height, logical_x, logical_y);
+}
+
+fn physicalIndexFor(comptime orientation: device.PanelOrientation, width: u32, height: u32, logical_x: u32, logical_y: u32) usize {
+    const physical = device.panel_order.point(orientation, logical_x, logical_y, width, height);
+    return @as(usize, physical.y) * width + physical.x;
 }
 
 fn blitScaled(destination: []u32, width: u32, height: u32, source: []const u32, source_width: u32, source_height: u32, x: i32, y: i32, draw_width: u32, draw_height: u32) void {
@@ -762,6 +765,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const monotonicNs = ModuleTestOwner.monotonicNs;
     /// Provides the original declaration for regression tests.
     pub const physicalIndex = ModuleTestOwner.physicalIndex;
+    /// Provides the original declaration for regression tests.
+    pub const physicalIndexFor = ModuleTestOwner.physicalIndexFor;
     /// Provides the original declaration for regression tests.
     pub const preview_height = ModuleTestOwner.preview_height;
     /// Provides the original declaration for regression tests.

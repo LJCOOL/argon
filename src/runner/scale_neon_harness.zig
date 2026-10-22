@@ -26,6 +26,10 @@ const effect_scanlines: u32 = @intCast(c_neon.SCALE_EFFECT_SCANLINES);
 /// Compares every supported effect mode against the scalar reference.
 pub fn main() !void {
     if (effect_off != 0 or effect_scanlines != 1) return error.InvalidEffectAbi;
+    inline for (.{ true, false }) |rows_reversed| try compareKernels(rows_reversed);
+}
+
+fn compareKernels(comptime rows_reversed: bool) !void {
     const modes = [_]u32{ effect_off, effect_scanlines };
     var expected = [_]u32{0} ** (frame_width * frame_height);
     var actual = [_]u32{0} ** (frame_width * frame_height);
@@ -33,8 +37,8 @@ pub fn main() !void {
     for (modes) |mode| {
         @memset(expected[0..], 0xA5A5A5A5);
         @memset(actual[0..], 0xA5A5A5A5);
-        referenceScale(source[0..], expected[0..], mode);
-        c_neon.scale_neon_rgb565_to_bgra32(
+        referenceScale(rows_reversed, source[0..], expected[0..], mode);
+        (if (rows_reversed) &c_neon.scale_neon_rgb565_to_bgra32 else &c_neon.scale_neon_rgb565_to_bgra32_upright)(
             source[0..].ptr,
             source_stride,
             actual[0..].ptr,
@@ -51,7 +55,7 @@ pub fn main() !void {
 
         for (actual, expected, 0..) |got, want, index| {
             if (got != want) {
-                std.debug.print("NEON mismatch mode={d} pixel={d} got=0x{x} want=0x{x}\n", .{ mode, index, got, want });
+                std.debug.print("NEON mismatch reversed={} mode={d} pixel={d} got=0x{x} want=0x{x}\n", .{ rows_reversed, mode, index, got, want });
                 return error.NEONMismatch;
             }
         }
@@ -74,6 +78,7 @@ pub fn main() !void {
     var xrgb_expected = [_]u32{0} ** (xrgb_frame_width * xrgb_frame_height);
     var xrgb_actual = [_]u32{0} ** (xrgb_frame_width * xrgb_frame_height);
     referenceXrgbScale(
+        rows_reversed,
         xrgb_source[0..],
         xrgb_expected[0..],
         xrgb_frame_width,
@@ -86,7 +91,7 @@ pub fn main() !void {
         xrgb_destination_column,
         xrgb_y_offset,
     );
-    c_neon.scale_neon_xrgb8888_to_bgra32(
+    (if (rows_reversed) &c_neon.scale_neon_xrgb8888_to_bgra32 else &c_neon.scale_neon_xrgb8888_to_bgra32_upright)(
         xrgb_source[0..].ptr,
         xrgb_source_stride,
         xrgb_actual[0..].ptr,
@@ -108,11 +113,11 @@ pub fn main() !void {
     }
 }
 
-fn referenceScale(source_pixels: []const u16, destination: []u32, effect_mode: u32) void {
+fn referenceScale(comptime rows_reversed: bool, source_pixels: []const u16, destination: []u32, effect_mode: u32) void {
     var dst_row: u32 = 0;
     while (dst_row < draw_height) : (dst_row += 1) {
         const source_row = row_lut[dst_row];
-        const physical_y = frame_height - 1 - (y_offset + dst_row);
+        const physical_y = if (rows_reversed) frame_height - 1 - (y_offset + dst_row) else y_offset + dst_row;
         var dst_col: u32 = 0;
         while (dst_col < draw_width) : (dst_col += 1) {
             const source_col = column_lut_rev[dst_col];
@@ -145,6 +150,7 @@ fn attenuateRgb(pixel: u32, numerator: u32, denominator: u32) u32 {
 }
 
 fn referenceXrgbScale(
+    comptime rows_reversed: bool,
     source_pixels: []const u32,
     destination: []u32,
     target_width: u32,
@@ -161,7 +167,7 @@ fn referenceXrgbScale(
     var dst_row: u32 = 0;
     while (dst_row < target_draw_height) : (dst_row += 1) {
         const source_row = target_row_lut[dst_row];
-        const physical_y = target_height - 1 - (target_y_offset + dst_row);
+        const physical_y = if (rows_reversed) target_height - 1 - (target_y_offset + dst_row) else target_y_offset + dst_row;
         var dst_col: u32 = 0;
         while (dst_col < target_draw_width) : (dst_col += 1) {
             const source_col = target_col_lut_rev[dst_col];

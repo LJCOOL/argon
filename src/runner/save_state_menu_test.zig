@@ -422,3 +422,15 @@ test "Save States Off snaps selection and completes close without delay" {
     menu.transition = .none;
     try std.testing.expect(!menu.transitionComplete(1_000));
 }
+
+test "physicalIndexFor maps logical pixels per orientation" {
+    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
+        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+        const mapped = subject.TestAccess.physicalIndexFor(orientation, 10, 6, 2, 1);
+        const expected: usize = switch (orientation) {
+            .rotated_180 => 4 * 10 + 7,
+            .upright => 1 * 10 + 2,
+        };
+        try std.testing.expectEqual(expected, mapped);
+    }
+}

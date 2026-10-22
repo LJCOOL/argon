@@ -16,6 +16,14 @@ pub const CaptureOrientation = enum {
     logical,
     /// Indicates that pixels use the framebuffer's 180-degree physical layout.
     framebuffer_rotated_180,
+
+    /// Selects the capture orientation for pixels stored in the given panel orientation.
+    pub fn forPanel(comptime panel: device.PanelOrientation) CaptureOrientation {
+        return switch (panel) {
+            .upright => .logical,
+            .rotated_180 => .framebuffer_rotated_180,
+        };
+    }
 };
 
 /// Returns whether the supplied environment value enables development screenshots.

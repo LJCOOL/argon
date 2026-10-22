@@ -254,6 +254,22 @@ test "scanline rows follow reversed RGB565 staging" {
     try std.testing.expectEqualSlices(u32, &[_]u32{ 3, 2, 1, 0 }, &rows);
 }
 
+test "scanline rows follow panel orientation with an offset" {
+    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
+        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+        var rows = [_]u32{9} ** 6;
+        const row_lut = [_]u32{ 10, 11, 12, 13 };
+
+        subject.TestAccess.fillScanlineRowsFor(orientation, rows[0..], 6, 1, 4, &row_lut);
+
+        const expected = switch (orientation) {
+            .rotated_180 => [_]u32{ 0, 13, 12, 11, 10, 0 },
+            .upright => [_]u32{ 0, 10, 11, 12, 13, 0 },
+        };
+        try std.testing.expectEqualSlices(u32, &expected, &rows);
+    }
+}
+
 test "normal fallback renders CRT core pixels without UI layers" {
     const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
     const old_overlay_spans = framebuffer.overlay_spans;

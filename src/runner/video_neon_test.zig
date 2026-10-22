@@ -414,3 +414,43 @@ test "CRT integer staging preserves exact replication and destination padding ac
         };
     }
 }
+
+test "NEON fallback lookups and staging follow each orientation" {
+    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
+        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+        var cols: [4]u32 = undefined;
+        var rows: [1]u32 = undefined;
+        try std.testing.expect(subject.fillNeonFallbackLutsFor(orientation, &cols, &rows, 4, 1, 4, 1));
+        const expected_cols = switch (orientation) {
+            .rotated_180 => [_]u32{ 3, 2, 1, 0 },
+            .upright => [_]u32{ 0, 1, 2, 3 },
+        };
+        try std.testing.expectEqualSlices(u32, &expected_cols, &cols);
+
+        var source: [8]u8 align(@alignOf(u16)) = .{
+            0x00, 0xf8, 0xe0, 0x07,
+            0x1f, 0x00, 0xff, 0xff,
+        };
+        const frame = SoftwareFrame{ .bytes = &source, .width = 2, .height = 2, .pitch = 4, .bytes_per_pixel = 2, .format = .rgb565 };
+        const col_lut = [_]u32{ 0, 1 };
+        const row_lut = [_]u32{ 0, 1 };
+        const stride = device.config.screen_width;
+        var destination = [_]u32{0xff000000} ** (stride * device.config.screen_height);
+        try std.testing.expect(subject.stageNeonCoreFrameFor(orientation, destination[0..], .{
+            .frame = frame,
+            .format = libretro.RETRO_PIXEL_FORMAT_RGB565,
+            .destination_stride = stride,
+            .draw_w = 2,
+            .draw_h = 2,
+            .x_offset = 0,
+            .y_offset = 0,
+            .col_lut_rev = &col_lut,
+            .row_lut = &row_lut,
+        }));
+        const top_left = switch (orientation) {
+            .rotated_180 => destination[(device.config.screen_height - 1) * stride + stride - 2],
+            .upright => destination[0],
+        };
+        try std.testing.expectEqual(@as(u32, 0xffff0000), top_left);
+    }
+}

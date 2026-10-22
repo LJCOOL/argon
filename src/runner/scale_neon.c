@@ -80,7 +80,7 @@ static inline uint32x4_t rgb565x4_to_bgra(uint16x4_t px) {
             vorrq_u32(vshlq_n_u32(r, 16), vdupq_n_u32(0xFF000000u))));
 }
 
-void scale_neon_rgb565_to_bgra32(
+static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
     const uint16_t *src,
     uint32_t        src_stride_u16,
     uint32_t       *dst,
@@ -92,13 +92,14 @@ void scale_neon_rgb565_to_bgra32(
     const uint32_t *row_lut,
     uint32_t        dst_col0,
     uint32_t        y_off,
-    uint32_t        effect_mode)
+    uint32_t        effect_mode,
+    bool            rows_reversed)
 {
     const bool effect_active = effect_mode == SCALE_EFFECT_SCANLINES;
     if (!effect_active) {
     for (uint32_t dr = 0; dr < draw_h; dr++) {
 
-        uint32_t py = (fb_h - 1) - (y_off + dr);
+        uint32_t py = rows_reversed ? (fb_h - 1) - (y_off + dr) : (y_off + dr);
 
 
         uint32_t sr = row_lut[dr];
@@ -158,7 +159,7 @@ void scale_neon_rgb565_to_bgra32(
     }
 
     for (uint32_t dr = 0; dr < draw_h; dr++) {
-        uint32_t py = (fb_h - 1) - (y_off + dr);
+        uint32_t py = rows_reversed ? (fb_h - 1) - (y_off + dr) : (y_off + dr);
         const uint32_t source_row = row_lut[dr];
         const bool dim_scanline = (source_row & 1u) != 0;
         const uint16_t *src_row = src + (uintptr_t)source_row * src_stride_u16;
@@ -208,6 +209,26 @@ void scale_neon_rgb565_to_bgra32(
     }
 }
 
+void scale_neon_rgb565_to_bgra32(
+    const uint16_t *src, uint32_t src_stride_u16, uint32_t *dst,
+    uint32_t fb_w, uint32_t fb_h, uint32_t draw_w, uint32_t draw_h,
+    const uint32_t *col_lut_rev, const uint32_t *row_lut,
+    uint32_t dst_col0, uint32_t y_off, uint32_t effect_mode)
+{
+    scale_neon_rgb565_impl(src, src_stride_u16, dst, fb_w, fb_h, draw_w, draw_h,
+        col_lut_rev, row_lut, dst_col0, y_off, effect_mode, true);
+}
+
+void scale_neon_rgb565_to_bgra32_upright(
+    const uint16_t *src, uint32_t src_stride_u16, uint32_t *dst,
+    uint32_t fb_w, uint32_t fb_h, uint32_t draw_w, uint32_t draw_h,
+    const uint32_t *col_lut_rev, const uint32_t *row_lut,
+    uint32_t dst_col0, uint32_t y_off, uint32_t effect_mode)
+{
+    scale_neon_rgb565_impl(src, src_stride_u16, dst, fb_w, fb_h, draw_w, draw_h,
+        col_lut_rev, row_lut, dst_col0, y_off, effect_mode, false);
+}
+
 static inline uint32x4_t xrgb8888_to_bgra32(uint32x4_t xrgb) {
     return vorrq_u32(xrgb, vdupq_n_u32(0xFF000000u));
 }
@@ -226,7 +247,7 @@ static inline uint32x4_t attenuate_channels(uint32x4_t colors, uint32_t gain) {
     return vorrq_u32(vdupq_n_u32(0xff000000u), vorrq_u32(blue, vorrq_u32(vshlq_n_u32(green, 8), vshlq_n_u32(red, 16))));
 }
 
-void scale_neon_xrgb8888_beam_to_bgra32(
+static inline __attribute__((always_inline)) void scale_neon_xrgb8888_beam_impl(
     const uint32_t *src,
     uint32_t        src_stride_u32,
     uint32_t       *dst,
@@ -238,7 +259,8 @@ void scale_neon_xrgb8888_beam_to_bgra32(
     const uint32_t *row_lut,
     uint32_t        dst_col0,
     uint32_t        y_off,
-    const uint8_t  *beam_rows)
+    const uint8_t  *beam_rows,
+    bool            rows_reversed)
 {
     if (src == 0 || dst == 0 || col_lut_rev == 0 || row_lut == 0 ||
         src_stride_u32 == 0 || fb_w == 0 || fb_h == 0 || draw_w == 0 || draw_h == 0 ||
@@ -258,7 +280,7 @@ void scale_neon_xrgb8888_beam_to_bgra32(
     }
 
     for (uint32_t dr = 0; dr < draw_h; dr++) {
-        const uint32_t py = (fb_h - 1u) - (y_off + dr);
+        const uint32_t py = rows_reversed ? (fb_h - 1u) - (y_off + dr) : (y_off + dr);
         const uint32_t source_row = row_lut[dr];
         const uint32_t *src_row = src + (uintptr_t)source_row * src_stride_u32;
         uint32_t *dst_row = dst + (uintptr_t)py * fb_w;
@@ -292,14 +314,44 @@ void scale_neon_xrgb8888_beam_to_bgra32(
     }
 }
 
+void scale_neon_xrgb8888_beam_to_bgra32(
+    const uint32_t *src, uint32_t src_stride_u32, uint32_t *dst,
+    uint32_t fb_w, uint32_t fb_h, uint32_t draw_w, uint32_t draw_h,
+    const uint32_t *col_lut_rev, const uint32_t *row_lut,
+    uint32_t dst_col0, uint32_t y_off, const uint8_t *beam_rows)
+{
+    scale_neon_xrgb8888_beam_impl(src, src_stride_u32, dst, fb_w, fb_h, draw_w, draw_h,
+        col_lut_rev, row_lut, dst_col0, y_off, beam_rows, true);
+}
+
+void scale_neon_xrgb8888_beam_to_bgra32_upright(
+    const uint32_t *src, uint32_t src_stride_u32, uint32_t *dst,
+    uint32_t fb_w, uint32_t fb_h, uint32_t draw_w, uint32_t draw_h,
+    const uint32_t *col_lut_rev, const uint32_t *row_lut,
+    uint32_t dst_col0, uint32_t y_off, const uint8_t *beam_rows)
+{
+    scale_neon_xrgb8888_beam_impl(src, src_stride_u32, dst, fb_w, fb_h, draw_w, draw_h,
+        col_lut_rev, row_lut, dst_col0, y_off, beam_rows, false);
+}
+
 void scale_neon_xrgb8888_to_bgra32(
     const uint32_t *src, uint32_t src_stride_u32, uint32_t *dst,
     uint32_t fb_w, uint32_t fb_h, uint32_t draw_w, uint32_t draw_h,
     const uint32_t *col_lut_rev, const uint32_t *row_lut,
     uint32_t dst_col0, uint32_t y_off)
 {
-    scale_neon_xrgb8888_beam_to_bgra32(src, src_stride_u32, dst, fb_w, fb_h,
-        draw_w, draw_h, col_lut_rev, row_lut, dst_col0, y_off, 0);
+    scale_neon_xrgb8888_beam_impl(src, src_stride_u32, dst, fb_w, fb_h,
+        draw_w, draw_h, col_lut_rev, row_lut, dst_col0, y_off, 0, true);
+}
+
+void scale_neon_xrgb8888_to_bgra32_upright(
+    const uint32_t *src, uint32_t src_stride_u32, uint32_t *dst,
+    uint32_t fb_w, uint32_t fb_h, uint32_t draw_w, uint32_t draw_h,
+    const uint32_t *col_lut_rev, const uint32_t *row_lut,
+    uint32_t dst_col0, uint32_t y_off)
+{
+    scale_neon_xrgb8888_beam_impl(src, src_stride_u32, dst, fb_w, fb_h,
+        draw_w, draw_h, col_lut_rev, row_lut, dst_col0, y_off, 0, false);
 }
 
 static inline void repeat_pixel(uint32_t *destination, uint32_t pixel, uint32_t count) {

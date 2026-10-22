@@ -21,8 +21,13 @@ fn computeNearestLuts(src_w: u32, src_h: u32, draw_w: u32, draw_h: u32) void {
     while (dc < draw_w) : (dc += 1) state.col_lut[dc] = @intCast((@as(u64, dc) * src_w) / draw_w);
     var dr: u32 = 0;
     while (dr < draw_h) : (dr += 1) state.row_lut[dr] = @intCast((@as(u64, dr) * src_h) / draw_h);
-    var reverse: u32 = 0;
-    while (reverse < draw_w) : (reverse += 1) state.col_lut_rev[reverse] = state.col_lut[draw_w - 1 - reverse];
+    fillPhysicalColumnLut(device.config.panel_orientation, &state.col_lut_rev, &state.col_lut, draw_w);
+}
+
+/// Fills a physical-order column lookup from the logical-order lookup for `draw_w` columns.
+pub fn fillPhysicalColumnLut(comptime orientation: device.PanelOrientation, physical: []u32, logical: []const u32, draw_w: u32) void {
+    var column: u32 = 0;
+    while (column < draw_w) : (column += 1) physical[column] = logical[device.panel_order.index(orientation, column, draw_w)];
 }
 
 /// Refreshes lookup tables when dimensions change.
@@ -34,10 +39,7 @@ pub fn refreshLutsForSourceDimensions(src_w: u32, src_h: u32) bool {
     while (dc < state.scale_draw_w) : (dc += 1) {
         state.col_lut[dc] = @intCast((@as(u64, dc) * src_w) / state.scale_draw_w);
     }
-    var reverse: u32 = 0;
-    while (reverse < state.scale_draw_w) : (reverse += 1) {
-        state.col_lut_rev[reverse] = state.col_lut[state.scale_draw_w - 1 - reverse];
-    }
+    fillPhysicalColumnLut(device.config.panel_orientation, &state.col_lut_rev, &state.col_lut, state.scale_draw_w);
     var dr: u32 = 0;
     while (dr < state.scale_draw_h) : (dr += 1) {
         state.row_lut[dr] = @intCast((@as(u64, dr) * src_h) / state.scale_draw_h);

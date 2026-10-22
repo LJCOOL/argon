@@ -14,7 +14,7 @@ const SoftwareFrame = frame_ops.SoftwareFrame;
 const validateSoftwareFrameSpan = frame_ops.validateSoftwareFrameSpan;
 const c_neon = @cImport(@cInclude("scale_neon.h"));
 
-/// Describes borrowed core pixels, destination layout, and reversed sampling lookups.
+/// Describes borrowed core pixels, destination layout, and panel-order sampling lookups.
 pub const NeonCoreInput = struct {
     frame: SoftwareFrame,
     format: u32,
@@ -45,8 +45,13 @@ pub const NeonViewportGeometry = struct {
     crt: bool = false,
 };
 
-/// Converts validated core pixels into reversed ARGB staging; rejects incompatible formats, alignment, storage, or geometry.
+/// Converts validated core pixels into panel-order ARGB staging; rejects incompatible formats, alignment, storage, or geometry.
 pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
+    return stageNeonCoreFrameFor(device.config.panel_orientation, destination, input);
+}
+
+/// Stages core pixels in the given orientation's panel order; the column lookup must already be in that order.
+pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, destination: []u32, input: NeonCoreInput) bool {
     const bytes_per_pixel: usize = switch (input.format) {
         libretro.RETRO_PIXEL_FORMAT_RGB565 => 2,
         libretro.RETRO_PIXEL_FORMAT_XRGB8888 => 4,
@@ -80,6 +85,12 @@ pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
         bounded_row_lut[row] = @min(input.row_lut[row], input.frame.height - 1);
     }
 
+    const physical = device.panel_order.rect(
+        orientation,
+        .{ .x = input.x_offset, .y = input.y_offset, .width = input.draw_w, .height = input.draw_h },
+        input.destination_stride,
+        device.config.screen_height,
+    );
     var source_frame = input.frame;
     var source_format = input.format;
     var direct_crt = input.crt;
@@ -110,9 +121,9 @@ pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
         if (!filter_plan.prepare(input.frame.width, input.frame.height, input.draw_w, input.draw_h, input.filter)) return false;
         for (0..input.draw_h) |y| {
             const coverage = if (beam_rows) |rows| rows[y] else 0;
-            const physical_y = device.config.screen_height - 1 - input.y_offset - y;
+            const physical_y = physical.y + device.panel_order.index(orientation, y, input.draw_h);
             for (0..input.draw_w) |x| {
-                const physical_x = input.destination_stride - 1 - input.x_offset - x;
+                const physical_x = physical.x + device.panel_order.index(orientation, x, input.draw_w);
                 destination[physical_y * input.destination_stride + physical_x] = display_effect.attenuatePixelCoverage(filter_plan.sample(source_frame, @intCast(x), @intCast(y)), coverage);
             }
         }
@@ -121,7 +132,7 @@ pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
 
     if (source_format == libretro.RETRO_PIXEL_FORMAT_RGB565) @memset(destination[0..destination_pixels], 0xff000000);
     switch (source_format) {
-        libretro.RETRO_PIXEL_FORMAT_RGB565 => c_neon.scale_neon_rgb565_to_bgra32(
+        libretro.RETRO_PIXEL_FORMAT_RGB565 => (if (device.panel_order.reversesRows(orientation)) &c_neon.scale_neon_rgb565_to_bgra32 else &c_neon.scale_neon_rgb565_to_bgra32_upright)(
             @ptrCast(@alignCast(source_frame.bytes)),
             @intCast(source_frame.pitch / @sizeOf(u16)),
             destination.ptr,
@@ -131,11 +142,11 @@ pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
             input.draw_h,
             &bounded_col_lut_rev,
             &bounded_row_lut,
-            input.destination_stride - input.x_offset - input.draw_w,
+            physical.x,
             input.y_offset,
             @intFromEnum(display_effect.DisplayEffect.off),
         ),
-        libretro.RETRO_PIXEL_FORMAT_XRGB8888 => c_neon.scale_neon_xrgb8888_beam_to_bgra32(
+        libretro.RETRO_PIXEL_FORMAT_XRGB8888 => (if (device.panel_order.reversesRows(orientation)) &c_neon.scale_neon_xrgb8888_beam_to_bgra32 else &c_neon.scale_neon_xrgb8888_beam_to_bgra32_upright)(
             @ptrCast(@alignCast(source_frame.bytes)),
             @intCast(source_frame.pitch / @sizeOf(u32)),
             destination.ptr,
@@ -145,7 +156,7 @@ pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
             input.draw_h,
             &bounded_col_lut_rev,
             &bounded_row_lut,
-            input.destination_stride - input.x_offset - input.draw_w,
+            physical.x,
             input.y_offset,
             if (beam_rows) |rows| rows.ptr else null,
         ),
@@ -155,8 +166,8 @@ pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
         if (beam_rows) |rows| {
             for (rows, 0..) |coverage, y| {
                 if (coverage == 0) continue;
-                const physical_y = device.config.screen_height - 1 - input.y_offset - y;
-                const first = physical_y * input.destination_stride + input.destination_stride - input.x_offset - input.draw_w;
+                const physical_y = physical.y + device.panel_order.index(orientation, y, input.draw_h);
+                const first = physical_y * input.destination_stride + physical.x;
                 for (destination[first..][0..input.draw_w]) |*color| {
                     color.* = display_effect.attenuatePixelCoverage(color.*, coverage);
                 }
@@ -200,8 +211,21 @@ pub fn stageIntegerCrtFrame(destination: []u32, frame: SoftwareFrame, stride: u3
     return true;
 }
 
-/// Fills reversed-column and forward-row nearest-neighbour lookups; rejects invalid dimensions or insufficient storage.
+/// Fills panel-order column and forward-row nearest-neighbour lookups; rejects invalid dimensions or insufficient storage.
 pub fn fillNeonFallbackLuts(
+    col_lut_rev: []u32,
+    row_lut: []u32,
+    source_width: u32,
+    source_height: u32,
+    draw_w: u32,
+    draw_h: u32,
+) bool {
+    return fillNeonFallbackLutsFor(device.config.panel_orientation, col_lut_rev, row_lut, source_width, source_height, draw_w, draw_h);
+}
+
+/// Fills nearest-neighbour lookups with columns in the given orientation's panel order; rejects invalid input.
+pub fn fillNeonFallbackLutsFor(
+    comptime orientation: device.PanelOrientation,
     col_lut_rev: []u32,
     row_lut: []u32,
     source_width: u32,
@@ -215,7 +239,7 @@ pub fn fillNeonFallbackLuts(
 
     var col: u32 = 0;
     while (col < draw_w) : (col += 1) {
-        const source_col = (@as(u64, draw_w - 1 - col) * source_width) / draw_w;
+        const source_col = (@as(u64, device.panel_order.index(orientation, col, draw_w)) * source_width) / draw_w;
         col_lut_rev[col] = @intCast(@min(source_col, @as(u64, source_width - 1)));
     }
     var row: u32 = 0;
@@ -228,6 +252,11 @@ pub fn fillNeonFallbackLuts(
 
 /// Renders a core image into supplied destination storage using bounded viewport lookups; rejects invalid frame or geometry.
 pub fn renderNeonBaseFrame(destination: []u32, frame: SoftwareFrame, geometry: NeonViewportGeometry) bool {
+    return renderNeonBaseFrameFor(device.config.panel_orientation, destination, frame, geometry);
+}
+
+/// Renders a core image in the given orientation's panel order; rejects invalid frame or geometry.
+pub fn renderNeonBaseFrameFor(comptime orientation: device.PanelOrientation, destination: []u32, frame: SoftwareFrame, geometry: NeonViewportGeometry) bool {
     if (frame.width == 0 or frame.height == 0 or geometry.draw_w == 0 or geometry.draw_h == 0 or
         geometry.draw_w > device.config.screen_width or geometry.draw_h > device.config.screen_height or
         geometry.x_offset > device.config.screen_width or geometry.draw_w > device.config.screen_width - geometry.x_offset or
@@ -250,7 +279,7 @@ pub fn renderNeonBaseFrame(destination: []u32, frame: SoftwareFrame, geometry: N
         .rgb565 => libretro.RETRO_PIXEL_FORMAT_RGB565,
         .xrgb8888 => libretro.RETRO_PIXEL_FORMAT_XRGB8888,
     };
-    return stageNeonCoreFrame(destination, .{
+    return stageNeonCoreFrameFor(orientation, destination, .{
         .frame = frame,
         .format = format,
         .destination_stride = device.config.screen_width,

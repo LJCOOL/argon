@@ -399,6 +399,17 @@ fn fillScanlineRows(
     safe_h: u32,
     row_lut: []const u32,
 ) void {
+    fillScanlineRowsFor(device.config.panel_orientation, destination, frame_height, y_offset, safe_h, row_lut);
+}
+
+fn fillScanlineRowsFor(
+    comptime orientation: device.PanelOrientation,
+    destination: []u32,
+    frame_height: u32,
+    y_offset: u32,
+    safe_h: u32,
+    row_lut: []const u32,
+) void {
     if (frame_height == 0 or destination.len < frame_height or safe_h == 0 or
         @as(usize, @intCast(safe_h)) > row_lut.len or y_offset > frame_height or
         safe_h > frame_height - y_offset)
@@ -407,10 +418,10 @@ fn fillScanlineRows(
     }
 
     @memset(destination[0..frame_height], 0);
-    const dst_y = frame_height - y_offset - safe_h;
+    const dst_y = device.panel_order.rect(orientation, .{ .x = 0, .y = y_offset, .width = 1, .height = safe_h }, 1, frame_height).y;
     var destination_row: u32 = 0;
     while (destination_row < safe_h) : (destination_row += 1) {
-        const source_row = row_lut[safe_h - 1 - destination_row];
+        const source_row = row_lut[device.panel_order.index(orientation, destination_row, safe_h)];
         destination[dst_y + destination_row] = source_row;
     }
 }
@@ -727,7 +738,7 @@ fn softwareCaptureSurface(back: u32) z2d.Surface {
 
 fn capturePendingSoftwareFrame(back: u32) void {
     if (!dev_screenshot.claim()) return;
-    dev_screenshot.capture(framebuffer.g_io, softwareCaptureSurface(back), .framebuffer_rotated_180) catch {
+    dev_screenshot.capture(framebuffer.g_io, softwareCaptureSurface(back), dev_screenshot.CaptureOrientation.forPanel(device.config.panel_orientation)) catch {
         argonrun_log.err("video: development screenshot capture failed");
         dev_screenshot.restoreClaim();
         return;
@@ -783,7 +794,7 @@ fn capturePendingHardwareFrame(context: *anyopaque) callconv(.c) void {
     const page = job.gfx_callback_page;
 
     if (hardwareCaptureSurface(page)) |surface| {
-        dev_screenshot.capture(framebuffer.g_io, surface, .framebuffer_rotated_180) catch {
+        dev_screenshot.capture(framebuffer.g_io, surface, dev_screenshot.CaptureOrientation.forPanel(device.config.panel_orientation)) catch {
             argonrun_log.err("video: development screenshot capture failed");
             restoreScreenshotClaim(job);
             return;
@@ -1781,6 +1792,12 @@ pub fn renderDiscOsdIfActive() void {
 var settings_background: [device.config.screen_width * device.config.screen_height]u32 align(64) = undefined;
 var settings_background_ready = false;
 
+fn toPanelOrder(comptime orientation: device.PanelOrientation, pixels: []u32) void {
+    if (comptime device.panel_order.reversesRows(orientation) and device.panel_order.reversesColumns(orientation)) {
+        std.mem.reverse(u32, pixels);
+    }
+}
+
 fn prepareSettingsBackground() bool {
     if (osd_state.raw_snapshot_state != .ready) return false;
     const width = osd_state.raw_core_w;
@@ -1798,7 +1815,7 @@ fn prepareSettingsBackground() bool {
         .width = device.config.screen_width,
         .height = device.config.screen_height,
     }, .{ .width = width, .height = height, .format = format, .pixels = osd_state.raw_core_buf[0..size] })) return false;
-    std.mem.reverse(u32, &settings_background);
+    toPanelOrder(device.config.panel_orientation, &settings_background);
     settings_background_ready = true;
     return true;
 }
@@ -1811,7 +1828,8 @@ fn blendSettingsCard(back: u32) void {
             const logical_x = tile.logical_x + x;
             const logical_y = tile.logical_y + y;
             if (logical_x >= device.config.screen_width or logical_y >= device.config.screen_height) continue;
-            const index = (device.config.screen_height - 1 - logical_y) * device.config.screen_width + device.config.screen_width - 1 - logical_x;
+            const physical = device.panel_order.point(device.config.panel_orientation, @intCast(logical_x), @intCast(logical_y), device.config.screen_width, device.config.screen_height);
+            const index = @as(usize, physical.y) * device.config.screen_width + physical.x;
             const source: u32 = @bitCast(tile.pixels[y * tile.width + x]);
             const alpha = source >> 24;
             const inverse = 255 - alpha;
@@ -2051,6 +2069,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const ff = ModuleTestOwner.ff;
     /// Provides the original declaration for regression tests.
     pub const fillScanlineRows = ModuleTestOwner.fillScanlineRows;
+    /// Provides the original declaration for regression tests.
+    pub const fillScanlineRowsFor = ModuleTestOwner.fillScanlineRowsFor;
     /// Provides the original declaration for regression tests.
     pub const framebuffer = ModuleTestOwner.framebuffer;
     /// Provides the original declaration for regression tests.

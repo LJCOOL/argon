@@ -180,3 +180,8 @@ test "rotated captures encode logical PNG scanline order" {
     }, &scanlines);
     try std.testing.expectEqualDeep(original, pixels);
 }
+
+test "capture orientation follows panel orientation" {
+    try std.testing.expectEqual(subject.CaptureOrientation.logical, subject.CaptureOrientation.forPanel(.upright));
+    try std.testing.expectEqual(subject.CaptureOrientation.framebuffer_rotated_180, subject.CaptureOrientation.forPanel(.rotated_180));
+}

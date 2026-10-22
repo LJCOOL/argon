@@ -4,6 +4,11 @@ const Config = @import("config.zig");
 /// Resolves files in the selected versioned release.
 pub const release_paths = @import("release_paths");
 
+/// Re-exports the panel orientation enumeration.
+pub const PanelOrientation = Config.PanelOrientation;
+/// Maps logical pixels to physical panel order for a build-time orientation.
+pub const panel_order = @import("panel_order.zig");
+
 /// Describes frames in device-neutral terms for the frame presenter.
 pub const frame_request = @import("frame_request.zig");
 
