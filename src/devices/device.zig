@@ -39,7 +39,8 @@ pub const AudioSink = _outputs.AudioSink;
 /// Selects the display-memory allocator for artwork.
 pub const DisplayMemory = _outputs.DisplayMemory;
 
-const output_contract = @import("output_contract.zig");
+/// Names the output members a device must provide; `requireAll` checks them in full.
+pub const output_contract = @import("output_contract.zig");
 comptime {
     output_contract.require("FramePresenter", FramePresenter, &output_contract.frame_presenter);
     output_contract.require("AudioSink", AudioSink, &output_contract.audio_sink);

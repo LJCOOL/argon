@@ -3,6 +3,19 @@
 const std = @import("std");
 const linux = std.os.linux;
 const device = @import("device");
+
+comptime {
+    device.output_contract.requireAll(
+        device.Presenter,
+        device.PresenterLease,
+        device.PresenterSubmitInfo,
+        device.PresenterCompletion,
+        device.FramePresenter,
+        device.AudioSink,
+        device.DisplayMemory,
+    );
+}
+
 const fb_mod = @import("fb");
 const z2d = @import("z2d");
 const argon_mod = @import("systems");

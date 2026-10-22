@@ -30,8 +30,7 @@ pub const DisplayMemory = outputs.DisplayMemory;
 
 const output_contract = @import("output_contract.zig");
 comptime {
-    output_contract.require("FramePresenter", FramePresenter, &output_contract.frame_presenter);
-    output_contract.require("AudioSink", AudioSink, &output_contract.audio_sink);
+    output_contract.requireAll(Presenter, PresenterLease, PresenterSubmitInfo, PresenterCompletion, FramePresenter, AudioSink, DisplayMemory);
 }
 
 /// Re-exports configuration shape for host tests.

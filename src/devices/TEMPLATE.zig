@@ -107,6 +107,21 @@ pub fn readHeadphonePlugged() ?bool {
     return ???;
 }
 
+/// Supplies the placeholder launcher presenter; see `output_contract.launcher_presenter`.
+pub const Presenter = ???;
+/// Supplies the placeholder presenter submission descriptor.
+pub const PresenterSubmitInfo = ???;
+/// Supplies the placeholder presenter slot lease.
+pub const PresenterLease = ???;
+/// Supplies the placeholder presenter completion report.
+pub const PresenterCompletion = ???;
+/// Supplies the placeholder runner frame presenter; see `output_contract.frame_presenter`.
+pub const FramePresenter = ???;
+/// Supplies the placeholder runner audio output; see `output_contract.audio_sink`.
+pub const AudioSink = ???;
+/// Supplies the placeholder artwork display memory; see `output_contract.display_memory`.
+pub const DisplayMemory = ???;
+
 comptime {
     _ = @typeInfo(Config.DeviceConfig);
 }
