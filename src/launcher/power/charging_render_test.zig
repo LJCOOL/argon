@@ -90,3 +90,24 @@ test "battery fill follows empty partial and full charge" {
         try std.testing.expectEqual(@as(u8, if (pct == 100) 255 else 0), right.r);
     }
 }
+
+test "battery drawing follows panel orientation" {
+    const layout = Layout.init(752, 560, null, 2);
+    const geometry = subject.TestAccess.charging_layout.geometry(layout);
+    const x: usize = @intFromFloat(geometry.body_left + geometry.body_width * 0.25);
+    const y: usize = @intFromFloat(geometry.body_top + geometry.body_height / 2);
+    var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
+    defer surface.deinit(std.testing.allocator);
+    const saved = atlas.pixelTarget();
+    defer atlas.setPixelTarget(saved);
+    inline for ([_]subject.TestAccess.device.PanelOrientation{ .rotated_180, .upright }) |panel| {
+        try subject.TestAccess.drawFrameFor(panel, std.testing.allocator, std.testing.io, &surface, layout, 100, false, 0xff000000, 0xffff0000, 0xff00ff00);
+        const buf = surface.image_surface_argb.buf;
+        const direct = buf[y * 752 + x];
+        const mirrored = buf[(559 - y) * 752 + (751 - x)];
+        const drawn = if (panel == .rotated_180) mirrored else direct;
+        const empty = if (panel == .rotated_180) direct else mirrored;
+        try std.testing.expect(drawn.r > 0);
+        try std.testing.expectEqual(@as(u8, 0), empty.r);
+    }
+}

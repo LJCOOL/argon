@@ -58,11 +58,11 @@ fn renderTargetOrientation(has_hardware_lease: bool) TargetOrientation {
     return if (has_hardware_lease) .hardware else .software;
 }
 
-fn shouldApplySoftwareRotation(has_hardware_lease: bool) bool {
-    return shouldApplySoftwareRotationFor(device.config.panel_orientation, has_hardware_lease);
+fn appliesPanelOrder(has_hardware_lease: bool) bool {
+    return appliesPanelOrderFor(device.config.panel_orientation, has_hardware_lease);
 }
 
-fn shouldApplySoftwareRotationFor(comptime panel: device.PanelOrientation, has_hardware_lease: bool) bool {
+fn appliesPanelOrderFor(comptime panel: device.PanelOrientation, has_hardware_lease: bool) bool {
     return renderTargetOrientation(has_hardware_lease) == .software and device.panel_order.reversesRows(panel);
 }
 
@@ -77,9 +77,9 @@ fn screenshotOrientationFor(comptime panel: device.PanelOrientation, has_hardwar
 fn copyBackgroundForTarget(
     destination: []z2d.pixel.ARGB,
     logical_pixels: []const z2d.pixel.ARGB,
-    rotate_for_software: bool,
+    applies_panel_order: bool,
 ) void {
-    copyBackgroundForTargetFor(device.config.panel_orientation, destination, logical_pixels, rotate_for_software);
+    copyBackgroundForTargetFor(device.config.panel_orientation, destination, logical_pixels, applies_panel_order);
 }
 
 fn copyBackgroundForTargetFor(
@@ -334,13 +334,7 @@ pub const FrameLoop = struct {
 
             var zctx = z2d.Context.init(ctx.io, ctx.allocator, target.surface);
             defer zctx.deinit();
-            if (target.lease == null) {
-                zctx.translate(
-                    @as(f64, @floatFromInt(device.config.screen_width)),
-                    @as(f64, @floatFromInt(device.config.screen_height)),
-                );
-                zctx.rotate(std.math.pi);
-            }
+            if (target.lease == null) atlas.applyPanelTransform(&zctx, device.config.screen_width, device.config.screen_height);
 
             var foreground_surface: ?*z2d.Surface = null;
             var foreground_pixels: ?[]u32 = null;
@@ -438,7 +432,7 @@ pub const FrameLoop = struct {
                     copyBackgroundForTarget(
                         target.surface.image_surface_argb.buf,
                         px,
-                        shouldApplySoftwareRotation(target.lease != null),
+                        appliesPanelOrder(target.lease != null),
                     );
                 } else {
                     @memset(target.surface.image_surface_argb.buf, @bitCast(bg_argb));
@@ -862,7 +856,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const screenshotOrientationFor = ModuleTestOwner.screenshotOrientationFor;
     /// Provides the original declaration for regression tests.
-    pub const shouldApplySoftwareRotationFor = ModuleTestOwner.shouldApplySoftwareRotationFor;
+    pub const appliesPanelOrderFor = ModuleTestOwner.appliesPanelOrderFor;
     /// Provides the original declaration for regression tests.
     pub const renderTargetOrientation = ModuleTestOwner.renderTargetOrientation;
     /// Provides the original declaration for regression tests.
@@ -870,7 +864,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const screenshotOrientation = ModuleTestOwner.screenshotOrientation;
     /// Provides the original declaration for regression tests.
-    pub const shouldApplySoftwareRotation = ModuleTestOwner.shouldApplySoftwareRotation;
+    pub const appliesPanelOrder = ModuleTestOwner.appliesPanelOrder;
     /// Provides the original declaration for regression tests.
     pub const shouldRequestRunnerPoweroff = ModuleTestOwner.shouldRequestRunnerPoweroff;
     /// Provides the original declaration for regression tests.

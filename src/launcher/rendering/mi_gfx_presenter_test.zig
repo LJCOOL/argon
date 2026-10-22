@@ -11,6 +11,7 @@ const replacePending = subject.TestAccess.replacePending;
 const releaseDiscarded = subject.TestAccess.releaseDiscarded;
 const Presenter = subject.Presenter;
 const SCREEN_HEIGHT = subject.TestAccess.SCREEN_HEIGHT;
+const SCREEN_WIDTH = subject.TestAccess.SCREEN_WIDTH;
 const SlotState = subject.TestAccess.SlotState;
 const fb_mod = subject.TestAccess.fb_mod;
 const pageFromRebaseResult = subject.TestAccess.pageFromRebaseResult;
@@ -243,4 +244,15 @@ test "layer and panel rotations follow panel orientation" {
     try std.testing.expectEqual(Rotation.rotate_180, subject.TestAccess.layerRotation(.rotated_180, .card_local));
     try std.testing.expectEqual(Rotation.none, subject.TestAccess.layerRotation(.upright, .native_order));
     try std.testing.expectEqual(Rotation.none, subject.TestAccess.layerRotation(.upright, .card_local));
+}
+
+test "layer positions mirror only for a reversed panel" {
+    const rect = subject.TestAccess.art_frame_plan.Rect{ .x = 10, .y = 20, .width = 30, .height = 40 };
+    const rotated = subject.TestAccess.physicalLayerPositionFor(.rotated_180, rect).?;
+    try std.testing.expectEqual(@as(i32, SCREEN_WIDTH - 40), rotated.x);
+    try std.testing.expectEqual(@as(i32, SCREEN_HEIGHT - 60), rotated.y);
+    const upright = subject.TestAccess.physicalLayerPositionFor(.upright, rect).?;
+    try std.testing.expectEqual(@as(i32, 10), upright.x);
+    try std.testing.expectEqual(@as(i32, 20), upright.y);
+    try std.testing.expect(subject.TestAccess.physicalLayerPositionFor(.upright, .{ .x = 0, .y = 0, .width = 0, .height = 4 }) == null);
 }

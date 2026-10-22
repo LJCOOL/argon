@@ -213,3 +213,19 @@ test "clipped text keeps its logical bounds in every orientation" {
         if (panel == .rotated_180) try std.testing.expect(bounds.min_x >= 76) else try std.testing.expect(bounds.max_x < 20);
     }
 }
+
+test "panel transform maps drawing coordinates only for a reversed panel" {
+    const z2d = subject.TestAccess.z2d;
+    var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 16, 8);
+    defer surface.deinit(std.testing.allocator);
+    inline for ([_]PanelOrientation{ .rotated_180, .upright }) |panel| {
+        var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+        defer ctx.deinit();
+        subject.applyPanelTransformFor(panel, &ctx, 16, 8);
+        var x: f64 = 3;
+        var y: f64 = 2;
+        ctx.getTransformation().userToDevice(&x, &y);
+        try std.testing.expectApproxEqAbs(if (panel == .rotated_180) 13.0 else 3.0, x, 1e-9);
+        try std.testing.expectApproxEqAbs(if (panel == .rotated_180) 6.0 else 2.0, y, 1e-9);
+    }
+}

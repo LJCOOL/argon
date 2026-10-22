@@ -533,8 +533,7 @@ pub const Menu = struct {
         } };
         var footer_ctx = z2d.Context.init(self.io, allocator, &surface);
         defer footer_ctx.deinit();
-        footer_ctx.translate(@floatFromInt(width), @floatFromInt(height));
-        footer_ctx.rotate(std.math.pi);
+        atlas.applyPanelTransform(&footer_ctx, @intCast(width), @intCast(height));
         const footer_theme: theme_mod.Theme = .{
             .background = theme.background,
             .foreground = theme.foreground,

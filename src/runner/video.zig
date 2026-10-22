@@ -1793,14 +1793,21 @@ var settings_background: [device.config.screen_width * device.config.screen_heig
 var settings_background_ready = false;
 
 fn toPanelOrder(comptime orientation: device.PanelOrientation, pixels: []u32, width: usize) void {
+    std.debug.assert(width != 0 and pixels.len % width == 0);
     const rows = pixels.len / width;
-    if (comptime device.panel_order.reversesRows(orientation)) {
+    const reverse_rows = comptime device.panel_order.reversesRows(orientation);
+    const reverse_columns = comptime device.panel_order.reversesColumns(orientation);
+    if (comptime reverse_rows and reverse_columns) {
+        std.mem.reverse(u32, pixels);
+        return;
+    }
+    if (comptime reverse_rows) {
         for (0..rows / 2) |row| {
             const opposite = rows - 1 - row;
             for (0..width) |col| std.mem.swap(u32, &pixels[row * width + col], &pixels[opposite * width + col]);
         }
     }
-    if (comptime device.panel_order.reversesColumns(orientation)) {
+    if (comptime reverse_columns) {
         for (0..rows) |row| std.mem.reverse(u32, pixels[row * width ..][0..width]);
     }
 }

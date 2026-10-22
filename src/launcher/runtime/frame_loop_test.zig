@@ -15,7 +15,7 @@ const pollTimeoutMs = subject.pollTimeoutMs;
 const renderTargetOrientation = subject.TestAccess.renderTargetOrientation;
 const runSteadyStateControls = subject.TestAccess.runSteadyStateControls;
 const screenshotOrientation = subject.TestAccess.screenshotOrientation;
-const shouldApplySoftwareRotation = subject.TestAccess.shouldApplySoftwareRotation;
+const appliesPanelOrder = subject.TestAccess.appliesPanelOrder;
 const shouldRequestRunnerPoweroff = subject.TestAccess.shouldRequestRunnerPoweroff;
 const std = @import("std");
 const vol_brt = subject.TestAccess.vol_brt;
@@ -175,8 +175,8 @@ test "pending artwork caps the poll timeout at the refresh interval" {
 }
 
 test "hardware target does not apply software rotation" {
-    try std.testing.expect(!shouldApplySoftwareRotation(true));
-    try std.testing.expect(shouldApplySoftwareRotation(false));
+    try std.testing.expect(!appliesPanelOrder(true));
+    try std.testing.expect(appliesPanelOrder(false));
 }
 
 test "software fallback keeps the existing rotation" {
@@ -370,8 +370,8 @@ test "Animations Off settles list and both coverflow modes without intermediate 
 test "software rotation and screenshot orientation follow the panel" {
     inline for ([_]device.PanelOrientation{ .rotated_180, .upright }) |panel| {
         const rotated = panel == .rotated_180;
-        try std.testing.expectEqual(rotated, subject.TestAccess.shouldApplySoftwareRotationFor(panel, false));
-        try std.testing.expect(!subject.TestAccess.shouldApplySoftwareRotationFor(panel, true));
+        try std.testing.expectEqual(rotated, subject.TestAccess.appliesPanelOrderFor(panel, false));
+        try std.testing.expect(!subject.TestAccess.appliesPanelOrderFor(panel, true));
         try std.testing.expectEqual(if (rotated) dev_screenshot.CaptureOrientation.panel_reversed else .logical, subject.TestAccess.screenshotOrientationFor(panel, false));
         try std.testing.expectEqual(dev_screenshot.CaptureOrientation.logical, subject.TestAccess.screenshotOrientationFor(panel, true));
     }

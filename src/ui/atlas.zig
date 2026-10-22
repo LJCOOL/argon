@@ -1,6 +1,7 @@
 //! Provides glyph atlases and text rendering.
 
 const std = @import("std");
+const z2d = @import("z2d");
 const device = @import("device");
 const panel_order = device.panel_order;
 
@@ -56,6 +57,19 @@ pub fn sourceRectOriginFor(comptime panel: device.PanelOrientation, target: Pixe
         .x = panel_order.spanStart(panel, logical_x, rect_width, screen_width),
         .y = panel_order.spanStart(panel, logical_y, rect_height, screen_height),
     };
+}
+
+/// Transforms a drawing context so software targets draw in panel order.
+pub fn applyPanelTransform(ctx: *z2d.Context, screen_width: u32, screen_height: u32) void {
+    applyPanelTransformFor(device.config.panel_orientation, ctx, screen_width, screen_height);
+}
+
+/// Transforms a drawing context for a panel with the given orientation.
+pub fn applyPanelTransformFor(comptime panel: device.PanelOrientation, ctx: *z2d.Context, screen_width: u32, screen_height: u32) void {
+    if (comptime panel_order.reversesRows(panel)) {
+        ctx.translate(@floatFromInt(screen_width), @floatFromInt(screen_height));
+        ctx.rotate(std.math.pi);
+    }
 }
 
 /// Describes an atlas asset's binary header.
@@ -676,6 +690,8 @@ const ModuleTestOwner = @This();
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const device = ModuleTestOwner.device;
+    /// Provides the original declaration for regression tests.
+    pub const z2d = ModuleTestOwner.z2d;
     /// Provides the original declaration for regression tests.
     pub const drawTextRouted = ModuleTestOwner.drawTextRouted;
 } else struct {};

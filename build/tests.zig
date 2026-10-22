@@ -411,6 +411,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .optimize = optimize,
     });
     host_atlas_mod.addImport("device", test_dev_mod);
+    host_atlas_mod.addImport("z2d", host_z2d_mod);
 
     const host_fb_mod = b.createModule(.{
         .root_source_file = b.path("src/platform/fb.zig"),
@@ -1932,6 +1933,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
                 .{ .name = "z2d", .module = host_z2d_mod },
                 .{ .name = "atlas", .module = host_atlas_mod },
                 .{ .name = "widgets", .module = host_widgets_mod },
+                .{ .name = "device", .module = test_dev_mod },
             },
         }),
     });

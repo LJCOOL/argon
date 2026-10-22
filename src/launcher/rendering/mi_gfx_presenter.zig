@@ -237,6 +237,16 @@ fn layerRotation(comptime panel: device.PanelOrientation, orientation: art_frame
     };
 }
 
+fn physicalLayerPositionFor(comptime panel: device.PanelOrientation, rect: art_frame_plan.Rect) ?struct { x: i32, y: i32 } {
+    const limit = std.math.maxInt(i31);
+    if (rect.width == 0 or rect.height == 0) return null;
+    if (rect.width > limit or rect.height > limit or @abs(rect.x) > limit or @abs(rect.y) > limit) return null;
+    return .{
+        .x = device.panel_order.spanStart(panel, rect.x, rect.width, SCREEN_WIDTH),
+        .y = device.panel_order.spanStart(panel, rect.y, rect.height, SCREEN_HEIGHT),
+    };
+}
+
 const JobContext = struct {
     presenter: *Presenter,
     slot: u1,
@@ -610,15 +620,6 @@ pub const Presenter = struct {
         mi_gfx_backend.flushMma(job.buffer, used_bytes);
     }
 
-    fn physicalLayerPosition(rect: art_frame_plan.Rect) ?struct { x: i32, y: i32 } {
-        if (rect.width == 0 or rect.height == 0) return null;
-        const x = @as(i64, SCREEN_WIDTH) - @as(i64, rect.x) - @as(i64, @intCast(rect.width));
-        const y = @as(i64, SCREEN_HEIGHT) - @as(i64, rect.y) - @as(i64, @intCast(rect.height));
-        if (x < std.math.minInt(i32) or x > std.math.maxInt(i32) or
-            y < std.math.minInt(i32) or y > std.math.maxInt(i32)) return null;
-        return .{ .x = @intCast(x), .y = @intCast(y) };
-    }
-
     fn validLayerPlan(plan: *const art_frame_plan.Plan) bool {
         if (!plan.valid or plan.len > art_frame_plan.MAX_LAYER_OPS) return false;
         if (plan.background) |background| {
@@ -637,7 +638,7 @@ pub const Presenter = struct {
             const buffer = op.source.mma orelse return false;
             const physical_address = op.source.physicalAddress() orelse return false;
             if (physical_address != buffer.padd or
-                physicalLayerPosition(op.logical_rect) == null) return false;
+                physicalLayerPositionFor(device.config.panel_orientation, op.logical_rect) == null) return false;
             const source = mi_gfx_backend.Surface{
                 .padd = buffer.padd,
                 .width = op.source.width,
@@ -653,7 +654,7 @@ pub const Presenter = struct {
     fn submitLayerOp(job: *JobContext, op: art_frame_plan.LayerOp, dst_padd: u64, last_fence: *?u16) i32 {
         if (op.opacity == 0) return 0;
         const source_buffer = op.source.mma orelse return -1;
-        const position = physicalLayerPosition(op.logical_rect) orelse return -1;
+        const position = physicalLayerPositionFor(device.config.panel_orientation, op.logical_rect) orelse return -1;
         const rotation = layerRotation(device.config.panel_orientation, op.source_orientation);
         var fence: u16 = 0;
         const result = mi_gfx_backend.submitArgb8888OpacityBlendAtFromAddr(
@@ -1102,6 +1103,12 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const SCREEN_HEIGHT = ModuleTestOwner.SCREEN_HEIGHT;
     /// Provides the original declaration for regression tests.
     pub const mi_gfx_backend = ModuleTestOwner.mi_gfx_backend;
+    /// Provides the original declaration for regression tests.
+    pub const art_frame_plan = ModuleTestOwner.art_frame_plan;
+    /// Provides the original declaration for regression tests.
+    pub const SCREEN_WIDTH = ModuleTestOwner.SCREEN_WIDTH;
+    /// Provides the original declaration for regression tests.
+    pub const physicalLayerPositionFor = ModuleTestOwner.physicalLayerPositionFor;
     /// Provides the original declaration for regression tests.
     pub const panelRotation = ModuleTestOwner.panelRotation;
     /// Provides the original declaration for regression tests.
