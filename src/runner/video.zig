@@ -5,7 +5,6 @@ const NeonCoreInput = neon_ops.NeonCoreInput;
 const NeonViewportGeometry = neon_ops.NeonViewportGeometry;
 const stageNeonCoreFrame = neon_ops.stageNeonCoreFrame;
 const fillNeonFallbackLuts = neon_ops.fillNeonFallbackLuts;
-const copyStagedArgbFrameToTightPage = neon_ops.copyStagedArgbFrameToTightPage;
 
 const preview_ops = @import("video_preview.zig");
 
@@ -14,7 +13,6 @@ const overlay_ops = @import("video_overlay.zig");
 const frame_ops = @import("video_frame.zig");
 const SoftwareFrame = frame_ops.SoftwareFrame;
 const copyRawCoreFrame = frame_ops.copyRawCoreFrame;
-const validateSoftwareFrameSpan = frame_ops.validateSoftwareFrameSpan;
 const validateSoftwareFrame = frame_ops.validateSoftwareFrame;
 const benchmarkFrameHash = frame_ops.benchmarkFrameHash;
 
@@ -33,6 +31,8 @@ const UiLayout = @import("ui_layout");
 const ff = @import("ff.zig");
 const runner_input = @import("input.zig");
 const presenter = device.FramePresenter;
+const request_types = device.frame_request;
+const FrameRequest = request_types.FrameRequest;
 const video_state = @import("video_state.zig");
 const display_effect = @import("display_effect");
 var crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{};
@@ -54,8 +54,8 @@ pub fn setUiScale(requested: ?u8) void {
     osd.ensureLayout(UiLayout.init(device.config.screen_width, device.config.screen_height, requested, device.config.default_ui_scale));
 }
 
-var mi_gfx_active = std.atomic.Value(bool).init(false);
-var mi_gfx_overlay_ready = false;
+var presenter_active = std.atomic.Value(bool).init(false);
+var overlay_layer_ready = false;
 
 /// Requests skipping the next video frame.
 pub var skip_frame: bool = false;
@@ -123,7 +123,7 @@ pub fn resetRawCaptureWindow() void {
 }
 
 fn releaseOverlay(allocator: std.mem.Allocator) void {
-    mi_gfx_overlay_ready = false;
+    overlay_layer_ready = false;
     if (framebuffer.overlay_spans) |spans| {
         allocator.free(spans);
         framebuffer.overlay_spans = null;
@@ -134,19 +134,19 @@ fn releaseOverlay(allocator: std.mem.Allocator) void {
     }
 }
 
-const MiGfxPlanOrNeonFallback = union(enum) {
-    hardware: *presenter.FrameLease,
+const HardwareOrSoftwareFrame = union(enum) {
+    hardware: *presenter.Frame,
     software,
     failed,
 };
 
-inline fn selectMiGfxPlanOrRenderNeonFallback(
-    plan: ?*presenter.FrameLease,
+inline fn selectHardwareOrSoftwareFrame(
+    hardware: ?*presenter.Frame,
     back: u32,
     frame: SoftwareFrame,
     geometry: NeonViewportGeometry,
-) MiGfxPlanOrNeonFallback {
-    if (plan) |lease| return .{ .hardware = lease };
+) HardwareOrSoftwareFrame {
+    if (hardware) |prepared| return .{ .hardware = prepared };
     if (!renderNeonBaseFrame(back, frame, geometry)) return .failed;
     return .software;
 }
@@ -392,7 +392,7 @@ pub fn rawCaptureStats() RawCaptureStats {
     return raw_capture_lifetime;
 }
 
-fn fillMiGfxScanlineRows(
+fn fillScanlineRows(
     destination: []u32,
     frame_height: u32,
     y_offset: u32,
@@ -415,59 +415,25 @@ fn fillMiGfxScanlineRows(
     }
 }
 
-const MiGfxFrameInfo = struct {
-    hardware_available: bool,
+const FrameGate = struct {
+    active: bool,
     present_ready: bool,
     scale_ready: bool,
     draw_w: u32,
     draw_h: u32,
     safe_w: u32,
     safe_h: u32,
-    clear_source_available: bool = false,
-    overlay_layer_available: bool = false,
-    osd_layer_available: bool = false,
-    badge_layer_available: bool = false,
-    source_width: ?u32 = null,
-    source_height: ?u32 = null,
-    overlay_active: bool,
-    effect_active: bool,
-    lcd_effect_active: bool = false,
-    scanline_mask_available: bool = true,
-    lcd_mask_available: bool = true,
-    osd_active: bool,
-    fast_forward_active: bool,
 };
 
-fn miGfxSourceFitsStaging(width: u32, height: u32) bool {
-    return width > 0 and height > 0 and
-        width <= device.config.screen_width and height <= device.config.screen_height;
+fn frameGateOpen(gate: FrameGate) bool {
+    return gate.active and gate.present_ready and gate.scale_ready and
+        gate.draw_w > 0 and gate.draw_h > 0 and
+        gate.draw_w <= device.config.screen_width and gate.draw_h <= device.config.screen_height and
+        gate.safe_w > 0 and gate.safe_h > 0 and gate.safe_w <= gate.draw_w and
+        gate.safe_h <= gate.draw_h;
 }
 
-fn miGfxFrameEligible(info: MiGfxFrameInfo) bool {
-    const effect_ready = if (!info.effect_active)
-        true
-    else if (info.lcd_effect_active)
-        info.lcd_mask_available
-    else
-        info.scanline_mask_available;
-    const source_fits_staging = if (info.source_width != null and info.source_height != null)
-        miGfxSourceFitsStaging(info.source_width.?, info.source_height.?)
-    else
-        true;
-    return info.hardware_available and info.present_ready and
-        source_fits_staging and
-        info.clear_source_available and
-        info.scale_ready and info.draw_w > 0 and info.draw_h > 0 and
-        info.draw_w <= device.config.screen_width and info.draw_h <= device.config.screen_height and
-        info.safe_w > 0 and info.safe_h > 0 and info.safe_w <= info.draw_w and
-        info.safe_h <= info.draw_h and
-        (!info.overlay_active or info.overlay_layer_available) and
-        effect_ready and
-        (!info.osd_active or info.osd_layer_available) and
-        (!info.fast_forward_active or info.badge_layer_available);
-}
-
-const MiGfxTile = struct {
+const OsdTile = struct {
     pixels: []const z2d.pixel.ARGB,
     width: u32,
     height: u32,
@@ -475,14 +441,14 @@ const MiGfxTile = struct {
     logical_y: u32,
 };
 
-const MiGfxOsdState = union(enum) {
+const OsdState = union(enum) {
     inactive,
-    offscreen: MiGfxTile,
-    visible: MiGfxTile,
+    offscreen: OsdTile,
+    visible: OsdTile,
     unavailable,
 };
 
-const MiGfxFrameInput = struct {
+const FrameInput = struct {
     frame: SoftwareFrame,
     back: u32,
     format: u32,
@@ -497,37 +463,7 @@ const MiGfxFrameInput = struct {
     filter: osd.ScalingFilter = .nearest,
 };
 
-const MiGfxLcdMaskRequest = struct {
-    dst_x: u32,
-    dst_y: u32,
-    dst_w: u32,
-    dst_h: u32,
-};
-
-fn miGfxRgb565LcdMaskRequest(x_offset: u32, y_offset: u32, safe_w: u32, safe_h: u32) MiGfxLcdMaskRequest {
-    const destination = miGfxDestinationRect(x_offset, y_offset, safe_w, safe_h);
-    return .{
-        .dst_x = destination.x,
-        .dst_y = destination.y,
-        .dst_w = safe_w,
-        .dst_h = safe_h,
-    };
-}
-
-const MiGfxPlanResources = struct {
-    clear_source: ?presenter.PlanSource = null,
-    core_source: ?presenter.PlanSource = null,
-    effect_source: ?presenter.PlanSource = null,
-    overlay_source: ?presenter.PlanSource = null,
-    osd_source: ?presenter.PlanSource = null,
-    badge_source: ?presenter.PlanSource = null,
-    effect: display_effect.DisplayEffect = .off,
-    overlay_active: bool = false,
-    osd_tile: ?MiGfxTile = null,
-    badge_active: bool = false,
-};
-
-fn copyMiGfxTileLayer(
+fn copyTileLayer(
     destination: []u8,
     destination_stride_bytes: u32,
     tile: []const z2d.pixel.ARGB,
@@ -557,7 +493,7 @@ fn copyMiGfxTileLayer(
     return true;
 }
 
-fn copyMiGfxOverlayLayer(destination: []u8, spans: []const OverlaySpan, pixels: []const u32) bool {
+fn copyOverlayLayer(destination: []u8, spans: []const OverlaySpan, pixels: []const u32) bool {
     if (destination.len == 0 or destination.len % @sizeOf(u32) != 0) return false;
     @memset(destination, 0);
 
@@ -579,18 +515,18 @@ fn copyMiGfxOverlayLayer(destination: []u8, spans: []const OverlaySpan, pixels: 
     return source_offset == pixels.len or spans.len == 0;
 }
 
-fn miGfxOverlayHasSpans() bool {
+fn overlayHasSpans() bool {
     return if (framebuffer.overlay_spans) |spans| spans.len != 0 else false;
 }
 
-fn prepareCachedMiGfxOverlayLayer(destination: []u8, spans: []const OverlaySpan, pixels: []const u32, ready: *bool) bool {
+fn prepareCachedOverlayLayer(destination: []u8, spans: []const OverlaySpan, pixels: []const u32, ready: *bool) bool {
     if (ready.*) return true;
-    if (!copyMiGfxOverlayLayer(destination, spans, pixels)) return false;
+    if (!copyOverlayLayer(destination, spans, pixels)) return false;
     ready.* = true;
     return true;
 }
 
-fn prepareMiGfxOverlayLayer() bool {
+fn prepareOverlayLayer() bool {
     const destination = presenter.layerBytes(.overlay) orelse return false;
     const spans = framebuffer.overlay_spans;
     if (spans == null or spans.?.len == 0) {
@@ -598,22 +534,22 @@ fn prepareMiGfxOverlayLayer() bool {
         return true;
     }
     const pixels = framebuffer.overlay_pixels orelse return false;
-    return prepareCachedMiGfxOverlayLayer(destination, spans.?, pixels, &mi_gfx_overlay_ready);
+    return prepareCachedOverlayLayer(destination, spans.?, pixels, &overlay_layer_ready);
 }
 
-fn prepareMiGfxTileLayer(tile: []const z2d.pixel.ARGB, width: u32, height: u32) bool {
+fn prepareTileLayer(tile: []const z2d.pixel.ARGB, width: u32, height: u32) bool {
     const destination = presenter.layerBytes(.osd) orelse return false;
     const stride_bytes = presenter.layerStrideBytes(.osd) orelse return false;
-    return copyMiGfxTileLayer(destination, stride_bytes, tile, width, height);
+    return copyTileLayer(destination, stride_bytes, tile, width, height);
 }
 
-fn prepareMiGfxBadgeLayer() bool {
+fn prepareBadgeLayer() bool {
     const destination = presenter.layerBytes(.badge) orelse return false;
     const stride_bytes = presenter.layerStrideBytes(.badge) orelse return false;
-    return copyMiGfxTileLayer(destination, stride_bytes, osd.ff_badge_tile[0..], osd.FF_BADGE_W, osd.BADGE_H);
+    return copyTileLayer(destination, stride_bytes, osd.ff_badge_tile[0..], osd.FF_BADGE_W, osd.BADGE_H);
 }
 
-fn miGfxOsdStateForTile(tile: MiGfxTile) MiGfxOsdState {
+fn osdStateForTile(tile: OsdTile) OsdState {
     if (tile.logical_y >= device.config.screen_height) return .{ .offscreen = tile };
 
     var visible_tile = tile;
@@ -621,7 +557,7 @@ fn miGfxOsdStateForTile(tile: MiGfxTile) MiGfxOsdState {
     return .{ .visible = visible_tile };
 }
 
-fn activeMiGfxOsdState() MiGfxOsdState {
+fn activeOsdState() OsdState {
     if (!osd.osdShouldRender()) return .inactive;
     const ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, requested_ui_scale, device.config.default_ui_scale);
     osd.ensureLayout(ui_layout);
@@ -631,7 +567,7 @@ fn activeMiGfxOsdState() MiGfxOsdState {
         const level = if (kind == .disc) osd.disc_num_cache else osd.osd_level_cache;
         const tile = osd.renderLayoutTile(framebuffer.g_io, framebuffer.g_allocator, ui_layout, kind, level, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         const pos = osd.layoutTilePosition(ui_layout, kind, osd.anim_t, osd.anim_state != .dismissing);
-        return miGfxOsdStateForTile(.{
+        return osdStateForTile(.{
             .pixels = tile.pixels,
             .width = tile.width,
             .height = tile.height,
@@ -648,14 +584,14 @@ fn activeMiGfxOsdState() MiGfxOsdState {
             }
             if (!osd.strip_tile_ready) return .unavailable;
             const logical_y = osd.getAnimatedStripY(osd.anim_t, osd.anim_state != .dismissing);
-            const tile = MiGfxTile{
+            const tile = OsdTile{
                 .pixels = osd.strip_tile[0..],
                 .width = osd.STRIP_W,
                 .height = osd.STRIP_H,
                 .logical_x = 0,
                 .logical_y = logical_y,
             };
-            return miGfxOsdStateForTile(tile);
+            return osdStateForTile(tile);
         },
         .hints => {
             if (!osd.hints_card_tile_ready) {
@@ -663,14 +599,14 @@ fn activeMiGfxOsdState() MiGfxOsdState {
             }
             if (!osd.hints_card_tile_ready) return .unavailable;
             const logical_y = osd.getAnimatedHintsCardY(osd.anim_t, osd.anim_state != .dismissing);
-            const tile = MiGfxTile{
+            const tile = OsdTile{
                 .pixels = osd.hints_card_tile[0..],
                 .width = osd.HINTS_CARD_TILE_W,
                 .height = osd.HINTS_CARD_TILE_H,
                 .logical_x = HINTS_CARD_X_LOGICAL,
                 .logical_y = logical_y,
             };
-            return miGfxOsdStateForTile(tile);
+            return osdStateForTile(tile);
         },
         .settings => {
             if (!osd.settings_card_tile_ready) {
@@ -678,197 +614,34 @@ fn activeMiGfxOsdState() MiGfxOsdState {
             }
             if (!osd.settings_card_tile_ready) return .unavailable;
             const logical_y = osd.getAnimatedSettingsCardY(osd.anim_t, osd.anim_state != .dismissing);
-            const tile = MiGfxTile{
+            const tile = OsdTile{
                 .pixels = osd.settings_card_tile[0..],
                 .width = osd.SETTINGS_CARD_TILE_W,
                 .height = osd.SETTINGS_CARD_TILE_H,
                 .logical_x = SETTINGS_CARD_X_LOGICAL,
                 .logical_y = logical_y,
             };
-            return miGfxOsdStateForTile(tile);
+            return osdStateForTile(tile);
         },
         .none => return .inactive,
     }
 }
 
-fn miGfxOsdLayerRequired(state: MiGfxOsdState) bool {
+fn osdLayerRequired(state: OsdState) bool {
     return switch (state) {
         .inactive, .offscreen => false,
         .visible, .unavailable => true,
     };
 }
 
-fn miGfxVisibleOsdTile(state: MiGfxOsdState) ?MiGfxTile {
+fn visibleOsdTile(state: OsdState) ?OsdTile {
     return switch (state) {
         .visible => |tile| tile,
         .inactive, .offscreen, .unavailable => null,
     };
 }
 
-fn appendMiGfxBlendSource(
-    lease: *presenter.FrameLease,
-    source: ?presenter.PlanSource,
-    dst_x: u32,
-    dst_y: u32,
-    dst_w: u32,
-    dst_h: u32,
-    rotation: @TypeOf(@as(presenter.PrimaryOperation, undefined).rotation),
-) bool {
-    const source_value = source orelse return false;
-    return lease.plan.append(.{ .blend = .{
-        .source = source_value,
-        .dst_x = dst_x,
-        .dst_y = dst_y,
-        .dst_w = dst_w,
-        .dst_h = dst_h,
-        .rotation = rotation,
-    } });
-}
-
-fn appendMiGfxOverlaySource(lease: *presenter.FrameLease, source: ?presenter.PlanSource) bool {
-    return appendMiGfxBlendSource(lease, source, 0, 0, device.config.screen_width, device.config.screen_height, .none);
-}
-
-fn appendMiGfxOsdSource(lease: *presenter.FrameLease, source: ?presenter.PlanSource, tile: MiGfxTile) bool {
-    if (tile.width == 0 or tile.height == 0 or tile.logical_x > device.config.screen_width or
-        tile.width > device.config.screen_width - tile.logical_x or tile.logical_y > device.config.screen_height or
-        tile.height > device.config.screen_height - tile.logical_y)
-    {
-        return false;
-    }
-    return appendMiGfxBlendSource(
-        lease,
-        source,
-        device.config.screen_width - tile.logical_x - tile.width,
-        device.config.screen_height - tile.logical_y - tile.height,
-        tile.width,
-        tile.height,
-        .rotate_180,
-    );
-}
-
-fn appendMiGfxBadgeSource(lease: *presenter.FrameLease, source: ?presenter.PlanSource) bool {
-    return appendMiGfxBlendSource(
-        lease,
-        source,
-        device.config.screen_width - FF_BADGE_X - osd.FF_BADGE_W,
-        device.config.screen_height - FF_BADGE_Y - osd.BADGE_H,
-        osd.FF_BADGE_W,
-        osd.BADGE_H,
-        .rotate_180,
-    );
-}
-
-fn appendMiGfxOverlay(lease: *presenter.FrameLease, dst_padd: u64) bool {
-    _ = dst_padd;
-    if (!miGfxOverlayHasSpans()) return true;
-    const source = presenter.layerSource(.overlay, device.config.screen_width, device.config.screen_height, presenter.overlayLayerUsedBytes());
-    return appendMiGfxOverlaySource(lease, source);
-}
-
-fn appendMiGfxOsd(lease: *presenter.FrameLease, tile: MiGfxTile) bool {
-    const stride_bytes = presenter.layerStrideBytes(.osd) orelse return false;
-    const used_bytes = std.math.mul(u32, tile.height, stride_bytes) catch return false;
-    const source = presenter.layerSource(.osd, tile.width, tile.height, used_bytes);
-    return appendMiGfxOsdSource(lease, source, tile);
-}
-
-fn appendMiGfxBadge(lease: *presenter.FrameLease) bool {
-    const stride_bytes = presenter.layerStrideBytes(.badge) orelse return false;
-    const used_bytes = std.math.mul(u32, osd.BADGE_H, stride_bytes) catch return false;
-    const source = presenter.layerSource(.badge, osd.FF_BADGE_W, osd.BADGE_H, used_bytes);
-    return appendMiGfxBadgeSource(lease, source);
-}
-
-fn buildMiGfxFramePlan(
-    lease: *presenter.FrameLease,
-    input: MiGfxFrameInput,
-    resources: MiGfxPlanResources,
-) bool {
-    lease.plan = .{};
-    lease.crt_coverage = null;
-    if (input.frame.width == 0 or input.frame.height == 0 or input.draw_w == 0 or input.draw_h == 0 or
-        input.safe_w == 0 or input.safe_h == 0 or input.safe_w > input.draw_w or input.safe_h > input.draw_h or
-        input.x_offset > device.config.screen_width or input.y_offset > device.config.screen_height or
-        input.safe_w > device.config.screen_width - input.x_offset or input.safe_h > device.config.screen_height - input.y_offset)
-    {
-        return false;
-    }
-
-    if (resources.effect == .crt) {
-        const rows = crt_beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return false;
-        var coverage: [device.config.screen_height]u8 = @splat(0);
-        for (0..input.safe_h) |row| {
-            const physical_y = device.config.screen_height - 1 - input.y_offset - row;
-            coverage[physical_y] = rows[row];
-        }
-        lease.crt_coverage = coverage;
-    }
-
-    const clear_source = resources.clear_source orelse return false;
-    const core_source = resources.core_source orelse return false;
-    if (!lease.plan.append(.{ .primary = .{
-        .source = clear_source,
-        .format = .argb8888,
-        .dst_x = 0,
-        .dst_y = 0,
-        .dst_w = device.config.screen_width,
-        .dst_h = device.config.screen_height,
-        .rotation = .none,
-    } })) return false;
-
-    const destination = miGfxDestinationRect(input.x_offset, input.y_offset, input.safe_w, input.safe_h);
-    const hardware_scaled = input.filter != .nearest;
-    const dimensions = miGfxCoreDimensions(input) orelse return false;
-    const primary_dst_x = if (hardware_scaled) destination.x else 0;
-    const primary_dst_y = if (hardware_scaled) destination.y else 0;
-    const primary_dst_w = if (hardware_scaled) input.safe_w else device.config.screen_width;
-    const primary_dst_h = if (hardware_scaled) input.safe_h else device.config.screen_height;
-    if (hardware_scaled and (core_source.width != dimensions.width or core_source.height != dimensions.height or input.safe_w != input.draw_w or input.safe_h != input.draw_h)) return false;
-    if (!presenter.isValidArgb8888Blit(core_source.width, core_source.height, core_source.stride_bytes, primary_dst_x, primary_dst_y, primary_dst_w, primary_dst_h)) return false;
-    if (!lease.plan.append(.{ .primary = .{
-        .source = core_source,
-        .format = .argb8888,
-        .dst_x = primary_dst_x,
-        .dst_y = primary_dst_y,
-        .dst_w = primary_dst_w,
-        .dst_h = primary_dst_h,
-        .rotation = if (hardware_scaled) .rotate_180 else .none,
-    } })) return false;
-
-    const is_xrgb = input.format == libretro.RETRO_PIXEL_FORMAT_XRGB8888 or hardware_scaled;
-
-    switch (resources.effect) {
-        .off => {},
-        .crt => {
-            const source = resources.effect_source orelse return false;
-            const dst_x = if (is_xrgb) destination.x else 0;
-            const dst_y = if (is_xrgb) destination.y else 0;
-            const dst_w = if (is_xrgb) input.safe_w else device.config.screen_width;
-            const dst_h = if (is_xrgb) input.safe_h else device.config.screen_height;
-            const rotation: @TypeOf(@as(presenter.PrimaryOperation, undefined).rotation) = if (is_xrgb) .rotate_180 else .none;
-            if (!appendMiGfxBlendSource(lease, source, dst_x, dst_y, dst_w, dst_h, rotation)) return false;
-        },
-        .lcd => {
-            const source = resources.effect_source orelse return false;
-            const dst_x = if (is_xrgb) destination.x else 0;
-            const dst_y = if (is_xrgb) destination.y else 0;
-            const dst_w = if (is_xrgb) input.safe_w else device.config.screen_width;
-            const dst_h = if (is_xrgb) input.safe_h else device.config.screen_height;
-            const rotation: @TypeOf(@as(presenter.PrimaryOperation, undefined).rotation) = if (is_xrgb) .rotate_180 else .none;
-            if (!appendMiGfxBlendSource(lease, source, dst_x, dst_y, dst_w, dst_h, rotation)) return false;
-        },
-    }
-
-    if (resources.overlay_active and !appendMiGfxOverlaySource(lease, resources.overlay_source)) return false;
-    if (resources.osd_tile) |tile| {
-        if (tile.logical_y < device.config.screen_height and !appendMiGfxOsdSource(lease, resources.osd_source, tile)) return false;
-    }
-    if (resources.badge_active and !appendMiGfxBadgeSource(lease, resources.badge_source)) return false;
-    return lease.plan.validate();
-}
-
-fn miGfxCoreDimensions(input: MiGfxFrameInput) ?@import("video_filter.zig").PrescaleGeometry {
+fn coreDimensions(input: FrameInput) ?@import("video_filter.zig").PrescaleGeometry {
     return switch (input.filter) {
         .nearest => .{ .width = device.config.screen_width, .height = device.config.screen_height },
         .bilinear => .{ .width = input.frame.width, .height = input.frame.height },
@@ -876,25 +649,23 @@ fn miGfxCoreDimensions(input: MiGfxFrameInput) ?@import("video_filter.zig").Pres
     };
 }
 
-fn buildMiGfxPlanThenStageCore(
-    lease: *presenter.FrameLease,
-    input: MiGfxFrameInput,
-    resources: MiGfxPlanResources,
+fn stageCoreFrame(
     staging_pixels: []u32,
+    input: FrameInput,
+    crt: bool,
+    staged: request_types.StagedImage,
     stage_core: *const fn ([]u32, NeonCoreInput) bool,
 ) bool {
-    if (!buildMiGfxFramePlan(lease, input, resources)) return false;
-    const core_source = resources.core_source orelse return false;
     if (input.filter != .nearest) {
-        if (resources.effect == .crt) return neon_ops.stageIntegerCrtFrame(staging_pixels, input.frame, core_source.stride_bytes / @sizeOf(u32), core_source.width, core_source.height);
-        return neon_ops.stageIntegerCoreFrame(staging_pixels, input.frame, core_source.stride_bytes / @sizeOf(u32), core_source.width, core_source.height);
+        if (crt) return neon_ops.stageIntegerCrtFrame(staging_pixels, input.frame, staged.stride_bytes / @sizeOf(u32), staged.width, staged.height);
+        return neon_ops.stageIntegerCoreFrame(staging_pixels, input.frame, staged.stride_bytes / @sizeOf(u32), staged.width, staged.height);
     }
     const col_lut_rev = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..];
     const row_lut = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..];
     return stage_core(staging_pixels, .{
         .frame = input.frame,
         .format = input.format,
-        .destination_stride = core_source.stride_bytes / @sizeOf(u32),
+        .destination_stride = staged.stride_bytes / @sizeOf(u32),
         .draw_w = input.draw_w,
         .draw_h = input.draw_h,
         .x_offset = input.x_offset,
@@ -902,8 +673,47 @@ fn buildMiGfxPlanThenStageCore(
         .col_lut_rev = col_lut_rev,
         .row_lut = row_lut,
         .filter = input.filter,
-        .crt = resources.effect == .crt,
+        .crt = crt,
     });
+}
+
+fn stageBegunCore(
+    begun: ?*presenter.Frame,
+    input: FrameInput,
+    crt: bool,
+    staged: request_types.StagedImage,
+    stage_core: *const fn ([]u32, NeonCoreInput) bool,
+) bool {
+    const frame = begun orelse return false;
+    const staging_pixels = presenter.stagingPixels(frame) orelse return false;
+    return stageCoreFrame(staging_pixels, input, crt, staged, stage_core);
+}
+
+fn tileRect(tile: ?OsdTile) ?request_types.Rect {
+    const visible = tile orelse return null;
+    return .{ .x = visible.logical_x, .y = visible.logical_y, .width = visible.width, .height = visible.height };
+}
+
+fn badgeRect() request_types.Rect {
+    return .{ .x = FF_BADGE_X, .y = FF_BADGE_Y, .width = osd.FF_BADGE_W, .height = osd.BADGE_H };
+}
+
+fn sourceFormat(frame: SoftwareFrame) request_types.PixelFormat {
+    return switch (frame.format) {
+        .rgb565 => .rgb565,
+        .xrgb8888 => .xrgb8888,
+    };
+}
+
+fn effectRequest(input: FrameInput) ?request_types.Effect {
+    return switch (video_state.effect.active) {
+        .off => .none,
+        .crt => .{ .crt = .{ .beam_coverage = crt_beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return null } },
+        .lcd => .{ .lcd = .{
+            .source_columns = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..],
+            .source_rows = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..],
+        } },
+    };
 }
 
 fn softwareCaptureSurface(back: u32) z2d.Surface {
@@ -925,9 +735,9 @@ fn capturePendingSoftwareFrame(back: u32) void {
     dev_screenshot.completeClaim();
 }
 
-fn disableMiGfx() callconv(.c) void {
-    mi_gfx_active.store(false, .release);
-    argonrun_log.warn("video: MI_GFX present failed; using software fallback");
+fn disablePresenter() callconv(.c) void {
+    presenter_active.store(false, .release);
+    argonrun_log.warn("video: hardware present failed; using software fallback");
 }
 
 fn copyMappedPageToTightBuffer(page: u32, destination: []u8) bool {
@@ -967,7 +777,7 @@ fn hardwareCaptureSurface(page: u32) ?z2d.Surface {
     } };
 }
 
-fn capturePendingMiGfxFrame(context: *anyopaque) callconv(.c) void {
+fn capturePendingHardwareFrame(context: *anyopaque) callconv(.c) void {
     const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
     if (!job.gfx_callback_capture_screenshot) return;
     const page = job.gfx_callback_page;
@@ -975,7 +785,7 @@ fn capturePendingMiGfxFrame(context: *anyopaque) callconv(.c) void {
     if (hardwareCaptureSurface(page)) |surface| {
         dev_screenshot.capture(framebuffer.g_io, surface, .framebuffer_rotated_180) catch {
             argonrun_log.err("video: development screenshot capture failed");
-            restoreMiGfxScreenshotClaim(job);
+            restoreScreenshotClaim(job);
             return;
         };
     } else {
@@ -988,366 +798,159 @@ fn capturePendingMiGfxFrame(context: *anyopaque) callconv(.c) void {
     job.gfx_callback_capture_screenshot = false;
 }
 
-fn miGfxPageAddress(page: u32) u64 {
-    return presenter.pagePhysicalAddress(
-        framebuffer.fb_phys_addr,
-        page,
-        framebuffer.db_var_info.yres,
-        framebuffer.fb_line_length,
-    );
+fn pageFlipReady() bool {
+    return framebuffer.mmap_ptr != null and framebuffer.db_enabled and framebuffer.active_pages >= 2;
 }
 
-fn miGfxDestinationRect(x_offset: u32, y_offset: u32, safe_w: u32, safe_h: u32) struct { x: u32, y: u32 } {
-    return .{
-        .x = device.config.screen_width -| x_offset -| safe_w,
-        .y = device.config.screen_height -| y_offset -| safe_h,
-    };
-}
-
-fn miGfxDestinationGeometryCompatible() bool {
-    return framebuffer.fb_line_length == device.config.screen_width * device.config.bytes_per_pixel and
-        framebuffer.db_var_info.yres == device.config.screen_height;
-}
-
-fn miGfxShutdownDestinationReady() bool {
-    return miGfxDestinationGeometryCompatible();
-}
-
-fn miGfxPresentReady() bool {
-    return framebuffer.mmap_ptr != null and framebuffer.db_enabled and
-        framebuffer.active_pages >= 2 and framebuffer.fb_phys_addr != 0 and
-        miGfxDestinationGeometryCompatible();
+fn presentReady() bool {
+    return pageFlipReady() and presenter.displayReady();
 }
 
 fn copyDisplayedMappedPageToAnimSource() bool {
     return copyMappedPageToTightBuffer(framebuffer.db_page, framebuffer.anim_source[0..]);
 }
 
-fn miGfxLeaseStillActive() bool {
-    return mi_gfx_active.load(.acquire);
+fn presenterStillActive() bool {
+    return presenter_active.load(.acquire);
 }
 
-fn claimMiGfxScreenshotAtPlanBoundary() bool {
+fn claimScreenshotAtFrameBoundary() bool {
     return dev_screenshot.claim();
 }
 
-fn restoreMiGfxScreenshotClaim(job: *fb_mod.BlitJob) void {
+fn restoreScreenshotClaim(job: *fb_mod.BlitJob) void {
     if (!job.gfx_callback_capture_screenshot) return;
     dev_screenshot.restoreClaim();
     job.gfx_callback_capture_screenshot = false;
 }
 
-fn copyStagedArgbFrameToFallbackPage(page: u32, source: []const u8, source_stride_bytes: usize) bool {
-    if (page >= NUM_PAGES) return false;
-    if (device.config.bytes_per_pixel != @sizeOf(u32)) return false;
-    const destination_stride_bytes = @as(usize, device.config.screen_width) * device.config.bytes_per_pixel;
-    return copyStagedArgbFrameToTightPage(
-        framebuffer.pixel_bufs[page][0..],
-        destination_stride_bytes,
-        source,
-        source_stride_bytes,
-        device.config.screen_width,
-        device.config.screen_height,
-    );
-}
-
-fn renderNativeBilinearFallback(page: u32, primary: presenter.PrimaryOperation, source: []const u8) bool {
-    if (page >= NUM_PAGES) return false;
-    const frame = SoftwareFrame{
-        .bytes = source.ptr,
-        .width = primary.source.width,
-        .height = primary.source.height,
-        .pitch = primary.source.stride_bytes,
-        .bytes_per_pixel = 4,
-        .format = .xrgb8888,
-    };
-    if (!validateSoftwareFrameSpan(frame, source.len)) return false;
-    if (primary.dst_x > device.config.screen_width or primary.dst_w > device.config.screen_width - primary.dst_x or primary.dst_y > device.config.screen_height or primary.dst_h > device.config.screen_height - primary.dst_y) return false;
-    var plan: @import("video_filter.zig").Plan = .{};
-    if (!plan.prepare(frame.width, frame.height, primary.dst_w, primary.dst_h, .bilinear)) return false;
-    const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[page][0..]);
-    @memset(destination, 0xff000000);
-    for (0..primary.dst_h) |y| {
-        const physical_y = primary.dst_y + primary.dst_h - 1 - y;
-        for (0..primary.dst_w) |x| {
-            const physical_x = primary.dst_x + primary.dst_w - 1 - x;
-            destination[physical_y * device.config.screen_width + physical_x] = plan.sample(frame, @intCast(x), @intCast(y));
-        }
-    }
-    return true;
-}
-
-fn presentMiGfxFailureFallback(job: *fb_mod.BlitJob, source: []const u8, source_stride_bytes: usize) bool {
+fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
     const page = job.gfx_callback_page;
     const capture_screenshot = job.gfx_callback_capture_screenshot;
-    disableMiGfx();
-    const copied = blk: {
-        if (job.gfx_context) |context| {
-            const lease: *presenter.FrameLease = @ptrCast(@alignCast(context));
-            if (lease.plan.op_count >= 2 and lease.plan.ops[1] == .primary) {
-                const primary = lease.plan.ops[1].primary;
-                if (primary.rotation == .rotate_180) break :blk renderNativeBilinearFallback(page, primary, source);
-            }
-        }
-        break :blk copyStagedArgbFrameToFallbackPage(page, source, source_stride_bytes);
-    };
-    if (!copied) {
-        argonrun_log.err("video: could not copy the staged MI_GFX frame for software fallback");
-        restoreMiGfxScreenshotClaim(job);
+    disablePresenter();
+    if (!recovered) {
+        argonrun_log.err("video: could not recover the failed hardware frame for software presentation");
+        restoreScreenshotClaim(job);
         return false;
-    }
-    if (job.gfx_context) |context| {
-        const lease: *const presenter.FrameLease = @ptrCast(@alignCast(context));
-        if (lease.crt_coverage) |coverage| {
-            const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[page][0..]);
-            for (coverage, 0..) |row_coverage, row| {
-                if (row_coverage == 0) continue;
-                for (pixels[row * device.config.screen_width ..][0..device.config.screen_width]) |*pixel| {
-                    pixel.* = display_effect.attenuatePixelCoverage(pixel.*, row_coverage);
-                }
-            }
-        }
     }
     presentSoftwareBuffer(page);
     if (capture_screenshot) {
-        restoreMiGfxScreenshotClaim(job);
+        restoreScreenshotClaim(job);
         capturePendingSoftwareFrame(page);
     }
     return true;
 }
 
-fn handleMiGfxPresentFailure(context: *anyopaque) callconv(.c) void {
+fn handlePresentFailure(context: *anyopaque) callconv(.c) void {
     const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
-    const staging_stride_bytes = presenter.stagingArgb8888StrideBytes(device.config.screen_width) orelse {
-        disableMiGfx();
-        restoreMiGfxScreenshotClaim(job);
-        argonrun_log.err("video: MI_GFX staging stride unavailable for software fallback");
-        return;
-    };
-    const staging = presenter.stagingPtr() orelse {
-        disableMiGfx();
-        restoreMiGfxScreenshotClaim(job);
-        argonrun_log.err("video: MI_GFX staging buffer unavailable for software fallback");
-        return;
-    };
-    const source = @as([*]const u8, @ptrCast(staging))[0..presenter.stagingAllocationBytes()];
-    _ = presentMiGfxFailureFallback(job, source, staging_stride_bytes);
+    const page = job.gfx_callback_page;
+    const frame: ?*const presenter.Frame = if (job.gfx_context) |held| @ptrCast(@alignCast(held)) else null;
+    const recovered = page < NUM_PAGES and presenter.recoverFrame(frame, framebuffer.pixel_bufs[page][0..]);
+    _ = finishFailedFrame(job, recovered);
 }
 
-fn prepareMiGfxEffectSource(input: MiGfxFrameInput) ?presenter.PlanSource {
-    switch (video_state.effect.active) {
-        .off => return null,
-        .crt => switch (if (input.filter != .nearest) libretro.RETRO_PIXEL_FORMAT_XRGB8888 else input.format) {
-            libretro.RETRO_PIXEL_FORMAT_XRGB8888 => {
-                const coverage = crt_beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return null;
-                if (!presenter.prepareScanlineMask(coverage)) return null;
-                const mask_bytes = std.math.mul(u32, input.safe_h, presenter.scanlineMaskStrideBytes() orelse return null) catch return null;
-                return presenter.scanlineMaskSource(input.safe_h, mask_bytes);
-            },
-            libretro.RETRO_PIXEL_FORMAT_RGB565 => {
-                if (input.y_offset > device.config.screen_height or input.safe_h > device.config.screen_height - input.y_offset) return null;
-                const rows = crt_beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return null;
-                var coverage: [device.config.screen_height]u8 = @splat(0);
-                const destination_y = device.config.screen_height - input.y_offset - input.safe_h;
-                var row: u32 = 0;
-                while (row < input.safe_h) : (row += 1) {
-                    const draw_row = input.safe_h - 1 - row;
-                    coverage[destination_y + row] = rows[draw_row];
-                }
-                if (!presenter.prepareScanlineMask(coverage[0..])) return null;
-                const mask_bytes = std.math.mul(u32, device.config.screen_height, presenter.scanlineMaskStrideBytes() orelse return null) catch return null;
-                return presenter.scanlineMaskSource(device.config.screen_height, mask_bytes);
-            },
-            else => return null,
-        },
-        .lcd => {
-            const col_lut_rev = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..];
-            const row_lut = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..];
-            var bounded_cols: [device.config.screen_width]u32 = undefined;
-            var bounded_rows: [device.config.screen_height]u32 = undefined;
-            var col: u32 = 0;
-            while (col < input.safe_w) : (col += 1) {
-                bounded_cols[col] = @min(col_lut_rev[col], input.frame.width - 1);
-            }
-            var row: u32 = 0;
-            while (row < input.safe_h) : (row += 1) {
-                bounded_rows[row] = @min(row_lut[row], input.frame.height - 1);
-            }
-            const destination = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565 and input.filter == .nearest)
-                miGfxRgb565LcdMaskRequest(input.x_offset, input.y_offset, input.safe_w, input.safe_h)
-            else
-                MiGfxLcdMaskRequest{
-                    .dst_x = miGfxDestinationRect(input.x_offset, input.y_offset, input.safe_w, input.safe_h).x,
-                    .dst_y = miGfxDestinationRect(input.x_offset, input.y_offset, input.safe_w, input.safe_h).y,
-                    .dst_w = input.safe_w,
-                    .dst_h = input.safe_h,
-                };
-            const rotation: @TypeOf(@as(presenter.PrimaryOperation, undefined).rotation) = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565 and input.filter == .nearest) .none else .rotate_180;
-            if (!presenter.prepareLcdMask(
-                destination.dst_x,
-                destination.dst_y,
-                destination.dst_w,
-                destination.dst_h,
-                bounded_cols[0..destination.dst_w],
-                bounded_rows[0..destination.dst_h],
-                input.frame.width,
-                input.frame.height,
-                input.draw_w,
-                input.draw_h,
-                rotation,
-            )) return null;
-            const mask_stride_bytes = presenter.lcdMaskStrideBytes() orelse return null;
-            const source_width = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565 and input.filter == .nearest) device.config.screen_width else destination.dst_w;
-            const source_height = if (input.format == libretro.RETRO_PIXEL_FORMAT_RGB565 and input.filter == .nearest) device.config.screen_height else input.safe_h;
-            const mask_bytes = std.math.mul(u32, source_height, mask_stride_bytes) catch return null;
-            return presenter.lcdMaskSource(source_width, source_height, mask_bytes);
-        },
-    }
-}
-
-fn releaseMiGfxFramePlan(context: *anyopaque) callconv(.c) void {
-    presenter.releaseFrameLease(context);
-}
-
-fn releaseMiGfxFramePlanJob(context: *anyopaque) callconv(.c) void {
+fn releaseJobScreenshotClaim(context: *anyopaque) callconv(.c) void {
     const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
-    restoreMiGfxScreenshotClaim(job);
+    restoreScreenshotClaim(job);
 }
 
-fn tryBuildMiGfxFramePlan(input: MiGfxFrameInput) ?*presenter.FrameLease {
-    const overlay_active = miGfxOverlayHasSpans();
-    const osd_plan_state = activeMiGfxOsdState();
-    const osd_tile = miGfxVisibleOsdTile(osd_plan_state);
+fn tryBeginHardwareFrame(input: FrameInput) ?*presenter.Frame {
+    const overlay_active = overlayHasSpans();
+    const osd_plan_state = activeOsdState();
+    const osd_tile = visibleOsdTile(osd_plan_state);
     const badge_active = ff.ff_active;
-    const clear_source = presenter.clearSource();
     if (osd_plan_state == .unavailable) return null;
 
-    if (!miGfxFrameEligible(.{
-        .hardware_available = mi_gfx_active.load(.acquire),
-        .present_ready = miGfxPresentReady(),
+    if (!frameGateOpen(.{
+        .active = presenter_active.load(.acquire),
+        .present_ready = presentReady(),
         .scale_ready = scale_state.scale_ready,
         .draw_w = input.draw_w,
         .draw_h = input.draw_h,
         .safe_w = input.safe_w,
         .safe_h = input.safe_h,
-        .clear_source_available = if (clear_source) |source| presenter.isValidPlanSource(source) else false,
-        .overlay_layer_available = presenter.layerBytes(.overlay) != null,
-        .osd_layer_available = presenter.layerBytes(.osd) != null,
-        .badge_layer_available = presenter.layerBytes(.badge) != null,
-        .source_width = input.frame.width,
-        .source_height = input.frame.height,
-        .overlay_active = overlay_active,
-        .effect_active = video_state.effect.active != .off,
-        .lcd_effect_active = video_state.effect.active == .lcd,
-        .scanline_mask_available = presenter.scanlineMaskAvailable(),
-        .lcd_mask_available = presenter.lcdMaskAvailable(),
-        .osd_active = miGfxOsdLayerRequired(osd_plan_state),
-        .fast_forward_active = badge_active,
     })) return null;
 
-    const lease = presenter.acquireFrameLease() orelse return null;
-    var keep_lease = true;
-    defer if (keep_lease) presenter.releaseFrameLease(@ptrCast(lease));
-    if (!miGfxLeaseStillActive()) return null;
+    const dimensions = coreDimensions(input) orelse return null;
+    const staging_stride_bytes = presenter.stagingStrideBytes(dimensions.width) orelse return null;
+    const staged = request_types.StagedImage{ .width = dimensions.width, .height = dimensions.height, .stride_bytes = staging_stride_bytes };
+    const effect = effectRequest(input) orelse return null;
+    const request = FrameRequest{
+        .content = .{ .core = .{
+            .source_width = input.frame.width,
+            .source_height = input.frame.height,
+            .source_format = sourceFormat(input.frame),
+            .staged = staged,
+            .staging = if (input.filter == .nearest) .composed else .native,
+            .viewport = .{
+                .x_offset = input.x_offset,
+                .y_offset = input.y_offset,
+                .draw_width = input.draw_w,
+                .draw_height = input.draw_h,
+                .safe_width = input.safe_w,
+                .safe_height = input.safe_h,
+            },
+            .effect = effect,
+        } },
+        .page = input.back,
+        .overlay = overlay_active,
+        .osd = tileRect(osd_tile),
+        .badge = if (badge_active) badgeRect() else null,
+    };
 
-    const dimensions = miGfxCoreDimensions(input) orelse return null;
-    const staging_stride_bytes = presenter.stagingArgb8888StrideBytes(dimensions.width) orelse return null;
-    const staging = presenter.stagingPtr() orelse return null;
+    const frame = presenter.beginFrame(&request) orelse return null;
+    var keep_frame = false;
+    defer if (!keep_frame) presenter.cancelFrame(frame);
+    if (!presenterStillActive()) return null;
+
     ds_staged_preview.clear();
-    const staging_pixels = @as([*]u32, @ptrCast(@alignCast(staging)))[0 .. presenter.stagingAllocationBytes() / @sizeOf(u32)];
-    const source_width = dimensions.width;
-    const source_height = dimensions.height;
-    const staging_used_bytes = std.math.mul(u32, source_height, staging_stride_bytes) catch return null;
-    const core_source = presenter.stagingSource(.argb8888, source_width, source_height, staging_stride_bytes, staging_used_bytes) orelse return null;
-    const effect_source = prepareMiGfxEffectSource(input);
-    if (video_state.effect.active != .off and effect_source == null) return null;
-
-    if (overlay_active and !prepareMiGfxOverlayLayer()) return null;
-    if (osd_tile) |tile| if (!prepareMiGfxTileLayer(tile.pixels, tile.width, tile.height)) return null;
+    if (overlay_active and !prepareOverlayLayer()) return null;
+    if (osd_tile) |tile| if (!prepareTileLayer(tile.pixels, tile.width, tile.height)) return null;
     if (badge_active) {
         const glyph = ff.ffBadgeGlyph(ff.ff_mode);
         if (!osd.ff_badge_tile_ready or !std.mem.eql(u8, glyph, osd.ff_badge_last_glyph)) {
             osd.renderFfBadgeTile(framebuffer.g_io, framebuffer.g_allocator, glyph, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
-        if (!osd.ff_badge_tile_ready or !prepareMiGfxBadgeLayer()) return null;
+        if (!osd.ff_badge_tile_ready or !prepareBadgeLayer()) return null;
     }
 
-    const resources = MiGfxPlanResources{
-        .clear_source = clear_source,
-        .core_source = core_source,
-        .effect_source = effect_source,
-        .overlay_source = if (overlay_active) presenter.layerSource(.overlay, device.config.screen_width, device.config.screen_height, presenter.overlayLayerUsedBytes()) else null,
-        .osd_source = if (osd_tile) |tile| blk: {
-            const stride_bytes = presenter.layerStrideBytes(.osd) orelse break :blk null;
-            const used_bytes = std.math.mul(u32, tile.height, stride_bytes) catch break :blk null;
-            break :blk presenter.layerSource(.osd, tile.width, tile.height, used_bytes);
-        } else null,
-        .badge_source = if (badge_active) blk: {
-            const stride_bytes = presenter.layerStrideBytes(.badge) orelse break :blk null;
-            const used_bytes = std.math.mul(u32, osd.BADGE_H, stride_bytes) catch break :blk null;
-            break :blk presenter.layerSource(.badge, osd.FF_BADGE_W, osd.BADGE_H, used_bytes);
-        } else null,
-        .effect = video_state.effect.active,
-        .overlay_active = overlay_active,
-        .osd_tile = osd_tile,
-        .badge_active = badge_active,
-    };
-
-    if (!miGfxLeaseStillActive()) return null;
-    if (!buildMiGfxPlanThenStageCore(lease, input, resources, staging_pixels, stageNeonCoreFrame)) return null;
-    keep_lease = false;
-    return lease;
+    if (!stageBegunCore(frame, input, video_state.effect.active == .crt, staged, stageNeonCoreFrame)) return null;
+    keep_frame = true;
+    return frame;
 }
 
-fn tryBuildSettingsMiGfxFramePlan() ?*presenter.FrameLease {
-    if (!mi_gfx_active.load(.acquire) or !miGfxPresentReady()) return null;
-    const osd_plan_state = activeMiGfxOsdState();
+fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
+    if (!presenter_active.load(.acquire) or !presentReady()) return null;
+    const osd_plan_state = activeOsdState();
     if (osd_plan_state == .unavailable) return null;
-    const tile = miGfxVisibleOsdTile(osd_plan_state);
-    const lease = presenter.acquireFrameLease() orelse return null;
-    var release_lease = true;
-    defer if (release_lease) presenter.releaseFrameLease(@ptrCast(lease));
-    if (!miGfxLeaseStillActive()) return null;
+    const tile = visibleOsdTile(osd_plan_state);
+    const request = FrameRequest{ .content = .display_image, .page = back, .osd = tileRect(tile) };
+    const frame = presenter.beginFrame(&request) orelse return null;
+    var keep_frame = false;
+    defer if (!keep_frame) presenter.cancelFrame(frame);
+    if (!presenterStillActive()) return null;
     ds_staged_preview.clear();
-    if (!presenter.stageFullArgb8888Frame(std.mem.sliceAsBytes(&settings_background))) return null;
-    const stride = presenter.stagingArgb8888StrideBytes(device.config.screen_width) orelse return null;
-    const source = presenter.stagingSource(.argb8888, device.config.screen_width, device.config.screen_height, stride, stride * device.config.screen_height) orelse return null;
-    lease.plan = .{};
-    lease.crt_coverage = null;
-    lease.plan.clear_required = false;
-    if (!lease.plan.append(.{ .primary = .{
-        .source = source,
-        .format = .argb8888,
-        .dst_x = 0,
-        .dst_y = 0,
-        .dst_w = device.config.screen_width,
-        .dst_h = device.config.screen_height,
-        .rotation = .none,
-    } })) return null;
+    if (!presenter.stageFullFrame(frame, std.mem.sliceAsBytes(&settings_background))) return null;
     if (tile) |visible| {
-        if (!prepareMiGfxTileLayer(visible.pixels, visible.width, visible.height) or
-            !appendMiGfxOsd(lease, visible)) return null;
+        if (!prepareTileLayer(visible.pixels, visible.width, visible.height)) return null;
     }
-    if (!lease.plan.validate()) return null;
-    release_lease = false;
-    return lease;
+    keep_frame = true;
+    return frame;
 }
 
-fn queueMiGfxFramePlan(lease: *presenter.FrameLease, back: u32, screenshot_pending: bool) void {
-    const capture_screenshot = screenshot_pending and claimMiGfxScreenshotAtPlanBoundary();
-    framebuffer.blit_thread.submit(back, .{
+fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bool) void {
+    const capture_screenshot = screenshot_pending and claimScreenshotAtFrameBoundary();
+    var job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[back],
         .len = buf_size,
-        .gfx_submit_plan = presenter.submitFramePlan,
-        .gfx_dst_padd = miGfxPageAddress(back),
-        .gfx_context = @ptrCast(lease),
-        .gfx_on_error_job = handleMiGfxPresentFailure,
-        .gfx_on_complete_ctx = releaseMiGfxFramePlan,
-        .gfx_on_complete_job = releaseMiGfxFramePlanJob,
-        .gfx_on_fence_job = if (capture_screenshot) capturePendingMiGfxFrame else null,
+        .gfx_on_error_job = handlePresentFailure,
+        .gfx_on_complete_job = releaseJobScreenshotClaim,
+        .gfx_on_fence_job = if (capture_screenshot) capturePendingHardwareFrame else null,
         .gfx_callback_page = back,
         .gfx_callback_capture_screenshot = capture_screenshot,
-    });
+    };
+    presenter.attachToJob(&job, frame);
+    framebuffer.blit_thread.submit(back, job);
 }
 
 var idle_warning_active: bool = false;
@@ -1416,84 +1019,35 @@ inline fn easeInCubic(t: f32) f32 {
 }
 
 fn tryPresentTransitionFrame() bool {
-    if (!mi_gfx_active.load(.acquire)) return false;
+    if (!presenter_active.load(.acquire)) return false;
     if (!presenter.isInitialized()) {
-        disableMiGfx();
+        disablePresenter();
         return false;
     }
-    if (framebuffer.fb_phys_addr == 0 or
-        (framebuffer.mmap_ptr == null and framebuffer.fb_fd < 0))
-    {
-        disableMiGfx();
-        return false;
-    }
-    if (!miGfxShutdownDestinationReady()) {
-        disableMiGfx();
+    if (!presenter.displayReady() or (framebuffer.mmap_ptr == null and framebuffer.fb_fd < 0)) {
+        disablePresenter();
         return false;
     }
 
-    const dst_padd = miGfxPageAddress(0);
-    if (dst_padd == 0) {
-        disableMiGfx();
-        return false;
-    }
-
-    const lease = presenter.acquireFrameLease() orelse {
-        disableMiGfx();
+    const request = FrameRequest{ .content = .display_image, .page = 0 };
+    const frame = presenter.beginFrame(&request) orelse {
+        disablePresenter();
         return false;
     };
-    var lease_held = true;
-    defer if (lease_held) presenter.releaseFrameLease(@ptrCast(lease));
 
     ds_staged_preview.clear();
-    if (!presenter.stageFullArgb8888Frame(framebuffer.pixel_bufs[0][0..])) {
-        disableMiGfx();
+    if (!presenter.stageFullFrame(frame, framebuffer.pixel_bufs[0][0..])) {
+        presenter.cancelFrame(frame);
+        disablePresenter();
         return false;
     }
-
-    const stride_bytes = presenter.stagingArgb8888StrideBytes(device.config.screen_width) orelse {
-        disableMiGfx();
-        return false;
-    };
-    const used_bytes = std.math.mul(u32, device.config.screen_height, stride_bytes) catch {
-        disableMiGfx();
-        return false;
-    };
-    const source = presenter.stagingSource(
-        .argb8888,
-        device.config.screen_width,
-        device.config.screen_height,
-        stride_bytes,
-        used_bytes,
-    ) orelse {
-        disableMiGfx();
-        return false;
-    };
-
-    lease.plan.clear_required = false;
-    if (!lease.plan.append(.{ .primary = .{
-        .source = source,
-        .format = .argb8888,
-        .dst_x = 0,
-        .dst_y = 0,
-        .dst_w = device.config.screen_width,
-        .dst_h = device.config.screen_height,
-        .rotation = .none,
-    } }) or !lease.plan.validate()) {
-        disableMiGfx();
-        return false;
-    }
-
-    const submit_rc = presenter.submitFramePlan(@ptrCast(lease), dst_padd);
-    presenter.releaseFrameLease(@ptrCast(lease));
-    lease_held = false;
-    if (submit_rc != 0) {
-        disableMiGfx();
+    if (presenter.present(frame) != .presented) {
+        disablePresenter();
         return false;
     }
 
     if (!fb_mod.panToPageChecked(framebuffer.fb_fd, &framebuffer.db_var_info, 0)) {
-        disableMiGfx();
+        disablePresenter();
         return false;
     }
     return true;
@@ -1570,34 +1124,23 @@ fn refreshFbLineLength() void {
     const r_fix = linux.ioctl(framebuffer.fb_fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&finfo));
     if (@as(isize, @bitCast(r_fix)) >= 0) {
         framebuffer.fb_line_length = finfo.line_length;
-        framebuffer.fb_phys_addr = @intCast(finfo.smem_start);
     } else {
         framebuffer.fb_line_length = device.config.screen_width * device.config.bytes_per_pixel;
-        framebuffer.fb_phys_addr = 0;
     }
 }
 
-fn initMiGfx() void {
-    mi_gfx_overlay_ready = false;
+fn initPresenter() void {
+    overlay_layer_ready = false;
     presenter.setLogger(argonrun_log.info);
-    if (std.c.getenv("ARGON_MI_GFX")) |value| {
-        if (std.mem.eql(u8, std.mem.span(value), "0")) {
-            argonrun_log.info("video: MI_GFX disabled by ARGON_MI_GFX=0");
-            return;
-        }
-    }
-    if (!framebuffer.db_enabled or framebuffer.mmap_ptr == null) return;
-    if (framebuffer.active_pages < 2 or framebuffer.fb_phys_addr == 0) return;
-    if (framebuffer.db_var_info.yres != device.config.screen_height) return;
-    if (framebuffer.fb_line_length != device.config.screen_width * device.config.bytes_per_pixel) {
-        argonrun_log.info("video: framebuffer stride mismatch; MI_GFX disabled");
-        return;
-    }
-    if (framebuffer.db_var_info.yres_virtual < framebuffer.db_var_info.yres * framebuffer.active_pages) return;
-    if (!presenter.loadLibs() or !presenter.initMma()) return;
-
-    mi_gfx_active.store(true, .release);
-    argonrun_log.info("video: MI_GFX present active");
+    if (presenter.init(.{
+        .fd = framebuffer.fb_fd,
+        .page_count = framebuffer.active_pages,
+        .line_length_bytes = framebuffer.fb_line_length,
+        .rows = framebuffer.db_var_info.yres,
+        .virtual_rows = framebuffer.db_var_info.yres_virtual,
+        .mapped = framebuffer.mmap_ptr != null,
+        .buffered = framebuffer.db_enabled,
+    })) presenter_active.store(true, .release);
 }
 
 /// Opens framebuffer resources and loads overlays.
@@ -1605,8 +1148,7 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
     framebuffer.g_io = io;
     presenter.setIo(io);
     framebuffer.g_allocator = allocator;
-    framebuffer.fb_phys_addr = 0;
-    mi_gfx_active.store(false, .release);
+    presenter_active.store(false, .release);
     blit_stage_timing_enabled = if (std.c.getenv("ARGON_BLIT_PROFILE")) |value| std.mem.len(value) > 0 else false;
 
     framebuffer.active_pages = video_state.DEFAULT_PAGES;
@@ -1677,7 +1219,7 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
         }
     }
     framebuffer.db_page = 0;
-    initMiGfx();
+    initPresenter();
 
     const path = overlay_path orelse return;
     const overlay = switch (overlay_ops.decodeOverlay(framebuffer.g_allocator, path.ptr)) {
@@ -1737,7 +1279,7 @@ pub fn getBaseDimensions() struct { w: u32, h: u32 } {
     return .{ .w = scale_state.base_w, .h = scale_state.base_h };
 }
 
-/// Stops the framebuffer worker without releasing MI_GFX resources.
+/// Stops the framebuffer worker without releasing presenter resources.
 pub fn stopMmaWorker() void {
     framebuffer.blit_thread.drainAndStop();
     framebuffer.db_enabled = false;
@@ -1745,19 +1287,17 @@ pub fn stopMmaWorker() void {
 
 /// Stops blitting and releases mapped pages.
 pub fn releaseMmaBuffers() void {
-    mi_gfx_overlay_ready = false;
+    overlay_layer_ready = false;
     stopMmaWorker();
-    mi_gfx_active.store(false, .release);
+    presenter_active.store(false, .release);
     ds_staged_preview.clear();
-    presenter.deinitMma();
-    presenter.closeDev();
+    presenter.deinit();
     if (framebuffer.mmap_ptr) |p| {
         _ = linux.munmap(p, framebuffer.mmap_size);
         framebuffer.mmap_ptr = null;
         framebuffer.mmap_size = 0;
         framebuffer.mmap_page_stride = 0;
     }
-    framebuffer.fb_phys_addr = 0;
 }
 
 /// Releases framebuffer, overlay, and mapping resources.
@@ -1885,7 +1425,7 @@ var ds_capture_layout: [512 * 384]u32 = undefined;
 fn handleNativeDsPresentFailure(_: *anyopaque) callconv(.c) void {
     // Borrowed core screens are no longer available here. Keep the previous
     // display page and let the next frame take the standard software path.
-    disableMiGfx();
+    disablePresenter();
 }
 
 /// Presents borrowed DS screens through hardware or composes the selected layout for software presentation.
@@ -1916,7 +1456,7 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     if (dev_screenshot.pending() or osd_state.raw_snapshot_state == .requested or
         benchmark_hash_request != null or video_state.effect.active != .off) return false;
     if (skip_frame or ff_suppress_present) return true;
-    if (!mi_gfx_active.load(.acquire) or !miGfxPresentReady() or !scale_state.scale_ready or
+    if (!presenter_active.load(.acquire) or !presentReady() or !scale_state.scale_ready or
         framebuffer.fb_fd < 0 or device.config.screen_width < 256 or device.config.screen_height < 384) return false;
     const draw_w = scale_state.scale_draw_w;
     const draw_h = scale_state.scale_draw_h;
@@ -1924,26 +1464,36 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     const y = scale_state.scale_y_off;
     if (draw_w == 0 or draw_h == 0 or x + draw_w > device.config.screen_width or
         y + draw_h > device.config.screen_height) return false;
-    const state = activeMiGfxOsdState();
+    const state = activeOsdState();
     if (state == .unavailable) return false;
-    const tile = miGfxVisibleOsdTile(state);
-    const overlay = miGfxOverlayHasSpans();
+    const tile = visibleOsdTile(state);
+    const overlay = overlayHasSpans();
     // Fast-forward badge preparation follows the standard path.
     if (ff.ff_active) return false;
     const full_page = x == 0 and y == 0 and draw_w == device.config.screen_width and draw_h == device.config.screen_height;
-    const clear = if (full_page) null else presenter.clearSource() orelse return false;
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     framebuffer.blit_thread.waitUntilPageAvailable(back);
-    const lease = presenter.acquireFrameLease() orelse return false;
+    const request = FrameRequest{
+        .content = .{ .dual_screen = .{
+            .placement = .{ .x = x, .y = y, .width = draw_w, .height = draw_h },
+            .screen = .{ .width = 256, .height = 192, .stride_bytes = 256 * 4 },
+            .swapped = ds_screens_swapped,
+            .inset = ds_layout == .pip,
+            .full_display = full_page,
+        } },
+        .page = back,
+        .overlay = overlay,
+        .osd = tileRect(tile),
+    };
+    const frame = presenter.beginFrame(&request) orelse return false;
     var held = true;
-    defer if (held) presenter.releaseFrameLease(@ptrCast(lease));
-    if (!miGfxLeaseStillActive()) return false;
-    if (overlay and !prepareMiGfxOverlayLayer()) return false;
-    if (tile) |t| if (!prepareMiGfxTileLayer(t.pixels, t.width, t.height)) return false;
-    const staging = presenter.stagingPtr() orelse return false;
-    const bytes = ds_native.screen_pixels * 2 * 4;
-    if (presenter.stagingAllocationBytes() < bytes) return false;
-    const pixels = @as([*]u32, @ptrCast(@alignCast(staging)))[0 .. ds_native.screen_pixels * 2];
+    defer if (held) presenter.cancelFrame(frame);
+    if (!presenterStillActive()) return false;
+    if (overlay and !prepareOverlayLayer()) return false;
+    if (tile) |t| if (!prepareTileLayer(t.pixels, t.width, t.height)) return false;
+    const staging = presenter.stagingPixels(frame) orelse return false;
+    if (staging.len < ds_native.screen_pixels * 2) return false;
+    const pixels = staging[0 .. ds_native.screen_pixels * 2];
     const t0 = nowNs();
     defer {
         blit_ns_total += nowNs() - t0;
@@ -1954,50 +1504,30 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     if (runner_input.pointerPosition()) |pointer| {
         ds_native.drawPointer(pixels[ds_native.screen_pixels..], 256, pointer.x, pointer.y, framebuffer.g_osd_bg, framebuffer.g_osd_accent);
     }
-    const source = presenter.stagingSource(.argb8888, 256, 192, 256 * 4, ds_native.screen_pixels * 4) orelse return false;
-    var bottom_source = source;
-    bottom_source.padd += ds_native.screen_pixels * 4;
-    const main_source = if (ds_screens_swapped) bottom_source else source;
-    const inset_source = if (ds_screens_swapped) source else bottom_source;
     const main_offset: usize = if (ds_screens_swapped) ds_native.screen_pixels else 0;
     const inset_offset: usize = if (ds_screens_swapped) 0 else ds_native.screen_pixels;
     for (pixels[main_offset..][0..ds_native.screen_pixels]) |*pixel| pixel.* |= 0xff000000;
     if (ds_layout == .pip) {
         for (pixels[inset_offset..][0..ds_native.screen_pixels]) |*pixel| pixel.* = (pixel.* & 0x00ffffff) | 0x80000000;
     }
-    const main_dst = miGfxDestinationRect(x, y, draw_w, draw_h);
-    const small_x = (draw_w + 1) / 2;
-    const small_y = (draw_h + 1) / 2;
-    const small_dst = miGfxDestinationRect(x + small_x, y + small_y, draw_w - small_x, draw_h - small_y);
-    lease.plan = .{ .clear_required = !full_page };
-    if (clear) |clear_source| if (!lease.plan.append(.{ .primary = .{ .source = clear_source, .format = .argb8888, .dst_x = 0, .dst_y = 0, .dst_w = device.config.screen_width, .dst_h = device.config.screen_height, .rotation = .none } })) return false;
-    if (!lease.plan.append(.{ .primary = .{ .source = main_source, .format = .argb8888, .dst_x = main_dst.x, .dst_y = main_dst.y, .dst_w = draw_w, .dst_h = draw_h, .rotation = .rotate_180 } })) return false;
-    if (ds_layout == .pip) {
-        if (!lease.plan.append(.{ .blend = .{ .source = inset_source, .dst_x = small_dst.x, .dst_y = small_dst.y, .dst_w = draw_w - small_x, .dst_h = draw_h - small_y, .rotation = .rotate_180 } })) return false;
-    }
-    if (overlay and !appendMiGfxOverlay(lease, miGfxPageAddress(back))) return false;
-    if (tile) |t| if (!appendMiGfxOsd(lease, t)) return false;
-    if (!lease.plan.validate()) return false;
     if (video_state.save_state_frame.tracking) {
         ds_staged_preview.publish(pixels);
         ds_staged_preview.swapped = ds_screens_swapped;
         ds_staged_preview.single_screen = ds_layout == .single_screen;
     }
-    if (!miGfxLeaseStillActive()) return false;
-    framebuffer.blit_thread.submit(back, .{
+    if (!presenterStillActive()) return false;
+    var job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[back],
         .len = buf_size,
-        .gfx_submit_plan = presenter.submitFramePlan,
-        .gfx_dst_padd = miGfxPageAddress(back),
-        .gfx_context = @ptrCast(lease),
         .gfx_on_error_job = handleNativeDsPresentFailure,
-        .gfx_on_complete_ctx = releaseMiGfxFramePlan,
         .gfx_release_before_pan = true,
-    });
+    };
+    presenter.attachToJob(&job, frame);
+    framebuffer.blit_thread.submit(back, job);
     held = false;
     framebuffer.db_page = back;
     if (!ds_native_announced) {
-        argonrun_log.info("video: DS native presentation active (two 256x192 screens, MI_GFX scaling)");
+        argonrun_log.info("video: DS native presentation active (two 256x192 screens, hardware scaling)");
         ds_native_announced = true;
     }
     return true;
@@ -2009,7 +1539,7 @@ pub fn videoRefreshCallback(
     height: c_uint,
     pitch: usize,
 ) callconv(.c) void {
-    // This snapshot controls validation and early skips. Recheck hardware screenshot ownership after acquiring the MI_GFX lease.
+    // This snapshot controls validation and early skips. Recheck hardware screenshot ownership after beginning the hardware frame.
     const screenshot_requested = dev_screenshot.pending();
     const raw_snapshot_pending = osd_state.raw_snapshot_state == .requested;
     const save_state_capture_pending = video_state.save_state_frame.tracking;
@@ -2099,7 +1629,7 @@ pub fn videoRefreshCallback(
     }
 
     framebuffer.blit_thread.waitUntilPageAvailable(back);
-    switch (selectMiGfxPlanOrRenderNeonFallback(tryBuildMiGfxFramePlan(.{
+    switch (selectHardwareOrSoftwareFrame(tryBeginHardwareFrame(.{
         .frame = frame,
         .back = back,
         .format = libretro.env_state.pixel_format,
@@ -2120,8 +1650,8 @@ pub fn videoRefreshCallback(
         .col_lut_rev = col_lut_rev,
         .row_lut = row_lut,
     })) {
-        .hardware => |lease| {
-            queueMiGfxFramePlan(lease, back, screenshot_requested);
+        .hardware => |hardware_frame| {
+            queueHardwareFrame(hardware_frame, back, screenshot_requested);
             framebuffer.db_page = back;
             return;
         },
@@ -2236,7 +1766,7 @@ fn prepareSettingsBackground() bool {
 }
 
 fn blendSettingsCard(back: u32) void {
-    const tile = miGfxVisibleOsdTile(activeMiGfxOsdState()) orelse return;
+    const tile = visibleOsdTile(activeOsdState()) orelse return;
     const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
     for (0..tile.height) |y| {
         for (0..tile.width) |x| {
@@ -2264,8 +1794,8 @@ pub fn compositeAndSubmitSettingsFrame() void {
     if (back >= NUM_PAGES) return;
     framebuffer.blit_thread.waitUntilPageAvailable(back);
     const screenshot_pending = dev_screenshot.pending();
-    if (tryBuildSettingsMiGfxFramePlan()) |lease| {
-        queueMiGfxFramePlan(lease, back, screenshot_pending);
+    if (tryBeginSettingsFrame(back)) |frame| {
+        queueHardwareFrame(frame, back, screenshot_pending);
         framebuffer.db_page = back;
         return;
     }
@@ -2440,13 +1970,9 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const FF_BADGE_Y = ModuleTestOwner.FF_BADGE_Y;
     /// Provides the original declaration for regression tests.
-    pub const MiGfxFrameInfo = ModuleTestOwner.MiGfxFrameInfo;
+    pub const FrameInput = ModuleTestOwner.FrameInput;
     /// Provides the original declaration for regression tests.
-    pub const MiGfxFrameInput = ModuleTestOwner.MiGfxFrameInput;
-    /// Provides the original declaration for regression tests.
-    pub const MiGfxPlanResources = ModuleTestOwner.MiGfxPlanResources;
-    /// Provides the original declaration for regression tests.
-    pub const MiGfxTile = ModuleTestOwner.MiGfxTile;
+    pub const OsdTile = ModuleTestOwner.OsdTile;
     /// Provides the original declaration for regression tests.
     pub const NUM_PAGES = ModuleTestOwner.NUM_PAGES;
     /// Provides the original declaration for regression tests.
@@ -2458,25 +1984,21 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const SoftwareFrame = ModuleTestOwner.SoftwareFrame;
     /// Provides the original declaration for regression tests.
-    pub const activeMiGfxOsdState = ModuleTestOwner.activeMiGfxOsdState;
+    pub const activeOsdState = ModuleTestOwner.activeOsdState;
     /// Provides the original declaration for regression tests.
     pub const buf_size = ModuleTestOwner.buf_size;
     /// Provides the original declaration for regression tests.
-    pub const buildMiGfxFramePlan = ModuleTestOwner.buildMiGfxFramePlan;
-    /// Provides the original declaration for regression tests.
-    pub const buildMiGfxPlanThenStageCore = ModuleTestOwner.buildMiGfxPlanThenStageCore;
-    /// Provides the original declaration for regression tests.
     pub const builtin = ModuleTestOwner.builtin;
     /// Provides the original declaration for regression tests.
-    pub const capturePendingMiGfxFrame = ModuleTestOwner.capturePendingMiGfxFrame;
+    pub const capturePendingHardwareFrame = ModuleTestOwner.capturePendingHardwareFrame;
     /// Provides the original declaration for regression tests.
     pub const captureRawCoreFrame = ModuleTestOwner.captureRawCoreFrame;
     /// Provides the original declaration for regression tests.
-    pub const claimMiGfxScreenshotAtPlanBoundary = ModuleTestOwner.claimMiGfxScreenshotAtPlanBoundary;
+    pub const claimScreenshotAtFrameBoundary = ModuleTestOwner.claimScreenshotAtFrameBoundary;
     /// Provides the original declaration for regression tests.
-    pub const copyMiGfxOverlayLayer = ModuleTestOwner.copyMiGfxOverlayLayer;
+    pub const copyOverlayLayer = ModuleTestOwner.copyOverlayLayer;
     /// Provides the original declaration for regression tests.
-    pub const copyMiGfxTileLayer = ModuleTestOwner.copyMiGfxTileLayer;
+    pub const copyTileLayer = ModuleTestOwner.copyTileLayer;
     /// Provides the original declaration for regression tests.
     pub const core_frame = ModuleTestOwner.core_frame;
     /// Provides the original declaration for regression tests.
@@ -2490,7 +2012,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const ff = ModuleTestOwner.ff;
     /// Provides the original declaration for regression tests.
-    pub const fillMiGfxScanlineRows = ModuleTestOwner.fillMiGfxScanlineRows;
+    pub const fillScanlineRows = ModuleTestOwner.fillScanlineRows;
     /// Provides the original declaration for regression tests.
     pub const framebuffer = ModuleTestOwner.framebuffer;
     /// Provides the original declaration for regression tests.
@@ -2500,27 +2022,35 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const linux = ModuleTestOwner.linux;
     /// Provides the original declaration for regression tests.
-    pub const miGfxDestinationRect = ModuleTestOwner.miGfxDestinationRect;
+    pub const FrameGate = ModuleTestOwner.FrameGate;
     /// Provides the original declaration for regression tests.
-    pub const miGfxFrameEligible = ModuleTestOwner.miGfxFrameEligible;
+    pub const finishFailedFrame = ModuleTestOwner.finishFailedFrame;
     /// Provides the original declaration for regression tests.
-    pub const miGfxLeaseStillActive = ModuleTestOwner.miGfxLeaseStillActive;
+    pub const frameGateOpen = ModuleTestOwner.frameGateOpen;
     /// Provides the original declaration for regression tests.
-    pub const miGfxRgb565LcdMaskRequest = ModuleTestOwner.miGfxRgb565LcdMaskRequest;
+    pub const handlePresentFailure = ModuleTestOwner.handlePresentFailure;
     /// Provides the original declaration for regression tests.
-    pub const miGfxShutdownDestinationReady = ModuleTestOwner.miGfxShutdownDestinationReady;
+    pub const stageBegunCore = ModuleTestOwner.stageBegunCore;
     /// Provides the original declaration for regression tests.
-    pub const mi_gfx = ModuleTestOwner.mi_gfx;
+    pub const stageCoreFrame = ModuleTestOwner.stageCoreFrame;
+    /// Provides the original declaration for regression tests.
+    pub const tileRect = ModuleTestOwner.tileRect;
+    /// Provides the original declaration for regression tests.
+    pub const pageFlipReady = ModuleTestOwner.pageFlipReady;
+    /// Provides the original declaration for regression tests.
+    pub const visibleOsdTile = ModuleTestOwner.visibleOsdTile;
+    /// Provides the original declaration for regression tests.
+    pub const request_types = ModuleTestOwner.request_types;
+    /// Provides the original declaration for regression tests.
+    pub const presenterStillActive = ModuleTestOwner.presenterStillActive;
     /// Borrows original mutable storage for regression tests.
-    pub const mi_gfx_active = &ModuleTestOwner.mi_gfx_active;
+    pub const presenter_active = &ModuleTestOwner.presenter_active;
     /// Provides the original declaration for regression tests.
     pub const osd = ModuleTestOwner.osd;
     /// Provides the original declaration for regression tests.
     pub const osd_state = ModuleTestOwner.osd_state;
     /// Provides the original declaration for regression tests.
-    pub const prepareCachedMiGfxOverlayLayer = ModuleTestOwner.prepareCachedMiGfxOverlayLayer;
-    /// Provides the original declaration for regression tests.
-    pub const presentMiGfxFailureFallback = ModuleTestOwner.presentMiGfxFailureFallback;
+    pub const prepareCachedOverlayLayer = ModuleTestOwner.prepareCachedOverlayLayer;
     /// Provides the original declaration for regression tests.
     pub const presentSoftwareBuffer = ModuleTestOwner.presentSoftwareBuffer;
     /// Borrows original mutable storage for regression tests.
@@ -2528,11 +2058,11 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const renderNeonBaseFrame = ModuleTestOwner.renderNeonBaseFrame;
     /// Provides the original declaration for regression tests.
-    pub const restoreMiGfxScreenshotClaim = ModuleTestOwner.restoreMiGfxScreenshotClaim;
+    pub const restoreScreenshotClaim = ModuleTestOwner.restoreScreenshotClaim;
     /// Provides the original declaration for regression tests.
     pub const scale_state = ModuleTestOwner.scale_state;
     /// Provides the original declaration for regression tests.
-    pub const selectMiGfxPlanOrRenderNeonFallback = ModuleTestOwner.selectMiGfxPlanOrRenderNeonFallback;
+    pub const selectHardwareOrSoftwareFrame = ModuleTestOwner.selectHardwareOrSoftwareFrame;
     /// Provides the original declaration for regression tests.
     pub const stageNeonCoreFrame = ModuleTestOwner.stageNeonCoreFrame;
     /// Borrows original mutable storage for regression tests.
@@ -2544,7 +2074,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Borrows original mutable storage for regression tests.
     pub const test_now_ns_sequence_index = &ModuleTestOwner.test_now_ns_sequence_index;
     /// Provides the original declaration for regression tests.
-    pub const tryBuildMiGfxFramePlan = ModuleTestOwner.tryBuildMiGfxFramePlan;
+    pub const tryBeginHardwareFrame = ModuleTestOwner.tryBeginHardwareFrame;
     /// Provides the original declaration for regression tests.
     pub const prepareSettingsBackground = ModuleTestOwner.prepareSettingsBackground;
     /// Provides the original declaration for regression tests.

@@ -5,11 +5,9 @@ const OverlaySpan = fixtures.OverlaySpan;
 const RawCaptureStats = fixtures.RawCaptureStats;
 const SETTINGS_CARD_X_LOGICAL = fixtures.SETTINGS_CARD_X_LOGICAL;
 const SoftwareFrame = fixtures.SoftwareFrame;
-const buildMiGfxFramePlan = fixtures.buildMiGfxFramePlan;
 const device = fixtures.device;
 const framebuffer = fixtures.framebuffer;
 const libretro = fixtures.libretro;
-const mi_gfx = fixtures.mi_gfx;
 const osd = fixtures.osd;
 const osd_state = fixtures.osd_state;
 const rawCaptureStats = fixtures.rawCaptureStats;
@@ -25,11 +23,19 @@ const FF_BADGE_X = subject.TestAccess.FF_BADGE_X;
 
 const FF_BADGE_Y = subject.TestAccess.FF_BADGE_Y;
 
-const MiGfxFrameInfo = subject.TestAccess.MiGfxFrameInfo;
+const FrameInput = subject.TestAccess.FrameInput;
 
-const MiGfxFrameInput = subject.TestAccess.MiGfxFrameInput;
+const FrameGate = subject.TestAccess.FrameGate;
 
-const MiGfxPlanResources = subject.TestAccess.MiGfxPlanResources;
+const finishFailedFrame = subject.TestAccess.finishFailedFrame;
+
+const frameGateOpen = subject.TestAccess.frameGateOpen;
+
+const handlePresentFailure = subject.TestAccess.handlePresentFailure;
+
+const stageBegunCore = subject.TestAccess.stageBegunCore;
+
+const stageCoreFrame = subject.TestAccess.stageCoreFrame;
 
 const NUM_PAGES = subject.TestAccess.NUM_PAGES;
 
@@ -37,13 +43,11 @@ const NeonCoreInput = subject.TestAccess.NeonCoreInput;
 
 const buf_size = subject.TestAccess.buf_size;
 
-const buildMiGfxPlanThenStageCore = subject.TestAccess.buildMiGfxPlanThenStageCore;
-
 const builtin = subject.TestAccess.builtin;
 
-const capturePendingMiGfxFrame = subject.TestAccess.capturePendingMiGfxFrame;
+const capturePendingHardwareFrame = subject.TestAccess.capturePendingHardwareFrame;
 
-const claimMiGfxScreenshotAtPlanBoundary = subject.TestAccess.claimMiGfxScreenshotAtPlanBoundary;
+const claimScreenshotAtFrameBoundary = subject.TestAccess.claimScreenshotAtFrameBoundary;
 
 const compositeAndSubmitSettingsFrame = subject.compositeAndSubmitSettingsFrame;
 
@@ -53,7 +57,7 @@ const fb_mod = subject.TestAccess.fb_mod;
 
 const ff = subject.TestAccess.ff;
 
-const fillMiGfxScanlineRows = subject.TestAccess.fillMiGfxScanlineRows;
+const fillScanlineRows = subject.TestAccess.fillScanlineRows;
 
 const formatFramePerformanceLog = subject.formatFramePerformanceLog;
 
@@ -61,17 +65,7 @@ const hardwareCaptureSurface = subject.TestAccess.hardwareCaptureSurface;
 
 const linux = subject.TestAccess.linux;
 
-const miGfxDestinationRect = subject.TestAccess.miGfxDestinationRect;
-
-const miGfxFrameEligible = subject.TestAccess.miGfxFrameEligible;
-
-const miGfxLeaseStillActive = subject.TestAccess.miGfxLeaseStillActive;
-
-const miGfxRgb565LcdMaskRequest = subject.TestAccess.miGfxRgb565LcdMaskRequest;
-
-const miGfxShutdownDestinationReady = subject.TestAccess.miGfxShutdownDestinationReady;
-
-const presentMiGfxFailureFallback = subject.TestAccess.presentMiGfxFailureFallback;
+const presenterStillActive = subject.TestAccess.presenterStillActive;
 
 const presentSoftwareBuffer = subject.TestAccess.presentSoftwareBuffer;
 
@@ -81,15 +75,15 @@ const renderCrtShutdown = subject.renderCrtShutdown;
 
 const renderNeonBaseFrame = subject.TestAccess.renderNeonBaseFrame;
 
-const restoreMiGfxScreenshotClaim = subject.TestAccess.restoreMiGfxScreenshotClaim;
+const restoreScreenshotClaim = subject.TestAccess.restoreScreenshotClaim;
 
-const selectMiGfxPlanOrRenderNeonFallback = subject.TestAccess.selectMiGfxPlanOrRenderNeonFallback;
+const selectHardwareOrSoftwareFrame = subject.TestAccess.selectHardwareOrSoftwareFrame;
 
 const stageNeonCoreFrame = subject.TestAccess.stageNeonCoreFrame;
 
 const stopMmaWorker = subject.stopMmaWorker;
 
-const tryBuildMiGfxFramePlan = subject.TestAccess.tryBuildMiGfxFramePlan;
+const tryBeginHardwareFrame = subject.TestAccess.tryBeginHardwareFrame;
 
 const shutdown_lifecycle = @import("../../shutdown_lifecycle.zig");
 
@@ -110,7 +104,7 @@ test "development screenshot requests force one software composition" {
     try std.testing.expect(dev_screenshot.pending());
 }
 
-test "MI_GFX hardware screenshot completes when the mapped page is unavailable" {
+test "hardware screenshot completes when the mapped page is unavailable" {
     const old_mmap_ptr = framebuffer.mmap_ptr;
     defer framebuffer.mmap_ptr = old_mmap_ptr;
     defer dev_screenshot.complete();
@@ -118,7 +112,7 @@ test "MI_GFX hardware screenshot completes when the mapped page is unavailable" 
     framebuffer.mmap_ptr = null;
     dev_screenshot.complete();
     dev_screenshot.request();
-    try std.testing.expect(claimMiGfxScreenshotAtPlanBoundary());
+    try std.testing.expect(claimScreenshotAtFrameBoundary());
 
     var job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[0],
@@ -126,7 +120,7 @@ test "MI_GFX hardware screenshot completes when the mapped page is unavailable" 
         .gfx_callback_page = 0,
         .gfx_callback_capture_screenshot = true,
     };
-    capturePendingMiGfxFrame(@ptrCast(&job));
+    capturePendingHardwareFrame(@ptrCast(&job));
 
     try std.testing.expect(!dev_screenshot.pending());
 }
@@ -217,120 +211,57 @@ test "RGB565 presentation skips a stride that cannot fit the scaler ABI" {
     videoRefreshCallback(&pixel, 1, 1, oversized_stride * 2);
 }
 
-test "MI_GFX eligibility excludes frames needing software composition" {
-    const eligible = MiGfxFrameInfo{
-        .hardware_available = true,
+test "frame gate excludes frames needing software composition" {
+    const open = FrameGate{
+        .active = true,
         .present_ready = true,
         .scale_ready = true,
         .draw_w = 640,
         .draw_h = 480,
         .safe_w = 640,
         .safe_h = 480,
-        .clear_source_available = true,
-        .overlay_layer_available = true,
-        .osd_layer_available = true,
-        .badge_layer_available = true,
-        .overlay_active = false,
-        .effect_active = false,
-        .osd_active = false,
-        .fast_forward_active = false,
     };
+    try std.testing.expect(frameGateOpen(open));
 
-    try std.testing.expect(miGfxFrameEligible(eligible));
+    var inactive = open;
+    inactive.active = false;
+    try std.testing.expect(!frameGateOpen(inactive));
 
-    var overlay = eligible;
-    overlay.overlay_active = true;
-    try std.testing.expect(miGfxFrameEligible(overlay));
-    overlay.overlay_layer_available = false;
-    try std.testing.expect(!miGfxFrameEligible(overlay));
+    var display_not_ready = open;
+    display_not_ready.present_ready = false;
+    try std.testing.expect(!frameGateOpen(display_not_ready));
 
-    var osd_active = eligible;
-    osd_active.osd_active = true;
-    try std.testing.expect(miGfxFrameEligible(osd_active));
-    osd_active.osd_layer_available = false;
-    try std.testing.expect(!miGfxFrameEligible(osd_active));
+    var scale_not_ready = open;
+    scale_not_ready.scale_ready = false;
+    try std.testing.expect(!frameGateOpen(scale_not_ready));
 
-    var fast_forward = eligible;
-    fast_forward.fast_forward_active = true;
-    try std.testing.expect(miGfxFrameEligible(fast_forward));
-    fast_forward.badge_layer_available = false;
-    try std.testing.expect(!miGfxFrameEligible(fast_forward));
-
-    var clear_missing = eligible;
-    clear_missing.clear_source_available = false;
-    try std.testing.expect(!miGfxFrameEligible(clear_missing));
-
-    var scanline_mask_missing = eligible;
-    scanline_mask_missing.effect_active = true;
-    scanline_mask_missing.scanline_mask_available = false;
-    try std.testing.expect(!miGfxFrameEligible(scanline_mask_missing));
-
-    var scanlines_ready = scanline_mask_missing;
-    scanlines_ready.scanline_mask_available = true;
-    try std.testing.expect(miGfxFrameEligible(scanlines_ready));
-
-    var lcd_mask_missing = eligible;
-    lcd_mask_missing.effect_active = true;
-    lcd_mask_missing.lcd_effect_active = true;
-    lcd_mask_missing.lcd_mask_available = false;
-    try std.testing.expect(!miGfxFrameEligible(lcd_mask_missing));
-
-    var lcd_ready = lcd_mask_missing;
-    lcd_ready.lcd_mask_available = true;
-    try std.testing.expect(miGfxFrameEligible(lcd_ready));
-
-    var invalid_viewport = eligible;
+    var invalid_viewport = open;
     invalid_viewport.safe_w = invalid_viewport.draw_w + 1;
-    try std.testing.expect(!miGfxFrameEligible(invalid_viewport));
-}
+    try std.testing.expect(!frameGateOpen(invalid_viewport));
 
-test "MI_GFX scanline rows follow reversed RGB565 staging" {
+    var oversized = open;
+    oversized.draw_w = device.config.screen_width + 1;
+    oversized.safe_w = oversized.draw_w;
+    try std.testing.expect(!frameGateOpen(oversized));
+}
+test "scanline rows follow reversed RGB565 staging" {
     var rows = [_]u32{0} ** 4;
     const row_lut = [_]u32{ 0, 1, 2, 3 };
 
-    fillMiGfxScanlineRows(rows[0..], 4, 0, 4, &row_lut);
+    fillScanlineRows(rows[0..], 4, 0, 4, &row_lut);
 
     try std.testing.expectEqualSlices(u32, &[_]u32{ 3, 2, 1, 0 }, &rows);
 }
 
-test "MI_GFX source dimensions must fit the shared staging surface" {
-    const eligible = MiGfxFrameInfo{
-        .hardware_available = true,
-        .present_ready = true,
-        .scale_ready = true,
-        .draw_w = 640,
-        .draw_h = 480,
-        .safe_w = 640,
-        .safe_h = 480,
-        .source_width = device.config.screen_width,
-        .source_height = device.config.screen_height,
-        .clear_source_available = true,
-        .overlay_active = false,
-        .effect_active = false,
-        .osd_active = false,
-        .fast_forward_active = false,
-    };
-
-    try std.testing.expect(miGfxFrameEligible(eligible));
-
-    var tall = eligible;
-    tall.source_height = device.config.screen_height + 1;
-    try std.testing.expect(!miGfxFrameEligible(tall));
-
-    var wide = eligible;
-    wide.source_width = device.config.screen_width + 1;
-    try std.testing.expect(!miGfxFrameEligible(wide));
-}
-
 test "normal fallback renders CRT core pixels without UI layers" {
-    const old_active = subject.TestAccess.mi_gfx_active.*.load(.acquire);
+    const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
     const old_overlay_spans = framebuffer.overlay_spans;
     const old_overlay_pixels = framebuffer.overlay_pixels;
     const old_active_osd = osd.active_osd;
     const old_effect = video_state.effect.active;
     const old_ff_active = ff.ff_active;
     defer {
-        subject.TestAccess.mi_gfx_active.*.store(old_active, .release);
+        subject.TestAccess.presenter_active.*.store(old_active, .release);
         framebuffer.overlay_spans = old_overlay_spans;
         framebuffer.overlay_pixels = old_overlay_pixels;
         osd.active_osd = old_active_osd;
@@ -338,7 +269,7 @@ test "normal fallback renders CRT core pixels without UI layers" {
         ff.ff_active = old_ff_active;
     }
 
-    subject.TestAccess.mi_gfx_active.*.store(false, .release);
+    subject.TestAccess.presenter_active.*.store(false, .release);
     const overlay_spans = [_]OverlaySpan{.{ .dst_offset = 0, .len = 1 }};
     const overlay_pixels = [_]u32{0xffaabbcc};
     framebuffer.overlay_spans = @constCast(&overlay_spans);
@@ -385,7 +316,7 @@ test "normal fallback renders CRT core pixels without UI layers" {
 test "settings fallback composites the card over the retained background" {
     subject.clearRawSnapshot();
     defer subject.clearRawSnapshot();
-    const old_active = subject.TestAccess.mi_gfx_active.*.load(.acquire);
+    const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
     const old_scale = scale_state.*;
     const old_snapshot_state = osd_state.raw_snapshot_state;
     const old_raw_core_w = osd_state.raw_core_w;
@@ -403,7 +334,7 @@ test "settings fallback composites the card over the retained background" {
     const old_ff_last_glyph = osd.ff_badge_last_glyph;
     const old_db_enabled = framebuffer.db_enabled;
     defer {
-        subject.TestAccess.mi_gfx_active.*.store(old_active, .release);
+        subject.TestAccess.presenter_active.*.store(old_active, .release);
         scale_state.* = old_scale;
         osd_state.raw_snapshot_state = old_snapshot_state;
         osd_state.raw_core_w = old_raw_core_w;
@@ -422,7 +353,7 @@ test "settings fallback composites the card over the retained background" {
         framebuffer.db_enabled = old_db_enabled;
     }
 
-    subject.TestAccess.mi_gfx_active.*.store(false, .release);
+    subject.TestAccess.presenter_active.*.store(false, .release);
     framebuffer.db_enabled = false;
     scale_state.scale_ready = true;
     scale_state.scale_draw_w = 1;
@@ -472,38 +403,29 @@ test "settings fallback composites the card over the retained background" {
     try std.testing.expectEqual(@as(u32, 0xff000000), pixels[card_index]);
 }
 
-test "MI_GFX eligibility no longer depends on source format flags" {
-    const eligible = MiGfxFrameInfo{
-        .hardware_available = true,
+test "frame gate accepts a native-resolution viewport" {
+    const open = FrameGate{
+        .active = true,
         .present_ready = true,
         .scale_ready = true,
         .draw_w = 746,
         .draw_h = 560,
         .safe_w = 746,
         .safe_h = 560,
-        .clear_source_available = true,
-        .overlay_layer_available = true,
-        .osd_layer_available = true,
-        .badge_layer_available = true,
-        .overlay_active = false,
-        .effect_active = false,
-        .osd_active = false,
-        .fast_forward_active = false,
     };
 
-    try std.testing.expect(miGfxFrameEligible(eligible));
+    try std.testing.expect(frameGateOpen(open));
 }
+var test_stage_calls: usize = 0;
 
-var test_mi_gfx_stage_calls: usize = 0;
-
-fn countMiGfxStageCall(destination: []u32, input: NeonCoreInput) bool {
+fn countStageCall(destination: []u32, input: NeonCoreInput) bool {
     _ = destination;
     _ = input;
-    test_mi_gfx_stage_calls += 1;
+    test_stage_calls += 1;
     return true;
 }
 
-test "MI_GFX plan validates before staging its NEON core" {
+test "core staging runs only after a frame is begun" {
     const source_pixel: u32 = 0x00112233;
     const frame = SoftwareFrame{
         .bytes = @ptrCast(&source_pixel),
@@ -515,7 +437,7 @@ test "MI_GFX plan validates before staging its NEON core" {
     };
     const columns = [_]u32{0};
     const rows = [_]u32{0};
-    const input = MiGfxFrameInput{
+    const input = FrameInput{
         .frame = frame,
         .back = 0,
         .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
@@ -528,43 +450,24 @@ test "MI_GFX plan validates before staging its NEON core" {
         .col_lut_rev = &columns,
         .row_lut = &rows,
     };
-    const clear_source = mi_gfx.PlanSource{
-        .kind = .clear,
-        .padd = 0,
-        .width = 1,
-        .height = 1,
-        .stride_bytes = 16,
-        .used_bytes = 16,
-    };
-    const core_source = mi_gfx.PlanSource{
-        .kind = .staging,
-        .padd = 0,
+    const staged = subject.TestAccess.request_types.StagedImage{
         .width = device.config.screen_width,
         .height = device.config.screen_height,
         .stride_bytes = device.config.screen_width * 4,
-        .used_bytes = device.config.screen_width * device.config.screen_height * 4,
-    };
-    const resources = MiGfxPlanResources{
-        .clear_source = clear_source,
-        .core_source = core_source,
     };
     const staging = try std.testing.allocator.alloc(u32, @as(usize, device.config.screen_width) * device.config.screen_height);
     defer std.testing.allocator.free(staging);
-    var lease: mi_gfx.FrameLease = .{};
-    const old_calls = test_mi_gfx_stage_calls;
-    defer test_mi_gfx_stage_calls = old_calls;
-    test_mi_gfx_stage_calls = 0;
+    const old_calls = test_stage_calls;
+    defer test_stage_calls = old_calls;
+    test_stage_calls = 0;
 
-    try std.testing.expect(buildMiGfxPlanThenStageCore(&lease, input, resources, staging, countMiGfxStageCall));
-    try std.testing.expectEqual(@as(usize, 1), test_mi_gfx_stage_calls);
+    try std.testing.expect(stageCoreFrame(staging, input, false, staged, countStageCall));
+    try std.testing.expectEqual(@as(usize, 1), test_stage_calls);
 
-    var rejected_input = input;
-    rejected_input.safe_w = 0;
-    try std.testing.expect(!buildMiGfxPlanThenStageCore(&lease, rejected_input, resources, staging, countMiGfxStageCall));
-    try std.testing.expectEqual(@as(usize, 1), test_mi_gfx_stage_calls);
+    try std.testing.expect(!stageBegunCore(null, input, false, staged, countStageCall));
+    try std.testing.expectEqual(@as(usize, 1), test_stage_calls);
 }
-
-test "rejected MI_GFX plan selects the NEON software fallback" {
+test "unavailable hardware frame selects the NEON software fallback" {
     const saved_page = try std.testing.allocator.dupe(u8, framebuffer.pixel_bufs[0][0..]);
     defer {
         @memcpy(framebuffer.pixel_bufs[0][0..], saved_page);
@@ -583,7 +486,7 @@ test "rejected MI_GFX plan selects the NEON software fallback" {
     const columns = [_]u32{0};
     const rows = [_]u32{0};
 
-    const selection = selectMiGfxPlanOrRenderNeonFallback(null, 0, frame, .{
+    const selection = selectHardwareOrSoftwareFrame(null, 0, frame, .{
         .x_offset = 0,
         .y_offset = 0,
         .draw_w = 1,
@@ -601,91 +504,13 @@ test "rejected MI_GFX plan selects the NEON software fallback" {
     try std.testing.expectEqual(@as(u32, 0xff000000), output[0]);
 }
 
-test "MI_GFX XRGB primary submits a pre-scaled staging frame 1:1" {
-    const source_pixel: u32 = 0;
-    var lease: mi_gfx.FrameLease = .{};
-    try std.testing.expect(buildMiGfxFramePlan(
-        &lease,
-        .{
-            .frame = .{
-                .bytes = @ptrCast(&source_pixel),
-                .width = 320,
-                .height = 240,
-                .pitch = 320 * 4,
-                .bytes_per_pixel = 4,
-                .format = .xrgb8888,
-            },
-            .back = 0,
-            .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
-            .x_offset = 12,
-            .y_offset = 20,
-            .draw_w = 640,
-            .draw_h = 480,
-            .safe_w = 640,
-            .safe_h = 480,
-        },
-        .{
-            .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
-            .core_source = .{ .kind = .staging, .padd = 0, .width = device.config.screen_width, .height = device.config.screen_height, .stride_bytes = device.config.screen_width * 4, .used_bytes = device.config.screen_width * device.config.screen_height * 4 },
-        },
-    ));
-
-    const primary = lease.plan.ops[1].primary;
-    try std.testing.expectEqual(device.config.screen_width, primary.source.width);
-    try std.testing.expectEqual(device.config.screen_height, primary.source.height);
-    try std.testing.expectEqual(@as(u32, 0), primary.dst_x);
-    try std.testing.expectEqual(@as(u32, 0), primary.dst_y);
-    try std.testing.expectEqual(device.config.screen_width, primary.dst_w);
-    try std.testing.expectEqual(device.config.screen_height, primary.dst_h);
-    try std.testing.expect(primary.rotation == .none);
-}
-
-test "MI_GFX core plans use the staged ARGB source for RGB565 input" {
-    const source_pixel: u16 = 0;
-    var lease: mi_gfx.FrameLease = .{};
-    try std.testing.expect(buildMiGfxFramePlan(
-        &lease,
-        .{
-            .frame = .{
-                .bytes = @ptrCast(&source_pixel),
-                .width = 320,
-                .height = 240,
-                .pitch = 320 * 2,
-                .bytes_per_pixel = 2,
-                .format = .rgb565,
-            },
-            .back = 0,
-            .format = libretro.RETRO_PIXEL_FORMAT_RGB565,
-            .x_offset = 12,
-            .y_offset = 20,
-            .draw_w = 640,
-            .draw_h = 480,
-            .safe_w = 640,
-            .safe_h = 480,
-        },
-        .{
-            .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
-            .core_source = .{ .kind = .staging, .padd = 0, .width = device.config.screen_width, .height = device.config.screen_height, .stride_bytes = device.config.screen_width * 4, .used_bytes = device.config.screen_width * device.config.screen_height * 4 },
-        },
-    ));
-
-    const primary = lease.plan.ops[1].primary;
-    try std.testing.expectEqual(mi_gfx.PlanFormat.argb8888, primary.format);
-    try std.testing.expectEqual(device.config.screen_width * 4, primary.source.stride_bytes);
-    try std.testing.expectEqual(@as(u32, 0), primary.dst_x);
-    try std.testing.expectEqual(@as(u32, 0), primary.dst_y);
-    try std.testing.expectEqual(device.config.screen_width, primary.dst_w);
-    try std.testing.expectEqual(device.config.screen_height, primary.dst_h);
-    try std.testing.expect(primary.rotation == .none);
-}
-
-test "settings and live plans share staged core preparation" {
+test "settings and live frames share staged core preparation" {
     const live_pixels = [_]u16{ 0xf800, 0x07e0, 0x001f, 0xffff };
     const retained_pixels = [_]u16{
         0xf800, 0x07e0, 0xdead,
         0x001f, 0xffff, 0xbeef,
     };
-    const live_input = MiGfxFrameInput{
+    const live_input = FrameInput{
         .frame = .{
             .bytes = @ptrCast(&live_pixels),
             .width = 2,
@@ -703,7 +528,7 @@ test "settings and live plans share staged core preparation" {
         .safe_w = 2,
         .safe_h = 2,
     };
-    const retained_input = MiGfxFrameInput{
+    const retained_input = FrameInput{
         .frame = .{
             .bytes = @ptrCast(&retained_pixels),
             .width = 2,
@@ -720,10 +545,6 @@ test "settings and live plans share staged core preparation" {
         .draw_h = 2,
         .safe_w = 2,
         .safe_h = 2,
-    };
-    const resources = MiGfxPlanResources{
-        .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
-        .core_source = .{ .kind = .staging, .padd = 0, .width = device.config.screen_width, .height = device.config.screen_height, .stride_bytes = device.config.screen_width * 4, .used_bytes = device.config.screen_width * device.config.screen_height * 4 },
     };
     const staging_len = @as(usize, device.config.screen_width) * device.config.screen_height;
     const live_staging = try std.testing.allocator.alloc(u32, staging_len);
@@ -759,81 +580,50 @@ test "settings and live plans share staged core preparation" {
     try std.testing.expectEqual(@as(u32, 0xff000000), live_staging[0]);
     try std.testing.expectEqual(@as(u32, 0xff000000), settings_staging[0]);
     try std.testing.expectEqualSlices(u32, live_staging, settings_staging);
-    var live_lease: mi_gfx.FrameLease = .{};
-    var settings_lease: mi_gfx.FrameLease = .{};
-
-    try std.testing.expect(buildMiGfxFramePlan(&live_lease, live_input, resources));
-    try std.testing.expect(buildMiGfxFramePlan(&settings_lease, retained_input, resources));
-
-    try std.testing.expectEqual(@as(u8, 2), live_lease.plan.op_count);
-    try std.testing.expectEqual(live_lease.plan.op_count, settings_lease.plan.op_count);
-    try std.testing.expectEqual(mi_gfx.PlanFormat.argb8888, live_lease.plan.ops[1].primary.format);
-    try std.testing.expectEqual(live_lease.plan.ops[1].primary.format, settings_lease.plan.ops[1].primary.format);
-    try std.testing.expectEqual(live_lease.plan.ops[0].primary.source.kind, settings_lease.plan.ops[0].primary.source.kind);
-    try std.testing.expectEqual(live_lease.plan.ops[1].primary.source.kind, settings_lease.plan.ops[1].primary.source.kind);
 }
 
-test "MI_GFX destination rect uses the rotated physical viewport" {
-    const full = miGfxDestinationRect(3, 0, 746, 560);
-    try std.testing.expectEqual(@as(u32, 3), full.x);
-    try std.testing.expectEqual(@as(u32, 0), full.y);
-
-    const centered = miGfxDestinationRect(10, 20, 100, 200);
-    try std.testing.expectEqual(@as(u32, 642), centered.x);
-    try std.testing.expectEqual(@as(u32, 340), centered.y);
-}
-
-test "MI_GFX RGB565 LCD mask uses fitted viewport dimensions" {
-    const request = miGfxRgb565LcdMaskRequest(10, 20, 640, 480);
-
-    try std.testing.expectEqual(@as(u32, 102), request.dst_x);
-    try std.testing.expectEqual(@as(u32, 60), request.dst_y);
-    try std.testing.expectEqual(@as(u32, 640), request.dst_w);
-    try std.testing.expectEqual(@as(u32, 480), request.dst_h);
-}
-
-test "MI_GFX screenshot ownership is claimed once at the plan boundary" {
+test "screenshot ownership is claimed once at the frame boundary" {
     defer dev_screenshot.complete();
 
     dev_screenshot.complete();
     dev_screenshot.request();
 
-    try std.testing.expect(claimMiGfxScreenshotAtPlanBoundary());
-    try std.testing.expect(!claimMiGfxScreenshotAtPlanBoundary());
+    try std.testing.expect(claimScreenshotAtFrameBoundary());
+    try std.testing.expect(!claimScreenshotAtFrameBoundary());
     dev_screenshot.restoreClaim();
     try std.testing.expect(dev_screenshot.pending());
 }
 
-test "MI_GFX job replacement restores its screenshot claim" {
+test "job replacement restores its screenshot claim" {
     defer dev_screenshot.complete();
 
     dev_screenshot.complete();
     dev_screenshot.request();
-    try std.testing.expect(claimMiGfxScreenshotAtPlanBoundary());
+    try std.testing.expect(claimScreenshotAtFrameBoundary());
 
     var job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[0],
         .len = buf_size,
         .gfx_callback_capture_screenshot = true,
     };
-    restoreMiGfxScreenshotClaim(&job);
+    restoreScreenshotClaim(&job);
 
     try std.testing.expect(dev_screenshot.pending());
     try std.testing.expect(!job.gfx_callback_capture_screenshot);
 }
 
-test "MI_GFX lease boundary rejects a presenter disabled while waiting" {
-    const old_active = subject.TestAccess.mi_gfx_active.*.load(.acquire);
-    defer subject.TestAccess.mi_gfx_active.*.store(old_active, .release);
+test "frame boundary rejects a presenter disabled while waiting" {
+    const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
+    defer subject.TestAccess.presenter_active.*.store(old_active, .release);
 
-    subject.TestAccess.mi_gfx_active.*.store(true, .release);
-    try std.testing.expect(miGfxLeaseStillActive());
-    subject.TestAccess.mi_gfx_active.*.store(false, .release);
-    try std.testing.expect(!miGfxLeaseStillActive());
+    subject.TestAccess.presenter_active.*.store(true, .release);
+    try std.testing.expect(presenterStillActive());
+    subject.TestAccess.presenter_active.*.store(false, .release);
+    try std.testing.expect(!presenterStillActive());
 }
 
-test "failed MI_GFX submission copies the staged NEON frame before presentation" {
-    const old_active = subject.TestAccess.mi_gfx_active.*.load(.acquire);
+test "failed hardware submission presents the recovered frame" {
+    const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
     const old_fb_fd = framebuffer.fb_fd;
     const old_mmap_ptr = framebuffer.mmap_ptr;
     const old_mmap_size = framebuffer.mmap_size;
@@ -843,7 +633,7 @@ test "failed MI_GFX submission copies the staged NEON frame before presentation"
     const old_yres_virtual = framebuffer.db_var_info.yres_virtual;
     const old_db_page = framebuffer.db_page;
     defer {
-        subject.TestAccess.mi_gfx_active.*.store(old_active, .release);
+        subject.TestAccess.presenter_active.*.store(old_active, .release);
         framebuffer.fb_fd = old_fb_fd;
         framebuffer.mmap_ptr = old_mmap_ptr;
         framebuffer.mmap_size = old_mmap_size;
@@ -872,29 +662,29 @@ test "failed MI_GFX submission copies the staged NEON frame before presentation"
     framebuffer.db_var_info.yres = device.config.screen_height;
     framebuffer.db_var_info.yres_virtual = device.config.screen_height;
     framebuffer.db_page = 1;
-    subject.TestAccess.mi_gfx_active.*.store(true, .release);
+    subject.TestAccess.presenter_active.*.store(true, .release);
+    @memcpy(framebuffer.pixel_bufs[1][0..], staged);
     var failed_job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[1],
         .len = buf_size,
         .gfx_callback_page = 1,
     };
 
-    try std.testing.expect(presentMiGfxFailureFallback(&failed_job, staged, device.config.screen_width * @sizeOf(u32)));
+    try std.testing.expect(finishFailedFrame(&failed_job, true));
 
-    try std.testing.expect(!subject.TestAccess.mi_gfx_active.*.load(.acquire));
+    try std.testing.expect(!subject.TestAccess.presenter_active.*.load(.acquire));
     try std.testing.expectEqual(@as(u32, 0), framebuffer.db_page);
     try std.testing.expectEqualSlices(u8, staged, framebuffer.pixel_bufs[1][0..]);
     try std.testing.expectEqualSlices(u8, staged, mapped);
 }
-
-test "failed staged-frame copy restores its claimed screenshot request" {
-    const old_active = subject.TestAccess.mi_gfx_active.*.load(.acquire);
-    defer subject.TestAccess.mi_gfx_active.*.store(old_active, .release);
+test "failed frame recovery restores its claimed screenshot request" {
+    const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
+    defer subject.TestAccess.presenter_active.*.store(old_active, .release);
     defer dev_screenshot.complete();
 
     dev_screenshot.complete();
     dev_screenshot.request();
-    try std.testing.expect(claimMiGfxScreenshotAtPlanBoundary());
+    try std.testing.expect(claimScreenshotAtFrameBoundary());
 
     var failed_job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[1],
@@ -902,13 +692,34 @@ test "failed staged-frame copy restores its claimed screenshot request" {
         .gfx_callback_page = 1,
         .gfx_callback_capture_screenshot = true,
     };
-    const undersized_source = [_]u8{0};
-    try std.testing.expect(!presentMiGfxFailureFallback(&failed_job, &undersized_source, @sizeOf(u32)));
+    try std.testing.expect(!finishFailedFrame(&failed_job, false));
 
     try std.testing.expect(dev_screenshot.pending());
     try std.testing.expect(!failed_job.gfx_callback_capture_screenshot);
 }
 
+test "a failed submission without staged pixels restores its screenshot claim" {
+    const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
+    defer subject.TestAccess.presenter_active.*.store(old_active, .release);
+    defer dev_screenshot.complete();
+
+    dev_screenshot.complete();
+    dev_screenshot.request();
+    try std.testing.expect(claimScreenshotAtFrameBoundary());
+    subject.TestAccess.presenter_active.*.store(true, .release);
+
+    var failed_job = fb_mod.BlitJob{
+        .ptr = &framebuffer.pixel_bufs[1],
+        .len = buf_size,
+        .gfx_callback_page = 1,
+        .gfx_callback_capture_screenshot = true,
+    };
+    handlePresentFailure(@ptrCast(&failed_job));
+
+    try std.testing.expect(!subject.TestAccess.presenter_active.*.load(.acquire));
+    try std.testing.expect(dev_screenshot.pending());
+    try std.testing.expect(!failed_job.gfx_callback_capture_screenshot);
+}
 test "settings fallback rejects a retained span larger than its buffer" {
     const old_scale = scale_state.*;
     const old_snapshot_state = osd_state.raw_snapshot_state;
@@ -1010,27 +821,6 @@ test "direct software presentation preserves padded framebuffer rows and accepts
         try std.testing.expectEqualSlices(u8, framebuffer.pixel_bufs[0][0..row_bytes], written[0..row_bytes]);
         try std.testing.expectEqualSlices(u8, framebuffer.pixel_bufs[0][last_source..][0..row_bytes], written[last_mapped..][0..row_bytes]);
     }
-}
-
-test "MI_GFX shutdown destination rejects padded stride and incompatible yres" {
-    const old_line_length = framebuffer.fb_line_length;
-    const old_yres = framebuffer.db_var_info.yres;
-    defer {
-        framebuffer.fb_line_length = old_line_length;
-        framebuffer.db_var_info.yres = old_yres;
-    }
-
-    const packed_line_length = device.config.screen_width * device.config.bytes_per_pixel;
-    framebuffer.fb_line_length = packed_line_length;
-    framebuffer.db_var_info.yres = device.config.screen_height;
-    try std.testing.expect(miGfxShutdownDestinationReady());
-
-    framebuffer.fb_line_length = packed_line_length + device.config.bytes_per_pixel;
-    try std.testing.expect(!miGfxShutdownDestinationReady());
-
-    framebuffer.fb_line_length = packed_line_length;
-    framebuffer.db_var_info.yres = device.config.screen_height - 1;
-    try std.testing.expect(!miGfxShutdownDestinationReady());
 }
 
 test "reset clears scaler timing counters" {
@@ -1299,13 +1089,13 @@ test "signal shutdown records video lifecycle and preserves the CRT direct path"
         var events: [8]Event = undefined;
         var event_count: usize = 0;
         var video_refresh_calls: usize = 0;
-        var mi_gfx_plan_calls: usize = 0;
+        var hardware_frame_calls: usize = 0;
 
         /// Clears recorded shutdown events and presentation call counts.
         pub fn reset() void {
             event_count = 0;
             video_refresh_calls = 0;
-            mi_gfx_plan_calls = 0;
+            hardware_frame_calls = 0;
         }
 
         /// Appends one observed lifecycle event.
@@ -1343,8 +1133,8 @@ test "signal shutdown records video lifecycle and preserves the CRT direct path"
         }
 
         /// Counts unexpected hardware plan construction during shutdown.
-        pub fn tryBuildMiGfxFramePlan() void {
-            mi_gfx_plan_calls += 1;
+        pub fn tryBeginHardwareFrame() void {
+            hardware_frame_calls += 1;
         }
     };
     const Middle = struct {
@@ -1372,7 +1162,7 @@ test "signal shutdown records video lifecycle and preserves the CRT direct path"
         .release_buffers,
     }, Spy.events[0..Spy.event_count]);
     try std.testing.expectEqual(@as(usize, 0), Spy.video_refresh_calls);
-    try std.testing.expectEqual(@as(usize, 0), Spy.mi_gfx_plan_calls);
+    try std.testing.expectEqual(@as(usize, 0), Spy.hardware_frame_calls);
 }
 
 test "shutdown screenshot boundary observes drained worker output" {
@@ -1455,7 +1245,7 @@ test "shutdown screenshot boundary observes drained worker output" {
 }
 
 test "CRT shutdown source prefers the displayed mapped page" {
-    const old_active = subject.TestAccess.mi_gfx_active.*.load(.acquire);
+    const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
     const old_fb_fd = framebuffer.fb_fd;
     const old_db_enabled = framebuffer.db_enabled;
     const old_db_page = framebuffer.db_page;
@@ -1469,7 +1259,7 @@ test "CRT shutdown source prefers the displayed mapped page" {
     const old_now_ns_sequence = subject.TestAccess.test_now_ns_sequence.*;
     const old_now_ns_sequence_index = subject.TestAccess.test_now_ns_sequence_index.*;
     defer {
-        subject.TestAccess.mi_gfx_active.*.store(old_active, .release);
+        subject.TestAccess.presenter_active.*.store(old_active, .release);
         framebuffer.fb_fd = old_fb_fd;
         framebuffer.db_enabled = old_db_enabled;
         framebuffer.db_page = old_db_page;
@@ -1514,7 +1304,7 @@ test "CRT shutdown source prefers the displayed mapped page" {
     framebuffer.fb_line_length = @intCast(line_length);
     framebuffer.db_var_info.yres = device.config.screen_height;
     framebuffer.db_var_info.yres_virtual = device.config.screen_height;
-    subject.TestAccess.mi_gfx_active.*.store(false, .release);
+    subject.TestAccess.presenter_active.*.store(false, .release);
     subject.TestAccess.test_now_ns_sequence.* = &[_]u64{ 0, 300_000_000, 300_000_000, 500_000_000 };
     subject.TestAccess.test_now_ns_sequence_index.* = 0;
 
@@ -1528,156 +1318,26 @@ test "CRT shutdown source prefers the displayed mapped page" {
     );
 }
 
-test "MI_GFX bilinear plans resize native pixels into the viewport" {
-    const source_pixel: u32 = 0;
-    var lease: mi_gfx.FrameLease = .{};
-    try std.testing.expect(buildMiGfxFramePlan(
-        &lease,
-        .{
-            .frame = .{
-                .bytes = @ptrCast(&source_pixel),
-                .width = 320,
-                .height = 240,
-                .pitch = 320 * 4,
-                .bytes_per_pixel = 4,
-                .format = .xrgb8888,
-            },
-            .back = 0,
-            .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
-            .x_offset = 12,
-            .y_offset = 20,
-            .draw_w = 640,
-            .draw_h = 480,
-            .safe_w = 640,
-            .safe_h = 480,
-            .filter = .bilinear,
-        },
-        .{
-            .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
-            .core_source = .{ .kind = .staging, .padd = 0, .width = 320, .height = 240, .stride_bytes = device.config.screen_width * 4, .used_bytes = device.config.screen_width * 240 * 4 },
-        },
-    ));
-
-    const primary = lease.plan.ops[1].primary;
-    try std.testing.expectEqual(@as(u32, 320), primary.source.width);
-    try std.testing.expectEqual(@as(u32, 240), primary.source.height);
-    try std.testing.expectEqual(@as(u32, 100), primary.dst_x);
-    try std.testing.expectEqual(@as(u32, 60), primary.dst_y);
-    try std.testing.expectEqual(@as(u32, 640), primary.dst_w);
-    try std.testing.expectEqual(@as(u32, 480), primary.dst_h);
-    try std.testing.expect(primary.rotation == .rotate_180);
-}
-
 test "hardware bilinear staging preserves native pixels without calling the CPU scaler" {
     const pixels = [_]u32{ 0x00112233, 0x00445566 };
-    var lease: mi_gfx.FrameLease = .{};
     var staging: [device.config.screen_width * device.config.screen_height]u32 = undefined;
-    const input = MiGfxFrameInput{ .frame = .{ .bytes = @ptrCast(&pixels), .width = 2, .height = 1, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 }, .back = 0, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .x_offset = 0, .y_offset = 0, .draw_w = 3, .draw_h = 1, .safe_w = 3, .safe_h = 1, .filter = .bilinear };
-    const resources = MiGfxPlanResources{
-        .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
-        .core_source = .{ .kind = .staging, .padd = 0, .width = 2, .height = 1, .stride_bytes = device.config.screen_width * 4, .used_bytes = device.config.screen_width * 4 },
-    };
-    try std.testing.expect(buildMiGfxPlanThenStageCore(&lease, input, resources, &staging, rejectCpuScaling));
+    const input = FrameInput{ .frame = .{ .bytes = @ptrCast(&pixels), .width = 2, .height = 1, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 }, .back = 0, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .x_offset = 0, .y_offset = 0, .draw_w = 3, .draw_h = 1, .safe_w = 3, .safe_h = 1, .filter = .bilinear };
+    const staged = subject.TestAccess.request_types.StagedImage{ .width = 2, .height = 1, .stride_bytes = device.config.screen_width * 4 };
+    try std.testing.expect(stageCoreFrame(&staging, input, false, staged, rejectCpuScaling));
     try std.testing.expectEqualSlices(u32, &.{ 0xff112233, 0xff445566 }, staging[0..2]);
 }
 
 test "hardware sharp bilinear stages integer pixels without calling the CPU scaler" {
     const pixels = [_]u32{ 0x00112233, 0x00445566 };
-    var lease: mi_gfx.FrameLease = .{};
     var staging: [device.config.screen_width * device.config.screen_height]u32 = undefined;
-    const input = MiGfxFrameInput{ .frame = .{ .bytes = @ptrCast(&pixels), .width = 2, .height = 1, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 }, .back = 0, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .x_offset = 0, .y_offset = 0, .draw_w = 5, .draw_h = 1, .safe_w = 5, .safe_h = 1, .filter = .sharp_bilinear };
-    const resources = MiGfxPlanResources{
-        .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
-        .core_source = .{ .kind = .staging, .padd = 0, .width = 4, .height = 1, .stride_bytes = device.config.screen_width * 4, .used_bytes = device.config.screen_width * 4 },
-    };
-    try std.testing.expect(buildMiGfxPlanThenStageCore(&lease, input, resources, &staging, rejectCpuScaling));
+    const input = FrameInput{ .frame = .{ .bytes = @ptrCast(&pixels), .width = 2, .height = 1, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 }, .back = 0, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .x_offset = 0, .y_offset = 0, .draw_w = 5, .draw_h = 1, .safe_w = 5, .safe_h = 1, .filter = .sharp_bilinear };
+    const staged = subject.TestAccess.request_types.StagedImage{ .width = 4, .height = 1, .stride_bytes = device.config.screen_width * 4 };
+    try std.testing.expect(stageCoreFrame(&staging, input, false, staged, rejectCpuScaling));
     try std.testing.expectEqualSlices(u32, &.{ 0xff112233, 0xff112233, 0xff445566, 0xff445566 }, staging[0..4]);
 }
 
 fn rejectCpuScaling(_: []u32, _: NeonCoreInput) bool {
     return false;
-}
-
-test "failed hardware bilinear submission rescales native staging before presentation" {
-    resetState();
-    defer resetState();
-    const mapped = try std.testing.allocator.alloc(u8, buf_size);
-    defer std.testing.allocator.free(mapped);
-    const pixels = [_]u32{ 0xff000000, 0xffffffff, 0, 0 };
-    var lease: mi_gfx.FrameLease = .{};
-    try std.testing.expect(buildMiGfxFramePlan(&lease, .{
-        .frame = .{ .bytes = @ptrCast(&pixels), .width = 2, .height = 1, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 },
-        .back = 0,
-        .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
-        .x_offset = 0,
-        .y_offset = 0,
-        .draw_w = 3,
-        .draw_h = 1,
-        .safe_w = 3,
-        .safe_h = 1,
-        .filter = .bilinear,
-    }, .{
-        .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
-        .core_source = .{ .kind = .staging, .padd = 0, .width = 2, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
-    }));
-    const old_fb = .{
-        .fb_fd = framebuffer.fb_fd,
-        .mmap_ptr = framebuffer.mmap_ptr,
-        .mmap_size = framebuffer.mmap_size,
-        .fb_line_length = framebuffer.fb_line_length,
-        .db_var_info = framebuffer.db_var_info,
-        .db_page = framebuffer.db_page,
-    };
-    defer inline for (std.meta.fields(@TypeOf(old_fb))) |field| {
-        @field(framebuffer.*, field.name) = @field(old_fb, field.name);
-    };
-    const old_active = subject.TestAccess.mi_gfx_active.*.load(.acquire);
-    defer subject.TestAccess.mi_gfx_active.*.store(old_active, .release);
-    framebuffer.fb_fd = 0;
-    framebuffer.mmap_ptr = mapped.ptr;
-    framebuffer.mmap_size = mapped.len;
-    framebuffer.fb_line_length = device.config.screen_width * 4;
-    framebuffer.db_var_info.yres = device.config.screen_height;
-    framebuffer.db_var_info.yres_virtual = device.config.screen_height;
-    var job = fb_mod.BlitJob{ .ptr = &framebuffer.pixel_bufs[0], .len = buf_size, .gfx_callback_page = 0, .gfx_context = @ptrCast(&lease) };
-    try std.testing.expect(presentMiGfxFailureFallback(&job, std.mem.sliceAsBytes(&pixels), 16));
-    const actual = std.mem.bytesAsSlice(u32, mapped);
-    for ([_]u32{ 0xffffffff, 0xff808080, 0xff000000 }, actual[actual.len - 3 ..]) |expected, pixel| try std.testing.expectEqual(expected, pixel);
-}
-
-test "failed CRT hardware submissions retain captured beam gaps" {
-    resetState();
-    defer resetState();
-    const old_fb = .{ .fb_fd = framebuffer.fb_fd, .mmap_ptr = framebuffer.mmap_ptr };
-    defer {
-        framebuffer.fb_fd = old_fb.fb_fd;
-        framebuffer.mmap_ptr = old_fb.mmap_ptr;
-    }
-    framebuffer.fb_fd = -1;
-    framebuffer.mmap_ptr = null;
-    const staged = try std.testing.allocator.alloc(u32, device.config.screen_width * device.config.screen_height);
-    defer std.testing.allocator.free(staged);
-    @memset(staged, 0xffffffff);
-    const frame = SoftwareFrame{ .bytes = @ptrCast(staged.ptr), .width = 1, .height = 1, .pitch = 4, .bytes_per_pixel = 4, .format = .xrgb8888 };
-    for ([_]osd.ScalingFilter{ .nearest, .bilinear }) |selected_filter| {
-        var lease: mi_gfx.FrameLease = .{};
-        const native = selected_filter != .nearest;
-        const source_width: u32 = if (native) 1 else device.config.screen_width;
-        const source_height: u32 = if (native) 1 else device.config.screen_height;
-        const stride: u32 = if (native) 16 else device.config.screen_width * 4;
-        try std.testing.expect(buildMiGfxFramePlan(&lease, .{ .frame = frame, .back = 0, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .x_offset = 0, .y_offset = 0, .draw_w = 3, .draw_h = 4, .safe_w = 3, .safe_h = 4, .filter = selected_filter }, .{
-            .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
-            .core_source = .{ .kind = .staging, .padd = 0, .width = source_width, .height = source_height, .stride_bytes = stride, .used_bytes = stride * source_height },
-            .effect_source = .{ .kind = .scanline, .padd = 0, .width = 1, .height = 4, .stride_bytes = 16, .used_bytes = 64 },
-            .effect = .crt,
-        }));
-        video_state.effect.active = .off;
-        var job = fb_mod.BlitJob{ .ptr = &framebuffer.pixel_bufs[0], .len = buf_size, .gfx_callback_page = 0, .gfx_context = @ptrCast(&lease) };
-        try std.testing.expect(presentMiGfxFailureFallback(&job, std.mem.sliceAsBytes(staged), stride));
-        const output = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
-        try std.testing.expectEqual(@as(u32, 0xffededed), output[output.len - 1]);
-        try std.testing.expectEqual(@as(u32, 0xfffdfdfd), output[output.len - 1 - device.config.screen_width]);
-    }
 }
 
 test "settings background reuses composed pixels until display settings change" {
@@ -1686,7 +1346,7 @@ test "settings background reuses composed pixels until display settings change" 
     const old_osd = osd.active_osd;
     defer osd.active_osd = old_osd;
     osd.active_osd = .none;
-    subject.TestAccess.mi_gfx_active.*.store(false, .release);
+    subject.TestAccess.presenter_active.*.store(false, .release);
     osd_state.raw_snapshot_state = .ready;
     osd_state.raw_core_w = 1;
     osd_state.raw_core_h = 1;

@@ -4,7 +4,7 @@
 pub const subject = @import("../../video.zig");
 
 /// Provides the canonical declaration to shared regression fixtures.
-pub const MiGfxTile = subject.TestAccess.MiGfxTile;
+pub const OsdTile = subject.TestAccess.OsdTile;
 
 /// Provides the canonical declaration to shared regression fixtures.
 pub const OverlaySpan = subject.TestAccess.OverlaySpan;
@@ -19,10 +19,13 @@ pub const SETTINGS_CARD_X_LOGICAL = subject.TestAccess.SETTINGS_CARD_X_LOGICAL;
 pub const SoftwareFrame = subject.TestAccess.SoftwareFrame;
 
 /// Provides the canonical declaration to shared regression fixtures.
-pub const activeMiGfxOsdState = subject.TestAccess.activeMiGfxOsdState;
+pub const activeOsdState = subject.TestAccess.activeOsdState;
 
 /// Provides the canonical declaration to shared regression fixtures.
-pub const buildMiGfxFramePlan = subject.TestAccess.buildMiGfxFramePlan;
+pub const tileRect = subject.TestAccess.tileRect;
+
+/// Provides the canonical declaration to shared regression fixtures.
+pub const visibleOsdTile = subject.TestAccess.visibleOsdTile;
 
 /// Provides the canonical declaration to shared regression fixtures.
 pub const core_frame = subject.TestAccess.core_frame;
@@ -35,9 +38,6 @@ pub const framebuffer = subject.TestAccess.framebuffer;
 
 /// Provides the canonical declaration to shared regression fixtures.
 pub const libretro = subject.TestAccess.libretro;
-
-/// Provides the canonical declaration to shared regression fixtures.
-pub const mi_gfx = subject.TestAccess.mi_gfx;
 
 /// Provides the canonical declaration to shared regression fixtures.
 pub const osd = subject.TestAccess.osd;
@@ -67,8 +67,8 @@ pub const video_state = subject.TestAccess.video_state;
 pub const z2d = subject.TestAccess.z2d;
 
 /// Shares the original helper with its allocation ownership unchanged.
-pub fn activeMiGfxOsdTile() ?MiGfxTile {
-    return switch (activeMiGfxOsdState()) {
+pub fn activeOsdTile() ?OsdTile {
+    return switch (activeOsdState()) {
         .inactive, .unavailable => null,
         .offscreen, .visible => |tile| tile,
     };

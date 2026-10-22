@@ -2,16 +2,11 @@
 
 /// Lists the members every `FramePresenter` must declare.
 pub const frame_presenter = [_][]const u8{
-    "Layer",                  "PlanSource",                 "PrimaryOperation",        "FrameLease",
-    "loadLibs",               "initMma",                    "isInitialized",           "deinitMma",
-    "closeDev",               "setIo",                      "setLogger",               "osdLayerDimensions",
-    "layerBytes",             "layerStrideBytes",           "layerSource",             "overlayLayerUsedBytes",
-    "stagingAllocationBytes", "stagingArgb8888StrideBytes", "stagingPtr",              "stagingSource",
-    "stageFullArgb8888Frame", "acquireStaging",             "releaseStaging",          "clearSource",
-    "prepareScanlineMask",    "scanlineMaskAvailable",      "scanlineMaskStrideBytes", "scanlineMaskSource",
-    "prepareLcdMask",         "lcdMaskAvailable",           "lcdMaskStrideBytes",      "lcdMaskSource",
-    "acquireFrameLease",      "releaseFrameLease",          "submitFramePlan",         "isValidPlanSource",
-    "isValidArgb8888Blit",    "pagePhysicalAddress",
+    "FrameRequest",  "Layer",              "Frame",          "Status",           "DisplayLayout",
+    "init",          "deinit",             "isInitialized",  "displayReady",     "setIo",
+    "setLogger",     "osdLayerDimensions", "layerBytes",     "layerStrideBytes", "stagingStrideBytes",
+    "stagingPixels", "stageFullFrame",     "acquireStaging", "releaseStaging",   "beginFrame",
+    "cancelFrame",   "attachToJob",        "present",        "recoverFrame",
 };
 
 /// Lists the members every `AudioSink` must declare.

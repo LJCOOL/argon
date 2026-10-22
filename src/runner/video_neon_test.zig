@@ -184,7 +184,7 @@ test "NEON core staging rejects draw widths beyond the framebuffer" {
     }));
 }
 
-test "NEON XRGB staging scales into the reversed MI_GFX viewport" {
+test "NEON XRGB staging scales into the reversed panel viewport" {
     const source = [_]u32{
         0x00112233, 0x00445566,
         0x00778899, 0x00aabbcc,

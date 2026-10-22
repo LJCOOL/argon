@@ -1,17 +1,17 @@
 //! Exercises video preview behavior and regression cases.
 
 const fixtures = @import("fixtures.zig");
-const MiGfxTile = fixtures.MiGfxTile;
+const OsdTile = fixtures.OsdTile;
 const OverlaySpan = fixtures.OverlaySpan;
 const SETTINGS_CARD_X_LOGICAL = fixtures.SETTINGS_CARD_X_LOGICAL;
-const activeMiGfxOsdState = fixtures.activeMiGfxOsdState;
-const activeMiGfxOsdTile = fixtures.activeMiGfxOsdTile;
-const buildMiGfxFramePlan = fixtures.buildMiGfxFramePlan;
+const activeOsdState = fixtures.activeOsdState;
+const activeOsdTile = fixtures.activeOsdTile;
+const tileRect = fixtures.tileRect;
+const visibleOsdTile = fixtures.visibleOsdTile;
 const core_frame = fixtures.core_frame;
 const device = fixtures.device;
 const framebuffer = fixtures.framebuffer;
 const libretro = fixtures.libretro;
-const mi_gfx = fixtures.mi_gfx;
 const osd = fixtures.osd;
 const osd_state = fixtures.osd_state;
 const resetState = fixtures.resetState;
@@ -157,7 +157,7 @@ test "settings card compositor centers and clears its independent bounds" {
     try std.testing.expect(SETTINGS_CARD_X_LOGICAL != CARD_X_LOGICAL);
 }
 
-test "settings XRGB retained snapshots build a centered animated card plan" {
+test "settings XRGB retained snapshots request a centered animated card" {
     const old_active_osd = osd.active_osd;
     const old_anim_state = osd.anim_state;
     const old_anim_t = osd.anim_t;
@@ -176,45 +176,15 @@ test "settings XRGB retained snapshots build a centered animated card plan" {
     const old_hidden = osd.settings_hidden;
     defer osd.settings_hidden = old_hidden;
     osd.settings_hidden = true;
-    try std.testing.expect(activeMiGfxOsdTile() == null);
+    try std.testing.expect(activeOsdTile() == null);
     osd.settings_hidden = false;
-    const tile = activeMiGfxOsdTile() orelse return error.ExpectedSettingsTile;
-    const source_pixel: u32 = 0;
-    var lease: mi_gfx.FrameLease = .{};
+    const tile = activeOsdTile() orelse return error.ExpectedSettingsTile;
+    const rect = tileRect(visibleOsdTile(activeOsdState())) orelse return error.ExpectedSettingsRect;
 
-    try std.testing.expect(buildMiGfxFramePlan(
-        &lease,
-        .{
-            .frame = .{
-                .bytes = @ptrCast(&source_pixel),
-                .width = 320,
-                .height = 240,
-                .pitch = 320 * 4,
-                .bytes_per_pixel = 4,
-                .format = .xrgb8888,
-            },
-            .back = 0,
-            .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888,
-            .x_offset = 56,
-            .y_offset = 40,
-            .draw_w = 640,
-            .draw_h = 480,
-            .safe_w = 640,
-            .safe_h = 480,
-        },
-        .{
-            .clear_source = .{ .kind = .clear, .padd = 0, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 },
-            .core_source = .{ .kind = .staging, .padd = 0, .width = 320, .height = 240, .stride_bytes = 1280, .used_bytes = 307200 },
-            .osd_source = .{ .kind = .osd, .padd = 0, .width = osd.SETTINGS_CARD_TILE_W, .height = osd.SETTINGS_CARD_TILE_H, .stride_bytes = 3008, .used_bytes = osd.SETTINGS_CARD_TILE_H * 3008 },
-            .osd_tile = tile,
-        },
-    ));
-
-    try std.testing.expectEqual(@as(u8, 3), lease.plan.op_count);
-    try std.testing.expectEqual(@as(u32, osd.SETTINGS_CARD_TILE_W), lease.plan.ops[2].blend.dst_w);
-    try std.testing.expectEqual(@as(u32, osd.SETTINGS_CARD_TILE_H), lease.plan.ops[2].blend.dst_h);
-    try std.testing.expectEqual(@as(u32, device.config.screen_width - tile.logical_x - tile.width), lease.plan.ops[2].blend.dst_x);
-    try std.testing.expectEqual(@as(u32, device.config.screen_height - tile.logical_y - tile.height), lease.plan.ops[2].blend.dst_y);
+    try std.testing.expectEqual(tile.logical_x, rect.x);
+    try std.testing.expectEqual(tile.logical_y, rect.y);
+    try std.testing.expectEqual(@as(u32, osd.SETTINGS_CARD_TILE_W), rect.width);
+    try std.testing.expectEqual(@as(u32, osd.SETTINGS_CARD_TILE_H), rect.height);
 }
 
 test "invalid retained settings snapshots cannot populate the background cache" {

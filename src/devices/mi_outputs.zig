@@ -13,103 +13,73 @@ pub const PresenterLease = launcher_presenter.Lease;
 pub const PresenterCompletion = launcher_presenter.Completion;
 
 const mi_gfx = @import("mi_gfx");
+const flip = mi_gfx.frame_presenter;
 const mi_ao = @import("mi_ao");
 
 /// Contract a device implements to compose and present runner frames.
 pub const FramePresenter = struct {
     // Types.
 
+    /// Describes one frame for the presenter without addresses or composition details.
+    pub const FrameRequest = flip.FrameRequest;
     /// Names a retained composition layer: overlay, osd, or badge.
-    pub const Layer = mi_gfx.Layer;
-    /// Describes one plan source: kind, device address, geometry, and used bytes.
-    pub const PlanSource = mi_gfx.PlanSource;
-    /// Describes a primary copy with destination geometry and rotation.
-    pub const PrimaryOperation = mi_gfx.PrimaryOperation;
-    /// Holds one frame's plan slot until released.
-    pub const FrameLease = mi_gfx.FrameLease;
+    pub const Layer = flip.Layer;
+    /// Holds one prepared frame until it is presented or cancelled.
+    pub const Frame = flip.Frame;
+    /// Reports how a presentation attempt ended.
+    pub const Status = flip.Status;
+    /// Describes the framebuffer the presenter writes pages into.
+    pub const DisplayLayout = flip.DisplayLayout;
 
     // Lifecycle.
 
-    /// Loads vendor libraries and returns whether the presenter can run.
-    pub const loadLibs = mi_gfx.loadLibs;
-    /// Allocates presenter memory and returns success.
-    pub const initMma = mi_gfx.initMma;
-    /// Reports whether presenter memory is allocated.
-    pub const isInitialized = mi_gfx.isInitialized;
-    /// Releases presenter memory.
-    pub const deinitMma = mi_gfx.deinitMma;
-    /// Closes the display device handle.
-    pub const closeDev = mi_gfx.closeDev;
+    /// Opens frame composition for a framebuffer layout and returns whether it can run.
+    pub const init = flip.init;
+    /// Releases composition resources.
+    pub const deinit = flip.deinit;
+    /// Reports whether composition resources are allocated.
+    pub const isInitialized = flip.isInitialized;
+    /// Reports whether the bound framebuffer can receive presented pages.
+    pub const displayReady = flip.displayReady;
     /// Supplies the I/O instance used by the presenter.
-    pub const setIo = mi_gfx.setIo;
+    pub const setIo = flip.setIo;
     /// Installs the diagnostic log sink, or clears it with null.
-    pub const setLogger = mi_gfx.setLogger;
+    pub const setLogger = flip.setLogger;
 
-    // Layers and geometry.
+    // Layers.
 
     /// Returns OSD layer dimensions for a screen width and UI scale.
-    pub const osdLayerDimensions = mi_gfx.osdLayerDimensions;
+    pub const osdLayerDimensions = flip.osdLayerDimensions;
     /// Returns the writable bytes of a layer, or null when unavailable.
-    pub const layerBytes = mi_gfx.layerBytes;
+    pub const layerBytes = flip.layerBytes;
     /// Returns a layer's ARGB8888 stride in bytes, or null when unavailable.
-    pub const layerStrideBytes = mi_gfx.layerStrideBytes;
-    /// Describes a layer as a plan source, or null when invalid.
-    pub const layerSource = mi_gfx.layerSource;
-    /// Returns the full-page ARGB8888 overlay capacity in bytes.
-    pub const overlayLayerUsedBytes = mi_gfx.overlayLayerUsedBytes;
+    pub const layerStrideBytes = flip.layerStrideBytes;
 
     // Staging.
 
-    /// Returns the staging allocation size in bytes.
-    pub const stagingAllocationBytes = mi_gfx.stagingAllocationBytes;
-    /// Returns the ARGB8888 staging stride for a width, or null when too wide.
-    pub const stagingArgb8888StrideBytes = mi_gfx.stagingArgb8888StrideBytes;
-    /// Returns the writable staging pointer, or null when unallocated.
-    pub const stagingPtr = mi_gfx.stagingPtr;
-    /// Describes staging as a plan source, or null when invalid.
-    pub const stagingSource = mi_gfx.stagingSource;
-    /// Copies a full ARGB8888 frame into staging and returns success.
-    pub const stageFullArgb8888Frame = mi_gfx.stageFullArgb8888Frame;
-    /// Takes the staging allocation for a frame.
-    pub const acquireStaging = mi_gfx.acquireStaging;
+    /// Returns the staging stride for an ARGB8888 width, or null when too wide.
+    pub const stagingStrideBytes = flip.stagingStrideBytes;
+    /// Returns the frame's writable staging pixels, or null when unallocated.
+    pub const stagingPixels = flip.stagingPixels;
+    /// Copies one complete display-native image into staging and returns success.
+    pub const stageFullFrame = flip.stageFullFrame;
+    /// Takes the staging allocation for a caller that reads it outside a frame.
+    pub const acquireStaging = flip.acquireStaging;
     /// Releases staging; callable from the hardware completion callback.
-    pub const releaseStaging = mi_gfx.releaseStaging;
+    pub const releaseStaging = flip.releaseStaging;
 
-    // Masks.
+    // Frames.
 
-    /// Returns a plan source for the cleared background, or null when unavailable.
-    pub const clearSource = mi_gfx.clearSource;
-    /// Loads scanline coverage and returns success.
-    pub const prepareScanlineMask = mi_gfx.prepareScanlineMask;
-    /// Reports whether a scanline mask is loaded.
-    pub const scanlineMaskAvailable = mi_gfx.scanlineMaskAvailable;
-    /// Returns the scanline mask stride, or null when unavailable.
-    pub const scanlineMaskStrideBytes = mi_gfx.scanlineMaskStrideBytes;
-    /// Describes the scanline mask as a plan source, or null when unavailable.
-    pub const scanlineMaskSource = mi_gfx.scanlineMaskSource;
-    /// Builds the LCD mask for destination geometry and sampling tables; returns success.
-    pub const prepareLcdMask = mi_gfx.prepareLcdMask;
-    /// Reports whether an LCD mask is loaded.
-    pub const lcdMaskAvailable = mi_gfx.lcdMaskAvailable;
-    /// Returns the LCD mask stride, or null when unavailable.
-    pub const lcdMaskStrideBytes = mi_gfx.lcdMaskStrideBytes;
-    /// Describes the LCD mask as a plan source, or null when unavailable.
-    pub const lcdMaskSource = mi_gfx.lcdMaskSource;
-
-    // Frame submission.
-
-    /// Acquires a frame lease, or returns null when none is free.
-    pub const acquireFrameLease = mi_gfx.acquireFrameLease;
-    /// Releases a frame lease; callable from the hardware completion callback.
-    pub const releaseFrameLease = mi_gfx.releaseFrameLease;
-    /// Submits a leased frame plan to a display page address and returns a status code.
-    pub const submitFramePlan = mi_gfx.submitFramePlan;
-    /// Validates a plan source against device limits.
-    pub const isValidPlanSource = mi_gfx.isValidPlanSource;
-    /// Validates ARGB8888 blit bounds.
-    pub const isValidArgb8888Blit = mi_gfx.isValidArgb8888Blit;
-    /// Computes a display page's physical address from base, page, and geometry.
-    pub const pagePhysicalAddress = mi_gfx.pagePhysicalAddress;
+    /// Prepares a frame for a request, or returns null when it cannot be presented.
+    pub const beginFrame = flip.beginFrame;
+    /// Releases a prepared frame that will not be presented.
+    pub const cancelFrame = flip.cancelFrame;
+    /// Wires an asynchronous worker job to present and release a prepared frame.
+    pub const attachToJob = flip.attachToJob;
+    /// Presents a prepared frame synchronously, releases it, and reports the outcome.
+    pub const present = flip.present;
+    /// Rebuilds a failed frame's final pixels into a display page for software presentation.
+    pub const recoverFrame = flip.recoverFrame;
 };
 
 /// Contract a device implements to stream runner audio.
