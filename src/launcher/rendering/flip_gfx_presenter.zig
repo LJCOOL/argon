@@ -223,6 +223,8 @@ pub const Counters = struct {
     failed: u32 = 0,
 };
 
+const PresenterCounters = Counters;
+
 fn panelRotation(comptime panel: device.PanelOrientation) flip_gfx_backend.Rotation {
     return switch (panel) {
         .upright => .none,
@@ -264,6 +266,9 @@ const JobContext = struct {
 
 /// Owns two external z2d surfaces and their asynchronous MI GFX jobs.
 pub const Presenter = struct {
+    /// Reports bounded presenter jobs that were coalesced or failed.
+    pub const Counters = PresenterCounters;
+
     allocator: std.mem.Allocator,
     io: std.Io,
     fd: i32,
@@ -1050,9 +1055,9 @@ pub const Presenter = struct {
     }
 
     /// Returns and clears coalescing and failure counters.
-    pub fn takeCounters(self: *Presenter) Counters {
+    pub fn takeCounters(self: *Presenter) PresenterCounters {
         self.mutex.lockUncancelable(self.io);
-        const counters = Counters{
+        const counters = PresenterCounters{
             .coalesced = self.state.coalesced,
             .failed = self.state.failed,
         };

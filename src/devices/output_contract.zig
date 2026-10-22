@@ -1,4 +1,4 @@
-//! Names the display, audio, and display-memory members every device output namespace must provide.
+//! Names the display, audio, and display-memory members every device output provides, plus presenter field shapes.
 
 /// Lists the members every `FramePresenter` must declare.
 pub const frame_presenter = [_][]const u8{
@@ -40,6 +40,9 @@ pub const presenter_completion_fields = [_][]const u8{
     "hardware_submit_ns", "fence_ns",    "pan_ns",          "frame_end_ns",
 };
 
+/// Lists the fields the launcher reads from `Presenter.Counters`.
+pub const presenter_counters_fields = [_][]const u8{ "coalesced", "failed" };
+
 /// Fails compilation with every missing field of `Struct` named in one message.
 pub fn requireFields(comptime what: []const u8, comptime Struct: type, comptime fields: []const []const u8) void {
     comptime {
@@ -66,6 +69,7 @@ pub fn requireAll(
     require("AudioSink", AudioSink, &audio_sink);
     require("Presenter", Presenter, &launcher_presenter);
     require("DisplayMemory", DisplayMemory, &display_memory);
+    requireFields("Presenter.Counters", Presenter.Counters, &presenter_counters_fields);
     requireFields("PresenterLease", PresenterLease, &presenter_lease_fields);
     requireFields("PresenterSubmitInfo", PresenterSubmitInfo, &presenter_submit_info_fields);
     requireFields("PresenterCompletion", PresenterCompletion, &presenter_completion_fields);

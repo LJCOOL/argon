@@ -4,18 +4,6 @@ const std = @import("std");
 const linux = std.os.linux;
 const device = @import("device");
 
-comptime {
-    device.output_contract.requireAll(
-        device.Presenter,
-        device.PresenterLease,
-        device.PresenterSubmitInfo,
-        device.PresenterCompletion,
-        device.FramePresenter,
-        device.AudioSink,
-        device.DisplayMemory,
-    );
-}
-
 const fb_mod = @import("fb");
 const z2d = @import("z2d");
 const argon_mod = @import("systems");
@@ -41,6 +29,18 @@ const art_schedule = @import("art_schedule");
 const boot = @import("boot");
 const frame_loop = @import("frame_loop");
 const device_notify = @import("device_notify");
+
+comptime {
+    device.output_contract.requireAll(
+        device.Presenter,
+        device.PresenterLease,
+        device.PresenterSubmitInfo,
+        device.PresenterCompletion,
+        device.FramePresenter,
+        device.AudioSink,
+        device.DisplayMemory,
+    );
+}
 
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 
