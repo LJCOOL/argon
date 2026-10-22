@@ -63,9 +63,8 @@ test "scanSystems selects only the device resolution set" {
     try std.testing.expectEqual(@as(usize, 1), systems.len);
     try std.testing.expectEqual(@as(usize, 1), systems[0].overlays_fit.len);
     try std.testing.expectEqual(@as(usize, 1), systems[0].overlays_integer.len);
-    const brick = @import("device").config.screen_width == 1024;
-    try std.testing.expectEqualStrings(if (brick) "bezels/1024x768/fit.png" else "bezels/752x560/fit.png", systems[0].overlays_fit[0]);
-    try std.testing.expectEqualStrings(if (brick) "bezels/1024x768/integer.png" else "bezels/752x560/integer.png", systems[0].overlays_integer[0]);
+    try std.testing.expectEqualStrings("bezels/752x560/fit.png", systems[0].overlays_fit[0]);
+    try std.testing.expectEqualStrings("bezels/752x560/integer.png", systems[0].overlays_integer[0]);
 }
 
 test "scanSystems leaves missing device overlay sets empty" {

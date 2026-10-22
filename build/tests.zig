@@ -18,7 +18,6 @@ pub const HostTests = struct {
 pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const optimize = config.optimize;
     const build_options = config.build_options;
-    const device = config.device;
     const host_z2d_mod = config.host_z2d;
     const platform_mod = b.createModule(.{ .root_source_file = b.path("src/config/toml.zig") });
 
@@ -1485,45 +1484,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "ui_layout", .module = host_chrome_layout_mod },
         },
     });
-    // Host-only Brick simulator. It never links hardware libraries or opens device nodes.
-    const brick_sim_device_mod = b.createModule(.{
-        .root_source_file = b.path("src/devices/device.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-    });
-    brick_sim_device_mod.addImport("build_options", build_options.createModule());
-    brick_sim_device_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = b.graph.host, .optimize = optimize, .link_libc = true }));
-    const brick_sim_charging_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/power/charging_render.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "ui_layout", .module = host_chrome_layout_mod },
-            .{ .name = "z2d", .module = host_z2d_mod },
-            .{ .name = "atlas", .module = host_atlas_mod },
-            .{ .name = "widgets", .module = host_widgets_mod },
-        },
-    });
-    const brick_sim_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/devices/brick_sim_test.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = &.{
-                .{ .name = "device", .module = brick_sim_device_mod },
-                .{ .name = "ui_layout", .module = host_chrome_layout_mod },
-                .{ .name = "z2d", .module = host_z2d_mod },
-                .{ .name = "charging_render", .module = brick_sim_charging_mod },
-            },
-        }),
-    });
-    const run_brick_sim_tests = b.addRunArtifact(brick_sim_tests);
-    const brick_sim_step = b.step("brick-sim-tests", "Run simulated Brick host frame tests (NOT SAFE FOR REAL BRICK HARDWARE)");
-    if (device == .brick) {
-        brick_sim_step.dependOn(&run_brick_sim_tests.step);
-    } else {
-        brick_sim_step.dependOn(&b.addFail("brick-sim-tests requires -Ddevice=brick (host simulation only)").step);
-    }
     const render_frame_tests = b.addTest(.{ .root_module = test_module.create(b, host_render_frame_mod, b.path("src/launcher/rendering/render_frame_test.zig")) });
     const run_render_frame_tests = b.addRunArtifact(render_frame_tests);
     test_step.dependOn(&run_render_frame_tests.step);

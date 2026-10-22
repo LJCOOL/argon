@@ -3,7 +3,7 @@
 const std = @import("std");
 
 /// Selects the supported device configuration.
-pub const Device = enum { flip, brick };
+pub const Device = enum { flip };
 
 /// Supplies selected targets, options, and rendering dependencies.
 pub const Config = struct {

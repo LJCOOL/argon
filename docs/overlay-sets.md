@@ -12,7 +12,7 @@ fit = ["bezels/1024x768/3x2.png"]
 integer = ["bezels/1024x768/3x2.png"]
 ```
 
-Use positive decimal dimensions separated by a lowercase `x`, without leading zeros. Use Argon's rendering dimensions from `device.config`: Flip uses `752x560`; the Brick simulator uses `1024x768`.
+Use positive decimal dimensions separated by a lowercase `x`, without leading zeros. Use Argon's rendering dimensions from `device.config`: Flip uses `752x560`.
 
 Store PNGs in `systems/<TAG>.system/bezels/<width>x<height>/`. Paths in the arrays are relative to the system directory. Parent-directory traversal and absolute paths are invalid. Each image must exactly match the device's rendering dimensions; Argon does not resize overlays.
 
