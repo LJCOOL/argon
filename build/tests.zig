@@ -563,8 +563,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         },
     });
 
-    test_dev_mod.addImport("flip_gfx_backend", host_flip_gfx_backend_mod);
-    test_dev_mod.addImport("flip_gfx_presenter", host_flip_gfx_presenter_mod);
     const host_flip_gfx_queue_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/flip_gfx_queue.zig"),
         .target = b.graph.host,
@@ -593,20 +591,11 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "fb", .module = host_fb_mod },
         },
     });
-    test_dev_mod.addImport("flip_gfx", host_flip_gfx_mod);
     const host_audio_periods_mod = b.createModule(.{
         .root_source_file = b.path("src/runner/audio_periods.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
-    const host_flip_ao_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/flip_ao.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    host_flip_ao_mod.addImport("audio_periods", host_audio_periods_mod);
-    test_dev_mod.addImport("flip_ao", host_flip_ao_mod);
 
     const flip_gfx_presenter_tests = b.addTest(.{ .root_module = test_module.create(b, host_flip_gfx_presenter_mod, b.path("src/launcher/rendering/flip_gfx_presenter_test.zig")) });
     const run_flip_gfx_presenter_tests = b.addRunArtifact(flip_gfx_presenter_tests);
@@ -1140,6 +1129,9 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .imports = &.{.{ .name = "art", .module = host_art_mod }},
     });
     host_flip_gfx_presenter_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
+    test_dev_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
+    test_dev_mod.addImport("fb", host_fb_mod);
+    test_dev_mod.addImport("z2d", host_z2d_mod);
     flip_gfx_presenter_tests.root_module.addImport("art_frame_plan", host_art_frame_plan_mod);
 
     const host_shared_tmpfs_mod = b.createModule(.{

@@ -12,8 +12,8 @@ pub const panel_order = @import("panel_order.zig");
 /// Describes frames in device-neutral terms for the frame presenter.
 pub const frame_request = @import("frame_request.zig");
 
-const outputs = @import("flip_outputs.zig");
-/// Resolves the launcher frame presenter for host tests.
+const outputs = @import("host_outputs.zig");
+/// Resolves the inert launcher presenter stub for host tests.
 pub const Presenter = outputs.Presenter;
 /// Resolves the presenter frame-submission descriptor.
 pub const PresenterSubmitInfo = outputs.PresenterSubmitInfo;
