@@ -1332,7 +1332,7 @@ test "horizontal titles start overflowing labels at the left margin and center f
     frame_mod.frame.screen_width = 752;
     frame_mod.frame.transition = .{};
     const geometry = horizontalMetadataGeometry(frame_mod.frame.layout);
-    const title_atlas = atlas.getAtlas(.regular, geometry.font_size);
+    const title_atlas = atlas.getAtlas(.bold, geometry.font_size);
     for ([_]atlas.PixelTarget{ .software, .foreground }) |target| {
         atlas.setPixelTarget(target);
         for ([_][]const u8{ "Short title", "The beginning of this very long title must remain visible before scrolling starts across the horizontal coverflow viewport" }) |title| {
