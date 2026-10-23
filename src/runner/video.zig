@@ -357,6 +357,7 @@ pub fn writeSaveStateFrame(path: [:0]const u8) bool {
 pub fn presentUiFrame(pixels: []const u32) void {
     const pixel_count = buf_size / @sizeOf(u32);
     if (pixels.len < pixel_count) return;
+    settleDeferredPresentFailure();
     const page_count = @max(framebuffer.active_pages, 1);
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % page_count else 0;
     framebuffer.blit_thread.waitUntilPageAvailable(back);
@@ -835,6 +836,17 @@ fn restoreScreenshotClaim(job: *fb_mod.BlitJob) void {
     job.hw_callback_capture_screenshot = false;
 }
 
+/// Packs a failed hardware frame awaiting software presentation on the main thread.
+const DeferredFailure = packed struct(u32) {
+    page: u8 = 0,
+    capture_screenshot: bool = false,
+    valid: bool = false,
+    _padding: u22 = 0,
+};
+
+var deferred_failure = std.atomic.Value(u32).init(0);
+
+/// Records a recovered failed frame from the blit worker without touching display state.
 fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
     const page = job.hw_callback_page;
     const capture_screenshot = job.hw_callback_capture_screenshot;
@@ -844,12 +856,32 @@ fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
         restoreScreenshotClaim(job);
         return false;
     }
+    // The main thread takes over any screenshot claim with the recorded frame.
+    job.hw_callback_capture_screenshot = false;
+    var current = deferred_failure.load(.acquire);
+    while (true) {
+        const previous: DeferredFailure = @bitCast(current);
+        const next = DeferredFailure{
+            .page = @intCast(page),
+            .capture_screenshot = capture_screenshot or (previous.valid and previous.capture_screenshot),
+            .valid = true,
+        };
+        current = deferred_failure.cmpxchgWeak(current, @bitCast(next), .acq_rel, .acquire) orelse return true;
+    }
+}
+
+/// Presents a recorded failed frame in software; call only from the main thread.
+fn settleDeferredPresentFailure() void {
+    if (deferred_failure.load(.acquire) == 0) return;
+    framebuffer.blit_thread.waitUntilIdle();
+    const recorded: DeferredFailure = @bitCast(deferred_failure.swap(0, .acq_rel));
+    if (!recorded.valid) return;
+    const page: u32 = recorded.page;
     presentSoftwareBuffer(page);
-    if (capture_screenshot) {
-        restoreScreenshotClaim(job);
+    if (recorded.capture_screenshot) {
+        dev_screenshot.restoreClaim();
         capturePendingSoftwareFrame(page);
     }
-    return true;
 }
 
 fn handlePresentFailure(context: *anyopaque) callconv(.c) void {
@@ -1175,6 +1207,7 @@ fn submitVideoBuffer(back: u32, capture_screenshot: bool) void {
 
 fn presentFrame() void {
     if (framebuffer.fb_fd < 0) return;
+    settleDeferredPresentFailure();
     if (tryPresentTransitionFrame()) return;
     presentSoftwareBuffer(0);
 }
@@ -1489,6 +1522,7 @@ fn handleNativeDsPresentFailure(_: *anyopaque) callconv(.c) void {
 
 /// Presents borrowed DS screens through hardware or composes the selected layout for software presentation.
 pub fn presentNativeDs(native: *const libretro.DsNativeFrame) bool {
+    settleDeferredPresentFailure();
     if (tryPresentNativeDs(native)) return true;
     if (native.version != 1) return false;
     const top = native.top orelse return false;
@@ -1587,6 +1621,7 @@ pub fn videoRefreshCallback(
     height: c_uint,
     pitch: usize,
 ) callconv(.c) void {
+    settleDeferredPresentFailure();
     // This snapshot controls validation and early skips. Recheck hardware screenshot ownership after beginning the hardware frame.
     const screenshot_requested = dev_screenshot.pending();
     const raw_snapshot_pending = osd_state.raw_snapshot_state == .requested;
@@ -1862,6 +1897,7 @@ fn blendSettingsCard(back: u32) void {
 
 /// Submits the cached settings background with the current animated card.
 pub fn compositeAndSubmitSettingsFrame() void {
+    settleDeferredPresentFailure();
     if (!prepareSettingsBackground()) return;
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     if (back >= NUM_PAGES) return;
@@ -1969,6 +2005,7 @@ pub fn renderCrtShutdown() void {
         framebuffer.blit_thread.drainAndStop();
         framebuffer.db_enabled = false;
     }
+    settleDeferredPresentFailure();
 
     if (!copyDisplayedMappedPageToAnimSource()) {
         @memcpy(&framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
@@ -2104,6 +2141,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const FrameGate = ModuleTestOwner.FrameGate;
     /// Provides the original declaration for regression tests.
     pub const finishFailedFrame = ModuleTestOwner.finishFailedFrame;
+    pub const settleDeferredPresentFailure = ModuleTestOwner.settleDeferredPresentFailure;
     /// Provides the original declaration for regression tests.
     pub const frameGateOpen = ModuleTestOwner.frameGateOpen;
     /// Provides the original declaration for regression tests.

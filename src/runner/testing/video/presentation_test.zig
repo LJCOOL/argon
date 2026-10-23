@@ -677,11 +677,33 @@ test "failed hardware submission presents the recovered frame" {
 
     try std.testing.expect(finishFailedFrame(&failed_job, true));
 
+    // The worker only records the failure; display state stays untouched until the main thread settles.
     try std.testing.expect(!subject.TestAccess.presenter_active.*.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), framebuffer.db_page);
+    try std.testing.expectEqual(@as(u8, 0x5a), mapped[0]);
+    subject.TestAccess.settleDeferredPresentFailure();
     try std.testing.expectEqual(@as(u32, 0), framebuffer.db_page);
     try std.testing.expectEqualSlices(u8, staged, framebuffer.pixel_bufs[1][0..]);
     try std.testing.expectEqualSlices(u8, staged, mapped);
 }
+test "a recorded failed frame settles once and a second settle is a no-op" {
+    const old_fb_fd = framebuffer.fb_fd;
+    const old_db_page = framebuffer.db_page;
+    defer {
+        framebuffer.fb_fd = old_fb_fd;
+        framebuffer.db_page = old_db_page;
+    }
+    framebuffer.fb_fd = -1;
+    framebuffer.db_page = 1;
+    var failed_job = fb_mod.BlitJob{ .ptr = &framebuffer.pixel_bufs[1], .len = buf_size, .hw_callback_page = 1 };
+    try std.testing.expect(finishFailedFrame(&failed_job, true));
+    try std.testing.expectEqual(@as(u32, 1), framebuffer.db_page);
+    subject.TestAccess.settleDeferredPresentFailure();
+    framebuffer.db_page = 1;
+    subject.TestAccess.settleDeferredPresentFailure();
+    try std.testing.expectEqual(@as(u32, 1), framebuffer.db_page);
+}
+
 test "failed frame recovery restores its claimed screenshot request" {
     const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
     defer subject.TestAccess.presenter_active.*.store(old_active, .release);
