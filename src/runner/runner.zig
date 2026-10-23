@@ -300,7 +300,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     var ds_overclock = cpu_ctl.beginDsOverclock(params.core_name);
     if (ds_overclock == null) cpu_ctl.setCpuGovernorOndemand();
-    defer if (ds_overclock) |*clock| clock.restore();
 
     core_startup.startAudio(av_info.timing.sample_rate, run_start_ns);
 
