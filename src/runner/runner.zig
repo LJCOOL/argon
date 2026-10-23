@@ -208,6 +208,10 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     const core_options_z = core_options.build(allocator, params.core_options);
     libretro.g_core_options = core_options_z;
+    defer {
+        libretro.g_core_options = &.{};
+        core_options.release(allocator, core_options_z);
+    }
 
     var core_lib = core_library.open(params.core_so_path) orelse return .{};
     defer core_lib.close();
@@ -471,9 +475,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         .save_path = params.save_path,
         .screenshot_path = params.screenshot_path,
     }, should_exit, &swap_after_one_frame, &ds_overclock);
-
-    libretro.g_core_options = &.{};
-    core_options.release(allocator, core_options_z);
 
     argonrun_log.info("runner: game session complete");
     return .{ .autosave_saved = save_ok };
