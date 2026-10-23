@@ -25,8 +25,8 @@ const tmpfs = @import("tmpfs");
 const input_map = @import("input_map");
 const settings_mod = @import("settings");
 const frame_benchmark = @import("frame_benchmark.zig");
-const audio_ctl = @import("audio_ctl.zig");
-const device_notify = @import("device_notify");
+const headphone_sync = @import("headphone_sync.zig");
+const monotonicNs = @import("clock.zig").monotonicNs;
 const control_iteration = @import("control_iteration.zig");
 const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
 const save_state_menu = @import("save_state_menu.zig");
@@ -151,10 +151,14 @@ pub const RunResult = struct {
     launch_error: ?[]const u8 = null,
 };
 
-fn monotonicNs() u64 {
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
+/// Synchronizes headphone hardware and gain after a notification or lifecycle boundary.
+pub fn synchronizeHeadphone(force: bool) void {
+    headphone_sync.synchronizeHeadphone(force);
+}
+
+/// Returns the last successfully synchronized headphone state for launcher rendering.
+pub fn headphoneState() ?bool {
+    return headphone_sync.headphoneState();
 }
 
 fn envEquals(name: [*:0]const u8, expected: []const u8) bool {
@@ -165,59 +169,6 @@ fn envEquals(name: [*:0]const u8, expected: []const u8) bool {
 fn invokeCore(retro_run: *const fn () callconv(.c) void, intent: libretro.AvIntent) void {
     libretro.setAvIntent(intent);
     retro_run();
-}
-
-var mute_sync_state = audio_ctl.MuteSyncState{};
-
-fn reportMuteReadFailure() void {
-    argonrun_log.warn("runner: headphone state read failed; retrying");
-}
-
-fn restoreMuteNotification() void {
-    device_notify.rearm();
-    device_notify.restore();
-}
-
-fn applyHeadphoneState(muted: bool, show_volume_osd: bool) bool {
-    if (!audio.trySetInternalMute(muted)) return false;
-    audio.setHeadphoneBoost(muted);
-    vol_brt.setHeadphone(muted);
-
-    const level = vol_brt.currentVolumePercent();
-    audio.setVolumeLevel(level);
-    if (show_volume_osd) video.notifyVolumeChange(level);
-    return true;
-}
-
-/// Synchronizes headphone hardware and gain after a notification or lifecycle boundary.
-pub fn synchronizeHeadphone(force: bool) void {
-    _ = audio_ctl.consumeAndApply(
-        &mute_sync_state,
-        force,
-        device_notify.consume,
-        restoreMuteNotification,
-        tmpfs.readMuteState,
-        @as(i64, @intCast(monotonicNs())),
-        reportMuteReadFailure,
-        applyHeadphoneState,
-    );
-}
-
-const PendingHeadphoneOps = struct {
-    /// Reports whether the signal handler has queued a hardware change.
-    pub fn pending() bool {
-        return device_notify.pending();
-    }
-
-    /// Applies one queued hardware change.
-    pub fn synchronize() void {
-        synchronizeHeadphone(false);
-    }
-};
-
-/// Returns the last successfully synchronized headphone state for launcher rendering.
-pub fn headphoneState() ?bool {
-    return mute_sync_state.last;
 }
 
 /// Publishes the latest control changes after a core call.
@@ -646,7 +597,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         argonrun_log.info(pj_msg);
     }
 
-    synchronizeHeadphone(true);
+    headphone_sync.synchronizeHeadphone(true);
     audio.setVolumeLevel(vol_brt.currentVolumePercent());
 
     savestate.loadSram(&fns, allocator, params.save_path);
@@ -881,7 +832,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             video.renderBrightnessOsdIfActive();
 
             control_iteration.runSteadyStateControls(control_ops, true);
-            control_iteration.synchronizePendingHeadphone(PendingHeadphoneOps);
+            control_iteration.synchronizePendingHeadphone(headphone_sync.PendingHeadphoneOps);
 
             {
                 if (input_state.r_chord_live and !chord_live_prev and osd.get().active_osd == .hints) osd.startDismissal(@as(i64, @intCast(monotonicNs())));
