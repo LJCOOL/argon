@@ -638,6 +638,8 @@ pub const FrameLoop = struct {
             return null;
         }
 
+        // The worker may still publish db_page for an in-flight hardware job after the fallback begins.
+        if (self.deps.presenter) |presenter| presenter.waitForIdle();
         const raw_bytes = std.mem.sliceAsBytes(target.pixels);
         const back: u1 = if (self.deps.db_enabled) self.deps.db_page.* ^ 1 else 0;
         const page_offset: u64 = @as(u64, back) * @as(u64, buf_size);
