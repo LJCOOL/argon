@@ -5,6 +5,11 @@ const libretro = @import("libretro.zig");
 const video = @import("video.zig");
 const audio = @import("audio.zig");
 const savestate = @import("savestate.zig");
+const cpu_ctl = @import("cpu_ctl.zig");
+const tmpfs = @import("tmpfs");
+const signal_mod = @import("signal.zig");
+const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
+const invokeCore = @import("core_call.zig").invokeCore;
 const argonrun_log = @import("log.zig");
 
 /// Binds the lifecycle seam to the existing video shutdown operations.
@@ -80,3 +85,63 @@ pub const ShutdownMiddle = struct {
         return self.save_ok.*;
     }
 };
+
+/// Names the files written at shutdown.
+pub const ShutdownPaths = struct {
+    /// Names the automatic savestate file.
+    savestate_path: [:0]const u8,
+    /// Names the SRAM file.
+    save_path: [:0]const u8,
+    /// Names the shutdown screenshot or preview file.
+    screenshot_path: [:0]const u8,
+};
+
+/// Captures the final frame, saves state, tears down the core, and returns whether the savestate was written.
+pub fn run(
+    allocator: std.mem.Allocator,
+    fns: *const libretro.CoreFns,
+    paths: ShutdownPaths,
+    should_exit: bool,
+    swap_after_one_frame: *bool,
+    ds_overclock: *?cpu_ctl.DsOverclock,
+) bool {
+    if (signal_mod.isShutdownRequested()) {
+        if (!tmpfs.writeShutdownRequested(false)) argonrun_log.err("runner: failed to publish shutdown request");
+    }
+
+    if (should_exit or signal_mod.isShutdownRequested()) {
+        video.requestSaveStateFrame(allocator);
+        video.skip_frame = false;
+        for (0..6) |_| {
+            invokeCore(fns.retro_run, .require_video);
+            if (video.saveStateFrameView() != null) break;
+        }
+    } else {
+        video.clearSaveStateFrame();
+    }
+
+    var save_ok = false;
+    var shutdown_middle = ShutdownMiddle{
+        .fns = fns,
+        .allocator = allocator,
+        .savestate_path = paths.savestate_path,
+        .save_path = paths.save_path,
+        .swap_after_one_frame = swap_after_one_frame,
+        .save_ok = &save_ok,
+    };
+    shutdown_lifecycle.runShutdownVideoLifecycle(
+        ShutdownVideoOps,
+        should_exit,
+        signal_mod.isShutdownRequested(),
+        paths.screenshot_path,
+        &shutdown_middle,
+    );
+
+    if (ds_overclock.*) |*clock| clock.restore() else cpu_ctl.restoreCpuGovernor();
+
+    if (signal_mod.isShutdownRequested()) {
+        if (!tmpfs.writeShutdownRequested(true)) argonrun_log.err("runner: failed to publish shutdown request");
+    }
+
+    return save_ok;
+}

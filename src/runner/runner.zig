@@ -507,43 +507,11 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         }
     }
 
-    if (signal_mod.isShutdownRequested()) {
-        if (!tmpfs.writeShutdownRequested(false)) argonrun_log.err("runner: failed to publish shutdown request");
-    }
-
-    if (should_exit or signal_mod.isShutdownRequested()) {
-        video.requestSaveStateFrame(allocator);
-        video.skip_frame = false;
-        for (0..6) |_| {
-            invokeCore(fns.retro_run, .require_video);
-            if (video.saveStateFrameView() != null) break;
-        }
-    } else {
-        video.clearSaveStateFrame();
-    }
-
-    var save_ok = false;
-    var shutdown_middle = shutdown_session.ShutdownMiddle{
-        .fns = &fns,
-        .allocator = allocator,
+    const save_ok = shutdown_session.run(allocator, &fns, .{
         .savestate_path = params.savestate_path,
         .save_path = params.save_path,
-        .swap_after_one_frame = &swap_after_one_frame,
-        .save_ok = &save_ok,
-    };
-    shutdown_lifecycle.runShutdownVideoLifecycle(
-        shutdown_session.ShutdownVideoOps,
-        should_exit,
-        signal_mod.isShutdownRequested(),
-        params.screenshot_path,
-        &shutdown_middle,
-    );
-
-    if (ds_overclock) |*clock| clock.restore() else cpu_ctl.restoreCpuGovernor();
-
-    if (signal_mod.isShutdownRequested()) {
-        if (!tmpfs.writeShutdownRequested(true)) argonrun_log.err("runner: failed to publish shutdown request");
-    }
+        .screenshot_path = params.screenshot_path,
+    }, should_exit, &swap_after_one_frame, &ds_overclock);
 
     libretro.g_core_options = &.{};
     core_options.release(allocator, core_options_z);
