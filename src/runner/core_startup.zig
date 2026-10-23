@@ -34,9 +34,9 @@ pub fn logAvInfo(av_info: libretro.c.retro_system_av_info) void {
 }
 
 /// Starts audio for the sample rate and logs the prime-join and total startup time.
-pub fn startAudio(sample_rate: f64, run_start_ns: u64) void {
+pub fn startAudio(state: *audio.State, sample_rate: f64, run_start_ns: u64) void {
     const prime_join_start_ns = monotonicNs();
-    audio.startGame(@intFromFloat(sample_rate));
+    audio.startGame(state, @intFromFloat(sample_rate));
     const prime_join_ms = (monotonicNs() - prime_join_start_ns) / 1_000_000;
     var pj_buf: [80]u8 = undefined;
     const pj_msg = std.fmt.bufPrint(&pj_buf, "runner: startGame (incl. prime join) +{d} ms total +{d} ms", .{ prime_join_ms, (monotonicNs() - run_start_ns) / 1_000_000 }) catch "runner: startGame done";

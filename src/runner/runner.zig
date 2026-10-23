@@ -243,6 +243,9 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         input.unbind();
         input.deinit(&input_state);
     }
+    var audio_state: audio.State = .{};
+    audio.bind(&audio_state);
+    defer audio.unbind();
     const control_ops: ControlIteration = .{ .input_state = &input_state };
 
     fns.retro_set_environment(libretro.environmentCallback);
@@ -302,7 +305,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     var ds_overclock = cpu_ctl.beginDsOverclock(params.core_name);
     if (ds_overclock == null) cpu_ctl.setCpuGovernorOndemand();
 
-    core_startup.startAudio(av_info.timing.sample_rate, run_start_ns);
+    core_startup.startAudio(&audio_state, av_info.timing.sample_rate, run_start_ns);
 
     headphone_sync.synchronizeHeadphone(true);
     audio.setVolumeLevel(vol_brt.currentVolumePercent());
@@ -475,7 +478,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         .savestate_path = params.savestate_path,
         .save_path = params.save_path,
         .screenshot_path = params.screenshot_path,
-    }, should_exit, &swap_after_one_frame, &ds_overclock);
+    }, should_exit, &swap_after_one_frame, &ds_overclock, &audio_state);
 
     argonrun_log.info("runner: game session complete");
     return .{ .autosave_saved = save_ok };

@@ -32,58 +32,58 @@ test "setVolumeLevel(150) clamps to 100 — exactly 4096 (unity at boost 0.0)" {
     lockSharedState();
     defer test_mutex.unlock();
     TestBackend.reset();
-    (&subject.pcm_volume_q).* = 0;
-    (&subject.pcm_headphone_boost_db).* = 0.0;
+    subject.pcm_volume_q.store(0, .release);
+    subject.pcm_headphone_boost_cdb.store(0, .release);
     SeamCtl.setVolumeLevel(150);
-    try testing.expectEqual(@as(u32, 4096), (&subject.pcm_volume_q).*);
+    try testing.expectEqual(@as(u32, 4096), subject.pcm_volume_q.load(.acquire));
 }
 
 test "setVolumeLevel(0) mutes — pcm_volume_q == 0" {
     lockSharedState();
     defer test_mutex.unlock();
     TestBackend.reset();
-    (&subject.pcm_volume_q).* = 512;
+    subject.pcm_volume_q.store(512, .release);
     SeamCtl.setVolumeLevel(0);
-    try testing.expectEqual(@as(u32, 0), (&subject.pcm_volume_q).*);
+    try testing.expectEqual(@as(u32, 0), subject.pcm_volume_q.load(.acquire));
 }
 
 test "setVolumeLevel(100) — exactly 4096 (unity)" {
     lockSharedState();
     defer test_mutex.unlock();
     TestBackend.reset();
-    (&subject.pcm_volume_q).* = 0;
-    (&subject.pcm_headphone_boost_db).* = 0.0;
+    subject.pcm_volume_q.store(0, .release);
+    subject.pcm_headphone_boost_cdb.store(0, .release);
     SeamCtl.setVolumeLevel(100);
-    try testing.expectEqual(@as(u32, 4096), (&subject.pcm_volume_q).*);
+    try testing.expectEqual(@as(u32, 4096), subject.pcm_volume_q.load(.acquire));
 }
 
 test "setVolumeLevel(50) — mid-taper: 0 < pcm_volume_q < 4096 (not a rail)" {
     lockSharedState();
     defer test_mutex.unlock();
     TestBackend.reset();
-    (&subject.pcm_volume_q).* = 0;
-    (&subject.pcm_headphone_boost_db).* = 0.0;
+    subject.pcm_volume_q.store(0, .release);
+    subject.pcm_headphone_boost_cdb.store(0, .release);
     SeamCtl.setVolumeLevel(50);
-    try testing.expect((&subject.pcm_volume_q).* > 0);
-    try testing.expect((&subject.pcm_volume_q).* < 4096);
+    try testing.expect(subject.pcm_volume_q.load(.acquire) > 0);
+    try testing.expect(subject.pcm_volume_q.load(.acquire) < 4096);
 }
 
 test "setVolumeLevel(100) after setHeadphoneBoost(true) — pcm_volume_q > 4096 (boost headroom feeds the taper)" {
     lockSharedState();
     defer test_mutex.unlock();
     TestBackend.reset();
-    (&subject.pcm_volume_q).* = 0;
-    (&subject.pcm_headphone_boost_db).* = 0.0;
+    subject.pcm_volume_q.store(0, .release);
+    subject.pcm_headphone_boost_cdb.store(0, .release);
     SeamCtl.setHeadphoneBoost(true);
     SeamCtl.setVolumeLevel(100);
-    try testing.expect((&subject.pcm_volume_q).* > 4096);
+    try testing.expect(subject.pcm_volume_q.load(.acquire) > 4096);
 }
 
 test "setInternalMute(true) propagates to backend and arms the flag" {
     lockSharedState();
     defer test_mutex.unlock();
     TestBackend.reset();
-    (&subject.pcm_headphone_boost_db).* = 0.0;
+    subject.pcm_headphone_boost_cdb.store(0, .release);
     try SeamCtl.setInternalMute(true);
     try testing.expectEqual(@as(bool, true), TestBackend.audio.mute_flag);
     try testing.expectEqual(@as(u32, 1), TestBackend.audio.calls);
@@ -115,11 +115,11 @@ test "setHeadphoneBoost(true) sets 9.0, false sets 0.0" {
     lockSharedState();
     defer test_mutex.unlock();
     TestBackend.reset();
-    (&subject.pcm_headphone_boost_db).* = 0.0;
+    subject.pcm_headphone_boost_cdb.store(0, .release);
     SeamCtl.setHeadphoneBoost(true);
-    try testing.expectEqual(@as(f64, 9.0), (&subject.pcm_headphone_boost_db).*);
+    try testing.expectEqual(@as(f64, 9.0), subject.headphoneBoostDb());
     SeamCtl.setHeadphoneBoost(false);
-    try testing.expectEqual(@as(f64, 0.0), (&subject.pcm_headphone_boost_db).*);
+    try testing.expectEqual(@as(f64, 0.0), subject.headphoneBoostDb());
 }
 
 fn syncReadTrue() !bool {

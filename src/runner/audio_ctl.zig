@@ -3,15 +3,23 @@ const std = @import("std");
 const log = @import("log");
 
 /// Stores fixed-point gain with 4096 unity.
-pub var pcm_volume_q: u32 = 512;
+/// The main thread stores it; the audio writer thread loads it once per period.
+pub var pcm_volume_q: std.atomic.Value(u32) = std.atomic.Value(u32).init(512);
 
-/// Stores optional headphone gain in decibels.
-pub var pcm_headphone_boost_db: f64 = 0.0;
+/// Stores optional headphone gain in hundredths of a decibel.
+/// Integer storage avoids tearing a 64-bit float on 32-bit targets; only the main thread uses it today.
+pub var pcm_headphone_boost_cdb: std.atomic.Value(i32) = std.atomic.Value(i32).init(0);
 
 /// Identifies the active audio transport.
-pub const Output = enum { none, sink };
+pub const Output = enum(u8) { none, sink };
 /// Selects the active audio transport.
-pub var output: Output = .none;
+/// The main thread stores it with release ordering; the writer thread loads it with acquire.
+pub var output: std.atomic.Value(Output) = std.atomic.Value(Output).init(.none);
+
+/// Returns the headphone gain in decibels.
+pub fn headphoneBoostDb() f64 {
+    return @as(f64, @floatFromInt(pcm_headphone_boost_cdb.load(.acquire))) / 100.0;
+}
 
 /// Tracks the last headphone state applied by an active runtime.
 pub const MuteSyncState = struct {
@@ -75,13 +83,13 @@ pub fn module(comptime Backend: type) type {
         pub fn setVolumeLevel(level: u8) void {
             const l: u32 = if (level > 100) 100 else level;
             if (l == 0) {
-                pcm_volume_q = 0;
+                pcm_volume_q.store(0, .release);
                 return;
             }
             const RANGE_DB: f64 = 55.56;
-            const db: f64 = (@as(f64, @floatFromInt(l)) - 100.0) / 100.0 * RANGE_DB + pcm_headphone_boost_db;
+            const db: f64 = (@as(f64, @floatFromInt(l)) - 100.0) / 100.0 * RANGE_DB + headphoneBoostDb();
             const gain: f64 = std.math.pow(f64, 10.0, db / 20.0);
-            pcm_volume_q = @intFromFloat(@round(gain * 4096.0));
+            pcm_volume_q.store(@intFromFloat(@round(gain * 4096.0)), .release);
         }
 
         /// Propagates mute state to backend storage.
@@ -91,7 +99,7 @@ pub fn module(comptime Backend: type) type {
 
         /// Enables nine-decibel headphone compensation.
         pub fn setHeadphoneBoost(enabled: bool) void {
-            pcm_headphone_boost_db = if (enabled) 9.0 else 0.0;
+            pcm_headphone_boost_cdb.store(if (enabled) 900 else 0, .release);
         }
     };
 }

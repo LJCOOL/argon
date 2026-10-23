@@ -58,11 +58,13 @@ pub const ShutdownMiddle = struct {
     swap_after_one_frame: *bool,
     /// Receives whether the savestate was written.
     save_ok: *bool,
+    /// Borrows the game's audio state for teardown.
+    audio_state: *audio.State,
 
     /// Stops audio, persists state and SRAM, tears down the core, and synchronizes storage.
     pub fn run(self: *@This()) void {
         argonrun_log.info("runner: shutdown: stopping audio");
-        audio.stopGame();
+        audio.stopGame(self.audio_state);
 
         argonrun_log.info("runner: saving state");
         argonrun_log.info(self.savestate_path);
@@ -104,6 +106,7 @@ pub fn run(
     should_exit: bool,
     swap_after_one_frame: *bool,
     ds_overclock: *?cpu_ctl.DsOverclock,
+    audio_state: *audio.State,
 ) bool {
     if (signal_mod.isShutdownRequested()) {
         if (!tmpfs.writeShutdownRequested(false)) argonrun_log.err("runner: failed to publish shutdown request");
@@ -128,6 +131,7 @@ pub fn run(
         .save_path = paths.save_path,
         .swap_after_one_frame = swap_after_one_frame,
         .save_ok = &save_ok,
+        .audio_state = audio_state,
     };
     shutdown_lifecycle.runShutdownVideoLifecycle(
         ShutdownVideoOps,

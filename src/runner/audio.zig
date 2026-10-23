@@ -25,13 +25,66 @@ fn sinkLog(m: []const u8) void {
     argonrun_log.info(m);
 }
 
-/// Stores the active device sample rate.
-pub var pcm_native_rate: u32 = 0;
-/// Stores the active device channel count.
-pub var pcm_native_channels: u32 = 0;
+/// Holds device parameters chosen while priming, which can precede any game.
+/// The prime thread writes them, then `ensurePrimed` joins it; later readers rely on that join.
+const Prime = struct {
+    thread: ?std.Thread = null,
+    ok: bool = false,
+    native_rate: u32 = 0,
+    native_channels: u32 = 0,
+    period_frames: u32 = WRITER_PERIOD_FRAMES,
+};
 
-/// Stores the current core sample rate.
-pub var pcm_source_rate: u32 = 0;
+/// Process-lifetime because the launcher primes audio before any game state exists.
+var prime: Prime = .{};
+
+/// Owns one game's audio state; the runner creates it and binds it for the context-free libretro callbacks.
+/// The main thread (core callbacks) and the writer thread share it as noted per field.
+pub const State = struct {
+    /// Main thread only.
+    writer_thread: ?std.Thread = null,
+    /// Main thread only.
+    writer_start_attempted: bool = false,
+    /// Main thread only; counts frames staged in `single_accum_buf`.
+    single_accum_frames: usize = 0,
+    /// Main stores it in `startGame` before spawning the writer; the writer then only reads it.
+    source_rate: u32 = 0,
+    /// Writer thread only; resampler phase.
+    rs_phase: u64 = 0,
+    /// Writer thread only; previous left sample.
+    rs_prev_l: i16 = 0,
+    /// Writer thread only; previous right sample.
+    rs_prev_r: i16 = 0,
+    /// Producer index; main stores with release, writer loads with acquire.
+    ring_head: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    /// Consumer index; writer stores with release, main loads with acquire.
+    ring_tail: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    /// Main starts and stops the writer; the writer polls it with acquire.
+    writer_running: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// Shares fast-forward silence; main stores, writer loads.
+    ff_mute: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// Shares a transient ring flush request; main sets, writer clears.
+    ff_flush_requested: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// Counters updated by both threads and read by diagnostics.
+    performance_counters: audio_perf.Counters = .{},
+    /// Writer-updated peak ring occupancy; main resets it only while the writer is stopped.
+    stat_ring_peak_frames: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    /// Writer-updated frame total that wraps; main resets it only while the writer is stopped.
+    stat_frames_in: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+};
+
+/// Routes the audio callbacks to the given state until `unbind`.
+pub fn bind(state: *State) void {
+    bound = state;
+}
+
+/// Stops routing audio callbacks to any state.
+pub fn unbind() void {
+    bound = null;
+}
+
+/// Libretro callbacks carry no context, so they reach the runner's state through this pointer.
+var bound: ?*State = null;
 
 /// Applies the clamped volume level.
 pub fn setVolumeLevel(level: u8) void {
@@ -67,46 +120,34 @@ pub fn setHeadphoneBoost(enabled: bool) void {
 
 /// Silences or restores fast-forward output.
 pub fn setFastForwardMute(muted: bool) void {
-    ff_mute.store(muted, .release);
+    const s = bound orelse return;
+    s.ff_mute.store(muted, .release);
 }
 
 /// Requests removal of queued fast-forward samples.
 pub fn ffRingFlush() void {
-    ff_flush_requested.store(true, .release);
+    const s = bound orelse return;
+    s.ff_flush_requested.store(true, .release);
 }
 
 const RING_SAMPLES: usize = 32768;
+/// Fixed 64 KiB sample ring shared by one producer (main) and one consumer (writer) through `State` indices.
 var ring_buf: [RING_SAMPLES]i16 = undefined;
 
-var ring_head: std.atomic.Value(u32) = std.atomic.Value(u32).init(0);
-var ring_tail: std.atomic.Value(u32) = std.atomic.Value(u32).init(0);
-var performance_counters: audio_perf.Counters = .{};
-
-var writer_thread: ?std.Thread = null;
-var writer_running: std.atomic.Value(bool) = std.atomic.Value(bool).init(false);
-
-/// Shares fast-forward silence with the writer.
-pub var ff_mute: std.atomic.Value(bool) = std.atomic.Value(bool).init(false);
-
-/// Shares a transient ring flush request.
-pub var ff_flush_requested: std.atomic.Value(bool) = std.atomic.Value(bool).init(false);
-
-var writer_start_attempted: bool = false;
-
-fn ringPush(data: [*]const i16, frames: usize) void {
+fn ringPush(s: *State, data: [*]const i16, frames: usize) void {
     const n: u32 = @intCast(frames * 2);
-    const head = ring_head.load(.monotonic);
-    const tail = ring_tail.load(.acquire);
+    const head = s.ring_head.load(.monotonic);
+    const tail = s.ring_tail.load(.acquire);
     const used = head -% tail;
     if (used + n > RING_SAMPLES) {
-        performance_counters.noteDroppedFrames(frames);
+        s.performance_counters.noteDroppedFrames(frames);
         return;
     }
     var i: u32 = 0;
     while (i < n) : (i += 1) {
         ring_buf[(head +% i) & (RING_SAMPLES - 1)] = data[i];
     }
-    ring_head.store(head +% n, .release);
+    s.ring_head.store(head +% n, .release);
 }
 
 const WRITER_PERIOD_FRAMES: u32 = 512;
@@ -117,7 +158,7 @@ comptime {
     std.debug.assert(audio_periods.periodsForLatency(48000, PRIME_LATENCY_MS).pt_num == WRITER_PERIOD_FRAMES);
 }
 
-var pcm_period_frames: u32 = WRITER_PERIOD_FRAMES;
+/// Writer-thread scratch for one period pulled from the ring.
 var writer_chunk: [4096]i16 = undefined;
 
 const silence_chunk = [_]i16{0} ** 1024;
@@ -130,31 +171,31 @@ fn setWriterRealtime(prio: i32) void {
     argonrun_log.info(m);
 }
 
-fn writerLoop() void {
+fn writerLoop(s: *State) void {
     setWriterRealtime(40);
 
-    const src: u64 = if (pcm_source_rate != 0) pcm_source_rate else 48000;
-    const dst: u64 = if (pcm_native_rate != 0) pcm_native_rate else 48000;
-    const period: u64 = pcm_period_frames;
+    const src: u64 = if (s.source_rate != 0) s.source_rate else 48000;
+    const dst: u64 = if (prime.native_rate != 0) prime.native_rate else 48000;
+    const period: u64 = prime.period_frames;
     var target_frames: u32 = @intCast((period * src + dst - 1) / dst);
     if (target_frames * 2 > writer_chunk.len) target_frames = writer_chunk.len / 2;
 
     var first_real: bool = true;
     var startup_silence_periods: u32 = 0;
 
-    while (writer_running.load(.acquire)) {
-        if (ff_flush_requested.swap(false, .acq_rel)) {
-            audio_ring.discardQueued(&ring_head, &ring_tail);
+    while (s.writer_running.load(.acquire)) {
+        if (s.ff_flush_requested.swap(false, .acq_rel)) {
+            audio_ring.discardQueued(&s.ring_head, &s.ring_tail);
         }
-        const tail = ring_tail.load(.monotonic);
-        const head = ring_head.load(.acquire);
+        const tail = s.ring_tail.load(.monotonic);
+        const head = s.ring_head.load(.acquire);
         const avail_frames = (head -% tail) / 2;
-        if (avail_frames > stat_ring_peak_frames) stat_ring_peak_frames = avail_frames;
-        const intentional_mute = ff_mute.load(.acquire);
+        _ = s.stat_ring_peak_frames.fetchMax(avail_frames, .monotonic);
+        const intentional_mute = s.ff_mute.load(.acquire);
         if (avail_frames < target_frames or intentional_mute) {
-            if (!intentional_mute and avail_frames < target_frames) performance_counters.noteUnderrunPeriod();
+            if (!intentional_mute and avail_frames < target_frames) s.performance_counters.noteUnderrunPeriod();
             startup_silence_periods += 1;
-            outputStaged(&silence_chunk, pcm_period_frames);
+            outputStaged(s, &silence_chunk, prime.period_frames);
             continue;
         }
 
@@ -174,52 +215,49 @@ fn writerLoop() void {
         while (i < take) : (i += 1) {
             writer_chunk[i] = ring_buf[(tail +% i) & (RING_SAMPLES - 1)];
         }
-        ring_tail.store(tail +% take, .release);
-        writeiFramesNative(&writer_chunk, target_frames);
+        s.ring_tail.store(tail +% take, .release);
+        writeiFramesNative(s, &writer_chunk, target_frames);
     }
 }
 
-fn startWriterThread() void {
-    writer_running.store(true, .release);
-    writer_thread = std.Thread.spawn(.{}, writerLoop, .{}) catch |e| blk: {
+fn startWriterThread(s: *State) void {
+    s.writer_running.store(true, .release);
+    s.writer_thread = std.Thread.spawn(.{}, writerLoop, .{s}) catch |e| blk: {
         var b: [96]u8 = undefined;
         const m = std.fmt.bufPrint(&b, "audio: writer thread spawn failed: {s}", .{@errorName(e)}) catch "audio: writer thread spawn failed";
         argonrun_log.err(m);
-        writer_running.store(false, .release);
+        s.writer_running.store(false, .release);
         break :blk null;
     };
-    if (writer_thread != null) argonrun_log.info("audio: writer thread started");
+    if (s.writer_thread != null) argonrun_log.info("audio: writer thread started");
 }
 
-fn stopWriterThread() void {
-    if (writer_thread) |t| {
-        writer_running.store(false, .release);
+fn stopWriterThread(s: *State) void {
+    if (s.writer_thread) |t| {
+        s.writer_running.store(false, .release);
         t.join();
-        writer_thread = null;
+        s.writer_thread = null;
     }
 }
 
+/// Writer-thread staging for resample, downmix, and volume.
 var scratch_buf: [8192]i16 = undefined;
 
-var rs_phase: u64 = 0;
-var rs_prev_l: i16 = 0;
-var rs_prev_r: i16 = 0;
-
-fn resampleStereoLinear(src: [*c]const i16, src_frames: usize, out: []i16) usize {
-    const src_rate: u64 = pcm_source_rate;
-    const dst_rate: u64 = pcm_native_rate;
+fn resampleStereoLinear(s: *State, src: [*c]const i16, src_frames: usize, out: []i16) usize {
+    const src_rate: u64 = s.source_rate;
+    const dst_rate: u64 = prime.native_rate;
     if (src_frames == 0) return 0;
     const max_out = out.len / 2;
     const denom: i64 = @intCast(dst_rate);
     const limit: u64 = @as(u64, src_frames) * dst_rate;
-    var phase = rs_phase;
+    var phase = s.rs_phase;
     var produced: usize = 0;
     while (phase < limit and produced < max_out) {
         const idx: usize = @intCast(phase / dst_rate);
         const frac: i64 = @intCast(phase % dst_rate);
         const inv_frac: i64 = denom - frac;
-        const L0: i64 = if (idx == 0) rs_prev_l else src[(idx - 1) * 2];
-        const R0: i64 = if (idx == 0) rs_prev_r else src[(idx - 1) * 2 + 1];
+        const L0: i64 = if (idx == 0) s.rs_prev_l else src[(idx - 1) * 2];
+        const R0: i64 = if (idx == 0) s.rs_prev_r else src[(idx - 1) * 2 + 1];
         const L1: i64 = src[idx * 2];
         const R1: i64 = src[idx * 2 + 1];
         out[produced * 2] = @intCast(@divTrunc(L0 * inv_frac + L1 * frac, denom));
@@ -227,9 +265,9 @@ fn resampleStereoLinear(src: [*c]const i16, src_frames: usize, out: []i16) usize
         produced += 1;
         phase += src_rate;
     }
-    rs_phase = if (phase >= limit) phase - limit else 0;
-    rs_prev_l = src[(src_frames - 1) * 2];
-    rs_prev_r = src[(src_frames - 1) * 2 + 1];
+    s.rs_phase = if (phase >= limit) phase - limit else 0;
+    s.rs_prev_l = src[(src_frames - 1) * 2];
+    s.rs_prev_r = src[(src_frames - 1) * 2 + 1];
     return produced;
 }
 
@@ -239,30 +277,27 @@ fn monotonicNs() u64 {
     return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
 }
 
-var stat_ring_peak_frames: u32 = 0;
-var stat_frames_in: u64 = 0;
-
-fn outputStaged(buf: [*]const i16, frames: usize) void {
-    switch (audio_ctl.output) {
-        .sink => if (!audio_sink.sendAndLimit(buf, @intCast(frames))) performance_counters.noteSendFailure(),
+fn outputStaged(s: *State, buf: [*]const i16, frames: usize) void {
+    switch (audio_ctl.output.load(.acquire)) {
+        .sink => if (!audio_sink.sendAndLimit(buf, @intCast(frames))) s.performance_counters.noteSendFailure(),
         .none => {},
     }
 }
 
-fn writeiFramesNative(data: [*c]const i16, frames: usize) void {
-    if (audio_ctl.output == .none) return;
-    stat_frames_in += frames;
+fn writeiFramesNative(s: *State, data: [*c]const i16, frames: usize) void {
+    if (audio_ctl.output.load(.acquire) == .none) return;
+    _ = s.stat_frames_in.fetchAdd(@truncate(frames), .monotonic);
 
     var staged_frames: usize = frames;
-    if (pcm_source_rate != 0 and pcm_source_rate != pcm_native_rate) {
-        staged_frames = resampleStereoLinear(data, frames, scratch_buf[0..]);
+    if (s.source_rate != 0 and s.source_rate != prime.native_rate) {
+        staged_frames = resampleStereoLinear(s, data, frames, scratch_buf[0..]);
     } else {
         const cap = scratch_buf.len / 2;
         staged_frames = @min(frames, cap);
         @memcpy(scratch_buf[0 .. staged_frames * 2], data[0 .. staged_frames * 2]);
     }
 
-    if (pcm_native_channels == 1) {
+    if (prime.native_channels == 1) {
         var i: usize = 0;
         while (i < staged_frames) : (i += 1) {
             const L: i32 = scratch_buf[i * 2];
@@ -271,10 +306,11 @@ fn writeiFramesNative(data: [*c]const i16, frames: usize) void {
         }
     }
 
-    if (audio_ctl.pcm_volume_q != 4096) {
-        const channels = pcm_native_channels;
+    const volume_q = audio_ctl.pcm_volume_q.load(.acquire);
+    if (volume_q != 4096) {
+        const channels = prime.native_channels;
         const sample_count = staged_frames * channels;
-        const vol: i32 = @intCast(audio_ctl.pcm_volume_q);
+        const vol: i32 = @intCast(volume_q);
         var i: usize = 0;
         while (i < sample_count) : (i += 1) {
             const scaled: i32 = @divTrunc(@as(i32, scratch_buf[i]) * vol, 4096);
@@ -282,16 +318,16 @@ fn writeiFramesNative(data: [*c]const i16, frames: usize) void {
         }
     }
 
-    outputStaged(&scratch_buf, staged_frames);
+    outputStaged(s, &scratch_buf, staged_frames);
 }
 
 /// Primes audio and reports availability.
 pub fn primeOnce(sample_rate: u32) bool {
     _ = sample_rate;
     audio_sink.setLogger(sinkLog);
-    pcm_native_rate = 48000;
-    pcm_native_channels = 1;
-    pcm_period_frames = WRITER_PERIOD_FRAMES;
+    prime.native_rate = 48000;
+    prime.native_channels = 1;
+    prime.period_frames = WRITER_PERIOD_FRAMES;
     if (audio_sink.prime(48000, .mono, PRIME_LATENCY_MS)) {
         argonrun_log.info("audio: output primed (background)");
         return true;
@@ -300,106 +336,106 @@ pub fn primeOnce(sample_rate: u32) bool {
     return false;
 }
 
-var prime_thread: ?std.Thread = null;
-var primed_ok: bool = false;
-
 fn primeThreadFn(sample_rate: u32) void {
-    primed_ok = primeOnce(sample_rate);
+    prime.ok = primeOnce(sample_rate);
 }
 
 /// Starts asynchronous audio priming with fallback.
 pub fn primeAsync(sample_rate: u32) void {
-    prime_thread = std.Thread.spawn(.{}, primeThreadFn, .{sample_rate}) catch {
-        primed_ok = primeOnce(sample_rate);
+    prime.thread = std.Thread.spawn(.{}, primeThreadFn, .{sample_rate}) catch {
+        prime.ok = primeOnce(sample_rate);
         return;
     };
 }
 
 /// Joins priming and reports its result.
 pub fn ensurePrimed() bool {
-    if (prime_thread) |t| {
+    if (prime.thread) |t| {
         t.join();
-        prime_thread = null;
+        prime.thread = null;
     }
-    return primed_ok;
+    return prime.ok;
 }
 
 /// Resets audio state for a game.
-pub fn startGame(core_sample_rate: u32) void {
+pub fn startGame(s: *State, core_sample_rate: u32) void {
     _ = ensurePrimed();
-    pcm_source_rate = core_sample_rate;
+    s.source_rate = core_sample_rate;
 
-    rs_phase = 0;
-    rs_prev_l = 0;
-    rs_prev_r = 0;
+    s.rs_phase = 0;
+    s.rs_prev_l = 0;
+    s.rs_prev_r = 0;
 
-    ring_head.store(0, .release);
-    ring_tail.store(0, .release);
-    performance_counters.reset();
+    s.ring_head.store(0, .release);
+    s.ring_tail.store(0, .release);
+    s.performance_counters.reset();
 
-    ff_mute.store(false, .release);
+    s.ff_mute.store(false, .release);
 
-    ff_flush_requested.store(false, .release);
+    s.ff_flush_requested.store(false, .release);
 
-    writer_start_attempted = false;
-    single_accum_frames = 0;
-    stat_ring_peak_frames = 0;
-    stat_frames_in = 0;
+    s.writer_start_attempted = false;
+    s.single_accum_frames = 0;
+    s.stat_ring_peak_frames.store(0, .monotonic);
+    s.stat_frames_in.store(0, .monotonic);
 
     if (audio_sink.isLoaded()) {
         audio_sink.beginSend(48000, .mono, 25);
-        audio_ctl.output = .sink;
+        audio_ctl.output.store(.sink, .release);
     }
 }
 
 /// Returns an atomic snapshot of the current game's audio diagnostics.
 pub fn performanceStats() audio_perf.Snapshot {
-    return performance_counters.snapshot();
+    const s = bound orelse return .{};
+    return s.performance_counters.snapshot();
 }
 
 /// Stops writers and releases audio output.
-pub fn stopGame() void {
-    writer_start_attempted = false;
-    stopWriterThread();
-    if (audio_ctl.output == .sink) audio_sink.stopSend();
-    audio_ctl.output = .none;
+pub fn stopGame(s: *State) void {
+    s.writer_start_attempted = false;
+    stopWriterThread(s);
+    if (audio_ctl.output.load(.acquire) == .sink) audio_sink.stopSend();
+    audio_ctl.output.store(.none, .release);
 }
 
+/// Main-thread staging that batches single-sample callbacks into ring pushes.
 var single_accum_buf: [4096]i16 = undefined;
-var single_accum_frames: usize = 0;
 const SINGLE_FLUSH_FRAMES: usize = 512;
 
 /// Buffers one C ABI sample.
 pub fn audioSampleCallback(left: i16, right: i16) callconv(.c) void {
-    if (audio_ctl.output == .none) return;
-    if (writer_thread != null) {
+    const s = bound orelse return;
+    if (audio_ctl.output.load(.acquire) == .none) return;
+    if (s.writer_thread != null) {
         const frame = [2]i16{ left, right };
-        ringPush(&frame, 1);
+        ringPush(s, &frame, 1);
         return;
     }
 
-    if (single_accum_frames * 2 + 1 < single_accum_buf.len) {
-        single_accum_buf[single_accum_frames * 2] = left;
-        single_accum_buf[single_accum_frames * 2 + 1] = right;
-        single_accum_frames += 1;
+    if (s.single_accum_frames * 2 + 1 < single_accum_buf.len) {
+        single_accum_buf[s.single_accum_frames * 2] = left;
+        single_accum_buf[s.single_accum_frames * 2 + 1] = right;
+        s.single_accum_frames += 1;
     }
-    if (single_accum_frames >= SINGLE_FLUSH_FRAMES) {
-        ringPush(&single_accum_buf, single_accum_frames);
-        single_accum_frames = 0;
-        if (!writer_start_attempted) {
-            writer_start_attempted = true;
-            startWriterThread();
+    if (s.single_accum_frames >= SINGLE_FLUSH_FRAMES) {
+        ringPush(s, &single_accum_buf, s.single_accum_frames);
+        s.single_accum_frames = 0;
+        if (!s.writer_start_attempted) {
+            s.writer_start_attempted = true;
+            startWriterThread(s);
         }
     }
 }
 
 /// Buffers C ABI frames; returns acceptance.
 pub fn audioSampleBatchCallback(data: [*c]const i16, frames: usize) callconv(.c) usize {
-    if (audio_ctl.output == .none) return frames;
-    ringPush(data, frames);
-    if (writer_thread == null and !writer_start_attempted) {
-        writer_start_attempted = true;
-        startWriterThread();
+    const s = bound orelse return frames;
+    if (audio_ctl.output.load(.acquire) == .none) return frames;
+    ringPush(s, data, frames);
+    if (s.writer_thread == null and !s.writer_start_attempted) {
+        s.writer_start_attempted = true;
+        startWriterThread(s);
     }
     return frames;
 }
