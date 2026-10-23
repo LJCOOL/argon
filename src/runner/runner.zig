@@ -24,7 +24,9 @@ const toml = @import("toml");
 const vol_brt = @import("vol_brt");
 const tmpfs = @import("tmpfs");
 const input_map = @import("input_map");
-const settings_mod = @import("settings");
+const core_options = @import("core_options.zig");
+const core_library = @import("core_library.zig");
+const session_settings = @import("session_settings.zig");
 const frame_benchmark = @import("frame_benchmark.zig");
 const headphone_sync = @import("headphone_sync.zig");
 const monotonicNs = @import("clock.zig").monotonicNs;
@@ -199,14 +201,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     libretro.env_state.disk_control_callback = null;
     video.resetState();
-    const settings_content = settings_mod.readFileAlloc(params.io, allocator, device.data_path ++ "/settings.toml");
-    const requested_ui_scale: ?u8 = if (settings_content) |content| blk: {
-        defer allocator.free(content);
-        osd.setAnimationsEnabled(settings_mod.parseAnimations(content));
-        const atlas = @import("atlas");
-        atlas.setFont(atlas.fontFromName(settings_mod.parseFont(content)));
-        break :blk settings_mod.parseUiScale(content);
-    } else null;
+    const requested_ui_scale = session_settings.apply(params.io, allocator);
     video.setUiScale(requested_ui_scale);
     const runner_ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, requested_ui_scale, device.config.default_ui_scale);
 
@@ -216,40 +211,10 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     libretro.g_system_dir = params.bios_dir.ptr;
     libretro.g_save_dir = params.saves_dir.ptr;
 
-    var core_options_z: []libretro.CoreOptionZ = &.{};
-    if (params.core_options.len > 0) {
-        core_options_z = allocator.alloc(libretro.CoreOptionZ, params.core_options.len) catch blk: {
-            argonrun_log.warn("runner: OOM building core_options_z; using empty slice");
-            break :blk &.{};
-        };
-        if (core_options_z.len > 0) {
-            var i: usize = 0;
-            while (i < params.core_options.len) : (i += 1) {
-                core_options_z[i] = .{
-                    .key = params.core_options[i].key,
-                    .value_z = allocator.dupeZ(u8, params.core_options[i].value) catch blk: {
-                        argonrun_log.warn("runner: OOM dupeZ core option value");
-                        break :blk null;
-                    },
-                };
-            }
-        }
-    }
+    const core_options_z = core_options.build(allocator, params.core_options);
     libretro.g_core_options = core_options_z;
 
-    const dlerror_fn: *const fn () callconv(.c) ?[*:0]const u8 = @ptrCast(&std.c.dlerror);
-    var core_lib = std.DynLib.open(params.core_so_path) catch |err| {
-        var dl_buf: [512]u8 = undefined;
-        const dl_msg: []const u8 = if (dlerror_fn()) |s| blk: {
-            var i: usize = 0;
-            while (s[i] != 0 and i < dl_buf.len - 1) : (i += 1) dl_buf[i] = s[i];
-            break :blk dl_buf[0..i];
-        } else "(no dlerror)";
-        var buf: [512]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "runner: DynLib.open failed: {s}: {s}", .{ @errorName(err), dl_msg }) catch "runner: DynLib.open failed";
-        argonrun_log.err(msg);
-        return .{};
-    };
+    var core_lib = core_library.open(params.core_so_path) orelse return .{};
     defer core_lib.close();
 
     {
@@ -938,15 +903,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     }
 
     libretro.g_core_options = &.{};
-    if (core_options_z.len > 0) {
-        for (core_options_z) |opt| {
-            if (opt.value_z) |vz| {
-                const val_slice: [:0]const u8 = std.mem.span(vz);
-                allocator.free(val_slice);
-            }
-        }
-        allocator.free(core_options_z);
-    }
+    core_options.release(allocator, core_options_z);
 
     argonrun_log.info("runner: game session complete");
     return .{ .autosave_saved = save_ok };
