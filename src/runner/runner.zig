@@ -31,6 +31,9 @@ const frame_benchmark = @import("frame_benchmark.zig");
 const headphone_sync = @import("headphone_sync.zig");
 const monotonicNs = @import("clock.zig").monotonicNs;
 const control_iteration = @import("control_iteration.zig");
+const frame_perf_mod = @import("frame_perf.zig");
+const ds_benchmark = @import("ds_benchmark.zig");
+const invokeCore = @import("core_call.zig").invokeCore;
 const frame_pacing = @import("frame_pacing.zig");
 const disc_swap = @import("disc_swap.zig");
 const idle_watch = @import("idle_watch.zig");
@@ -168,16 +171,6 @@ pub fn synchronizeHeadphone(force: bool) void {
 /// Returns the last successfully synchronized headphone state for launcher rendering.
 pub fn headphoneState() ?bool {
     return headphone_sync.headphoneState();
-}
-
-fn envEquals(name: [*:0]const u8, expected: []const u8) bool {
-    const value = std.c.getenv(name) orelse return false;
-    return std.mem.eql(u8, std.mem.span(value), expected);
-}
-
-fn invokeCore(retro_run: *const fn () callconv(.c) void, intent: libretro.AvIntent) void {
-    libretro.setAvIntent(intent);
-    retro_run();
 }
 
 /// Runs one core session through shutdown and reports automatic-save success.
@@ -371,22 +364,9 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     const ff_target_ns: u64 = frame_target_ns / ff.FF_FRAME_CAP;
 
-    const ds_benchmark_enabled = std.mem.eql(u8, params.core_name, "dsperate") and
-        envEquals("ARGON_DS_BENCHMARK", "1");
-    var benchmark_window: frame_benchmark.Window = .{};
-    var benchmark_audio_baseline: @TypeOf(audio.performanceStats()) = .{};
-    var benchmark_raw_baseline: video.RawCaptureStats = .{ .count = 0, .total_ns = 0 };
-    var benchmark_complete = false;
+    var bench = ds_benchmark.Benchmark.init(params.core_name);
 
-    var perf_work_ns: u64 = 0;
-    var perf_max_ns: u64 = 0;
-    var perf_over: u32 = 0;
-    var perf_frames: u32 = 0;
 
-    var perf_skips: u32 = 0;
-
-    const SKIP_CAP: u32 = 1;
-    var skip_count: u32 = 0;
 
     const CaptureOps = struct {
         fns: *const @TypeOf(fns),
@@ -422,9 +402,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     };
     var capture_ops = CaptureOps{ .fns = &fns, .control_ops = control_ops };
 
-    const perf_log_enabled: bool = perf_log_startup or video.blit_stage_timing_enabled;
+    var frame_perf = frame_perf_mod.FramePerf{ .log_enabled = perf_log_startup or video.blit_stage_timing_enabled };
 
-    var window_start_ns: u64 = 0;
     var deadline_ns: u64 = monotonicNs() + frame_target_ns;
 
     var swap_after_one_frame: bool = false;
@@ -450,7 +429,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     while (!signal_mod.isShutdownRequested()) {
         const frame_start_ns = monotonicNs();
-        if (window_start_ns == 0) window_start_ns = frame_start_ns;
+        frame_perf.beginFrame(frame_start_ns);
         var benchmark_elapsed_ns: ?u64 = null;
 
         input.inputPollCallback();
@@ -515,10 +494,9 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
         const settings_open_edge = input.consumePendingSettingsOpen(&input_state);
         if (settings_open_edge) menu_button_state.hold_start_ns = 0;
-        const open_requested = !ds_benchmark_enabled and settings_open_edge and osd.get().active_osd != .settings;
+        const open_requested = !bench.enabled and settings_open_edge and osd.get().active_osd != .settings;
         if (open_requested) {
-            video.skip_frame = false;
-            skip_count = 0;
+            frame_perf.clearSkip();
         }
 
         const capture_outcome = settings_snapshot.runOneFrame(open_requested, &capture_ops);
@@ -537,12 +515,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             settings_card.handle(&params, allocator, &input_state);
         } else {
             if (!core_ran_this_loop) {
-                if (ds_benchmark_enabled) {
-                    if (benchmark_window.hashSlotForNextFrame()) |slot| video.requestBenchmarkFrameHash(slot);
-                    const core_start_ns = monotonicNs();
-                    invokeCore(fns.retro_run, .require_video);
-                    control_iteration.runSteadyStateControls(control_ops, false);
-                    benchmark_elapsed_ns = (monotonicNs() -| core_start_ns) -| video.takeBenchmarkHashCostNs();
+                if (bench.enabled) {
+                    benchmark_elapsed_ns = bench.runFrame(fns.retro_run, control_ops);
                 } else {
                     invokeCore(fns.retro_run, if (std.mem.eql(u8, params.core_name, "dsperate") and
                         (video.skip_frame or video.ff_suppress_present)) .suppress_video else .normal);
@@ -577,8 +551,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             if (ff.ff_active) {
                 audio.setFastForwardMute(true);
                 audio.ffRingFlush();
-                video.skip_frame = false;
-                skip_count = 0;
+                frame_perf.clearSkip();
             } else {
                 audio.ffRingFlush();
                 audio.setFastForwardMute(false);
@@ -596,130 +569,13 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
         idle_state.update(&input_state);
 
-        const work_end_ns = monotonicNs();
-        const elapsed_ns = work_end_ns -| frame_start_ns;
-        perf_work_ns += elapsed_ns;
-        if (elapsed_ns > perf_max_ns) perf_max_ns = elapsed_ns;
-        if (elapsed_ns > frame_target_ns) perf_over += 1;
-        perf_frames += 1;
+        const work_end_ns = frame_perf.endFrame(frame_start_ns, frame_target_ns, deadline_ns, ff_pace_active);
 
-        if (video.skip_frame) {
-            perf_skips += 1;
-            if (monotonicNs() >= deadline_ns or skip_count >= SKIP_CAP) {
-                video.skip_frame = false;
-                skip_count = 0;
-            } else {
-                skip_count += 1;
-            }
-        } else {
-            if (!ff_pace_active) {
-                if (elapsed_ns > frame_target_ns) {
-                    video.skip_frame = true;
-                    skip_count = 1;
-                }
-            }
-        }
+        bench.record(benchmark_elapsed_ns, frame_target_ns);
 
-        if (ds_benchmark_enabled) {
-            if (benchmark_elapsed_ns) |elapsed| {
-                switch (benchmark_window.record(elapsed, frame_target_ns)) {
-                    .none => {},
-                    .warmup_complete => {
-                        benchmark_audio_baseline = audio.performanceStats();
-                        benchmark_raw_baseline = video.rawCaptureStats();
-                    },
-                    .complete => |summary| {
-                        const audio_delta = audio.performanceStats().subtract(benchmark_audio_baseline);
-                        const raw_delta = video.rawCaptureStats().subtract(benchmark_raw_baseline);
-                        const label = if (std.c.getenv("ARGON_DS_BENCHMARK_LABEL")) |value| std.mem.span(value) else "unlabelled";
-                        var bench_buf: [768]u8 = undefined;
-                        const bench_line = frame_benchmark.formatLog(&bench_buf, label, frame_target_ns, summary, .{
-                            .hashes = video.benchmarkFrameHashes(),
-                            .audio_dropped_frames = audio_delta.dropped_frames,
-                            .audio_underrun_periods = audio_delta.underrun_periods,
-                            .audio_send_failures = audio_delta.send_failures,
-                            .raw_captures = raw_delta.count,
-                            .raw_capture_ns = raw_delta.total_ns,
-                        });
-                        argonrun_log.info(bench_line);
-                        benchmark_complete = true;
-                    },
-                }
-            }
-        }
+        frame_perf.flushWindow(work_end_ns, frame_target_ns);
 
-        if (perf_frames == 600) {
-            video.samplePanStats();
-            if (perf_log_enabled) {
-                const blit_avg_us: u64 = if (video.blit_frames > 0)
-                    video.blit_ns_total / video.blit_frames / 1000
-                else
-                    0;
-                const scale_avg_us: u64 = if (video.scale_frames > 0)
-                    video.scale_ns_total / video.scale_frames / 1000
-                else
-                    0;
-                const pan_avg_us: u64 = if (video.pan_frames > 0)
-                    video.pan_ns_total / video.pan_frames / 1000
-                else
-                    0;
-                const period_avg_us: u64 = (work_end_ns -| window_start_ns) / 600 / 1000;
-                const raw_capture_avg_us: u64 = if (video.raw_capture_count > 0)
-                    video.raw_capture_ns_total / video.raw_capture_count / 1000
-                else
-                    0;
-                var pb: [512]u8 = undefined;
-                const pm = if (video.blit_stage_timing_enabled) blk: {
-                    const stage_frames = video.scale_frames;
-                    const submission_avg_us: u64 = if (stage_frames > 0) video.submission_ns_total / stage_frames / 1000 else 0;
-                    break :blk video.formatFramePerformanceLog(&pb, .{
-                        .avg_us = perf_work_ns / 600 / 1000,
-                        .max_us = perf_max_ns / 1000,
-                        .budget_us = frame_target_ns / 1000,
-                        .over_budget = perf_over,
-                        .skip_frames = perf_skips,
-                        .blit_avg_us = blit_avg_us,
-                        .scale_avg_us = scale_avg_us,
-                        .pan_avg_us = pan_avg_us,
-                        .pan_frames = video.pan_frames,
-                        .period_avg_us = period_avg_us,
-                        .profile_enabled = true,
-                        .raw_captures = video.raw_capture_count,
-                        .raw_capture_avg_us = raw_capture_avg_us,
-                        .submission_avg_us = submission_avg_us,
-                    });
-                } else video.formatFramePerformanceLog(&pb, .{
-                    .avg_us = perf_work_ns / 600 / 1000,
-                    .max_us = perf_max_ns / 1000,
-                    .budget_us = frame_target_ns / 1000,
-                    .over_budget = perf_over,
-                    .skip_frames = perf_skips,
-                    .blit_avg_us = blit_avg_us,
-                    .scale_avg_us = scale_avg_us,
-                    .pan_avg_us = pan_avg_us,
-                    .pan_frames = video.pan_frames,
-                    .period_avg_us = period_avg_us,
-                    .profile_enabled = false,
-                    .raw_captures = video.raw_capture_count,
-                    .raw_capture_avg_us = raw_capture_avg_us,
-                });
-                argonrun_log.info(pm);
-            }
-            perf_work_ns = 0;
-            perf_max_ns = 0;
-            perf_over = 0;
-            perf_skips = 0;
-            perf_frames = 0;
-            video.blit_ns_total = 0;
-            video.blit_frames = 0;
-            video.scale_ns_total = 0;
-            video.scale_frames = 0;
-            video.resetRawCaptureWindow();
-            video.submission_ns_total = 0;
-            window_start_ns = 0;
-        }
-
-        if (benchmark_complete) break;
+        if (bench.complete) break;
 
         const pace_target_ns: u64 = if (ff_pace_active) ff_target_ns else frame_target_ns;
         if (ff_pace_active != ff_pace_prev) {
