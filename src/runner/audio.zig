@@ -6,6 +6,7 @@ const audio_sink = @import("device").AudioSink;
 const audio_periods = @import("audio_periods");
 const audio_perf = @import("audio_perf.zig");
 const audio_ctl = @import("audio_ctl.zig");
+const audio_ring = @import("audio_ring.zig");
 const AudioCtl = audio_ctl.module(@import("backend"));
 
 const c = @cImport({
@@ -143,8 +144,7 @@ fn writerLoop() void {
 
     while (writer_running.load(.acquire)) {
         if (ff_flush_requested.swap(false, .acq_rel)) {
-            ring_head.store(0, .release);
-            ring_tail.store(0, .release);
+            audio_ring.discardQueued(&ring_head, &ring_tail);
         }
         const tail = ring_tail.load(.monotonic);
         const head = ring_head.load(.acquire);

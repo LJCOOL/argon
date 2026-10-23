@@ -120,6 +120,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     }) });
     test_step.dependOn(&b.addRunArtifact(audio_periods_tests).step);
 
+    const audio_ring_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/runner/audio_ring_test.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(audio_ring_tests).step);
+
     const test_device_tests = b.addTest(.{ .root_module = test_dev_mod });
     test_step.dependOn(&b.addRunArtifact(test_device_tests).step);
 
