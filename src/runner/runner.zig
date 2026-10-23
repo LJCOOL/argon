@@ -14,7 +14,6 @@ const cpu_ctl = @import("cpu_ctl.zig");
 const osd = @import("osd");
 const savestate = @import("savestate.zig");
 const signal_mod = @import("signal.zig");
-const idle = @import("idle");
 const audio = @import("audio.zig");
 const input = @import("input.zig");
 const ff = @import("ff.zig");
@@ -22,12 +21,10 @@ const argonrun_log = @import("log.zig");
 const device = @import("device");
 const toml = @import("toml");
 const vol_brt = @import("vol_brt");
-const tmpfs = @import("tmpfs");
 const input_map = @import("input_map");
 const core_options = @import("core_options.zig");
 const core_library = @import("core_library.zig");
 const session_settings = @import("session_settings.zig");
-const frame_benchmark = @import("frame_benchmark.zig");
 const headphone_sync = @import("headphone_sync.zig");
 const monotonicNs = @import("clock.zig").monotonicNs;
 const control_iteration = @import("control_iteration.zig");
@@ -36,14 +33,13 @@ const ds_benchmark = @import("ds_benchmark.zig");
 const invokeCore = @import("core_call.zig").invokeCore;
 const ff_pacing = @import("ff_pacing.zig");
 const save_state_overlay = @import("save_state_overlay.zig");
+const core_startup = @import("core_startup.zig");
 const frame_pacing = @import("frame_pacing.zig");
 const disc_swap = @import("disc_swap.zig");
 const idle_watch = @import("idle_watch.zig");
 const menu_button = @import("menu_button.zig");
-const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
 const shutdown_session = @import("shutdown_session.zig");
 const ControlIteration = @import("control_ops.zig").ControlIteration;
-const save_state_menu = @import("save_state_menu.zig");
 const UiLayout = @import("ui_layout");
 
 /// Starts asynchronous audio priming.
@@ -216,12 +212,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     var core_lib = core_library.open(params.core_so_path) orelse return .{};
     defer core_lib.close();
 
-    {
-        const dlopen_ms = (monotonicNs() - run_start_ns) / 1_000_000;
-        var buf: [64]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "runner: core dlopen done +{d} ms", .{dlopen_ms}) catch "runner: core dlopen done";
-        argonrun_log.info(msg);
-    }
+    core_startup.logSince("runner: core dlopen done", run_start_ns);
 
     const fns = libretro.resolveCore(&core_lib) catch |err| {
         var buf: [128]u8 = undefined;
@@ -267,22 +258,9 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     fns.retro_init();
 
-    {
-        const init_ms = (monotonicNs() - run_start_ns) / 1_000_000;
-        var buf: [64]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "runner: retro_init done +{d} ms", .{init_ms}) catch "runner: retro_init done";
-        argonrun_log.info(msg);
-    }
+    core_startup.logSince("runner: retro_init done", run_start_ns);
 
-    if (fns.retro_set_controller_port_device) |set_port| {
-        set_port(0, libretro.RETRO_DEVICE_JOYPAD);
-        for (1..4) |port| {
-            set_port(@intCast(port), libretro.RETRO_DEVICE_NONE);
-        }
-        argonrun_log.info("runner: ports configured: 0=JOYPAD 1-3=NONE");
-    } else {
-        argonrun_log.warn("runner: core does not export retro_set_controller_port_device — port isolation skipped");
-    }
+    core_startup.configurePorts(&fns);
 
     var sys_info: libretro.c.retro_system_info = undefined;
     fns.retro_get_system_info(&sys_info);
@@ -301,21 +279,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         return .{ .launch_error = if (is_zip) "Core could not load ZIP ROM" else null };
     }
 
-    {
-        const load_ms = (monotonicNs() - run_start_ns) / 1_000_000;
-        var buf: [64]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "runner: retro_load_game ok +{d} ms", .{load_ms}) catch "runner: retro_load_game ok";
-        argonrun_log.info(msg);
-    }
+    core_startup.logSince("runner: retro_load_game ok", run_start_ns);
 
     var av_info: libretro.c.retro_system_av_info = undefined;
     fns.retro_get_system_av_info(&av_info);
 
-    {
-        var av_buf: [128]u8 = undefined;
-        const av_msg = std.fmt.bufPrint(&av_buf, "runner: AV info: fps={d:.2} sample_rate={d}", .{ av_info.timing.fps, @as(u32, @intFromFloat(av_info.timing.sample_rate)) }) catch "runner: AV info: (format failed)";
-        argonrun_log.info(av_msg);
-    }
+    core_startup.logAvInfo(av_info);
 
     video.setScaleParams(params.scale_mode, params.aspect_ratio_override, av_info.geometry);
     video.setDisplayEffect(params.display_effect);
@@ -328,14 +297,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     if (ds_overclock == null) cpu_ctl.setCpuGovernorOndemand();
     defer if (ds_overclock) |*clock| clock.restore();
 
-    {
-        const prime_join_start_ns = monotonicNs();
-        audio.startGame(@intFromFloat(av_info.timing.sample_rate));
-        const prime_join_ms = (monotonicNs() - prime_join_start_ns) / 1_000_000;
-        var pj_buf: [80]u8 = undefined;
-        const pj_msg = std.fmt.bufPrint(&pj_buf, "runner: startGame (incl. prime join) +{d} ms total +{d} ms", .{ prime_join_ms, (monotonicNs() - run_start_ns) / 1_000_000 }) catch "runner: startGame done";
-        argonrun_log.info(pj_msg);
-    }
+    core_startup.startAudio(av_info.timing.sample_rate, run_start_ns);
 
     headphone_sync.synchronizeHeadphone(true);
     audio.setVolumeLevel(vol_brt.currentVolumePercent());
@@ -345,10 +307,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     if (params.autoload) {
         if (savestate.load(&fns, allocator, params.savestate_path)) {
-            const ss_ms = (monotonicNs() - run_start_ns) / 1_000_000;
-            var ss_buf: [64]u8 = undefined;
-            const ss_msg = std.fmt.bufPrint(&ss_buf, "runner: savestate loaded +{d} ms", .{ss_ms}) catch "runner: savestate loaded";
-            argonrun_log.info(ss_msg);
+            core_startup.logSince("runner: savestate loaded", run_start_ns);
         } else {
             argonrun_log.info("runner: savestate: file not found or failed to load");
         }
