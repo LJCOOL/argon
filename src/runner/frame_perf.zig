@@ -66,31 +66,47 @@ pub const FramePerf = struct {
 
     /// Logs and resets the window once it holds 600 frames.
     pub fn flushWindow(self: *FramePerf, work_end_ns: u64, frame_target_ns: u64) void {
-    if (self.frames == 600) {
-        video.samplePanStats();
-        if (self.log_enabled) {
-            const blit_avg_us: u64 = if (video.blit_frames > 0)
-                video.blit_ns_total / video.blit_frames / 1000
-            else
-                0;
-            const scale_avg_us: u64 = if (video.scale_frames > 0)
-                video.scale_ns_total / video.scale_frames / 1000
-            else
-                0;
-            const pan_avg_us: u64 = if (video.pan_frames > 0)
-                video.pan_ns_total / video.pan_frames / 1000
-            else
-                0;
-            const period_avg_us: u64 = (work_end_ns -| self.window_start_ns) / 600 / 1000;
-            const raw_capture_avg_us: u64 = if (video.raw_capture_count > 0)
-                video.raw_capture_ns_total / video.raw_capture_count / 1000
-            else
-                0;
-            var pb: [512]u8 = undefined;
-            const pm = if (video.blit_stage_timing_enabled) blk: {
-                const stage_frames = video.scale_frames;
-                const submission_avg_us: u64 = if (stage_frames > 0) video.submission_ns_total / stage_frames / 1000 else 0;
-                break :blk video.formatFramePerformanceLog(&pb, .{
+        if (self.frames == 600) {
+            video.samplePanStats();
+            if (self.log_enabled) {
+                const blit_avg_us: u64 = if (video.blit_frames > 0)
+                    video.blit_ns_total / video.blit_frames / 1000
+                else
+                    0;
+                const scale_avg_us: u64 = if (video.scale_frames > 0)
+                    video.scale_ns_total / video.scale_frames / 1000
+                else
+                    0;
+                const pan_avg_us: u64 = if (video.pan_frames > 0)
+                    video.pan_ns_total / video.pan_frames / 1000
+                else
+                    0;
+                const period_avg_us: u64 = (work_end_ns -| self.window_start_ns) / 600 / 1000;
+                const raw_capture_avg_us: u64 = if (video.raw_capture_count > 0)
+                    video.raw_capture_ns_total / video.raw_capture_count / 1000
+                else
+                    0;
+                var pb: [512]u8 = undefined;
+                const pm = if (video.blit_stage_timing_enabled) blk: {
+                    const stage_frames = video.scale_frames;
+                    const submission_avg_us: u64 = if (stage_frames > 0) video.submission_ns_total / stage_frames / 1000 else 0;
+                    break :blk video.formatFramePerformanceLog(&pb, .{
+                        .avg_us = self.work_ns / 600 / 1000,
+                        .max_us = self.max_ns / 1000,
+                        .budget_us = frame_target_ns / 1000,
+                        .over_budget = self.over,
+                        .skip_frames = self.skips,
+                        .blit_avg_us = blit_avg_us,
+                        .scale_avg_us = scale_avg_us,
+                        .pan_avg_us = pan_avg_us,
+                        .pan_frames = video.pan_frames,
+                        .period_avg_us = period_avg_us,
+                        .profile_enabled = true,
+                        .raw_captures = video.raw_capture_count,
+                        .raw_capture_avg_us = raw_capture_avg_us,
+                        .submission_avg_us = submission_avg_us,
+                    });
+                } else video.formatFramePerformanceLog(&pb, .{
                     .avg_us = self.work_ns / 600 / 1000,
                     .max_us = self.max_ns / 1000,
                     .budget_us = frame_target_ns / 1000,
@@ -101,40 +117,24 @@ pub const FramePerf = struct {
                     .pan_avg_us = pan_avg_us,
                     .pan_frames = video.pan_frames,
                     .period_avg_us = period_avg_us,
-                    .profile_enabled = true,
+                    .profile_enabled = false,
                     .raw_captures = video.raw_capture_count,
                     .raw_capture_avg_us = raw_capture_avg_us,
-                    .submission_avg_us = submission_avg_us,
                 });
-            } else video.formatFramePerformanceLog(&pb, .{
-                .avg_us = self.work_ns / 600 / 1000,
-                .max_us = self.max_ns / 1000,
-                .budget_us = frame_target_ns / 1000,
-                .over_budget = self.over,
-                .skip_frames = self.skips,
-                .blit_avg_us = blit_avg_us,
-                .scale_avg_us = scale_avg_us,
-                .pan_avg_us = pan_avg_us,
-                .pan_frames = video.pan_frames,
-                .period_avg_us = period_avg_us,
-                .profile_enabled = false,
-                .raw_captures = video.raw_capture_count,
-                .raw_capture_avg_us = raw_capture_avg_us,
-            });
-            argonrun_log.info(pm);
+                argonrun_log.info(pm);
+            }
+            self.work_ns = 0;
+            self.max_ns = 0;
+            self.over = 0;
+            self.skips = 0;
+            self.frames = 0;
+            video.blit_ns_total = 0;
+            video.blit_frames = 0;
+            video.scale_ns_total = 0;
+            video.scale_frames = 0;
+            video.resetRawCaptureWindow();
+            video.submission_ns_total = 0;
+            self.window_start_ns = 0;
         }
-        self.work_ns = 0;
-        self.max_ns = 0;
-        self.over = 0;
-        self.skips = 0;
-        self.frames = 0;
-        video.blit_ns_total = 0;
-        video.blit_frames = 0;
-        video.scale_ns_total = 0;
-        video.scale_frames = 0;
-        video.resetRawCaptureWindow();
-        video.submission_ns_total = 0;
-        self.window_start_ns = 0;
-    }
     }
 };

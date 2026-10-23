@@ -34,6 +34,7 @@ const control_iteration = @import("control_iteration.zig");
 const frame_perf_mod = @import("frame_perf.zig");
 const ds_benchmark = @import("ds_benchmark.zig");
 const invokeCore = @import("core_call.zig").invokeCore;
+const ff_pacing = @import("ff_pacing.zig");
 const frame_pacing = @import("frame_pacing.zig");
 const disc_swap = @import("disc_swap.zig");
 const idle_watch = @import("idle_watch.zig");
@@ -362,11 +363,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     else
         16_666_666;
 
-    const ff_target_ns: u64 = frame_target_ns / ff.FF_FRAME_CAP;
-
     var bench = ds_benchmark.Benchmark.init(params.core_name);
-
-
 
     const CaptureOps = struct {
         fns: *const @TypeOf(fns),
@@ -410,11 +407,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     var menu_button_state: menu_button.MenuButton = .{};
 
-    var ff_pace_prev: bool = false;
-
-    var ff_prev_active: bool = false;
-
-    var ff_last_present_ns: u64 = 0;
+    var ff_pacing_state: ff_pacing.FfPacing = .{};
     var should_exit: bool = false;
     var active_save_state_menu: ?save_state_menu.Menu = null;
     var save_state_menu_canvas: ?[]u32 = null;
@@ -537,35 +530,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             disc_swap.step(&input_state, &swap_after_one_frame);
         }
 
-        const ff_toggle_edge = input.consumePendingFfToggle(&input_state);
-        const ff_hold_edge = input.consumePendingFfHold(&input_state);
-        if (ff.ff_momentary and !input_state.menu_held) ff.endHold();
-        if (osd.get().active_osd != .settings) {
-            if (ff_toggle_edge) ff.tapToggle();
-            if (ff_hold_edge and input_state.r_chord_live) ff.engageHold();
-        }
-
-        const ff_pace_active = ff.ff_active and osd.get().active_osd != .settings;
-
-        if (ff.ff_active != ff_prev_active) {
-            if (ff.ff_active) {
-                audio.setFastForwardMute(true);
-                audio.ffRingFlush();
-                frame_perf.clearSkip();
-            } else {
-                audio.ffRingFlush();
-                audio.setFastForwardMute(false);
-            }
-            ff_prev_active = ff.ff_active;
-        }
-
-        if (ff_pace_active and ff_last_present_ns != 0 and monotonicNs() - ff_last_present_ns < 16_666_666) {
-            video.ff_suppress_present = true;
-        } else {
-            video.ff_suppress_present = false;
-            if (ff_pace_active) ff_last_present_ns = monotonicNs();
-        }
-        if (!ff_pace_active) ff_last_present_ns = 0;
+        const ff_pace_active = ff_pacing_state.update(&input_state, &frame_perf);
 
         idle_state.update(&input_state);
 
@@ -577,13 +542,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
         if (bench.complete) break;
 
-        const pace_target_ns: u64 = if (ff_pace_active) ff_target_ns else frame_target_ns;
-        if (ff_pace_active != ff_pace_prev) {
-            deadline_ns = monotonicNs() + pace_target_ns;
-            ff_pace_prev = ff_pace_active;
-        } else {
-            frame_pacing.pace(&deadline_ns, pace_target_ns);
-        }
+        ff_pacing_state.pace(&deadline_ns, ff_pace_active, frame_target_ns);
 
         if (menu_button.MenuButton.consumeExit(&input_state)) {
             should_exit = true;
