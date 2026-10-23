@@ -229,6 +229,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     defer cpu_ctl.removePidFile();
 
     signal_mod.install();
+    defer signal_mod.restore();
 
     var input_state: input.State = .{};
     input.init(&input_state, params.touch_controls) catch |err| {

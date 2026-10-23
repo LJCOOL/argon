@@ -36,6 +36,7 @@ test "install leaves SIGUSR1 action unchanged" {
     defer _ = c.sigaction(c.SIG.USR1, &original, null);
 
     install();
+    defer subject.restore();
 
     var observed: c.Sigaction = undefined;
     try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.USR1, null, &observed));
@@ -46,4 +47,42 @@ test "install leaves SIGUSR1 action unchanged" {
         const signal: c.SIG = @enumFromInt(number);
         try std.testing.expectEqual(c.sigismember(&known.mask, signal), c.sigismember(&observed.mask, signal));
     }
+}
+
+test "restore returns SIGTERM to its previous disposition" {
+    var original: c.Sigaction = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.TERM, null, &original));
+    defer _ = c.sigaction(c.SIG.TERM, &original, null);
+
+    install();
+    var installed: c.Sigaction = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.TERM, null, &installed));
+    try std.testing.expect(installed.handler.handler != original.handler.handler);
+
+    subject.restore();
+    var observed: c.Sigaction = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.TERM, null, &observed));
+    try std.testing.expectEqual(original.handler.handler, observed.handler.handler);
+}
+
+test "repeated install keeps the first saved disposition" {
+    var original: c.Sigaction = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.TERM, null, &original));
+    defer _ = c.sigaction(c.SIG.TERM, &original, null);
+
+    install();
+    install();
+    subject.restore();
+    var observed: c.Sigaction = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.TERM, null, &observed));
+    try std.testing.expectEqual(original.handler.handler, observed.handler.handler);
+}
+
+test "restore without install leaves SIGTERM unchanged" {
+    var before: c.Sigaction = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.TERM, null, &before));
+    subject.restore();
+    var after: c.Sigaction = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.TERM, null, &after));
+    try std.testing.expectEqual(before.handler.handler, after.handler.handler);
 }
