@@ -225,11 +225,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         return .{};
     };
 
-    cpu_ctl.writePidFile(linux.getpid());
-    defer cpu_ctl.removePidFile();
-
+    // Handler outlives the pid file, so the daemon never sees default SIGTERM.
     signal_mod.install();
     defer signal_mod.restore();
+
+    cpu_ctl.writePidFile(linux.getpid());
+    defer cpu_ctl.removePidFile();
 
     var input_state: input.State = .{};
     input.init(&input_state, params.touch_controls) catch |err| {
