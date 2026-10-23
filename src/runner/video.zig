@@ -56,7 +56,7 @@ const Shared = struct {
 
 var shared: Shared = .{};
 
-/// Holds main-thread video session state, reset by `init` and `deinit`.
+/// Holds main-thread video session state, reset by `resetState`.
 /// The blit worker never reads or writes these fields.
 const Session = struct {
     crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{},
