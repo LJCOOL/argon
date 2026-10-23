@@ -1,12 +1,12 @@
 //! Runs event-driven runner control boundaries.
 
-/// Runs one runner control iteration through injected control operations.
-pub fn runSteadyStateControls(comptime Ops: type, persist: bool) void {
-    Ops.consumePendingVolume();
-    Ops.consumePendingBrightness();
+/// Runs one runner control iteration through injected control operations, given as a type or an instance.
+pub fn runSteadyStateControls(ops: anytype, persist: bool) void {
+    ops.consumePendingVolume();
+    ops.consumePendingBrightness();
     if (persist) {
-        Ops.checkVolumePersist();
-        Ops.checkBrightnessPersist();
+        ops.checkVolumePersist();
+        ops.checkBrightnessPersist();
     }
 }
 

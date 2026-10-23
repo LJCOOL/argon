@@ -23,36 +23,118 @@ const TRACKED_KEY_COUNT: usize = 512;
 /// Actions produced by the modal Save States menu.
 pub const SaveStateMenuEvent = enum { left, right, save, load, delete, close };
 
-/// Open nonblocking Linux input descriptor, or -1 when closed.
-pub var event_fd: i32 = -1;
+/// Mutable input runtime state owned by the runner and passed by reference.
+///
+/// Every field is touched only on the runner thread, including libretro callbacks.
+pub const State = struct {
+    /// Open nonblocking Linux input descriptor, or -1 when closed.
+    event_fd: i32 = -1,
+    /// Mapped libretro joypad bits.
+    button_state: u32 = 0,
+    /// Emulated DS stylus horizontal position.
+    stylus_x: u8 = 128,
+    /// Emulated DS stylus vertical position.
+    stylus_y: u8 = 96,
+    /// Whether DS stylus emulation is enabled for this game.
+    touch_controls_enabled: bool = false,
+    /// Latest volume change awaiting consumption.
+    pending_volume: ?u8 = null,
+    /// Latest brightness change awaiting consumption.
+    pending_brightness: ?u8 = null,
+    /// Physical key-down state by keycode.
+    physical_keys: [TRACKED_KEY_COUNT]bool = [_]bool{false} ** TRACKED_KEY_COUNT,
+    /// Keys held across a modal transition whose events are swallowed until release.
+    suppressed_keys: [TRACKED_KEY_COUNT]bool = [_]bool{false} ** TRACKED_KEY_COUNT,
+    /// Whether the Save States menu owns input routing.
+    save_state_menu_active: bool = false,
+    /// Ring buffer of queued modal menu actions.
+    save_state_menu_events: [16]SaveStateMenuEvent = [_]SaveStateMenuEvent{.close} ** 16,
+    /// Index of the oldest queued modal menu action.
+    save_state_menu_event_head: usize = 0,
+    /// Number of queued modal menu actions.
+    save_state_menu_event_count: usize = 0,
+    /// Whether the last poll observed a complete key event.
+    any_event_seen: bool = false,
+    /// Current physical Menu hold state.
+    menu_held: bool = false,
+    /// Whether a valid Menu-down event was observed.
+    menu_down_seen: bool = false,
+    /// Menu-down event timestamp seconds.
+    menu_down_ts_sec: isize = 0,
+    /// Menu-down event timestamp microseconds.
+    menu_down_ts_usec: isize = 0,
+    /// Menu-up event timestamp seconds.
+    menu_up_ts_sec: isize = 0,
+    /// Menu-up event timestamp microseconds.
+    menu_up_ts_usec: isize = 0,
+    /// Whether Menu+volume consumed this Menu cycle.
+    menu_vol_used: bool = false,
+    /// Whether Menu+Select consumed this Menu cycle.
+    menu_disc_used: bool = false,
+    /// Whether Menu+R consumed this Menu cycle.
+    menu_ff_used: bool = false,
+    /// Whether Menu+Y consumed this Menu cycle.
+    menu_screenshot_used: bool = false,
+    /// Whether Menu+X consumed this Menu cycle.
+    menu_save_state_used: bool = false,
+    /// Whether Menu+R2 consumed this Menu cycle.
+    menu_screen_swap_used: bool = false,
+    /// Whether an R+Menu chord is awaiting completion.
+    r_chord_live: bool = false,
+    /// Whether R is physically held.
+    r_held: bool = false,
+    /// Whether a Menu release awaits consumption.
+    menu_up_pending: bool = false,
+    /// Pending disc-swap edge.
+    pending_disc_swap: bool = false,
+    /// Pending DS screen-swap edge.
+    pending_screen_swap: bool = false,
+    /// Pending settings-open edge.
+    pending_settings_open: bool = false,
+    /// Pending Save States menu-open edge.
+    pending_save_state_open: bool = false,
+    /// Whether the momentary fast-forward edge fired this Menu cycle.
+    hold_edge_fired: bool = false,
+    /// Pending sticky fast-forward toggle edge.
+    pending_ff_toggle: bool = false,
+    /// Pending momentary fast-forward edge.
+    pending_ff_hold: bool = false,
+    /// R-release timestamp seconds within a Menu chord.
+    r_chord_release_ts_sec: isize = 0,
+    /// R-release timestamp microseconds within a Menu chord.
+    r_chord_release_ts_usec: isize = 0,
+    /// Whether an R release awaits the Menu release.
+    r_chord_release_pending: bool = false,
+    /// Monotonic Menu-down time in nanoseconds.
+    menu_down_mono_ns: i64 = 0,
+};
 
-/// Mapped libretro joypad bits.
-pub var button_state: u32 = 0;
+/// State targeted by the context-free libretro callbacks; set by bind, touched only on the runner thread.
+var bound: ?*State = null;
 
-var stylus_x: u8 = 128;
-var stylus_y: u8 = 96;
-var touch_controls_enabled: bool = false;
-var pending_volume: ?u8 = null;
-var pending_brightness: ?u8 = null;
-var physical_keys: [TRACKED_KEY_COUNT]bool = [_]bool{false} ** TRACKED_KEY_COUNT;
-var suppressed_keys: [TRACKED_KEY_COUNT]bool = [_]bool{false} ** TRACKED_KEY_COUNT;
-var save_state_menu_active: bool = false;
-var save_state_menu_events: [16]SaveStateMenuEvent = undefined;
-var save_state_menu_event_head: usize = 0;
-var save_state_menu_event_count: usize = 0;
+/// Routes the libretro poll and state callbacks to the given state until unbind.
+pub fn bind(state: *State) void {
+    bound = state;
+}
+
+/// Detaches the libretro callbacks so they become no-ops.
+pub fn unbind() void {
+    bound = null;
+}
 
 fn joypadBit(id: c_uint) u32 {
     return @as(u32, 1) << @as(u5, @intCast(id));
 }
 
-fn stylusMode() bool {
-    return touch_controls_enabled and button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) != 0;
+fn stylusMode(s: *State) bool {
+    return s.touch_controls_enabled and s.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) != 0;
 }
 
-/// Returns the current stylus position only while DS pointer movement is active.
+/// Returns the bound state's stylus position only while DS pointer movement is active.
 pub fn pointerPosition() ?struct { x: u8, y: u8 } {
-    if (!stylusMode()) return null;
-    return .{ .x = stylus_x, .y = stylus_y };
+    const s = bound orelse return null;
+    if (!stylusMode(s)) return null;
+    return .{ .x = s.stylus_x, .y = s.stylus_y };
 }
 
 const PointerQuery = enum { x, y, pressed };
@@ -62,21 +144,21 @@ fn pointerCoordinate(value: u8, max: u8) i16 {
     return @intCast(-0x7fff + scaled);
 }
 
-fn pointerStateCallback(query: PointerQuery) i16 {
+fn pointerStateCallback(s: *State, query: PointerQuery) i16 {
     return switch (query) {
-        .x => pointerCoordinate(stylus_x, 255),
-        .y => pointerCoordinate(stylus_y, 191),
-        .pressed => if (stylusMode() and
-            button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2) != 0) 1 else 0,
+        .x => pointerCoordinate(s.stylus_x, 255),
+        .y => pointerCoordinate(s.stylus_y, 191),
+        .pressed => if (stylusMode(s) and
+            s.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2) != 0) 1 else 0,
     };
 }
 
-fn advanceStylus() void {
-    if (!stylusMode()) return;
-    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT) != 0) stylus_x -|= 2;
-    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT) != 0) stylus_x +|= 2;
-    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP) != 0) stylus_y -|= 2;
-    if (button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN) != 0) stylus_y = @min(stylus_y +| 2, 191);
+fn advanceStylus(s: *State) void {
+    if (!stylusMode(s)) return;
+    if (s.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT) != 0) s.stylus_x -|= 2;
+    if (s.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT) != 0) s.stylus_x +|= 2;
+    if (s.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP) != 0) s.stylus_y -|= 2;
+    if (s.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN) != 0) s.stylus_y = @min(s.stylus_y +| 2, 191);
 }
 
 fn keycodeToJoypadId(code: u16) ?u5 {
@@ -106,15 +188,9 @@ fn monotonicNs() i64 {
     return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
 }
 
-/// Opens nonblocking input, configures optional touch controls, and resets input state.
-pub fn init(touch_controls: bool) !void {
-    pending_volume = null;
-    pending_brightness = null;
-    @memset(&physical_keys, false);
-    @memset(&suppressed_keys, false);
-    save_state_menu_active = false;
-    clearSaveStateMenuEvents();
-    touch_controls_enabled = touch_controls;
+/// Resets state, enables optional touch controls, and opens nonblocking input.
+pub fn init(s: *State, touch_controls: bool) !void {
+    s.* = .{ .touch_controls_enabled = touch_controls };
     const fd_raw = linux.open(
         device.config.input_device,
         .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true },
@@ -122,259 +198,166 @@ pub fn init(touch_controls: bool) !void {
     );
     const fd_i: isize = @bitCast(fd_raw);
     if (fd_i < 0) return error.InputOpenFailed;
-    event_fd = @intCast(fd_i);
-
-    button_state = 0;
-    stylus_x = 128;
-    stylus_y = 96;
-    menu_held = false;
-    menu_down_seen = false;
-    menu_down_ts_sec = 0;
-    menu_down_ts_usec = 0;
-    menu_up_ts_sec = 0;
-    menu_up_ts_usec = 0;
-    menu_vol_used = false;
-    menu_disc_used = false;
-    menu_ff_used = false;
-    menu_screenshot_used = false;
-    menu_save_state_used = false;
-    menu_screen_swap_used = false;
-    pending_save_state_open = false;
-    r_chord_live = false;
-    r_held = false;
-    hold_edge_fired = false;
-    pending_ff_toggle = false;
-    pending_ff_hold = false;
-    r_chord_release_ts_sec = 0;
-    r_chord_release_ts_usec = 0;
-    r_chord_release_pending = false;
-    menu_down_mono_ns = 0;
-    menu_up_pending = false;
-    pending_disc_swap = false;
-    pending_screen_swap = false;
-    pending_settings_open = false;
-    any_event_seen = false;
+    s.event_fd = @intCast(fd_i);
 }
 
 /// Closes the descriptor when open and leaves event_fd at -1.
-pub fn deinit() void {
-    pending_volume = null;
-    pending_brightness = null;
-    save_state_menu_active = false;
-    clearSaveStateMenuEvents();
-    @memset(&physical_keys, false);
-    @memset(&suppressed_keys, false);
-    if (event_fd >= 0) {
-        _ = linux.close(event_fd);
-        event_fd = -1;
+pub fn deinit(s: *State) void {
+    s.pending_volume = null;
+    s.pending_brightness = null;
+    s.save_state_menu_active = false;
+    clearSaveStateMenuEvents(s);
+    @memset(&s.physical_keys, false);
+    @memset(&s.suppressed_keys, false);
+    if (s.event_fd >= 0) {
+        _ = linux.close(s.event_fd);
+        s.event_fd = -1;
     }
 }
 
 /// Returns and clears the latest volume change observed by input polling.
-pub fn consumePendingVolume() ?u8 {
-    const value = pending_volume;
-    pending_volume = null;
+pub fn consumePendingVolume(s: *State) ?u8 {
+    const value = s.pending_volume;
+    s.pending_volume = null;
     return value;
 }
 
 /// Returns and clears the latest brightness change observed by input polling.
-pub fn consumePendingBrightness() ?u8 {
-    const value = pending_brightness;
-    pending_brightness = null;
+pub fn consumePendingBrightness(s: *State) ?u8 {
+    const value = s.pending_brightness;
+    s.pending_brightness = null;
     return value;
 }
 
-var any_event_seen: bool = false;
-
-/// Current physical Menu hold state.
-pub var menu_held: bool = false;
-
-/// Whether a valid Menu-down event was observed.
-pub var menu_down_seen: bool = false;
-
-/// Menu-down event timestamp seconds.
-pub var menu_down_ts_sec: isize = 0;
-/// Menu-down event timestamp microseconds.
-pub var menu_down_ts_usec: isize = 0;
-
-/// Menu-up event timestamp seconds.
-pub var menu_up_ts_sec: isize = 0;
-/// Menu-up event timestamp microseconds.
-pub var menu_up_ts_usec: isize = 0;
-
-/// Whether Menu+volume consumed this Menu cycle.
-pub var menu_vol_used: bool = false;
-
-/// Whether Menu+Select consumed this Menu cycle.
-pub var menu_disc_used: bool = false;
-
-/// Whether Menu+R consumed this Menu cycle.
-pub var menu_ff_used: bool = false;
-
-/// Whether Menu+Y consumed this Menu cycle.
-pub var menu_screenshot_used: bool = false;
-
-/// Whether Menu+X consumed this Menu cycle.
-pub var menu_save_state_used: bool = false;
-
-/// Whether an R+Menu chord is awaiting completion.
-pub var r_chord_live: bool = false;
-
-var r_held: bool = false;
-
-var menu_up_pending: bool = false;
-
-var pending_disc_swap: bool = false;
-var pending_screen_swap: bool = false;
-
-/// Records whether Menu+R2 consumed the current Menu cycle.
-pub var menu_screen_swap_used: bool = false;
-
 /// Returns and clears the pending DS screen swap.
-pub fn consumePendingScreenSwap() bool {
-    const pending = pending_screen_swap;
-    pending_screen_swap = false;
+pub fn consumePendingScreenSwap(s: *State) bool {
+    const pending = s.pending_screen_swap;
+    s.pending_screen_swap = false;
     return pending;
 }
 
 /// Consumes Menu+R2 events for DS games and queues at most one swap per Menu cycle.
-pub fn handleScreenSwapEvent(menu_is_held: bool, code: u16, value: i32) bool {
-    if (!touch_controls_enabled or !menu_is_held or buttons.fromKeycode(code) != .r2) return false;
-    if (value == EV_KEY_DOWN and !menu_screen_swap_used) {
-        pending_screen_swap = true;
-        menu_screen_swap_used = true;
+pub fn handleScreenSwapEvent(s: *State, menu_is_held: bool, code: u16, value: i32) bool {
+    if (!s.touch_controls_enabled or !menu_is_held or buttons.fromKeycode(code) != .r2) return false;
+    if (value == EV_KEY_DOWN and !s.menu_screen_swap_used) {
+        s.pending_screen_swap = true;
+        s.menu_screen_swap_used = true;
     }
     return true;
 }
 
-var pending_settings_open: bool = false;
-
-var pending_save_state_open: bool = false;
-
-var hold_edge_fired: bool = false;
-
-var pending_ff_toggle: bool = false;
-var pending_ff_hold: bool = false;
-
-var r_chord_release_ts_sec: isize = 0;
-var r_chord_release_ts_usec: isize = 0;
-
-var r_chord_release_pending: bool = false;
-
-var menu_down_mono_ns: i64 = 0;
-
 /// Returns and clears the pending disc-swap edge.
-pub fn consumePendingDiscSwap() bool {
-    const p = pending_disc_swap;
-    pending_disc_swap = false;
+pub fn consumePendingDiscSwap(s: *State) bool {
+    const p = s.pending_disc_swap;
+    s.pending_disc_swap = false;
     return p;
 }
 
 /// Returns and clears the pending sticky fast-forward toggle.
-pub fn consumePendingFfToggle() bool {
-    const p = pending_ff_toggle;
-    pending_ff_toggle = false;
+pub fn consumePendingFfToggle(s: *State) bool {
+    const p = s.pending_ff_toggle;
+    s.pending_ff_toggle = false;
     return p;
 }
 
 /// Returns and clears the pending momentary fast-forward edge.
-pub fn consumePendingFfHold() bool {
-    const p = pending_ff_hold;
-    pending_ff_hold = false;
+pub fn consumePendingFfHold(s: *State) bool {
+    const p = s.pending_ff_hold;
+    s.pending_ff_hold = false;
     return p;
 }
 
 /// Returns and clears the pending settings-open edge.
-pub fn consumePendingSettingsOpen() bool {
-    const p = pending_settings_open;
-    pending_settings_open = false;
+pub fn consumePendingSettingsOpen(s: *State) bool {
+    const p = s.pending_settings_open;
+    s.pending_settings_open = false;
     return p;
 }
 
 /// Returns and clears the pending Menu+X Save States menu-open edge.
-pub fn consumePendingSaveStateOpen() bool {
-    const p = pending_save_state_open;
-    pending_save_state_open = false;
+pub fn consumePendingSaveStateOpen(s: *State) bool {
+    const p = s.pending_save_state_open;
+    s.pending_save_state_open = false;
     return p;
 }
 
 /// Reports whether the Save States menu owns input routing.
-pub fn saveStateMenuIsActive() bool {
-    return save_state_menu_active;
+pub fn saveStateMenuIsActive(s: *State) bool {
+    return s.save_state_menu_active;
 }
 
-fn clearSaveStateMenuEvents() void {
-    save_state_menu_event_head = 0;
-    save_state_menu_event_count = 0;
+fn clearSaveStateMenuEvents(s: *State) void {
+    s.save_state_menu_event_head = 0;
+    s.save_state_menu_event_count = 0;
 }
 
 /// Activates or deactivates modal routing and suppresses currently held keys across the transition.
-pub fn setSaveStateMenuActive(active: bool) void {
-    if (save_state_menu_active == active) return;
+pub fn setSaveStateMenuActive(s: *State, active: bool) void {
+    if (s.save_state_menu_active == active) return;
 
-    clearSaveStateMenuEvents();
-    save_state_menu_active = active;
-    button_state = 0;
+    clearSaveStateMenuEvents(s);
+    s.save_state_menu_active = active;
+    s.button_state = 0;
 
-    for (&suppressed_keys, 0..) |*suppressed, index| {
-        suppressed.* = physical_keys[index];
+    for (&s.suppressed_keys, 0..) |*suppressed, index| {
+        suppressed.* = s.physical_keys[index];
     }
 
     if (active) {
-        pending_save_state_open = false;
-        pending_disc_swap = false;
-        pending_screen_swap = false;
-        pending_settings_open = false;
-        pending_ff_toggle = false;
-        pending_ff_hold = false;
-        pending_volume = null;
-        pending_brightness = null;
-        r_chord_live = false;
-        r_chord_release_pending = false;
-        menu_up_pending = false;
-        menu_save_state_used = menu_held or menu_save_state_used;
+        s.pending_save_state_open = false;
+        s.pending_disc_swap = false;
+        s.pending_screen_swap = false;
+        s.pending_settings_open = false;
+        s.pending_ff_toggle = false;
+        s.pending_ff_hold = false;
+        s.pending_volume = null;
+        s.pending_brightness = null;
+        s.r_chord_live = false;
+        s.r_chord_release_pending = false;
+        s.menu_up_pending = false;
+        s.menu_save_state_used = s.menu_held or s.menu_save_state_used;
     } else {
-        pending_save_state_open = false;
-        pending_disc_swap = false;
-        pending_screen_swap = false;
-        pending_settings_open = false;
-        pending_ff_toggle = false;
-        pending_ff_hold = false;
-        menu_up_pending = false;
+        s.pending_save_state_open = false;
+        s.pending_disc_swap = false;
+        s.pending_screen_swap = false;
+        s.pending_settings_open = false;
+        s.pending_ff_toggle = false;
+        s.pending_ff_hold = false;
+        s.menu_up_pending = false;
     }
 }
 
 /// Returns and clears the oldest queued modal menu action.
-pub fn consumeSaveStateMenuEvent() ?SaveStateMenuEvent {
-    if (save_state_menu_event_count == 0) return null;
-    const event = save_state_menu_events[save_state_menu_event_head];
-    save_state_menu_event_head = (save_state_menu_event_head + 1) % save_state_menu_events.len;
-    save_state_menu_event_count -= 1;
+pub fn consumeSaveStateMenuEvent(s: *State) ?SaveStateMenuEvent {
+    if (s.save_state_menu_event_count == 0) return null;
+    const event = s.save_state_menu_events[s.save_state_menu_event_head];
+    s.save_state_menu_event_head = (s.save_state_menu_event_head + 1) % s.save_state_menu_events.len;
+    s.save_state_menu_event_count -= 1;
     return event;
 }
 
-fn queueSaveStateMenuEvent(event: SaveStateMenuEvent) void {
-    if (save_state_menu_event_count == save_state_menu_events.len) return;
-    const index = (save_state_menu_event_head + save_state_menu_event_count) % save_state_menu_events.len;
-    save_state_menu_events[index] = event;
-    save_state_menu_event_count += 1;
+fn queueSaveStateMenuEvent(s: *State, event: SaveStateMenuEvent) void {
+    if (s.save_state_menu_event_count == s.save_state_menu_events.len) return;
+    const index = (s.save_state_menu_event_head + s.save_state_menu_event_count) % s.save_state_menu_events.len;
+    s.save_state_menu_events[index] = event;
+    s.save_state_menu_event_count += 1;
 }
 
-fn trackPhysicalKey(code: u16, value: i32) void {
-    if (@as(usize, code) >= physical_keys.len) return;
+fn trackPhysicalKey(s: *State, code: u16, value: i32) void {
+    if (@as(usize, code) >= s.physical_keys.len) return;
     const index: usize = code;
     if (value == EV_KEY_UP) {
-        physical_keys[index] = false;
+        s.physical_keys[index] = false;
     } else if (value == EV_KEY_DOWN or value == 2) {
-        physical_keys[index] = true;
+        s.physical_keys[index] = true;
     }
 }
 
-fn isSuppressedKey(code: u16, value: i32) bool {
-    if (@as(usize, code) >= suppressed_keys.len) return false;
+fn isSuppressedKey(s: *State, code: u16, value: i32) bool {
+    if (@as(usize, code) >= s.suppressed_keys.len) return false;
     const index: usize = code;
-    if (!suppressed_keys[index]) return false;
-    if (value == EV_KEY_UP) suppressed_keys[index] = false;
+    if (!s.suppressed_keys[index]) return false;
+    if (value == EV_KEY_UP) s.suppressed_keys[index] = false;
     return true;
 }
 
@@ -422,30 +405,30 @@ pub fn ffEdgeForHold(hold_us: i64, budget_spent: bool) FfEdgeKind {
     return .hold;
 }
 
-fn emitFfEdge() void {
-    const hold_us = (@as(i64, menu_up_ts_sec) - @as(i64, menu_down_ts_sec)) * 1_000_000 +
-        (@as(i64, menu_up_ts_usec) - @as(i64, menu_down_ts_usec));
-    switch (ffEdgeForHold(hold_us, hold_edge_fired)) {
+fn emitFfEdge(s: *State) void {
+    const hold_us = (@as(i64, s.menu_up_ts_sec) - @as(i64, s.menu_down_ts_sec)) * 1_000_000 +
+        (@as(i64, s.menu_up_ts_usec) - @as(i64, s.menu_down_ts_usec));
+    switch (ffEdgeForHold(hold_us, s.hold_edge_fired)) {
         .none => {},
-        .toggle => pending_ff_toggle = true,
+        .toggle => s.pending_ff_toggle = true,
         .hold => {
-            hold_edge_fired = true;
-            pending_ff_hold = true;
+            s.hold_edge_fired = true;
+            s.pending_ff_hold = true;
         },
     }
 }
 
-fn ffAbortChord() void {
-    menu_ff_used = false;
-    pending_ff_hold = false;
+fn ffAbortChord(s: *State) void {
+    s.menu_ff_used = false;
+    s.pending_ff_hold = false;
 }
 
-fn ffProbeMenuDown() void {
-    if (!r_held) return;
+fn ffProbeMenuDown(s: *State) void {
+    if (!s.r_held) return;
     const r_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R);
-    button_state &= ~(@as(u32, 1) << r_id);
-    menu_ff_used = true;
-    r_chord_live = true;
+    s.button_state &= ~(@as(u32, 1) << r_id);
+    s.menu_ff_used = true;
+    s.r_chord_live = true;
 }
 
 /// Returns whether a Menu+R hold duration in microseconds is below the tap threshold.
@@ -459,9 +442,9 @@ pub fn ffChordCompletes(r_held_through_release: bool, r_up_to_menu_up_us: i64) b
 }
 
 /// Returns and clears the pending Menu-release edge.
-pub fn consumeMenuReleased() bool {
-    const p = menu_up_pending;
-    menu_up_pending = false;
+pub fn consumeMenuReleased(s: *State) bool {
+    const p = s.menu_up_pending;
+    s.menu_up_pending = false;
     return p;
 }
 
@@ -486,218 +469,220 @@ fn handleDevScreenshotEvent(
 
 /// Consumes Menu+X without feature gating and queues one menu-open edge per Menu cycle.
 pub fn handleSaveStateOpenEvent(
+    s: *State,
     menu_is_held: bool,
     code: u16,
     value: i32,
     used: *bool,
 ) bool {
     if (!menu_is_held or buttons.fromKeycode(code) != .x) return false;
-    if (!used.* and value == EV_KEY_DOWN and !pending_save_state_open) pending_save_state_open = true;
+    if (!used.* and value == EV_KEY_DOWN and !s.pending_save_state_open) s.pending_save_state_open = true;
     used.* = true;
     return true;
 }
 
 /// C callback that drains Linux key events and queues protected actions.
 pub fn inputPollCallback() callconv(.c) void {
-    if (event_fd < 0) return;
+    const s = bound orelse return;
+    if (s.event_fd < 0) return;
 
     var ev: InputEvent = undefined;
     while (true) {
-        const n_i = std.c.read(event_fd, @ptrCast(&ev), @sizeOf(InputEvent));
+        const n_i = std.c.read(s.event_fd, @ptrCast(&ev), @sizeOf(InputEvent));
         if (n_i < 0) break;
         if (n_i == 0) break;
         if (n_i != @sizeOf(InputEvent)) break;
         if (ev.type != EV_KEY) continue;
 
-        any_event_seen = true;
-        trackPhysicalKey(ev.code, ev.value);
+        s.any_event_seen = true;
+        trackPhysicalKey(s, ev.code, ev.value);
 
-        if (!save_state_menu_active and isSuppressedKey(ev.code, ev.value)) {
+        if (!s.save_state_menu_active and isSuppressedKey(s, ev.code, ev.value)) {
             if (buttons.fromKeycode(ev.code) == .menu and ev.value == EV_KEY_UP) {
-                menu_held = false;
-                menu_up_pending = false;
-                menu_down_seen = false;
-                menu_vol_used = false;
-                menu_disc_used = false;
-                menu_ff_used = false;
-                menu_screenshot_used = false;
-                menu_save_state_used = false;
-                menu_screen_swap_used = false;
+                s.menu_held = false;
+                s.menu_up_pending = false;
+                s.menu_down_seen = false;
+                s.menu_vol_used = false;
+                s.menu_disc_used = false;
+                s.menu_ff_used = false;
+                s.menu_screenshot_used = false;
+                s.menu_save_state_used = false;
+                s.menu_screen_swap_used = false;
             }
             continue;
         }
 
         if (buttons.fromKeycode(ev.code) == .menu) {
-            if (save_state_menu_active) {
+            if (s.save_state_menu_active) {
                 if (ev.value == EV_KEY_DOWN) {
-                    menu_held = true;
-                    menu_save_state_used = true;
-                    menu_down_seen = true;
-                    menu_down_ts_sec = ev.time_sec;
-                    menu_down_ts_usec = ev.time_usec;
-                    menu_down_mono_ns = monotonicNs();
-                    hold_edge_fired = false;
+                    s.menu_held = true;
+                    s.menu_save_state_used = true;
+                    s.menu_down_seen = true;
+                    s.menu_down_ts_sec = ev.time_sec;
+                    s.menu_down_ts_usec = ev.time_usec;
+                    s.menu_down_mono_ns = monotonicNs();
+                    s.hold_edge_fired = false;
                 } else if (ev.value == EV_KEY_UP) {
-                    menu_held = false;
-                    menu_up_ts_sec = ev.time_sec;
-                    menu_up_ts_usec = ev.time_usec;
-                    menu_down_seen = false;
-                    menu_vol_used = false;
-                    menu_disc_used = false;
-                    menu_ff_used = false;
-                    menu_screenshot_used = false;
-                    menu_save_state_used = false;
-                    menu_screen_swap_used = false;
+                    s.menu_held = false;
+                    s.menu_up_ts_sec = ev.time_sec;
+                    s.menu_up_ts_usec = ev.time_usec;
+                    s.menu_down_seen = false;
+                    s.menu_vol_used = false;
+                    s.menu_disc_used = false;
+                    s.menu_ff_used = false;
+                    s.menu_screenshot_used = false;
+                    s.menu_save_state_used = false;
+                    s.menu_screen_swap_used = false;
                 }
                 continue;
             }
 
             if (ev.value == EV_KEY_DOWN) {
-                menu_held = true;
-                menu_screenshot_used = false;
-                menu_down_seen = true;
-                menu_down_ts_sec = ev.time_sec;
-                menu_down_ts_usec = ev.time_usec;
+                s.menu_held = true;
+                s.menu_screenshot_used = false;
+                s.menu_down_seen = true;
+                s.menu_down_ts_sec = ev.time_sec;
+                s.menu_down_ts_usec = ev.time_usec;
 
-                menu_down_mono_ns = monotonicNs();
-                hold_edge_fired = false;
+                s.menu_down_mono_ns = monotonicNs();
+                s.hold_edge_fired = false;
 
-                ffProbeMenuDown();
+                ffProbeMenuDown(s);
             }
             if (ev.value == EV_KEY_UP) {
-                menu_held = false;
-                menu_up_ts_sec = ev.time_sec;
-                menu_up_ts_usec = ev.time_usec;
-                menu_up_pending = true;
+                s.menu_held = false;
+                s.menu_up_ts_sec = ev.time_sec;
+                s.menu_up_ts_usec = ev.time_usec;
+                s.menu_up_pending = true;
 
-                if (r_chord_live) {
-                    r_chord_live = false;
-                    emitFfEdge();
-                } else if (r_chord_release_pending) {
-                    const delta_us = (@as(i64, ev.time_sec) - @as(i64, r_chord_release_ts_sec)) * 1_000_000 +
-                        (@as(i64, ev.time_usec) - @as(i64, r_chord_release_ts_usec));
+                if (s.r_chord_live) {
+                    s.r_chord_live = false;
+                    emitFfEdge(s);
+                } else if (s.r_chord_release_pending) {
+                    const delta_us = (@as(i64, ev.time_sec) - @as(i64, s.r_chord_release_ts_sec)) * 1_000_000 +
+                        (@as(i64, ev.time_usec) - @as(i64, s.r_chord_release_ts_usec));
                     if (ffChordCompletes(false, delta_us)) {
-                        emitFfEdge();
+                        emitFfEdge(s);
                     } else {
-                        ffAbortChord();
+                        ffAbortChord(s);
                     }
-                    r_chord_release_pending = false;
+                    s.r_chord_release_pending = false;
                 }
             }
 
             continue;
         }
 
-        if (save_state_menu_active) {
-            if (menu_held and buttons.fromKeycode(ev.code) == .x) menu_save_state_used = true;
-            if (!menu_held and ev.value == EV_KEY_DOWN) {
-                if (saveStateMenuEventForKey(ev.code)) |event| queueSaveStateMenuEvent(event);
+        if (s.save_state_menu_active) {
+            if (s.menu_held and buttons.fromKeycode(ev.code) == .x) s.menu_save_state_used = true;
+            if (!s.menu_held and ev.value == EV_KEY_DOWN) {
+                if (saveStateMenuEventForKey(ev.code)) |event| queueSaveStateMenuEvent(s, event);
             }
             continue;
         }
 
         if (handleDevScreenshotEvent(
-            menu_held,
+            s.menu_held,
             ev.code,
             ev.value,
             dev_screenshot.devModeEnabled(),
-            &menu_screenshot_used,
+            &s.menu_screenshot_used,
         )) continue;
 
-        if (handleSaveStateOpenEvent(menu_held, ev.code, ev.value, &menu_save_state_used)) continue;
+        if (handleSaveStateOpenEvent(s, s.menu_held, ev.code, ev.value, &s.menu_save_state_used)) continue;
 
-        if (handleScreenSwapEvent(menu_held, ev.code, ev.value)) {
-            button_state &= ~joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2);
-            if (ev.value == EV_KEY_DOWN) suppressed_keys[buttons.keycode(.r2)] = true;
+        if (handleScreenSwapEvent(s, s.menu_held, ev.code, ev.value)) {
+            s.button_state &= ~joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2);
+            if (ev.value == EV_KEY_DOWN) s.suppressed_keys[buttons.keycode(.r2)] = true;
             continue;
         }
 
-        if (ev.value == EV_KEY_DOWN and buttons.fromKeycode(ev.code) == .select and menu_held) {
-            pending_disc_swap = true;
-            menu_disc_used = true;
+        if (ev.value == EV_KEY_DOWN and buttons.fromKeycode(ev.code) == .select and s.menu_held) {
+            s.pending_disc_swap = true;
+            s.menu_disc_used = true;
             const select_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_SELECT);
-            button_state &= ~(@as(u32, 1) << select_id);
+            s.button_state &= ~(@as(u32, 1) << select_id);
             continue;
         }
 
-        if (ev.value == EV_KEY_DOWN and buttons.fromKeycode(ev.code) == .start and menu_held) {
-            pending_settings_open = true;
+        if (ev.value == EV_KEY_DOWN and buttons.fromKeycode(ev.code) == .start and s.menu_held) {
+            s.pending_settings_open = true;
             const start_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_START);
-            button_state &= ~(@as(u32, 1) << start_id);
+            s.button_state &= ~(@as(u32, 1) << start_id);
             continue;
         }
 
-        if (ev.value == EV_KEY_DOWN and buttons.fromKeycode(ev.code) == .r1 and menu_held) {
-            menu_ff_used = true;
-            r_chord_live = true;
-            r_held = true;
+        if (ev.value == EV_KEY_DOWN and buttons.fromKeycode(ev.code) == .r1 and s.menu_held) {
+            s.menu_ff_used = true;
+            s.r_chord_live = true;
+            s.r_held = true;
             const r_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R);
-            button_state &= ~(@as(u32, 1) << r_id);
-            r_chord_release_pending = false;
+            s.button_state &= ~(@as(u32, 1) << r_id);
+            s.r_chord_release_pending = false;
             continue;
         }
 
-        if (buttons.fromKeycode(ev.code) == .r1 and r_chord_live) {
+        if (buttons.fromKeycode(ev.code) == .r1 and s.r_chord_live) {
             if (ev.value == EV_KEY_UP) {
-                r_held = false;
-                r_chord_release_ts_sec = ev.time_sec;
-                r_chord_release_ts_usec = ev.time_usec;
-                r_chord_release_pending = true;
-                r_chord_live = false;
+                s.r_held = false;
+                s.r_chord_release_ts_sec = ev.time_sec;
+                s.r_chord_release_ts_usec = ev.time_usec;
+                s.r_chord_release_pending = true;
+                s.r_chord_live = false;
             }
             continue;
         }
 
-        if ((ev.value == EV_KEY_DOWN or ev.value == 2) and menu_held and
+        if ((ev.value == EV_KEY_DOWN or ev.value == 2) and s.menu_held and
             (buttons.fromKeycode(ev.code) == .volume_up or buttons.fromKeycode(ev.code) == .volume_down))
         {
-            menu_vol_used = true;
+            s.menu_vol_used = true;
 
             const sign: i32 = if (buttons.fromKeycode(ev.code) == .volume_up) 1 else -1;
             switch (vol_brt.adjustBrightness(sign)) {
-                .changed => |level| pending_brightness = level,
+                .changed => |level| s.pending_brightness = level,
                 else => {},
             }
             continue;
         }
 
-        if ((ev.value == EV_KEY_DOWN or ev.value == 2) and !menu_held and
+        if ((ev.value == EV_KEY_DOWN or ev.value == 2) and !s.menu_held and
             (buttons.fromKeycode(ev.code) == .volume_up or buttons.fromKeycode(ev.code) == .volume_down))
         {
             const sign: i32 = if (buttons.fromKeycode(ev.code) == .volume_up) 1 else -1;
             switch (vol_brt.adjustVolume(sign)) {
-                .changed => |level| pending_volume = level,
+                .changed => |level| s.pending_volume = level,
                 else => {},
             }
         }
 
         if (ev.value == EV_KEY_DOWN) {
             if (keycodeToJoypadId(ev.code)) |id| {
-                if (buttons.fromKeycode(ev.code) == .r1) r_held = true;
-                button_state |= (@as(u32, 1) << id);
+                if (buttons.fromKeycode(ev.code) == .r1) s.r_held = true;
+                s.button_state |= (@as(u32, 1) << id);
             }
         } else if (ev.value == EV_KEY_UP) {
             if (keycodeToJoypadId(ev.code)) |id| {
-                if (buttons.fromKeycode(ev.code) == .r1) r_held = false;
-                button_state &= ~(@as(u32, 1) << id);
+                if (buttons.fromKeycode(ev.code) == .r1) s.r_held = false;
+                s.button_state &= ~(@as(u32, 1) << id);
             }
         }
     }
 
-    advanceStylus();
+    advanceStylus(s);
 
-    if (r_chord_live and !hold_edge_fired and menu_down_mono_ns != 0 and
-        monotonicNs() - menu_down_mono_ns >= FF_TAP_THRESHOLD_US * 1_000)
+    if (s.r_chord_live and !s.hold_edge_fired and s.menu_down_mono_ns != 0 and
+        monotonicNs() - s.menu_down_mono_ns >= FF_TAP_THRESHOLD_US * 1_000)
     {
-        hold_edge_fired = true;
-        pending_ff_hold = true;
+        s.hold_edge_fired = true;
+        s.pending_ff_hold = true;
     }
 }
 
 /// Returns and clears whether the last poll observed a complete key event.
-pub fn consumeAnyEventSeen() bool {
-    const seen = any_event_seen;
-    any_event_seen = false;
+pub fn consumeAnyEventSeen(s: *State) bool {
+    const seen = s.any_event_seen;
+    s.any_event_seen = false;
     return seen;
 }
 
@@ -708,23 +693,24 @@ pub fn inputStateCallback(
     index: c_uint,
     id: c_uint,
 ) callconv(.c) i16 {
+    const s = bound orelse return 0;
     if (port != 0) return 0;
 
     if (dev_type == libretro.RETRO_DEVICE_JOYPAD) {
         if (id >= 32) return 0;
-        if (stylusMode() and (id == libretro.RETRO_DEVICE_ID_JOYPAD_UP or
+        if (stylusMode(s) and (id == libretro.RETRO_DEVICE_ID_JOYPAD_UP or
             id == libretro.RETRO_DEVICE_ID_JOYPAD_DOWN or
             id == libretro.RETRO_DEVICE_ID_JOYPAD_LEFT or
             id == libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT)) return 0;
 
-        return if ((button_state >> @as(u5, @intCast(id))) & 1 != 0) 1 else 0;
+        return if ((s.button_state >> @as(u5, @intCast(id))) & 1 != 0) 1 else 0;
     }
 
     if (dev_type != libretro.RETRO_DEVICE_POINTER or index != 0) return 0;
     return switch (id) {
-        libretro.RETRO_DEVICE_ID_POINTER_X => pointerStateCallback(.x),
-        libretro.RETRO_DEVICE_ID_POINTER_Y => pointerStateCallback(.y),
-        libretro.RETRO_DEVICE_ID_POINTER_PRESSED => pointerStateCallback(.pressed),
+        libretro.RETRO_DEVICE_ID_POINTER_X => pointerStateCallback(s, .x),
+        libretro.RETRO_DEVICE_ID_POINTER_Y => pointerStateCallback(s, .y),
+        libretro.RETRO_DEVICE_ID_POINTER_PRESSED => pointerStateCallback(s, .pressed),
         else => 0,
     };
 }
@@ -743,8 +729,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const InputEvent = ModuleTestOwner.InputEvent;
     /// Provides the original declaration for regression tests.
     pub const advanceStylus = ModuleTestOwner.advanceStylus;
-    /// Borrows original mutable storage for regression tests.
-    pub const any_event_seen = &ModuleTestOwner.any_event_seen;
     /// Provides the original declaration for regression tests.
     pub const dev_screenshot = ModuleTestOwner.dev_screenshot;
     /// Provides the original declaration for regression tests.
@@ -757,8 +741,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const ffProbeMenuDown = ModuleTestOwner.ffProbeMenuDown;
     /// Provides the original declaration for regression tests.
     pub const handleDevScreenshotEvent = ModuleTestOwner.handleDevScreenshotEvent;
-    /// Borrows original mutable storage for regression tests.
-    pub const hold_edge_fired = &ModuleTestOwner.hold_edge_fired;
     /// Provides the original declaration for regression tests.
     pub const isDevScreenshotChord = ModuleTestOwner.isDevScreenshotChord;
     /// Provides the original declaration for regression tests.
@@ -767,38 +749,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const keycodeToJoypadId = ModuleTestOwner.keycodeToJoypadId;
     /// Provides the original declaration for regression tests.
     pub const libretro = ModuleTestOwner.libretro;
-    /// Borrows original mutable storage for regression tests.
-    pub const menu_down_mono_ns = &ModuleTestOwner.menu_down_mono_ns;
-    /// Borrows original mutable storage for regression tests.
-    pub const menu_up_pending = &ModuleTestOwner.menu_up_pending;
-    /// Borrows original mutable storage for regression tests.
-    pub const pending_brightness = &ModuleTestOwner.pending_brightness;
-    /// Borrows original mutable storage for regression tests.
-    pub const pending_disc_swap = &ModuleTestOwner.pending_disc_swap;
-    /// Borrows original mutable storage for regression tests.
-    pub const pending_ff_hold = &ModuleTestOwner.pending_ff_hold;
-    /// Borrows original mutable storage for regression tests.
-    pub const pending_ff_toggle = &ModuleTestOwner.pending_ff_toggle;
-    /// Borrows original mutable storage for regression tests.
-    pub const pending_settings_open = &ModuleTestOwner.pending_settings_open;
-    /// Borrows original mutable storage for regression tests.
-    pub const pending_volume = &ModuleTestOwner.pending_volume;
     /// Provides the original declaration for regression tests.
     pub const pointerStateCallback = ModuleTestOwner.pointerStateCallback;
-    /// Borrows original mutable storage for regression tests.
-    pub const r_chord_release_pending = &ModuleTestOwner.r_chord_release_pending;
-    /// Borrows original mutable storage for regression tests.
-    pub const r_chord_release_ts_sec = &ModuleTestOwner.r_chord_release_ts_sec;
-    /// Borrows original mutable storage for regression tests.
-    pub const r_chord_release_ts_usec = &ModuleTestOwner.r_chord_release_ts_usec;
-    /// Borrows original mutable storage for regression tests.
-    pub const r_held = &ModuleTestOwner.r_held;
-    /// Borrows original mutable storage for regression tests.
-    pub const stylus_x = &ModuleTestOwner.stylus_x;
-    /// Borrows original mutable storage for regression tests.
-    pub const stylus_y = &ModuleTestOwner.stylus_y;
-    /// Borrows original mutable storage for regression tests.
-    pub const touch_controls_enabled = &ModuleTestOwner.touch_controls_enabled;
     /// Provides the original declaration for regression tests.
     pub const vol_brt = ModuleTestOwner.vol_brt;
 } else struct {};

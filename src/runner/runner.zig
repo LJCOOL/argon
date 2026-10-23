@@ -222,28 +222,31 @@ pub fn headphoneState() ?bool {
 
 /// Publishes the latest control changes after a core call.
 const ControlIteration = struct {
+    /// Borrows the input state owned by the running game.
+    input_state: *input.State,
+
     /// Applies one pending volume change from the input runtime.
-    pub fn consumePendingVolume() void {
-        if (input.consumePendingVolume()) |level| {
+    pub fn consumePendingVolume(self: ControlIteration) void {
+        if (input.consumePendingVolume(self.input_state)) |level| {
             audio.setVolumeLevel(level);
             video.notifyVolumeChange(level);
         }
     }
 
     /// Applies one pending brightness change from the input runtime.
-    pub fn consumePendingBrightness() void {
-        if (input.consumePendingBrightness()) |level| {
+    pub fn consumePendingBrightness(self: ControlIteration) void {
+        if (input.consumePendingBrightness(self.input_state)) |level| {
             video.notifyBrightnessChange(level);
         }
     }
 
     /// Checks debounced volume persistence after control updates.
-    pub fn checkVolumePersist() void {
+    pub fn checkVolumePersist(_: ControlIteration) void {
         vol_brt.checkVolumePersist();
     }
 
     /// Checks debounced brightness persistence after control updates.
-    pub fn checkBrightnessPersist() void {
+    pub fn checkBrightnessPersist(_: ControlIteration) void {
         vol_brt.checkBrightnessPersist();
     }
 };
@@ -462,12 +465,18 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     signal_mod.install();
 
-    input.init(params.touch_controls) catch |err| {
+    var input_state: input.State = .{};
+    input.init(&input_state, params.touch_controls) catch |err| {
         var buf: [128]u8 = undefined;
         const msg = std.fmt.bufPrint(&buf, "runner: input.init failed: {s}", .{@errorName(err)}) catch "runner: input.init failed";
         argonrun_log.err(msg);
     };
-    defer input.deinit();
+    input.bind(&input_state);
+    defer {
+        input.unbind();
+        input.deinit(&input_state);
+    }
+    const control_ops: ControlIteration = .{ .input_state = &input_state };
 
     fns.retro_set_environment(libretro.environmentCallback);
 
@@ -685,6 +694,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     const CaptureOps = struct {
         fns: *const @TypeOf(fns),
+        control_ops: ControlIteration,
 
         /// Requests retention of the next valid core frame.
         pub fn request(self: *@This()) void {
@@ -699,7 +709,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 invokeCore(self.fns.retro_run, .require_video);
                 if (video.rawSnapshotReady()) break;
             }
-            control_iteration.runSteadyStateControls(ControlIteration, false);
+            control_iteration.runSteadyStateControls(self.control_ops, false);
         }
 
         /// Reports whether the core frame was retained successfully.
@@ -714,7 +724,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             video.cancelRawSnapshot();
         }
     };
-    var capture_ops = CaptureOps{ .fns = &fns };
+    var capture_ops = CaptureOps{ .fns = &fns, .control_ops = control_ops };
 
     const perf_log_enabled: bool = perf_log_startup or video.blit_stage_timing_enabled;
 
@@ -739,7 +749,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     defer {
         if (active_save_state_menu) |*menu| menu.deinit(allocator);
         if (save_state_menu_canvas) |pixels| allocator.free(pixels);
-        input.setSaveStateMenuActive(false);
+        input.setSaveStateMenuActive(&input_state, false);
         video.clearSaveStateFrame();
     }
 
@@ -755,16 +765,16 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         var benchmark_elapsed_ns: ?u64 = null;
 
         input.inputPollCallback();
-        if (input.consumePendingScreenSwap()) video.toggleDsScreens();
+        if (input.consumePendingScreenSwap(&input_state)) video.toggleDsScreens();
 
-        if (active_save_state_menu == null and input.consumePendingSaveStateOpen()) {
-            input.setSaveStateMenuActive(true);
+        if (active_save_state_menu == null and input.consumePendingSaveStateOpen(&input_state)) {
+            input.setSaveStateMenuActive(&input_state, true);
             const pending_frame = video.saveStateFrameView();
 
             const menu_pixel_count = std.math.mul(usize, @as(usize, device.config.screen_width), @as(usize, device.config.screen_height)) catch 0;
             if (menu_pixel_count == 0) {
                 argonrun_log.err("runner: save-state menu canvas size invalid");
-                input.setSaveStateMenuActive(false);
+                input.setSaveStateMenuActive(&input_state, false);
             } else if (allocator.alloc(u32, menu_pixel_count)) |pixels| {
                 save_state_menu_canvas = pixels;
                 active_save_state_menu = save_state_menu.Menu.open(allocator, params.io, params.savestate_slot_dir, pending_frame) catch |err| blk: {
@@ -773,7 +783,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                     argonrun_log.err(err_msg);
                     allocator.free(pixels);
                     save_state_menu_canvas = null;
-                    input.setSaveStateMenuActive(false);
+                    input.setSaveStateMenuActive(&input_state, false);
                     break :blk null;
                 };
                 if (active_save_state_menu) |*menu| menu.ui_layout = runner_ui_layout;
@@ -781,7 +791,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 var err_buf: [128]u8 = undefined;
                 const err_msg = std.fmt.bufPrint(&err_buf, "runner: save-state menu canvas allocation failed: {s}", .{@errorName(err)}) catch "runner: save-state menu canvas allocation failed";
                 argonrun_log.err(err_msg);
-                input.setSaveStateMenuActive(false);
+                input.setSaveStateMenuActive(&input_state, false);
             }
         }
 
@@ -790,7 +800,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 .nintendo => .nintendo,
                 .playstation => .playstation,
             };
-            while (input.consumeSaveStateMenuEvent()) |event| {
+            while (input.consumeSaveStateMenuEvent(&input_state)) |event| {
                 _ = menu.handle(save_state_menu.eventForButtonLayout(event, menu_button_layout), &fns, allocator);
             }
 
@@ -807,7 +817,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 active_save_state_menu = null;
                 allocator.free(save_state_menu_canvas.?);
                 save_state_menu_canvas = null;
-                input.setSaveStateMenuActive(false);
+                input.setSaveStateMenuActive(&input_state, false);
             }
 
             if (monotonicNs() < deadline_ns) {
@@ -828,7 +838,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             continue;
         }
 
-        const settings_open_edge = input.consumePendingSettingsOpen();
+        const settings_open_edge = input.consumePendingSettingsOpen(&input_state);
         if (settings_open_edge) menu_hold_start_ns = 0;
         const open_requested = !ds_benchmark_enabled and settings_open_edge and osd.get().active_osd != .settings;
         if (open_requested) {
@@ -849,19 +859,19 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         }
 
         if (osd.get().active_osd == .settings) {
-            settings_card.handle(&params, allocator);
+            settings_card.handle(&params, allocator, &input_state);
         } else {
             if (!core_ran_this_loop) {
                 if (ds_benchmark_enabled) {
                     if (benchmark_window.hashSlotForNextFrame()) |slot| video.requestBenchmarkFrameHash(slot);
                     const core_start_ns = monotonicNs();
                     invokeCore(fns.retro_run, .require_video);
-                    control_iteration.runSteadyStateControls(ControlIteration, false);
+                    control_iteration.runSteadyStateControls(control_ops, false);
                     benchmark_elapsed_ns = (monotonicNs() -| core_start_ns) -| video.takeBenchmarkHashCostNs();
                 } else {
                     invokeCore(fns.retro_run, if (std.mem.eql(u8, params.core_name, "dsperate") and
                         (video.skip_frame or video.ff_suppress_present)) .suppress_video else .normal);
-                    control_iteration.runSteadyStateControls(ControlIteration, false);
+                    control_iteration.runSteadyStateControls(control_ops, false);
                 }
             }
             video.renderOsdIfActive();
@@ -870,18 +880,18 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
             video.renderBrightnessOsdIfActive();
 
-            control_iteration.runSteadyStateControls(ControlIteration, true);
+            control_iteration.runSteadyStateControls(control_ops, true);
             control_iteration.synchronizePendingHeadphone(PendingHeadphoneOps);
 
             {
-                if (input.r_chord_live and !chord_live_prev and osd.get().active_osd == .hints) osd.startDismissal(@as(i64, @intCast(monotonicNs())));
-                chord_live_prev = input.r_chord_live;
+                if (input_state.r_chord_live and !chord_live_prev and osd.get().active_osd == .hints) osd.startDismissal(@as(i64, @intCast(monotonicNs())));
+                chord_live_prev = input_state.r_chord_live;
 
-                if (input.menu_held) {
+                if (input_state.menu_held) {
                     if (menu_hold_start_ns == 0) {
                         menu_hold_start_ns = monotonicNs();
                     } else if (monotonicNs() - menu_hold_start_ns >= 500_000_000) {
-                        if (osd.get().active_osd == .none and !input.r_chord_live) {
+                        if (osd.get().active_osd == .none and !input_state.r_chord_live) {
                             video.notifyHintOsd();
                         }
                     }
@@ -898,7 +908,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 }
             }
 
-            if (input.consumePendingDiscSwap()) {
+            if (input.consumePendingDiscSwap(&input_state)) {
                 if (!swap_after_one_frame) {
                     if (libretro.env_state.disk_control_callback) |*dcc| {
                         if (dcc.set_eject_state) |fn_ptr| _ = fn_ptr(true);
@@ -940,12 +950,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             }
         }
 
-        const ff_toggle_edge = input.consumePendingFfToggle();
-        const ff_hold_edge = input.consumePendingFfHold();
-        if (ff.ff_momentary and !input.menu_held) ff.endHold();
+        const ff_toggle_edge = input.consumePendingFfToggle(&input_state);
+        const ff_hold_edge = input.consumePendingFfHold(&input_state);
+        if (ff.ff_momentary and !input_state.menu_held) ff.endHold();
         if (osd.get().active_osd != .settings) {
             if (ff_toggle_edge) ff.tapToggle();
-            if (ff_hold_edge and input.r_chord_live) ff.engageHold();
+            if (ff_hold_edge and input_state.r_chord_live) ff.engageHold();
         }
 
         const ff_pace_active = ff.ff_active and osd.get().active_osd != .settings;
@@ -971,7 +981,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         }
         if (!ff_pace_active) ff_last_present_ns = 0;
 
-        if (input.consumeAnyEventSeen()) idle_last_activity_ns = @as(i64, @intCast(monotonicNs()));
+        if (input.consumeAnyEventSeen(&input_state)) idle_last_activity_ns = @as(i64, @intCast(monotonicNs()));
         const idle_now_ns = @as(i64, @intCast(monotonicNs()));
         const idle_action = idle.checkIdleTimerState(idle_last_activity_ns, idle_warning_active, idle_warning_started_ns, idle_now_ns);
         switch (idle_action) {
@@ -1143,18 +1153,18 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             }
         }
 
-        if (input.consumeMenuReleased()) {
-            const hold_us = (@as(i64, input.menu_up_ts_sec) - @as(i64, input.menu_down_ts_sec)) * 1_000_000 +
-                (@as(i64, input.menu_up_ts_usec) - @as(i64, input.menu_down_ts_usec));
-            const exit_ok = !input.saveStateMenuIsActive() and !input.menu_screen_swap_used and input.menuExitHolds(hold_us, input.menu_down_seen, input.menu_vol_used, input.menu_disc_used, input.menu_ff_used, input.menu_screenshot_used, input.menu_save_state_used) and
+        if (input.consumeMenuReleased(&input_state)) {
+            const hold_us = (@as(i64, input_state.menu_up_ts_sec) - @as(i64, input_state.menu_down_ts_sec)) * 1_000_000 +
+                (@as(i64, input_state.menu_up_ts_usec) - @as(i64, input_state.menu_down_ts_usec));
+            const exit_ok = !input.saveStateMenuIsActive(&input_state) and !input_state.menu_screen_swap_used and input.menuExitHolds(hold_us, input_state.menu_down_seen, input_state.menu_vol_used, input_state.menu_disc_used, input_state.menu_ff_used, input_state.menu_screenshot_used, input_state.menu_save_state_used) and
                 osd.get().active_osd != .settings;
-            input.menu_down_seen = false;
-            input.menu_vol_used = false;
-            input.menu_disc_used = false;
-            input.menu_ff_used = false;
-            input.menu_screenshot_used = false;
-            input.menu_save_state_used = false;
-            input.menu_screen_swap_used = false;
+            input_state.menu_down_seen = false;
+            input_state.menu_vol_used = false;
+            input_state.menu_disc_used = false;
+            input_state.menu_ff_used = false;
+            input_state.menu_screenshot_used = false;
+            input_state.menu_save_state_used = false;
+            input_state.menu_screen_swap_used = false;
             if (exit_ok) {
                 should_exit = true;
                 break;

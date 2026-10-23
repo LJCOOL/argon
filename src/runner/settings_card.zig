@@ -173,7 +173,7 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
 }
 
 /// Handles settings persistence and one-based overlays.
-pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
+pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const input.State) void {
     const now = @as(i64, @intCast(monotonicNs()));
     video.renderOsdAnimState();
     if (osd.get().anim_state == .idle) {
@@ -181,9 +181,9 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator) void {
         return;
     }
     if (osd.get().anim_state == .held_visible) {
-        const pressed = input.button_state & ~previous_buttons;
-        previous_buttons = input.button_state;
-        osd.setSettingsHidden(previewHeld(params.button_layout, input.button_state));
+        const pressed = input_state.button_state & ~previous_buttons;
+        previous_buttons = input_state.button_state;
+        osd.setSettingsHidden(previewHeld(params.button_layout, input_state.button_state));
         if (osd.get().settings_hidden) {
             video.compositeAndSubmitSettingsFrame();
             return;

@@ -7,10 +7,7 @@ const EV_KEY_UP = subject.TestAccess.EV_KEY_UP;
 const FF_TAP_THRESHOLD_US = subject.FF_TAP_THRESHOLD_US;
 const InputEvent = subject.TestAccess.InputEvent;
 const advanceStylus = subject.TestAccess.advanceStylus;
-const consumePendingBrightness = subject.consumePendingBrightness;
-const consumePendingSaveStateOpen = subject.consumePendingSaveStateOpen;
-const consumePendingVolume = subject.consumePendingVolume;
-const deinit = subject.deinit;
+
 const dev_screenshot = subject.TestAccess.dev_screenshot;
 const device = subject.TestAccess.device;
 const emitFfEdge = subject.TestAccess.emitFfEdge;
@@ -21,7 +18,7 @@ const ffEdgeForHold = subject.ffEdgeForHold;
 const ffProbeMenuDown = subject.TestAccess.ffProbeMenuDown;
 const handleDevScreenshotEvent = subject.TestAccess.handleDevScreenshotEvent;
 const handleSaveStateOpenEvent = subject.handleSaveStateOpenEvent;
-const init = subject.init;
+
 const inputPollCallback = subject.inputPollCallback;
 const inputStateCallback = subject.inputStateCallback;
 const isDevScreenshotChord = subject.TestAccess.isDevScreenshotChord;
@@ -34,24 +31,22 @@ const std = @import("std");
 const vol_brt = subject.TestAccess.vol_brt;
 
 test "pointer callback maps the centered stylus" {
-    const old_button_state = (&subject.button_state).*;
-    const old_stylus_x = subject.TestAccess.stylus_x.*;
-    const old_stylus_y = subject.TestAccess.stylus_y.*;
-    defer {
-        (&subject.button_state).* = old_button_state;
-        subject.TestAccess.stylus_x.* = old_stylus_x;
-        subject.TestAccess.stylus_y.* = old_stylus_y;
-    }
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
 
-    subject.TestAccess.stylus_x.* = 128;
-    subject.TestAccess.stylus_y.* = 96;
-    (&subject.button_state).* = 0;
-    try std.testing.expect(@abs(pointerStateCallback(.x)) < 300);
-    try std.testing.expect(@abs(pointerStateCallback(.y)) < 300);
-    try std.testing.expectEqual(@as(i16, 0), pointerStateCallback(.pressed));
+    st.stylus_x = 128;
+    st.stylus_y = 96;
+    st.button_state = 0;
+    try std.testing.expect(@abs(pointerStateCallback(&st, .x)) < 300);
+    try std.testing.expect(@abs(pointerStateCallback(&st, .y)) < 300);
+    try std.testing.expectEqual(@as(i16, 0), pointerStateCallback(&st, .pressed));
 }
 
 test "pending control values coalesce and consume" {
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
     var pipe_fds: [2]i32 = undefined;
     try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(@ptrCast(&pipe_fds)));
     try std.testing.expectEqual(
@@ -63,29 +58,23 @@ test "pending control values coalesce and consume" {
         _ = std.c.close(pipe_fds[1]);
     }
 
-    const old_event_fd = (&subject.event_fd).*;
-    const old_button_state = (&subject.button_state).*;
-    const old_menu_held = (&subject.menu_held).*;
     const old_volume = vol_brt.vol_speaker;
     const old_brightness = vol_brt.br_level;
     const old_usb_audio_card = vol_brt.usb_audio_card;
     defer {
-        (&subject.event_fd).* = old_event_fd;
-        (&subject.button_state).* = old_button_state;
-        (&subject.menu_held).* = old_menu_held;
         vol_brt.vol_speaker = old_volume;
         vol_brt.br_level = old_brightness;
         vol_brt.usb_audio_card = old_usb_audio_card;
     }
 
-    (&subject.event_fd).* = pipe_fds[0];
-    (&subject.button_state).* = 0;
-    (&subject.menu_held).* = false;
+    st.event_fd = pipe_fds[0];
+    st.button_state = 0;
+    st.menu_held = false;
     vol_brt.vol_speaker = 2;
     vol_brt.br_level = 5;
     vol_brt.usb_audio_card = -1;
-    subject.TestAccess.pending_volume.* = null;
-    subject.TestAccess.pending_brightness.* = null;
+    st.pending_volume = null;
+    st.pending_brightness = null;
 
     const events = [_]InputEvent{
         .{ .time_sec = 1, .time_usec = 0, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = EV_KEY_DOWN },
@@ -102,62 +91,55 @@ test "pending control values coalesce and consume" {
 
     try std.testing.expectEqual(@as(u8, 3), vol_brt.vol_speaker);
     try std.testing.expectEqual(@as(u8, 7), vol_brt.br_level);
-    try std.testing.expectEqual(@as(?u8, 30), consumePendingVolume());
-    try std.testing.expectEqual(@as(?u8, 70), consumePendingBrightness());
-    try std.testing.expectEqual(@as(?u8, null), consumePendingVolume());
-    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness());
+    try std.testing.expectEqual(@as(?u8, 30), consumePendingVolume(&st));
+    try std.testing.expectEqual(@as(?u8, 70), consumePendingBrightness(&st));
+    try std.testing.expectEqual(@as(?u8, null), consumePendingVolume(&st));
+    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness(&st));
 }
 
 test "input lifecycle clears pending control values" {
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
     if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
 
-    subject.TestAccess.pending_volume.* = 70;
-    subject.TestAccess.pending_brightness.* = 80;
-    _ = init(false) catch {};
-    deinit();
-    try std.testing.expectEqual(@as(?u8, null), consumePendingVolume());
-    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness());
+    st.pending_volume = 70;
+    st.pending_brightness = 80;
+    _ = subject.init(&st, false) catch {};
+    subject.deinit(&st);
+    try std.testing.expectEqual(@as(?u8, null), consumePendingVolume(&st));
+    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness(&st));
 
-    subject.TestAccess.pending_volume.* = 70;
-    subject.TestAccess.pending_brightness.* = 80;
-    deinit();
-    try std.testing.expectEqual(@as(?u8, null), consumePendingVolume());
-    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness());
+    st.pending_volume = 70;
+    st.pending_brightness = 80;
+    subject.deinit(&st);
+    try std.testing.expectEqual(@as(?u8, null), consumePendingVolume(&st));
+    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness(&st));
 }
 
 test "pointer callback maps stylus endpoints" {
-    const old_button_state = (&subject.button_state).*;
-    const old_stylus_x = subject.TestAccess.stylus_x.*;
-    const old_stylus_y = subject.TestAccess.stylus_y.*;
-    defer {
-        (&subject.button_state).* = old_button_state;
-        subject.TestAccess.stylus_x.* = old_stylus_x;
-        subject.TestAccess.stylus_y.* = old_stylus_y;
-    }
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
 
-    (&subject.button_state).* = 0;
-    subject.TestAccess.stylus_x.* = 0;
-    subject.TestAccess.stylus_y.* = 0;
-    try std.testing.expectEqual(@as(i16, -0x7fff), pointerStateCallback(.x));
-    try std.testing.expectEqual(@as(i16, -0x7fff), pointerStateCallback(.y));
+    st.button_state = 0;
+    st.stylus_x = 0;
+    st.stylus_y = 0;
+    try std.testing.expectEqual(@as(i16, -0x7fff), pointerStateCallback(&st, .x));
+    try std.testing.expectEqual(@as(i16, -0x7fff), pointerStateCallback(&st, .y));
 
-    subject.TestAccess.stylus_x.* = 255;
-    subject.TestAccess.stylus_y.* = 191;
-    try std.testing.expectEqual(@as(i16, 0x7fff), pointerStateCallback(.x));
-    try std.testing.expectEqual(@as(i16, 0x7fff), pointerStateCallback(.y));
+    st.stylus_x = 255;
+    st.stylus_y = 191;
+    try std.testing.expectEqual(@as(i16, 0x7fff), pointerStateCallback(&st, .x));
+    try std.testing.expectEqual(@as(i16, 0x7fff), pointerStateCallback(&st, .y));
 }
 
 test "pointer callback rejects unsupported requests" {
-    const old_button_state = (&subject.button_state).*;
-    const old_stylus_x = subject.TestAccess.stylus_x.*;
-    const old_stylus_y = subject.TestAccess.stylus_y.*;
-    defer {
-        (&subject.button_state).* = old_button_state;
-        subject.TestAccess.stylus_x.* = old_stylus_x;
-        subject.TestAccess.stylus_y.* = old_stylus_y;
-    }
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
 
-    (&subject.button_state).* = 0;
+    st.button_state = 0;
     try std.testing.expectEqual(@as(i16, 0), inputStateCallback(
         1,
         libretro.RETRO_DEVICE_POINTER,
@@ -179,19 +161,12 @@ test "pointer callback rejects unsupported requests" {
 }
 
 test "stylus mode withholds dpad and exposes pen down" {
-    const old_button_state = (&subject.button_state).*;
-    const old_stylus_x = subject.TestAccess.stylus_x.*;
-    const old_stylus_y = subject.TestAccess.stylus_y.*;
-    const old_touch_controls_enabled = subject.TestAccess.touch_controls_enabled.*;
-    defer {
-        (&subject.button_state).* = old_button_state;
-        subject.TestAccess.stylus_x.* = old_stylus_x;
-        subject.TestAccess.stylus_y.* = old_stylus_y;
-        subject.TestAccess.touch_controls_enabled.* = old_touch_controls_enabled;
-    }
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
 
-    subject.TestAccess.touch_controls_enabled.* = true;
-    (&subject.button_state).* = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
+    st.touch_controls_enabled = true;
+    st.button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
         joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2) |
         joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT);
     try std.testing.expectEqual(@as(i16, 0), inputStateCallback(
@@ -209,19 +184,12 @@ test "stylus mode withholds dpad and exposes pen down" {
 }
 
 test "disabled touch controls keep directional buttons available with L2" {
-    const old_button_state = (&subject.button_state).*;
-    const old_stylus_x = subject.TestAccess.stylus_x.*;
-    const old_stylus_y = subject.TestAccess.stylus_y.*;
-    const old_touch_controls_enabled = subject.TestAccess.touch_controls_enabled.*;
-    defer {
-        (&subject.button_state).* = old_button_state;
-        subject.TestAccess.stylus_x.* = old_stylus_x;
-        subject.TestAccess.stylus_y.* = old_stylus_y;
-        subject.TestAccess.touch_controls_enabled.* = old_touch_controls_enabled;
-    }
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
 
-    subject.TestAccess.touch_controls_enabled.* = false;
-    (&subject.button_state).* = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
+    st.touch_controls_enabled = false;
+    st.button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
         joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT);
     try std.testing.expectEqual(@as(i16, 1), inputStateCallback(
         0,
@@ -244,36 +212,29 @@ test "disabled touch controls keep directional buttons available with L2" {
 }
 
 test "stylus movement clamps at screen edges" {
-    const old_button_state = (&subject.button_state).*;
-    const old_stylus_x = subject.TestAccess.stylus_x.*;
-    const old_stylus_y = subject.TestAccess.stylus_y.*;
-    const old_touch_controls_enabled = subject.TestAccess.touch_controls_enabled.*;
-    defer {
-        (&subject.button_state).* = old_button_state;
-        subject.TestAccess.stylus_x.* = old_stylus_x;
-        subject.TestAccess.stylus_y.* = old_stylus_y;
-        subject.TestAccess.touch_controls_enabled.* = old_touch_controls_enabled;
-    }
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
 
-    subject.TestAccess.touch_controls_enabled.* = true;
-    subject.TestAccess.stylus_x.* = 255;
-    subject.TestAccess.stylus_y.* = 0;
-    (&subject.button_state).* = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
+    st.touch_controls_enabled = true;
+    st.stylus_x = 255;
+    st.stylus_y = 0;
+    st.button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
         joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT) |
         joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP);
-    advanceStylus();
-    try std.testing.expectEqual(@as(u8, 255), subject.TestAccess.stylus_x.*);
-    try std.testing.expectEqual(@as(u8, 0), subject.TestAccess.stylus_y.*);
-    subject.TestAccess.stylus_y.* = 191;
-    (&subject.button_state).* = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
+    advanceStylus(&st);
+    try std.testing.expectEqual(@as(u8, 255), st.stylus_x);
+    try std.testing.expectEqual(@as(u8, 0), st.stylus_y);
+    st.stylus_y = 191;
+    st.button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) |
         joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN);
-    advanceStylus();
-    try std.testing.expectEqual(@as(u8, 191), subject.TestAccess.stylus_y.*);
+    advanceStylus(&st);
+    try std.testing.expectEqual(@as(u8, 191), st.stylus_y);
     try std.testing.expectEqual(@as(u8, 191), subject.pointerPosition().?.y);
-    (&subject.button_state).* = 0;
+    st.button_state = 0;
     try std.testing.expect(subject.pointerPosition() == null);
-    (&subject.button_state).* = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2);
-    subject.TestAccess.touch_controls_enabled.* = false;
+    st.button_state = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2);
+    st.touch_controls_enabled = false;
     try std.testing.expect(subject.pointerPosition() == null);
 }
 
@@ -351,12 +312,13 @@ test "menuExitHolds: aborted FF chord reverts to plain press and exits" {
 }
 
 test "development screenshot helper consumes enabled Menu plus Y" {
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
     try std.testing.expect(isDevScreenshotChord(true, device.config.KEY_Y, EV_KEY_DOWN, true));
     try std.testing.expect(!isDevScreenshotChord(false, device.config.KEY_Y, EV_KEY_DOWN, true));
 
     var used = false;
-    const old_button_state = (&subject.button_state).*;
-    defer (&subject.button_state).* = old_button_state;
     dev_screenshot.complete();
     defer dev_screenshot.complete();
 
@@ -373,26 +335,29 @@ test "development screenshot helper consumes enabled Menu plus Y" {
 
     var disabled_used = false;
     try std.testing.expect(!handleDevScreenshotEvent(true, device.config.KEY_Y, EV_KEY_DOWN, false, &disabled_used));
-    (&subject.button_state).* = 0;
+    st.button_state = 0;
     if (!handleDevScreenshotEvent(true, device.config.KEY_Y, EV_KEY_DOWN, false, &disabled_used)) {
         if (keycodeToJoypadId(device.config.KEY_Y)) |id| {
-            (&subject.button_state).* |= @as(u32, 1) << id;
+            st.button_state |= @as(u32, 1) << id;
         }
     }
-    try std.testing.expect((&subject.button_state).* & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y) != 0);
+    try std.testing.expect(st.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y) != 0);
 }
 
 test "Menu plus X queues an ungated Save States open and consumes X" {
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
     var used = false;
-    try std.testing.expect(handleSaveStateOpenEvent(true, device.config.KEY_X, EV_KEY_DOWN, &used));
+    try std.testing.expect(handleSaveStateOpenEvent(&st, true, device.config.KEY_X, EV_KEY_DOWN, &used));
     try std.testing.expect(used);
-    try std.testing.expect(consumePendingSaveStateOpen());
-    try std.testing.expect(!consumePendingSaveStateOpen());
+    try std.testing.expect(consumePendingSaveStateOpen(&st));
+    try std.testing.expect(!consumePendingSaveStateOpen(&st));
 
     used = false;
-    try std.testing.expect(handleSaveStateOpenEvent(true, device.config.KEY_X, EV_KEY_UP, &used));
+    try std.testing.expect(handleSaveStateOpenEvent(&st, true, device.config.KEY_X, EV_KEY_UP, &used));
     try std.testing.expect(used);
-    try std.testing.expect(!consumePendingSaveStateOpen());
+    try std.testing.expect(!consumePendingSaveStateOpen(&st));
 }
 
 test "FF_TAP_THRESHOLD_US: us-to-ns conversion is 250ms (250_000_000)" {
@@ -417,88 +382,109 @@ test "ffEdgeForHold: spent one-edge budget emits no edge (D-08)" {
 }
 
 test "emitFfEdge: completed 280ms hold sets hold flag + fired budget (CR-01 same-drain parity)" {
-    (&subject.menu_down_ts_sec).* = 1_000_000;
-    (&subject.menu_down_ts_usec).* = 0;
-    (&subject.menu_up_ts_sec).* = 1_000_000;
-    (&subject.menu_up_ts_usec).* = 280_000;
-    subject.TestAccess.hold_edge_fired.* = false;
-    subject.TestAccess.pending_ff_toggle.* = false;
-    subject.TestAccess.pending_ff_hold.* = false;
-    emitFfEdge();
-    try std.testing.expect(subject.TestAccess.pending_ff_hold.*);
-    try std.testing.expect(subject.TestAccess.hold_edge_fired.*);
-    try std.testing.expect(!subject.TestAccess.pending_ff_toggle.*);
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
+    st.menu_down_ts_sec = 1_000_000;
+    st.menu_down_ts_usec = 0;
+    st.menu_up_ts_sec = 1_000_000;
+    st.menu_up_ts_usec = 280_000;
+    st.hold_edge_fired = false;
+    st.pending_ff_toggle = false;
+    st.pending_ff_hold = false;
+    emitFfEdge(&st);
+    try std.testing.expect(st.pending_ff_hold);
+    try std.testing.expect(st.hold_edge_fired);
+    try std.testing.expect(!st.pending_ff_toggle);
 }
 
 test "emitFfEdge: completed 200ms tap sets toggle flag only" {
-    (&subject.menu_down_ts_sec).* = 1_000_000;
-    (&subject.menu_down_ts_usec).* = 0;
-    (&subject.menu_up_ts_sec).* = 1_000_000;
-    (&subject.menu_up_ts_usec).* = 200_000;
-    subject.TestAccess.hold_edge_fired.* = false;
-    subject.TestAccess.pending_ff_toggle.* = false;
-    subject.TestAccess.pending_ff_hold.* = false;
-    emitFfEdge();
-    try std.testing.expect(subject.TestAccess.pending_ff_toggle.*);
-    try std.testing.expect(!subject.TestAccess.pending_ff_hold.*);
-    try std.testing.expect(!subject.TestAccess.hold_edge_fired.*);
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
+    st.menu_down_ts_sec = 1_000_000;
+    st.menu_down_ts_usec = 0;
+    st.menu_up_ts_sec = 1_000_000;
+    st.menu_up_ts_usec = 200_000;
+    st.hold_edge_fired = false;
+    st.pending_ff_toggle = false;
+    st.pending_ff_hold = false;
+    emitFfEdge(&st);
+    try std.testing.expect(st.pending_ff_toggle);
+    try std.testing.expect(!st.pending_ff_hold);
+    try std.testing.expect(!st.hold_edge_fired);
 }
 
 test "emitFfEdge: budget spent emits nothing (one edge max)" {
-    (&subject.menu_down_ts_sec).* = 1_000_000;
-    (&subject.menu_down_ts_usec).* = 0;
-    (&subject.menu_up_ts_sec).* = 1_000_000;
-    (&subject.menu_up_ts_usec).* = 280_000;
-    subject.TestAccess.hold_edge_fired.* = ffEdgeForHold(280_000, false) == .hold;
-    subject.TestAccess.pending_ff_toggle.* = false;
-    subject.TestAccess.pending_ff_hold.* = false;
-    emitFfEdge();
-    try std.testing.expect(!subject.TestAccess.pending_ff_toggle.*);
-    try std.testing.expect(!subject.TestAccess.pending_ff_hold.*);
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
+    st.menu_down_ts_sec = 1_000_000;
+    st.menu_down_ts_usec = 0;
+    st.menu_up_ts_sec = 1_000_000;
+    st.menu_up_ts_usec = 280_000;
+    st.hold_edge_fired = ffEdgeForHold(280_000, false) == .hold;
+    st.pending_ff_toggle = false;
+    st.pending_ff_hold = false;
+    emitFfEdge(&st);
+    try std.testing.expect(!st.pending_ff_toggle);
+    try std.testing.expect(!st.pending_ff_hold);
 }
 
 test "ffAbortChord: retracts pending hold edge and clears chord-used flag (WR-01)" {
-    (&subject.menu_ff_used).* = ffChordIsTap(0);
-    subject.TestAccess.pending_ff_hold.* = ffEdgeForHold(300_000, false) == .hold;
-    subject.TestAccess.hold_edge_fired.* = ffEdgeForHold(300_000, false) == .hold;
-    ffAbortChord();
-    try std.testing.expect(!(&subject.menu_ff_used).*);
-    try std.testing.expect(!subject.TestAccess.pending_ff_hold.*);
-    try std.testing.expect(subject.TestAccess.hold_edge_fired.*);
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
+    st.menu_ff_used = ffChordIsTap(0);
+    st.pending_ff_hold = ffEdgeForHold(300_000, false) == .hold;
+    st.hold_edge_fired = ffEdgeForHold(300_000, false) == .hold;
+    ffAbortChord(&st);
+    try std.testing.expect(!st.menu_ff_used);
+    try std.testing.expect(!st.pending_ff_hold);
+    try std.testing.expect(st.hold_edge_fired);
 }
 
 test "ffProbeMenuDown: latched R held across presses forms chord with bit clear (WR-02)" {
-    (&subject.button_state).* = 0;
-    subject.TestAccess.r_held.* = ffChordIsTap(0);
-    (&subject.menu_ff_used).* = !ffChordIsTap(0);
-    (&subject.r_chord_live).* = !ffChordIsTap(0);
-    ffProbeMenuDown();
-    try std.testing.expect((&subject.menu_ff_used).*);
-    try std.testing.expect((&subject.r_chord_live).*);
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
+    st.button_state = 0;
+    st.r_held = ffChordIsTap(0);
+    st.menu_ff_used = !ffChordIsTap(0);
+    st.r_chord_live = !ffChordIsTap(0);
+    ffProbeMenuDown(&st);
+    try std.testing.expect(st.menu_ff_used);
+    try std.testing.expect(st.r_chord_live);
 }
 
 test "ffProbeMenuDown: latched R held with bit set forms chord and clears bit (D-04)" {
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
     const r_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R);
-    (&subject.button_state).* |= (@as(u32, 1) << r_id);
-    subject.TestAccess.r_held.* = ffChordIsTap(0);
-    (&subject.menu_ff_used).* = !ffChordIsTap(0);
-    (&subject.r_chord_live).* = !ffChordIsTap(0);
-    ffProbeMenuDown();
-    try std.testing.expect((&subject.menu_ff_used).*);
-    try std.testing.expect((&subject.r_chord_live).*);
-    try std.testing.expect((&subject.button_state).* & (@as(u32, 1) << r_id) == 0);
+    st.button_state |= (@as(u32, 1) << r_id);
+    st.r_held = ffChordIsTap(0);
+    st.menu_ff_used = !ffChordIsTap(0);
+    st.r_chord_live = !ffChordIsTap(0);
+    ffProbeMenuDown(&st);
+    try std.testing.expect(st.menu_ff_used);
+    try std.testing.expect(st.r_chord_live);
+    try std.testing.expect(st.button_state & (@as(u32, 1) << r_id) == 0);
 }
 
 test "ffProbeMenuDown: no latch is a no-op" {
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
     const r_id: u5 = @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_R);
-    (&subject.button_state).* |= (@as(u32, 1) << r_id);
-    subject.TestAccess.r_held.* = !ffChordIsTap(0);
-    (&subject.menu_ff_used).* = !ffChordIsTap(0);
-    (&subject.r_chord_live).* = !ffChordIsTap(0);
-    ffProbeMenuDown();
-    try std.testing.expect(!(&subject.menu_ff_used).*);
-    try std.testing.expect(!(&subject.r_chord_live).*);
-    try std.testing.expect((&subject.button_state).* & (@as(u32, 1) << r_id) != 0);
+    st.button_state |= (@as(u32, 1) << r_id);
+    st.r_held = !ffChordIsTap(0);
+    st.menu_ff_used = !ffChordIsTap(0);
+    st.r_chord_live = !ffChordIsTap(0);
+    ffProbeMenuDown(&st);
+    try std.testing.expect(!st.menu_ff_used);
+    try std.testing.expect(!st.r_chord_live);
+    try std.testing.expect(st.button_state & (@as(u32, 1) << r_id) != 0);
 }
 
 test "FF hold_us arithmetic: 2200s diff scales in i64 without i32 wrap (WR-03)" {
@@ -512,6 +498,9 @@ test "FF hold_us arithmetic: 2200s diff scales in i64 without i32 wrap (WR-03)" 
 }
 
 test "inputPollCallback consumes initial and repeat Menu+VOL events" {
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
     var pipe_fds: [2]i32 = undefined;
     try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(@ptrCast(&pipe_fds)));
     try std.testing.expectEqual(
@@ -523,30 +512,6 @@ test "inputPollCallback consumes initial and repeat Menu+VOL events" {
         _ = std.c.close(pipe_fds[1]);
     }
 
-    const old_event_fd = (&subject.event_fd).*;
-    const old_button_state = (&subject.button_state).*;
-    const old_menu_held = (&subject.menu_held).*;
-    const old_menu_down_seen = (&subject.menu_down_seen).*;
-    const old_menu_down_ts_sec = (&subject.menu_down_ts_sec).*;
-    const old_menu_down_ts_usec = (&subject.menu_down_ts_usec).*;
-    const old_menu_up_ts_sec = (&subject.menu_up_ts_sec).*;
-    const old_menu_up_ts_usec = (&subject.menu_up_ts_usec).*;
-    const old_menu_vol_used = (&subject.menu_vol_used).*;
-    const old_menu_disc_used = (&subject.menu_disc_used).*;
-    const old_menu_ff_used = (&subject.menu_ff_used).*;
-    const old_r_chord_live = (&subject.r_chord_live).*;
-    const old_r_held = subject.TestAccess.r_held.*;
-    const old_menu_up_pending = subject.TestAccess.menu_up_pending.*;
-    const old_pending_disc_swap = subject.TestAccess.pending_disc_swap.*;
-    const old_pending_settings_open = subject.TestAccess.pending_settings_open.*;
-    const old_hold_edge_fired = subject.TestAccess.hold_edge_fired.*;
-    const old_pending_ff_toggle = subject.TestAccess.pending_ff_toggle.*;
-    const old_pending_ff_hold = subject.TestAccess.pending_ff_hold.*;
-    const old_r_chord_release_ts_sec = subject.TestAccess.r_chord_release_ts_sec.*;
-    const old_r_chord_release_ts_usec = subject.TestAccess.r_chord_release_ts_usec.*;
-    const old_r_chord_release_pending = subject.TestAccess.r_chord_release_pending.*;
-    const old_menu_down_mono_ns = subject.TestAccess.menu_down_mono_ns.*;
-    const old_any_event_seen = subject.TestAccess.any_event_seen.*;
     const old_br_level = vol_brt.br_level;
     const old_br_last_change_ns = vol_brt.br_last_change_ns;
     const old_br_pending_write = vol_brt.br_pending_write;
@@ -554,30 +519,6 @@ test "inputPollCallback consumes initial and repeat Menu+VOL events" {
     const old_vol_headphone = vol_brt.vol_headphone;
     const old_usb_audio_card = vol_brt.usb_audio_card;
     defer {
-        (&subject.event_fd).* = old_event_fd;
-        (&subject.button_state).* = old_button_state;
-        (&subject.menu_held).* = old_menu_held;
-        (&subject.menu_down_seen).* = old_menu_down_seen;
-        (&subject.menu_down_ts_sec).* = old_menu_down_ts_sec;
-        (&subject.menu_down_ts_usec).* = old_menu_down_ts_usec;
-        (&subject.menu_up_ts_sec).* = old_menu_up_ts_sec;
-        (&subject.menu_up_ts_usec).* = old_menu_up_ts_usec;
-        (&subject.menu_vol_used).* = old_menu_vol_used;
-        (&subject.menu_disc_used).* = old_menu_disc_used;
-        (&subject.menu_ff_used).* = old_menu_ff_used;
-        (&subject.r_chord_live).* = old_r_chord_live;
-        subject.TestAccess.r_held.* = old_r_held;
-        subject.TestAccess.menu_up_pending.* = old_menu_up_pending;
-        subject.TestAccess.pending_disc_swap.* = old_pending_disc_swap;
-        subject.TestAccess.pending_settings_open.* = old_pending_settings_open;
-        subject.TestAccess.hold_edge_fired.* = old_hold_edge_fired;
-        subject.TestAccess.pending_ff_toggle.* = old_pending_ff_toggle;
-        subject.TestAccess.pending_ff_hold.* = old_pending_ff_hold;
-        subject.TestAccess.r_chord_release_ts_sec.* = old_r_chord_release_ts_sec;
-        subject.TestAccess.r_chord_release_ts_usec.* = old_r_chord_release_ts_usec;
-        subject.TestAccess.r_chord_release_pending.* = old_r_chord_release_pending;
-        subject.TestAccess.menu_down_mono_ns.* = old_menu_down_mono_ns;
-        subject.TestAccess.any_event_seen.* = old_any_event_seen;
         vol_brt.br_level = old_br_level;
         vol_brt.br_last_change_ns = old_br_last_change_ns;
         vol_brt.br_pending_write = old_br_pending_write;
@@ -586,23 +527,23 @@ test "inputPollCallback consumes initial and repeat Menu+VOL events" {
         vol_brt.usb_audio_card = old_usb_audio_card;
     }
 
-    (&subject.event_fd).* = pipe_fds[0];
-    (&subject.button_state).* = 0;
-    (&subject.menu_held).* = false;
-    (&subject.menu_down_seen).* = false;
-    (&subject.menu_vol_used).* = false;
-    (&subject.menu_disc_used).* = false;
-    (&subject.menu_ff_used).* = false;
-    (&subject.r_chord_live).* = false;
-    subject.TestAccess.r_held.* = false;
-    subject.TestAccess.menu_up_pending.* = false;
-    subject.TestAccess.pending_disc_swap.* = false;
-    subject.TestAccess.pending_settings_open.* = false;
-    subject.TestAccess.hold_edge_fired.* = false;
-    subject.TestAccess.pending_ff_toggle.* = false;
-    subject.TestAccess.pending_ff_hold.* = false;
-    subject.TestAccess.r_chord_release_pending.* = false;
-    subject.TestAccess.any_event_seen.* = false;
+    st.event_fd = pipe_fds[0];
+    st.button_state = 0;
+    st.menu_held = false;
+    st.menu_down_seen = false;
+    st.menu_vol_used = false;
+    st.menu_disc_used = false;
+    st.menu_ff_used = false;
+    st.r_chord_live = false;
+    st.r_held = false;
+    st.menu_up_pending = false;
+    st.pending_disc_swap = false;
+    st.pending_settings_open = false;
+    st.hold_edge_fired = false;
+    st.pending_ff_toggle = false;
+    st.pending_ff_hold = false;
+    st.r_chord_release_pending = false;
+    st.any_event_seen = false;
     vol_brt.br_level = 5;
     vol_brt.br_last_change_ns = 0;
     vol_brt.br_pending_write = false;
@@ -626,14 +567,14 @@ test "inputPollCallback consumes initial and repeat Menu+VOL events" {
 
     try std.testing.expectEqual(@as(u8, 5), vol_brt.br_level);
     try std.testing.expect(vol_brt.br_pending_write);
-    try std.testing.expect((&subject.menu_vol_used).*);
-    try std.testing.expectEqual(@as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_A)), (&subject.button_state).*);
-    try std.testing.expect(!menuExitHolds(100_000, (&subject.menu_down_seen).*, (&subject.menu_vol_used).*, (&subject.menu_disc_used).*, (&subject.menu_ff_used).*, (&subject.menu_screenshot_used).*, (&subject.menu_save_state_used).*));
+    try std.testing.expect(st.menu_vol_used);
+    try std.testing.expectEqual(@as(u32, 1) << @as(u5, @intCast(libretro.RETRO_DEVICE_ID_JOYPAD_A)), st.button_state);
+    try std.testing.expect(!menuExitHolds(100_000, st.menu_down_seen, st.menu_vol_used, st.menu_disc_used, st.menu_ff_used, st.menu_screenshot_used, st.menu_save_state_used));
 
-    (&subject.menu_held).* = false;
-    (&subject.menu_down_seen).* = false;
-    (&subject.menu_vol_used).* = false;
-    subject.TestAccess.menu_up_pending.* = false;
+    st.menu_held = false;
+    st.menu_down_seen = false;
+    st.menu_vol_used = false;
+    st.menu_up_pending = false;
     vol_brt.br_level = 5;
     vol_brt.br_pending_write = false;
 
@@ -650,34 +591,33 @@ test "inputPollCallback consumes initial and repeat Menu+VOL events" {
 
     try std.testing.expectEqual(@as(u8, 5), vol_brt.br_level);
     try std.testing.expectEqual(@as(u8, 3), vol_brt.vol_speaker);
-    try std.testing.expect(!(&subject.menu_vol_used).*);
+    try std.testing.expect(!st.menu_vol_used);
 }
 
 test "Menu R2 queues one DS screen swap and consumes its Menu cycle" {
-    const old_enabled = subject.TestAccess.touch_controls_enabled.*;
-    const old_used = subject.menu_screen_swap_used;
-    defer {
-        subject.TestAccess.touch_controls_enabled.* = old_enabled;
-        subject.menu_screen_swap_used = old_used;
-        _ = subject.consumePendingScreenSwap();
-    }
-    subject.TestAccess.touch_controls_enabled.* = true;
-    subject.menu_screen_swap_used = false;
-    try std.testing.expect(!subject.handleScreenSwapEvent(false, device.config.KEY_R2, EV_KEY_DOWN));
-    try std.testing.expect(!subject.consumePendingScreenSwap());
-    try std.testing.expect(subject.handleScreenSwapEvent(true, device.config.KEY_R2, EV_KEY_DOWN));
-    try std.testing.expect(subject.menu_screen_swap_used);
-    try std.testing.expect(subject.consumePendingScreenSwap());
-    try std.testing.expect(!subject.consumePendingScreenSwap());
-    try std.testing.expect(subject.handleScreenSwapEvent(true, device.config.KEY_R2, 2));
-    try std.testing.expect(subject.handleScreenSwapEvent(true, device.config.KEY_R2, EV_KEY_DOWN));
-    try std.testing.expect(!subject.consumePendingScreenSwap());
-    subject.menu_screen_swap_used = false;
-    subject.TestAccess.touch_controls_enabled.* = false;
-    try std.testing.expect(!subject.handleScreenSwapEvent(true, device.config.KEY_R2, EV_KEY_DOWN));
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
+    st.touch_controls_enabled = true;
+    st.menu_screen_swap_used = false;
+    try std.testing.expect(!subject.handleScreenSwapEvent(&st, false, device.config.KEY_R2, EV_KEY_DOWN));
+    try std.testing.expect(!subject.consumePendingScreenSwap(&st));
+    try std.testing.expect(subject.handleScreenSwapEvent(&st, true, device.config.KEY_R2, EV_KEY_DOWN));
+    try std.testing.expect(st.menu_screen_swap_used);
+    try std.testing.expect(subject.consumePendingScreenSwap(&st));
+    try std.testing.expect(!subject.consumePendingScreenSwap(&st));
+    try std.testing.expect(subject.handleScreenSwapEvent(&st, true, device.config.KEY_R2, 2));
+    try std.testing.expect(subject.handleScreenSwapEvent(&st, true, device.config.KEY_R2, EV_KEY_DOWN));
+    try std.testing.expect(!subject.consumePendingScreenSwap(&st));
+    st.menu_screen_swap_used = false;
+    st.touch_controls_enabled = false;
+    try std.testing.expect(!subject.handleScreenSwapEvent(&st, true, device.config.KEY_R2, EV_KEY_DOWN));
 }
 
 test "screen swap chord suppresses R2 until release" {
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
     var fds: [2]i32 = undefined;
     try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(@ptrCast(&fds)));
     defer {
@@ -685,25 +625,11 @@ test "screen swap chord suppresses R2 until release" {
         _ = std.c.close(fds[1]);
     }
     try std.testing.expectEqual(@as(c_int, 0), std.c.fcntl(fds[0], std.c.F.SETFL, @as(c_int, @bitCast(std.c.O{ .NONBLOCK = true }))));
-    const old_fd = subject.event_fd;
-    const old_buttons = subject.button_state;
-    const old_enabled = subject.TestAccess.touch_controls_enabled.*;
-    const old_menu = subject.menu_held;
-    const old_used = subject.menu_screen_swap_used;
-    defer {
-        subject.event_fd = old_fd;
-        subject.button_state = old_buttons;
-        subject.TestAccess.touch_controls_enabled.* = old_enabled;
-        subject.menu_held = old_menu;
-        subject.menu_screen_swap_used = old_used;
-        _ = subject.consumePendingScreenSwap();
-        _ = subject.consumeMenuReleased();
-    }
-    subject.event_fd = fds[0];
-    subject.button_state = 0;
-    subject.TestAccess.touch_controls_enabled.* = true;
-    subject.menu_screen_swap_used = false;
-    subject.menu_held = true;
+    st.event_fd = fds[0];
+    st.button_state = 0;
+    st.touch_controls_enabled = true;
+    st.menu_screen_swap_used = false;
+    st.menu_held = true;
     const chord = [_]InputEvent{
         .{ .time_sec = 1, .time_usec = 0, .type = EV_KEY, .code = device.config.KEY_R2, .value = EV_KEY_DOWN },
         .{ .time_sec = 1, .time_usec = 1, .type = EV_KEY, .code = device.config.KEY_MENU, .value = EV_KEY_UP },
@@ -712,18 +638,18 @@ test "screen swap chord suppresses R2 until release" {
     const bytes = std.mem.sliceAsBytes(&chord);
     try std.testing.expectEqual(@as(isize, @intCast(bytes.len)), std.c.write(fds[1], bytes.ptr, bytes.len));
     inputPollCallback();
-    try std.testing.expect(subject.consumePendingScreenSwap());
-    try std.testing.expect(subject.menu_screen_swap_used);
-    try std.testing.expectEqual(@as(u32, 0), subject.button_state);
+    try std.testing.expect(subject.consumePendingScreenSwap(&st));
+    try std.testing.expect(st.menu_screen_swap_used);
+    try std.testing.expectEqual(@as(u32, 0), st.button_state);
     const release = InputEvent{ .time_sec = 1, .time_usec = 3, .type = EV_KEY, .code = device.config.KEY_R2, .value = EV_KEY_UP };
     try std.testing.expectEqual(@as(isize, @sizeOf(InputEvent)), std.c.write(fds[1], @ptrCast(&release), @sizeOf(InputEvent)));
     inputPollCallback();
-    try std.testing.expectEqual(@as(u32, 0), subject.button_state);
+    try std.testing.expectEqual(@as(u32, 0), st.button_state);
     var press = release;
     press.value = EV_KEY_DOWN;
     try std.testing.expectEqual(@as(isize, @sizeOf(InputEvent)), std.c.write(fds[1], @ptrCast(&press), @sizeOf(InputEvent)));
     inputPollCallback();
-    try std.testing.expectEqual(joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2), subject.button_state);
+    try std.testing.expectEqual(joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2), st.button_state);
     try std.testing.expectEqual(@as(isize, @sizeOf(InputEvent)), std.c.write(fds[1], @ptrCast(&release), @sizeOf(InputEvent)));
     inputPollCallback();
 }
