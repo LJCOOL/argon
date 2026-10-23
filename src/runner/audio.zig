@@ -25,8 +25,8 @@ fn sinkLog(m: []const u8) void {
     argonrun_log.info(m);
 }
 
-/// Holds device parameters chosen while priming, which can precede any game.
-/// The prime thread writes them, then `ensurePrimed` joins it; later readers rely on that join.
+/// Holds device parameters chosen while priming.
+/// The prime thread writes them; readers rely on the join in `ensurePrimed`.
 const Prime = struct {
     thread: ?std.Thread = null,
     ok: bool = false,
@@ -38,8 +38,8 @@ const Prime = struct {
 /// Process-lifetime because the launcher primes audio before any game state exists.
 var prime: Prime = .{};
 
-/// Owns one game's audio state; the runner creates it and binds it for the context-free libretro callbacks.
-/// The main thread (core callbacks) and the writer thread share it as noted per field.
+/// Owns one game's audio state, bound by the runner for libretro callbacks.
+/// Each field names its owning thread.
 pub const State = struct {
     /// Main thread only.
     writer_thread: ?std.Thread = null,

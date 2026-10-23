@@ -7,7 +7,7 @@ const log = @import("log");
 pub var pcm_volume_q: std.atomic.Value(u32) = std.atomic.Value(u32).init(512);
 
 /// Stores optional headphone gain in hundredths of a decibel.
-/// Integer storage avoids tearing a 64-bit float on 32-bit targets; only the main thread uses it today.
+/// Integer storage avoids tearing a 64-bit float on 32-bit targets.
 pub var pcm_headphone_boost_cdb: std.atomic.Value(i32) = std.atomic.Value(i32).init(0);
 
 /// Identifies the active audio transport.

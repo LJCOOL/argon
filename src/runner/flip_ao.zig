@@ -77,9 +77,8 @@ const FnDisable = *const fn (dev: i32) callconv(.c) i32;
 const FnMiSysInit = *const fn (soc_id: u16) callconv(.c) i32;
 const FnSetMute = *const fn (dev: i32, mute: i32) callconv(.c) i32;
 
-/// Holds dlopen handles and resolved symbols for the process lifetime.
-/// The prime thread fills it in `loadLibs`; afterwards every thread only reads it.
-/// Callers join the prime thread before reading, which orders those reads.
+/// Holds dlopen handles and resolved symbols.
+/// The prime thread fills it in `loadLibs`; later readers rely on joining that thread.
 const Loader = struct {
     lib: ?*anyopaque = null,
     loaded: bool = false,
@@ -107,8 +106,7 @@ const DEV: i32 = 0;
 const CHN: i32 = 0;
 
 /// Holds one send session's settings and statistics.
-/// `beginSend` writes the settings on the main thread before the writer thread starts.
-/// Only the writer thread touches the statistics while it runs.
+/// `beginSend` writes settings before the writer starts; only the writer touches statistics.
 const Stream = struct {
     byte_rate: u32 = 48000 * 2,
     sound_mode: i32 = 0,
