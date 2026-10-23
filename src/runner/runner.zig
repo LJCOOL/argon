@@ -35,6 +35,7 @@ const frame_perf_mod = @import("frame_perf.zig");
 const ds_benchmark = @import("ds_benchmark.zig");
 const invokeCore = @import("core_call.zig").invokeCore;
 const ff_pacing = @import("ff_pacing.zig");
+const save_state_overlay = @import("save_state_overlay.zig");
 const frame_pacing = @import("frame_pacing.zig");
 const disc_swap = @import("disc_swap.zig");
 const idle_watch = @import("idle_watch.zig");
@@ -409,11 +410,18 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     var ff_pacing_state: ff_pacing.FfPacing = .{};
     var should_exit: bool = false;
-    var active_save_state_menu: ?save_state_menu.Menu = null;
-    var save_state_menu_canvas: ?[]u32 = null;
+    var save_overlay: save_state_overlay.Overlay = .{};
+    const overlay_config: save_state_overlay.Config = .{
+        .io = params.io,
+        .slot_dir = params.savestate_slot_dir,
+        .ui_layout = runner_ui_layout,
+        .button_layout = params.button_layout,
+        .background = params.theme_background,
+        .foreground = params.theme_foreground,
+        .accent = params.theme_accent,
+    };
     defer {
-        if (active_save_state_menu) |*menu| menu.deinit(allocator);
-        if (save_state_menu_canvas) |pixels| allocator.free(pixels);
+        save_overlay.deinit(allocator);
         input.setSaveStateMenuActive(&input_state, false);
         video.clearSaveStateFrame();
     }
@@ -428,59 +436,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         input.inputPollCallback();
         if (input.consumePendingScreenSwap(&input_state)) video.toggleDsScreens();
 
-        if (active_save_state_menu == null and input.consumePendingSaveStateOpen(&input_state)) {
-            input.setSaveStateMenuActive(&input_state, true);
-            const pending_frame = video.saveStateFrameView();
-
-            const menu_pixel_count = std.math.mul(usize, @as(usize, device.config.screen_width), @as(usize, device.config.screen_height)) catch 0;
-            if (menu_pixel_count == 0) {
-                argonrun_log.err("runner: save-state menu canvas size invalid");
-                input.setSaveStateMenuActive(&input_state, false);
-            } else if (allocator.alloc(u32, menu_pixel_count)) |pixels| {
-                save_state_menu_canvas = pixels;
-                active_save_state_menu = save_state_menu.Menu.open(allocator, params.io, params.savestate_slot_dir, pending_frame) catch |err| blk: {
-                    var err_buf: [128]u8 = undefined;
-                    const err_msg = std.fmt.bufPrint(&err_buf, "runner: save-state menu open failed: {s}", .{@errorName(err)}) catch "runner: save-state menu open failed";
-                    argonrun_log.err(err_msg);
-                    allocator.free(pixels);
-                    save_state_menu_canvas = null;
-                    input.setSaveStateMenuActive(&input_state, false);
-                    break :blk null;
-                };
-                if (active_save_state_menu) |*menu| menu.ui_layout = runner_ui_layout;
-            } else |err| {
-                var err_buf: [128]u8 = undefined;
-                const err_msg = std.fmt.bufPrint(&err_buf, "runner: save-state menu canvas allocation failed: {s}", .{@errorName(err)}) catch "runner: save-state menu canvas allocation failed";
-                argonrun_log.err(err_msg);
-                input.setSaveStateMenuActive(&input_state, false);
-            }
-        }
-
-        if (active_save_state_menu) |*menu| {
-            const menu_button_layout: save_state_menu.Menu.ButtonLayout = switch (params.button_layout) {
-                .nintendo => .nintendo,
-                .playstation => .playstation,
-            };
-            while (input.consumeSaveStateMenuEvent(&input_state)) |event| {
-                _ = menu.handle(save_state_menu.eventForButtonLayout(event, menu_button_layout), &fns, allocator);
-            }
-
-            const now_i: i64 = @intCast(monotonicNs());
-            menu.renderWithLayout(allocator, save_state_menu_canvas.?, now_i, .{
-                .background = params.theme_background,
-                .foreground = params.theme_foreground,
-                .accent = params.theme_accent,
-            }, menu_button_layout);
-            video.presentUiFrame(save_state_menu_canvas.?);
-
-            if (menu.transitionComplete(now_i)) {
-                menu.deinit(allocator);
-                active_save_state_menu = null;
-                allocator.free(save_state_menu_canvas.?);
-                save_state_menu_canvas = null;
-                input.setSaveStateMenuActive(&input_state, false);
-            }
-
+        save_overlay.openIfRequested(allocator, &input_state, overlay_config);
+        if (save_overlay.runFrame(allocator, &input_state, &fns, overlay_config)) {
             frame_pacing.pace(&deadline_ns, frame_target_ns);
             continue;
         }
