@@ -686,22 +686,172 @@ test "failed hardware submission presents the recovered frame" {
     try std.testing.expectEqualSlices(u8, staged, framebuffer.pixel_bufs[1][0..]);
     try std.testing.expectEqualSlices(u8, staged, mapped);
 }
-test "a recorded failed frame settles once and a second settle is a no-op" {
-    const old_fb_fd = framebuffer.fb_fd;
-    const old_db_page = framebuffer.db_page;
-    defer {
-        framebuffer.fb_fd = old_fb_fd;
-        framebuffer.db_page = old_db_page;
+const SettleFixture = struct {
+    old_active: bool,
+    old_fb_fd: i32,
+    old_mmap_ptr: ?[*]u8,
+    old_mmap_size: usize,
+    old_mmap_page_stride: usize,
+    old_line_length: u32,
+    old_yres: u32,
+    old_yres_virtual: u32,
+    old_db_page: u32,
+    old_db_enabled: bool,
+    mapped: []u8,
+
+    fn begin() !SettleFixture {
+        const self = SettleFixture{
+            .old_active = subject.TestAccess.presenter_active.*.load(.acquire),
+            .old_fb_fd = framebuffer.fb_fd,
+            .old_mmap_ptr = framebuffer.mmap_ptr,
+            .old_mmap_size = framebuffer.mmap_size,
+            .old_mmap_page_stride = framebuffer.mmap_page_stride,
+            .old_line_length = framebuffer.fb_line_length,
+            .old_yres = framebuffer.db_var_info.yres,
+            .old_yres_virtual = framebuffer.db_var_info.yres_virtual,
+            .old_db_page = framebuffer.db_page,
+            .old_db_enabled = framebuffer.db_enabled,
+            .mapped = try std.testing.allocator.alloc(u8, buf_size),
+        };
+        @memset(self.mapped, 0x5a);
+        framebuffer.fb_fd = 0;
+        framebuffer.mmap_ptr = self.mapped.ptr;
+        framebuffer.mmap_size = self.mapped.len;
+        framebuffer.mmap_page_stride = self.mapped.len;
+        framebuffer.fb_line_length = device.config.screen_width * device.config.bytes_per_pixel;
+        framebuffer.db_var_info.yres = device.config.screen_height;
+        framebuffer.db_var_info.yres_virtual = device.config.screen_height;
+        framebuffer.db_page = 1;
+        subject.TestAccess.presenter_active.*.store(true, .release);
+        dev_screenshot.complete();
+        return self;
     }
-    framebuffer.fb_fd = -1;
-    framebuffer.db_page = 1;
+
+    fn end(self: SettleFixture) void {
+        subject.TestAccess.settleDeferredPresentFailure();
+        dev_screenshot.complete();
+        dev_screenshot.completeClaim();
+        subject.TestAccess.presenter_active.*.store(self.old_active, .release);
+        framebuffer.fb_fd = self.old_fb_fd;
+        framebuffer.mmap_ptr = self.old_mmap_ptr;
+        framebuffer.mmap_size = self.old_mmap_size;
+        framebuffer.mmap_page_stride = self.old_mmap_page_stride;
+        framebuffer.fb_line_length = self.old_line_length;
+        framebuffer.db_var_info.yres = self.old_yres;
+        framebuffer.db_var_info.yres_virtual = self.old_yres_virtual;
+        framebuffer.db_page = self.old_db_page;
+        framebuffer.db_enabled = self.old_db_enabled;
+        std.testing.allocator.free(self.mapped);
+    }
+};
+
+/// Proves no screenshot claim is held by requesting once more and claiming it.
+fn expectNoHeldClaim() !void {
+    dev_screenshot.complete();
+    dev_screenshot.request();
+    try std.testing.expect(claimScreenshotAtFrameBoundary());
+    dev_screenshot.completeClaim();
+}
+
+test "settle presents a recorded failure exactly once" {
+    const fixture = try SettleFixture.begin();
+    defer fixture.end();
+    @memset(framebuffer.pixel_bufs[1][0..], 0x11);
     var failed_job = fb_mod.BlitJob{ .ptr = &framebuffer.pixel_bufs[1], .len = buf_size, .hw_callback_page = 1 };
     try std.testing.expect(finishFailedFrame(&failed_job, true));
+    try std.testing.expectEqual(@as(u8, 0x5a), fixture.mapped[0]);
     try std.testing.expectEqual(@as(u32, 1), framebuffer.db_page);
+
     subject.TestAccess.settleDeferredPresentFailure();
+    try std.testing.expectEqual(@as(u8, 0x11), fixture.mapped[0]);
+    try std.testing.expectEqual(@as(u32, 0), framebuffer.db_page);
+
+    @memset(fixture.mapped, 0x5a);
     framebuffer.db_page = 1;
     subject.TestAccess.settleDeferredPresentFailure();
+    try std.testing.expectEqual(@as(u8, 0x5a), fixture.mapped[0]);
     try std.testing.expectEqual(@as(u32, 1), framebuffer.db_page);
+}
+
+test "settle restores and consumes the screenshot claim once" {
+    const fixture = try SettleFixture.begin();
+    defer fixture.end();
+    dev_screenshot.request();
+    try std.testing.expect(claimScreenshotAtFrameBoundary());
+    var failed_job = fb_mod.BlitJob{
+        .ptr = &framebuffer.pixel_bufs[1],
+        .len = buf_size,
+        .hw_callback_page = 1,
+        .hw_callback_capture_screenshot = true,
+    };
+    try std.testing.expect(finishFailedFrame(&failed_job, true));
+    try std.testing.expect(!failed_job.hw_callback_capture_screenshot);
+    // The claim stays held until the main thread settles.
+    try std.testing.expect(!claimScreenshotAtFrameBoundary());
+
+    subject.TestAccess.settleDeferredPresentFailure();
+    // Capture either completed or restored the request; the claim is never left held.
+    if (dev_screenshot.pending()) {
+        try std.testing.expect(claimScreenshotAtFrameBoundary());
+        dev_screenshot.completeClaim();
+    }
+    try expectNoHeldClaim();
+}
+
+test "racing failures merge to the newest page and keep the screenshot flag" {
+    const fixture = try SettleFixture.begin();
+    defer fixture.end();
+    @memset(framebuffer.pixel_bufs[1][0..], 0x11);
+    @memset(framebuffer.pixel_bufs[2][0..], 0x22);
+    dev_screenshot.request();
+    try std.testing.expect(claimScreenshotAtFrameBoundary());
+    var first = fb_mod.BlitJob{
+        .ptr = &framebuffer.pixel_bufs[1],
+        .len = buf_size,
+        .hw_callback_page = 1,
+        .hw_callback_capture_screenshot = true,
+    };
+    var second = fb_mod.BlitJob{ .ptr = &framebuffer.pixel_bufs[2], .len = buf_size, .hw_callback_page = 2 };
+    try std.testing.expect(finishFailedFrame(&first, true));
+    try std.testing.expect(finishFailedFrame(&second, true));
+
+    subject.TestAccess.settleDeferredPresentFailure();
+    try std.testing.expectEqual(@as(u8, 0x22), fixture.mapped[0]);
+    // The OR'd flag made settle handle the claim, so none remains held.
+    if (dev_screenshot.pending()) {
+        try std.testing.expect(claimScreenshotAtFrameBoundary());
+        dev_screenshot.completeClaim();
+    }
+    try expectNoHeldClaim();
+}
+
+test "teardown settles a pending failure and leaves no held claim" {
+    const fixture = try SettleFixture.begin();
+    defer fixture.end();
+    framebuffer.db_enabled = true;
+    @memset(framebuffer.pixel_bufs[1][0..], 0x33);
+    dev_screenshot.request();
+    try std.testing.expect(claimScreenshotAtFrameBoundary());
+    var failed_job = fb_mod.BlitJob{
+        .ptr = &framebuffer.pixel_bufs[1],
+        .len = buf_size,
+        .hw_callback_page = 1,
+        .hw_callback_capture_screenshot = true,
+    };
+    try std.testing.expect(finishFailedFrame(&failed_job, true));
+
+    subject.TestAccess.stopMmaWorker();
+    try std.testing.expect(!framebuffer.db_enabled);
+    try std.testing.expectEqual(@as(u8, 0x33), fixture.mapped[0]);
+    if (dev_screenshot.pending()) {
+        try std.testing.expect(claimScreenshotAtFrameBoundary());
+        dev_screenshot.completeClaim();
+    }
+    try expectNoHeldClaim();
+    // The record is gone, so a later settle must not present again.
+    @memset(fixture.mapped, 0x5a);
+    subject.TestAccess.settleDeferredPresentFailure();
+    try std.testing.expectEqual(@as(u8, 0x5a), fixture.mapped[0]);
 }
 
 test "failed frame recovery restores its claimed screenshot request" {

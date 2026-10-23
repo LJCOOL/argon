@@ -1242,6 +1242,7 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
     presenter.setIo(io);
     framebuffer.g_allocator = allocator;
     presenter_active.store(false, .release);
+    deferred_failure.store(0, .release);
     blit_stage_timing_enabled = if (std.c.getenv("ARGON_BLIT_PROFILE")) |value| std.mem.len(value) > 0 else false;
 
     framebuffer.active_pages = video_state.DEFAULT_PAGES;
@@ -1375,6 +1376,7 @@ pub fn getBaseDimensions() struct { w: u32, h: u32 } {
 /// Stops the framebuffer worker without releasing presenter resources.
 pub fn stopMmaWorker() void {
     framebuffer.blit_thread.drainAndStop();
+    settleDeferredPresentFailure();
     framebuffer.db_enabled = false;
 }
 
@@ -2142,6 +2144,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const finishFailedFrame = ModuleTestOwner.finishFailedFrame;
     pub const settleDeferredPresentFailure = ModuleTestOwner.settleDeferredPresentFailure;
+    pub const stopMmaWorker = ModuleTestOwner.stopMmaWorker;
     /// Provides the original declaration for regression tests.
     pub const frameGateOpen = ModuleTestOwner.frameGateOpen;
     /// Provides the original declaration for regression tests.
