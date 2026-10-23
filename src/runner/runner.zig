@@ -31,6 +31,10 @@ const frame_benchmark = @import("frame_benchmark.zig");
 const headphone_sync = @import("headphone_sync.zig");
 const monotonicNs = @import("clock.zig").monotonicNs;
 const control_iteration = @import("control_iteration.zig");
+const frame_pacing = @import("frame_pacing.zig");
+const disc_swap = @import("disc_swap.zig");
+const idle_watch = @import("idle_watch.zig");
+const menu_button = @import("menu_button.zig");
 const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
 const shutdown_session = @import("shutdown_session.zig");
 const ControlIteration = @import("control_ops.zig").ControlIteration;
@@ -420,15 +424,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     const perf_log_enabled: bool = perf_log_startup or video.blit_stage_timing_enabled;
 
-    const SPIN_NS: u64 = 2_000_000;
     var window_start_ns: u64 = 0;
     var deadline_ns: u64 = monotonicNs() + frame_target_ns;
 
     var swap_after_one_frame: bool = false;
 
-    var menu_hold_start_ns: u64 = 0;
-
-    var chord_live_prev: bool = false;
+    var menu_button_state: menu_button.MenuButton = .{};
 
     var ff_pace_prev: bool = false;
 
@@ -445,11 +446,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         video.clearSaveStateFrame();
     }
 
-    var idle_last_activity_ns: i64 = 0;
-    var idle_warning_active = false;
-    var idle_warning_started_ns: i64 = 0;
-
-    idle_last_activity_ns = @as(i64, @intCast(monotonicNs()));
+    var idle_state = idle_watch.IdleWatch.init();
 
     while (!signal_mod.isShutdownRequested()) {
         const frame_start_ns = monotonicNs();
@@ -512,26 +509,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 input.setSaveStateMenuActive(&input_state, false);
             }
 
-            if (monotonicNs() < deadline_ns) {
-                const remain_ns = deadline_ns -| monotonicNs();
-                if (remain_ns > SPIN_NS) {
-                    const sleep_ns = remain_ns - SPIN_NS;
-                    const sleep_ts: linux.timespec = .{
-                        .sec = @intCast(sleep_ns / 1_000_000_000),
-                        .nsec = @intCast(sleep_ns % 1_000_000_000),
-                    };
-                    _ = linux.clock_nanosleep(.MONOTONIC, .{ .ABSTIME = false }, &sleep_ts, null);
-                }
-                while (monotonicNs() < deadline_ns) std.atomic.spinLoopHint();
-            }
-            deadline_ns += frame_target_ns;
-            const menu_after_ns = monotonicNs();
-            if (menu_after_ns > deadline_ns + frame_target_ns) deadline_ns = menu_after_ns + frame_target_ns;
+            frame_pacing.pace(&deadline_ns, frame_target_ns);
             continue;
         }
 
         const settings_open_edge = input.consumePendingSettingsOpen(&input_state);
-        if (settings_open_edge) menu_hold_start_ns = 0;
+        if (settings_open_edge) menu_button_state.hold_start_ns = 0;
         const open_requested = !ds_benchmark_enabled and settings_open_edge and osd.get().active_osd != .settings;
         if (open_requested) {
             video.skip_frame = false;
@@ -575,71 +558,9 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             control_iteration.runSteadyStateControls(control_ops, true);
             control_iteration.synchronizePendingHeadphone(headphone_sync.PendingHeadphoneOps);
 
-            {
-                if (input_state.r_chord_live and !chord_live_prev and osd.get().active_osd == .hints) osd.startDismissal(@as(i64, @intCast(monotonicNs())));
-                chord_live_prev = input_state.r_chord_live;
+            menu_button_state.updateHints(&input_state);
 
-                if (input_state.menu_held) {
-                    if (menu_hold_start_ns == 0) {
-                        menu_hold_start_ns = monotonicNs();
-                    } else if (monotonicNs() - menu_hold_start_ns >= 500_000_000) {
-                        if (osd.get().active_osd == .none and !input_state.r_chord_live) {
-                            video.notifyHintOsd();
-                        }
-                    }
-                } else {
-                    if (menu_hold_start_ns != 0) {
-                        menu_hold_start_ns = 0;
-                    }
-
-                    if (osd.get().active_osd == .hints and
-                        (osd.get().anim_state == .visible or osd.get().anim_state == .held_visible))
-                    {
-                        osd.startDismissal(@as(i64, @intCast(monotonicNs())));
-                    }
-                }
-            }
-
-            if (input.consumePendingDiscSwap(&input_state)) {
-                if (!swap_after_one_frame) {
-                    if (libretro.env_state.disk_control_callback) |*dcc| {
-                        if (dcc.set_eject_state) |fn_ptr| _ = fn_ptr(true);
-                        swap_after_one_frame = true;
-                    }
-                }
-            }
-            if (swap_after_one_frame) {
-                if (libretro.env_state.disk_control_callback) |*dcc| {
-                    swap_block: {
-                        const get_num = dcc.get_num_images orelse {
-                            argonrun_log.warn("disc: get_num_images null");
-                            break :swap_block;
-                        };
-                        const get_idx = dcc.get_image_index orelse {
-                            argonrun_log.warn("disc: get_image_index null");
-                            break :swap_block;
-                        };
-                        const set_idx = dcc.set_image_index orelse {
-                            argonrun_log.warn("disc: set_image_index null");
-                            break :swap_block;
-                        };
-                        const set_eject = dcc.set_eject_state orelse {
-                            argonrun_log.warn("disc: set_eject_state null");
-                            break :swap_block;
-                        };
-                        const num_images = get_num();
-                        const current_idx = get_idx();
-
-                        const next_idx: c_uint = if (num_images == 0) 0 else (current_idx + 1) % num_images;
-                        _ = set_idx(next_idx);
-                        _ = set_eject(false);
-
-                        const disc_display: u8 = if (next_idx + 1 > 255) 255 else @intCast(next_idx + 1);
-                        video.notifyDiscSwap(disc_display);
-                    }
-                }
-                swap_after_one_frame = false;
-            }
+            disc_swap.step(&input_state, &swap_after_one_frame);
         }
 
         const ff_toggle_edge = input.consumePendingFfToggle(&input_state);
@@ -673,25 +594,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         }
         if (!ff_pace_active) ff_last_present_ns = 0;
 
-        if (input.consumeAnyEventSeen(&input_state)) idle_last_activity_ns = @as(i64, @intCast(monotonicNs()));
-        const idle_now_ns = @as(i64, @intCast(monotonicNs()));
-        const idle_action = idle.checkIdleTimerState(idle_last_activity_ns, idle_warning_active, idle_warning_started_ns, idle_now_ns);
-        switch (idle_action) {
-            .noop => {},
-            .enter_warning => {
-                idle_warning_active = true;
-                idle_warning_started_ns = idle_now_ns;
-                if (osd.get().active_osd == .settings) {} else {
-                    video.notifyIdleWarning();
-                }
-            },
-            .cancel_warning => {
-                idle_warning_active = false;
-                idle_warning_started_ns = 0;
-                video.dismissIdleWarning();
-            },
-            .power_off => signal_mod.markShutdownRequested(),
-        }
+        idle_state.update(&input_state);
 
         const work_end_ns = monotonicNs();
         const elapsed_ns = work_end_ns -| frame_start_ns;
@@ -823,44 +726,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             deadline_ns = monotonicNs() + pace_target_ns;
             ff_pace_prev = ff_pace_active;
         } else {
-            if (monotonicNs() < deadline_ns) {
-                const remain_ns = deadline_ns -| monotonicNs();
-                if (remain_ns > SPIN_NS) {
-                    const sleep_ns = remain_ns - SPIN_NS;
-                    const sleep_ts: linux.timespec = .{
-                        .sec = @intCast(sleep_ns / 1_000_000_000),
-                        .nsec = @intCast(sleep_ns % 1_000_000_000),
-                    };
-                    _ = linux.clock_nanosleep(.MONOTONIC, .{ .ABSTIME = false }, &sleep_ts, null);
-                }
-                while (monotonicNs() < deadline_ns) {
-                    std.atomic.spinLoopHint();
-                }
-            }
-            deadline_ns += pace_target_ns;
-
-            const after_ns = monotonicNs();
-            if (after_ns > deadline_ns + pace_target_ns) {
-                deadline_ns = after_ns + pace_target_ns;
-            }
+            frame_pacing.pace(&deadline_ns, pace_target_ns);
         }
 
-        if (input.consumeMenuReleased(&input_state)) {
-            const hold_us = (@as(i64, input_state.menu_up_ts_sec) - @as(i64, input_state.menu_down_ts_sec)) * 1_000_000 +
-                (@as(i64, input_state.menu_up_ts_usec) - @as(i64, input_state.menu_down_ts_usec));
-            const exit_ok = !input.saveStateMenuIsActive(&input_state) and !input_state.menu_screen_swap_used and input.menuExitHolds(hold_us, input_state.menu_down_seen, input_state.menu_vol_used, input_state.menu_disc_used, input_state.menu_ff_used, input_state.menu_screenshot_used, input_state.menu_save_state_used) and
-                osd.get().active_osd != .settings;
-            input_state.menu_down_seen = false;
-            input_state.menu_vol_used = false;
-            input_state.menu_disc_used = false;
-            input_state.menu_ff_used = false;
-            input_state.menu_screenshot_used = false;
-            input_state.menu_save_state_used = false;
-            input_state.menu_screen_swap_used = false;
-            if (exit_ok) {
-                should_exit = true;
-                break;
-            }
+        if (menu_button.MenuButton.consumeExit(&input_state)) {
+            should_exit = true;
+            break;
         }
     }
 
