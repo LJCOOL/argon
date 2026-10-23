@@ -114,7 +114,7 @@ pub fn run(
 
     if (should_exit or signal_mod.isShutdownRequested()) {
         video.requestSaveStateFrame(allocator);
-        video.skip_frame = false;
+        video.flags.skip_frame = false;
         for (0..6) |_| {
             invokeCore(fns.retro_run, .require_video);
             if (video.saveStateFrameView() != null) break;

@@ -35,7 +35,6 @@ const request_types = device.frame_request;
 const FrameRequest = request_types.FrameRequest;
 const video_state = @import("video_state.zig");
 const display_effect = @import("display_effect");
-var crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{};
 const scale_mod = @import("scale.zig");
 const transition = @import("transition.zig");
 
@@ -46,41 +45,109 @@ const scale_state = &video_state.scale;
 const osd_state = &video_state.osd_state;
 const OverlaySpan = video_state.OverlaySpan;
 
-var requested_ui_scale: ?u8 = null;
+/// Holds state shared with blit worker callbacks.
+/// Both fields are atomics; the worker touches nothing else here.
+const Shared = struct {
+    /// Main stores and loads with acquire/release; the worker clears it when hardware presentation fails.
+    presenter_active: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// Packed `DeferredFailure` the worker records and the main thread swaps out in `settleDeferredPresentFailure`.
+    deferred_failure: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+};
+
+var shared: Shared = .{};
+
+/// Holds main-thread video session state, reset by `init` and `deinit`.
+/// The blit worker never reads or writes these fields.
+const Session = struct {
+    crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{},
+    requested_ui_scale: ?u8 = null,
+    overlay_layer_ready: bool = false,
+    raw_capture_lifetime: RawCaptureStats = .{ .count = 0, .total_ns = 0 },
+    settings_background_ready: bool = false,
+    idle_warning_active: bool = false,
+};
+
+var session: Session = .{};
+
+/// Holds benchmark hashing requests and results; main thread only.
+const Bench = struct {
+    hash_request: ?u2 = null,
+    frame_hashes: [3]?u64 = .{ null, null, null },
+    hash_cost_ns: u64 = 0,
+};
+
+var bench: Bench = .{};
+
+/// Holds native DS presentation state; main thread only.
+const DsState = struct {
+    staged_preview: ds_native.StagedPreview = .{},
+    native_announced: bool = false,
+    screens_swapped: bool = false,
+    layout: osd.DsLayout = .pip,
+    composing_software: bool = false,
+    settings_packed_ready: bool = false,
+};
+
+var ds: DsState = .{};
+
+/// Overrides the clock for tests; production leaves it unset. Main thread only.
+const TestClock = struct {
+    now_ns: ?u64 = null,
+    calls: u32 = 0,
+    sequence: ?[]const u64 = null,
+    sequence_index: usize = 0,
+};
+
+var test_clock: TestClock = .{};
+
+
 
 /// Selects launcher UI scale for OSD geometry without changing core video scaling.
 pub fn setUiScale(requested: ?u8) void {
-    requested_ui_scale = requested;
+    session.requested_ui_scale = requested;
     osd.ensureLayout(UiLayout.init(device.config.screen_width, device.config.screen_height, requested, device.config.default_ui_scale));
 }
 
-var presenter_active = std.atomic.Value(bool).init(false);
-var overlay_layer_ready = false;
 
-/// Requests skipping the next video frame.
-pub var skip_frame: bool = false;
-/// Suppresses presentation during fast-forward.
-pub var ff_suppress_present: bool = false;
-/// Accumulates blit time in nanoseconds.
-pub var blit_ns_total: u64 = 0;
-/// Counts frames included in blit timing.
-pub var blit_frames: u32 = 0;
-/// Accumulates page-pan time in nanoseconds.
-pub var pan_ns_total: u64 = 0;
-/// Counts pages included in pan timing.
-pub var pan_frames: u32 = 0;
-/// Accumulates scaled output production time in nanoseconds.
-pub var scale_ns_total: u64 = 0;
-/// Counts frames included in scaled output timing.
-pub var scale_frames: u32 = 0;
-/// Enables opt-in callback stage timing.
-pub var blit_stage_timing_enabled: bool = false;
-/// Accumulates raw core frame capture time in nanoseconds.
-pub var raw_capture_ns_total: u64 = 0;
-/// Counts successful raw snapshots in the current performance-log window.
-pub var raw_capture_count: u64 = 0;
-/// Accumulates framebuffer submission time in nanoseconds.
-pub var submission_ns_total: u64 = 0;
+/// Holds per-frame control flags.
+/// Only the main thread reads or writes them; the blit worker never touches them.
+pub const Flags = struct {
+    /// Requests skipping the next video frame.
+    skip_frame: bool = false,
+    /// Suppresses presentation during fast-forward.
+    ff_suppress_present: bool = false,
+};
+
+/// Process singleton because libretro callbacks and frame pacing reach it without a context.
+pub var flags: Flags = .{};
+
+/// Holds frame-timing counters for the performance log.
+/// Only the main thread touches them; the blit worker counts separately.
+pub const Perf = struct {
+    /// Accumulates blit time in nanoseconds.
+    blit_ns_total: u64 = 0,
+    /// Counts frames included in blit timing.
+    blit_frames: u32 = 0,
+    /// Accumulates page-pan time in nanoseconds.
+    pan_ns_total: u64 = 0,
+    /// Counts pages included in pan timing.
+    pan_frames: u32 = 0,
+    /// Accumulates scaled output production time in nanoseconds.
+    scale_ns_total: u64 = 0,
+    /// Counts frames included in scaled output timing.
+    scale_frames: u32 = 0,
+    /// Enables opt-in callback stage timing.
+    blit_stage_timing_enabled: bool = false,
+    /// Accumulates raw core frame capture time in nanoseconds.
+    raw_capture_ns_total: u64 = 0,
+    /// Counts successful raw snapshots in the current performance-log window.
+    raw_capture_count: u64 = 0,
+    /// Accumulates framebuffer submission time in nanoseconds.
+    submission_ns_total: u64 = 0,
+};
+
+/// Process singleton read by the frame performance log.
+pub var perf: Perf = .{};
 
 const NUM_PAGES: u32 = 3;
 
@@ -103,27 +170,23 @@ pub const RawCaptureStats = struct {
     }
 };
 
-var raw_capture_lifetime: RawCaptureStats = .{ .count = 0, .total_ns = 0 };
 
-var benchmark_hash_request: ?u2 = null;
-var benchmark_frame_hashes: [3]?u64 = .{ null, null, null };
-var benchmark_hash_cost_ns: u64 = 0;
 
 fn recordRawCapture(total_ns: u64) void {
-    raw_capture_count += 1;
-    raw_capture_ns_total += total_ns;
-    raw_capture_lifetime.count += 1;
-    raw_capture_lifetime.total_ns += total_ns;
+    perf.raw_capture_count += 1;
+    perf.raw_capture_ns_total += total_ns;
+    session.raw_capture_lifetime.count += 1;
+    session.raw_capture_lifetime.total_ns += total_ns;
 }
 
 /// Clears the current performance-log window without changing lifetime totals.
 pub fn resetRawCaptureWindow() void {
-    raw_capture_count = 0;
-    raw_capture_ns_total = 0;
+    perf.raw_capture_count = 0;
+    perf.raw_capture_ns_total = 0;
 }
 
 fn releaseOverlay(allocator: std.mem.Allocator) void {
-    overlay_layer_ready = false;
+    session.overlay_layer_ready = false;
     if (framebuffer.overlay_spans) |spans| {
         allocator.free(spans);
         framebuffer.overlay_spans = null;
@@ -153,28 +216,28 @@ inline fn selectHardwareOrSoftwareFrame(
 
 /// Requests a one-shot hash of the next valid software frame for a checkpoint.
 pub fn requestBenchmarkFrameHash(slot: u2) void {
-    if (slot >= benchmark_frame_hashes.len) return;
-    benchmark_hash_request = slot;
-    benchmark_hash_cost_ns = 0;
+    if (slot >= bench.frame_hashes.len) return;
+    bench.hash_request = slot;
+    bench.hash_cost_ns = 0;
 }
 
 /// Returns the three checkpoint hashes captured during this video session.
 pub fn benchmarkFrameHashes() [3]?u64 {
-    return benchmark_frame_hashes;
+    return bench.frame_hashes;
 }
 
 /// Takes and clears the most recent checkpoint hash cost.
 pub fn takeBenchmarkHashCostNs() u64 {
-    const cost = benchmark_hash_cost_ns;
-    benchmark_hash_cost_ns = 0;
+    const cost = bench.hash_cost_ns;
+    bench.hash_cost_ns = 0;
     return cost;
 }
 
 /// Clears checkpoint hashes, pending requests, and one-shot timing state.
 pub fn resetBenchmarkFrameHashes() void {
-    benchmark_hash_request = null;
-    benchmark_frame_hashes = .{ null, null, null };
-    benchmark_hash_cost_ns = 0;
+    bench.hash_request = null;
+    bench.frame_hashes = .{ null, null, null };
+    bench.hash_cost_ns = 0;
 }
 
 fn captureRawCoreFrame(frame: SoftwareFrame) bool {
@@ -250,7 +313,7 @@ fn captureSaveStateFrame(frame: SoftwareFrame) bool {
                 const destination_offset = std.math.mul(usize, @as(usize, row), row_bytes) catch return false;
                 @memcpy(retained.pixels[destination_offset..][0..row_bytes], frame.bytes[source_offset..][0..row_bytes]);
             }
-            ds_staged_preview.clear();
+            ds.staged_preview.clear();
             return true;
         }
     }
@@ -278,7 +341,7 @@ fn captureSaveStateFrame(frame: SoftwareFrame) bool {
         .format = native_format,
         .pixels = pixels,
     });
-    ds_staged_preview.clear();
+    ds.staged_preview.clear();
     return true;
 }
 
@@ -296,10 +359,10 @@ pub fn requestSaveStateFrame(allocator: std.mem.Allocator) void {
 
 /// Materializes a native DS preview on demand, or returns the retained generic frame.
 pub fn saveStateFrameView() ?core_frame.FrameView {
-    if (ds_staged_preview.pixels != null) {
+    if (ds.staged_preview.pixels != null) {
         presenter.acquireStaging();
         defer presenter.releaseStaging();
-        if (ds_staged_preview.composeInto(&ds_capture_layout)) {
+        if (ds.staged_preview.composeInto(&ds_capture_layout)) {
             return .{ .width = 512, .height = 384, .format = .xrgb8888, .pixels = std.mem.sliceAsBytes(&ds_capture_layout) };
         }
     }
@@ -308,7 +371,7 @@ pub fn saveStateFrameView() ?core_frame.FrameView {
 
 /// Releases a pending capture or retained Save States frame.
 pub fn clearSaveStateFrame() void {
-    ds_staged_preview.clear();
+    ds.staged_preview.clear();
     video_state.save_state_frame.clear();
 }
 
@@ -379,8 +442,8 @@ pub fn cancelRawSnapshot() void {
 
 /// Discards a retained settings preview frame.
 pub fn clearRawSnapshot() void {
-    settings_background_ready = false;
-    ds_settings_packed_ready = false;
+    session.settings_background_ready = false;
+    ds.settings_packed_ready = false;
     osd_state.raw_snapshot_state = .empty;
     osd_state.raw_core_w = 0;
     osd_state.raw_core_h = 0;
@@ -390,7 +453,7 @@ pub fn clearRawSnapshot() void {
 
 /// Returns raw snapshot counters since the video session reset.
 pub fn rawCaptureStats() RawCaptureStats {
-    return raw_capture_lifetime;
+    return session.raw_capture_lifetime;
 }
 
 fn fillScanlineRows(
@@ -546,7 +609,7 @@ fn prepareOverlayLayer() bool {
         return true;
     }
     const pixels = framebuffer.overlay_pixels orelse return false;
-    return prepareCachedOverlayLayer(destination, spans.?, pixels, &overlay_layer_ready);
+    return prepareCachedOverlayLayer(destination, spans.?, pixels, &session.overlay_layer_ready);
 }
 
 fn prepareTileLayer(tile: []const z2d.pixel.ARGB, width: u32, height: u32) bool {
@@ -571,7 +634,7 @@ fn osdStateForTile(tile: OsdTile) OsdState {
 
 fn activeOsdState() OsdState {
     if (!osd.osdShouldRender()) return .inactive;
-    const ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, requested_ui_scale, device.config.default_ui_scale);
+    const ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, session.requested_ui_scale, device.config.default_ui_scale);
     osd.ensureLayout(ui_layout);
     if (!osd.usesLegacyFlipTiles(ui_layout)) {
         if (osd.get().active_osd == .none) return .inactive;
@@ -720,7 +783,7 @@ fn sourceFormat(frame: SoftwareFrame) request_types.PixelFormat {
 fn effectRequest(active: display_effect.DisplayEffect, input: FrameInput) ?request_types.Effect {
     return switch (active) {
         .off => .none,
-        .crt => .{ .crt = .{ .beam_coverage = crt_beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return null } },
+        .crt => .{ .crt = .{ .beam_coverage = session.crt_beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return null } },
         .lcd => .{ .lcd = .{
             .source_columns = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..],
             .source_rows = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..],
@@ -748,7 +811,7 @@ fn capturePendingSoftwareFrame(back: u32) void {
 }
 
 fn disablePresenter() callconv(.c) void {
-    presenter_active.store(false, .release);
+    shared.presenter_active.store(false, .release);
     argonrun_log.warn("video: hardware present failed; using software fallback");
 }
 
@@ -823,7 +886,7 @@ fn copyDisplayedMappedPageToAnimSource() bool {
 }
 
 fn presenterStillActive() bool {
-    return presenter_active.load(.acquire);
+    return shared.presenter_active.load(.acquire);
 }
 
 fn claimScreenshotAtFrameBoundary() bool {
@@ -844,7 +907,6 @@ const DeferredFailure = packed struct(u32) {
     _padding: u22 = 0,
 };
 
-var deferred_failure = std.atomic.Value(u32).init(0);
 
 /// Records a recovered failed frame from the blit worker without touching display state.
 fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
@@ -858,7 +920,7 @@ fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
     }
     // The main thread takes over any screenshot claim with the recorded frame.
     job.hw_callback_capture_screenshot = false;
-    var current = deferred_failure.load(.acquire);
+    var current = shared.deferred_failure.load(.acquire);
     while (true) {
         const previous: DeferredFailure = @bitCast(current);
         const next = DeferredFailure{
@@ -866,15 +928,15 @@ fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
             .capture_screenshot = capture_screenshot or (previous.valid and previous.capture_screenshot),
             .valid = true,
         };
-        current = deferred_failure.cmpxchgWeak(current, @bitCast(next), .acq_rel, .acquire) orelse return true;
+        current = shared.deferred_failure.cmpxchgWeak(current, @bitCast(next), .acq_rel, .acquire) orelse return true;
     }
 }
 
 /// Presents a recorded failed frame in software; call only from the main thread.
 fn settleDeferredPresentFailure() void {
-    if (deferred_failure.load(.acquire) == 0) return;
+    if (shared.deferred_failure.load(.acquire) == 0) return;
     framebuffer.blit_thread.waitUntilIdle();
-    const recorded: DeferredFailure = @bitCast(deferred_failure.swap(0, .acq_rel));
+    const recorded: DeferredFailure = @bitCast(shared.deferred_failure.swap(0, .acq_rel));
     if (!recorded.valid) return;
     const page: u32 = recorded.page;
     presentSoftwareBuffer(page);
@@ -968,7 +1030,7 @@ fn tryBeginHardwareFrame(input: FrameInput) ?*presenter.Frame {
     if (osd_plan_state == .unavailable) return null;
 
     if (!frameGateOpen(.{
-        .active = presenter_active.load(.acquire),
+        .active = shared.presenter_active.load(.acquire),
         .present_ready = presentReady(),
         .scale_ready = scale_state.scale_ready,
         .draw_w = input.draw_w,
@@ -988,7 +1050,7 @@ fn tryBeginHardwareFrame(input: FrameInput) ?*presenter.Frame {
     defer if (!keep_frame) presenter.cancelFrame(frame);
     if (!presenterStillActive()) return null;
 
-    ds_staged_preview.clear();
+    ds.staged_preview.clear();
     if (overlay_active and !prepareOverlayLayer()) return null;
     if (osd_tile) |tile| if (!prepareTileLayer(tile.pixels, tile.width, tile.height)) return null;
     if (badge_active) {
@@ -1005,7 +1067,7 @@ fn tryBeginHardwareFrame(input: FrameInput) ?*presenter.Frame {
 }
 
 fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
-    if (!presenter_active.load(.acquire) or !presentReady()) return null;
+    if (!shared.presenter_active.load(.acquire) or !presentReady()) return null;
     const osd_plan_state = activeOsdState();
     if (osd_plan_state == .unavailable) return null;
     const tile = visibleOsdTile(osd_plan_state);
@@ -1014,7 +1076,7 @@ fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
     var keep_frame = false;
     defer if (!keep_frame) presenter.cancelFrame(frame);
     if (!presenterStillActive()) return null;
-    ds_staged_preview.clear();
+    ds.staged_preview.clear();
     if (!presenter.stageFullFrame(frame, std.mem.sliceAsBytes(&settings_background))) return null;
     if (tile) |visible| {
         if (!prepareTileLayer(visible.pixels, visible.width, visible.height)) return null;
@@ -1045,11 +1107,6 @@ fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bo
     framebuffer.blit_thread.submit(back, job);
 }
 
-var idle_warning_active: bool = false;
-var test_now_ns: ?u64 = null;
-var test_now_ns_calls: u32 = 0;
-var test_now_ns_sequence: ?[]const u64 = null;
-var test_now_ns_sequence_index: usize = 0;
 
 const HINTS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.HINTS_CARD_TILE_W) / 2;
 const SETTINGS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.SETTINGS_CARD_W) / 2;
@@ -1059,15 +1116,15 @@ const FF_BADGE_X: u32 = 664;
 const FF_BADGE_Y: u32 = 8;
 
 fn nowNs() u64 {
-    if (test_now_ns_sequence) |sequence| {
-        std.debug.assert(test_now_ns_sequence_index < sequence.len);
-        const value = sequence[test_now_ns_sequence_index];
-        test_now_ns_sequence_index += 1;
-        test_now_ns_calls += 1;
+    if (test_clock.sequence) |sequence| {
+        std.debug.assert(test_clock.sequence_index < sequence.len);
+        const value = sequence[test_clock.sequence_index];
+        test_clock.sequence_index += 1;
+        test_clock.calls += 1;
         return value;
     }
-    if (test_now_ns) |value| {
-        test_now_ns_calls += 1;
+    if (test_clock.now_ns) |value| {
+        test_clock.calls += 1;
         return value;
     }
     var ts: linux.timespec = undefined;
@@ -1111,7 +1168,7 @@ inline fn easeInCubic(t: f32) f32 {
 }
 
 fn tryPresentTransitionFrame() bool {
-    if (!presenter_active.load(.acquire)) return false;
+    if (!shared.presenter_active.load(.acquire)) return false;
     if (!presenter.isInitialized()) {
         disablePresenter();
         return false;
@@ -1127,7 +1184,7 @@ fn tryPresentTransitionFrame() bool {
         return false;
     };
 
-    ds_staged_preview.clear();
+    ds.staged_preview.clear();
     if (!presenter.stageFullFrame(frame, framebuffer.pixel_bufs[0][0..])) {
         presenter.cancelFrame(frame);
         disablePresenter();
@@ -1223,7 +1280,7 @@ fn refreshFbLineLength() void {
 }
 
 fn initPresenter() void {
-    overlay_layer_ready = false;
+    session.overlay_layer_ready = false;
     presenter.setLogger(argonrun_log.info);
     if (presenter.init(.{
         .fd = framebuffer.fb_fd,
@@ -1233,7 +1290,7 @@ fn initPresenter() void {
         .virtual_rows = framebuffer.db_var_info.yres_virtual,
         .mapped = framebuffer.mmap_ptr != null,
         .buffered = framebuffer.db_enabled,
-    })) presenter_active.store(true, .release);
+    })) shared.presenter_active.store(true, .release);
 }
 
 /// Opens framebuffer resources and loads overlays.
@@ -1241,9 +1298,9 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
     framebuffer.g_io = io;
     presenter.setIo(io);
     framebuffer.g_allocator = allocator;
-    presenter_active.store(false, .release);
-    deferred_failure.store(0, .release);
-    blit_stage_timing_enabled = if (std.c.getenv("ARGON_BLIT_PROFILE")) |value| std.mem.len(value) > 0 else false;
+    shared.presenter_active.store(false, .release);
+    shared.deferred_failure.store(0, .release);
+    perf.blit_stage_timing_enabled = if (std.c.getenv("ARGON_BLIT_PROFILE")) |value| std.mem.len(value) > 0 else false;
 
     framebuffer.active_pages = video_state.DEFAULT_PAGES;
     if (std.c.getenv("ARGON_PAGES")) |pages_env_z| {
@@ -1342,7 +1399,7 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
 
 /// Replaces decoded overlay pixels from path.
 pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
-    settings_background_ready = false;
+    session.settings_background_ready = false;
     releaseOverlay(allocator);
 
     if (path.len == 0) return;
@@ -1382,10 +1439,10 @@ pub fn stopMmaWorker() void {
 
 /// Stops blitting and releases mapped pages.
 pub fn releaseMmaBuffers() void {
-    overlay_layer_ready = false;
+    session.overlay_layer_ready = false;
     stopMmaWorker();
-    presenter_active.store(false, .release);
-    ds_staged_preview.clear();
+    shared.presenter_active.store(false, .release);
+    ds.staged_preview.clear();
     presenter.deinit();
     if (framebuffer.mmap_ptr) |p| {
         _ = linux.munmap(p, framebuffer.mmap_size);
@@ -1409,12 +1466,12 @@ pub fn deinit() void {
 
 /// Resets scale, OSD, and frame state.
 pub fn resetState() void {
-    settings_background_ready = false;
-    requested_ui_scale = null;
-    ds_screens_swapped = false;
-    ds_layout = .pip;
-    ds_settings_packed_ready = false;
-    ds_composing_software = false;
+    session.settings_background_ready = false;
+    session.requested_ui_scale = null;
+    ds.screens_swapped = false;
+    ds.layout = .pip;
+    ds.settings_packed_ready = false;
+    ds.composing_software = false;
     video_state.resetState();
     scale_state.scale_ready = false;
     scale_state.last_src_w = 0;
@@ -1425,17 +1482,17 @@ pub fn resetState() void {
     osd_state.brt_osd_level = 0;
     osd_state.disc_osd_disc_num = 0;
     framebuffer.db_page = 0;
-    idle_warning_active = false;
-    skip_frame = false;
-    ff_suppress_present = false;
-    blit_ns_total = 0;
-    blit_frames = 0;
-    scale_ns_total = 0;
-    scale_frames = 0;
+    session.idle_warning_active = false;
+    flags.skip_frame = false;
+    flags.ff_suppress_present = false;
+    perf.blit_ns_total = 0;
+    perf.blit_frames = 0;
+    perf.scale_ns_total = 0;
+    perf.scale_frames = 0;
     resetRawCaptureWindow();
-    raw_capture_lifetime = .{ .count = 0, .total_ns = 0 };
+    session.raw_capture_lifetime = .{ .count = 0, .total_ns = 0 };
     resetBenchmarkFrameHashes();
-    submission_ns_total = 0;
+    perf.submission_ns_total = 0;
     scale_state.base_w = 0;
     scale_state.base_h = 0;
 
@@ -1446,12 +1503,12 @@ pub fn resetState() void {
 /// Samples and resets page-pan timing counters.
 pub fn samplePanStats() void {
     if (!framebuffer.db_enabled) {
-        pan_ns_total = 0;
-        pan_frames = 0;
+        perf.pan_ns_total = 0;
+        perf.pan_frames = 0;
         return;
     }
-    pan_ns_total = framebuffer.blit_thread.pan_ns_total;
-    pan_frames = framebuffer.blit_thread.pan_count;
+    perf.pan_ns_total = framebuffer.blit_thread.pan_ns_total;
+    perf.pan_frames = framebuffer.blit_thread.pan_count;
     framebuffer.blit_thread.resetStats();
 }
 
@@ -1467,53 +1524,52 @@ pub fn computeIntegerRect(src_w: u32, src_h: u32) struct { draw_w: u32, draw_h: 
 
 /// Selects interpolation for Fit and Stretch; Integer retains exact pixel replication.
 pub fn setScalingFilter(filter: osd.ScalingFilter) void {
-    if (scale_state.filter != filter) settings_background_ready = false;
+    if (scale_state.filter != filter) session.settings_background_ready = false;
     scale_state.filter = filter;
 }
 
 /// Updates scaling geometry and lookup tables.
 pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, geo: libretro.c.retro_game_geometry) void {
-    settings_background_ready = false;
+    session.settings_background_ready = false;
     scale_mod.setScaleParams(scale_mode, aspect_override, geo);
 }
 
 /// Selects the display effect used by subsequent video frames.
 pub fn setDisplayEffect(effect: display_effect.DisplayEffect) void {
     if (video_state.effect.active == effect) return;
-    settings_background_ready = false;
+    session.settings_background_ready = false;
     video_state.effect.active = effect;
 }
 
 /// Native DS capture reads runner-owned staging only while holding its source lease.
 const ds_native = @import("ds_native_video.zig");
-var ds_staged_preview: ds_native.StagedPreview = .{};
-var ds_native_announced = false;
-var ds_screens_swapped = false;
-var ds_layout: osd.DsLayout = .pip;
-var ds_composing_software = false;
+/// Main-thread scratch holding the swapped DS layout.
 var ds_swapped_layout: [512 * 384]u32 = undefined;
+/// Main-thread scratch holding packed DS screens for software composition.
 var ds_software_packed: [ds_native.screen_pixels * 2]u32 = undefined;
+/// Main-thread scratch holding the packed DS settings preview.
 var ds_settings_packed: [ds_native.screen_pixels * 2]u32 = undefined;
-var ds_settings_packed_ready = false;
 
 /// Toggles DS screens and refreshes any retained settings preview.
 pub fn toggleDsScreens() void {
-    ds_screens_swapped = !ds_screens_swapped;
-    setDsLayout(ds_layout);
+    ds.screens_swapped = !ds.screens_swapped;
+    setDsLayout(ds.layout);
 }
 
 /// Selects the DS composition for subsequent frames and recomposes the retained settings preview.
 pub fn setDsLayout(layout: osd.DsLayout) void {
-    settings_background_ready = false;
-    ds_layout = layout;
-    ds_staged_preview.clear();
-    if (ds_settings_packed_ready and osd_state.raw_snapshot_state == .ready) {
-        ds_native.composeSelectedLayout(&ds_swapped_layout, &ds_settings_packed, ds_screens_swapped, layout == .single_screen);
+    session.settings_background_ready = false;
+    ds.layout = layout;
+    ds.staged_preview.clear();
+    if (ds.settings_packed_ready and osd_state.raw_snapshot_state == .ready) {
+        ds_native.composeSelectedLayout(&ds_swapped_layout, &ds_settings_packed, ds.screens_swapped, layout == .single_screen);
         @memcpy(osd_state.raw_core_buf[0..@sizeOf(@TypeOf(ds_swapped_layout))], std.mem.asBytes(&ds_swapped_layout));
     }
 }
 
+/// Main-thread scratch for the DS pointer overlay layout.
 var ds_pointer_layout: [512 * 384]u32 = undefined;
+/// Main-thread scratch for DS screenshot capture layout.
 var ds_capture_layout: [512 * 384]u32 = undefined;
 
 fn handleNativeDsPresentFailure(_: *anyopaque) callconv(.c) void {
@@ -1535,11 +1591,11 @@ pub fn presentNativeDs(native: *const libretro.DsNativeFrame) bool {
     }
     if (osd_state.raw_snapshot_state == .requested) {
         @memcpy(&ds_settings_packed, &ds_software_packed);
-        ds_settings_packed_ready = true;
+        ds.settings_packed_ready = true;
     }
-    ds_native.composeSelectedLayout(&ds_swapped_layout, &ds_software_packed, ds_screens_swapped, ds_layout == .single_screen);
-    ds_composing_software = true;
-    defer ds_composing_software = false;
+    ds_native.composeSelectedLayout(&ds_swapped_layout, &ds_software_packed, ds.screens_swapped, ds.layout == .single_screen);
+    ds.composing_software = true;
+    defer ds.composing_software = false;
     videoRefreshCallback(@ptrCast(&ds_swapped_layout), 512, 384, 512 * 4);
     return true;
 }
@@ -1549,9 +1605,9 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     const top = native.top orelse return false;
     const bottom = native.bottom orelse return false;
     if (dev_screenshot.pending() or osd_state.raw_snapshot_state == .requested or
-        benchmark_hash_request != null or video_state.effect.active != .off) return false;
-    if (skip_frame or ff_suppress_present) return true;
-    if (!presenter_active.load(.acquire) or !presentReady() or !scale_state.scale_ready or
+        bench.hash_request != null or video_state.effect.active != .off) return false;
+    if (flags.skip_frame or flags.ff_suppress_present) return true;
+    if (!shared.presenter_active.load(.acquire) or !presentReady() or !scale_state.scale_ready or
         framebuffer.fb_fd < 0 or device.config.screen_width < 256 or device.config.screen_height < 384) return false;
     const draw_w = scale_state.scale_draw_w;
     const draw_h = scale_state.scale_draw_h;
@@ -1568,7 +1624,7 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     const full_page = x == 0 and y == 0 and draw_w == device.config.screen_width and draw_h == device.config.screen_height;
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     framebuffer.blit_thread.waitUntilPageAvailable(back);
-    const request = dualScreenRequest(.{ .x = x, .y = y, .width = draw_w, .height = draw_h }, ds_screens_swapped, ds_layout == .pip, full_page, back, overlay, tile);
+    const request = dualScreenRequest(.{ .x = x, .y = y, .width = draw_w, .height = draw_h }, ds.screens_swapped, ds.layout == .pip, full_page, back, overlay, tile);
     const frame = presenter.beginFrame(&request) orelse return false;
     var held = true;
     defer if (held) presenter.cancelFrame(frame);
@@ -1580,24 +1636,24 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     const pixels = staging[0 .. ds_native.screen_pixels * 2];
     const t0 = nowNs();
     defer {
-        blit_ns_total += nowNs() - t0;
-        blit_frames += 1;
+        perf.blit_ns_total += nowNs() - t0;
+        perf.blit_frames += 1;
     }
-    ds_staged_preview.clear();
+    ds.staged_preview.clear();
     ds_native.pack(pixels, top, bottom);
     if (runner_input.pointerPosition()) |pointer| {
         ds_native.drawPointer(pixels[ds_native.screen_pixels..], 256, pointer.x, pointer.y, framebuffer.g_osd_bg, framebuffer.g_osd_accent);
     }
-    const main_offset: usize = if (ds_screens_swapped) ds_native.screen_pixels else 0;
-    const inset_offset: usize = if (ds_screens_swapped) 0 else ds_native.screen_pixels;
+    const main_offset: usize = if (ds.screens_swapped) ds_native.screen_pixels else 0;
+    const inset_offset: usize = if (ds.screens_swapped) 0 else ds_native.screen_pixels;
     for (pixels[main_offset..][0..ds_native.screen_pixels]) |*pixel| pixel.* |= 0xff000000;
-    if (ds_layout == .pip) {
+    if (ds.layout == .pip) {
         for (pixels[inset_offset..][0..ds_native.screen_pixels]) |*pixel| pixel.* = (pixel.* & 0x00ffffff) | 0x80000000;
     }
     if (video_state.save_state_frame.tracking) {
-        ds_staged_preview.publish(pixels);
-        ds_staged_preview.swapped = ds_screens_swapped;
-        ds_staged_preview.single_screen = ds_layout == .single_screen;
+        ds.staged_preview.publish(pixels);
+        ds.staged_preview.swapped = ds.screens_swapped;
+        ds.staged_preview.single_screen = ds.layout == .single_screen;
     }
     if (!presenterStillActive()) return false;
     var job = fb_mod.BlitJob{
@@ -1610,9 +1666,9 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     framebuffer.blit_thread.submit(back, job);
     held = false;
     framebuffer.db_page = back;
-    if (!ds_native_announced) {
+    if (!ds.native_announced) {
         argonrun_log.info("video: DS native presentation active (two 256x192 screens, hardware scaling)");
-        ds_native_announced = true;
+        ds.native_announced = true;
     }
     return true;
 }
@@ -1628,7 +1684,7 @@ pub fn videoRefreshCallback(
     const screenshot_requested = dev_screenshot.pending();
     const raw_snapshot_pending = osd_state.raw_snapshot_state == .requested;
     const save_state_capture_pending = video_state.save_state_frame.tracking;
-    const benchmark_hash_slot = benchmark_hash_request;
+    const benchmark_hash_slot = bench.hash_request;
     const preflight_pending = screenshot_requested or raw_snapshot_pending or save_state_capture_pending or benchmark_hash_slot != null;
     const preflight_frame = if (preflight_pending)
         validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format)
@@ -1650,25 +1706,25 @@ pub fn videoRefreshCallback(
     }
 
     if (benchmark_hash_slot) |slot| {
-        benchmark_hash_request = null;
-        benchmark_hash_cost_ns = 0;
+        bench.hash_request = null;
+        bench.hash_cost_ns = 0;
         if (preflight_frame) |software_frame| {
             const hash_start_ns = nowNs();
-            benchmark_frame_hashes[slot] = benchmarkFrameHash(software_frame);
-            benchmark_hash_cost_ns = nowNs() -| hash_start_ns;
+            bench.frame_hashes[slot] = benchmarkFrameHash(software_frame);
+            bench.hash_cost_ns = nowNs() -| hash_start_ns;
         }
     }
 
     if (framebuffer.fb_fd < 0 and !screenshot_requested) return;
 
-    if (skip_frame and !screenshot_requested) return;
+    if (flags.skip_frame and !screenshot_requested) return;
 
-    if (ff_suppress_present and !screenshot_requested) return;
+    if (flags.ff_suppress_present and !screenshot_requested) return;
 
     const t0 = nowNs();
     defer {
-        blit_ns_total += nowNs() - t0;
-        blit_frames += 1;
+        perf.blit_ns_total += nowNs() - t0;
+        perf.blit_frames += 1;
     }
 
     var frame = if (preflight_pending)
@@ -1676,7 +1732,7 @@ pub fn videoRefreshCallback(
     else
         (validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format) orelse return);
 
-    if (!ds_composing_software and !ds_screens_swapped and frame.width == 512 and frame.height == 384 and frame.format == .xrgb8888) {
+    if (!ds.composing_software and !ds.screens_swapped and frame.width == 512 and frame.height == 384 and frame.format == .xrgb8888) {
         if (runner_input.pointerPosition()) |pointer| {
             copyRawCoreFrame(std.mem.sliceAsBytes(&ds_pointer_layout), frame.bytes[0 .. frame.pitch * frame.height], frame.pitch, 512, 384, 4);
             ds_native.drawPointer(ds_pointer_layout[192 * 512 + 256 ..], 512, pointer.x, pointer.y, framebuffer.g_osd_bg, framebuffer.g_osd_accent);
@@ -1825,8 +1881,8 @@ pub fn renderDiscOsdIfActive() void {
     renderOsdAnimState();
 }
 
+/// Main-thread settings backdrop pixels; valid while `session.settings_background_ready`.
 var settings_background: [device.config.screen_width * device.config.screen_height]u32 align(64) = undefined;
-var settings_background_ready = false;
 
 fn toPanelOrder(comptime orientation: device.PanelOrientation, pixels: []u32, width: usize) void {
     std.debug.assert(width != 0 and pixels.len % width == 0);
@@ -1862,7 +1918,7 @@ fn prepareSettingsBackground() bool {
     const size = std.math.mul(usize, count, format.bytesPerPixel()) catch return false;
     if (width == 0 or height == 0 or size > osd_state.raw_core_buf.len or
         osd_state.raw_core_pitch != @as(usize, width) * format.bytesPerPixel()) return false;
-    if (settings_background_ready) return true;
+    if (session.settings_background_ready) return true;
     _ = scale_mod.refreshLutsForSourceDimensions(width, height);
     if (!preview_ops.renderCorePreview(&settings_background, .{
         .x = 0,
@@ -1871,7 +1927,7 @@ fn prepareSettingsBackground() bool {
         .height = device.config.screen_height,
     }, .{ .width = width, .height = height, .format = format, .pixels = osd_state.raw_core_buf[0..size] })) return false;
     toPanelOrder(device.config.panel_orientation, &settings_background, device.config.screen_width);
-    settings_background_ready = true;
+    session.settings_background_ready = true;
     return true;
 }
 
@@ -2180,7 +2236,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const presenterStillActive = ModuleTestOwner.presenterStillActive;
     /// Borrows original mutable storage for regression tests.
-    pub const presenter_active = &ModuleTestOwner.presenter_active;
+    pub const presenter_active = &ModuleTestOwner.shared.presenter_active;
     /// Provides the original declaration for regression tests.
     pub const osd = ModuleTestOwner.osd;
     /// Provides the original declaration for regression tests.
@@ -2190,7 +2246,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const presentSoftwareBuffer = ModuleTestOwner.presentSoftwareBuffer;
     /// Borrows original mutable storage for regression tests.
-    pub const raw_capture_lifetime = &ModuleTestOwner.raw_capture_lifetime;
+    pub const raw_capture_lifetime = &ModuleTestOwner.session.raw_capture_lifetime;
     /// Provides the original declaration for regression tests.
     pub const renderNeonBaseFrame = ModuleTestOwner.renderNeonBaseFrame;
     /// Provides the original declaration for regression tests.
@@ -2202,13 +2258,13 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const stageNeonCoreFrame = ModuleTestOwner.stageNeonCoreFrame;
     /// Borrows original mutable storage for regression tests.
-    pub const test_now_ns = &ModuleTestOwner.test_now_ns;
+    pub const test_now_ns = &ModuleTestOwner.test_clock.now_ns;
     /// Borrows original mutable storage for regression tests.
-    pub const test_now_ns_calls = &ModuleTestOwner.test_now_ns_calls;
+    pub const test_now_ns_calls = &ModuleTestOwner.test_clock.calls;
     /// Borrows original mutable storage for regression tests.
-    pub const test_now_ns_sequence = &ModuleTestOwner.test_now_ns_sequence;
+    pub const test_now_ns_sequence = &ModuleTestOwner.test_clock.sequence;
     /// Borrows original mutable storage for regression tests.
-    pub const test_now_ns_sequence_index = &ModuleTestOwner.test_now_ns_sequence_index;
+    pub const test_now_ns_sequence_index = &ModuleTestOwner.test_clock.sequence_index;
     /// Provides the original declaration for regression tests.
     pub const tryBeginHardwareFrame = ModuleTestOwner.tryBeginHardwareFrame;
     /// Provides the original declaration for regression tests.

@@ -367,7 +367,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     };
     var capture_ops = CaptureOps{ .fns = &fns, .control_ops = control_ops };
 
-    var frame_perf = frame_perf_mod.FramePerf{ .log_enabled = perf_log_startup or video.blit_stage_timing_enabled };
+    var frame_perf = frame_perf_mod.FramePerf{ .log_enabled = perf_log_startup or video.perf.blit_stage_timing_enabled };
 
     var deadline_ns: u64 = monotonicNs() + frame_target_ns;
 
@@ -436,7 +436,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                     benchmark_elapsed_ns = bench.runFrame(fns.retro_run, control_ops);
                 } else {
                     invokeCore(fns.retro_run, if (std.mem.eql(u8, params.core_name, "dsperate") and
-                        (video.skip_frame or video.ff_suppress_present)) .suppress_video else .normal);
+                        (video.flags.skip_frame or video.flags.ff_suppress_present)) .suppress_video else .normal);
                     control_iteration.runSteadyStateControls(control_ops, false);
                 }
             }

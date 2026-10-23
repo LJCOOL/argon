@@ -42,9 +42,9 @@ pub const FfPacing = struct {
         }
 
         if (ff_pace_active and self.last_present_ns != 0 and monotonicNs() - self.last_present_ns < 16_666_666) {
-            video.ff_suppress_present = true;
+            video.flags.ff_suppress_present = true;
         } else {
-            video.ff_suppress_present = false;
+            video.flags.ff_suppress_present = false;
             if (ff_pace_active) self.last_present_ns = monotonicNs();
         }
         if (!ff_pace_active) self.last_present_ns = 0;
