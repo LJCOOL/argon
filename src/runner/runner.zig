@@ -29,6 +29,8 @@ const headphone_sync = @import("headphone_sync.zig");
 const monotonicNs = @import("clock.zig").monotonicNs;
 const control_iteration = @import("control_iteration.zig");
 const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
+const shutdown_session = @import("shutdown_session.zig");
+const ControlIteration = @import("control_ops.zig").ControlIteration;
 const save_state_menu = @import("save_state_menu.zig");
 const UiLayout = @import("ui_layout");
 
@@ -170,105 +172,6 @@ fn invokeCore(retro_run: *const fn () callconv(.c) void, intent: libretro.AvInte
     libretro.setAvIntent(intent);
     retro_run();
 }
-
-/// Publishes the latest control changes after a core call.
-const ControlIteration = struct {
-    /// Borrows the input state owned by the running game.
-    input_state: *input.State,
-
-    /// Applies one pending volume change from the input runtime.
-    pub fn consumePendingVolume(self: ControlIteration) void {
-        if (input.consumePendingVolume(self.input_state)) |level| {
-            audio.setVolumeLevel(level);
-            video.notifyVolumeChange(level);
-        }
-    }
-
-    /// Applies one pending brightness change from the input runtime.
-    pub fn consumePendingBrightness(self: ControlIteration) void {
-        if (input.consumePendingBrightness(self.input_state)) |level| {
-            video.notifyBrightnessChange(level);
-        }
-    }
-
-    /// Checks debounced volume persistence after control updates.
-    pub fn checkVolumePersist(_: ControlIteration) void {
-        vol_brt.checkVolumePersist();
-    }
-
-    /// Checks debounced brightness persistence after control updates.
-    pub fn checkBrightnessPersist(_: ControlIteration) void {
-        vol_brt.checkBrightnessPersist();
-    }
-};
-
-/// Binds the lifecycle seam to the existing video shutdown operations.
-const ShutdownVideoOps = struct {
-    /// Drains and stops the video worker before shutdown capture.
-    pub fn stopMmaWorker() void {
-        video.stopMmaWorker();
-    }
-
-    /// Writes the retained core frame or removes a stale preview.
-    pub fn saveSaveStateFrame(path: [:0]const u8) void {
-        argonrun_log.info("runner: saving per-game core frame");
-        if (video.writeSaveStateFrame(path)) return;
-        _ = linux.unlinkat(linux.AT.FDCWD, path.ptr, 0);
-        argonrun_log.warn("runner: core frame unavailable; removed stale preview");
-    }
-
-    /// Removes the screenshot at the supplied path.
-    pub fn removeScreenshot(path: [:0]const u8) void {
-        _ = linux.unlinkat(linux.AT.FDCWD, path.ptr, 0);
-    }
-
-    /// Renders the video shutdown animation.
-    pub fn renderCrtShutdown() void {
-        argonrun_log.info("runner: rendering CRT power-off animation");
-        video.renderCrtShutdown();
-    }
-
-    /// Releases hardware video buffers after shutdown presentation.
-    pub fn releaseMmaBuffers() void {
-        video.releaseMmaBuffers();
-    }
-};
-
-/// Performs the non-video core teardown between the final screenshot and CRT animation.
-const ShutdownMiddle = struct {
-    fns: *const libretro.CoreFns,
-    allocator: std.mem.Allocator,
-    savestate_path: [:0]const u8,
-    save_path: [:0]const u8,
-    swap_after_one_frame: *bool,
-    save_ok: *bool,
-
-    /// Stops audio, persists state and SRAM, tears down the core, and synchronizes storage.
-    pub fn run(self: *@This()) void {
-        argonrun_log.info("runner: shutdown: stopping audio");
-        audio.stopGame();
-
-        argonrun_log.info("runner: saving state");
-        argonrun_log.info(self.savestate_path);
-        self.save_ok.* = savestate.saveAndDiscard(self.fns, self.allocator, self.savestate_path);
-        if (!self.save_ok.*) argonrun_log.err("runner: savestate alloc or serialize failed");
-        savestate.writeSram(self.fns, self.save_path);
-
-        self.swap_after_one_frame.* = false;
-        libretro.env_state.disk_control_callback = null;
-
-        self.fns.retro_unload_game();
-        self.fns.retro_deinit();
-
-        argonrun_log.info("runner: sync");
-        _ = linux.syscall0(.sync);
-    }
-
-    /// Reports whether shutdown state persistence succeeded.
-    pub fn stateSaved(self: *const @This()) bool {
-        return self.save_ok.*;
-    }
-};
 
 fn checkBiosDir(bios_dir: [:0]const u8) void {
     const known_bios = [_][]const u8{
@@ -1139,7 +1042,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     }
 
     var save_ok = false;
-    var shutdown_middle = ShutdownMiddle{
+    var shutdown_middle = shutdown_session.ShutdownMiddle{
         .fns = &fns,
         .allocator = allocator,
         .savestate_path = params.savestate_path,
@@ -1148,7 +1051,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         .save_ok = &save_ok,
     };
     shutdown_lifecycle.runShutdownVideoLifecycle(
-        ShutdownVideoOps,
+        shutdown_session.ShutdownVideoOps,
         should_exit,
         signal_mod.isShutdownRequested(),
         params.screenshot_path,
