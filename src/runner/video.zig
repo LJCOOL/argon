@@ -1404,8 +1404,7 @@ pub fn resetState() void {
     scale_state.base_w = 0;
     scale_state.base_h = 0;
 
-    osd.get().ff_badge_tile_ready = false;
-    osd.get().ff_badge_last_glyph = "";
+    osd.resetFfBadge();
     osd.resetAnimState();
 }
 

@@ -15,7 +15,7 @@ pub fn handle(ctx: *ctx_mod.Ctx, payload: *@FieldType(screen.Screen, "animations
             const selected: usize = if (buttons.fromKeycode(event.code) == .up) 0 else 1;
             if (selected == payload.selected) return null;
             payload.selected = selected;
-            osd.get().animations_enabled = payload.selected == 0;
+            osd.setAnimationsEnabled(payload.selected == 0);
             ctx.snapTo(payload.selected);
             ctx.noteMarquee();
         },
@@ -24,7 +24,7 @@ pub fn handle(ctx: *ctx_mod.Ctx, payload: *@FieldType(screen.Screen, "animations
             return .{ .pop = {} };
         },
         .b => {
-            osd.get().animations_enabled = ctx.saved_animations_enabled;
+            osd.setAnimationsEnabled(ctx.saved_animations_enabled);
             return .{ .pop = {} };
         },
         else => {},

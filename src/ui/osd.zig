@@ -344,6 +344,57 @@ pub fn invalidateThemeTiles() void {
     osd_state.strip_tile_ready = false;
 }
 
+/// Marks the settings card tile stale so the next render redraws it.
+pub fn invalidateSettingsCard() void {
+    osd_state.settings_card_tile_ready = false;
+}
+
+/// Drops the fast-forward badge tile and its cached glyph.
+pub fn resetFfBadge() void {
+    osd_state.ff_badge_tile_ready = false;
+    osd_state.ff_badge_last_glyph = "";
+}
+
+/// Enables or disables UI motion across the launcher and runner.
+pub fn setAnimationsEnabled(enabled: bool) void {
+    osd_state.animations_enabled = enabled;
+}
+
+/// Records the selected scale mode shown on the settings card.
+pub fn setSettingsScaleMode(mode: ScaleMode) void {
+    osd_state.settings_scale_mode = mode;
+}
+
+/// Records the selected DS layout shown on the settings card.
+pub fn setSettingsDsLayout(layout: DsLayout) void {
+    osd_state.settings_ds_layout = layout;
+}
+
+/// Records the selected scaling filter shown on the settings card.
+pub fn setSettingsScalingFilter(filter: ScalingFilter) void {
+    osd_state.settings_scaling_filter = filter;
+}
+
+/// Records the selected display effect shown on the settings card.
+pub fn setSettingsDisplayEffect(effect: DisplayEffect) void {
+    osd_state.settings_display_effect = effect;
+}
+
+/// Records the system whose display effects the settings card offers.
+pub fn setSettingsSystemTag(tag: []const u8) void {
+    osd_state.settings_system_tag = tag;
+}
+
+/// Hides or shows the settings card; the caller owns the preview-hold decision.
+pub fn setSettingsHidden(hidden: bool) void {
+    osd_state.settings_hidden = hidden;
+}
+
+/// Resets the overlay label to "None".
+pub fn clearSettingsOverlayLabel() void {
+    osd_state.settings_overlay_label = "None";
+}
+
 /// Selects the face-button convention shown by OSD cards.
 pub fn setSettingsButtonLayout(layout: input_map.ButtonLayout) void {
     if (osd_state.settings_button_layout == layout) return;

@@ -393,7 +393,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     const settings_content = settings_mod.readFileAlloc(params.io, allocator, device.data_path ++ "/settings.toml");
     const requested_ui_scale: ?u8 = if (settings_content) |content| blk: {
         defer allocator.free(content);
-        osd.get().animations_enabled = settings_mod.parseAnimations(content);
+        osd.setAnimationsEnabled(settings_mod.parseAnimations(content));
         const atlas = @import("atlas");
         atlas.setFont(atlas.fontFromName(settings_mod.parseFont(content)));
         break :blk settings_mod.parseUiScale(content);
