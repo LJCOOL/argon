@@ -23,9 +23,7 @@ const TRACKED_KEY_COUNT: usize = 512;
 /// Actions produced by the modal Save States menu.
 pub const SaveStateMenuEvent = enum { left, right, save, load, delete, close };
 
-/// Mutable input runtime state owned by the runner and passed by reference.
-///
-/// Every field is touched only on the runner thread, including libretro callbacks.
+/// Runner-owned input state passed by reference; only the runner thread, including libretro callbacks, touches it.
 pub const State = struct {
     /// Open nonblocking Linux input descriptor, or -1 when closed.
     event_fd: i32 = -1,
