@@ -85,7 +85,7 @@ const Internal = struct {
 var osd_state: OsdState = .{};
 var internal: Internal = .{};
 
-/// Returns the single owner of logical OSD state; callers read and write through it.
+/// Returns the single owner of logical OSD state; non-test code reads it and mutates through osd setters; tests may write directly.
 pub fn get() *OsdState {
     return &osd_state;
 }
@@ -380,12 +380,12 @@ pub fn setSettingsDisplayEffect(effect: DisplayEffect) void {
     osd_state.settings_display_effect = effect;
 }
 
-/// Records the system whose display effects the settings card offers.
+/// Records the settings system tag; assume the slice is not copied and outlives the card.
 pub fn setSettingsSystemTag(tag: []const u8) void {
     osd_state.settings_system_tag = tag;
 }
 
-/// Hides or shows the settings card; the caller owns the preview-hold decision.
+/// Sets whether the settings card is hidden for preview.
 pub fn setSettingsHidden(hidden: bool) void {
     osd_state.settings_hidden = hidden;
 }
