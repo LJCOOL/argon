@@ -4,7 +4,8 @@ const linux = std.os.linux;
 const core_frame = @import("core_frame");
 
 const libretro = @import("libretro.zig");
-const rom_zip = @import("rom_zip.zig");
+const rom_loader = @import("rom_loader.zig");
+const bios_check = @import("bios_check.zig");
 const video = @import("video.zig");
 const settings_card = @import("settings_card.zig");
 const settings_snapshot = @import("settings_snapshot.zig");
@@ -173,55 +174,6 @@ fn invokeCore(retro_run: *const fn () callconv(.c) void, intent: libretro.AvInte
     retro_run();
 }
 
-fn checkBiosDir(bios_dir: [:0]const u8) void {
-    const known_bios = [_][]const u8{
-        "scph5500.bin",    "scph5501.bin", "scph5502.bin",
-        "psxonpsp660.bin", "scph101.bin",  "scph7001.bin",
-        "scph1001.bin",
-    };
-    const fd_raw = linux.open(bios_dir.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
-    const fd_i: isize = @bitCast(fd_raw);
-    if (fd_i < 0) {
-        var buf: [256]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "runner: PS1 BIOS directory not found: {s}", .{bios_dir}) catch "runner: PS1 BIOS directory not found";
-        argonrun_log.warn(msg);
-        return;
-    }
-    const fd: i32 = @intCast(fd_i);
-    defer _ = linux.close(fd);
-    var found = false;
-    var dirent_buf: [2048]u8 align(8) = undefined;
-    outer: while (true) {
-        const ret = linux.syscall3(.getdents64, @intCast(fd), @intFromPtr(&dirent_buf), dirent_buf.len);
-        const ret_i: isize = @bitCast(ret);
-        if (ret_i <= 0) break;
-        var offset: usize = 0;
-        const valid_bytes = @as(usize, @intCast(ret_i));
-        while (offset < valid_bytes) {
-            if (offset + 20 > valid_bytes) break;
-            const reclen = std.mem.readInt(u16, dirent_buf[offset + 16 ..][0..2], .little);
-
-            if (reclen < 20 or offset + reclen > valid_bytes) break;
-            const name_start = offset + 19;
-            const name_slice = dirent_buf[name_start .. offset + reclen];
-            const name_end = std.mem.indexOfScalar(u8, name_slice, 0) orelse name_slice.len;
-            const name = name_slice[0..name_end];
-            for (known_bios) |bios| {
-                if (std.ascii.eqlIgnoreCase(name, bios)) {
-                    found = true;
-                    break :outer;
-                }
-            }
-            offset += reclen;
-        }
-    }
-    if (!found) {
-        var buf: [256]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "runner: no PS1 BIOS file found in {s}", .{bios_dir}) catch "runner: no PS1 BIOS file found";
-        argonrun_log.warn(msg);
-    }
-}
-
 /// Runs one core session through shutdown and reports automatic-save success.
 pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     const run_start_ns = monotonicNs();
@@ -231,7 +183,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     settings_card.setTheme(params.theme_background, params.theme_foreground, params.theme_accent);
     osd.setSettingsButtonLayout(params.button_layout);
 
-    if (params.requires_bios) checkBiosDir(params.bios_dir);
+    if (params.requires_bios) bios_check.check(params.bios_dir);
 
     const perf_log_startup: bool = if (std.c.getenv("ARGON_PERF_LOG")) |v| std.mem.len(v) > 0 else false;
 
@@ -370,92 +322,13 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     var sys_info: libretro.c.retro_system_info = undefined;
     fns.retro_get_system_info(&sys_info);
-
-    var rom_data_opt: ?[]u8 = null;
-    defer if (rom_data_opt) |d| allocator.free(d);
-
-    var zip_content: ?rom_zip.Content = null;
-    defer if (zip_content) |*content| content.deinit();
-    const is_zip = std.ascii.eqlIgnoreCase(std.fs.path.extension(params.rom_path), ".zip");
-    const core_extensions = if (sys_info.valid_extensions != null) std.mem.span(sys_info.valid_extensions) else "";
-    if (is_zip and !rom_zip.useNativeZip(params.core_name, core_extensions)) {
-        zip_content = rom_zip.load(allocator, params.io, params.rom_path, params.rom_extensions, sys_info.need_fullpath) catch |err| {
-            var error_buf: [128]u8 = undefined;
-            const message = std.fmt.bufPrint(&error_buf, "runner: ZIP load failed: {s}", .{@errorName(err)}) catch "runner: ZIP load failed";
-            argonrun_log.err(message);
-            fns.retro_deinit();
-            return .{ .launch_error = switch (err) {
-                error.NoMatchingRom => "ZIP contains no ROM for this system",
-                error.MultipleRoms => "ZIP contains multiple matching ROMs",
-                error.InvalidRomSize => "ZIP ROM is empty or exceeds 256 MiB",
-                error.CrcMismatch, error.SizeMismatch => "ZIP ROM is corrupt",
-                error.OutOfMemory => "Not enough memory to load ZIP ROM",
-                else => "Cannot load ZIP: invalid or unsupported archive",
-            } };
-        };
-    }
-
-    const game_info: libretro.c.retro_game_info = blk: {
-        if (zip_content) |content| {
-            break :blk .{
-                .path = content.path.ptr,
-                .data = if (content.data) |data| data.ptr else null,
-                .size = if (content.data) |data| data.len else 0,
-                .meta = null,
-            };
-        }
-        if (sys_info.need_fullpath) {
-            break :blk .{
-                .path = params.rom_path.ptr,
-                .data = null,
-                .size = 0,
-                .meta = null,
-            };
-        } else {
-            const rom_fd_raw: isize = @bitCast(linux.open(params.rom_path.ptr, .{ .ACCMODE = .RDONLY }, 0));
-            if (rom_fd_raw < 0) {
-                argonrun_log.err("runner: RomOpenFailed");
-                fns.retro_deinit();
-                return .{};
-            }
-            const rom_fd: i32 = @intCast(rom_fd_raw);
-            defer _ = linux.close(rom_fd);
-
-            var rom_size_u64: u64 = 0;
-            _ = linux.llseek(rom_fd, 0, &rom_size_u64, 2);
-            var seek_result: u64 = 0;
-            _ = linux.llseek(rom_fd, 0, &seek_result, 0);
-            if (rom_size_u64 == 0 or rom_size_u64 > 0x1000_0000) {
-                argonrun_log.err("runner: RomStatFailed");
-                fns.retro_deinit();
-                return .{};
-            }
-            const rom_size: usize = @intCast(rom_size_u64);
-            const rom_data = allocator.alloc(u8, rom_size) catch {
-                argonrun_log.err("runner: OutOfMemory");
-                fns.retro_deinit();
-                return .{};
-            };
-            var total: usize = 0;
-            while (total < rom_size) {
-                const n: isize = @bitCast(linux.pread(rom_fd, rom_data.ptr + total, rom_size - total, @intCast(total)));
-                if (n <= 0) {
-                    argonrun_log.err("runner: RomReadFailed");
-                    allocator.free(rom_data);
-                    fns.retro_deinit();
-                    return .{};
-                }
-                total += @intCast(n);
-            }
-            rom_data_opt = rom_data;
-            break :blk .{
-                .path = params.rom_path.ptr,
-                .data = rom_data.ptr,
-                .size = rom_data.len,
-                .meta = null,
-            };
-        }
+    var rom = switch (rom_loader.load(allocator, params.io, params.core_name, params.rom_path, params.rom_extensions, &fns, sys_info)) {
+        .loaded => |loaded_rom| loaded_rom,
+        .failed => |launch_error| return .{ .launch_error = launch_error },
     };
+    defer rom.deinit(allocator);
+    const game_info = rom.game_info;
+    const is_zip = rom.is_zip;
 
     const loaded = fns.retro_load_game(&game_info);
     if (!loaded) {
