@@ -3,6 +3,7 @@
 const subject = @import("art_worker.zig");
 const processRequest = subject.TestAccess.processRequest;
 const processArtPhase = subject.TestAccess.processArtPhase;
+const takeRequest = subject.TestAccess.takeRequest;
 const ArtSlotReq = subject.ArtSlotReq;
 const ArtWorker = subject.ArtWorker;
 const Request = subject.Request;
@@ -234,7 +235,7 @@ fn waitForDecodes(worker: *const ArtWorker, expected: u32, timeout_ns: i64) bool
     return false;
 }
 
-fn waitForArtSelection(worker: *const ArtWorker, selected: usize, timeout_ns: i64) bool {
+fn waitForArtSelection(worker: *ArtWorker, selected: usize, timeout_ns: i64) bool {
     const deadline = art_mod.monotonicNs() + timeout_ns;
     while (art_mod.monotonicNs() < deadline) {
         if (worker.frontArtIdentity().selected == selected) return true;
@@ -734,7 +735,7 @@ test "art worker: park twice and resume do not double-spawn" {
     try testing.expect(worker.@"resume"());
     try testing.expect(worker.@"resume"());
     worker.post(makeWindowRequest(2, fixture.roms));
-    try testing.expect(waitForFlip(&worker, 2 * std.time.ns_per_s));
+    try testing.expect(waitForDecodes(&worker, 5, 2 * std.time.ns_per_s));
     worker.park();
 
     try testing.expectEqual(@as(u32, 5), totalDecodes(&worker));
@@ -987,4 +988,56 @@ test "art worker: reordered lists reuse sources and missing artwork at their new
     const reused = worker.frontWindow().getSource(0, fixture.paths[2]) orelse return error.TestUnexpectedResult;
     try testing.expect(source == reused);
     try testing.expect(worker.frontWindow().isResolved(2, fixture.paths[0]));
+}
+
+test "art worker: wrapped posts hand the worker only the newest intact request" {
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    const roms = [_]TestRom{.{ .file_path = "A.gb" }};
+    for (0..5) |n| worker.post(makeWindowRequest(n, &roms));
+    try testing.expectEqual(@as(?usize, 1), takeRequest(&worker));
+    try testing.expectEqual(@as(usize, 4), worker.request.art.selected);
+    try testing.expectEqual(@as(?usize, null), takeRequest(&worker));
+}
+
+test "art worker: parking abandons a decode batch and keeps the request queued" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    worker.request = makeWindowRequest(1, fixture.roms);
+    worker.parking.store(true, .release);
+    try testing.expect(!processArtPhase(&worker, .selected));
+    try testing.expect(worker.interrupted_by_park);
+    try testing.expectEqual(@as(u32, 0), totalDecodes(&worker));
+}
+
+test "art worker: park during a real-thread burst returns and resume reprocesses" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    try testing.expect(worker.start(std.testing.allocator, std.testing.io));
+    worker.post(makeWindowRequest(1, fixture.roms));
+    worker.park();
+    try testing.expect(worker.@"resume"());
+    try testing.expect(waitForDecodes(&worker, 3, 2_000_000_000));
+    worker.park();
 }

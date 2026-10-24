@@ -88,6 +88,12 @@ pub const ArtWorker = struct {
 
     post_index: u8 = 0,
 
+    /// Signals in-flight decode batches to abandon work for park.
+    parking: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+
+    /// Marks a request abandoned because the worker was parked.
+    interrupted_by_park: bool = false,
+
     allocator: std.mem.Allocator = undefined,
 
     started: bool = false,
@@ -107,6 +113,7 @@ pub const ArtWorker = struct {
             self.newest_ready.store(0, .release);
             self.started = true;
         }
+        self.parking.store(false, .release);
         self.running.store(true, .release);
 
         self.thread = std.Thread.spawn(.{}, loop, .{self}) catch |err| {
@@ -173,6 +180,7 @@ pub const ArtWorker = struct {
         if (self.thread) |t| {
             self.mutex.lockUncancelable(self.io);
             self.running.store(false, .release);
+            self.parking.store(true, .release);
             self.mutex.unlock(self.io);
             self.cond.signal(self.io);
             t.join();
@@ -204,13 +212,13 @@ pub const ArtWorker = struct {
 
     /// Queues the newest request for processing.
     pub fn post(self: *ArtWorker, req: Request) void {
+        self.mutex.lockUncancelable(self.io);
         const i = self.post_index;
         self.ring[i] = req;
-        self.mutex.lockUncancelable(self.io);
+        self.post_index = (i + 1) % 3;
         self.pending.store(@intCast(i), .release);
         self.mutex.unlock(self.io);
         self.cond.signal(self.io);
-        self.post_index = (i + 1) % 3;
     }
 
     /// Acquires the published artwork window for one render frame.
@@ -228,38 +236,49 @@ pub const ArtWorker = struct {
         self.art_frame_mutex.unlock(self.io);
     }
 
-    /// Returns the published artwork cache.
+    /// Returns the published artwork cache; callers must not read it while the worker runs.
     pub fn frontWindow(self: *const ArtWorker) *const art_mod.ArtCache {
         const idx = self.newest_ready.load(.acquire);
         return if (idx == 0) &self.win0 else &self.win1;
     }
 
     /// Returns the identity published with the current artwork window.
-    pub fn frontArtIdentity(self: *const ArtWorker) ArtIdentity {
-        const idx = self.newest_ready.load(.acquire);
-        return self.win_identity[idx];
+    pub fn frontArtIdentity(self: *ArtWorker) ArtIdentity {
+        self.art_frame_mutex.lockUncancelable(self.io);
+        defer self.art_frame_mutex.unlock(self.io);
+        return self.win_identity[self.newest_ready.load(.acquire)];
+    }
+
+    /// Copies the newest posted request under the mutex so posts cannot tear it.
+    fn takeRequest(self: *ArtWorker) ?usize {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const idx = self.pending.swap(-1, .acquire);
+        if (idx < 0) return null;
+        self.request = self.ring[@intCast(idx)];
+        return @intCast(idx);
+    }
+
+    /// Re-queues an interrupted request unless a newer one has been posted.
+    fn requeue(self: *ArtWorker, idx: usize) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        _ = self.pending.cmpxchgStrong(-1, @intCast(idx), .release, .monotonic);
     }
 
     fn loop(self: *ArtWorker) void {
         while (self.running.load(.acquire)) {
-            const req = self.pending.swap(-1, .acquire);
-            if (req >= 0) {
-                self.request = self.ring[@intCast(req)];
+            if (self.takeRequest()) |idx| {
+                self.interrupted_by_park = false;
                 self.processRequest();
+                if (self.interrupted_by_park) self.requeue(idx);
                 continue;
             }
             self.mutex.lockUncancelable(self.io);
-            const req2 = self.pending.swap(-1, .acquire);
-            if (req2 >= 0) {
-                self.mutex.unlock(self.io);
-                self.request = self.ring[@intCast(req2)];
-                self.processRequest();
-            } else if (self.running.load(.acquire)) {
+            if (self.pending.load(.acquire) < 0 and self.running.load(.acquire)) {
                 self.cond.waitUncancelable(self.io, &self.mutex);
-                self.mutex.unlock(self.io);
-            } else {
-                self.mutex.unlock(self.io);
             }
+            self.mutex.unlock(self.io);
         }
     }
 
@@ -322,8 +341,15 @@ pub const ArtWorker = struct {
         return a_distance < b_distance;
     }
 
+    fn shouldAbort(self: *ArtWorker) bool {
+        if (self.pending.load(.acquire) >= 0) return true;
+        if (!self.parking.load(.acquire)) return false;
+        self.interrupted_by_park = true;
+        return true;
+    }
+
     fn processArtRange(self: *ArtWorker, phase: ArtPhase, radius: usize) bool {
-        if (self.pending.load(.acquire) >= 0) return false;
+        if (self.shouldAbort()) return false;
 
         const front_idx = self.newest_ready.load(.acquire);
         const back_idx: u8 = if (front_idx == 0) 1 else 0;
@@ -353,7 +379,7 @@ pub const ArtWorker = struct {
 
         for (&self.request.art.entries) |*req| {
             if (!req.valid) continue;
-            if (self.pending.load(.acquire) >= 0) {
+            if (self.shouldAbort()) {
                 self.resetWindow(back_idx);
                 return false;
             }
@@ -498,4 +524,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const processRequest = ModuleTestOwner.ArtWorker.processRequest;
     /// Provides the original worker operation for regression tests.
     pub const processArtPhase = ModuleTestOwner.ArtWorker.processArtPhase;
+    /// Provides the original worker operation for regression tests.
+    pub const takeRequest = ModuleTestOwner.ArtWorker.takeRequest;
 } else struct {};
