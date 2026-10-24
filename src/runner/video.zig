@@ -6,6 +6,7 @@ const NeonViewportGeometry = neon_ops.NeonViewportGeometry;
 const stageNeonCoreFrame = neon_ops.stageNeonCoreFrame;
 const fillNeonFallbackLuts = neon_ops.fillNeonFallbackLuts;
 
+const screenshot = @import("video_screenshot.zig");
 const preview_ops = @import("video_preview.zig");
 
 const overlay_ops = @import("video_overlay.zig");
@@ -100,14 +101,11 @@ const TestClock = struct {
 
 var test_clock: TestClock = .{};
 
-
-
 /// Selects launcher UI scale for OSD geometry without changing core video scaling.
 pub fn setUiScale(requested: ?u8) void {
     session.requested_ui_scale = requested;
     osd.ensureLayout(UiLayout.init(device.config.screen_width, device.config.screen_height, requested, device.config.default_ui_scale));
 }
-
 
 /// Holds per-frame control flags.
 /// Only the main thread reads or writes them; the blit worker never touches them.
@@ -169,8 +167,6 @@ pub const RawCaptureStats = struct {
         };
     }
 };
-
-
 
 fn recordRawCapture(total_ns: u64) void {
     perf.raw_capture_count += 1;
@@ -791,86 +787,9 @@ fn effectRequest(active: display_effect.DisplayEffect, input: FrameInput) ?reque
     };
 }
 
-fn softwareCaptureSurface(back: u32) z2d.Surface {
-    const pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, framebuffer.pixel_bufs[back][0..]);
-    return .{ .image_surface_argb = .{
-        .buf = pixels,
-        .width = device.config.screen_width,
-        .height = device.config.screen_height,
-    } };
-}
-
-fn capturePendingSoftwareFrame(back: u32) void {
-    if (!dev_screenshot.claim()) return;
-    dev_screenshot.capture(framebuffer.g_io, softwareCaptureSurface(back), dev_screenshot.CaptureOrientation.forPanel(device.config.panel_orientation)) catch {
-        argonrun_log.err("video: development screenshot capture failed");
-        dev_screenshot.restoreClaim();
-        return;
-    };
-    dev_screenshot.completeClaim();
-}
-
 fn disablePresenter() callconv(.c) void {
     shared.presenter_active.store(false, .release);
     argonrun_log.warn("video: hardware present failed; using software fallback");
-}
-
-fn copyMappedPageToTightBuffer(page: u32, destination: []u8) bool {
-    const mapped = framebuffer.mmap_ptr orelse return false;
-    if (destination.len < buf_size or page >= framebuffer.active_pages or page >= NUM_PAGES) return false;
-
-    const row_bytes = std.math.mul(usize, @as(usize, device.config.screen_width), device.config.bytes_per_pixel) catch return false;
-    const line_length = @as(usize, framebuffer.fb_line_length);
-    const page_stride = framebuffer.mmap_page_stride;
-    if (framebuffer.mmap_size == 0 or line_length < row_bytes or page_stride < row_bytes) return false;
-
-    const page_offset = std.math.mul(usize, @as(usize, page), page_stride) catch return false;
-    const page_end = std.math.add(usize, page_offset, page_stride) catch return false;
-    if (page_end > framebuffer.mmap_size) return false;
-
-    var row: usize = 0;
-    while (row < device.config.screen_height) : (row += 1) {
-        const row_offset = std.math.mul(usize, row, line_length) catch return false;
-        const source_offset = std.math.add(usize, page_offset, row_offset) catch return false;
-        const source_end = std.math.add(usize, source_offset, row_bytes) catch return false;
-        const destination_offset = std.math.mul(usize, row, row_bytes) catch return false;
-        const destination_end = std.math.add(usize, destination_offset, row_bytes) catch return false;
-        if (source_end > page_end or source_end > framebuffer.mmap_size or destination_end > destination.len) return false;
-        @memcpy(destination[destination_offset..destination_end], mapped[source_offset..source_end]);
-    }
-    return true;
-}
-
-fn hardwareCaptureSurface(page: u32) ?z2d.Surface {
-    if (!copyMappedPageToTightBuffer(page, framebuffer.anim_source[0..])) return null;
-    const mapped_bytes: []align(@alignOf(z2d.pixel.ARGB)) u8 = @alignCast(framebuffer.anim_source[0..buf_size]);
-    const pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, mapped_bytes);
-    return .{ .image_surface_argb = .{
-        .buf = pixels,
-        .width = device.config.screen_width,
-        .height = device.config.screen_height,
-    } };
-}
-
-fn capturePendingHardwareFrame(context: *anyopaque) callconv(.c) void {
-    const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
-    if (!job.hw_callback_capture_screenshot) return;
-    const page = job.hw_callback_page;
-
-    if (hardwareCaptureSurface(page)) |surface| {
-        dev_screenshot.capture(framebuffer.g_io, surface, dev_screenshot.CaptureOrientation.forPanel(device.config.panel_orientation)) catch {
-            argonrun_log.err("video: development screenshot capture failed");
-            restoreScreenshotClaim(job);
-            return;
-        };
-    } else {
-        argonrun_log.err("video: development screenshot capture failed; mapped page unavailable");
-        dev_screenshot.completeClaim();
-        job.hw_callback_capture_screenshot = false;
-        return;
-    }
-    dev_screenshot.completeClaim();
-    job.hw_callback_capture_screenshot = false;
 }
 
 fn pageFlipReady() bool {
@@ -881,22 +800,8 @@ fn presentReady() bool {
     return pageFlipReady() and presenter.displayReady();
 }
 
-fn copyDisplayedMappedPageToAnimSource() bool {
-    return copyMappedPageToTightBuffer(framebuffer.db_page, framebuffer.anim_source[0..]);
-}
-
 fn presenterStillActive() bool {
     return shared.presenter_active.load(.acquire);
-}
-
-fn claimScreenshotAtFrameBoundary() bool {
-    return dev_screenshot.claim();
-}
-
-fn restoreScreenshotClaim(job: *fb_mod.BlitJob) void {
-    if (!job.hw_callback_capture_screenshot) return;
-    dev_screenshot.restoreClaim();
-    job.hw_callback_capture_screenshot = false;
 }
 
 /// Packs a failed hardware frame awaiting software presentation on the main thread.
@@ -907,7 +812,6 @@ const DeferredFailure = packed struct(u32) {
     _padding: u22 = 0,
 };
 
-
 /// Records a recovered failed frame from the blit worker without touching display state.
 fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
     const page = job.hw_callback_page;
@@ -915,7 +819,7 @@ fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
     disablePresenter();
     if (!recovered) {
         argonrun_log.err("video: could not recover the failed hardware frame for software presentation");
-        restoreScreenshotClaim(job);
+        screenshot.restoreScreenshotClaim(job);
         return false;
     }
     // The main thread takes over any screenshot claim with the recorded frame.
@@ -942,7 +846,7 @@ fn settleDeferredPresentFailure() void {
     presentSoftwareBuffer(page);
     if (recorded.capture_screenshot) {
         dev_screenshot.restoreClaim();
-        capturePendingSoftwareFrame(page);
+        screenshot.capturePendingSoftwareFrame(page);
     }
 }
 
@@ -956,7 +860,7 @@ fn handlePresentFailure(context: *anyopaque) callconv(.c) void {
 
 fn releaseJobScreenshotClaim(context: *anyopaque) callconv(.c) void {
     const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
-    restoreScreenshotClaim(job);
+    screenshot.restoreScreenshotClaim(job);
 }
 
 fn coreFrameRequest(
@@ -1093,20 +997,19 @@ fn applySubmission(job: *fb_mod.BlitJob, submission: request_types.Submission) v
 }
 
 fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bool) void {
-    const capture_screenshot = screenshot_pending and claimScreenshotAtFrameBoundary();
+    const capture_screenshot = screenshot_pending and screenshot.claimScreenshotAtFrameBoundary();
     var job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[back],
         .len = buf_size,
         .hw_on_error_job = handlePresentFailure,
         .hw_on_complete_job = releaseJobScreenshotClaim,
-        .hw_on_fence_job = if (capture_screenshot) capturePendingHardwareFrame else null,
+        .hw_on_fence_job = if (capture_screenshot) screenshot.capturePendingHardwareFrame else null,
         .hw_callback_page = back,
         .hw_callback_capture_screenshot = capture_screenshot,
     };
     applySubmission(&job, presenter.submission(frame));
     framebuffer.blit_thread.submit(back, job);
 }
-
 
 const HINTS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.HINTS_CARD_TILE_W) / 2;
 const SETTINGS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.SETTINGS_CARD_W) / 2;
@@ -1244,7 +1147,7 @@ fn presentSoftwareBuffer(back: u32) void {
 }
 
 fn submitVideoBuffer(back: u32, capture_screenshot: bool) void {
-    if (capture_screenshot) capturePendingSoftwareFrame(back);
+    if (capture_screenshot) screenshot.capturePendingSoftwareFrame(back);
     if (framebuffer.db_enabled and framebuffer.mmap_ptr != null) {
         asm volatile ("dsb sy" ::: .{ .memory = true });
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
@@ -2065,7 +1968,7 @@ pub fn renderCrtShutdown() void {
     }
     settleDeferredPresentFailure();
 
-    if (!copyDisplayedMappedPageToAnimSource()) {
+    if (!screenshot.copyDisplayedMappedPageToAnimSource()) {
         @memcpy(&framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
     }
 
@@ -2158,11 +2061,11 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const builtin = ModuleTestOwner.builtin;
     /// Provides the original declaration for regression tests.
-    pub const capturePendingHardwareFrame = ModuleTestOwner.capturePendingHardwareFrame;
+    pub const capturePendingHardwareFrame = screenshot.capturePendingHardwareFrame;
     /// Provides the original declaration for regression tests.
     pub const captureRawCoreFrame = ModuleTestOwner.captureRawCoreFrame;
     /// Provides the original declaration for regression tests.
-    pub const claimScreenshotAtFrameBoundary = ModuleTestOwner.claimScreenshotAtFrameBoundary;
+    pub const claimScreenshotAtFrameBoundary = screenshot.claimScreenshotAtFrameBoundary;
     /// Provides the original declaration for regression tests.
     pub const copyOverlayLayer = ModuleTestOwner.copyOverlayLayer;
     /// Provides the original declaration for regression tests.
@@ -2190,7 +2093,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const framebuffer = ModuleTestOwner.framebuffer;
     /// Provides the original declaration for regression tests.
-    pub const hardwareCaptureSurface = ModuleTestOwner.hardwareCaptureSurface;
+    pub const hardwareCaptureSurface = screenshot.hardwareCaptureSurface;
     /// Provides the original declaration for regression tests.
     pub const libretro = ModuleTestOwner.libretro;
     /// Provides the original declaration for regression tests.
@@ -2250,7 +2153,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const renderNeonBaseFrame = ModuleTestOwner.renderNeonBaseFrame;
     /// Provides the original declaration for regression tests.
-    pub const restoreScreenshotClaim = ModuleTestOwner.restoreScreenshotClaim;
+    pub const restoreScreenshotClaim = screenshot.restoreScreenshotClaim;
     /// Provides the original declaration for regression tests.
     pub const scale_state = ModuleTestOwner.scale_state;
     /// Provides the original declaration for regression tests.
