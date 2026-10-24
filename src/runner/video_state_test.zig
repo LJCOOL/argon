@@ -78,3 +78,21 @@ test "physical column lookup follows each orientation" {
         try std.testing.expectEqualSlices(u32, &expected, &physical);
     }
 }
+
+test "video refresh callback without a bound state leaves state untouched" {
+    const video = @import("video.zig");
+    subject.unbind();
+    defer subject.bind(&subject.test_state);
+    var state: subject.State = .{};
+    state.osd_state.raw_snapshot_state = .requested;
+    state.flags.skip_frame = true;
+    var pixel = [_]u32{0xff112233};
+
+    video.videoRefreshCallback(&pixel, 1, 1, 4);
+
+    try std.testing.expectEqual(RawSnapshotState.requested, state.osd_state.raw_snapshot_state);
+    try std.testing.expect(state.flags.skip_frame);
+    try std.testing.expectEqual(@as(u32, 0), state.osd_state.raw_core_w);
+    try std.testing.expectEqual(@as(u64, 0), state.perf.scale_ns_total);
+    try std.testing.expectEqual(@as(u32, 0), state.perf.scale_frames);
+}

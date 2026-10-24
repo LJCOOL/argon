@@ -502,6 +502,17 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         },
     });
 
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/audio_unbound_test.zig",
+        .libc = true,
+        .imports = &.{
+            .{ .name = "backend", .module = test_backend_mod },
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "log", .module = test_log_mod },
+            .{ .name = "audio_periods", .module = host_audio_periods_mod },
+        },
+    });
+
     _ = addTest(b, test_step, optimize, .{ .root = "src/shared/idle_test.zig" });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/runner/ff_test.zig" });
