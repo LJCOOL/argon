@@ -37,3 +37,23 @@ test "audio counter subtraction saturates after a reset" {
     }, Snapshot.subtract(after, before));
     try std.testing.expectEqual(Snapshot{}, Snapshot.subtract(.{}, before));
 }
+
+test "counters wrap at 32 bits without spinning" {
+    var counters: Counters = .{};
+    counters.noteDroppedFrames(std.math.maxInt(u32));
+    counters.noteDroppedFrames(2);
+    try std.testing.expectEqual(@as(u64, 1), counters.snapshot().dropped_frames);
+}
+
+test "counters accumulate across threads" {
+    var counters: Counters = .{};
+    const Worker = struct {
+        fn run(c: *Counters) void {
+            for (0..1000) |_| c.noteUnderrunPeriod();
+        }
+    };
+    var threads: [4]std.Thread = undefined;
+    for (&threads) |*t| t.* = try std.Thread.spawn(.{}, Worker.run, .{&counters});
+    for (threads) |t| t.join();
+    try std.testing.expectEqual(@as(u64, 4000), counters.snapshot().underrun_periods);
+}

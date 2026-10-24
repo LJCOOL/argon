@@ -6,6 +6,7 @@ const monotonicNs = @import("clock.zig").monotonicNs;
 const audio_sink = @import("device").AudioSink;
 const audio_periods = @import("audio_periods");
 const audio_perf = @import("audio_perf.zig");
+const audio_backoff = @import("audio_backoff.zig");
 const audio_ctl = @import("audio_ctl.zig");
 const audio_ring = @import("audio_ring.zig");
 const AudioCtl = audio_ctl.module(@import("backend"));
@@ -183,6 +184,7 @@ fn writerLoop(s: *State) void {
 
     var first_real: bool = true;
     var startup_silence_periods: u32 = 0;
+    var consecutive_failures: u32 = 0;
 
     while (s.writer_running.load(.acquire)) {
         if (s.ff_flush_requested.swap(false, .acq_rel)) {
@@ -196,7 +198,12 @@ fn writerLoop(s: *State) void {
         if (avail_frames < target_frames or intentional_mute) {
             if (!intentional_mute and avail_frames < target_frames) s.performance_counters.noteUnderrunPeriod();
             startup_silence_periods += 1;
-            outputStaged(s, &silence_chunk, prime.period_frames);
+            if (outputStaged(s, &silence_chunk, prime.period_frames)) {
+                consecutive_failures = 0;
+            } else {
+                consecutive_failures +|= 1;
+                backoffAfterFailure(consecutive_failures);
+            }
             continue;
         }
 
@@ -217,8 +224,24 @@ fn writerLoop(s: *State) void {
             writer_chunk[i] = ring_buf[(tail +% i) & (RING_SAMPLES - 1)];
         }
         s.ring_tail.store(tail +% take, .release);
-        writeiFramesNative(s, &writer_chunk, target_frames);
+        if (writeiFramesNative(s, &writer_chunk, target_frames)) {
+            consecutive_failures = 0;
+        } else {
+            consecutive_failures +|= 1;
+            backoffAfterFailure(consecutive_failures);
+        }
     }
+}
+
+/// Sleeps off a failed send so a dead device cannot spin the realtime writer.
+fn backoffAfterFailure(consecutive_failures: u32) void {
+    const period_us: u32 = @intCast(@as(u64, prime.period_frames) * 1_000_000 / (if (prime.native_rate != 0) prime.native_rate else 48000));
+    if (audio_backoff.shouldLog(consecutive_failures)) {
+        var b: [96]u8 = undefined;
+        const m = std.fmt.bufPrint(&b, "audio: writer send failing, consecutive={d}", .{consecutive_failures}) catch "audio: writer send failing";
+        argonrun_log.warn(m);
+    }
+    _ = c.usleep(audio_backoff.delayUs(consecutive_failures, period_us));
 }
 
 fn startWriterThread(s: *State) void {
@@ -272,15 +295,20 @@ fn resampleStereoLinear(s: *State, src: [*c]const i16, src_frames: usize, out: [
     return produced;
 }
 
-fn outputStaged(s: *State, buf: [*]const i16, frames: usize) void {
+/// Returns false when no output accepted the frames, so the caller can back off.
+fn outputStaged(s: *State, buf: [*]const i16, frames: usize) bool {
     switch (audio_ctl.output.load(.acquire)) {
-        .sink => if (!audio_sink.sendAndLimit(buf, @intCast(frames))) s.performance_counters.noteSendFailure(),
-        .none => {},
+        .sink => {
+            if (audio_sink.sendAndLimit(buf, @intCast(frames))) return true;
+            s.performance_counters.noteSendFailure();
+            return false;
+        },
+        .none => return false,
     }
 }
 
-fn writeiFramesNative(s: *State, data: [*c]const i16, frames: usize) void {
-    if (audio_ctl.output.load(.acquire) == .none) return;
+fn writeiFramesNative(s: *State, data: [*c]const i16, frames: usize) bool {
+    if (audio_ctl.output.load(.acquire) == .none) return false;
     _ = s.stat_frames_in.fetchAdd(@truncate(frames), .monotonic);
 
     var staged_frames: usize = frames;
@@ -313,7 +341,7 @@ fn writeiFramesNative(s: *State, data: [*c]const i16, frames: usize) void {
         }
     }
 
-    outputStaged(s, &scratch_buf, staged_frames);
+    return outputStaged(s, &scratch_buf, staged_frames);
 }
 
 /// Primes audio and reports availability.

@@ -1,45 +1,10 @@
-//! Provides atomic audio performance counters and snapshots.
+//! Provides lock-free audio performance counters and snapshots.
 const std = @import("std");
 
-const AtomicU64 = if (@sizeOf(usize) >= @sizeOf(u64)) std.atomic.Value(u64) else struct {
-    raw: u64 = 0,
-    lock: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+/// Counter cell sized for lock-free atomics on the 32-bit target; wraps at 2^32.
+const AtomicCount = std.atomic.Value(u32);
 
-    fn init(value: u64) @This() {
-        return .{ .raw = value };
-    }
-
-    fn acquireLock(self: *@This()) void {
-        while (self.lock.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
-    }
-
-    fn releaseLock(self: *@This()) void {
-        self.lock.store(0, .release);
-    }
-
-    fn load(self: *const @This(), comptime _: std.builtin.AtomicOrder) u64 {
-        const mutable = @constCast(self);
-        mutable.acquireLock();
-        defer mutable.releaseLock();
-        return mutable.raw;
-    }
-
-    fn store(self: *@This(), value: u64, comptime _: std.builtin.AtomicOrder) void {
-        self.acquireLock();
-        defer self.releaseLock();
-        self.raw = value;
-    }
-
-    fn fetchAdd(self: *@This(), value: u64, comptime _: std.builtin.AtomicOrder) u64 {
-        self.acquireLock();
-        defer self.releaseLock();
-        const previous = self.raw;
-        self.raw +%= value;
-        return previous;
-    }
-};
-
-/// Stores an atomic audio diagnostic snapshot.
+/// Stores audio diagnostic counts widened from the 32-bit counters.
 pub const Snapshot = struct {
     /// Counts audio frames rejected by the ring buffer.
     dropped_frames: u64 = 0,
@@ -61,11 +26,11 @@ pub const Snapshot = struct {
 /// Owns the atomic counters shared by audio producers and diagnostics.
 pub const Counters = struct {
     /// Atomically counts audio frames rejected by the ring buffer.
-    dropped_frames: AtomicU64 = AtomicU64.init(0),
+    dropped_frames: AtomicCount = AtomicCount.init(0),
     /// Atomically counts writer periods that emitted unintentional silence.
-    underrun_periods: AtomicU64 = AtomicU64.init(0),
+    underrun_periods: AtomicCount = AtomicCount.init(0),
     /// Atomically counts failed hardware audio sends.
-    send_failures: AtomicU64 = AtomicU64.init(0),
+    send_failures: AtomicCount = AtomicCount.init(0),
 
     /// Clears all audio diagnostic counters.
     pub fn reset(self: *Counters) void {
@@ -76,7 +41,7 @@ pub const Counters = struct {
 
     /// Adds rejected audio frames to the drop counter.
     pub fn noteDroppedFrames(self: *Counters, frames: u64) void {
-        _ = self.dropped_frames.fetchAdd(frames, .monotonic);
+        _ = self.dropped_frames.fetchAdd(@truncate(frames), .monotonic);
     }
 
     /// Records one writer period of unintentional silence.
@@ -89,7 +54,7 @@ pub const Counters = struct {
         _ = self.send_failures.fetchAdd(1, .monotonic);
     }
 
-    /// Reads a consistent diagnostic snapshot from the atomic counters.
+    /// Reads each counter atomically; the three reads are not one instant and may skew slightly.
     pub fn snapshot(self: *const Counters) Snapshot {
         return .{
             .dropped_frames = self.dropped_frames.load(.acquire),

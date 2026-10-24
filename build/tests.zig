@@ -67,6 +67,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio_ring_test.zig", .debug = true });
 
+    _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio_backoff_test.zig", .debug = true });
+
     const test_device_tests = b.addTest(.{ .root_module = test_dev_mod });
     test_step.dependOn(&b.addRunArtifact(test_device_tests).step);
 
