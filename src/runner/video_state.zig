@@ -304,17 +304,28 @@ pub const State = struct {
 pub var test_state: State = .{};
 
 /// Context-free libretro callbacks reach the runner's state through this pointer.
-/// Host tests start bound to `test_state`.
+/// Main thread only; the blit worker must use `workerFramebuffer`.
 var bound: ?*State = if (@import("builtin").is_test) &test_state else null;
+
+/// Framebuffer view for the blit worker, set by `bind` on the main thread.
+/// The runner binds before starting the worker and unbinds after stopping it.
+var worker_framebuffer: ?*FramebufferState = if (@import("builtin").is_test) &test_state.framebuffer else null;
+
+/// Returns the framebuffer for blit-worker callbacks; assumes a state is bound.
+pub fn workerFramebuffer() *FramebufferState {
+    return worker_framebuffer orelse unreachable;
+}
 
 /// Routes video entry points to the given state until `unbind`.
 pub fn bind(state: *State) void {
     bound = state;
+    worker_framebuffer = &state.framebuffer;
 }
 
 /// Stops routing video entry points to any state.
 pub fn unbind() void {
     bound = null;
+    worker_framebuffer = null;
 }
 
 /// Returns the bound state, or null for context-free callbacks that must then do nothing.

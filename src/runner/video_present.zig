@@ -99,7 +99,7 @@ pub fn settleDeferredPresentFailure() void {
 
 /// Recovers a failed hardware frame on the blit worker and records it for the main thread.
 pub fn handlePresentFailure(context: *anyopaque) callconv(.c) void {
-    const framebuffer = &video_state.current().framebuffer;
+    const framebuffer = video_state.workerFramebuffer();
     const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
     const page = job.hw_callback_page;
     const frame: ?*const presenter.Frame = if (job.hw_context) |held| @ptrCast(@alignCast(held)) else null;

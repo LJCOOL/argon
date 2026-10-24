@@ -81,15 +81,17 @@ test "physical column lookup follows each orientation" {
 
 test "video refresh callback without a bound state leaves state untouched" {
     const video = @import("video.zig");
-    subject.unbind();
-    defer subject.bind(&subject.test_state);
     var state: subject.State = .{};
     state.osd_state.raw_snapshot_state = .requested;
     state.flags.skip_frame = true;
+    subject.bind(&state);
+    subject.unbind();
+    defer subject.bind(&subject.test_state);
     var pixel = [_]u32{0xff112233};
 
     video.videoRefreshCallback(&pixel, 1, 1, 4);
 
+    try std.testing.expect(subject.tryCurrent() == null);
     try std.testing.expectEqual(RawSnapshotState.requested, state.osd_state.raw_snapshot_state);
     try std.testing.expect(state.flags.skip_frame);
     try std.testing.expectEqual(@as(u32, 0), state.osd_state.raw_core_w);

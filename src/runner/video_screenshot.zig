@@ -35,8 +35,7 @@ pub fn capturePendingSoftwareFrame(back: u32) void {
 }
 
 /// Copies a mapped display page into a tightly packed buffer; returns false on bounds failure.
-pub fn copyMappedPageToTightBuffer(page: u32, destination: []u8) bool {
-    const framebuffer = &video_state.current().framebuffer;
+pub fn copyMappedPageToTightBuffer(framebuffer: *const video_state.FramebufferState, page: u32, destination: []u8) bool {
     const mapped = framebuffer.mmap_ptr orelse return false;
     if (destination.len < buf_size or page >= framebuffer.active_pages or page >= NUM_PAGES) return false;
 
@@ -64,8 +63,8 @@ pub fn copyMappedPageToTightBuffer(page: u32, destination: []u8) bool {
 
 /// Copies a mapped page into animation storage and wraps it as a capture surface.
 pub fn hardwareCaptureSurface(page: u32) ?z2d.Surface {
-    const framebuffer = &video_state.current().framebuffer;
-    if (!copyMappedPageToTightBuffer(page, framebuffer.anim_source[0..])) return null;
+    const framebuffer = video_state.workerFramebuffer();
+    if (!copyMappedPageToTightBuffer(framebuffer, page, framebuffer.anim_source[0..])) return null;
     const mapped_bytes: []align(@alignOf(z2d.pixel.ARGB)) u8 = @alignCast(framebuffer.anim_source[0..buf_size]);
     const pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, mapped_bytes);
     return .{ .image_surface_argb = .{
@@ -77,7 +76,7 @@ pub fn hardwareCaptureSurface(page: u32) ?z2d.Surface {
 
 /// Captures the job's mapped page after hardware presentation; runs on the blit worker.
 pub fn capturePendingHardwareFrame(context: *anyopaque) callconv(.c) void {
-    const framebuffer = &video_state.current().framebuffer;
+    const framebuffer = video_state.workerFramebuffer();
     const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
     if (!job.hw_callback_capture_screenshot) return;
     const page = job.hw_callback_page;
@@ -101,7 +100,7 @@ pub fn capturePendingHardwareFrame(context: *anyopaque) callconv(.c) void {
 /// Copies the displayed mapped page into animation storage.
 pub fn copyDisplayedMappedPageToAnimSource() bool {
     const framebuffer = &video_state.current().framebuffer;
-    return copyMappedPageToTightBuffer(framebuffer.db_page, framebuffer.anim_source[0..]);
+    return copyMappedPageToTightBuffer(framebuffer, framebuffer.db_page, framebuffer.anim_source[0..]);
 }
 
 /// Claims a pending development screenshot at a frame boundary.

@@ -107,7 +107,8 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         }
     }
 
-    var filter_plan: filter_ops.Plan = .{ .crt = video_state.current().effect.active == .crt };
+    const active_effect = video_state.current().effect.active;
+    var filter_plan: filter_ops.Plan = .{ .crt = active_effect == .crt };
     const selected_filter = scale_state.effectiveFilter();
     const software_frame = @import("video_frame.zig").SoftwareFrame{
         .bytes = frame.pixels.ptr,
@@ -118,7 +119,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         .format = if (frame.format == .rgb565) .rgb565 else .xrgb8888,
     };
     if (!filter_plan.prepare(frame.width, frame.height, draw_width, draw_height, selected_filter)) return false;
-    const beam_rows = if (video_state.current().effect.active == .crt)
+    const beam_rows = if (active_effect == .crt)
         (crt_beam_cache.prepare(frame.height, draw_height, draw_height) orelse return false)
     else
         null;
@@ -136,7 +137,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         while (col < draw_width) : (col += 1) {
             const source_x = @min(@as(u32, @intCast((@as(u64, col) * frame.width) / draw_width)), frame.width - 1);
             var color = filter_plan.sample(software_frame, col, row);
-            switch (video_state.current().effect.active) {
+            switch (active_effect) {
                 .off => {},
                 .crt => color = display_effect.attenuatePixelCoverage(color, scanline_coverage),
                 .lcd => {

@@ -4,8 +4,9 @@ const subject = @import("audio.zig");
 const std = @import("std");
 
 test "audio callbacks without a bound state leave state untouched" {
-    subject.unbind();
     var state: subject.State = .{};
+    subject.bind(&state);
+    subject.unbind();
     const before = state.performance_counters.snapshot();
     const samples = [_]i16{ 1, 2, 3, 4 };
 
