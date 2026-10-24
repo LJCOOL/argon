@@ -6,6 +6,8 @@ const NeonViewportGeometry = neon_ops.NeonViewportGeometry;
 const stageNeonCoreFrame = neon_ops.stageNeonCoreFrame;
 const fillNeonFallbackLuts = neon_ops.fillNeonFallbackLuts;
 
+const clock = @import("video_clock.zig");
+const osd_events = @import("video_osd_events.zig");
 const screenshot = @import("video_screenshot.zig");
 const preview_ops = @import("video_preview.zig");
 
@@ -90,16 +92,6 @@ const DsState = struct {
 };
 
 var ds: DsState = .{};
-
-/// Overrides the clock for tests; production leaves it unset. Main thread only.
-const TestClock = struct {
-    now_ns: ?u64 = null,
-    calls: u32 = 0,
-    sequence: ?[]const u64 = null,
-    sequence_index: usize = 0,
-};
-
-var test_clock: TestClock = .{};
 
 /// Selects launcher UI scale for OSD geometry without changing core video scaling.
 pub fn setUiScale(requested: ?u8) void {
@@ -253,7 +245,7 @@ fn captureRawCoreFrame(frame: SoftwareFrame) bool {
         return false;
     }
 
-    const capture_start_ns = nowNs();
+    const capture_start_ns = clock.nowNs();
     var row: u32 = 0;
     while (row < copy_height) : (row += 1) {
         const source_offset = std.math.mul(usize, @as(usize, row), frame.pitch) catch {
@@ -269,7 +261,7 @@ fn captureRawCoreFrame(frame: SoftwareFrame) bool {
             frame.bytes[source_offset..][0..row_bytes],
         );
     }
-    const elapsed_ns = nowNs() -| capture_start_ns;
+    const elapsed_ns = clock.nowNs() -| capture_start_ns;
     recordRawCapture(elapsed_ns);
     osd_state.raw_core_w = copy_width;
     osd_state.raw_core_h = copy_height;
@@ -1018,23 +1010,6 @@ const CARD_Y_LOGICAL: u32 = device.config.screen_height - osd.CARD_MARGIN_BOTTOM
 const FF_BADGE_X: u32 = 664;
 const FF_BADGE_Y: u32 = 8;
 
-fn nowNs() u64 {
-    if (test_clock.sequence) |sequence| {
-        std.debug.assert(test_clock.sequence_index < sequence.len);
-        const value = sequence[test_clock.sequence_index];
-        test_clock.sequence_index += 1;
-        test_clock.calls += 1;
-        return value;
-    }
-    if (test_clock.now_ns) |value| {
-        test_clock.calls += 1;
-        return value;
-    }
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
-}
-
 /// Carries a 600-frame performance log window.
 pub const FramePerformanceLog = struct {
     avg_us: u64,
@@ -1537,9 +1512,9 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     const staging = presenter.stagingPixels(frame) orelse return false;
     if (staging.len < ds_native.screen_pixels * 2) return false;
     const pixels = staging[0 .. ds_native.screen_pixels * 2];
-    const t0 = nowNs();
+    const t0 = clock.nowNs();
     defer {
-        perf.blit_ns_total += nowNs() - t0;
+        perf.blit_ns_total += clock.nowNs() - t0;
         perf.blit_frames += 1;
     }
     ds.staged_preview.clear();
@@ -1612,9 +1587,9 @@ pub fn videoRefreshCallback(
         bench.hash_request = null;
         bench.hash_cost_ns = 0;
         if (preflight_frame) |software_frame| {
-            const hash_start_ns = nowNs();
+            const hash_start_ns = clock.nowNs();
             bench.frame_hashes[slot] = benchmarkFrameHash(software_frame);
-            bench.hash_cost_ns = nowNs() -| hash_start_ns;
+            bench.hash_cost_ns = clock.nowNs() -| hash_start_ns;
         }
     }
 
@@ -1624,9 +1599,9 @@ pub fn videoRefreshCallback(
 
     if (flags.ff_suppress_present and !screenshot_requested) return;
 
-    const t0 = nowNs();
+    const t0 = clock.nowNs();
     defer {
-        perf.blit_ns_total += nowNs() - t0;
+        perf.blit_ns_total += clock.nowNs() - t0;
         perf.blit_frames += 1;
     }
 
@@ -1704,85 +1679,28 @@ pub fn videoRefreshCallback(
     }
 }
 
-/// Shows volume level for one second.
-pub fn notifyVolumeChange(level: u8) void {
-    osd_state.osd_level = level;
-    osd.triggerOsd(.volume, level, 0, 1_000_000_000, @as(i64, @intCast(nowNs())));
-}
-
-/// Shows active disc for one second.
-pub fn notifyDiscSwap(disc_num: u8) void {
-    osd_state.disc_osd_disc_num = disc_num;
-    osd.triggerOsd(.disc, 0, disc_num, 1_000_000_000, @as(i64, @intCast(nowNs())));
-}
-
-/// Shows brightness level for one second.
-pub fn notifyBrightnessChange(level: u8) void {
-    osd_state.brt_osd_level = level;
-    osd.triggerOsd(.brightness, level, 0, 1_000_000_000, @as(i64, @intCast(nowNs())));
-}
-
-/// Shows the hints OSD without timeout.
-pub fn notifyHintOsd() void {
-    osd.triggerOsd(.hints, 0, 0, 0, @as(i64, @intCast(nowNs())));
-}
-
-/// Shows idle warning for ten seconds.
-pub fn notifyIdleWarning() void {
-    osd.triggerOsd(.warning, 10, 0, 10_000_000_000, @as(i64, @intCast(nowNs())));
-}
-
-/// Dismisses the visible idle warning.
-pub fn dismissIdleWarning() void {
-    if (osd.get().active_osd == .warning and osd.get().anim_state == .visible) {
-        osd.startDismissal(@as(i64, @intCast(nowNs())));
-    }
-}
-
-/// Updates OSD colors using packed values.
-pub fn setOsdThemeColours(bg: u32, fg: u32, accent: u32) void {
-    const changed = framebuffer.g_osd_bg != bg or framebuffer.g_osd_fg != fg or framebuffer.g_osd_accent != accent;
-    osd.setRunnerBackgroundTint(bg);
-    framebuffer.g_osd_bg = bg;
-    framebuffer.g_osd_fg = fg;
-    framebuffer.g_osd_accent = accent;
-    if (changed) osd.invalidateThemeTiles();
-}
-
-/// Advances active OSD animation state.
-pub fn renderBrightnessOsdIfActive() void {
-    renderOsdAnimState();
-}
-
-/// Advances OSD animation once per frame.
-pub fn renderOsdAnimState() void {
-    const now_ns = nowNs();
-
-    const now_frame = now_ns / 16_666_667;
-    if (now_frame == osd_state.osd_anim_last_frame) return;
-    osd_state.osd_anim_last_frame = now_frame;
-
-    const prev_anim_state = osd.get().anim_state;
-    const dismissed_type = osd.get().active_osd;
-    osd.updateAnimState(@as(i64, @intCast(now_ns)));
-
-    if (prev_anim_state == .dismissing and osd.get().anim_state == .idle) {
-        osd_state.osd_clear_frames = 3;
-        osd_state.osd_clear_type = dismissed_type;
-    }
-
-    if (osd_state.osd_clear_frames > 0) osd_state.osd_clear_frames -= 1;
-}
-
-/// Advances the active OSD animation.
-pub fn renderOsdIfActive() void {
-    renderOsdAnimState();
-}
-
-/// Advances the disc OSD animation.
-pub fn renderDiscOsdIfActive() void {
-    renderOsdAnimState();
-}
+/// Re-exports the OSD event entry point.
+pub const notifyVolumeChange = osd_events.notifyVolumeChange;
+/// Re-exports the OSD event entry point.
+pub const notifyDiscSwap = osd_events.notifyDiscSwap;
+/// Re-exports the OSD event entry point.
+pub const notifyBrightnessChange = osd_events.notifyBrightnessChange;
+/// Re-exports the OSD event entry point.
+pub const notifyHintOsd = osd_events.notifyHintOsd;
+/// Re-exports the OSD event entry point.
+pub const notifyIdleWarning = osd_events.notifyIdleWarning;
+/// Re-exports the OSD event entry point.
+pub const dismissIdleWarning = osd_events.dismissIdleWarning;
+/// Re-exports the OSD event entry point.
+pub const setOsdThemeColours = osd_events.setOsdThemeColours;
+/// Re-exports the OSD event entry point.
+pub const renderBrightnessOsdIfActive = osd_events.renderBrightnessOsdIfActive;
+/// Re-exports the OSD event entry point.
+pub const renderOsdAnimState = osd_events.renderOsdAnimState;
+/// Re-exports the OSD event entry point.
+pub const renderOsdIfActive = osd_events.renderOsdIfActive;
+/// Re-exports the OSD event entry point.
+pub const renderDiscOsdIfActive = osd_events.renderDiscOsdIfActive;
 
 /// Main-thread settings backdrop pixels; valid while `session.settings_background_ready`.
 var settings_background: [device.config.screen_width * device.config.screen_height]u32 align(64) = undefined;
@@ -1977,20 +1895,20 @@ pub fn renderCrtShutdown() void {
         presentFrame();
         return;
     }
-    const t0 = nowNs();
+    const t0 = clock.nowNs();
     const SQUEEZE_NS: u64 = 300_000_000;
     while (true) {
-        const elapsed = nowNs() - t0;
+        const elapsed = clock.nowNs() - t0;
         if (elapsed >= SQUEEZE_NS) break;
         const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(SQUEEZE_NS));
         renderSqueezeFrame(t);
         presentFrame();
     }
 
-    const fade_t0 = nowNs();
+    const fade_t0 = clock.nowNs();
     const FADE_NS: u64 = 200_000_000;
     while (true) {
-        const elapsed = nowNs() - fade_t0;
+        const elapsed = clock.nowNs() - fade_t0;
         if (elapsed >= FADE_NS) break;
         const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(FADE_NS));
         renderFadeFrame(t);
@@ -2161,13 +2079,13 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const stageNeonCoreFrame = ModuleTestOwner.stageNeonCoreFrame;
     /// Borrows original mutable storage for regression tests.
-    pub const test_now_ns = &ModuleTestOwner.test_clock.now_ns;
+    pub const test_now_ns = &clock.test_clock.now_ns;
     /// Borrows original mutable storage for regression tests.
-    pub const test_now_ns_calls = &ModuleTestOwner.test_clock.calls;
+    pub const test_now_ns_calls = &clock.test_clock.calls;
     /// Borrows original mutable storage for regression tests.
-    pub const test_now_ns_sequence = &ModuleTestOwner.test_clock.sequence;
+    pub const test_now_ns_sequence = &clock.test_clock.sequence;
     /// Borrows original mutable storage for regression tests.
-    pub const test_now_ns_sequence_index = &ModuleTestOwner.test_clock.sequence_index;
+    pub const test_now_ns_sequence_index = &clock.test_clock.sequence_index;
     /// Provides the original declaration for regression tests.
     pub const tryBeginHardwareFrame = ModuleTestOwner.tryBeginHardwareFrame;
     /// Provides the original declaration for regression tests.
