@@ -13,6 +13,16 @@ const requests = @import("video_requests.zig");
 const settings_view = @import("video_settings.zig");
 const bench_hash = @import("video_bench.zig");
 const capture = @import("video_capture.zig");
+const display = @import("video_display.zig");
+const video_ds = @import("video_ds.zig");
+const present = @import("video_present.zig");
+const shared = &present.shared;
+const settleDeferredPresentFailure = present.settleDeferredPresentFailure;
+const disablePresenter = present.disablePresenter;
+const presenterStillActive = present.presenterStillActive;
+const presentReady = present.presentReady;
+const submitVideoBuffer = present.submitVideoBuffer;
+const presentFrame = present.presentFrame;
 const clock = @import("video_clock.zig");
 const osd_events = @import("video_osd_events.zig");
 const screenshot = @import("video_screenshot.zig");
@@ -51,20 +61,10 @@ const transition = @import("transition.zig");
 const core_frame = @import("core_frame");
 
 const framebuffer = &video_state.framebuffer;
+const ds = &video_ds.ds;
 const scale_state = &video_state.scale;
 const osd_state = &video_state.osd_state;
 const OverlaySpan = video_state.OverlaySpan;
-
-/// Holds state shared with blit worker callbacks.
-/// Both fields are atomics; the worker touches nothing else here.
-const Shared = struct {
-    /// Main stores and loads with acquire/release; the worker clears it when hardware presentation fails.
-    presenter_active: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-    /// Packed `DeferredFailure` the worker records and the main thread swaps out in `settleDeferredPresentFailure`.
-    deferred_failure: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
-};
-
-var shared: Shared = .{};
 
 /// Holds main-thread video session state, reset by `resetState`.
 /// The blit worker never reads or writes these fields.
@@ -78,18 +78,6 @@ const Session = struct {
 };
 
 var session: Session = .{};
-
-/// Holds native DS presentation state; main thread only.
-const DsState = struct {
-    staged_preview: ds_native.StagedPreview = .{},
-    native_announced: bool = false,
-    screens_swapped: bool = false,
-    layout: osd.DsLayout = .pip,
-    composing_software: bool = false,
-    settings_packed_ready: bool = false,
-};
-
-var ds: DsState = .{};
 
 /// Selects launcher UI scale for OSD geometry without changing core video scaling.
 pub fn setUiScale(requested: ?u8) void {
@@ -169,18 +157,6 @@ fn recordRawCapture(total_ns: u64) void {
 pub fn resetRawCaptureWindow() void {
     perf.raw_capture_count = 0;
     perf.raw_capture_ns_total = 0;
-}
-
-fn releaseOverlay(allocator: std.mem.Allocator) void {
-    session.overlay_layer_ready = false;
-    if (framebuffer.overlay_spans) |spans| {
-        allocator.free(spans);
-        framebuffer.overlay_spans = null;
-    }
-    if (framebuffer.overlay_pixels) |pixels| {
-        allocator.free(pixels);
-        framebuffer.overlay_pixels = null;
-    }
 }
 
 const HardwareOrSoftwareFrame = union(enum) {
@@ -353,82 +329,6 @@ fn captureSaveStateFrame(frame: SoftwareFrame) bool {
     return true;
 }
 
-fn disablePresenter() callconv(.c) void {
-    shared.presenter_active.store(false, .release);
-    argonrun_log.warn("video: hardware present failed; using software fallback");
-}
-
-fn pageFlipReady() bool {
-    return framebuffer.mmap_ptr != null and framebuffer.db_enabled and framebuffer.active_pages >= 2;
-}
-
-fn presentReady() bool {
-    return pageFlipReady() and presenter.displayReady();
-}
-
-fn presenterStillActive() bool {
-    return shared.presenter_active.load(.acquire);
-}
-
-/// Packs a failed hardware frame awaiting software presentation on the main thread.
-const DeferredFailure = packed struct(u32) {
-    page: u8 = 0,
-    capture_screenshot: bool = false,
-    valid: bool = false,
-    _padding: u22 = 0,
-};
-
-/// Records a recovered failed frame from the blit worker without touching display state.
-fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
-    const page = job.hw_callback_page;
-    const capture_screenshot = job.hw_callback_capture_screenshot;
-    disablePresenter();
-    if (!recovered) {
-        argonrun_log.err("video: could not recover the failed hardware frame for software presentation");
-        screenshot.restoreScreenshotClaim(job);
-        return false;
-    }
-    // The main thread takes over any screenshot claim with the recorded frame.
-    job.hw_callback_capture_screenshot = false;
-    var current = shared.deferred_failure.load(.acquire);
-    while (true) {
-        const previous: DeferredFailure = @bitCast(current);
-        const next = DeferredFailure{
-            .page = @intCast(page),
-            .capture_screenshot = capture_screenshot or (previous.valid and previous.capture_screenshot),
-            .valid = true,
-        };
-        current = shared.deferred_failure.cmpxchgWeak(current, @bitCast(next), .acq_rel, .acquire) orelse return true;
-    }
-}
-
-/// Presents a recorded failed frame in software; call only from the main thread.
-fn settleDeferredPresentFailure() void {
-    if (shared.deferred_failure.load(.acquire) == 0) return;
-    framebuffer.blit_thread.waitUntilIdle();
-    const recorded: DeferredFailure = @bitCast(shared.deferred_failure.swap(0, .acq_rel));
-    if (!recorded.valid) return;
-    const page: u32 = recorded.page;
-    presentSoftwareBuffer(page);
-    if (recorded.capture_screenshot) {
-        dev_screenshot.restoreClaim();
-        screenshot.capturePendingSoftwareFrame(page);
-    }
-}
-
-fn handlePresentFailure(context: *anyopaque) callconv(.c) void {
-    const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
-    const page = job.hw_callback_page;
-    const frame: ?*const presenter.Frame = if (job.hw_context) |held| @ptrCast(@alignCast(held)) else null;
-    const recovered = page < NUM_PAGES and presenter.recoverFrame(frame, framebuffer.pixel_bufs[page][0..]);
-    _ = finishFailedFrame(job, recovered);
-}
-
-fn releaseJobScreenshotClaim(context: *anyopaque) callconv(.c) void {
-    const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
-    screenshot.restoreScreenshotClaim(job);
-}
-
 fn tryBeginHardwareFrame(input: requests.FrameInput) ?*presenter.Frame {
     const overlay_active = layers.overlayHasSpans();
     const osd_plan_state = activeOsdState();
@@ -497,8 +397,8 @@ fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bo
     var job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[back],
         .len = buf_size,
-        .hw_on_error_job = handlePresentFailure,
-        .hw_on_complete_job = releaseJobScreenshotClaim,
+        .hw_on_error_job = present.handlePresentFailure,
+        .hw_on_complete_job = present.releaseJobScreenshotClaim,
         .hw_on_fence_job = if (capture_screenshot) screenshot.capturePendingHardwareFrame else null,
         .hw_callback_page = back,
         .hw_callback_capture_screenshot = capture_screenshot,
@@ -534,118 +434,6 @@ pub fn formatFramePerformanceLog(buffer: []u8, stats: FramePerformanceLog) []con
     return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d} raw_captures={d} raw_capture_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us, stats.raw_captures, stats.raw_capture_avg_us }) catch "frame: stats";
 }
 
-fn tryPresentTransitionFrame() bool {
-    if (!shared.presenter_active.load(.acquire)) return false;
-    if (!presenter.isInitialized()) {
-        disablePresenter();
-        return false;
-    }
-    if (!presenter.displayReady() or (framebuffer.mmap_ptr == null and framebuffer.fb_fd < 0)) {
-        disablePresenter();
-        return false;
-    }
-
-    const request = requests.transitionFrameRequest();
-    const frame = presenter.beginFrame(&request) orelse {
-        disablePresenter();
-        return false;
-    };
-
-    ds.staged_preview.clear();
-    if (!presenter.stageFullFrame(frame, framebuffer.pixel_bufs[0][0..])) {
-        presenter.cancelFrame(frame);
-        disablePresenter();
-        return false;
-    }
-    if (presenter.present(frame) != .presented) {
-        disablePresenter();
-        return false;
-    }
-
-    if (!fb_mod.panToPageChecked(framebuffer.fb_fd, &framebuffer.db_var_info, 0)) {
-        disablePresenter();
-        return false;
-    }
-    return true;
-}
-
-fn presentSoftwareBuffer(back: u32) void {
-    if (framebuffer.fb_fd < 0 or back >= NUM_PAGES) return;
-    const row_bytes = device.config.screen_width * device.config.bytes_per_pixel;
-    const line_length = if (framebuffer.fb_line_length >= row_bytes)
-        @as(usize, framebuffer.fb_line_length)
-    else
-        row_bytes;
-    const mapped_bytes = std.math.mul(usize, line_length, @as(usize, device.config.screen_height)) catch return;
-    if (framebuffer.mmap_ptr) |ptr| {
-        if (framebuffer.mmap_size != 0 and mapped_bytes > framebuffer.mmap_size) return;
-        var row: usize = 0;
-        while (row < device.config.screen_height) : (row += 1) {
-            const source_offset = row * row_bytes;
-            const destination_offset = row * line_length;
-            @memcpy(
-                ptr[destination_offset..][0..row_bytes],
-                framebuffer.pixel_bufs[back][source_offset..][0..row_bytes],
-            );
-        }
-        if (comptime builtin.cpu.arch == .arm or builtin.cpu.arch == .aarch64) {
-            asm volatile ("dsb sy" ::: .{ .memory = true });
-        }
-    } else {
-        var row: usize = 0;
-        while (row < device.config.screen_height) : (row += 1) {
-            const source_offset = row * row_bytes;
-            const destination_offset = row * line_length;
-            _ = linux.pwrite(
-                framebuffer.fb_fd,
-                framebuffer.pixel_bufs[back][source_offset..][0..row_bytes].ptr,
-                row_bytes,
-                @intCast(destination_offset),
-            );
-        }
-    }
-    if (framebuffer.db_var_info.yres_virtual > framebuffer.db_var_info.yres) {
-        _ = fb_mod.panToPageChecked(framebuffer.fb_fd, &framebuffer.db_var_info, 0);
-    }
-    framebuffer.db_page = 0;
-}
-
-fn submitVideoBuffer(back: u32, capture_screenshot: bool) void {
-    if (capture_screenshot) screenshot.capturePendingSoftwareFrame(back);
-    if (framebuffer.db_enabled and framebuffer.mmap_ptr != null) {
-        asm volatile ("dsb sy" ::: .{ .memory = true });
-        const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
-        _ = drain_word.*;
-        framebuffer.blit_thread.submit(back, .{
-            .ptr = &framebuffer.pixel_bufs[back],
-            .len = buf_size,
-            .copy_row_bytes = device.config.screen_width * device.config.bytes_per_pixel,
-            .copy_row_count = device.config.screen_height,
-            .copy_dst_stride = framebuffer.fb_line_length,
-        });
-        framebuffer.db_page = back;
-        return;
-    }
-    presentSoftwareBuffer(back);
-}
-
-fn presentFrame() void {
-    if (framebuffer.fb_fd < 0) return;
-    settleDeferredPresentFailure();
-    if (tryPresentTransitionFrame()) return;
-    presentSoftwareBuffer(0);
-}
-
-fn refreshFbLineLength() void {
-    var finfo: fb_mod.FbFixScreenInfo = undefined;
-    const r_fix = linux.ioctl(framebuffer.fb_fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&finfo));
-    if (@as(isize, @bitCast(r_fix)) >= 0) {
-        framebuffer.fb_line_length = finfo.line_length;
-    } else {
-        framebuffer.fb_line_length = device.config.screen_width * device.config.bytes_per_pixel;
-    }
-}
-
 fn initPresenter() void {
     session.overlay_layer_ready = false;
     presenter.setLogger(argonrun_log.info);
@@ -669,127 +457,16 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator, overlay_path: ?[:0]const u
     shared.deferred_failure.store(0, .release);
     perf.blit_stage_timing_enabled = if (std.c.getenv("ARGON_BLIT_PROFILE")) |value| std.mem.len(value) > 0 else false;
 
-    framebuffer.active_pages = video_state.DEFAULT_PAGES;
-    if (std.c.getenv("ARGON_PAGES")) |pages_env_z| {
-        const pages_env = std.mem.span(pages_env_z);
-        const parsed = std.fmt.parseInt(u32, pages_env, 10) catch video_state.DEFAULT_PAGES;
-        framebuffer.active_pages = @min(3, parsed);
-    }
-    {
-        var buf: [64]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "video: pages={d}", .{framebuffer.active_pages}) catch "video: pages=?";
-        argonrun_log.info(msg);
-    }
-
-    const fd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
-    const fd_i: isize = @bitCast(fd_raw);
-    if (fd_i < 0) return error.FramebufferOpenFailed;
-    framebuffer.fb_fd = @intCast(fd_i);
-
-    for (&framebuffer.pixel_bufs) |*buf| {
-        var i: usize = 0;
-        while (i < buf_size) : (i += 4) {
-            buf[i + 0] = 0x00;
-            buf[i + 1] = 0x00;
-            buf[i + 2] = 0x00;
-            buf[i + 3] = 0xFF;
-        }
-    }
-
-    const fb_multi_ok = fb_mod.setupMultiBuffer(framebuffer.fb_fd, &framebuffer.db_var_info, framebuffer.active_pages);
-
-    refreshFbLineLength();
-
-    {
-        const mmap_total: usize = @as(usize, framebuffer.db_var_info.yres_virtual) * @as(usize, framebuffer.fb_line_length);
-        const mmap_raw = linux.mmap(null, mmap_total, linux.PROT{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, framebuffer.fb_fd, 0);
-        const mmap_failed = mmap_raw >= (@as(usize, 0) -% 4095);
-        if (mmap_failed) {
-            const mmap_errno: isize = @as(isize, @bitCast(mmap_raw));
-            var errbuf: [64]u8 = undefined;
-            const errmsg = std.fmt.bufPrint(&errbuf, "video: mmap failed errno={d}", .{-mmap_errno}) catch "video: mmap failed";
-            argonrun_log.info(errmsg);
-        } else {
-            framebuffer.mmap_ptr = @ptrCast(@alignCast(@as(*anyopaque, @ptrFromInt(mmap_raw))));
-            framebuffer.mmap_size = mmap_total;
-            framebuffer.mmap_page_stride = @as(usize, framebuffer.db_var_info.yres) * @as(usize, framebuffer.fb_line_length);
-            argonrun_log.info("video: mmap path active — mmap+NEON enabled");
-        }
-        framebuffer.blit_thread.mmap_ptr = framebuffer.mmap_ptr;
-        framebuffer.blit_thread.mmap_size = framebuffer.mmap_size;
-        framebuffer.blit_thread.mmap_page_stride = framebuffer.mmap_page_stride;
-    }
-
-    if (fb_multi_ok) {
-        if (framebuffer.blit_thread.start(framebuffer.fb_fd, framebuffer.db_var_info, framebuffer.g_io)) {
-            framebuffer.db_enabled = true;
-        }
-    }
-
-    if (!framebuffer.db_enabled) {
-        var vinfo: fb_mod.FbVarScreenInfo = undefined;
-        if (@as(isize, @bitCast(linux.ioctl(framebuffer.fb_fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo)))) >= 0) {
-            if (vinfo.yoffset != 0) {
-                vinfo.yoffset = 0;
-                vinfo.activate = 0;
-                _ = linux.ioctl(framebuffer.fb_fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(&vinfo));
-            }
-        }
-    }
-    framebuffer.db_page = 0;
+    try display.open();
     initPresenter();
 
-    const path = overlay_path orelse return;
-    const overlay = switch (overlay_ops.decodeOverlay(framebuffer.g_allocator, path.ptr)) {
-        .loaded => |data| data,
-        .decode_failed => {
-            argonrun_log.info("video: overlay decode failed (stbi_load null)");
-            return;
-        },
-        .wrong_size => |size| {
-            var size_buf: [80]u8 = undefined;
-            const size_msg = std.fmt.bufPrint(&size_buf, "video: overlay rejected, expected {d}x{d} got {d}x{d}", .{ device.config.screen_width, device.config.screen_height, size.width, size.height }) catch "video: overlay rejected (wrong size)";
-            argonrun_log.info(size_msg);
-            return;
-        },
-        .allocation_failed => {
-            argonrun_log.info("video: overlay alloc failed");
-            return;
-        },
-    };
-    framebuffer.overlay_spans = overlay.spans;
-    framebuffer.overlay_pixels = overlay.pixels;
-    var loaded_buf: [48]u8 = undefined;
-    const loaded_msg = std.fmt.bufPrint(&loaded_buf, "video: overlay loaded {d}x{d}", .{ device.config.screen_width, device.config.screen_height }) catch "video: overlay loaded";
-    argonrun_log.info(loaded_msg);
+    display.loadInitialOverlay(overlay_path);
 }
 
 /// Replaces decoded overlay pixels from path.
 pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
     session.settings_background_ready = false;
-    releaseOverlay(allocator);
-
-    if (path.len == 0) return;
-
-    const overlay = switch (overlay_ops.decodeOverlay(allocator, path.ptr)) {
-        .loaded => |data| data,
-        .decode_failed => {
-            argonrun_log.warn("reloadOverlay: stbi_load returned null for overlay");
-            return;
-        },
-        .wrong_size => |size| {
-            var sz_buf: [80]u8 = undefined;
-            const sz_msg = std.fmt.bufPrint(&sz_buf, "reloadOverlay: overlay rejected, expected {d}x{d} got {d}x{d}", .{ device.config.screen_width, device.config.screen_height, size.width, size.height }) catch "reloadOverlay: overlay rejected (wrong size)";
-            argonrun_log.warn(sz_msg);
-            return;
-        },
-        .allocation_failed => {
-            argonrun_log.warn("reloadOverlay: overlay alloc failed");
-            return;
-        },
-    };
-    framebuffer.overlay_spans = overlay.spans;
-    framebuffer.overlay_pixels = overlay.pixels;
+    display.reloadOverlay(allocator, path, &session.overlay_layer_ready);
 }
 
 /// Returns core dimensions in pixels.
@@ -824,7 +501,7 @@ pub fn deinit() void {
     clearSaveStateFrame();
     releaseMmaBuffers();
 
-    releaseOverlay(framebuffer.g_allocator);
+    display.releaseOverlay(framebuffer.g_allocator, &session.overlay_layer_ready);
     if (framebuffer.fb_fd >= 0) {
         _ = linux.close(framebuffer.fb_fd);
         framebuffer.fb_fd = -1;
@@ -1344,13 +1021,13 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const FrameGate = requests.FrameGate;
     /// Provides the original declaration for regression tests.
-    pub const finishFailedFrame = ModuleTestOwner.finishFailedFrame;
+    pub const finishFailedFrame = present.finishFailedFrame;
     pub const settleDeferredPresentFailure = ModuleTestOwner.settleDeferredPresentFailure;
     pub const stopMmaWorker = ModuleTestOwner.stopMmaWorker;
     /// Provides the original declaration for regression tests.
     pub const frameGateOpen = requests.frameGateOpen;
     /// Provides the original declaration for regression tests.
-    pub const handlePresentFailure = ModuleTestOwner.handlePresentFailure;
+    pub const handlePresentFailure = present.handlePresentFailure;
     /// Provides the original declaration for regression tests.
     pub const stageBegunCore = requests.stageBegunCore;
     /// Provides the original declaration for regression tests.
@@ -1358,7 +1035,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const tileRect = osd_plan.tileRect;
     /// Provides the original declaration for regression tests.
-    pub const pageFlipReady = ModuleTestOwner.pageFlipReady;
+    pub const pageFlipReady = present.pageFlipReady;
     /// Provides the original declaration for regression tests.
     pub const visibleOsdTile = osd_plan.visibleOsdTile;
     /// Provides the original declaration for regression tests.
@@ -1390,7 +1067,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const prepareCachedOverlayLayer = layers.prepareCachedOverlayLayer;
     /// Provides the original declaration for regression tests.
-    pub const presentSoftwareBuffer = ModuleTestOwner.presentSoftwareBuffer;
+    pub const presentSoftwareBuffer = present.presentSoftwareBuffer;
     /// Borrows original mutable storage for regression tests.
     pub const raw_capture_lifetime = &ModuleTestOwner.session.raw_capture_lifetime;
     /// Provides the original declaration for regression tests.
