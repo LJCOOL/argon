@@ -31,13 +31,13 @@ pub const FramePerf = struct {
     }
 
     /// Cancels any pending frame skip and its streak.
-    pub fn clearSkip(self: *FramePerf) void {
-        video.flags.skip_frame = false;
+    pub fn clearSkip(self: *FramePerf, vs: *video.State) void {
+        vs.flags.skip_frame = false;
         self.skip_count = 0;
     }
 
     /// Records frame work time, updates frame skipping, and returns the work end time.
-    pub fn endFrame(self: *FramePerf, frame_start_ns: u64, frame_target_ns: u64, deadline_ns: u64, ff_pace_active: bool) u64 {
+    pub fn endFrame(self: *FramePerf, vs: *video.State, frame_start_ns: u64, frame_target_ns: u64, deadline_ns: u64, ff_pace_active: bool) u64 {
         const work_end_ns = monotonicNs();
         const elapsed_ns = work_end_ns -| frame_start_ns;
         self.work_ns += elapsed_ns;
@@ -45,10 +45,10 @@ pub const FramePerf = struct {
         if (elapsed_ns > frame_target_ns) self.over += 1;
         self.frames += 1;
 
-        if (video.flags.skip_frame) {
+        if (vs.flags.skip_frame) {
             self.skips += 1;
             if (monotonicNs() >= deadline_ns or self.skip_count >= SKIP_CAP) {
-                video.flags.skip_frame = false;
+                vs.flags.skip_frame = false;
                 self.skip_count = 0;
             } else {
                 self.skip_count += 1;
@@ -56,7 +56,7 @@ pub const FramePerf = struct {
         } else {
             if (!ff_pace_active) {
                 if (elapsed_ns > frame_target_ns) {
-                    video.flags.skip_frame = true;
+                    vs.flags.skip_frame = true;
                     self.skip_count = 1;
                 }
             }
@@ -65,31 +65,31 @@ pub const FramePerf = struct {
     }
 
     /// Logs and resets the window once it holds 600 frames.
-    pub fn flushWindow(self: *FramePerf, work_end_ns: u64, frame_target_ns: u64) void {
+    pub fn flushWindow(self: *FramePerf, vs: *video.State, work_end_ns: u64, frame_target_ns: u64) void {
         if (self.frames == 600) {
             video.samplePanStats();
             if (self.log_enabled) {
-                const blit_avg_us: u64 = if (video.perf.blit_frames > 0)
-                    video.perf.blit_ns_total / video.perf.blit_frames / 1000
+                const blit_avg_us: u64 = if (vs.perf.blit_frames > 0)
+                    vs.perf.blit_ns_total / vs.perf.blit_frames / 1000
                 else
                     0;
-                const scale_avg_us: u64 = if (video.perf.scale_frames > 0)
-                    video.perf.scale_ns_total / video.perf.scale_frames / 1000
+                const scale_avg_us: u64 = if (vs.perf.scale_frames > 0)
+                    vs.perf.scale_ns_total / vs.perf.scale_frames / 1000
                 else
                     0;
-                const pan_avg_us: u64 = if (video.perf.pan_frames > 0)
-                    video.perf.pan_ns_total / video.perf.pan_frames / 1000
+                const pan_avg_us: u64 = if (vs.perf.pan_frames > 0)
+                    vs.perf.pan_ns_total / vs.perf.pan_frames / 1000
                 else
                     0;
                 const period_avg_us: u64 = (work_end_ns -| self.window_start_ns) / 600 / 1000;
-                const raw_capture_avg_us: u64 = if (video.perf.raw_capture_count > 0)
-                    video.perf.raw_capture_ns_total / video.perf.raw_capture_count / 1000
+                const raw_capture_avg_us: u64 = if (vs.perf.raw_capture_count > 0)
+                    vs.perf.raw_capture_ns_total / vs.perf.raw_capture_count / 1000
                 else
                     0;
                 var pb: [512]u8 = undefined;
-                const pm = if (video.perf.blit_stage_timing_enabled) blk: {
-                    const stage_frames = video.perf.scale_frames;
-                    const submission_avg_us: u64 = if (stage_frames > 0) video.perf.submission_ns_total / stage_frames / 1000 else 0;
+                const pm = if (vs.perf.blit_stage_timing_enabled) blk: {
+                    const stage_frames = vs.perf.scale_frames;
+                    const submission_avg_us: u64 = if (stage_frames > 0) vs.perf.submission_ns_total / stage_frames / 1000 else 0;
                     break :blk video.formatFramePerformanceLog(&pb, .{
                         .avg_us = self.work_ns / 600 / 1000,
                         .max_us = self.max_ns / 1000,
@@ -99,10 +99,10 @@ pub const FramePerf = struct {
                         .blit_avg_us = blit_avg_us,
                         .scale_avg_us = scale_avg_us,
                         .pan_avg_us = pan_avg_us,
-                        .pan_frames = video.perf.pan_frames,
+                        .pan_frames = vs.perf.pan_frames,
                         .period_avg_us = period_avg_us,
                         .profile_enabled = true,
-                        .raw_captures = video.perf.raw_capture_count,
+                        .raw_captures = vs.perf.raw_capture_count,
                         .raw_capture_avg_us = raw_capture_avg_us,
                         .submission_avg_us = submission_avg_us,
                     });
@@ -115,10 +115,10 @@ pub const FramePerf = struct {
                     .blit_avg_us = blit_avg_us,
                     .scale_avg_us = scale_avg_us,
                     .pan_avg_us = pan_avg_us,
-                    .pan_frames = video.perf.pan_frames,
+                    .pan_frames = vs.perf.pan_frames,
                     .period_avg_us = period_avg_us,
                     .profile_enabled = false,
-                    .raw_captures = video.perf.raw_capture_count,
+                    .raw_captures = vs.perf.raw_capture_count,
                     .raw_capture_avg_us = raw_capture_avg_us,
                 });
                 argonrun_log.info(pm);
@@ -128,12 +128,12 @@ pub const FramePerf = struct {
             self.over = 0;
             self.skips = 0;
             self.frames = 0;
-            video.perf.blit_ns_total = 0;
-            video.perf.blit_frames = 0;
-            video.perf.scale_ns_total = 0;
-            video.perf.scale_frames = 0;
+            vs.perf.blit_ns_total = 0;
+            vs.perf.blit_frames = 0;
+            vs.perf.scale_ns_total = 0;
+            vs.perf.scale_frames = 0;
             video.resetRawCaptureWindow();
-            video.perf.submission_ns_total = 0;
+            vs.perf.submission_ns_total = 0;
             self.window_start_ns = 0;
         }
     }

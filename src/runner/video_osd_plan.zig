@@ -7,7 +7,6 @@ const UiLayout = @import("ui_layout");
 const video_state = @import("video_state.zig");
 
 const request_types = device.frame_request;
-const framebuffer = &video_state.framebuffer;
 
 /// Describes an OSD tile and its logical position.
 pub const OsdTile = struct {
@@ -46,6 +45,7 @@ pub fn osdStateForTile(tile: OsdTile) OsdState {
 
 /// Returns the active OSD plan, rendering missing tiles; `requested_ui_scale` selects layout.
 pub fn activeOsdState(requested_ui_scale: ?u8) OsdState {
+    const framebuffer = &video_state.current().framebuffer;
     if (!osd.osdShouldRender()) return .inactive;
     const ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, requested_ui_scale, device.config.default_ui_scale);
     osd.ensureLayout(ui_layout);

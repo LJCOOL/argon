@@ -5,48 +5,43 @@ const frame_ops = @import("video_frame.zig");
 
 const SoftwareFrame = frame_ops.SoftwareFrame;
 
-/// Holds benchmark hashing requests and results; main thread only.
-const Bench = struct {
-    hash_request: ?u2 = null,
-    frame_hashes: [3]?u64 = .{ null, null, null },
-    hash_cost_ns: u64 = 0,
-};
+const video_state = @import("video_state.zig");
 
-var bench: Bench = .{};
+const Bench = video_state.Bench;
 
 /// Requests a one-shot hash of the next valid software frame for a checkpoint.
-pub fn requestBenchmarkFrameHash(slot: u2) void {
+pub fn requestBenchmarkFrameHash(bench: *Bench, slot: u2) void {
     if (slot >= bench.frame_hashes.len) return;
     bench.hash_request = slot;
     bench.hash_cost_ns = 0;
 }
 
 /// Returns the three checkpoint hashes captured during this video session.
-pub fn benchmarkFrameHashes() [3]?u64 {
+pub fn benchmarkFrameHashes(bench: *Bench) [3]?u64 {
     return bench.frame_hashes;
 }
 
 /// Takes and clears the most recent checkpoint hash cost.
-pub fn takeBenchmarkHashCostNs() u64 {
+pub fn takeBenchmarkHashCostNs(bench: *Bench) u64 {
     const cost = bench.hash_cost_ns;
     bench.hash_cost_ns = 0;
     return cost;
 }
 
 /// Clears checkpoint hashes, pending requests, and one-shot timing state.
-pub fn resetBenchmarkFrameHashes() void {
+pub fn resetBenchmarkFrameHashes(bench: *Bench) void {
     bench.hash_request = null;
     bench.frame_hashes = .{ null, null, null };
     bench.hash_cost_ns = 0;
 }
 
 /// Returns the checkpoint slot awaiting a hash, if any.
-pub fn pendingSlot() ?u2 {
+pub fn pendingSlot(bench: *Bench) ?u2 {
     return bench.hash_request;
 }
 
 /// Consumes the pending request for `slot`, hashing `frame` and timing it when present.
-pub fn completeRequest(slot: u2, frame: ?SoftwareFrame) void {
+pub fn completeRequest(bench: *Bench, slot: u2, frame: ?SoftwareFrame) void {
     bench.hash_request = null;
     bench.hash_cost_ns = 0;
     if (frame) |software_frame| {

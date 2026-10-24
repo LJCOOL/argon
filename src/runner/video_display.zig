@@ -8,10 +8,10 @@ const argonrun_log = @import("log.zig");
 const overlay_ops = @import("video_overlay.zig");
 const video_state = @import("video_state.zig");
 
-const framebuffer = &video_state.framebuffer;
 const buf_size = video_state.BUF_SIZE;
 
 fn refreshFbLineLength() void {
+    const framebuffer = &video_state.current().framebuffer;
     var finfo: fb_mod.FbFixScreenInfo = undefined;
     const r_fix = linux.ioctl(framebuffer.fb_fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&finfo));
     if (@as(isize, @bitCast(r_fix)) >= 0) {
@@ -23,6 +23,7 @@ fn refreshFbLineLength() void {
 
 /// Opens the framebuffer, clears pages, maps memory, and starts the blit worker when possible.
 pub fn open() !void {
+    const framebuffer = &video_state.current().framebuffer;
     framebuffer.active_pages = video_state.DEFAULT_PAGES;
     if (std.c.getenv("ARGON_PAGES")) |pages_env_z| {
         const pages_env = std.mem.span(pages_env_z);
@@ -40,7 +41,7 @@ pub fn open() !void {
     if (fd_i < 0) return error.FramebufferOpenFailed;
     framebuffer.fb_fd = @intCast(fd_i);
 
-    for (&framebuffer.pixel_bufs) |*buf| {
+    for (framebuffer.pixel_bufs) |*buf| {
         var i: usize = 0;
         while (i < buf_size) : (i += 4) {
             buf[i + 0] = 0x00;
@@ -95,6 +96,7 @@ pub fn open() !void {
 
 /// Decodes the initial overlay, if any, into framebuffer state; failures leave it unset.
 pub fn loadInitialOverlay(overlay_path: ?[:0]const u8) void {
+    const framebuffer = &video_state.current().framebuffer;
     const path = overlay_path orelse return;
     const overlay = switch (overlay_ops.decodeOverlay(framebuffer.g_allocator, path.ptr)) {
         .loaded => |data| data,
@@ -122,6 +124,7 @@ pub fn loadInitialOverlay(overlay_path: ?[:0]const u8) void {
 
 /// Frees decoded overlay storage and clears the cached layer flag.
 pub fn releaseOverlay(allocator: std.mem.Allocator, layer_ready: *bool) void {
+    const framebuffer = &video_state.current().framebuffer;
     layer_ready.* = false;
     if (framebuffer.overlay_spans) |spans| {
         allocator.free(spans);
@@ -135,6 +138,7 @@ pub fn releaseOverlay(allocator: std.mem.Allocator, layer_ready: *bool) void {
 
 /// Replaces decoded overlay pixels from path.
 pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8, layer_ready: *bool) void {
+    const framebuffer = &video_state.current().framebuffer;
     releaseOverlay(allocator, layer_ready);
 
     if (path.len == 0) return;

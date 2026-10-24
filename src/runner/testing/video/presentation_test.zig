@@ -94,8 +94,8 @@ test "development screenshot requests force one software composition" {
     defer dev_screenshot.complete();
     framebuffer.g_io = std.testing.io;
     framebuffer.fb_fd = -1;
-    (&subject.flags.skip_frame).* = true;
-    (&subject.flags.ff_suppress_present).* = true;
+    (&subject.TestAccess.flags.skip_frame).* = true;
+    (&subject.TestAccess.flags.ff_suppress_present).* = true;
     libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
     const source: u32 = 0x00112233;
 
@@ -274,14 +274,14 @@ test "normal fallback renders CRT core pixels without UI layers" {
     const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
     const old_overlay_spans = framebuffer.overlay_spans;
     const old_overlay_pixels = framebuffer.overlay_pixels;
-    const old_effect = video_state.effect.active;
+    const old_effect = video_state.test_state.effect.active;
     const old_ff_active = ff.ff_active;
     defer osd.resetState();
     defer {
         subject.TestAccess.presenter_active.*.store(old_active, .release);
         framebuffer.overlay_spans = old_overlay_spans;
         framebuffer.overlay_pixels = old_overlay_pixels;
-        video_state.effect.active = old_effect;
+        video_state.test_state.effect.active = old_effect;
         ff.ff_active = old_ff_active;
     }
 
@@ -291,7 +291,7 @@ test "normal fallback renders CRT core pixels without UI layers" {
     framebuffer.overlay_spans = @constCast(&overlay_spans);
     framebuffer.overlay_pixels = @constCast(&overlay_pixels);
     osd.get().active_osd = .settings;
-    video_state.effect.active = .crt;
+    video_state.test_state.effect.active = .crt;
     ff.ff_active = true;
 
     const source = [_]u32{
@@ -1001,84 +1001,84 @@ test "direct software presentation preserves padded framebuffer rows and accepts
 }
 
 test "reset clears scaler timing counters" {
-    const old_scale_ns_total = (&subject.perf.scale_ns_total).*;
-    const old_scale_frames = (&subject.perf.scale_frames).*;
+    const old_scale_ns_total = (&subject.TestAccess.perf.scale_ns_total).*;
+    const old_scale_frames = (&subject.TestAccess.perf.scale_frames).*;
     defer {
-        (&subject.perf.scale_ns_total).* = old_scale_ns_total;
-        (&subject.perf.scale_frames).* = old_scale_frames;
+        (&subject.TestAccess.perf.scale_ns_total).* = old_scale_ns_total;
+        (&subject.TestAccess.perf.scale_frames).* = old_scale_frames;
     }
 
-    (&subject.perf.scale_ns_total).* = 123;
-    (&subject.perf.scale_frames).* = 7;
+    (&subject.TestAccess.perf.scale_ns_total).* = 123;
+    (&subject.TestAccess.perf.scale_frames).* = 7;
     resetState();
 
-    try std.testing.expectEqual(@as(u64, 0), (&subject.perf.scale_ns_total).*);
-    try std.testing.expectEqual(@as(u32, 0), (&subject.perf.scale_frames).*);
+    try std.testing.expectEqual(@as(u64, 0), (&subject.TestAccess.perf.scale_ns_total).*);
+    try std.testing.expectEqual(@as(u32, 0), (&subject.TestAccess.perf.scale_frames).*);
 }
 
 test "reset clears raw capture and submission timing counters" {
-    const old_raw_capture_ns_total = (&subject.perf.raw_capture_ns_total).*;
-    const old_submission_ns_total = (&subject.perf.submission_ns_total).*;
+    const old_raw_capture_ns_total = (&subject.TestAccess.perf.raw_capture_ns_total).*;
+    const old_submission_ns_total = (&subject.TestAccess.perf.submission_ns_total).*;
     defer {
-        (&subject.perf.raw_capture_ns_total).* = old_raw_capture_ns_total;
-        (&subject.perf.submission_ns_total).* = old_submission_ns_total;
+        (&subject.TestAccess.perf.raw_capture_ns_total).* = old_raw_capture_ns_total;
+        (&subject.TestAccess.perf.submission_ns_total).* = old_submission_ns_total;
     }
 
-    (&subject.perf.raw_capture_ns_total).* = 1;
-    (&subject.perf.submission_ns_total).* = 2;
+    (&subject.TestAccess.perf.raw_capture_ns_total).* = 1;
+    (&subject.TestAccess.perf.submission_ns_total).* = 2;
     resetState();
 
-    try std.testing.expectEqual(@as(u64, 0), (&subject.perf.raw_capture_ns_total).*);
-    try std.testing.expectEqual(@as(u64, 0), (&subject.perf.raw_capture_count).*);
-    try std.testing.expectEqual(@as(u64, 0), (&subject.perf.submission_ns_total).*);
+    try std.testing.expectEqual(@as(u64, 0), (&subject.TestAccess.perf.raw_capture_ns_total).*);
+    try std.testing.expectEqual(@as(u64, 0), (&subject.TestAccess.perf.raw_capture_count).*);
+    try std.testing.expectEqual(@as(u64, 0), (&subject.TestAccess.perf.submission_ns_total).*);
 }
 
 test "reset clears raw snapshot counters" {
-    const old_raw_capture_count = (&subject.perf.raw_capture_count).*;
-    const old_raw_capture_ns_total = (&subject.perf.raw_capture_ns_total).*;
+    const old_raw_capture_count = (&subject.TestAccess.perf.raw_capture_count).*;
+    const old_raw_capture_ns_total = (&subject.TestAccess.perf.raw_capture_ns_total).*;
     const old_raw_capture_lifetime = subject.TestAccess.raw_capture_lifetime.*;
     defer {
-        (&subject.perf.raw_capture_count).* = old_raw_capture_count;
-        (&subject.perf.raw_capture_ns_total).* = old_raw_capture_ns_total;
+        (&subject.TestAccess.perf.raw_capture_count).* = old_raw_capture_count;
+        (&subject.TestAccess.perf.raw_capture_ns_total).* = old_raw_capture_ns_total;
         subject.TestAccess.raw_capture_lifetime.* = old_raw_capture_lifetime;
     }
 
-    (&subject.perf.raw_capture_count).* = 3;
-    (&subject.perf.raw_capture_ns_total).* = 7;
+    (&subject.TestAccess.perf.raw_capture_count).* = 3;
+    (&subject.TestAccess.perf.raw_capture_ns_total).* = 7;
     subject.TestAccess.raw_capture_lifetime.* = .{ .count = 8, .total_ns = 20 };
     resetState();
 
-    try std.testing.expectEqual(@as(u64, 0), (&subject.perf.raw_capture_count).*);
-    try std.testing.expectEqual(@as(u64, 0), (&subject.perf.raw_capture_ns_total).*);
+    try std.testing.expectEqual(@as(u64, 0), (&subject.TestAccess.perf.raw_capture_count).*);
+    try std.testing.expectEqual(@as(u64, 0), (&subject.TestAccess.perf.raw_capture_ns_total).*);
     try std.testing.expectEqual(RawCaptureStats{ .count = 0, .total_ns = 0 }, rawCaptureStats());
 }
 
 test "stage timing is disabled by default without extra callback clocks" {
-    const old_blit_stage_timing_enabled = (&subject.perf.blit_stage_timing_enabled).*;
+    const old_blit_stage_timing_enabled = (&subject.TestAccess.perf.blit_stage_timing_enabled).*;
     const old_test_now_ns = subject.TestAccess.test_now_ns.*;
     const old_test_now_ns_calls = subject.TestAccess.test_now_ns_calls.*;
     const old_fb_fd = framebuffer.fb_fd;
     const old_db_enabled = framebuffer.db_enabled;
     const old_mmap_ptr = framebuffer.mmap_ptr;
     const old_pixel_format = libretro.env_state.pixel_format;
-    const old_skip_frame = (&subject.flags.skip_frame).*;
-    const old_ff_suppress_present = (&subject.flags.ff_suppress_present).*;
+    const old_skip_frame = (&subject.TestAccess.flags.skip_frame).*;
+    const old_ff_suppress_present = (&subject.TestAccess.flags.ff_suppress_present).*;
     const old_ff_active = ff.ff_active;
     defer osd.resetState();
     defer {
-        (&subject.perf.blit_stage_timing_enabled).* = old_blit_stage_timing_enabled;
+        (&subject.TestAccess.perf.blit_stage_timing_enabled).* = old_blit_stage_timing_enabled;
         subject.TestAccess.test_now_ns.* = old_test_now_ns;
         subject.TestAccess.test_now_ns_calls.* = old_test_now_ns_calls;
         framebuffer.fb_fd = old_fb_fd;
         framebuffer.db_enabled = old_db_enabled;
         framebuffer.mmap_ptr = old_mmap_ptr;
         libretro.env_state.pixel_format = old_pixel_format;
-        (&subject.flags.skip_frame).* = old_skip_frame;
-        (&subject.flags.ff_suppress_present).* = old_ff_suppress_present;
+        (&subject.TestAccess.flags.skip_frame).* = old_skip_frame;
+        (&subject.TestAccess.flags.ff_suppress_present).* = old_ff_suppress_present;
         ff.ff_active = old_ff_active;
     }
 
-    try std.testing.expect(!(&subject.perf.blit_stage_timing_enabled).*);
+    try std.testing.expect(!(&subject.TestAccess.perf.blit_stage_timing_enabled).*);
     subject.TestAccess.test_now_ns.* = 0;
     subject.TestAccess.test_now_ns_calls.* = 0;
     const mapped = try std.testing.allocator.alloc(u8, buf_size);
@@ -1087,8 +1087,8 @@ test "stage timing is disabled by default without extra callback clocks" {
     framebuffer.db_enabled = false;
     framebuffer.mmap_ptr = mapped.ptr;
     libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
-    (&subject.flags.skip_frame).* = false;
-    (&subject.flags.ff_suppress_present).* = false;
+    (&subject.TestAccess.flags.skip_frame).* = false;
+    (&subject.TestAccess.flags.ff_suppress_present).* = false;
     ff.ff_active = false;
     osd.get().active_osd = .none;
 
@@ -1100,7 +1100,7 @@ test "stage timing is disabled by default without extra callback clocks" {
 
 test "enabled stage timing accumulates every callback stage" {
     const timestamps = [_]u64{ 0, 10, 20, 30, 50, 60, 90, 100, 140, 150, 200, 210, 270, 280 };
-    const old_blit_stage_timing_enabled = (&subject.perf.blit_stage_timing_enabled).*;
+    const old_blit_stage_timing_enabled = (&subject.TestAccess.perf.blit_stage_timing_enabled).*;
     const old_test_now_ns = subject.TestAccess.test_now_ns.*;
     const old_test_now_ns_calls = subject.TestAccess.test_now_ns_calls.*;
     const old_test_now_ns_sequence = subject.TestAccess.test_now_ns_sequence.*;
@@ -1109,18 +1109,18 @@ test "enabled stage timing accumulates every callback stage" {
     const old_db_enabled = framebuffer.db_enabled;
     const old_mmap_ptr = framebuffer.mmap_ptr;
     const old_pixel_format = libretro.env_state.pixel_format;
-    const old_skip_frame = (&subject.flags.skip_frame).*;
-    const old_ff_suppress_present = (&subject.flags.ff_suppress_present).*;
+    const old_skip_frame = (&subject.TestAccess.flags.skip_frame).*;
+    const old_ff_suppress_present = (&subject.TestAccess.flags.ff_suppress_present).*;
     const old_ff_active = ff.ff_active;
-    const old_blit_ns_total = (&subject.perf.blit_ns_total).*;
-    const old_blit_frames = (&subject.perf.blit_frames).*;
-    const old_scale_ns_total = (&subject.perf.scale_ns_total).*;
-    const old_scale_frames = (&subject.perf.scale_frames).*;
-    const old_raw_capture_ns_total = (&subject.perf.raw_capture_ns_total).*;
-    const old_submission_ns_total = (&subject.perf.submission_ns_total).*;
+    const old_blit_ns_total = (&subject.TestAccess.perf.blit_ns_total).*;
+    const old_blit_frames = (&subject.TestAccess.perf.blit_frames).*;
+    const old_scale_ns_total = (&subject.TestAccess.perf.scale_ns_total).*;
+    const old_scale_frames = (&subject.TestAccess.perf.scale_frames).*;
+    const old_raw_capture_ns_total = (&subject.TestAccess.perf.raw_capture_ns_total).*;
+    const old_submission_ns_total = (&subject.TestAccess.perf.submission_ns_total).*;
     defer osd.resetState();
     defer {
-        (&subject.perf.blit_stage_timing_enabled).* = old_blit_stage_timing_enabled;
+        (&subject.TestAccess.perf.blit_stage_timing_enabled).* = old_blit_stage_timing_enabled;
         subject.TestAccess.test_now_ns.* = old_test_now_ns;
         subject.TestAccess.test_now_ns_calls.* = old_test_now_ns_calls;
         subject.TestAccess.test_now_ns_sequence.* = old_test_now_ns_sequence;
@@ -1129,18 +1129,18 @@ test "enabled stage timing accumulates every callback stage" {
         framebuffer.db_enabled = old_db_enabled;
         framebuffer.mmap_ptr = old_mmap_ptr;
         libretro.env_state.pixel_format = old_pixel_format;
-        (&subject.flags.skip_frame).* = old_skip_frame;
-        (&subject.flags.ff_suppress_present).* = old_ff_suppress_present;
+        (&subject.TestAccess.flags.skip_frame).* = old_skip_frame;
+        (&subject.TestAccess.flags.ff_suppress_present).* = old_ff_suppress_present;
         ff.ff_active = old_ff_active;
-        (&subject.perf.blit_ns_total).* = old_blit_ns_total;
-        (&subject.perf.blit_frames).* = old_blit_frames;
-        (&subject.perf.scale_ns_total).* = old_scale_ns_total;
-        (&subject.perf.scale_frames).* = old_scale_frames;
-        (&subject.perf.raw_capture_ns_total).* = old_raw_capture_ns_total;
-        (&subject.perf.submission_ns_total).* = old_submission_ns_total;
+        (&subject.TestAccess.perf.blit_ns_total).* = old_blit_ns_total;
+        (&subject.TestAccess.perf.blit_frames).* = old_blit_frames;
+        (&subject.TestAccess.perf.scale_ns_total).* = old_scale_ns_total;
+        (&subject.TestAccess.perf.scale_frames).* = old_scale_frames;
+        (&subject.TestAccess.perf.raw_capture_ns_total).* = old_raw_capture_ns_total;
+        (&subject.TestAccess.perf.submission_ns_total).* = old_submission_ns_total;
     }
 
-    (&subject.perf.blit_stage_timing_enabled).* = true;
+    (&subject.TestAccess.perf.blit_stage_timing_enabled).* = true;
     subject.TestAccess.test_now_ns.* = null;
     subject.TestAccess.test_now_ns_calls.* = 0;
     subject.TestAccess.test_now_ns_sequence.* = &timestamps;
@@ -1151,27 +1151,27 @@ test "enabled stage timing accumulates every callback stage" {
     framebuffer.db_enabled = false;
     framebuffer.mmap_ptr = mapped.ptr;
     libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
-    (&subject.flags.skip_frame).* = false;
-    (&subject.flags.ff_suppress_present).* = false;
+    (&subject.TestAccess.flags.skip_frame).* = false;
+    (&subject.TestAccess.flags.ff_suppress_present).* = false;
     ff.ff_active = false;
     osd.get().active_osd = .none;
-    (&subject.perf.blit_ns_total).* = 0;
-    (&subject.perf.blit_frames).* = 0;
-    (&subject.perf.scale_ns_total).* = 0;
-    (&subject.perf.scale_frames).* = 0;
-    (&subject.perf.raw_capture_ns_total).* = 0;
-    (&subject.perf.submission_ns_total).* = 0;
+    (&subject.TestAccess.perf.blit_ns_total).* = 0;
+    (&subject.TestAccess.perf.blit_frames).* = 0;
+    (&subject.TestAccess.perf.scale_ns_total).* = 0;
+    (&subject.TestAccess.perf.scale_frames).* = 0;
+    (&subject.TestAccess.perf.raw_capture_ns_total).* = 0;
+    (&subject.TestAccess.perf.submission_ns_total).* = 0;
 
     const pixel: u16 = 0;
     videoRefreshCallback(&pixel, 1, 1, @sizeOf(@TypeOf(pixel)));
 
-    try std.testing.expectEqual(@as(u64, 10), (&subject.perf.blit_ns_total).*);
-    try std.testing.expectEqual(@as(u64, 0), (&subject.perf.scale_ns_total).*);
-    try std.testing.expectEqual(@as(u64, 0), (&subject.perf.raw_capture_ns_total).*);
-    try std.testing.expectEqual(@as(u64, 0), (&subject.perf.raw_capture_count).*);
-    try std.testing.expectEqual(@as(u64, 0), (&subject.perf.submission_ns_total).*);
-    try std.testing.expectEqual(@as(u32, 1), (&subject.perf.blit_frames).*);
-    try std.testing.expectEqual(@as(u32, 0), (&subject.perf.scale_frames).*);
+    try std.testing.expectEqual(@as(u64, 10), (&subject.TestAccess.perf.blit_ns_total).*);
+    try std.testing.expectEqual(@as(u64, 0), (&subject.TestAccess.perf.scale_ns_total).*);
+    try std.testing.expectEqual(@as(u64, 0), (&subject.TestAccess.perf.raw_capture_ns_total).*);
+    try std.testing.expectEqual(@as(u64, 0), (&subject.TestAccess.perf.raw_capture_count).*);
+    try std.testing.expectEqual(@as(u64, 0), (&subject.TestAccess.perf.submission_ns_total).*);
+    try std.testing.expectEqual(@as(u32, 1), (&subject.TestAccess.perf.blit_frames).*);
+    try std.testing.expectEqual(@as(u32, 0), (&subject.TestAccess.perf.scale_frames).*);
     try std.testing.expectEqual(@as(u32, 2), subject.TestAccess.test_now_ns_calls.*);
 }
 

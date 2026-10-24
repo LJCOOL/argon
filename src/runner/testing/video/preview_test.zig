@@ -84,12 +84,12 @@ test "settings scaling uses retained dimensions after changing modes" {
 
 test "launcher preview composes a native frame with temporary settings" {
     const old_scale = scale_state.*;
-    const old_effect = video_state.effect.active;
+    const old_effect = video_state.test_state.effect.active;
     const old_overlay_spans = framebuffer.overlay_spans;
     const old_overlay_pixels = framebuffer.overlay_pixels;
     defer {
         scale_state.* = old_scale;
-        video_state.effect.active = old_effect;
+        video_state.test_state.effect.active = old_effect;
         framebuffer.overlay_spans = old_overlay_spans;
         framebuffer.overlay_pixels = old_overlay_pixels;
     }
@@ -114,7 +114,7 @@ test "launcher preview composes a native frame with temporary settings" {
     var overlay_pixels = [_]u32{0xffff0000};
     framebuffer.overlay_spans = spans[0..];
     framebuffer.overlay_pixels = overlay_pixels[0..];
-    video_state.effect.active = .lcd;
+    video_state.test_state.effect.active = .lcd;
 
     const frame_pixels = [_]u8{ 0x56, 0x34, 0x12, 0, 0x56, 0x34, 0x12, 0 };
     const frame = core_frame.FrameView{
@@ -140,7 +140,7 @@ test "launcher preview composes a native frame with temporary settings" {
     try std.testing.expectEqual(destination[0], destination[@as(usize, device.config.screen_width) * (device.config.screen_height / 2)]);
     try std.testing.expectEqual(destination[0], destination[pixel_count - 1]);
     try std.testing.expectEqual(expected_scale, scale_state.*);
-    try std.testing.expectEqual(display_effect.DisplayEffect.lcd, video_state.effect.active);
+    try std.testing.expectEqual(display_effect.DisplayEffect.lcd, video_state.test_state.effect.active);
     try std.testing.expectEqual(spans[0..].ptr, framebuffer.overlay_spans.?.ptr);
     try std.testing.expectEqual(overlay_pixels[0..].ptr, framebuffer.overlay_pixels.?.ptr);
 }
@@ -195,12 +195,12 @@ test "invalid retained settings snapshots cannot populate the background cache" 
 
 test "temporary preview failures restore active video state" {
     const previous_scale = scale_state.*;
-    const previous_effect = video_state.effect.active;
+    const previous_effect = video_state.test_state.effect.active;
     const previous_spans = framebuffer.overlay_spans;
     const previous_pixels = framebuffer.overlay_pixels;
     defer {
         scale_state.* = previous_scale;
-        video_state.effect.active = previous_effect;
+        video_state.test_state.effect.active = previous_effect;
         framebuffer.overlay_spans = previous_spans;
         framebuffer.overlay_pixels = previous_pixels;
     }
@@ -214,7 +214,7 @@ test "temporary preview failures restore active video state" {
     @memset(&scale_state.row_lut, 9);
     @memset(&scale_state.col_lut_rev, 11);
     const expected_scale = scale_state.*;
-    video_state.effect.active = .crt;
+    video_state.test_state.effect.active = .crt;
     var original_spans = [_]OverlaySpan{.{ .dst_offset = 0, .len = 1, .pixels_offset = 0 }};
     var original_pixels = [_]u32{0x7f123456};
     framebuffer.overlay_spans = &original_spans;
@@ -249,7 +249,7 @@ test "temporary preview failures restore active video state" {
         ));
         if (use_failure) try std.testing.expect(failing.has_induced_failure);
         try std.testing.expect(std.meta.eql(expected_scale, scale_state.*));
-        try std.testing.expectEqual(display_effect.DisplayEffect.crt, video_state.effect.active);
+        try std.testing.expectEqual(display_effect.DisplayEffect.crt, video_state.test_state.effect.active);
         try std.testing.expect(framebuffer.overlay_spans.?.ptr == original_spans[0..].ptr);
         try std.testing.expect(framebuffer.overlay_pixels.?.ptr == original_pixels[0..].ptr);
         try std.testing.expectEqual(@as(u32, 0x7f123456), original_pixels[0]);
@@ -259,7 +259,7 @@ test "temporary preview failures restore active video state" {
     invalid_frame.pixels = &.{};
     try std.testing.expect(!renderCorePreviewWithSettings(allocator, &destination, .{ .x = 0, .y = 0, .width = 2, .height = 2 }, invalid_frame, .{ .scale_mode = .fit }));
     try std.testing.expect(std.meta.eql(expected_scale, scale_state.*));
-    try std.testing.expectEqual(display_effect.DisplayEffect.crt, video_state.effect.active);
+    try std.testing.expectEqual(display_effect.DisplayEffect.crt, video_state.test_state.effect.active);
     try std.testing.expect(framebuffer.overlay_spans.?.ptr == original_spans[0..].ptr);
     try std.testing.expect(framebuffer.overlay_pixels.?.ptr == original_pixels[0..].ptr);
 }

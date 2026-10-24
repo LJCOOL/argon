@@ -8,8 +8,6 @@ const preview_ops = @import("video_preview.zig");
 const osd_plan = @import("video_osd_plan.zig");
 const video_state = @import("video_state.zig");
 
-const framebuffer = &video_state.framebuffer;
-const osd_state = &video_state.osd_state;
 
 /// Main-thread settings backdrop pixels; valid after `prepareSettingsBackground` succeeds.
 var settings_background: [device.config.screen_width * device.config.screen_height]u32 align(64) = undefined;
@@ -48,6 +46,7 @@ pub fn panelPixelIndex(comptime orientation: device.PanelOrientation, logical_x:
 
 /// Renders the retained core frame into the backdrop once; `ready` records success.
 pub fn prepareSettingsBackground(ready: *bool) bool {
+    const osd_state = &video_state.current().osd_state;
     if (osd_state.raw_snapshot_state != .ready) return false;
     const width = osd_state.raw_core_w;
     const height = osd_state.raw_core_h;
@@ -71,6 +70,7 @@ pub fn prepareSettingsBackground(ready: *bool) bool {
 
 /// Alpha-blends the OSD tile onto a software page in panel order.
 pub fn blendSettingsCard(back: u32, tile: osd_plan.OsdTile) void {
+    const framebuffer = &video_state.current().framebuffer;
     const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
     for (0..tile.height) |y| {
         for (0..tile.width) |x| {

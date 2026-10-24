@@ -18,7 +18,6 @@ const SoftwareFrame = frame_ops.SoftwareFrame;
 const OsdTile = osd_plan.OsdTile;
 const tileRect = osd_plan.tileRect;
 const badgeRect = osd_plan.badgeRect;
-const scale_state = &video_state.scale;
 
 /// Collects readiness conditions for beginning a hardware frame.
 pub const FrameGate = struct {
@@ -92,6 +91,7 @@ pub fn stageCoreFrame(
     staged: request_types.StagedImage,
     stage_core: *const fn ([]u32, NeonCoreInput) bool,
 ) bool {
+    const scale_state = &video_state.current().scale;
     if (input.filter != .nearest) {
         if (crt) return neon_ops.stageIntegerCrtFrame(staging_pixels, input.frame, staged.stride_bytes / @sizeOf(u32), staged.width, staged.height);
         return neon_ops.stageIntegerCoreFrame(staging_pixels, input.frame, staged.stride_bytes / @sizeOf(u32), staged.width, staged.height);
@@ -136,6 +136,7 @@ pub fn sourceFormat(frame: SoftwareFrame) request_types.PixelFormat {
 
 /// Builds the presenter effect for the active display effect, or null when unavailable.
 pub fn effectRequest(beam_cache: *display_effect.CrtBeamCache(device.config.screen_height), active: display_effect.DisplayEffect, input: FrameInput) ?request_types.Effect {
+    const scale_state = &video_state.current().scale;
     return switch (active) {
         .off => .none,
         .crt => .{ .crt = .{ .beam_coverage = beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return null } },

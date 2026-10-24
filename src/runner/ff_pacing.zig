@@ -18,7 +18,7 @@ pub const FfPacing = struct {
     last_present_ns: u64 = 0,
 
     /// Handles fast-forward input, audio muting and present throttling; returns whether to pace fast.
-    pub fn update(self: *FfPacing, input_state: *input.State, perf: *FramePerf) bool {
+    pub fn update(self: *FfPacing, input_state: *input.State, perf: *FramePerf, vs: *video.State) bool {
         const ff_toggle_edge = input.consumePendingFfToggle(input_state);
         const ff_hold_edge = input.consumePendingFfHold(input_state);
         if (ff.ff_momentary and !input_state.menu_held) ff.endHold();
@@ -33,7 +33,7 @@ pub const FfPacing = struct {
             if (ff.ff_active) {
                 audio.setFastForwardMute(true);
                 audio.ffRingFlush();
-                perf.clearSkip();
+                perf.clearSkip(vs);
             } else {
                 audio.ffRingFlush();
                 audio.setFastForwardMute(false);
@@ -42,9 +42,9 @@ pub const FfPacing = struct {
         }
 
         if (ff_pace_active and self.last_present_ns != 0 and monotonicNs() - self.last_present_ns < 16_666_666) {
-            video.flags.ff_suppress_present = true;
+            vs.flags.ff_suppress_present = true;
         } else {
-            video.flags.ff_suppress_present = false;
+            vs.flags.ff_suppress_present = false;
             if (ff_pace_active) self.last_present_ns = monotonicNs();
         }
         if (!ff_pace_active) self.last_present_ns = 0;

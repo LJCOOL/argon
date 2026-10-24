@@ -107,6 +107,7 @@ pub fn run(
     swap_after_one_frame: *bool,
     ds_overclock: *?cpu_ctl.DsOverclock,
     audio_state: *audio.State,
+    video_state: *video.State,
 ) bool {
     if (signal_mod.isShutdownRequested()) {
         if (!tmpfs.writeShutdownRequested(false)) argonrun_log.err("runner: failed to publish shutdown request");
@@ -114,7 +115,7 @@ pub fn run(
 
     if (should_exit or signal_mod.isShutdownRequested()) {
         video.requestSaveStateFrame(allocator);
-        video.flags.skip_frame = false;
+        video_state.flags.skip_frame = false;
         for (0..6) |_| {
             invokeCore(fns.retro_run, .require_video);
             if (video.saveStateFrameView() != null) break;

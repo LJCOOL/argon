@@ -13,8 +13,6 @@ const video_ds = @import("video_ds.zig");
 const video_state = @import("video_state.zig");
 
 const presenter = device.FramePresenter;
-const framebuffer = &video_state.framebuffer;
-const ds = &video_ds.ds;
 const NUM_PAGES = video_state.NUM_PAGES;
 const buf_size = video_state.BUF_SIZE;
 
@@ -38,6 +36,7 @@ pub fn disablePresenter() callconv(.c) void {
 
 /// Reports whether mapped, double-buffered page flipping is available.
 pub fn pageFlipReady() bool {
+    const framebuffer = &video_state.current().framebuffer;
     return framebuffer.mmap_ptr != null and framebuffer.db_enabled and framebuffer.active_pages >= 2;
 }
 
@@ -85,6 +84,7 @@ pub fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
 
 /// Presents a recorded failed frame in software; call only from the main thread.
 pub fn settleDeferredPresentFailure() void {
+    const framebuffer = &video_state.current().framebuffer;
     if (shared.deferred_failure.load(.acquire) == 0) return;
     framebuffer.blit_thread.waitUntilIdle();
     const recorded: DeferredFailure = @bitCast(shared.deferred_failure.swap(0, .acq_rel));
@@ -99,6 +99,7 @@ pub fn settleDeferredPresentFailure() void {
 
 /// Recovers a failed hardware frame on the blit worker and records it for the main thread.
 pub fn handlePresentFailure(context: *anyopaque) callconv(.c) void {
+    const framebuffer = &video_state.current().framebuffer;
     const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
     const page = job.hw_callback_page;
     const frame: ?*const presenter.Frame = if (job.hw_context) |held| @ptrCast(@alignCast(held)) else null;
@@ -114,6 +115,8 @@ pub fn releaseJobScreenshotClaim(context: *anyopaque) callconv(.c) void {
 
 /// Presents page zero through hardware for transitions; disables the presenter on failure.
 pub fn tryPresentTransitionFrame() bool {
+    const framebuffer = &video_state.current().framebuffer;
+    const ds = &video_state.current().ds;
     if (!shared.presenter_active.load(.acquire)) return false;
     if (!presenter.isInitialized()) {
         disablePresenter();
@@ -150,6 +153,7 @@ pub fn tryPresentTransitionFrame() bool {
 
 /// Copies a software page to the display and pans to page zero.
 pub fn presentSoftwareBuffer(back: u32) void {
+    const framebuffer = &video_state.current().framebuffer;
     if (framebuffer.fb_fd < 0 or back >= NUM_PAGES) return;
     const row_bytes = device.config.screen_width * device.config.bytes_per_pixel;
     const line_length = if (framebuffer.fb_line_length >= row_bytes)
@@ -192,6 +196,7 @@ pub fn presentSoftwareBuffer(back: u32) void {
 
 /// Queues a software page for the blit worker, or presents it directly; optionally captures a screenshot.
 pub fn submitVideoBuffer(back: u32, capture_screenshot: bool) void {
+    const framebuffer = &video_state.current().framebuffer;
     if (capture_screenshot) screenshot.capturePendingSoftwareFrame(back);
     if (framebuffer.db_enabled and framebuffer.mmap_ptr != null) {
         asm volatile ("dsb sy" ::: .{ .memory = true });
@@ -212,6 +217,7 @@ pub fn submitVideoBuffer(back: u32, capture_screenshot: bool) void {
 
 /// Presents page zero through hardware when possible, otherwise in software.
 pub fn presentFrame() void {
+    const framebuffer = &video_state.current().framebuffer;
     if (framebuffer.fb_fd < 0) return;
     settleDeferredPresentFailure();
     if (tryPresentTransitionFrame()) return;

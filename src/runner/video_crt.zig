@@ -9,10 +9,10 @@ const std = @import("std");
 const transition = @import("transition.zig");
 const video_state = @import("video_state.zig");
 
-const framebuffer = &video_state.framebuffer;
 
 /// Draws the vertical squeeze from the animation source at eased progress `t` in 0..1.
 pub fn renderSqueezeFrame(t: f32) void {
+    const framebuffer = &video_state.current().framebuffer;
     const center_y = device.config.screen_height / 2;
     const eased = transition.easeOutCubic(t);
     const scale = @max(1.0 - eased, 0.01);
@@ -62,6 +62,7 @@ pub fn renderSqueezeFrame(t: f32) void {
 
 /// Draws the fading scanline from the animation source at eased progress `t` in 0..1.
 pub fn renderFadeFrame(t: f32) void {
+    const framebuffer = &video_state.current().framebuffer;
     const center_y = device.config.screen_height / 2;
     const eased = transition.easeInCubic(t);
     const brightness: f32 = 1.0 - eased;
@@ -99,6 +100,7 @@ pub fn renderFadeFrame(t: f32) void {
 
 /// Runs the timed CRT shutdown transition.
 pub fn renderCrtShutdown() void {
+    const framebuffer = &video_state.current().framebuffer;
     if (framebuffer.fb_fd < 0) return;
 
     if (framebuffer.db_enabled) {
@@ -108,7 +110,7 @@ pub fn renderCrtShutdown() void {
     present.settleDeferredPresentFailure();
 
     if (!screenshot.copyDisplayedMappedPageToAnimSource()) {
-        @memcpy(&framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
+        @memcpy(framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
     }
 
     if (!osd.get().animations_enabled) {

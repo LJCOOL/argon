@@ -12,8 +12,6 @@ const libretro = @import("libretro.zig");
 const argonrun_log = @import("log.zig");
 const overlay_ops = @import("video_overlay.zig");
 const OverlayData = overlay_ops.OverlayData;
-const framebuffer = &video_state.framebuffer;
-const scale_state = &video_state.scale;
 var crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{};
 
 /// Describes a runner-video preview region in destination pixels.
@@ -53,6 +51,8 @@ fn blendArgb(destination: u32, source: u32) u32 {
 
 /// Draws a native frame using the current viewport, overlay, and display-effect settings.
 pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_frame.FrameView) bool {
+    const framebuffer = &video_state.current().framebuffer;
+    const scale_state = &video_state.current().scale;
     const width: u32 = @intCast(device.config.screen_width);
     const height: u32 = @intCast(device.config.screen_height);
     if (frame.width == 0 or frame.height == 0 or rect.width == 0 or rect.height == 0 or
@@ -107,7 +107,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         }
     }
 
-    var filter_plan: filter_ops.Plan = .{ .crt = video_state.effect.active == .crt };
+    var filter_plan: filter_ops.Plan = .{ .crt = video_state.current().effect.active == .crt };
     const selected_filter = scale_state.effectiveFilter();
     const software_frame = @import("video_frame.zig").SoftwareFrame{
         .bytes = frame.pixels.ptr,
@@ -118,7 +118,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         .format = if (frame.format == .rgb565) .rgb565 else .xrgb8888,
     };
     if (!filter_plan.prepare(frame.width, frame.height, draw_width, draw_height, selected_filter)) return false;
-    const beam_rows = if (video_state.effect.active == .crt)
+    const beam_rows = if (video_state.current().effect.active == .crt)
         (crt_beam_cache.prepare(frame.height, draw_height, draw_height) orelse return false)
     else
         null;
@@ -136,7 +136,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         while (col < draw_width) : (col += 1) {
             const source_x = @min(@as(u32, @intCast((@as(u64, col) * frame.width) / draw_width)), frame.width - 1);
             var color = filter_plan.sample(software_frame, col, row);
-            switch (video_state.effect.active) {
+            switch (video_state.current().effect.active) {
                 .off => {},
                 .crt => color = display_effect.attenuatePixelCoverage(color, scanline_coverage),
                 .lcd => {
@@ -182,8 +182,10 @@ pub fn renderCorePreviewWithSettings(
     frame: core_frame.FrameView,
     settings: CorePreviewSettings,
 ) bool {
+    const framebuffer = &video_state.current().framebuffer;
+    const scale_state = &video_state.current().scale;
     const previous_scale = scale_state.*;
-    const previous_effect = video_state.effect.active;
+    const previous_effect = video_state.current().effect.active;
     const previous_overlay_spans = framebuffer.overlay_spans;
     const previous_overlay_pixels = framebuffer.overlay_pixels;
     var temporary_overlay: ?OverlayData = null;
@@ -195,7 +197,7 @@ pub fn renderCorePreviewWithSettings(
             allocator.free(overlay.pixels);
         }
         scale_state.* = previous_scale;
-        video_state.effect.active = previous_effect;
+        video_state.current().effect.active = previous_effect;
     }
 
     framebuffer.overlay_spans = null;
@@ -209,7 +211,7 @@ pub fn renderCorePreviewWithSettings(
         .aspect_ratio = 0,
     };
     scale_mod.setScaleParams(settings.scale_mode, settings.aspect_ratio_override, geometry);
-    video_state.effect.active = settings.display_effect;
+    video_state.current().effect.active = settings.display_effect;
     scale_state.filter = settings.scaling_filter;
 
     if (settings.overlay_path) |path| {

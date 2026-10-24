@@ -7,7 +7,6 @@ const osd = @import("osd");
 const video_state = @import("video_state.zig");
 
 const presenter = device.FramePresenter;
-const framebuffer = &video_state.framebuffer;
 const OverlaySpan = video_state.OverlaySpan;
 
 /// Copies a tile into a zeroed strided layer; returns false when dimensions or stride are invalid.
@@ -66,6 +65,7 @@ pub fn copyOverlayLayer(destination: []u8, spans: []const OverlaySpan, pixels: [
 
 /// Reports whether a decoded overlay has visible spans.
 pub fn overlayHasSpans() bool {
+    const framebuffer = &video_state.current().framebuffer;
     return if (framebuffer.overlay_spans) |spans| spans.len != 0 else false;
 }
 
@@ -79,6 +79,7 @@ pub fn prepareCachedOverlayLayer(destination: []u8, spans: []const OverlaySpan, 
 
 /// Fills the presenter overlay layer, caching through `ready`; returns false on failure.
 pub fn prepareOverlayLayer(ready: *bool) bool {
+    const framebuffer = &video_state.current().framebuffer;
     const destination = presenter.layerBytes(.overlay) orelse return false;
     const spans = framebuffer.overlay_spans;
     if (spans == null or spans.?.len == 0) {

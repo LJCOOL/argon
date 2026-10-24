@@ -328,8 +328,8 @@ test "raw snapshot capture still runs when presentation is suppressed" {
     defer resetState();
     subject.TestAccess.test_now_ns.* = 0;
     framebuffer.fb_fd = -1;
-    (&subject.flags.skip_frame).* = true;
-    (&subject.flags.ff_suppress_present).* = true;
+    (&subject.TestAccess.flags.skip_frame).* = true;
+    (&subject.TestAccess.flags.ff_suppress_present).* = true;
     libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
     const source: u32 = 0x00112233;
 
@@ -398,22 +398,22 @@ test "raw snapshot rejects a packed result larger than its destination" {
 }
 
 test "raw capture window reset preserves lifetime statistics" {
-    const old_raw_capture_count = (&subject.perf.raw_capture_count).*;
-    const old_raw_capture_ns_total = (&subject.perf.raw_capture_ns_total).*;
+    const old_raw_capture_count = (&subject.TestAccess.perf.raw_capture_count).*;
+    const old_raw_capture_ns_total = (&subject.TestAccess.perf.raw_capture_ns_total).*;
     const old_raw_capture_lifetime = subject.TestAccess.raw_capture_lifetime.*;
     defer {
-        (&subject.perf.raw_capture_count).* = old_raw_capture_count;
-        (&subject.perf.raw_capture_ns_total).* = old_raw_capture_ns_total;
+        (&subject.TestAccess.perf.raw_capture_count).* = old_raw_capture_count;
+        (&subject.TestAccess.perf.raw_capture_ns_total).* = old_raw_capture_ns_total;
         subject.TestAccess.raw_capture_lifetime.* = old_raw_capture_lifetime;
     }
 
-    (&subject.perf.raw_capture_count).* = 4;
-    (&subject.perf.raw_capture_ns_total).* = 19;
+    (&subject.TestAccess.perf.raw_capture_count).* = 4;
+    (&subject.TestAccess.perf.raw_capture_ns_total).* = 19;
     subject.TestAccess.raw_capture_lifetime.* = .{ .count = 9, .total_ns = 31 };
     resetRawCaptureWindow();
 
-    try std.testing.expectEqual(@as(u64, 0), (&subject.perf.raw_capture_count).*);
-    try std.testing.expectEqual(@as(u64, 0), (&subject.perf.raw_capture_ns_total).*);
+    try std.testing.expectEqual(@as(u64, 0), (&subject.TestAccess.perf.raw_capture_count).*);
+    try std.testing.expectEqual(@as(u64, 0), (&subject.TestAccess.perf.raw_capture_ns_total).*);
     try std.testing.expectEqual(RawCaptureStats{ .count = 9, .total_ns = 31 }, rawCaptureStats());
 }
 

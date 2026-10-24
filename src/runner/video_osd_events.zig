@@ -4,23 +4,24 @@ const osd = @import("osd");
 const clock = @import("video_clock.zig");
 const video_state = @import("video_state.zig");
 
-const framebuffer = &video_state.framebuffer;
-const osd_state = &video_state.osd_state;
 
 /// Shows volume level for one second.
 pub fn notifyVolumeChange(level: u8) void {
+    const osd_state = &video_state.current().osd_state;
     osd_state.osd_level = level;
     osd.triggerOsd(.volume, level, 0, 1_000_000_000, @as(i64, @intCast(clock.nowNs())));
 }
 
 /// Shows active disc for one second.
 pub fn notifyDiscSwap(disc_num: u8) void {
+    const osd_state = &video_state.current().osd_state;
     osd_state.disc_osd_disc_num = disc_num;
     osd.triggerOsd(.disc, 0, disc_num, 1_000_000_000, @as(i64, @intCast(clock.nowNs())));
 }
 
 /// Shows brightness level for one second.
 pub fn notifyBrightnessChange(level: u8) void {
+    const osd_state = &video_state.current().osd_state;
     osd_state.brt_osd_level = level;
     osd.triggerOsd(.brightness, level, 0, 1_000_000_000, @as(i64, @intCast(clock.nowNs())));
 }
@@ -44,6 +45,7 @@ pub fn dismissIdleWarning() void {
 
 /// Updates OSD colors using packed values.
 pub fn setOsdThemeColours(bg: u32, fg: u32, accent: u32) void {
+    const framebuffer = &video_state.current().framebuffer;
     const changed = framebuffer.g_osd_bg != bg or framebuffer.g_osd_fg != fg or framebuffer.g_osd_accent != accent;
     osd.setRunnerBackgroundTint(bg);
     framebuffer.g_osd_bg = bg;
@@ -59,6 +61,7 @@ pub fn renderBrightnessOsdIfActive() void {
 
 /// Advances OSD animation once per frame.
 pub fn renderOsdAnimState() void {
+    const osd_state = &video_state.current().osd_state;
     const now_ns = clock.nowNs();
 
     const now_frame = now_ns / 16_666_667;

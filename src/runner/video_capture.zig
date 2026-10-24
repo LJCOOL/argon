@@ -9,10 +9,10 @@ const frame_ops = @import("video_frame.zig");
 const video_state = @import("video_state.zig");
 
 const SoftwareFrame = frame_ops.SoftwareFrame;
-const osd_state = &video_state.osd_state;
 
 /// Copies a requested core frame into the raw snapshot buffer; returns the copy time, or null on failure.
 pub fn captureRawCoreFrame(frame: SoftwareFrame) ?u64 {
+    const osd_state = &video_state.current().osd_state;
     if (osd_state.raw_snapshot_state != .requested) return null;
     const copy_width = @min(frame.width, @as(u32, device.config.screen_width));
     const copy_height = @min(frame.height, @as(u32, device.config.screen_height));
@@ -51,7 +51,7 @@ pub fn captureRawCoreFrame(frame: SoftwareFrame) ?u64 {
 
 /// Retains the frame for Save States when tracking; returns false when nothing was retained.
 pub fn captureSaveStateFrame(frame: SoftwareFrame) bool {
-    const state = &video_state.save_state_frame;
+    const state = &video_state.current().save_state_frame;
     if (!state.tracking) return false;
     const allocator = state.allocator orelse {
         state.tracking = false;

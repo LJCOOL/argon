@@ -18,6 +18,3 @@ pub const DsState = struct {
     /// Marks the packed settings preview as captured.
     settings_packed_ready: bool = false,
 };
-
-/// Process singleton for native DS presentation state.
-pub var ds: DsState = .{};

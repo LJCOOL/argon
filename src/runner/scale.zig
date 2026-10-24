@@ -6,7 +6,6 @@ const osd = @import("osd");
 const log = @import("log.zig");
 const video_state = @import("video_state.zig");
 
-const state = &video_state.scale;
 
 fn parseAspectString(value: []const u8) ?f32 {
     const colon = std.mem.indexOfScalar(u8, value, ':') orelse return null;
@@ -17,6 +16,7 @@ fn parseAspectString(value: []const u8) ?f32 {
 }
 
 fn computeNearestLuts(src_w: u32, src_h: u32, draw_w: u32, draw_h: u32) void {
+    const state = &video_state.current().scale;
     var dc: u32 = 0;
     while (dc < draw_w) : (dc += 1) state.col_lut[dc] = @intCast((@as(u64, dc) * src_w) / draw_w);
     var dr: u32 = 0;
@@ -32,6 +32,7 @@ pub fn fillPhysicalColumnLut(comptime orientation: device.PanelOrientation, phys
 
 /// Refreshes lookup tables when dimensions change.
 pub fn refreshLutsForSourceDimensions(src_w: u32, src_h: u32) bool {
+    const state = &video_state.current().scale;
     if (!state.scale_ready) return false;
     if (src_w == state.last_src_w and src_h == state.last_src_h) return false;
 
@@ -69,6 +70,7 @@ pub fn computeIntegerRect(src_w: u32, src_h: u32) struct { draw_w: u32, draw_h: 
 
 /// Applies geometry, mode, and lookup tables.
 pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, geo: libretro.c.retro_game_geometry) void {
+    const state = &video_state.current().scale;
     state.mode = scale_mode;
     state.base_w = geo.base_width;
     state.base_h = geo.base_height;

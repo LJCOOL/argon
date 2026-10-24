@@ -195,6 +195,9 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_0RGB1555;
 
     libretro.env_state.disk_control_callback = null;
+    var video_state: video.State = .{};
+    video.bind(&video_state);
+    defer video.unbind();
     video.resetState();
     const requested_ui_scale = session_settings.apply(params.io, allocator);
     video.setUiScale(requested_ui_scale);
@@ -367,7 +370,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     };
     var capture_ops = CaptureOps{ .fns = &fns, .control_ops = control_ops };
 
-    var frame_perf = frame_perf_mod.FramePerf{ .log_enabled = perf_log_startup or video.perf.blit_stage_timing_enabled };
+    var frame_perf = frame_perf_mod.FramePerf{ .log_enabled = perf_log_startup or video_state.perf.blit_stage_timing_enabled };
 
     var deadline_ns: u64 = monotonicNs() + frame_target_ns;
 
@@ -413,7 +416,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         if (settings_open_edge) menu_button_state.hold_start_ns = 0;
         const open_requested = !bench.enabled and settings_open_edge and osd.get().active_osd != .settings;
         if (open_requested) {
-            frame_perf.clearSkip();
+            frame_perf.clearSkip(&video_state);
         }
 
         const capture_outcome = settings_snapshot.runOneFrame(open_requested, &capture_ops);
@@ -436,7 +439,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                     benchmark_elapsed_ns = bench.runFrame(fns.retro_run, control_ops);
                 } else {
                     invokeCore(fns.retro_run, if (std.mem.eql(u8, params.core_name, "dsperate") and
-                        (video.flags.skip_frame or video.flags.ff_suppress_present)) .suppress_video else .normal);
+                        (video_state.flags.skip_frame or video_state.flags.ff_suppress_present)) .suppress_video else .normal);
                     control_iteration.runSteadyStateControls(control_ops, false);
                 }
             }
@@ -454,15 +457,15 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             disc_swap.step(&input_state, &swap_after_one_frame);
         }
 
-        const ff_pace_active = ff_pacing_state.update(&input_state, &frame_perf);
+        const ff_pace_active = ff_pacing_state.update(&input_state, &frame_perf, &video_state);
 
         idle_state.update(&input_state);
 
-        const work_end_ns = frame_perf.endFrame(frame_start_ns, frame_target_ns, deadline_ns, ff_pace_active);
+        const work_end_ns = frame_perf.endFrame(&video_state, frame_start_ns, frame_target_ns, deadline_ns, ff_pace_active);
 
         bench.record(benchmark_elapsed_ns, frame_target_ns);
 
-        frame_perf.flushWindow(work_end_ns, frame_target_ns);
+        frame_perf.flushWindow(&video_state, work_end_ns, frame_target_ns);
 
         if (bench.complete) break;
 
@@ -478,7 +481,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         .savestate_path = params.savestate_path,
         .save_path = params.save_path,
         .screenshot_path = params.screenshot_path,
-    }, should_exit, &swap_after_one_frame, &ds_overclock, &audio_state);
+    }, should_exit, &swap_after_one_frame, &ds_overclock, &audio_state, &video_state);
 
     argonrun_log.info("runner: game session complete");
     return .{ .autosave_saved = save_ok };

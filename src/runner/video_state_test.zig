@@ -23,46 +23,46 @@ test "framebuffer state stores accent beside background and foreground" {
 }
 
 test "reset clears selected display effect and raw snapshot metadata" {
-    const old_active = (&subject.effect).*.active;
-    const old_raw_core_w = (&subject.osd_state).*.raw_core_w;
-    const old_raw_core_h = (&subject.osd_state).*.raw_core_h;
-    const old_raw_core_format = (&subject.osd_state).*.raw_core_format;
-    const old_raw_core_pitch = (&subject.osd_state).*.raw_core_pitch;
-    const old_raw_snapshot_state = (&subject.osd_state).*.raw_snapshot_state;
+    const old_active = (&subject.test_state.effect).*.active;
+    const old_raw_core_w = (&subject.test_state.osd_state).*.raw_core_w;
+    const old_raw_core_h = (&subject.test_state.osd_state).*.raw_core_h;
+    const old_raw_core_format = (&subject.test_state.osd_state).*.raw_core_format;
+    const old_raw_core_pitch = (&subject.test_state.osd_state).*.raw_core_pitch;
+    const old_raw_snapshot_state = (&subject.test_state.osd_state).*.raw_snapshot_state;
     defer {
-        (&subject.effect).*.active = old_active;
-        (&subject.osd_state).*.raw_core_w = old_raw_core_w;
-        (&subject.osd_state).*.raw_core_h = old_raw_core_h;
-        (&subject.osd_state).*.raw_core_format = old_raw_core_format;
-        (&subject.osd_state).*.raw_core_pitch = old_raw_core_pitch;
-        (&subject.osd_state).*.raw_snapshot_state = old_raw_snapshot_state;
+        (&subject.test_state.effect).*.active = old_active;
+        (&subject.test_state.osd_state).*.raw_core_w = old_raw_core_w;
+        (&subject.test_state.osd_state).*.raw_core_h = old_raw_core_h;
+        (&subject.test_state.osd_state).*.raw_core_format = old_raw_core_format;
+        (&subject.test_state.osd_state).*.raw_core_pitch = old_raw_core_pitch;
+        (&subject.test_state.osd_state).*.raw_snapshot_state = old_raw_snapshot_state;
     }
 
-    (&subject.effect).*.active = .crt;
-    (&subject.osd_state).*.raw_core_w = 320;
-    (&subject.osd_state).*.raw_core_h = 240;
-    (&subject.osd_state).*.raw_core_format = .rgb565;
-    (&subject.osd_state).*.raw_core_pitch = 640;
-    (&subject.osd_state).*.raw_snapshot_state = .ready;
+    (&subject.test_state.effect).*.active = .crt;
+    (&subject.test_state.osd_state).*.raw_core_w = 320;
+    (&subject.test_state.osd_state).*.raw_core_h = 240;
+    (&subject.test_state.osd_state).*.raw_core_format = .rgb565;
+    (&subject.test_state.osd_state).*.raw_core_pitch = 640;
+    (&subject.test_state.osd_state).*.raw_snapshot_state = .ready;
 
-    resetState();
+    resetState(&subject.test_state);
 
-    try std.testing.expectEqual(display_effect.DisplayEffect.off, (&subject.effect).*.active);
-    try std.testing.expectEqual(@as(u32, 0), (&subject.osd_state).*.raw_core_w);
-    try std.testing.expectEqual(@as(u32, 0), (&subject.osd_state).*.raw_core_h);
-    try std.testing.expectEqual(RawCoreFormat.xrgb8888, (&subject.osd_state).*.raw_core_format);
-    try std.testing.expectEqual(@as(usize, 0), (&subject.osd_state).*.raw_core_pitch);
-    try std.testing.expectEqual(RawSnapshotState.empty, (&subject.osd_state).*.raw_snapshot_state);
+    try std.testing.expectEqual(display_effect.DisplayEffect.off, (&subject.test_state.effect).*.active);
+    try std.testing.expectEqual(@as(u32, 0), (&subject.test_state.osd_state).*.raw_core_w);
+    try std.testing.expectEqual(@as(u32, 0), (&subject.test_state.osd_state).*.raw_core_h);
+    try std.testing.expectEqual(RawCoreFormat.xrgb8888, (&subject.test_state.osd_state).*.raw_core_format);
+    try std.testing.expectEqual(@as(usize, 0), (&subject.test_state.osd_state).*.raw_core_pitch);
+    try std.testing.expectEqual(RawSnapshotState.empty, (&subject.test_state.osd_state).*.raw_snapshot_state);
 }
 
 test "reset clears a pending raw snapshot" {
-    const old_state = (&subject.osd_state).*.raw_snapshot_state;
-    defer (&subject.osd_state).*.raw_snapshot_state = old_state;
+    const old_state = (&subject.test_state.osd_state).*.raw_snapshot_state;
+    defer (&subject.test_state.osd_state).*.raw_snapshot_state = old_state;
 
-    (&subject.osd_state).*.raw_snapshot_state = .requested;
-    resetState();
+    (&subject.test_state.osd_state).*.raw_snapshot_state = .requested;
+    resetState(&subject.test_state);
 
-    try std.testing.expectEqual(RawSnapshotState.empty, (&subject.osd_state).*.raw_snapshot_state);
+    try std.testing.expectEqual(RawSnapshotState.empty, (&subject.test_state.osd_state).*.raw_snapshot_state);
 }
 
 test "physical column lookup follows each orientation" {
