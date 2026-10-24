@@ -11,6 +11,8 @@ const layers = @import("video_layers.zig");
 const osd_plan = @import("video_osd_plan.zig");
 const requests = @import("video_requests.zig");
 const settings_view = @import("video_settings.zig");
+const bench_hash = @import("video_bench.zig");
+const capture = @import("video_capture.zig");
 const clock = @import("video_clock.zig");
 const osd_events = @import("video_osd_events.zig");
 const screenshot = @import("video_screenshot.zig");
@@ -76,15 +78,6 @@ const Session = struct {
 };
 
 var session: Session = .{};
-
-/// Holds benchmark hashing requests and results; main thread only.
-const Bench = struct {
-    hash_request: ?u2 = null,
-    frame_hashes: [3]?u64 = .{ null, null, null },
-    hash_cost_ns: u64 = 0,
-};
-
-var bench: Bench = .{};
 
 /// Holds native DS presentation state; main thread only.
 const DsState = struct {
@@ -207,136 +200,17 @@ inline fn selectHardwareOrSoftwareFrame(
     return .software;
 }
 
-/// Requests a one-shot hash of the next valid software frame for a checkpoint.
-pub fn requestBenchmarkFrameHash(slot: u2) void {
-    if (slot >= bench.frame_hashes.len) return;
-    bench.hash_request = slot;
-    bench.hash_cost_ns = 0;
-}
+/// Re-exports the benchmark hash entry point.
+pub const requestBenchmarkFrameHash = bench_hash.requestBenchmarkFrameHash;
 
-/// Returns the three checkpoint hashes captured during this video session.
-pub fn benchmarkFrameHashes() [3]?u64 {
-    return bench.frame_hashes;
-}
+/// Re-exports the benchmark hash entry point.
+pub const benchmarkFrameHashes = bench_hash.benchmarkFrameHashes;
 
-/// Takes and clears the most recent checkpoint hash cost.
-pub fn takeBenchmarkHashCostNs() u64 {
-    const cost = bench.hash_cost_ns;
-    bench.hash_cost_ns = 0;
-    return cost;
-}
+/// Re-exports the benchmark hash entry point.
+pub const takeBenchmarkHashCostNs = bench_hash.takeBenchmarkHashCostNs;
 
-/// Clears checkpoint hashes, pending requests, and one-shot timing state.
-pub fn resetBenchmarkFrameHashes() void {
-    bench.hash_request = null;
-    bench.frame_hashes = .{ null, null, null };
-    bench.hash_cost_ns = 0;
-}
-
-fn captureRawCoreFrame(frame: SoftwareFrame) bool {
-    if (osd_state.raw_snapshot_state != .requested) return false;
-    const copy_width = @min(frame.width, @as(u32, device.config.screen_width));
-    const copy_height = @min(frame.height, @as(u32, device.config.screen_height));
-    const row_bytes = std.math.mul(usize, @as(usize, copy_width), frame.bytes_per_pixel) catch {
-        cancelRawSnapshot();
-        return false;
-    };
-    const packed_bytes = std.math.mul(usize, row_bytes, @as(usize, copy_height)) catch {
-        cancelRawSnapshot();
-        return false;
-    };
-    if (packed_bytes > osd_state.raw_core_buf.len) {
-        cancelRawSnapshot();
-        return false;
-    }
-
-    const capture_start_ns = clock.nowNs();
-    var row: u32 = 0;
-    while (row < copy_height) : (row += 1) {
-        const source_offset = std.math.mul(usize, @as(usize, row), frame.pitch) catch {
-            cancelRawSnapshot();
-            return false;
-        };
-        const destination_offset = std.math.mul(usize, @as(usize, row), row_bytes) catch {
-            cancelRawSnapshot();
-            return false;
-        };
-        @memcpy(
-            osd_state.raw_core_buf[destination_offset..][0..row_bytes],
-            frame.bytes[source_offset..][0..row_bytes],
-        );
-    }
-    const elapsed_ns = clock.nowNs() -| capture_start_ns;
-    recordRawCapture(elapsed_ns);
-    osd_state.raw_core_w = copy_width;
-    osd_state.raw_core_h = copy_height;
-    osd_state.raw_core_format = frame.format;
-    osd_state.raw_core_pitch = row_bytes;
-    osd_state.raw_snapshot_state = .ready;
-    return true;
-}
-
-fn captureSaveStateFrame(frame: SoftwareFrame) bool {
-    const state = &video_state.save_state_frame;
-    if (!state.tracking) return false;
-    const allocator = state.allocator orelse {
-        state.tracking = false;
-        return false;
-    };
-
-    const row_bytes = std.math.mul(usize, @as(usize, frame.width), frame.bytes_per_pixel) catch {
-        return false;
-    };
-    const packed_bytes = std.math.mul(usize, row_bytes, @as(usize, frame.height)) catch {
-        return false;
-    };
-    const native_format: core_frame.PixelFormat = switch (frame.format) {
-        .rgb565 => .rgb565,
-        .xrgb8888 => .xrgb8888,
-    };
-
-    if (state.frame) |*retained| {
-        if (retained.width == frame.width and retained.height == frame.height and
-            retained.format == native_format and
-            retained.pixels.len == packed_bytes)
-        {
-            var row: u32 = 0;
-            while (row < frame.height) : (row += 1) {
-                const source_offset = std.math.mul(usize, @as(usize, row), frame.pitch) catch return false;
-                const destination_offset = std.math.mul(usize, @as(usize, row), row_bytes) catch return false;
-                @memcpy(retained.pixels[destination_offset..][0..row_bytes], frame.bytes[source_offset..][0..row_bytes]);
-            }
-            ds.staged_preview.clear();
-            return true;
-        }
-    }
-
-    const pixels = allocator.alloc(u8, packed_bytes) catch {
-        return false;
-    };
-
-    var row: u32 = 0;
-    while (row < frame.height) : (row += 1) {
-        const source_offset = std.math.mul(usize, @as(usize, row), frame.pitch) catch {
-            allocator.free(pixels);
-            return false;
-        };
-        const destination_offset = std.math.mul(usize, @as(usize, row), row_bytes) catch {
-            allocator.free(pixels);
-            return false;
-        };
-        @memcpy(pixels[destination_offset..][0..row_bytes], frame.bytes[source_offset..][0..row_bytes]);
-    }
-
-    state.capture(.{
-        .width = frame.width,
-        .height = frame.height,
-        .format = native_format,
-        .pixels = pixels,
-    });
-    ds.staged_preview.clear();
-    return true;
-}
+/// Re-exports the benchmark hash entry point.
+pub const resetBenchmarkFrameHashes = bench_hash.resetBenchmarkFrameHashes;
 
 /// Requests that the next valid software frame be retained for settings preview.
 pub fn requestRawSnapshot() void {
@@ -375,38 +249,7 @@ pub fn writeSaveStateFrame(path: [:0]const u8) bool {
     const encoded = core_frame.encode(allocator, frame) catch return false;
     defer allocator.free(encoded);
 
-    var temp_buf: [1024]u8 = undefined;
-    const temp_path = std.fmt.bufPrintZ(&temp_buf, "{s}.tmp", .{path}) catch return false;
-    _ = linux.unlinkat(linux.AT.FDCWD, temp_path.ptr, 0);
-
-    const fd_raw: isize = @bitCast(linux.open(temp_path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644));
-    if (fd_raw < 0) return false;
-    const fd: i32 = @intCast(fd_raw);
-
-    const file_ok = blk: {
-        defer _ = linux.close(fd);
-        var written: usize = 0;
-        while (written < encoded.len) {
-            const n: isize = @bitCast(linux.write(fd, encoded.ptr + written, encoded.len - written));
-            if (n <= 0) break :blk false;
-            written += @intCast(n);
-        }
-
-        const sync_result: isize = @bitCast(linux.syscall1(.fsync, @intCast(fd)));
-        if (sync_result < 0) break :blk false;
-        break :blk true;
-    };
-    if (!file_ok) {
-        _ = linux.unlinkat(linux.AT.FDCWD, temp_path.ptr, 0);
-        return false;
-    }
-
-    const rename_result: isize = @bitCast(linux.renameat(linux.AT.FDCWD, temp_path.ptr, linux.AT.FDCWD, path.ptr));
-    if (rename_result < 0) {
-        _ = linux.unlinkat(linux.AT.FDCWD, temp_path.ptr, 0);
-        return false;
-    }
-    return true;
+    return capture.writeFileAtomically(path, encoded);
 }
 
 /// Presents a runner-owned UI canvas through the normal framebuffer/page path.
@@ -493,6 +336,21 @@ fn effectRequest(active: display_effect.DisplayEffect, input: requests.FrameInpu
 
 fn prepareSettingsBackground() bool {
     return settings_view.prepareSettingsBackground(&session.settings_background_ready);
+}
+
+fn captureRawCoreFrame(frame: SoftwareFrame) bool {
+    const elapsed_ns = capture.captureRawCoreFrame(frame) orelse {
+        cancelRawSnapshot();
+        return false;
+    };
+    recordRawCapture(elapsed_ns);
+    return true;
+}
+
+fn captureSaveStateFrame(frame: SoftwareFrame) bool {
+    if (!capture.captureSaveStateFrame(frame)) return false;
+    ds.staged_preview.clear();
+    return true;
 }
 
 fn disablePresenter() callconv(.c) void {
@@ -1000,7 +858,7 @@ pub fn resetState() void {
     perf.scale_frames = 0;
     resetRawCaptureWindow();
     session.raw_capture_lifetime = .{ .count = 0, .total_ns = 0 };
-    resetBenchmarkFrameHashes();
+    bench_hash.resetBenchmarkFrameHashes();
     perf.submission_ns_total = 0;
     scale_state.base_w = 0;
     scale_state.base_h = 0;
@@ -1114,7 +972,7 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     const top = native.top orelse return false;
     const bottom = native.bottom orelse return false;
     if (dev_screenshot.pending() or osd_state.raw_snapshot_state == .requested or
-        bench.hash_request != null or video_state.effect.active != .off) return false;
+        bench_hash.pendingSlot() != null or video_state.effect.active != .off) return false;
     if (flags.skip_frame or flags.ff_suppress_present) return true;
     if (!shared.presenter_active.load(.acquire) or !presentReady() or !scale_state.scale_ready or
         framebuffer.fb_fd < 0 or device.config.screen_width < 256 or device.config.screen_height < 384) return false;
@@ -1193,7 +1051,7 @@ pub fn videoRefreshCallback(
     const screenshot_requested = dev_screenshot.pending();
     const raw_snapshot_pending = osd_state.raw_snapshot_state == .requested;
     const save_state_capture_pending = video_state.save_state_frame.tracking;
-    const benchmark_hash_slot = bench.hash_request;
+    const benchmark_hash_slot = bench_hash.pendingSlot();
     const preflight_pending = screenshot_requested or raw_snapshot_pending or save_state_capture_pending or benchmark_hash_slot != null;
     const preflight_frame = if (preflight_pending)
         validateSoftwareFrame(data, width, height, pitch, libretro.env_state.pixel_format)
@@ -1214,15 +1072,7 @@ pub fn videoRefreshCallback(
         }
     }
 
-    if (benchmark_hash_slot) |slot| {
-        bench.hash_request = null;
-        bench.hash_cost_ns = 0;
-        if (preflight_frame) |software_frame| {
-            const hash_start_ns = clock.nowNs();
-            bench.frame_hashes[slot] = benchmarkFrameHash(software_frame);
-            bench.hash_cost_ns = clock.nowNs() -| hash_start_ns;
-        }
-    }
+    if (benchmark_hash_slot) |slot| bench_hash.completeRequest(slot, preflight_frame);
 
     if (framebuffer.fb_fd < 0 and !screenshot_requested) return;
 
