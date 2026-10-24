@@ -36,20 +36,12 @@ pub const Production = struct {
 
 /// Creates an independent parser module with explicit compiler settings.
 pub fn createToml(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
-    return b.createModule(.{
-        .root_source_file = b.path("src/config/toml.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    return appModule(b, target, optimize, .{ .root = "src/config/toml.zig" });
 }
 
 /// Creates independent UI geometry with explicit compiler settings.
 pub fn createLayout(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
-    return b.createModule(.{
-        .root_source_file = b.path("src/ui/ui_layout.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    return appModule(b, target, optimize, .{ .root = "src/ui/ui_layout.zig" });
 }
 
 /// Attaches updater filesystem compatibility code with libc and its required C standard.
@@ -75,54 +67,35 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     const exe = b.addExecutable(.{
         .name = "argon",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/launcher/main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
+        .root_module = appModule(b, target, optimize, .{ .root = "src/launcher/main.zig", .libc = true }),
     });
 
     exe.root_module.addImport("build_options", build_options.createModule());
 
-    const platform_mod = b.createModule(.{ .root_source_file = b.path("src/config/toml.zig") });
+    const platform_mod = appModule(b, target, optimize, .{ .root = "src/config/toml.zig", .inherit = true });
     exe.root_module.addImport("toml", platform_mod);
 
-    const flip_gfx_backend_mod = b.createModule(.{
-        .root_source_file = b.path("src/devices/flip/flip_gfx_backend.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
+    const flip_gfx_backend_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_gfx_backend.zig", .libc = true });
 
-    const font_mod = b.createModule(.{ .root_source_file = b.path("src/ui/font.zig") });
+    const font_mod = appModule(b, target, optimize, .{ .root = "src/ui/font.zig", .inherit = true });
     exe.root_module.addImport("font", font_mod);
 
-    const argon_named_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/library/systems.zig"),
+    const argon_named_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/library/systems.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "toml", .module = platform_mod },
         },
     });
     exe.root_module.addImport("systems", argon_named_mod);
 
-    const display_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/library/display.zig"),
-    });
+    const display_mod = appModule(b, target, optimize, .{ .root = "src/launcher/library/display.zig", .inherit = true });
 
-    const art_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/artwork/art.zig"),
-        .link_libc = true,
-    });
+    const art_mod = appModule(b, target, optimize, .{ .root = "src/launcher/artwork/art.zig", .inherit = true, .libc = true });
     art_mod.addIncludePath(b.path("vendor/stb"));
     exe.root_module.addImport("art", art_mod);
 
-    const art_frame_plan_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/rendering/art_frame_plan.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "art", .module = art_mod }},
-    });
+    const art_frame_plan_mod = appModule(b, target, optimize, .{ .root = "src/launcher/rendering/art_frame_plan.zig", .imports = &.{.{ .name = "art", .module = art_mod }} });
 
     exe.root_module.addCSourceFile(.{
         .file = b.path("src/launcher/artwork/stb_image_impl.c"),
@@ -130,26 +103,19 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addIncludePath(b.path("vendor/stb"));
 
-    const device_mod = b.createModule(.{
-        .root_source_file = b.path("src/devices/device.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const device_mod = appModule(b, target, optimize, .{ .root = "src/devices/device.zig" });
     device_mod.addImport("build_options", build_options.createModule());
-    device_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = target, .optimize = optimize, .link_libc = true }));
+    device_mod.addImport("release_paths", appModule(b, target, optimize, .{ .root = "src/shared/release_paths.zig", .libc = true }));
     flip_gfx_backend_mod.addImport("device", device_mod);
     art_mod.addImport("device", device_mod);
     device_mod.addImport("flip_gfx_backend", flip_gfx_backend_mod);
     argon_named_mod.addImport("device", device_mod);
 
-    const flip_backend_mod = b.createModule(.{
-        .root_source_file = b.path("src/devices/flip_backend.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const flip_backend_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip_backend.zig" });
 
-    const theme_mod = b.createModule(.{
-        .root_source_file = b.path("src/ui/theme.zig"),
+    const theme_mod = appModule(b, target, optimize, .{
+        .root = "src/ui/theme.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "toml", .module = platform_mod },
             .{ .name = "device", .module = device_mod },
@@ -159,10 +125,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     exe.root_module.addImport("z2d", z2d_mod);
 
-    const background_cache_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/rendering/background_cache.zig"),
-        .target = target,
-        .optimize = optimize,
+    const background_cache_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/rendering/background_cache.zig",
         .imports = &.{
             .{ .name = "art", .module = art_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -170,10 +134,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("background_cache", background_cache_mod);
 
-    const dev_screenshot_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/dev_screenshot.zig"),
-        .target = target,
-        .optimize = optimize,
+    const dev_screenshot_mod = appModule(b, target, optimize, .{
+        .root = "src/shared/dev_screenshot.zig",
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -181,16 +143,12 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("dev_screenshot", dev_screenshot_mod);
 
-    const ui_mod = b.createModule(.{
-        .root_source_file = b.path("src/ui/ui.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "z2d", .module = z2d_mod }},
-    });
+    const ui_mod = appModule(b, target, optimize, .{ .root = "src/ui/ui.zig", .imports = &.{.{ .name = "z2d", .module = z2d_mod }} });
     exe.root_module.addImport("ui", ui_mod);
 
-    const atlas_mod = b.createModule(.{
-        .root_source_file = b.path("src/ui/atlas.zig"),
+    const atlas_mod = appModule(b, target, optimize, .{
+        .root = "src/ui/atlas.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "device", .module = device_mod },
@@ -198,10 +156,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("atlas", atlas_mod);
 
-    const widgets_mod = b.createModule(.{
-        .root_source_file = b.path("src/ui/widgets.zig"),
-        .target = target,
-        .optimize = optimize,
+    const widgets_mod = appModule(b, target, optimize, .{
+        .root = "src/ui/widgets.zig",
         .imports = &.{
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "atlas", .module = atlas_mod },
@@ -210,16 +166,10 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("widgets", widgets_mod);
 
-    const display_effect_mod = b.createModule(.{
-        .root_source_file = b.path("src/ui/display_effect.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const display_effect_mod = appModule(b, target, optimize, .{ .root = "src/ui/display_effect.zig" });
 
-    const osd_mod = b.createModule(.{
-        .root_source_file = b.path("src/ui/osd.zig"),
-        .target = target,
-        .optimize = optimize,
+    const osd_mod = appModule(b, target, optimize, .{
+        .root = "src/ui/osd.zig",
         .imports = &.{
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "atlas", .module = atlas_mod },
@@ -231,17 +181,11 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("osd", osd_mod);
 
-    const idle_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/idle.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const idle_mod = appModule(b, target, optimize, .{ .root = "src/shared/idle.zig" });
     exe.root_module.addImport("idle", idle_mod);
 
-    const vol_brt_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/vol_brt.zig"),
-        .target = target,
-        .optimize = optimize,
+    const vol_brt_mod = appModule(b, target, optimize, .{
+        .root = "src/shared/vol_brt.zig",
         .imports = &.{
             .{ .name = "device", .module = device_mod },
 
@@ -250,10 +194,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("vol_brt", vol_brt_mod);
 
-    const settings_mod = b.createModule(.{
-        .root_source_file = b.path("src/config/settings.zig"),
-        .target = target,
-        .optimize = optimize,
+    const settings_mod = appModule(b, target, optimize, .{
+        .root = "src/config/settings.zig",
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "toml", .module = platform_mod },
@@ -261,14 +203,10 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("settings", settings_mod);
 
-    const archive_file_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/archive_file.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    const browse_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/library/browse.zig"),
+    const archive_file_mod = appModule(b, target, optimize, .{ .root = "src/shared/archive_file.zig", .libc = true });
+    const browse_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/library/browse.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "display", .module = display_mod },
@@ -277,8 +215,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("browse", browse_mod);
 
-    const recents_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/library/recents.zig"),
+    const recents_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/library/recents.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "browse", .module = browse_mod },
@@ -287,8 +226,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("recents", recents_mod);
 
-    const screen_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/screen.zig"),
+    const screen_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/screen.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "browse", .module = browse_mod },
             .{ .name = "toml", .module = platform_mod },
@@ -296,42 +236,34 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("screen", screen_mod);
 
-    const shared_tmpfs_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/tmpfs.zig"),
+    const shared_tmpfs_mod = appModule(b, target, optimize, .{
+        .root = "src/shared/tmpfs.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
         },
     });
 
-    const tmpfs_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/tmpfs.zig"),
+    const tmpfs_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/tmpfs.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "shared_tmpfs", .module = shared_tmpfs_mod },
         },
     });
     exe.root_module.addImport("tmpfs", tmpfs_mod);
 
-    const input_mod = b.createModule(.{
-        .root_source_file = b.path("src/input/input.zig"),
-        .imports = &.{.{ .name = "device", .module = device_mod }},
-    });
+    const input_mod = appModule(b, target, optimize, .{ .root = "src/input/input.zig", .inherit = true, .imports = &.{.{ .name = "device", .module = device_mod }} });
     exe.root_module.addImport("input", input_mod);
 
-    const device_notify_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/device_notify.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const device_notify_mod = appModule(b, target, optimize, .{ .root = "src/shared/device_notify.zig" });
     exe.root_module.addImport("device_notify", device_notify_mod);
 
-    const view_mode_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/library/view_mode.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const view_mode_mod = appModule(b, target, optimize, .{ .root = "src/launcher/library/view_mode.zig" });
 
-    const input_map_mod = b.createModule(.{
-        .root_source_file = b.path("src/input/input_map.zig"),
+    const input_map_mod = appModule(b, target, optimize, .{
+        .root = "src/input/input_map.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "input", .module = input_mod },
@@ -341,30 +273,21 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("input_map", input_map_mod);
     osd_mod.addImport("input_map", input_map_mod);
 
-    const launcher_transition_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/runtime/transition.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const launcher_transition_mod = appModule(b, target, optimize, .{ .root = "src/launcher/runtime/transition.zig" });
     exe.root_module.addImport("launcher_transition", launcher_transition_mod);
 
-    const marquee_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/rendering/marquee.zig"),
-    });
+    const marquee_mod = appModule(b, target, optimize, .{ .root = "src/launcher/rendering/marquee.zig", .inherit = true });
     exe.root_module.addImport("marquee", marquee_mod);
 
-    const dar_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/runtime/dar.zig"),
-    });
+    const dar_mod = appModule(b, target, optimize, .{ .root = "src/launcher/runtime/dar.zig", .inherit = true });
     exe.root_module.addImport("dar", dar_mod);
 
-    const fast_scroll_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/runtime/fast_scroll.zig"),
-    });
+    const fast_scroll_mod = appModule(b, target, optimize, .{ .root = "src/launcher/runtime/fast_scroll.zig", .inherit = true });
     exe.root_module.addImport("fast_scroll", fast_scroll_mod);
 
-    const coverflow_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/rendering/coverflow.zig"),
+    const coverflow_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/rendering/coverflow.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "art", .module = art_mod },
             .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
@@ -386,52 +309,23 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         }),
     });
 
-    const updater_device_mod = b.createModule(.{
-        .root_source_file = b.path("src/devices/device.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const updater_device_mod = appModule(b, target, optimize, .{ .root = "src/devices/device.zig" });
     updater_device_mod.addImport("build_options", build_options.createModule());
-    updater_device_mod.addImport("release_paths", b.createModule(.{ .root_source_file = b.path("src/shared/release_paths.zig"), .target = target, .optimize = optimize, .link_libc = true }));
+    updater_device_mod.addImport("release_paths", appModule(b, target, optimize, .{ .root = "src/shared/release_paths.zig", .libc = true }));
 
-    const updater_paths_mod = b.createModule(.{
-        .root_source_file = b.path("src/updater/paths.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const updater_paths_mod = appModule(b, target, optimize, .{ .root = "src/updater/paths.zig" });
 
-    const updater_transaction_mod = b.createModule(.{
-        .root_source_file = b.path("src/updater/profile_transaction.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "paths.zig", .module = updater_paths_mod }},
-    });
+    const updater_transaction_mod = appModule(b, target, optimize, .{ .root = "src/updater/profile_transaction.zig", .imports = &.{.{ .name = "paths.zig", .module = updater_paths_mod }} });
     addUpdaterFsCompat(b, updater_transaction_mod);
 
-    const updater_shared_ui_mod = b.createModule(.{
-        .root_source_file = b.path("src/ui/ui.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "z2d", .module = z2d_mod }},
-    });
+    const updater_shared_ui_mod = appModule(b, target, optimize, .{ .root = "src/ui/ui.zig", .imports = &.{.{ .name = "z2d", .module = z2d_mod }} });
 
-    const updater_atlas_mod = b.createModule(.{
-        .root_source_file = b.path("src/ui/atlas.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{ .{ .name = "z2d", .module = z2d_mod }, .{ .name = "device", .module = updater_device_mod } },
-    });
+    const updater_atlas_mod = appModule(b, target, optimize, .{ .root = "src/ui/atlas.zig", .imports = &.{ .{ .name = "z2d", .module = z2d_mod }, .{ .name = "device", .module = updater_device_mod } } });
 
-    const updater_fb_mod = b.createModule(.{
-        .root_source_file = b.path("src/platform/fb.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const updater_fb_mod = appModule(b, target, optimize, .{ .root = "src/platform/fb.zig" });
 
-    const updater_ui_mod = b.createModule(.{
-        .root_source_file = b.path("src/updater/ui.zig"),
-        .target = target,
-        .optimize = optimize,
+    const updater_ui_mod = appModule(b, target, optimize, .{
+        .root = "src/updater/ui.zig",
         .imports = &.{
             .{ .name = "device", .module = updater_device_mod },
             .{ .name = "transaction", .module = updater_transaction_mod },
@@ -440,7 +334,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "fb", .module = updater_fb_mod },
             .{ .name = "ui_layout", .module = createLayout(b, target, optimize) },
-            .{ .name = "settings", .module = b.createModule(.{ .root_source_file = b.path("src/config/settings.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "device", .module = updater_device_mod }, .{ .name = "toml", .module = platform_mod } } }) },
+            .{ .name = "settings", .module = appModule(b, target, optimize, .{ .root = "src/config/settings.zig", .imports = &.{ .{ .name = "device", .module = updater_device_mod }, .{ .name = "toml", .module = platform_mod } } }) },
         },
     });
 
@@ -449,17 +343,11 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     updater_exe.root_module.addImport("transaction", updater_transaction_mod);
     updater_exe.root_module.addImport("updater_ui", updater_ui_mod);
 
-    const fb_mod = b.createModule(.{
-        .root_source_file = b.path("src/platform/fb.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const fb_mod = appModule(b, target, optimize, .{ .root = "src/platform/fb.zig" });
     exe.root_module.addImport("fb", fb_mod);
 
-    const power_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/power/power.zig"),
-        .target = target,
-        .optimize = optimize,
+    const power_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/power/power.zig",
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "fb", .module = fb_mod },
@@ -468,11 +356,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
 
-    const flip_gfx_presenter_mod = b.createModule(.{
-        .root_source_file = b.path("src/devices/flip/flip_gfx_presenter.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
+    const flip_gfx_presenter_mod = appModule(b, target, optimize, .{
+        .root = "src/devices/flip/flip_gfx_presenter.zig",
+        .libc = true,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "fb", .module = fb_mod },
@@ -483,18 +369,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     device_mod.addImport("flip_gfx_presenter", flip_gfx_presenter_mod);
 
-    const core_frame_mod = b.createModule(.{
-        .root_source_file = b.path("src/shared/core_frame.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const core_frame_mod = appModule(b, target, optimize, .{ .root = "src/shared/core_frame.zig" });
 
-    const runner_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/runner.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
+    const runner_mod = appModule(b, target, optimize, .{ .root = "src/runner/runner.zig", .libc = true });
     runner_mod.addImport("device", device_mod);
     runner_mod.addImport("input", input_mod);
     runner_mod.addImport("dev_screenshot", dev_screenshot_mod);
@@ -517,14 +394,12 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("archive_file", archive_file_mod);
 
     runner_mod.addImport("backend", flip_backend_mod);
-    const flip_gfx_mod = b.createModule(.{
-        .root_source_file = b.path("src/devices/flip/flip_gfx.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
+    const flip_gfx_mod = appModule(b, target, optimize, .{
+        .root = "src/devices/flip/flip_gfx.zig",
+        .libc = true,
         .imports = &.{
-            .{ .name = "flip_gfx_queue", .module = b.createModule(.{ .root_source_file = b.path("src/devices/flip/flip_gfx_queue.zig"), .target = target, .optimize = optimize }) },
-            .{ .name = "source_lease", .module = b.createModule(.{ .root_source_file = b.path("src/runner/source_lease.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "flip_gfx_queue", .module = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_gfx_queue.zig" }) },
+            .{ .name = "source_lease", .module = appModule(b, target, optimize, .{ .root = "src/runner/source_lease.zig" }) },
             .{ .name = "display_effect", .module = display_effect_mod },
             .{ .name = "flip_gfx_backend", .module = flip_gfx_backend_mod },
             .{ .name = "device", .module = device_mod },
@@ -532,17 +407,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
     device_mod.addImport("flip_gfx", flip_gfx_mod);
-    const audio_periods_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/audio_periods.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    const flip_ao_mod = b.createModule(.{
-        .root_source_file = b.path("src/devices/flip/flip_ao.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
+    const audio_periods_mod = appModule(b, target, optimize, .{ .root = "src/runner/audio_periods.zig" });
+    const flip_ao_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_ao.zig", .libc = true });
     flip_ao_mod.addImport("audio_periods", audio_periods_mod);
     device_mod.addImport("flip_ao", flip_ao_mod);
     runner_mod.addImport("audio_periods", audio_periods_mod);
@@ -564,12 +430,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     const scale_neon_harness = b.addExecutable(.{
         .name = "scale_neon_harness",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/scale_neon_harness.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
+        .root_module = appModule(b, target, optimize, .{ .root = "src/runner/scale_neon_harness.zig", .libc = true }),
     });
     scale_neon_harness.root_module.addCSourceFile(.{
         .file = b.path("src/runner/scale_neon.c"),
@@ -582,11 +443,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     exe.root_module.addImport("device", device_mod);
 
-    const log_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/log.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const log_mod = appModule(b, target, optimize, .{ .root = "src/launcher/log.zig" });
     log_mod.addImport("device", device_mod);
     flip_gfx_presenter_mod.addImport("log", log_mod);
     exe.root_module.addImport("log", log_mod);
@@ -600,9 +457,10 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     power_mod.addImport("log", log_mod);
     power_mod.addImport("settings", settings_mod);
 
-    const art_worker_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/artwork/art_worker.zig"),
-        .link_libc = true,
+    const art_worker_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/artwork/art_worker.zig",
+        .inherit = true,
+        .libc = true,
         .imports = &.{
             .{ .name = "art", .module = art_mod },
             .{ .name = "device", .module = device_mod },
@@ -616,10 +474,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     osd_mod.addImport("ui_layout", device_chrome_layout_mod);
     runner_mod.addImport("ui_layout", device_chrome_layout_mod);
     exe.root_module.addImport("ui_layout", device_chrome_layout_mod);
-    const render_frame_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/rendering/render_frame.zig"),
-        .target = target,
-        .optimize = optimize,
+    const render_frame_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/rendering/render_frame.zig",
         .imports = &.{
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "ui", .module = ui_mod },
@@ -632,8 +488,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("render_frame", render_frame_mod);
 
-    const screenshot_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/artwork/screenshot.zig"),
+    const screenshot_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/artwork/screenshot.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -643,8 +500,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("screenshot", screenshot_mod);
 
-    const autosave_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/library/autosave.zig"),
+    const autosave_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/library/autosave.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "device", .module = device_mod },
@@ -654,8 +512,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("autosave", autosave_mod);
     autosave_mod.addImport("log", log_mod);
 
-    const console_settings_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/library/console_settings.zig"),
+    const console_settings_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/library/console_settings.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "toml", .module = platform_mod },
@@ -666,8 +525,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("console_settings", console_settings_mod);
 
-    const game_launch_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/runtime/game_launch.zig"),
+    const game_launch_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/runtime/game_launch.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "systems", .module = argon_named_mod },
@@ -687,10 +547,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("game_launch", game_launch_mod);
 
-    const dispatch_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/input_dispatch.zig"),
-        .target = target,
-        .optimize = optimize,
+    const dispatch_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/input_dispatch.zig",
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "input", .module = input_mod },
@@ -718,11 +576,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("input_dispatch", dispatch_mod);
 
-    const boot_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/runtime/boot.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
+    const boot_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/runtime/boot.zig",
+        .libc = true,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "toml", .module = platform_mod },
@@ -748,10 +604,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("boot", boot_mod);
 
-    const pending_launch_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/runtime/pending_launch.zig"),
-        .target = target,
-        .optimize = optimize,
+    const pending_launch_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/runtime/pending_launch.zig",
         .imports = &.{
             .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "autosave", .module = autosave_mod },
@@ -771,11 +625,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("pending_launch", pending_launch_mod);
 
-    const launch_runtime_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/runtime/launch_runtime.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
+    const launch_runtime_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/runtime/launch_runtime.zig",
+        .libc = true,
         .imports = &.{
             .{ .name = "systems", .module = argon_named_mod },
             .{ .name = "autosave", .module = autosave_mod },
@@ -792,10 +644,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("launch_runtime", launch_runtime_mod);
 
-    const scheduler_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/runtime/scheduler.zig"),
-        .target = target,
-        .optimize = optimize,
+    const scheduler_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/runtime/scheduler.zig",
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -810,11 +660,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("scheduler", scheduler_mod);
 
-    const art_schedule_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/runtime/art_schedule.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
+    const art_schedule_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/runtime/art_schedule.zig",
+        .libc = true,
         .imports = &.{
             .{ .name = "art", .module = art_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
@@ -828,11 +676,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("art_schedule", art_schedule_mod);
 
-    const input_runtime_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/runtime/input_runtime.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
+    const input_runtime_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/runtime/input_runtime.zig",
+        .libc = true,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -855,26 +701,19 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("input_runtime", input_runtime_mod);
 
-    const daemon_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/power/daemon.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const daemon_mod = appModule(b, target, optimize, .{ .root = "src/launcher/power/daemon.zig" });
     daemon_mod.addImport("device", device_mod);
     daemon_mod.addImport("input", input_mod);
     daemon_mod.addImport("vol_brt", vol_brt_mod);
     daemon_mod.addImport("power", power_mod);
-    daemon_mod.addImport("lifecycle", b.createModule(.{
-        .root_source_file = b.path("src/launcher/power/lifecycle.zig"),
-        .target = target,
-        .optimize = optimize,
-    }));
+    daemon_mod.addImport("lifecycle", appModule(b, target, optimize, .{ .root = "src/launcher/power/lifecycle.zig" }));
 
     daemon_mod.addImport("log", log_mod);
     exe.root_module.addImport("daemon", daemon_mod);
 
-    const charging_screen_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/power/charging_screen.zig"),
+    const charging_screen_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/power/charging_screen.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "ui_layout", .module = device_chrome_layout_mod },
             .{ .name = "device", .module = device_mod },
@@ -891,8 +730,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("charging_screen", charging_screen_mod);
 
-    const footer_mod = b.createModule(.{
-        .root_source_file = b.path("src/ui/footer.zig"),
+    const footer_mod = appModule(b, target, optimize, .{
+        .root = "src/ui/footer.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "ui_layout", .module = device_chrome_layout_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -908,8 +748,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("footer", footer_mod);
     runner_mod.addImport("theme", theme_mod);
 
-    const blur_mod = b.createModule(.{
-        .root_source_file = b.path("src/ui/blur.zig"),
+    const blur_mod = appModule(b, target, optimize, .{
+        .root = "src/ui/blur.zig",
+        .inherit = true,
         .imports = &.{
             .{ .name = "z2d", .module = z2d_mod },
         },
@@ -917,10 +758,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("blur", blur_mod);
     runner_mod.addImport("blur", blur_mod);
 
-    const render_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/render_dispatch.zig"),
-        .target = target,
-        .optimize = optimize,
+    const render_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/render_dispatch.zig",
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -943,10 +782,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("render_dispatch", render_mod);
 
-    const chrome_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/rendering/chrome.zig"),
-        .target = target,
-        .optimize = optimize,
+    const chrome_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/rendering/chrome.zig",
         .imports = &.{
             .{ .name = "ui_layout", .module = device_chrome_layout_mod },
             .{ .name = "z2d", .module = z2d_mod },
@@ -966,11 +803,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("chrome", chrome_mod);
 
-    const frame_loop_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/runtime/frame_loop.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
+    const frame_loop_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/runtime/frame_loop.zig",
+        .libc = true,
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "dev_screenshot", .module = dev_screenshot_mod },
@@ -1006,4 +841,27 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
 
     return .{ .launcher = exe, .updater = updater_exe, .scale_neon_harness = scale_neon_harness };
+}
+
+/// Describes one application module and its direct imports.
+const ModuleSpec = struct {
+    /// Module root path relative to the repository.
+    root: []const u8,
+    /// Names the imports available when the module is created.
+    imports: []const std.Build.Module.Import = &.{},
+    /// Links libc into the module.
+    libc: bool = false,
+    /// Takes target and optimisation from the importing module.
+    inherit: bool = false,
+};
+
+/// Creates a module with the shared target and optimisation unless the spec inherits them.
+fn appModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, spec: ModuleSpec) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path(spec.root),
+        .target = if (spec.inherit) null else target,
+        .optimize = if (spec.inherit) null else optimize,
+        .link_libc = if (spec.libc) true else null,
+        .imports = spec.imports,
+    });
 }
