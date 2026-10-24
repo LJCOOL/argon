@@ -558,8 +558,7 @@ var ds_pointer_layout: [512 * 384]u32 = undefined;
 var ds_capture_layout: [512 * 384]u32 = undefined;
 
 fn handleNativeDsPresentFailure(_: *anyopaque) callconv(.c) void {
-    // Borrowed core screens are no longer available here. Keep the previous
-    // display page and let the next frame take the standard software path.
+    // Borrowed screens are gone; keep the current page and let the next frame use software.
     disablePresenter();
 }
 
@@ -658,6 +657,7 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     return true;
 }
 
+/// Receives each core frame from libretro and presents it on the runner thread.
 pub fn videoRefreshCallback(
     data: ?*const anyopaque,
     width: c_uint,
@@ -923,7 +923,9 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const FrameGate = requests.FrameGate;
     /// Provides the original declaration for regression tests.
     pub const finishFailedFrame = present.finishFailedFrame;
+    /// Provides the original declaration for regression tests.
     pub const settleDeferredPresentFailure = ModuleTestOwner.settleDeferredPresentFailure;
+    /// Provides the original declaration for regression tests.
     pub const stopMmaWorker = ModuleTestOwner.stopMmaWorker;
     /// Provides the original declaration for regression tests.
     pub const frameGateOpen = requests.frameGateOpen;
