@@ -18,3 +18,11 @@ test "logging is rate limited" {
     try std.testing.expect(subject.shouldLog(64));
     try std.testing.expect(!subject.shouldLog(65));
 }
+
+test "plan maps outcomes to sleep, counter, and log" {
+    try std.testing.expectEqual(subject.Plan{ .failures = 0, .sleep_us = 0, .log = false }, subject.plan(.sent, 7, 100));
+    try std.testing.expectEqual(subject.Plan{ .failures = 0, .sleep_us = 100, .log = false }, subject.plan(.muted, 7, 100));
+    try std.testing.expectEqual(subject.Plan{ .failures = 1, .sleep_us = 100, .log = true }, subject.plan(.failed, 0, 100));
+    try std.testing.expectEqual(subject.Plan{ .failures = 4, .sleep_us = 800, .log = false }, subject.plan(.failed, 3, 100));
+    try std.testing.expectEqual(subject.Plan{ .failures = 64, .sleep_us = 1600, .log = true }, subject.plan(.failed, 63, 100));
+}

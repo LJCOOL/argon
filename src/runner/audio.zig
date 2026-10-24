@@ -198,12 +198,7 @@ fn writerLoop(s: *State) void {
         if (avail_frames < target_frames or intentional_mute) {
             if (!intentional_mute and avail_frames < target_frames) s.performance_counters.noteUnderrunPeriod();
             startup_silence_periods += 1;
-            if (outputStaged(s, &silence_chunk, prime.period_frames)) {
-                consecutive_failures = 0;
-            } else {
-                consecutive_failures +|= 1;
-                backoffAfterFailure(consecutive_failures);
-            }
+            consecutive_failures = react(outputStaged(s, &silence_chunk, prime.period_frames), consecutive_failures);
             continue;
         }
 
@@ -224,24 +219,22 @@ fn writerLoop(s: *State) void {
             writer_chunk[i] = ring_buf[(tail +% i) & (RING_SAMPLES - 1)];
         }
         s.ring_tail.store(tail +% take, .release);
-        if (writeiFramesNative(s, &writer_chunk, target_frames)) {
-            consecutive_failures = 0;
-        } else {
-            consecutive_failures +|= 1;
-            backoffAfterFailure(consecutive_failures);
-        }
+        consecutive_failures = react(writeiFramesNative(s, &writer_chunk, target_frames), consecutive_failures);
     }
 }
 
-/// Sleeps off a failed send so a dead device cannot spin the realtime writer.
-fn backoffAfterFailure(consecutive_failures: u32) void {
-    const period_us: u32 = @intCast(@as(u64, prime.period_frames) * 1_000_000 / (if (prime.native_rate != 0) prime.native_rate else 48000));
-    if (audio_backoff.shouldLog(consecutive_failures)) {
+/// Applies the backoff plan for one output attempt and returns the new failure count.
+fn react(outcome: audio_backoff.Outcome, consecutive_failures: u32) u32 {
+    const rate: u64 = if (prime.native_rate != 0) prime.native_rate else 48000;
+    const period_us: u32 = @intCast(@as(u64, prime.period_frames) * 1_000_000 / rate);
+    const p = audio_backoff.plan(outcome, consecutive_failures, period_us);
+    if (p.log) {
         var b: [96]u8 = undefined;
-        const m = std.fmt.bufPrint(&b, "audio: writer send failing, consecutive={d}", .{consecutive_failures}) catch "audio: writer send failing";
+        const m = std.fmt.bufPrint(&b, "audio: writer send failing, consecutive={d}", .{p.failures}) catch "audio: writer send failing";
         argonrun_log.warn(m);
     }
-    _ = c.usleep(audio_backoff.delayUs(consecutive_failures, period_us));
+    if (p.sleep_us != 0) _ = c.usleep(p.sleep_us);
+    return p.failures;
 }
 
 fn startWriterThread(s: *State) void {
@@ -295,20 +288,20 @@ fn resampleStereoLinear(s: *State, src: [*c]const i16, src_frames: usize, out: [
     return produced;
 }
 
-/// Returns false when no output accepted the frames, so the caller can back off.
-fn outputStaged(s: *State, buf: [*]const i16, frames: usize) bool {
+/// Reports whether the output accepted the frames, was muted, or failed.
+fn outputStaged(s: *State, buf: [*]const i16, frames: usize) audio_backoff.Outcome {
     switch (audio_ctl.output.load(.acquire)) {
         .sink => {
-            if (audio_sink.sendAndLimit(buf, @intCast(frames))) return true;
+            if (audio_sink.sendAndLimit(buf, @intCast(frames))) return .sent;
             s.performance_counters.noteSendFailure();
-            return false;
+            return .failed;
         },
-        .none => return false,
+        .none => return .muted,
     }
 }
 
-fn writeiFramesNative(s: *State, data: [*c]const i16, frames: usize) bool {
-    if (audio_ctl.output.load(.acquire) == .none) return false;
+fn writeiFramesNative(s: *State, data: [*c]const i16, frames: usize) audio_backoff.Outcome {
+    if (audio_ctl.output.load(.acquire) == .none) return .muted;
     _ = s.stat_frames_in.fetchAdd(@truncate(frames), .monotonic);
 
     var staged_frames: usize = frames;
