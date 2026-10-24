@@ -5,7 +5,8 @@ const video = @import("video.zig");
 const argonrun_log = @import("log.zig");
 const frame_benchmark = @import("frame_benchmark.zig");
 const control_iteration = @import("control_iteration.zig");
-const invokeCore = @import("core_call.zig").invokeCore;
+const libretro = @import("libretro.zig");
+const invokeCore = libretro.invokeCore;
 const monotonicNs = @import("clock.zig").monotonicNs;
 
 /// Holds benchmark progress for one session.

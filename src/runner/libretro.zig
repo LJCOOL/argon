@@ -79,6 +79,12 @@ pub fn setAvIntent(intent: AvIntent) void {
     };
 }
 
+/// Sets the intent, then runs the core for one frame.
+pub fn invokeCore(retro_run: *const fn () callconv(.c) void, intent: AvIntent) void {
+    setAvIntent(intent);
+    retro_run();
+}
+
 /// Identifies the B joypad button.
 pub const RETRO_DEVICE_ID_JOYPAD_B: u16 = 0;
 /// Identifies the Y joypad button.

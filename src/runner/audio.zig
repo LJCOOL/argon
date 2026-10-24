@@ -2,6 +2,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const argonrun_log = @import("log.zig");
+const monotonicNs = @import("clock.zig").monotonicNs;
 const audio_sink = @import("device").AudioSink;
 const audio_periods = @import("audio_periods");
 const audio_perf = @import("audio_perf.zig");
@@ -269,12 +270,6 @@ fn resampleStereoLinear(s: *State, src: [*c]const i16, src_frames: usize, out: [
     s.rs_prev_l = src[(src_frames - 1) * 2];
     s.rs_prev_r = src[(src_frames - 1) * 2 + 1];
     return produced;
-}
-
-fn monotonicNs() u64 {
-    var ts: std.os.linux.timespec = undefined;
-    _ = std.os.linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
 }
 
 fn outputStaged(s: *State, buf: [*]const i16, frames: usize) void {

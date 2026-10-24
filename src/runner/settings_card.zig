@@ -1,8 +1,8 @@
 //! Manages runner scale, overlay, and display-effect settings.
 const std = @import("std");
-const linux = std.os.linux;
 
 const libretro = @import("libretro.zig");
+const monotonicNs = @import("clock.zig").monotonicNs;
 const video = @import("video.zig");
 const osd = @import("osd");
 const display_effect_mod = @import("display_effect");
@@ -23,12 +23,6 @@ var system_tag: []const u8 = undefined;
 var theme_background: u32 = 0xff12101a;
 var theme_foreground: u32 = 0xffc5a8ff;
 var theme_accent: u32 = 0xffe14b58;
-
-fn monotonicNs() u64 {
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
-}
 
 fn buttonBit(button: input_map.FaceButton) u32 {
     const id: u16 = switch (button) {

@@ -9,7 +9,7 @@ const cpu_ctl = @import("cpu_ctl.zig");
 const tmpfs = @import("tmpfs");
 const signal_mod = @import("signal.zig");
 const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
-const invokeCore = @import("core_call.zig").invokeCore;
+const invokeCore = libretro.invokeCore;
 const argonrun_log = @import("log.zig");
 
 /// Binds the lifecycle seam to the existing video shutdown operations.
