@@ -524,6 +524,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const processRequest = ModuleTestOwner.ArtWorker.processRequest;
     /// Provides the original worker operation for regression tests.
     pub const processArtPhase = ModuleTestOwner.ArtWorker.processArtPhase;
-    /// Provides the original worker operation for regression tests.
+    /// Exposes the locked request hand-off to regression tests.
     pub const takeRequest = ModuleTestOwner.ArtWorker.takeRequest;
+    /// Exposes the interrupted-request re-queue step to regression tests.
+    pub const requeue = ModuleTestOwner.ArtWorker.requeue;
 } else struct {};

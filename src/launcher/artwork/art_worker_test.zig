@@ -4,6 +4,7 @@ const subject = @import("art_worker.zig");
 const processRequest = subject.TestAccess.processRequest;
 const processArtPhase = subject.TestAccess.processArtPhase;
 const takeRequest = subject.TestAccess.takeRequest;
+const requeue = subject.TestAccess.requeue;
 const ArtSlotReq = subject.ArtSlotReq;
 const ArtWorker = subject.ArtWorker;
 const Request = subject.Request;
@@ -1040,4 +1041,41 @@ test "art worker: park during a real-thread burst returns and resume reprocesses
     try testing.expect(worker.@"resume"());
     try testing.expect(waitForDecodes(&worker, 3, 2_000_000_000));
     worker.park();
+}
+
+test "art worker: park-interrupted request is re-queued for resume" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    worker.post(makeWindowRequest(1, fixture.roms));
+    const idx = takeRequest(&worker).?;
+    try testing.expectEqual(@as(i32, -1), worker.pending.load(.acquire));
+    worker.parking.store(true, .release);
+    try testing.expect(!processArtPhase(&worker, .selected));
+    try testing.expect(worker.interrupted_by_park);
+    requeue(&worker, idx);
+    try testing.expectEqual(@as(i32, @intCast(idx)), worker.pending.load(.acquire));
+}
+
+test "art worker: re-queue does not overwrite a newer post" {
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    const roms = [_]TestRom{.{ .file_path = "A.gb" }};
+    worker.post(makeWindowRequest(1, &roms));
+    const idx = takeRequest(&worker).?;
+    worker.post(makeWindowRequest(2, &roms));
+    const newer = worker.pending.load(.acquire);
+    try testing.expect(newer >= 0 and newer != @as(i32, @intCast(idx)));
+    requeue(&worker, idx);
+    try testing.expectEqual(newer, worker.pending.load(.acquire));
 }
