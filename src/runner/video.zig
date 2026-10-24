@@ -7,6 +7,9 @@ const stageNeonCoreFrame = neon_ops.stageNeonCoreFrame;
 const fillNeonFallbackLuts = neon_ops.fillNeonFallbackLuts;
 
 const crt_anim = @import("video_crt.zig");
+const layers = @import("video_layers.zig");
+const osd_plan = @import("video_osd_plan.zig");
+const requests = @import("video_requests.zig");
 const clock = @import("video_clock.zig");
 const osd_events = @import("video_osd_events.zig");
 const screenshot = @import("video_screenshot.zig");
@@ -479,305 +482,12 @@ fn fillScanlineRowsFor(
     }
 }
 
-const FrameGate = struct {
-    active: bool,
-    present_ready: bool,
-    scale_ready: bool,
-    draw_w: u32,
-    draw_h: u32,
-    safe_w: u32,
-    safe_h: u32,
-};
-
-fn frameGateOpen(gate: FrameGate) bool {
-    return gate.active and gate.present_ready and gate.scale_ready and
-        gate.draw_w > 0 and gate.draw_h > 0 and
-        gate.draw_w <= device.config.screen_width and gate.draw_h <= device.config.screen_height and
-        gate.safe_w > 0 and gate.safe_h > 0 and gate.safe_w <= gate.draw_w and
-        gate.safe_h <= gate.draw_h;
+fn activeOsdState() osd_plan.OsdState {
+    return osd_plan.activeOsdState(session.requested_ui_scale);
 }
 
-const OsdTile = struct {
-    pixels: []const z2d.pixel.ARGB,
-    width: u32,
-    height: u32,
-    logical_x: u32,
-    logical_y: u32,
-};
-
-const OsdState = union(enum) {
-    inactive,
-    offscreen: OsdTile,
-    visible: OsdTile,
-    unavailable,
-};
-
-const FrameInput = struct {
-    frame: SoftwareFrame,
-    back: u32,
-    format: u32,
-    x_offset: u32,
-    y_offset: u32,
-    draw_w: u32,
-    draw_h: u32,
-    safe_w: u32,
-    safe_h: u32,
-    col_lut_rev: []const u32 = &.{},
-    row_lut: []const u32 = &.{},
-    filter: osd.ScalingFilter = .nearest,
-};
-
-fn copyTileLayer(
-    destination: []u8,
-    destination_stride_bytes: u32,
-    tile: []const z2d.pixel.ARGB,
-    width: u32,
-    height: u32,
-) bool {
-    if (width == 0 or height == 0 or width > device.config.screen_width or height > presenter.osdLayerDimensions(device.config.screen_width, device.config.default_ui_scale).height) return false;
-    if (destination_stride_bytes == 0 or destination_stride_bytes % 16 != 0 or
-        @as(u64, width) * @sizeOf(z2d.pixel.ARGB) > destination_stride_bytes)
-    {
-        return false;
-    }
-
-    const row_bytes = std.math.mul(usize, @as(usize, width), @sizeOf(z2d.pixel.ARGB)) catch return false;
-    const used_bytes = std.math.mul(usize, @as(usize, height), @as(usize, destination_stride_bytes)) catch return false;
-    const tile_bytes = std.math.mul(usize, @as(usize, width), @as(usize, height)) catch return false;
-    if (destination.len < used_bytes or tile.len < tile_bytes) return false;
-
-    @memset(destination[0..used_bytes], 0);
-    const source_bytes = std.mem.sliceAsBytes(tile[0..tile_bytes]);
-    var row: u32 = 0;
-    while (row < height) : (row += 1) {
-        const source_offset = @as(usize, row) * row_bytes;
-        const destination_offset = @as(usize, row) * @as(usize, destination_stride_bytes);
-        @memcpy(destination[destination_offset..][0..row_bytes], source_bytes[source_offset..][0..row_bytes]);
-    }
-    return true;
-}
-
-fn copyOverlayLayer(destination: []u8, spans: []const OverlaySpan, pixels: []const u32) bool {
-    if (destination.len == 0 or destination.len % @sizeOf(u32) != 0) return false;
-    @memset(destination, 0);
-
-    const destination_pixels = destination.len / @sizeOf(u32);
-    var source_offset: usize = 0;
-    for (spans) |span| {
-        const source_end = std.math.add(usize, source_offset, @as(usize, span.len)) catch return false;
-        const destination_end = std.math.add(usize, @as(usize, span.dst_offset), @as(usize, span.len)) catch return false;
-        if (source_end > pixels.len or destination_end > destination_pixels) return false;
-
-        var pixel_index: usize = 0;
-        while (pixel_index < span.len) : (pixel_index += 1) {
-            const destination_pixel = std.math.add(usize, @as(usize, span.dst_offset), pixel_index) catch return false;
-            const destination_offset = std.math.mul(usize, destination_pixel, @sizeOf(u32)) catch return false;
-            std.mem.writeInt(u32, destination[destination_offset..][0..4], pixels[source_offset + pixel_index], .little);
-        }
-        source_offset = source_end;
-    }
-    return source_offset == pixels.len or spans.len == 0;
-}
-
-fn overlayHasSpans() bool {
-    return if (framebuffer.overlay_spans) |spans| spans.len != 0 else false;
-}
-
-fn prepareCachedOverlayLayer(destination: []u8, spans: []const OverlaySpan, pixels: []const u32, ready: *bool) bool {
-    if (ready.*) return true;
-    if (!copyOverlayLayer(destination, spans, pixels)) return false;
-    ready.* = true;
-    return true;
-}
-
-fn prepareOverlayLayer() bool {
-    const destination = presenter.layerBytes(.overlay) orelse return false;
-    const spans = framebuffer.overlay_spans;
-    if (spans == null or spans.?.len == 0) {
-        @memset(destination, 0);
-        return true;
-    }
-    const pixels = framebuffer.overlay_pixels orelse return false;
-    return prepareCachedOverlayLayer(destination, spans.?, pixels, &session.overlay_layer_ready);
-}
-
-fn prepareTileLayer(tile: []const z2d.pixel.ARGB, width: u32, height: u32) bool {
-    const destination = presenter.layerBytes(.osd) orelse return false;
-    const stride_bytes = presenter.layerStrideBytes(.osd) orelse return false;
-    return copyTileLayer(destination, stride_bytes, tile, width, height);
-}
-
-fn prepareBadgeLayer() bool {
-    const destination = presenter.layerBytes(.badge) orelse return false;
-    const stride_bytes = presenter.layerStrideBytes(.badge) orelse return false;
-    return copyTileLayer(destination, stride_bytes, osd.ff_badge_tile[0..], osd.FF_BADGE_W, osd.BADGE_H);
-}
-
-fn osdStateForTile(tile: OsdTile) OsdState {
-    if (tile.logical_y >= device.config.screen_height) return .{ .offscreen = tile };
-
-    var visible_tile = tile;
-    visible_tile.height = @min(tile.height, device.config.screen_height - tile.logical_y);
-    return .{ .visible = visible_tile };
-}
-
-fn activeOsdState() OsdState {
-    if (!osd.osdShouldRender()) return .inactive;
-    const ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, session.requested_ui_scale, device.config.default_ui_scale);
-    osd.ensureLayout(ui_layout);
-    if (!osd.usesLegacyFlipTiles(ui_layout)) {
-        if (osd.get().active_osd == .none) return .inactive;
-        const kind = osd.getActiveCardType();
-        const level = if (kind == .disc) osd.get().disc_num_cache else osd.get().osd_level_cache;
-        const tile = osd.renderLayoutTile(framebuffer.g_io, framebuffer.g_allocator, ui_layout, kind, level, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
-        const pos = osd.layoutTilePosition(ui_layout, kind, osd.get().anim_t, osd.get().anim_state != .dismissing);
-        return osdStateForTile(.{
-            .pixels = tile.pixels,
-            .width = tile.width,
-            .height = tile.height,
-            .logical_x = pos.x,
-            .logical_y = pos.y,
-        });
-    }
-    switch (osd.get().active_osd) {
-        .volume, .brightness, .disc, .warning => {
-            if (!osd.get().strip_tile_ready) {
-                const card_type = osd.getActiveCardType();
-                const level = if (card_type == .disc) osd.get().disc_num_cache else osd.get().osd_level_cache;
-                osd.renderStripTile(framebuffer.g_io, framebuffer.g_allocator, card_type, level, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
-            }
-            if (!osd.get().strip_tile_ready) return .unavailable;
-            const logical_y = osd.getAnimatedStripY(osd.get().anim_t, osd.get().anim_state != .dismissing);
-            const tile = OsdTile{
-                .pixels = osd.strip_tile[0..],
-                .width = osd.STRIP_W,
-                .height = osd.STRIP_H,
-                .logical_x = 0,
-                .logical_y = logical_y,
-            };
-            return osdStateForTile(tile);
-        },
-        .hints => {
-            if (!osd.get().hints_card_tile_ready) {
-                osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .hints, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
-            }
-            if (!osd.get().hints_card_tile_ready) return .unavailable;
-            const logical_y = osd.getAnimatedHintsCardY(osd.get().anim_t, osd.get().anim_state != .dismissing);
-            const tile = OsdTile{
-                .pixels = osd.hints_card_tile[0..],
-                .width = osd.HINTS_CARD_TILE_W,
-                .height = osd.HINTS_CARD_TILE_H,
-                .logical_x = HINTS_CARD_X_LOGICAL,
-                .logical_y = logical_y,
-            };
-            return osdStateForTile(tile);
-        },
-        .settings => {
-            if (!osd.get().settings_card_tile_ready) {
-                osd.renderCardTile(framebuffer.g_io, framebuffer.g_allocator, .settings, 0, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
-            }
-            if (!osd.get().settings_card_tile_ready) return .unavailable;
-            const logical_y = osd.getAnimatedSettingsCardY(osd.get().anim_t, osd.get().anim_state != .dismissing);
-            const tile = OsdTile{
-                .pixels = osd.settings_card_tile[0..],
-                .width = osd.SETTINGS_CARD_TILE_W,
-                .height = osd.SETTINGS_CARD_TILE_H,
-                .logical_x = SETTINGS_CARD_X_LOGICAL,
-                .logical_y = logical_y,
-            };
-            return osdStateForTile(tile);
-        },
-        .none => return .inactive,
-    }
-}
-
-fn osdLayerRequired(state: OsdState) bool {
-    return switch (state) {
-        .inactive, .offscreen => false,
-        .visible, .unavailable => true,
-    };
-}
-
-fn visibleOsdTile(state: OsdState) ?OsdTile {
-    return switch (state) {
-        .visible => |tile| tile,
-        .inactive, .offscreen, .unavailable => null,
-    };
-}
-
-fn coreDimensions(input: FrameInput) ?@import("video_filter.zig").PrescaleGeometry {
-    return switch (input.filter) {
-        .nearest => .{ .width = device.config.screen_width, .height = device.config.screen_height },
-        .bilinear => .{ .width = input.frame.width, .height = input.frame.height },
-        .sharp_bilinear => @import("video_filter.zig").prescaleGeometry(input.frame.width, input.frame.height, input.draw_w, input.draw_h),
-    };
-}
-
-fn stageCoreFrame(
-    staging_pixels: []u32,
-    input: FrameInput,
-    crt: bool,
-    staged: request_types.StagedImage,
-    stage_core: *const fn ([]u32, NeonCoreInput) bool,
-) bool {
-    if (input.filter != .nearest) {
-        if (crt) return neon_ops.stageIntegerCrtFrame(staging_pixels, input.frame, staged.stride_bytes / @sizeOf(u32), staged.width, staged.height);
-        return neon_ops.stageIntegerCoreFrame(staging_pixels, input.frame, staged.stride_bytes / @sizeOf(u32), staged.width, staged.height);
-    }
-    const col_lut_rev = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..];
-    const row_lut = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..];
-    return stage_core(staging_pixels, .{
-        .frame = input.frame,
-        .format = input.format,
-        .destination_stride = staged.stride_bytes / @sizeOf(u32),
-        .draw_w = input.draw_w,
-        .draw_h = input.draw_h,
-        .x_offset = input.x_offset,
-        .y_offset = input.y_offset,
-        .col_lut_rev = col_lut_rev,
-        .row_lut = row_lut,
-        .filter = input.filter,
-        .crt = crt,
-    });
-}
-
-fn stageBegunCore(
-    begun: ?*presenter.Frame,
-    input: FrameInput,
-    crt: bool,
-    staged: request_types.StagedImage,
-    stage_core: *const fn ([]u32, NeonCoreInput) bool,
-) bool {
-    const frame = begun orelse return false;
-    const staging_pixels = presenter.stagingPixels(frame) orelse return false;
-    return stageCoreFrame(staging_pixels, input, crt, staged, stage_core);
-}
-
-fn tileRect(tile: ?OsdTile) ?request_types.Rect {
-    const visible = tile orelse return null;
-    return .{ .x = visible.logical_x, .y = visible.logical_y, .width = visible.width, .height = visible.height };
-}
-
-fn badgeRect() request_types.Rect {
-    return .{ .x = FF_BADGE_X, .y = FF_BADGE_Y, .width = osd.FF_BADGE_W, .height = osd.BADGE_H };
-}
-
-fn sourceFormat(frame: SoftwareFrame) request_types.PixelFormat {
-    return switch (frame.format) {
-        .rgb565 => .rgb565,
-        .xrgb8888 => .xrgb8888,
-    };
-}
-
-fn effectRequest(active: display_effect.DisplayEffect, input: FrameInput) ?request_types.Effect {
-    return switch (active) {
-        .off => .none,
-        .crt => .{ .crt = .{ .beam_coverage = session.crt_beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return null } },
-        .lcd => .{ .lcd = .{
-            .source_columns = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..],
-            .source_rows = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..],
-        } },
-    };
+fn effectRequest(active: display_effect.DisplayEffect, input: requests.FrameInput) ?request_types.Effect {
+    return requests.effectRequest(&session.crt_beam_cache, active, input);
 }
 
 fn disablePresenter() callconv(.c) void {
@@ -856,77 +566,14 @@ fn releaseJobScreenshotClaim(context: *anyopaque) callconv(.c) void {
     screenshot.restoreScreenshotClaim(job);
 }
 
-fn coreFrameRequest(
-    input: FrameInput,
-    staged: request_types.StagedImage,
-    effect: request_types.Effect,
-    overlay: bool,
-    osd_tile: ?OsdTile,
-    badge: bool,
-) FrameRequest {
-    return .{
-        .content = .{ .core = .{
-            .source_width = input.frame.width,
-            .source_height = input.frame.height,
-            .source_format = sourceFormat(input.frame),
-            .staged = staged,
-            .staging = if (input.filter == .nearest) .cpu_scaled else .device_scaled,
-            .viewport = .{
-                .x_offset = input.x_offset,
-                .y_offset = input.y_offset,
-                .draw_width = input.draw_w,
-                .draw_height = input.draw_h,
-                .safe_width = input.safe_w,
-                .safe_height = input.safe_h,
-            },
-            .effect = effect,
-        } },
-        .page = input.back,
-        .overlay = overlay,
-        .osd = tileRect(osd_tile),
-        .badge = if (badge) badgeRect() else null,
-    };
-}
-
-fn settingsFrameRequest(back: u32, tile: ?OsdTile) FrameRequest {
-    return .{ .content = .display_image, .page = back, .osd = tileRect(tile) };
-}
-
-fn transitionFrameRequest() FrameRequest {
-    return .{ .content = .display_image, .page = 0 };
-}
-
-fn dualScreenRequest(
-    rect: request_types.Rect,
-    swapped: bool,
-    inset: bool,
-    full_display: bool,
-    back: u32,
-    overlay: bool,
-    tile: ?OsdTile,
-) FrameRequest {
-    return .{
-        .content = .{ .dual_screen = .{
-            .placement = rect,
-            .screen = .{ .width = 256, .height = 192, .stride_bytes = 256 * 4 },
-            .swapped = swapped,
-            .inset = inset,
-            .full_display = full_display,
-        } },
-        .page = back,
-        .overlay = overlay,
-        .osd = tileRect(tile),
-    };
-}
-
-fn tryBeginHardwareFrame(input: FrameInput) ?*presenter.Frame {
-    const overlay_active = overlayHasSpans();
+fn tryBeginHardwareFrame(input: requests.FrameInput) ?*presenter.Frame {
+    const overlay_active = layers.overlayHasSpans();
     const osd_plan_state = activeOsdState();
-    const osd_tile = visibleOsdTile(osd_plan_state);
+    const osd_tile = osd_plan.visibleOsdTile(osd_plan_state);
     const badge_active = ff.ff_active;
     if (osd_plan_state == .unavailable) return null;
 
-    if (!frameGateOpen(.{
+    if (!requests.frameGateOpen(.{
         .active = shared.presenter_active.load(.acquire),
         .present_ready = presentReady(),
         .scale_ready = scale_state.scale_ready,
@@ -936,11 +583,11 @@ fn tryBeginHardwareFrame(input: FrameInput) ?*presenter.Frame {
         .safe_h = input.safe_h,
     })) return null;
 
-    const dimensions = coreDimensions(input) orelse return null;
+    const dimensions = requests.coreDimensions(input) orelse return null;
     const staging_stride_bytes = presenter.stagingStrideBytes(dimensions.width) orelse return null;
     const staged = request_types.StagedImage{ .width = dimensions.width, .height = dimensions.height, .stride_bytes = staging_stride_bytes };
     const effect = effectRequest(video_state.effect.active, input) orelse return null;
-    const request = coreFrameRequest(input, staged, effect, overlay_active, osd_tile, badge_active);
+    const request = requests.coreFrameRequest(input, staged, effect, overlay_active, osd_tile, badge_active);
 
     const frame = presenter.beginFrame(&request) orelse return null;
     var keep_frame = false;
@@ -948,17 +595,17 @@ fn tryBeginHardwareFrame(input: FrameInput) ?*presenter.Frame {
     if (!presenterStillActive()) return null;
 
     ds.staged_preview.clear();
-    if (overlay_active and !prepareOverlayLayer()) return null;
-    if (osd_tile) |tile| if (!prepareTileLayer(tile.pixels, tile.width, tile.height)) return null;
+    if (overlay_active and !layers.prepareOverlayLayer(&session.overlay_layer_ready)) return null;
+    if (osd_tile) |tile| if (!layers.prepareTileLayer(tile.pixels, tile.width, tile.height)) return null;
     if (badge_active) {
         const glyph = ff.ffBadgeGlyph(ff.ff_mode);
         if (!osd.get().ff_badge_tile_ready or !std.mem.eql(u8, glyph, osd.get().ff_badge_last_glyph)) {
             osd.renderFfBadgeTile(framebuffer.g_io, framebuffer.g_allocator, glyph, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
-        if (!osd.get().ff_badge_tile_ready or !prepareBadgeLayer()) return null;
+        if (!osd.get().ff_badge_tile_ready or !layers.prepareBadgeLayer()) return null;
     }
 
-    if (!stageBegunCore(frame, input, video_state.effect.active == .crt, staged, stageNeonCoreFrame)) return null;
+    if (!requests.stageBegunCore(frame, input, video_state.effect.active == .crt, staged, stageNeonCoreFrame)) return null;
     keep_frame = true;
     return frame;
 }
@@ -967,8 +614,8 @@ fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
     if (!shared.presenter_active.load(.acquire) or !presentReady()) return null;
     const osd_plan_state = activeOsdState();
     if (osd_plan_state == .unavailable) return null;
-    const tile = visibleOsdTile(osd_plan_state);
-    const request = settingsFrameRequest(back, tile);
+    const tile = osd_plan.visibleOsdTile(osd_plan_state);
+    const request = requests.settingsFrameRequest(back, tile);
     const frame = presenter.beginFrame(&request) orelse return null;
     var keep_frame = false;
     defer if (!keep_frame) presenter.cancelFrame(frame);
@@ -976,17 +623,10 @@ fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
     ds.staged_preview.clear();
     if (!presenter.stageFullFrame(frame, std.mem.sliceAsBytes(&settings_background))) return null;
     if (tile) |visible| {
-        if (!prepareTileLayer(visible.pixels, visible.width, visible.height)) return null;
+        if (!layers.prepareTileLayer(visible.pixels, visible.width, visible.height)) return null;
     }
     keep_frame = true;
     return frame;
-}
-
-fn applySubmission(job: *fb_mod.BlitJob, submission: request_types.Submission) void {
-    job.hw_submit_plan = submission.run;
-    job.hw_dst_padd = submission.token;
-    job.hw_context = submission.context;
-    job.hw_on_complete_ctx = submission.complete;
 }
 
 fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bool) void {
@@ -1000,16 +640,9 @@ fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bo
         .hw_callback_page = back,
         .hw_callback_capture_screenshot = capture_screenshot,
     };
-    applySubmission(&job, presenter.submission(frame));
+    requests.applySubmission(&job, presenter.submission(frame));
     framebuffer.blit_thread.submit(back, job);
 }
-
-const HINTS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.HINTS_CARD_TILE_W) / 2;
-const SETTINGS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.SETTINGS_CARD_W) / 2;
-const CARD_Y_LOGICAL: u32 = device.config.screen_height - osd.CARD_MARGIN_BOTTOM - osd.CARD_H;
-
-const FF_BADGE_X: u32 = 664;
-const FF_BADGE_Y: u32 = 8;
 
 /// Carries a 600-frame performance log window.
 pub const FramePerformanceLog = struct {
@@ -1049,7 +682,7 @@ fn tryPresentTransitionFrame() bool {
         return false;
     }
 
-    const request = transitionFrameRequest();
+    const request = requests.transitionFrameRequest();
     const frame = presenter.beginFrame(&request) orelse {
         disablePresenter();
         return false;
@@ -1488,20 +1121,20 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
         y + draw_h > device.config.screen_height) return false;
     const state = activeOsdState();
     if (state == .unavailable) return false;
-    const tile = visibleOsdTile(state);
-    const overlay = overlayHasSpans();
+    const tile = osd_plan.visibleOsdTile(state);
+    const overlay = layers.overlayHasSpans();
     // Fast-forward badge preparation follows the standard path.
     if (ff.ff_active) return false;
     const full_page = x == 0 and y == 0 and draw_w == device.config.screen_width and draw_h == device.config.screen_height;
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     framebuffer.blit_thread.waitUntilPageAvailable(back);
-    const request = dualScreenRequest(.{ .x = x, .y = y, .width = draw_w, .height = draw_h }, ds.screens_swapped, ds.layout == .pip, full_page, back, overlay, tile);
+    const request = requests.dualScreenRequest(.{ .x = x, .y = y, .width = draw_w, .height = draw_h }, ds.screens_swapped, ds.layout == .pip, full_page, back, overlay, tile);
     const frame = presenter.beginFrame(&request) orelse return false;
     var held = true;
     defer if (held) presenter.cancelFrame(frame);
     if (!presenterStillActive()) return false;
-    if (overlay and !prepareOverlayLayer()) return false;
-    if (tile) |t| if (!prepareTileLayer(t.pixels, t.width, t.height)) return false;
+    if (overlay and !layers.prepareOverlayLayer(&session.overlay_layer_ready)) return false;
+    if (tile) |t| if (!layers.prepareTileLayer(t.pixels, t.width, t.height)) return false;
     const staging = presenter.stagingPixels(frame) orelse return false;
     if (staging.len < ds_native.screen_pixels * 2) return false;
     const pixels = staging[0 .. ds_native.screen_pixels * 2];
@@ -1533,7 +1166,7 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
         .hw_on_error_job = handleNativeDsPresentFailure,
         .hw_release_before_pan = true,
     };
-    applySubmission(&job, presenter.submission(frame));
+    requests.applySubmission(&job, presenter.submission(frame));
     framebuffer.blit_thread.submit(back, job);
     held = false;
     framebuffer.db_page = back;
@@ -1746,7 +1379,7 @@ fn prepareSettingsBackground() bool {
 }
 
 fn blendSettingsCard(back: u32) void {
-    const tile = visibleOsdTile(activeOsdState()) orelse return;
+    const tile = osd_plan.visibleOsdTile(activeOsdState()) orelse return;
     const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
     for (0..tile.height) |y| {
         for (0..tile.width) |x| {
@@ -1864,13 +1497,13 @@ const ModuleTestOwner = @This();
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
-    pub const FF_BADGE_X = ModuleTestOwner.FF_BADGE_X;
+    pub const FF_BADGE_X = osd_plan.FF_BADGE_X;
     /// Provides the original declaration for regression tests.
-    pub const FF_BADGE_Y = ModuleTestOwner.FF_BADGE_Y;
+    pub const FF_BADGE_Y = osd_plan.FF_BADGE_Y;
     /// Provides the original declaration for regression tests.
-    pub const FrameInput = ModuleTestOwner.FrameInput;
+    pub const FrameInput = requests.FrameInput;
     /// Provides the original declaration for regression tests.
-    pub const OsdTile = ModuleTestOwner.OsdTile;
+    pub const OsdTile = osd_plan.OsdTile;
     /// Provides the original declaration for regression tests.
     pub const NUM_PAGES = ModuleTestOwner.NUM_PAGES;
     /// Provides the original declaration for regression tests.
@@ -1878,7 +1511,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const OverlaySpan = ModuleTestOwner.OverlaySpan;
     /// Provides the original declaration for regression tests.
-    pub const SETTINGS_CARD_X_LOGICAL = ModuleTestOwner.SETTINGS_CARD_X_LOGICAL;
+    pub const SETTINGS_CARD_X_LOGICAL = osd_plan.SETTINGS_CARD_X_LOGICAL;
     /// Provides the original declaration for regression tests.
     pub const SoftwareFrame = ModuleTestOwner.SoftwareFrame;
     /// Provides the original declaration for regression tests.
@@ -1894,9 +1527,9 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const claimScreenshotAtFrameBoundary = screenshot.claimScreenshotAtFrameBoundary;
     /// Provides the original declaration for regression tests.
-    pub const copyOverlayLayer = ModuleTestOwner.copyOverlayLayer;
+    pub const copyOverlayLayer = layers.copyOverlayLayer;
     /// Provides the original declaration for regression tests.
-    pub const copyTileLayer = ModuleTestOwner.copyTileLayer;
+    pub const copyTileLayer = layers.copyTileLayer;
     /// Provides the original declaration for regression tests.
     pub const core_frame = ModuleTestOwner.core_frame;
     /// Provides the original declaration for regression tests.
@@ -1926,43 +1559,43 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const linux = ModuleTestOwner.linux;
     /// Provides the original declaration for regression tests.
-    pub const FrameGate = ModuleTestOwner.FrameGate;
+    pub const FrameGate = requests.FrameGate;
     /// Provides the original declaration for regression tests.
     pub const finishFailedFrame = ModuleTestOwner.finishFailedFrame;
     pub const settleDeferredPresentFailure = ModuleTestOwner.settleDeferredPresentFailure;
     pub const stopMmaWorker = ModuleTestOwner.stopMmaWorker;
     /// Provides the original declaration for regression tests.
-    pub const frameGateOpen = ModuleTestOwner.frameGateOpen;
+    pub const frameGateOpen = requests.frameGateOpen;
     /// Provides the original declaration for regression tests.
     pub const handlePresentFailure = ModuleTestOwner.handlePresentFailure;
     /// Provides the original declaration for regression tests.
-    pub const stageBegunCore = ModuleTestOwner.stageBegunCore;
+    pub const stageBegunCore = requests.stageBegunCore;
     /// Provides the original declaration for regression tests.
-    pub const stageCoreFrame = ModuleTestOwner.stageCoreFrame;
+    pub const stageCoreFrame = requests.stageCoreFrame;
     /// Provides the original declaration for regression tests.
-    pub const tileRect = ModuleTestOwner.tileRect;
+    pub const tileRect = osd_plan.tileRect;
     /// Provides the original declaration for regression tests.
     pub const pageFlipReady = ModuleTestOwner.pageFlipReady;
     /// Provides the original declaration for regression tests.
-    pub const visibleOsdTile = ModuleTestOwner.visibleOsdTile;
+    pub const visibleOsdTile = osd_plan.visibleOsdTile;
     /// Provides the original declaration for regression tests.
     pub const request_types = ModuleTestOwner.request_types;
     /// Provides the original declaration for regression tests.
-    pub const coreFrameRequest = ModuleTestOwner.coreFrameRequest;
+    pub const coreFrameRequest = requests.coreFrameRequest;
     /// Provides the original declaration for regression tests.
-    pub const settingsFrameRequest = ModuleTestOwner.settingsFrameRequest;
+    pub const settingsFrameRequest = requests.settingsFrameRequest;
     /// Provides the original declaration for regression tests.
-    pub const transitionFrameRequest = ModuleTestOwner.transitionFrameRequest;
+    pub const transitionFrameRequest = requests.transitionFrameRequest;
     /// Provides the original declaration for regression tests.
-    pub const dualScreenRequest = ModuleTestOwner.dualScreenRequest;
+    pub const dualScreenRequest = requests.dualScreenRequest;
     /// Provides the original declaration for regression tests.
     pub const effectRequest = ModuleTestOwner.effectRequest;
     /// Provides the original declaration for regression tests.
-    pub const sourceFormat = ModuleTestOwner.sourceFormat;
+    pub const sourceFormat = requests.sourceFormat;
     /// Provides the original declaration for regression tests.
-    pub const badgeRect = ModuleTestOwner.badgeRect;
+    pub const badgeRect = osd_plan.badgeRect;
     /// Provides the original declaration for regression tests.
-    pub const applySubmission = ModuleTestOwner.applySubmission;
+    pub const applySubmission = requests.applySubmission;
     /// Provides the original declaration for regression tests.
     pub const presenterStillActive = ModuleTestOwner.presenterStillActive;
     /// Borrows original mutable storage for regression tests.
@@ -1972,7 +1605,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const osd_state = ModuleTestOwner.osd_state;
     /// Provides the original declaration for regression tests.
-    pub const prepareCachedOverlayLayer = ModuleTestOwner.prepareCachedOverlayLayer;
+    pub const prepareCachedOverlayLayer = layers.prepareCachedOverlayLayer;
     /// Provides the original declaration for regression tests.
     pub const presentSoftwareBuffer = ModuleTestOwner.presentSoftwareBuffer;
     /// Borrows original mutable storage for regression tests.
