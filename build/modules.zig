@@ -89,7 +89,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("toml", platform_mod);
 
     const flip_gfx_backend_mod = b.createModule(.{
-        .root_source_file = b.path("src/platform/flip_gfx_backend.zig"),
+        .root_source_file = b.path("src/devices/flip/flip_gfx_backend.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -469,7 +469,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
 
     const flip_gfx_presenter_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/rendering/flip_gfx_presenter.zig"),
+        .root_source_file = b.path("src/devices/flip/flip_gfx_presenter.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -518,12 +518,12 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     runner_mod.addImport("backend", flip_backend_mod);
     const flip_gfx_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/flip_gfx.zig"),
+        .root_source_file = b.path("src/devices/flip/flip_gfx.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{
-            .{ .name = "flip_gfx_queue", .module = b.createModule(.{ .root_source_file = b.path("src/runner/flip_gfx_queue.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "flip_gfx_queue", .module = b.createModule(.{ .root_source_file = b.path("src/devices/flip/flip_gfx_queue.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "source_lease", .module = b.createModule(.{ .root_source_file = b.path("src/runner/source_lease.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "display_effect", .module = display_effect_mod },
             .{ .name = "flip_gfx_backend", .module = flip_gfx_backend_mod },
@@ -538,7 +538,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .optimize = optimize,
     });
     const flip_ao_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/flip_ao.zig"),
+        .root_source_file = b.path("src/devices/flip/flip_ao.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,

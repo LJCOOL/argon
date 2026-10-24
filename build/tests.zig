@@ -551,14 +551,14 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_flip_gfx_backend_mod = b.createModule(.{
-        .root_source_file = b.path("src/platform/flip_gfx_backend.zig"),
+        .root_source_file = b.path("src/devices/flip/flip_gfx_backend.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
     });
     host_flip_gfx_backend_mod.addImport("device", test_dev_mod);
     const host_flip_gfx_presenter_mod = b.createModule(.{
-        .root_source_file = b.path("src/launcher/rendering/flip_gfx_presenter.zig"),
+        .root_source_file = b.path("src/devices/flip/flip_gfx_presenter.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
@@ -571,7 +571,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_flip_gfx_queue_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/flip_gfx_queue.zig"),
+        .root_source_file = b.path("src/devices/flip/flip_gfx_queue.zig"),
         .target = b.graph.host,
         .optimize = optimize,
     });
@@ -585,7 +585,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         test_step.dependOn(&b.addRunArtifact(subject_tests).step);
     }
     const host_flip_gfx_mod = b.createModule(.{
-        .root_source_file = b.path("src/runner/flip_gfx.zig"),
+        .root_source_file = b.path("src/devices/flip/flip_gfx.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
@@ -604,7 +604,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .optimize = optimize,
     });
 
-    const flip_gfx_presenter_tests = b.addTest(.{ .root_module = test_module.create(b, host_flip_gfx_presenter_mod, b.path("src/launcher/rendering/flip_gfx_presenter_test.zig")) });
+    const flip_gfx_presenter_tests = b.addTest(.{ .root_module = test_module.create(b, host_flip_gfx_presenter_mod, b.path("src/devices/flip/flip_gfx_presenter_test.zig")) });
     const run_flip_gfx_presenter_tests = b.addRunArtifact(flip_gfx_presenter_tests);
     run_flip_gfx_presenter_tests.step.name = "run flip_gfx_presenter_tests";
     const flip_gfx_presenter_tests_step = b.step("launcher-mi-gfx-presenter-tests", "Run launcher MI GFX presenter host tests");
@@ -700,7 +700,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const flip_gfx_backend_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/platform/flip_gfx_backend_test.zig"),
+            .root_source_file = b.path("src/devices/flip/flip_gfx_backend_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
@@ -716,7 +716,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const flip_gfx_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/runner/flip_gfx_test.zig"),
+            .root_source_file = b.path("src/devices/flip/flip_gfx_test.zig"),
             .target = b.graph.host,
             .optimize = optimize,
             .link_libc = true,
