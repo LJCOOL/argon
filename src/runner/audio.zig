@@ -69,10 +69,6 @@ pub const State = struct {
     ff_flush_requested: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     /// Counters updated by both threads and read by diagnostics.
     performance_counters: audio_perf.Counters = .{},
-    /// Writer-updated peak ring occupancy; main resets it only while the writer is stopped.
-    stat_ring_peak_frames: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
-    /// Writer-updated frame total that wraps; main resets it only while the writer is stopped.
-    stat_frames_in: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
 };
 
 /// Routes the audio callbacks to the given state until `unbind`.
@@ -193,7 +189,6 @@ fn writerLoop(s: *State) void {
         const tail = s.ring_tail.load(.monotonic);
         const head = s.ring_head.load(.acquire);
         const avail_frames = (head -% tail) / 2;
-        _ = s.stat_ring_peak_frames.fetchMax(avail_frames, .monotonic);
         const intentional_mute = s.ff_mute.load(.acquire);
         if (avail_frames < target_frames or intentional_mute) {
             if (!intentional_mute and avail_frames < target_frames) s.performance_counters.noteUnderrunPeriod();
@@ -302,7 +297,6 @@ fn outputStaged(s: *State, buf: [*]const i16, frames: usize) audio_backoff.Outco
 
 fn writeiFramesNative(s: *State, data: [*c]const i16, frames: usize) audio_backoff.Outcome {
     if (audio_ctl.output.load(.acquire) == .none) return .muted;
-    _ = s.stat_frames_in.fetchAdd(@truncate(frames), .monotonic);
 
     var staged_frames: usize = frames;
     if (s.source_rate != 0 and s.source_rate != prime.native_rate) {
@@ -392,8 +386,6 @@ pub fn startGame(s: *State, core_sample_rate: u32) void {
 
     s.writer_start_attempted = false;
     s.single_accum_frames = 0;
-    s.stat_ring_peak_frames.store(0, .monotonic);
-    s.stat_frames_in.store(0, .monotonic);
 
     if (audio_sink.isLoaded()) {
         audio_sink.beginSend(48000, .mono, 25);
