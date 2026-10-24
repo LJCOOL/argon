@@ -6,6 +6,7 @@ const NeonViewportGeometry = neon_ops.NeonViewportGeometry;
 const stageNeonCoreFrame = neon_ops.stageNeonCoreFrame;
 const fillNeonFallbackLuts = neon_ops.fillNeonFallbackLuts;
 
+const crt_anim = @import("video_crt.zig");
 const clock = @import("video_clock.zig");
 const osd_events = @import("video_osd_events.zig");
 const screenshot = @import("video_screenshot.zig");
@@ -1037,14 +1038,6 @@ pub fn formatFramePerformanceLog(buffer: []u8, stats: FramePerformanceLog) []con
     return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d} raw_captures={d} raw_capture_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us, stats.raw_captures, stats.raw_capture_avg_us }) catch "frame: stats";
 }
 
-inline fn easeOutCubic(t: f32) f32 {
-    return transition.easeOutCubic(t);
-}
-
-inline fn easeInCubic(t: f32) f32 {
-    return transition.easeInCubic(t);
-}
-
 fn tryPresentTransitionFrame() bool {
     if (!shared.presenter_active.load(.acquire)) return false;
     if (!presenter.isInitialized()) {
@@ -1792,90 +1785,6 @@ pub fn compositeAndSubmitSettingsFrame() void {
     submitVideoBuffer(back, screenshot_pending);
 }
 
-fn renderSqueezeFrame(t: f32) void {
-    const center_y = device.config.screen_height / 2;
-    const eased = easeOutCubic(t);
-    const scale = @max(1.0 - eased, 0.01);
-    const dest = &framebuffer.pixel_bufs[0];
-    const row_stride = device.config.screen_width * 4;
-    const amp: f32 = 1.0 + (1.0 - scale) * 3.0;
-
-    var y: u32 = 0;
-    while (y < device.config.screen_height) : (y += 1) {
-        const dy = @as(i32, @intCast(y)) - @as(i32, @intCast(center_y));
-
-        const source_y_f = @as(f32, @floatFromInt(center_y)) + @as(f32, @floatFromInt(dy)) / scale;
-        const dest_row = @as(u32, y) * row_stride;
-
-        if (source_y_f < 0.0 or source_y_f >= @as(f32, @floatFromInt(device.config.screen_height))) {
-            @memset(dest[dest_row .. dest_row + row_stride], 0);
-            continue;
-        }
-
-        const row_floor = @as(u32, @intFromFloat(@floor(source_y_f)));
-        const frac = source_y_f - @floor(source_y_f);
-        const row_ceil = @min(row_floor + 1, device.config.screen_height - 1);
-        const src_floor_row = row_floor * row_stride;
-        const src_ceil_row = row_ceil * row_stride;
-
-        var x: u32 = 0;
-        while (x < row_stride) : (x += 4) {
-            const b_f = @as(u32, framebuffer.anim_source[src_floor_row + x + 0]);
-            const g_f = @as(u32, framebuffer.anim_source[src_floor_row + x + 1]);
-            const r_f = @as(u32, framebuffer.anim_source[src_floor_row + x + 2]);
-            const b_c = @as(u32, framebuffer.anim_source[src_ceil_row + x + 0]);
-            const g_c = @as(u32, framebuffer.anim_source[src_ceil_row + x + 1]);
-            const r_c = @as(u32, framebuffer.anim_source[src_ceil_row + x + 2]);
-            const a = framebuffer.anim_source[src_floor_row + x + 3];
-
-            const b_lerp = @as(f32, @floatFromInt(b_f)) * (1.0 - frac) + @as(f32, @floatFromInt(b_c)) * frac;
-            const g_lerp = @as(f32, @floatFromInt(g_f)) * (1.0 - frac) + @as(f32, @floatFromInt(g_c)) * frac;
-            const r_lerp = @as(f32, @floatFromInt(r_f)) * (1.0 - frac) + @as(f32, @floatFromInt(r_c)) * frac;
-
-            dest[dest_row + x + 0] = @as(u8, @intCast(@min(@as(u32, @intFromFloat(b_lerp * amp)), 255)));
-            dest[dest_row + x + 1] = @as(u8, @intCast(@min(@as(u32, @intFromFloat(g_lerp * amp)), 255)));
-            dest[dest_row + x + 2] = @as(u8, @intCast(@min(@as(u32, @intFromFloat(r_lerp * amp)), 255)));
-            dest[dest_row + x + 3] = a;
-        }
-    }
-}
-
-fn renderFadeFrame(t: f32) void {
-    const center_y = device.config.screen_height / 2;
-    const eased = easeInCubic(t);
-    const brightness: f32 = 1.0 - eased;
-    const spread: f32 = 2.0 + eased * 2.0;
-    const dest = &framebuffer.pixel_bufs[0];
-    const row_stride = device.config.screen_width * 4;
-
-    const center_row = @as(u32, center_y) * row_stride;
-
-    var y: u32 = 0;
-    while (y < device.config.screen_height) : (y += 1) {
-        const dy = @as(f32, @floatFromInt(@as(i32, @intCast(y)) - @as(i32, @intCast(center_y))));
-        const weight = std.math.exp(-((dy * dy) / (2.0 * spread * spread)));
-        const effective_brightness = brightness * weight;
-        const dest_row = @as(u32, y) * row_stride;
-
-        if (effective_brightness < 0.01) {
-            @memset(dest[dest_row .. dest_row + row_stride], 0);
-            continue;
-        }
-
-        var x: u32 = 0;
-        while (x < row_stride) : (x += 4) {
-            const b = @as(u32, framebuffer.anim_source[center_row + x + 0]);
-            const g = @as(u32, framebuffer.anim_source[center_row + x + 1]);
-            const r = @as(u32, framebuffer.anim_source[center_row + x + 2]);
-            const v = effective_brightness;
-            dest[dest_row + x + 0] = @as(u8, @intCast(@min(@as(u32, @intFromFloat(@as(f32, @floatFromInt(b)) * v)), 255)));
-            dest[dest_row + x + 1] = @as(u8, @intCast(@min(@as(u32, @intFromFloat(@as(f32, @floatFromInt(g)) * v)), 255)));
-            dest[dest_row + x + 2] = @as(u8, @intCast(@min(@as(u32, @intFromFloat(@as(f32, @floatFromInt(r)) * v)), 255)));
-            dest[dest_row + x + 3] = 0xFF;
-        }
-    }
-}
-
 /// Runs the timed CRT shutdown transition.
 pub fn renderCrtShutdown() void {
     if (framebuffer.fb_fd < 0) return;
@@ -1901,7 +1810,7 @@ pub fn renderCrtShutdown() void {
         const elapsed = clock.nowNs() - t0;
         if (elapsed >= SQUEEZE_NS) break;
         const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(SQUEEZE_NS));
-        renderSqueezeFrame(t);
+        crt_anim.renderSqueezeFrame(t);
         presentFrame();
     }
 
@@ -1911,7 +1820,7 @@ pub fn renderCrtShutdown() void {
         const elapsed = clock.nowNs() - fade_t0;
         if (elapsed >= FADE_NS) break;
         const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(FADE_NS));
-        renderFadeFrame(t);
+        crt_anim.renderFadeFrame(t);
         presentFrame();
     }
 
