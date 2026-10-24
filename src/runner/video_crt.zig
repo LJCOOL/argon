@@ -1,6 +1,10 @@
 //! Renders CRT shutdown animation frames into page zero of the framebuffer.
 
 const device = @import("device");
+const osd = @import("osd");
+const clock = @import("video_clock.zig");
+const present = @import("video_present.zig");
+const screenshot = @import("video_screenshot.zig");
 const std = @import("std");
 const transition = @import("transition.zig");
 const video_state = @import("video_state.zig");
@@ -91,4 +95,47 @@ pub fn renderFadeFrame(t: f32) void {
             dest[dest_row + x + 3] = 0xFF;
         }
     }
+}
+
+/// Runs the timed CRT shutdown transition.
+pub fn renderCrtShutdown() void {
+    if (framebuffer.fb_fd < 0) return;
+
+    if (framebuffer.db_enabled) {
+        framebuffer.blit_thread.drainAndStop();
+        framebuffer.db_enabled = false;
+    }
+    present.settleDeferredPresentFailure();
+
+    if (!screenshot.copyDisplayedMappedPageToAnimSource()) {
+        @memcpy(&framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
+    }
+
+    if (!osd.get().animations_enabled) {
+        @memset(&framebuffer.pixel_bufs[0], 0);
+        present.presentFrame();
+        return;
+    }
+    const t0 = clock.nowNs();
+    const SQUEEZE_NS: u64 = 300_000_000;
+    while (true) {
+        const elapsed = clock.nowNs() - t0;
+        if (elapsed >= SQUEEZE_NS) break;
+        const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(SQUEEZE_NS));
+        renderSqueezeFrame(t);
+        present.presentFrame();
+    }
+
+    const fade_t0 = clock.nowNs();
+    const FADE_NS: u64 = 200_000_000;
+    while (true) {
+        const elapsed = clock.nowNs() - fade_t0;
+        if (elapsed >= FADE_NS) break;
+        const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(FADE_NS));
+        renderFadeFrame(t);
+        present.presentFrame();
+    }
+
+    @memset(&framebuffer.pixel_bufs[0], 0);
+    present.presentFrame();
 }

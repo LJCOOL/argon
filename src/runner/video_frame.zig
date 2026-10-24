@@ -119,3 +119,39 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const libretro = ModuleTestOwner.libretro;
 } else struct {};
+
+/// Writes the scanline row lookup for the configured panel orientation.
+pub fn fillScanlineRows(
+    destination: []u32,
+    frame_height: u32,
+    y_offset: u32,
+    safe_h: u32,
+    row_lut: []const u32,
+) void {
+    fillScanlineRowsFor(device.config.panel_orientation, destination, frame_height, y_offset, safe_h, row_lut);
+}
+
+/// Writes the scanline row lookup for `orientation`; ignores invalid geometry.
+pub fn fillScanlineRowsFor(
+    comptime orientation: device.PanelOrientation,
+    destination: []u32,
+    frame_height: u32,
+    y_offset: u32,
+    safe_h: u32,
+    row_lut: []const u32,
+) void {
+    if (frame_height == 0 or destination.len < frame_height or safe_h == 0 or
+        @as(usize, @intCast(safe_h)) > row_lut.len or y_offset > frame_height or
+        safe_h > frame_height - y_offset)
+    {
+        return;
+    }
+
+    @memset(destination[0..frame_height], 0);
+    const dst_y = device.panel_order.rect(orientation, .{ .x = 0, .y = y_offset, .width = 1, .height = safe_h }, 1, frame_height).y;
+    var destination_row: u32 = 0;
+    while (destination_row < safe_h) : (destination_row += 1) {
+        const source_row = row_lut[device.panel_order.index(orientation, destination_row, safe_h)];
+        destination[dst_y + destination_row] = source_row;
+    }
+}

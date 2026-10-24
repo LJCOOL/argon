@@ -1,4 +1,4 @@
-//! Streams core frames and composes video.
+//! Streams core frames to the display and coordinates the video_* composition and presentation modules.
 
 const neon_ops = @import("video_neon.zig");
 const NeonCoreInput = neon_ops.NeonCoreInput;
@@ -23,18 +23,16 @@ const presenterStillActive = present.presenterStillActive;
 const presentReady = present.presentReady;
 const submitVideoBuffer = present.submitVideoBuffer;
 const presentFrame = present.presentFrame;
+const perf_log = @import("video_perf_log.zig");
 const clock = @import("video_clock.zig");
 const osd_events = @import("video_osd_events.zig");
 const screenshot = @import("video_screenshot.zig");
 const preview_ops = @import("video_preview.zig");
 
-const overlay_ops = @import("video_overlay.zig");
-
 const frame_ops = @import("video_frame.zig");
 const SoftwareFrame = frame_ops.SoftwareFrame;
 const copyRawCoreFrame = frame_ops.copyRawCoreFrame;
 const validateSoftwareFrame = frame_ops.validateSoftwareFrame;
-const benchmarkFrameHash = frame_ops.benchmarkFrameHash;
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -52,11 +50,9 @@ const ff = @import("ff.zig");
 const runner_input = @import("input.zig");
 const presenter = device.FramePresenter;
 const request_types = device.frame_request;
-const FrameRequest = request_types.FrameRequest;
 const video_state = @import("video_state.zig");
 const display_effect = @import("display_effect");
 const scale_mod = @import("scale.zig");
-const transition = @import("transition.zig");
 
 const core_frame = @import("core_frame");
 
@@ -268,40 +264,6 @@ pub fn rawCaptureStats() RawCaptureStats {
     return session.raw_capture_lifetime;
 }
 
-fn fillScanlineRows(
-    destination: []u32,
-    frame_height: u32,
-    y_offset: u32,
-    safe_h: u32,
-    row_lut: []const u32,
-) void {
-    fillScanlineRowsFor(device.config.panel_orientation, destination, frame_height, y_offset, safe_h, row_lut);
-}
-
-fn fillScanlineRowsFor(
-    comptime orientation: device.PanelOrientation,
-    destination: []u32,
-    frame_height: u32,
-    y_offset: u32,
-    safe_h: u32,
-    row_lut: []const u32,
-) void {
-    if (frame_height == 0 or destination.len < frame_height or safe_h == 0 or
-        @as(usize, @intCast(safe_h)) > row_lut.len or y_offset > frame_height or
-        safe_h > frame_height - y_offset)
-    {
-        return;
-    }
-
-    @memset(destination[0..frame_height], 0);
-    const dst_y = device.panel_order.rect(orientation, .{ .x = 0, .y = y_offset, .width = 1, .height = safe_h }, 1, frame_height).y;
-    var destination_row: u32 = 0;
-    while (destination_row < safe_h) : (destination_row += 1) {
-        const source_row = row_lut[device.panel_order.index(orientation, destination_row, safe_h)];
-        destination[dst_y + destination_row] = source_row;
-    }
-}
-
 fn activeOsdState() osd_plan.OsdState {
     return osd_plan.activeOsdState(session.requested_ui_scale);
 }
@@ -408,31 +370,10 @@ fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bo
 }
 
 /// Carries a 600-frame performance log window.
-pub const FramePerformanceLog = struct {
-    avg_us: u64,
-    max_us: u64,
-    budget_us: u64,
-    over_budget: u32,
-    skip_frames: u32,
-    blit_avg_us: u64,
-    scale_avg_us: u64,
-    pan_avg_us: u64,
-    pan_frames: u32,
-    period_avg_us: u64,
-    profile_enabled: bool,
-    /// Counts successful raw snapshots in this performance-log window.
-    raw_captures: u64 = 0,
-    raw_capture_avg_us: u64 = 0,
-    submission_avg_us: u64 = 0,
-};
+pub const FramePerformanceLog = perf_log.FramePerformanceLog;
 
 /// Formats one 600-frame performance log line.
-pub fn formatFramePerformanceLog(buffer: []u8, stats: FramePerformanceLog) []const u8 {
-    if (stats.profile_enabled) {
-        return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d} raw_captures={d} raw_capture_avg_us={d} submission_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us, stats.raw_captures, stats.raw_capture_avg_us, stats.submission_avg_us }) catch "frame: stats";
-    }
-    return std.fmt.bufPrint(buffer, "frame: avg_us={d} max_us={d} budget_us={d} over_budget={d}/600 skip_frames={d}/600 blit_avg_us={d} scale_avg_us={d} pan_avg_us={d} pan_frames={d} period_avg_us={d} raw_captures={d} raw_capture_avg_us={d}", .{ stats.avg_us, stats.max_us, stats.budget_us, stats.over_budget, stats.skip_frames, stats.blit_avg_us, stats.scale_avg_us, stats.pan_avg_us, stats.pan_frames, stats.period_avg_us, stats.raw_captures, stats.raw_capture_avg_us }) catch "frame: stats";
-}
+pub const formatFramePerformanceLog = perf_log.formatFramePerformanceLog;
 
 fn initPresenter() void {
     session.overlay_layer_ready = false;
@@ -879,47 +820,7 @@ pub fn compositeAndSubmitSettingsFrame() void {
 }
 
 /// Runs the timed CRT shutdown transition.
-pub fn renderCrtShutdown() void {
-    if (framebuffer.fb_fd < 0) return;
-
-    if (framebuffer.db_enabled) {
-        framebuffer.blit_thread.drainAndStop();
-        framebuffer.db_enabled = false;
-    }
-    settleDeferredPresentFailure();
-
-    if (!screenshot.copyDisplayedMappedPageToAnimSource()) {
-        @memcpy(&framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
-    }
-
-    if (!osd.get().animations_enabled) {
-        @memset(&framebuffer.pixel_bufs[0], 0);
-        presentFrame();
-        return;
-    }
-    const t0 = clock.nowNs();
-    const SQUEEZE_NS: u64 = 300_000_000;
-    while (true) {
-        const elapsed = clock.nowNs() - t0;
-        if (elapsed >= SQUEEZE_NS) break;
-        const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(SQUEEZE_NS));
-        crt_anim.renderSqueezeFrame(t);
-        presentFrame();
-    }
-
-    const fade_t0 = clock.nowNs();
-    const FADE_NS: u64 = 200_000_000;
-    while (true) {
-        const elapsed = clock.nowNs() - fade_t0;
-        if (elapsed >= FADE_NS) break;
-        const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(FADE_NS));
-        crt_anim.renderFadeFrame(t);
-        presentFrame();
-    }
-
-    @memset(&framebuffer.pixel_bufs[0], 0);
-    presentFrame();
-}
+pub const renderCrtShutdown = crt_anim.renderCrtShutdown;
 
 /// Describes a runner-video preview region in destination pixels.
 pub const PreviewRect = preview_ops.PreviewRect;
@@ -1003,9 +904,9 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const ff = ModuleTestOwner.ff;
     /// Provides the original declaration for regression tests.
-    pub const fillScanlineRows = ModuleTestOwner.fillScanlineRows;
+    pub const fillScanlineRows = frame_ops.fillScanlineRows;
     /// Provides the original declaration for regression tests.
-    pub const fillScanlineRowsFor = ModuleTestOwner.fillScanlineRowsFor;
+    pub const fillScanlineRowsFor = frame_ops.fillScanlineRowsFor;
     /// Provides the original declaration for regression tests.
     pub const toPanelOrder = settings_view.toPanelOrder;
     /// Provides the original declaration for regression tests.
