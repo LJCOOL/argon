@@ -430,6 +430,27 @@ pub fn scanlineMaskKey(core: request_types.CoreFrame) flip_gfx.ScanlineMaskKey {
     };
 }
 
+fn lcdMaskUpright(core: request_types.CoreFrame) bool {
+    return core.source_format == .rgb565 and core.staging == .cpu_scaled;
+}
+
+/// Derives the geometry key that fully determines a core frame's LCD mask.
+pub fn lcdMaskKey(core: request_types.CoreFrame) flip_gfx.LcdMaskKey {
+    const viewport = core.viewport;
+    const destination = lcdMaskRect(viewport.x_offset, viewport.y_offset, viewport.safe_width, viewport.safe_height);
+    return .{
+        .source_w = core.source_width,
+        .source_h = core.source_height,
+        .draw_w = viewport.draw_width,
+        .draw_h = viewport.draw_height,
+        .dst_x = destination.dst_x,
+        .dst_y = destination.dst_y,
+        .dst_w = destination.dst_w,
+        .dst_h = destination.dst_h,
+        .rotation = if (lcdMaskUpright(core)) .none else .rotate_180,
+    };
+}
+
 /// Loads the effect mask a core frame needs and describes it, or returns null when unavailable.
 pub fn prepareEffectSource(core: request_types.CoreFrame) ?flip_gfx.PlanSource {
     const viewport = core.viewport;
@@ -466,28 +487,29 @@ pub fn prepareEffectSource(core: request_types.CoreFrame) ?flip_gfx.PlanSource {
         .lcd => |lcd| {
             if (lcd.source_columns.len < viewport.safe_width or lcd.source_rows.len < viewport.safe_height) return null;
             if (core.source_width == 0 or core.source_height == 0) return null;
-            var bounded_cols: [screen_width]u32 = undefined;
-            var bounded_rows: [screen_height]u32 = undefined;
-            for (0..viewport.safe_width) |col| bounded_cols[col] = @min(lcd.source_columns[col], core.source_width - 1);
-            for (0..viewport.safe_height) |row| bounded_rows[row] = @min(lcd.source_rows[row], core.source_height - 1);
-            const destination = lcdMaskRect(viewport.x_offset, viewport.y_offset, viewport.safe_width, viewport.safe_height);
-            const upright = core.source_format == .rgb565 and core.staging == .cpu_scaled;
-            const rotation: flip_gfx_backend.Rotation = if (upright) .none else .rotate_180;
-            if (!flip_gfx.prepareLcdMask(
-                destination.dst_x,
-                destination.dst_y,
-                destination.dst_w,
-                destination.dst_h,
-                bounded_cols[0..destination.dst_w],
-                bounded_rows[0..destination.dst_h],
-                core.source_width,
-                core.source_height,
-                viewport.draw_width,
-                viewport.draw_height,
-                rotation,
-            )) return null;
+            const key = lcdMaskKey(core);
+            const upright = lcdMaskUpright(core);
+            if (!flip_gfx.lcdMaskCurrent(key)) {
+                var bounded_cols: [screen_width]u32 = undefined;
+                var bounded_rows: [screen_height]u32 = undefined;
+                for (0..viewport.safe_width) |col| bounded_cols[col] = @min(lcd.source_columns[col], core.source_width - 1);
+                for (0..viewport.safe_height) |row| bounded_rows[row] = @min(lcd.source_rows[row], core.source_height - 1);
+                if (!flip_gfx.prepareLcdMask(
+                    key.dst_x,
+                    key.dst_y,
+                    key.dst_w,
+                    key.dst_h,
+                    bounded_cols[0..key.dst_w],
+                    bounded_rows[0..key.dst_h],
+                    key.source_w,
+                    key.source_h,
+                    key.draw_w,
+                    key.draw_h,
+                    key.rotation,
+                )) return null;
+            }
             const mask_stride_bytes = flip_gfx.lcdMaskStrideBytes() orelse return null;
-            const source_width = if (upright) screen_width else destination.dst_w;
+            const source_width = if (upright) screen_width else key.dst_w;
             const source_height = if (upright) screen_height else viewport.safe_height;
             const mask_bytes = std.math.mul(u32, source_height, mask_stride_bytes) catch return null;
             return flip_gfx.lcdMaskSource(source_width, source_height, mask_bytes);

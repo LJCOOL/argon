@@ -135,15 +135,25 @@ pub const FrameLease = struct {
     page: u32 = 0,
 };
 
-const LcdMaskKey = struct {
+/// Identifies the geometry that fully determines LCD mask contents.
+pub const LcdMaskKey = struct {
+    /// Stores the core source width.
     source_w: u32,
+    /// Stores the core source height.
     source_h: u32,
+    /// Stores the scaled draw width.
     draw_w: u32,
+    /// Stores the scaled draw height.
     draw_h: u32,
+    /// Stores the mask destination x.
     dst_x: u32,
+    /// Stores the mask destination y.
     dst_y: u32,
+    /// Stores the mask destination width.
     dst_w: u32,
+    /// Stores the mask destination height.
     dst_h: u32,
+    /// Stores the mask rotation.
     rotation: flip_gfx_backend.Rotation,
 };
 
@@ -526,6 +536,13 @@ pub fn prepareScanlineMask(key: ScanlineMaskKey, coverage: []const u8) bool {
 
     _ = scanline_mask_cache.prepare(buffer.vadd[0..SCANLINE_MASK_MAX_BYTES], key, coverage);
     return true;
+}
+
+/// Reports whether the LCD mask buffer is ready and already holds this geometry.
+pub fn lcdMaskCurrent(key: LcdMaskKey) bool {
+    if (lcd_mask == null or !isInitialized()) return false;
+    const cached = lcd_mask_key orelse return false;
+    return sameLcdMaskKey(cached, key);
 }
 
 fn sameLcdMaskKey(left: LcdMaskKey, right: LcdMaskKey) bool {

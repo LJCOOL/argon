@@ -523,3 +523,13 @@ test "scanline mask key tracks format and viewport offset" {
     shifted.viewport.y_offset += 1;
     try std.testing.expect(!std.meta.eql(presenter.scanlineMaskKey(base), presenter.scanlineMaskKey(shifted)));
 }
+
+test "lcd mask key changes with source size and rotation" {
+    const base = coreFrame(320, 240, .xrgb8888);
+    try std.testing.expect(std.meta.eql(presenter.lcdMaskKey(base), presenter.lcdMaskKey(coreFrame(320, 240, .xrgb8888))));
+    try std.testing.expect(!std.meta.eql(presenter.lcdMaskKey(base), presenter.lcdMaskKey(coreFrame(321, 240, .xrgb8888))));
+    try std.testing.expect(presenter.lcdMaskKey(base).rotation != presenter.lcdMaskKey(coreFrame(320, 240, .rgb565)).rotation);
+    var shifted = base;
+    shifted.viewport.x_offset += 1;
+    try std.testing.expect(!std.meta.eql(presenter.lcdMaskKey(base), presenter.lcdMaskKey(shifted)));
+}

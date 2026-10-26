@@ -362,3 +362,7 @@ test "scanline mask cache rebuilds only on key change" {
     cache = .{};
     try std.testing.expect(!cache.matches(key));
 }
+
+test "lcd mask is not current before initialisation" {
+    try std.testing.expect(!flip_gfx.lcdMaskCurrent(.{ .source_w = 320, .source_h = 240, .draw_w = 640, .draw_h = 480, .dst_x = 0, .dst_y = 0, .dst_w = 640, .dst_h = 480, .rotation = .none }));
+}
