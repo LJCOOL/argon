@@ -100,6 +100,9 @@ pub const ArtWorker = struct {
     /// Counts published artwork windows.
     publish_count: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
 
+    /// Records when the current request first published, for latency logging.
+    first_publish_ns: ?i64 = null,
+
     /// Runs after each successful cover decode in test builds only.
     test_after_decode: if (builtin.is_test) ?*const fn (*ArtWorker) void else void = if (builtin.is_test) null else {},
 
@@ -295,6 +298,8 @@ pub const ArtWorker = struct {
 
     fn processArtRequest(self: *ArtWorker) void {
         const t0 = art_mod.monotonicNs();
+        self.first_publish_ns = null;
+        const publishes_before = self.publish_count.load(.monotonic);
         const before = self.win0.decode_count.load(.monotonic) +% self.win1.decode_count.load(.monotonic);
 
         var misses: usize = 0;
@@ -320,9 +325,11 @@ pub const ArtWorker = struct {
         }
 
         const decodes = (self.win0.decode_count.load(.monotonic) +% self.win1.decode_count.load(.monotonic)) -% before;
+        const publishes = self.publish_count.load(.monotonic) -% publishes_before;
+        const first_ms: i64 = if (self.first_publish_ns) |ns| @divTrunc(ns - t0, 1_000_000) else -1;
         const ms = @divTrunc(art_mod.monotonicNs() - t0, 1_000_000);
-        var lb: [128]u8 = undefined;
-        const lm = std.fmt.bufPrint(&lb, "art cache: selected={d} decodes={d} ms={d}", .{ self.request.art.selected, decodes, ms }) catch "art cache: stats";
+        var lb: [160]u8 = undefined;
+        const lm = std.fmt.bufPrint(&lb, "art cache: selected={d} decodes={d} publishes={d} first_ms={d} ms={d}", .{ self.request.art.selected, decodes, publishes, first_ms, ms }) catch "art cache: stats";
         log.info(lm);
     }
 
@@ -478,6 +485,7 @@ pub const ArtWorker = struct {
         self.win_identity[back_idx] = self.request.art.identity;
         self.newest_ready.store(back_idx, .release);
         _ = self.publish_count.fetchAdd(1, .monotonic);
+        if (self.first_publish_ns == null) self.first_publish_ns = art_mod.monotonicNs();
     }
 
     fn validSlotCount(self: *const ArtWorker, win_idx: u8) usize {
