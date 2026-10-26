@@ -24,3 +24,13 @@ test "large latency stays finite" {
     try expectPeriods(48000, 10_000_000, 67108864);
     try expectPeriods(std.math.maxInt(u32), std.math.maxInt(u32), 1 << 31);
 }
+
+test "inactive pacing matches the duration of the bytes" {
+    // 480 stereo frames at 48 kHz last 10 ms.
+    try std.testing.expectEqual(@as(u64, 10_000), audio_periods.pacingUs(480 * 4, 48000 * 4));
+}
+
+test "inactive pacing is zero without a byte rate and capped" {
+    try std.testing.expectEqual(@as(u64, 0), audio_periods.pacingUs(1920, 0));
+    try std.testing.expectEqual(@as(u64, 100_000), audio_periods.pacingUs(1 << 20, 48000 * 4));
+}

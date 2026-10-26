@@ -212,10 +212,14 @@ pub fn prime(sample_rate: u32, channels: Channels, latency_ms: u32) bool {
     return true;
 }
 
-/// Sends frames, bounds device backlog, and reports whether the hardware send succeeded.
+/// Sends frames and bounds backlog; inactive output sleeps for the frames' duration. Reports send success.
 pub fn sendAndLimit(buf: [*]const i16, frames: u32) bool {
-    if (!active.load(.acquire)) return true;
     const channels: u32 = if (stream.sound_mode == 0) 1 else 2;
+    if (!active.load(.acquire)) {
+        const us = audio_periods.pacingUs(@as(u64, frames) * channels * 2, stream.byte_rate);
+        if (us != 0) _ = c.usleep(@intCast(us));
+        return true;
+    }
     stream.snd_frame.eBitwidth = 0;
     stream.snd_frame.eSoundmode = stream.sound_mode;
     @memset(stream.snd_frame.apVirAddr[0..], null);

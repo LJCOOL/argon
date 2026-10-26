@@ -14,3 +14,9 @@ pub fn periodsForLatency(sample_rate: u32, latency_ms: u32) Periods {
     const per_period: u32 = @intCast(@min(@max(total / ring_periods, 1), std.math.maxInt(u32)));
     return .{ .pt_num = std.math.floorPowerOfTwo(u32, per_period), .frm_num = ring_periods };
 }
+
+/// Returns microseconds that `bytes` span at `byte_rate`, capped at 100 ms; zero without a rate.
+pub fn pacingUs(bytes: u64, byte_rate: u64) u64 {
+    if (byte_rate == 0) return 0;
+    return @min(bytes * 1_000_000 / byte_rate, 100_000);
+}
