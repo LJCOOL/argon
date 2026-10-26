@@ -341,17 +341,24 @@ test "native scaled full-page primary permits overlays without clear" {
     try std.testing.expect(!plan.validate());
 }
 
-test "scanline mask cache refreshes changed coverage and row counts" {
+test "scanline mask cache rebuilds only on key change" {
     var cache: flip_gfx.TestAccess.ScanlineMaskCache = .{};
     var bytes = [_]u8{0xaa} ** 48;
-    try std.testing.expect(cache.prepare(&bytes, &.{ 0, 128 }));
+    const key = flip_gfx.ScanlineMaskKey{ .source_h = 240, .draw_h = 480, .safe_h = 2, .y_offset = 0, .format = .argb8888 };
+    try std.testing.expect(cache.prepare(&bytes, key, &.{ 0, 128 }));
     try std.testing.expectEqual(@as(u32, 0x20000000), std.mem.readInt(u32, bytes[16..20], .little));
     try std.testing.expectEqual(@as(u8, 0), bytes[31]);
     try std.testing.expectEqual(@as(u8, 0xaa), bytes[32]);
-    try std.testing.expect(!cache.prepare(&bytes, &.{ 0, 128 }));
-    try std.testing.expect(cache.prepare(&bytes, &.{ 128, 0 }));
-    try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[16..20], .little));
-    try std.testing.expect(cache.prepare(&bytes, &.{128}));
+    try std.testing.expect(!cache.prepare(&bytes, key, &.{ 0, 128 }));
+    try std.testing.expect(cache.matches(key));
+    inline for (.{ "source_h", "draw_h", "safe_h", "y_offset" }) |field| {
+        var changed = key;
+        @field(changed, field) += 1;
+        try std.testing.expect(!cache.matches(changed));
+    }
+    var reformatted = key;
+    reformatted.format = .rgb565;
+    try std.testing.expect(!cache.matches(reformatted));
     cache = .{};
-    try std.testing.expect(cache.prepare(&bytes, &.{128}));
+    try std.testing.expect(!cache.matches(key));
 }

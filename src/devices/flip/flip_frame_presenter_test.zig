@@ -514,3 +514,12 @@ test "recovery retains captured CRT beam gaps" {
         try std.testing.expectEqual(@as(u32, 0xfffdfdfd), output[output.len - 1 - screen_width]);
     }
 }
+
+test "scanline mask key tracks format and viewport offset" {
+    const base = coreFrame(320, 240, .xrgb8888);
+    try std.testing.expect(std.meta.eql(presenter.scanlineMaskKey(base), presenter.scanlineMaskKey(coreFrame(320, 240, .xrgb8888))));
+    try std.testing.expect(!std.meta.eql(presenter.scanlineMaskKey(base), presenter.scanlineMaskKey(coreFrame(320, 240, .rgb565))));
+    var shifted = base;
+    shifted.viewport.y_offset += 1;
+    try std.testing.expect(!std.meta.eql(presenter.scanlineMaskKey(base), presenter.scanlineMaskKey(shifted)));
+}

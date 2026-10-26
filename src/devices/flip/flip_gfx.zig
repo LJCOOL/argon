@@ -147,21 +147,39 @@ const LcdMaskKey = struct {
     rotation: flip_gfx_backend.Rotation,
 };
 
-const ScanlineMaskCache = struct {
-    rows: [MAX_STAGING_HEIGHT]u8 = undefined,
-    row_count: usize = 0,
+/// Identifies the frame geometry that fully determines scanline mask contents.
+pub const ScanlineMaskKey = struct {
+    /// Stores the core source height.
+    source_h: u32,
+    /// Stores the scaled draw height.
+    draw_h: u32,
+    /// Stores the visible safe height.
+    safe_h: u32,
+    /// Stores the viewport vertical offset.
+    y_offset: u32,
+    /// Stores the effect pixel format, which selects mask layout.
+    format: PlanFormat,
+};
 
-    /// Updates mask bytes when coverage changes; assume bounded nonempty coverage and sufficient destination storage.
-    pub fn prepare(self: *@This(), destination: []u8, coverage: []const u8) bool {
-        if (self.row_count == coverage.len and std.mem.eql(u8, self.rows[0..self.row_count], coverage)) return false;
+const ScanlineMaskCache = struct {
+    key: ?ScanlineMaskKey = null,
+
+    /// Reports whether resident mask bytes were built for this geometry.
+    pub fn matches(self: *const @This(), key: ScanlineMaskKey) bool {
+        const cached = self.key orelse return false;
+        return std.meta.eql(cached, key);
+    }
+
+    /// Rewrites mask bytes unless the key matches; assume bounded nonempty coverage and sufficient destination storage.
+    pub fn prepare(self: *@This(), destination: []u8, key: ScanlineMaskKey, coverage: []const u8) bool {
+        if (self.matches(key)) return false;
         const used_bytes = coverage.len * SCANLINE_MASK_STRIDE_BYTES;
         @memset(destination[0..used_bytes], 0);
         for (coverage, 0..) |value, row| {
             const offset = row * SCANLINE_MASK_STRIDE_BYTES;
             std.mem.writeInt(u32, destination[offset..][0..4], display_effect.scanlineMaskPixelCoverage(value), .little);
         }
-        @memcpy(self.rows[0..coverage.len], coverage);
-        self.row_count = coverage.len;
+        self.key = key;
         return true;
     }
 };
@@ -495,12 +513,18 @@ pub fn lcdMaskStrideBytes() ?u32 {
     return LCD_MASK_STRIDE_BYTES;
 }
 
-/// Fills the scanline mask from destination-row coverage values.
-pub fn prepareScanlineMask(coverage: []const u8) bool {
+/// Reports whether the scanline mask buffer exists and already holds this geometry.
+pub fn scanlineMaskCurrent(key: ScanlineMaskKey) bool {
+    if (scanline_mask == null) return false;
+    return scanline_mask_cache.matches(key);
+}
+
+/// Fills the scanline mask from destination-row coverage unless the key already matches.
+pub fn prepareScanlineMask(key: ScanlineMaskKey, coverage: []const u8) bool {
     const buffer = scanline_mask orelse return false;
     if (coverage.len == 0 or coverage.len > MAX_STAGING_HEIGHT) return false;
 
-    _ = scanline_mask_cache.prepare(buffer.vadd[0..SCANLINE_MASK_MAX_BYTES], coverage);
+    _ = scanline_mask_cache.prepare(buffer.vadd[0..SCANLINE_MASK_MAX_BYTES], key, coverage);
     return true;
 }
 

@@ -416,32 +416,52 @@ fn effectFormat(core: request_types.CoreFrame) request_types.PixelFormat {
     return if (core.staging == .device_scaled) .xrgb8888 else core.source_format;
 }
 
+/// Derives the geometry key that fully determines a core frame's scanline mask.
+pub fn scanlineMaskKey(core: request_types.CoreFrame) flip_gfx.ScanlineMaskKey {
+    return .{
+        .source_h = core.source_height,
+        .draw_h = core.viewport.draw_height,
+        .safe_h = core.viewport.safe_height,
+        .y_offset = core.viewport.y_offset,
+        .format = switch (effectFormat(core)) {
+            .xrgb8888 => .argb8888,
+            .rgb565 => .rgb565,
+        },
+    };
+}
+
 /// Loads the effect mask a core frame needs and describes it, or returns null when unavailable.
 pub fn prepareEffectSource(core: request_types.CoreFrame) ?flip_gfx.PlanSource {
     const viewport = core.viewport;
     switch (core.effect) {
         .none => return null,
-        .crt => |crt| switch (effectFormat(core)) {
-            .xrgb8888 => {
-                if (crt.beam_coverage.len < viewport.safe_height) return null;
-                if (!flip_gfx.prepareScanlineMask(crt.beam_coverage[0..viewport.safe_height])) return null;
-                const mask_bytes = std.math.mul(u32, viewport.safe_height, flip_gfx.scanlineMaskStrideBytes() orelse return null) catch return null;
-                return flip_gfx.scanlineMaskSource(viewport.safe_height, mask_bytes);
-            },
-            .rgb565 => {
-                if (viewport.y_offset > screen_height or viewport.safe_height > screen_height - viewport.y_offset) return null;
-                if (crt.beam_coverage.len < viewport.safe_height) return null;
-                var coverage: [screen_height]u8 = @splat(0);
-                const destination_y = screen_height - viewport.y_offset - viewport.safe_height;
-                var row: u32 = 0;
-                while (row < viewport.safe_height) : (row += 1) {
-                    const draw_row = viewport.safe_height - 1 - row;
-                    coverage[destination_y + row] = crt.beam_coverage[draw_row];
-                }
-                if (!flip_gfx.prepareScanlineMask(coverage[0..])) return null;
-                const mask_bytes = std.math.mul(u32, screen_height, flip_gfx.scanlineMaskStrideBytes() orelse return null) catch return null;
-                return flip_gfx.scanlineMaskSource(screen_height, mask_bytes);
-            },
+        .crt => |crt| {
+            if (crt.beam_coverage.len < viewport.safe_height) return null;
+            const key = scanlineMaskKey(core);
+            const stride_bytes = flip_gfx.scanlineMaskStrideBytes() orelse return null;
+            switch (effectFormat(core)) {
+                .xrgb8888 => {
+                    if (!flip_gfx.scanlineMaskCurrent(key) and
+                        !flip_gfx.prepareScanlineMask(key, crt.beam_coverage[0..viewport.safe_height])) return null;
+                    const mask_bytes = std.math.mul(u32, viewport.safe_height, stride_bytes) catch return null;
+                    return flip_gfx.scanlineMaskSource(viewport.safe_height, mask_bytes);
+                },
+                .rgb565 => {
+                    if (viewport.y_offset > screen_height or viewport.safe_height > screen_height - viewport.y_offset) return null;
+                    if (!flip_gfx.scanlineMaskCurrent(key)) {
+                        var coverage: [screen_height]u8 = @splat(0);
+                        const destination_y = screen_height - viewport.y_offset - viewport.safe_height;
+                        var row: u32 = 0;
+                        while (row < viewport.safe_height) : (row += 1) {
+                            const draw_row = viewport.safe_height - 1 - row;
+                            coverage[destination_y + row] = crt.beam_coverage[draw_row];
+                        }
+                        if (!flip_gfx.prepareScanlineMask(key, coverage[0..])) return null;
+                    }
+                    const mask_bytes = std.math.mul(u32, screen_height, stride_bytes) catch return null;
+                    return flip_gfx.scanlineMaskSource(screen_height, mask_bytes);
+                },
+            }
         },
         .lcd => |lcd| {
             if (lcd.source_columns.len < viewport.safe_width or lcd.source_rows.len < viewport.safe_height) return null;
