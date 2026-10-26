@@ -679,3 +679,19 @@ test "NEON RGB565 beam scaling matches exact channel attenuation" {
         }
     }
 }
+
+test "integer column detection rejects non-uniform lookups" {
+    const source = [_]u32{ 0x00112233, 0x00445566, 0x00778899, 0x00aabbcc, 0x00ddeeff };
+    const lookups = [_][]const u32{
+        &.{ 0, 0, 1, 1, 2, 2, 3, 3, 3 },
+        &.{ 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 4 },
+        &.{ 4, 4, 3, 3, 2, 2, 1, 1, 0, 0, 0 },
+        &.{ 0, 0, 0, 1, 1, 1, 2, 2, 3 },
+    };
+    const rows = [_]u32{0};
+    for (lookups) |cols| {
+        var output = [_]u32{0xa5a5a5a5} ** 14;
+        c_neon.scale_neon_xrgb8888_beam_to_bgra32_upright(&source, 5, &output, 14, 1, @intCast(cols.len), 1, cols.ptr, &rows, 1, 0, null);
+        for (cols, 0..) |col, i| try std.testing.expectEqual(source[col] | 0xff000000, output[i + 1]);
+    }
+}

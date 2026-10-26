@@ -200,6 +200,92 @@ static inline __attribute__((always_inline)) void xrgb8888_row(uint32_t *out, co
     }
 }
 
+/* Columns repeating each source pixel `factor` times, walking forward or backward from `first`. */
+typedef struct {
+    uint32_t factor;
+    uint32_t first;
+    bool descending;
+} column_run;
+
+/* Accept factors 1-4 only when every lookup entry matches the uniform pattern exactly. */
+static column_run detect_column_run(const uint32_t *col_lut_rev, uint32_t draw_w) {
+    const column_run none = { 0, 0, false };
+    if (draw_w < 2) return none;
+    const uint32_t first = col_lut_rev[0];
+    bool descending = false;
+    uint32_t factor = 1;
+    while (factor < draw_w && col_lut_rev[factor] == first) factor++;
+    if (factor > 4 || factor >= draw_w) return none;
+    if (col_lut_rev[factor] == first - 1u) descending = true;
+    else if (col_lut_rev[factor] != first + 1u) return none;
+    if (descending && (draw_w - 1u) / factor > first) return none;
+    for (uint32_t i = 0; i < draw_w; i++) {
+        const uint32_t step = i / factor;
+        if (col_lut_rev[i] != (descending ? first - step : first + step)) return none;
+    }
+    const column_run run = { factor, first, descending };
+    return run;
+}
+
+static inline __attribute__((always_inline)) void store_replicated(uint32_t *out, uint32x4_t colors, uint32_t factor) {
+    switch (factor) {
+        case 1: vst1q_u32(out, colors); break;
+        case 2: {
+            const uint32x4x2_t doubled = vzipq_u32(colors, colors);
+            vst1q_u32(out, doubled.val[0]);
+            vst1q_u32(out + 4, doubled.val[1]);
+            break;
+        }
+        case 3: {
+            const uint32x4x3_t tripled = { { colors, colors, colors } };
+            vst3q_u32(out, tripled);
+            break;
+        }
+        default: {
+            const uint32x4x4_t quadrupled = { { colors, colors, colors, colors } };
+            vst4q_u32(out, quadrupled);
+            break;
+        }
+    }
+}
+
+/* Emit whole groups of four source pixels; returns output pixels written so a gather finishes the row. */
+static inline __attribute__((always_inline)) uint32_t rgb565_run_row(uint32_t *out, const uint16_t *src_row,
+    column_run run, uint32_t draw_w, uint32_t gain, bool attenuate)
+{
+    const uint32_t span = run.factor * 4u;
+    const uint32_t groups = draw_w / span;
+    for (uint32_t group = 0; group < groups; group++) {
+        uint16x4_t px;
+        if (run.descending) px = vrev64_u16(vld1_u16(src_row + run.first - group * 4u - 3u));
+        else px = vld1_u16(src_row + run.first + group * 4u);
+        uint32x4_t colors = rgb565x4_to_bgra(px);
+        if (attenuate) colors = attenuate_channels(colors, gain);
+        store_replicated(out + group * span, colors, run.factor);
+    }
+    return groups * span;
+}
+
+static inline __attribute__((always_inline)) uint32_t xrgb8888_run_row(uint32_t *out, const uint32_t *src_row,
+    column_run run, uint32_t draw_w, uint32_t gain, bool attenuate)
+{
+    const uint32_t span = run.factor * 4u;
+    const uint32_t groups = draw_w / span;
+    for (uint32_t group = 0; group < groups; group++) {
+        uint32x4_t px;
+        if (run.descending) {
+            const uint32x4_t loaded = vrev64q_u32(vld1q_u32(src_row + run.first - group * 4u - 3u));
+            px = vextq_u32(loaded, loaded, 2);
+        } else {
+            px = vld1q_u32(src_row + run.first + group * 4u);
+        }
+        uint32x4_t colors = xrgb8888_to_bgra32(px);
+        if (attenuate) colors = attenuate_channels(colors, gain);
+        store_replicated(out + group * span, colors, run.factor);
+    }
+    return groups * span;
+}
+
 static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
     const uint16_t *src,
     uint32_t        src_stride_u16,
@@ -224,6 +310,7 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
 
     const bool effect_active = effect_mode == SCALE_EFFECT_SCANLINES;
     if (!effect_active) {
+    const column_run run = detect_column_run(col_lut_rev, draw_w);
     const uint32_t *prev_span = 0;
     uint32_t prev_row = 0;
     for (uint32_t dr = 0; dr < draw_h; dr++) {
@@ -244,8 +331,15 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
         }
         prev_span = dst_row + dst_col0;
         prev_row = sr;
-        if (gain != 255u) rgb565_row(dst_row + dst_col0, src_row, col_lut_rev, draw_w, gain, true);
-        else rgb565_row(dst_row + dst_col0, src_row, col_lut_rev, draw_w, 255u, false);
+        uint32_t *out = dst_row + dst_col0;
+        uint32_t done = 0;
+        if (gain != 255u) {
+            if (run.factor) done = rgb565_run_row(out, src_row, run, draw_w, gain, true);
+            rgb565_row(out + done, src_row, col_lut_rev + done, draw_w - done, gain, true);
+        } else {
+            if (run.factor) done = rgb565_run_row(out, src_row, run, draw_w, 255u, false);
+            rgb565_row(out + done, src_row, col_lut_rev + done, draw_w - done, 255u, false);
+        }
     }
         return;
     }
@@ -355,6 +449,7 @@ static inline __attribute__((always_inline)) void scale_neon_xrgb8888_beam_impl(
 
     clear_outside_rows(dst, fb_w, fb_h, draw_h, y_off, rows_reversed);
 
+    const column_run run = detect_column_run(col_lut_rev, draw_w);
     const uint32_t *prev_span = 0;
     uint32_t prev_row = 0;
     for (uint32_t dr = 0; dr < draw_h; dr++) {
@@ -370,8 +465,15 @@ static inline __attribute__((always_inline)) void scale_neon_xrgb8888_beam_impl(
         }
         prev_span = dst_row + dst_col0;
         prev_row = source_row;
-        if (gain != 255u) xrgb8888_row(dst_row + dst_col0, src_row, col_lut_rev, draw_w, gain, true);
-        else xrgb8888_row(dst_row + dst_col0, src_row, col_lut_rev, draw_w, 255u, false);
+        uint32_t *out = dst_row + dst_col0;
+        uint32_t done = 0;
+        if (gain != 255u) {
+            if (run.factor) done = xrgb8888_run_row(out, src_row, run, draw_w, gain, true);
+            xrgb8888_row(out + done, src_row, col_lut_rev + done, draw_w - done, gain, true);
+        } else {
+            if (run.factor) done = xrgb8888_run_row(out, src_row, run, draw_w, 255u, false);
+            xrgb8888_row(out + done, src_row, col_lut_rev + done, draw_w - done, 255u, false);
+        }
     }
 }
 
