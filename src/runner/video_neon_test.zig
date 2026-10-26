@@ -649,3 +649,30 @@ test "NEON nearest staging writes black borders without prior clear" {
         }
     }
 }
+
+test "NEON scaler reuses duplicate rows with matching coverage only" {
+    const display_effect = @import("display_effect");
+    const fb_w = 12;
+    const fb_h = 10;
+    const source = [_]u32{
+        0x00102030, 0x00405060, 0x00708090, 0x00a0b0c0,
+        0x00d0e0f0, 0x00123456, 0x00654321, 0x00abcdef,
+        0x00fedcba, 0x00111111, 0x00777777, 0x00eeeeee,
+    };
+    const cols = [_]u32{ 3, 3, 2, 2, 1, 1, 0, 0 };
+    const rows = [_]u32{ 0, 0, 0, 1, 1, 2, 2, 2, 2 };
+    const beam = [_]u8{ 0, 0, 90, 90, 90, 0, 0, 30, 30 };
+    inline for (.{ true, false }) |reversed| {
+        var output = [_]u32{0xa5a5a5a5} ** (fb_w * fb_h);
+        (if (reversed) &c_neon.scale_neon_xrgb8888_beam_to_bgra32 else &c_neon.scale_neon_xrgb8888_beam_to_bgra32_upright)(
+            &source, 4, &output, fb_w, fb_h, cols.len, rows.len, &cols, &rows, 2, 0, &beam,
+        );
+        for (rows, 0..) |source_row, y| {
+            const physical_y = if (reversed) fb_h - 1 - y else y;
+            for (cols, 0..) |source_col, x| {
+                const want = display_effect.attenuatePixelCoverage(source[source_row * 4 + source_col], beam[y]);
+                try std.testing.expectEqual(want, output[physical_y * fb_w + 2 + x]);
+            }
+        }
+    }
+}
