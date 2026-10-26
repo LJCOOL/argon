@@ -47,6 +47,11 @@ pub fn primeAudioAsync(sample_rate: u32) void {
     audio.primeAsync(sample_rate);
 }
 
+/// Joins audio priming; safe to call when none is pending.
+pub fn joinAudioPrime() void {
+    _ = audio.ensurePrimed();
+}
+
 /// Applies the runner audio volume level.
 pub fn setAudioVolumeLevel(level: u8) void {
     audio.setVolumeLevel(level);

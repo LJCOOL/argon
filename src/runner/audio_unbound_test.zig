@@ -24,3 +24,11 @@ test "audio callbacks without a bound state leave state untouched" {
     try std.testing.expectEqual(before, state.performance_counters.snapshot());
     try std.testing.expectEqual(before, subject.performanceStats());
 }
+
+test "ensurePrimed joins an async prime so no thread stays pending" {
+    subject.primeAsync(48000);
+    _ = subject.ensurePrimed();
+    try std.testing.expect(!subject.primePending());
+    _ = subject.ensurePrimed();
+    try std.testing.expect(!subject.primePending());
+}

@@ -358,6 +358,11 @@ pub fn primeAsync(sample_rate: u32) void {
     };
 }
 
+/// Reports whether a priming thread is still unjoined.
+pub fn primePending() bool {
+    return prime.thread != null;
+}
+
 /// Joins priming and reports its result.
 pub fn ensurePrimed() bool {
     if (prime.thread) |t| {

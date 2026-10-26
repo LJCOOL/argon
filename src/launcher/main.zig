@@ -99,6 +99,7 @@ pub fn main(init: std.process.Init) !void {
     }
 
     runner.primeAudioAsync(48000);
+    defer runner.joinAudioPrime();
 
     {
         const vol = tmpfs.readVolume();
