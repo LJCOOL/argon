@@ -192,7 +192,7 @@ pub fn presentUiFrame(pixels: []const u32) void {
     settleDeferredPresentFailure();
     const page_count = @max(framebuffer.active_pages, 1);
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % page_count else 0;
-    framebuffer.blit_thread.waitUntilPageAvailable(back);
+    if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
     const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
     @memcpy(destination[0..pixel_count], pixels[0..pixel_count]);
     submitVideoBuffer(back, false);
@@ -490,9 +490,9 @@ pub fn samplePanStats() void {
         perf.pan_frames = 0;
         return;
     }
-    perf.pan_ns_total = framebuffer.blit_thread.pan_ns_total;
-    perf.pan_frames = framebuffer.blit_thread.pan_count;
-    framebuffer.blit_thread.resetStats();
+    const stats = framebuffer.blit_thread.takeStats();
+    perf.pan_ns_total = stats.ns_total;
+    perf.pan_frames = stats.count;
 }
 
 /// Returns fit geometry for aspect.
@@ -624,7 +624,7 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     if (ff.ff_active) return false;
     const full_page = x == 0 and y == 0 and draw_w == device.config.screen_width and draw_h == device.config.screen_height;
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
-    framebuffer.blit_thread.waitUntilPageAvailable(back);
+    if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return false;
     const request = requests.dualScreenRequest(.{ .x = x, .y = y, .width = draw_w, .height = draw_h }, ds.screens_swapped, ds.layout == .pip, full_page, back, overlay, tile);
     const frame = presenter.beginFrame(&request) orelse return false;
     var held = true;
@@ -771,7 +771,7 @@ pub fn videoRefreshCallback(
         row_lut = fallback_row_lut[0..];
     }
 
-    framebuffer.blit_thread.waitUntilPageAvailable(back);
+    if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
     switch (selectHardwareOrSoftwareFrame(tryBeginHardwareFrame(.{
         .frame = frame,
         .back = back,
@@ -833,7 +833,7 @@ pub fn compositeAndSubmitSettingsFrame() void {
     if (!prepareSettingsBackground()) return;
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     if (back >= NUM_PAGES) return;
-    framebuffer.blit_thread.waitUntilPageAvailable(back);
+    if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
     const screenshot_pending = dev_screenshot.pending();
     if (tryBeginSettingsFrame(back)) |frame| {
         queueHardwareFrame(frame, back, screenshot_pending);

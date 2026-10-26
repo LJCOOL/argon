@@ -352,6 +352,14 @@ pub const BlitJob = struct {
 };
 
 /// Coordinates asynchronous framebuffer blits.
+/// Holds one window of page-pan timing counters.
+pub const PanStats = struct {
+    /// Total pan nanoseconds in the window.
+    ns_total: u64,
+    /// Completed pans in the window.
+    count: u32,
+};
+
 pub const BlitThread = struct {
     /// Stores the framebuffer file descriptor.
     fd: i32 = -1,
@@ -373,10 +381,15 @@ pub const BlitThread = struct {
     /// Stores queued source jobs.
     jobs: [3]BlitJob = undefined,
 
-    /// Accumulates page-pan nanoseconds.
+    /// Accumulates page-pan nanoseconds; access through `notePan` and `takeStats` while running.
     pan_ns_total: u64 = 0,
-    /// Counts completed page pans.
+    /// Counts completed page pans; access through `notePan` and `takeStats` while running.
     pan_count: u32 = 0,
+    /// Guards the pan counters between worker and sampler.
+    stats_lock: std.atomic.Mutex = .unlocked,
+
+    /// Bounds each wait for the worker before it is reported as stuck.
+    wait_timeout_ns: u64 = 2_000_000_000,
 
     /// Supplies I/O for synchronization.
     io: std.Io = undefined,
@@ -406,6 +419,36 @@ pub const BlitThread = struct {
         const result = linux.clock_gettime(.MONOTONIC, &ts);
         if (@as(isize, @bitCast(result)) < 0 or ts.sec < 0 or ts.nsec < 0) return 0;
         return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
+    }
+
+    fn lockStats(self: *BlitThread) void {
+        while (!self.stats_lock.tryLock()) std.atomic.spinLoopHint();
+    }
+
+    fn notePan(self: *BlitThread, t0: u64) void {
+        self.lockStats();
+        defer self.stats_lock.unlock();
+        self.pan_ns_total += nowNs() - t0;
+        self.pan_count += 1;
+    }
+
+    /// Reads and zeroes the pan counters as one atomic step against the worker.
+    pub fn takeStats(self: *BlitThread) PanStats {
+        self.lockStats();
+        defer self.stats_lock.unlock();
+        const stats: PanStats = .{ .ns_total = self.pan_ns_total, .count = self.pan_count };
+        self.pan_ns_total = 0;
+        self.pan_count = 0;
+        return stats;
+    }
+
+    // Sleeps briefly with the mutex released; false once the deadline passed.
+    fn waitStep(self: *BlitThread, deadline_ns: u64) bool {
+        if (nowNs() >= deadline_ns) return false;
+        self.mutex.unlock(self.io);
+        self.io.sleep(.fromMicroseconds(200), .awake) catch {};
+        self.mutex.lockUncancelable(self.io);
+        return true;
     }
 
     fn panToPageIndex(self: *BlitThread, page: u32) void {
@@ -472,8 +515,7 @@ pub const BlitThread = struct {
                 job.hw_on_complete_job = null;
             }
             self.panToPageIndex(page);
-            self.pan_ns_total += nowNs() - t0;
-            self.pan_count += 1;
+            self.notePan(t0);
             if (job.timing) |timing| timing.pan_done_ns = nowNs();
             invokeComplete(&job);
             return;
@@ -518,8 +560,7 @@ pub const BlitThread = struct {
             }
 
             self.panToPageIndex(page);
-            self.pan_ns_total += nowNs() - t0;
-            self.pan_count += 1;
+            self.notePan(t0);
             if (job.timing) |timing| timing.pan_done_ns = nowNs();
             invokeComplete(&job);
             return;
@@ -538,8 +579,7 @@ pub const BlitThread = struct {
             );
             if (rc == 0) {
                 self.panToPageIndex(page);
-                self.pan_ns_total += nowNs() - t0;
-                self.pan_count += 1;
+                self.notePan(t0);
                 invokeComplete(&job);
                 return;
             }
@@ -636,8 +676,7 @@ pub const BlitThread = struct {
         }
         asm volatile ("dsb sy" ::: .{ .memory = true });
         self.panToPageIndex(page);
-        self.pan_ns_total += nowNs() - t0;
-        self.pan_count += 1;
+        self.notePan(t0);
         invokeComplete(&job);
     }
 
@@ -675,8 +714,7 @@ pub const BlitThread = struct {
         self.io = io;
         self.in_flight_page.store(-1, .release);
         self.in_flight_context.store(0, .release);
-        self.pan_ns_total = 0;
-        self.pan_count = 0;
+        self.resetStats();
         self.running.store(true, .release);
 
         self.thread = std.Thread.spawn(.{}, loop, .{self}) catch {
@@ -716,22 +754,25 @@ pub const BlitThread = struct {
         }
     }
 
-    /// Waits until no page is queued or being processed.
-    pub fn waitUntilIdle(self: *BlitThread) void {
+    /// Waits until no page is queued or being processed; false if the bounded wait expired.
+    pub fn waitUntilIdle(self: *BlitThread) bool {
+        const deadline = nowNs() +| self.wait_timeout_ns;
         self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
         while (self.pending_page.load(.acquire) >= 0 or self.in_flight_page.load(.acquire) >= 0) {
-            self.cond.waitUncancelable(self.io, &self.mutex);
+            if (!self.waitStep(deadline)) return false;
         }
-        self.mutex.unlock(self.io);
+        return true;
     }
 
-    /// Waits until the page leaves queued and active work, releasing pending jobs when the worker is inactive.
-    pub fn waitUntilPageAvailable(self: *BlitThread, page: u32) void {
-        if (page >= self.jobs.len) return;
+    /// Waits for the page to leave queued and active work; false on invalid page or timeout.
+    pub fn waitUntilPageAvailable(self: *BlitThread, page: u32) bool {
+        if (page >= self.jobs.len) return false;
+        const deadline = nowNs() +| self.wait_timeout_ns;
         const page_i: i32 = @intCast(page);
         if (!self.running.load(.acquire) and
             self.pending_page.load(.acquire) < 0 and
-            self.in_flight_page.load(.acquire) < 0) return;
+            self.in_flight_page.load(.acquire) < 0) return true;
 
         self.mutex.lockUncancelable(self.io);
         while (true) {
@@ -747,17 +788,21 @@ pub const BlitThread = struct {
                 var discarded_job = pending_job;
                 invokeComplete(&discarded_job);
                 self.cond.broadcast(self.io);
-                return;
+                return true;
             }
-            self.cond.waitUncancelable(self.io, &self.mutex);
+            if (!self.waitStep(deadline)) {
+                self.mutex.unlock(self.io);
+                return false;
+            }
         }
         self.mutex.unlock(self.io);
+        return true;
     }
 
     /// Stops worker and waits for completion.
     pub fn stop(self: *BlitThread) void {
         if (self.thread == null and self.pending_page.load(.acquire) < 0) return;
-        if (self.thread != null) self.waitUntilIdle();
+        if (self.thread != null) _ = self.waitUntilIdle();
 
         self.mutex.lockUncancelable(self.io);
         const pending_page = self.pending_page.swap(-1, .acq_rel);
@@ -781,14 +826,13 @@ pub const BlitThread = struct {
     /// Drains active work before stopping, while preserving cleanup for an
     /// inactive worker that cannot execute a queued job.
     pub fn drainAndStop(self: *BlitThread) void {
-        if (self.thread != null) self.waitUntilIdle();
+        if (self.thread != null) _ = self.waitUntilIdle();
         self.stop();
     }
 
     /// Clears accumulated pan timing counters.
     pub fn resetStats(self: *BlitThread) void {
-        self.pan_ns_total = 0;
-        self.pan_count = 0;
+        _ = self.takeStats();
     }
 };
 

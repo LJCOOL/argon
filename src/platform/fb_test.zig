@@ -501,7 +501,7 @@ test "BlitThread preserves in-flight callback state when a later job reuses its 
         .hw_on_complete_job = testJobCallbackComplete,
     });
     first_release.store(true, .release);
-    worker.waitUntilIdle();
+    _ = worker.waitUntilIdle();
 
     try std.testing.expectEqual(@as(u32, 1), first_error_id.load(.acquire));
     try std.testing.expect(first_error_capture.load(.acquire));
@@ -554,7 +554,7 @@ test "BlitThread does not allow an in-flight page to be reused" {
     try std.testing.expect(!waiter_done.load(.acquire));
 
     job_release.store(true, .release);
-    worker.waitUntilIdle();
+    _ = worker.waitUntilIdle();
     waiter.join();
 
     try std.testing.expectEqual(@as(u8, 1), observed_byte.load(.acquire));
@@ -572,7 +572,7 @@ test "BlitThread releases an inactive pending page without waiting" {
         .len = source.len,
         .hw_on_complete = testGfxComplete,
     });
-    worker.waitUntilPageAvailable(0);
+    _ = worker.waitUntilPageAvailable(0);
 
     try std.testing.expectEqual(@as(u32, 1), test_gfx_complete_calls);
 }
@@ -819,7 +819,7 @@ test "BlitThread completes a replaced pending contextual job once" {
     try std.testing.expectEqual(@as(u32, 1), first_state.completions);
     try std.testing.expectEqual(@as(u32, 0), first_state.errors);
     try std.testing.expect(worker.start(-1, info, std.testing.io));
-    worker.waitUntilIdle();
+    _ = worker.waitUntilIdle();
     worker.stop();
 
     try std.testing.expectEqual(@as(u32, 1), first_state.completions);
@@ -864,7 +864,7 @@ test "BlitThread completes a replaced pending plan once without fencing" {
     try std.testing.expectEqualSlices(u8, &[_]u8{'c'}, first_state.events[0..first_state.event_count]);
 
     try std.testing.expect(worker.start(-1, info, std.testing.io));
-    worker.waitUntilIdle();
+    _ = worker.waitUntilIdle();
     worker.stop();
 
     try std.testing.expectEqual(@as(u32, 1), first_state.completions);
@@ -906,7 +906,7 @@ const WaitForPageTestContext = struct {
 
 fn testWaitForPage(context: *WaitForPageTestContext) void {
     context.started.store(true, .release);
-    context.worker.waitUntilPageAvailable(context.page);
+    _ = context.worker.waitUntilPageAvailable(context.page);
     context.target.* = 2;
     context.done.store(true, .release);
 }
@@ -919,7 +919,7 @@ const WaitUntilIdleTestContext = struct {
 
 fn testWaitUntilIdleThread(context: *WaitUntilIdleTestContext) void {
     context.started.store(true, .release);
-    context.worker.waitUntilIdle();
+    _ = context.worker.waitUntilIdle();
     context.done.store(true, .release);
 }
 
@@ -1000,4 +1000,25 @@ test "BlitThread can release plan resources after fences before panning" {
     try std.testing.expect(timing.worker_start_ns <= timing.hw_submit_done_ns);
     try std.testing.expect(timing.hw_submit_done_ns <= timing.fence_done_ns);
     try std.testing.expect(timing.fence_done_ns <= timing.pan_done_ns);
+}
+
+test "takeStats returns the window and zeroes the counters" {
+    var worker = BlitThread{ .io = std.testing.io };
+    worker.pan_ns_total = 500;
+    worker.pan_count = 3;
+    const stats = worker.takeStats();
+    try std.testing.expectEqual(@as(u64, 500), stats.ns_total);
+    try std.testing.expectEqual(@as(u32, 3), stats.count);
+    const again = worker.takeStats();
+    try std.testing.expectEqual(@as(u64, 0), again.ns_total);
+    try std.testing.expectEqual(@as(u32, 0), again.count);
+}
+
+test "blit waits time out when the worker never finishes" {
+    var worker = BlitThread{ .io = std.testing.io, .wait_timeout_ns = 5_000_000 };
+    worker.running.store(true, .release);
+    worker.in_flight_page.store(0, .release);
+    try std.testing.expect(!worker.waitUntilIdle());
+    try std.testing.expect(!worker.waitUntilPageAvailable(0));
+    try std.testing.expect(worker.waitUntilPageAvailable(1));
 }

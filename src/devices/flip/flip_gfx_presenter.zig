@@ -1070,7 +1070,7 @@ pub const Presenter = struct {
     /// Waits for both queued and in-flight framebuffer jobs to finish.
     pub fn waitForIdle(self: *Presenter) void {
         self.lifecycle_mutex.lockUncancelable(self.io);
-        self.worker.waitUntilIdle();
+        _ = self.worker.waitUntilIdle();
         self.lifecycle_mutex.unlock(self.io);
     }
 

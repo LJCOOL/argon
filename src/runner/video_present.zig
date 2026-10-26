@@ -86,7 +86,7 @@ pub fn finishFailedFrame(job: *fb_mod.BlitJob, recovered: bool) bool {
 pub fn settleDeferredPresentFailure() void {
     const framebuffer = &video_state.current().framebuffer;
     if (shared.deferred_failure.load(.acquire) == 0) return;
-    framebuffer.blit_thread.waitUntilIdle();
+    if (!framebuffer.blit_thread.waitUntilIdle()) return;
     const recorded: DeferredFailure = @bitCast(shared.deferred_failure.swap(0, .acq_rel));
     if (!recorded.valid) return;
     const page: u32 = recorded.page;
