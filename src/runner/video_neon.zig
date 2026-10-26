@@ -145,6 +145,7 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
             physical.x,
             input.y_offset,
             @intFromEnum(display_effect.DisplayEffect.off),
+            if (beam_rows) |rows| rows.ptr else null,
         ),
         libretro.RETRO_PIXEL_FORMAT_XRGB8888 => (if (device.panel_order.reversesRows(orientation)) &c_neon.scale_neon_xrgb8888_beam_to_bgra32 else &c_neon.scale_neon_xrgb8888_beam_to_bgra32_upright)(
             @ptrCast(@alignCast(source_frame.bytes)),
@@ -162,29 +163,7 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
         ),
         else => unreachable,
     }
-    if (source_format == libretro.RETRO_PIXEL_FORMAT_RGB565) {
-        if (beam_rows) |rows| attenuateBeamRows(orientation, destination, rows, input.destination_stride, physical);
-    }
     return true;
-}
-
-/// Attenuates logical draw rows by beam coverage inside the physical rectangle.
-/// Assume `rows.len == physical.height` and `physical.width` equals draw width.
-pub fn attenuateBeamRows(
-    comptime orientation: device.PanelOrientation,
-    destination: []u32,
-    rows: []const u8,
-    stride: u32,
-    physical: frame_request.Rect,
-) void {
-    for (rows, 0..) |coverage, y| {
-        if (coverage == 0) continue;
-        const physical_y = physical.y + device.panel_order.index(orientation, y, rows.len);
-        const first = physical_y * stride + physical.x;
-        for (destination[first..][0..physical.width]) |*color| {
-            color.* = display_effect.attenuatePixelCoverage(color.*, coverage);
-        }
-    }
 }
 
 /// Converts and replicates native pixels into upright staging; rejects invalid integer factors, storage, pitch, or alignment.

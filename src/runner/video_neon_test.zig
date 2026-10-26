@@ -581,31 +581,6 @@ test "upright NEON staging writes top-down at the requested offsets" {
     }
 }
 
-test "beam attenuation lands on the oriented physical row" {
-    const display_effect = @import("display_effect");
-    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
-        const orientation: device.PanelOrientation = @enumFromInt(field.value);
-        const rows = [_]u8{ 0, 255, 128 };
-        var pixels = [_]u32{0xffffffff} ** 50;
-        const physical = device.panel_order.rect(orientation, .{ .x = 4, .y = 1, .width = 3, .height = 3 }, 10, 5);
-        subject.attenuateBeamRows(orientation, &pixels, &rows, 10, physical);
-        const strong = display_effect.attenuatePixelCoverage(0xffffffff, 255);
-        const weak = display_effect.attenuatePixelCoverage(0xffffffff, 128);
-        const want_rows = switch (orientation) {
-            .upright => [_]u32{ 0xffffffff, strong, weak },
-            .rotated_180 => [_]u32{ weak, strong, 0xffffffff },
-        };
-        const first_row: usize = 1;
-        for (0..5) |y| {
-            for (0..10) |x| {
-                const inside = y >= first_row and y < first_row + 3 and x >= physical.x and x < physical.x + 3;
-                const want: u32 = if (inside) want_rows[y - first_row] else 0xffffffff;
-                try std.testing.expectEqual(want, pixels[y * 10 + x]);
-            }
-        }
-    }
-}
-
 test "NEON nearest staging writes black borders without prior clear" {
     const allocator = std.testing.allocator;
     const stride = device.config.screen_width + 8;
@@ -672,6 +647,34 @@ test "NEON scaler keeps duplicate rows exact under varying coverage" {
             for (cols, 0..) |source_col, x| {
                 const want = display_effect.attenuatePixelCoverage(source[source_row * 4 + source_col], beam[y]);
                 try std.testing.expectEqual(want, output[physical_y * fb_w + 2 + x]);
+            }
+        }
+    }
+}
+
+test "NEON RGB565 beam scaling matches exact channel attenuation" {
+    const display_effect = @import("display_effect");
+    var source: [257]u16 = undefined;
+    var columns: [257]u32 = undefined;
+    for (&source, 0..) |*color, x| color.* = @truncate(x *% 0x9e37 +% 0x1234);
+    for (&columns, 0..) |*column, x| column.* = @intCast(256 - x);
+    const rows = [_]u32{0};
+    var output: [259]u32 = undefined;
+    for (0..256) |coverage| {
+        const beam = [_]u8{@intCast(coverage)};
+        inline for (.{ true, false }) |reversed| {
+            (if (reversed) &c_neon.scale_neon_rgb565_to_bgra32 else &c_neon.scale_neon_rgb565_to_bgra32_upright)(
+                &source, 257, &output, 259, 1, 257, 1, &columns, &rows, 1, 0, c_neon.SCALE_EFFECT_OFF, &beam,
+            );
+            try std.testing.expectEqual(@as(u32, 0xff000000), output[0]);
+            try std.testing.expectEqual(@as(u32, 0xff000000), output[258]);
+            for (columns, 0..) |x, i| {
+                const pixel: u32 = source[x];
+                const r5 = (pixel >> 11) & 31;
+                const g6 = (pixel >> 5) & 63;
+                const b5 = pixel & 31;
+                const argb = 0xff000000 | (((r5 << 3) | (r5 >> 2)) << 16) | (((g6 << 2) | (g6 >> 4)) << 8) | (b5 << 3) | (b5 >> 2);
+                try std.testing.expectEqual(display_effect.attenuatePixelCoverage(argb, @intCast(coverage)), output[i + 1]);
             }
         }
     }

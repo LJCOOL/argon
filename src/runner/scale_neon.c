@@ -101,6 +101,36 @@ static inline void clear_row_margins(uint32_t *dst_row, uint32_t fb_w, uint32_t 
     fill_black(dst_row + dst_col0 + draw_w, fb_w - dst_col0 - draw_w);
 }
 
+static inline uint32x4_t xrgb8888_to_bgra32(uint32x4_t xrgb) {
+    return vorrq_u32(xrgb, vdupq_n_u32(0xFF000000u));
+}
+
+/* Divide channel products by 255 exactly for values through 65025. */
+static inline uint32x4_t divide_channels_255(uint32x4_t value) {
+    const uint32x4_t biased = vaddq_u32(value, vdupq_n_u32(1));
+    return vshrq_n_u32(vaddq_u32(biased, vshrq_n_u32(biased, 8)), 8);
+}
+
+static inline uint32x4_t attenuate_channels(uint32x4_t colors, uint32_t gain) {
+    const uint32x4_t mask = vdupq_n_u32(255);
+    const uint32x4_t blue = divide_channels_255(vmulq_n_u32(vandq_u32(colors, mask), gain));
+    const uint32x4_t green = divide_channels_255(vmulq_n_u32(vandq_u32(vshrq_n_u32(colors, 8), mask), gain));
+    const uint32x4_t red = divide_channels_255(vmulq_n_u32(vandq_u32(vshrq_n_u32(colors, 16), mask), gain));
+    return vorrq_u32(vdupq_n_u32(0xff000000u), vorrq_u32(blue, vorrq_u32(vshlq_n_u32(green, 8), vshlq_n_u32(red, 16))));
+}
+
+/* Scale each colour channel by gain/255 with truncation, forcing opaque alpha. */
+static inline uint32_t attenuate_pixel(uint32_t color, uint32_t gain) {
+    return 0xff000000u
+        | ((color & 255u) * gain / 255u)
+        | ((((color >> 8) & 255u) * gain / 255u) << 8)
+        | ((((color >> 16) & 255u) * gain / 255u) << 16);
+}
+
+static inline uint32_t beam_gain(const uint8_t *beam_rows, uint32_t row) {
+    return beam_rows ? 255u - (uint32_t)beam_rows[row] * 64u / 255u : 255u;
+}
+
 static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
     const uint16_t *src,
     uint32_t        src_stride_u16,
@@ -114,6 +144,7 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
     uint32_t        dst_col0,
     uint32_t        y_off,
     uint32_t        effect_mode,
+    const uint8_t  *beam_rows,
     bool            rows_reversed)
 {
     if (src == 0 || dst == 0 || col_lut_rev == 0 || row_lut == 0 ||
@@ -137,7 +168,8 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
 
         uint32_t *dst_row = dst + (uintptr_t)py * fb_w;
         clear_row_margins(dst_row, fb_w, dst_col0, draw_w);
-        if (prev_span != 0 && sr == prev_row) {
+        const uint32_t gain = beam_gain(beam_rows, dr);
+        if (prev_span != 0 && beam_rows == 0 && sr == prev_row) {
             memcpy(dst_row + dst_col0, prev_span, (size_t)draw_w * sizeof(uint32_t));
             continue;
         }
@@ -167,6 +199,7 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
             px = vset_lane_u16(src_row[col_lut_rev[dc + 3]], px, 3);
 
             uint32x4_t bgra = rgb565x4_to_bgra(px);
+            if (gain != 255u) bgra = attenuate_channels(bgra, gain);
 
 
 
@@ -188,7 +221,8 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
             uint32_t r  = (r5 << 3) | (r5 >> 2);
             uint32_t g  = (g6 << 2) | (g6 >> 4);
             uint32_t b  = (b5 << 3) | (b5 >> 2);
-            dst_row[dst_col0 + dc] = b | (g << 8) | (r << 16) | 0xFF000000u;
+            const uint32_t color = b | (g << 8) | (r << 16) | 0xFF000000u;
+            dst_row[dst_col0 + dc] = gain != 255u ? attenuate_pixel(color, gain) : color;
         }
     }
         return;
@@ -203,7 +237,8 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
         const uint16_t *src_row = src + (uintptr_t)source_row * src_stride_u16;
         uint32_t *dst_row = dst + (uintptr_t)py * fb_w;
         clear_row_margins(dst_row, fb_w, dst_col0, draw_w);
-        if (prev_span != 0 && source_row == prev_row) {
+        const uint32_t gain = beam_gain(beam_rows, dr);
+        if (prev_span != 0 && beam_rows == 0 && source_row == prev_row) {
             memcpy(dst_row + dst_col0, prev_span, (size_t)draw_w * sizeof(uint32_t));
             continue;
         }
@@ -231,7 +266,8 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
                 vshrn_n_u16(vmulq_n_u16(lo, 3), 2),
                 vshrn_n_u16(vmulq_n_u16(hi, 3), 2));
             const uint32x4_t dimmed = vreinterpretq_u32_u8(dimmed_bytes);
-            const uint32x4_t selected = vbslq_u32(rgb_mask, dimmed, bgra);
+            uint32x4_t selected = vbslq_u32(rgb_mask, dimmed, bgra);
+            if (gain != 255u) selected = attenuate_channels(selected, gain);
             vst1q_u32(dst_row + dst_col0 + dc, selected);
         }
 
@@ -249,7 +285,8 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
                 g = (g * 3) / 4;
                 b = (b * 3) / 4;
             }
-            dst_row[dst_col0 + dc] = b | (g << 8) | (r << 16) | 0xFF000000u;
+            const uint32_t color = b | (g << 8) | (r << 16) | 0xFF000000u;
+            dst_row[dst_col0 + dc] = gain != 255u ? attenuate_pixel(color, gain) : color;
         }
     }
 }
@@ -258,38 +295,20 @@ void scale_neon_rgb565_to_bgra32(
     const uint16_t *src, uint32_t src_stride_u16, uint32_t *dst,
     uint32_t fb_w, uint32_t fb_h, uint32_t draw_w, uint32_t draw_h,
     const uint32_t *col_lut_rev, const uint32_t *row_lut,
-    uint32_t dst_col0, uint32_t y_off, uint32_t effect_mode)
+    uint32_t dst_col0, uint32_t y_off, uint32_t effect_mode, const uint8_t *beam_rows)
 {
     scale_neon_rgb565_impl(src, src_stride_u16, dst, fb_w, fb_h, draw_w, draw_h,
-        col_lut_rev, row_lut, dst_col0, y_off, effect_mode, true);
+        col_lut_rev, row_lut, dst_col0, y_off, effect_mode, beam_rows, true);
 }
 
 void scale_neon_rgb565_to_bgra32_upright(
     const uint16_t *src, uint32_t src_stride_u16, uint32_t *dst,
     uint32_t fb_w, uint32_t fb_h, uint32_t draw_w, uint32_t draw_h,
     const uint32_t *col_lut_rev, const uint32_t *row_lut,
-    uint32_t dst_col0, uint32_t y_off, uint32_t effect_mode)
+    uint32_t dst_col0, uint32_t y_off, uint32_t effect_mode, const uint8_t *beam_rows)
 {
     scale_neon_rgb565_impl(src, src_stride_u16, dst, fb_w, fb_h, draw_w, draw_h,
-        col_lut_rev, row_lut, dst_col0, y_off, effect_mode, false);
-}
-
-static inline uint32x4_t xrgb8888_to_bgra32(uint32x4_t xrgb) {
-    return vorrq_u32(xrgb, vdupq_n_u32(0xFF000000u));
-}
-
-/* Divide channel products by 255 exactly for values through 65025. */
-static inline uint32x4_t divide_channels_255(uint32x4_t value) {
-    const uint32x4_t biased = vaddq_u32(value, vdupq_n_u32(1));
-    return vshrq_n_u32(vaddq_u32(biased, vshrq_n_u32(biased, 8)), 8);
-}
-
-static inline uint32x4_t attenuate_channels(uint32x4_t colors, uint32_t gain) {
-    const uint32x4_t mask = vdupq_n_u32(255);
-    const uint32x4_t blue = divide_channels_255(vmulq_n_u32(vandq_u32(colors, mask), gain));
-    const uint32x4_t green = divide_channels_255(vmulq_n_u32(vandq_u32(vshrq_n_u32(colors, 8), mask), gain));
-    const uint32x4_t red = divide_channels_255(vmulq_n_u32(vandq_u32(vshrq_n_u32(colors, 16), mask), gain));
-    return vorrq_u32(vdupq_n_u32(0xff000000u), vorrq_u32(blue, vorrq_u32(vshlq_n_u32(green, 8), vshlq_n_u32(red, 16))));
+        col_lut_rev, row_lut, dst_col0, y_off, effect_mode, beam_rows, false);
 }
 
 static inline __attribute__((always_inline)) void scale_neon_xrgb8888_beam_impl(
@@ -322,7 +341,7 @@ static inline __attribute__((always_inline)) void scale_neon_xrgb8888_beam_impl(
         const uint32_t *src_row = src + (uintptr_t)source_row * src_stride_u32;
         uint32_t *dst_row = dst + (uintptr_t)py * fb_w;
         clear_row_margins(dst_row, fb_w, dst_col0, draw_w);
-        const uint32_t gain = beam_rows ? 255u - (uint32_t)beam_rows[dr] * 64u / 255u : 255u;
+        const uint32_t gain = beam_gain(beam_rows, dr);
         if (prev_span != 0 && beam_rows == 0 && source_row == prev_row) {
             memcpy(dst_row + dst_col0, prev_span, (size_t)draw_w * sizeof(uint32_t));
             continue;
@@ -345,15 +364,8 @@ static inline __attribute__((always_inline)) void scale_neon_xrgb8888_beam_impl(
         }
 
         for (; dc < draw_w; dc++) {
-            const uint32_t color = src_row[col_lut_rev[dc]];
-            if (gain == 255u) {
-                dst_row[dst_col0 + dc] = color | 0xff000000u;
-                continue;
-            }
-            dst_row[dst_col0 + dc] = 0xff000000u
-                | (((color & 255u) * gain / 255u))
-                | ((((color >> 8) & 255u) * gain / 255u) << 8)
-                | ((((color >> 16) & 255u) * gain / 255u) << 16);
+            const uint32_t color = src_row[col_lut_rev[dc]] | 0xff000000u;
+            dst_row[dst_col0 + dc] = gain != 255u ? attenuate_pixel(color, gain) : color;
         }
     }
 }
