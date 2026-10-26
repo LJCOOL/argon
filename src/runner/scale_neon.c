@@ -135,46 +135,50 @@ static inline uint32_t beam_gain(const uint8_t *beam_rows, uint32_t row) {
 static inline __attribute__((always_inline)) void rgb565_row(uint32_t *out, const uint16_t *src_row,
     const uint32_t *col_lut_rev, uint32_t draw_w, uint32_t gain, bool attenuate)
 {
-    uint32_t dc = 0;
-    for (; dc + 3 < draw_w; dc += 4) {
+    const uint32_t *lut = col_lut_rev;
+    const uint32_t *const vector_end = col_lut_rev + (draw_w & ~3u);
+    const uint32_t *const end = col_lut_rev + draw_w;
+    for (; lut != vector_end; lut += 4, out += 4) {
         uint16x4_t px = vdup_n_u16(0);
-        px = vset_lane_u16(src_row[col_lut_rev[dc + 0]], px, 0);
-        px = vset_lane_u16(src_row[col_lut_rev[dc + 1]], px, 1);
-        px = vset_lane_u16(src_row[col_lut_rev[dc + 2]], px, 2);
-        px = vset_lane_u16(src_row[col_lut_rev[dc + 3]], px, 3);
+        px = vset_lane_u16(src_row[lut[0]], px, 0);
+        px = vset_lane_u16(src_row[lut[1]], px, 1);
+        px = vset_lane_u16(src_row[lut[2]], px, 2);
+        px = vset_lane_u16(src_row[lut[3]], px, 3);
         uint32x4_t bgra = rgb565x4_to_bgra(px);
         if (attenuate) bgra = attenuate_channels(bgra, gain);
-        vst1q_u32(out + dc, bgra);
+        vst1q_u32(out, bgra);
     }
-    for (; dc < draw_w; dc++) {
-        const uint16_t s = src_row[col_lut_rev[dc]];
+    for (; lut != end; lut++, out++) {
+        const uint16_t s = src_row[*lut];
         const uint32_t r5 = (s >> 11) & 0x1F;
         const uint32_t g6 = (s >> 5) & 0x3F;
         const uint32_t b5 = s & 0x1F;
         const uint32_t color = ((b5 << 3) | (b5 >> 2)) | (((g6 << 2) | (g6 >> 4)) << 8)
             | (((r5 << 3) | (r5 >> 2)) << 16) | 0xFF000000u;
-        out[dc] = attenuate ? attenuate_pixel(color, gain) : color;
+        *out = attenuate ? attenuate_pixel(color, gain) : color;
     }
 }
 
 static inline __attribute__((always_inline)) void xrgb8888_row(uint32_t *out, const uint32_t *src_row,
     const uint32_t *col_lut_rev, uint32_t draw_w, uint32_t gain, bool attenuate)
 {
-    uint32_t dc = 0;
-    for (; dc + 3 < draw_w; dc += 4) {
+    const uint32_t *lut = col_lut_rev;
+    const uint32_t *const vector_end = col_lut_rev + (draw_w & ~3u);
+    const uint32_t *const end = col_lut_rev + draw_w;
+    for (; lut != vector_end; lut += 4, out += 4) {
         uint32x2_t lo = vdup_n_u32(0);
-        lo = vset_lane_u32(src_row[col_lut_rev[dc + 0]], lo, 0);
-        lo = vset_lane_u32(src_row[col_lut_rev[dc + 1]], lo, 1);
+        lo = vset_lane_u32(src_row[lut[0]], lo, 0);
+        lo = vset_lane_u32(src_row[lut[1]], lo, 1);
         uint32x2_t hi = vdup_n_u32(0);
-        hi = vset_lane_u32(src_row[col_lut_rev[dc + 2]], hi, 0);
-        hi = vset_lane_u32(src_row[col_lut_rev[dc + 3]], hi, 1);
+        hi = vset_lane_u32(src_row[lut[2]], hi, 0);
+        hi = vset_lane_u32(src_row[lut[3]], hi, 1);
         uint32x4_t colors = xrgb8888_to_bgra32(vcombine_u32(lo, hi));
         if (attenuate) colors = attenuate_channels(colors, gain);
-        vst1q_u32(out + dc, colors);
+        vst1q_u32(out, colors);
     }
-    for (; dc < draw_w; dc++) {
-        const uint32_t color = src_row[col_lut_rev[dc]] | 0xff000000u;
-        out[dc] = attenuate ? attenuate_pixel(color, gain) : color;
+    for (; lut != end; lut++, out++) {
+        const uint32_t color = src_row[*lut] | 0xff000000u;
+        *out = attenuate ? attenuate_pixel(color, gain) : color;
     }
 }
 
