@@ -66,6 +66,6 @@ pub fn build(b: *std.Build) void {
     const run_step = b.step("run", "Explain how to copy the build to the device (cannot run on host)");
     run_step.dependOn(&run_msg.step);
 
-    const scale_neon_target_test = b.step("scale-neon-target-test", "Compile the ARM NEON scaler comparison harness");
-    scale_neon_target_test.dependOn(&production.scale_neon_harness.step);
+    const scale_neon_target_test = b.step("scale-neon-target-test", "Build and install the ARM NEON scaler comparison harness");
+    scale_neon_target_test.dependOn(&b.addInstallArtifact(production.scale_neon_harness, .{}).step);
 }

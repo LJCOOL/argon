@@ -1,133 +1,178 @@
-//! Compares the target NEON scalers with independent scalar references.
+//! Compares the target NEON scalers with scalar references and times realistic geometries.
 const std = @import("std");
 const c_neon = @cImport(@cInclude("scale_neon.h"));
 
-const frame_width: u32 = 11;
-const frame_height: u32 = 7;
-const draw_width: u32 = 7;
-const draw_height: u32 = 4;
-const source_width: u32 = 6;
-const source_height: u32 = 3;
-const source_stride: u32 = 8;
-const destination_column: u32 = 2;
-const y_offset: u32 = 1;
-
-const column_lut_rev = [_]u32{ 5, 4, 3, 2, 1, 0, 3 };
-const row_lut = [_]u32{ 0, 0, 1, 2 };
-const source = [_]u16{
-    0x0000, 0xFFFF, 0xF800, 0x07E0, 0x001F, 0x8410, 0xDEAD, 0xBEEF,
-    0x1234, 0xABCD, 0x5A5A, 0x7BEF, 0x39E7, 0xC618, 0x1357, 0x2468,
-    0x2222, 0x4444, 0x6666, 0x8888, 0xAAAA, 0xCCCC, 0xAAAA, 0x5555,
-};
+const max_fb_w: u32 = 640;
+const max_fb_h: u32 = 480;
+const max_src_w: u32 = 320;
+const max_src_h: u32 = 240;
+const stride_padding: u32 = 3;
+const poison: u32 = 0xA5A5A5A5;
+const black: u32 = 0xFF000000;
 
 const effect_off: u32 = @intCast(c_neon.SCALE_EFFECT_OFF);
 const effect_scanlines: u32 = @intCast(c_neon.SCALE_EFFECT_SCANLINES);
 
-/// Compares every supported effect mode against the scalar reference.
-pub fn main() !void {
+const Format = enum { rgb565, xrgb8888 };
+
+const Case = struct {
+    name: []const u8,
+    format: Format,
+    src_w: u32,
+    src_h: u32,
+    fb_w: u32,
+    fb_h: u32,
+    draw_w: u32,
+    draw_h: u32,
+    dst_col0: u32,
+    y_off: u32,
+    beam: bool = false,
+    bench: bool = false,
+    cols: ?[]const u32 = null,
+    rows: ?[]const u32 = null,
+    beam_rows: ?[]const u8 = null,
+};
+
+const cases = [_]Case{
+    .{ .name = "tiny", .format = .rgb565, .src_w = 6, .src_h = 3, .fb_w = 11, .fb_h = 7, .draw_w = 7, .draw_h = 4, .dst_col0 = 2, .y_off = 1, .cols = &.{ 5, 4, 3, 2, 1, 0, 3 }, .rows = &.{ 0, 0, 1, 2 } },
+    .{ .name = "tiny-xrgb", .format = .xrgb8888, .src_w = 3, .src_h = 2, .fb_w = 9, .fb_h = 5, .draw_w = 6, .draw_h = 3, .dst_col0 = 1, .y_off = 1, .cols = &.{ 2, 2, 1, 1, 0, 0 }, .rows = &.{ 0, 1, 1 } },
+    .{ .name = "tail13", .format = .rgb565, .src_w = 9, .src_h = 5, .fb_w = 20, .fb_h = 9, .draw_w = 13, .draw_h = 6, .dst_col0 = 3, .y_off = 2 },
+    .{ .name = "tail13-xrgb", .format = .xrgb8888, .src_w = 9, .src_h = 5, .fb_w = 20, .fb_h = 9, .draw_w = 13, .draw_h = 6, .dst_col0 = 3, .y_off = 2, .beam = true },
+    .{ .name = "full-width", .format = .rgb565, .src_w = 8, .src_h = 4, .fb_w = 16, .fb_h = 8, .draw_w = 16, .draw_h = 8, .dst_col0 = 0, .y_off = 0 },
+    .{ .name = "full-width-xrgb", .format = .xrgb8888, .src_w = 8, .src_h = 4, .fb_w = 16, .fb_h = 8, .draw_w = 16, .draw_h = 8, .dst_col0 = 0, .y_off = 0 },
+    .{ .name = "snes2x", .format = .rgb565, .src_w = 256, .src_h = 224, .fb_w = 640, .fb_h = 480, .draw_w = 512, .draw_h = 448, .dst_col0 = 64, .y_off = 16, .bench = true },
+    .{ .name = "qvga", .format = .rgb565, .src_w = 320, .src_h = 240, .fb_w = 640, .fb_h = 480, .draw_w = 640, .draw_h = 480, .dst_col0 = 0, .y_off = 0, .bench = true },
+    .{ .name = "xrgb-fit", .format = .xrgb8888, .src_w = 320, .src_h = 240, .fb_w = 640, .fb_h = 480, .draw_w = 600, .draw_h = 450, .dst_col0 = 20, .y_off = 15, .bench = true },
+    .{ .name = "gb", .format = .rgb565, .src_w = 160, .src_h = 144, .fb_w = 640, .fb_h = 480, .draw_w = 533, .draw_h = 480, .dst_col0 = 53, .y_off = 0, .bench = true },
+    .{ .name = "qvga-beam", .format = .rgb565, .src_w = 320, .src_h = 240, .fb_w = 640, .fb_h = 480, .draw_w = 640, .draw_h = 480, .dst_col0 = 0, .y_off = 0, .beam = true, .bench = true },
+    .{ .name = "snes2x-beam", .format = .rgb565, .src_w = 256, .src_h = 224, .fb_w = 640, .fb_h = 480, .draw_w = 512, .draw_h = 448, .dst_col0 = 64, .y_off = 16, .beam = true, .bench = true },
+    .{ .name = "xrgb-fit-beam", .format = .xrgb8888, .src_w = 320, .src_h = 240, .fb_w = 640, .fb_h = 480, .draw_w = 600, .draw_h = 450, .dst_col0 = 20, .y_off = 15, .beam = true, .bench = true },
+};
+
+var source16: [(max_src_w + stride_padding) * max_src_h]u16 align(64) = undefined;
+var source32: [(max_src_w + stride_padding) * max_src_h]u32 align(64) = undefined;
+var expected: [max_fb_w * max_fb_h]u32 align(64) = undefined;
+var actual: [max_fb_w * max_fb_h]u32 align(64) = undefined;
+var col_lut: [max_fb_w]u32 = undefined;
+var row_lut: [max_fb_h]u32 = undefined;
+var beam_lut: [max_fb_h]u8 = undefined;
+
+/// Checks every case in both orientations; `bench` additionally prints mean microseconds per frame.
+pub fn main(init: std.process.Init) !void {
     if (effect_off != 0 or effect_scanlines != 1) return error.InvalidEffectAbi;
-    inline for (.{ true, false }) |rows_reversed| try compareKernels(rows_reversed);
+    fillSources();
+    for (cases) |case| {
+        inline for (.{ true, false }) |reversed| try checkCase(reversed, case);
+    }
+    const args = init.minimal.args.vector;
+    const bench = args.len > 1 and std.mem.eql(u8, std.mem.span(args[1]), "bench");
+    if (!bench) return;
+    for (cases) |case| {
+        if (case.bench) benchCase(case);
+    }
 }
 
-fn compareKernels(comptime rows_reversed: bool) !void {
-    const modes = [_]u32{ effect_off, effect_scanlines };
-    var expected = [_]u32{0} ** (frame_width * frame_height);
-    var actual = [_]u32{0} ** (frame_width * frame_height);
+fn fillSources() void {
+    var state: u32 = 0x12345678;
+    for (&source16, &source32) |*narrow, *wide| {
+        state = state *% 1664525 +% 1013904223;
+        narrow.* = @truncate(state >> 8);
+        wide.* = state;
+    }
+}
 
+fn sourceStride(case: Case) u32 {
+    return case.src_w + stride_padding;
+}
+
+fn prepareLuts(comptime reversed: bool, case: Case) void {
+    for (0..case.draw_w) |c| {
+        col_lut[c] = if (case.cols) |cols| cols[c] else blk: {
+            const index: u32 = if (reversed) case.draw_w - 1 - @as(u32, @intCast(c)) else @intCast(c);
+            break :blk @min(index * case.src_w / case.draw_w, case.src_w - 1);
+        };
+    }
+    for (0..case.draw_h) |r| {
+        row_lut[r] = if (case.rows) |rows| rows[r] else @min(@as(u32, @intCast(r)) * case.src_h / case.draw_h, case.src_h - 1);
+        beam_lut[r] = if (case.beam_rows) |beam| beam[r] else @intCast((r % 3) * 60);
+    }
+}
+
+fn beamRows(case: Case) ?[*]const u8 {
+    return if (case.beam) &beam_lut else null;
+}
+
+fn runKernel(comptime reversed: bool, case: Case, mode: u32) void {
+    const frame = actual[0 .. case.fb_w * case.fb_h];
+    switch (case.format) {
+        .rgb565 => {
+            @memset(frame, black);
+            (if (reversed) &c_neon.scale_neon_rgb565_to_bgra32 else &c_neon.scale_neon_rgb565_to_bgra32_upright)(
+                &source16, sourceStride(case), frame.ptr, case.fb_w, case.fb_h, case.draw_w, case.draw_h,
+                &col_lut, &row_lut, case.dst_col0, case.y_off, mode,
+            );
+            if (case.beam) {
+                for (0..case.draw_h) |r| {
+                    const row = frame[physicalRow(reversed, case, @intCast(r)) * case.fb_w + case.dst_col0 ..][0..case.draw_w];
+                    for (row) |*pixel| pixel.* = attenuateCoverage(pixel.*, beam_lut[r]);
+                }
+            }
+        },
+        .xrgb8888 => (if (reversed) &c_neon.scale_neon_xrgb8888_beam_to_bgra32 else &c_neon.scale_neon_xrgb8888_beam_to_bgra32_upright)(
+            &source32, sourceStride(case), frame.ptr, case.fb_w, case.fb_h, case.draw_w, case.draw_h,
+            &col_lut, &row_lut, case.dst_col0, case.y_off, beamRows(case),
+        ),
+    }
+}
+
+fn checkCase(comptime reversed: bool, case: Case) !void {
+    prepareLuts(reversed, case);
+    const modes: []const u32 = if (case.format == .rgb565 and !case.beam) &.{ effect_off, effect_scanlines } else &.{effect_off};
     for (modes) |mode| {
-        @memset(expected[0..], 0xA5A5A5A5);
-        @memset(actual[0..], 0xA5A5A5A5);
-        referenceScale(rows_reversed, source[0..], expected[0..], mode);
-        (if (rows_reversed) &c_neon.scale_neon_rgb565_to_bgra32 else &c_neon.scale_neon_rgb565_to_bgra32_upright)(
-            source[0..].ptr,
-            source_stride,
-            actual[0..].ptr,
-            frame_width,
-            frame_height,
-            draw_width,
-            draw_height,
-            column_lut_rev[0..].ptr,
-            row_lut[0..].ptr,
-            destination_column,
-            y_offset,
-            mode,
-        );
-
-        for (actual, expected, 0..) |got, want, index| {
+        const count = case.fb_w * case.fb_h;
+        @memset(actual[0..count], poison);
+        reference(reversed, case, mode);
+        runKernel(reversed, case, mode);
+        for (actual[0..count], expected[0..count], 0..) |got, want, index| {
             if (got != want) {
-                std.debug.print("NEON mismatch reversed={} mode={d} pixel={d} got=0x{x} want=0x{x}\n", .{ rows_reversed, mode, index, got, want });
+                std.debug.print("NEON mismatch case={s} reversed={} mode={d} x={d} y={d} got=0x{x} want=0x{x}\n", .{ case.name, reversed, mode, index % case.fb_w, index / case.fb_w, got, want });
                 return error.NEONMismatch;
             }
         }
     }
-
-    const xrgb_frame_width: u32 = 9;
-    const xrgb_frame_height: u32 = 5;
-    const xrgb_draw_width: u32 = 6;
-    const xrgb_draw_height: u32 = 3;
-    const xrgb_source_stride: u32 = 4;
-    const xrgb_destination_column: u32 = 1;
-    const xrgb_y_offset: u32 = 1;
-    const xrgb_column_lut_rev = [_]u32{ 2, 2, 1, 1, 0, 0 };
-    const xrgb_row_lut = [_]u32{ 0, 1, 1 };
-    const xrgb_source = [_]u32{
-        0x00112233, 0x00445566, 0x00778899, 0x00AABBCC,
-        0x00DDEEFF, 0x00123456, 0x00765432, 0x00ABCDEF,
-        0x00010203, 0x00040506, 0x00070809, 0x000A0B0C,
-    };
-    var xrgb_expected = [_]u32{0} ** (xrgb_frame_width * xrgb_frame_height);
-    var xrgb_actual = [_]u32{0} ** (xrgb_frame_width * xrgb_frame_height);
-    referenceXrgbScale(
-        rows_reversed,
-        xrgb_source[0..],
-        xrgb_expected[0..],
-        xrgb_frame_width,
-        xrgb_frame_height,
-        xrgb_draw_width,
-        xrgb_draw_height,
-        xrgb_source_stride,
-        xrgb_column_lut_rev[0..],
-        xrgb_row_lut[0..],
-        xrgb_destination_column,
-        xrgb_y_offset,
-    );
-    (if (rows_reversed) &c_neon.scale_neon_xrgb8888_to_bgra32 else &c_neon.scale_neon_xrgb8888_to_bgra32_upright)(
-        xrgb_source[0..].ptr,
-        xrgb_source_stride,
-        xrgb_actual[0..].ptr,
-        xrgb_frame_width,
-        xrgb_frame_height,
-        xrgb_draw_width,
-        xrgb_draw_height,
-        xrgb_column_lut_rev[0..].ptr,
-        xrgb_row_lut[0..].ptr,
-        xrgb_destination_column,
-        xrgb_y_offset,
-    );
-
-    for (xrgb_actual, xrgb_expected, 0..) |got, want, index| {
-        if (got != want) {
-            std.debug.print("NEON XRGB mismatch pixel={d} got=0x{x} want=0x{x}\n", .{ index, got, want });
-            return error.NEONXrgbMismatch;
-        }
-    }
 }
 
-fn referenceScale(comptime rows_reversed: bool, source_pixels: []const u16, destination: []u32, effect_mode: u32) void {
-    var dst_row: u32 = 0;
-    while (dst_row < draw_height) : (dst_row += 1) {
-        const source_row = row_lut[dst_row];
-        const physical_y = if (rows_reversed) frame_height - 1 - (y_offset + dst_row) else y_offset + dst_row;
-        var dst_col: u32 = 0;
-        while (dst_col < draw_width) : (dst_col += 1) {
-            const source_col = column_lut_rev[dst_col];
-            const source_pixel = source_pixels[@as(usize, source_row) * source_stride + source_col];
-            var pixel = rgb565ToBgra(source_pixel);
-            if (effect_mode == effect_scanlines and (source_row & 1) != 0) {
-                pixel = attenuateRgb(pixel, 3, 4);
-            }
-            const physical_x = destination_column + dst_col;
-            destination[@as(usize, physical_y) * frame_width + physical_x] = pixel;
+fn benchCase(case: Case) void {
+    const iterations = 200;
+    prepareLuts(true, case);
+    runKernel(true, case, effect_off);
+    var start: std.c.timespec = undefined;
+    var end: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &start);
+    for (0..iterations) |_| runKernel(true, case, effect_off);
+    _ = std.c.clock_gettime(.MONOTONIC, &end);
+    const elapsed_ns = (@as(i64, end.sec) - start.sec) * std.time.ns_per_s + (@as(i64, end.nsec) - start.nsec);
+    std.debug.print("{s} {d}\n", .{ case.name, @divTrunc(elapsed_ns, iterations * std.time.ns_per_us) });
+}
+
+fn physicalRow(comptime reversed: bool, case: Case, row: u32) u32 {
+    return if (reversed) case.fb_h - 1 - (case.y_off + row) else case.y_off + row;
+}
+
+fn reference(comptime reversed: bool, case: Case, mode: u32) void {
+    @memset(expected[0 .. case.fb_w * case.fb_h], black);
+    for (0..case.draw_h) |r| {
+        const source_row = row_lut[r];
+        const destination = physicalRow(reversed, case, @intCast(r)) * case.fb_w + case.dst_col0;
+        for (0..case.draw_w) |c| {
+            const offset = source_row * sourceStride(case) + col_lut[c];
+            var pixel = switch (case.format) {
+                .rgb565 => rgb565ToBgra(source16[offset]),
+                .xrgb8888 => source32[offset] | black,
+            };
+            if (mode == effect_scanlines and (source_row & 1) != 0) pixel = attenuateRgb(pixel, 3, 4);
+            if (case.beam) pixel = attenuateCoverage(pixel, beam_lut[r]);
+            expected[destination + c] = pixel;
         }
     }
 }
@@ -139,40 +184,19 @@ fn rgb565ToBgra(pixel: u16) u32 {
     const r: u32 = (r5 << 3) | (r5 >> 2);
     const g: u32 = (g6 << 2) | (g6 >> 4);
     const b: u32 = (b5 << 3) | (b5 >> 2);
-    return b | (g << 8) | (r << 16) | 0xFF000000;
+    return b | (g << 8) | (r << 16) | black;
 }
 
 fn attenuateRgb(pixel: u32, numerator: u32, denominator: u32) u32 {
     const b = ((pixel >> 0) & 0xFF) * numerator / denominator;
     const g = ((pixel >> 8) & 0xFF) * numerator / denominator;
     const r = ((pixel >> 16) & 0xFF) * numerator / denominator;
-    return b | (g << 8) | (r << 16) | 0xFF000000;
+    return b | (g << 8) | (r << 16) | black;
 }
 
-fn referenceXrgbScale(
-    comptime rows_reversed: bool,
-    source_pixels: []const u32,
-    destination: []u32,
-    target_width: u32,
-    target_height: u32,
-    target_draw_width: u32,
-    target_draw_height: u32,
-    target_source_stride: u32,
-    target_col_lut_rev: []const u32,
-    target_row_lut: []const u32,
-    target_destination_column: u32,
-    target_y_offset: u32,
-) void {
-    @memset(destination, 0xFF000000);
-    var dst_row: u32 = 0;
-    while (dst_row < target_draw_height) : (dst_row += 1) {
-        const source_row = target_row_lut[dst_row];
-        const physical_y = if (rows_reversed) target_height - 1 - (target_y_offset + dst_row) else target_y_offset + dst_row;
-        var dst_col: u32 = 0;
-        while (dst_col < target_draw_width) : (dst_col += 1) {
-            const source_col = target_col_lut_rev[dst_col];
-            const source_pixel = source_pixels[@as(usize, source_row) * target_source_stride + source_col];
-            destination[@as(usize, physical_y) * target_width + target_destination_column + dst_col] = source_pixel | 0xFF000000;
-        }
-    }
+/// Mirrors display_effect.attenuatePixelCoverage exactly.
+fn attenuateCoverage(pixel: u32, coverage: u8) u32 {
+    if (coverage == 0) return pixel | black;
+    const gain = 255 - @as(u32, coverage) * 0x40 / 255;
+    return attenuateRgb(pixel, gain, 255);
 }
