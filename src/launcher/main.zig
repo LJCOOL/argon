@@ -30,6 +30,9 @@ const boot = @import("boot");
 const frame_loop = @import("frame_loop");
 const device_notify = @import("device_notify");
 
+/// Prints faulting addresses and backtraces to stderr in release builds, which the supervisor logs.
+pub const std_options: std.Options = .{ .enable_segfault_handler = true };
+
 comptime {
     device.output_contract.requireAll(
         device.Presenter,
