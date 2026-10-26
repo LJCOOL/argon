@@ -151,8 +151,17 @@ fn run(allocator: std.mem.Allocator, config: Config) !u8 {
     if (started < 0) return hold();
     _ = c.close(started);
     logEvent(allocator, config.root, "supervisor-start");
+    // Hold signals across fork so none lands in the child before its handlers reset.
+    var held: c.sigset_t = undefined;
+    var previous: c.sigset_t = undefined;
+    _ = c.sigemptyset(&held);
+    _ = c.sigaddset(&held, c.SIGTERM);
+    _ = c.sigaddset(&held, c.SIGINT);
+    _ = c.sigaddset(&held, c.SIGHUP);
+    _ = c.sigprocmask(c.SIG_BLOCK, &held, &previous);
     const child = c.fork();
     if (child < 0) {
+        _ = c.sigprocmask(c.SIG_SETMASK, &previous, null);
         _ = c.unlink(started_path.ptr);
         try publish(completion_path, temporary_path, .{ .began = false, .status = 1 });
         return 1;
@@ -163,10 +172,12 @@ fn run(allocator: std.mem.Allocator, config: Config) !u8 {
         _ = c.signal(c.SIGTERM, null);
         _ = c.signal(c.SIGINT, null);
         _ = c.signal(c.SIGHUP, null);
+        _ = c.sigprocmask(c.SIG_SETMASK, &previous, null);
         const argv = [_:null]?[*:0]const u8{ "/bin/sh", config.updater.ptr, "--argon-supervisor" };
         _ = c.execv("/bin/sh", @ptrCast(&argv));
         c._exit(1);
     }
+    _ = c.sigprocmask(c.SIG_SETMASK, &previous, null);
     _ = c.setpgid(child, child);
     var status: c_int = 0;
     var forwarded: c_int = 0;
