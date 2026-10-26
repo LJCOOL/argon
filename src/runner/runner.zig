@@ -171,6 +171,17 @@ pub fn headphoneState() ?bool {
     return headphone_sync.headphoneState();
 }
 
+/// Opens input through `Ops`, logs the error name on failure, and returns a launcher message.
+fn startInput(comptime Ops: type, state: *input.State, touch_controls: bool) ?[]const u8 {
+    Ops.init(state, touch_controls) catch |err| {
+        var buf: [128]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "runner: input.init failed, refusing launch: {s}", .{@errorName(err)}) catch "runner: input.init failed, refusing launch";
+        argonrun_log.err(msg);
+        return "Input device unavailable";
+    };
+    return null;
+}
+
 /// Runs one core session through shutdown and reports automatic-save success.
 pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     const run_start_ns = monotonicNs();
@@ -236,11 +247,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     defer cpu_ctl.removePidFile();
 
     var input_state: input.State = .{};
-    input.init(&input_state, params.touch_controls) catch |err| {
-        var buf: [128]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "runner: input.init failed: {s}", .{@errorName(err)}) catch "runner: input.init failed";
-        argonrun_log.err(msg);
-    };
+    if (startInput(input, &input_state, params.touch_controls)) |message| return .{ .launch_error = message };
     input.bind(&input_state);
     defer {
         input.unbind();
@@ -489,8 +496,14 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
 const ModuleTestOwner = @This();
 
+const runner_startInput = startInput;
+
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const control_iteration = ModuleTestOwner.control_iteration;
+    /// Provides the input startup gate for regression tests.
+    pub const startInput = runner_startInput;
+    /// Provides the input state type for regression tests.
+    pub const InputState = input.State;
 } else struct {};

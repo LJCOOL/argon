@@ -58,3 +58,20 @@ test "pending runner notification synchronizes before the next iteration" {
     control_iteration.synchronizePendingHeadphone(Spy);
     try std.testing.expectEqual(@as(u32, 1), Spy.synchronize_calls);
 }
+
+test "input init failure refuses launch with a launcher message" {
+    const Failing = struct {
+        /// Fails like an unopenable input device.
+        pub fn init(_: *subject.TestAccess.InputState, _: bool) !void {
+            return error.InputOpenFailed;
+        }
+    };
+    const Working = struct {
+        /// Succeeds without touching hardware.
+        pub fn init(_: *subject.TestAccess.InputState, _: bool) !void {}
+    };
+    var state: subject.TestAccess.InputState = .{};
+    const message = subject.TestAccess.startInput(Failing, &state, false);
+    try std.testing.expect(message != null);
+    try std.testing.expect(subject.TestAccess.startInput(Working, &state, false) == null);
+}
