@@ -190,6 +190,10 @@ fn startInput(comptime Ops: type, state: *input.State, touch_controls: bool) ?[]
 /// Runs one core session through shutdown and reports automatic-save success.
 pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     const run_start_ns = monotonicNs();
+    // Bind before any setup that touches video state, such as the OSD theme.
+    var video_state: video.State = .{};
+    video.bind(&video_state);
+    defer video.unbind();
 
     argonrun_log.open(device.logs_path ++ "/argon.log");
 
@@ -211,9 +215,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_0RGB1555;
 
     libretro.env_state.disk_control_callback = null;
-    var video_state: video.State = .{};
-    video.bind(&video_state);
-    defer video.unbind();
     video.resetState();
     const requested_ui_scale = session_settings.apply(params.io, allocator);
     video.setUiScale(requested_ui_scale);
