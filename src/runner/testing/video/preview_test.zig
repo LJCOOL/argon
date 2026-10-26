@@ -145,6 +145,26 @@ test "launcher preview composes a native frame with temporary settings" {
     try std.testing.expectEqual(overlay_pixels[0..].ptr, framebuffer.overlay_pixels.?.ptr);
 }
 
+test "launcher preview composes without a bound game session" {
+    video_state.unbind();
+    defer video_state.bind(&video_state.test_state);
+
+    const frame_pixels = [_]u8{ 0x56, 0x34, 0x12, 0, 0x56, 0x34, 0x12, 0 };
+    const frame = core_frame.FrameView{ .width = 1, .height = 2, .format = .xrgb8888, .pixels = &frame_pixels };
+    const pixel_count = device.config.screen_width * device.config.screen_height;
+    const destination = try std.testing.allocator.alloc(u32, pixel_count);
+    defer std.testing.allocator.free(destination);
+
+    try std.testing.expect(renderCorePreviewWithSettings(
+        std.testing.allocator,
+        destination,
+        .{ .x = 0, .y = 0, .width = device.config.screen_width, .height = device.config.screen_height },
+        frame,
+        .{ .scale_mode = .stretch, .display_effect = .lcd },
+    ));
+    try std.testing.expect(video_state.tryCurrent() == null);
+}
+
 const CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.CARD_W) / 2;
 
 test "settings card compositor centers and clears its independent bounds" {

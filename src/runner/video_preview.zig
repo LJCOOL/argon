@@ -13,6 +13,8 @@ const argonrun_log = @import("log.zig");
 const overlay_ops = @import("video_overlay.zig");
 const OverlayData = overlay_ops.OverlayData;
 var crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{};
+/// Backs launcher previews composed while no game session has bound video state.
+var launcher_preview_state: video_state.State = .{};
 
 /// Describes a runner-video preview region in destination pixels.
 pub const PreviewRect = struct {
@@ -176,7 +178,21 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
 }
 
 /// Composes a retained frame with temporary launcher settings and restores active game settings afterward.
+/// Binds private state when called outside a game session, such as launcher boot.
 pub fn renderCorePreviewWithSettings(
+    allocator: std.mem.Allocator,
+    destination: []u32,
+    rect: PreviewRect,
+    frame: core_frame.FrameView,
+    settings: CorePreviewSettings,
+) bool {
+    if (video_state.tryCurrent() != null) return composeWithSettings(allocator, destination, rect, frame, settings);
+    video_state.bind(&launcher_preview_state);
+    defer video_state.unbind();
+    return composeWithSettings(allocator, destination, rect, frame, settings);
+}
+
+fn composeWithSettings(
     allocator: std.mem.Allocator,
     destination: []u32,
     rect: PreviewRect,
