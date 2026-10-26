@@ -1,6 +1,7 @@
 //! Coordinates asynchronous artwork loading.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const art_mod = @import("art");
 const log = @import("log");
 
@@ -95,6 +96,12 @@ pub const ArtWorker = struct {
     interrupted_by_park: bool = false,
 
     allocator: std.mem.Allocator = undefined,
+
+    /// Counts published artwork windows.
+    publish_count: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+
+    /// Runs after each successful cover decode in test builds only.
+    test_after_decode: if (builtin.is_test) ?*const fn (*ArtWorker) void else void = if (builtin.is_test) null else {},
 
     started: bool = false,
 
@@ -352,8 +359,6 @@ pub const ArtWorker = struct {
         if (self.shouldAbort()) return false;
 
         const front_idx = self.newest_ready.load(.acquire);
-        const back_idx: u8 = if (front_idx == 0) 1 else 0;
-        const front = self.windowPtr(front_idx);
         if (radius > 3) {
             var needs_load = false;
             for (&self.request.art.entries) |*req| {
@@ -365,6 +370,22 @@ pub const ArtWorker = struct {
             if (!needs_load) return true;
         }
         std.sort.insertion(ArtSlotReq, &self.request.art.entries, self.request.art.selected, nearer);
+        while (true) {
+            switch (self.buildRangePass(phase, radius)) {
+                .decoded => continue,
+                .done => return true,
+                .aborted => return false,
+            }
+        }
+    }
+
+    const PassResult = enum { decoded, done, aborted };
+
+    /// Builds the back window, publishing after the first new cover; later misses wait for the next pass.
+    fn buildRangePass(self: *ArtWorker, phase: ArtPhase, radius: usize) PassResult {
+        const front_idx = self.newest_ready.load(.acquire);
+        const back_idx: u8 = if (front_idx == 0) 1 else 0;
+        const front = self.windowPtr(front_idx);
         if (phase == .selected) {
             self.resetWindow(back_idx);
         } else {
@@ -376,82 +397,93 @@ pub const ArtWorker = struct {
         var hit_slots: [art_mod.CACHE_SIZE]?usize = std.mem.zeroes([art_mod.CACHE_SIZE]?usize);
         var next_free: usize = 0;
         var phase_valid = false;
+        var decoded = false;
+        var changed = false;
 
         for (&self.request.art.entries) |*req| {
             if (!req.valid) continue;
-            if (self.shouldAbort()) {
+            if (!decoded and self.shouldAbort()) {
                 self.resetWindow(back_idx);
-                return false;
+                return .aborted;
             }
             const phase_include = self.includes(req, phase, radius);
-            const include = phase_include or self.findSlotByPath(front_idx, reqPath(req)) != null;
-            if (!include) continue;
-            phase_valid = true;
             const found_slot = self.findSlotByPath(front_idx, reqPath(req));
+            if (!phase_include and found_slot == null) continue;
+            phase_valid = true;
             const loading_enabled = self.art_loading_enabled.load(.acquire) or
                 (self.request.art.selected_only and phase == .selected and req.rom_index == self.request.art.selected);
-            if (self.findReusableSlot(front_idx, req)) |hit_slot| {
+            const reusable = self.findReusableSlot(front_idx, req);
+            // After a decode, only carry resident front entries so the publish never hides covers.
+            if (reusable != null or (decoded and found_slot != null)) {
+                const hit_slot = reusable orelse found_slot.?;
                 back.cloneEntry(&back.entries[next_free], &front.entries[hit_slot]);
                 back.entries[next_free].rom_index = req.rom_index;
                 self.win_paths[back_idx][next_free] = self.win_paths[front_idx][hit_slot];
                 self.win_path_valid[back_idx][next_free] = true;
                 hit_slots[next_free] = hit_slot;
-            } else if (found_slot) |hit_slot| {
-                const existing = &front.entries[hit_slot];
-                if (existing.status == .missing) {
-                    self.installUnavailable(back, &back.entries[next_free], req, .missing);
-                } else if (!loading_enabled) {
-                    self.installUnavailable(back, &back.entries[next_free], req, .deferred);
-                } else {
-                    back.loadArt(&back.entries[next_free], req.rom_index, reqPath(req));
-                    if (back.entries[next_free].source == null) {
-                        self.installUnavailable(back, &back.entries[next_free], req, .missing);
-                    }
-                }
-                self.win_paths[back_idx][next_free] = req.path;
-                self.win_path_valid[back_idx][next_free] = true;
-            } else {
-                if (!loading_enabled) {
-                    self.installUnavailable(back, &back.entries[next_free], req, .deferred);
-                } else {
-                    back.loadArt(&back.entries[next_free], req.rom_index, reqPath(req));
-                    if (back.entries[next_free].source == null) {
-                        self.installUnavailable(back, &back.entries[next_free], req, .missing);
-                    }
-                }
-                self.win_paths[back_idx][next_free] = req.path;
-                self.win_path_valid[back_idx][next_free] = true;
+                next_free += 1;
+                continue;
             }
+            if (decoded) continue;
+            changed = true;
+            if (found_slot != null and front.entries[found_slot.?].status == .missing) {
+                self.installUnavailable(back, &back.entries[next_free], req, .missing);
+            } else if (!loading_enabled) {
+                self.installUnavailable(back, &back.entries[next_free], req, .deferred);
+            } else {
+                back.loadArt(&back.entries[next_free], req.rom_index, reqPath(req));
+                if (back.entries[next_free].source == null) {
+                    self.installUnavailable(back, &back.entries[next_free], req, .missing);
+                } else {
+                    decoded = true;
+                    if (builtin.is_test) {
+                        if (self.test_after_decode) |hook| hook(self);
+                    }
+                }
+            }
+            self.win_paths[back_idx][next_free] = req.path;
+            self.win_path_valid[back_idx][next_free] = true;
             next_free += 1;
         }
 
-        if (!phase_valid) {
+        if (decoded) {
+            self.publishBack(front_idx, back_idx, hit_slots[0..next_free]);
+            return .decoded;
+        }
+        if (!phase_valid or (!changed and self.win_identity[front_idx].eql(self.request.art.identity) and
+            next_free == self.validSlotCount(front_idx)))
+        {
             self.resetWindow(back_idx);
-            return true;
+            return .done;
         }
         if (self.pending.load(.acquire) >= 0) {
             self.resetWindow(back_idx);
-            return false;
+            return .aborted;
         }
+        self.publishBack(front_idx, back_idx, hit_slots[0..next_free]);
+        return .done;
+    }
+
+    /// Hands reused front sources to the back window and publishes it under the frame lock.
+    fn publishBack(self: *ArtWorker, front_idx: u8, back_idx: u8, hit_slots: []const ?usize) void {
         self.art_frame_mutex.lockUncancelable(self.io);
         defer self.art_frame_mutex.unlock(self.io);
-
-        if (self.pending.load(.acquire) >= 0) {
-            self.resetWindow(back_idx);
-            return false;
-        }
-
-        for (0..next_free) |slot| {
-            if (hit_slots[slot]) |hit_slot| {
-                self.win_path_valid[back_idx][slot] = true;
-                self.win_path_valid[front_idx][hit_slot] = false;
-                if (front.entries[hit_slot].source) |source| source.release();
-                front.entries[hit_slot] = std.mem.zeroes(art_mod.ArtEntry);
-            }
+        const front = self.windowPtr(front_idx);
+        for (hit_slots) |maybe_slot| {
+            const hit_slot = maybe_slot orelse continue;
+            self.win_path_valid[front_idx][hit_slot] = false;
+            if (front.entries[hit_slot].source) |source| source.release();
+            front.entries[hit_slot] = std.mem.zeroes(art_mod.ArtEntry);
         }
         self.win_identity[back_idx] = self.request.art.identity;
         self.newest_ready.store(back_idx, .release);
-        return true;
+        _ = self.publish_count.fetchAdd(1, .monotonic);
+    }
+
+    fn validSlotCount(self: *const ArtWorker, win_idx: u8) usize {
+        var count: usize = 0;
+        for (self.win_path_valid[win_idx]) |valid| count += @intFromBool(valid);
+        return count;
     }
 
     fn resetWindow(self: *ArtWorker, idx: u8) void {

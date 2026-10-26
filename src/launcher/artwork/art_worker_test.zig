@@ -1079,3 +1079,106 @@ test "art worker: re-queue does not overwrite a newer post" {
     requeue(&worker, idx);
     try testing.expectEqual(newer, worker.pending.load(.acquire));
 }
+
+var hook_decodes: u32 = 0;
+var hook_roms: []const TestRom = &.{};
+
+fn interruptOnSecondDecode(worker: *ArtWorker) void {
+    hook_decodes += 1;
+    if (hook_decodes != 2) return;
+    worker.ring[0] = makeWindowRequest(2, hook_roms);
+    worker.pending.store(0, .release);
+}
+
+fn parkOnFirstDecode(worker: *ArtWorker) void {
+    worker.parking.store(true, .release);
+}
+
+test "art worker: each neighbor decode publishes immediately" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    worker.post(makeWindowRequest(1, fixture.roms));
+    processPosted(&worker);
+    try testing.expectEqual(@as(u32, 3), totalDecodes(&worker));
+    try testing.expectEqual(@as(u32, 3), worker.publish_count.load(.acquire));
+}
+
+test "art worker: decode finished before an interrupting post is kept" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    hook_decodes = 0;
+    hook_roms = fixture.roms;
+    worker.test_after_decode = interruptOnSecondDecode;
+    worker.post(makeWindowRequest(1, fixture.roms));
+    processPosted(&worker);
+    try testing.expectEqual(@as(u32, 2), totalDecodes(&worker));
+    const selected = worker.frontWindow().getSource(1, fixture.paths[1]) orelse return error.TestUnexpectedResult;
+    try testing.expect(worker.frontWindow().getSource(0, fixture.paths[0]) != null);
+
+    worker.test_after_decode = null;
+    processPosted(&worker);
+    try testing.expectEqual(@as(u32, 4), totalDecodes(&worker));
+    try testing.expect(selected == worker.frontWindow().getSource(1, fixture.paths[1]).?);
+}
+
+test "art worker: missing art does not publish per item" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb", "D.gb", "E.gb" };
+    try writeArtFixture(&tmp, &names, &.{ 0, 1, 2, 3, 4 });
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    worker.post(makeWindowRequest(2, fixture.roms));
+    processPosted(&worker);
+    try testing.expect(worker.publish_count.load(.acquire) <= 3);
+    for (fixture.paths, 0..) |path, index| {
+        try testing.expect(worker.frontWindow().isResolved(index, path));
+    }
+}
+
+test "art worker: park after a decode keeps published cover and requeues" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "A.gb", "B.gb", "C.gb" };
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |p| std.testing.allocator.free(p);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+    worker.test_after_decode = parkOnFirstDecode;
+    worker.request = makeWindowRequest(1, fixture.roms);
+    processRequest(&worker);
+    try testing.expect(worker.interrupted_by_park);
+    try testing.expect(worker.frontWindow().getSource(1, fixture.paths[1]) != null);
+    try testing.expectEqual(@as(u32, 1), worker.publish_count.load(.acquire));
+}
