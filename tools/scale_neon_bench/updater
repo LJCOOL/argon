@@ -19,6 +19,15 @@ echo performance > "$CPU/scaling_governor" 2>/dev/null || :
         echo "-- bench pass $pass"
         "$HERE/scale_neon_harness" bench
     done
+    # Optional reference build interleaved for same-boot comparison.
+    if [ -x "$HERE/scale_neon_harness_ref" ]; then
+        for pass in 1 2 3; do
+            echo "-- ref pass $pass"
+            "$HERE/scale_neon_harness_ref" bench
+            echo "-- new pass $pass"
+            "$HERE/scale_neon_harness" bench
+        done
+    fi
     echo "after khz=$(cat "$CPU/scaling_cur_freq" 2>/dev/null)"
     echo "== done"
 } >> "$LOG" 2>&1
