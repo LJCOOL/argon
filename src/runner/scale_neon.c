@@ -131,6 +131,53 @@ static inline uint32_t beam_gain(const uint8_t *beam_rows, uint32_t row) {
     return beam_rows ? 255u - (uint32_t)beam_rows[row] * 64u / 255u : 255u;
 }
 
+/* Convert one gathered row; constant `attenuate` specialises the loop so unattenuated rows stay lean. */
+static inline __attribute__((always_inline)) void rgb565_row(uint32_t *out, const uint16_t *src_row,
+    const uint32_t *col_lut_rev, uint32_t draw_w, uint32_t gain, bool attenuate)
+{
+    uint32_t dc = 0;
+    for (; dc + 3 < draw_w; dc += 4) {
+        uint16x4_t px = vdup_n_u16(0);
+        px = vset_lane_u16(src_row[col_lut_rev[dc + 0]], px, 0);
+        px = vset_lane_u16(src_row[col_lut_rev[dc + 1]], px, 1);
+        px = vset_lane_u16(src_row[col_lut_rev[dc + 2]], px, 2);
+        px = vset_lane_u16(src_row[col_lut_rev[dc + 3]], px, 3);
+        uint32x4_t bgra = rgb565x4_to_bgra(px);
+        if (attenuate) bgra = attenuate_channels(bgra, gain);
+        vst1q_u32(out + dc, bgra);
+    }
+    for (; dc < draw_w; dc++) {
+        const uint16_t s = src_row[col_lut_rev[dc]];
+        const uint32_t r5 = (s >> 11) & 0x1F;
+        const uint32_t g6 = (s >> 5) & 0x3F;
+        const uint32_t b5 = s & 0x1F;
+        const uint32_t color = ((b5 << 3) | (b5 >> 2)) | (((g6 << 2) | (g6 >> 4)) << 8)
+            | (((r5 << 3) | (r5 >> 2)) << 16) | 0xFF000000u;
+        out[dc] = attenuate ? attenuate_pixel(color, gain) : color;
+    }
+}
+
+static inline __attribute__((always_inline)) void xrgb8888_row(uint32_t *out, const uint32_t *src_row,
+    const uint32_t *col_lut_rev, uint32_t draw_w, uint32_t gain, bool attenuate)
+{
+    uint32_t dc = 0;
+    for (; dc + 3 < draw_w; dc += 4) {
+        uint32x2_t lo = vdup_n_u32(0);
+        lo = vset_lane_u32(src_row[col_lut_rev[dc + 0]], lo, 0);
+        lo = vset_lane_u32(src_row[col_lut_rev[dc + 1]], lo, 1);
+        uint32x2_t hi = vdup_n_u32(0);
+        hi = vset_lane_u32(src_row[col_lut_rev[dc + 2]], hi, 0);
+        hi = vset_lane_u32(src_row[col_lut_rev[dc + 3]], hi, 1);
+        uint32x4_t colors = xrgb8888_to_bgra32(vcombine_u32(lo, hi));
+        if (attenuate) colors = attenuate_channels(colors, gain);
+        vst1q_u32(out + dc, colors);
+    }
+    for (; dc < draw_w; dc++) {
+        const uint32_t color = src_row[col_lut_rev[dc]] | 0xff000000u;
+        out[dc] = attenuate ? attenuate_pixel(color, gain) : color;
+    }
+}
+
 static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
     const uint16_t *src,
     uint32_t        src_stride_u16,
@@ -175,55 +222,8 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
         }
         prev_span = dst_row + dst_col0;
         prev_row = sr;
-
-        uint32_t dc = 0;
-
-
-
-
-
-
-
-
-        for (; dc + 3 < draw_w; dc += 4) {
-
-
-
-
-
-
-            uint16x4_t px = vdup_n_u16(0);
-            px = vset_lane_u16(src_row[col_lut_rev[dc + 0]], px, 0);
-            px = vset_lane_u16(src_row[col_lut_rev[dc + 1]], px, 1);
-            px = vset_lane_u16(src_row[col_lut_rev[dc + 2]], px, 2);
-            px = vset_lane_u16(src_row[col_lut_rev[dc + 3]], px, 3);
-
-            uint32x4_t bgra = rgb565x4_to_bgra(px);
-            if (gain != 255u) bgra = attenuate_channels(bgra, gain);
-
-
-
-
-
-
-
-
-            vst1q_u32(dst_row + dst_col0 + dc, bgra);
-        }
-
-
-        for (; dc < draw_w; dc++) {
-            uint16_t s   = src_row[col_lut_rev[dc]];
-
-            uint32_t r5 = (s >> 11) & 0x1F;
-            uint32_t g6 = (s >>  5) & 0x3F;
-            uint32_t b5 =  s        & 0x1F;
-            uint32_t r  = (r5 << 3) | (r5 >> 2);
-            uint32_t g  = (g6 << 2) | (g6 >> 4);
-            uint32_t b  = (b5 << 3) | (b5 >> 2);
-            const uint32_t color = b | (g << 8) | (r << 16) | 0xFF000000u;
-            dst_row[dst_col0 + dc] = gain != 255u ? attenuate_pixel(color, gain) : color;
-        }
+        if (gain != 255u) rgb565_row(dst_row + dst_col0, src_row, col_lut_rev, draw_w, gain, true);
+        else rgb565_row(dst_row + dst_col0, src_row, col_lut_rev, draw_w, 255u, false);
     }
         return;
     }
@@ -348,25 +348,8 @@ static inline __attribute__((always_inline)) void scale_neon_xrgb8888_beam_impl(
         }
         prev_span = dst_row + dst_col0;
         prev_row = source_row;
-        uint32_t dc = 0;
-
-        for (; dc + 3 < draw_w; dc += 4) {
-            uint32x2_t lo = vdup_n_u32(0);
-            lo = vset_lane_u32(src_row[col_lut_rev[dc + 0]], lo, 0);
-            lo = vset_lane_u32(src_row[col_lut_rev[dc + 1]], lo, 1);
-            uint32x2_t hi = vdup_n_u32(0);
-            hi = vset_lane_u32(src_row[col_lut_rev[dc + 2]], hi, 0);
-            hi = vset_lane_u32(src_row[col_lut_rev[dc + 3]], hi, 1);
-
-            uint32x4_t colors = xrgb8888_to_bgra32(vcombine_u32(lo, hi));
-            if (gain != 255u) colors = attenuate_channels(colors, gain);
-            vst1q_u32(dst_row + dst_col0 + dc, colors);
-        }
-
-        for (; dc < draw_w; dc++) {
-            const uint32_t color = src_row[col_lut_rev[dc]] | 0xff000000u;
-            dst_row[dst_col0 + dc] = gain != 255u ? attenuate_pixel(color, gain) : color;
-        }
+        if (gain != 255u) xrgb8888_row(dst_row + dst_col0, src_row, col_lut_rev, draw_w, gain, true);
+        else xrgb8888_row(dst_row + dst_col0, src_row, col_lut_rev, draw_w, 255u, false);
     }
 }
 
