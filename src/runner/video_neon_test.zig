@@ -605,3 +605,47 @@ test "beam attenuation lands on the oriented physical row" {
         }
     }
 }
+
+test "NEON nearest staging writes black borders without prior clear" {
+    const allocator = std.testing.allocator;
+    const stride = device.config.screen_width + 8;
+    const height = device.config.screen_height;
+    var rgb565 = [_]u16{ 0x1234, 0xabcd, 0x0f0f, 0xf0f0 };
+    var xrgb = [_]u32{ 0x00123456, 0x00abcdef, 0x000f0f0f, 0x00f0f0f0 };
+    const destination = try allocator.alloc(u32, stride * height);
+    defer allocator.free(destination);
+    const draw_w = device.config.screen_width - 6;
+    const draw_h = height - 6;
+    var cols: [device.config.screen_width]u32 = undefined;
+    var rows: [device.config.screen_height]u32 = undefined;
+    for (&cols, 0..) |*col, i| col.* = @intCast(i * 2 / draw_w);
+    for (&rows, 0..) |*row, i| row.* = @intCast(i * 2 / draw_h);
+    inline for (.{ device.PanelOrientation.upright, device.PanelOrientation.rotated_180 }) |orientation| {
+        inline for (.{ libretro.RETRO_PIXEL_FORMAT_RGB565, libretro.RETRO_PIXEL_FORMAT_XRGB8888 }) |format| {
+            const frame = if (format == libretro.RETRO_PIXEL_FORMAT_RGB565)
+                SoftwareFrame{ .bytes = @ptrCast(&rgb565), .width = 2, .height = 2, .pitch = 4, .bytes_per_pixel = 2, .format = .rgb565 }
+            else
+                SoftwareFrame{ .bytes = @ptrCast(&xrgb), .width = 2, .height = 2, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 };
+            @memset(destination, 0xa5a5a5a5);
+            try std.testing.expect(subject.stageNeonCoreFrameFor(orientation, destination, .{
+                .frame = frame,
+                .format = format,
+                .destination_stride = stride,
+                .draw_w = draw_w,
+                .draw_h = draw_h,
+                .x_offset = 3,
+                .y_offset = 3,
+                .col_lut_rev = cols[0..draw_w],
+                .row_lut = rows[0..draw_h],
+            }));
+            const physical = device.panel_order.rect(orientation, .{ .x = 3, .y = 3, .width = draw_w, .height = draw_h }, stride, height);
+            for (0..height) |y| {
+                for (0..stride) |x| {
+                    const inside = x >= physical.x and x < physical.x + physical.width and y >= physical.y and y < physical.y + physical.height;
+                    const pixel = destination[y * stride + x];
+                    if (inside) try std.testing.expect(pixel != 0xa5a5a5a5) else try std.testing.expectEqual(@as(u32, 0xff000000), pixel);
+                }
+            }
+        }
+    }
+}

@@ -131,7 +131,6 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
         return true;
     }
 
-    if (source_format == libretro.RETRO_PIXEL_FORMAT_RGB565) @memset(destination[0..destination_pixels], 0xff000000);
     switch (source_format) {
         libretro.RETRO_PIXEL_FORMAT_RGB565 => (if (device.panel_order.reversesRows(orientation)) &c_neon.scale_neon_rgb565_to_bgra32 else &c_neon.scale_neon_rgb565_to_bgra32_upright)(
             @ptrCast(@alignCast(source_frame.bytes)),

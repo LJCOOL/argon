@@ -106,7 +106,6 @@ fn runKernel(comptime reversed: bool, case: Case, mode: u32) void {
     const frame = actual[0 .. case.fb_w * case.fb_h];
     switch (case.format) {
         .rgb565 => {
-            @memset(frame, black);
             (if (reversed) &c_neon.scale_neon_rgb565_to_bgra32 else &c_neon.scale_neon_rgb565_to_bgra32_upright)(
                 &source16, sourceStride(case), frame.ptr, case.fb_w, case.fb_h, case.draw_w, case.draw_h,
                 &col_lut, &row_lut, case.dst_col0, case.y_off, mode,

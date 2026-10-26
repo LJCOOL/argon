@@ -36,6 +36,7 @@ enum {
 
 
 
+/* Every scaler writes the whole fb_w x fb_h frame: picture pixels plus black borders. */
 void scale_neon_rgb565_to_bgra32(
     const uint16_t *src,
     uint32_t        src_stride_u16,
