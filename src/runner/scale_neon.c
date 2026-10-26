@@ -136,8 +136,26 @@ static inline __attribute__((always_inline)) void rgb565_row(uint32_t *out, cons
     const uint32_t *col_lut_rev, uint32_t draw_w, uint32_t gain, bool attenuate)
 {
     const uint32_t *lut = col_lut_rev;
+    const uint32_t *const wide_end = col_lut_rev + (draw_w & ~7u);
     const uint32_t *const vector_end = col_lut_rev + (draw_w & ~3u);
     const uint32_t *const end = col_lut_rev + draw_w;
+    /* Issue every index and pixel load before lane inserts so the in-order core overlaps them. */
+    for (; lut != wide_end; lut += 8, out += 8) {
+        const uint32_t i0 = lut[0], i1 = lut[1], i2 = lut[2], i3 = lut[3];
+        const uint32_t i4 = lut[4], i5 = lut[5], i6 = lut[6], i7 = lut[7];
+        const uint16_t p0 = src_row[i0], p1 = src_row[i1], p2 = src_row[i2], p3 = src_row[i3];
+        const uint16_t p4 = src_row[i4], p5 = src_row[i5], p6 = src_row[i6], p7 = src_row[i7];
+        const uint16x4_t lo = vcreate_u16((uint64_t)p0 | ((uint64_t)p1 << 16) | ((uint64_t)p2 << 32) | ((uint64_t)p3 << 48));
+        const uint16x4_t hi = vcreate_u16((uint64_t)p4 | ((uint64_t)p5 << 16) | ((uint64_t)p6 << 32) | ((uint64_t)p7 << 48));
+        uint32x4_t first = rgb565x4_to_bgra(lo);
+        uint32x4_t second = rgb565x4_to_bgra(hi);
+        if (attenuate) {
+            first = attenuate_channels(first, gain);
+            second = attenuate_channels(second, gain);
+        }
+        vst1q_u32(out, first);
+        vst1q_u32(out + 4, second);
+    }
     for (; lut != vector_end; lut += 4, out += 4) {
         uint16x4_t px = vdup_n_u16(0);
         px = vset_lane_u16(src_row[lut[0]], px, 0);
@@ -163,8 +181,25 @@ static inline __attribute__((always_inline)) void xrgb8888_row(uint32_t *out, co
     const uint32_t *col_lut_rev, uint32_t draw_w, uint32_t gain, bool attenuate)
 {
     const uint32_t *lut = col_lut_rev;
+    const uint32_t *const wide_end = col_lut_rev + (draw_w & ~7u);
     const uint32_t *const vector_end = col_lut_rev + (draw_w & ~3u);
     const uint32_t *const end = col_lut_rev + draw_w;
+    for (; lut != wide_end; lut += 8, out += 8) {
+        const uint32_t i0 = lut[0], i1 = lut[1], i2 = lut[2], i3 = lut[3];
+        const uint32_t i4 = lut[4], i5 = lut[5], i6 = lut[6], i7 = lut[7];
+        const uint32_t p0 = src_row[i0], p1 = src_row[i1], p2 = src_row[i2], p3 = src_row[i3];
+        const uint32_t p4 = src_row[i4], p5 = src_row[i5], p6 = src_row[i6], p7 = src_row[i7];
+        uint32x4_t first = xrgb8888_to_bgra32(vcombine_u32(
+            vcreate_u32((uint64_t)p0 | ((uint64_t)p1 << 32)), vcreate_u32((uint64_t)p2 | ((uint64_t)p3 << 32))));
+        uint32x4_t second = xrgb8888_to_bgra32(vcombine_u32(
+            vcreate_u32((uint64_t)p4 | ((uint64_t)p5 << 32)), vcreate_u32((uint64_t)p6 | ((uint64_t)p7 << 32))));
+        if (attenuate) {
+            first = attenuate_channels(first, gain);
+            second = attenuate_channels(second, gain);
+        }
+        vst1q_u32(out, first);
+        vst1q_u32(out + 4, second);
+    }
     for (; lut != vector_end; lut += 4, out += 4) {
         uint32x2_t lo = vdup_n_u32(0);
         lo = vset_lane_u32(src_row[lut[0]], lo, 0);
