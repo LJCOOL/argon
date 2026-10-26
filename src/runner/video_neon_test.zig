@@ -650,7 +650,7 @@ test "NEON nearest staging writes black borders without prior clear" {
     }
 }
 
-test "NEON scaler reuses duplicate rows with matching coverage only" {
+test "NEON scaler keeps duplicate rows exact under varying coverage" {
     const display_effect = @import("display_effect");
     const fb_w = 12;
     const fb_h = 10;

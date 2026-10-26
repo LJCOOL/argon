@@ -316,7 +316,6 @@ static inline __attribute__((always_inline)) void scale_neon_xrgb8888_beam_impl(
 
     const uint32_t *prev_span = 0;
     uint32_t prev_row = 0;
-    uint32_t prev_gain = 0;
     for (uint32_t dr = 0; dr < draw_h; dr++) {
         const uint32_t py = rows_reversed ? (fb_h - 1u) - (y_off + dr) : (y_off + dr);
         const uint32_t source_row = row_lut[dr];
@@ -324,13 +323,12 @@ static inline __attribute__((always_inline)) void scale_neon_xrgb8888_beam_impl(
         uint32_t *dst_row = dst + (uintptr_t)py * fb_w;
         clear_row_margins(dst_row, fb_w, dst_col0, draw_w);
         const uint32_t gain = beam_rows ? 255u - (uint32_t)beam_rows[dr] * 64u / 255u : 255u;
-        if (prev_span != 0 && source_row == prev_row && gain == prev_gain) {
+        if (prev_span != 0 && beam_rows == 0 && source_row == prev_row) {
             memcpy(dst_row + dst_col0, prev_span, (size_t)draw_w * sizeof(uint32_t));
             continue;
         }
         prev_span = dst_row + dst_col0;
         prev_row = source_row;
-        prev_gain = gain;
         uint32_t dc = 0;
 
         for (; dc + 3 < draw_w; dc += 4) {
