@@ -253,17 +253,6 @@ pub fn renderNeonBaseFrameFor(comptime orientation: device.PanelOrientation, des
         geometry.col_lut_rev.len < @as(usize, geometry.draw_w) or geometry.row_lut.len < @as(usize, geometry.draw_h)) return false;
     if (!validateSoftwareFrameSpan(frame, null)) return false;
 
-    var bounded_col_lut_rev: [device.config.screen_width]u32 = undefined;
-    var bounded_row_lut: [device.config.screen_height]u32 = undefined;
-    var col: u32 = 0;
-    while (col < geometry.draw_w) : (col += 1) {
-        bounded_col_lut_rev[col] = @min(geometry.col_lut_rev[col], frame.width - 1);
-    }
-    var row: u32 = 0;
-    while (row < geometry.draw_h) : (row += 1) {
-        bounded_row_lut[row] = @min(geometry.row_lut[row], frame.height - 1);
-    }
-
     const format = switch (frame.format) {
         .rgb565 => libretro.RETRO_PIXEL_FORMAT_RGB565,
         .xrgb8888 => libretro.RETRO_PIXEL_FORMAT_XRGB8888,
@@ -276,8 +265,8 @@ pub fn renderNeonBaseFrameFor(comptime orientation: device.PanelOrientation, des
         .draw_h = geometry.draw_h,
         .x_offset = geometry.x_offset,
         .y_offset = geometry.y_offset,
-        .col_lut_rev = bounded_col_lut_rev[0..geometry.draw_w],
-        .row_lut = bounded_row_lut[0..geometry.draw_h],
+        .col_lut_rev = geometry.col_lut_rev[0..geometry.draw_w],
+        .row_lut = geometry.row_lut[0..geometry.draw_h],
         .filter = geometry.filter,
         .crt = geometry.crt,
         .beam = geometry.crt,

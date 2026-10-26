@@ -360,6 +360,11 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
         }
         prev_span = dst_row + dst_col0;
         prev_row = source_row;
+        if (!dim_scanline) {
+            if (gain != 255u) rgb565_row(dst_row + dst_col0, src_row, col_lut_rev, draw_w, gain, true);
+            else rgb565_row(dst_row + dst_col0, src_row, col_lut_rev, draw_w, 255u, false);
+            continue;
+        }
         uint32_t dc = 0;
 
         for (; dc + 3 < draw_w; dc += 4) {
@@ -370,10 +375,7 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
             px = vset_lane_u16(src_row[col_lut_rev[dc + 3]], px, 3);
 
             uint32x4_t bgra = rgb565x4_to_bgra(px);
-            uint32x4_t rgb_mask = vdupq_n_u32(0);
-            if (dim_scanline) {
-                rgb_mask = vdupq_n_u32(0x00FFFFFFu);
-            }
+            const uint32x4_t rgb_mask = vdupq_n_u32(0x00FFFFFFu);
 
             uint8x16_t bytes = vreinterpretq_u8_u32(bgra);
             uint16x8_t lo = vmovl_u8(vget_low_u8(bytes));
@@ -396,11 +398,9 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
             uint32_t r = (r5 << 3) | (r5 >> 2);
             uint32_t g = (g6 << 2) | (g6 >> 4);
             uint32_t b = (b5 << 3) | (b5 >> 2);
-            if (dim_scanline) {
-                r = (r * 3) / 4;
-                g = (g * 3) / 4;
-                b = (b * 3) / 4;
-            }
+            r = (r * 3) / 4;
+            g = (g * 3) / 4;
+            b = (b * 3) / 4;
             const uint32_t color = b | (g << 8) | (r << 16) | 0xFF000000u;
             dst_row[dst_col0 + dc] = gain != 255u ? attenuate_pixel(color, gain) : color;
         }
