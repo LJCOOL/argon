@@ -1,0 +1,22 @@
+#!/bin/sh
+# Runs the NEON scaler harness at boot, logs results to the card, then powers off.
+ROOT=/mnt/SDCARD
+HERE=$ROOT/.tmp_update
+LOG=$ROOT/.logs/scale-neon-bench.log
+export LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib
+
+mkdir -p "$ROOT/.logs"
+killall updateui 2>/dev/null || :
+{
+    echo "== $(date) $(uname -a)"
+    echo "governor=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null) khz=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null)"
+    "$HERE/scale_neon_harness"
+    echo "correctness exit=$?"
+    for pass in 1 2 3; do
+        echo "-- bench pass $pass"
+        "$HERE/scale_neon_harness" bench
+    done
+    echo "== done"
+} >> "$LOG" 2>&1
+sync
+busybox poweroff || poweroff

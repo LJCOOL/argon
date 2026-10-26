@@ -68,4 +68,11 @@ pub fn build(b: *std.Build) void {
 
     const scale_neon_target_test = b.step("scale-neon-target-test", "Build and install the ARM NEON scaler comparison harness");
     scale_neon_target_test.dependOn(&b.addInstallArtifact(production.scale_neon_harness, .{}).step);
+
+    // Lays out an SD-card root whose boot updater benchmarks the scaler.
+    const scale_neon_bench = b.step("scale-neon-bench-sd", "Install an SD-card .tmp_update that runs and logs the NEON scaler harness");
+    scale_neon_bench.dependOn(&b.addInstallArtifact(production.scale_neon_harness, .{
+        .dest_dir = .{ .override = .{ .custom = "scale-neon-sd/.tmp_update" } },
+    }).step);
+    scale_neon_bench.dependOn(&b.addInstallFile(b.path("tools/scale_neon_bench/updater"), "scale-neon-sd/.tmp_update/updater").step);
 }
