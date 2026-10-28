@@ -485,42 +485,92 @@ pub fn flushStaging(bytes: u32) void {
 
 /// Executes a validated frame plan in append order without owning the destination page.
 pub fn submitFramePlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
-    if (!isInitialized() or dst_padd == 0) return -1;
+    if (!isInitialized() or dst_padd == 0) {
+        flip_gfx_backend.logFmt("video: plan rejected: backend not ready or no destination", .{});
+        return -1;
+    }
 
     const lease: *FrameLease = @ptrCast(@alignCast(context));
-    if (!lease.plan.validate()) return -2;
-    if (!hasPhysicalPlanSources(&lease.plan)) return -1;
+    if (!lease.plan.validate()) {
+        flip_gfx_backend.logFmt("video: plan rejected: validation failed ops={d}", .{lease.plan.op_count});
+        return -2;
+    }
+    if (!hasPhysicalPlanSources(&lease.plan)) {
+        flip_gfx_backend.logFmt("video: plan rejected: source without physical address ops={d}", .{lease.plan.op_count});
+        return -1;
+    }
 
     if (staging) |*buffer| {
-        const flush_bytes = planStagingFlushBytes(&lease.plan, buffer.padd, buffer.alloc_bytes) orelse return -1;
+        const flush_bytes = planStagingFlushBytes(&lease.plan, buffer.padd, buffer.alloc_bytes) orelse {
+            flip_gfx_backend.logFmt("video: plan rejected: staging source outside allocation", .{});
+            return -1;
+        };
         if (flush_bytes != 0) flip_gfx_backend.flushMma(buffer, flush_bytes);
     } else {
         if ((planStagingFlushBytes(&lease.plan, 0, 0) orelse return -1) != 0) return -1;
     }
     var submission = PlanSubmission{ .plan = &lease.plan, .destination = dst_padd };
-    return @import("flip_gfx_queue").execute(&submission, lease.plan.op_count, .{
+    const rc = @import("flip_gfx_queue").execute(&submission, lease.plan.op_count, .{
         .flush = PlanSubmission.flush,
         .submit = PlanSubmission.submit,
         .wait = PlanSubmission.wait,
     });
+    if (rc != 0) {
+        if (submission.failure) |failure| {
+            var buffer: [256]u8 = undefined;
+            const text = describePlanFailure(&buffer, failure.stage, failure.index, lease.plan.ops[failure.index], rc);
+            flip_gfx_backend.logFmt("{s}", .{text});
+        }
+    }
+    return rc;
+}
+
+/// Names the plan stage whose callback failed.
+pub const PlanStage = enum { flush, submit, wait };
+
+/// Formats a one-line description of a failed plan operation into buffer.
+pub fn describePlanFailure(buffer: []u8, stage: PlanStage, index: u8, operation: PlanOperation, rc: i32) []const u8 {
+    const kind: []const u8 = switch (operation) {
+        .primary => "primary",
+        .blend => "blend",
+    };
+    const source = planOperationSource(operation);
+    const dst = switch (operation) {
+        .primary => |primary| [4]u32{ primary.dst_x, primary.dst_y, primary.dst_w, primary.dst_h },
+        .blend => |blend| [4]u32{ blend.dst_x, blend.dst_y, blend.dst_w, blend.dst_h },
+    };
+    return std.fmt.bufPrint(
+        buffer,
+        "video: plan {s} failed op={d} {s} src={s} {d}x{d} dst=({d},{d} {d}x{d}) rc={d}",
+        .{ @tagName(stage), index, kind, @tagName(source.kind), source.width, source.height, dst[0], dst[1], dst[2], dst[3], rc },
+    ) catch "video: plan failure";
 }
 
 const PlanSubmission = struct {
     plan: *const FramePlan,
     destination: u64,
+    failure: ?struct { stage: PlanStage, index: u8 } = null,
     fn get(context: *anyopaque) *PlanSubmission {
         return @ptrCast(@alignCast(context));
     }
     fn flush(context: *anyopaque, index: u8) bool {
-        const source = planOperationSource(get(context).plan.ops[index]);
-        return source.kind == .staging or flushPlanSource(source);
+        const state = get(context);
+        const source = planOperationSource(state.plan.ops[index]);
+        const ok = source.kind == .staging or flushPlanSource(source);
+        if (!ok and state.failure == null) state.failure = .{ .stage = .flush, .index = index };
+        return ok;
     }
     fn submit(context: *anyopaque, index: u8, fence: *u16) i32 {
         const state = get(context);
-        return submitPlanOperation(state.plan.ops[index], state.destination, fence);
+        const rc = submitPlanOperation(state.plan.ops[index], state.destination, fence);
+        if (rc != 0 and state.failure == null) state.failure = .{ .stage = .submit, .index = index };
+        return rc;
     }
-    fn wait(_: *anyopaque, fence: u16) i32 {
-        return flip_gfx_backend.waitFence(fence);
+    fn wait(context: *anyopaque, fence: u16) i32 {
+        const state = get(context);
+        const rc = flip_gfx_backend.waitFence(fence);
+        if (rc != 0 and state.failure == null) state.failure = .{ .stage = .wait, .index = state.plan.op_count - 1 };
+        return rc;
     }
 };
 
@@ -1140,6 +1190,14 @@ pub fn planStagingFlushBytes(plan: *const FramePlan, base: u64, allocation_bytes
     return bytes;
 }
 
+/// Returns bytes to flush from a layer base through a possibly offset source, or null outside the allocation.
+pub fn layerFlushBytes(base: u64, allocation_bytes: u32, source: PlanSource) ?u32 {
+    if (!isValidPlanSource(source) or source.padd < base) return null;
+    const offset = source.padd - base;
+    if (offset >= allocation_bytes or source.used_bytes > @as(u64, allocation_bytes) - offset) return null;
+    return @intCast(offset + source.used_bytes);
+}
+
 fn flushPlanSource(source: PlanSource) bool {
     switch (source.kind) {
         .staging => if (staging) |*buffer| {
@@ -1148,8 +1206,8 @@ fn flushPlanSource(source: PlanSource) bool {
             return true;
         } else return false,
         .overlay => if (overlay_layer) |*buffer| {
-            if (buffer.padd != source.padd) return false;
-            flip_gfx_backend.flushMma(buffer, source.used_bytes);
+            const flush_bytes = layerFlushBytes(buffer.padd, buffer.alloc_bytes, source) orelse return false;
+            flip_gfx_backend.flushMma(buffer, flush_bytes);
             return true;
         } else return false,
         .osd => if (osd_layer) |*buffer| {

@@ -378,3 +378,36 @@ test "MI_GFX frame plan accepts border clears that complete the screen" {
     plan.ops[1].primary.dst_w = 55;
     try std.testing.expect(!plan.validate());
 }
+
+test "overlay sub-rect sources flush from the layer base" {
+    const base: u64 = 0x200000;
+    const alloc: u32 = 1687552;
+    const stride: u32 = 3008;
+    var source = flip_gfx.PlanSource{ .kind = .overlay, .padd = base, .width = 752, .height = 560, .stride_bytes = stride, .used_bytes = 560 * stride };
+    try std.testing.expectEqual(@as(?u32, 560 * stride), flip_gfx.layerFlushBytes(base, alloc, source));
+    source.padd = base + 56 * 4;
+    source.width = 640;
+    source.used_bytes = 560 * stride;
+    try std.testing.expectEqual(@as(?u32, 56 * 4 + 560 * stride), flip_gfx.layerFlushBytes(base, alloc, source));
+    source.padd = base + 10 * stride;
+    source.used_bytes = 100 * stride;
+    try std.testing.expectEqual(@as(?u32, 110 * stride), flip_gfx.layerFlushBytes(base, alloc, source));
+    source.padd = base - 16;
+    try std.testing.expectEqual(@as(?u32, null), flip_gfx.layerFlushBytes(base, alloc, source));
+    source.padd = base + alloc;
+    try std.testing.expectEqual(@as(?u32, null), flip_gfx.layerFlushBytes(base, alloc, source));
+}
+
+test "plan failure description names stage op and rects" {
+    var buffer: [200]u8 = undefined;
+    const op = flip_gfx.PlanOperation{ .blend = .{
+        .source = .{ .kind = .overlay, .padd = 0x200000, .width = 640, .height = 560, .stride_bytes = 3008, .used_bytes = 1 },
+        .dst_x = 56,
+        .dst_y = 0,
+        .dst_w = 640,
+        .dst_h = 560,
+        .rotation = .none,
+    } };
+    const text = flip_gfx.describePlanFailure(&buffer, .flush, 3, op, -1);
+    try std.testing.expectEqualStrings("video: plan flush failed op=3 blend src=overlay 640x560 dst=(56,0 640x560) rc=-1", text);
+}

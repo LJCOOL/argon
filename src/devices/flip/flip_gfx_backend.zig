@@ -186,7 +186,7 @@ fn logMsg(msg: []const u8) void {
     if (logger) |f| f(msg);
 }
 
-fn logFmt(comptime fmt: []const u8, args: anytype) void {
+pub fn logFmt(comptime fmt: []const u8, args: anytype) void {
     if (logger) |f| {
         var buffer: [256]u8 = undefined;
         const msg = std.fmt.bufPrint(&buffer, fmt, args) catch return;
