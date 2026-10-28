@@ -90,7 +90,7 @@ test "MI_GFX frame plan rejects a non-clear first operation" {
     try std.testing.expect(!plan.validate());
 }
 
-test "MI_GFX frame plan append is bounded at six operations" {
+test "MI_GFX frame plan append is bounded at twelve operations" {
     const operation: flip_gfx.PlanOperation = .{ .primary = .{
         .source = .{
             .kind = .clear,
@@ -108,9 +108,9 @@ test "MI_GFX frame plan append is bounded at six operations" {
         .rotation = .none,
     } };
     var plan = flip_gfx.FramePlan{};
-    for (0..6) |_| try std.testing.expect(plan.append(operation));
+    for (0..12) |_| try std.testing.expect(plan.append(operation));
     try std.testing.expect(!plan.append(operation));
-    try std.testing.expectEqual(@as(u8, 6), plan.op_count);
+    try std.testing.expectEqual(@as(u8, 12), plan.op_count);
 }
 
 test "MI_GFX frame plan allows a complete CPU full-page source without clear" {
@@ -365,4 +365,16 @@ test "scanline mask cache rebuilds only on key change" {
 
 test "lcd mask is not current before initialisation" {
     try std.testing.expect(!flip_gfx.lcdMaskCurrent(.{ .source_w = 320, .source_h = 240, .draw_w = 640, .draw_h = 480, .dst_x = 0, .dst_y = 0, .dst_w = 640, .dst_h = 480, .rotation = .none }));
+}
+
+test "MI_GFX frame plan accepts border clears that complete the screen" {
+    const clear = flip_gfx.PlanSource{ .kind = .clear, .padd = 16, .width = 1, .height = 1, .stride_bytes = 16, .used_bytes = 16 };
+    const frame = flip_gfx.PlanSource{ .kind = .staging, .padd = 16, .width = 640, .height = 560, .stride_bytes = 2560, .used_bytes = 2560 * 560 };
+    var plan = flip_gfx.FramePlan{ .clear_required = false };
+    try std.testing.expect(plan.append(.{ .primary = .{ .source = clear, .format = .argb8888, .dst_x = 0, .dst_y = 0, .dst_w = 56, .dst_h = 560, .rotation = .none } }));
+    try std.testing.expect(plan.append(.{ .primary = .{ .source = clear, .format = .argb8888, .dst_x = 696, .dst_y = 0, .dst_w = 56, .dst_h = 560, .rotation = .none } }));
+    try std.testing.expect(plan.append(.{ .primary = .{ .source = frame, .format = .argb8888, .dst_x = 56, .dst_y = 0, .dst_w = 640, .dst_h = 560, .rotation = .rotate_180 } }));
+    try std.testing.expect(plan.validate());
+    plan.ops[1].primary.dst_w = 55;
+    try std.testing.expect(!plan.validate());
 }

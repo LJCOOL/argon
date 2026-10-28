@@ -83,7 +83,7 @@ pub const PlanOperation = union(enum) {
 pub const FramePlan = struct {
     clear_required: bool = true,
     op_count: u8 = 0,
-    ops: [6]PlanOperation = undefined,
+    ops: [12]PlanOperation = undefined,
 
     /// Appends an operation, returning false when the plan is full.
     pub fn append(self: *FramePlan, operation: PlanOperation) bool {
@@ -95,6 +95,25 @@ pub const FramePlan = struct {
         return true;
     }
 
+    fn coversScreen(self: *const FramePlan) bool {
+        if (self.op_count == 0) return false;
+        var covered: u64 = 0;
+        var index: usize = 0;
+        while (index < self.op_count and isBorderClear(self.ops[index])) : (index += 1) {
+            const clear = self.ops[index].primary;
+            covered += @as(u64, clear.dst_w) * clear.dst_h;
+        }
+        if (index == 0) return isCompleteFullFrame(self.ops[0]);
+        if (index >= self.op_count) return false;
+        const first = switch (self.ops[index]) {
+            .primary => |primary| primary,
+            .blend => return false,
+        };
+        if (first.format != .argb8888 or first.source.kind != .staging) return false;
+        covered += @as(u64, first.dst_w) * first.dst_h;
+        return covered == @as(u64, SCREEN_WIDTH) * SCREEN_HEIGHT;
+    }
+
     /// Rejects invalid sources, destinations, rotations, and incomplete clear policies.
     pub fn validate(self: *const FramePlan) bool {
         const capacity: u8 = @intCast(self.ops.len);
@@ -102,7 +121,7 @@ pub const FramePlan = struct {
 
         if (self.clear_required) {
             if (self.op_count == 0 or !isFullPageClear(self.ops[0])) return false;
-        } else if (self.op_count == 0 or !isCompleteFullFrame(self.ops[0])) {
+        } else if (!self.coversScreen()) {
             return false;
         }
 
@@ -1057,6 +1076,19 @@ fn isFullPageClear(operation: PlanOperation) bool {
             primary.dst_y == 0 and
             primary.dst_w == SCREEN_WIDTH and
             primary.dst_h == SCREEN_HEIGHT,
+        .blend => false,
+    };
+}
+
+fn isBorderClear(operation: PlanOperation) bool {
+    return switch (operation) {
+        .primary => |primary| primary.format == .argb8888 and
+            primary.rotation == .none and
+            primary.source.kind == .clear and
+            primary.source.width == 1 and
+            primary.source.height == 1 and
+            primary.source.stride_bytes == CLEAR_SOURCE_STRIDE_BYTES and
+            primary.source.used_bytes == CLEAR_SOURCE_STRIDE_BYTES,
         .blend => false,
     };
 }

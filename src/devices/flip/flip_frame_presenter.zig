@@ -278,16 +278,41 @@ fn appendLayers(frame: *Frame, request: *const FrameRequest, sources: Sources) b
     return true;
 }
 
-fn appendClear(frame: *Frame, source: flip_gfx.PlanSource) bool {
+fn appendClear(frame: *Frame, source: flip_gfx.PlanSource, rect: request_types.Rect) bool {
     return frame.plan.append(.{ .primary = .{
         .source = source,
         .format = .argb8888,
-        .dst_x = 0,
-        .dst_y = 0,
-        .dst_w = screen_width,
-        .dst_h = screen_height,
+        .dst_x = rect.x,
+        .dst_y = rect.y,
+        .dst_w = rect.width,
+        .dst_h = rect.height,
         .rotation = .none,
     } });
+}
+
+/// Holds up to four physical-space border strips; only the first len entries are valid.
+pub const BorderRects = struct {
+    rects: [4]request_types.Rect,
+    len: u8,
+};
+
+/// Returns strips outside a destination: top, bottom, left, right; empty strips are omitted.
+pub fn borderRects(destination: PanelRect, width: u32, height: u32) BorderRects {
+    var result = BorderRects{ .rects = undefined, .len = 0 };
+    const right_x = destination.x + width;
+    const bottom_y = destination.y + height;
+    const candidates = [4]request_types.Rect{
+        .{ .x = 0, .y = 0, .width = screen_width, .height = destination.y },
+        .{ .x = 0, .y = bottom_y, .width = screen_width, .height = screen_height -| bottom_y },
+        .{ .x = 0, .y = destination.y, .width = destination.x, .height = height },
+        .{ .x = right_x, .y = destination.y, .width = screen_width -| right_x, .height = height },
+    };
+    for (candidates) |rect| {
+        if (rect.width == 0 or rect.height == 0) continue;
+        result.rects[result.len] = rect;
+        result.len += 1;
+    }
+    return result;
 }
 
 fn viewportValid(viewport: request_types.Viewport) bool {
@@ -321,7 +346,6 @@ pub fn buildCorePlan(frame: *Frame, request: *const FrameRequest, core: request_
 
     const clear_source = sources.clear orelse return false;
     const core_source = sources.core orelse return false;
-    if (!appendClear(frame, clear_source)) return false;
 
     const destination = panelRect(viewport.x_offset, viewport.y_offset, viewport.safe_width, viewport.safe_height);
     const native = core.staging == .device_scaled;
@@ -331,6 +355,11 @@ pub fn buildCorePlan(frame: *Frame, request: *const FrameRequest, core: request_
     const primary_dst_h = if (native) viewport.safe_height else screen_height;
     if (native and (viewport.safe_width != viewport.draw_width or viewport.safe_height != viewport.draw_height)) return false;
     if (!flip_gfx.isValidArgb8888Blit(core_source.width, core_source.height, core_source.stride_bytes, primary_dst_x, primary_dst_y, primary_dst_w, primary_dst_h)) return false;
+    frame.plan.clear_required = false;
+    const borders = borderRects(.{ .x = primary_dst_x, .y = primary_dst_y }, primary_dst_w, primary_dst_h);
+    for (borders.rects[0..borders.len]) |rect| {
+        if (!appendClear(frame, clear_source, rect)) return false;
+    }
     if (!frame.plan.append(.{ .primary = .{
         .source = core_source,
         .format = .argb8888,
@@ -394,7 +423,7 @@ pub fn buildDualScreenPlan(frame: *Frame, request: *const FrameRequest, dual: re
     const inset_dst = panelRect(place.x + inset_x, place.y + inset_y, place.width - inset_x, place.height - inset_y);
     if (!dual.full_display) {
         const clear_source = sources.clear orelse return false;
-        if (!appendClear(frame, clear_source)) return false;
+        if (!appendClear(frame, clear_source, .{ .x = 0, .y = 0, .width = screen_width, .height = screen_height })) return false;
     }
     if (!frame.plan.append(.{ .primary = .{
         .source = main_source,
@@ -682,14 +711,24 @@ fn renderNativeBilinear(page: []u8, primary: flip_gfx.PrimaryOperation, source: 
     return true;
 }
 
+fn nativePrimary(frame: *const Frame) ?flip_gfx.PrimaryOperation {
+    for (frame.plan.ops[0..frame.plan.op_count]) |op| {
+        switch (op) {
+            .primary => |primary| {
+                if (primary.source.kind == .clear) continue;
+                return if (primary.rotation == .rotate_180) primary else null;
+            },
+            .blend => return null,
+        }
+    }
+    return null;
+}
+
 /// Rebuilds a failed frame's final pixels from explicit staged bytes into a display page.
 pub fn recoverFrom(frame: ?*const Frame, page: []u8, source: []const u8, source_stride_bytes: usize) bool {
     const copied = blk: {
         if (frame) |held| {
-            if (held.plan.op_count >= 2 and held.plan.ops[1] == .primary) {
-                const primary = held.plan.ops[1].primary;
-                if (primary.rotation == .rotate_180) break :blk renderNativeBilinear(page, primary, source);
-            }
+            if (nativePrimary(held)) |primary| break :blk renderNativeBilinear(page, primary, source);
         }
         break :blk copyStagedToPage(page, source, source_stride_bytes);
     };

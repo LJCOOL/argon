@@ -153,7 +153,7 @@ test "xrgb composed primary submits a pre-scaled staging frame 1:1" {
     const request = coreRequest(coreFrame(320, 240, .xrgb8888));
     try std.testing.expect(presenter.buildCorePlan(&frame, &request, request.content.core, sourcesFor(fullStagedSource())));
 
-    const primary = frame.plan.ops[1].primary;
+    const primary = frame.plan.ops[0].primary;
     try std.testing.expectEqual(@as(u32, screen_width), primary.source.width);
     try std.testing.expectEqual(@as(u32, screen_height), primary.source.height);
     try std.testing.expectEqual(@as(u32, 0), primary.dst_x);
@@ -168,7 +168,7 @@ test "core plans use the staged ARGB source for RGB565 input" {
     const request = coreRequest(coreFrame(320, 240, .rgb565));
     try std.testing.expect(presenter.buildCorePlan(&frame, &request, request.content.core, sourcesFor(fullStagedSource())));
 
-    const primary = frame.plan.ops[1].primary;
+    const primary = frame.plan.ops[0].primary;
     try std.testing.expectEqual(flip_gfx.PlanFormat.argb8888, primary.format);
     try std.testing.expectEqual(@as(u32, screen_width * 4), primary.source.stride_bytes);
     try std.testing.expectEqual(@as(u32, 0), primary.dst_x);
@@ -191,12 +191,10 @@ test "equivalent live and retained requests share one plan shape" {
     try std.testing.expect(presenter.buildCorePlan(&live, &live_request, core, sourcesFor(fullStagedSource())));
     try std.testing.expect(presenter.buildCorePlan(&retained, &retained_request, core, sourcesFor(fullStagedSource())));
 
-    try std.testing.expectEqual(@as(u8, 2), live.plan.op_count);
+    try std.testing.expectEqual(@as(u8, 1), live.plan.op_count);
     try std.testing.expectEqual(live.plan.op_count, retained.plan.op_count);
-    try std.testing.expectEqual(flip_gfx.PlanFormat.argb8888, live.plan.ops[1].primary.format);
-    try std.testing.expectEqual(live.plan.ops[1].primary.format, retained.plan.ops[1].primary.format);
-    try std.testing.expectEqual(live.plan.ops[0].primary.source.kind, retained.plan.ops[0].primary.source.kind);
-    try std.testing.expectEqual(live.plan.ops[1].primary.source.kind, retained.plan.ops[1].primary.source.kind);
+    try std.testing.expectEqual(flip_gfx.PlanFormat.argb8888, live.plan.ops[0].primary.format);
+    try std.testing.expectEqual(live.plan.ops[0].primary.format, retained.plan.ops[0].primary.format);
 }
 
 test "plans reject an empty visible viewport" {
@@ -219,7 +217,7 @@ test "native bilinear plans resize native pixels into the viewport" {
     const request = coreRequest(core);
     try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, sourcesFor(stagedSource(320, 240, screen_width * 4))));
 
-    const primary = frame.plan.ops[1].primary;
+    const primary = frame.plan.ops[4].primary;
     try std.testing.expectEqual(@as(u32, 320), primary.source.width);
     try std.testing.expectEqual(@as(u32, 240), primary.source.height);
     try std.testing.expectEqual(@as(u32, 100), primary.dst_x);
@@ -260,16 +258,16 @@ test "frame plan orders clear effects overlay OSD and badge" {
     }));
 
     const plan = &frame.plan;
-    try std.testing.expectEqual(flip_gfx.SourceKind.clear, plan.ops[0].primary.source.kind);
-    try std.testing.expectEqual(flip_gfx.SourceKind.overlay, plan.ops[3].blend.source.kind);
-    try std.testing.expectEqual(@as(u32, screen_width - tile.x - tile.width), plan.ops[4].blend.dst_x);
-    try std.testing.expectEqual(@as(u32, screen_height - tile.y - tile.height), plan.ops[4].blend.dst_y);
-    try std.testing.expectEqual(flip_gfx.SourceKind.badge, plan.ops[5].blend.source.kind);
-    try std.testing.expectEqual(@as(u8, 6), plan.op_count);
+    try std.testing.expectEqual(flip_gfx.SourceKind.staging, plan.ops[0].primary.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.overlay, plan.ops[2].blend.source.kind);
+    try std.testing.expectEqual(@as(u32, screen_width - tile.x - tile.width), plan.ops[3].blend.dst_x);
+    try std.testing.expectEqual(@as(u32, screen_height - tile.y - tile.height), plan.ops[3].blend.dst_y);
+    try std.testing.expectEqual(flip_gfx.SourceKind.badge, plan.ops[4].blend.source.kind);
+    try std.testing.expectEqual(@as(u8, 5), plan.op_count);
     try std.testing.expect(frame.crt_coverage != null);
 }
 
-test "off-screen OSD keeps a clear-and-core plan" {
+test "off-screen OSD keeps a core-only plan" {
     var core = coreFrame(320, 240, .xrgb8888);
     core.viewport = viewport(0, 0, screen_width, screen_height);
     var request = coreRequest(core);
@@ -280,7 +278,7 @@ test "off-screen OSD keeps a clear-and-core plan" {
         .clear = clear_source,
         .core = stagedSource(320, 240, 1280),
     }));
-    try std.testing.expectEqual(@as(u8, 2), frame.plan.op_count);
+    try std.testing.expectEqual(@as(u8, 1), frame.plan.op_count);
 }
 
 test "partially visible OSD clips its tile at the screen bottom" {
@@ -297,16 +295,16 @@ test "partially visible OSD clips its tile at the screen bottom" {
         .osd = tileSource(tile),
     }));
 
-    try std.testing.expectEqual(@as(u8, 3), frame.plan.op_count);
-    try std.testing.expectEqual(flip_gfx.SourceKind.osd, frame.plan.ops[2].blend.source.kind);
-    try std.testing.expectEqual(tile.height, frame.plan.ops[2].blend.source.height);
-    try std.testing.expectEqual(tile.height * 3008, frame.plan.ops[2].blend.source.used_bytes);
-    try std.testing.expectEqual(tile.width, frame.plan.ops[2].blend.dst_w);
-    try std.testing.expectEqual(tile.height, frame.plan.ops[2].blend.dst_h);
-    try std.testing.expectEqual(@as(u32, 0), frame.plan.ops[2].blend.dst_y);
+    try std.testing.expectEqual(@as(u8, 2), frame.plan.op_count);
+    try std.testing.expectEqual(flip_gfx.SourceKind.osd, frame.plan.ops[1].blend.source.kind);
+    try std.testing.expectEqual(tile.height, frame.plan.ops[1].blend.source.height);
+    try std.testing.expectEqual(tile.height * 3008, frame.plan.ops[1].blend.source.used_bytes);
+    try std.testing.expectEqual(tile.width, frame.plan.ops[1].blend.dst_w);
+    try std.testing.expectEqual(tile.height, frame.plan.ops[1].blend.dst_h);
+    try std.testing.expectEqual(@as(u32, 0), frame.plan.ops[1].blend.dst_y);
 }
 
-test "dismissed OSD keeps the clear and omits a tile" {
+test "dismissed OSD omits a tile" {
     var core = coreFrame(320, 240, .xrgb8888);
     core.viewport = viewport(0, 0, 752, 560);
     const request = coreRequest(core);
@@ -316,8 +314,7 @@ test "dismissed OSD keeps the clear and omits a tile" {
         .clear = clear_source,
         .core = stagedSource(320, 240, 1280),
     }));
-    try std.testing.expectEqual(flip_gfx.SourceKind.clear, frame.plan.ops[0].primary.source.kind);
-    try std.testing.expectEqual(@as(u8, 2), frame.plan.op_count);
+    try std.testing.expectEqual(@as(u8, 1), frame.plan.op_count);
 }
 
 test "settings card tile builds a centered animated card plan" {
@@ -334,11 +331,11 @@ test "settings card tile builds a centered animated card plan" {
         .osd = tileSource(tile),
     }));
 
-    try std.testing.expectEqual(@as(u8, 3), frame.plan.op_count);
-    try std.testing.expectEqual(tile.width, frame.plan.ops[2].blend.dst_w);
-    try std.testing.expectEqual(tile.height, frame.plan.ops[2].blend.dst_h);
-    try std.testing.expectEqual(@as(u32, screen_width - tile.x - tile.width), frame.plan.ops[2].blend.dst_x);
-    try std.testing.expectEqual(@as(u32, screen_height - tile.y - tile.height), frame.plan.ops[2].blend.dst_y);
+    try std.testing.expectEqual(@as(u8, 2), frame.plan.op_count);
+    try std.testing.expectEqual(tile.width, frame.plan.ops[1].blend.dst_w);
+    try std.testing.expectEqual(tile.height, frame.plan.ops[1].blend.dst_h);
+    try std.testing.expectEqual(@as(u32, screen_width - tile.x - tile.width), frame.plan.ops[1].blend.dst_x);
+    try std.testing.expectEqual(@as(u32, screen_height - tile.y - tile.height), frame.plan.ops[1].blend.dst_y);
 }
 
 test "display image plans skip the clear and keep the OSD tile" {
@@ -532,4 +529,91 @@ test "lcd mask key changes with source size and rotation" {
     var shifted = base;
     shifted.viewport.x_offset += 1;
     try std.testing.expect(!std.meta.eql(presenter.lcdMaskKey(base), presenter.lcdMaskKey(shifted)));
+}
+
+fn expectRect(expected: types.Rect, actual: types.Rect) !void {
+    try std.testing.expectEqual(expected.x, actual.x);
+    try std.testing.expectEqual(expected.y, actual.y);
+    try std.testing.expectEqual(expected.width, actual.width);
+    try std.testing.expectEqual(expected.height, actual.height);
+}
+
+test "border rects surround a pillarboxed viewport" {
+    const borders = presenter.borderRects(.{ .x = 56, .y = 0 }, screen_width - 112, screen_height);
+    try std.testing.expectEqual(@as(u8, 2), borders.len);
+    try expectRect(.{ .x = 0, .y = 0, .width = 56, .height = screen_height }, borders.rects[0]);
+    try expectRect(.{ .x = screen_width - 56, .y = 0, .width = 56, .height = screen_height }, borders.rects[1]);
+}
+
+test "border rects surround a letterboxed viewport" {
+    const borders = presenter.borderRects(.{ .x = 0, .y = 40 }, screen_width, screen_height - 80);
+    try std.testing.expectEqual(@as(u8, 2), borders.len);
+    try expectRect(.{ .x = 0, .y = 0, .width = screen_width, .height = 40 }, borders.rects[0]);
+    try expectRect(.{ .x = 0, .y = screen_height - 40, .width = screen_width, .height = 40 }, borders.rects[1]);
+}
+
+test "a full-screen viewport has no border rects" {
+    const borders = presenter.borderRects(.{ .x = 0, .y = 0 }, screen_width, screen_height);
+    try std.testing.expectEqual(@as(u8, 0), borders.len);
+}
+
+fn pillarboxedNative() types.CoreFrame {
+    var core = coreFrame(320, 240, .xrgb8888);
+    core.staging = .device_scaled;
+    core.viewport = viewport(56, 0, screen_width - 112, screen_height);
+    return core;
+}
+
+test "core plans clear only the borders" {
+    const tile = types.Rect{ .x = 100, .y = 200, .width = 80, .height = 40 };
+    const badge = types.Rect{ .x = 664, .y = 8, .width = 64, .height = 32 };
+    const coverage = [_]u8{0x40} ** screen_height;
+    var core = pillarboxedNative();
+    core.effect = .{ .crt = .{ .beam_coverage = &coverage } };
+    var request = coreRequest(core);
+    request.overlay = true;
+    request.osd = tile;
+    request.badge = badge;
+    var frame: presenter.Frame = .{};
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
+        .clear = clear_source,
+        .core = stagedSource(320, 240, 1280),
+        .effect = .{ .kind = .scanline, .padd = 0, .width = 1, .height = 240, .stride_bytes = 16, .used_bytes = 3840 },
+        .overlay = overlaySource(),
+        .osd = tileSource(tile),
+        .badge = badgeSource(badge),
+    }));
+
+    const destination = presenter.panelRect(56, 0, core.viewport.safe_width, core.viewport.safe_height);
+    const borders = presenter.borderRects(destination, core.viewport.safe_width, core.viewport.safe_height);
+    try std.testing.expectEqual(@as(u8, 2), borders.len);
+    const plan = &frame.plan;
+    for (0..borders.len) |i| {
+        const op = plan.ops[i].primary;
+        try std.testing.expectEqual(flip_gfx.SourceKind.clear, op.source.kind);
+        try expectRect(borders.rects[i], .{ .x = op.dst_x, .y = op.dst_y, .width = op.dst_w, .height = op.dst_h });
+    }
+    try std.testing.expectEqual(flip_gfx.SourceKind.staging, plan.ops[2].primary.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.scanline, plan.ops[3].blend.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.overlay, plan.ops[4].blend.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.osd, plan.ops[5].blend.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.badge, plan.ops[6].blend.source.kind);
+    try std.testing.expectEqual(@as(u8, 7), plan.op_count);
+}
+
+test "border clears repeat every frame after an OSD tile is dismissed" {
+    const tile = types.Rect{ .x = 0, .y = 0, .width = 80, .height = 40 };
+    const core = pillarboxedNative();
+    var with_osd = coreRequest(core);
+    with_osd.osd = tile;
+    const without_osd = coreRequest(core);
+    const sources = presenter.Sources{ .clear = clear_source, .core = stagedSource(320, 240, 1280), .osd = tileSource(tile) };
+    var first: presenter.Frame = .{};
+    var second: presenter.Frame = .{};
+    try std.testing.expect(presenter.buildCorePlan(&first, &with_osd, core, sources));
+    try std.testing.expect(presenter.buildCorePlan(&second, &without_osd, core, sources));
+    for ([_]*presenter.Frame{ &first, &second }) |frame| {
+        try std.testing.expectEqual(flip_gfx.SourceKind.clear, frame.plan.ops[0].primary.source.kind);
+        try std.testing.expectEqual(flip_gfx.SourceKind.clear, frame.plan.ops[1].primary.source.kind);
+    }
 }
