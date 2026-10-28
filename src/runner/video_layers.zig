@@ -5,6 +5,7 @@ const device = @import("device");
 const z2d = @import("z2d");
 const osd = @import("osd");
 const video_state = @import("video_state.zig");
+const overlay_rects = @import("overlay_rects.zig");
 
 const presenter = device.FramePresenter;
 const OverlaySpan = video_state.OverlaySpan;
@@ -67,6 +68,28 @@ pub fn copyOverlayLayer(destination: []u8, spans: []const OverlaySpan, pixels: [
 pub fn overlayHasSpans() bool {
     const framebuffer = &video_state.current().framebuffer;
     return if (framebuffer.overlay_spans) |spans| spans.len != 0 else false;
+}
+
+/// Returns cached overlay blend rects around a physical viewport, or null without spans.
+pub fn overlayRectsFor(cache: *video_state.OverlayRectsCache, viewport: device.frame_request.Rect) ?device.frame_request.OverlayRects {
+    const spans = video_state.current().framebuffer.overlay_spans orelse return null;
+    if (spans.len == 0) return null;
+    if (!cache.valid or !std.meta.eql(cache.viewport, viewport)) {
+        cache.rects = overlay_rects.overlayRects(spans, device.config.screen_width, viewport);
+        cache.viewport = viewport;
+        cache.valid = true;
+    }
+    return cache.rects;
+}
+
+/// Maps an upright viewport placement to its rect on the physical panel.
+pub fn physicalViewport(x_offset: u32, y_offset: u32, width: u32, height: u32) device.frame_request.Rect {
+    return .{
+        .x = device.config.screen_width -| x_offset -| width,
+        .y = device.config.screen_height -| y_offset -| height,
+        .width = width,
+        .height = height,
+    };
 }
 
 /// Copies the overlay once and records success in `ready`.

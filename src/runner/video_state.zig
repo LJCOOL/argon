@@ -221,12 +221,23 @@ pub const RawCaptureStats = struct {
     }
 };
 
+/// Remembers the overlay blend rects computed for one physical viewport.
+pub const OverlayRectsCache = struct {
+    /// Reports whether `viewport` and `rects` describe the loaded overlay.
+    valid: bool = false,
+    /// Stores the physical viewport the rects were partitioned around.
+    viewport: device.frame_request.Rect = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+    /// Stores the rects for the loaded overlay.
+    rects: device.frame_request.OverlayRects = .{ .rects = undefined, .len = 0 },
+};
+
 /// Holds main-thread video session state, reset by `resetState`.
 /// The blit worker never reads or writes these fields.
 pub const Session = struct {
     crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{},
     requested_ui_scale: ?u8 = null,
     overlay_layer_ready: bool = false,
+    overlay_rects_cache: OverlayRectsCache = .{},
     raw_capture_lifetime: RawCaptureStats = .{ .count = 0, .total_ns = 0 },
     settings_background_ready: bool = false,
     idle_warning_active: bool = false,

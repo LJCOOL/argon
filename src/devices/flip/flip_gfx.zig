@@ -83,7 +83,7 @@ pub const PlanOperation = union(enum) {
 pub const FramePlan = struct {
     clear_required: bool = true,
     op_count: u8 = 0,
-    ops: [12]PlanOperation = undefined,
+    ops: [13]PlanOperation = undefined,
 
     /// Appends an operation, returning false when the plan is full.
     pub fn append(self: *FramePlan, operation: PlanOperation) bool {

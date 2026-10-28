@@ -108,9 +108,9 @@ test "MI_GFX frame plan append is bounded at twelve operations" {
         .rotation = .none,
     } };
     var plan = flip_gfx.FramePlan{};
-    for (0..12) |_| try std.testing.expect(plan.append(operation));
+    for (0..13) |_| try std.testing.expect(plan.append(operation));
     try std.testing.expect(!plan.append(operation));
-    try std.testing.expectEqual(@as(u8, 12), plan.op_count);
+    try std.testing.expectEqual(@as(u8, 13), plan.op_count);
 }
 
 test "MI_GFX frame plan allows a complete CPU full-page source without clear" {

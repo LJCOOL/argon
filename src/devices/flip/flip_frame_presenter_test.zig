@@ -27,6 +27,12 @@ fn overlaySource() flip_gfx.PlanSource {
     return .{ .kind = .overlay, .padd = 0, .width = screen_width, .height = screen_height, .stride_bytes = screen_width * 4, .used_bytes = screen_width * screen_height * 4 };
 }
 
+fn fullOverlay() types.OverlayRects {
+    var rects = types.OverlayRects{ .rects = undefined, .len = 1 };
+    rects.rects[0] = .{ .x = 0, .y = 0, .width = screen_width, .height = screen_height };
+    return rects;
+}
+
 fn tileSource(rect: types.Rect) flip_gfx.PlanSource {
     return .{ .kind = .osd, .padd = 0, .width = rect.width, .height = rect.height, .stride_bytes = 3008, .used_bytes = rect.height * 3008 };
 }
@@ -65,7 +71,7 @@ test "requests need every resource their content and layers use" {
     try std.testing.expect(presenter.accepts(&request, available));
 
     var overlay = request;
-    overlay.overlay = true;
+    overlay.overlay = fullOverlay();
     try std.testing.expect(presenter.accepts(&overlay, available));
     var without_overlay = available;
     without_overlay.overlay_layer = false;
@@ -243,7 +249,7 @@ test "frame plan orders clear effects overlay OSD and badge" {
     var core = coreFrame(320, 240, .xrgb8888);
     core.effect = .{ .crt = .{ .beam_coverage = &coverage } };
     var request = coreRequest(core);
-    request.overlay = true;
+    request.overlay = fullOverlay();
     request.osd = tile;
     request.badge = badge;
     var frame: presenter.Frame = .{};
@@ -362,7 +368,7 @@ test "dual-screen plans place the main screen and a swapped inset" {
     const top = stagedSource(256, 192, 1024);
     var frame: presenter.Frame = .{};
     var request = FrameRequest{ .content = .{ .dual_screen = .{ .placement = placement, .screen = screen, .swapped = true, .inset = true, .full_display = false } } };
-    request.overlay = true;
+    request.overlay = fullOverlay();
 
     try std.testing.expect(presenter.buildDualScreenPlan(&frame, &request, request.content.dual_screen, .{
         .clear = clear_source,
@@ -380,7 +386,7 @@ test "dual-screen plans place the main screen and a swapped inset" {
     try std.testing.expectEqual(flip_gfx.SourceKind.overlay, frame.plan.ops[3].blend.source.kind);
 
     var full = FrameRequest{ .content = .{ .dual_screen = .{ .placement = .{ .x = 0, .y = 0, .width = screen_width, .height = screen_height }, .screen = screen, .swapped = false, .inset = false, .full_display = true } } };
-    full.overlay = false;
+    full.overlay = null;
     try std.testing.expect(presenter.buildDualScreenPlan(&frame, &full, full.content.dual_screen, .{ .core = top }));
     try std.testing.expect(!frame.plan.clear_required);
     try std.testing.expectEqual(@as(u8, 1), frame.plan.op_count);
@@ -588,7 +594,7 @@ test "core plans clear only the borders" {
     var core = pillarboxedNative();
     core.effect = .{ .crt = .{ .beam_coverage = &coverage } };
     var request = coreRequest(core);
-    request.overlay = true;
+    request.overlay = fullOverlay();
     request.osd = tile;
     request.badge = badge;
     var frame: presenter.Frame = .{};
@@ -633,4 +639,72 @@ test "border clears repeat every frame after an OSD tile is dismissed" {
         try std.testing.expectEqual(flip_gfx.SourceKind.clear, frame.plan.ops[0].primary.source.kind);
         try std.testing.expectEqual(flip_gfx.SourceKind.clear, frame.plan.ops[1].primary.source.kind);
     }
+}
+
+test "overlay blends use one op per rect with offset sources" {
+    var core = coreFrame(320, 240, .xrgb8888);
+    core.viewport = viewport(0, 0, screen_width, screen_height);
+    var request = coreRequest(core);
+    var rects = types.OverlayRects{ .rects = undefined, .len = 2 };
+    rects.rects[0] = .{ .x = 0, .y = 0, .width = screen_width, .height = 40 };
+    rects.rects[1] = .{ .x = 8, .y = 100, .width = 64, .height = 20 };
+    request.overlay = rects;
+    var frame: presenter.Frame = .{};
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
+        .clear = clear_source,
+        .core = stagedSource(320, 240, 1280),
+        .overlay = overlaySource(),
+    }));
+
+    const plan = &frame.plan;
+    try std.testing.expectEqual(@as(u8, 3), plan.op_count);
+    const first = plan.ops[1].blend;
+    try std.testing.expectEqual(@as(u64, 0), first.source.padd);
+    try std.testing.expectEqual(@as(u32, 40), first.dst_h);
+    const second = plan.ops[2].blend;
+    try std.testing.expectEqual(@as(u64, 100 * screen_width * 4 + 8 * 4), second.source.padd);
+    try std.testing.expectEqual(@as(u32, 8), second.dst_x);
+    try std.testing.expectEqual(@as(u32, 100), second.dst_y);
+    try std.testing.expectEqual(@as(u32, 64), second.source.width);
+    try std.testing.expectEqual(@as(u32, 20), second.source.height);
+}
+
+test "an overlay with no rects appends no blend" {
+    var core = coreFrame(320, 240, .xrgb8888);
+    core.viewport = viewport(0, 0, screen_width, screen_height);
+    var request = coreRequest(core);
+    request.overlay = .{ .rects = undefined, .len = 0 };
+    var frame: presenter.Frame = .{};
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
+        .clear = clear_source,
+        .core = stagedSource(320, 240, 1280),
+        .overlay = overlaySource(),
+    }));
+    try std.testing.expectEqual(@as(u8, 1), frame.plan.op_count);
+}
+
+test "worst-case layered plan fits the operation capacity" {
+    const tile = types.Rect{ .x = 100, .y = 200, .width = 80, .height = 40 };
+    const badge = types.Rect{ .x = 664, .y = 8, .width = 64, .height = 32 };
+    const coverage = [_]u8{0x40} ** screen_height;
+    var core = coreFrame(320, 240, .xrgb8888);
+    core.staging = .device_scaled;
+    core.viewport = viewport(56, 40, 640, 480);
+    core.effect = .{ .crt = .{ .beam_coverage = &coverage } };
+    var request = coreRequest(core);
+    var rects = types.OverlayRects{ .rects = undefined, .len = 5 };
+    for (&rects.rects, 0..) |*rect, i| rect.* = .{ .x = 0, .y = @intCast(i * 8), .width = 64, .height = 8 };
+    request.overlay = rects;
+    request.osd = tile;
+    request.badge = badge;
+    var frame: presenter.Frame = .{};
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
+        .clear = clear_source,
+        .core = stagedSource(320, 240, 1280),
+        .effect = .{ .kind = .scanline, .padd = 0, .width = 1, .height = 240, .stride_bytes = 16, .used_bytes = 3840 },
+        .overlay = overlaySource(),
+        .osd = tileSource(tile),
+        .badge = badgeSource(badge),
+    }));
+    try std.testing.expectEqual(@as(u8, 13), frame.plan.op_count);
 }

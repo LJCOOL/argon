@@ -152,7 +152,7 @@ pub fn coreFrameRequest(
     input: FrameInput,
     staged: request_types.StagedImage,
     effect: request_types.Effect,
-    overlay: bool,
+    overlay: ?request_types.OverlayRects,
     osd_tile: ?osd_plan.OsdTile,
     badge: bool,
 ) FrameRequest {
@@ -197,7 +197,7 @@ pub fn dualScreenRequest(
     inset: bool,
     full_display: bool,
     back: u32,
-    overlay: bool,
+    overlay: ?request_types.OverlayRects,
     tile: ?osd_plan.OsdTile,
 ) FrameRequest {
     return .{

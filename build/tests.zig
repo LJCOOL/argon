@@ -353,6 +353,23 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     flip_gfx_presenter_tests.compile.root_module.addImport("log", test_log_mod);
     flip_gfx_presenter_tests.compile.root_module.addImport("flip_gfx_presenter", host_flip_gfx_presenter_mod);
 
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/overlay_rects_test.zig",
+        .libc = true,
+        .imports = &.{
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
+            .{ .name = "fb", .module = host_fb_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "osd", .module = host_osd_mod },
+            .{ .name = "display_effect", .module = host_display_effect_mod },
+            .{ .name = "flip_gfx_backend", .module = host_flip_gfx_backend_mod },
+            .{ .name = "core_frame", .module = host_core_frame_mod },
+        },
+        .step = .{ "overlay-rects-tests", "Run overlay blend region tests" },
+        .run_name = "run overlay_rects_tests",
+    });
+
     const video_tests = addTest(b, test_step, optimize, .{
         .root = "src/runner/video_test.zig",
         .libc = true,

@@ -198,7 +198,7 @@ pub fn accepts(request: *const FrameRequest, available: Availability) bool {
         .display_image => {},
         .dual_screen => |dual| if (!dual.full_display and !available.clear_source) return false,
     }
-    return (!request.overlay or available.overlay_layer) and
+    return (request.overlay == null or available.overlay_layer) and
         (request.osd == null or available.osd_layer) and
         (request.badge == null or available.badge_layer);
 }
@@ -223,7 +223,7 @@ fn layerSourceFor(layer: Layer, rect: request_types.Rect) ?flip_gfx.PlanSource {
 
 fn layerSources(request: *const FrameRequest) Sources {
     return .{
-        .overlay = if (request.overlay) flip_gfx.layerSource(.overlay, screen_width, screen_height, flip_gfx.overlayLayerUsedBytes()) else null,
+        .overlay = if (request.overlay != null) flip_gfx.layerSource(.overlay, screen_width, screen_height, flip_gfx.overlayLayerUsedBytes()) else null,
         .osd = if (request.osd) |rect| layerSourceFor(.osd, rect) else null,
         .badge = if (request.badge) |rect| layerSourceFor(.badge, rect) else null,
     };
@@ -267,8 +267,23 @@ fn appendTile(frame: *Frame, source: ?flip_gfx.PlanSource, rect: request_types.R
     );
 }
 
+fn appendOverlayRect(frame: *Frame, source: ?flip_gfx.PlanSource, rect: request_types.Rect) bool {
+    var offset = source orelse return false;
+    if (rect.width == 0 or rect.height == 0 or rect.x > screen_width or rect.width > screen_width - rect.x or
+        rect.y > screen_height or rect.height > screen_height - rect.y) return false;
+    offset.padd += @as(u64, rect.y) * offset.stride_bytes + @as(u64, rect.x) * device.config.bytes_per_pixel;
+    offset.width = rect.width;
+    offset.height = rect.height;
+    offset.used_bytes = rect.height * offset.stride_bytes;
+    return appendBlend(frame, offset, rect.x, rect.y, rect.width, rect.height, .none);
+}
+
 fn appendLayers(frame: *Frame, request: *const FrameRequest, sources: Sources) bool {
-    if (request.overlay and !appendBlend(frame, sources.overlay, 0, 0, screen_width, screen_height, .none)) return false;
+    if (request.overlay) |overlay| {
+        for (overlay.rects[0..overlay.len]) |rect| {
+            if (!appendOverlayRect(frame, sources.overlay, rect)) return false;
+        }
+    }
     if (request.osd) |rect| {
         if (rect.y < screen_height and !appendTile(frame, sources.osd, rect)) return false;
     }

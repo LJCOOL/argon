@@ -1626,12 +1626,16 @@ const request_pixel: u32 = 0;
 const request_xrgb = SoftwareFrame{ .bytes = @ptrCast(&request_pixel), .width = 160, .height = 144, .pitch = 640, .bytes_per_pixel = 4, .format = .xrgb8888 };
 const request_rgb565 = SoftwareFrame{ .bytes = @ptrCast(&request_pixel), .width = 160, .height = 144, .pitch = 320, .bytes_per_pixel = 2, .format = .rgb565 };
 
+fn testOverlay() subject.TestAccess.request_types.OverlayRects {
+    return .{ .rects = undefined, .len = 0 };
+}
+
 test "core request maps frame, viewport, page, and layers" {
     const types = subject.TestAccess.request_types;
     const tile = OsdTile{ .pixels = &.{}, .width = 80, .height = 40, .logical_x = 5, .logical_y = 7 };
     const staged = types.StagedImage{ .width = 160, .height = 144, .stride_bytes = 640 };
 
-    const request = subject.TestAccess.coreFrameRequest(requestInput(.nearest, request_rgb565), staged, .none, true, tile, true);
+    const request = subject.TestAccess.coreFrameRequest(requestInput(.nearest, request_rgb565), staged, .none, testOverlay(), tile, true);
     const core = request.content.core;
     try std.testing.expectEqual(@as(u32, 160), core.source_width);
     try std.testing.expectEqual(@as(u32, 144), core.source_height);
@@ -1644,12 +1648,12 @@ test "core request maps frame, viewport, page, and layers" {
     try std.testing.expectEqual(@as(u32, 290), core.viewport.safe_width);
     try std.testing.expectEqual(@as(u32, 190), core.viewport.safe_height);
     try std.testing.expectEqual(@as(u32, 2), request.page);
-    try std.testing.expect(request.overlay);
+    try std.testing.expect(request.overlay != null);
     try std.testing.expectEqual(types.Rect{ .x = 5, .y = 7, .width = 80, .height = 40 }, request.osd.?);
     try std.testing.expectEqual(subject.TestAccess.badgeRect(), request.badge.?);
 
-    const bare = subject.TestAccess.coreFrameRequest(requestInput(.nearest, request_xrgb), staged, .none, false, null, false);
-    try std.testing.expect(!bare.overlay);
+    const bare = subject.TestAccess.coreFrameRequest(requestInput(.nearest, request_xrgb), staged, .none, null, null, false);
+    try std.testing.expect(bare.overlay == null);
     try std.testing.expect(bare.osd == null);
     try std.testing.expect(bare.badge == null);
     try std.testing.expectEqual(types.PixelFormat.xrgb8888, bare.content.core.source_format);
@@ -1658,10 +1662,10 @@ test "core request maps frame, viewport, page, and layers" {
 test "core request selects who scales the staged pixels" {
     const types = subject.TestAccess.request_types;
     const staged = types.StagedImage{ .width = 1, .height = 1, .stride_bytes = 16 };
-    const nearest = subject.TestAccess.coreFrameRequest(requestInput(.nearest, request_xrgb), staged, .none, false, null, false);
+    const nearest = subject.TestAccess.coreFrameRequest(requestInput(.nearest, request_xrgb), staged, .none, null, null, false);
     try std.testing.expectEqual(types.Staging.cpu_scaled, nearest.content.core.staging);
     for ([_]osd.ScalingFilter{ .bilinear, .sharp_bilinear }) |filter| {
-        const request = subject.TestAccess.coreFrameRequest(requestInput(filter, request_xrgb), staged, .none, false, null, false);
+        const request = subject.TestAccess.coreFrameRequest(requestInput(filter, request_xrgb), staged, .none, null, null, false);
         try std.testing.expectEqual(types.Staging.device_scaled, request.content.core.staging);
     }
 }
@@ -1707,13 +1711,13 @@ test "settings and transition requests show a display image" {
     try std.testing.expect(settings.content == .display_image);
     try std.testing.expectEqual(@as(u32, 1), settings.page);
     try std.testing.expectEqual(types.Rect{ .x = 1, .y = 2, .width = 30, .height = 20 }, settings.osd.?);
-    try std.testing.expect(!settings.overlay and settings.badge == null);
+    try std.testing.expect(settings.overlay == null and settings.badge == null);
     try std.testing.expect(subject.TestAccess.settingsFrameRequest(0, null).osd == null);
 
     const transition = subject.TestAccess.transitionFrameRequest();
     try std.testing.expect(transition.content == .display_image);
     try std.testing.expectEqual(@as(u32, 0), transition.page);
-    try std.testing.expect(!transition.overlay and transition.osd == null and transition.badge == null);
+    try std.testing.expect(transition.overlay == null and transition.osd == null and transition.badge == null);
 }
 
 test "dual-screen request maps placement, order, inset, and coverage" {
@@ -1721,17 +1725,17 @@ test "dual-screen request maps placement, order, inset, and coverage" {
     const tile = OsdTile{ .pixels = &.{}, .width = 30, .height = 20, .logical_x = 1, .logical_y = 2 };
     const rect = types.Rect{ .x = 8, .y = 4, .width = 600, .height = 400 };
 
-    const request = subject.TestAccess.dualScreenRequest(rect, true, false, true, 2, true, tile);
+    const request = subject.TestAccess.dualScreenRequest(rect, true, false, true, 2, testOverlay(), tile);
     const dual = request.content.dual_screen;
     try std.testing.expectEqual(rect, dual.placement);
     try std.testing.expectEqual(types.StagedImage{ .width = 256, .height = 192, .stride_bytes = 1024 }, dual.screen);
     try std.testing.expect(dual.swapped and !dual.inset and dual.full_display);
     try std.testing.expectEqual(@as(u32, 2), request.page);
-    try std.testing.expect(request.overlay);
+    try std.testing.expect(request.overlay != null);
     try std.testing.expect(request.osd != null);
     try std.testing.expect(request.badge == null);
 
-    const other = subject.TestAccess.dualScreenRequest(rect, false, true, false, 0, false, null).content.dual_screen;
+    const other = subject.TestAccess.dualScreenRequest(rect, false, true, false, 0, null, null).content.dual_screen;
     try std.testing.expect(!other.swapped and other.inset and !other.full_display);
 }
 

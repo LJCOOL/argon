@@ -108,14 +108,22 @@ pub const Content = union(enum) {
     dual_screen: DualScreen,
 };
 
+/// Lists non-overlapping upright-physical rects that together cover every visible overlay pixel.
+pub const OverlayRects = struct {
+    /// Stores the rects; only the first len entries are valid.
+    rects: [5]Rect,
+    /// Counts the leading valid entries of rects.
+    len: u8,
+};
+
 /// Describes one frame for a presenter without addresses or composition details.
 pub const FrameRequest = struct {
     /// Selects the frame content.
     content: Content,
     /// Names the display page the frame will be presented into.
     page: u32 = 0,
-    /// Shows the overlay layer across the whole display.
-    overlay: bool = false,
+    /// Blends the overlay layer over these rects, or omits the overlay when null.
+    overlay: ?OverlayRects = null,
     /// Places the visible OSD tile when one is shown.
     osd: ?Rect = null,
     /// Places the fast-forward badge when one is shown.

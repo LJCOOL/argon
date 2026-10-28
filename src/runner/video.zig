@@ -267,7 +267,8 @@ fn tryBeginHardwareFrame(input: requests.FrameInput) ?*presenter.Frame {
     const ds = &video_state.current().ds;
     const scale_state = &video_state.current().scale;
     const session = &video_state.current().session;
-    const overlay_active = layers.overlayHasSpans();
+    const overlay_rects = layers.overlayRectsFor(&session.overlay_rects_cache, layers.physicalViewport(input.x_offset, input.y_offset, input.safe_w, input.safe_h));
+    const overlay_active = overlay_rects != null;
     const osd_plan_state = activeOsdState();
     const osd_tile = osd_plan.visibleOsdTile(osd_plan_state);
     const badge_active = ff.ff_active;
@@ -287,7 +288,7 @@ fn tryBeginHardwareFrame(input: requests.FrameInput) ?*presenter.Frame {
     const staging_stride_bytes = presenter.stagingStrideBytes(dimensions.width) orelse return null;
     const staged = request_types.StagedImage{ .width = dimensions.width, .height = dimensions.height, .stride_bytes = staging_stride_bytes };
     const effect = effectRequest(video_state.current().effect.active, input) orelse return null;
-    const request = requests.coreFrameRequest(input, staged, effect, overlay_active, osd_tile, badge_active);
+    const request = requests.coreFrameRequest(input, staged, effect, overlay_rects, osd_tile, badge_active);
 
     const lease_start_ns = clock.nowNs();
     const lease = presenter.beginFrame(&request);
@@ -362,6 +363,7 @@ fn initPresenter() void {
     const framebuffer = &video_state.current().framebuffer;
     const session = &video_state.current().session;
     session.overlay_layer_ready = false;
+    session.overlay_rects_cache.valid = false;
     presenter.setLogger(argonrun_log.info);
     if (presenter.init(.{
         .fd = framebuffer.fb_fd,
@@ -396,6 +398,7 @@ pub fn reloadOverlay(allocator: std.mem.Allocator, path: []const u8) void {
     const session = &video_state.current().session;
     session.settings_background_ready = false;
     display.reloadOverlay(allocator, path, &session.overlay_layer_ready);
+    session.overlay_rects_cache.valid = false;
 }
 
 /// Returns core dimensions in pixels.
@@ -418,6 +421,7 @@ pub fn releaseMmaBuffers() void {
     const ds = &video_state.current().ds;
     const session = &video_state.current().session;
     session.overlay_layer_ready = false;
+    session.overlay_rects_cache.valid = false;
     stopMmaWorker();
     shared.presenter_active.store(false, .release);
     ds.staged_preview.clear();
@@ -438,6 +442,7 @@ pub fn deinit() void {
     releaseMmaBuffers();
 
     display.releaseOverlay(framebuffer.g_allocator, &session.overlay_layer_ready);
+    session.overlay_rects_cache.valid = false;
     if (framebuffer.fb_fd >= 0) {
         _ = linux.close(framebuffer.fb_fd);
         framebuffer.fb_fd = -1;
@@ -629,13 +634,14 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     const state = activeOsdState();
     if (state == .unavailable) return false;
     const tile = osd_plan.visibleOsdTile(state);
-    const overlay = layers.overlayHasSpans();
+    const overlay_rects = layers.overlayRectsFor(&session.overlay_rects_cache, layers.physicalViewport(x, y, draw_w, draw_h));
+    const overlay = overlay_rects != null;
     // Fast-forward badge preparation follows the standard path.
     if (ff.ff_active) return false;
     const full_page = x == 0 and y == 0 and draw_w == device.config.screen_width and draw_h == device.config.screen_height;
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return false;
-    const request = requests.dualScreenRequest(.{ .x = x, .y = y, .width = draw_w, .height = draw_h }, ds.screens_swapped, ds.layout == .pip, full_page, back, overlay, tile);
+    const request = requests.dualScreenRequest(.{ .x = x, .y = y, .width = draw_w, .height = draw_h }, ds.screens_swapped, ds.layout == .pip, full_page, back, overlay_rects, tile);
     const frame = presenter.beginFrame(&request) orelse return false;
     var held = true;
     defer if (held) presenter.cancelFrame(frame);
