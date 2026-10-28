@@ -323,10 +323,10 @@ test "normal fallback renders CRT core pixels without UI layers" {
     const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
     const top_left = (@as(usize, device.config.screen_height) - 2) * device.config.screen_width + (device.config.screen_width - 3);
     try std.testing.expectEqual(@as(u32, 0xff000000), pixels[0]);
-    try std.testing.expectEqual(@as(u32, 0xff405061), pixels[top_left]);
-    try std.testing.expectEqual(@as(u32, 0xff1d2c3c), pixels[top_left + 1]);
-    try std.testing.expectEqual(@as(u32, 0xffa4b5c6), pixels[top_left - device.config.screen_width]);
-    try std.testing.expectEqual(@as(u32, 0xff7f8fa0), pixels[top_left - device.config.screen_width + 1]);
+    try std.testing.expectEqual(@as(u32, 0xff374859), pixels[top_left]);
+    try std.testing.expectEqual(@as(u32, 0xff1e2f40), pixels[top_left + 1]);
+    try std.testing.expectEqual(@as(u32, 0xff9daebf), pixels[top_left - device.config.screen_width]);
+    try std.testing.expectEqual(@as(u32, 0xff8495a6), pixels[top_left - device.config.screen_width + 1]);
 }
 
 test "settings fallback composites the card over the retained background" {

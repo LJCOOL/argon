@@ -28,11 +28,11 @@ test "sharp bilinear samples a virtual integer enlargement before the fractional
     for (expected, 0..) |value, x| try std.testing.expectEqual(value, plan.sample(frame, @intCast(x), 0));
 }
 
-test "CRT blending preserves flat fields and bright color transitions" {
+test "CRT blending preserves flat fields and averages color transitions" {
     const pixels = [_]u32{ 0x00ff0000, 0x000000ff, 0x00202020, 0x00202020 };
     const frame = @import("video_frame.zig").SoftwareFrame{ .bytes = @ptrCast(&pixels), .width = 2, .height = 2, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 };
-    try std.testing.expectEqual(@as(u32, 0xffef005a), filter.crtPixel(frame, 0, 0));
-    try std.testing.expectEqual(@as(u32, 0xff5a00ef), filter.crtPixel(frame, 1, 0));
+    try std.testing.expectEqual(@as(u32, 0xffbf0040), filter.crtPixel(frame, 0, 0));
+    try std.testing.expectEqual(@as(u32, 0xff4000bf), filter.crtPixel(frame, 1, 0));
     try std.testing.expectEqual(@as(u32, 0xff202020), filter.crtPixel(frame, 0, 1));
 }
 
@@ -61,7 +61,7 @@ test "CRT row filtering preserves edges and rejects invalid row storage" {
     const frame = @import("video_frame.zig").SoftwareFrame{ .bytes = @ptrCast(&pixels), .width = 2, .height = 2, .pitch = 12, .bytes_per_pixel = 4, .format = .xrgb8888 };
     var row = [_]u32{0x12345678} ** 3;
     try std.testing.expect(filter.prefilterCrtRow(&row, frame, 0));
-    try std.testing.expectEqualSlices(u32, &.{ 0xffef005a, 0xff5a00ef, 0x12345678 }, &row);
+    try std.testing.expectEqualSlices(u32, &.{ 0xffbf0040, 0xff4000bf, 0x12345678 }, &row);
     try std.testing.expect(filter.prefilterCrtRow(&row, frame, 1));
     try std.testing.expectEqualSlices(u32, &.{ 0xff202020, 0xff202020, 0x12345678 }, &row);
     try std.testing.expect(!filter.prefilterCrtRow(row[0..1], frame, 0));
@@ -77,4 +77,53 @@ test "sliding CRT energy matches independent pixel blending across row widths" {
         try std.testing.expect(filter.prefilterCrtRow(&row, frame, 0));
         for (0..width) |x| try std.testing.expectEqual(filter.crtPixel(frame, @intCast(x), 0), row[x]);
     }
+}
+
+fn blendRow(pixels: anytype, format: @FieldType(@import("video_frame.zig").SoftwareFrame, "format"), out: []u32) !void {
+    const bpp: usize = if (format == .xrgb8888) 4 else 2;
+    const frame = @import("video_frame.zig").SoftwareFrame{ .bytes = @ptrCast(&pixels[0]), .width = @intCast(out.len), .height = 1, .pitch = out.len * bpp, .bytes_per_pixel = @intCast(bpp), .format = format };
+    try std.testing.expect(filter.prefilterCrtRow(out, frame, 0));
+}
+
+test "crt blend averages neighbours linearly" {
+    var out: [3]u32 = undefined;
+    try blendRow([_]u32{ 0xff000000, 0xffffffff, 0xff000000 }, .xrgb8888, &out);
+    try std.testing.expectEqualSlices(u32, &.{ 0xff404040, 0xff808080, 0xff404040 }, &out);
+}
+
+test "crt blend saturates without overflow" {
+    var out: [3]u32 = undefined;
+    try blendRow([_]u32{ 0xffffffff, 0xffffffff, 0xffffffff }, .xrgb8888, &out);
+    try std.testing.expectEqualSlices(u32, &.{ 0xffffffff, 0xffffffff, 0xffffffff }, &out);
+}
+
+test "crt blend keeps channels independent" {
+    var out: [3]u32 = undefined;
+    try blendRow([_]u32{ 0xffff0000, 0xff00ff00, 0xff0000ff }, .xrgb8888, &out);
+    try std.testing.expectEqualSlices(u32, &.{ 0xffbf4000, 0xff408040, 0xff0040bf }, &out);
+}
+
+test "crt blend matches scalar reference on a 256-pixel row" {
+    var prng = std.Random.DefaultPrng.init(0x5eed);
+    var pixels: [256]u32 = undefined;
+    for (&pixels) |*color| color.* = prng.random().int(u32) | 0xff000000;
+    var out: [256]u32 = undefined;
+    try blendRow(pixels, .xrgb8888, &out);
+    for (0..256) |x| {
+        const left = pixels[x -| 1];
+        const right = pixels[@min(x + 1, 255)];
+        var expected: u32 = 0xff000000;
+        inline for (.{ 0, 8, 16 }) |shift| {
+            const sum = ((left >> shift) & 255) + 2 * ((pixels[x] >> shift) & 255) + ((right >> shift) & 255) + 2;
+            expected |= (sum >> 2) << shift;
+        }
+        try std.testing.expectEqual(expected, out[x]);
+    }
+}
+
+test "crt blend of RGB565 input blends the converted pixels" {
+    var out: [2]u32 = undefined;
+    const rgb = [_]u16{ 0xf800, 0x07e0 };
+    try blendRow(rgb, .rgb565, &out);
+    try std.testing.expectEqualSlices(u32, &.{ 0xffbf4000, 0xff40bf00 }, &out);
 }

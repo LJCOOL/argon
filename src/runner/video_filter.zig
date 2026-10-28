@@ -57,16 +57,7 @@ pub fn pixel(frame: SoftwareFrame, x: u32, y: u32) u32 {
     return 0xff000000 | (((red << 3) | (red >> 2)) << 16) | (((green << 2) | (green >> 4)) << 8) | (blue << 3) | (blue >> 2);
 }
 
-const gamma_encode = blk: {
-    @setEvalBranchQuota(300000);
-    var table: [65536]u8 = undefined;
-    for (&table, 0..) |*value, energy| {
-        value.* = @intFromFloat(@min(255.0, @round(@sqrt(@as(f64, @floatFromInt(energy))))));
-    }
-    break :blk table;
-};
-
-/// Blends horizontal neighbors in approximate linear light; assume validated storage and bounded coordinates.
+/// Blends horizontal neighbors with 1-2-1 weights; assume validated storage and bounded coordinates.
 pub fn crtPixel(frame: SoftwareFrame, x: u32, y: u32) u32 {
     const left = pixel(frame, x -| 1, y);
     const center = pixel(frame, x, y);
@@ -77,11 +68,8 @@ pub fn crtPixel(frame: SoftwareFrame, x: u32, y: u32) u32 {
 fn crtColor(left: u32, center: u32, right: u32) u32 {
     var result: u32 = 0xff000000;
     inline for (.{ 0, 8, 16 }) |shift| {
-        const a = (left >> shift) & 255;
-        const b = (center >> shift) & 255;
-        const c = (right >> shift) & 255;
-        const energy = (a * a + 6 * b * b + c * c + 4) / 8;
-        result |= @as(u32, gamma_encode[energy]) << shift;
+        const sum = ((left >> shift) & 255) + 2 * ((center >> shift) & 255) + ((right >> shift) & 255) + 2;
+        result |= (sum >> 2) << shift;
     }
     return result;
 }
@@ -104,28 +92,38 @@ pub fn prefilterCrtFrame(destination: []u32, frame: SoftwareFrame) ?SoftwareFram
     };
 }
 
-fn squaredChannels(color: u32) [3]u32 {
-    var channels: [3]u32 = undefined;
-    inline for (.{ 0, 8, 16 }, 0..) |shift, i| {
-        const value = (color >> shift) & 255;
-        channels[i] = value * value;
-    }
-    return channels;
+const blend_pixels = 8;
+const PixelVec = @Vector(blend_pixels, u32);
+const ByteVec = @Vector(blend_pixels * 4, u8);
+const WideVec = @Vector(blend_pixels * 4, u16);
+
+fn blendVector(left: PixelVec, center: PixelVec, right: PixelVec) PixelVec {
+    const l: WideVec = @as(ByteVec, @bitCast(left));
+    const c: WideVec = @as(ByteVec, @bitCast(center));
+    const r: WideVec = @as(ByteVec, @bitCast(right));
+    const sum = l + c + c + r + @as(WideVec, @splat(2));
+    const bytes: ByteVec = @truncate(sum >> @as(WideVec, @splat(2)));
+    return @as(PixelVec, @bitCast(bytes)) | @as(PixelVec, @splat(0xff000000));
 }
 
 fn filterCrtRow(destination: []u32, frame: SoftwareFrame, y: u32) void {
-    var center = squaredChannels(pixel(frame, 0, y));
-    var left = center;
-    for (0..frame.width) |x| {
-        const right = if (x + 1 < frame.width) squaredChannels(pixel(frame, @intCast(x + 1), y)) else center;
-        var color: u32 = 0xff000000;
-        inline for (.{ 0, 8, 16 }, 0..) |shift, i| {
-            const energy = (left[i] + 6 * center[i] + right[i] + 4) / 8;
-            color |= @as(u32, gamma_encode[energy]) << shift;
-        }
-        destination[x] = color;
-        left = center;
-        center = right;
+    const width = frame.width;
+    const row = destination[0..width];
+    for (row, 0..) |*value, x| value.* = pixel(frame, @intCast(x), y);
+    var previous = row[0];
+    var x: usize = 0;
+    while (x + blend_pixels + 1 <= width) : (x += blend_pixels) {
+        const center: PixelVec = row[x..][0..blend_pixels].*;
+        const right: PixelVec = row[x + 1 ..][0..blend_pixels].*;
+        const left = @shuffle(u32, center, @as(PixelVec, @splat(previous)), std.simd.join(@Vector(1, i32){-1}, std.simd.iota(i32, blend_pixels - 1)));
+        previous = center[blend_pixels - 1];
+        row[x..][0..blend_pixels].* = blendVector(left, center, right);
+    }
+    while (x < width) : (x += 1) {
+        const center = row[x];
+        const right = if (x + 1 < width) row[x + 1] else center;
+        row[x] = crtColor(previous, center, right);
+        previous = center;
     }
 }
 
