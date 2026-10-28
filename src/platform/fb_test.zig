@@ -1226,3 +1226,54 @@ test "waitUntilIdle waits for the awaiting flip" {
     worker.flip_page.store(-1, .release);
     try std.testing.expect(worker.waitUntilIdle());
 }
+
+test "sync-pan job completes after its pan while still owning its context" {
+    const source = [_]u8{1};
+    var worker = flipTestWorker(flipTestInfo());
+    var state = OwnershipState{ .worker = &worker };
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .hw_submit_plan = OwnershipState.plan,
+        .hw_context = @ptrCast(&state),
+        .hw_on_complete_ctx = OwnershipState.complete,
+        .sync_pan = true,
+    }, 1);
+
+    try std.testing.expect(state.live_at_complete);
+    try std.testing.expectEqual(@as(u32, 4), worker.var_info.yoffset);
+    try std.testing.expectEqual(@as(i32, 1), worker.displayed_page.load(.acquire));
+    try std.testing.expectEqual(@as(i32, -1), worker.flip_page.load(.acquire));
+}
+
+test "consecutive sync-pan jobs each complete once without drops" {
+    const source = [_]u8{1};
+    var worker = flipTestWorker(flipTestInfo());
+    var first: TestCallbackState = .{};
+    var second: TestCallbackState = .{};
+
+    inline for (.{ .{ &first, 0 }, .{ &second, 1 } }) |entry| {
+        executeJob(&worker, .{
+            .ptr = &source,
+            .len = source.len,
+            .hw_submit_plan = testPlanSubmit,
+            .hw_context = @ptrCast(entry[0]),
+            .hw_on_complete_ctx = testContextComplete,
+            .sync_pan = true,
+        }, entry[1]);
+        try std.testing.expectEqual(@as(u32, 1), entry[0].completions);
+    }
+    try std.testing.expectEqual(@as(i32, 1), worker.displayed_page.load(.acquire));
+}
+
+test "flipOnce refuses a second page while one is flipping" {
+    const source = [_]u8{1};
+    var worker = flipTestWorker(flipTestInfo());
+    queueFlip(&worker, 1, .{ .ptr = &source, .len = source.len });
+    worker.wait_timeout_ns = 5_000_000;
+    worker.flipping_page.store(0, .release);
+    try std.testing.expect(!worker.flipOnce());
+    try std.testing.expectEqual(@as(i32, 1), worker.flip_page.load(.acquire));
+    try std.testing.expect(!worker.waitUntilPageAvailable(0));
+}

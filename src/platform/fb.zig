@@ -319,6 +319,8 @@ pub const BlitJob = struct {
     hw_on_complete_ctx: ?HwContextFn = null,
     /// Release source ownership after the final fence, before the page flip.
     hw_release_before_pan: bool = false,
+    /// Pans on the worker and completes the job before the worker takes another.
+    sync_pan: bool = false,
     /// Releases callback-owned state after completion or discard.
     hw_on_complete_job: ?HwJobFn = null,
     /// Identifies the framebuffer page associated with this job's callbacks.
@@ -529,6 +531,19 @@ pub const BlitThread = struct {
         if (job.hw_on_complete_job) |on_complete| on_complete(@ptrCast(job));
     }
 
+    // Queues a drawn page; a sync-pan job also waits until the flip thread has panned it.
+    fn finishDraw(self: *BlitThread, page: u32, job: BlitJob) void {
+        self.queueFlip(page, job);
+        if (!job.sync_pan) return;
+        while (!self.flipOnce()) {
+            self.mutex.lockUncancelable(self.io);
+            const busy = self.flip_page.load(.acquire) >= 0 or self.flipping_page.load(.acquire) >= 0;
+            self.mutex.unlock(self.io);
+            if (!busy) return;
+            self.io.sleep(.fromMicroseconds(200), .awake) catch {};
+        }
+    }
+
     fn executeJob(self: *BlitThread, initial_job: BlitJob, page: u32) void {
         // Keep callbacks in this worker-owned copy; callbacks must not retain its pointer.
         var job = initial_job;
@@ -563,7 +578,7 @@ pub const BlitThread = struct {
                 job.hw_on_complete_ctx = null;
                 job.hw_on_complete_job = null;
             }
-            self.queueFlip(page, job);
+            self.finishDraw(page, job);
             return;
         }
 
@@ -605,7 +620,7 @@ pub const BlitThread = struct {
                 return;
             }
 
-            self.queueFlip(page, job);
+            self.finishDraw(page, job);
             return;
         }
 
@@ -621,7 +636,7 @@ pub const BlitThread = struct {
                 job.hw_dst_h,
             );
             if (rc == 0) {
-                self.queueFlip(page, job);
+                self.finishDraw(page, job);
                 return;
             }
             invokeError(&job);
@@ -747,6 +762,7 @@ pub const BlitThread = struct {
         var job = self.flip_job;
         const start_ns = self.flip_start_ns;
         const gpu_done_ns = self.flip_gpu_done_ns;
+        // Brief window: context is in neither slot, so ownsContext may miss it.
         self.flipping_context.store(self.flip_context.swap(0, .acq_rel), .release);
         self.flip_page.store(-1, .release);
         self.flipping_page.store(page, .release);

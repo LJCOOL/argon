@@ -938,6 +938,7 @@ pub const Presenter = struct {
             .hw_on_error_ctx = onJobError,
             .hw_on_complete_ctx = onJobComplete,
             .timing = &self.jobs[lease.slot].timing,
+            .sync_pan = true,
         });
         return true;
     }
@@ -1037,6 +1038,7 @@ pub const Presenter = struct {
             .hw_on_error_ctx = onJobError,
             .hw_on_complete_ctx = onJobComplete,
             .timing = &self.jobs[lease.slot].timing,
+            .sync_pan = true,
         });
         return true;
     }
