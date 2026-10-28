@@ -449,6 +449,23 @@ test "recovery copies the staged frame into the page" {
     try std.testing.expectEqualSlices(u8, staged, page);
 }
 
+test "full-display dual-screen recovery copies the staged frame" {
+    const page = try recoveryPage();
+    defer std.testing.allocator.free(page);
+    const staged = try std.testing.allocator.alloc(u8, full_page_bytes);
+    defer std.testing.allocator.free(staged);
+    for (staged, 0..) |*byte, i| byte.* = @truncate(i *% 7);
+
+    const screen = types.StagedImage{ .width = 4, .height = 4, .stride_bytes = 16 };
+    const placement = types.Rect{ .x = 0, .y = 0, .width = screen_width, .height = screen_height };
+    const request = FrameRequest{ .content = .{ .dual_screen = .{ .placement = placement, .screen = screen, .swapped = true, .inset = true, .full_display = true } } };
+    var frame: presenter.Frame = .{};
+    try std.testing.expect(presenter.buildDualScreenPlan(&frame, &request, request.content.dual_screen, .{ .core = stagedSource(4, 4, 16) }));
+
+    try std.testing.expect(presenter.recoverFrom(&frame, page, staged, screen_width * @sizeOf(u32)));
+    try std.testing.expectEqualSlices(u8, staged, page);
+}
+
 test "recovery rejects an undersized staged frame" {
     const page = try recoveryPage();
     defer std.testing.allocator.free(page);

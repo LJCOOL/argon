@@ -150,6 +150,8 @@ pub const FrameLease = struct {
     plan: FramePlan = .{},
     /// Retains physical-row CRT coverage for software recovery after a failed submission.
     crt_coverage: ?[SCREEN_HEIGHT]u8 = null,
+    /// Marks a core plan whose primary scales native pixels, for software recovery.
+    native_core: bool = false,
     /// Names the display page the frame presents into.
     page: u32 = 0,
 };

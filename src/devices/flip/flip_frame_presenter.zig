@@ -292,7 +292,9 @@ fn appendClear(frame: *Frame, source: flip_gfx.PlanSource, rect: request_types.R
 
 /// Holds up to four physical-space border strips; only the first len entries are valid.
 pub const BorderRects = struct {
+    /// Stores strips in top, bottom, left, right order.
     rects: [4]request_types.Rect,
+    /// Counts the leading valid entries of rects.
     len: u8,
 };
 
@@ -328,6 +330,7 @@ fn viewportValid(viewport: request_types.Viewport) bool {
 pub fn buildCorePlan(frame: *Frame, request: *const FrameRequest, core: request_types.CoreFrame, sources: Sources) bool {
     frame.plan = .{};
     frame.crt_coverage = null;
+    frame.native_core = core.staging == .device_scaled;
     const viewport = core.viewport;
     if (core.source_width == 0 or core.source_height == 0 or !viewportValid(viewport)) return false;
 
@@ -392,6 +395,7 @@ pub fn buildCorePlan(frame: *Frame, request: *const FrameRequest, core: request_
 pub fn buildDisplayImagePlan(frame: *Frame, request: *const FrameRequest, sources: Sources) bool {
     frame.plan = .{ .clear_required = false };
     frame.crt_coverage = null;
+    frame.native_core = false;
     const source = sources.core orelse return false;
     if (!frame.plan.append(.{ .primary = .{
         .source = source,
@@ -410,6 +414,7 @@ pub fn buildDisplayImagePlan(frame: *Frame, request: *const FrameRequest, source
 pub fn buildDualScreenPlan(frame: *Frame, request: *const FrameRequest, dual: request_types.DualScreen, sources: Sources) bool {
     frame.plan = .{ .clear_required = !dual.full_display };
     frame.crt_coverage = null;
+    frame.native_core = false;
     if (dual.placement.width == 0 or dual.placement.height == 0) return false;
     const top = sources.core orelse return false;
     var bottom = top;
@@ -712,16 +717,16 @@ fn renderNativeBilinear(page: []u8, primary: flip_gfx.PrimaryOperation, source: 
 }
 
 fn nativePrimary(frame: *const Frame) ?flip_gfx.PrimaryOperation {
-    for (frame.plan.ops[0..frame.plan.op_count]) |op| {
-        switch (op) {
-            .primary => |primary| {
-                if (primary.source.kind == .clear) continue;
-                return if (primary.rotation == .rotate_180) primary else null;
-            },
-            .blend => return null,
-        }
-    }
-    return null;
+    const ops = frame.plan.ops[0..frame.plan.op_count];
+    var index: usize = 0;
+    if (frame.native_core) {
+        while (index < ops.len and ops[index] == .primary and ops[index].primary.source.kind == .clear) index += 1;
+    } else if (ops.len >= 2 and ops[0] == .primary and ops[0].primary.source.kind == .clear) {
+        index = 1;
+    } else return null;
+    if (index >= ops.len or ops[index] != .primary) return null;
+    const primary = ops[index].primary;
+    return if (primary.rotation == .rotate_180) primary else null;
 }
 
 /// Rebuilds a failed frame's final pixels from explicit staged bytes into a display page.
