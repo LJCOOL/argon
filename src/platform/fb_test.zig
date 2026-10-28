@@ -752,6 +752,36 @@ test "BlitThread fences a successful plan before panning and completing" {
     try std.testing.expect(timing.fence_done_ns <= timing.pan_done_ns);
 }
 
+test "BlitThread releases a plan job before panning when requested" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{
+        .fd = -1,
+        .var_info = info,
+    };
+    var state = TestCallbackState{
+        .pan_yoffset = &worker.var_info.yoffset,
+        .pan_yoffset_value = 1,
+    };
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .hw_submit_plan = testPlanSubmit,
+        .hw_release_before_pan = true,
+        .hw_dst_padd = 0x2000,
+        .hw_context = @ptrCast(&state),
+        .hw_on_fence_ctx = testFenceCallback,
+        .hw_on_fence_context = @ptrCast(&state),
+        .hw_on_complete_ctx = testContextComplete,
+    }, 1);
+
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 's', 'f', 'c' }, state.events[0..state.event_count]);
+    try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
+}
+
 test "BlitThread releases a failed plan without fencing or panning" {
     const source = [_]u8{ 1, 2, 3, 4 };
     var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);

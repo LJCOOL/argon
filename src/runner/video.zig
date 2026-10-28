@@ -341,6 +341,7 @@ fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bo
         .hw_on_fence_job = if (capture_screenshot) screenshot.capturePendingHardwareFrame else null,
         .hw_callback_page = back,
         .hw_callback_capture_screenshot = capture_screenshot,
+        .hw_release_before_pan = true,
     };
     requests.applySubmission(&job, presenter.submission(frame));
     framebuffer.blit_thread.submit(back, job);
