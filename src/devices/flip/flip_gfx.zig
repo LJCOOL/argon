@@ -486,28 +486,34 @@ pub fn flushStaging(bytes: u32) void {
 /// Executes a validated frame plan in append order without owning the destination page.
 pub fn submitFramePlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
     if (!isInitialized() or dst_padd == 0) {
-        flip_gfx_backend.logFmt("video: plan rejected: backend not ready or no destination", .{});
+        logPlanFailure("video: plan rejected: backend not ready or no destination", .{});
         return -1;
     }
 
     const lease: *FrameLease = @ptrCast(@alignCast(context));
     if (!lease.plan.validate()) {
-        flip_gfx_backend.logFmt("video: plan rejected: validation failed ops={d}", .{lease.plan.op_count});
+        logPlanFailure("video: plan rejected: validation failed ops={d}", .{lease.plan.op_count});
         return -2;
     }
     if (!hasPhysicalPlanSources(&lease.plan)) {
-        flip_gfx_backend.logFmt("video: plan rejected: source without physical address ops={d}", .{lease.plan.op_count});
+        logPlanFailure("video: plan rejected: source without physical address ops={d}", .{lease.plan.op_count});
         return -1;
     }
 
     if (staging) |*buffer| {
         const flush_bytes = planStagingFlushBytes(&lease.plan, buffer.padd, buffer.alloc_bytes) orelse {
-            flip_gfx_backend.logFmt("video: plan rejected: staging source outside allocation", .{});
+            logPlanFailure("video: plan rejected: staging source outside allocation", .{});
             return -1;
         };
         if (flush_bytes != 0) flip_gfx_backend.flushMma(buffer, flush_bytes);
     } else {
-        if ((planStagingFlushBytes(&lease.plan, 0, 0) orelse return -1) != 0) return -1;
+        if ((planStagingFlushBytes(&lease.plan, 0, 0) orelse {
+            logPlanFailure("video: plan rejected: staging source without staging allocation", .{});
+            return -1;
+        }) != 0) {
+            logPlanFailure("video: plan rejected: staging source without staging allocation", .{});
+            return -1;
+        }
     }
     var submission = PlanSubmission{ .plan = &lease.plan, .destination = dst_padd };
     const rc = @import("flip_gfx_queue").execute(&submission, lease.plan.op_count, .{
@@ -519,10 +525,18 @@ pub fn submitFramePlan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
         if (submission.failure) |failure| {
             var buffer: [256]u8 = undefined;
             const text = describePlanFailure(&buffer, failure.stage, failure.index, lease.plan.ops[failure.index], rc);
-            flip_gfx_backend.logFmt("{s}", .{text});
+            logPlanFailure("{s}", .{text});
         }
     }
     return rc;
+}
+
+var plan_failure_logs = std.atomic.Value(u32).init(0);
+const MAX_PLAN_FAILURE_LOGS: u32 = 5;
+
+fn logPlanFailure(comptime fmt: []const u8, args: anytype) void {
+    if (plan_failure_logs.fetchAdd(1, .monotonic) >= MAX_PLAN_FAILURE_LOGS) return;
+    flip_gfx_backend.logFmt(fmt, args);
 }
 
 /// Names the plan stage whose callback failed.
@@ -1190,12 +1204,27 @@ pub fn planStagingFlushBytes(plan: *const FramePlan, base: u64, allocation_bytes
     return bytes;
 }
 
-/// Returns bytes to flush from a layer base through a possibly offset source, or null outside the allocation.
-pub fn layerFlushBytes(base: u64, allocation_bytes: u32, source: PlanSource) ?u32 {
+/// Describes a cache-page-aligned byte range within an MMA allocation.
+pub const FlushRange = struct {
+    /// Stores the page-aligned start offset from the allocation base.
+    offset: u32,
+    /// Stores the range length, clipped to the allocation.
+    bytes: u32,
+};
+
+/// Returns the page-aligned range covering a layer source, or null outside the allocation.
+pub fn layerFlushRange(base: u64, allocation_bytes: u32, source: PlanSource) ?FlushRange {
     if (!isValidPlanSource(source) or source.padd < base) return null;
     const offset = source.padd - base;
     if (offset >= allocation_bytes or source.used_bytes > @as(u64, allocation_bytes) - offset) return null;
-    return @intCast(offset + source.used_bytes);
+    const start: u32 = @intCast(offset & ~@as(u64, 4095));
+    const end: u32 = @intCast(offset + source.used_bytes);
+    return .{ .offset = start, .bytes = flip_gfx_backend.alignedFlushBytes(allocation_bytes - start, end - start) };
+}
+
+/// Returns the overlay layer allocation size in bytes.
+pub fn overlayAllocationBytes() u32 {
+    return flip_gfx_backend.allocationBytes(OVERLAY_LAYER_MAX_BYTES).?;
 }
 
 fn flushPlanSource(source: PlanSource) bool {
@@ -1206,8 +1235,8 @@ fn flushPlanSource(source: PlanSource) bool {
             return true;
         } else return false,
         .overlay => if (overlay_layer) |*buffer| {
-            const flush_bytes = layerFlushBytes(buffer.padd, buffer.alloc_bytes, source) orelse return false;
-            flip_gfx_backend.flushMma(buffer, flush_bytes);
+            const range = layerFlushRange(buffer.padd, buffer.alloc_bytes, source) orelse return false;
+            flip_gfx_backend.flushMmaRange(buffer, range.offset, range.bytes);
             return true;
         } else return false,
         .osd => if (osd_layer) |*buffer| {

@@ -186,6 +186,7 @@ fn logMsg(msg: []const u8) void {
     if (logger) |f| f(msg);
 }
 
+/// Formats a diagnostic message and sends it to the configured logger.
 pub fn logFmt(comptime fmt: []const u8, args: anytype) void {
     if (logger) |f| {
         var buffer: [256]u8 = undefined;
@@ -397,6 +398,13 @@ pub fn flushMma(buffer: *const MmaBuffer, used_bytes: u32) void {
     const flush_bytes = alignedFlushBytes(buffer.alloc_bytes, used_bytes);
     if (flush_bytes == 0) return;
     _ = flush_fn(@ptrCast(buffer.vadd), flush_bytes);
+}
+
+/// Flushes bytes starting at a page-aligned offset within an MMA buffer.
+pub fn flushMmaRange(buffer: *const MmaBuffer, offset: u32, bytes: u32) void {
+    const flush_fn = f_flush_inv_cache orelse return;
+    if (bytes == 0 or offset >= buffer.alloc_bytes) return;
+    _ = flush_fn(@ptrCast(buffer.vadd + offset), @min(bytes, buffer.alloc_bytes - offset));
 }
 
 /// Submits an RGB565 source surface to the fixed ARGB8888 launcher surface.

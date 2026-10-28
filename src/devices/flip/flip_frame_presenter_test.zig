@@ -708,3 +708,22 @@ test "worst-case layered plan fits the operation capacity" {
     }));
     try std.testing.expectEqual(@as(u8, 13), frame.plan.op_count);
 }
+
+test "overlay rect used bytes cover the true extent not whole rows" {
+    const coverage = [_]u8{0x40} ** 480;
+    var core = coreFrame(320, 240, .xrgb8888);
+    core.effect = .{ .crt = .{ .beam_coverage = &coverage } };
+    var request = coreRequest(core);
+    var rects = types.OverlayRects{ .rects = undefined, .len = 1 };
+    rects.rects[0] = .{ .x = 56, .y = 559, .width = 640, .height = 1 };
+    request.overlay = rects;
+    var frame: presenter.Frame = .{};
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
+        .clear = clear_source,
+        .core = stagedSource(320, 240, 1280),
+        .effect = .{ .kind = .scanline, .padd = 0, .width = 1, .height = 240, .stride_bytes = 16, .used_bytes = 3840 },
+        .overlay = overlaySource(),
+    }));
+    const blend = frame.plan.ops[frame.plan.op_count - 1].blend;
+    try std.testing.expectEqual(@as(u32, 640 * 4), blend.source.used_bytes);
+}

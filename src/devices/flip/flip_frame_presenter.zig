@@ -274,7 +274,7 @@ fn appendOverlayRect(frame: *Frame, source: ?flip_gfx.PlanSource, rect: request_
     offset.padd += @as(u64, rect.y) * offset.stride_bytes + @as(u64, rect.x) * device.config.bytes_per_pixel;
     offset.width = rect.width;
     offset.height = rect.height;
-    offset.used_bytes = rect.height * offset.stride_bytes;
+    offset.used_bytes = (rect.height - 1) * offset.stride_bytes + rect.width * device.config.bytes_per_pixel;
     return appendBlend(frame, offset, rect.x, rect.y, rect.width, rect.height, .none);
 }
 

@@ -379,23 +379,45 @@ test "MI_GFX frame plan accepts border clears that complete the screen" {
     try std.testing.expect(!plan.validate());
 }
 
-test "overlay sub-rect sources flush from the layer base" {
+test "overlay sub-rect sources flush only their own cache-page range" {
     const base: u64 = 0x200000;
     const alloc: u32 = 1687552;
     const stride: u32 = 3008;
     var source = flip_gfx.PlanSource{ .kind = .overlay, .padd = base, .width = 752, .height = 560, .stride_bytes = stride, .used_bytes = 560 * stride };
-    try std.testing.expectEqual(@as(?u32, 560 * stride), flip_gfx.layerFlushBytes(base, alloc, source));
-    source.padd = base + 56 * 4;
+    const full = flip_gfx.layerFlushRange(base, alloc, source).?;
+    try std.testing.expectEqual(@as(u32, 0), full.offset);
+    try std.testing.expect(full.bytes >= 560 * stride and full.bytes < 560 * stride + 4096);
+    source.padd = base + 10 * stride + 56 * 4;
     source.width = 640;
-    source.used_bytes = 560 * stride;
-    try std.testing.expectEqual(@as(?u32, 56 * 4 + 560 * stride), flip_gfx.layerFlushBytes(base, alloc, source));
-    source.padd = base + 10 * stride;
-    source.used_bytes = 100 * stride;
-    try std.testing.expectEqual(@as(?u32, 110 * stride), flip_gfx.layerFlushBytes(base, alloc, source));
+    source.height = 100;
+    source.used_bytes = 99 * stride + 640 * 4;
+    const part = flip_gfx.layerFlushRange(base, alloc, source).?;
+    try std.testing.expect(part.offset % 4096 == 0 and part.offset <= 10 * stride + 56 * 4);
+    try std.testing.expect(part.offset + part.bytes >= 10 * stride + 56 * 4 + source.used_bytes);
+    try std.testing.expect(part.bytes < 100 * stride + 2 * 4096);
     source.padd = base - 16;
-    try std.testing.expectEqual(@as(?u32, null), flip_gfx.layerFlushBytes(base, alloc, source));
+    try std.testing.expectEqual(@as(?flip_gfx.FlushRange, null), flip_gfx.layerFlushRange(base, alloc, source));
     source.padd = base + alloc;
-    try std.testing.expectEqual(@as(?u32, null), flip_gfx.layerFlushBytes(base, alloc, source));
+    try std.testing.expectEqual(@as(?flip_gfx.FlushRange, null), flip_gfx.layerFlushRange(base, alloc, source));
+}
+
+test "bottom-row overlay rect at nonzero x stays inside the real allocation" {
+    const stride: u32 = 3008;
+    const alloc = flip_gfx.overlayAllocationBytes();
+    const base: u64 = 0x200000;
+    const y: u32 = 559;
+    const x: u32 = 56;
+    var source = flip_gfx.PlanSource{
+        .kind = .overlay,
+        .padd = base + @as(u64, y) * stride + x * 4,
+        .width = 640,
+        .height = 1,
+        .stride_bytes = stride,
+        .used_bytes = 640 * 4,
+    };
+    try std.testing.expect(flip_gfx.layerFlushRange(base, alloc, source) != null);
+    source.used_bytes = stride;
+    try std.testing.expect(source.padd - base + source.used_bytes > 560 * stride);
 }
 
 test "plan failure description names stage op and rects" {
