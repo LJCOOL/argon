@@ -779,7 +779,7 @@ pub const Presenter = struct {
             presenter.quarantine[presenter.quarantine_len] = job.plan.take();
             presenter.quarantine_len += 1;
         }
-        const active = presenter.worker.in_flight_context.load(.acquire) == @intFromPtr(job);
+        const active = presenter.worker.ownsContext(@intFromPtr(job));
         if (active) {
             if (presenter.state.slots[job.slot] == .awaiting_discard) {
                 presenter.state.slots[job.slot] = .in_flight;
@@ -814,7 +814,7 @@ pub const Presenter = struct {
         job.plan.release();
 
         presenter.mutex.lockUncancelable(presenter.io);
-        const active = !job.failed and presenter.worker.in_flight_context.load(.acquire) == @intFromPtr(job);
+        const active = !job.failed and presenter.worker.ownsContext(@intFromPtr(job));
         if (active) {
             if (presenter.state.slots[job.slot] == .pending) {
                 presenter.state.pending_page = null;

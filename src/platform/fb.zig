@@ -386,6 +386,10 @@ pub const BlitThread = struct {
     flip_page: std.atomic.Value(i32) = std.atomic.Value(i32).init(-1),
     /// Stores the page being panned right now, or -1.
     flipping_page: std.atomic.Value(i32) = std.atomic.Value(i32).init(-1),
+    /// Identifies the contextual job awaiting flip, or 0.
+    flip_context: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
+    /// Identifies the contextual job being panned, or 0.
+    flipping_context: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
     /// Stores the last panned page, or -1 before the first flip.
     displayed_page: std.atomic.Value(i32) = std.atomic.Value(i32).init(-1),
     /// Holds the job whose completion waits for its pan or drop.
@@ -433,6 +437,14 @@ pub const BlitThread = struct {
 
     /// Gives one mapped page’s byte stride.
     mmap_page_stride: usize = 0,
+
+    /// Reports whether the context belongs to the job being executed, awaiting flip, or flipping.
+    pub fn ownsContext(self: *BlitThread, address: usize) bool {
+        if (address == 0) return false;
+        return self.in_flight_context.load(.acquire) == address or
+            self.flip_context.load(.acquire) == address or
+            self.flipping_context.load(.acquire) == address;
+    }
 
     fn nowNs() u64 {
         if (comptime builtin.os.tag != .linux) {
@@ -716,6 +728,7 @@ pub const BlitThread = struct {
         self.flip_job = job;
         self.flip_start_ns = self.job_start_ns;
         self.flip_gpu_done_ns = nowNs();
+        self.flip_context.store(if (job.hw_context) |context| @intFromPtr(context) else 0, .release);
         self.flip_page.store(@intCast(page), .release);
         self.mutex.unlock(self.io);
         self.cond.broadcast(self.io);
@@ -734,6 +747,7 @@ pub const BlitThread = struct {
         var job = self.flip_job;
         const start_ns = self.flip_start_ns;
         const gpu_done_ns = self.flip_gpu_done_ns;
+        self.flipping_context.store(self.flip_context.swap(0, .acq_rel), .release);
         self.flip_page.store(-1, .release);
         self.flipping_page.store(page, .release);
         self.mutex.unlock(self.io);
@@ -752,6 +766,7 @@ pub const BlitThread = struct {
         invokeComplete(&job);
 
         self.mutex.lockUncancelable(self.io);
+        self.flipping_context.store(0, .release);
         self.flipping_page.store(-1, .release);
         self.mutex.unlock(self.io);
         self.cond.broadcast(self.io);
@@ -807,6 +822,8 @@ pub const BlitThread = struct {
         self.in_flight_context.store(0, .release);
         self.flip_page.store(-1, .release);
         self.flipping_page.store(-1, .release);
+        self.flip_context.store(0, .release);
+        self.flipping_context.store(0, .release);
         self.displayed_page.store(-1, .release);
         self.resetStats();
         self.running.store(true, .release);
@@ -859,6 +876,7 @@ pub const BlitThread = struct {
 
         self.mutex.lockUncancelable(self.io);
         const flip = self.flip_page.swap(-1, .acq_rel);
+        self.flip_context.store(0, .release);
         var flip_discarded = self.flip_job;
         self.mutex.unlock(self.io);
         if (flip >= 0) {
@@ -895,9 +913,12 @@ pub const BlitThread = struct {
         while (true) {
             const pending_page = self.pending_page.load(.acquire);
             const in_flight_page = self.in_flight_page.load(.acquire);
-            const busy_page = page_i == self.flip_page.load(.acquire) or
-                page_i == self.flipping_page.load(.acquire) or
-                page_i == self.displayed_page.load(.acquire);
+            const flip_page = self.flip_page.load(.acquire);
+            const flipping_page = self.flipping_page.load(.acquire);
+            // The displayed page only blocks while newer work can replace it.
+            const pipeline_busy = pending_page >= 0 or in_flight_page >= 0 or flip_page >= 0 or flipping_page >= 0;
+            const busy_page = page_i == flip_page or page_i == flipping_page or
+                (pipeline_busy and page_i == self.displayed_page.load(.acquire));
             if (pending_page != page_i and in_flight_page != page_i and !busy_page) break;
 
             if (!self.running.load(.acquire) and pending_page == page_i and in_flight_page != page_i) {

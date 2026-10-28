@@ -1147,11 +1147,56 @@ test "waitUntilPageAvailable blocks on the awaiting-flip and displayed pages" {
     worker.flip_page.store(2, .release);
     try std.testing.expect(!worker.waitUntilPageAvailable(2));
     try std.testing.expect(worker.waitUntilPageAvailable(1));
-    worker.flip_page.store(-1, .release);
 
     worker.displayed_page.store(0, .release);
     try std.testing.expect(!worker.waitUntilPageAvailable(0));
-    try std.testing.expect(worker.waitUntilPageAvailable(2));
+    try std.testing.expect(worker.waitUntilPageAvailable(1));
+}
+
+test "an idle pipeline does not stall on the displayed page after failed submits" {
+    var worker = flipTestWorker(flipTestInfo());
+    worker.wait_timeout_ns = 2_000_000_000;
+    worker.running.store(true, .release);
+    worker.displayed_page.store(0, .release);
+
+    const started = std.Io.Clock.awake.now(std.testing.io);
+    try std.testing.expect(worker.waitUntilPageAvailable(0));
+    const elapsed = started.durationTo(std.Io.Clock.awake.now(std.testing.io));
+    try std.testing.expect(elapsed.toMilliseconds() < 500);
+}
+
+const OwnershipState = struct {
+    worker: *BlitThread,
+    live_at_complete: bool = false,
+
+    fn plan(context: *anyopaque, dst_padd: u64) callconv(.c) i32 {
+        _ = context;
+        _ = dst_padd;
+        return 0;
+    }
+
+    fn complete(context: *anyopaque) callconv(.c) void {
+        const self: *OwnershipState = @ptrCast(@alignCast(context));
+        self.live_at_complete = self.worker.ownsContext(@intFromPtr(self));
+    }
+};
+
+test "deferred completion still sees its job as the live context" {
+    const source = [_]u8{1};
+    var worker = BlitThread{ .io = std.testing.io };
+    var state = OwnershipState{ .worker = &worker };
+    try std.testing.expect(worker.start(-1, flipTestInfo(), std.testing.io));
+    defer worker.stop();
+
+    worker.submit(1, .{
+        .ptr = &source,
+        .len = source.len,
+        .hw_submit_plan = OwnershipState.plan,
+        .hw_context = @ptrCast(&state),
+        .hw_on_complete_ctx = OwnershipState.complete,
+    });
+    try std.testing.expect(worker.waitUntilIdle());
+    try std.testing.expect(state.live_at_complete);
 }
 
 test "stop flips or completes an awaiting page" {
