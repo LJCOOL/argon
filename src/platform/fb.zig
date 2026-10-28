@@ -354,8 +354,12 @@ pub const BlitJob = struct {
 /// Coordinates asynchronous framebuffer blits.
 /// Holds one window of page-pan timing counters.
 pub const PanStats = struct {
-    /// Total pan nanoseconds in the window.
+    /// Total job-start to pan-done nanoseconds in the window.
     ns_total: u64,
+    /// Total job-start to flip-queued nanoseconds in the window.
+    gpu_ns_total: u64,
+    /// Total pan call nanoseconds in the window.
+    flip_ns_total: u64,
     /// Completed pans in the window.
     count: u32,
 };
@@ -378,6 +382,25 @@ pub const BlitThread = struct {
     /// Identifies the contextual job currently being processed by the worker.
     in_flight_context: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
 
+    /// Stores the page drawn and awaiting flip, or -1.
+    flip_page: std.atomic.Value(i32) = std.atomic.Value(i32).init(-1),
+    /// Stores the page being panned right now, or -1.
+    flipping_page: std.atomic.Value(i32) = std.atomic.Value(i32).init(-1),
+    /// Stores the last panned page, or -1 before the first flip.
+    displayed_page: std.atomic.Value(i32) = std.atomic.Value(i32).init(-1),
+    /// Holds the job whose completion waits for its pan or drop.
+    flip_job: BlitJob = undefined,
+    /// Records when the awaiting job began; guarded by `mutex`.
+    flip_start_ns: u64 = 0,
+    /// Records when the awaiting job finished GPU work; guarded by `mutex`.
+    flip_gpu_done_ns: u64 = 0,
+    /// Records when the worker began its current job.
+    job_start_ns: u64 = 0,
+    /// Owns the flip thread handle.
+    flip_thread: ?std.Thread = null,
+    /// Keeps the flip thread alive until the worker has stopped.
+    flip_running: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+
     /// Stores queued source jobs.
     jobs: [3]BlitJob = undefined,
 
@@ -385,6 +408,10 @@ pub const BlitThread = struct {
     pan_ns_total: u64 = 0,
     /// Counts completed page pans; access through `notePan` and `takeStats` while running.
     pan_count: u32 = 0,
+    /// Accumulates job start to flip queued nanoseconds; guarded by `stats_lock`.
+    gpu_ns_total: u64 = 0,
+    /// Accumulates pan call nanoseconds; guarded by `stats_lock`.
+    flip_ns_total: u64 = 0,
     /// Guards the pan counters between worker and sampler.
     stats_lock: std.atomic.Mutex = .unlocked,
 
@@ -425,10 +452,12 @@ pub const BlitThread = struct {
         while (!self.stats_lock.tryLock()) std.atomic.spinLoopHint();
     }
 
-    fn notePan(self: *BlitThread, t0: u64) void {
+    fn notePan(self: *BlitThread, t0: u64, gpu_done: u64, pan_start: u64, pan_done: u64) void {
         self.lockStats();
         defer self.stats_lock.unlock();
-        self.pan_ns_total += nowNs() - t0;
+        self.pan_ns_total += pan_done -| t0;
+        self.gpu_ns_total += gpu_done -| t0;
+        self.flip_ns_total += pan_done -| pan_start;
         self.pan_count += 1;
     }
 
@@ -436,8 +465,15 @@ pub const BlitThread = struct {
     pub fn takeStats(self: *BlitThread) PanStats {
         self.lockStats();
         defer self.stats_lock.unlock();
-        const stats: PanStats = .{ .ns_total = self.pan_ns_total, .count = self.pan_count };
+        const stats: PanStats = .{
+            .ns_total = self.pan_ns_total,
+            .gpu_ns_total = self.gpu_ns_total,
+            .flip_ns_total = self.flip_ns_total,
+            .count = self.pan_count,
+        };
         self.pan_ns_total = 0;
+        self.gpu_ns_total = 0;
+        self.flip_ns_total = 0;
         self.pan_count = 0;
         return stats;
     }
@@ -486,6 +522,7 @@ pub const BlitThread = struct {
         var job = initial_job;
         job.hw_callback_page = page;
         const t0 = nowNs();
+        self.job_start_ns = t0;
 
         if (job.hw_submit_plan) |submit_plan| {
             if (job.hw_context == null) {
@@ -514,10 +551,7 @@ pub const BlitThread = struct {
                 job.hw_on_complete_ctx = null;
                 job.hw_on_complete_job = null;
             }
-            self.panToPageIndex(page);
-            self.notePan(t0);
-            if (job.timing) |timing| timing.pan_done_ns = nowNs();
-            invokeComplete(&job);
+            self.queueFlip(page, job);
             return;
         }
 
@@ -559,10 +593,7 @@ pub const BlitThread = struct {
                 return;
             }
 
-            self.panToPageIndex(page);
-            self.notePan(t0);
-            if (job.timing) |timing| timing.pan_done_ns = nowNs();
-            invokeComplete(&job);
+            self.queueFlip(page, job);
             return;
         }
 
@@ -578,9 +609,7 @@ pub const BlitThread = struct {
                 job.hw_dst_h,
             );
             if (rc == 0) {
-                self.panToPageIndex(page);
-                self.notePan(t0);
-                invokeComplete(&job);
+                self.queueFlip(page, job);
                 return;
             }
             invokeError(&job);
@@ -675,9 +704,71 @@ pub const BlitThread = struct {
             @memcpy(mmap_base[page_offset..destination_end], job.ptr[0..job.len]);
         }
         asm volatile ("dsb sy" ::: .{ .memory = true });
-        self.panToPageIndex(page);
-        self.notePan(t0);
+        self.queueFlip(page, job);
+        _ = self.flipOnce();
+    }
+
+    // Hands a drawn page to the flip thread; an unflipped older page is dropped.
+    fn queueFlip(self: *BlitThread, page: u32, job: BlitJob) void {
+        self.mutex.lockUncancelable(self.io);
+        const old_page = self.flip_page.load(.acquire);
+        var old_job = self.flip_job;
+        self.flip_job = job;
+        self.flip_start_ns = self.job_start_ns;
+        self.flip_gpu_done_ns = nowNs();
+        self.flip_page.store(@intCast(page), .release);
+        self.mutex.unlock(self.io);
+        self.cond.broadcast(self.io);
+
+        if (old_page >= 0) invokeComplete(&old_job);
+    }
+
+    /// Pans the awaiting page if any, then completes its job; false when nothing flipped.
+    pub fn flipOnce(self: *BlitThread) bool {
+        self.mutex.lockUncancelable(self.io);
+        const page = self.flip_page.load(.acquire);
+        if (page < 0 or self.flipping_page.load(.acquire) >= 0) {
+            self.mutex.unlock(self.io);
+            return false;
+        }
+        var job = self.flip_job;
+        const start_ns = self.flip_start_ns;
+        const gpu_done_ns = self.flip_gpu_done_ns;
+        self.flip_page.store(-1, .release);
+        self.flipping_page.store(page, .release);
+        self.mutex.unlock(self.io);
+
+        const pan_start = nowNs();
+        self.panToPageIndex(@intCast(page));
+        const pan_done = nowNs();
+        if (job.timing) |timing| timing.pan_done_ns = pan_done;
+        self.notePan(start_ns, gpu_done_ns, pan_start, pan_done);
+
+        self.mutex.lockUncancelable(self.io);
+        self.displayed_page.store(page, .release);
+        self.mutex.unlock(self.io);
+        self.cond.broadcast(self.io);
+
         invokeComplete(&job);
+
+        self.mutex.lockUncancelable(self.io);
+        self.flipping_page.store(-1, .release);
+        self.mutex.unlock(self.io);
+        self.cond.broadcast(self.io);
+        return true;
+    }
+
+    fn flipLoop(self: *BlitThread) void {
+        while (true) {
+            self.mutex.lockUncancelable(self.io);
+            while (self.flip_page.load(.acquire) < 0 and self.flip_running.load(.acquire)) {
+                self.cond.waitUncancelable(self.io, &self.mutex);
+            }
+            const has_page = self.flip_page.load(.acquire) >= 0;
+            self.mutex.unlock(self.io);
+            if (!has_page) break;
+            if (!self.flipOnce()) self.io.sleep(.fromMicroseconds(200), .awake) catch {};
+        }
     }
 
     fn loop(self: *BlitThread) void {
@@ -714,11 +805,24 @@ pub const BlitThread = struct {
         self.io = io;
         self.in_flight_page.store(-1, .release);
         self.in_flight_context.store(0, .release);
+        self.flip_page.store(-1, .release);
+        self.flipping_page.store(-1, .release);
+        self.displayed_page.store(-1, .release);
         self.resetStats();
         self.running.store(true, .release);
+        self.flip_running.store(true, .release);
 
+        self.flip_thread = std.Thread.spawn(.{}, flipLoop, .{self}) catch {
+            self.running.store(false, .release);
+            self.flip_running.store(false, .release);
+            return false;
+        };
         self.thread = std.Thread.spawn(.{}, loop, .{self}) catch {
             self.running.store(false, .release);
+            self.flip_running.store(false, .release);
+            self.cond.broadcast(self.io);
+            if (self.flip_thread) |t| t.join();
+            self.flip_thread = null;
             return false;
         };
         return true;
@@ -740,7 +844,7 @@ pub const BlitThread = struct {
         self.cond.broadcast(self.io);
     }
 
-    /// Discards a queued page and releases its source resources.
+    /// Discards queued and unflipped pages and releases their source resources.
     pub fn discardPending(self: *BlitThread) void {
         self.mutex.lockUncancelable(self.io);
         const page = self.pending_page.swap(-1, .acq_rel);
@@ -752,33 +856,49 @@ pub const BlitThread = struct {
             invokeComplete(&discarded_job);
             self.cond.broadcast(self.io);
         }
+
+        self.mutex.lockUncancelable(self.io);
+        const flip = self.flip_page.swap(-1, .acq_rel);
+        var flip_discarded = self.flip_job;
+        self.mutex.unlock(self.io);
+        if (flip >= 0) {
+            invokeComplete(&flip_discarded);
+            self.cond.broadcast(self.io);
+        }
     }
 
-    /// Waits until no page is queued or being processed; false if the bounded wait expired.
+    /// Waits until no page is queued, being processed, or awaiting flip; false if the bounded wait expired.
     pub fn waitUntilIdle(self: *BlitThread) bool {
         const deadline = nowNs() +| self.wait_timeout_ns;
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        while (self.pending_page.load(.acquire) >= 0 or self.in_flight_page.load(.acquire) >= 0) {
+        while (self.pending_page.load(.acquire) >= 0 or self.in_flight_page.load(.acquire) >= 0 or
+            self.flip_page.load(.acquire) >= 0 or self.flipping_page.load(.acquire) >= 0)
+        {
             if (!self.waitStep(deadline)) return false;
         }
         return true;
     }
 
-    /// Waits for the page to leave queued and active work; false on invalid page or timeout.
+    /// Waits for the page to leave queued, active, awaiting-flip, and displayed use; false on invalid page or timeout.
     pub fn waitUntilPageAvailable(self: *BlitThread, page: u32) bool {
         if (page >= self.jobs.len) return false;
         const deadline = nowNs() +| self.wait_timeout_ns;
         const page_i: i32 = @intCast(page);
         if (!self.running.load(.acquire) and
             self.pending_page.load(.acquire) < 0 and
-            self.in_flight_page.load(.acquire) < 0) return true;
+            self.in_flight_page.load(.acquire) < 0 and
+            self.flip_page.load(.acquire) < 0 and
+            self.flipping_page.load(.acquire) < 0) return true;
 
         self.mutex.lockUncancelable(self.io);
         while (true) {
             const pending_page = self.pending_page.load(.acquire);
             const in_flight_page = self.in_flight_page.load(.acquire);
-            if (pending_page != page_i and in_flight_page != page_i) break;
+            const busy_page = page_i == self.flip_page.load(.acquire) or
+                page_i == self.flipping_page.load(.acquire) or
+                page_i == self.displayed_page.load(.acquire);
+            if (pending_page != page_i and in_flight_page != page_i and !busy_page) break;
 
             if (!self.running.load(.acquire) and pending_page == page_i and in_flight_page != page_i) {
                 const pending_job = self.jobs[@intCast(page)];
@@ -799,9 +919,10 @@ pub const BlitThread = struct {
         return true;
     }
 
-    /// Stops worker and waits for completion.
+    /// Stops both threads, flipping the final awaiting page so the last frame shows.
     pub fn stop(self: *BlitThread) void {
-        if (self.thread == null and self.pending_page.load(.acquire) < 0) return;
+        if (self.thread == null and self.pending_page.load(.acquire) < 0 and
+            self.flip_page.load(.acquire) < 0) return;
         if (self.thread != null) _ = self.waitUntilIdle();
 
         self.mutex.lockUncancelable(self.io);
@@ -817,10 +938,21 @@ pub const BlitThread = struct {
             self.thread = null;
         }
 
+        self.mutex.lockUncancelable(self.io);
+        self.flip_running.store(false, .release);
+        const flip_thread = self.flip_thread;
+        self.mutex.unlock(self.io);
+        if (flip_thread) |t| {
+            self.cond.broadcast(self.io);
+            t.join();
+            self.flip_thread = null;
+        }
+
         if (pending_page >= 0) {
             var stopped_job = pending_job;
             invokeComplete(&stopped_job);
         }
+        _ = self.flipOnce();
     }
 
     /// Drains active work before stopping, while preserving cleanup for an
@@ -842,4 +974,6 @@ const ModuleTestOwner = @This();
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Executes the original worker job against its existing storage.
     pub const executeJob = ModuleTestOwner.BlitThread.executeJob;
+    /// Queues a drawn page for the flip thread.
+    pub const queueFlip = ModuleTestOwner.BlitThread.queueFlip;
 } else struct {};

@@ -2,6 +2,7 @@
 
 const subject = @import("fb.zig");
 const executeJob = subject.TestAccess.executeJob;
+const queueFlip = subject.TestAccess.queueFlip;
 const BlitJob = subject.BlitJob;
 const BlitThread = subject.BlitThread;
 const BlitTiming = subject.BlitTiming;
@@ -59,6 +60,7 @@ test "BlitThread copies explicit software rows without copying destination paddi
     var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
     info.yres = 2;
     var worker = BlitThread{
+        .io = std.testing.io,
         .fd = -1,
         .var_info = info,
         .mmap_ptr = &mapped,
@@ -346,6 +348,7 @@ test "BlitThread pans after a successful hardware submission" {
     var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
     info.yres = 1;
     var worker = BlitThread{
+        .io = std.testing.io,
         .fd = -1,
         .var_info = info,
         .mmap_ptr = mapped[0..].ptr,
@@ -364,6 +367,7 @@ test "BlitThread pans after a successful hardware submission" {
         .hw_submit_to_addr = testGfxSubmit,
         .hw_on_complete = testGfxComplete,
     }, 0);
+    try std.testing.expect(worker.flipOnce());
 
     try std.testing.expectEqual(@as(u32, 1), test_gfx_submit_calls);
     try std.testing.expectEqual(@as(u32, 1), test_gfx_complete_calls);
@@ -377,6 +381,7 @@ test "BlitThread does not pan an unrendered fallback after hardware failure" {
     var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
     info.yres = 1;
     var worker = BlitThread{
+        .io = std.testing.io,
         .fd = -1,
         .var_info = info,
         .mmap_ptr = mapped[0..].ptr,
@@ -649,6 +654,7 @@ test "BlitThread completes a successful contextual hardware job with timing" {
     info.yres = 1;
     var timing: BlitTiming = .{};
     var worker = BlitThread{
+        .io = std.testing.io,
         .fd = -1,
         .var_info = info,
         .mmap_ptr = mapped[0..].ptr,
@@ -670,6 +676,7 @@ test "BlitThread completes a successful contextual hardware job with timing" {
         .hw_on_complete_ctx = testContextComplete,
         .timing = &timing,
     }, 0);
+    try std.testing.expect(worker.flipOnce());
 
     try std.testing.expectEqual(@as(u32, 1), test_callback_state.submits);
     try std.testing.expectEqual(@as(u32, 1), test_callback_state.waits);
@@ -688,6 +695,7 @@ test "BlitThread releases a failed contextual hardware job without panning" {
     var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
     info.yres = 1;
     var worker = BlitThread{
+        .io = std.testing.io,
         .fd = -1,
         .var_info = info,
         .mmap_ptr = mapped[0..].ptr,
@@ -721,6 +729,7 @@ test "BlitThread fences a successful plan before panning and completing" {
     info.yres = 1;
     var timing: BlitTiming = .{};
     var worker = BlitThread{
+        .io = std.testing.io,
         .fd = -1,
         .var_info = info,
     };
@@ -740,6 +749,7 @@ test "BlitThread fences a successful plan before panning and completing" {
         .hw_on_complete_ctx = testContextComplete,
         .timing = &timing,
     }, 1);
+    try std.testing.expect(worker.flipOnce());
 
     try std.testing.expectEqual(@as(u32, 1), state.submits);
     try std.testing.expectEqual(@as(u32, 1), state.fences);
@@ -757,6 +767,7 @@ test "BlitThread releases a plan job before panning when requested" {
     var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
     info.yres = 1;
     var worker = BlitThread{
+        .io = std.testing.io,
         .fd = -1,
         .var_info = info,
     };
@@ -776,6 +787,7 @@ test "BlitThread releases a plan job before panning when requested" {
         .hw_on_fence_context = @ptrCast(&state),
         .hw_on_complete_ctx = testContextComplete,
     }, 1);
+    try std.testing.expect(worker.flipOnce());
 
     try std.testing.expectEqual(@as(u32, 1), state.completions);
     try std.testing.expectEqualSlices(u8, &[_]u8{ 's', 'f', 'c' }, state.events[0..state.event_count]);
@@ -787,6 +799,7 @@ test "BlitThread releases a failed plan without fencing or panning" {
     var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
     info.yres = 1;
     var worker = BlitThread{
+        .io = std.testing.io,
         .fd = -1,
         .var_info = info,
     };
@@ -1000,6 +1013,7 @@ test "BlitThread can release plan resources after fences before panning" {
     info.yres = 1;
     var timing: BlitTiming = .{};
     var worker = BlitThread{
+        .io = std.testing.io,
         .fd = -1,
         .var_info = info,
     };
@@ -1020,6 +1034,7 @@ test "BlitThread can release plan resources after fences before panning" {
         .hw_on_complete_ctx = testContextComplete,
         .timing = &timing,
     }, 1);
+    try std.testing.expect(worker.flipOnce());
 
     try std.testing.expectEqual(@as(u32, 1), state.submits);
     try std.testing.expectEqual(@as(u32, 1), state.fences);
@@ -1051,4 +1066,118 @@ test "blit waits time out when the worker never finishes" {
     try std.testing.expect(!worker.waitUntilIdle());
     try std.testing.expect(!worker.waitUntilPageAvailable(0));
     try std.testing.expect(worker.waitUntilPageAvailable(1));
+}
+
+fn flipTestWorker(info: FbVarScreenInfo) BlitThread {
+    return BlitThread{ .io = std.testing.io, .fd = -1, .var_info = info };
+}
+
+fn flipTestInfo() FbVarScreenInfo {
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 4;
+    return info;
+}
+
+test "plan job queues its page for flip instead of panning" {
+    const source = [_]u8{1};
+    var worker = flipTestWorker(flipTestInfo());
+    var state: TestCallbackState = .{};
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .hw_submit_plan = testPlanSubmit,
+        .hw_context = @ptrCast(&state),
+    }, 1);
+
+    try std.testing.expectEqual(@as(i32, 1), worker.flip_page.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 0), worker.var_info.yoffset);
+    try std.testing.expect(worker.flipOnce());
+    try std.testing.expectEqual(@as(u32, 4), worker.var_info.yoffset);
+    try std.testing.expectEqual(@as(i32, 1), worker.displayed_page.load(.acquire));
+    try std.testing.expectEqual(@as(i32, -1), worker.flip_page.load(.acquire));
+}
+
+test "a newer drawn page replaces an unflipped older page" {
+    const source = [_]u8{1};
+    var worker = flipTestWorker(flipTestInfo());
+    var first: TestCallbackState = .{};
+    var second: TestCallbackState = .{};
+
+    inline for (.{ .{ &first, 1 }, .{ &second, 2 } }) |entry| {
+        executeJob(&worker, .{
+            .ptr = &source,
+            .len = source.len,
+            .hw_submit_plan = testPlanSubmit,
+            .hw_context = @ptrCast(entry[0]),
+            .hw_on_complete_ctx = testContextComplete,
+        }, entry[1]);
+    }
+
+    try std.testing.expectEqual(@as(u32, 1), first.completions);
+    try std.testing.expectEqual(@as(u32, 0), second.completions);
+    try std.testing.expect(worker.flipOnce());
+    try std.testing.expectEqual(@as(u32, 8), worker.var_info.yoffset);
+    try std.testing.expectEqual(@as(u32, 1), second.completions);
+    try std.testing.expect(!worker.flipOnce());
+}
+
+test "deferred completion runs after the pan" {
+    const source = [_]u8{1};
+    var worker = flipTestWorker(flipTestInfo());
+    var state: TestCallbackState = .{};
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .hw_submit_plan = testPlanSubmit,
+        .hw_context = @ptrCast(&state),
+        .hw_on_complete_ctx = testContextComplete,
+    }, 1);
+    try std.testing.expectEqual(@as(u32, 0), state.completions);
+    try std.testing.expect(worker.flipOnce());
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
+}
+
+test "waitUntilPageAvailable blocks on the awaiting-flip and displayed pages" {
+    var worker = flipTestWorker(flipTestInfo());
+    worker.wait_timeout_ns = 5_000_000;
+    worker.running.store(true, .release);
+
+    worker.flip_page.store(2, .release);
+    try std.testing.expect(!worker.waitUntilPageAvailable(2));
+    try std.testing.expect(worker.waitUntilPageAvailable(1));
+    worker.flip_page.store(-1, .release);
+
+    worker.displayed_page.store(0, .release);
+    try std.testing.expect(!worker.waitUntilPageAvailable(0));
+    try std.testing.expect(worker.waitUntilPageAvailable(2));
+}
+
+test "stop flips or completes an awaiting page" {
+    const source = [_]u8{1};
+    var worker = BlitThread{ .io = std.testing.io };
+    var state: TestCallbackState = .{};
+    try std.testing.expect(worker.start(-1, flipTestInfo(), std.testing.io));
+
+    queueFlip(&worker, 1, .{
+        .ptr = &source,
+        .len = source.len,
+        .hw_context = @ptrCast(&state),
+        .hw_on_complete_ctx = testContextComplete,
+    });
+    worker.stop();
+
+    try std.testing.expectEqual(@as(i32, -1), worker.flip_page.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
+    try std.testing.expectEqual(@as(i32, 1), worker.displayed_page.load(.acquire));
+}
+
+test "waitUntilIdle waits for the awaiting flip" {
+    var worker = flipTestWorker(flipTestInfo());
+    worker.wait_timeout_ns = 5_000_000;
+    worker.flip_page.store(1, .release);
+    try std.testing.expect(!worker.waitUntilIdle());
+    worker.flip_page.store(-1, .release);
+    try std.testing.expect(worker.waitUntilIdle());
 }
