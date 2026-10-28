@@ -12,6 +12,7 @@ const libretro = @import("libretro.zig");
 const argonrun_log = @import("log.zig");
 const overlay_ops = @import("video_overlay.zig");
 const OverlayData = overlay_ops.OverlayData;
+var crt_source_pixels: [device.config.screen_width * device.config.screen_height]u32 align(64) = undefined;
 var crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{};
 /// Backs launcher previews composed while no game session has bound video state.
 var launcher_preview_state: video_state.State = .{};
@@ -110,9 +111,9 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
     }
 
     const active_effect = video_state.drawnEffect(video_state.current());
-    var filter_plan: filter_ops.Plan = .{ .crt = active_effect == .crt };
+    var filter_plan: filter_ops.Plan = .{};
     const selected_filter = scale_state.effectiveFilter();
-    const software_frame = @import("video_frame.zig").SoftwareFrame{
+    var software_frame = @import("video_frame.zig").SoftwareFrame{
         .bytes = frame.pixels.ptr,
         .width = frame.width,
         .height = frame.height,
@@ -120,6 +121,9 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         .bytes_per_pixel = bpp,
         .format = if (frame.format == .rgb565) .rgb565 else .xrgb8888,
     };
+    if (active_effect == .crt) {
+        if (filter_ops.prefilterCrtFrame(&crt_source_pixels, software_frame)) |prefiltered| software_frame = prefiltered;
+    }
     if (!filter_plan.prepare(frame.width, frame.height, draw_width, draw_height, selected_filter)) return false;
     const beam_rows = if (active_effect == .crt)
         (crt_beam_cache.prepare(frame.height, draw_height, draw_height) orelse return false)

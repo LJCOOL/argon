@@ -27,7 +27,7 @@ pub const NeonCoreInput = struct {
     col_lut_rev: []const u32,
     row_lut: []const u32,
     filter: osd.ScalingFilter = .nearest,
-    /// Applies horizontal CRT blending during sampling.
+    /// Prefilters Nearest sources with horizontal CRT blending.
     crt: bool = false,
     /// Applies CRT beam attenuation for software presentation.
     beam: bool = false,
@@ -94,21 +94,10 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
     );
     var source_frame = input.frame;
     var source_format = input.format;
-    var direct_crt = input.crt;
-    var sample_count = @as(u64, input.draw_w) * input.draw_h;
-    if (input.crt and input.filter != .nearest) {
-        if (!filter_plan.prepare(input.frame.width, input.frame.height, input.draw_w, input.draw_h, input.filter)) return false;
-        var column_samples: u64 = 0;
-        var row_samples: u64 = 0;
-        for (filter_plan.columns[0..input.draw_w]) |tap| column_samples += if (tap.last_weight != 0 and tap.first != tap.last) @as(u64, 2) else 1;
-        for (filter_plan.rows[0..input.draw_h]) |tap| row_samples += if (tap.last_weight != 0 and tap.first != tap.last) @as(u64, 2) else 1;
-        sample_count = column_samples * row_samples;
-    }
-    if (input.crt and @as(u64, input.frame.width) * input.frame.height <= sample_count) {
+    if (input.crt) {
         if (filter_ops.prefilterCrtFrame(&crt_source_pixels, input.frame)) |prefiltered| {
             source_frame = prefiltered;
             source_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
-            direct_crt = false;
         }
     }
     const beam_rows = if (input.beam)
@@ -116,9 +105,8 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
     else
         null;
 
-    if (input.filter != .nearest or direct_crt) {
+    if (input.filter != .nearest) {
         @memset(destination[0..destination_pixels], 0xff000000);
-        filter_plan.crt = direct_crt;
         if (!filter_plan.prepare(input.frame.width, input.frame.height, input.draw_w, input.draw_h, input.filter)) return false;
         for (0..input.draw_h) |y| {
             const coverage = if (beam_rows) |rows| rows[y] else 0;
@@ -174,29 +162,6 @@ pub fn stageIntegerCoreFrame(destination: []u32, frame: SoftwareFrame, stride: u
     const required = std.math.mul(usize, stride, height) catch return false;
     if (destination.len < required or @intFromPtr(frame.bytes) % frame.bytes_per_pixel != 0) return false;
     c_neon.prescale_neon_to_bgra32(frame.bytes, @intCast(frame.pitch), frame.width, frame.height, @intCast(frame.bytes_per_pixel), destination.ptr, stride, width / frame.width, height / frame.height);
-    return true;
-}
-
-/// Blends native horizontal neighbors before integer enlargement; rejects invalid storage or staging geometry.
-pub fn stageIntegerCrtFrame(destination: []u32, frame: SoftwareFrame, stride: u32, width: u32, height: u32) bool {
-    if (!validateSoftwareFrameSpan(frame, null)) return false;
-    if (width == 0 or height == 0 or width > device.config.screen_width or height > device.config.screen_height or
-        stride < width or width % frame.width != 0 or height % frame.height != 0) return false;
-    const required = std.math.mul(usize, stride, height) catch return false;
-    if (destination.len < required) return false;
-    const factor_x = width / frame.width;
-    const factor_y = height / frame.height;
-    var row_pixels: [device.config.screen_width]u32 align(64) = undefined;
-    for (0..frame.height) |y| {
-        const output = destination[y * factor_y * stride ..];
-        if (factor_x == 1) {
-            if (!filter_ops.prefilterCrtRow(output, frame, @intCast(y))) return false;
-            for (1..factor_y) |repeat| @memcpy(output[repeat * stride ..][0..width], output[0..width]);
-        } else {
-            if (!filter_ops.prefilterCrtRow(&row_pixels, frame, @intCast(y))) return false;
-            c_neon.prescale_neon_to_bgra32(&row_pixels, frame.width * 4, frame.width, 1, 4, output.ptr, stride, factor_x, factor_y);
-        }
-    }
     return true;
 }
 

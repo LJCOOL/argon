@@ -93,7 +93,6 @@ pub fn stageCoreFrame(
 ) bool {
     const scale_state = &video_state.current().scale;
     if (input.filter != .nearest) {
-        if (crt) return neon_ops.stageIntegerCrtFrame(staging_pixels, input.frame, staged.stride_bytes / @sizeOf(u32), staged.width, staged.height);
         return neon_ops.stageIntegerCoreFrame(staging_pixels, input.frame, staged.stride_bytes / @sizeOf(u32), staged.width, staged.height);
     }
     const col_lut_rev = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..];

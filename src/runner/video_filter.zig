@@ -145,8 +145,6 @@ fn mix(a: u32, b: u32, weight: u32) u32 {
 
 /// Retains interpolation tables until dimensions or the filter change.
 pub const Plan = struct {
-    /// Blends native horizontal neighbors before interpolation when enabled.
-    crt: bool = false,
     /// Stores the cached source width.
     source_w: u32 = 0,
     /// Stores the cached source height.
@@ -176,19 +174,15 @@ pub const Plan = struct {
         return true;
     }
 
-    fn sourcePixel(self: *const Plan, frame: SoftwareFrame, x: u32, y: u32) u32 {
-        return if (self.crt) crtPixel(frame, x, y) else pixel(frame, x, y);
-    }
-
     /// Samples prepared output coordinates; assume the frame matches the prepared source geometry.
     pub fn sample(self: *const Plan, frame: SoftwareFrame, x: u32, y: u32) u32 {
         const column = self.columns[x];
         const row = self.rows[y];
-        const a = self.sourcePixel(frame, column.first, row.first);
-        const top = if (column.last_weight == 0 or column.first == column.last) a else mix(a, self.sourcePixel(frame, column.last, row.first), column.last_weight);
+        const a = pixel(frame, column.first, row.first);
+        const top = if (column.last_weight == 0 or column.first == column.last) a else mix(a, pixel(frame, column.last, row.first), column.last_weight);
         if (row.last_weight == 0 or row.first == row.last) return top;
-        const b = self.sourcePixel(frame, column.first, row.last);
-        const bottom = if (column.last_weight == 0 or column.first == column.last) b else mix(b, self.sourcePixel(frame, column.last, row.last), column.last_weight);
+        const b = pixel(frame, column.first, row.last);
+        const bottom = if (column.last_weight == 0 or column.first == column.last) b else mix(b, pixel(frame, column.last, row.last), column.last_weight);
         return mix(top, bottom, row.last_weight);
     }
 };

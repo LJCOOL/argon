@@ -315,7 +315,7 @@ test "preview draws no effect under a bilinear filter" {
     defer std.testing.allocator.free(without_effect);
     @memset(with_effect, 0);
     @memset(without_effect, 0);
-    const rect = .{ .x = 0, .y = 0, .width = device.config.screen_width, .height = device.config.screen_height };
+    const rect: subject.PreviewRect = .{ .x = 0, .y = 0, .width = device.config.screen_width, .height = device.config.screen_height };
 
     try std.testing.expect(renderCorePreviewWithSettings(std.testing.allocator, with_effect, rect, frame, .{ .scale_mode = .stretch, .scaling_filter = .bilinear, .display_effect = .crt }));
     try std.testing.expect(renderCorePreviewWithSettings(std.testing.allocator, without_effect, rect, frame, .{ .scale_mode = .stretch, .scaling_filter = .bilinear, .display_effect = .off }));

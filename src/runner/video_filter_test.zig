@@ -34,29 +34,23 @@ test "CRT blending preserves flat fields and bright color transitions" {
     try std.testing.expectEqual(@as(u32, 0xffef005a), filter.crtPixel(frame, 0, 0));
     try std.testing.expectEqual(@as(u32, 0xff5a00ef), filter.crtPixel(frame, 1, 0));
     try std.testing.expectEqual(@as(u32, 0xff202020), filter.crtPixel(frame, 0, 1));
-    var plan: filter.Plan = .{ .crt = true };
-    try std.testing.expect(plan.prepare(2, 2, 4, 4, .nearest));
-    try std.testing.expectEqual(@as(u32, 0xffef005a), plan.sample(frame, 1, 0));
-    try std.testing.expectEqual(@as(u32, 0xff5a00ef), plan.sample(frame, 2, 0));
 }
 
-test "CRT source prefilter matches direct sampling across formats and filters" {
+test "CRT source prefilter matches direct sampling across formats" {
     const rgb = [_]u16{ 0xf800, 0x001f, 0x07e0, 0xffff, 0x001f, 0xffff, 0xf800, 0x07e0 };
     const argb = [_]u32{ 0x00ff0000, 0x000000ff, 0x0000ff00, 0xffffffff, 0x000000ff, 0x00ffffff, 0x00ff0000, 0x0000ff00 };
     for ([_]bool{ false, true }) |is_rgb| {
         const frame = @import("video_frame.zig").SoftwareFrame{ .bytes = if (is_rgb) @ptrCast(&rgb) else @ptrCast(&argb), .width = 3, .height = 2, .pitch = if (is_rgb) 8 else 16, .bytes_per_pixel = if (is_rgb) 2 else 4, .format = if (is_rgb) .rgb565 else .xrgb8888 };
         var storage: [6]u32 = undefined;
         const prefiltered = filter.prefilterCrtFrame(&storage, frame).?;
-        for ([_]@import("osd").ScalingFilter{ .nearest, .bilinear, .sharp_bilinear }) |selected_filter| {
-            for ([_]u32{ 2, 3, 7 }) |width| {
-                var original: filter.Plan = .{ .crt = true };
-                var optimized: filter.Plan = .{};
-                try std.testing.expect(original.prepare(3, 2, width, 5, selected_filter));
-                try std.testing.expect(optimized.prepare(3, 2, width, 5, selected_filter));
-                for (0..5) |y| for (0..width) |x| {
-                    try std.testing.expectEqual(original.sample(frame, @intCast(x), @intCast(y)), optimized.sample(prefiltered, @intCast(x), @intCast(y)));
-                };
-            }
+        for ([_]u32{ 2, 3, 7 }) |width| {
+            var plan: filter.Plan = .{};
+            try std.testing.expect(plan.prepare(3, 2, width, 5, .nearest));
+            for (0..5) |y| for (0..width) |x| {
+                const column = plan.columns[x].first;
+                const row = plan.rows[y].first;
+                try std.testing.expectEqual(filter.crtPixel(frame, column, row), plan.sample(prefiltered, @intCast(x), @intCast(y)));
+            };
         }
         try std.testing.expect(filter.prefilterCrtFrame(storage[0..5], frame) == null);
     }

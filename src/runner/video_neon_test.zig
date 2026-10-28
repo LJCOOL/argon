@@ -292,20 +292,6 @@ test "integer staging vector branches and tails preserve exact pixels and paddin
     }
 }
 
-test "CRT integer staging blends padded RGB565 rows before enlargement" {
-    const source = [_]u16{ 0xf800, 0x001f, 0xffff, 0x07e0, 0x07e0, 0xffff };
-    const frame = SoftwareFrame{ .bytes = @ptrCast(&source), .width = 2, .height = 2, .pitch = 6, .bytes_per_pixel = 2, .format = .rgb565 };
-    var destination = [_]u32{0x12345678} ** 24;
-    try std.testing.expect(subject.stageIntegerCrtFrame(&destination, frame, 6, 4, 4));
-    const expected = [_]u32{ 0xffef005a, 0xffef005a, 0xff5a00ef, 0xff5a00ef };
-    try std.testing.expectEqualSlices(u32, &expected, destination[0..4]);
-    try std.testing.expectEqualSlices(u32, &expected, destination[6..10]);
-    try std.testing.expectEqualSlices(u32, &.{ 0xff00ff00, 0xff00ff00, 0xff00ff00, 0xff00ff00 }, destination[12..16]);
-    try std.testing.expectEqual(@as(u32, 0x12345678), destination[4]);
-    try std.testing.expect(!subject.stageIntegerCrtFrame(destination[0..8], frame, 6, 4, 4));
-    try std.testing.expect(!subject.stageIntegerCrtFrame(&destination, frame, 6, 3, 4));
-}
-
 test "optimized CRT staging preserves sampling and beam output across formats and filters" {
     const filter_ops = @import("video_filter.zig");
     const display_effect = @import("display_effect");
@@ -318,7 +304,7 @@ test "optimized CRT staging preserves sampling and beam output across formats an
     var rows: [5]u32 = undefined;
     for ([_]bool{ false, true }) |is_rgb| {
         const frame = SoftwareFrame{ .bytes = if (is_rgb) @ptrCast(&rgb) else @ptrCast(&argb), .width = 3, .height = 2, .pitch = if (is_rgb) 8 else 16, .bytes_per_pixel = if (is_rgb) 2 else 4, .format = if (is_rgb) .rgb565 else .xrgb8888 };
-        for ([_]@import("osd").ScalingFilter{ .nearest, .bilinear, .sharp_bilinear }) |selected_filter| {
+        for ([_]@import("osd").ScalingFilter{.nearest}) |selected_filter| {
             for ([_]u32{ 1, 2, 3, 7 }) |width| {
                 for ([_]u32{ 1, 2, 5 }) |height| {
                     try std.testing.expect(subject.fillNeonFallbackLuts(&columns, &rows, 3, 2, width, height));
@@ -337,10 +323,12 @@ test "optimized CRT staging preserves sampling and beam output across formats an
                             .crt = true,
                             .beam = beam,
                         }));
-                        var reference: filter_ops.Plan = .{ .crt = true };
+                        var prefiltered_pixels: [6]u32 = undefined;
+                        const prefiltered = filter_ops.prefilterCrtFrame(&prefiltered_pixels, frame).?;
+                        var reference: filter_ops.Plan = .{};
                         try std.testing.expect(reference.prepare(3, 2, width, height, selected_filter));
                         for (0..height) |y| for (0..width) |x| {
-                            const sampled = reference.sample(frame, @intCast(x), @intCast(y));
+                            const sampled = reference.sample(prefiltered, @intCast(x), @intCast(y));
                             const coverage = if (beam) display_effect.crtBeamCoverage(2, height, @intCast(y)) else 0;
                             const expected = display_effect.attenuatePixelCoverage(sampled, coverage);
                             const index = (device.config.screen_height - 3 - y) * stride + stride - 2 - x;
@@ -353,27 +341,6 @@ test "optimized CRT staging preserves sampling and beam output across formats an
             }
         }
     }
-}
-
-test "CRT staging retains direct sampling for sources larger than prefilter storage" {
-    const width = device.config.screen_width + 1;
-    const height = device.config.screen_height;
-    const pixels = try std.testing.allocator.alloc(u32, width * height);
-    defer std.testing.allocator.free(pixels);
-    for (pixels, 0..) |*color, i| color.* = @intCast((i * 76543) & 0xffffff);
-    const output = try std.testing.allocator.alloc(u32, device.config.screen_width * device.config.screen_height);
-    defer std.testing.allocator.free(output);
-    const frame = SoftwareFrame{ .bytes = @ptrCast(pixels.ptr), .width = width, .height = height, .pitch = width * 4, .bytes_per_pixel = 4, .format = .xrgb8888 };
-    var columns: [3]u32 = undefined;
-    var rows: [4]u32 = undefined;
-    try std.testing.expect(subject.fillNeonFallbackLuts(&columns, &rows, width, height, 3, 4));
-    try std.testing.expect(stageNeonCoreFrame(output, .{ .frame = frame, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .destination_stride = device.config.screen_width, .draw_w = 3, .draw_h = 4, .x_offset = 0, .y_offset = 0, .col_lut_rev = &columns, .row_lut = &rows, .crt = true }));
-    var reference: @import("video_filter.zig").Plan = .{ .crt = true };
-    try std.testing.expect(reference.prepare(width, height, 3, 4, .nearest));
-    for (0..4) |y| for (0..3) |x| {
-        const index = (device.config.screen_height - 1 - y) * device.config.screen_width + device.config.screen_width - 1 - x;
-        try std.testing.expectEqual(reference.sample(frame, @intCast(x), @intCast(y)), output[index]);
-    };
 }
 
 test "NEON beam scaling matches exact channel attenuation including scalar tails" {
@@ -398,21 +365,18 @@ test "NEON beam scaling matches exact channel attenuation including scalar tails
     }
 }
 
-test "CRT integer staging preserves exact replication and destination padding across factors" {
-    const rgb = [_]u16{ 0xf800, 0x001f, 0x07e0, 0xffff, 0x001f, 0xffff, 0xf800, 0x07e0 };
+test "non-nearest staging ignores the crt flag" {
     const argb = [_]u32{ 0x00ff0000, 0x000000ff, 0x0000ff00, 0xffffffff, 0x000000ff, 0x00ffffff, 0x00ff0000, 0x0000ff00 };
-    const filter = @import("video_filter.zig");
-    for ([_]bool{ false, true }) |is_rgb| {
-        const frame = SoftwareFrame{ .bytes = if (is_rgb) @ptrCast(&rgb) else @ptrCast(&argb), .width = 3, .height = 2, .pitch = if (is_rgb) 8 else 16, .bytes_per_pixel = if (is_rgb) 2 else 4, .format = if (is_rgb) .rgb565 else .xrgb8888 };
-        for (1..7) |fx| for (1..4) |fy| {
-            var output = [_]u32{0x12345678} ** 126;
-            try std.testing.expect(subject.stageIntegerCrtFrame(&output, frame, 21, @intCast(3 * fx), @intCast(2 * fy)));
-            for (0..2 * fy) |y| {
-                for (0..3 * fx) |x| try std.testing.expectEqual(filter.crtPixel(frame, @intCast(x / fx), @intCast(y / fy)), output[y * 21 + x]);
-                for (3 * fx..21) |x| try std.testing.expectEqual(@as(u32, 0x12345678), output[y * 21 + x]);
-            }
-        };
+    const frame = SoftwareFrame{ .bytes = @ptrCast(&argb), .width = 2, .height = 2, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 };
+    const video_requests = @import("video_requests.zig");
+    var plain = [_]u32{0} ** 16;
+    var crt = [_]u32{0} ** 16;
+    const staged = device.frame_request.StagedImage{ .width = 4, .height = 4, .stride_bytes = 16 };
+    for ([_]bool{ false, true }) |use_crt| {
+        const input = video_requests.FrameInput{ .frame = frame, .back = 0, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .draw_w = 4, .draw_h = 4, .safe_w = 4, .safe_h = 4, .x_offset = 0, .y_offset = 0, .filter = .bilinear };
+        try std.testing.expect(video_requests.stageCoreFrame(if (use_crt) &crt else &plain, input, use_crt, staged, stageNeonCoreFrame));
     }
+    try std.testing.expectEqualSlices(u32, &plain, &crt);
 }
 
 test "NEON fallback lookups and staging follow each orientation" {
