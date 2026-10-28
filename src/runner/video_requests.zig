@@ -109,6 +109,7 @@ pub fn stageCoreFrame(
         .row_lut = row_lut,
         .filter = input.filter,
         .crt = crt,
+        .beam = crt,
     });
 }
 
@@ -134,11 +135,11 @@ pub fn sourceFormat(frame: SoftwareFrame) request_types.PixelFormat {
 }
 
 /// Builds the presenter effect for the active display effect, or null when unavailable.
-pub fn effectRequest(beam_cache: *display_effect.CrtBeamCache(device.config.screen_height), active: display_effect.DisplayEffect, input: FrameInput) ?request_types.Effect {
+pub fn effectRequest(active: display_effect.DisplayEffect, input: FrameInput) ?request_types.Effect {
     const scale_state = &video_state.current().scale;
     return switch (active) {
         .off => .none,
-        .crt => .{ .crt = .{ .beam_coverage = beam_cache.prepare(input.frame.height, input.draw_h, input.safe_h) orelse return null } },
+        .crt => .none,
         .lcd => .{ .lcd = .{
             .source_columns = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..],
             .source_rows = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..],

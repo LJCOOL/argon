@@ -237,8 +237,7 @@ fn activeOsdState() osd_plan.OsdState {
 }
 
 fn effectRequest(active: display_effect.DisplayEffect, input: requests.FrameInput) ?request_types.Effect {
-    const session = &video_state.current().session;
-    return requests.effectRequest(&session.crt_beam_cache, active, input);
+    return requests.effectRequest(active, input);
 }
 
 fn prepareSettingsBackground() bool {

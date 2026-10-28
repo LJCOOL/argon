@@ -1670,6 +1670,13 @@ test "core request selects who scales the staged pixels" {
     }
 }
 
+test "crt core request needs no scanline mask" {
+    var input = requestInput(.nearest, request_xrgb);
+    input.safe_h = 4;
+    input.draw_h = 4;
+    try std.testing.expect(subject.TestAccess.effectRequest(.crt, input).? == .none);
+}
+
 test "effect request maps each display effect and its inputs" {
     const columns = [_]u32{ 3, 2, 1 };
     const rows = [_]u32{ 9, 8 };
@@ -1685,11 +1692,10 @@ test "effect request maps each display effect and its inputs" {
     try std.testing.expectEqualSlices(u32, &columns, lcd.source_columns);
     try std.testing.expectEqualSlices(u32, &rows, lcd.source_rows);
 
-    const crt = subject.TestAccess.effectRequest(.crt, input).?.crt;
-    try std.testing.expectEqual(@as(usize, 4), crt.beam_coverage.len);
+    try std.testing.expect(subject.TestAccess.effectRequest(.crt, input).? == .none);
 
     input.safe_h = 0;
-    try std.testing.expect(subject.TestAccess.effectRequest(.crt, input) == null);
+    try std.testing.expect(subject.TestAccess.effectRequest(.crt, input).? == .none);
 }
 
 test "source format and badge placement map to request values" {

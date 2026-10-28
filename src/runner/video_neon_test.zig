@@ -341,6 +341,40 @@ test "optimized CRT staging preserves sampling and beam output across formats an
     }
 }
 
+test "nearest crt staging dims rows by beam coverage" {
+    const display_effect = @import("display_effect");
+    const argb = [_]u32{ 0x00ff8040, 0x00204080 };
+    const frame = SoftwareFrame{ .bytes = @ptrCast(&argb), .width = 1, .height = 2, .pitch = 4, .bytes_per_pixel = 4, .format = .xrgb8888 };
+    const video_requests = @import("video_requests.zig");
+    const stride = device.config.screen_width;
+    const columns = [_]u32{0};
+    const rows = [_]u32{ 0, 0, 1, 1 };
+    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
+        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+        const destination = try std.testing.allocator.alloc(u32, stride * device.config.screen_height);
+        defer std.testing.allocator.free(destination);
+        @memset(destination, 0xff000000);
+        const input = video_requests.FrameInput{ .frame = frame, .back = 0, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .draw_w = 1, .draw_h = 4, .safe_w = 1, .safe_h = 4, .x_offset = 0, .y_offset = 0, .filter = .nearest, .col_lut_rev = &columns, .row_lut = &rows };
+        const Stage = struct {
+            fn stage(buffer: []u32, core: subject.NeonCoreInput) bool {
+                return subject.stageNeonCoreFrameFor(orientation, buffer, core);
+            }
+        };
+        const staged = device.frame_request.StagedImage{ .width = stride, .height = device.config.screen_height, .stride_bytes = stride * 4 };
+        try std.testing.expect(video_requests.stageCoreFrame(destination, input, true, staged, Stage.stage));
+        const plain = try std.testing.allocator.alloc(u32, stride * device.config.screen_height);
+        defer std.testing.allocator.free(plain);
+        @memset(plain, 0xff000000);
+        try std.testing.expect(video_requests.stageCoreFrame(plain, input, false, staged, Stage.stage));
+        const physical = device.panel_order.rect(orientation, .{ .x = 0, .y = 0, .width = 1, .height = 4 }, stride, device.config.screen_height);
+        for (0..4) |y| {
+            const index = (physical.y + device.panel_order.index(orientation, y, 4)) * stride + physical.x;
+            const expected = display_effect.attenuatePixelCoverage(plain[index], display_effect.crtBeamCoverage(2, 4, @intCast(y)));
+            try std.testing.expectEqual(expected, destination[index]);
+        }
+    }
+}
+
 test "NEON beam scaling matches exact channel attenuation including scalar tails" {
     const display_effect = @import("display_effect");
     var source: [257]u32 = undefined;

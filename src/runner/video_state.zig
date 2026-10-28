@@ -239,7 +239,6 @@ pub const OverlayRectsCache = struct {
 /// Holds main-thread video session state, reset by `resetState`.
 /// The blit worker never reads or writes these fields.
 pub const Session = struct {
-    crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{},
     requested_ui_scale: ?u8 = null,
     overlay_layer_ready: bool = false,
     overlay_rects_cache: OverlayRectsCache = .{},

@@ -500,6 +500,36 @@ test "native bilinear recovery rescales staged pixels into the page" {
     }
 }
 
+test "crt core request accepts without a scanline mask" {
+    var available = presenter.Availability{ .clear_source = true };
+    available.scanline_mask = false;
+    var request = coreRequest(coreFrame(320, 240, .xrgb8888));
+    request.content.core.effect = .none;
+    try std.testing.expect(presenter.accepts(&request, available));
+}
+
+test "crt fallback recovery dims once" {
+    const page = try recoveryPage();
+    defer std.testing.allocator.free(page);
+    const staged = try std.testing.allocator.alloc(u32, screen_width * screen_height);
+    defer std.testing.allocator.free(staged);
+    for (staged, 0..) |*pixel, i| pixel.* = 0xff000000 | @as(u32, @intCast(i & 0xffffff));
+    var core = coreFrame(1, 1, .xrgb8888);
+    core.staging = .cpu_scaled;
+    core.viewport = viewport(0, 0, 3, 4);
+    core.effect = .none;
+    core.staged = .{ .width = screen_width, .height = screen_height, .stride_bytes = screen_width * 4 };
+    const request = coreRequest(core);
+    var frame: presenter.Frame = .{};
+    try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
+        .clear = clear_source,
+        .core = stagedSource(screen_width, screen_height, screen_width * 4),
+    }));
+    try std.testing.expect(frame.crt_coverage == null);
+    try std.testing.expect(presenter.recoverFrom(&frame, page, std.mem.sliceAsBytes(staged), screen_width * 4));
+    try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(staged), page[0 .. staged.len * 4]);
+}
+
 test "recovery retains captured CRT beam gaps" {
     const page = try recoveryPage();
     defer std.testing.allocator.free(page);
