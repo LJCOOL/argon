@@ -1194,7 +1194,7 @@ test "profiled frame log appends retained timing averages" {
         .submission_avg_us = 12,
     });
 
-    try std.testing.expectEqualStrings("frame: avg_us=1 max_us=2 budget_us=3 over_budget=4/600 skip_frames=5/600 blit_avg_us=6 scale_avg_us=7 pan_avg_us=8 pan_frames=9 period_avg_us=10 raw_captures=17 raw_capture_avg_us=11 submission_avg_us=12", line);
+    try std.testing.expectEqualStrings("frame: avg_us=1 max_us=2 budget_us=3 over_budget=4/600 skip_frames=5/600 blit_avg_us=6 scale_avg_us=7 pan_avg_us=8 pan_frames=9 period_avg_us=10 raw_captures=17 raw_capture_avg_us=11 submission_avg_us=12 gpu_avg_us=0 flip_avg_us=0 lease_avg_us=0", line);
 }
 
 test "unprofiled frame log reports raw capture counters" {
@@ -1215,7 +1215,33 @@ test "unprofiled frame log reports raw capture counters" {
         .raw_capture_avg_us = 0,
     });
 
-    try std.testing.expect(std.mem.endsWith(u8, line, "raw_captures=0 raw_capture_avg_us=0"));
+    try std.testing.expect(std.mem.endsWith(u8, line, "raw_captures=0 raw_capture_avg_us=0 gpu_avg_us=0 flip_avg_us=0 lease_avg_us=0"));
+}
+
+test "frame performance log reports gpu flip and lease averages" {
+    var buffer: [512]u8 = undefined;
+    const fields: subject.FramePerformanceLog = .{
+        .avg_us = 1,
+        .max_us = 2,
+        .budget_us = 3,
+        .over_budget = 4,
+        .skip_frames = 5,
+        .blit_avg_us = 6,
+        .scale_avg_us = 7,
+        .pan_avg_us = 8,
+        .pan_frames = 9,
+        .period_avg_us = 10,
+        .profile_enabled = false,
+        .gpu_avg_us = 9200,
+        .flip_avg_us = 8600,
+        .lease_avg_us = 5000,
+    };
+    const line = formatFramePerformanceLog(&buffer, fields);
+    try std.testing.expect(std.mem.endsWith(u8, line, "gpu_avg_us=9200 flip_avg_us=8600 lease_avg_us=5000"));
+    var profiled = fields;
+    profiled.profile_enabled = true;
+    const profiled_line = formatFramePerformanceLog(&buffer, profiled);
+    try std.testing.expect(std.mem.endsWith(u8, profiled_line, "gpu_avg_us=9200 flip_avg_us=8600 lease_avg_us=5000"));
 }
 
 test "settings software fallback consumes pending development screenshots" {

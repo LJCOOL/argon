@@ -289,7 +289,12 @@ fn tryBeginHardwareFrame(input: requests.FrameInput) ?*presenter.Frame {
     const effect = effectRequest(video_state.current().effect.active, input) orelse return null;
     const request = requests.coreFrameRequest(input, staged, effect, overlay_active, osd_tile, badge_active);
 
-    const frame = presenter.beginFrame(&request) orelse return null;
+    const lease_start_ns = clock.nowNs();
+    const lease = presenter.beginFrame(&request);
+    const perf = &video_state.current().perf;
+    perf.lease_ns_total += clock.nowNs() -| lease_start_ns;
+    perf.lease_frames += 1;
+    const frame = lease orelse return null;
     var keep_frame = false;
     defer if (!keep_frame) presenter.cancelFrame(frame);
     if (!presenterStillActive()) return null;
@@ -489,11 +494,15 @@ pub fn samplePanStats() void {
     if (!framebuffer.db_enabled) {
         perf.pan_ns_total = 0;
         perf.pan_frames = 0;
+        perf.gpu_ns_total = 0;
+        perf.flip_ns_total = 0;
         return;
     }
     const stats = framebuffer.blit_thread.takeStats();
     perf.pan_ns_total = stats.ns_total;
     perf.pan_frames = stats.count;
+    perf.gpu_ns_total = stats.gpu_ns_total;
+    perf.flip_ns_total = stats.flip_ns_total;
 }
 
 /// Returns fit geometry for aspect.

@@ -252,6 +252,14 @@ pub const Perf = struct {
     pan_ns_total: u64 = 0,
     /// Counts pages included in pan timing.
     pan_frames: u32 = 0,
+    /// Accumulates GPU job time per pan in nanoseconds.
+    gpu_ns_total: u64 = 0,
+    /// Accumulates page-flip call time in nanoseconds.
+    flip_ns_total: u64 = 0,
+    /// Accumulates frame lease acquisition time in nanoseconds.
+    lease_ns_total: u64 = 0,
+    /// Counts leases included in lease timing.
+    lease_frames: u32 = 0,
     /// Accumulates scaled output production time in nanoseconds.
     scale_ns_total: u64 = 0,
     /// Counts frames included in scaled output timing.

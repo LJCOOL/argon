@@ -81,6 +81,18 @@ pub const FramePerf = struct {
                     vs.perf.pan_ns_total / vs.perf.pan_frames / 1000
                 else
                     0;
+                const gpu_avg_us: u64 = if (vs.perf.pan_frames > 0)
+                    vs.perf.gpu_ns_total / vs.perf.pan_frames / 1000
+                else
+                    0;
+                const flip_avg_us: u64 = if (vs.perf.pan_frames > 0)
+                    vs.perf.flip_ns_total / vs.perf.pan_frames / 1000
+                else
+                    0;
+                const lease_avg_us: u64 = if (vs.perf.lease_frames > 0)
+                    vs.perf.lease_ns_total / vs.perf.lease_frames / 1000
+                else
+                    0;
                 const period_avg_us: u64 = (work_end_ns -| self.window_start_ns) / 600 / 1000;
                 const raw_capture_avg_us: u64 = if (vs.perf.raw_capture_count > 0)
                     vs.perf.raw_capture_ns_total / vs.perf.raw_capture_count / 1000
@@ -105,6 +117,9 @@ pub const FramePerf = struct {
                         .raw_captures = vs.perf.raw_capture_count,
                         .raw_capture_avg_us = raw_capture_avg_us,
                         .submission_avg_us = submission_avg_us,
+                        .gpu_avg_us = gpu_avg_us,
+                        .flip_avg_us = flip_avg_us,
+                        .lease_avg_us = lease_avg_us,
                     });
                 } else video.formatFramePerformanceLog(&pb, .{
                     .avg_us = self.work_ns / 600 / 1000,
@@ -120,6 +135,9 @@ pub const FramePerf = struct {
                     .profile_enabled = false,
                     .raw_captures = vs.perf.raw_capture_count,
                     .raw_capture_avg_us = raw_capture_avg_us,
+                    .gpu_avg_us = gpu_avg_us,
+                    .flip_avg_us = flip_avg_us,
+                    .lease_avg_us = lease_avg_us,
                 });
                 argonrun_log.info(pm);
             }
@@ -134,6 +152,8 @@ pub const FramePerf = struct {
             vs.perf.scale_frames = 0;
             video.resetRawCaptureWindow();
             vs.perf.submission_ns_total = 0;
+            vs.perf.lease_ns_total = 0;
+            vs.perf.lease_frames = 0;
             self.window_start_ns = 0;
         }
     }
