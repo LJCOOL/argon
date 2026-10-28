@@ -296,3 +296,29 @@ test "CRT preview blends neighboring colors without blurring between rows" {
     try std.testing.expectEqual(@as(u32, 0xff00ff00), output[2]);
     try std.testing.expectEqual(@as(u32, 0xff00ff00), output[3]);
 }
+
+test "preview draws no effect under a bilinear filter" {
+    const old_scale = scale_state.*;
+    const old_effect = video_state.test_state.effect.active;
+    defer {
+        scale_state.* = old_scale;
+        video_state.test_state.effect.active = old_effect;
+    }
+    video_state.test_state.effect.active = .lcd;
+
+    const frame_pixels = [_]u8{ 0x56, 0x34, 0x12, 0, 0x10, 0x20, 0x30, 0 };
+    const frame = core_frame.FrameView{ .width = 1, .height = 2, .format = .xrgb8888, .pixels = &frame_pixels };
+    const pixel_count = device.config.screen_width * device.config.screen_height;
+    const with_effect = try std.testing.allocator.alloc(u32, pixel_count);
+    defer std.testing.allocator.free(with_effect);
+    const without_effect = try std.testing.allocator.alloc(u32, pixel_count);
+    defer std.testing.allocator.free(without_effect);
+    @memset(with_effect, 0);
+    @memset(without_effect, 0);
+    const rect = .{ .x = 0, .y = 0, .width = device.config.screen_width, .height = device.config.screen_height };
+
+    try std.testing.expect(renderCorePreviewWithSettings(std.testing.allocator, with_effect, rect, frame, .{ .scale_mode = .stretch, .scaling_filter = .bilinear, .display_effect = .crt }));
+    try std.testing.expect(renderCorePreviewWithSettings(std.testing.allocator, without_effect, rect, frame, .{ .scale_mode = .stretch, .scaling_filter = .bilinear, .display_effect = .off }));
+    try std.testing.expectEqualSlices(u32, without_effect, with_effect);
+    try std.testing.expectEqual(display_effect.DisplayEffect.lcd, video_state.test_state.effect.active);
+}

@@ -287,7 +287,7 @@ fn tryBeginHardwareFrame(input: requests.FrameInput) ?*presenter.Frame {
     const dimensions = requests.coreDimensions(input) orelse return null;
     const staging_stride_bytes = presenter.stagingStrideBytes(dimensions.width) orelse return null;
     const staged = request_types.StagedImage{ .width = dimensions.width, .height = dimensions.height, .stride_bytes = staging_stride_bytes };
-    const effect = effectRequest(video_state.current().effect.active, input) orelse return null;
+    const effect = effectRequest(video_state.drawnEffect(video_state.current()), input) orelse return null;
     const request = requests.coreFrameRequest(input, staged, effect, overlay_rects, osd_tile, badge_active);
 
     const lease_start_ns = clock.nowNs();
@@ -311,7 +311,7 @@ fn tryBeginHardwareFrame(input: requests.FrameInput) ?*presenter.Frame {
         if (!osd.get().ff_badge_tile_ready or !layers.prepareBadgeLayer()) return null;
     }
 
-    if (!requests.stageBegunCore(frame, input, video_state.current().effect.active == .crt, staged, stageNeonCoreFrame)) return null;
+    if (!requests.stageBegunCore(frame, input, video_state.drawnEffect(video_state.current()) == .crt, staged, stageNeonCoreFrame)) return null;
     keep_frame = true;
     return frame;
 }
@@ -621,7 +621,7 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     const top = native.top orelse return false;
     const bottom = native.bottom orelse return false;
     if (dev_screenshot.pending() or osd_state.raw_snapshot_state == .requested or
-        bench_hash.pendingSlot(bench) != null or video_state.current().effect.active != .off) return false;
+        bench_hash.pendingSlot(bench) != null or video_state.drawnEffect(video_state.current()) != .off) return false;
     if (flags.skip_frame or flags.ff_suppress_present) return true;
     if (!shared.presenter_active.load(.acquire) or !presentReady() or !scale_state.scale_ready or
         framebuffer.fb_fd < 0 or device.config.screen_width < 256 or device.config.screen_height < 384) return false;
@@ -893,7 +893,7 @@ fn renderNeonBaseFrame(back: u32, frame: SoftwareFrame, geometry: NeonViewportGe
     const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
     var filtered_geometry = geometry;
     filtered_geometry.filter = scale_state.effectiveFilter();
-    filtered_geometry.crt = video_state.current().effect.active == .crt;
+    filtered_geometry.crt = video_state.drawnEffect(video_state.current()) == .crt;
     return neon_ops.renderNeonBaseFrame(destination, frame, filtered_geometry);
 }
 

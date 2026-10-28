@@ -109,7 +109,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         }
     }
 
-    const active_effect = video_state.current().effect.active;
+    const active_effect = video_state.drawnEffect(video_state.current());
     var filter_plan: filter_ops.Plan = .{ .crt = active_effect == .crt };
     const selected_filter = scale_state.effectiveFilter();
     const software_frame = @import("video_frame.zig").SoftwareFrame{

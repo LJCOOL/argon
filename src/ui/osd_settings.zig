@@ -93,7 +93,9 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
             .overlay => {
                 if (state.scale_mode != .stretch) result.overlay_index = previousOverlayIndex(state.overlay_index, state.overlay_count);
             },
-            .effect => result.effect = display_effect.previousForSystem(state.effect, state.system_tag),
+            .effect => if (effectsAvailable(state.scale_mode, state.filter)) {
+                result.effect = display_effect.previousForSystem(state.effect, state.system_tag);
+            },
             .ds_layout => if (std.mem.eql(u8, state.system_tag, "DS")) {
                 result.ds_layout = state.ds_layout.toggle();
             },
@@ -106,7 +108,9 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
             .overlay => {
                 if (state.scale_mode != .stretch) result.overlay_index = nextOverlayIndex(state.overlay_index, state.overlay_count);
             },
-            .effect => result.effect = display_effect.nextForSystem(state.effect, state.system_tag),
+            .effect => if (effectsAvailable(state.scale_mode, state.filter)) {
+                result.effect = display_effect.nextForSystem(state.effect, state.system_tag);
+            },
             .ds_layout => if (std.mem.eql(u8, state.system_tag, "DS")) {
                 result.ds_layout = state.ds_layout.toggle();
             },
@@ -195,6 +199,11 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const DisplayEffect = ModuleTestOwner.DisplayEffect;
 } else struct {};
+
+/// Reports whether display effects can draw; Integer mode always replicates pixels exactly.
+pub fn effectsAvailable(scale_mode: ScaleMode, filter: ScalingFilter) bool {
+    return scale_mode == .integer or filter == .nearest;
+}
 
 /// Selects pixel interpolation independently of viewport dimensions.
 pub const ScalingFilter = enum {

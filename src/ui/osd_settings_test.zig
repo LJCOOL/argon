@@ -196,3 +196,20 @@ test "saved shimmerless selection migrates to sharp bilinear" {
     try std.testing.expectEqualStrings("Sharp Bilinear", migrated.label());
     try std.testing.expectEqualStrings("sharp_bilinear", migrated.toString());
 }
+
+test "effect row ignores left and right when effects are unavailable" {
+    const state = SettingsNavigationState{
+        .focus = .effect,
+        .scale_mode = .fit,
+        .filter = .sharp_bilinear,
+        .overlay_index = 0,
+        .overlay_count = 2,
+        .effect = .crt,
+        .system_tag = "SNES",
+    };
+    try std.testing.expectEqual(DisplayEffect.crt, applySettingsInput(state, .left).effect);
+    try std.testing.expectEqual(DisplayEffect.crt, applySettingsInput(state, .right).effect);
+    try std.testing.expect(!subject.effectsAvailable(.fit, .bilinear));
+    try std.testing.expect(subject.effectsAvailable(.fit, .nearest));
+    try std.testing.expect(subject.effectsAvailable(.integer, .bilinear));
+}
