@@ -90,7 +90,7 @@ test "MI_GFX frame plan rejects a non-clear first operation" {
     try std.testing.expect(!plan.validate());
 }
 
-test "MI_GFX frame plan append is bounded at twelve operations" {
+test "MI_GFX frame plan append is bounded at thirteen operations" {
     const operation: flip_gfx.PlanOperation = .{ .primary = .{
         .source = .{
             .kind = .clear,

@@ -87,3 +87,32 @@ test "no spans yields no rects" {
     const result = subject.overlayRects(&.{}, screen_width, test_viewport);
     try std.testing.expectEqual(@as(u8, 0), result.len);
 }
+
+test "overlayRectsFor recomputes when the viewport or overlay changes" {
+    const layers = @import("video_layers.zig");
+    const framebuffer = &video_state.current().framebuffer;
+    const previous = framebuffer.overlay_spans;
+    defer framebuffer.overlay_spans = previous;
+
+    var spans = [_]OverlaySpan{span(0, 0, 8)};
+    framebuffer.overlay_spans = spans[0..];
+    var cache = video_state.OverlayRectsCache{};
+
+    const first = layers.overlayRectsFor(&cache, test_viewport).?;
+    try std.testing.expect(cache.valid);
+    try std.testing.expectEqual(first.len, layers.overlayRectsFor(&cache, test_viewport).?.len);
+
+    // A changed viewport replaces the cached key.
+    const moved = Rect{ .x = 0, .y = 0, .width = 8, .height = 4 };
+    _ = layers.overlayRectsFor(&cache, moved).?;
+    try std.testing.expect(std.meta.eql(cache.viewport, moved));
+
+    // Invalidating the cache after a reload recomputes against the new spans.
+    spans[0] = span(16, 2, 4);
+    cache.valid = false;
+    const third = layers.overlayRectsFor(&cache, moved).?;
+    try std.testing.expectEqual(@as(u32, 2), third.rects[0].y);
+
+    framebuffer.overlay_spans = &.{};
+    try std.testing.expect(layers.overlayRectsFor(&cache, moved) == null);
+}
