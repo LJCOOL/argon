@@ -304,39 +304,37 @@ test "optimized CRT staging preserves sampling and beam output across formats an
     var rows: [5]u32 = undefined;
     for ([_]bool{ false, true }) |is_rgb| {
         const frame = SoftwareFrame{ .bytes = if (is_rgb) @ptrCast(&rgb) else @ptrCast(&argb), .width = 3, .height = 2, .pitch = if (is_rgb) 8 else 16, .bytes_per_pixel = if (is_rgb) 2 else 4, .format = if (is_rgb) .rgb565 else .xrgb8888 };
-        for ([_]@import("osd").ScalingFilter{.nearest}) |selected_filter| {
-            for ([_]u32{ 1, 2, 3, 7 }) |width| {
-                for ([_]u32{ 1, 2, 5 }) |height| {
-                    try std.testing.expect(subject.fillNeonFallbackLuts(&columns, &rows, 3, 2, width, height));
-                    for ([_]bool{ false, true }) |beam| {
-                        try std.testing.expect(stageNeonCoreFrame(output, .{
-                            .frame = frame,
-                            .format = if (is_rgb) libretro.RETRO_PIXEL_FORMAT_RGB565 else libretro.RETRO_PIXEL_FORMAT_XRGB8888,
-                            .destination_stride = stride,
-                            .draw_w = width,
-                            .draw_h = height,
-                            .x_offset = 1,
-                            .y_offset = 2,
-                            .col_lut_rev = &columns,
-                            .row_lut = &rows,
-                            .filter = selected_filter,
-                            .crt = true,
-                            .beam = beam,
-                        }));
-                        var prefiltered_pixels: [6]u32 = undefined;
-                        const prefiltered = filter_ops.prefilterCrtFrame(&prefiltered_pixels, frame).?;
-                        var reference: filter_ops.Plan = .{};
-                        try std.testing.expect(reference.prepare(3, 2, width, height, selected_filter));
-                        for (0..height) |y| for (0..width) |x| {
-                            const sampled = reference.sample(prefiltered, @intCast(x), @intCast(y));
-                            const coverage = if (beam) display_effect.crtBeamCoverage(2, height, @intCast(y)) else 0;
-                            const expected = display_effect.attenuatePixelCoverage(sampled, coverage);
-                            const index = (device.config.screen_height - 3 - y) * stride + stride - 2 - x;
-                            try std.testing.expectEqual(expected, output[index]);
-                        };
-                        try std.testing.expectEqual(@as(u32, 0xff000000), output[0]);
-                        try std.testing.expectEqual(@as(u32, 0xff000000), output[output.len - 1]);
-                    }
+        for ([_]u32{ 1, 2, 3, 7 }) |width| {
+            for ([_]u32{ 1, 2, 5 }) |height| {
+                try std.testing.expect(subject.fillNeonFallbackLuts(&columns, &rows, 3, 2, width, height));
+                for ([_]bool{ false, true }) |beam| {
+                    try std.testing.expect(stageNeonCoreFrame(output, .{
+                        .frame = frame,
+                        .format = if (is_rgb) libretro.RETRO_PIXEL_FORMAT_RGB565 else libretro.RETRO_PIXEL_FORMAT_XRGB8888,
+                        .destination_stride = stride,
+                        .draw_w = width,
+                        .draw_h = height,
+                        .x_offset = 1,
+                        .y_offset = 2,
+                        .col_lut_rev = &columns,
+                        .row_lut = &rows,
+                        .filter = .nearest,
+                        .crt = true,
+                        .beam = beam,
+                    }));
+                    var prefiltered_pixels: [6]u32 = undefined;
+                    const prefiltered = filter_ops.prefilterCrtFrame(&prefiltered_pixels, frame).?;
+                    var reference: filter_ops.Plan = .{};
+                    try std.testing.expect(reference.prepare(3, 2, width, height, .nearest));
+                    for (0..height) |y| for (0..width) |x| {
+                        const sampled = reference.sample(prefiltered, @intCast(x), @intCast(y));
+                        const coverage = if (beam) display_effect.crtBeamCoverage(2, height, @intCast(y)) else 0;
+                        const expected = display_effect.attenuatePixelCoverage(sampled, coverage);
+                        const index = (device.config.screen_height - 3 - y) * stride + stride - 2 - x;
+                        try std.testing.expectEqual(expected, output[index]);
+                    };
+                    try std.testing.expectEqual(@as(u32, 0xff000000), output[0]);
+                    try std.testing.expectEqual(@as(u32, 0xff000000), output[output.len - 1]);
                 }
             }
         }

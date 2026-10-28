@@ -8,11 +8,11 @@ const display_effect = @import("display_effect");
 const video_state = @import("video_state.zig");
 const scale_mod = @import("scale.zig");
 const filter_ops = @import("video_filter.zig");
+const neon_ops = @import("video_neon.zig");
 const libretro = @import("libretro.zig");
 const argonrun_log = @import("log.zig");
 const overlay_ops = @import("video_overlay.zig");
 const OverlayData = overlay_ops.OverlayData;
-var crt_source_pixels: [device.config.screen_width * device.config.screen_height]u32 align(64) = undefined;
 var crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{};
 /// Backs launcher previews composed while no game session has bound video state.
 var launcher_preview_state: video_state.State = .{};
@@ -122,7 +122,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         .format = if (frame.format == .rgb565) .rgb565 else .xrgb8888,
     };
     if (active_effect == .crt) {
-        if (filter_ops.prefilterCrtFrame(&crt_source_pixels, software_frame)) |prefiltered| software_frame = prefiltered;
+        if (neon_ops.prefilterCrtSource(software_frame)) |prefiltered| software_frame = prefiltered;
     }
     if (!filter_plan.prepare(frame.width, frame.height, draw_width, draw_height, selected_filter)) return false;
     const beam_rows = if (active_effect == .crt)

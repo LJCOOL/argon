@@ -94,8 +94,8 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
     );
     var source_frame = input.frame;
     var source_format = input.format;
-    if (input.crt) {
-        if (filter_ops.prefilterCrtFrame(&crt_source_pixels, input.frame)) |prefiltered| {
+    if (input.crt and input.filter == .nearest) {
+        if (prefilterCrtSource(input.frame)) |prefiltered| {
             source_frame = prefiltered;
             source_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
         }
@@ -152,6 +152,11 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
         else => unreachable,
     }
     return true;
+}
+
+/// Prefilters a frame with horizontal CRT blending into shared storage; returns null when it does not fit.
+pub fn prefilterCrtSource(frame: SoftwareFrame) ?SoftwareFrame {
+    return filter_ops.prefilterCrtFrame(&crt_source_pixels, frame);
 }
 
 /// Converts and replicates native pixels into upright staging; rejects invalid integer factors, storage, pitch, or alignment.
