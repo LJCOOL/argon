@@ -264,11 +264,6 @@ test "ARGB8888 validation rejects undersized or over-capacity sources" {
     try std.testing.expect(!flip_gfx.isValidArgb8888Blit(752, 560, 3024, 0, 0, 1, 1));
 }
 
-test "MI_GFX scanline mask uses an aligned single-pixel stride" {
-    try std.testing.expectEqual(@as(?u32, 16), flip_gfx.scanlineMaskStrideBytes());
-    try std.testing.expect(flip_gfx.isValidArgb8888Blit(1, 560, 16, 0, 0, 752, 560));
-}
-
 test "MI_GFX LCD mask uses a full ARGB panel stride" {
     try std.testing.expectEqual(@as(?u32, 3008), flip_gfx.lcdMaskStrideBytes());
 }
@@ -339,28 +334,6 @@ test "native scaled full-page primary permits overlays without clear" {
     try std.testing.expectEqual(@as(?u32, null), flip_gfx.planStagingFlushBytes(&plan, 0x100000, 393215));
     plan.ops[0].primary.dst_w -= 1;
     try std.testing.expect(!plan.validate());
-}
-
-test "scanline mask cache rebuilds only on key change" {
-    var cache: flip_gfx.TestAccess.ScanlineMaskCache = .{};
-    var bytes = [_]u8{0xaa} ** 48;
-    const key = flip_gfx.ScanlineMaskKey{ .source_h = 240, .draw_h = 480, .safe_h = 2, .y_offset = 0, .format = .argb8888 };
-    try std.testing.expect(cache.prepare(&bytes, key, &.{ 0, 128 }));
-    try std.testing.expectEqual(@as(u32, 0x20000000), std.mem.readInt(u32, bytes[16..20], .little));
-    try std.testing.expectEqual(@as(u8, 0), bytes[31]);
-    try std.testing.expectEqual(@as(u8, 0xaa), bytes[32]);
-    try std.testing.expect(!cache.prepare(&bytes, key, &.{ 0, 128 }));
-    try std.testing.expect(cache.matches(key));
-    inline for (.{ "source_h", "draw_h", "safe_h", "y_offset" }) |field| {
-        var changed = key;
-        @field(changed, field) += 1;
-        try std.testing.expect(!cache.matches(changed));
-    }
-    var reformatted = key;
-    reformatted.format = .rgb565;
-    try std.testing.expect(!cache.matches(reformatted));
-    cache = .{};
-    try std.testing.expect(!cache.matches(key));
 }
 
 test "lcd mask is not current before initialisation" {

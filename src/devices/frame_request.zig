@@ -46,16 +46,8 @@ pub const Staging = enum {
 pub const Effect = union(enum) {
     /// Presents the frame without a display effect.
     none,
-    /// Darkens scanline gaps with one coverage entry per visible row.
-    crt: Crt,
     /// Overlays an LCD grid aligned to source pixel groups.
     lcd: Lcd,
-
-    /// Carries CRT beam coverage.
-    pub const Crt = struct {
-        /// Lists coverage for each visible row from the top of the viewport.
-        beam_coverage: []const u8,
-    };
 
     /// Carries the source mapping the LCD grid follows.
     pub const Lcd = struct {

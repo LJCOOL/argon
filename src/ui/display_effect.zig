@@ -54,12 +54,6 @@ pub fn CrtBeamCache(comptime capacity: usize) type {
     };
 }
 
-/// Returns a black mask pixel scaled to the supplied dark-band coverage.
-pub fn scanlineMaskPixelCoverage(coverage: u8) u32 {
-    const alpha = @as(u32, coverage) * 0x40 / 255;
-    return alpha << 24;
-}
-
 /// Attenuates opaque RGB channels with the same coverage and rounding as the hardware black overlay.
 pub fn attenuatePixelCoverage(color: u32, coverage: u8) u32 {
     if (coverage == 0) return color | 0xff000000;

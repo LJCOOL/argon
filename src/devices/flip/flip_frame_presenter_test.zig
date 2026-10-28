@@ -98,16 +98,8 @@ test "requests need every resource their content and layers use" {
 
 test "effect requests need their mask resources" {
     const available = presenter.Availability{ .clear_source = true };
-    const coverage = [_]u8{0} ** 4;
     const columns = [_]u32{0};
     const rows = [_]u32{0};
-
-    var scanlines = coreRequest(coreFrame(320, 240, .xrgb8888));
-    scanlines.content.core.effect = .{ .crt = .{ .beam_coverage = &coverage } };
-    var no_scanline_mask = available;
-    no_scanline_mask.scanline_mask = false;
-    try std.testing.expect(!presenter.accepts(&scanlines, no_scanline_mask));
-    try std.testing.expect(presenter.accepts(&scanlines, available));
 
     var lcd = coreRequest(coreFrame(320, 240, .xrgb8888));
     lcd.content.core.effect = .{ .lcd = .{ .source_columns = &columns, .source_rows = &rows } };
@@ -245,9 +237,7 @@ test "native plans reject a clipped viewport" {
 test "frame plan orders clear effects overlay OSD and badge" {
     const tile = types.Rect{ .x = 100, .y = 200, .width = 80, .height = 40 };
     const badge = types.Rect{ .x = 664, .y = 8, .width = 64, .height = 32 };
-    const coverage = [_]u8{0x40} ** 480;
-    var core = coreFrame(320, 240, .xrgb8888);
-    core.effect = .{ .crt = .{ .beam_coverage = &coverage } };
+    const core = coreFrame(320, 240, .xrgb8888);
     var request = coreRequest(core);
     request.overlay = fullOverlay();
     request.osd = tile;
@@ -257,7 +247,6 @@ test "frame plan orders clear effects overlay OSD and badge" {
     try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
         .clear = clear_source,
         .core = stagedSource(320, 240, 1280),
-        .effect = .{ .kind = .scanline, .padd = 0, .width = 1, .height = 240, .stride_bytes = 16, .used_bytes = 3840 },
         .overlay = overlaySource(),
         .osd = tileSource(tile),
         .badge = badgeSource(badge),
@@ -265,12 +254,11 @@ test "frame plan orders clear effects overlay OSD and badge" {
 
     const plan = &frame.plan;
     try std.testing.expectEqual(flip_gfx.SourceKind.staging, plan.ops[0].primary.source.kind);
-    try std.testing.expectEqual(flip_gfx.SourceKind.overlay, plan.ops[2].blend.source.kind);
-    try std.testing.expectEqual(@as(u32, screen_width - tile.x - tile.width), plan.ops[3].blend.dst_x);
-    try std.testing.expectEqual(@as(u32, screen_height - tile.y - tile.height), plan.ops[3].blend.dst_y);
-    try std.testing.expectEqual(flip_gfx.SourceKind.badge, plan.ops[4].blend.source.kind);
-    try std.testing.expectEqual(@as(u8, 5), plan.op_count);
-    try std.testing.expect(frame.crt_coverage != null);
+    try std.testing.expectEqual(flip_gfx.SourceKind.overlay, plan.ops[1].blend.source.kind);
+    try std.testing.expectEqual(@as(u32, screen_width - tile.x - tile.width), plan.ops[2].blend.dst_x);
+    try std.testing.expectEqual(@as(u32, screen_height - tile.y - tile.height), plan.ops[2].blend.dst_y);
+    try std.testing.expectEqual(flip_gfx.SourceKind.badge, plan.ops[3].blend.source.kind);
+    try std.testing.expectEqual(@as(u8, 4), plan.op_count);
 }
 
 test "off-screen OSD keeps a core-only plan" {
@@ -500,15 +488,7 @@ test "native bilinear recovery rescales staged pixels into the page" {
     }
 }
 
-test "crt core request accepts without a scanline mask" {
-    var available = presenter.Availability{ .clear_source = true };
-    available.scanline_mask = false;
-    var request = coreRequest(coreFrame(320, 240, .xrgb8888));
-    request.content.core.effect = .none;
-    try std.testing.expect(presenter.accepts(&request, available));
-}
-
-test "crt fallback recovery dims once" {
+test "fallback recovery copies staged pixels" {
     const page = try recoveryPage();
     defer std.testing.allocator.free(page);
     const staged = try std.testing.allocator.alloc(u32, screen_width * screen_height);
@@ -525,53 +505,8 @@ test "crt fallback recovery dims once" {
         .clear = clear_source,
         .core = stagedSource(screen_width, screen_height, screen_width * 4),
     }));
-    try std.testing.expect(frame.crt_coverage == null);
     try std.testing.expect(presenter.recoverFrom(&frame, page, std.mem.sliceAsBytes(staged), screen_width * 4));
     try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(staged), page[0 .. staged.len * 4]);
-}
-
-test "recovery retains captured CRT beam gaps" {
-    const page = try recoveryPage();
-    defer std.testing.allocator.free(page);
-    const staged = try std.testing.allocator.alloc(u32, screen_width * screen_height);
-    defer std.testing.allocator.free(staged);
-    @memset(staged, 0xffffffff);
-
-    var cache: display_effect.CrtBeamCache(screen_height) = .{};
-    const beam = cache.prepare(1, 4, 4).?;
-    for ([_]types.Staging{ .cpu_scaled, .device_scaled }) |staging| {
-        var core = coreFrame(1, 1, .xrgb8888);
-        core.staging = staging;
-        core.viewport = viewport(0, 0, 3, 4);
-        core.effect = .{ .crt = .{ .beam_coverage = beam } };
-        const native = staging == .device_scaled;
-        const source_width: u32 = if (native) 1 else screen_width;
-        const source_height: u32 = if (native) 1 else screen_height;
-        const stride: u32 = if (native) 16 else screen_width * 4;
-        core.staged = .{ .width = source_width, .height = source_height, .stride_bytes = stride };
-        const request = coreRequest(core);
-        var frame: presenter.Frame = .{};
-        try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
-            .clear = clear_source,
-            .core = stagedSource(source_width, source_height, stride),
-            .effect = .{ .kind = .scanline, .padd = 0, .width = 1, .height = 4, .stride_bytes = 16, .used_bytes = 64 },
-        }));
-
-        try std.testing.expect(presenter.recoverFrom(&frame, page, std.mem.sliceAsBytes(staged), stride));
-
-        const output = std.mem.bytesAsSlice(u32, page);
-        try std.testing.expectEqual(@as(u32, 0xffededed), output[output.len - 1]);
-        try std.testing.expectEqual(@as(u32, 0xfffdfdfd), output[output.len - 1 - screen_width]);
-    }
-}
-
-test "scanline mask key tracks format and viewport offset" {
-    const base = coreFrame(320, 240, .xrgb8888);
-    try std.testing.expect(std.meta.eql(presenter.scanlineMaskKey(base), presenter.scanlineMaskKey(coreFrame(320, 240, .xrgb8888))));
-    try std.testing.expect(!std.meta.eql(presenter.scanlineMaskKey(base), presenter.scanlineMaskKey(coreFrame(320, 240, .rgb565))));
-    var shifted = base;
-    shifted.viewport.y_offset += 1;
-    try std.testing.expect(!std.meta.eql(presenter.scanlineMaskKey(base), presenter.scanlineMaskKey(shifted)));
 }
 
 test "lcd mask key changes with source size and rotation" {
@@ -620,9 +555,7 @@ fn pillarboxedNative() types.CoreFrame {
 test "core plans clear only the borders" {
     const tile = types.Rect{ .x = 100, .y = 200, .width = 80, .height = 40 };
     const badge = types.Rect{ .x = 664, .y = 8, .width = 64, .height = 32 };
-    const coverage = [_]u8{0x40} ** screen_height;
-    var core = pillarboxedNative();
-    core.effect = .{ .crt = .{ .beam_coverage = &coverage } };
+    const core = pillarboxedNative();
     var request = coreRequest(core);
     request.overlay = fullOverlay();
     request.osd = tile;
@@ -631,7 +564,6 @@ test "core plans clear only the borders" {
     try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
         .clear = clear_source,
         .core = stagedSource(320, 240, 1280),
-        .effect = .{ .kind = .scanline, .padd = 0, .width = 1, .height = 240, .stride_bytes = 16, .used_bytes = 3840 },
         .overlay = overlaySource(),
         .osd = tileSource(tile),
         .badge = badgeSource(badge),
@@ -647,11 +579,10 @@ test "core plans clear only the borders" {
         try expectRect(borders.rects[i], .{ .x = op.dst_x, .y = op.dst_y, .width = op.dst_w, .height = op.dst_h });
     }
     try std.testing.expectEqual(flip_gfx.SourceKind.staging, plan.ops[2].primary.source.kind);
-    try std.testing.expectEqual(flip_gfx.SourceKind.scanline, plan.ops[3].blend.source.kind);
-    try std.testing.expectEqual(flip_gfx.SourceKind.overlay, plan.ops[4].blend.source.kind);
-    try std.testing.expectEqual(flip_gfx.SourceKind.osd, plan.ops[5].blend.source.kind);
-    try std.testing.expectEqual(flip_gfx.SourceKind.badge, plan.ops[6].blend.source.kind);
-    try std.testing.expectEqual(@as(u8, 7), plan.op_count);
+    try std.testing.expectEqual(flip_gfx.SourceKind.overlay, plan.ops[3].blend.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.osd, plan.ops[4].blend.source.kind);
+    try std.testing.expectEqual(flip_gfx.SourceKind.badge, plan.ops[5].blend.source.kind);
+    try std.testing.expectEqual(@as(u8, 6), plan.op_count);
 }
 
 test "border clears repeat every frame after an OSD tile is dismissed" {
@@ -716,11 +647,12 @@ test "an overlay with no rects appends no blend" {
 test "worst-case layered plan fits the operation capacity" {
     const tile = types.Rect{ .x = 100, .y = 200, .width = 80, .height = 40 };
     const badge = types.Rect{ .x = 664, .y = 8, .width = 64, .height = 32 };
-    const coverage = [_]u8{0x40} ** screen_height;
+    const columns = [_]u32{0};
+    const rows = [_]u32{0};
     var core = coreFrame(320, 240, .xrgb8888);
     core.staging = .device_scaled;
     core.viewport = viewport(56, 40, 640, 480);
-    core.effect = .{ .crt = .{ .beam_coverage = &coverage } };
+    core.effect = .{ .lcd = .{ .source_columns = &columns, .source_rows = &rows } };
     var request = coreRequest(core);
     var rects = types.OverlayRects{ .rects = undefined, .len = 5 };
     for (&rects.rects, 0..) |*rect, i| rect.* = .{ .x = 0, .y = @intCast(i * 8), .width = 64, .height = 8 };
@@ -731,7 +663,7 @@ test "worst-case layered plan fits the operation capacity" {
     try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
         .clear = clear_source,
         .core = stagedSource(320, 240, 1280),
-        .effect = .{ .kind = .scanline, .padd = 0, .width = 1, .height = 240, .stride_bytes = 16, .used_bytes = 3840 },
+        .effect = .{ .kind = .lcd, .padd = 0, .width = 640, .height = 480, .stride_bytes = 2560, .used_bytes = 1228800 },
         .overlay = overlaySource(),
         .osd = tileSource(tile),
         .badge = badgeSource(badge),
@@ -740,9 +672,7 @@ test "worst-case layered plan fits the operation capacity" {
 }
 
 test "overlay rect used bytes cover the true extent not whole rows" {
-    const coverage = [_]u8{0x40} ** 480;
-    var core = coreFrame(320, 240, .xrgb8888);
-    core.effect = .{ .crt = .{ .beam_coverage = &coverage } };
+    const core = coreFrame(320, 240, .xrgb8888);
     var request = coreRequest(core);
     var rects = types.OverlayRects{ .rects = undefined, .len = 1 };
     rects.rects[0] = .{ .x = 56, .y = 559, .width = 640, .height = 1 };
@@ -751,7 +681,6 @@ test "overlay rect used bytes cover the true extent not whole rows" {
     try std.testing.expect(presenter.buildCorePlan(&frame, &request, core, .{
         .clear = clear_source,
         .core = stagedSource(320, 240, 1280),
-        .effect = .{ .kind = .scanline, .padd = 0, .width = 1, .height = 240, .stride_bytes = 16, .used_bytes = 3840 },
         .overlay = overlaySource(),
     }));
     const blend = frame.plan.ops[frame.plan.op_count - 1].blend;

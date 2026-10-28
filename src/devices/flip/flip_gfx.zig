@@ -24,8 +24,6 @@ const STAGING_MAX_BYTES: u32 = SCREEN_HEIGHT * SCREEN_STRIDE_BYTES;
 const STAGING_ALLOC_BYTES: u32 = flip_gfx_backend.allocationBytes(STAGING_MAX_BYTES).?;
 const RGB565_BYTES_PER_PIXEL: u32 = 2;
 const ARGB8888_BYTES_PER_PIXEL: u32 = 4;
-const SCANLINE_MASK_STRIDE_BYTES: u32 = 16;
-const SCANLINE_MASK_MAX_BYTES: u32 = MAX_STAGING_HEIGHT * SCANLINE_MASK_STRIDE_BYTES;
 const LCD_MASK_STRIDE_BYTES: u32 = SCREEN_STRIDE_BYTES;
 const LCD_MASK_MAX_BYTES: u32 = MAX_STAGING_HEIGHT * LCD_MASK_STRIDE_BYTES;
 const CLEAR_SOURCE_STRIDE_BYTES: u32 = 16;
@@ -39,7 +37,7 @@ const OVERLAY_LAYER_MAX_BYTES: u32 = SCREEN_HEIGHT * SCREEN_STRIDE_BYTES;
 /// Identifies a retained composition layer.
 pub const Layer = enum { overlay, osd, badge };
 /// Identifies the source storage used by a plan operation.
-pub const SourceKind = enum { staging, overlay, osd, badge, clear, scanline, lcd };
+pub const SourceKind = enum { staging, overlay, osd, badge, clear, lcd };
 /// Identifies a hardware plan pixel format.
 pub const PlanFormat = enum { rgb565, argb8888 };
 /// Describes source bytes, physical address, and row layout.
@@ -148,8 +146,6 @@ pub const FramePlan = struct {
 pub const FrameLease = struct {
     /// Retains the submitted composition operations.
     plan: FramePlan = .{},
-    /// Retains physical-row CRT coverage for software recovery after a failed submission.
-    crt_coverage: ?[SCREEN_HEIGHT]u8 = null,
     /// Marks a core plan whose primary scales native pixels, for software recovery.
     native_core: bool = false,
     /// Names the display page the frame presents into.
@@ -178,47 +174,7 @@ pub const LcdMaskKey = struct {
     rotation: flip_gfx_backend.Rotation,
 };
 
-/// Identifies the frame geometry that fully determines scanline mask contents.
-pub const ScanlineMaskKey = struct {
-    /// Stores the core source height.
-    source_h: u32,
-    /// Stores the scaled draw height.
-    draw_h: u32,
-    /// Stores the visible safe height.
-    safe_h: u32,
-    /// Stores the viewport vertical offset.
-    y_offset: u32,
-    /// Stores the effect pixel format, which selects mask layout.
-    format: PlanFormat,
-};
-
-const ScanlineMaskCache = struct {
-    key: ?ScanlineMaskKey = null,
-
-    /// Reports whether resident mask bytes were built for this geometry.
-    pub fn matches(self: *const @This(), key: ScanlineMaskKey) bool {
-        const cached = self.key orelse return false;
-        return std.meta.eql(cached, key);
-    }
-
-    /// Rewrites mask bytes unless the key matches; assume bounded nonempty coverage and sufficient destination storage.
-    pub fn prepare(self: *@This(), destination: []u8, key: ScanlineMaskKey, coverage: []const u8) bool {
-        if (self.matches(key)) return false;
-        const used_bytes = coverage.len * SCANLINE_MASK_STRIDE_BYTES;
-        @memset(destination[0..used_bytes], 0);
-        for (coverage, 0..) |value, row| {
-            const offset = row * SCANLINE_MASK_STRIDE_BYTES;
-            std.mem.writeInt(u32, destination[offset..][0..4], display_effect.scanlineMaskPixelCoverage(value), .little);
-        }
-        self.key = key;
-        return true;
-    }
-};
-
-var scanline_mask_cache: ScanlineMaskCache = .{};
-
 var staging: ?flip_gfx_backend.MmaBuffer = null;
-var scanline_mask: ?flip_gfx_backend.MmaBuffer = null;
 var lcd_mask: ?flip_gfx_backend.MmaBuffer = null;
 var clear_source: ?flip_gfx_backend.MmaBuffer = null;
 var overlay_layer: ?flip_gfx_backend.MmaBuffer = null;
@@ -256,7 +212,6 @@ pub fn initMma() bool {
         flip_gfx_backend.close();
         return false;
     }
-    scanline_mask = flip_gfx_backend.allocMma(SCANLINE_MASK_MAX_BYTES);
     lcd_mask = flip_gfx_backend.allocMma(LCD_MASK_MAX_BYTES);
     clear_source = flip_gfx_backend.allocMma(CLEAR_SOURCE_STRIDE_BYTES);
     if (clear_source) |*buffer| {
@@ -373,20 +328,6 @@ pub fn clearSource() ?PlanSource {
     };
 }
 
-/// Describes the prepared scanline mask with its physical source address.
-pub fn scanlineMaskSource(height: u32, used_bytes: u32) ?PlanSource {
-    const buffer = scanline_mask orelse return null;
-    const source = PlanSource{
-        .kind = .scanline,
-        .padd = buffer.padd,
-        .width = 1,
-        .height = height,
-        .stride_bytes = SCANLINE_MASK_STRIDE_BYTES,
-        .used_bytes = used_bytes,
-    };
-    return if (isValidPlanSource(source)) source else null;
-}
-
 /// Describes the prepared LCD mask with its physical source address.
 pub fn lcdMaskSource(width: u32, height: u32, used_bytes: u32) ?PlanSource {
     const buffer = lcd_mask orelse return null;
@@ -445,7 +386,6 @@ fn sourceCapacityBytes(kind: SourceKind) u32 {
         .osd => OSD_LAYER_MAX_BYTES,
         .badge => BADGE_LAYER_MAX_BYTES,
         .clear => CLEAR_SOURCE_STRIDE_BYTES,
-        .scanline => SCANLINE_MASK_MAX_BYTES,
         .lcd => LCD_MASK_MAX_BYTES,
     };
 }
@@ -588,16 +528,6 @@ const PlanSubmission = struct {
     }
 };
 
-/// Reports whether the scanline mask allocation is ready.
-pub fn scanlineMaskAvailable() bool {
-    return scanline_mask != null;
-}
-
-/// Returns the cache-aligned stride for a one-pixel ARGB8888 mask.
-pub fn scanlineMaskStrideBytes() ?u32 {
-    return SCANLINE_MASK_STRIDE_BYTES;
-}
-
 /// Reports whether the cached LCD mask allocation is ready.
 pub fn lcdMaskAvailable() bool {
     return lcd_mask != null;
@@ -606,21 +536,6 @@ pub fn lcdMaskAvailable() bool {
 /// Returns the full-panel stride for the ARGB8888 LCD mask.
 pub fn lcdMaskStrideBytes() ?u32 {
     return LCD_MASK_STRIDE_BYTES;
-}
-
-/// Reports whether the scanline mask buffer exists and already holds this geometry.
-pub fn scanlineMaskCurrent(key: ScanlineMaskKey) bool {
-    if (scanline_mask == null) return false;
-    return scanline_mask_cache.matches(key);
-}
-
-/// Fills the scanline mask from destination-row coverage unless the key already matches.
-pub fn prepareScanlineMask(key: ScanlineMaskKey, coverage: []const u8) bool {
-    const buffer = scanline_mask orelse return false;
-    if (coverage.len == 0 or coverage.len > MAX_STAGING_HEIGHT) return false;
-
-    _ = scanline_mask_cache.prepare(buffer.vadd[0..SCANLINE_MASK_MAX_BYTES], key, coverage);
-    return true;
 }
 
 /// Reports whether the LCD mask buffer is ready and already holds this geometry.
@@ -851,56 +766,6 @@ pub fn submitArgb8888BlitToAddr(
     return flip_gfx_backend.waitFence(fence);
 }
 
-/// Submits an RGB565 frame and blends coverage-weighted scanlines into its framebuffer output.
-pub fn submitScanlineBlitToAddr(
-    dst_padd: u64,
-    src_w: u32,
-    src_h: u32,
-    src_stride_bytes: u32,
-    dst_x: u32,
-    dst_y: u32,
-    dst_w: u32,
-    dst_h: u32,
-) callconv(.c) i32 {
-    const rc_primary = submitBlitToAddr(
-        dst_padd,
-        src_w,
-        src_h,
-        src_stride_bytes,
-        dst_x,
-        dst_y,
-        dst_w,
-        dst_h,
-    );
-    if (rc_primary != 0) return rc_primary;
-    return submitScanlineOverlay(dst_padd, src_h, dst_x, dst_y, dst_w, dst_h, .none);
-}
-
-/// Submits an ARGB8888 frame and blends coverage-weighted scanlines into its rotated output.
-pub fn submitArgb8888ScanlinesBlitToAddr(
-    dst_padd: u64,
-    src_w: u32,
-    src_h: u32,
-    src_stride_bytes: u32,
-    dst_x: u32,
-    dst_y: u32,
-    dst_w: u32,
-    dst_h: u32,
-) callconv(.c) i32 {
-    const rc_primary = submitArgb8888BlitToAddr(
-        dst_padd,
-        src_w,
-        src_h,
-        src_stride_bytes,
-        dst_x,
-        dst_y,
-        dst_w,
-        dst_h,
-    );
-    if (rc_primary != 0) return rc_primary;
-    return submitScanlineOverlay(dst_padd, src_h, dst_x, dst_y, dst_w, dst_h, .rotate_180);
-}
-
 /// Submits an RGB565 frame and blends the cached LCD mesh into its output.
 pub fn submitLcdBlitToAddr(
     dst_padd: u64,
@@ -949,37 +814,6 @@ pub fn submitArgb8888LcdBlitToAddr(
     );
     if (rc_primary != 0) return rc_primary;
     return submitLcdOverlay(dst_padd, .rotate_180);
-}
-
-fn submitScanlineOverlay(
-    dst_padd: u64,
-    src_h: u32,
-    dst_x: u32,
-    dst_y: u32,
-    dst_w: u32,
-    dst_h: u32,
-    rotation: flip_gfx_backend.Rotation,
-) i32 {
-    if (!isInitialized() or !scanlineMaskAvailable() or dst_padd == 0) return -1;
-    if (!isValidArgb8888Blit(1, src_h, SCANLINE_MASK_STRIDE_BYTES, dst_x, dst_y, dst_w, dst_h)) return -2;
-
-    if (scanline_mask) |*buffer| flip_gfx_backend.flushMma(buffer, src_h * SCANLINE_MASK_STRIDE_BYTES);
-    var fence: u16 = 0;
-    const rc_blend = flip_gfx_backend.submitArgb8888BlendFromAddr(
-        scanline_mask.?.padd,
-        dst_padd,
-        1,
-        src_h,
-        SCANLINE_MASK_STRIDE_BYTES,
-        dst_x,
-        dst_y,
-        dst_w,
-        dst_h,
-        rotation,
-        &fence,
-    );
-    if (rc_blend != 0) return rc_blend;
-    return flip_gfx_backend.waitFence(fence);
 }
 
 fn isValidLcdMaskBlit(
@@ -1058,9 +892,6 @@ pub fn deinitMma() void {
     lcd_mask = null;
     lcd_mask_key = null;
     lcd_mask_dirty = false;
-    if (scanline_mask) |*buffer| flip_gfx_backend.freeMma(buffer);
-    scanline_mask = null;
-    scanline_mask_cache = .{};
     if (staging) |*buffer| flip_gfx_backend.freeMma(buffer);
     staging = null;
 }
@@ -1254,11 +1085,6 @@ fn flushPlanSource(source: PlanSource) bool {
             flip_gfx_backend.flushMma(buffer, source.used_bytes);
             return true;
         } else return false,
-        .scanline => if (scanline_mask) |*buffer| {
-            if (buffer.padd != source.padd) return false;
-            flip_gfx_backend.flushMma(buffer, source.used_bytes);
-            return true;
-        } else return false,
         .lcd => if (lcd_mask) |*buffer| {
             if (buffer.padd != source.padd) return false;
             flip_gfx_backend.flushMma(buffer, source.used_bytes);
@@ -1372,7 +1198,6 @@ const ModuleTestOwner = @This();
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
-    pub const ScanlineMaskCache = ModuleTestOwner.ScanlineMaskCache;
     /// Provides the original declaration for regression tests.
     pub const LCD_MASK_STRIDE_BYTES = ModuleTestOwner.LCD_MASK_STRIDE_BYTES;
     /// Provides the original declaration for regression tests.
