@@ -201,7 +201,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     video.bind(&video_state);
     defer video.unbind();
 
-    argonrun_log.open(device.logs_path ++ "/argon.log");
+    argonrun_log.open(device.logs_path ++ "/argon.log", .append);
 
     settings_card.setTheme(params.theme_background, params.theme_foreground, params.theme_accent);
     osd.setSettingsButtonLayout(params.button_layout);

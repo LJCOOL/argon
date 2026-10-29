@@ -74,7 +74,7 @@ pub fn main(init: std.process.Init) !void {
     vol_brt.applyCurrentBrightness();
     vol_brt.refreshBrightnessTmpfs();
 
-    log.open();
+    log.open(device.logs_path ++ "/argon.log", .truncate);
     defer log.close();
     log.info("argon started");
 

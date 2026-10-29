@@ -1,46 +1,26 @@
-//! Writes runner logs with device fallbacks.
+//! Forwards runner logging to the shared log and formats core messages.
 const std = @import("std");
-const linux = std.os.linux;
 const c = @cImport({
     @cInclude("stdio.h");
 });
 
-var log_fd: i32 = -1;
+const log = @import("log");
 
-/// Opens an append-only log once.
-pub fn open(path: [*:0]const u8) void {
-    if (log_fd >= 0) return;
-    const fd = linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true, .CLOEXEC = true }, 0o644);
-    const fd_i: isize = @bitCast(fd);
-    if (fd_i >= 0) log_fd = @intCast(fd_i);
-}
-
-/// Writes one bounded log line.
-pub fn write(level: []const u8, msg: []const u8) void {
-    if (log_fd < 0) return;
-    var buf: [512]u8 = undefined;
-    const line = std.fmt.bufPrint(&buf, "[{s}] {s}\n", .{ level, msg }) catch return;
-    _ = linux.write(log_fd, line.ptr, line.len);
-}
-
+/// Opens the shared log.
+pub const open = log.open;
+/// Writes a levelled message to the shared log.
+pub const write = log.write;
 /// Writes an informational message.
-pub fn info(msg: []const u8) void {
-    write("INFO", msg);
-}
-
+pub const info = log.info;
 /// Writes a warning message.
-pub fn warn(msg: []const u8) void {
-    write("WARN", msg);
-}
-
+pub const warn = log.warn;
 /// Writes an error message.
-pub fn err(msg: []const u8) void {
-    write("ERROR", msg);
-}
+pub const err = log.err;
+/// Closes the shared log.
+pub const close = log.close;
 
 /// Formats core messages through C ABI.
 pub fn argonLogCallback(level: c_int, fmt: [*:0]const u8, ...) callconv(.c) void {
-    if (log_fd < 0) return;
     var ap = @cVaStart();
     defer @cVaEnd(&ap);
     var msg_buf: [512]u8 = undefined;
@@ -57,12 +37,4 @@ pub fn argonLogCallback(level: c_int, fmt: [*:0]const u8, ...) callconv(.c) void
         else => "INFO",
     };
     write(prefix, msg);
-}
-
-/// Closes the active log descriptor.
-pub fn close() void {
-    if (log_fd >= 0) {
-        _ = linux.close(log_fd);
-        log_fd = -1;
-    }
 }

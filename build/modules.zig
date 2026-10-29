@@ -456,8 +456,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     exe.root_module.addImport("device", device_mod);
 
-    const log_mod = appModule(b, target, optimize, .{ .root = "src/launcher/log.zig" });
-    log_mod.addImport("device", device_mod);
+    const log_mod = appModule(b, target, optimize, .{ .root = "src/shared/log.zig", .libc = true });
     flip_gfx_presenter_mod.addImport("log", log_mod);
     exe.root_module.addImport("log", log_mod);
     browse_mod.addImport("log", log_mod);

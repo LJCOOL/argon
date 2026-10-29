@@ -23,6 +23,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const host_clock_mod = hostModule(b, optimize, .{ .root = "src/shared/clock.zig" });
     const host_easing_mod = hostModule(b, optimize, .{ .root = "src/shared/easing.zig" });
+    const host_log_mod = hostModule(b, optimize, .{ .root = "src/shared/log.zig", .libc = true });
 
     const host_ui_mod = hostModule(b, optimize, .{ .root = "src/ui/ui.zig", .imports = &.{.{ .name = "z2d", .module = host_z2d_mod }} });
 
@@ -593,6 +594,11 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     _ = addTest(b, test_step, optimize, .{
         .root = "src/shared/clock_test.zig",
         .imports = &.{.{ .name = "clock", .module = host_clock_mod }},
+    });
+
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/shared/log_test.zig",
+        .imports = &.{.{ .name = "log", .module = host_log_mod }},
     });
 
     const runner_control_tests = addTest(b, test_step, optimize, .{
@@ -1450,10 +1456,11 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/ui/widgets_test.zig", .from = host_widgets_mod });
 
-    _ = addTest(b, test_step, optimize, .{
+    const runner_tests = addTest(b, test_step, optimize, .{
         .root = "src/runner/runner_test.zig",
         .from = runner_control_tests.compile.root_module,
     });
+    runner_tests.compile.root_module.addImport("log", test_log_mod);
 
     const rom_loader_tests = addTest(b, test_step, optimize, .{
         .root = "src/runner/rom_loader_test.zig",
@@ -1462,6 +1469,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .step = .{ "rom-loader-tests", "Run core-free ROM loading tests" },
     });
     rom_loader_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
+    rom_loader_tests.compile.root_module.addImport("log", test_log_mod);
 
     const launch_prefetch_tests = addTest(b, test_step, optimize, .{
         .root = "src/runner/launch_prefetch_test.zig",
@@ -1470,6 +1478,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .step = .{ "launch-prefetch-tests", "Run launch prefetch worker tests" },
     });
     launch_prefetch_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
+    launch_prefetch_tests.compile.root_module.addImport("log", test_log_mod);
 
     const settings_card_module = test_module.create(b, save_state_menu_tests.compile.root_module, b.path("src/runner/settings_card_test.zig"));
     settings_card_module.addImport("input_map", host_input_map_mod);
