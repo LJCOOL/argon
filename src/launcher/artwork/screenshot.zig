@@ -124,6 +124,18 @@ pub fn blendRenderedBackground(buf: []z2d.pixel.ARGB, background: u32) bool {
     return true;
 }
 
+/// Writes the launcher blend of a composed frame into separate storage, leaving the source unchanged.
+pub fn blendRenderedBackgroundInto(dst: []z2d.pixel.ARGB, src: []const z2d.pixel.ARGB, background: u32) bool {
+    const pixel_count: usize = @as(usize, device.config.screen_width) * @as(usize, device.config.screen_height);
+    if (dst.len != pixel_count or src.len != pixel_count) return false;
+    const bg_r = (background >> 16) & 0xFF;
+    const bg_g = (background >> 8) & 0xFF;
+    const bg_b = background & 0xFF;
+    const need_dim = (bg_r + bg_g + bg_b) / 3 < 100;
+    for (dst, src) |*out, pixel| out.* = blendedPixel(pixel.r, pixel.g, pixel.b, background, need_dim);
+    return true;
+}
+
 /// Loads a native frame record or a legacy fixed-size RGB565 image into ARGB storage.
 pub fn loadScreenshotBg(allocator: std.mem.Allocator, buf: []z2d.pixel.ARGB, path: [:0]const u8, background: u32) bool {
     return loadScreenshotBgFor(device.config.panel_orientation, allocator, buf, path, background);

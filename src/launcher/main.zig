@@ -130,6 +130,8 @@ pub fn main(init: std.process.Init) !void {
 
     const bg_pixels_buf = try allocator.alloc(z2d.pixel.ARGB, device.config.screen_width * device.config.screen_height);
     defer allocator.free(bg_pixels_buf);
+    const bg_raw_buf = try allocator.alloc(z2d.pixel.ARGB, bg_pixels_buf.len);
+    defer allocator.free(bg_raw_buf);
 
     std.debug.assert(bg_pixels_buf.len == sfc.image_surface_argb.buf.len);
 
@@ -241,6 +243,7 @@ pub fn main(init: std.process.Init) !void {
         break :recents_boot_blk ctx.allocator.dupe(browse.RomEntry, &.{}) catch &.{};
     };
 
+    ctx.bg_raw_buf = bg_raw_buf;
     boot.reloadLatestBackground(&ctx, bg_pixels_buf);
 
     const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, buf_size, &power_worker, launcher_layout);

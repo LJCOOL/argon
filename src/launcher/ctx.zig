@@ -51,6 +51,10 @@ pub const Ctx = struct {
     /// Holds a logical-orientation background; the frame loop converts for presentation.
     bg_pixels: ?[]z2d.pixel.ARGB,
     background_revision: u64 = 0,
+    /// Holds the unblended composed frame matching `bg_pixels`, or null when unavailable.
+    bg_raw_pixels: ?[]z2d.pixel.ARGB = null,
+    /// Provides storage for `bg_raw_pixels`; an empty slice disables raw retention.
+    bg_raw_buf: []z2d.pixel.ARGB = &.{},
 
     allocator: std.mem.Allocator,
     io: std.Io,

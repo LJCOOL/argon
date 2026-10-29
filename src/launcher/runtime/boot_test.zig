@@ -98,7 +98,14 @@ test "reloadBackground composes a saved native frame in memory" {
     defer std.testing.allocator.free(bg_pixels);
     @memset(bg_pixels, .{ .r = 0xff, .g = 0, .b = 0xff, .a = 0xff });
 
+    const raw_pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(raw_pixels);
+    ctx.bg_raw_buf = raw_pixels;
+
     reloadBackground(&ctx, .{ .system_tag = "GB", .rom_path = "/roms/Game.rom" }, bg_pixels);
+
+    try std.testing.expectEqual(raw_pixels.ptr, ctx.bg_raw_pixels.?.ptr);
+    try std.testing.expect(!std.meta.eql(raw_pixels[0], bg_pixels[0]));
 
     try std.testing.expect(ctx.bg_pixels != null);
     try std.testing.expectEqual(bg_pixels.ptr, ctx.bg_pixels.?.ptr);
@@ -119,4 +126,20 @@ test "reloadBackground composes a saved native frame in memory" {
     const stored_len = try stored.readPositionalAll(std.testing.io, &stored_record, 0);
     try std.testing.expectEqual(raw_record.len, stored_len);
     try std.testing.expectEqualSlices(u8, &raw_record, &stored_record);
+}
+
+test "reloadBackground clears a stale raw backdrop when no image loads" {
+    var ctx = testLauncherContext(initialScreen());
+    defer ctx.deinit();
+    ctx.autosave_state_path = "/nonexistent-argon-test";
+    var stale = [_]z2d.pixel.ARGB{.{ .r = 1, .g = 2, .b = 3, .a = 0xff }};
+    ctx.bg_raw_pixels = &stale;
+
+    const pixel_count = device.config.screen_width * device.config.screen_height;
+    const bg_pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(bg_pixels);
+    reloadBackground(&ctx, .{ .system_tag = "GB", .rom_path = "/roms/Game.rom" }, bg_pixels);
+
+    try std.testing.expect(ctx.bg_pixels == null);
+    try std.testing.expect(ctx.bg_raw_pixels == null);
 }

@@ -266,6 +266,7 @@ pub fn canonicalResumeIdentity(allocator: std.mem.Allocator, io: std.Io, systems
 pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, bg_pixels_buf: []z2d.pixel.ARGB) void {
     ctx.background_revision +%= 1;
     ctx.bg_pixels = null;
+    ctx.bg_raw_pixels = null;
     var path_buf: [512]u8 = undefined;
     const core_frame_path = autosave.screenshotPath(&path_buf, ctx.autosave_state_path, identity) orelse {
         log.err("launcher: core-frame background path is too long");
@@ -309,7 +310,9 @@ pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, b
     };
     if (frame_record) |*record| {
         defer record.deinit();
-        const destination = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(bg_pixels_buf));
+        const keep_raw = ctx.bg_raw_buf.len == bg_pixels_buf.len;
+        const composed = if (keep_raw) ctx.bg_raw_buf else bg_pixels_buf;
+        const destination = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(composed));
         if (!runner.renderCorePreviewWithSettings(
             ctx.allocator,
             destination,
@@ -320,7 +323,10 @@ pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, b
             log.warn("launcher: failed to compose raw core-frame background");
             return;
         }
-        if (!screenshot.blendRenderedBackground(bg_pixels_buf, ctx.theme.background)) return;
+        if (keep_raw) {
+            if (!screenshot.blendRenderedBackgroundInto(bg_pixels_buf, composed, ctx.theme.background)) return;
+            ctx.bg_raw_pixels = composed;
+        } else if (!screenshot.blendRenderedBackground(bg_pixels_buf, ctx.theme.background)) return;
         ctx.bg_pixels = bg_pixels_buf;
         var msg_buf: [640]u8 = undefined;
         log.info(std.fmt.bufPrint(&msg_buf, "launcher: composed background from raw core frame {s}", .{core_frame_path}) catch "launcher: composed background from raw core frame");
@@ -344,6 +350,7 @@ pub fn reloadLatestBackground(ctx: *input_dispatch.Ctx, bg_pixels_buf: []z2d.pix
     const identity = ctx.latestAutosave() orelse {
         ctx.background_revision +%= 1;
         ctx.bg_pixels = null;
+        ctx.bg_raw_pixels = null;
         log.info("launcher: no validated latest autosave; background image unavailable");
         return;
     };

@@ -131,3 +131,29 @@ test "loadScreenshotBg: legacy raw pixels follow panel order" {
         try std.testing.expectEqual(@as(u8, 0), pixels[blue_index].r);
     }
 }
+
+test "blendRenderedBackgroundInto matches in-place blend and preserves source" {
+    const pixel_count: usize = @as(usize, device.config.screen_width) * @as(usize, device.config.screen_height);
+    const src = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(src);
+    const expected = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(expected);
+    const dst = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(dst);
+    for (src, 0..) |*pixel, index| pixel.* = .{ .r = @truncate(index), .g = @truncate(index >> 3), .b = 0x80, .a = 0xff };
+
+    for ([_]u32{ 0xff101820, 0xffe8e0d0 }) |theme| {
+        @memcpy(expected, src);
+        try std.testing.expect(subject.blendRenderedBackground(expected, theme));
+        const before = src[7];
+        try std.testing.expect(subject.blendRenderedBackgroundInto(dst, src, theme));
+        try std.testing.expectEqualSlices(z2d.pixel.ARGB, expected, dst);
+        try std.testing.expectEqual(before, src[7]);
+    }
+}
+
+test "blendRenderedBackgroundInto rejects wrong length" {
+    var src = [_]z2d.pixel.ARGB{.{ .r = 1, .g = 2, .b = 3, .a = 0xff }};
+    var dst = [_]z2d.pixel.ARGB{.{ .r = 0, .g = 0, .b = 0, .a = 0 }};
+    try std.testing.expect(!subject.blendRenderedBackgroundInto(&dst, &src, 0xff000000));
+}
