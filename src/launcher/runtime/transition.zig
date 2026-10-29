@@ -43,6 +43,8 @@ pub const Offsets = struct {
     coverflow_opacity: u8 = 255,
     /// Gives the list horizontal offset in pixels.
     list_x: f64 = 0.0,
+    /// Gives theme blend opacity over the raw backdrop, from zero to fully blended 255.
+    background_blend_opacity: u8 = 255,
 };
 
 /// Owns a transition phase and its monotonic start timestamp.
@@ -109,6 +111,7 @@ fn leavingOffsets(value: f64, layout: Layout) Offsets {
         .footer_y = layout.footer_travel * eased,
         .coverflow_opacity = if (layout.coverflow_height > 0) @intFromFloat(@round(255.0 * (1.0 - eased))) else 255,
         .list_x = -layout.list_width * eased,
+        .background_blend_opacity = @intFromFloat(@round(255.0 * (1.0 - eased))),
     };
 }
 
@@ -119,5 +122,6 @@ fn returningOffsets(value: f64, layout: Layout) Offsets {
         .footer_y = layout.footer_travel * eased,
         .coverflow_opacity = if (layout.coverflow_height > 0) @intFromFloat(@round(255.0 * (1.0 - eased))) else 255,
         .list_x = -layout.list_width * eased,
+        .background_blend_opacity = @intFromFloat(@round(255.0 * (1.0 - eased))),
     };
 }

@@ -87,3 +87,35 @@ test "coverflow opacity fades across launch and return while panels keep moving"
     state.finish();
     try std.testing.expectEqual(@as(u8, 255), state.offsets(DURATION_NS, layout).coverflow_opacity);
 }
+
+test "blend opacity fades out while leaving" {
+    var state = State{};
+    const layout = Layout{ .list_width = 752.0 };
+    state.begin(.leaving, 1_000);
+    try std.testing.expectEqual(@as(u8, 255), state.offsets(1_000, layout).background_blend_opacity);
+    const middle = state.offsets(1_000 + DURATION_NS / 2, layout).background_blend_opacity;
+    try std.testing.expect(middle > 0 and middle < 255);
+    try std.testing.expectEqual(@as(u8, 0), state.offsets(1_000 + DURATION_NS, layout).background_blend_opacity);
+}
+
+test "blend opacity fades in while returning" {
+    var state = State{};
+    const layout = Layout{ .list_width = 752.0 };
+    state.begin(.returning, 1_000);
+    try std.testing.expectEqual(@as(u8, 0), state.offsets(1_000, layout).background_blend_opacity);
+    try std.testing.expectEqual(@as(u8, 255), state.offsets(1_000 + DURATION_NS, layout).background_blend_opacity);
+}
+
+test "idle offsets keep full blend" {
+    try std.testing.expectEqual(@as(u8, 255), (State{}).offsets(0, .{ .list_width = 752.0 }).background_blend_opacity);
+}
+
+test "blend opacity reaches its end value when sampled at the deadline" {
+    const layout = Layout{ .list_width = 752.0 };
+    var leaving = State{};
+    leaving.begin(.leaving, 1_000);
+    try std.testing.expectEqual(@as(u8, 0), leaving.offsets(leaving.deadlineNs(), layout).background_blend_opacity);
+    var returning = State{};
+    returning.begin(.returning, 1_000);
+    try std.testing.expectEqual(@as(u8, 255), returning.offsets(returning.deadlineNs(), layout).background_blend_opacity);
+}
