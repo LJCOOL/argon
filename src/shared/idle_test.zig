@@ -47,3 +47,30 @@ test "warning 10s expired powers off" {
 test "exactly at 10s warning boundary powers off" {
     try testing.expectEqual(IdleAction.power_off, checkIdleTimerState(0, true, 0, ten_sec_ns));
 }
+
+const IdleTimer = subject.IdleTimer;
+
+test "step enters warning after threshold" {
+    var timer = IdleTimer.init(1);
+    try testing.expectEqual(IdleAction.enter_warning, timer.step(1 + two_min_ns));
+    try testing.expect(timer.warning_active);
+    try testing.expectEqual(1 + two_min_ns, timer.warning_started_ns);
+}
+
+test "activity during warning cancels and never powers off" {
+    var timer = IdleTimer.init(1);
+    const start = 1 + two_min_ns;
+    _ = timer.step(start);
+    timer.noteActivity(start + 2 * one_sec_ns);
+    try testing.expectEqual(IdleAction.cancel_warning, timer.step(start + 3 * one_sec_ns));
+    try testing.expect(!timer.warning_active);
+    try testing.expectEqual(@as(i64, 0), timer.warning_started_ns);
+    try testing.expectEqual(IdleAction.noop, timer.step(start + 3 * one_sec_ns + ten_sec_ns));
+}
+
+test "warning expiry powers off" {
+    var timer = IdleTimer.init(1);
+    const start = 1 + two_min_ns;
+    _ = timer.step(start);
+    try testing.expectEqual(IdleAction.power_off, timer.step(start + ten_sec_ns));
+}

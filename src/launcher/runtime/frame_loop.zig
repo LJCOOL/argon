@@ -592,18 +592,21 @@ pub const FrameLoop = struct {
 
     fn processIdle(self: *FrameLoop, ctx: *input_dispatch.Ctx) !bool {
         const idle_now = screen_mod.getMonotonicNs();
-        const idle_action = idle.checkIdleTimerState(self.input.idleLastActivityNs(), self.idle_warning_active, self.idle_warning_started_ns, idle_now);
+        var timer: idle.IdleTimer = .{
+            .last_activity_ns = self.input.idleLastActivityNs(),
+            .warning_active = self.idle_warning_active,
+            .warning_started_ns = self.idle_warning_started_ns,
+        };
+        const idle_action = timer.step(idle_now);
+        self.idle_warning_active = timer.warning_active;
+        self.idle_warning_started_ns = timer.warning_started_ns;
         switch (idle_action) {
             .noop => {},
             .enter_warning => {
-                self.idle_warning_active = true;
-                self.idle_warning_started_ns = idle_now;
                 osd.triggerOsd(.warning, 10, 0, 10_000_000_000, idle_now);
                 ctx.frame_deadline = idle_now;
             },
             .cancel_warning => {
-                self.idle_warning_active = false;
-                self.idle_warning_started_ns = 0;
                 osd.startDismissal(idle_now);
             },
             .power_off => {

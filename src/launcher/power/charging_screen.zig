@@ -63,16 +63,13 @@ pub fn run(
 
     var ch_pct: u8 = tmpfs.readBattery();
 
-    var idle_last_activity_ns: i64 = 0;
-    var idle_warning_active = false;
-    var idle_warning_started_ns: i64 = 0;
-    idle_last_activity_ns = @as(i64, @intCast(monotonicNs()));
+    var idle_timer = idle.IdleTimer.init(@as(i64, @intCast(monotonicNs())));
 
     while (true) {
         if (try pollPoweroff(power_worker)) |result| return result;
         const now: i64 = @as(i64, @intCast(monotonicNs()));
 
-        charging_render.drawFrame(allocator, io, sfc, layout, ch_pct, idle_warning_active, theme_bg, theme_fg, theme_accent) catch return .normal;
+        charging_render.drawFrame(allocator, io, sfc, layout, ch_pct, idle_timer.warning_active, theme_bg, theme_fg, theme_accent) catch return .normal;
 
         {
             const ch_raw = std.mem.sliceAsBytes(sfc.image_surface_argb.buf);
@@ -96,17 +93,8 @@ pub fn run(
         }
 
         {
-            const ch_action = idle.checkIdleTimerState(idle_last_activity_ns, idle_warning_active, idle_warning_started_ns, now);
-            switch (ch_action) {
-                .noop => {},
-                .enter_warning => {
-                    idle_warning_active = true;
-                    idle_warning_started_ns = now;
-                },
-                .cancel_warning => {
-                    idle_warning_active = false;
-                    idle_warning_started_ns = 0;
-                },
+            switch (idle_timer.step(now)) {
+                .noop, .enter_warning, .cancel_warning => {},
                 .power_off => return requestChargingPowerOff(),
             }
         }
@@ -117,7 +105,7 @@ pub fn run(
             const ch_n: isize = @bitCast(linux.read(in_fd_int, @ptrCast(&ch_ev), @sizeOf(input.InputEvent)));
             if (ch_n == @as(isize, @intCast(@sizeOf(input.InputEvent)))) {
                 if (ch_ev.type == input.EV_KEY) {
-                    idle_last_activity_ns = now;
+                    idle_timer.noteActivity(now);
                 }
                 if (ch_ev.type == input.EV_KEY and ch_ev.value == input.EV_KEY_DOWN and buttons.fromKeycode(ch_ev.code) == .power) {
                     input.drainInput(in_fd_int);
