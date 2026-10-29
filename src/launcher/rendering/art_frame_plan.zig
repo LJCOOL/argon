@@ -53,7 +53,7 @@ pub const Plan = struct {
         blended.retain();
         const count: usize = self.len;
         std.mem.copyBackwards(LayerOp, self.ops[1 .. count + 1], self.ops[0..count]);
-        self.ops[0] = .{ .source = blended, .logical_rect = screen, .source_orientation = .native_order, .opacity = opacity };
+        self.ops[0] = .{ .source = blended, .logical_rect = screen, .source_orientation = .card_local, .opacity = opacity };
         self.len += 1;
         return true;
     }

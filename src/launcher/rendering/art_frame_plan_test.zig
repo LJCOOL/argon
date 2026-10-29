@@ -86,6 +86,7 @@ test "transition backdrop layers blended over raw beneath existing ops" {
     try std.testing.expectEqual(blended, plan.ops[0].source);
     try std.testing.expectEqual(@as(u8, 128), plan.ops[0].opacity);
     try std.testing.expectEqual(LayerPhase.before_foreground, plan.ops[0].phase);
+    try std.testing.expectEqual(subject.LayerSourceOrientation.card_local, plan.ops[0].source_orientation);
     try std.testing.expectEqual(cover, plan.ops[1].source);
 }
 
