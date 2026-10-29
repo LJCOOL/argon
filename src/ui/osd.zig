@@ -75,6 +75,8 @@ pub const OsdState = struct {
     osd_level_cache: u8 = 0,
     /// Active disc number.
     disc_num_cache: u8 = 0,
+    /// Shows the change-disc hotkey row on the hints card.
+    hints_show_disc: bool = false,
 };
 
 const Internal = struct {
@@ -146,17 +148,15 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
         const row_step: f64 = if (is_ds) 21 else 26;
         const row_height: f64 = if (is_ds) 18 else 22;
         // Bottom-anchored card drops the space of hidden rows from its top.
-        const top: f64 = if (kind == .settings) settingsHiddenRows(row_count) * row_step * scale else 0;
+        const top: f64 = if (kind == .settings) settingsHiddenRows(row_count) * row_step * scale else hintsHiddenRows() * 20 * scale;
         widgets.drawCard(&ctx, 0, top, @floatFromInt(width), @as(f64, @floatFromInt(height)) - top, 6 * scale, bg, internal.background_alpha) catch {};
         const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
         atlas.drawTextUpright(header, pixels, width, if (kind == .hints) "HOTKEYS" else "DISPLAY", @floatCast(12 * scale), @floatCast(top + 6 * scale), fg);
         const body = atlas.getAtlas(.regular, @floatCast(14 * scale));
         if (kind == .hints) {
-            const labels = [_][]const u8{ "Save states", "Brightness", "Change disc", "Settings", "Fast-forward" };
-            const keys = [_][]const u8{ "X", "VOL", "SEL", "START", "R" };
-            for (labels, keys, 0..) |label, key, index| {
-                const y = (41.0 + @as(f64, @floatFromInt(index)) * 20.0) * scale;
-                drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, key, label, if (index == 0) .auxiliary else null, fg, ui.accentTextColour(fg, bg, fg), fg, layout.scale) catch {};
+            for (visibleHintEntries(), 0..) |entry, index| {
+                const y = top + (41.0 + @as(f64, @floatFromInt(index)) * 20.0) * scale;
+                drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, entry.key, entry.label, if (index == 0) .auxiliary else null, fg, ui.accentTextColour(fg, bg, fg), fg, layout.scale) catch {};
             }
         } else {
             const labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect", "DS layout" };
@@ -474,6 +474,31 @@ const SettingsSelection = struct {
     moving: bool = false,
 };
 
+
+const HintEntry = struct { key: []const u8, label: []const u8 };
+const all_hint_entries = [_]HintEntry{
+    .{ .key = "X", .label = "Save states" },
+    .{ .key = "VOL", .label = "Brightness" },
+    .{ .key = "SEL", .label = "Change disc" },
+    .{ .key = "START", .label = "Settings" },
+    .{ .key = "R", .label = "Fast-forward" },
+};
+const no_disc_hint_entries = [_]HintEntry{ all_hint_entries[0], all_hint_entries[1], all_hint_entries[3], all_hint_entries[4] };
+
+fn visibleHintEntries() []const HintEntry {
+    return if (osd_state.hints_show_disc) &all_hint_entries else &no_disc_hint_entries;
+}
+
+fn hintsHiddenRows() f64 {
+    return @floatFromInt(all_hint_entries.len - visibleHintEntries().len);
+}
+
+/// Shows or hides the change-disc hint row; redraws the hints card only when visibility changes.
+pub fn setDiscHintVisible(visible: bool) void {
+    if (osd_state.hints_show_disc == visible) return;
+    osd_state.hints_show_disc = visible;
+    osd_state.hints_card_tile_ready = false;
+}
 
 fn settingsHiddenRows(row_count: usize) f64 {
     return @floatFromInt(4 -| row_count);
@@ -935,25 +960,19 @@ pub fn renderCardTile(
         defer hints_ctx.deinit();
 
         const hints_card_h: f64 = @floatFromInt(HINTS_CARD_TILE_H);
-        widgets.drawCard(&hints_ctx, 0.0, 0.0, @floatFromInt(HINTS_CARD_TILE_W), hints_card_h, CARD_R, bg, internal.background_alpha) catch {
+        // Bottom-anchored card drops the space of hidden rows from its top.
+        const top = hintsHiddenRows() * (HINTS_ROW_H + HINTS_ROW_GAP);
+        widgets.drawCard(&hints_ctx, 0.0, top, @floatFromInt(HINTS_CARD_TILE_W), hints_card_h - top, CARD_R, bg, internal.background_alpha) catch {
             drew_ok = false;
-        };
-
-        const entries = [_]struct { key: []const u8, label: []const u8 }{
-            .{ .key = "X", .label = "Save states" },
-            .{ .key = "VOL", .label = "Brightness" },
-            .{ .key = "SEL", .label = "Change disc" },
-            .{ .key = "START", .label = "Settings" },
-            .{ .key = "R", .label = "Fast-forward" },
         };
 
         const header_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE);
         const badge_label_color = ui.accentTextColour(fg, bg, fg);
-        const header_y = centeredSettingsTextY(header_atl, "HOTKEYS", HINTS_TOP_PADDING, HINTS_HEADER_H);
+        const header_y = centeredSettingsTextY(header_atl, "HOTKEYS", HINTS_TOP_PADDING + top, HINTS_HEADER_H);
         atlas.drawTextUpright(header_atl, hints_pixels, hints_card_pixels_width, "HOTKEYS", @floatCast(HINTS_HEADER_X), @floatCast(header_y), fg);
 
-        for (entries, 0..) |entry, i| {
-            const row_y = HINTS_ROW_1_Y + @as(f64, @floatFromInt(i)) * (HINTS_ROW_H + HINTS_ROW_GAP);
+        for (visibleHintEntries(), 0..) |entry, i| {
+            const row_y = HINTS_ROW_1_Y + top + @as(f64, @floatFromInt(i)) * (HINTS_ROW_H + HINTS_ROW_GAP);
             const y_center = row_y + HINTS_ROW_H / 2.0;
             const badge_x = HINTS_ROW_X;
             if (row_y + HINTS_ROW_H > hints_card_h) drew_ok = false;
