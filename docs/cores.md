@@ -12,6 +12,17 @@ Builds apply nothing, so submodules stay clean.
 
 Unpatched cores track upstream directly.
 
+## Migrating an existing checkout
+
+Checkouts from before the forks may hold patches as uncommitted edits. Discard them, then re-sync:
+
+```sh
+for c in fceumm beetle_supafaust dsperate; do
+  git -C vendor/cores/$c checkout -- . && git -C vendor/cores/$c clean -fd
+done
+git submodule sync && git submodule update --init vendor/cores/fceumm vendor/cores/beetle_supafaust vendor/cores/dsperate
+```
+
 ## One-time setup per submodule
 
 ```sh
