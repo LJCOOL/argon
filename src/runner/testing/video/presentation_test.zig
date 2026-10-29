@@ -469,7 +469,7 @@ test "core staging runs only after a frame is begun" {
     try std.testing.expect(stageCoreFrame(staging, input, false, staged, countStageCall));
     try std.testing.expectEqual(@as(usize, 1), test_stage_calls);
 
-    try std.testing.expect(!stageBegunCore(null, input, false, staged, countStageCall));
+    try std.testing.expect(!stageBegunCore(null, input, staged, countStageCall));
     try std.testing.expectEqual(@as(usize, 1), test_stage_calls);
 }
 test "unavailable hardware frame selects the NEON software fallback" {
@@ -1668,6 +1668,32 @@ test "core request selects who scales the staged pixels" {
         const request = subject.TestAccess.coreFrameRequest(requestInput(filter, request_xrgb), staged, .none, null, null, false);
         try std.testing.expectEqual(types.Staging.device_scaled, request.content.core.staging);
     }
+}
+
+test "nearest crt requests narrow device-scaled staging" {
+    const types = subject.TestAccess.request_types;
+    const pixel: u32 = 0;
+    const wide = SoftwareFrame{ .bytes = @ptrCast(&pixel), .width = 292, .height = 224, .pitch = 1168, .bytes_per_pixel = 4, .format = .xrgb8888 };
+    var input = requestInput(.nearest, wide);
+    input.draw_w = 640;
+    input.draw_h = 560;
+    const staged = types.StagedImage{ .width = 292, .height = 560, .stride_bytes = 292 * 4 };
+
+    const plain = subject.TestAccess.coreDimensions(input).?;
+    try std.testing.expectEqual(device.config.screen_width, plain.width);
+    try std.testing.expectEqual(device.config.screen_height, plain.height);
+    try std.testing.expectEqual(types.Staging.cpu_scaled, subject.TestAccess.coreFrameRequest(input, staged, .none, null, null, false).content.core.staging);
+
+    input.crt = true;
+    const narrow = subject.TestAccess.coreDimensions(input).?;
+    try std.testing.expectEqual(@as(u32, 292), narrow.width);
+    try std.testing.expectEqual(@as(u32, 560), narrow.height);
+    try std.testing.expectEqual(types.Staging.device_scaled, subject.TestAccess.coreFrameRequest(input, staged, .none, null, null, false).content.core.staging);
+
+    input.filter = .bilinear;
+    const bilinear = subject.TestAccess.coreDimensions(input).?;
+    try std.testing.expectEqual(@as(u32, 292), bilinear.width);
+    try std.testing.expectEqual(@as(u32, 224), bilinear.height);
 }
 
 test "crt core request needs no scanline mask" {

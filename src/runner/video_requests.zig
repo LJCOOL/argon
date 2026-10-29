@@ -72,12 +72,17 @@ pub const FrameInput = struct {
     row_lut: []const u32 = &.{},
     /// Selects the scaling filter.
     filter: osd.ScalingFilter = .nearest,
+    /// Requests narrow beam-attenuated staging for Nearest frames.
+    crt: bool = false,
 };
 
 /// Returns the staged image size for the active filter, or null.
 pub fn coreDimensions(input: FrameInput) ?@import("video_filter.zig").PrescaleGeometry {
     return switch (input.filter) {
-        .nearest => .{ .width = device.config.screen_width, .height = device.config.screen_height },
+        .nearest => if (input.crt)
+            .{ .width = input.frame.width, .height = input.draw_h }
+        else
+            .{ .width = device.config.screen_width, .height = device.config.screen_height },
         .bilinear => .{ .width = input.frame.width, .height = input.frame.height },
         .sharp_bilinear => @import("video_filter.zig").prescaleGeometry(input.frame.width, input.frame.height, input.draw_w, input.draw_h),
     };
@@ -97,6 +102,9 @@ pub fn stageCoreFrame(
     }
     const col_lut_rev = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..];
     const row_lut = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..];
+    if (input.crt) {
+        return neon_ops.stageCrtNarrowFrame(staging_pixels, input.frame, staged.stride_bytes / @sizeOf(u32), input.draw_h, row_lut);
+    }
     return stage_core(staging_pixels, .{
         .frame = input.frame,
         .format = input.format,
@@ -117,13 +125,12 @@ pub fn stageCoreFrame(
 pub fn stageBegunCore(
     begun: ?*presenter.Frame,
     input: FrameInput,
-    crt: bool,
     staged: request_types.StagedImage,
     stage_core: *const fn ([]u32, NeonCoreInput) bool,
 ) bool {
     const frame = begun orelse return false;
     const staging_pixels = presenter.stagingPixels(frame) orelse return false;
-    return stageCoreFrame(staging_pixels, input, crt, staged, stage_core);
+    return stageCoreFrame(staging_pixels, input, false, staged, stage_core);
 }
 
 /// Maps a software frame format to the presenter pixel format.
@@ -162,7 +169,7 @@ pub fn coreFrameRequest(
             .source_height = input.frame.height,
             .source_format = sourceFormat(input.frame),
             .staged = staged,
-            .staging = if (input.filter == .nearest) .cpu_scaled else .device_scaled,
+            .staging = if (input.filter == .nearest and !input.crt) .cpu_scaled else .device_scaled,
             .viewport = .{
                 .x_offset = input.x_offset,
                 .y_offset = input.y_offset,

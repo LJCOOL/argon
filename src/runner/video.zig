@@ -261,7 +261,10 @@ fn captureSaveStateFrame(frame: SoftwareFrame) bool {
     return true;
 }
 
-fn tryBeginHardwareFrame(input: requests.FrameInput) ?*presenter.Frame {
+fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
+    const drawn_effect = video_state.drawnEffect(video_state.current());
+    var input = frame_input;
+    input.crt = drawn_effect == .crt and input.filter == .nearest;
     const framebuffer = &video_state.current().framebuffer;
     const ds = &video_state.current().ds;
     const scale_state = &video_state.current().scale;
@@ -286,7 +289,7 @@ fn tryBeginHardwareFrame(input: requests.FrameInput) ?*presenter.Frame {
     const dimensions = requests.coreDimensions(input) orelse return null;
     const staging_stride_bytes = presenter.stagingStrideBytes(dimensions.width) orelse return null;
     const staged = request_types.StagedImage{ .width = dimensions.width, .height = dimensions.height, .stride_bytes = staging_stride_bytes };
-    const effect = effectRequest(video_state.drawnEffect(video_state.current()), input) orelse return null;
+    const effect = effectRequest(drawn_effect, input) orelse return null;
     const request = requests.coreFrameRequest(input, staged, effect, overlay_rects, osd_tile, badge_active);
 
     const lease_start_ns = clock.nowNs();
@@ -310,7 +313,7 @@ fn tryBeginHardwareFrame(input: requests.FrameInput) ?*presenter.Frame {
         if (!osd.get().ff_badge_tile_ready or !layers.prepareBadgeLayer()) return null;
     }
 
-    if (!requests.stageBegunCore(frame, input, video_state.drawnEffect(video_state.current()) == .crt, staged, stageNeonCoreFrame)) return null;
+    if (!requests.stageBegunCore(frame, input, staged, stageNeonCoreFrame)) return null;
     keep_frame = true;
     return frame;
 }
@@ -988,6 +991,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const request_types = ModuleTestOwner.request_types;
     /// Provides the original declaration for regression tests.
     pub const coreFrameRequest = requests.coreFrameRequest;
+    /// Provides the original declaration for regression tests.
+    pub const coreDimensions = requests.coreDimensions;
     /// Provides the original declaration for regression tests.
     pub const settingsFrameRequest = requests.settingsFrameRequest;
     /// Provides the original declaration for regression tests.
