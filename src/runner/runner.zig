@@ -159,6 +159,9 @@ pub const GameParams = struct {
     theme_accent: u32,
 
     io: std.Io,
+
+    /// Supplies a core and ROM prefetched with the same allocator; runGame takes ownership.
+    prefetched: ?launch_prefetch.Claimed = null,
 };
 
 /// Reports whether the automatic savestate was written successfully.
@@ -236,10 +239,16 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         core_options.release(allocator, core_options_z);
     }
 
-    var core_lib = core_library.open(params.core_so_path) orelse return .{};
+    var prefetched_rom: ?rom_loader.Loaded = if (params.prefetched) |claimed| claimed.rom else null;
+    defer if (prefetched_rom) |*unused| unused.deinit(allocator);
+    var core_lib = if (params.prefetched) |claimed| claimed.lib else core_library.open(params.core_so_path) orelse return .{};
     defer core_lib.close();
 
-    core_startup.logSince("runner: core dlopen done", run_start_ns);
+    if (params.prefetched != null) {
+        core_startup.logSince("runner: core dlopen done (prefetched)", run_start_ns);
+    } else {
+        core_startup.logSince("runner: core dlopen done", run_start_ns);
+    }
 
     const fns = libretro.resolveCore(&core_lib) catch |err| {
         var buf: [128]u8 = undefined;
@@ -292,7 +301,10 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     var sys_info: libretro.c.retro_system_info = undefined;
     fns.retro_get_system_info(&sys_info);
-    var rom = switch (rom_loader.load(allocator, params.io, params.core_name, params.rom_path, params.rom_extensions, &fns, sys_info)) {
+    var rom = if (prefetched_rom) |claimed_rom| blk: {
+        prefetched_rom = null;
+        break :blk claimed_rom;
+    } else switch (rom_loader.load(allocator, params.io, params.core_name, params.rom_path, params.rom_extensions, &fns, sys_info)) {
         .loaded => |loaded_rom| loaded_rom,
         .failed => |launch_error| return .{ .launch_error = launch_error },
     };
@@ -307,7 +319,11 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         return .{ .launch_error = if (is_zip) "Core could not load ZIP ROM" else null };
     }
 
-    core_startup.logSince("runner: retro_load_game ok", run_start_ns);
+    if (params.prefetched != null) {
+        core_startup.logSince("runner: retro_load_game ok (prefetched)", run_start_ns);
+    } else {
+        core_startup.logSince("runner: retro_load_game ok", run_start_ns);
+    }
 
     var av_info: libretro.c.retro_system_av_info = undefined;
     fns.retro_get_system_av_info(&av_info);
