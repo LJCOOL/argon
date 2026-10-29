@@ -322,6 +322,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     } else {
         core_startup.logSince("runner: retro_load_game ok", run_start_ns);
     }
+    disc_swap.refreshDiscHint();
 
     var av_info: libretro.c.retro_system_av_info = undefined;
     fns.retro_get_system_av_info(&av_info);

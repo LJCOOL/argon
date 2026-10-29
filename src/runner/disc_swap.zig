@@ -1,6 +1,7 @@
 //! Performs the two-frame disc eject and image swap requested from the menu chord.
 const input = @import("input.zig");
 const libretro = @import("libretro.zig");
+const osd = @import("osd");
 const video = @import("video.zig");
 const argonrun_log = @import("log.zig");
 
@@ -46,4 +47,16 @@ pub fn step(input_state: *input.State, swap_after_one_frame: *bool) void {
         }
         swap_after_one_frame.* = false;
     }
+}
+
+/// Reports whether the loaded content exposes two or more disc images.
+pub fn multiDisc() bool {
+    const dcc = libretro.env_state.disk_control_callback orelse return false;
+    const get_num = dcc.get_num_images orelse return false;
+    return get_num() >= 2;
+}
+
+/// Shows the change-disc hint only for multi-disc content.
+pub fn refreshDiscHint() void {
+    osd.setDiscHintVisible(multiDisc());
 }
