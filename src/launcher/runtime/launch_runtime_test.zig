@@ -65,6 +65,58 @@ test "executePending starts returning at the execution boundary" {
     try std.testing.expect(runtime.transitionState().started_ns > 10);
 }
 
+test "accept starts a prefetch for the pending rom" {
+    var system = testLauncherSystem();
+    var roms = testLauncherRoms(&system);
+    var ctx = testLauncherContext(.{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = &roms,
+        .selected = 0,
+        .scroll = 0,
+        .is_recents = false,
+    } });
+    defer ctx.deinit();
+    var runtime = LaunchRuntime.init(&ctx, &.{});
+    game_launch.last_prefetch_rom = null;
+
+    runtime.accept(.{ .explicit = .{
+        .system = &system,
+        .rom_path = "/roms/first.gb",
+        .autoload = true,
+    } }, 10);
+
+    try std.testing.expectEqualStrings("/roms/first.gb", game_launch.last_prefetch_rom.?);
+}
+
+test "executePending hands prefetch to the launch and releases it" {
+    var system = testLauncherSystem();
+    var roms = testLauncherRoms(&system);
+    var ctx = testLauncherContext(.{ .rom_browse = .{
+        .consoles = &.{},
+        .console_selected = 0,
+        .console_scroll = 0,
+        .roms = &roms,
+        .selected = 0,
+        .scroll = 0,
+        .is_recents = false,
+    } });
+    defer ctx.deinit();
+    var runtime = LaunchRuntime.init(&ctx, &.{});
+    game_launch.last_launch_had_prefetch = false;
+
+    runtime.accept(.{ .explicit = .{
+        .system = &system,
+        .rom_path = "/roms/first.gb",
+        .autoload = true,
+    } }, 10);
+    _ = try runtime.executePending(10);
+
+    try std.testing.expect(game_launch.last_launch_had_prefetch);
+    try std.testing.expectEqual(@as(usize, 1), runtime.prefetch.deinit_calls);
+}
+
 test "returning from an autosave launch selects the resumed game" {
     var system = testLauncherSystem();
     const systems = [_]argon_mod.System{system};

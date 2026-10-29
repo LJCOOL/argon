@@ -217,3 +217,32 @@ test "device overlay sets reach launch path selection" {
     try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .fit, 2) == null);
     try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[0], .fit, 1) == null);
 }
+
+test "resolveCorePath returns null for an unavailable core" {
+    var system = missingCoreSystem();
+    var buf: [512]u8 = undefined;
+    try std.testing.expect(std.meta.isError(subject.resolveCorePath(std.testing.io, &system, &buf)));
+}
+
+test "startPrefetch skips an unavailable core" {
+    var system = missingCoreSystem();
+    var prefetch: subject.Prefetch = .{};
+    defer prefetch.deinit();
+    subject.startPrefetch(&prefetch, std.testing.allocator, std.testing.io, &system, "/roms/first.gb");
+    try std.testing.expectEqual(@as(usize, 0), prefetch.start_calls);
+}
+
+fn missingCoreSystem() argon_mod.System {
+    return .{
+        .tag = @constCast("GB"),
+        .name = @constCast("Game Boy"),
+        .core = @constCast("definitely_missing_core"),
+        .extensions = &.{},
+        .aspect_ratio = null,
+        .scale_mode = null,
+        .overlays_fit = &.{},
+        .overlays_integer = &.{},
+        .core_options = &.{},
+        .requires_bios = false,
+    };
+}

@@ -30,6 +30,8 @@ pub const LaunchRuntime = struct {
     pending: ?pending_launch.PendingLaunch = null,
     /// Stores the active leaving or returning transition.
     transition_state: transition.State = .{},
+    /// Prefetches the pending game's core and ROM during the leaving transition.
+    prefetch: game_launch.Prefetch = .{},
 
     /// Borrows launcher state and storage used to restore launch backgrounds.
     pub fn init(ctx: *input_dispatch.Ctx, bg_pixels_buf: []z2d.pixel.ARGB) LaunchRuntime {
@@ -68,6 +70,7 @@ pub const LaunchRuntime = struct {
         };
 
         self.pending = pending;
+        game_launch.startPrefetch(&self.prefetch, self.ctx.allocator, self.ctx.io, pending.system, pending.romPath());
         self.ctx.beginLaunch();
         boot.reloadBackground(self.ctx, pending.identity(), self.bg_pixels_buf);
         self.transition_state.begin(.leaving, screen_mod.getMonotonicNs());
@@ -78,6 +81,7 @@ pub const LaunchRuntime = struct {
         _ = now_ns;
         const pending = self.pending orelse return error.MissingPendingLaunch;
         self.pending = null;
+        defer self.prefetch.deinit();
         switch (pending.source) {
             .explicit => {
                 _ = game_launch.launchGame(self.ctx.allocator, self.ctx.io, self.ctx.systems, self.ctx.in_fd_int, self.ctx.theme.background, self.ctx.theme.foreground, self.ctx.theme.accent, self.ctx.button_layout, &self.ctx.banner_msg, .{ .explicit = .{
@@ -85,10 +89,10 @@ pub const LaunchRuntime = struct {
                     .rom_path = pending.romPath(),
                     .autoload = pending.autoload,
                     .capture_restore = pending.capture_restore,
-                } });
+                } }, &self.prefetch);
             },
             .autosave => {
-                _ = game_launch.launchGame(self.ctx.allocator, self.ctx.io, self.ctx.systems, self.ctx.in_fd_int, self.ctx.theme.background, self.ctx.theme.foreground, self.ctx.theme.accent, self.ctx.button_layout, &self.ctx.banner_msg, .{ .from_autosave = pending.identity() });
+                _ = game_launch.launchGame(self.ctx.allocator, self.ctx.io, self.ctx.systems, self.ctx.in_fd_int, self.ctx.theme.background, self.ctx.theme.foreground, self.ctx.theme.accent, self.ctx.button_layout, &self.ctx.banner_msg, .{ .from_autosave = pending.identity() }, &self.prefetch);
             },
         }
 

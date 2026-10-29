@@ -46,6 +46,32 @@ pub const LaunchCall = struct {
     identity: autosave.Identity,
 };
 
+/// Counts prefetch releases for assertions.
+pub const Prefetch = struct {
+    /// Counts deinit calls.
+    deinit_calls: usize = 0,
+
+    /// Records one release.
+    pub fn deinit(self: *Prefetch) void {
+        self.deinit_calls += 1;
+    }
+};
+
+/// Captures the latest prefetched ROM path.
+pub var last_prefetch_rom: ?[]const u8 = null;
+
+/// Captures whether the latest launch received a prefetch.
+pub var last_launch_had_prefetch: bool = false;
+
+/// Records the ROM path without starting work.
+pub fn startPrefetch(prefetch: *Prefetch, allocator: std.mem.Allocator, io: std.Io, system: *const @import("systems").System, rom_path: []const u8) void {
+    _ = prefetch;
+    _ = allocator;
+    _ = io;
+    _ = system;
+    last_prefetch_rom = rom_path;
+}
+
 /// Next scripted banner result.
 pub var next_banner: ?[]const u8 = null;
 
@@ -81,7 +107,9 @@ pub fn launchGame(
     button_layout: input_map.ButtonLayout,
     banner_out: *?[]const u8,
     spec: LaunchSpec,
+    prefetch: ?*Prefetch,
 ) ?ValidatedMarker {
+    last_launch_had_prefetch = prefetch != null;
     _ = allocator;
     _ = io;
     _ = systems;

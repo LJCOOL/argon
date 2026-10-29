@@ -296,7 +296,7 @@ pub fn main(init: std.process.Init) !void {
     var did_resume = false;
     var resume_identity: ?autosave.Identity = null;
     if (resume_plan.marker) |marker| {
-        if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, ctx.button_layout, &ctx.banner_msg, .{ .from_marker = marker })) |v| {
+        if (game_launch.launchGame(ctx.allocator, ctx.io, ctx.systems, ctx.in_fd_int, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, ctx.button_layout, &ctx.banner_msg, .{ .from_marker = marker }, null)) |v| {
             did_resume = true;
             resume_identity = boot.canonicalResumeIdentity(ctx.allocator, ctx.io, ctx.systems, v, &resume_buffers.canonical_rom_buf);
         }

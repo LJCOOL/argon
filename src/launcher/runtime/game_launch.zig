@@ -199,6 +199,40 @@ const PersistencePaths = struct {
     screenshot_path: [:0]const u8,
 };
 
+/// Owns a background core and ROM prefetch for one launch.
+pub const Prefetch = runner.launch_prefetch.Prefetch;
+
+/// Resolves the system's core shared object into `buf`, checking it exists.
+pub fn resolveCorePath(io: std.Io, system: *const argon_mod.System, buf: *[512]u8) error{ ProfileUnavailable, InvalidCorePath, CoreUnavailable }![:0]const u8 {
+    var lower_buf: [256]u8 = undefined;
+    if (system.core.len > lower_buf.len) return error.InvalidCorePath;
+    const lower_core = std.ascii.lowerString(lower_buf[0..system.core.len], system.core);
+    const roots = device.release_paths.Roots.fromEnvironment() catch return error.ProfileUnavailable;
+    const core_path = roots.coreFile(buf[0 .. buf.len - 1], lower_core) catch return error.InvalidCorePath;
+    buf[core_path.len] = 0;
+    const core_so_path: [:0]const u8 = buf[0..core_path.len :0];
+    if (!device.release_paths.coreAvailable(io, core_so_path)) return error.CoreUnavailable;
+    return core_so_path;
+}
+
+/// Starts prefetching a direct ROM's core and content; bundles and unresolved cores are skipped.
+pub fn startPrefetch(prefetch: *Prefetch, allocator: std.mem.Allocator, io: std.Io, system: *const argon_mod.System, rom_path: []const u8) void {
+    var core_buf: [512]u8 = undefined;
+    const core_so_path = resolveCorePath(io, system, &core_buf) catch return;
+    if (std.Io.Dir.openDirAbsolute(io, rom_path, .{})) |dir| {
+        dir.close(io);
+        return;
+    } else |_| {}
+    var rom_buf: [1024]u8 = undefined;
+    const rom_z = std.fmt.bufPrintZ(&rom_buf, "{s}", .{rom_path}) catch return;
+    prefetch.start(allocator, io, .{
+        .core_name = system.core,
+        .core_so_path = core_so_path,
+        .rom_path = rom_z,
+        .rom_extensions = system.extensions,
+    });
+}
+
 /// Resolves direct ROMs and bundle directories into the path consumed by the runner.
 pub fn resolveRunnerRomPath(
     allocator: std.mem.Allocator,
@@ -250,6 +284,7 @@ pub fn launchGame(
     button_layout: input_map.ButtonLayout,
     banner_out: *?[]const u8,
     spec: LaunchSpec,
+    prefetch: ?*Prefetch,
 ) ?ValidatedMarker {
     var marker_tag: []const u8 = &.{};
     var marker_rom: []const u8 = &.{};
@@ -297,12 +332,10 @@ pub fn launchGame(
         return null;
     }
 
-    var lower_buf: [256]u8 = undefined;
-    if (system.core.len > lower_buf.len) {
+    if (system.core.len > 256) {
         if (marker_arm) clearLastGame();
         return null;
     }
-    const lower_core = std.ascii.lowerString(lower_buf[0..system.core.len], system.core);
 
     var core_name_buf: [256]u8 = undefined;
     const core_name = std.fmt.bufPrintZ(&core_name_buf, "{s}", .{system.core}) catch {
@@ -311,21 +344,17 @@ pub fn launchGame(
     };
 
     var core_buf: [512]u8 = undefined;
-    const roots = device.release_paths.Roots.fromEnvironment() catch {
-        banner_out.* = "Release profile is unavailable";
+    const core_so_path = resolveCorePath(io, system, &core_buf) catch |err| {
+        switch (err) {
+            error.ProfileUnavailable => banner_out.* = "Release profile is unavailable",
+            error.InvalidCorePath => {
+                if (marker_arm) clearLastGame();
+                banner_out.* = "Core path is invalid";
+            },
+            error.CoreUnavailable => banner_out.* = std.fmt.bufPrint(&core_error_message, "Core {s} unavailable for {s}", .{ system.core, system.tag }) catch "Core unavailable",
+        }
         return null;
     };
-    const core_path = roots.coreFile(core_buf[0 .. core_buf.len - 1], lower_core) catch {
-        if (marker_arm) clearLastGame();
-        banner_out.* = "Core path is invalid";
-        return null;
-    };
-    core_buf[core_path.len] = 0;
-    const core_so_path: [:0]const u8 = core_buf[0..core_path.len :0];
-    if (!device.release_paths.coreAvailable(io, core_so_path)) {
-        banner_out.* = std.fmt.bufPrint(&core_error_message, "Core {s} unavailable for {s}", .{ system.core, system.tag }) catch "Core unavailable";
-        return null;
-    }
     var saves_dir_buf: [512]u8 = undefined;
     const saves_dir = std.fmt.bufPrintZ(&saves_dir_buf, "{s}/{s}/", .{ device.saves_path, system.tag }) catch {
         if (marker_arm) clearLastGame();
@@ -410,8 +439,10 @@ pub fn launchGame(
     var overlay_path_buf: [512]u8 = undefined;
     const overlay_path = selectOverlayPath(&overlay_path_buf, system, overrides.scale_mode, overrides.overlay_index);
 
+    const prefetched = if (prefetch) |pending_prefetch| pending_prefetch.claim(core_so_path, rom_z) else null;
     art_worker.art_worker.park();
     const run_result = runner.runGame(allocator, .{
+        .prefetched = prefetched,
         .core_name = core_name,
         .rom_path = rom_z,
         .rom_extensions = system.extensions,

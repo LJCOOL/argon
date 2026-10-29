@@ -93,6 +93,51 @@ pub fn runGame(allocator: std.mem.Allocator, params: anytype) RunResult {
     return .{};
 }
 
+/// Mirrors the prefetch API without threads or I/O.
+pub const launch_prefetch = struct {
+    /// Mirrors the prefetch request fields.
+    pub const Request = struct {
+        /// Identifies the core.
+        core_name: []const u8,
+        /// Locates the core shared object.
+        core_so_path: [:0]const u8,
+        /// Locates the runner ROM path.
+        rom_path: [:0]const u8,
+        /// Lists system ROM extensions.
+        rom_extensions: []const []const u8,
+    };
+    /// Stands in for a claimed core and ROM.
+    pub const Claimed = struct {};
+    /// Counts lifecycle calls for assertions.
+    pub const Prefetch = struct {
+        /// Counts started prefetches.
+        start_calls: usize = 0,
+        /// Counts claim attempts.
+        claim_calls: usize = 0,
+
+        /// Records a start request.
+        pub fn start(self: *Prefetch, allocator: std.mem.Allocator, io: std.Io, request: Request) void {
+            _ = allocator;
+            _ = io;
+            _ = request;
+            self.start_calls += 1;
+        }
+
+        /// Records a claim and yields nothing.
+        pub fn claim(self: *Prefetch, core_so_path: []const u8, rom_path: []const u8) ?Claimed {
+            _ = core_so_path;
+            _ = rom_path;
+            self.claim_calls += 1;
+            return null;
+        }
+
+        /// Releases nothing.
+        pub fn deinit(self: *Prefetch) void {
+            _ = self;
+        }
+    };
+};
+
 /// Reports whether shutdown was requested.
 pub fn wasShutdownRequested() bool {
     return false;

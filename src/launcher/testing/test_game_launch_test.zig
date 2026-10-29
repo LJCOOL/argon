@@ -20,6 +20,7 @@ test "scripted launch captures autosave identity" {
             .system_tag = "GB",
             .rom_path = "/mnt/SDCARD/Roms/Metroid.gb",
         } },
+        null,
     );
 
     try std.testing.expect(result != null);
