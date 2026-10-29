@@ -585,3 +585,41 @@ void prescale_neon_to_bgra32(
         }
     }
 }
+
+/* Scale eight interleaved channel bytes by gain/255 with truncation. */
+static inline uint8x8_t scale_channel_bytes(uint8x8_t channel, uint8x8_t gain) {
+    const uint16x8_t product = vmull_u8(channel, gain);
+    const uint16x8_t biased = vaddq_u16(vaddq_u16(product, vdupq_n_u16(1)), vshrq_n_u16(product, 8));
+    return vshrn_n_u16(biased, 8);
+}
+
+/* Copy rows from blurred source width into opaque, beam-attenuated destination rows. */
+void crt_rows_neon_to_bgra32(
+    const uint32_t *src, uint32_t src_pitch_px, uint32_t width,
+    uint32_t *dst, uint32_t dst_stride_px, uint32_t draw_h,
+    const uint32_t *row_lut, const uint8_t *beam_rows)
+{
+    for (uint32_t y = 0; y < draw_h; y++) {
+        const uint32_t *in = src + (uintptr_t)row_lut[y] * src_pitch_px;
+        uint32_t *out = dst + (uintptr_t)y * dst_stride_px;
+        const uint32_t gain = beam_gain(beam_rows, y);
+        uint32_t x = 0;
+        if (gain == 255u) {
+            const uint32x4_t opaque = vdupq_n_u32(0xff000000u);
+            for (; x + 4 <= width; x += 4) vst1q_u32(out + x, vorrq_u32(vld1q_u32(in + x), opaque));
+            for (; x < width; x++) out[x] = in[x] | 0xff000000u;
+            continue;
+        }
+        const uint8x8_t gain_bytes = vdup_n_u8((uint8_t)gain);
+        for (; x + 8 <= width; x += 8) {
+            const uint8x8x4_t px = vld4_u8((const uint8_t *)(in + x));
+            uint8x8x4_t result;
+            result.val[0] = scale_channel_bytes(px.val[0], gain_bytes);
+            result.val[1] = scale_channel_bytes(px.val[1], gain_bytes);
+            result.val[2] = scale_channel_bytes(px.val[2], gain_bytes);
+            result.val[3] = vdup_n_u8(0xff);
+            vst4_u8((uint8_t *)(out + x), result);
+        }
+        for (; x < width; x++) out[x] = attenuate_pixel(in[x], gain);
+    }
+}

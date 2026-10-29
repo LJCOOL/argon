@@ -8,6 +8,7 @@ const device = subject.TestAccess.device;
 const libretro = subject.TestAccess.libretro;
 const stageNeonCoreFrame = subject.stageNeonCoreFrame;
 const std = @import("std");
+const blur_reference = @import("video_filter.zig");
 
 test "NEON core staging converts RGB565 with nearest-neighbour geometry" {
     var source: [16]u8 align(@alignOf(u16)) = .{
@@ -690,4 +691,80 @@ test "integer column detection rejects non-uniform lookups" {
         c_neon.scale_neon_xrgb8888_beam_to_bgra32_upright(&source, 5, &output, 14, 1, @intCast(cols.len), 1, cols.ptr, &rows, 1, 0, null);
         for (cols, 0..) |col, i| try std.testing.expectEqual(source[col] | 0xff000000, output[i + 1]);
     }
+}
+
+fn fillNarrowSource(bytes: []u8, seed: u32) void {
+    var state = seed;
+    for (bytes) |*byte| {
+        state = state *% 1664525 +% 1013904223;
+        byte.* = @truncate(state >> 24);
+    }
+}
+
+test "narrow crt stage matches scalar reference" {
+    const display_effect = @import("display_effect");
+    const widths = [_]u32{ 292, 256, 255, 224 };
+    var source_bytes: [292 * 240 * 4]u8 align(4) = undefined;
+    var destination: [292 * 560]u32 align(64) = undefined;
+    var row_lut: [560]u32 = undefined;
+    for (&row_lut, 0..) |*row, y| row.* = @intCast(y * 240 / 560);
+    for ([_]bool{ true, false }) |wide| {
+        for (widths) |width| {
+            fillNarrowSource(&source_bytes, width);
+            const frame = SoftwareFrame{
+                .bytes = &source_bytes,
+                .width = width,
+                .height = 240,
+                .pitch = width * @as(usize, if (wide) 4 else 2),
+                .bytes_per_pixel = if (wide) 4 else 2,
+                .format = if (wide) .xrgb8888 else .rgb565,
+            };
+            @memset(&destination, 0);
+            try std.testing.expect(subject.stageCrtNarrowFrame(&destination, frame, width, 560, &row_lut));
+            for (0..560) |y| {
+                const coverage = display_effect.crtBeamCoverage(240, 560, @intCast(y));
+                for (0..width) |x| {
+                    const want = display_effect.attenuatePixelCoverage(blur_reference.crtPixel(frame, @intCast(x), row_lut[y]), coverage);
+                    try std.testing.expectEqual(want, destination[y * width + x]);
+                }
+            }
+        }
+    }
+}
+
+test "narrow crt stage kernel matches exact attenuation for every coverage" {
+    const display_effect = @import("display_effect");
+    var source: [19]u32 = undefined;
+    for (&source, 0..) |*pixel, i| pixel.* = @as(u32, @intCast(i)) *% 0x01234567 +% 0x00fedcba;
+    source[0] = 0x00ffffff;
+    source[1] = 0x00fefdfc;
+    const row_lut = [_]u32{0};
+    var output: [19]u32 = undefined;
+    for (0..256) |coverage| {
+        const beam = [_]u8{@intCast(coverage)};
+        c_neon.crt_rows_neon_to_bgra32(&source, 19, 19, &output, 19, 1, &row_lut, &beam);
+        for (source, output) |pixel, got| {
+            try std.testing.expectEqual(display_effect.attenuatePixelCoverage(pixel, @intCast(coverage)), got);
+        }
+    }
+}
+
+test "narrow crt stage leaves zero-coverage rows unattenuated" {
+    var source = [_]u32{0xff808080} ** 20;
+    const row_lut = [_]u32{0};
+    const beam = [_]u8{0};
+    var output: [20]u32 = undefined;
+    c_neon.crt_rows_neon_to_bgra32(&source, 20, 20, &output, 20, 1, &row_lut, &beam);
+    try std.testing.expectEqualSlices(u32, &source, &output);
+}
+
+test "narrow crt stage rejects short destination" {
+    var source_bytes: [16 * 4 * 4]u8 align(4) = undefined;
+    fillNarrowSource(&source_bytes, 1);
+    const frame = SoftwareFrame{ .bytes = &source_bytes, .width = 16, .height = 4, .pitch = 64, .bytes_per_pixel = 4, .format = .xrgb8888 };
+    const row_lut = [_]u32{ 0, 1, 2, 3, 3, 3, 3, 3 };
+    var destination: [16 * 8]u32 align(64) = undefined;
+    try std.testing.expect(!subject.stageCrtNarrowFrame(destination[0 .. 16 * 8 - 1], frame, 16, 8, &row_lut));
+    try std.testing.expect(!subject.stageCrtNarrowFrame(&destination, frame, 16, 0, &row_lut));
+    try std.testing.expect(subject.stageCrtNarrowFrame(&destination, frame, 16, 8, &row_lut));
 }

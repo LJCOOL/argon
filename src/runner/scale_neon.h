@@ -98,4 +98,10 @@ void prescale_neon_to_bgra32(
     uint32_t *destination, uint32_t destination_stride,
     uint32_t factor_x, uint32_t factor_y);
 
+/* Stage draw_h rows from blurred XRGB8888 source rows chosen by row_lut, attenuated by beam_rows; null beam_rows copies. */
+void crt_rows_neon_to_bgra32(
+    const uint32_t *src, uint32_t src_pitch_px, uint32_t width,
+    uint32_t *dst, uint32_t dst_stride_px, uint32_t draw_h,
+    const uint32_t *row_lut, const uint8_t *beam_rows);
+
 #endif

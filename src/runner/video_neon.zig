@@ -154,6 +154,32 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
     return true;
 }
 
+/// Blurs a native frame and stages beam-attenuated rows at source width; rejects invalid input or short destination.
+pub fn stageCrtNarrowFrame(destination: []u32, frame: SoftwareFrame, stride: u32, draw_h: u32, row_lut: []const u32) bool {
+    if (!validateSoftwareFrameSpan(frame, null)) return false;
+    if (frame.width == 0 or frame.height == 0 or draw_h == 0 or draw_h > device.config.screen_height or
+        stride < frame.width or row_lut.len < @as(usize, draw_h)) return false;
+    const required = std.math.mul(usize, stride, draw_h) catch return false;
+    if (destination.len < required or @intFromPtr(destination.ptr) % @alignOf(u32) != 0) return false;
+    const source = prefilterCrtSource(frame) orelse frame;
+    if (source.format == .rgb565) return false;
+    if (@intFromPtr(source.bytes) % @alignOf(u32) != 0) return false;
+    const beam_rows = crt_beam_cache.prepare(frame.height, draw_h, draw_h) orelse return false;
+    var bounded_row_lut: [device.config.screen_height]u32 = undefined;
+    for (0..draw_h) |row| bounded_row_lut[row] = @min(row_lut[row], frame.height - 1);
+    c_neon.crt_rows_neon_to_bgra32(
+        @ptrCast(@alignCast(source.bytes)),
+        @intCast(source.pitch / @sizeOf(u32)),
+        frame.width,
+        destination.ptr,
+        stride,
+        draw_h,
+        &bounded_row_lut,
+        beam_rows.ptr,
+    );
+    return true;
+}
+
 /// Prefilters a frame with horizontal CRT blending into shared storage; returns null when it does not fit.
 pub fn prefilterCrtSource(frame: SoftwareFrame) ?SoftwareFrame {
     return filter_ops.prefilterCrtFrame(&crt_source_pixels, frame);
