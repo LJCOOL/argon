@@ -407,13 +407,17 @@ pub const FrameLoop = struct {
                         layered_plan.release();
                     }
                 },
+                .console_list => {
+                    layered_frame = true;
+                    render_mod.frame.art_plan = &layered_plan;
+                },
                 else => {},
             };
 
             var cached_background = false;
             if (layered_frame and target.lease != null) {
                 switch (ctx.screen) {
-                    .rom_browse => {
+                    .rom_browse, .console_list => {
                         if (self.deps.background_cache) |cache| {
                             if (cache.getSource(ctx.background_revision, ctx.theme.background, ctx.bg_pixels)) |source| {
                                 // Raw source refreshes per revision so transitions find it cached.
@@ -834,7 +838,7 @@ fn ensureRunnerPoweroff(worker: *daemon.PowerWorker) !void {
 }
 
 fn layeredCandidate(has_lease: bool, screenshot_pending: bool, screen: std.meta.Tag(screen_mod.Screen)) bool {
-    return has_lease and !screenshot_pending and screen == .rom_browse;
+    return has_lease and !screenshot_pending and (screen == .rom_browse or screen == .console_list);
 }
 
 const ModuleTestOwner = @This();

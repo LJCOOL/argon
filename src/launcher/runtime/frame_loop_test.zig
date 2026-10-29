@@ -409,6 +409,10 @@ test "layered candidate still requires lease and no pending screenshot" {
     try std.testing.expect(!layeredCandidate(true, true, .rom_browse));
 }
 
-test "non rom browse screens stay software" {
-    try std.testing.expect(!layeredCandidate(true, false, .console_list));
+test "console list is a layered candidate so first launches fade" {
+    try std.testing.expect(layeredCandidate(true, false, .console_list));
+}
+
+test "settings screens stay software" {
+    try std.testing.expect(!layeredCandidate(true, false, .system_settings));
 }
