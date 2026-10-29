@@ -54,13 +54,13 @@ pub fn CrtBeamCache(comptime capacity: usize) type {
     };
 }
 
-/// Attenuates opaque RGB channels with the same coverage and rounding as the hardware black overlay.
+/// Attenuates opaque RGB channels by gain 255 minus twice the coverage, saturating at black.
 pub fn attenuatePixelCoverage(color: u32, coverage: u8) u32 {
     if (coverage == 0) return color | 0xff000000;
-    const alpha = @as(u32, coverage) * 0x40 / 255;
+    const gain = 255 - @min(255, @as(u32, coverage) * 2);
     var result: u32 = 0xff000000;
     inline for (.{ 0, 8, 16 }) |shift| {
-        result |= (((color >> shift) & 255) * (255 - alpha) / 255) << shift;
+        result |= (((color >> shift) & 255) * gain / 255) << shift;
     }
     return result;
 }

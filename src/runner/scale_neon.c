@@ -128,7 +128,7 @@ static inline uint32_t attenuate_pixel(uint32_t color, uint32_t gain) {
 }
 
 static inline uint32_t beam_gain(const uint8_t *beam_rows, uint32_t row) {
-    return beam_rows ? 255u - (uint32_t)beam_rows[row] * 64u / 255u : 255u;
+    return beam_rows ? 255u - ((uint32_t)beam_rows[row] * 2u < 255u ? (uint32_t)beam_rows[row] * 2u : 255u) : 255u;
 }
 
 /* Convert one gathered row; constant `attenuate` specialises the loop so unattenuated rows stay lean. */

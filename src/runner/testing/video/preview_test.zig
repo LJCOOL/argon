@@ -136,7 +136,7 @@ test "launcher preview composes a native frame with temporary settings" {
         .{ .scale_mode = .stretch, .display_effect = .crt },
     ));
 
-    try std.testing.expectEqual(@as(u32, 0xff0f2d4b), destination[0]);
+    try std.testing.expectEqual(@as(u32, 0xff000000), destination[0]);
     try std.testing.expectEqual(destination[0], destination[@as(usize, device.config.screen_width) * (device.config.screen_height / 2)]);
     try std.testing.expectEqual(destination[0], destination[pixel_count - 1]);
     try std.testing.expectEqual(expected_scale, scale_state.*);

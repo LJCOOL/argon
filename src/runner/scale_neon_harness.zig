@@ -201,6 +201,6 @@ fn attenuateRgb(pixel: u32, numerator: u32, denominator: u32) u32 {
 /// Mirrors display_effect.attenuatePixelCoverage exactly.
 fn attenuateCoverage(pixel: u32, coverage: u8) u32 {
     if (coverage == 0) return pixel | black;
-    const gain = 255 - @as(u32, coverage) * 0x40 / 255;
+    const gain = 255 - @min(255, @as(u32, coverage) * 2);
     return attenuateRgb(pixel, gain, 255);
 }

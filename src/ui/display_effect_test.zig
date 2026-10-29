@@ -75,9 +75,10 @@ test "CRT beam gaps repeat within every enlarged source row" {
     try std.testing.expectEqual(@as(u8, 0), subject.crtBeamCoverage(480, 240, 10));
 }
 
-test "CRT software attenuation matches hardware overlay alpha rounding" {
-    try std.testing.expectEqual(@as(u32, 0xffefefef), subject.attenuatePixelCoverage(0xffffffff, 64));
-    try std.testing.expectEqual(@as(u32, 0xffdf0000), subject.attenuatePixelCoverage(0xffff0000, 128));
+test "CRT software attenuation doubles coverage into gain" {
+    try std.testing.expectEqual(@as(u32, 0xff7f7f7f), subject.attenuatePixelCoverage(0xffffffff, 64));
+    try std.testing.expectEqual(@as(u32, 0xff000000), subject.attenuatePixelCoverage(0xffff0000, 128));
+    try std.testing.expectEqual(@as(u32, 0xff000000), subject.attenuatePixelCoverage(0xffffffff, 200));
     try std.testing.expectEqual(@as(u32, 0xff123456), subject.attenuatePixelCoverage(0xff123456, 0));
 }
 
