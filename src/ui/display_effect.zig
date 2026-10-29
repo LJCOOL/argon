@@ -9,6 +9,8 @@ const LCD_VERTICAL_GRID_ALPHA: u32 = 0x28;
 const LCD_HORIZONTAL_GRID_ALPHA: u32 = 0x20;
 const LCD_CORNER_GRID_ALPHA: u32 = 0x38;
 const LCD_MIN_PITCH: u32 = 3;
+// CRT rendering stays compiled but is hidden from selection until re-enabled.
+const CRT_ENABLED = false;
 
 /// Integrates soft CRT gaps per source row; fades unresolved beams and rejects invalid coordinates.
 pub fn crtBeamCoverage(source_pixels: u32, destination_pixels: u32, destination_index: u32) u8 {
@@ -220,6 +222,7 @@ pub fn systemEffect(system_tag: []const u8) DisplayEffect {
     for ([_][]const u8{ "GB", "GBA", "GG", "DS" }) |tag| {
         if (std.mem.eql(u8, system_tag, tag)) return .lcd;
     }
+    if (!CRT_ENABLED) return .off;
     for ([_][]const u8{ "NES", "SNES", "SMS", "MD", "PS1" }) |tag| {
         if (std.mem.eql(u8, system_tag, tag)) return .crt;
     }

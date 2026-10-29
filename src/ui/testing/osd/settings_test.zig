@@ -2,8 +2,6 @@
 
 const fixtures = @import("fixtures.zig");
 const Layout = fixtures.Layout;
-const renderCardTile = fixtures.renderCardTile;
-const renderLayoutTile = fixtures.renderLayoutTile;
 const setSettingsButtonLayout = fixtures.setSettingsButtonLayout;
 const std = fixtures.std;
 const subject = fixtures.subject;
@@ -43,6 +41,25 @@ const beginSettingsCard = subject.beginSettingsCard;
 const input_map = subject.TestAccess.input_map;
 
 const setSettingsFocus = subject.setSettingsFocus;
+
+// Renders with an LCD system so the full four-row card is shown.
+fn renderCardTile(io: std.Io, allocator: std.mem.Allocator, kind: subject.CardType, level: u8, bg: u32, fg: u32, accent: u32) void {
+    if (subject.get().settings_system_tag.len == 0) subject.setSettingsSystemTag("GBA");
+    fixtures.renderCardTile(io, allocator, kind, level, bg, fg, accent);
+}
+
+fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout, kind: subject.CardType, level: u8, bg: u32, fg: u32, accent: u32) subject.LayoutTile {
+    if (subject.get().settings_system_tag.len == 0) subject.setSettingsSystemTag("GBA");
+    return fixtures.renderLayoutTile(io, allocator, layout, kind, level, bg, fg, accent);
+}
+
+test "settings card trims the hidden effect row from its top" {
+    defer subject.resetState();
+    subject.setSettingsSystemTag("NES");
+    fixtures.renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    try expectNoOpaqueSettingsPixel(0, SETTINGS_CARD_TILE_W, 0, @intFromFloat(SETTINGS_ROW_H + SETTINGS_ROW_GAP - 1));
+    try std.testing.expect(hasOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, @intFromFloat(SETTINGS_ROW_H + SETTINGS_ROW_GAP), @intFromFloat(SETTINGS_ROW_2_Y)));
+}
 
 test "1024x768 layout settings tile draws the selected row at native scale" {
     defer subject.resetState();

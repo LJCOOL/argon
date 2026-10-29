@@ -84,7 +84,10 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
     var result = state;
     switch (input) {
         .up => result.focus = moveSettingsFocus(state.focus, .up),
-        .down => result.focus = if (state.focus == .effect and std.mem.eql(u8, state.system_tag, "DS")) .ds_layout else moveSettingsFocus(state.focus, .down),
+        .down => {
+            const moved = if (state.focus == .effect and std.mem.eql(u8, state.system_tag, "DS")) .ds_layout else moveSettingsFocus(state.focus, .down);
+            result.focus = if (@intFromEnum(moved) < settingsRowCount(state.system_tag)) moved else state.focus;
+        },
         .left => switch (state.focus) {
             .scaling => result.scale_mode = scaleModePrev(state.scale_mode),
             .filter => if (state.scale_mode != .integer) {
@@ -200,9 +203,15 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const DisplayEffect = ModuleTestOwner.DisplayEffect;
 } else struct {};
 
-/// Reports whether display effects can draw; Integer mode always replicates pixels exactly.
-pub fn effectsAvailable(scale_mode: ScaleMode, filter: ScalingFilter) bool {
-    return scale_mode == .integer or filter == .nearest;
+/// Returns visible settings rows; hides Effect when the system supports none and DS layout outside DS.
+pub fn settingsRowCount(system_tag: []const u8) usize {
+    if (std.mem.eql(u8, system_tag, "DS")) return 5;
+    return if (display_effect.systemEffect(system_tag) == .off) 3 else 4;
+}
+
+/// Reports whether display effects can draw; only Integer mode aligns effects with source pixels.
+pub fn effectsAvailable(scale_mode: ScaleMode, _: ScalingFilter) bool {
+    return scale_mode == .integer;
 }
 
 /// Selects pixel interpolation independently of viewport dimensions.

@@ -112,7 +112,7 @@ pub const DisplayEffectState = struct {
 
 /// Returns the effect to draw: Off unless the effective filter is Nearest. The saved choice is unchanged.
 pub fn drawnEffect(state: *const State) display_effect.DisplayEffect {
-    return if (state.scale.effectiveFilter() == .nearest) state.effect.active else .off;
+    return if (state.scale.mode == .integer) state.effect.active else .off;
 }
 
 /// Identifies the native pixel format of a cached core frame.

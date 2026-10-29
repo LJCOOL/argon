@@ -91,9 +91,9 @@ test "parseConsoleOverrides reads lcd" {
     try std.testing.expectEqual(display_effect.DisplayEffect.lcd, parseConsoleOverridesFromContent(content, "GBA", null).display_effect);
 }
 
-test "parseConsoleOverrides reads scanlines" {
+test "parseConsoleOverrides drops disabled CRT effect" {
     const scanlines = parseConsoleOverridesFromContent("[NES]\ndisplay_effect = \"scanlines\"\n", "NES", null);
-    try std.testing.expectEqual(display_effect.DisplayEffect.crt, scanlines.display_effect);
+    try std.testing.expectEqual(display_effect.DisplayEffect.off, scanlines.display_effect);
 }
 
 test "parseConsoleOverrides maps unknown effects to off" {

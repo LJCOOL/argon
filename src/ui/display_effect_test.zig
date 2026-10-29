@@ -102,10 +102,9 @@ test "system effect cycling stays within the original display type" {
         try std.testing.expectEqual(DisplayEffect.off, subject.previousForSystem(.lcd, tag));
     }
     for ([_][]const u8{ "NES", "SNES", "SMS", "MD", "PS1" }) |tag| {
-        try std.testing.expectEqual(DisplayEffect.crt, subject.nextForSystem(.off, tag));
-        try std.testing.expectEqual(DisplayEffect.off, subject.nextForSystem(.crt, tag));
-        try std.testing.expectEqual(DisplayEffect.crt, subject.previousForSystem(.off, tag));
-        try std.testing.expectEqual(DisplayEffect.off, subject.previousForSystem(.crt, tag));
+        try std.testing.expectEqual(DisplayEffect.off, subject.systemEffect(tag));
+        try std.testing.expectEqual(DisplayEffect.off, subject.nextForSystem(.off, tag));
+        try std.testing.expectEqual(DisplayEffect.off, subject.forSystem(.crt, tag));
     }
     try std.testing.expectEqual(DisplayEffect.off, subject.nextForSystem(.off, "CUSTOM"));
 }
