@@ -1435,6 +1435,14 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     rom_loader_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
 
+    const launch_prefetch_tests = addTest(b, test_step, optimize, .{
+        .root = "src/runner/launch_prefetch_test.zig",
+        .libc = true,
+        .imports = &.{.{ .name = "archive_file", .module = host_archive_file_mod }},
+        .step = .{ "launch-prefetch-tests", "Run launch prefetch worker tests" },
+    });
+    launch_prefetch_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
+
     const settings_card_module = test_module.create(b, save_state_menu_tests.compile.root_module, b.path("src/runner/settings_card_test.zig"));
     settings_card_module.addImport("input_map", host_input_map_mod);
     const settings_card_suite = b.addTest(.{ .root_module = settings_card_module });

@@ -94,6 +94,9 @@ pub fn saveRestoreSlot(
     return savestate.copyToRestoreSlot(allocator, src_auto_path, src_ss_path, slot_dir_path);
 }
 
+/// Prefetches a core and ROM off the main thread during launcher transitions.
+pub const launch_prefetch = @import("launch_prefetch.zig");
+
 /// Carries paths, options, and runtime configuration.
 pub const GameParams = struct {
     core_name: [:0]const u8,
