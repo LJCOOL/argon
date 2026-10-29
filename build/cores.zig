@@ -1,4 +1,4 @@
-//! Registers libretro core builds, patch checks, and adapter tests.
+//! Registers libretro core builds and adapter tests.
 
 const std = @import("std");
 const modules = @import("modules.zig");
@@ -28,9 +28,6 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
         simd: bool = true,
         tuned: bool = false,
         extra_cflags: []const u8 = "",
-        patches: []const []const u8 = &.{},
-        patches_base: []const u8 = "",
-
         uses_cxx: bool = false,
         c_wrapper: []const u8 = "",
     };
@@ -46,10 +43,6 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             .output = "fceumm_libretro.so",
             .tag = "NES",
             .platform = "unix",
-            .patches = &.{
-                "vendor/patches/fceumm/0001-zig-no-undefined.patch",
-            },
-            .patches_base = "vendor/cores/fceumm",
         },
 
         .{
@@ -87,11 +80,6 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
                 " -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-unroll-loops" ++
                 " -fmerge-all-constants -fno-math-errno",
             .extra_make_args = "",
-            .patches = &.{
-                "vendor/patches/supafaust/0001-drop-lto-flags.patch",
-                "vendor/patches/supafaust/0002-honor-renderer-option.patch",
-            },
-            .patches_base = "vendor/cores/beetle_supafaust",
         },
 
         .{
@@ -143,43 +131,11 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             .extra_cflags = " -O3 -DNDEBUG",
             .extra_make_args = " shared DSPERATE_JIT=1 DSPERATE_NEON=1 DSPERATE_HOST_ARM32=1 DSPERATE_A32_SUBSET=1" ++
                 " DSPERATE_R3D_THREADS_DEFAULT=1 DSPERATE_2D_THREAD_DEFAULT=1",
-            .patches = &.{
-                "vendor/patches/dsperate/0001-zig-clang-compat.patch",
-                "vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch",
-                "vendor/patches/dsperate/0003-fixed-worker-defaults.patch",
-                "vendor/patches/dsperate/0004-jit-per-cpu-entries.patch",
-                "vendor/patches/dsperate/0005-session-profiler.patch",
-                "vendor/patches/dsperate/0006-raster-edge-refresh.patch",
-                "vendor/patches/dsperate/0007-raster-substage-profiler.patch",
-            },
-            .patches_base = "vendor/cores/dsperate",
         },
     };
 
-    const clean_step = b.step("clean", "Restore core sources changed by builds");
-    const clean_cmd = b.addSystemCommand(&.{ "sh", "tools/clean_build.sh" });
-    clean_step.dependOn(&clean_cmd.step);
-
-    const patch_tests_cmd = b.addSystemCommand(&.{ "sh", "tools/apply_patch_test.sh" });
-    test_step.dependOn(&patch_tests_cmd.step);
-
-    const clean_tests_step = b.step("clean-tests", "Test build cleanup");
-    const clean_tests_cmd = b.addSystemCommand(&.{ "sh", "tools/clean_build_test.sh" });
-    clean_tests_step.dependOn(&clean_tests_cmd.step);
-
     inline for (core_configs) |core| {
-        const patch_cmd = comptime blk: {
-            var cmd: []const u8 = "";
-            const patch_base = if (core.patches_base.len > 0) core.patches_base else core.dir;
-
-            for (core.patches, 0..) |patch_path, i| {
-                if (i > 0) cmd = cmd ++ " && ";
-                cmd = cmd ++ "sh tools/apply_patch.sh '" ++ patch_base ++ "' '" ++ patch_path ++ "'";
-            }
-            if (cmd.len > 0) cmd = cmd ++ " && ";
-            break :blk cmd;
-        };
-
+        const dir = coreDir(config.device, core.dir);
         const cc_wrapper = if (core.uses_cxx) "tools/zig-cxx-wrapper.sh" else "tools/zig-cc-wrapper.sh";
         const c_wrapper = if (core.c_wrapper.len > 0) core.c_wrapper else cc_wrapper;
         const cflags = b.fmt("{s}{s}{s}{s}", .{
@@ -189,13 +145,13 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             core.extra_cflags,
         });
         const shell_cmd = b.fmt(
-            "{s}CFLAGS='{s}' make -C '{s}' -f '{s}' platform={s}{s}" ++
+            "CFLAGS='{s}' make -C '{s}' -f '{s}' platform={s}{s}" ++
                 " CC=\"$(pwd)/{s} -target {s}\"" ++
                 " CXX=\"$(pwd)/{s} -target {s}\"" ++
                 " AS=\"$(pwd)/tools/zig-cc-wrapper.sh -target {s}\" -j4",
             .{
-                patch_cmd, cflags,      core.dir,   core.makefile, core.platform, core.extra_make_args,
-                c_wrapper, core_target, cc_wrapper, core_target,   core_target,
+                cflags,    dir,         core.makefile, core.platform, core.extra_make_args,
+                c_wrapper, core_target, cc_wrapper,    core_target,   core_target,
             },
         );
 
@@ -208,23 +164,19 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             make_cmd.setEnvironmentVariable("AR", "zig ar");
         }
         const install_core = b.addInstallFile(
-            b.path(core.dir ++ "/" ++ core.output),
+            b.path(b.fmt("{s}/{s}", .{ dir, core.output })),
             "cores/" ++ core.tag ++ "/" ++ core.output,
         );
         install_core.step.dependOn(&make_cmd.step);
         cores_step.dependOn(&install_core.step);
     }
 
-    const dsperate_apply_patches_cmd = b.addSystemCommand(&.{
-        "sh", "-c",
-        "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0001-zig-clang-compat.patch' && " ++
-            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0002-armv7-neon-depth-unaligned.patch' && " ++
-            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0003-fixed-worker-defaults.patch' && " ++
-            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0004-jit-per-cpu-entries.patch' && " ++
-            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0005-session-profiler.patch' && " ++
-            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0006-raster-edge-refresh.patch' && " ++
-            "sh tools/apply_patch.sh 'vendor/cores/dsperate' 'vendor/patches/dsperate/0007-raster-substage-profiler.patch'",
-    });
+    const build_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("build/cores.zig"),
+        .target = b.graph.host,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(build_tests).step);
+
     const dsperate_tests_cmd = b.addSystemCommand(&.{
         "make", "-C", "src/runner/dsperate", "-f", "Makefile.libretro", "host-test",
     });
@@ -232,7 +184,19 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
     dsperate_tests_cmd.setEnvironmentVariable("HOST_CXX", "zig c++");
     dsperate_tests_cmd.setEnvironmentVariable("AR", "zig ar");
     const dsperate_tests_step = b.step("dsperate-tests", "Run DSperate host adapter tests");
-    dsperate_tests_cmd.step.dependOn(&dsperate_apply_patches_cmd.step);
     dsperate_tests_step.dependOn(&dsperate_tests_cmd.step);
     test_step.dependOn(dsperate_tests_step);
+}
+
+/// Returns the source dir for a core on a device; devices with conflicting patches map to their own submodule.
+pub fn coreDir(device: modules.Device, comptime shared_dir: []const u8) []const u8 {
+    return switch (device) {
+        .flip => shared_dir,
+    };
+}
+
+test "coreDir maps every device to the shared dir" {
+    inline for (comptime std.meta.tags(modules.Device)) |device| {
+        try std.testing.expectEqualStrings("vendor/cores/dsperate", coreDir(device, "vendor/cores/dsperate"));
+    }
 }

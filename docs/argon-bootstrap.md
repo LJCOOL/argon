@@ -59,7 +59,7 @@ Change `ref` in `.github/act/tag-push.json` to test another version. Keep its `"
 
 `.actrc` maps Ubuntu 22.04 to `catthehacker/ubuntu:act-22.04` and enables the artifact server at `.act/artifacts/`. On Apple Silicon, add `--container-architecture linux/amd64` if the selected image or tool requires it. The package command writes all three files into `dist/` inside the runner. act uploads a wrapper bundle containing those files under `.act/artifacts/`; extract that wrapper once to retrieve them. There is no separate `.act/argon.zip` output. A native `zig build package` leaves the three files directly in the local `dist/` directory.
 
-act uses local working files, so it includes uncommitted changes. It does not guarantee a clean checkout. Checks and builds apply the project's known core patches and leave them in place. The workflows do not run `zig build clean`. Keep unrelated edits out of core submodules before running.
+act uses local working files, so it includes uncommitted changes. It does not guarantee a clean checkout. Patched cores build from fork branches, so builds leave submodules clean. Keep unrelated edits out of core submodules before running.
 
 If using act's downloaded wrapper, replace the `dist/` source paths with the extracted files. The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write roots `.tmp_update` and `boot`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
 
