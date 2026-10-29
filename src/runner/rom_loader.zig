@@ -1,8 +1,8 @@
 //! Loads ROM content for a core, from a ZIP archive or the filesystem, as the core requires.
 const std = @import("std");
-const linux = std.os.linux;
 const libretro = @import("libretro.zig");
 const rom_zip = @import("rom_zip.zig");
+const archive_file = @import("archive_file");
 const argonrun_log = @import("log.zig");
 
 /// Owns ROM buffers that the game info points into.
@@ -41,7 +41,35 @@ pub fn load(
     fns: *const libretro.CoreFns,
     sys_info: libretro.c.retro_system_info,
 ) Result {
-    var rom_data_opt: ?[]u8 = null;
+    const loaded = read(allocator, io, core_name, rom_path, rom_extensions, sys_info) catch |err| {
+        fns.retro_deinit();
+        return .{ .failed = failureMessage(err) };
+    };
+    return .{ .loaded = loaded };
+}
+
+/// Maps ZIP read failures to launcher messages; plain ROM failures yield null.
+pub fn failureMessage(err: anyerror) ?[]const u8 {
+    return switch (err) {
+        error.NoMatchingRom => "ZIP contains no ROM for this system",
+        error.MultipleRoms => "ZIP contains multiple matching ROMs",
+        error.InvalidRomSize => "ZIP ROM is empty or exceeds 256 MiB",
+        error.CrcMismatch, error.SizeMismatch => "ZIP ROM is corrupt",
+        error.ZipOutOfMemory => "Not enough memory to load ZIP ROM",
+        error.RomOpenFailed, error.RomStatFailed, error.RomReadFailed, error.RomOutOfMemory => null,
+        else => "Cannot load ZIP: invalid or unsupported archive",
+    };
+}
+
+/// Reads ROM content without calling the core, so it may run off the main thread.
+pub fn read(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    core_name: []const u8,
+    rom_path: [:0]const u8,
+    rom_extensions: []const []const u8,
+    sys_info: libretro.c.retro_system_info,
+) !Loaded {
     var zip_content: ?rom_zip.Content = null;
     const is_zip = std.ascii.eqlIgnoreCase(std.fs.path.extension(rom_path), ".zip");
     const core_extensions = if (sys_info.valid_extensions != null) std.mem.span(sys_info.valid_extensions) else "";
@@ -50,84 +78,59 @@ pub fn load(
             var error_buf: [128]u8 = undefined;
             const message = std.fmt.bufPrint(&error_buf, "runner: ZIP load failed: {s}", .{@errorName(err)}) catch "runner: ZIP load failed";
             argonrun_log.err(message);
-            fns.retro_deinit();
-            return .{ .failed = switch (err) {
-                error.NoMatchingRom => "ZIP contains no ROM for this system",
-                error.MultipleRoms => "ZIP contains multiple matching ROMs",
-                error.InvalidRomSize => "ZIP ROM is empty or exceeds 256 MiB",
-                error.CrcMismatch, error.SizeMismatch => "ZIP ROM is corrupt",
-                error.OutOfMemory => "Not enough memory to load ZIP ROM",
-                else => "Cannot load ZIP: invalid or unsupported archive",
-            } };
+            return if (err == error.OutOfMemory) error.ZipOutOfMemory else err;
         };
     }
 
-    const game_info: libretro.c.retro_game_info = blk: {
-        if (zip_content) |content| {
-            break :blk .{
+    if (zip_content) |content| {
+        return .{
+            .game_info = .{
                 .path = content.path.ptr,
                 .data = if (content.data) |data| data.ptr else null,
                 .size = if (content.data) |data| data.len else 0,
                 .meta = null,
-            };
-        }
-        if (sys_info.need_fullpath) {
-            break :blk .{
-                .path = rom_path.ptr,
-                .data = null,
-                .size = 0,
-                .meta = null,
-            };
-        } else {
-            const rom_fd_raw: isize = @bitCast(linux.open(rom_path.ptr, .{ .ACCMODE = .RDONLY }, 0));
-            if (rom_fd_raw < 0) {
-                argonrun_log.err("runner: RomOpenFailed");
-                fns.retro_deinit();
-                return .{ .failed = null };
-            }
-            const rom_fd: i32 = @intCast(rom_fd_raw);
-            defer _ = linux.close(rom_fd);
+            },
+            .is_zip = is_zip,
+            .rom_data = null,
+            .zip_content = zip_content,
+        };
+    }
+    if (sys_info.need_fullpath) {
+        return .{
+            .game_info = .{ .path = rom_path.ptr, .data = null, .size = 0, .meta = null },
+            .is_zip = is_zip,
+            .rom_data = null,
+            .zip_content = null,
+        };
+    }
 
-            var rom_size_u64: u64 = 0;
-            _ = linux.llseek(rom_fd, 0, &rom_size_u64, 2);
-            var seek_result: u64 = 0;
-            _ = linux.llseek(rom_fd, 0, &seek_result, 0);
-            if (rom_size_u64 == 0 or rom_size_u64 > 0x1000_0000) {
-                argonrun_log.err("runner: RomStatFailed");
-                fns.retro_deinit();
-                return .{ .failed = null };
-            }
-            const rom_size: usize = @intCast(rom_size_u64);
-            const rom_data = allocator.alloc(u8, rom_size) catch {
-                argonrun_log.err("runner: OutOfMemory");
-                fns.retro_deinit();
-                return .{ .failed = null };
-            };
-            var total: usize = 0;
-            while (total < rom_size) {
-                const n: isize = @bitCast(linux.pread(rom_fd, rom_data.ptr + total, rom_size - total, @intCast(total)));
-                if (n <= 0) {
-                    argonrun_log.err("runner: RomReadFailed");
-                    allocator.free(rom_data);
-                    fns.retro_deinit();
-                    return .{ .failed = null };
-                }
-                total += @intCast(n);
-            }
-            rom_data_opt = rom_data;
-            break :blk .{
-                .path = rom_path.ptr,
-                .data = rom_data.ptr,
-                .size = rom_data.len,
-                .meta = null,
-            };
-        }
+    const file = std.Io.Dir.openFileAbsolute(io, rom_path, .{}) catch {
+        argonrun_log.err("runner: RomOpenFailed");
+        return error.RomOpenFailed;
     };
-
-    return .{ .loaded = .{
-        .game_info = game_info,
+    defer file.close(io);
+    var reader = archive_file.reader(file, io, &.{}) catch {
+        argonrun_log.err("runner: RomStatFailed");
+        return error.RomStatFailed;
+    };
+    const rom_size_u64 = reader.getSize() catch 0;
+    if (rom_size_u64 == 0 or rom_size_u64 > 0x1000_0000) {
+        argonrun_log.err("runner: RomStatFailed");
+        return error.RomStatFailed;
+    }
+    const rom_data = allocator.alloc(u8, @intCast(rom_size_u64)) catch {
+        argonrun_log.err("runner: OutOfMemory");
+        return error.RomOutOfMemory;
+    };
+    errdefer allocator.free(rom_data);
+    reader.interface.readSliceAll(rom_data) catch {
+        argonrun_log.err("runner: RomReadFailed");
+        return error.RomReadFailed;
+    };
+    return .{
+        .game_info = .{ .path = rom_path.ptr, .data = rom_data.ptr, .size = rom_data.len, .meta = null },
         .is_zip = is_zip,
-        .rom_data = rom_data_opt,
-        .zip_content = zip_content,
-    } };
+        .rom_data = rom_data,
+        .zip_content = null,
+    };
 }

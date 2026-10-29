@@ -1427,6 +1427,14 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .from = runner_control_tests.compile.root_module,
     });
 
+    const rom_loader_tests = addTest(b, test_step, optimize, .{
+        .root = "src/runner/rom_loader_test.zig",
+        .libc = true,
+        .imports = &.{.{ .name = "archive_file", .module = host_archive_file_mod }},
+        .step = .{ "rom-loader-tests", "Run core-free ROM loading tests" },
+    });
+    rom_loader_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
+
     const settings_card_module = test_module.create(b, save_state_menu_tests.compile.root_module, b.path("src/runner/settings_card_test.zig"));
     settings_card_module.addImport("input_map", host_input_map_mod);
     const settings_card_suite = b.addTest(.{ .root_module = settings_card_module });
