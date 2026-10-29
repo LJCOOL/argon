@@ -1,6 +1,7 @@
 //! Coordinates launcher frame preparation, presentation, and input scheduling.
 
 const std = @import("std");
+const easing = @import("easing");
 const linux = std.os.linux;
 const device = @import("device");
 const dev_screenshot = @import("dev_screenshot");
@@ -763,13 +764,13 @@ pub const FrameLoop = struct {
                     ctx.current_scroll = ctx.targetScroll();
                     ctx.animating = false;
                 } else {
-                    const eased = 1.0 - std.math.pow(f32, 1.0 - ctx.anim_t, 3.0);
+                    const eased = easing.easeOutCubic(ctx.anim_t);
                     ctx.current_pos = ctx.anim_start_pos + (ctx.target_pos - ctx.anim_start_pos) * eased;
                     ctx.current_scroll = ctx.anim_start_scroll + (ctx.targetScroll() - ctx.anim_start_scroll) * eased;
                 }
             }
             if (ctx.view_mode == .vertical_coverflow and ctx.screen == .rom_browse) {
-                ctx.cover_transition.sample(1.0 - std.math.pow(f32, 1.0 - @min(ctx.anim_t, 1), 3.0));
+                ctx.cover_transition.sample(easing.easeOutCubic(@min(ctx.anim_t, 1.0)));
             }
             ctx.frame_deadline += FRAME_NS;
             const now = screen_mod.getMonotonicNs();

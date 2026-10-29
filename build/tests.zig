@@ -22,6 +22,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const platform_mod = b.createModule(.{ .root_source_file = b.path("src/config/toml.zig") });
 
     const host_clock_mod = hostModule(b, optimize, .{ .root = "src/shared/clock.zig" });
+    const host_easing_mod = hostModule(b, optimize, .{ .root = "src/shared/easing.zig" });
 
     const host_ui_mod = hostModule(b, optimize, .{ .root = "src/ui/ui.zig", .imports = &.{.{ .name = "z2d", .module = host_z2d_mod }} });
 
@@ -114,7 +115,10 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .step = .{ "lifecycle-tests", "Run launcher lifecycle policy tests" },
     });
 
-    const host_launcher_transition_mod = hostModule(b, optimize, .{ .root = "src/launcher/runtime/transition.zig" });
+    const host_launcher_transition_mod = hostModule(b, optimize, .{
+        .root = "src/launcher/runtime/transition.zig",
+        .imports = &.{.{ .name = "easing", .module = host_easing_mod }},
+    });
 
     _ = addTest(b, test_step, optimize, .{
         .root = "src/launcher/runtime/transition_test.zig",
@@ -301,6 +305,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const host_osd_mod = hostModule(b, optimize, .{
         .root = "src/ui/osd.zig",
         .imports = &.{
+            .{ .name = "easing", .module = host_easing_mod },
             .{ .name = "clock", .module = host_clock_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
@@ -458,6 +463,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     host_power_mod.addImport("settings", host_settings_mod);
+    host_power_mod.addImport("easing", host_easing_mod);
     host_settings_mod.addImport("osd", host_osd_mod);
     host_settings_mod.addImport("display_effect", host_display_effect_mod);
 
@@ -466,6 +472,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const osd_tests = addTest(b, test_step, optimize, .{
         .root = "src/ui/osd_test.zig",
         .imports = &.{
+            .{ .name = "easing", .module = host_easing_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "ui", .module = host_ui_mod },
@@ -555,6 +562,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     _ = addTest(b, test_step, optimize, .{
         .root = "src/launcher/power/power_test.zig",
         .imports = &.{
+            .{ .name = "easing", .module = host_easing_mod },
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "fb", .module = test_fb_mod },
             .{ .name = "vol_brt", .module = host_vol_brt_mod },
@@ -576,6 +584,11 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     argonrun_input_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/shared/vol_brt_test.zig", .from = host_vol_brt_mod });
+
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/shared/easing_test.zig",
+        .imports = &.{.{ .name = "easing", .module = host_easing_mod }},
+    });
 
     _ = addTest(b, test_step, optimize, .{
         .root = "src/shared/clock_test.zig",
@@ -1044,6 +1057,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     osd_tests.compile.root_module.addImport("ui_layout", host_chrome_layout_mod);
     video_tests.compile.root_module.addImport("ui_layout", host_chrome_layout_mod);
     save_state_menu_tests.compile.root_module.addImport("clock", host_clock_mod);
+    save_state_menu_tests.compile.root_module.addImport("easing", host_easing_mod);
     save_state_menu_tests.compile.root_module.addImport("ui_layout", host_chrome_layout_mod);
     const host_footer_mod = hostModule(b, optimize, .{
         .root = "src/ui/footer.zig",
@@ -1307,6 +1321,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .root = "src/launcher/runtime/frame_loop_test.zig",
         .libc = true,
         .imports = &.{
+            .{ .name = "easing", .module = host_easing_mod },
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
             .{ .name = "fb", .module = host_fb_mod },

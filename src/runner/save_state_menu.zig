@@ -1,6 +1,7 @@
 //! Owns Save States history selection, preview cards, actions, and transitions.
 
 const std = @import("std");
+const easing = @import("easing");
 const clock = @import("clock");
 
 const linux = std.os.linux;
@@ -413,7 +414,7 @@ pub const Menu = struct {
 
         const now: u64 = if (now_ns < 0) 0 else @intCast(now_ns);
         const transition_t = if (!osd.get().animations_enabled) @as(f32, 1) else @min(1.0, @as(f32, @floatFromInt(now -| self.transition_started_ns)) / @as(f32, @floatFromInt(transition_duration_ns)));
-        const entry_t = if (self.transition == .entry) easeOutCubic(transition_t) else 1.0;
+        const entry_t = if (self.transition == .entry) easing.easeOutCubic(std.math.clamp(transition_t, 0.0, 1.0)) else 1.0;
         const last_entry: i64 = @intCast(self.entries.len - 1);
         const selection_position = @max(0.0, @min(@as(f32, @floatFromInt(last_entry)), self.selectionPositionAt(now)));
 
@@ -488,7 +489,7 @@ pub const Menu = struct {
         }
 
         if (self.transition == .loading) {
-            const loading_t = easeInCubic(transition_t);
+            const loading_t = easing.easeInCubic(std.math.clamp(transition_t, 0.0, 1.0));
             const expanded_w = @max(selected_width, @as(u32, @intFromFloat(@as(f32, @floatFromInt(width)) * loading_t)));
             const expanded_h = @max(selected_height, @as(u32, @intFromFloat(@as(f32, @floatFromInt(height)) * loading_t)));
             const expanded_x = (width -| expanded_w) / 2;
@@ -499,7 +500,7 @@ pub const Menu = struct {
                 }
             }
         } else if (self.transition == .pending_entry and transition_t < 1.0) {
-            const reverse_zoom_t = easeInCubic(1.0 - transition_t);
+            const reverse_zoom_t = easing.easeInCubic(std.math.clamp(1.0 - transition_t, 0.0, 1.0));
             const expanded_w = selected_width + @as(u32, @intFromFloat(@as(f32, @floatFromInt(width - selected_width)) * reverse_zoom_t));
             const expanded_h = selected_height + @as(u32, @intFromFloat(@as(f32, @floatFromInt(height - selected_height)) * reverse_zoom_t));
             const expanded_x = (width -| expanded_w) / 2;
@@ -551,7 +552,7 @@ pub const Menu = struct {
         }
         if (self.transition == .closing) {
             if (self.closing_preview) |preview| {
-                const grow_t = easeInCubic(transition_t);
+                const grow_t = easing.easeInCubic(std.math.clamp(transition_t, 0.0, 1.0));
                 const expanded_w = selected_width + @as(u32, @intFromFloat(@as(f32, @floatFromInt(width - selected_width)) * grow_t));
                 const expanded_h = selected_height + @as(u32, @intFromFloat(@as(f32, @floatFromInt(height - selected_height)) * grow_t));
                 blitScaled(pixels, width, height, preview, preview_width, preview_height, @intCast((width - expanded_w) / 2), @intCast((height - expanded_h) / 2), expanded_w, expanded_h);
@@ -594,16 +595,10 @@ pub fn eventForButtonLayout(event: input.SaveStateMenuEvent, button_layout: Menu
     };
 }
 
-fn easeOutCubic(t: f32) f32 {
-    const clamped = @max(0.0, @min(1.0, t));
-    const inverse = 1.0 - clamped;
-    return 1.0 - inverse * inverse * inverse;
-}
-
 fn interpolatedSelectionPosition(from: f32, target: f32, started_ns: u64, now_ns: u64) f32 {
     const elapsed_ns = now_ns -| started_ns;
     const progress = @min(1.0, @as(f32, @floatFromInt(elapsed_ns)) / @as(f32, @floatFromInt(selection_animation_duration_ns)));
-    return from + (target - from) * easeOutCubic(progress);
+    return from + (target - from) * easing.easeOutCubic(std.math.clamp(progress, 0.0, 1.0));
 }
 
 fn selectionCardGeometry(width: u32, height: u32, relative_position: f32) CardGeometry {
@@ -625,11 +620,6 @@ fn selectionCardGeometry(width: u32, height: u32, relative_position: f32) CardGe
         .width = card_width,
         .height = card_height,
     };
-}
-
-fn easeInCubic(t: f32) f32 {
-    const clamped = @max(0.0, @min(1.0, t));
-    return clamped * clamped * clamped;
 }
 
 fn entryIsPending(entry: Entry) bool {

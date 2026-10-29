@@ -78,6 +78,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     const clock_mod = appModule(b, target, optimize, .{ .root = "src/shared/clock.zig" });
     exe.root_module.addImport("clock", clock_mod);
 
+    const easing_mod = appModule(b, target, optimize, .{ .root = "src/shared/easing.zig" });
+
     const flip_gfx_backend_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_gfx_backend.zig", .libc = true });
 
     const font_mod = appModule(b, target, optimize, .{ .root = "src/ui/font.zig", .inherit = true });
@@ -185,6 +187,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("osd", osd_mod);
     osd_mod.addImport("clock", clock_mod);
+    osd_mod.addImport("easing", easing_mod);
 
     const idle_mod = appModule(b, target, optimize, .{ .root = "src/shared/idle.zig" });
     exe.root_module.addImport("idle", idle_mod);
@@ -282,6 +285,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     const launcher_transition_mod = appModule(b, target, optimize, .{ .root = "src/launcher/runtime/transition.zig" });
     exe.root_module.addImport("launcher_transition", launcher_transition_mod);
+    launcher_transition_mod.addImport("easing", easing_mod);
 
     const marquee_mod = appModule(b, target, optimize, .{ .root = "src/launcher/rendering/marquee.zig", .inherit = true });
     exe.root_module.addImport("marquee", marquee_mod);
@@ -394,6 +398,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("idle", idle_mod);
     runner_mod.addImport("vol_brt", vol_brt_mod);
     runner_mod.addImport("clock", clock_mod);
+    runner_mod.addImport("easing", easing_mod);
     runner_mod.addImport("tmpfs", shared_tmpfs_mod);
     runner_mod.addImport("device_notify", device_notify_mod);
     runner_mod.addImport("settings", settings_mod);
@@ -463,6 +468,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     runner_mod.addImport("log", log_mod);
     power_mod.addImport("log", log_mod);
+    power_mod.addImport("easing", easing_mod);
     power_mod.addImport("settings", settings_mod);
 
     const art_worker_mod = appModule(b, target, optimize, .{
@@ -816,6 +822,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .root = "src/launcher/runtime/frame_loop.zig",
         .libc = true,
         .imports = &.{
+            .{ .name = "easing", .module = easing_mod },
             .{ .name = "device", .module = device_mod },
             .{ .name = "dev_screenshot", .module = dev_screenshot_mod },
             .{ .name = "fb", .module = fb_mod },

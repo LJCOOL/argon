@@ -1,12 +1,12 @@
 //! Renders CRT shutdown animation frames into page zero of the framebuffer.
 
 const device = @import("device");
+const easing = @import("easing");
 const osd = @import("osd");
 const clock = @import("video_clock.zig");
 const present = @import("video_present.zig");
 const screenshot = @import("video_screenshot.zig");
 const std = @import("std");
-const transition = @import("transition.zig");
 const video_state = @import("video_state.zig");
 
 
@@ -14,7 +14,7 @@ const video_state = @import("video_state.zig");
 pub fn renderSqueezeFrame(t: f32) void {
     const framebuffer = &video_state.current().framebuffer;
     const center_y = device.config.screen_height / 2;
-    const eased = transition.easeOutCubic(t);
+    const eased = easing.easeOutCubic(t);
     const scale = @max(1.0 - eased, 0.01);
     const dest = &framebuffer.pixel_bufs[0];
     const row_stride = device.config.screen_width * 4;
@@ -64,7 +64,7 @@ pub fn renderSqueezeFrame(t: f32) void {
 pub fn renderFadeFrame(t: f32) void {
     const framebuffer = &video_state.current().framebuffer;
     const center_y = device.config.screen_height / 2;
-    const eased = transition.easeInCubic(t);
+    const eased = easing.easeInCubic(t);
     const brightness: f32 = 1.0 - eased;
     const spread: f32 = 2.0 + eased * 2.0;
     const dest = &framebuffer.pixel_bufs[0];

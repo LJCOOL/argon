@@ -1,6 +1,7 @@
 //! Coordinates shutdown, diagnostics, and framebuffer effects.
 
 const std = @import("std");
+const easing = @import("easing");
 const linux = std.os.linux;
 const builtin = @import("builtin");
 const device = @import("device");
@@ -172,20 +173,10 @@ pub fn logDirEntries(dir_path: [*:0]const u8) void {
     }
 }
 
-/// Applies cubic ease-out interpolation.
-pub inline fn easeOutCubic(t: f32) f32 {
-    return 1.0 - std.math.pow(f32, 1.0 - t, 3.0);
-}
-
-/// Applies cubic ease-in interpolation.
-pub inline fn easeInCubic(t: f32) f32 {
-    return std.math.pow(f32, t, 3.0);
-}
-
 /// Renders squeezed BGRA; preserves alpha.
 pub fn renderCrtSqueezeFrame(t: f32, src: *const [fb_size]u8, dest: *[fb_size]u8) void {
     const center_y = device.config.screen_height / 2;
-    const eased = easeOutCubic(t);
+    const eased = easing.easeOutCubic(t);
     const scale = @max(1.0 - eased, 0.01);
     const row_stride = device.config.screen_width * 4;
     const amp: f32 = 1.0 + (1.0 - scale) * 3.0;
@@ -233,7 +224,7 @@ pub fn renderCrtSqueezeFrame(t: f32, src: *const [fb_size]u8, dest: *[fb_size]u8
 /// Renders centered opaque BGRA fade.
 pub fn renderCrtFadeFrame(t: f32, src: *const [fb_size]u8, dest: *[fb_size]u8) void {
     const center_y = device.config.screen_height / 2;
-    const eased = easeInCubic(t);
+    const eased = easing.easeInCubic(t);
     const brightness: f32 = 1.0 - eased;
     const spread: f32 = 2.0 + eased * 2.0;
     const row_stride = device.config.screen_width * 4;

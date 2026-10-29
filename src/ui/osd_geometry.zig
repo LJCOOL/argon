@@ -1,6 +1,7 @@
 //! Calculates OSD tile dimensions and animated placement.
 
 const std = @import("std");
+const easing = @import("easing");
 const Layout = @import("ui_layout");
 const device = @import("device");
 
@@ -22,7 +23,7 @@ pub fn layoutTilePosition(layout: Layout, kind: CardType, progress: f32, appeari
     const bottom_margin = if (kind == .hints or kind == .settings) layout.px(40) else 0;
     const final_y = layout.origin_y + layout.px(layout.viewport_height) - bottom_margin - tile_height;
     const offscreen_y = layout.origin_y + layout.px(layout.viewport_height + 10);
-    const eased = 1.0 - std.math.pow(f32, 1.0 - std.math.clamp(progress, 0.0, 1.0), 3.0);
+    const eased = easing.easeOutCubic(std.math.clamp(progress, 0.0, 1.0));
     const fraction = if (appearing) 1.0 - eased else eased;
     return .{
         .x = layout.origin_x + (layout.px(layout.viewport_width) - tile_width) / 2,
@@ -92,7 +93,7 @@ pub const SLIDE_DISTANCE: u32 = CARD_Y_OFFSCREEN - CARD_Y_FINAL;
 
 /// Returns a cubic-eased standard-card top coordinate for progress and direction.
 pub fn getAnimatedCardY(anim_t_val: f32, is_appearing: bool) u32 {
-    const eased = 1.0 - std.math.pow(f32, 1.0 - anim_t_val, 3.0);
+    const eased = easing.easeOutCubic(anim_t_val);
     if (is_appearing) {
         const y_offset = @as(f32, @floatFromInt(SLIDE_DISTANCE)) * (1.0 - eased);
         return CARD_Y_FINAL + @as(u32, @intFromFloat(y_offset));
@@ -104,7 +105,7 @@ pub fn getAnimatedCardY(anim_t_val: f32, is_appearing: bool) u32 {
 
 /// Returns a cubic-eased hints-card top coordinate for progress and direction.
 pub fn getAnimatedHintsCardY(anim_t_val: f32, is_appearing: bool) u32 {
-    const eased = 1.0 - std.math.pow(f32, 1.0 - anim_t_val, 3.0);
+    const eased = easing.easeOutCubic(anim_t_val);
     if (is_appearing) {
         const y_offset = @as(f32, @floatFromInt(HINTS_SLIDE_DISTANCE)) * (1.0 - eased);
         return HINTS_CARD_Y_FINAL + @as(u32, @intFromFloat(y_offset));
@@ -116,7 +117,7 @@ pub fn getAnimatedHintsCardY(anim_t_val: f32, is_appearing: bool) u32 {
 
 /// Returns a cubic-eased settings-card top coordinate for progress and direction.
 pub fn getAnimatedSettingsCardY(anim_t_val: f32, is_appearing: bool) u32 {
-    const eased = 1.0 - std.math.pow(f32, 1.0 - anim_t_val, 3.0);
+    const eased = easing.easeOutCubic(anim_t_val);
     if (is_appearing) {
         const y_offset = @as(f32, @floatFromInt(SETTINGS_SLIDE_DISTANCE)) * (1.0 - eased);
         return SETTINGS_CARD_Y_FINAL + @as(u32, @intFromFloat(y_offset));
@@ -128,7 +129,7 @@ pub fn getAnimatedSettingsCardY(anim_t_val: f32, is_appearing: bool) u32 {
 
 /// Returns a cubic-eased strip top coordinate for progress and direction.
 pub fn getAnimatedStripY(anim_t_val: f32, is_appearing: bool) u32 {
-    const eased = 1.0 - std.math.pow(f32, 1.0 - anim_t_val, 3.0);
+    const eased = easing.easeOutCubic(anim_t_val);
     if (is_appearing) {
         const y_offset = @as(f32, @floatFromInt(STRIP_SLIDE_DISTANCE)) * (1.0 - eased);
         return STRIP_Y_FINAL + @as(u32, @intFromFloat(y_offset));

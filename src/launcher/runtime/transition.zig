@@ -1,6 +1,7 @@
 //! Models launcher game-transition timing and panel offsets.
 
 const std = @import("std");
+const easing = @import("easing");
 
 /// Sets the duration of each launcher game transition.
 pub const DURATION_NS: i64 = 200_000_000;
@@ -95,17 +96,8 @@ fn progress(state: State, now_ns: i64) f64 {
     return @min(1.0, @as(f64, @floatFromInt(elapsed_ns)) / @as(f64, @floatFromInt(DURATION_NS)));
 }
 
-fn easeInCubic(value: f64) f64 {
-    return value * value * value;
-}
-
-fn easeOutCubic(value: f64) f64 {
-    const inverse = 1.0 - value;
-    return 1.0 - inverse * inverse * inverse;
-}
-
 fn leavingOffsets(value: f64, layout: Layout) Offsets {
-    const eased = easeInCubic(value);
+    const eased = easing.easeInCubic(value);
     return .{
         .header_y = -layout.header_travel * eased,
         .footer_y = layout.footer_travel * eased,
@@ -116,7 +108,7 @@ fn leavingOffsets(value: f64, layout: Layout) Offsets {
 }
 
 fn returningOffsets(value: f64, layout: Layout) Offsets {
-    const eased = 1.0 - easeOutCubic(value);
+    const eased = 1.0 - easing.easeOutCubic(value);
     return .{
         .header_y = -layout.header_travel * eased,
         .footer_y = layout.footer_travel * eased,
