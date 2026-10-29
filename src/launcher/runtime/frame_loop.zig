@@ -326,7 +326,7 @@ pub const FrameLoop = struct {
             const transition_offsets = self.launch.transitionState().offsets(if (osd.get().animations_enabled) now_ns else self.launch.transitionState().deadlineNs(), render_mod.transitionLayout(ctx, layout));
             const transition_frame_complete = !osd.get().animations_enabled or self.launch.transitionState().isComplete(now_ns);
             var returning_frame_complete = false;
-            const layered_candidate = layeredCandidate(target.lease != null, dev_screenshot.pending(), ctx.screen);
+            const layered_candidate = layeredCandidate(target.lease != null, dev_screenshot.pending());
 
             var zctx = z2d.Context.init(ctx.io, ctx.allocator, target.surface);
             defer zctx.deinit();
@@ -407,30 +407,30 @@ pub const FrameLoop = struct {
                         layered_plan.release();
                     }
                 },
-                .console_list => {
+                else => {
                     layered_frame = true;
                     render_mod.frame.art_plan = &layered_plan;
                 },
-                else => {},
             };
+            // Screens draw over the GPU backdrop through the transparent foreground layer.
+            if (layered_frame) {
+                if (foreground_surface) |surface| render_mod.frame.sfc = surface;
+                if (foreground_pixels) |fg_pixels| render_mod.frame.pixels = fg_pixels;
+                if (foreground_zctx_initialized) render_mod.frame.zctx = &foreground_zctx;
+            }
 
             var cached_background = false;
             if (layered_frame and target.lease != null) {
-                switch (ctx.screen) {
-                    .rom_browse, .console_list => {
-                        if (self.deps.background_cache) |cache| {
-                            if (cache.getSource(ctx.background_revision, ctx.theme.background, ctx.bg_pixels)) |source| {
-                                // Raw source refreshes per revision so transitions find it cached.
-                                const raw = if (ctx.bg_pixels != null and ctx.bg_raw_pixels != null) if (self.deps.raw_background_cache) |raw_cache|
-                                    raw_cache.getSource(ctx.background_revision, 0, ctx.bg_raw_pixels)
-                                else
-                                    null else null;
-                                const screen_rect = art_frame_plan.Rect{ .x = 0, .y = 0, .width = device.config.screen_width, .height = device.config.screen_height };
-                                cached_background = layered_plan.setBlendedBackground(source, raw, transition_offsets.background_blend_opacity, screen_rect);
-                            }
-                        }
-                    },
-                    else => {},
+                if (self.deps.background_cache) |cache| {
+                    if (cache.getSource(ctx.background_revision, ctx.theme.background, ctx.bg_pixels)) |source| {
+                        // Raw source refreshes per revision so transitions find it cached.
+                        const raw = if (ctx.bg_pixels != null and ctx.bg_raw_pixels != null) if (self.deps.raw_background_cache) |raw_cache|
+                            raw_cache.getSource(ctx.background_revision, 0, ctx.bg_raw_pixels)
+                        else
+                            null else null;
+                        const screen_rect = art_frame_plan.Rect{ .x = 0, .y = 0, .width = device.config.screen_width, .height = device.config.screen_height };
+                        cached_background = layered_plan.setBlendedBackground(source, raw, transition_offsets.background_blend_opacity, screen_rect);
+                    }
                 }
             }
             if (!cached_background) {
@@ -837,8 +837,8 @@ fn ensureRunnerPoweroff(worker: *daemon.PowerWorker) !void {
     try waitForPoweroffWithError(worker);
 }
 
-fn layeredCandidate(has_lease: bool, screenshot_pending: bool, screen: std.meta.Tag(screen_mod.Screen)) bool {
-    return has_lease and !screenshot_pending and (screen == .rom_browse or screen == .console_list);
+fn layeredCandidate(has_lease: bool, screenshot_pending: bool) bool {
+    return has_lease and !screenshot_pending;
 }
 
 const ModuleTestOwner = @This();
