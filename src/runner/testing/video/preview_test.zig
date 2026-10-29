@@ -322,3 +322,25 @@ test "preview draws no effect under a bilinear filter" {
     try std.testing.expectEqualSlices(u32, without_effect, with_effect);
     try std.testing.expectEqual(display_effect.DisplayEffect.lcd, video_state.test_state.effect.active);
 }
+
+test "integer-scaled LCD preview draws grid lines only on cell boundaries" {
+    video_state.unbind();
+    defer video_state.bind(&video_state.test_state);
+    var frame_pixels: [160 * 144 * 4]u8 = undefined;
+    @memset(&frame_pixels, 0x80);
+    const frame = core_frame.FrameView{ .width = 160, .height = 144, .format = .xrgb8888, .pixels = &frame_pixels };
+    const width = device.config.screen_width;
+    const height = device.config.screen_height;
+    const destination = try std.testing.allocator.alloc(u32, width * height);
+    defer std.testing.allocator.free(destination);
+    try std.testing.expect(renderCorePreviewWithSettings(std.testing.allocator, destination, .{ .x = 0, .y = 0, .width = width, .height = height }, frame, .{ .scale_mode = .integer, .display_effect = .lcd }));
+
+    const scale: u32 = @min(width / 160, height / 144);
+    const x0 = (width - 160 * scale) / 2;
+    const y0 = (height - 144 * scale) / 2;
+    const row = (y0 + 10 * scale + 1) * width;
+    const grid = destination[row + x0 + 10 * scale];
+    const interior = destination[row + x0 + 10 * scale + 1];
+    try std.testing.expect(grid != interior);
+    try std.testing.expect((grid >> 8 & 0xff) < (interior >> 8 & 0xff));
+}

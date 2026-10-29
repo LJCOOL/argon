@@ -133,12 +133,8 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
     const cell_height = display_effect.lcdGridCellsPerPeriod(frame.height, draw_height);
     row = 0;
     while (row < draw_height) : (row += 1) {
-        const source_y = @min(@as(u32, @intCast((@as(u64, row) * frame.height) / draw_height)), frame.height - 1);
         const scanline_coverage = if (beam_rows) |rows| rows[row] else 0;
-        const horizontal_grid_coverage = if (draw_height % frame.height == 0)
-            (if (source_y % cell_height == 0) @as(u8, 255) else 0)
-        else
-            display_effect.lcdGridCoverage(frame.height, draw_height, row, cell_height);
+        const horizontal_grid_coverage = if (row == 0) @as(u8, 255) else display_effect.lcdGridCoverage(frame.height, draw_height, row, cell_height);
         var col: u32 = 0;
         while (col < draw_width) : (col += 1) {
             const source_x = @min(@as(u32, @intCast((@as(u64, col) * frame.width) / draw_width)), frame.width - 1);
@@ -147,10 +143,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
                 .off => {},
                 .crt => color = display_effect.attenuatePixelCoverage(color, scanline_coverage),
                 .lcd => {
-                    const vertical_grid_coverage = if (draw_width % frame.width == 0)
-                        (if (source_x % cell_width == 0) @as(u8, 255) else 0)
-                    else
-                        display_effect.lcdGridCoverage(frame.width, draw_width, col, cell_width);
+                    const vertical_grid_coverage = if (col == 0) @as(u8, 255) else display_effect.lcdGridCoverage(frame.width, draw_width, col, cell_width);
                     const lcd = display_effect.lcdOverlayPixelCoverage(
                         source_x,
                         vertical_grid_coverage,
