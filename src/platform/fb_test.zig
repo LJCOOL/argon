@@ -1277,3 +1277,96 @@ test "flipOnce refuses a second page while one is flipping" {
     try std.testing.expectEqual(@as(i32, 1), worker.flip_page.load(.acquire));
     try std.testing.expect(!worker.waitUntilPageAvailable(0));
 }
+
+const PageChoiceBuild = struct {
+    state: *TestCallbackState,
+    chosen: ?u1 = null,
+};
+
+fn buildPageChoiceJob(context: *anyopaque, page: u1) ?BlitJob {
+    const build: *PageChoiceBuild = @ptrCast(@alignCast(context));
+    build.chosen = page;
+    return .{
+        .ptr = &[_]u8{1},
+        .len = 1,
+        .hw_submit_plan = testPlanSubmit,
+        .hw_context = @ptrCast(build.state),
+        .hw_on_complete_ctx = testContextComplete,
+        .sync_pan = true,
+    };
+}
+
+fn queuePageChoiceJob(worker: *BlitThread, page: u32, state: *TestCallbackState) void {
+    worker.jobs[page] = .{
+        .ptr = &[_]u8{1},
+        .len = 1,
+        .hw_submit_plan = testPlanSubmit,
+        .hw_context = @ptrCast(state),
+        .hw_on_complete_ctx = testContextComplete,
+        .sync_pan = true,
+    };
+    worker.pending_page.store(@intCast(page), .release);
+}
+
+test "submit after a completed frame with a queued job does not target the displayed page" {
+    var worker = flipTestWorker(flipTestInfo());
+    var queued_state: TestCallbackState = .{};
+    var new_state: TestCallbackState = .{};
+    var build = PageChoiceBuild{ .state = &new_state };
+
+    worker.displayed_page.store(0, .release);
+    queuePageChoiceJob(&worker, 1, &queued_state);
+
+    const result = worker.submitChoosingPage(0, &build, buildPageChoiceJob) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u1, 1), result.page);
+    try std.testing.expectEqual(@as(?u1, 1), build.chosen);
+    try std.testing.expectEqual(@as(i32, 1), worker.pending_page.load(.acquire));
+    try std.testing.expect(result.replaced != null);
+    try std.testing.expectEqual(@as(u32, 0), queued_state.completions);
+
+    worker.finishSubmit(result.replaced);
+    try std.testing.expectEqual(@as(u32, 1), queued_state.completions);
+    try std.testing.expectEqual(@as(u32, 0), new_state.completions);
+}
+
+test "submit while the worker already started the queued job targets the other page" {
+    var worker = flipTestWorker(flipTestInfo());
+    var new_state: TestCallbackState = .{};
+    var build = PageChoiceBuild{ .state = &new_state };
+
+    worker.displayed_page.store(0, .release);
+    worker.in_flight_page.store(1, .release);
+
+    const result = worker.submitChoosingPage(0, &build, buildPageChoiceJob) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u1, 0), result.page);
+    try std.testing.expectEqual(@as(i32, 0), worker.pending_page.load(.acquire));
+    try std.testing.expect(result.replaced == null);
+    worker.finishSubmit(result.replaced);
+}
+
+test "submit on an idle worker avoids the displayed page and builder rejection queues nothing" {
+    var worker = flipTestWorker(flipTestInfo());
+    var new_state: TestCallbackState = .{};
+    var build = PageChoiceBuild{ .state = &new_state };
+
+    const result = worker.submitChoosingPage(1, &build, buildPageChoiceJob) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u1, 0), result.page);
+    worker.finishSubmit(result.replaced);
+    _ = worker.pending_page.swap(-1, .acq_rel);
+
+    const reject = struct {
+        fn rejectJob(context: *anyopaque, page: u1) ?BlitJob {
+            _ = context;
+            _ = page;
+            return null;
+        }
+    }.rejectJob;
+    try std.testing.expect(worker.submitChoosingPage(1, &build, reject) == null);
+    try std.testing.expectEqual(@as(i32, -1), worker.pending_page.load(.acquire));
+}
+
+test "double-buffer page choice keeps the runner-owned page behaviour" {
+    try std.testing.expectEqual(@as(u1, 0), BlitThread.chooseDoubleBufferPage(null, null, 2));
+    try std.testing.expectEqual(@as(u1, 1), BlitThread.chooseDoubleBufferPage(null, 0, 2));
+    try std.testing.expectEqual(@as(u1, 1), BlitThread.chooseDoubleBufferPage(1, null, 2));
+}

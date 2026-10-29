@@ -877,6 +877,61 @@ pub const BlitThread = struct {
         self.cond.broadcast(self.io);
     }
 
+    /// Reuses a queued job's page, else takes the page opposite the active one, else the undisplayed one.
+    pub fn chooseDoubleBufferPage(queued: ?u1, active: ?u1, displayed: u32) u1 {
+        if (queued) |page| return page;
+        if (active) |page| return page ^ 1;
+        if (displayed > 1) return 0;
+        const shown: u1 = @intCast(displayed);
+        return shown ^ 1;
+    }
+
+    /// Result of `submitChoosingPage`: the chosen page and any job it displaced.
+    pub const ChosenSubmit = struct {
+        /// Gives the page the new job targets.
+        page: u1,
+        /// Holds a queued job that the new job replaced and that still needs `finishSubmit`.
+        replaced: ?BlitJob,
+    };
+
+    /// Builds the job for a page chosen under the worker lock; null rejects the submission.
+    pub const ChosenJobBuilder = *const fn (context: *anyopaque, page: u1) ?BlitJob;
+
+    /// Queues a job on a page chosen under the worker lock; `build` must not lock the worker.
+    /// Call `finishSubmit` afterwards.
+    pub fn submitChoosingPage(
+        self: *BlitThread,
+        displayed: u32,
+        context: *anyopaque,
+        build: ChosenJobBuilder,
+    ) ?ChosenSubmit {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const queued_page = self.pending_page.load(.acquire);
+        const queued: ?u1 = if (queued_page >= 0) @intCast(queued_page) else null;
+        const in_flight = self.in_flight_page.load(.acquire);
+        const flipping = self.flipping_page.load(.acquire);
+        const flip = self.flip_page.load(.acquire);
+        const busy = if (in_flight >= 0) in_flight else if (flipping >= 0) flipping else flip;
+        const active: ?u1 = if (busy >= 0) @intCast(busy) else null;
+        const page = chooseDoubleBufferPage(queued, active, displayed);
+
+        const job = build(context, page) orelse return null;
+        const old_job = if (queued != null) self.jobs[page] else null;
+        self.jobs[page] = job;
+        self.pending_page.store(page, .release);
+        return .{ .page = page, .replaced = old_job };
+    }
+
+    /// Completes a job displaced by `submitChoosingPage` and wakes the worker; call without presenter locks.
+    pub fn finishSubmit(self: *BlitThread, replaced: ?BlitJob) void {
+        if (replaced) |queued_job| {
+            var replaced_job = queued_job;
+            invokeComplete(&replaced_job);
+        }
+        self.cond.broadcast(self.io);
+    }
+
     /// Discards queued and unflipped pages and releases their source resources.
     pub fn discardPending(self: *BlitThread) void {
         self.mutex.lockUncancelable(self.io);

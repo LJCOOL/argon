@@ -113,18 +113,6 @@ const PresenterState = struct {
         if (self.slots[slot] == .rendering) self.slots[slot] = .free;
     }
 
-    fn nextDestinationPage(self: *const PresenterState) u1 {
-        if (self.displayed_page > 1) {
-            if (self.in_flight_page) |page| return page ^ 1;
-            return self.pending_page orelse 0;
-        }
-        const displayed: u1 = @intCast(self.displayed_page);
-        if (self.in_flight_page == null and self.pending_page == null) {
-            return displayed ^ 1;
-        }
-        return displayed;
-    }
-
     fn replacePending(self: *PresenterState, slot: u1, page: u1) ?u1 {
         var replaced = self.pending_slot;
         if (replaced == null) {
@@ -857,17 +845,30 @@ pub const Presenter = struct {
         presenter.mutex.unlock(presenter.io);
     }
 
-    /// Queues a full-screen source-to-framebuffer MI GFX job for a lease.
-    pub fn submit(self: *Presenter, lease: Lease, info: SubmitInfo) bool {
-        self.lifecycle_mutex.lockUncancelable(self.io);
-        defer self.lifecycle_mutex.unlock(self.io);
-        self.mutex.lockUncancelable(self.io);
-        self.promoteWorkerJob();
-        if (!self.state.hardware_enabled or self.state.slots[lease.slot] != .rendering) {
-            self.failSubmission(lease.slot);
-            self.mutex.unlock(self.io);
-            return false;
+    /// Carries one submission into the worker callback that builds its job.
+    const ChosenBuild = struct {
+        presenter: *Presenter,
+        lease: Lease,
+        info: SubmitInfo,
+        plan: ?*art_frame_plan.Plan,
+    };
+
+    /// Records a new job as in flight or as the pending replacement; assumes the presenter mutex is held.
+    fn recordSubmitted(self: *Presenter, slot: u1, page: u1) void {
+        if (self.state.in_flight_page == null and self.state.pending_page == null) {
+            self.state.slots[slot] = .in_flight;
+            self.state.in_flight_page = page;
+        } else {
+            _ = self.state.replacePending(slot, page);
         }
+    }
+
+    /// Builds a flat frame job for the page chosen under the worker lock.
+    fn buildFlatJob(context: *anyopaque, page: u1) ?fb_mod.BlitJob {
+        const build: *ChosenBuild = @ptrCast(@alignCast(context));
+        const self = build.presenter;
+        const lease = build.lease;
+        self.promoteWorkerJob();
 
         const expected_pixels = @as(usize, SCREEN_PIXEL_BYTES) / @sizeOf(u32);
         const source = flip_gfx_backend.Surface{
@@ -877,27 +878,22 @@ pub const Presenter = struct {
             .stride_bytes = SCREEN_STRIDE_BYTES,
             .format = .argb8888,
         };
-        const destination_page = self.state.nextDestinationPage();
         const valid = lease.surface == &self.surfaces[lease.slot] and
             lease.source_padd == self.mma[lease.slot].padd and
             lease.pixels.len == expected_pixels and
             flip_gfx_backend.isValidSurface(source, MMA_BYTES) and
             validDestination(
                 @intCast(self.fixed.smem_start),
-                destination_page,
+                page,
                 self.var_info.yres,
                 self.fixed.line_length,
                 self.mapped_size,
                 self.fixed.smem_len,
             );
-        if (!valid) {
-            self.failSubmission(lease.slot);
-            self.mutex.unlock(self.io);
-            return false;
-        }
+        if (!valid) return null;
         const destination = flip_gfx_backend.pagePhysicalAddress(
             @intCast(self.fixed.smem_start),
-            @intCast(destination_page),
+            @intCast(page),
             self.var_info.yres,
             self.fixed.line_length,
         );
@@ -905,20 +901,13 @@ pub const Presenter = struct {
         self.jobs[lease.slot] = .{
             .presenter = self,
             .slot = lease.slot,
-            .destination_page = destination_page,
+            .destination_page = page,
             .buffer = &self.mma[lease.slot],
             .foreground_buffer = &self.foreground_mma[lease.slot],
-            .info = info,
+            .info = build.info,
         };
-        if (self.state.in_flight_page == null and self.state.pending_page == null) {
-            self.state.slots[lease.slot] = .in_flight;
-            self.state.in_flight_page = destination_page;
-        } else {
-            _ = self.state.replacePending(lease.slot, destination_page);
-        }
-
-        self.mutex.unlock(self.io);
-        self.worker.submit(@intCast(destination_page), .{
+        self.recordSubmitted(lease.slot, page);
+        return .{
             .ptr = @ptrCast(lease.pixels.ptr),
             .len = lease.pixels.len * @sizeOf(u32),
             .hw_src_padd = lease.source_padd,
@@ -939,7 +928,100 @@ pub const Presenter = struct {
             .hw_on_complete_ctx = onJobComplete,
             .timing = &self.jobs[lease.slot].timing,
             .sync_pan = true,
-        });
+        };
+    }
+
+    /// Builds a layered frame job for the page chosen under the worker lock.
+    fn buildLayeredJob(context: *anyopaque, page: u1) ?fb_mod.BlitJob {
+        const build: *ChosenBuild = @ptrCast(@alignCast(context));
+        const self = build.presenter;
+        const lease = build.lease;
+        self.promoteWorkerJob();
+
+        const expected_pixels = @as(usize, SCREEN_PIXEL_BYTES) / @sizeOf(u32);
+        const base_source = flip_gfx_backend.Surface{
+            .padd = lease.source_padd,
+            .width = SCREEN_WIDTH,
+            .height = SCREEN_HEIGHT,
+            .stride_bytes = SCREEN_STRIDE_BYTES,
+            .format = .argb8888,
+        };
+        const foreground_source = flip_gfx_backend.Surface{
+            .padd = lease.foreground_padd,
+            .width = SCREEN_WIDTH,
+            .height = SCREEN_HEIGHT,
+            .stride_bytes = SCREEN_STRIDE_BYTES,
+            .format = .argb8888,
+        };
+        const valid = lease.surface == &self.surfaces[lease.slot] and
+            lease.source_padd == self.mma[lease.slot].padd and
+            lease.pixels.len == expected_pixels and
+            flip_gfx_backend.isValidSurface(base_source, MMA_BYTES) and
+            lease.foreground_surface == &self.foreground_surfaces[lease.slot] and
+            lease.foreground_padd == self.foreground_mma[lease.slot].padd and
+            lease.foreground_pixels.len == expected_pixels and
+            flip_gfx_backend.isValidSurface(foreground_source, MMA_BYTES) and
+            validDestination(
+                @intCast(self.fixed.smem_start),
+                page,
+                self.var_info.yres,
+                self.fixed.line_length,
+                self.mapped_size,
+                self.fixed.smem_len,
+            );
+        if (!valid) return null;
+        const destination = flip_gfx_backend.pagePhysicalAddress(
+            @intCast(self.fixed.smem_start),
+            @intCast(page),
+            self.var_info.yres,
+            self.fixed.line_length,
+        );
+
+        self.jobs[lease.slot] = .{
+            .presenter = self,
+            .slot = lease.slot,
+            .destination_page = page,
+            .buffer = &self.mma[lease.slot],
+            .foreground_buffer = &self.foreground_mma[lease.slot],
+            .info = build.info,
+            .plan = build.plan.?.take(),
+            .layered = true,
+        };
+        self.recordSubmitted(lease.slot, page);
+        return .{
+            .ptr = @ptrCast(lease.pixels.ptr),
+            .len = lease.pixels.len * @sizeOf(u32),
+            .hw_src_padd = lease.source_padd,
+            .hw_submit_plan = submitLayeredJob,
+            .hw_dst_padd = destination,
+            .hw_context = &self.jobs[lease.slot],
+            .hw_on_error_ctx = onJobError,
+            .hw_on_complete_ctx = onJobComplete,
+            .timing = &self.jobs[lease.slot].timing,
+            .sync_pan = true,
+        };
+    }
+
+    /// Queues a full-screen source-to-framebuffer MI GFX job for a lease.
+    pub fn submit(self: *Presenter, lease: Lease, info: SubmitInfo) bool {
+        self.lifecycle_mutex.lockUncancelable(self.io);
+        defer self.lifecycle_mutex.unlock(self.io);
+        self.mutex.lockUncancelable(self.io);
+        self.promoteWorkerJob();
+        if (!self.state.hardware_enabled or self.state.slots[lease.slot] != .rendering) {
+            self.failSubmission(lease.slot);
+            self.mutex.unlock(self.io);
+            return false;
+        }
+
+        var build = ChosenBuild{ .presenter = self, .lease = lease, .info = info, .plan = null };
+        const queued = self.worker.submitChoosingPage(self.state.displayed_page, &build, buildFlatJob) orelse {
+            self.failSubmission(lease.slot);
+            self.mutex.unlock(self.io);
+            return false;
+        };
+        self.mutex.unlock(self.io);
+        self.worker.finishSubmit(queued.replaced);
         return true;
     }
 
@@ -966,80 +1048,14 @@ pub const Presenter = struct {
             return false;
         }
 
-        const expected_pixels = @as(usize, SCREEN_PIXEL_BYTES) / @sizeOf(u32);
-        const base_source = flip_gfx_backend.Surface{
-            .padd = lease.source_padd,
-            .width = SCREEN_WIDTH,
-            .height = SCREEN_HEIGHT,
-            .stride_bytes = SCREEN_STRIDE_BYTES,
-            .format = .argb8888,
-        };
-        const foreground_source = flip_gfx_backend.Surface{
-            .padd = lease.foreground_padd,
-            .width = SCREEN_WIDTH,
-            .height = SCREEN_HEIGHT,
-            .stride_bytes = SCREEN_STRIDE_BYTES,
-            .format = .argb8888,
-        };
-        const destination_page = self.state.nextDestinationPage();
-        const valid = lease.surface == &self.surfaces[lease.slot] and
-            lease.source_padd == self.mma[lease.slot].padd and
-            lease.pixels.len == expected_pixels and
-            flip_gfx_backend.isValidSurface(base_source, MMA_BYTES) and
-            lease.foreground_surface == &self.foreground_surfaces[lease.slot] and
-            lease.foreground_padd == self.foreground_mma[lease.slot].padd and
-            lease.foreground_pixels.len == expected_pixels and
-            flip_gfx_backend.isValidSurface(foreground_source, MMA_BYTES) and
-            validDestination(
-                @intCast(self.fixed.smem_start),
-                destination_page,
-                self.var_info.yres,
-                self.fixed.line_length,
-                self.mapped_size,
-                self.fixed.smem_len,
-            );
-        if (!valid) {
+        var build = ChosenBuild{ .presenter = self, .lease = lease, .info = info, .plan = plan };
+        const queued = self.worker.submitChoosingPage(self.state.displayed_page, &build, buildLayeredJob) orelse {
             self.failSubmission(lease.slot);
             self.mutex.unlock(self.io);
             return false;
-        }
-        const destination = flip_gfx_backend.pagePhysicalAddress(
-            @intCast(self.fixed.smem_start),
-            @intCast(destination_page),
-            self.var_info.yres,
-            self.fixed.line_length,
-        );
-
-        self.jobs[lease.slot] = .{
-            .presenter = self,
-            .slot = lease.slot,
-            .destination_page = destination_page,
-            .buffer = &self.mma[lease.slot],
-            .foreground_buffer = &self.foreground_mma[lease.slot],
-            .info = info,
-            .plan = plan.take(),
-            .layered = true,
         };
-        if (self.state.in_flight_page == null and self.state.pending_page == null) {
-            self.state.slots[lease.slot] = .in_flight;
-            self.state.in_flight_page = destination_page;
-        } else {
-            _ = self.state.replacePending(lease.slot, destination_page);
-        }
-
         self.mutex.unlock(self.io);
-        self.worker.submit(@intCast(destination_page), .{
-            .ptr = @ptrCast(lease.pixels.ptr),
-            .len = lease.pixels.len * @sizeOf(u32),
-            .hw_src_padd = lease.source_padd,
-            .hw_submit_plan = submitLayeredJob,
-            .hw_dst_padd = destination,
-            .hw_context = &self.jobs[lease.slot],
-            .hw_on_error_ctx = onJobError,
-            .hw_on_complete_ctx = onJobComplete,
-            .timing = &self.jobs[lease.slot].timing,
-            .sync_pan = true,
-        });
+        self.worker.finishSubmit(queued.replaced);
         return true;
     }
 
@@ -1135,13 +1151,13 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const validDestinationForGeometry = ModuleTestOwner.validDestinationForGeometry;
     /// Provides the original private operation for regression tests.
+    pub const PresenterState = ModuleTestOwner.PresenterState;
+    /// Provides the original private operation for regression tests.
     pub const initPresenterState = ModuleTestOwner.PresenterState.init;
     /// Provides the original private operation for regression tests.
     pub const acquireSlot = ModuleTestOwner.PresenterState.acquireSlot;
     /// Provides the original private operation for regression tests.
     pub const cancelSlot = ModuleTestOwner.PresenterState.cancelSlot;
-    /// Provides the original private operation for regression tests.
-    pub const nextDestinationPage = ModuleTestOwner.PresenterState.nextDestinationPage;
     /// Provides the original private operation for regression tests.
     pub const failJob = ModuleTestOwner.PresenterState.failJob;
     /// Provides the original private operation for regression tests.

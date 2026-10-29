@@ -4,7 +4,6 @@ const subject = @import("flip_gfx_presenter");
 const initPresenterState = subject.TestAccess.initPresenterState;
 const acquireSlot = subject.TestAccess.acquireSlot;
 const cancelSlot = subject.TestAccess.cancelSlot;
-const nextDestinationPage = subject.TestAccess.nextDestinationPage;
 const failJob = subject.TestAccess.failJob;
 const completeJob = subject.TestAccess.completeJob;
 const replacePending = subject.TestAccess.replacePending;
@@ -18,6 +17,10 @@ const pageFromRebaseResult = subject.TestAccess.pageFromRebaseResult;
 const pageFromVarInfo = subject.TestAccess.pageFromVarInfo;
 const presentationGeometry = subject.TestAccess.presentationGeometry;
 const std = @import("std");
+
+fn nextDestinationPage(state: *const subject.TestAccess.PresenterState) u1 {
+    return fb_mod.BlitThread.chooseDoubleBufferPage(state.pending_page, state.in_flight_page, state.displayed_page);
+}
 const validDestination = subject.TestAccess.validDestination;
 const validDestinationForGeometry = subject.TestAccess.validDestinationForGeometry;
 
