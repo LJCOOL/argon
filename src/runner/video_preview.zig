@@ -137,7 +137,6 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         const horizontal_grid_coverage = if (row == 0) @as(u8, 255) else display_effect.lcdGridCoverage(frame.height, draw_height, row, cell_height);
         var col: u32 = 0;
         while (col < draw_width) : (col += 1) {
-            const source_x = @min(@as(u32, @intCast((@as(u64, col) * frame.width) / draw_width)), frame.width - 1);
             var color = filter_plan.sample(software_frame, col, row);
             switch (active_effect) {
                 .off => {},
@@ -145,7 +144,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
                 .lcd => {
                     const vertical_grid_coverage = if (col == 0) @as(u8, 255) else display_effect.lcdGridCoverage(frame.width, draw_width, col, cell_width);
                     const lcd = display_effect.lcdOverlayPixelCoverage(
-                        source_x,
+                        panelColumn(device.config.panel_orientation, x0 + col, width),
                         vertical_grid_coverage,
                         horizontal_grid_coverage,
                     );
@@ -187,6 +186,14 @@ pub fn renderCorePreviewWithSettings(
     video_state.bind(&launcher_preview_state);
     defer video_state.unbind();
     return composeWithSettings(allocator, destination, rect, frame, settings);
+}
+
+/// Maps a logical column to its physical panel column, matching in-game LCD stripe phase.
+fn panelColumn(comptime panel: device.PanelOrientation, x: u32, width: u32) u32 {
+    return switch (panel) {
+        .upright => x,
+        .rotated_180 => width - 1 - x,
+    };
 }
 
 fn composeWithSettings(

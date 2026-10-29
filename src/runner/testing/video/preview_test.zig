@@ -344,3 +344,24 @@ test "integer-scaled LCD preview draws grid lines only on cell boundaries" {
     try std.testing.expect(grid != interior);
     try std.testing.expect((grid >> 8 & 0xff) < (interior >> 8 & 0xff));
 }
+
+test "LCD preview stripes follow screen columns, not source pixels" {
+    video_state.unbind();
+    defer video_state.bind(&video_state.test_state);
+    var frame_pixels: [160 * 144 * 4]u8 = undefined;
+    @memset(&frame_pixels, 0x80);
+    const frame = core_frame.FrameView{ .width = 160, .height = 144, .format = .xrgb8888, .pixels = &frame_pixels };
+    const width = device.config.screen_width;
+    const height = device.config.screen_height;
+    const destination = try std.testing.allocator.alloc(u32, width * height);
+    defer std.testing.allocator.free(destination);
+    try std.testing.expect(renderCorePreviewWithSettings(std.testing.allocator, destination, .{ .x = 0, .y = 0, .width = width, .height = height }, frame, .{ .scale_mode = .integer, .display_effect = .lcd }));
+
+    const scale: u32 = @min(width / 160, height / 144);
+    const x0 = (width - 160 * scale) / 2;
+    const y0 = (height - 144 * scale) / 2;
+    const row = (y0 + 10 * scale + 1) * width;
+    const first_interior = destination[row + x0 + 10 * scale + 1];
+    const second_interior = destination[row + x0 + 10 * scale + 2];
+    try std.testing.expect(first_interior != second_interior);
+}
