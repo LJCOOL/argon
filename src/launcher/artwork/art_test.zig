@@ -27,3 +27,26 @@ test "scaled artwork is stored in panel order" {
         try std.testing.expectEqual(@as(u8, 255), output[4 - red_at + 2]);
     }
 }
+
+test "playlist artwork resolves beside its bundle before inside it" {
+    var buf: [256]u8 = undefined;
+    const path = "/Roms/PS1/Crash Bandicoot/Disc Collection.m3u";
+    const expected = [_][]const u8{
+        "/Roms/PS1/Imgs/Crash Bandicoot.png",
+        "/Roms/PS1/Crash Bandicoot.png",
+        "/Roms/PS1/Crash Bandicoot/Imgs/Disc Collection.png",
+        "/Roms/PS1/Crash Bandicoot/Disc Collection.png",
+    };
+    for (expected, 0..) |want, index| {
+        try std.testing.expectEqualStrings(want, subject.TestAccess.artCandidate(&buf, path, index).?);
+    }
+    try std.testing.expectEqual(null, subject.TestAccess.artCandidate(&buf, path, expected.len));
+}
+
+test "plain rom artwork resolves inside its directory" {
+    var buf: [256]u8 = undefined;
+    const path = "/Roms/GB/Tetris.gb";
+    try std.testing.expectEqualStrings("/Roms/GB/Imgs/Tetris.png", subject.TestAccess.artCandidate(&buf, path, 0).?);
+    try std.testing.expectEqualStrings("/Roms/GB/Tetris.png", subject.TestAccess.artCandidate(&buf, path, 1).?);
+    try std.testing.expectEqual(null, subject.TestAccess.artCandidate(&buf, path, 2));
+}

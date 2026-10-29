@@ -212,24 +212,20 @@ pub const ArtCache = struct {
         if (slot.source) |art_source| art_source.retain();
     }
 
-    /// Decodes adjacent Imgs artwork, falling back to the PNG sidecar, into an empty slot at the cache target size.
+    /// Decodes the first available cover candidate into an empty slot at the cache target size.
     pub fn loadArt(self: *ArtCache, slot: *ArtEntry, rom_index: usize, file_path: []const u8) void {
         _ = self.decode_count.fetchAdd(1, .monotonic);
         slot.* = makeEntry(rom_index, file_path);
 
         var path_buf: [512]u8 = undefined;
-        const basename = std.fs.path.basename(file_path);
-        const dot_pos = std.mem.lastIndexOfScalar(u8, basename, '.') orelse basename.len;
-        const stem = basename[0..dot_pos];
-        const directory = file_path[0 .. file_path.len - basename.len];
         var w: c_int = 0;
         var h: c_int = 0;
         var ch: c_int = 0;
         var data: [*c]u8 = null;
-        for ([_][]const u8{ "Imgs/", "" }) |subdirectory| {
-            const art_path = std.fmt.bufPrintZ(&path_buf, "{s}{s}{s}.png", .{ directory, subdirectory, stem }) catch continue;
+        var candidate: usize = 0;
+        while (data == null) : (candidate += 1) {
+            const art_path = artCandidate(&path_buf, file_path, candidate) orelse break;
             data = c.stbi_load(art_path.ptr, &w, &h, &ch, 4);
-            if (data != null) break;
         }
         if (data == null) return;
 
@@ -294,6 +290,26 @@ fn releaseEntry(entry: *ArtEntry) void {
 }
 
 /// Returns monotonic nanoseconds for animation timing.
+// Playlists inside bundles share the bundle's browse cover, checked before playlist-named art.
+fn artCandidate(buf: []u8, file_path: []const u8, index: usize) ?[:0]const u8 {
+    const basename = std.fs.path.basename(file_path);
+    const dot_pos = std.mem.lastIndexOfScalar(u8, basename, '.') orelse basename.len;
+    const directory = file_path[0 .. file_path.len - basename.len];
+    const is_playlist = std.ascii.eqlIgnoreCase(basename[dot_pos..], ".m3u");
+    const bundle = std.mem.trimEnd(u8, directory, "/");
+    const bundle_name = std.fs.path.basename(bundle);
+    const has_bundle = is_playlist and bundle_name.len > 0;
+    const offset: usize = if (has_bundle) 2 else 0;
+    if (index < offset) {
+        const parent = bundle[0 .. bundle.len - bundle_name.len];
+        const subdirectory = if (index == 0) "Imgs/" else "";
+        return std.fmt.bufPrintZ(buf, "{s}{s}{s}.png", .{ parent, subdirectory, bundle_name }) catch null;
+    }
+    if (index - offset >= 2) return null;
+    const subdirectory = if (index == offset) "Imgs/" else "";
+    return std.fmt.bufPrintZ(buf, "{s}{s}{s}.png", .{ directory, subdirectory, basename[0..dot_pos] }) catch null;
+}
+
 pub fn monotonicNs() i64 {
     return clock.monotonicNsSigned();
 }
@@ -400,4 +416,6 @@ pub const TestAccess = if (builtin.is_test) struct {
     pub const PanelOrientation = device.PanelOrientation;
     /// Provides the original declaration for regression tests.
     pub const scaleImageFor = ModuleTestOwner.scaleImageFor;
+    /// Provides the original declaration for regression tests.
+    pub const artCandidate = ModuleTestOwner.artCandidate;
 } else struct {};
