@@ -101,6 +101,17 @@ test "parseConsoleOverrides maps unknown effects to off" {
     try std.testing.expectEqual(display_effect.DisplayEffect.off, unknown.display_effect);
 }
 
+test "parseConsoleOverrides parses ds_layout" {
+    const result = parseConsoleOverridesFromContent("[NDS]\nds_layout = \"single_screen\"\n", "NDS", null);
+    try std.testing.expectEqual(osd.DsLayout.single_screen, result.ds_layout);
+    try std.testing.expect(result.ds_layout != osd.DsLayout.pip);
+}
+
+test "parseConsoleOverrides missing ds_layout defaults to pip" {
+    const result = parseConsoleOverridesFromContent("[NDS]\nscale_mode = \"fit\"\n", "NDS", null);
+    try std.testing.expectEqual(osd.DsLayout.pip, result.ds_layout);
+}
+
 fn replicaSelectOverlayPath(
     buf: []u8,
     scale_mode: osd.ScaleMode,
