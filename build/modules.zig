@@ -537,6 +537,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
     exe.root_module.addImport("console_settings", console_settings_mod);
+    runner_mod.addImport("console_settings", console_settings_mod);
 
     const game_launch_mod = appModule(b, target, optimize, .{
         .root = "src/launcher/runtime/game_launch.zig",
@@ -551,6 +552,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "tmpfs", .module = tmpfs_mod },
             .{ .name = "input", .module = input_mod },
             .{ .name = "console_settings", .module = console_settings_mod },
+            .{ .name = "settings", .module = settings_mod },
             .{ .name = "osd", .module = osd_mod },
             .{ .name = "log", .module = log_mod },
             .{ .name = "recents", .module = recents_mod },

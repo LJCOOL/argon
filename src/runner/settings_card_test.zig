@@ -26,3 +26,46 @@ test "preview hold follows the configured auxiliary button" {
     try std.testing.expect(!subject.TestAccess.previewHeld(.playstation, x));
     try std.testing.expect(!subject.TestAccess.previewHeld(.playstation, 0));
 }
+
+const osd = @import("osd");
+const console_settings = @import("console_settings");
+const input_map = @import("input_map");
+
+const empty_paths: []const []const u8 = &.{};
+
+const FixtureParams = struct {
+    console: console_settings.ConsoleOverrides,
+    button_layout: input_map.ButtonLayout = .nintendo,
+    system_tag: []const u8 = "DS",
+    overlay_fit_paths: []const []const u8 = empty_paths,
+    overlay_integer_paths: []const []const u8 = empty_paths,
+    aspect_ratio_override: ?[]const u8 = null,
+};
+
+test "initialize uses params without reading settings" {
+    const params = FixtureParams{ .console = .{
+        .scale_mode = .stretch,
+        .scaling_filter = .bilinear,
+        .display_effect = .lcd,
+        .ds_layout = .single_screen,
+    } };
+    subject.initialize(&params, std.testing.allocator);
+    try std.testing.expectEqual(osd.ScaleMode.stretch, subject.TestAccess.scale_mode.*);
+    try std.testing.expectEqual(osd.ScalingFilter.bilinear, subject.TestAccess.scaling_filter.*);
+    try std.testing.expectEqual(osd.DisplayEffect.lcd, subject.TestAccess.display_effect.*);
+    try std.testing.expectEqual(osd.DsLayout.single_screen, subject.TestAccess.ds_layout.*);
+}
+
+test "cancel restores value saved mid-session" {
+    const params = FixtureParams{ .console = .{ .scale_mode = .fit, .display_effect = .off } };
+    subject.initialize(&params, std.testing.allocator);
+    const saved = console_settings.parseConsoleOverridesFromContent(
+        "[DS]\nscale_mode = \"stretch\"\ndisplay_effect = \"lcd\"\nds_layout = \"single_screen\"\n",
+        "DS",
+        null,
+    );
+    subject.TestAccess.applySaved(&params, std.testing.allocator, saved);
+    try std.testing.expectEqual(osd.ScaleMode.stretch, subject.TestAccess.scale_mode.*);
+    try std.testing.expectEqual(osd.DisplayEffect.lcd, subject.TestAccess.display_effect.*);
+    try std.testing.expectEqual(osd.DsLayout.single_screen, subject.TestAccess.ds_layout.*);
+}

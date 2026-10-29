@@ -9,6 +9,7 @@ const runner = @import("runner");
 const theme_mod = @import("theme");
 const input = @import("input");
 const console_settings = @import("console_settings");
+const settings = @import("settings");
 const tmpfs = @import("tmpfs");
 const osd = @import("osd");
 const log = @import("log");
@@ -459,9 +460,8 @@ pub fn launchGame(
         .button_layout = button_layout,
         .touch_controls = system.touch_controls,
         .autoload = target_autoload,
-        .scale_mode = overrides.scale_mode,
-        .display_effect = overrides.display_effect,
-        .scaling_filter = overrides.scaling_filter,
+        .console = overrides,
+        .ui_scale = readUiScale(io, allocator),
         .aspect_ratio_override = system.aspect_ratio,
         .core_options = system.core_options,
         .requires_bios = system.requires_bios,
@@ -492,6 +492,13 @@ pub fn launchGame(
         return .{ .tag = marker_tag, .rom = marker_rom };
     }
     return .{ .tag = system.tag, .rom = target_rom };
+}
+
+/// Reads the persisted UI scale at launch so mid-session changes apply.
+fn readUiScale(io: std.Io, allocator: std.mem.Allocator) ?u8 {
+    const content = settings.readFileAlloc(io, allocator, device.data_path ++ "/settings.toml") orelse return null;
+    defer allocator.free(content);
+    return settings.parseUiScale(content);
 }
 
 const ModuleTestOwner = @This();

@@ -9,7 +9,6 @@ const bios_check = @import("bios_check.zig");
 const video = @import("video.zig");
 const settings_card = @import("settings_card.zig");
 const settings_snapshot = @import("settings_snapshot.zig");
-const display_effect = @import("display_effect");
 const cpu_ctl = @import("cpu_ctl.zig");
 const osd = @import("osd");
 const savestate = @import("savestate.zig");
@@ -24,7 +23,7 @@ const vol_brt = @import("vol_brt");
 const input_map = @import("input_map");
 const core_options = @import("core_options.zig");
 const core_library = @import("core_library.zig");
-const session_settings = @import("session_settings.zig");
+const console_settings = @import("console_settings");
 const headphone_sync = @import("headphone_sync.zig");
 const monotonicNs = @import("clock").monotonicNs;
 const control_iteration = @import("control_iteration.zig");
@@ -121,12 +120,11 @@ pub const GameParams = struct {
 
     autoload: bool,
 
-    scale_mode: osd.ScaleMode,
-    /// Carries the shared Fit and Stretch filter.
-    scaling_filter: osd.ScalingFilter = .nearest,
+    /// Carries the console's persisted scale, overlay, filter, effect, and DS layout.
+    console: console_settings.ConsoleOverrides,
 
-    /// Carries the selected per-system display effect.
-    display_effect: display_effect.DisplayEffect,
+    /// Carries the requested UI scale, or null for the device default.
+    ui_scale: ?u8,
 
     /// Carries the selected launcher face-button convention.
     button_layout: input_map.ButtonLayout,
@@ -222,7 +220,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     libretro.env_state.disk_control_callback = null;
     video.resetState();
-    const requested_ui_scale = session_settings.apply(params.io, allocator);
+    const requested_ui_scale = params.ui_scale;
     video.setUiScale(requested_ui_scale);
     const runner_ui_layout = UiLayout.init(device.config.screen_width, device.config.screen_height, requested_ui_scale, device.config.default_ui_scale);
 
@@ -330,10 +328,10 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     core_startup.logAvInfo(av_info);
 
-    video.setScaleParams(params.scale_mode, params.aspect_ratio_override, av_info.geometry);
-    video.setDisplayEffect(params.display_effect);
-    video.setScalingFilter(params.scaling_filter);
-    settings_card.restoreDsLayout(&params, allocator);
+    video.setScaleParams(params.console.scale_mode, params.aspect_ratio_override, av_info.geometry);
+    video.setDisplayEffect(params.console.display_effect);
+    video.setScalingFilter(params.console.scaling_filter);
+    settings_card.applyDsLayout(params.console.ds_layout);
     libretro.ds_native_present = if (std.mem.eql(u8, params.core_name, "dsperate")) video.presentNativeDs else null;
     defer libretro.ds_native_present = null;
 

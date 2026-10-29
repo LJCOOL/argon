@@ -7,6 +7,7 @@ const video = @import("video.zig");
 const osd = @import("osd");
 const display_effect_mod = @import("display_effect");
 const input = @import("input.zig");
+const console_settings = @import("console_settings");
 const device = @import("device");
 const settings = @import("settings");
 const log = @import("log.zig");
@@ -52,7 +53,7 @@ fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {
         .fit => params.overlay_fit_paths,
         .stretch => &.{},
     };
-    overlay_count = paths.len + 1;
+    overlay_count = @intCast(paths.len + 1);
     if (overlay_index == 0) {
         video.reloadOverlay(allocator, "");
         osd.clearSettingsOverlayLabel();
@@ -101,40 +102,20 @@ fn applyScaleMode(params: anytype, allocator: std.mem.Allocator, new_mode: osd.S
     osd.invalidateSettingsCard();
 }
 
-/// Restores the saved DS layout for game startup or settings cancellation.
-pub fn restoreDsLayout(params: anytype, allocator: std.mem.Allocator) void {
-    const saved = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", params.system_tag, "ds_layout");
-    defer if (saved) |value| allocator.free(value);
-    ds_layout = if (saved) |value| osd.DsLayout.fromString(value) else .pip;
+/// Applies a DS layout to card state and video.
+pub fn applyDsLayout(layout: osd.DsLayout) void {
+    ds_layout = layout;
     osd.setSettingsDsLayout(ds_layout);
     video.setDsLayout(ds_layout);
 }
 
-/// Loads settings and initializes display state.
+/// Initializes display state from launch params without reading settings.
 pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     osd.setSettingsButtonLayout(params.button_layout);
-    restoreDsLayout(params, allocator);
-    const saved_scale = settings.readSectionString(
-        params.io,
-        allocator,
-        device.data_path ++ "/settings.toml",
-        params.system_tag,
-        "scale_mode",
-    );
-    defer if (saved_scale) |value| allocator.free(value);
-    scale_mode = if (saved_scale) |value| osd.scaleModeFromString(value) else params.scale_mode;
-    const saved_effect = settings.readSectionString(
-        params.io,
-        allocator,
-        device.data_path ++ "/settings.toml",
-        params.system_tag,
-        "display_effect",
-    );
-    defer if (saved_effect) |value| allocator.free(value);
-    display_effect = display_effect_mod.forSystem(if (saved_effect) |value| display_effect_mod.fromString(value) else .off, params.system_tag);
-    const saved_filter = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", params.system_tag, "scaling_filter");
-    defer if (saved_filter) |value| allocator.free(value);
-    scaling_filter = if (saved_filter) |value| osd.ScalingFilter.fromString(value) else .nearest;
+    applyDsLayout(params.console.ds_layout);
+    scale_mode = params.console.scale_mode;
+    display_effect = params.console.display_effect;
+    scaling_filter = params.console.scaling_filter;
     osd.setSettingsScalingFilter(scaling_filter);
     video.setScalingFilter(scaling_filter);
     overlay_index = 0;
@@ -147,23 +128,25 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
         .integer => params.overlay_integer_paths,
         .fit, .stretch => params.overlay_fit_paths,
     };
-    overlay_count = paths.len + 1;
+    overlay_count = @intCast(paths.len + 1);
     previous_buttons = 0;
     system_tag = params.system_tag;
     video.setDisplayEffect(display_effect);
-    const saved_index = settings.readSectionString(
-        params.io,
-        allocator,
-        device.data_path ++ "/settings.toml",
-        params.system_tag,
-        "overlay_index",
-    );
-    defer if (saved_index) |value| allocator.free(value);
-    if (saved_index) |value| {
-        const parsed = std.fmt.parseInt(usize, value, 10) catch 0;
-        if (parsed > 0) overlay_index = parsed;
-    }
+    overlay_index = @intCast(params.console.overlay_index);
     if (overlay_index > 0) loadOverlay(allocator, params);
+}
+
+fn applySaved(params: anytype, allocator: std.mem.Allocator, saved: console_settings.ConsoleOverrides) void {
+    applyDsLayout(saved.ds_layout);
+    scale_mode = saved.scale_mode;
+    overlay_index = @intCast(saved.overlay_index);
+    display_effect = saved.display_effect;
+    scaling_filter = saved.scaling_filter;
+    osd.setSettingsScalingFilter(scaling_filter);
+    video.setScalingFilter(scaling_filter);
+    applyScaleMode(params, allocator, scale_mode);
+    osd.setSettingsDisplayEffect(display_effect);
+    video.setDisplayEffect(display_effect);
 }
 
 /// Handles settings persistence and one-based overlays.
@@ -245,24 +228,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const
             osd.startDismissal(now);
         }
         if (pressed & cancel_bit != 0) {
-            restoreDsLayout(params, allocator);
-            const saved_scale = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "scale_mode");
-            defer if (saved_scale) |value| allocator.free(value);
-            scale_mode = if (saved_scale) |value| osd.scaleModeFromString(value) else params.scale_mode;
-            const saved_index = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "overlay_index");
-            defer if (saved_index) |value| allocator.free(value);
-            overlay_index = if (saved_index) |value| std.fmt.parseInt(usize, value, 10) catch 0 else 0;
-            const saved_effect = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "display_effect");
-            defer if (saved_effect) |value| allocator.free(value);
-            display_effect = display_effect_mod.forSystem(if (saved_effect) |value| display_effect_mod.fromString(value) else .off, params.system_tag);
-            const saved_filter = settings.readSectionString(params.io, allocator, device.data_path ++ "/settings.toml", system_tag, "scaling_filter");
-            defer if (saved_filter) |value| allocator.free(value);
-            scaling_filter = if (saved_filter) |value| osd.ScalingFilter.fromString(value) else .nearest;
-            osd.setSettingsScalingFilter(scaling_filter);
-            video.setScalingFilter(scaling_filter);
-            applyScaleMode(params, allocator, scale_mode);
-            osd.setSettingsDisplayEffect(display_effect);
-            video.setDisplayEffect(display_effect);
+            applySaved(params, allocator, console_settings.readConsoleOverrides(params.io, allocator, system_tag, params.console.scale_mode));
             osd.startDismissal(now);
         }
     }
@@ -275,6 +241,16 @@ const ModuleTestOwner = @This();
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides preview input reduction for regression tests.
     pub const previewHeld = ModuleTestOwner.previewHeld;
+    /// Provides the cancel-path restore for regression tests.
+    pub const applySaved = ModuleTestOwner.applySaved;
+    /// Borrows original mutable storage for regression tests.
+    pub const scale_mode = &ModuleTestOwner.scale_mode;
+    /// Borrows original mutable storage for regression tests.
+    pub const scaling_filter = &ModuleTestOwner.scaling_filter;
+    /// Borrows original mutable storage for regression tests.
+    pub const display_effect = &ModuleTestOwner.display_effect;
+    /// Borrows original mutable storage for regression tests.
+    pub const ds_layout = &ModuleTestOwner.ds_layout;
     /// Borrows original mutable storage for regression tests.
     pub const theme_accent = &ModuleTestOwner.theme_accent;
     /// Borrows original mutable storage for regression tests.
