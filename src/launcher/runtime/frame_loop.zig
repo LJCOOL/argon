@@ -202,6 +202,8 @@ pub const Dependencies = struct {
     presenter: ?*device.Presenter = null,
     /// Owns an optional full-screen background source for horizontal coverflow.
     background_cache: ?*background_cache.BackgroundCache = null,
+    /// Caches the unblended backdrop shown beneath the fading theme blend.
+    raw_background_cache: ?*background_cache.BackgroundCache = null,
 };
 
 /// Coordinates rendering, framebuffer presentation, launch boundaries, and input scheduling.
@@ -414,7 +416,13 @@ pub const FrameLoop = struct {
                     .rom_browse => {
                         if (self.deps.background_cache) |cache| {
                             if (cache.getSource(ctx.background_revision, ctx.theme.background, ctx.bg_pixels)) |source| {
-                                cached_background = layered_plan.setBackground(source);
+                                // Raw source refreshes per revision so transitions find it cached.
+                                const raw = if (ctx.bg_pixels != null and ctx.bg_raw_pixels != null) if (self.deps.raw_background_cache) |raw_cache|
+                                    raw_cache.getSource(ctx.background_revision, 0, ctx.bg_raw_pixels)
+                                else
+                                    null else null;
+                                const screen_rect = art_frame_plan.Rect{ .x = 0, .y = 0, .width = device.config.screen_width, .height = device.config.screen_height };
+                                cached_background = layered_plan.setBlendedBackground(source, raw, transition_offsets.background_blend_opacity, screen_rect);
                             }
                         }
                     },

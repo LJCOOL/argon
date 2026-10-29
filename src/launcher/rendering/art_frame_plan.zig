@@ -1,5 +1,6 @@
 //! Owns reusable source references and layer geometry for one launcher frame.
 
+const std = @import("std");
 const art = @import("art");
 
 /// Limits retained layer operations per frame.
@@ -39,6 +40,21 @@ pub const Plan = struct {
         if (!self.valid or self.background != null or source.physicalAddress() == null) return false;
         source.retain();
         self.background = source;
+        return true;
+    }
+
+    /// Shows raw beneath a full-screen blended layer while fading; otherwise uses blended alone. Never shows raw alone.
+    pub fn setBlendedBackground(self: *Plan, blended: *art.ArtSource, raw: ?*art.ArtSource, opacity: u8, screen: Rect) bool {
+        const raw_source = raw orelse return self.setBackground(blended);
+        if (opacity == 255 or self.len >= @as(u8, @intCast(MAX_LAYER_OPS)) or blended.physicalAddress() == null) {
+            return self.setBackground(blended);
+        }
+        if (!self.setBackground(raw_source)) return self.setBackground(blended);
+        blended.retain();
+        const count: usize = self.len;
+        std.mem.copyBackwards(LayerOp, self.ops[1 .. count + 1], self.ops[0..count]);
+        self.ops[0] = .{ .source = blended, .logical_rect = screen, .source_orientation = .native_order, .opacity = opacity };
+        self.len += 1;
         return true;
     }
 

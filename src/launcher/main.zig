@@ -333,6 +333,16 @@ pub fn main(init: std.process.Init) !void {
         ) catch null;
     }
     defer if (background_cache) |*cache| cache.deinit();
+    var raw_background_cache: ?background_cache_mod.BackgroundCache = null;
+    if (background_cache != null) {
+        raw_background_cache = background_cache_mod.BackgroundCache.init(
+            allocator,
+            device.config.screen_width,
+            device.config.screen_height,
+            true,
+        ) catch null;
+    }
+    defer if (raw_background_cache) |*cache| cache.deinit();
 
     {
         const ms = @divTrunc(screen_mod.getMonotonicNs() - boot_start_ns, 1_000_000);
@@ -363,6 +373,7 @@ pub fn main(init: std.process.Init) !void {
         .perf_log_enabled = perf_log_enabled,
         .presenter = &presenter,
         .background_cache = if (background_cache != null) &background_cache.? else null,
+        .raw_background_cache = if (raw_background_cache != null) &raw_background_cache.? else null,
     }, &input, &launch, &art);
     try loop.run();
 }
