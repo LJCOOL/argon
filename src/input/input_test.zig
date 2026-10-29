@@ -11,7 +11,9 @@ const LauncherDrainStatus = subject.LauncherDrainStatus;
 const LauncherEventState = subject.LauncherEventState;
 const LauncherPollResult = subject.LauncherPollResult;
 const LauncherReadResult = subject.LauncherReadResult;
+const ChordCodes = subject.ChordCodes;
 const SYN_DROPPED = subject.SYN_DROPPED;
+const classifySystemChord = subject.classifySystemChord;
 const SYN_REPORT = subject.SYN_REPORT;
 const device = subject.TestAccess.device;
 const drainLauncherEvents = subject.drainLauncherEvents;
@@ -735,4 +737,49 @@ test "drainLauncherEvents traces recovery before the next routable key" {
     try std.testing.expectEqual(@as(u16, 44), spy.trace[3].code);
     try std.testing.expectEqual(TraceKind.dispatch, spy.trace[4].kind);
     try std.testing.expectEqual(@as(u16, 44), spy.trace[4].code);
+}
+
+const chord_codes = ChordCodes{ .vol_up = 115, .vol_down = 114, .screenshot = 21 };
+const chord_menu: u16 = subject.buttons.keycode(.menu);
+
+fn chordKey(code: u16, value: i32) InputEvent {
+    return .{ .time_sec = 0, .time_usec = 0, .type = EV_KEY, .code = code, .value = value };
+}
+
+test "classifySystemChord maps Menu+volume down and repeat to brightness" {
+    const up = classifySystemChord(chordKey(115, 1), true, chord_codes, false);
+    const down = classifySystemChord(chordKey(114, 2), true, chord_codes, false);
+    try std.testing.expectEqual(@as(i32, 1), up.brightness);
+    try std.testing.expectEqual(@as(i32, -1), down.brightness);
+}
+
+test "classifySystemChord maps volume without Menu to volume" {
+    const up = classifySystemChord(chordKey(115, 2), false, chord_codes, false);
+    const down = classifySystemChord(chordKey(114, 1), false, chord_codes, false);
+    try std.testing.expectEqual(@as(i32, 1), up.volume);
+    try std.testing.expectEqual(@as(i32, -1), down.volume);
+}
+
+test "classifySystemChord ignores volume release" {
+    const rel = classifySystemChord(chordKey(115, 0), false, chord_codes, false);
+    try std.testing.expect(rel == .none);
+}
+
+test "classifySystemChord reports screenshot press and release with Menu" {
+    const press = classifySystemChord(chordKey(21, 1), true, chord_codes, true);
+    const release = classifySystemChord(chordKey(21, 0), true, chord_codes, true);
+    try std.testing.expectEqual(true, press.screenshot);
+    try std.testing.expectEqual(false, release.screenshot);
+}
+
+test "classifySystemChord ignores screenshot key when disabled or Menu up" {
+    try std.testing.expect(classifySystemChord(chordKey(21, 1), true, chord_codes, false) == .none);
+    try std.testing.expect(classifySystemChord(chordKey(21, 1), false, chord_codes, true) == .none);
+}
+
+test "classifySystemChord ignores Menu key and non-key events" {
+    try std.testing.expect(classifySystemChord(chordKey(chord_menu, 1), true, chord_codes, true) == .none);
+    var syn = chordKey(115, 1);
+    syn.type = EV_SYN;
+    try std.testing.expect(classifySystemChord(syn, true, chord_codes, true) == .none);
 }

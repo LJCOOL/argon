@@ -11,6 +11,8 @@ pub const buttons = @import("buttons.zig");
 pub const EV_KEY: u16 = 0x01;
 /// Linux key-press event value.
 pub const EV_KEY_DOWN: i32 = 1;
+/// Linux key-release event value.
+pub const EV_KEY_UP: i32 = 0;
 /// Linux input synchronization event type.
 pub const EV_SYN: u16 = 0x00;
 /// evdev synchronization barrier marker.
@@ -187,6 +189,46 @@ pub fn stateFromKeyBitmap(
     };
 }
 
+/// Key codes the shared system chord classifier matches against.
+pub const ChordCodes = struct {
+    /// Volume-up key code.
+    vol_up: u16,
+    /// Volume-down key code.
+    vol_down: u16,
+    /// Key code that triggers a screenshot while Menu is held.
+    screenshot: u16,
+};
+
+/// System-level action implied by one key event.
+pub const SystemChord = union(enum) {
+    /// Event carries no system action.
+    none,
+    /// Brightness step of plus or minus one while Menu is held.
+    brightness: i32,
+    /// Volume step of plus or minus one while Menu is up.
+    volume: i32,
+    /// Screenshot chord event; true on press, false otherwise.
+    screenshot: bool,
+};
+
+/// Classifies a key event as brightness, volume, or screenshot; ignores the Menu key and non-key events.
+pub fn classifySystemChord(
+    event: InputEvent,
+    menu_held: bool,
+    codes: ChordCodes,
+    screenshot_enabled: bool,
+) SystemChord {
+    if (event.type != EV_KEY or event.code == buttons.keycode(.menu)) return .none;
+    if (menu_held and screenshot_enabled and event.code == codes.screenshot) {
+        return .{ .screenshot = event.value == EV_KEY_DOWN };
+    }
+    const is_up = event.code == codes.vol_up;
+    if (!is_up and event.code != codes.vol_down) return .none;
+    if (event.value != EV_KEY_DOWN and event.value != 2) return .none;
+    const delta: i32 = if (is_up) 1 else -1;
+    return if (menu_held) .{ .brightness = delta } else .{ .volume = delta };
+}
+
 /// Applies Menu, volume, and dispatch rules to one event without hardware I/O.
 pub fn processLauncherEvent(
     event: InputEvent,
@@ -216,27 +258,24 @@ pub fn processLauncherEvent(
         return .{ .state = next_state, .decision = decision };
     }
 
-    if (next_state.menu_held and screenshot_enabled and event.code == screenshot_code) {
-        next_state.menu_dispatch_pending = false;
-        decision.consumed = true;
-        decision.screenshot = event.value == EV_KEY_DOWN;
-        return .{ .state = next_state, .decision = decision };
-    }
-
-    const is_volume_key = event.code == vol_up_code or event.code == vol_down_code;
-    const is_repeat = event.value == EV_KEY_DOWN or event.value == 2;
-    if (next_state.menu_held and is_volume_key and is_repeat) {
-        next_state.menu_vol_used = true;
-        next_state.menu_dispatch_pending = false;
-        decision.consumed = true;
-        decision.brightness_delta = if (event.code == vol_up_code) 1 else -1;
-    } else {
-        if (event.code == vol_up_code and is_repeat and !next_state.menu_held) {
-            decision.volume_delta = 1;
-        } else if (event.code == vol_down_code and is_repeat and !next_state.menu_held) {
-            decision.volume_delta = -1;
-        }
-        decision.dispatch = event.value == EV_KEY_DOWN;
+    const codes = ChordCodes{ .vol_up = vol_up_code, .vol_down = vol_down_code, .screenshot = screenshot_code };
+    switch (classifySystemChord(event, next_state.menu_held, codes, screenshot_enabled)) {
+        .screenshot => |pressed| {
+            next_state.menu_dispatch_pending = false;
+            decision.consumed = true;
+            decision.screenshot = pressed;
+        },
+        .brightness => |delta| {
+            next_state.menu_vol_used = true;
+            next_state.menu_dispatch_pending = false;
+            decision.consumed = true;
+            decision.brightness_delta = delta;
+        },
+        .volume => |delta| {
+            decision.volume_delta = delta;
+            decision.dispatch = event.value == EV_KEY_DOWN;
+        },
+        .none => decision.dispatch = event.value == EV_KEY_DOWN,
     }
     return .{ .state = next_state, .decision = decision };
 }

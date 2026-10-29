@@ -8,17 +8,16 @@ const libretro = @import("libretro.zig");
 const vol_brt = @import("vol_brt");
 const dev_screenshot = @import("dev_screenshot");
 
-const InputEvent = extern struct {
-    time_sec: isize,
-    time_usec: isize,
-    type: u16,
-    code: u16,
-    value: i32,
+const input = @import("input");
+const InputEvent = input.InputEvent;
+const EV_KEY = input.EV_KEY;
+const EV_KEY_DOWN = input.EV_KEY_DOWN;
+const EV_KEY_UP = input.EV_KEY_UP;
+const chord_codes = input.ChordCodes{
+    .vol_up = buttons.keycode(.volume_up),
+    .vol_down = buttons.keycode(.volume_down),
+    .screenshot = buttons.keycode(.y),
 };
-
-const EV_KEY: u16 = 0x01;
-const EV_KEY_DOWN: i32 = 1;
-const EV_KEY_UP: i32 = 0;
 const TRACKED_KEY_COUNT: usize = 512;
 
 /// Actions produced by the modal Save States menu.
@@ -628,27 +627,20 @@ pub fn inputPollCallback() callconv(.c) void {
             continue;
         }
 
-        if ((ev.value == EV_KEY_DOWN or ev.value == 2) and s.menu_held and
-            (buttons.fromKeycode(ev.code) == .volume_up or buttons.fromKeycode(ev.code) == .volume_down))
-        {
-            s.menu_vol_used = true;
-
-            const sign: i32 = if (buttons.fromKeycode(ev.code) == .volume_up) 1 else -1;
-            switch (vol_brt.adjustBrightness(sign)) {
-                .changed => |level| s.pending_brightness = level,
-                else => {},
-            }
-            continue;
-        }
-
-        if ((ev.value == EV_KEY_DOWN or ev.value == 2) and !s.menu_held and
-            (buttons.fromKeycode(ev.code) == .volume_up or buttons.fromKeycode(ev.code) == .volume_down))
-        {
-            const sign: i32 = if (buttons.fromKeycode(ev.code) == .volume_up) 1 else -1;
-            switch (vol_brt.adjustVolume(sign)) {
+        switch (input.classifySystemChord(ev, s.menu_held, chord_codes, false)) {
+            .brightness => |sign| {
+                s.menu_vol_used = true;
+                switch (vol_brt.adjustBrightness(sign)) {
+                    .changed => |level| s.pending_brightness = level,
+                    else => {},
+                }
+                continue;
+            },
+            .volume => |sign| switch (vol_brt.adjustVolume(sign)) {
                 .changed => |level| s.pending_volume = level,
                 else => {},
-            }
+            },
+            .none, .screenshot => {},
         }
 
         if (ev.value == EV_KEY_DOWN) {
