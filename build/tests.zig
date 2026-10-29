@@ -21,6 +21,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const host_z2d_mod = config.host_z2d;
     const platform_mod = b.createModule(.{ .root_source_file = b.path("src/config/toml.zig") });
 
+    const host_clock_mod = hostModule(b, optimize, .{ .root = "src/shared/clock.zig" });
+
     const host_ui_mod = hostModule(b, optimize, .{ .root = "src/ui/ui.zig", .imports = &.{.{ .name = "z2d", .module = host_z2d_mod }} });
 
     const test_dev_mod = hostModule(b, optimize, .{ .root = "src/devices/test_device.zig" });
@@ -196,6 +198,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const host_vol_brt_mod = hostModule(b, optimize, .{
         .root = "src/shared/vol_brt.zig",
         .imports = &.{
+            .{ .name = "clock", .module = host_clock_mod },
             .{ .name = "device", .module = test_dev_mod },
 
             .{ .name = "backend", .module = test_backend_mod },
@@ -298,6 +301,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const host_osd_mod = hostModule(b, optimize, .{
         .root = "src/ui/osd.zig",
         .imports = &.{
+            .{ .name = "clock", .module = host_clock_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "ui", .module = host_ui_mod },
@@ -527,6 +531,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "log", .module = test_log_mod },
             .{ .name = "audio_periods", .module = host_audio_periods_mod },
+            .{ .name = "clock", .module = host_clock_mod },
         },
     });
 
@@ -571,6 +576,11 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     argonrun_input_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/shared/vol_brt_test.zig", .from = host_vol_brt_mod });
+
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/shared/clock_test.zig",
+        .imports = &.{.{ .name = "clock", .module = host_clock_mod }},
+    });
 
     const runner_control_tests = addTest(b, test_step, optimize, .{
         .root = "src/runner/control_iteration_test.zig",
@@ -647,6 +657,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .root = "src/launcher/screen.zig",
         .libc = true,
         .imports = &.{
+            .{ .name = "clock", .module = host_clock_mod },
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "toml", .module = platform_mod },
         },
@@ -697,6 +708,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .root = "src/launcher/artwork/art.zig",
         .libc = true,
         .imports = &.{
+            .{ .name = "clock", .module = host_clock_mod },
             .{ .name = "log", .module = test_log_mod },
             .{ .name = "device", .module = test_dev_mod },
         },
@@ -1031,6 +1043,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     host_osd_mod.addImport("ui_layout", host_chrome_layout_mod);
     osd_tests.compile.root_module.addImport("ui_layout", host_chrome_layout_mod);
     video_tests.compile.root_module.addImport("ui_layout", host_chrome_layout_mod);
+    save_state_menu_tests.compile.root_module.addImport("clock", host_clock_mod);
     save_state_menu_tests.compile.root_module.addImport("ui_layout", host_chrome_layout_mod);
     const host_footer_mod = hostModule(b, optimize, .{
         .root = "src/ui/footer.zig",

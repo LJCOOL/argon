@@ -1,9 +1,9 @@
 //! Loads and caches scaled launcher artwork.
 
 const std = @import("std");
+const clock = @import("clock");
 const log = @import("log");
 const builtin = @import("builtin");
-const linux = std.os.linux;
 const device = @import("device");
 const display_memory = device.DisplayMemory;
 
@@ -295,14 +295,7 @@ fn releaseEntry(entry: *ArtEntry) void {
 
 /// Returns monotonic nanoseconds for animation timing.
 pub fn monotonicNs() i64 {
-    if (comptime builtin.os.tag == .linux) {
-        var ts: linux.timespec = undefined;
-        _ = linux.clock_gettime(.MONOTONIC, &ts);
-        return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
-    }
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
-    return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
+    return clock.monotonicNsSigned();
 }
 
 /// Scales RGBA pixels into allocated output stored in panel order.

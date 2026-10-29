@@ -8,7 +8,7 @@ const libretro = @import("libretro.zig");
 const save_state_menu = @import("save_state_menu.zig");
 const video = @import("video.zig");
 const argonrun_log = @import("log.zig");
-const monotonicNs = @import("clock.zig").monotonicNs;
+const monotonicNs = @import("clock").monotonicNs;
 
 /// Carries the session values the menu needs.
 pub const Config = struct {

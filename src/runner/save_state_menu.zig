@@ -1,6 +1,7 @@
 //! Owns Save States history selection, preview cards, actions, and transitions.
 
 const std = @import("std");
+const clock = @import("clock");
 
 const linux = std.os.linux;
 const z2d = @import("z2d");
@@ -732,11 +733,7 @@ fn drawCenteredTextWithAtlas(font_atlas: anytype, pixels: []u32, width: u32, tex
     atlas.drawText(font_atlas, pixels, width, text, start_x, @floatFromInt(y), color);
 }
 
-fn monotonicNs() u64 {
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
-}
+const monotonicNs = clock.monotonicNs;
 
 const ModuleTestOwner = @This();
 

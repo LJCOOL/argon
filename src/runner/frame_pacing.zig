@@ -1,7 +1,7 @@
 //! Sleeps and spins until a frame deadline and advances it.
 const std = @import("std");
 const linux = std.os.linux;
-const monotonicNs = @import("clock.zig").monotonicNs;
+const monotonicNs = @import("clock").monotonicNs;
 
 const SPIN_NS: u64 = 2_000_000;
 

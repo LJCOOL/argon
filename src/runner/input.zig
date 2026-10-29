@@ -1,5 +1,6 @@
 //! Polls input and exposes libretro state.
 const std = @import("std");
+const clock = @import("clock");
 const linux = std.os.linux;
 const device = @import("device");
 const buttons = @import("input").buttons;
@@ -180,11 +181,7 @@ fn keycodeToJoypadId(code: u16) ?u5 {
     };
 }
 
-fn monotonicNs() i64 {
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
-    return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
-}
+const monotonicNs = clock.monotonicNsSigned;
 
 /// Resets state, enables optional touch controls, and opens nonblocking input.
 pub fn init(s: *State, touch_controls: bool) !void {

@@ -1,6 +1,7 @@
 //! Renders the charging screen until exit.
 
 const std = @import("std");
+const clock = @import("clock");
 const z2d = @import("z2d");
 const input = @import("input");
 const buttons = input.buttons;
@@ -21,11 +22,7 @@ pub const RunResult = enum {
     poweroff_requested,
 };
 
-fn monotonicNs() u64 {
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
-}
+const monotonicNs = clock.monotonicNs;
 
 fn requestChargingPowerOff() daemon.PowerOffRequestError!RunResult {
     try daemon.requestPowerOff();

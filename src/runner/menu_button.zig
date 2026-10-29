@@ -2,7 +2,7 @@
 const input = @import("input.zig");
 const osd = @import("osd");
 const video = @import("video.zig");
-const monotonicNs = @import("clock.zig").monotonicNs;
+const monotonicNs = @import("clock").monotonicNs;
 
 /// Tracks hold timing and chord state across frames.
 pub const MenuButton = struct {

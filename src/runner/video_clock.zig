@@ -1,7 +1,7 @@
 //! Provides the monotonic video clock with a test override.
 
 const std = @import("std");
-const linux = std.os.linux;
+const shared_clock = @import("clock");
 
 /// Overrides the clock for tests; production leaves it unset. Main thread only.
 pub const TestClock = struct {
@@ -31,7 +31,5 @@ pub fn nowNs() u64 {
         test_clock.calls += 1;
         return value;
     }
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
+    return shared_clock.monotonicNs();
 }

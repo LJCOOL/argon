@@ -6,7 +6,7 @@ const audio = @import("audio.zig");
 const video = @import("video.zig");
 const frame_pacing = @import("frame_pacing.zig");
 const FramePerf = @import("frame_perf.zig").FramePerf;
-const monotonicNs = @import("clock.zig").monotonicNs;
+const monotonicNs = @import("clock").monotonicNs;
 
 /// Remembers fast-forward state across frames.
 pub const FfPacing = struct {

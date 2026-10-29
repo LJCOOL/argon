@@ -75,6 +75,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     const platform_mod = appModule(b, target, optimize, .{ .root = "src/config/toml.zig", .inherit = true });
     exe.root_module.addImport("toml", platform_mod);
 
+    const clock_mod = appModule(b, target, optimize, .{ .root = "src/shared/clock.zig" });
+    exe.root_module.addImport("clock", clock_mod);
+
     const flip_gfx_backend_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_gfx_backend.zig", .libc = true });
 
     const font_mod = appModule(b, target, optimize, .{ .root = "src/ui/font.zig", .inherit = true });
@@ -94,6 +97,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     const art_mod = appModule(b, target, optimize, .{ .root = "src/launcher/artwork/art.zig", .inherit = true, .libc = true });
     art_mod.addIncludePath(b.path("vendor/stb"));
     exe.root_module.addImport("art", art_mod);
+    art_mod.addImport("clock", clock_mod);
 
     const art_frame_plan_mod = appModule(b, target, optimize, .{ .root = "src/launcher/rendering/art_frame_plan.zig", .imports = &.{.{ .name = "art", .module = art_mod }} });
 
@@ -180,6 +184,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
     exe.root_module.addImport("osd", osd_mod);
+    osd_mod.addImport("clock", clock_mod);
 
     const idle_mod = appModule(b, target, optimize, .{ .root = "src/shared/idle.zig" });
     exe.root_module.addImport("idle", idle_mod);
@@ -193,6 +198,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
     exe.root_module.addImport("vol_brt", vol_brt_mod);
+    vol_brt_mod.addImport("clock", clock_mod);
 
     const settings_mod = appModule(b, target, optimize, .{
         .root = "src/config/settings.zig",
@@ -235,6 +241,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
     exe.root_module.addImport("screen", screen_mod);
+    screen_mod.addImport("clock", clock_mod);
 
     const shared_tmpfs_mod = appModule(b, target, optimize, .{
         .root = "src/shared/tmpfs.zig",
@@ -386,6 +393,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("widgets", widgets_mod);
     runner_mod.addImport("idle", idle_mod);
     runner_mod.addImport("vol_brt", vol_brt_mod);
+    runner_mod.addImport("clock", clock_mod);
     runner_mod.addImport("tmpfs", shared_tmpfs_mod);
     runner_mod.addImport("device_notify", device_notify_mod);
     runner_mod.addImport("settings", settings_mod);
@@ -729,6 +737,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
     exe.root_module.addImport("charging_screen", charging_screen_mod);
+    charging_screen_mod.addImport("clock", clock_mod);
 
     const footer_mod = appModule(b, target, optimize, .{
         .root = "src/ui/footer.zig",

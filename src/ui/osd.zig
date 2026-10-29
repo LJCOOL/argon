@@ -4,6 +4,7 @@ const geometry_ops = @import("osd_geometry.zig");
 const settings_ops = @import("osd_settings.zig");
 const text_ops = @import("osd_settings_text.zig");
 const std = @import("std");
+const clock = @import("clock");
 const z2d = @import("z2d");
 const atlas = @import("atlas");
 const ui = @import("ui");
@@ -595,9 +596,7 @@ pub const SLIDE_DISTANCE = geometry_ops.SLIDE_DISTANCE;
 
 /// Returns the current monotonic time in nanoseconds.
 pub fn nowNs() i64 {
-    var ts: std.os.linux.timespec = undefined;
-    _ = std.os.linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
+    return clock.monotonicNsSigned();
 }
 
 /// Starts or refreshes OSD state, updates caches, invalidates card and strip readiness, and re-anchors interrupted dismissal.

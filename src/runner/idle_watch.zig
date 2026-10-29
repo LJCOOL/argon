@@ -5,7 +5,7 @@ const osd = @import("osd");
 const input = @import("input.zig");
 const video = @import("video.zig");
 const signal_mod = @import("signal.zig");
-const monotonicNs = @import("clock.zig").monotonicNs;
+const monotonicNs = @import("clock").monotonicNs;
 
 /// Holds the idle timer state for one session.
 pub const IdleWatch = struct {

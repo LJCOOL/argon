@@ -1,6 +1,7 @@
 //! Coordinates volume and brightness across backends.
 
 const std = @import("std");
+const clock = @import("clock");
 const log = @import("log");
 
 /// Stores the active USB audio handle.
@@ -155,9 +156,7 @@ pub fn checkVolumePersist() void {
 
 /// Returns monotonic time in nanoseconds.
 pub fn currentMonoNs() i64 {
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
-    return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
+    return clock.monotonicNsSigned();
 }
 
 /// Reports whether debounce window elapsed.

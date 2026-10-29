@@ -2,7 +2,7 @@
 const std = @import("std");
 const video = @import("video.zig");
 const argonrun_log = @import("log.zig");
-const monotonicNs = @import("clock.zig").monotonicNs;
+const monotonicNs = @import("clock").monotonicNs;
 
 const SKIP_CAP: u32 = 1;
 

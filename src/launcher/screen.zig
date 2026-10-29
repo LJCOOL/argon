@@ -1,8 +1,7 @@
 //! Defines screens, snapshots, and monotonic timing.
 
 const std = @import("std");
-const builtin = @import("builtin");
-const linux = std.os.linux;
+const clock = @import("clock");
 const browse = @import("browse");
 const toml = @import("toml");
 
@@ -146,14 +145,7 @@ pub const Screen = union(enum) {
 
 /// Returns monotonic nanoseconds for frame scheduling.
 pub fn getMonotonicNs() i64 {
-    if (comptime builtin.os.tag == .linux) {
-        var ts: linux.timespec = undefined;
-        _ = linux.clock_gettime(.MONOTONIC, &ts);
-        return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
-    }
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
-    return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
+    return clock.monotonicNsSigned();
 }
 
 /// Names displayed by the font selector.

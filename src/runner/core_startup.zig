@@ -3,7 +3,7 @@ const std = @import("std");
 const libretro = @import("libretro.zig");
 const audio = @import("audio.zig");
 const argonrun_log = @import("log.zig");
-const monotonicNs = @import("clock.zig").monotonicNs;
+const monotonicNs = @import("clock").monotonicNs;
 
 /// Logs the label with milliseconds elapsed since the session started.
 pub fn logSince(comptime label: []const u8, run_start_ns: u64) void {

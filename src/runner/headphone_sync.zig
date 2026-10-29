@@ -6,7 +6,7 @@ const vol_brt = @import("vol_brt");
 const tmpfs = @import("tmpfs");
 const device_notify = @import("device_notify");
 const audio_ctl = @import("audio_ctl.zig");
-const monotonicNs = @import("clock.zig").monotonicNs;
+const monotonicNs = @import("clock").monotonicNs;
 var mute_sync_state = audio_ctl.MuteSyncState{};
 
 fn reportMuteReadFailure() void {

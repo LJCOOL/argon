@@ -7,7 +7,7 @@ const frame_benchmark = @import("frame_benchmark.zig");
 const control_iteration = @import("control_iteration.zig");
 const libretro = @import("libretro.zig");
 const invokeCore = libretro.invokeCore;
-const monotonicNs = @import("clock.zig").monotonicNs;
+const monotonicNs = @import("clock").monotonicNs;
 
 /// Holds benchmark progress for one session.
 pub const Benchmark = struct {
