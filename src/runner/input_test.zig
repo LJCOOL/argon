@@ -653,3 +653,241 @@ test "screen swap chord suppresses R2 until release" {
     try std.testing.expectEqual(@as(isize, @sizeOf(InputEvent)), std.c.write(fds[1], @ptrCast(&release), @sizeOf(InputEvent)));
     inputPollCallback();
 }
+
+const ChordHarness = struct {
+    st: subject.State = .{},
+    fds: [2]i32 = undefined,
+    old_br_level: u8,
+    old_br_last_change_ns: @TypeOf(vol_brt.br_last_change_ns),
+    old_br_pending_write: bool,
+    old_vol_speaker: u8,
+    old_vol_headphone: u8,
+    old_usb_audio_card: @TypeOf(vol_brt.usb_audio_card),
+
+    fn begin(h: *ChordHarness) !void {
+        h.old_br_level = vol_brt.br_level;
+        h.old_br_last_change_ns = vol_brt.br_last_change_ns;
+        h.old_br_pending_write = vol_brt.br_pending_write;
+        h.old_vol_speaker = vol_brt.vol_speaker;
+        h.old_vol_headphone = vol_brt.vol_headphone;
+        h.old_usb_audio_card = vol_brt.usb_audio_card;
+        vol_brt.br_level = 5;
+        vol_brt.br_last_change_ns = 0;
+        vol_brt.br_pending_write = false;
+        vol_brt.vol_speaker = 5;
+        vol_brt.vol_headphone = 5;
+        vol_brt.usb_audio_card = -1;
+
+        try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(@ptrCast(&h.fds)));
+        try std.testing.expectEqual(
+            @as(c_int, 0),
+            std.c.fcntl(h.fds[0], std.c.F.SETFL, @as(c_int, @bitCast(std.c.O{ .NONBLOCK = true }))),
+        );
+        h.st.event_fd = h.fds[0];
+        subject.bind(&h.st);
+    }
+
+    fn end(h: *ChordHarness) void {
+        subject.unbind();
+        _ = std.c.close(h.fds[0]);
+        _ = std.c.close(h.fds[1]);
+        vol_brt.br_level = h.old_br_level;
+        vol_brt.br_last_change_ns = h.old_br_last_change_ns;
+        vol_brt.br_pending_write = h.old_br_pending_write;
+        vol_brt.vol_speaker = h.old_vol_speaker;
+        vol_brt.vol_headphone = h.old_vol_headphone;
+        vol_brt.usb_audio_card = h.old_usb_audio_card;
+    }
+
+    fn feed(h: *ChordHarness, keys: []const [2]i32) !void {
+        var events: [8]InputEvent = undefined;
+        for (keys, 0..) |key, i| {
+            events[i] = .{
+                .time_sec = 1,
+                .time_usec = @intCast(i),
+                .type = EV_KEY,
+                .code = @intCast(key[0]),
+                .value = key[1],
+            };
+        }
+        const bytes = std.mem.sliceAsBytes(events[0..keys.len]);
+        try std.testing.expectEqual(@as(isize, @intCast(bytes.len)), std.c.write(h.fds[1], bytes.ptr, bytes.len));
+        inputPollCallback();
+    }
+};
+
+fn chordKey(code: u16, value: i32) [2]i32 {
+    return .{ code, value };
+}
+
+test "menu+vol_up down and repeat step brightness, not volume" {
+    var h: ChordHarness = undefined;
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_VOL_UP, EV_KEY_DOWN),
+    });
+    try std.testing.expectEqual(@as(?u8, 60), h.st.pending_brightness);
+    try std.testing.expectEqual(@as(?u8, null), h.st.pending_volume);
+    try std.testing.expect(h.st.menu_vol_used);
+    try std.testing.expectEqual(@as(?u8, 60), consumePendingBrightness(&h.st));
+
+    try h.feed(&.{chordKey(device.config.KEY_VOL_UP, 2)});
+    try std.testing.expectEqual(@as(?u8, 70), h.st.pending_brightness);
+    try std.testing.expectEqual(@as(?u8, null), h.st.pending_volume);
+    try std.testing.expectEqual(@as(u8, 7), vol_brt.br_level);
+    try std.testing.expectEqual(@as(u8, 5), vol_brt.vol_speaker);
+    try std.testing.expect(h.st.menu_vol_used);
+}
+
+test "menu+vol_down steps brightness down" {
+    var h: ChordHarness = undefined;
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_VOL_DOWN, EV_KEY_DOWN),
+    });
+    try std.testing.expectEqual(@as(?u8, 40), h.st.pending_brightness);
+    try std.testing.expectEqual(@as(?u8, null), h.st.pending_volume);
+}
+
+test "vol_down alone steps volume" {
+    var h: ChordHarness = undefined;
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{chordKey(device.config.KEY_VOL_DOWN, EV_KEY_DOWN)});
+    try std.testing.expectEqual(@as(?u8, 40), h.st.pending_volume);
+    try std.testing.expectEqual(@as(?u8, null), h.st.pending_brightness);
+    try std.testing.expectEqual(@as(u8, 4), vol_brt.vol_speaker);
+    try std.testing.expectEqual(@as(u8, 5), vol_brt.br_level);
+    try std.testing.expect(!h.st.menu_vol_used);
+}
+
+test "vol_up repeat without menu keeps stepping volume" {
+    var h: ChordHarness = undefined;
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{
+        chordKey(device.config.KEY_VOL_UP, EV_KEY_DOWN),
+        chordKey(device.config.KEY_VOL_UP, 2),
+    });
+    try std.testing.expectEqual(@as(?u8, 70), h.st.pending_volume);
+    try std.testing.expectEqual(@as(u8, 7), vol_brt.vol_speaker);
+    try std.testing.expectEqual(@as(?u8, null), h.st.pending_brightness);
+}
+
+test "vol release events change nothing with or without menu" {
+    var h: ChordHarness = undefined;
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{chordKey(device.config.KEY_VOL_UP, EV_KEY_UP)});
+    try std.testing.expectEqual(@as(?u8, null), h.st.pending_volume);
+    try std.testing.expectEqual(@as(?u8, null), h.st.pending_brightness);
+
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_VOL_UP, EV_KEY_UP),
+        chordKey(device.config.KEY_VOL_DOWN, EV_KEY_UP),
+    });
+    try std.testing.expectEqual(@as(?u8, null), h.st.pending_volume);
+    try std.testing.expectEqual(@as(?u8, null), h.st.pending_brightness);
+    try std.testing.expectEqual(@as(u8, 5), vol_brt.br_level);
+    try std.testing.expectEqual(@as(u8, 5), vol_brt.vol_speaker);
+    try std.testing.expect(!h.st.menu_vol_used);
+}
+
+test "menu+screenshot key with dev mode takes screenshot once on press" {
+    var h: ChordHarness = undefined;
+    try h.begin();
+    defer h.end();
+
+    try std.testing.expectEqual(@as(c_int, 0), std.c.setenv("ARGON_DEV_MODE", "1", 1));
+    defer _ = std.c.unsetenv("ARGON_DEV_MODE");
+    dev_screenshot.complete();
+    defer dev_screenshot.complete();
+
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_Y, EV_KEY_DOWN),
+    });
+    try std.testing.expect(dev_screenshot.pending());
+    try std.testing.expect(h.st.menu_screenshot_used);
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y));
+
+    dev_screenshot.complete();
+    try h.feed(&.{
+        chordKey(device.config.KEY_Y, 2),
+        chordKey(device.config.KEY_Y, EV_KEY_DOWN),
+    });
+    try std.testing.expect(!dev_screenshot.pending());
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y));
+}
+
+test "menu+screenshot key without dev mode passes Y through" {
+    var h: ChordHarness = undefined;
+    try h.begin();
+    defer h.end();
+
+    _ = std.c.unsetenv("ARGON_DEV_MODE");
+    dev_screenshot.complete();
+    defer dev_screenshot.complete();
+
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_Y, EV_KEY_DOWN),
+    });
+    try std.testing.expect(!dev_screenshot.pending());
+    try std.testing.expect(!h.st.menu_screenshot_used);
+    try std.testing.expect(h.st.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y) != 0);
+}
+
+test "chord keys suppressed while save state menu active" {
+    var h: ChordHarness = undefined;
+    try h.begin();
+    defer h.end();
+
+    h.st.save_state_menu_active = true;
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_VOL_UP, EV_KEY_DOWN),
+        chordKey(device.config.KEY_VOL_UP, 2),
+        chordKey(device.config.KEY_MENU, EV_KEY_UP),
+        chordKey(device.config.KEY_VOL_DOWN, EV_KEY_DOWN),
+    });
+    try std.testing.expectEqual(@as(?u8, null), h.st.pending_volume);
+    try std.testing.expectEqual(@as(?u8, null), h.st.pending_brightness);
+    try std.testing.expectEqual(@as(u8, 5), vol_brt.br_level);
+    try std.testing.expectEqual(@as(u8, 5), vol_brt.vol_speaker);
+    try std.testing.expect(!h.st.menu_vol_used);
+}
+
+test "menu release after volume chord does not open settings" {
+    var h: ChordHarness = undefined;
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_VOL_UP, EV_KEY_DOWN),
+        chordKey(device.config.KEY_MENU, EV_KEY_UP),
+    });
+    try std.testing.expect(!h.st.menu_held);
+    try std.testing.expect(!h.st.pending_settings_open);
+    try std.testing.expect(h.st.menu_vol_used);
+    try std.testing.expect(!menuExitHolds(
+        100_000,
+        h.st.menu_down_seen,
+        h.st.menu_vol_used,
+        h.st.menu_disc_used,
+        h.st.menu_ff_used,
+        h.st.menu_screenshot_used,
+        h.st.menu_save_state_used,
+    ));
+}
