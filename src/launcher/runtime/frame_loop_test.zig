@@ -19,6 +19,7 @@ const appliesPanelOrder = subject.TestAccess.appliesPanelOrder;
 const shouldRequestRunnerPoweroff = subject.TestAccess.shouldRequestRunnerPoweroff;
 const std = @import("std");
 const vol_brt = subject.TestAccess.vol_brt;
+const layeredCandidate = subject.TestAccess.layeredCandidate;
 
 const backend = @import("backend");
 
@@ -397,4 +398,17 @@ test "background copy reverses pixel order only for a rotated panel" {
         subject.TestAccess.copyBackgroundForTargetFor(panel, destination, source, false);
         try std.testing.expectEqual(source[12345], destination[12345]);
     }
+}
+
+test "list view rom browse is a layered candidate" {
+    try std.testing.expect(layeredCandidate(true, false, .rom_browse));
+}
+
+test "layered candidate still requires lease and no pending screenshot" {
+    try std.testing.expect(!layeredCandidate(false, false, .rom_browse));
+    try std.testing.expect(!layeredCandidate(true, true, .rom_browse));
+}
+
+test "non rom browse screens stay software" {
+    try std.testing.expect(!layeredCandidate(true, false, .console_list));
 }

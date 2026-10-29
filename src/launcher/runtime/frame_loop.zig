@@ -324,13 +324,7 @@ pub const FrameLoop = struct {
             const transition_offsets = self.launch.transitionState().offsets(if (osd.get().animations_enabled) now_ns else self.launch.transitionState().deadlineNs(), render_mod.transitionLayout(ctx, layout));
             const transition_frame_complete = !osd.get().animations_enabled or self.launch.transitionState().isComplete(now_ns);
             var returning_frame_complete = false;
-            const layered_candidate = target.lease != null and !dev_screenshot.pending() and switch (ctx.screen) {
-                .rom_browse => switch (ctx.view_mode) {
-                    .list => false,
-                    .horizontal_coverflow, .vertical_coverflow => true,
-                },
-                else => false,
-            };
+            const layered_candidate = layeredCandidate(target.lease != null, dev_screenshot.pending(), ctx.screen);
 
             var zctx = z2d.Context.init(ctx.io, ctx.allocator, target.surface);
             defer zctx.deinit();
@@ -415,7 +409,7 @@ pub const FrameLoop = struct {
             };
 
             var cached_background = false;
-            if (layered_frame and ctx.view_mode != .list and target.lease != null) {
+            if (layered_frame and target.lease != null) {
                 switch (ctx.screen) {
                     .rom_browse => {
                         if (self.deps.background_cache) |cache| {
@@ -831,6 +825,10 @@ fn ensureRunnerPoweroff(worker: *daemon.PowerWorker) !void {
     try waitForPoweroffWithError(worker);
 }
 
+fn layeredCandidate(has_lease: bool, screenshot_pending: bool, screen: std.meta.Tag(screen_mod.Screen)) bool {
+    return has_lease and !screenshot_pending and screen == .rom_browse;
+}
+
 const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
@@ -869,6 +867,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const appliesPanelOrder = ModuleTestOwner.appliesPanelOrder;
     /// Provides the original declaration for regression tests.
     pub const shouldRequestRunnerPoweroff = ModuleTestOwner.shouldRequestRunnerPoweroff;
+    /// Decides whether a frame composes through retained GPU layers.
+    pub const layeredCandidate = ModuleTestOwner.layeredCandidate;
     /// Provides the original declaration for regression tests.
     pub const vol_brt = ModuleTestOwner.vol_brt;
     /// Provides the original private operation for regression tests.
