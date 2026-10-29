@@ -1227,44 +1227,24 @@ test "waitUntilIdle waits for the awaiting flip" {
     try std.testing.expect(worker.waitUntilIdle());
 }
 
-test "sync-pan job completes after its pan while still owning its context" {
+test "drawn page is handed to the flip thread without waiting for its pan" {
     const source = [_]u8{1};
     var worker = flipTestWorker(flipTestInfo());
-    var state = OwnershipState{ .worker = &worker };
+    var state: TestCallbackState = .{};
 
     executeJob(&worker, .{
         .ptr = &source,
         .len = source.len,
-        .hw_submit_plan = OwnershipState.plan,
+        .hw_submit_plan = testPlanSubmit,
         .hw_context = @ptrCast(&state),
-        .hw_on_complete_ctx = OwnershipState.complete,
-        .sync_pan = true,
-    }, 1);
+        .hw_on_complete_ctx = testContextComplete,
+    }, 2);
 
-    try std.testing.expect(state.live_at_complete);
-    try std.testing.expectEqual(@as(u32, 4), worker.var_info.yoffset);
-    try std.testing.expectEqual(@as(i32, 1), worker.displayed_page.load(.acquire));
-    try std.testing.expectEqual(@as(i32, -1), worker.flip_page.load(.acquire));
-}
-
-test "consecutive sync-pan jobs each complete once without drops" {
-    const source = [_]u8{1};
-    var worker = flipTestWorker(flipTestInfo());
-    var first: TestCallbackState = .{};
-    var second: TestCallbackState = .{};
-
-    inline for (.{ .{ &first, 0 }, .{ &second, 1 } }) |entry| {
-        executeJob(&worker, .{
-            .ptr = &source,
-            .len = source.len,
-            .hw_submit_plan = testPlanSubmit,
-            .hw_context = @ptrCast(entry[0]),
-            .hw_on_complete_ctx = testContextComplete,
-            .sync_pan = true,
-        }, entry[1]);
-        try std.testing.expectEqual(@as(u32, 1), entry[0].completions);
-    }
-    try std.testing.expectEqual(@as(i32, 1), worker.displayed_page.load(.acquire));
+    try std.testing.expectEqual(@as(i32, 2), worker.flip_page.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 0), state.completions);
+    try std.testing.expect(worker.flipOnce());
+    try std.testing.expectEqual(@as(i32, 2), worker.displayed_page.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
 }
 
 test "flipOnce refuses a second page while one is flipping" {
@@ -1280,10 +1260,10 @@ test "flipOnce refuses a second page while one is flipping" {
 
 const PageChoiceBuild = struct {
     state: *TestCallbackState,
-    chosen: ?u1 = null,
+    chosen: ?u2 = null,
 };
 
-fn buildPageChoiceJob(context: *anyopaque, page: u1) ?BlitJob {
+fn buildPageChoiceJob(context: *anyopaque, page: u2) ?BlitJob {
     const build: *PageChoiceBuild = @ptrCast(@alignCast(context));
     build.chosen = page;
     return .{
@@ -1292,7 +1272,6 @@ fn buildPageChoiceJob(context: *anyopaque, page: u1) ?BlitJob {
         .hw_submit_plan = testPlanSubmit,
         .hw_context = @ptrCast(build.state),
         .hw_on_complete_ctx = testContextComplete,
-        .sync_pan = true,
     };
 }
 
@@ -1303,12 +1282,11 @@ fn queuePageChoiceJob(worker: *BlitThread, page: u32, state: *TestCallbackState)
         .hw_submit_plan = testPlanSubmit,
         .hw_context = @ptrCast(state),
         .hw_on_complete_ctx = testContextComplete,
-        .sync_pan = true,
     };
     worker.pending_page.store(@intCast(page), .release);
 }
 
-test "submit after a completed frame with a queued job does not target the displayed page" {
+test "submit with a queued job replaces it on the same page" {
     var worker = flipTestWorker(flipTestInfo());
     var queued_state: TestCallbackState = .{};
     var new_state: TestCallbackState = .{};
@@ -1318,8 +1296,8 @@ test "submit after a completed frame with a queued job does not target the displ
     queuePageChoiceJob(&worker, 1, &queued_state);
 
     const result = worker.submitChoosingPage(0, &build, buildPageChoiceJob) orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(@as(u1, 1), result.page);
-    try std.testing.expectEqual(@as(?u1, 1), build.chosen);
+    try std.testing.expectEqual(@as(u2, 1), result.page);
+    try std.testing.expectEqual(@as(?u2, 1), build.chosen);
     try std.testing.expectEqual(@as(i32, 1), worker.pending_page.load(.acquire));
     try std.testing.expect(result.replaced != null);
     try std.testing.expectEqual(@as(u32, 0), queued_state.completions);
@@ -1329,33 +1307,58 @@ test "submit after a completed frame with a queued job does not target the displ
     try std.testing.expectEqual(@as(u32, 0), new_state.completions);
 }
 
-test "submit while the worker already started the queued job targets the other page" {
+test "submit skips the displayed page and the page awaiting its pan" {
     var worker = flipTestWorker(flipTestInfo());
     var new_state: TestCallbackState = .{};
     var build = PageChoiceBuild{ .state = &new_state };
 
     worker.displayed_page.store(0, .release);
-    worker.in_flight_page.store(1, .release);
+    worker.flip_page.store(1, .release);
 
     const result = worker.submitChoosingPage(0, &build, buildPageChoiceJob) orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(@as(u1, 0), result.page);
-    try std.testing.expectEqual(@as(i32, 0), worker.pending_page.load(.acquire));
-    try std.testing.expect(result.replaced == null);
+    try std.testing.expectEqual(@as(u2, 2), result.page);
+    try std.testing.expectEqual(@as(i32, 2), worker.pending_page.load(.acquire));
     worker.finishSubmit(result.replaced);
 }
 
-test "submit on an idle worker avoids the displayed page and builder rejection queues nothing" {
+test "submit skips the page being drawn and the page being panned" {
     var worker = flipTestWorker(flipTestInfo());
     var new_state: TestCallbackState = .{};
     var build = PageChoiceBuild{ .state = &new_state };
 
-    const result = worker.submitChoosingPage(1, &build, buildPageChoiceJob) orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(@as(u1, 0), result.page);
+    worker.displayed_page.store(2, .release);
+    worker.in_flight_page.store(0, .release);
+    worker.flipping_page.store(1, .release);
+
+    try std.testing.expect(worker.submitChoosingPage(2, &build, buildPageChoiceJob) == null);
+    try std.testing.expectEqual(@as(?u2, null), build.chosen);
+    try std.testing.expectEqual(@as(i32, -1), worker.pending_page.load(.acquire));
+
+    worker.flipping_page.store(-1, .release);
+    const result = worker.submitChoosingPage(2, &build, buildPageChoiceJob) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u2, 1), result.page);
     worker.finishSubmit(result.replaced);
-    _ = worker.pending_page.swap(-1, .acq_rel);
+}
+
+test "submit treats the caller's displayed page as busy before the worker has panned" {
+    var worker = flipTestWorker(flipTestInfo());
+    var new_state: TestCallbackState = .{};
+    var build = PageChoiceBuild{ .state = &new_state };
+
+    worker.in_flight_page.store(1, .release);
+
+    const result = worker.submitChoosingPage(0, &build, buildPageChoiceJob) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u2, 2), result.page);
+    worker.finishSubmit(result.replaced);
+}
+
+test "builder rejection queues nothing" {
+    var worker = flipTestWorker(flipTestInfo());
+    var new_state: TestCallbackState = .{};
+    var build = PageChoiceBuild{ .state = &new_state };
 
     const reject = struct {
-        fn rejectJob(context: *anyopaque, page: u1) ?BlitJob {
+        fn rejectJob(context: *anyopaque, page: u2) ?BlitJob {
             _ = context;
             _ = page;
             return null;
@@ -1365,8 +1368,22 @@ test "submit on an idle worker avoids the displayed page and builder rejection q
     try std.testing.expectEqual(@as(i32, -1), worker.pending_page.load(.acquire));
 }
 
-test "double-buffer page choice keeps the runner-owned page behaviour" {
-    try std.testing.expectEqual(@as(u1, 0), BlitThread.chooseDoubleBufferPage(null, null, 2));
-    try std.testing.expectEqual(@as(u1, 1), BlitThread.chooseDoubleBufferPage(null, 0, 2));
-    try std.testing.expectEqual(@as(u1, 1), BlitThread.chooseDoubleBufferPage(1, null, 2));
+test "free page choice reuses the queued page, else the first idle page" {
+    try std.testing.expectEqual(@as(?u2, 1), BlitThread.chooseFreePage(1, 0b111));
+    try std.testing.expectEqual(@as(?u2, 0), BlitThread.chooseFreePage(null, 0b000));
+    try std.testing.expectEqual(@as(?u2, 2), BlitThread.chooseFreePage(null, 0b011));
+    try std.testing.expectEqual(@as(?u2, 1), BlitThread.chooseFreePage(null, 0b101));
+    try std.testing.expectEqual(@as(?u2, null), BlitThread.chooseFreePage(null, 0b111));
+}
+
+test "submit page wait times out while every page is busy and returns once one frees" {
+    var worker = flipTestWorker(flipTestInfo());
+    worker.wait_timeout_ns = 5_000_000;
+    worker.displayed_page.store(0, .release);
+    worker.in_flight_page.store(1, .release);
+    worker.flip_page.store(2, .release);
+
+    try std.testing.expect(!worker.waitUntilSubmitPageAvailable(0));
+    worker.flip_page.store(-1, .release);
+    try std.testing.expect(worker.waitUntilSubmitPageAvailable(0));
 }

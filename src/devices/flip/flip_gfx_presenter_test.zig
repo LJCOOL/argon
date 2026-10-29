@@ -18,8 +18,10 @@ const pageFromVarInfo = subject.TestAccess.pageFromVarInfo;
 const presentationGeometry = subject.TestAccess.presentationGeometry;
 const std = @import("std");
 
-fn nextDestinationPage(state: *const subject.TestAccess.PresenterState) u1 {
-    return fb_mod.BlitThread.chooseDoubleBufferPage(state.pending_page, state.in_flight_page, state.displayed_page);
+fn nextDestinationPage(state: *const subject.TestAccess.PresenterState) ?u2 {
+    var busy: u3 = @as(u3, 1) << @intCast(state.displayed_page);
+    if (state.in_flight_page) |page| busy |= @as(u3, 1) << page;
+    return fb_mod.BlitThread.chooseFreePage(state.pending_page, busy);
 }
 const validDestination = subject.TestAccess.validDestination;
 const validDestinationForGeometry = subject.TestAccess.validDestinationForGeometry;
@@ -33,11 +35,11 @@ test "presenter acquires both slots and returns them to free state" {
     try std.testing.expectEqual(@as(?u1, 0), acquireSlot(&state));
 }
 
-test "presenter chooses the opposite page for an idle submission" {
+test "presenter skips the displayed and in-flight pages" {
     var state = initPresenterState();
-    try std.testing.expectEqual(@as(u1, 1), nextDestinationPage(&state));
+    try std.testing.expectEqual(@as(?u2, 1), nextDestinationPage(&state));
     state.in_flight_page = 1;
-    try std.testing.expectEqual(@as(u1, 0), nextDestinationPage(&state));
+    try std.testing.expectEqual(@as(?u2, 2), nextDestinationPage(&state));
 }
 
 test "failed completion disables hardware without changing displayed page" {
@@ -46,7 +48,7 @@ test "failed completion disables hardware without changing displayed page" {
     failJob(&state, 1);
     try std.testing.expect(!state.hardware_enabled);
     try std.testing.expectEqual(@as(u32, 0), state.displayed_page);
-    try std.testing.expectEqual(@as(?u1, null), state.in_flight_page);
+    try std.testing.expectEqual(@as(?u2, null), state.in_flight_page);
 }
 
 test "pending replacement reserves the old slot and increments coalesced count" {
@@ -63,7 +65,7 @@ test "pending replacement reserves the old slot and increments coalesced count" 
     try std.testing.expectEqual(@as(u32, 1), state.coalesced);
     try std.testing.expectEqual(SlotState.awaiting_discard, state.slots[1]);
     try std.testing.expectEqual(SlotState.pending, state.slots[0]);
-    try std.testing.expectEqual(@as(?u1, 0), state.pending_page);
+    try std.testing.expectEqual(@as(?u2, 0), state.pending_page);
 }
 
 test "pending replacement keeps the old slot reserved until worker acknowledgement" {
@@ -93,7 +95,7 @@ test "successful completion publishes the displayed page after the worker pan" {
     completeJob(&state, 1, 1);
 
     try std.testing.expectEqual(@as(u32, 1), state.displayed_page);
-    try std.testing.expectEqual(@as(?u1, null), state.in_flight_page);
+    try std.testing.expectEqual(@as(?u2, null), state.in_flight_page);
     try std.testing.expectEqual(SlotState.free, state.slots[1]);
 }
 
@@ -212,16 +214,16 @@ test "third runner page rebases into launcher buffers without overwriting the di
     try std.testing.expectEqual(@as(u32, 2), page);
     var state = initPresenterState();
     state.displayed_page = page;
-    try std.testing.expectEqual(@as(u1, 0), nextDestinationPage(&state));
+    try std.testing.expectEqual(@as(?u2, 0), nextDestinationPage(&state));
     state.in_flight_page = 0;
-    try std.testing.expectEqual(@as(u1, 1), nextDestinationPage(&state));
+    try std.testing.expectEqual(@as(?u2, 1), nextDestinationPage(&state));
     state.pending_page = 1;
-    try std.testing.expectEqual(@as(u1, 1), nextDestinationPage(&state));
+    try std.testing.expectEqual(@as(?u2, 1), nextDestinationPage(&state));
     state.slots[0] = .in_flight;
     completeJob(&state, 0, 0);
     try std.testing.expectEqual(@as(u32, 0), state.displayed_page);
     state.pending_page = null;
-    try std.testing.expectEqual(@as(u1, 1), nextDestinationPage(&state));
+    try std.testing.expectEqual(@as(?u2, 1), nextDestinationPage(&state));
 }
 
 test "rebase rejects offsets outside valid framebuffer pages" {

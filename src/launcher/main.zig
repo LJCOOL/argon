@@ -145,7 +145,8 @@ pub fn main(init: std.process.Init) !void {
     defer _ = linux.close(fd_int);
 
     var db_var_info: fb_mod.FbVarScreenInfo = undefined;
-    const db_enabled: bool = fb_mod.setupDoubleBuffer(fd_int, &db_var_info);
+    // The hardware presenter needs three pages; two pages still serve software paths, which alternate pages 0 and 1.
+    const db_enabled: bool = fb_mod.setupMultiBuffer(fd_int, &db_var_info, 3) or fb_mod.setupDoubleBuffer(fd_int, &db_var_info);
     var db_page: u1 = 0;
 
     const in_fd = linux.open(device.config.input_device, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);

@@ -28,6 +28,7 @@ const SCREEN_STRIDE_BYTES = SCREEN_GEOMETRY.stride_bytes;
 const SCREEN_PIXEL_BYTES = SCREEN_GEOMETRY.pixel_bytes;
 const MMA_BYTES = SCREEN_GEOMETRY.allocation_bytes;
 const SLOT_COUNT: usize = 2;
+const PAGE_COUNT: u32 = 3;
 const COMPLETION_CAPACITY: usize = 4;
 const PHYSICAL_ADDRESS_ALIGNMENT: u64 = 16;
 
@@ -46,7 +47,7 @@ fn pageFromRebaseResult(ioctl_result: isize, info: fb_mod.FbVarScreenInfo) ?u32 
 
 fn validDestination(
     base: u64,
-    page: u1,
+    page: u2,
     yres: u32,
     line_length: u32,
     mapped_size: usize,
@@ -57,7 +58,7 @@ fn validDestination(
 
 fn validDestinationForGeometry(
     base: u64,
-    page: u1,
+    page: u2,
     yres: u32,
     line_length: u32,
     mapped_size: usize,
@@ -87,9 +88,9 @@ const SlotState = enum {
 const PresenterState = struct {
     slots: [SLOT_COUNT]SlotState,
     displayed_page: u32 = 0,
-    pending_page: ?u1 = null,
+    pending_page: ?u2 = null,
     pending_slot: ?u1 = null,
-    in_flight_page: ?u1 = null,
+    in_flight_page: ?u2 = null,
     hardware_enabled: bool = true,
     runtime_failed: bool = false,
     coalesced: u32 = 0,
@@ -113,7 +114,7 @@ const PresenterState = struct {
         if (self.slots[slot] == .rendering) self.slots[slot] = .free;
     }
 
-    fn replacePending(self: *PresenterState, slot: u1, page: u1) ?u1 {
+    fn replacePending(self: *PresenterState, slot: u1, page: u2) ?u1 {
         var replaced = self.pending_slot;
         if (replaced == null) {
             for (&self.slots, 0..) |*slot_state, index| {
@@ -137,7 +138,7 @@ const PresenterState = struct {
         if (self.slots[slot] == .awaiting_discard) self.slots[slot] = .free;
     }
 
-    fn completeJob(self: *PresenterState, slot: u1, page: u1) void {
+    fn completeJob(self: *PresenterState, slot: u1, page: u2) void {
         if (self.slots[slot] != .in_flight) return;
         self.slots[slot] = .free;
         if (self.in_flight_page == page) self.in_flight_page = null;
@@ -240,7 +241,7 @@ fn physicalLayerPositionFor(comptime panel: device.PanelOrientation, rect: art_f
 const JobContext = struct {
     presenter: *Presenter,
     slot: u1,
-    destination_page: u1,
+    destination_page: u2,
     buffer: *flip_gfx_backend.MmaBuffer,
     foreground_buffer: *flip_gfx_backend.MmaBuffer,
     info: SubmitInfo,
@@ -252,7 +253,7 @@ const JobContext = struct {
     failed: bool = false,
 };
 
-/// Owns two external z2d surfaces and their asynchronous MI GFX jobs.
+/// Owns two external z2d surfaces and their asynchronous MI GFX jobs across three framebuffer pages.
 pub const Presenter = struct {
     /// Reports bounded presenter jobs that were coalesced or failed.
     pub const Counters = PresenterCounters;
@@ -328,7 +329,7 @@ pub const Presenter = struct {
         var fixed: fb_mod.FbFixScreenInfo = undefined;
         const result = linux.ioctl(self.fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&fixed));
         if (@as(isize, @bitCast(result)) < 0 or fixed.smem_start == 0 or
-            fixed.line_length != SCREEN_STRIDE_BYTES or self.var_info.yres_virtual < SCREEN_HEIGHT * 2)
+            fixed.line_length != SCREEN_STRIDE_BYTES or self.var_info.yres_virtual < SCREEN_HEIGHT * PAGE_COUNT)
         {
             return false;
         }
@@ -339,7 +340,7 @@ pub const Presenter = struct {
             @as(usize, self.var_info.yres),
             @as(usize, fixed.line_length),
         ) catch return false;
-        const required_size = std.math.mul(usize, page_size, SLOT_COUNT) catch return false;
+        const required_size = std.math.mul(usize, page_size, PAGE_COUNT) catch return false;
         if (mapped_size < required_size) return false;
 
         self.fixed = fixed;
@@ -598,8 +599,8 @@ pub const Presenter = struct {
 
         const page = self.worker.in_flight_page.load(.acquire);
         if (page < 0) return;
-        const active_page: u1 = @intCast(page);
-        if (pending_job.destination_page != active_page or self.state.pending_page != @as(?u1, active_page)) return;
+        const active_page: u2 = @intCast(page);
+        if (pending_job.destination_page != active_page or self.state.pending_page != @as(?u2, active_page)) return;
 
         self.state.slots[pending_slot] = .in_flight;
         self.state.pending_page = null;
@@ -814,7 +815,8 @@ pub const Presenter = struct {
                 presenter.state.in_flight_page = job.destination_page;
             }
             presenter.state.completeJob(job.slot, job.destination_page);
-            presenter.db_page.* = job.destination_page;
+            // Software fallback only addresses pages 0 and 1.
+            if (job.destination_page < 2) presenter.db_page.* = @intCast(job.destination_page);
             presenter.publishCompletion(.{
                 .frame_start_ns = job.info.frame_start_ns,
                 .screen_kind = job.info.screen_kind,
@@ -854,7 +856,7 @@ pub const Presenter = struct {
     };
 
     /// Records a new job as in flight or as the pending replacement; assumes the presenter mutex is held.
-    fn recordSubmitted(self: *Presenter, slot: u1, page: u1) void {
+    fn recordSubmitted(self: *Presenter, slot: u1, page: u2) void {
         if (self.state.in_flight_page == null and self.state.pending_page == null) {
             self.state.slots[slot] = .in_flight;
             self.state.in_flight_page = page;
@@ -864,7 +866,7 @@ pub const Presenter = struct {
     }
 
     /// Builds a flat frame job for the page chosen under the worker lock.
-    fn buildFlatJob(context: *anyopaque, page: u1) ?fb_mod.BlitJob {
+    fn buildFlatJob(context: *anyopaque, page: u2) ?fb_mod.BlitJob {
         const build: *ChosenBuild = @ptrCast(@alignCast(context));
         const self = build.presenter;
         const lease = build.lease;
@@ -927,12 +929,11 @@ pub const Presenter = struct {
             .hw_on_error_ctx = onJobError,
             .hw_on_complete_ctx = onJobComplete,
             .timing = &self.jobs[lease.slot].timing,
-            .sync_pan = true,
         };
     }
 
     /// Builds a layered frame job for the page chosen under the worker lock.
-    fn buildLayeredJob(context: *anyopaque, page: u1) ?fb_mod.BlitJob {
+    fn buildLayeredJob(context: *anyopaque, page: u2) ?fb_mod.BlitJob {
         const build: *ChosenBuild = @ptrCast(@alignCast(context));
         const self = build.presenter;
         const lease = build.lease;
@@ -998,14 +999,22 @@ pub const Presenter = struct {
             .hw_on_error_ctx = onJobError,
             .hw_on_complete_ctx = onJobComplete,
             .timing = &self.jobs[lease.slot].timing,
-            .sync_pan = true,
         };
+    }
+
+    // Blocks like the runner until a framebuffer page is free; job callbacks need the presenter mutex.
+    fn waitForSubmitPage(self: *Presenter) void {
+        self.mutex.lockUncancelable(self.io);
+        const displayed = self.state.displayed_page;
+        self.mutex.unlock(self.io);
+        _ = self.worker.waitUntilSubmitPageAvailable(displayed);
     }
 
     /// Queues a full-screen source-to-framebuffer MI GFX job for a lease.
     pub fn submit(self: *Presenter, lease: Lease, info: SubmitInfo) bool {
         self.lifecycle_mutex.lockUncancelable(self.io);
         defer self.lifecycle_mutex.unlock(self.io);
+        self.waitForSubmitPage();
         self.mutex.lockUncancelable(self.io);
         self.promoteWorkerJob();
         if (!self.state.hardware_enabled or self.state.slots[lease.slot] != .rendering) {
@@ -1034,6 +1043,7 @@ pub const Presenter = struct {
     ) bool {
         self.lifecycle_mutex.lockUncancelable(self.io);
         defer self.lifecycle_mutex.unlock(self.io);
+        self.waitForSubmitPage();
         self.mutex.lockUncancelable(self.io);
         self.promoteWorkerJob();
         if (!self.state.hardware_enabled or self.state.slots[lease.slot] != .rendering) {

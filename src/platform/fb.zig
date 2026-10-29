@@ -319,8 +319,6 @@ pub const BlitJob = struct {
     hw_on_complete_ctx: ?HwContextFn = null,
     /// Release source ownership after the final fence, before the page flip.
     hw_release_before_pan: bool = false,
-    /// Pans on the worker and completes the job before the worker takes another.
-    sync_pan: bool = false,
     /// Releases callback-owned state after completion or discard.
     hw_on_complete_job: ?HwJobFn = null,
     /// Identifies the framebuffer page associated with this job's callbacks.
@@ -531,19 +529,6 @@ pub const BlitThread = struct {
         if (job.hw_on_complete_job) |on_complete| on_complete(@ptrCast(job));
     }
 
-    // Queues a drawn page; a sync-pan job also waits until the flip thread has panned it.
-    fn finishDraw(self: *BlitThread, page: u32, job: BlitJob) void {
-        self.queueFlip(page, job);
-        if (!job.sync_pan) return;
-        while (!self.flipOnce()) {
-            self.mutex.lockUncancelable(self.io);
-            const busy = self.flip_page.load(.acquire) >= 0 or self.flipping_page.load(.acquire) >= 0;
-            self.mutex.unlock(self.io);
-            if (!busy) return;
-            self.io.sleep(.fromMicroseconds(200), .awake) catch {};
-        }
-    }
-
     fn executeJob(self: *BlitThread, initial_job: BlitJob, page: u32) void {
         // Keep callbacks in this worker-owned copy; callbacks must not retain its pointer.
         var job = initial_job;
@@ -578,7 +563,7 @@ pub const BlitThread = struct {
                 job.hw_on_complete_ctx = null;
                 job.hw_on_complete_job = null;
             }
-            self.finishDraw(page, job);
+            self.queueFlip(page, job);
             return;
         }
 
@@ -620,7 +605,7 @@ pub const BlitThread = struct {
                 return;
             }
 
-            self.finishDraw(page, job);
+            self.queueFlip(page, job);
             return;
         }
 
@@ -636,7 +621,7 @@ pub const BlitThread = struct {
                 job.hw_dst_h,
             );
             if (rc == 0) {
-                self.finishDraw(page, job);
+                self.queueFlip(page, job);
                 return;
             }
             invokeError(&job);
@@ -877,28 +862,61 @@ pub const BlitThread = struct {
         self.cond.broadcast(self.io);
     }
 
-    /// Reuses a queued job's page, else takes the page opposite the active one, else the undisplayed one.
-    pub fn chooseDoubleBufferPage(queued: ?u1, active: ?u1, displayed: u32) u1 {
+    /// Reuses a queued job's page, else takes the lowest page absent from `busy_mask`; null when all three are busy.
+    pub fn chooseFreePage(queued: ?u2, busy_mask: u3) ?u2 {
         if (queued) |page| return page;
-        if (active) |page| return page ^ 1;
-        if (displayed > 1) return 0;
-        const shown: u1 = @intCast(displayed);
-        return shown ^ 1;
+        var page: u2 = 0;
+        while (page < 3) : (page += 1) {
+            if (busy_mask & (@as(u3, 1) << page) == 0) return page;
+        }
+        return null;
+    }
+
+    // Marks pages being drawn, awaiting or undergoing a pan, or on screen; assumes the worker mutex is held.
+    fn busyPageMask(self: *const BlitThread, displayed: u32) u3 {
+        var mask: u3 = 0;
+        const pages = [_]i32{
+            self.in_flight_page.load(.acquire),
+            self.flip_page.load(.acquire),
+            self.flipping_page.load(.acquire),
+            self.displayed_page.load(.acquire),
+            if (displayed < 3) @intCast(displayed) else -1,
+        };
+        for (pages) |page| {
+            if (page >= 0 and page < 3) mask |= @as(u3, 1) << @intCast(page);
+        }
+        return mask;
+    }
+
+    fn submitPage(self: *const BlitThread, displayed: u32) ?u2 {
+        const queued_page = self.pending_page.load(.acquire);
+        const queued: ?u2 = if (queued_page >= 0) @intCast(queued_page) else null;
+        return chooseFreePage(queued, self.busyPageMask(displayed));
+    }
+
+    /// Waits until `submitChoosingPage` can pick a page; false on timeout. Call without locks a job callback takes.
+    pub fn waitUntilSubmitPageAvailable(self: *BlitThread, displayed: u32) bool {
+        const deadline = nowNs() +| self.wait_timeout_ns;
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        while (self.submitPage(displayed) == null) {
+            if (!self.waitStep(deadline)) return false;
+        }
+        return true;
     }
 
     /// Result of `submitChoosingPage`: the chosen page and any job it displaced.
     pub const ChosenSubmit = struct {
         /// Gives the page the new job targets.
-        page: u1,
+        page: u2,
         /// Holds a queued job that the new job replaced and that still needs `finishSubmit`.
         replaced: ?BlitJob,
     };
 
     /// Builds the job for a page chosen under the worker lock; null rejects the submission.
-    pub const ChosenJobBuilder = *const fn (context: *anyopaque, page: u1) ?BlitJob;
+    pub const ChosenJobBuilder = *const fn (context: *anyopaque, page: u2) ?BlitJob;
 
-    /// Queues a job on a page chosen under the worker lock; `build` must not lock the worker.
-    /// Call `finishSubmit` afterwards.
+    /// Queues a job on a free worker-chosen page or returns null; `build` must not lock the worker; call `finishSubmit` after.
     pub fn submitChoosingPage(
         self: *BlitThread,
         displayed: u32,
@@ -907,17 +925,11 @@ pub const BlitThread = struct {
     ) ?ChosenSubmit {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        const queued_page = self.pending_page.load(.acquire);
-        const queued: ?u1 = if (queued_page >= 0) @intCast(queued_page) else null;
-        const in_flight = self.in_flight_page.load(.acquire);
-        const flipping = self.flipping_page.load(.acquire);
-        const flip = self.flip_page.load(.acquire);
-        const busy = if (in_flight >= 0) in_flight else if (flipping >= 0) flipping else flip;
-        const active: ?u1 = if (busy >= 0) @intCast(busy) else null;
-        const page = chooseDoubleBufferPage(queued, active, displayed);
+        const queued = self.pending_page.load(.acquire) >= 0;
+        const page = self.submitPage(displayed) orelse return null;
 
         const job = build(context, page) orelse return null;
-        const old_job = if (queued != null) self.jobs[page] else null;
+        const old_job = if (queued) self.jobs[page] else null;
         self.jobs[page] = job;
         self.pending_page.store(page, .release);
         return .{ .page = page, .replaced = old_job };
