@@ -21,28 +21,44 @@ fn headerBandHeight(layout: Layout) u32 {
     return layout.px(25);
 }
 
-/// Tints header and footer bands throughout OSD animations.
-pub fn drawTints(ctx: *Ctx, sfc: *z2d.Surface, layout: Layout) void {
-    const strip_band_tint: z2d.pixel.ARGB = .{
-        .b = @truncate(ctx.theme.background),
-        .g = @truncate(ctx.theme.background >> 8),
-        .r = @truncate(ctx.theme.background >> 16),
-        .a = @truncate(ctx.theme.background >> 24),
-    };
-    blur.applyTintRegion(sfc.image_surface_argb.buf, layout.screen_width, layout.origin_y, layout.origin_y + headerBandHeight(layout) - 1, layout.origin_x, layout.origin_x + layout.px(layout.viewport_width) - 1, strip_band_tint, blur.TINT_OPACITY);
+const BandRows = struct { header_top: u32, header_bottom: u32, footer_top: u32, footer_bottom: u32 };
 
-    const header_band_y_start = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
-    const header_band_tint: z2d.pixel.ARGB = .{
+/// Shifts header and footer bands by transition offsets, clipped to the viewport; bottoms are exclusive.
+fn bandRows(layout: Layout, header_y: f64, footer_y: f64) BandRows {
+    const top: i64 = layout.origin_y;
+    const bottom: i64 = layout.origin_y + layout.px(layout.viewport_height);
+    const header_shift: i64 = @intFromFloat(@round(header_y));
+    const footer_shift: i64 = @intFromFloat(@round(footer_y));
+    const footer_start: i64 = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
+    const clamp = struct {
+        fn row(value: i64, lo: i64, hi: i64) u32 {
+            return @intCast(std.math.clamp(value, lo, hi));
+        }
+    }.row;
+    return .{
+        .header_top = clamp(top + header_shift, top, bottom),
+        .header_bottom = clamp(top + headerBandHeight(layout) + header_shift, top, bottom),
+        .footer_top = clamp(footer_start + footer_shift, top, bottom),
+        .footer_bottom = clamp(bottom + footer_shift, top, bottom),
+    };
+}
+
+/// Tints header and footer bands, sliding them by launcher transition offsets.
+pub fn drawTints(ctx: *Ctx, sfc: *z2d.Surface, layout: Layout, header_y: f64, footer_y: f64) void {
+    const tint: z2d.pixel.ARGB = .{
         .b = @truncate(ctx.theme.background),
         .g = @truncate(ctx.theme.background >> 8),
         .r = @truncate(ctx.theme.background >> 16),
         .a = @truncate(ctx.theme.background >> 24),
     };
-    blur.applyTintRegion(sfc.image_surface_argb.buf, layout.screen_width, header_band_y_start, layout.origin_y + layout.px(layout.viewport_height) - 1, layout.origin_x, layout.origin_x + layout.px(layout.viewport_width) - 1, header_band_tint, blur.TINT_OPACITY);
+    const rows = bandRows(layout, header_y, footer_y);
+    const x_end = layout.origin_x + layout.px(layout.viewport_width) - 1;
+    if (rows.header_bottom > rows.header_top) blur.applyTintRegion(sfc.image_surface_argb.buf, layout.screen_width, rows.header_top, rows.header_bottom - 1, layout.origin_x, x_end, tint, blur.TINT_OPACITY);
+    if (rows.footer_bottom > rows.footer_top) blur.applyTintRegion(sfc.image_surface_argb.buf, layout.screen_width, rows.footer_top, rows.footer_bottom - 1, layout.origin_x, x_end, tint, blur.TINT_OPACITY);
 }
 
 /// Writes equivalent translucent tint bands into a transparent foreground layer.
-pub fn drawTintOverlay(ctx: *Ctx, pixels: []u32, layout: Layout) void {
+pub fn drawTintOverlay(ctx: *Ctx, pixels: []u32, layout: Layout, header_y: f64, footer_y: f64) void {
     const width = layout.screen_width;
     const height = layout.screen_height;
     const pixel_count = @as(usize, width) * @as(usize, height);
@@ -54,11 +70,9 @@ pub fn drawTintOverlay(ctx: *Ctx, pixels: []u32, layout: Layout) void {
         .a = blur.TINT_OPACITY,
     };
 
-    const header_end = @min(headerBandHeight(layout), height);
-    tintOverlayRect(pixels, layout, layout.origin_y, layout.origin_y + header_end, tint);
-
-    const footer_start = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
-    tintOverlayRect(pixels, layout, footer_start, layout.origin_y + layout.px(layout.viewport_height), tint);
+    const rows = bandRows(layout, header_y, footer_y);
+    tintOverlayRect(pixels, layout, rows.header_top, @min(rows.header_bottom, height), tint);
+    tintOverlayRect(pixels, layout, rows.footer_top, rows.footer_bottom, tint);
 }
 
 fn tintOverlayRect(pixels: []u32, layout: Layout, top: u32, bottom: u32, tint: z2d.pixel.ARGB) void {

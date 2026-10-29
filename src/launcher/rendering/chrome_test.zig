@@ -36,12 +36,12 @@ fn expectHeaderTint(layered: bool) !void {
             osd.get().anim_state = phase;
             if (layered) {
                 @memset(pixels, 0);
-                subject.drawTintOverlay(&ctx, pixels, layout);
+                subject.drawTintOverlay(&ctx, pixels, layout, 0, 0);
                 try std.testing.expectEqual(@as(u32, 0xcc666666), pixels[header_index]);
                 try std.testing.expectEqual(@as(u32, 0xcc666666), pixels[footer_index]);
             } else {
                 @memset(surface.image_surface_argb.buf, .{ .a = 255, .r = 0, .g = 0, .b = 0 });
-                subject.drawTints(&ctx, &surface, layout);
+                subject.drawTints(&ctx, &surface, layout, 0, 0);
                 try std.testing.expectEqual(@as(u8, 102), surface.image_surface_argb.buf[header_index].r);
                 try std.testing.expectEqual(@as(u8, 102), surface.image_surface_argb.buf[footer_index].r);
             }
@@ -73,4 +73,42 @@ test "chrome tint stays within a centered nondivisible viewport" {
     }
     for (0..layout.screen_width) |x| try std.testing.expectEqual(@as(u32, 0), pixels[(layout.screen_height - 1) * layout.screen_width + x]);
     try std.testing.expect(pixels[layout.origin_x] != 0);
+}
+
+test "tint bands slide with header and footer transition offsets" {
+    try expectSlidingBands(false);
+    try expectSlidingBands(true);
+}
+
+fn expectSlidingBands(layered: bool) !void {
+    const layout = Layout.init(752, 560, null, 2);
+    var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
+    defer surface.deinit(std.testing.allocator);
+    const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
+    var ctx: Ctx = undefined;
+    ctx.theme = .{ .background = 0xff808080 };
+    const band = headerBandHeight(layout);
+    const footer_start = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
+    const at = struct {
+        fn index(l: Layout, y: u32) usize {
+            return @as(usize, y) * l.screen_width + l.origin_x;
+        }
+    }.index;
+
+    if (layered) @memset(pixels, 0) else @memset(surface.image_surface_argb.buf, .{ .a = 255, .r = 0, .g = 0, .b = 0 });
+    if (layered) subject.drawTintOverlay(&ctx, pixels, layout, -10.0, 20.0) else subject.drawTints(&ctx, &surface, layout, -10.0, 20.0);
+    try std.testing.expect(isTinted(pixels, at(layout, layout.origin_y + band - 11), layered));
+    try std.testing.expect(!isTinted(pixels, at(layout, layout.origin_y + band - 10), layered));
+    try std.testing.expect(!isTinted(pixels, at(layout, footer_start + 19), layered));
+    try std.testing.expect(isTinted(pixels, at(layout, footer_start + 20), layered));
+
+    if (layered) @memset(pixels, 0) else @memset(surface.image_surface_argb.buf, .{ .a = 255, .r = 0, .g = 0, .b = 0 });
+    const away: f64 = @floatFromInt(@max(band, layout.px(Layout.footer_height)));
+    if (layered) subject.drawTintOverlay(&ctx, pixels, layout, -away, away) else subject.drawTints(&ctx, &surface, layout, -away, away);
+    try std.testing.expect(!isTinted(pixels, at(layout, layout.origin_y), layered));
+    try std.testing.expect(!isTinted(pixels, at(layout, layout.origin_y + layout.px(layout.viewport_height) - 1), layered));
+}
+
+fn isTinted(pixels: []const u32, index: usize, layered: bool) bool {
+    return if (layered) pixels[index] != 0 else pixels[index] != 0xff000000;
 }

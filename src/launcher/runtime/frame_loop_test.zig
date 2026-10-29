@@ -58,7 +58,7 @@ test "OSD dismissal restores chrome before the launcher becomes idle" {
         osd.get().active_osd = .volume;
         osd.get().anim_state = .dismissing;
         osd.get().anim_start_ns = 0;
-        try std.testing.expect(subject.TestAccess.prepareChrome(&ctx, &surface, layout, layered) == null);
+        try std.testing.expect(subject.TestAccess.prepareChrome(&ctx, &surface, layout, layered, 0, 0) == null);
         try std.testing.expectEqual(osd.OsdType.none, osd.get().active_osd);
         try std.testing.expectEqual(@as(u8, 102), surface.image_surface_argb.buf[0].r);
         try chrome.drawFooter(&zctx, pixels, layout.screen_width, .console_list, ctx.theme, false, .nintendo, 0, layout, false);

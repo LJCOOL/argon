@@ -41,13 +41,13 @@ fn activeLayout(ctx: *const input_dispatch.Ctx) render_frame.Layout {
     return render_frame.Layout.init(device.config.screen_width, device.config.screen_height, ctx.ui_scale, device.config.default_ui_scale);
 }
 
-fn prepareChrome(ctx: *input_dispatch.Ctx, surface: *z2d.Surface, layout: render_frame.Layout, layered: bool) ?chrome.OsdStripFrame {
+fn prepareChrome(ctx: *input_dispatch.Ctx, surface: *z2d.Surface, layout: render_frame.Layout, layered: bool, header_y: f64, footer_y: f64) ?chrome.OsdStripFrame {
     const strip = chrome.prepareOsdStrip(ctx, layout);
     if (layered) {
         const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
-        chrome.drawTintOverlay(ctx, pixels, layout);
+        chrome.drawTintOverlay(ctx, pixels, layout, header_y, footer_y);
     } else {
-        chrome.drawTints(ctx, surface, layout);
+        chrome.drawTints(ctx, surface, layout, header_y, footer_y);
     }
     return strip;
 }
@@ -459,7 +459,7 @@ pub const FrameLoop = struct {
             const chrome_surface = if (layered_frame) foreground_surface.? else target.surface;
             const chrome_pixels = if (layered_frame) foreground_pixels.? else pixels;
             const chrome_zctx = if (layered_frame) &foreground_zctx else &zctx;
-            const osd_strip = prepareChrome(ctx, chrome_surface, layout, layered_frame);
+            const osd_strip = prepareChrome(ctx, chrome_surface, layout, layered_frame, transition_offsets.header_y, transition_offsets.footer_y);
 
             switch (ctx.screen) {
                 .console_list => |*st| try render_mod.renderConsoleListBreadcrumb(ctx, st),
