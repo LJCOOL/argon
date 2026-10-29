@@ -768,3 +768,26 @@ test "narrow crt stage rejects short destination" {
     try std.testing.expect(!subject.stageCrtNarrowFrame(&destination, frame, 16, 0, &row_lut));
     try std.testing.expect(subject.stageCrtNarrowFrame(&destination, frame, 16, 8, &row_lut));
 }
+
+test "narrow crt stage handles frames too large for the blur buffer" {
+    const display_effect = @import("display_effect");
+    const width = device.config.screen_width + 1;
+    const height = device.config.screen_height;
+    const bytes = try std.testing.allocator.alignedAlloc(u8, .@"4", width * height * 4);
+    defer std.testing.allocator.free(bytes);
+    fillNarrowSource(bytes, 7);
+    const row_lut = [_]u32{ 0, 1, 2, 3 };
+    var destination: [width * 4]u32 align(64) = undefined;
+    const narrow = SoftwareFrame{ .bytes = bytes.ptr, .width = width, .height = height, .pitch = width * 2, .bytes_per_pixel = 2, .format = .rgb565 };
+    try std.testing.expect(!subject.stageCrtNarrowFrame(&destination, narrow, width, 4, &row_lut));
+    const wide = SoftwareFrame{ .bytes = bytes.ptr, .width = width, .height = height, .pitch = width * 4, .bytes_per_pixel = 4, .format = .xrgb8888 };
+    try std.testing.expect(subject.stageCrtNarrowFrame(&destination, wide, width, 4, &row_lut));
+    const source: [*]const u32 = @ptrCast(@alignCast(bytes.ptr));
+    for (0..4) |y| {
+        const coverage = display_effect.crtBeamCoverage(height, 4, @intCast(y));
+        for (0..width) |x| {
+            const want = display_effect.attenuatePixelCoverage(source[row_lut[y] * width + x], coverage);
+            try std.testing.expectEqual(want, destination[y * width + x]);
+        }
+    }
+}

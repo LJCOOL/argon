@@ -154,7 +154,7 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
     return true;
 }
 
-/// Blurs a native frame and stages beam-attenuated rows at source width; rejects invalid input or short destination.
+/// Stages blurred, beam-attenuated rows at source width; rejects invalid input, short destination, or oversized RGB565.
 pub fn stageCrtNarrowFrame(destination: []u32, frame: SoftwareFrame, stride: u32, draw_h: u32, row_lut: []const u32) bool {
     if (!validateSoftwareFrameSpan(frame, null)) return false;
     if (frame.width == 0 or frame.height == 0 or draw_h == 0 or draw_h > device.config.screen_height or
