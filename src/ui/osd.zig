@@ -5,6 +5,7 @@ const settings_ops = @import("osd_settings.zig");
 const text_ops = @import("osd_settings_text.zig");
 const std = @import("std");
 const clock = @import("clock");
+const easing = @import("easing");
 const z2d = @import("z2d");
 const atlas = @import("atlas");
 const ui = @import("ui");
@@ -490,7 +491,7 @@ fn advanceSettingsSelection(now_ns: i64) void {
     if (!internal.settings_selection.moving) return;
     const progress = std.math.clamp(@as(f64, @floatFromInt(now_ns - internal.settings_selection.start_ns)) / 120_000_000.0, 0, 1);
     const target: f64 = @floatFromInt(@intFromEnum(osd_state.settings_focus));
-    const eased = 1.0 - std.math.pow(f64, 1.0 - progress, 3.0);
+    const eased = easing.easeOutCubic(progress);
     internal.settings_selection.position = internal.settings_selection.start_position + (target - internal.settings_selection.start_position) * eased;
     internal.settings_selection.moving = progress < 1;
     osd_state.settings_card_tile_ready = false;
