@@ -3,7 +3,7 @@ const std = @import("std");
 
 const libretro = @import("libretro");
 const monotonicNs = @import("clock").monotonicNs;
-const video = @import("video/root.zig");
+const video = @import("../video/root.zig");
 const osd = @import("osd");
 const display_effect_mod = @import("display_effect");
 const input = @import("runner_input");

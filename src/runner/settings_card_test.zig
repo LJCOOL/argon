@@ -1,6 +1,6 @@
 //! Exercises settings card behavior and regression cases.
 
-const subject = @import("settings_card.zig");
+const subject = @import("menu/settings_card.zig");
 const setTheme = subject.setTheme;
 const std = @import("std");
 

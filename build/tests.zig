@@ -91,7 +91,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     _ = addTest(b, test_step, optimize, .{
-        .root = "src/runner/settings_snapshot_test.zig",
+        .root = "src/runner/menu/settings_snapshot_test.zig",
         .step = .{ "settings-snapshot-tests", "Run settings snapshot transition tests" },
     });
 
@@ -617,7 +617,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const runner_control_tests = addTest(b, test_step, optimize, .{
-        .root = "src/runner/control_iteration_test.zig",
+        .root = "src/runner/menu/control_iteration_test.zig",
         .imports = &.{
             .{ .name = "backend", .module = test_backend_mod },
             .{ .name = "audio_periods", .module = host_audio_periods_mod },
