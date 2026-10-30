@@ -448,10 +448,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     save_state_menu_tests.compile.root_module.addIncludePath(b.path("src/runner/video"));
     save_state_menu_tests.compile.root_module.addIncludePath(b.path("vendor/stb"));
     save_state_menu_tests.compile.root_module.addCSourceFile(.{
-        .file = b.path("src/runner/video/scale_neon.c"),
-        .flags = &.{ "-std=c11", "-O3" },
-    });
-    save_state_menu_tests.compile.root_module.addCSourceFile(.{
         .file = b.path("src/launcher/artwork/stb_image_impl.c"),
         .flags = &.{"-std=c99"},
     });

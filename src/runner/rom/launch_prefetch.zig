@@ -80,9 +80,10 @@ pub const Prefetch = struct {
     /// Joins, then yields the result once when both paths match; otherwise releases it.
     pub fn claim(self: *Prefetch, core_so_path: []const u8, rom_path: []const u8) ?Claimed {
         self.join();
-        const matches = std.mem.eql(u8, core_so_path, self.coreSoPath()) and
+        const matches = self.lib != null and
+            std.mem.eql(u8, core_so_path, self.coreSoPath()) and
             std.mem.eql(u8, rom_path, self.romPath());
-        if (!matches or self.lib == null) {
+        if (!matches) {
             self.release();
             return null;
         }

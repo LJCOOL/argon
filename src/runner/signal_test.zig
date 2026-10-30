@@ -34,6 +34,8 @@ test "install leaves SIGUSR1 action unchanged" {
     var original: c.Sigaction = undefined;
     try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.USR1, &known, &original));
     defer _ = c.sigaction(c.SIG.USR1, &original, null);
+    // The C library may add flags such as SA_RESTORER, so compare against the stored action.
+    try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.USR1, null, &known));
 
     install();
     defer subject.restore();

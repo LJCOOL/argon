@@ -715,7 +715,7 @@ pub const BlitThread = struct {
             }
             @memcpy(mmap_base[page_offset..destination_end], job.ptr[0..job.len]);
         }
-        asm volatile ("dsb sy" ::: .{ .memory = true });
+        if (comptime builtin.cpu.arch.isArm()) asm volatile ("dsb sy" ::: .{ .memory = true });
         self.queueFlip(page, job);
         _ = self.flipOnce();
     }

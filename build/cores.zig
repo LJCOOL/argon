@@ -182,6 +182,7 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
     });
     dsperate_tests_cmd.setEnvironmentVariable("ARGON_ROOT", "../../..");
     dsperate_tests_cmd.setEnvironmentVariable("HOST_CXX", "zig c++");
+    dsperate_tests_cmd.setEnvironmentVariable("CC", "zig cc -fno-sanitize=undefined");
     dsperate_tests_cmd.setEnvironmentVariable("AR", "zig ar");
     const dsperate_tests_step = b.step("dsperate-tests", "Run DSperate host adapter tests");
     dsperate_tests_step.dependOn(&dsperate_tests_cmd.step);
