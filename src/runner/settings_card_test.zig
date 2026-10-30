@@ -94,3 +94,26 @@ test "initialize resolves overscale without opt-in" {
     try std.testing.expectEqual(osd.ScaleMode.integer, subject.TestAccess.scale_mode.*);
     try std.testing.expect(!subject.TestAccess.navigationState().overscale_allowed);
 }
+
+test "reopening the card shows settings applied this session" {
+    subject.resetSession();
+    defer subject.resetSession();
+    const params = FixtureParams{ .console = .{ .scale_mode = .fit, .display_effect = .off }, .system_tag = "GB", .overscale_allowed = true };
+    subject.initialize(&params, std.testing.allocator);
+    const saved = console_settings.parseConsoleOverridesFromContent("[GB]\nscale_mode = \"overscale\"\ndisplay_effect = \"lcd\"\n", "GB", null);
+    subject.TestAccess.applySaved(&params, std.testing.allocator, saved);
+    subject.TestAccess.recordApplied();
+    subject.initialize(&params, std.testing.allocator);
+    try std.testing.expectEqual(osd.ScaleMode.overscale, subject.TestAccess.scale_mode.*);
+    try std.testing.expectEqual(osd.DisplayEffect.lcd, subject.TestAccess.display_effect.*);
+}
+
+test "a new session starts from launch params" {
+    const params = FixtureParams{ .console = .{ .scale_mode = .stretch }, .system_tag = "GB" };
+    subject.initialize(&params, std.testing.allocator);
+    subject.TestAccess.recordApplied();
+    subject.resetSession();
+    const next = FixtureParams{ .console = .{ .scale_mode = .fit }, .system_tag = "GB" };
+    subject.initialize(&next, std.testing.allocator);
+    try std.testing.expectEqual(osd.ScaleMode.fit, subject.TestAccess.scale_mode.*);
+}

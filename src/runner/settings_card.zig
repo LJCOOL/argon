@@ -22,6 +22,7 @@ var overlay_count: u32 = 0;
 var previous_buttons: u32 = 0;
 var system_tag: []const u8 = undefined;
 var overscale_allowed: bool = false;
+var session_console: ?console_settings.ConsoleOverrides = null;
 var theme_background: u32 = 0xff12101a;
 var theme_foreground: u32 = 0xffc5a8ff;
 var theme_accent: u32 = 0xffe14b58;
@@ -112,12 +113,13 @@ pub fn applyDsLayout(layout: osd.DsLayout) void {
 
 /// Initializes display state from launch params without reading settings.
 pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
+    const console = session_console orelse params.console;
     osd.setSettingsButtonLayout(params.button_layout);
-    applyDsLayout(params.console.ds_layout);
+    applyDsLayout(console.ds_layout);
     overscale_allowed = params.overscale_allowed;
-    scale_mode = osd.resolveScaleMode(params.console.scale_mode, overscale_allowed);
-    display_effect = params.console.display_effect;
-    scaling_filter = params.console.scaling_filter;
+    scale_mode = osd.resolveScaleMode(console.scale_mode, overscale_allowed);
+    display_effect = console.display_effect;
+    scaling_filter = console.scaling_filter;
     osd.setSettingsScalingFilter(scaling_filter);
     video.setScalingFilter(scaling_filter);
     overlay_index = 0;
@@ -134,8 +136,23 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     previous_buttons = 0;
     system_tag = params.system_tag;
     video.setDisplayEffect(display_effect);
-    overlay_index = @intCast(params.console.overlay_index);
+    overlay_index = @intCast(console.overlay_index);
     if (overlay_index > 0) loadOverlay(allocator, params);
+}
+
+/// Forgets settings applied during the previous game so the next card opens from launch params.
+pub fn resetSession() void {
+    session_console = null;
+}
+
+fn recordApplied() void {
+    session_console = .{
+        .scale_mode = scale_mode,
+        .overlay_index = overlay_index,
+        .scaling_filter = scaling_filter,
+        .display_effect = display_effect,
+        .ds_layout = ds_layout,
+    };
 }
 
 fn navigationState() osd.SettingsNavigationState {
@@ -232,6 +249,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const
             const index_text = std.fmt.bufPrint(&index_buf, "{}", .{overlay_index}) catch "0";
             settings.writeSectionSetting(params.io, allocator, system_tag, "overlay_index", index_text, log.info);
             settings.writeSectionSetting(params.io, allocator, system_tag, "display_effect", display_effect_mod.toString(display_effect), log.info);
+            recordApplied();
             osd.startDismissal(now);
         }
         if (pressed & cancel_bit != 0) {
@@ -252,6 +270,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const applySaved = ModuleTestOwner.applySaved;
     /// Provides the settings input snapshot for regression tests.
     pub const navigationState = ModuleTestOwner.navigationState;
+    /// Provides the apply-path session update for regression tests.
+    pub const recordApplied = ModuleTestOwner.recordApplied;
     /// Borrows original mutable storage for regression tests.
     pub const scale_mode = &ModuleTestOwner.scale_mode;
     /// Borrows original mutable storage for regression tests.

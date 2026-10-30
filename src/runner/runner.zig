@@ -204,6 +204,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     argonrun_log.open(device.logs_path ++ "/argon.log", .append);
 
+    settings_card.resetSession();
     settings_card.setTheme(params.theme_background, params.theme_foreground, params.theme_accent);
     osd.setSettingsButtonLayout(params.button_layout);
 
