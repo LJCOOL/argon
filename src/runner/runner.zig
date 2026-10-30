@@ -37,6 +37,8 @@ const UiLayout = @import("ui_layout");
 
 /// Retargets audio when the core reports a new sample rate; rejects implausible values.
 fn applyCoreSampleRate(rate: f64) void {
+    var buf: [64]u8 = undefined;
+    argonrun_log.info(std.fmt.bufPrint(&buf, "audio: core sample rate -> {d:.2}", .{rate}) catch "audio: core sample rate changed");
     if (!(rate > 0 and rate < 1_000_000)) return;
     audio.setSourceRate(@intFromFloat(rate));
 }
