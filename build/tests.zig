@@ -67,11 +67,11 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/panel_order_test.zig", .debug = true });
 
-    _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio_periods_test.zig", .debug = true });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio/audio_periods_test.zig", .debug = true });
 
-    _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio_ring_test.zig", .debug = true });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio/audio_ring_test.zig", .debug = true });
 
-    _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio_backoff_test.zig", .debug = true });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio/audio_backoff_test.zig", .debug = true });
 
     const test_device_tests = b.addTest(.{ .root_module = test_dev_mod });
     test_step.dependOn(&b.addRunArtifact(test_device_tests).step);
@@ -101,7 +101,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     _ = addTest(b, test_step, optimize, .{
-        .root = "src/runner/audio_perf_test.zig",
+        .root = "src/runner/audio/audio_perf_test.zig",
         .step = .{ "audio-perf-tests", "Run atomic audio performance counter tests" },
     });
 
@@ -348,7 +348,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "fb", .module = host_fb_mod },
         },
     });
-    const host_audio_periods_mod = hostModule(b, optimize, .{ .root = "src/runner/audio_periods.zig" });
+    const host_audio_periods_mod = hostModule(b, optimize, .{ .root = "src/runner/audio/audio_periods.zig" });
 
     const flip_gfx_presenter_tests = addTest(b, test_step, optimize, .{
         .root = "src/devices/flip/flip_gfx_presenter_test.zig",
@@ -538,7 +538,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     _ = addTest(b, test_step, optimize, .{
-        .root = "src/runner/audio_ctl_test.zig",
+        .root = "src/runner/audio/audio_ctl_test.zig",
         .imports = &.{
             .{ .name = "backend", .module = test_backend_mod },
             .{ .name = "log", .module = test_log_mod },
@@ -546,7 +546,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     _ = addTest(b, test_step, optimize, .{
-        .root = "src/runner/audio_unbound_test.zig",
+        .root = "src/runner/audio/audio_unbound_test.zig",
         .libc = true,
         .imports = &.{
             .{ .name = "backend", .module = test_backend_mod },

@@ -1,6 +1,6 @@
 //! Runs the DS benchmark mode: measured frames, hash capture, and the final log line.
 const std = @import("std");
-const audio = @import("audio.zig");
+const audio = @import("audio/root.zig");
 const video = @import("video/root.zig");
 const argonrun_log = @import("runner_log");
 const frame_benchmark = @import("frame_benchmark.zig");

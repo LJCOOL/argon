@@ -420,7 +420,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
     device_mod.addImport("flip_gfx", flip_gfx_mod);
-    const audio_periods_mod = appModule(b, target, optimize, .{ .root = "src/runner/audio_periods.zig" });
+    const audio_periods_mod = appModule(b, target, optimize, .{ .root = "src/runner/audio/audio_periods.zig" });
     const flip_ao_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_ao.zig", .libc = true });
     flip_ao_mod.addImport("audio_periods", audio_periods_mod);
     device_mod.addImport("flip_ao", flip_ao_mod);
