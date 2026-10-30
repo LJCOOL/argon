@@ -86,7 +86,7 @@ const stopMmaWorker = subject.stopMmaWorker;
 
 const tryBeginHardwareFrame = subject.TestAccess.tryBeginHardwareFrame;
 
-const shutdown_lifecycle = @import("../../shutdown_lifecycle.zig");
+const shutdown_lifecycle = @import("runner_shutdown_lifecycle");
 
 test "development screenshot requests force one software composition" {
     resetState();
@@ -1790,7 +1790,7 @@ test "a submission is applied to the worker job unchanged" {
 }
 
 test "overlay offsets and settings pixel order follow each orientation" {
-    const preview = @import("../../video_preview.zig");
+    const preview = @import("../video_preview.zig");
     inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
         const orientation: device.PanelOrientation = @enumFromInt(field.value);
         const rotated = orientation == .rotated_180;

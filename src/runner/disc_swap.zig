@@ -1,8 +1,8 @@
 //! Performs the two-frame disc eject and image swap requested from the menu chord.
-const input = @import("input.zig");
+const input = @import("runner_input");
 const libretro = @import("libretro");
 const osd = @import("osd");
-const video = @import("video.zig");
+const video = @import("video/root.zig");
 const argonrun_log = @import("runner_log");
 
 /// Starts an eject on a pending request, then advances to the next disc one frame later.

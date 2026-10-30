@@ -1,7 +1,7 @@
 //! Applies pending volume and brightness changes from the input runtime after core calls.
 const audio = @import("audio.zig");
-const input = @import("input.zig");
-const video = @import("video.zig");
+const input = @import("runner_input");
+const video = @import("video/root.zig");
 const vol_brt = @import("vol_brt");
 
 /// Publishes the latest control changes after a core call.

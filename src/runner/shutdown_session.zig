@@ -2,13 +2,13 @@
 const std = @import("std");
 const linux = std.os.linux;
 const libretro = @import("libretro");
-const video = @import("video.zig");
+const video = @import("video/root.zig");
 const audio = @import("audio.zig");
 const savestate = @import("savestate.zig");
 const cpu_ctl = @import("cpu_ctl.zig");
 const tmpfs = @import("tmpfs");
 const signal_mod = @import("signal.zig");
-const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
+const shutdown_lifecycle = @import("runner_shutdown_lifecycle");
 const invokeCore = libretro.invokeCore;
 const argonrun_log = @import("runner_log");
 

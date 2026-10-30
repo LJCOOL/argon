@@ -61,7 +61,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .step = .{ "rom-zip-tests", "Run cartridge ZIP loading tests" },
     });
 
-    _ = addTest(b, test_step, optimize, .{ .root = "src/runner/ds_native_video.zig", .debug = true });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/runner/video/ds_native_video.zig", .debug = true });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/flip_cpu_clock_test.zig", .debug = true });
 
@@ -375,7 +375,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     flip_gfx_presenter_tests.compile.root_module.addImport("flip_gfx_presenter", host_flip_gfx_presenter_mod);
 
     _ = addTest(b, test_step, optimize, .{
-        .root = "src/runner/overlay_rects_test.zig",
+        .root = "src/runner/video/overlay_rects_test.zig",
         .libc = true,
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
@@ -392,7 +392,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const video_tests = addTest(b, test_step, optimize, .{
-        .root = "src/runner/video_test.zig",
+        .root = "src/runner/video/video_test.zig",
         .libc = true,
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
@@ -412,10 +412,10 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .aggregate = false,
     });
     video_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
-    video_tests.compile.root_module.addIncludePath(b.path("src/runner"));
+    video_tests.compile.root_module.addIncludePath(b.path("src/runner/video"));
     video_tests.compile.root_module.addIncludePath(b.path("vendor/stb"));
     video_tests.compile.root_module.addCSourceFile(.{
-        .file = b.path("src/runner/scale_neon.c"),
+        .file = b.path("src/runner/video/scale_neon.c"),
         .flags = &.{ "-std=c11", "-O3" },
     });
     video_tests.compile.root_module.addCSourceFile(.{
@@ -444,10 +444,10 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .run_name = "run save_state_menu_tests",
     });
     save_state_menu_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
-    save_state_menu_tests.compile.root_module.addIncludePath(b.path("src/runner"));
+    save_state_menu_tests.compile.root_module.addIncludePath(b.path("src/runner/video"));
     save_state_menu_tests.compile.root_module.addIncludePath(b.path("vendor/stb"));
     save_state_menu_tests.compile.root_module.addCSourceFile(.{
-        .file = b.path("src/runner/scale_neon.c"),
+        .file = b.path("src/runner/video/scale_neon.c"),
         .flags = &.{ "-std=c11", "-O3" },
     });
     save_state_menu_tests.compile.root_module.addCSourceFile(.{
@@ -698,6 +698,40 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_input_mod = hostModule(b, optimize, .{ .root = "src/input/input.zig", .imports = &.{.{ .name = "device", .module = test_dev_mod }} });
+
+    const host_runner_ff_mod = hostModule(b, optimize, .{ .root = "src/runner/ff.zig" });
+    const host_runner_shutdown_lifecycle_mod = hostModule(b, optimize, .{ .root = "src/runner/shutdown_lifecycle.zig" });
+    const host_runner_input_mod = hostModule(b, optimize, .{
+        .root = "src/runner/input.zig",
+        .libc = true,
+        .imports = &.{
+            .{ .name = "clock", .module = host_clock_mod },
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "input", .module = host_input_mod },
+            .{ .name = "libretro", .module = host_libretro_mod },
+            .{ .name = "vol_brt", .module = host_vol_brt_mod },
+            .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
+        },
+    });
+    const host_runner_input_stub_mod = hostModule(b, optimize, .{
+        .root = "src/runner/input.zig",
+        .libc = true,
+        .imports = &.{
+            .{ .name = "clock", .module = host_clock_mod },
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "input", .module = host_input_mod },
+            .{ .name = "libretro", .module = test_libretro_mod },
+            .{ .name = "vol_brt", .module = host_vol_brt_mod },
+            .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
+        },
+    });
+    host_runner_input_mod.addIncludePath(b.path("vendor/libretro-common/include"));
+    for ([_]*std.Build.Step.Compile{ save_state_menu_tests.compile, runner_control_tests.compile }) |t| {
+        t.root_module.addImport("runner_ff", host_runner_ff_mod);
+        t.root_module.addImport("runner_shutdown_lifecycle", host_runner_shutdown_lifecycle_mod);
+    }
+    save_state_menu_tests.compile.root_module.addImport("runner_input", host_runner_input_stub_mod);
+    runner_control_tests.compile.root_module.addImport("runner_input", host_runner_input_mod);
 
     const host_device_notify_mod = hostModule(b, optimize, .{ .root = "src/shared/device_notify.zig" });
     _ = addTest(b, test_step, optimize, .{

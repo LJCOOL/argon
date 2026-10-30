@@ -1,6 +1,6 @@
 //! Synchronizes headphone hardware state with runner audio and volume overlays.
 const audio = @import("audio.zig");
-const video = @import("video.zig");
+const video = @import("video/root.zig");
 const argonrun_log = @import("runner_log");
 const vol_brt = @import("vol_brt");
 const tmpfs = @import("tmpfs");

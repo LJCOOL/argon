@@ -436,20 +436,20 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     }) catch @panic("OOM");
 
     runner_mod.addCSourceFile(.{
-        .file = b.path("src/runner/scale_neon.c"),
+        .file = b.path("src/runner/video/scale_neon.c"),
         .flags = scale_flags,
     });
-    runner_mod.addIncludePath(b.path("src/runner"));
+    runner_mod.addIncludePath(b.path("src/runner/video"));
 
     const scale_neon_harness = b.addExecutable(.{
         .name = "scale_neon_harness",
-        .root_module = appModule(b, target, optimize, .{ .root = "src/runner/scale_neon_harness.zig", .libc = true }),
+        .root_module = appModule(b, target, optimize, .{ .root = "src/runner/video/scale_neon_harness.zig", .libc = true }),
     });
     scale_neon_harness.root_module.addCSourceFile(.{
-        .file = b.path("src/runner/scale_neon.c"),
+        .file = b.path("src/runner/video/scale_neon.c"),
         .flags = scale_flags,
     });
-    scale_neon_harness.root_module.addIncludePath(b.path("src/runner"));
+    scale_neon_harness.root_module.addIncludePath(b.path("src/runner/video"));
     runner_mod.addIncludePath(b.path("vendor/stb"));
 
     exe.root_module.addImport("runner", runner_mod);
@@ -473,6 +473,18 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     libretro_mod.addIncludePath(b.path("vendor/libretro-common/include"));
     runner_mod.addImport("runner_log", runner_log_mod);
     runner_mod.addImport("libretro", libretro_mod);
+    const runner_ff_mod = appModule(b, target, optimize, .{ .root = "src/runner/ff.zig" });
+    const runner_shutdown_lifecycle_mod = appModule(b, target, optimize, .{ .root = "src/runner/shutdown_lifecycle.zig" });
+    const runner_input_mod = appModule(b, target, optimize, .{ .root = "src/runner/input.zig", .libc = true });
+    runner_input_mod.addImport("clock", clock_mod);
+    runner_input_mod.addImport("device", device_mod);
+    runner_input_mod.addImport("input", input_mod);
+    runner_input_mod.addImport("libretro", libretro_mod);
+    runner_input_mod.addImport("vol_brt", vol_brt_mod);
+    runner_input_mod.addImport("dev_screenshot", dev_screenshot_mod);
+    runner_mod.addImport("runner_ff", runner_ff_mod);
+    runner_mod.addImport("runner_input", runner_input_mod);
+    runner_mod.addImport("runner_shutdown_lifecycle", runner_shutdown_lifecycle_mod);
     power_mod.addImport("log", log_mod);
     power_mod.addImport("easing", easing_mod);
     power_mod.addImport("settings", settings_mod);

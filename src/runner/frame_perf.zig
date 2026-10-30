@@ -1,6 +1,6 @@
 //! Accounts per-frame work time, frame skipping, and periodic performance logging.
 const std = @import("std");
-const video = @import("video.zig");
+const video = @import("video/root.zig");
 const argonrun_log = @import("runner_log");
 const monotonicNs = @import("clock").monotonicNs;
 

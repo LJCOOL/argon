@@ -242,8 +242,8 @@ test "temporary preview failures restore active video state" {
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "display.png", .data = @embedFile("../../video_overlay_testdata/display_overlay.png") });
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "small.png", .data = @embedFile("../../video_overlay_testdata/wrong_size_overlay.png") });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "display.png", .data = @embedFile("../video_overlay_testdata/display_overlay.png") });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "small.png", .data = @embedFile("../video_overlay_testdata/wrong_size_overlay.png") });
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
     const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
     const allocator = std.testing.allocator;

@@ -1,8 +1,8 @@
 //! Interprets Menu button holds: hint overlay display and exit-on-release.
-const input = @import("input.zig");
+const input = @import("runner_input");
 const osd = @import("osd");
 const disc_swap = @import("disc_swap.zig");
-const video = @import("video.zig");
+const video = @import("video/root.zig");
 const monotonicNs = @import("clock").monotonicNs;
 
 /// Tracks hold timing and chord state across frames.

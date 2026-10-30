@@ -1,9 +1,9 @@
 //! Applies fast-forward input, audio and present throttling, and pacing target changes.
-const input = @import("input.zig");
+const input = @import("runner_input");
 const osd = @import("osd");
-const ff = @import("ff.zig");
+const ff = @import("runner_ff");
 const audio = @import("audio.zig");
-const video = @import("video.zig");
+const video = @import("video/root.zig");
 const frame_pacing = @import("frame_pacing.zig");
 const FramePerf = @import("frame_perf.zig").FramePerf;
 const monotonicNs = @import("clock").monotonicNs;

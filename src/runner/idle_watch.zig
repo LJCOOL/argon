@@ -2,8 +2,8 @@
 const std = @import("std");
 const idle = @import("idle");
 const osd = @import("osd");
-const input = @import("input.zig");
-const video = @import("video.zig");
+const input = @import("runner_input");
+const video = @import("video/root.zig");
 const signal_mod = @import("signal.zig");
 const monotonicNsSigned = @import("clock").monotonicNsSigned;
 

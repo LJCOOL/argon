@@ -46,8 +46,8 @@ const argonrun_log = @import("runner_log");
 
 const osd = @import("osd");
 const UiLayout = @import("ui_layout");
-const ff = @import("ff.zig");
-const runner_input = @import("input.zig");
+const ff = @import("runner_ff");
+const runner_input = @import("runner_input");
 const presenter = device.FramePresenter;
 const request_types = device.frame_request;
 const video_state = @import("video_state.zig");

@@ -1,7 +1,7 @@
 //! Shares canonical module aliases and fixtures between video behavior groups.
 
 /// Provides the canonical declaration to shared regression fixtures.
-pub const subject = @import("../../video.zig");
+pub const subject = @import("../video.zig");
 
 /// Provides the canonical declaration to shared regression fixtures.
 pub const OsdTile = subject.TestAccess.OsdTile;
