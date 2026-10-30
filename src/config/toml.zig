@@ -39,6 +39,8 @@ pub const ParseResult = struct {
     requires_bios: bool = false,
     /// Reports whether L2 can control touch input for the system.
     touch_controls: bool = false,
+    /// Reports whether Overscale is offered at the parsed resolution.
+    overscale: bool = false,
 };
 
 /// Identifies the device rendering dimensions used to select overlays.
@@ -101,11 +103,16 @@ fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?R
         core_options_list.deinit(allocator);
     }
 
-    const Section = enum { root, overlays, core_options, ignored };
+    const Section = enum { root, overlays, display, core_options, ignored };
     var section: Section = .root;
     var overlay_table_buf: [48]u8 = undefined;
     const overlay_table: ?[]const u8 = if (resolution) |size|
         try std.fmt.bufPrint(&overlay_table_buf, "[overlays.{d}x{d}]", .{ size.width, size.height })
+    else
+        null;
+    var display_table_buf: [48]u8 = undefined;
+    const display_table: ?[]const u8 = if (resolution) |size|
+        try std.fmt.bufPrint(&display_table_buf, "[display.{d}x{d}]", .{ size.width, size.height })
     else
         null;
 
@@ -118,6 +125,8 @@ fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?R
         if (line[0] == '[') {
             section = if (overlay_table != null and std.mem.eql(u8, line, overlay_table.?))
                 .overlays
+            else if (display_table != null and std.mem.eql(u8, line, display_table.?))
+                .display
             else if (std.mem.eql(u8, line, "[core_options]"))
                 .core_options
             else
@@ -136,6 +145,8 @@ fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?R
             } else if (std.mem.eql(u8, key, "integer")) {
                 try parseStringArray(allocator, val_raw, &overlays_integer_list);
             }
+        } else if (section == .display) {
+            if (std.mem.eql(u8, key, "overscale")) result.overscale = std.mem.eql(u8, val_raw, "true");
         } else if (section == .core_options) {
             if (key.len == 0) continue;
             const value = try parseString(allocator, val_raw) orelse continue;

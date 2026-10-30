@@ -83,3 +83,24 @@ test "scanSystems leaves missing device overlay sets empty" {
     try std.testing.expectEqual(@as(usize, 0), systems[0].overlays_fit.len);
     try std.testing.expectEqual(@as(usize, 0), systems[0].overlays_integer.len);
 }
+
+test "scanSystems reads the device overscale opt-in" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "GB.system");
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "GB.system/system.toml",
+        .data =
+        \\name = "GB"
+        \\core = "gambatte"
+        \\extensions = [".gb"]
+        \\[display.752x560]
+        \\overscale = true
+        ,
+    });
+    var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const n = try tmp.dir.realPath(std.testing.io, &abs_buf);
+    const systems = try scanSystems(std.testing.allocator, std.testing.io, abs_buf[0..n]);
+    defer freeSystems(std.testing.allocator, systems);
+    try std.testing.expect(systems[0].overscale);
+}

@@ -606,3 +606,29 @@ fn parseResolutionWithFailingAllocator(allocator: std.mem.Allocator) !void {
 test "resolution parsing releases every partial allocation" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, parseResolutionWithFailingAllocator, .{});
 }
+
+test "display table opts into overscale for the matching resolution" {
+    const allocator = std.testing.allocator;
+    const content =
+        \\name = "GB"
+        \\[display.752x560]
+        \\overscale = true
+    ;
+    const match = try subject.parseForResolution(allocator, content, .{ .width = 752, .height = 560 });
+    defer freeParseResult(allocator, match);
+    try std.testing.expect(match.overscale);
+    const other = try subject.parseForResolution(allocator, content, .{ .width = 640, .height = 480 });
+    defer freeParseResult(allocator, other);
+    try std.testing.expect(!other.overscale);
+}
+
+test "display table overscale false stays disabled" {
+    const allocator = std.testing.allocator;
+    const content =
+        \\[display.752x560]
+        \\overscale = false
+    ;
+    const result = try subject.parseForResolution(allocator, content, .{ .width = 752, .height = 560 });
+    defer freeParseResult(allocator, result);
+    try std.testing.expect(!result.overscale);
+}
