@@ -13,7 +13,8 @@ const libretro = @import("libretro.zig");
 const argonrun_log = @import("log.zig");
 const overlay_ops = @import("video_overlay.zig");
 const OverlayData = overlay_ops.OverlayData;
-var crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height) = .{};
+// Overscale beams span the uncropped height, which may exceed the screen.
+var crt_beam_cache: display_effect.CrtBeamCache(device.config.screen_height * 2) = .{};
 /// Backs launcher previews composed while no game session has bound video state.
 var launcher_preview_state: video_state.State = .{};
 
@@ -79,6 +80,10 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
     var draw_height: u32 = undefined;
     var offset_x: u32 = undefined;
     var offset_y: u32 = undefined;
+    var full_width: u32 = undefined;
+    var full_height: u32 = undefined;
+    var crop_left: u32 = 0;
+    var crop_top: u32 = 0;
     if (scale_state.scale_ready) {
         draw_width = @max(1, @as(u32, @intCast((@as(u64, scale_state.scale_draw_w) * rect.width) / width)));
         draw_height = @max(1, @as(u32, @intCast((@as(u64, scale_state.scale_draw_h) * rect.height) / height)));
@@ -86,6 +91,10 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         offset_y = @intCast((@as(u64, scale_state.scale_y_off) * rect.height) / height);
         draw_width = @min(draw_width, rect.width -| offset_x);
         draw_height = @min(draw_height, rect.height -| offset_y);
+        full_width = @max(draw_width, @as(u32, @intCast((@as(u64, scale_state.full_w) * rect.width) / width)));
+        full_height = @max(draw_height, @as(u32, @intCast((@as(u64, scale_state.full_h) * rect.height) / height)));
+        crop_left = @min(@as(u32, @intCast((@as(u64, scale_state.crop_x) * rect.width) / width)), full_width - draw_width);
+        crop_top = @min(@as(u32, @intCast((@as(u64, scale_state.crop_y) * rect.height) / height)), full_height - draw_height);
     } else if (@as(u64, frame.width) * rect.height > @as(u64, frame.height) * rect.width) {
         draw_width = rect.width;
         draw_height = @max(1, @as(u32, @intCast((@as(u64, frame.height) * rect.width) / frame.width)));
@@ -98,6 +107,11 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
         offset_y = 0;
     }
     if (draw_width == 0 or draw_height == 0) return false;
+    if (!scale_state.scale_ready) {
+        full_width = draw_width;
+        full_height = draw_height;
+    }
+    const cropped = crop_left != 0 or crop_top != 0;
 
     const x0 = rect.x + offset_x;
     const y0 = rect.y + offset_y;
@@ -124,25 +138,32 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
     if (active_effect == .crt) {
         if (neon_ops.prefilterCrtSource(software_frame)) |prefiltered| software_frame = prefiltered;
     }
-    if (!filter_plan.prepare(frame.width, frame.height, draw_width, draw_height, selected_filter)) return false;
+    // Cropped Overscale samples nearest pixels directly because its uncropped size can exceed the filter tables.
+    if (!cropped and !filter_plan.prepare(frame.width, frame.height, draw_width, draw_height, selected_filter)) return false;
     const beam_rows = if (active_effect == .crt)
-        (crt_beam_cache.prepare(frame.height, draw_height, draw_height) orelse return false)
+        (crt_beam_cache.prepare(frame.height, full_height, crop_top + draw_height) orelse return false)
     else
         null;
-    const cell_width = display_effect.lcdGridCellsPerPeriod(frame.width, draw_width);
-    const cell_height = display_effect.lcdGridCellsPerPeriod(frame.height, draw_height);
+    const cell_width = display_effect.lcdGridCellsPerPeriod(frame.width, full_width);
+    const cell_height = display_effect.lcdGridCellsPerPeriod(frame.height, full_height);
     row = 0;
     while (row < draw_height) : (row += 1) {
-        const scanline_coverage = if (beam_rows) |rows| rows[row] else 0;
-        const horizontal_grid_coverage = if (row == 0) @as(u8, 255) else display_effect.lcdGridCoverage(frame.height, draw_height, row, cell_height);
+        const full_row = row + crop_top;
+        const scanline_coverage = if (beam_rows) |rows| rows[full_row] else 0;
+        const horizontal_grid_coverage = if (full_row == 0) @as(u8, 255) else display_effect.lcdGridCoverage(frame.height, full_height, full_row, cell_height);
+        const source_row: u32 = @intCast((@as(u64, full_row) * frame.height) / full_height);
         var col: u32 = 0;
         while (col < draw_width) : (col += 1) {
-            var color = filter_plan.sample(software_frame, col, row);
+            const full_col = col + crop_left;
+            var color = if (cropped)
+                filter_ops.pixel(software_frame, @intCast((@as(u64, full_col) * frame.width) / full_width), source_row)
+            else
+                filter_plan.sample(software_frame, col, row);
             switch (active_effect) {
                 .off => {},
                 .crt => color = display_effect.attenuatePixelCoverage(color, scanline_coverage),
                 .lcd => {
-                    const vertical_grid_coverage = if (col == 0) @as(u8, 255) else display_effect.lcdGridCoverage(frame.width, draw_width, col, cell_width);
+                    const vertical_grid_coverage = if (full_col == 0) @as(u8, 255) else display_effect.lcdGridCoverage(frame.width, full_width, full_col, cell_width);
                     const lcd = display_effect.lcdOverlayPixelCoverage(
                         panelColumn(device.config.panel_orientation, x0 + col, width),
                         vertical_grid_coverage,
