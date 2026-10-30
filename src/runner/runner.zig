@@ -146,6 +146,9 @@ pub const GameParams = struct {
 
     overlay_integer_paths: []const []const u8 = &.{},
 
+    /// Offers Overscale in the settings card for this system and resolution.
+    overscale_allowed: bool = false,
+
     system_tag: []const u8,
 
     screenshot_path: [:0]const u8,

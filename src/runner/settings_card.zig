@@ -21,6 +21,7 @@ var overlay_index: u32 = 0;
 var overlay_count: u32 = 0;
 var previous_buttons: u32 = 0;
 var system_tag: []const u8 = undefined;
+var overscale_allowed: bool = false;
 var theme_background: u32 = 0xff12101a;
 var theme_foreground: u32 = 0xffc5a8ff;
 var theme_accent: u32 = 0xffe14b58;
@@ -113,7 +114,8 @@ pub fn applyDsLayout(layout: osd.DsLayout) void {
 pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     osd.setSettingsButtonLayout(params.button_layout);
     applyDsLayout(params.console.ds_layout);
-    scale_mode = params.console.scale_mode;
+    overscale_allowed = params.overscale_allowed;
+    scale_mode = osd.resolveScaleMode(params.console.scale_mode, overscale_allowed);
     display_effect = params.console.display_effect;
     scaling_filter = params.console.scaling_filter;
     osd.setSettingsScalingFilter(scaling_filter);
@@ -136,9 +138,23 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     if (overlay_index > 0) loadOverlay(allocator, params);
 }
 
+fn navigationState() osd.SettingsNavigationState {
+    return .{
+        .focus = osd.get().settings_focus,
+        .scale_mode = osd.get().settings_scale_mode,
+        .overlay_index = @intCast(overlay_index),
+        .overlay_count = @intCast(overlay_count),
+        .effect = osd.get().settings_display_effect,
+        .system_tag = system_tag,
+        .filter = osd.get().settings_scaling_filter,
+        .ds_layout = osd.get().settings_ds_layout,
+        .overscale_allowed = overscale_allowed,
+    };
+}
+
 fn applySaved(params: anytype, allocator: std.mem.Allocator, saved: console_settings.ConsoleOverrides) void {
     applyDsLayout(saved.ds_layout);
-    scale_mode = saved.scale_mode;
+    scale_mode = osd.resolveScaleMode(saved.scale_mode, overscale_allowed);
     overlay_index = @intCast(saved.overlay_index);
     display_effect = saved.display_effect;
     scaling_filter = saved.scaling_filter;
@@ -182,16 +198,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const
         else
             null;
         if (direction) |input_direction| {
-            const before = osd.SettingsNavigationState{
-                .focus = osd.get().settings_focus,
-                .scale_mode = osd.get().settings_scale_mode,
-                .overlay_index = @intCast(overlay_index),
-                .overlay_count = @intCast(overlay_count),
-                .effect = osd.get().settings_display_effect,
-                .system_tag = system_tag,
-                .filter = osd.get().settings_scaling_filter,
-                .ds_layout = osd.get().settings_ds_layout,
-            };
+            const before = navigationState();
             const after = osd.applySettingsInput(before, input_direction);
             _ = osd.setSettingsFocus(after.focus);
             if (after.scale_mode != before.scale_mode) {
@@ -243,6 +250,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const previewHeld = ModuleTestOwner.previewHeld;
     /// Provides the cancel-path restore for regression tests.
     pub const applySaved = ModuleTestOwner.applySaved;
+    /// Provides the settings input snapshot for regression tests.
+    pub const navigationState = ModuleTestOwner.navigationState;
     /// Borrows original mutable storage for regression tests.
     pub const scale_mode = &ModuleTestOwner.scale_mode;
     /// Borrows original mutable storage for regression tests.

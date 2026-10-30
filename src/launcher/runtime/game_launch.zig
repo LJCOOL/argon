@@ -436,7 +436,8 @@ pub fn launchGame(
         }
         break :blk osd.scaleModeFromString(sm);
     } else null;
-    const overrides = console_settings.readConsoleOverrides(io, allocator, system.tag, default_scale_mode);
+    var overrides = console_settings.readConsoleOverrides(io, allocator, system.tag, default_scale_mode);
+    overrides.scale_mode = osd.resolveScaleMode(overrides.scale_mode, system.overscale);
     var overlay_path_buf: [512]u8 = undefined;
     const overlay_path = selectOverlayPath(&overlay_path_buf, system, overrides.scale_mode, overrides.overlay_index);
 
@@ -469,6 +470,7 @@ pub fn launchGame(
         .overlay_enabled = overrides.overlay_index > 0,
         .overlay_fit_paths = system.overlays_fit,
         .overlay_integer_paths = system.overlays_integer,
+        .overscale_allowed = system.overscale,
         .system_tag = system.tag,
         .io = io,
     });

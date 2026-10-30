@@ -40,6 +40,7 @@ const FixtureParams = struct {
     overlay_fit_paths: []const []const u8 = empty_paths,
     overlay_integer_paths: []const []const u8 = empty_paths,
     aspect_ratio_override: ?[]const u8 = null,
+    overscale_allowed: bool = false,
 };
 
 test "initialize uses params without reading settings" {
@@ -68,4 +69,28 @@ test "cancel restores value saved mid-session" {
     try std.testing.expectEqual(osd.ScaleMode.stretch, subject.TestAccess.scale_mode.*);
     try std.testing.expectEqual(osd.DisplayEffect.lcd, subject.TestAccess.display_effect.*);
     try std.testing.expectEqual(osd.DsLayout.single_screen, subject.TestAccess.ds_layout.*);
+}
+
+test "saved overscale falls back to integer without opt-in" {
+    const params = FixtureParams{ .console = .{ .scale_mode = .fit }, .system_tag = "GB" };
+    subject.initialize(&params, std.testing.allocator);
+    const saved = console_settings.parseConsoleOverridesFromContent("[GB]\nscale_mode = \"overscale\"\n", "GB", null);
+    subject.TestAccess.applySaved(&params, std.testing.allocator, saved);
+    try std.testing.expectEqual(osd.ScaleMode.integer, subject.TestAccess.scale_mode.*);
+}
+
+test "saved overscale is kept with opt-in" {
+    const params = FixtureParams{ .console = .{ .scale_mode = .fit }, .system_tag = "GB", .overscale_allowed = true };
+    subject.initialize(&params, std.testing.allocator);
+    const saved = console_settings.parseConsoleOverridesFromContent("[GB]\nscale_mode = \"overscale\"\n", "GB", null);
+    subject.TestAccess.applySaved(&params, std.testing.allocator, saved);
+    try std.testing.expectEqual(osd.ScaleMode.overscale, subject.TestAccess.scale_mode.*);
+    try std.testing.expect(subject.TestAccess.navigationState().overscale_allowed);
+}
+
+test "initialize resolves overscale without opt-in" {
+    const params = FixtureParams{ .console = .{ .scale_mode = .overscale }, .system_tag = "GB" };
+    subject.initialize(&params, std.testing.allocator);
+    try std.testing.expectEqual(osd.ScaleMode.integer, subject.TestAccess.scale_mode.*);
+    try std.testing.expect(!subject.TestAccess.navigationState().overscale_allowed);
 }

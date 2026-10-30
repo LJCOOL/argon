@@ -212,6 +212,7 @@ test "device overlay sets reach launch path selection" {
     var path_buf: [512]u8 = undefined;
     try std.testing.expectEqualStrings("/card/.argon/releases/test/common/systems/GBA.system/bezels/752x560/fit.png", subject.selectOverlayPath(&path_buf, &systems[1], .fit, 1).?);
     try std.testing.expectEqualStrings("/card/.argon/releases/test/common/systems/GBA.system/bezels/752x560/integer.png", subject.selectOverlayPath(&path_buf, &systems[1], .integer, 1).?);
+    try std.testing.expectEqualStrings("/card/.argon/releases/test/common/systems/GBA.system/bezels/752x560/integer.png", subject.selectOverlayPath(&path_buf, &systems[1], .overscale, 1).?);
     try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .stretch, 1) == null);
     try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .fit, 0) == null);
     try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .fit, 2) == null);
