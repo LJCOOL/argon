@@ -4,10 +4,10 @@ const device = @import("device");
 const input_map = @import("input_map");
 const UiLayout = @import("ui_layout");
 const input = @import("input.zig");
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const save_state_menu = @import("save_state_menu.zig");
 const video = @import("video.zig");
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 const monotonicNs = @import("clock").monotonicNs;
 
 /// Carries the session values the menu needs.

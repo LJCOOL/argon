@@ -1,7 +1,7 @@
 //! Warns when the PS1 BIOS directory lacks a recognised BIOS image.
 const std = @import("std");
 const linux = std.os.linux;
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 
 /// Logs a warning when the BIOS directory is missing or holds no known PS1 BIOS file.
 pub fn check(bios_dir: [:0]const u8) void {

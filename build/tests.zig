@@ -359,6 +359,17 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const test_libretro_mod = hostModule(b, optimize, .{ .root = "src/runner/test_libretro.zig" });
     const test_log_mod = hostModule(b, optimize, .{ .root = "src/devices/test_log.zig" });
+    const host_runner_log_mod = hostModule(b, optimize, .{
+        .root = "src/runner/log.zig",
+        .libc = true,
+        .imports = &.{.{ .name = "log", .module = test_log_mod }},
+    });
+    const host_libretro_mod = hostModule(b, optimize, .{
+        .root = "src/runner/libretro.zig",
+        .libc = true,
+        .imports = &.{.{ .name = "runner_log", .module = host_runner_log_mod }},
+    });
+    host_libretro_mod.addIncludePath(b.path("vendor/libretro-common/include"));
     host_flip_gfx_presenter_mod.addImport("log", test_log_mod);
     flip_gfx_presenter_tests.compile.root_module.addImport("log", test_log_mod);
     flip_gfx_presenter_tests.compile.root_module.addImport("flip_gfx_presenter", host_flip_gfx_presenter_mod);
@@ -541,6 +552,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "backend", .module = test_backend_mod },
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "log", .module = test_log_mod },
+            .{ .name = "runner_log", .module = host_runner_log_mod },
             .{ .name = "audio_periods", .module = host_audio_periods_mod },
             .{ .name = "clock", .module = host_clock_mod },
         },
@@ -1464,6 +1476,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .from = runner_control_tests.compile.root_module,
     });
     runner_tests.compile.root_module.addImport("log", test_log_mod);
+    runner_tests.compile.root_module.addImport("runner_log", host_runner_log_mod);
+    runner_tests.compile.root_module.addImport("libretro", host_libretro_mod);
 
     const rom_loader_tests = addTest(b, test_step, optimize, .{
         .root = "src/runner/rom_loader_test.zig",
@@ -1473,6 +1487,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     rom_loader_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
     rom_loader_tests.compile.root_module.addImport("log", test_log_mod);
+    rom_loader_tests.compile.root_module.addImport("runner_log", host_runner_log_mod);
+    rom_loader_tests.compile.root_module.addImport("libretro", host_libretro_mod);
 
     const launch_prefetch_tests = addTest(b, test_step, optimize, .{
         .root = "src/runner/launch_prefetch_test.zig",
@@ -1482,6 +1498,15 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
     launch_prefetch_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
     launch_prefetch_tests.compile.root_module.addImport("log", test_log_mod);
+    launch_prefetch_tests.compile.root_module.addImport("runner_log", host_runner_log_mod);
+    launch_prefetch_tests.compile.root_module.addImport("libretro", host_libretro_mod);
+
+    const libretro_tests = addTest(b, test_step, optimize, .{
+        .root = "src/runner/libretro.zig",
+        .libc = true,
+        .imports = &.{.{ .name = "runner_log", .module = host_runner_log_mod }},
+    });
+    libretro_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
 
     const settings_card_module = test_module.create(b, save_state_menu_tests.compile.root_module, b.path("src/runner/settings_card_test.zig"));
     settings_card_module.addImport("input_map", host_input_map_mod);

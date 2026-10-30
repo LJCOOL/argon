@@ -138,7 +138,7 @@ test "overscale lookups skip cropped rows and reset outside overscale" {
     var state: subject.State = .{};
     subject.bind(&state);
     defer subject.unbind();
-    const geo: @import("libretro.zig").c.retro_game_geometry = .{ .base_width = 160, .base_height = 144, .max_width = 160, .max_height = 144, .aspect_ratio = 0 };
+    const geo: @import("libretro").c.retro_game_geometry = .{ .base_width = 160, .base_height = 144, .max_width = 160, .max_height = 144, .aspect_ratio = 0 };
     scale.setScaleParams(.overscale, null, geo);
     try std.testing.expectEqual(@as(u32, 8), state.scale.crop_y);
     try std.testing.expectEqual(@as(u32, 2), state.scale.row_lut[0]);

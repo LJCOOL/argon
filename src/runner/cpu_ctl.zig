@@ -2,7 +2,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 const device = @import("device");
 
 fn readSysFile(path: [*:0]const u8, buf: []u8) []const u8 {

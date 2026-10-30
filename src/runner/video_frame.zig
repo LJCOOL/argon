@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const device = @import("device");
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const video_state = @import("video_state.zig");
 const benchmark_hash_offset: u64 = 1469598103934665603;
 const benchmark_hash_prime: u64 = 1099511628211;

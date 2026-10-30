@@ -2,10 +2,10 @@
 const std = @import("std");
 const audio = @import("audio.zig");
 const video = @import("video.zig");
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 const frame_benchmark = @import("frame_benchmark.zig");
 const control_iteration = @import("control_iteration.zig");
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const invokeCore = libretro.invokeCore;
 const monotonicNs = @import("clock").monotonicNs;
 

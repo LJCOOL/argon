@@ -3,8 +3,8 @@ const std = @import("std");
 const linux = std.os.linux;
 const device = @import("device");
 const builtin = @import("builtin");
-const libretro = if (builtin.is_test) @import("libretro") else @import("libretro.zig");
-const argonrun_log = if (builtin.is_test) @import("log") else @import("log.zig");
+const libretro = @import("libretro");
+const argonrun_log = if (builtin.is_test) @import("log") else @import("runner_log");
 const core_frame = @import("core_frame");
 
 /// Exposes the active libretro callback shape to the in-runner Save States menu.

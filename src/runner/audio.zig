@@ -1,7 +1,7 @@
 //! Buffers and outputs libretro audio.
 const std = @import("std");
 const linux = std.os.linux;
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 const monotonicNs = @import("clock").monotonicNs;
 const audio_sink = @import("device").AudioSink;
 const audio_periods = @import("audio_periods");

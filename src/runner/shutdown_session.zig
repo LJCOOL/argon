@@ -1,7 +1,7 @@
 //! Binds core teardown and video shutdown operations to the shutdown lifecycle seam.
 const std = @import("std");
 const linux = std.os.linux;
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const video = @import("video.zig");
 const audio = @import("audio.zig");
 const savestate = @import("savestate.zig");
@@ -10,7 +10,7 @@ const tmpfs = @import("tmpfs");
 const signal_mod = @import("signal.zig");
 const shutdown_lifecycle = @import("shutdown_lifecycle.zig");
 const invokeCore = libretro.invokeCore;
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 
 /// Binds the lifecycle seam to the existing video shutdown operations.
 pub const ShutdownVideoOps = struct {

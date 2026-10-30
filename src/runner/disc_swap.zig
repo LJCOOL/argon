@@ -1,9 +1,9 @@
 //! Performs the two-frame disc eject and image swap requested from the menu chord.
 const input = @import("input.zig");
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const osd = @import("osd");
 const video = @import("video.zig");
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 
 /// Starts an eject on a pending request, then advances to the next disc one frame later.
 pub fn step(input_state: *input.State, swap_after_one_frame: *bool) void {

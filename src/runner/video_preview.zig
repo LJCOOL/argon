@@ -9,8 +9,8 @@ const video_state = @import("video_state.zig");
 const scale_mod = @import("scale.zig");
 const filter_ops = @import("video_filter.zig");
 const neon_ops = @import("video_neon.zig");
-const libretro = @import("libretro.zig");
-const argonrun_log = @import("log.zig");
+const libretro = @import("libretro");
+const argonrun_log = @import("runner_log");
 const overlay_ops = @import("video_overlay.zig");
 const OverlayData = overlay_ops.OverlayData;
 // Overscale beams span the uncropped height, which may exceed the screen.

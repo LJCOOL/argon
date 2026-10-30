@@ -4,7 +4,7 @@ const clock = @import("clock");
 const linux = std.os.linux;
 const device = @import("device");
 const buttons = @import("input").buttons;
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const vol_brt = @import("vol_brt");
 const dev_screenshot = @import("dev_screenshot");
 

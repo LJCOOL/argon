@@ -466,6 +466,13 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     art_mod.addImport("log", log_mod);
 
     runner_mod.addImport("log", log_mod);
+    const runner_log_mod = appModule(b, target, optimize, .{ .root = "src/runner/log.zig", .libc = true });
+    runner_log_mod.addImport("log", log_mod);
+    const libretro_mod = appModule(b, target, optimize, .{ .root = "src/runner/libretro.zig", .libc = true });
+    libretro_mod.addImport("runner_log", runner_log_mod);
+    libretro_mod.addIncludePath(b.path("vendor/libretro-common/include"));
+    runner_mod.addImport("runner_log", runner_log_mod);
+    runner_mod.addImport("libretro", libretro_mod);
     power_mod.addImport("log", log_mod);
     power_mod.addImport("easing", easing_mod);
     power_mod.addImport("settings", settings_mod);

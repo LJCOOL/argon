@@ -1,6 +1,6 @@
 //! Defines libretro ABI types and callbacks.
 const std = @import("std");
-const log_mod = @import("log.zig");
+const log_mod = @import("runner_log");
 
 /// Exposes declarations from libretro C.
 pub const c = @cImport({

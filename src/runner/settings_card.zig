@@ -1,7 +1,7 @@
 //! Manages runner scale, overlay, and display-effect settings.
 const std = @import("std");
 
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const monotonicNs = @import("clock").monotonicNs;
 const video = @import("video.zig");
 const osd = @import("osd");
@@ -10,7 +10,7 @@ const input = @import("input.zig");
 const console_settings = @import("console_settings");
 const device = @import("device");
 const settings = @import("settings");
-const log = @import("log.zig");
+const log = @import("runner_log");
 const input_map = @import("input_map");
 
 var scale_mode: osd.ScaleMode = .fit;

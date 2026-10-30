@@ -1,9 +1,9 @@
 //! Loads ROM content for a core, from a ZIP archive or the filesystem, as the core requires.
 const std = @import("std");
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const rom_zip = @import("rom_zip.zig");
 const archive_file = @import("archive_file");
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 
 /// Owns ROM buffers that the game info points into.
 pub const Loaded = struct {

@@ -1,8 +1,8 @@
 //! Marshals TOML core options into NUL-terminated libretro option arrays.
 const std = @import("std");
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const toml = @import("toml");
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 
 /// Allocates a libretro option array, degrading to empty or null values on allocation failure.
 pub fn build(allocator: std.mem.Allocator, options: []const toml.CoreOption) []libretro.CoreOptionZ {

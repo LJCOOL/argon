@@ -39,10 +39,10 @@ const builtin = @import("builtin");
 const linux = std.os.linux;
 const device = @import("device");
 const dev_screenshot = @import("dev_screenshot");
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const fb_mod = @import("fb");
 const z2d = @import("z2d");
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 
 const osd = @import("osd");
 const UiLayout = @import("ui_layout");

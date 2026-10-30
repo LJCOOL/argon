@@ -1,7 +1,7 @@
 //! Exercises core-free ROM reading and ZIP failure messages.
 const std = @import("std");
 const subject = @import("rom_loader.zig");
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 
 fn sysInfo(need_fullpath: bool) libretro.c.retro_system_info {
     return .{

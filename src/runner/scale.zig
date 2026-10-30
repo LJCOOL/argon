@@ -1,9 +1,9 @@
 //! Computes runner geometry and lookup tables.
 const std = @import("std");
 const device = @import("device");
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const osd = @import("osd");
-const log = @import("log.zig");
+const log = @import("runner_log");
 const video_state = @import("video_state.zig");
 
 

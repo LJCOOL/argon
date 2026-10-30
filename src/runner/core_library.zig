@@ -1,6 +1,6 @@
 //! Opens a libretro core shared object and logs loader diagnostics on failure.
 const std = @import("std");
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 
 /// Opens the core library, or logs the dlerror text and returns null.
 pub fn open(core_so_path: [:0]const u8) ?std.DynLib {

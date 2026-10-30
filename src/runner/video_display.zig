@@ -4,7 +4,7 @@ const std = @import("std");
 const linux = std.os.linux;
 const device = @import("device");
 const fb_mod = @import("fb");
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 const overlay_ops = @import("video_overlay.zig");
 const video_state = @import("video_state.zig");
 

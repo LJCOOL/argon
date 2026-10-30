@@ -5,7 +5,7 @@ const device = @import("device");
 const dev_screenshot = @import("dev_screenshot");
 const fb_mod = @import("fb");
 const z2d = @import("z2d");
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 const video_state = @import("video_state.zig");
 
 const NUM_PAGES = video_state.NUM_PAGES;

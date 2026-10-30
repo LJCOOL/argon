@@ -3,7 +3,7 @@ const std = @import("std");
 const linux = std.os.linux;
 const core_frame = @import("core_frame");
 
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const rom_loader = @import("rom_loader.zig");
 const bios_check = @import("bios_check.zig");
 const video = @import("video.zig");
@@ -16,7 +16,7 @@ const signal_mod = @import("signal.zig");
 const audio = @import("audio.zig");
 const input = @import("input.zig");
 const ff = @import("ff.zig");
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 const device = @import("device");
 const toml = @import("toml");
 const vol_brt = @import("vol_brt");

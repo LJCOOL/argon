@@ -1,9 +1,9 @@
 //! Opens a core and reads its ROM on a worker thread ahead of runner startup.
 const std = @import("std");
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const rom_loader = @import("rom_loader.zig");
 const core_library = @import("core_library.zig");
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 
 /// Names the core and ROM to prefetch; `start` copies every path.
 pub const Request = struct {

@@ -1,8 +1,8 @@
 //! Logs core startup milestones and configures libretro controller ports.
 const std = @import("std");
-const libretro = @import("libretro.zig");
+const libretro = @import("libretro");
 const audio = @import("audio.zig");
-const argonrun_log = @import("log.zig");
+const argonrun_log = @import("runner_log");
 const monotonicNs = @import("clock").monotonicNs;
 
 /// Logs the label with milliseconds elapsed since the session started.
