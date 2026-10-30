@@ -275,6 +275,8 @@ fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
     const osd_tile = osd_plan.visibleOsdTile(osd_plan_state);
     const badge_active = ff.ff_active;
     if (osd_plan_state == .unavailable) return null;
+    // The hardware scaler cannot crop source pixels, so Overscale composes in software.
+    if (scale_state.crop_x != 0 or scale_state.crop_y != 0) return null;
 
     if (!requests.frameGateOpen(.{
         .active = shared.presenter_active.load(.acquire),
@@ -620,6 +622,7 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     const flags = &video_state.current().flags;
     const perf = &video_state.current().perf;
     if (native.version != 1 or scale_state.effectiveFilter() != .bilinear) return false;
+    if (scale_state.crop_x != 0 or scale_state.crop_y != 0) return false;
     const top = native.top orelse return false;
     const bottom = native.bottom orelse return false;
     if (dev_screenshot.pending() or osd_state.raw_snapshot_state == .requested or

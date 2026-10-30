@@ -15,13 +15,33 @@ fn parseAspectString(value: []const u8) ?f32 {
     return @as(f32, @floatFromInt(num)) / @as(f32, @floatFromInt(den));
 }
 
-fn computeNearestLuts(src_w: u32, src_h: u32, draw_w: u32, draw_h: u32) void {
+fn computeNearestLuts(src_w: u32, src_h: u32) void {
     const state = &video_state.current().scale;
     var dc: u32 = 0;
-    while (dc < draw_w) : (dc += 1) state.col_lut[dc] = @intCast((@as(u64, dc) * src_w) / draw_w);
+    while (dc < state.scale_draw_w) : (dc += 1) state.col_lut[dc] = @intCast((@as(u64, dc + state.crop_x) * src_w) / state.full_w);
     var dr: u32 = 0;
-    while (dr < draw_h) : (dr += 1) state.row_lut[dr] = @intCast((@as(u64, dr) * src_h) / draw_h);
-    fillPhysicalColumnLut(device.config.panel_orientation, &state.col_lut_rev, &state.col_lut, draw_w);
+    while (dr < state.scale_draw_h) : (dr += 1) state.row_lut[dr] = @intCast((@as(u64, dr + state.crop_y) * src_h) / state.full_h);
+    fillPhysicalColumnLut(device.config.panel_orientation, &state.col_lut_rev, &state.col_lut, state.scale_draw_w);
+}
+
+fn applyRect(state: *video_state.ScaleState, draw_w: u32, draw_h: u32, x_off: u32, y_off: u32) void {
+    state.scale_draw_w = draw_w;
+    state.scale_draw_h = draw_h;
+    state.scale_x_off = x_off;
+    state.scale_y_off = y_off;
+    state.full_w = draw_w;
+    state.full_h = draw_h;
+    state.crop_x = 0;
+    state.crop_y = 0;
+}
+
+fn applyOverscaleRect(state: *video_state.ScaleState, src_w: u32, src_h: u32) void {
+    const rect = computeOverscaleRect(src_w, src_h, device.config.screen_width, device.config.screen_height);
+    applyRect(state, rect.draw_w, rect.draw_h, rect.x_off, rect.y_off);
+    state.full_w = rect.full_w;
+    state.full_h = rect.full_h;
+    state.crop_x = rect.crop_x;
+    state.crop_y = rect.crop_y;
 }
 
 /// Fills a physical-order column lookup from the logical-order lookup for `draw_w` columns.
@@ -36,15 +56,9 @@ pub fn refreshLutsForSourceDimensions(src_w: u32, src_h: u32) bool {
     if (!state.scale_ready) return false;
     if (src_w == state.last_src_w and src_h == state.last_src_h) return false;
 
-    var dc: u32 = 0;
-    while (dc < state.scale_draw_w) : (dc += 1) {
-        state.col_lut[dc] = @intCast((@as(u64, dc) * src_w) / state.scale_draw_w);
-    }
-    fillPhysicalColumnLut(device.config.panel_orientation, &state.col_lut_rev, &state.col_lut, state.scale_draw_w);
-    var dr: u32 = 0;
-    while (dr < state.scale_draw_h) : (dr += 1) {
-        state.row_lut[dr] = @intCast((@as(u64, dr) * src_h) / state.scale_draw_h);
-    }
+    // Overscale crop depends on source size, so its rect follows the new dimensions.
+    if (state.mode == .overscale and src_w > 0 and src_h > 0) applyOverscaleRect(state, src_w, src_h);
+    computeNearestLuts(src_w, src_h);
     state.last_src_w = src_w;
     state.last_src_h = src_h;
     return true;
@@ -68,6 +82,25 @@ pub fn computeIntegerRect(src_w: u32, src_h: u32) struct { draw_w: u32, draw_h: 
     return .{ .draw_w = draw_w, .draw_h = draw_h, .x_off = (fb_w - draw_w) / 2, .y_off = (fb_h - draw_h) / 2 };
 }
 
+/// Computes the smallest whole multiple covering one screen axis, clamped to the screen with a centered crop.
+pub fn computeOverscaleRect(src_w: u32, src_h: u32, fb_w: u32, fb_h: u32) struct { draw_w: u32, draw_h: u32, x_off: u32, y_off: u32, full_w: u32, full_h: u32, crop_x: u32, crop_y: u32 } {
+    const multiplier = @max(@min(std.math.divCeil(u32, fb_w, src_w) catch 1, std.math.divCeil(u32, fb_h, src_h) catch 1), 1);
+    const full_w = src_w * multiplier;
+    const full_h = src_h * multiplier;
+    const draw_w = @min(full_w, fb_w);
+    const draw_h = @min(full_h, fb_h);
+    return .{
+        .draw_w = draw_w,
+        .draw_h = draw_h,
+        .x_off = (fb_w - draw_w) / 2,
+        .y_off = (fb_h - draw_h) / 2,
+        .full_w = full_w,
+        .full_h = full_h,
+        .crop_x = (full_w - draw_w) / 2,
+        .crop_y = (full_h - draw_h) / 2,
+    };
+}
+
 /// Applies geometry, mode, and lookup tables.
 pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, geo: libretro.c.retro_game_geometry) void {
     const state = &video_state.current().scale;
@@ -87,28 +120,18 @@ pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, g
         return;
     }
     switch (scale_mode) {
-        .integer, .overscale => {
+        .integer => {
             const rect = computeIntegerRect(state.base_w, state.base_h);
-            state.scale_draw_w = rect.draw_w;
-            state.scale_draw_h = rect.draw_h;
-            state.scale_x_off = rect.x_off;
-            state.scale_y_off = rect.y_off;
+            applyRect(state, rect.draw_w, rect.draw_h, rect.x_off, rect.y_off);
         },
-        .stretch => {
-            state.scale_draw_w = device.config.screen_width;
-            state.scale_draw_h = device.config.screen_height;
-            state.scale_x_off = 0;
-            state.scale_y_off = 0;
-        },
+        .overscale => applyOverscaleRect(state, state.base_w, state.base_h),
+        .stretch => applyRect(state, device.config.screen_width, device.config.screen_height, 0, 0),
         .fit => {
             const rect = computeFitRect(ar);
-            state.scale_draw_w = rect.draw_w;
-            state.scale_draw_h = rect.draw_h;
-            state.scale_x_off = rect.x_off;
-            state.scale_y_off = rect.y_off;
+            applyRect(state, rect.draw_w, rect.draw_h, rect.x_off, rect.y_off);
         },
     }
-    computeNearestLuts(geo.base_width, geo.base_height, state.scale_draw_w, state.scale_draw_h);
+    computeNearestLuts(geo.base_width, geo.base_height);
     state.last_src_w = geo.base_width;
     state.last_src_h = geo.base_height;
     state.scale_ready = true;

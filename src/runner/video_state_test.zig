@@ -114,3 +114,45 @@ test "drawn effect is off outside integer mode and keeps the saved effect" {
     state.scale.filter = .bilinear;
     try std.testing.expectEqual(display_effect.DisplayEffect.crt, subject.drawnEffect(&state));
 }
+
+test "overscale GB on 752x560 is 4x with vertical crop" {
+    const r = scale.computeOverscaleRect(160, 144, 752, 560);
+    try std.testing.expectEqual(@as(u32, 640), r.draw_w);
+    try std.testing.expectEqual(@as(u32, 560), r.draw_h);
+    try std.testing.expectEqual(@as(u32, 56), r.x_off);
+    try std.testing.expectEqual(@as(u32, 0), r.y_off);
+    try std.testing.expectEqual(@as(u32, 640), r.full_w);
+    try std.testing.expectEqual(@as(u32, 576), r.full_h);
+    try std.testing.expectEqual(@as(u32, 0), r.crop_x);
+    try std.testing.expectEqual(@as(u32, 8), r.crop_y);
+}
+
+test "overscale equals integer when source divides screen" {
+    const r = scale.computeOverscaleRect(376, 280, 752, 560);
+    try std.testing.expectEqual(@as(u32, 752), r.draw_w);
+    try std.testing.expectEqual(@as(u32, 560), r.draw_h);
+    try std.testing.expectEqual(@as(u32, 0), r.crop_x + r.crop_y);
+}
+
+test "overscale lookups skip cropped rows and reset outside overscale" {
+    var state: subject.State = .{};
+    subject.bind(&state);
+    defer subject.unbind();
+    const geo: @import("libretro.zig").c.retro_game_geometry = .{ .base_width = 160, .base_height = 144, .max_width = 160, .max_height = 144, .aspect_ratio = 0 };
+    scale.setScaleParams(.overscale, null, geo);
+    try std.testing.expectEqual(@as(u32, 8), state.scale.crop_y);
+    try std.testing.expectEqual(@as(u32, 2), state.scale.row_lut[0]);
+    try std.testing.expectEqual(@as(u32, 141), state.scale.row_lut[559]);
+    try std.testing.expectEqual(@as(u32, 0), state.scale.col_lut[0]);
+    try std.testing.expectEqual(@as(u32, 159), state.scale.col_lut[639]);
+
+    try std.testing.expect(scale.refreshLutsForSourceDimensions(256, 224));
+    const r = scale.computeOverscaleRect(256, 224, 752, 560);
+    try std.testing.expectEqual(r.crop_x, state.scale.crop_x);
+    try std.testing.expectEqual(r.crop_y, state.scale.crop_y);
+    try std.testing.expectEqual(r.draw_w, state.scale.scale_draw_w);
+
+    scale.setScaleParams(.fit, null, geo);
+    try std.testing.expectEqual(@as(u32, 0), state.scale.crop_x);
+    try std.testing.expectEqual(@as(u32, 0), state.scale.crop_y);
+}

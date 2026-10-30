@@ -80,6 +80,14 @@ pub const ScaleState = struct {
     scale_x_off: u32 = 0,
     /// Stores vertical draw offset in pixels.
     scale_y_off: u32 = 0,
+    /// Stores unclamped scaled width; exceeds draw width only in Overscale.
+    full_w: u32 = 0,
+    /// Stores unclamped scaled height; exceeds draw height only in Overscale.
+    full_h: u32 = 0,
+    /// Stores scaled columns cropped from the left edge.
+    crop_x: u32 = 0,
+    /// Stores scaled rows cropped from the top edge.
+    crop_y: u32 = 0,
     /// Maps destination columns to source columns.
     col_lut: [device.config.screen_width]u32 = undefined,
     /// Maps destination rows to source rows.
