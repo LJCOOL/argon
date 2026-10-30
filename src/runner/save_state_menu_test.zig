@@ -1,6 +1,6 @@
 //! Exercises save state menu behavior and regression cases.
 
-const subject = @import("save_state_menu.zig");
+const subject = @import("savestate/save_state_menu.zig");
 const Action = subject.Action;
 const Entry = subject.TestAccess.Entry;
 const Menu = subject.Menu;

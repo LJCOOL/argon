@@ -6,7 +6,7 @@ const UiLayout = @import("ui_layout");
 const input = @import("runner_input");
 const libretro = @import("libretro");
 const save_state_menu = @import("save_state_menu.zig");
-const video = @import("video/root.zig");
+const video = @import("../video/root.zig");
 const argonrun_log = @import("runner_log");
 const monotonicNs = @import("clock").monotonicNs;
 
