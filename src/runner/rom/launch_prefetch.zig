@@ -2,7 +2,7 @@
 const std = @import("std");
 const libretro = @import("libretro");
 const rom_loader = @import("rom_loader.zig");
-const core_library = @import("../core_library.zig");
+const core_library = @import("../core/root.zig");
 const argonrun_log = @import("runner_log");
 
 /// Names the core and ROM to prefetch; `start` copies every path.
@@ -114,7 +114,7 @@ pub const Prefetch = struct {
     }
 
     fn work(self: *Prefetch) void {
-        var lib = core_library.open(self.coreSoPath()) orelse return;
+        var lib = core_library.openCoreLibrary(self.coreSoPath()) orelse return;
         // Static metadata; libretro permits this call before retro_init.
         const get_info = lib.lookup(*const fn (*libretro.c.retro_system_info) callconv(.c) void, "retro_get_system_info") orelse {
             lib.close();

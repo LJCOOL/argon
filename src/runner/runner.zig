@@ -20,8 +20,7 @@ const device = @import("device");
 const toml = @import("toml");
 const vol_brt = @import("vol_brt");
 const input_map = @import("input_map");
-const core_options = @import("core_options.zig");
-const core_library = @import("core_library.zig");
+const core_subsystem = @import("core/root.zig");
 const console_settings = @import("console_settings");
 const headphone_sync = @import("audio/root.zig");
 const monotonicNs = @import("clock").monotonicNs;
@@ -31,7 +30,6 @@ const ds_benchmark = @import("ds_benchmark.zig");
 const invokeCore = libretro.invokeCore;
 const ff_pacing = @import("ff_pacing.zig");
 const save_state_overlay = @import("savestate/root.zig");
-const core_startup = @import("core_startup.zig");
 const frame_pacing = @import("frame_pacing.zig");
 const idle_watch = @import("idle_watch.zig");
 const menu_button = @import("menu_button.zig");
@@ -232,22 +230,22 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     libretro.g_system_dir = params.bios_dir.ptr;
     libretro.g_save_dir = params.saves_dir.ptr;
 
-    const core_options_z = core_options.build(allocator, params.core_options);
+    const core_options_z = core_subsystem.buildCoreOptions(allocator, params.core_options);
     libretro.g_core_options = core_options_z;
     defer {
         libretro.g_core_options = &.{};
-        core_options.release(allocator, core_options_z);
+        core_subsystem.releaseCoreOptions(allocator, core_options_z);
     }
 
     var prefetched_rom: ?rom_subsystem.LoadedRom = if (params.prefetched) |claimed| claimed.rom else null;
     defer if (prefetched_rom) |*unused| unused.deinit(allocator);
-    var core_lib = if (params.prefetched) |claimed| claimed.lib else core_library.open(params.core_so_path) orelse return .{};
+    var core_lib = if (params.prefetched) |claimed| claimed.lib else core_subsystem.openCoreLibrary(params.core_so_path) orelse return .{};
     defer core_lib.close();
 
     if (params.prefetched != null) {
-        core_startup.logSince("runner: core dlopen done (prefetched)", run_start_ns);
+        core_subsystem.logSince("runner: core dlopen done (prefetched)", run_start_ns);
     } else {
-        core_startup.logSince("runner: core dlopen done", run_start_ns);
+        core_subsystem.logSince("runner: core dlopen done", run_start_ns);
     }
 
     const fns = libretro.resolveCore(&core_lib) catch |err| {
@@ -295,9 +293,9 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     fns.retro_init();
 
-    core_startup.logSince("runner: retro_init done", run_start_ns);
+    core_subsystem.logSince("runner: retro_init done", run_start_ns);
 
-    core_startup.configurePorts(&fns);
+    core_subsystem.configurePorts(&fns);
 
     var sys_info: libretro.c.retro_system_info = undefined;
     fns.retro_get_system_info(&sys_info);
@@ -320,16 +318,16 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     }
 
     if (params.prefetched != null) {
-        core_startup.logSince("runner: retro_load_game ok (prefetched)", run_start_ns);
+        core_subsystem.logSince("runner: retro_load_game ok (prefetched)", run_start_ns);
     } else {
-        core_startup.logSince("runner: retro_load_game ok", run_start_ns);
+        core_subsystem.logSince("runner: retro_load_game ok", run_start_ns);
     }
     rom_subsystem.refreshDiscHint();
 
     var av_info: libretro.c.retro_system_av_info = undefined;
     fns.retro_get_system_av_info(&av_info);
 
-    core_startup.logAvInfo(av_info);
+    core_subsystem.logAvInfo(av_info);
 
     video.setScaleParams(params.console.scale_mode, params.aspect_ratio_override, av_info.geometry);
     video.setDisplayEffect(params.console.display_effect);
@@ -341,7 +339,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     var ds_overclock = cpu_ctl.beginDsOverclock(params.core_name);
     if (ds_overclock == null) cpu_ctl.setCpuGovernorOndemand();
 
-    core_startup.startAudio(&audio_state, av_info.timing.sample_rate, run_start_ns);
+    core_subsystem.startAudio(&audio_state, av_info.timing.sample_rate, run_start_ns);
 
     headphone_sync.synchronizeHeadphone(true);
     audio.setVolumeLevel(vol_brt.currentVolumePercent());
@@ -351,7 +349,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     if (params.autoload) {
         if (savestate.load(&fns, allocator, params.savestate_path)) {
-            core_startup.logSince("runner: savestate loaded", run_start_ns);
+            core_subsystem.logSince("runner: savestate loaded", run_start_ns);
         } else {
             argonrun_log.info("runner: savestate: file not found or failed to load");
         }
