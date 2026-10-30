@@ -364,6 +364,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .libc = true,
         .imports = &.{.{ .name = "log", .module = test_log_mod }},
     });
+    host_runner_log_mod.addCSourceFile(.{ .file = b.path("src/runner/log_callback.c") });
     const host_libretro_mod = hostModule(b, optimize, .{
         .root = "src/runner/libretro.zig",
         .libc = true,

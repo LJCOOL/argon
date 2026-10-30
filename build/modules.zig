@@ -468,6 +468,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("log", log_mod);
     const runner_log_mod = appModule(b, target, optimize, .{ .root = "src/runner/log.zig", .libc = true });
     runner_log_mod.addImport("log", log_mod);
+    runner_log_mod.addCSourceFile(.{ .file = b.path("src/runner/log_callback.c") });
     const libretro_mod = appModule(b, target, optimize, .{ .root = "src/runner/libretro.zig", .libc = true });
     libretro_mod.addImport("runner_log", runner_log_mod);
     libretro_mod.addIncludePath(b.path("vendor/libretro-common/include"));

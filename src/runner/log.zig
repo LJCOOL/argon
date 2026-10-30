@@ -1,9 +1,4 @@
 //! Forwards runner logging to the shared log and formats core messages.
-const std = @import("std");
-const c = @cImport({
-    @cInclude("stdio.h");
-});
-
 const log = @import("log");
 
 /// Opens the shared log.
@@ -19,22 +14,15 @@ pub const err = log.err;
 /// Closes the shared log.
 pub const close = log.close;
 
-/// Formats core messages through C ABI.
-pub fn argonLogCallback(level: c_int, fmt: [*:0]const u8, ...) callconv(.c) void {
-    var ap = @cVaStart();
-    defer @cVaEnd(&ap);
-    var msg_buf: [512]u8 = undefined;
-    const c_ap = switch (@typeInfo(@TypeOf(ap))) {
-        .@"struct" => @as(c.va_list, .{ .unnamed_0 = ap.__ap }),
-        else => @as(c.va_list, @ptrCast(ap)),
-    };
-    const n = c.vsnprintf(@ptrCast(&msg_buf), msg_buf.len, fmt, c_ap);
-    if (n <= 0) return;
-    const msg = msg_buf[0..@intCast(@min(n, msg_buf.len - 1))];
+/// Receives a libretro core log callback implemented in C; pass this pointer to cores.
+pub extern fn argonLogCallback(level: c_int, fmt: [*:0]const u8, ...) callconv(.c) void;
+
+/// Writes a C-formatted core message with a level prefix.
+export fn argonLogWrite(level: c_int, msg: [*]const u8, len: usize) void {
     const prefix: []const u8 = switch (level) {
         2 => "WARN",
         3 => "ERROR",
         else => "INFO",
     };
-    write(prefix, msg);
+    write(prefix, msg[0..len]);
 }
