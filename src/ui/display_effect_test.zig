@@ -108,3 +108,17 @@ test "system effect cycling stays within the original display type" {
     }
     try std.testing.expectEqual(DisplayEffect.off, subject.nextForSystem(.off, "CUSTOM"));
 }
+
+test "LCD stripes split each source pixel into red, green, blue" {
+    const four_x = [_]u32{ 0, 0, 0, 0, 1, 1, 1, 1 };
+    const expected_four = [_]u32{ 0, 0, 1, 2, 0, 0, 1, 2 };
+    for (expected_four, 0..) |stripe, index| try std.testing.expectEqual(stripe, subject.lcdStripeColumn(&four_x, index));
+    const three_x = [_]u32{ 5, 5, 5, 6, 6, 6 };
+    const expected_three = [_]u32{ 0, 1, 2, 0, 1, 2 };
+    for (expected_three, 0..) |stripe, index| try std.testing.expectEqual(stripe, subject.lcdStripeColumn(&three_x, index));
+}
+
+test "scaled LCD stripes match lookup stripes for whole multiples" {
+    const expected = [_]u32{ 0, 0, 1, 2, 0, 0, 1, 2 };
+    for (expected, 0..) |stripe, index| try std.testing.expectEqual(stripe, subject.lcdStripeColumnScaled(160, 640, @intCast(index)));
+}

@@ -165,7 +165,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
                 .lcd => {
                     const vertical_grid_coverage = if (full_col == 0) @as(u8, 255) else display_effect.lcdGridCoverage(frame.width, full_width, full_col, cell_width);
                     const lcd = display_effect.lcdOverlayPixelCoverage(
-                        panelColumn(device.config.panel_orientation, x0 + col, width),
+                        display_effect.lcdStripeColumnScaled(frame.width, full_width, panelColumn(device.config.panel_orientation, full_col, full_width)),
                         vertical_grid_coverage,
                         horizontal_grid_coverage,
                     );

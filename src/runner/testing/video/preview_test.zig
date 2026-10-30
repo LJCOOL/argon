@@ -345,7 +345,7 @@ test "integer-scaled LCD preview draws grid lines only on cell boundaries" {
     try std.testing.expect((grid >> 8 & 0xff) < (interior >> 8 & 0xff));
 }
 
-test "LCD preview stripes follow screen columns, not source pixels" {
+test "LCD preview stripes vary within each source pixel" {
     video_state.unbind();
     defer video_state.bind(&video_state.test_state);
     var frame_pixels: [160 * 144 * 4]u8 = undefined;
@@ -382,4 +382,24 @@ test "overscale preview crops source rows instead of squashing them" {
     try std.testing.expectEqual(@as(u32, 2), destination[x0] & 0xff);
     try std.testing.expectEqual(@as(u32, 141), destination[(height - 1) * width + x0] & 0xff);
     try std.testing.expectEqual(@as(u32, 0xff000000), destination[x0 - 1]);
+}
+
+test "overscale LCD preview repeats the same stripes in every source pixel" {
+    video_state.unbind();
+    defer video_state.bind(&video_state.test_state);
+    var frame_pixels: [160 * 144 * 4]u8 = undefined;
+    @memset(&frame_pixels, 0x80);
+    const frame = core_frame.FrameView{ .width = 160, .height = 144, .format = .xrgb8888, .pixels = &frame_pixels };
+    const width = device.config.screen_width;
+    const height = device.config.screen_height;
+    const destination = try std.testing.allocator.alloc(u32, width * height);
+    defer std.testing.allocator.free(destination);
+    try std.testing.expect(renderCorePreviewWithSettings(std.testing.allocator, destination, .{ .x = 0, .y = 0, .width = width, .height = height }, frame, .{ .scale_mode = .overscale, .display_effect = .lcd }));
+
+    const x0 = (width - 640) / 2;
+    const row = (10 * 4 + 2) * width;
+    for (0..4) |offset| {
+        try std.testing.expectEqual(destination[row + x0 + 40 + offset], destination[row + x0 + 44 + offset]);
+        try std.testing.expectEqual(destination[row + x0 + 40 + offset], destination[row + x0 + 48 + offset]);
+    }
 }

@@ -642,7 +642,7 @@ fn buildLcdMask(
             std.mem.writeInt(
                 u32,
                 destination[offset..][0..4],
-                display_effect.lcdOverlayPixelCoverage(dst_x + local_x, vertical_grid, horizontal_grid),
+                display_effect.lcdOverlayPixelCoverage(display_effect.lcdStripeColumn(source_cols[0..dst_w], local_x), vertical_grid, horizontal_grid),
                 .little,
             );
         }

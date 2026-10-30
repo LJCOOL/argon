@@ -174,6 +174,23 @@ pub fn lcdGridBoundary(mapped_source: []const u32, index: usize, cells_per_perio
     return mapped_source[index] / cells_per_period != mapped_source[index - 1] / cells_per_period;
 }
 
+/// Returns the red, green, or blue stripe for a column from its position within its source pixel's run.
+pub fn lcdStripeColumn(mapped_source: []const u32, index: usize) u32 {
+    if (index >= mapped_source.len) return 0;
+    var first = index;
+    while (first > 0 and mapped_source[first - 1] == mapped_source[index]) first -= 1;
+    var last = index;
+    while (last + 1 < mapped_source.len and mapped_source[last + 1] == mapped_source[index]) last += 1;
+    return @intCast(((index - first) * 3) / (last - first + 1));
+}
+
+/// Returns the stripe for a destination column under uniform scaling from `source_pixels` to `destination_pixels`.
+pub fn lcdStripeColumnScaled(source_pixels: u32, destination_pixels: u32, destination_index: u32) u32 {
+    if (source_pixels == 0 or destination_pixels == 0) return 0;
+    const phase = (@as(u64, destination_index) * source_pixels) % destination_pixels;
+    return @intCast((phase * 3) / destination_pixels);
+}
+
 /// Parses a persisted effect name, mapping every unsupported value to off.
 pub fn fromString(value: []const u8) DisplayEffect {
     if (std.mem.eql(u8, value, "crt") or std.mem.eql(u8, value, "scanlines")) return .crt;
