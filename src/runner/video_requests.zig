@@ -141,6 +141,14 @@ pub fn sourceFormat(frame: SoftwareFrame) request_types.PixelFormat {
     };
 }
 
+/// Reports whether hardware staging shows a cropped viewport; device-scaled axes would stretch the full source instead.
+pub fn hardwareHonorsCrop(crop_x: u32, crop_y: u32, filter: osd.ScalingFilter, crt: bool) bool {
+    if (crop_x == 0 and crop_y == 0) return true;
+    if (filter != .nearest) return false;
+    // CRT staging takes rows from lookups but leaves columns to the device.
+    return !crt or crop_x == 0;
+}
+
 /// Builds the presenter effect for the active display effect, or null when unavailable.
 pub fn effectRequest(active: display_effect.DisplayEffect, input: FrameInput) ?request_types.Effect {
     const scale_state = &video_state.current().scale;

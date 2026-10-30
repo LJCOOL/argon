@@ -275,8 +275,7 @@ fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
     const osd_tile = osd_plan.visibleOsdTile(osd_plan_state);
     const badge_active = ff.ff_active;
     if (osd_plan_state == .unavailable) return null;
-    // The hardware scaler cannot crop source pixels, so Overscale composes in software.
-    if (scale_state.crop_x != 0 or scale_state.crop_y != 0) return null;
+    if (!requests.hardwareHonorsCrop(scale_state.crop_x, scale_state.crop_y, input.filter, input.crt)) return null;
 
     if (!requests.frameGateOpen(.{
         .active = shared.presenter_active.load(.acquire),

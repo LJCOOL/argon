@@ -791,3 +791,13 @@ test "narrow crt stage handles frames too large for the blur buffer" {
         }
     }
 }
+
+test "hardware staging accepts cropped frames only when lookups scale them" {
+    const video_requests = @import("video_requests.zig");
+    try std.testing.expect(video_requests.hardwareHonorsCrop(0, 8, .nearest, false));
+    try std.testing.expect(video_requests.hardwareHonorsCrop(0, 8, .nearest, true));
+    try std.testing.expect(video_requests.hardwareHonorsCrop(4, 0, .nearest, false));
+    try std.testing.expect(!video_requests.hardwareHonorsCrop(4, 0, .nearest, true));
+    try std.testing.expect(!video_requests.hardwareHonorsCrop(0, 8, .bilinear, false));
+    try std.testing.expect(video_requests.hardwareHonorsCrop(0, 0, .bilinear, true));
+}
