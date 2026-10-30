@@ -1551,6 +1551,9 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const settings_card_module = test_module.create(b, save_state_menu_tests.compile.root_module, b.path("src/runner/settings_card_test.zig"));
     settings_card_module.addImport("input_map", host_input_map_mod);
+    settings_card_module.addImport("libretro", host_libretro_mod);
+    settings_card_module.addImport("runner_log", host_runner_log_mod);
+    settings_card_module.addImport("runner_input", host_runner_input_mod);
     settings_card_module.addImport("console_settings", host_console_settings_mod);
     const settings_card_suite = b.addTest(.{ .root_module = settings_card_module });
     const run_settings_card_suite = b.addRunArtifact(settings_card_suite);
