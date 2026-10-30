@@ -9,6 +9,7 @@ Builds apply nothing, so submodules stay clean.
 | `vendor/cores/fceumm` | `LJCOOL/libretro-fceumm` | `libretro/libretro-fceumm` (`master`) |
 | `vendor/cores/beetle_supafaust` | `LJCOOL/supafaust` | `libretro/supafaust` (`master`) |
 | `vendor/cores/dsperate` | `LJCOOL/DSperate` | `beebono/DSperate` (`main`) |
+| `vendor/cores/parallel_n64` | `LJCOOL/parallel-n64` | `libretro/parallel-n64` (`master`) |
 
 Unpatched cores track upstream directly.
 

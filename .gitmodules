@@ -31,3 +31,7 @@
 	path = vendor/cores/dsperate
 	url = https://github.com/LJCOOL/DSperate.git
 	branch = argon
+[submodule "vendor/cores/parallel_n64"]
+	path = vendor/cores/parallel_n64
+	url = https://github.com/LJCOOL/parallel-n64.git
+	branch = argon-spike

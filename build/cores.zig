@@ -132,6 +132,20 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             .extra_make_args = " shared DSPERATE_JIT=1 DSPERATE_NEON=1 DSPERATE_HOST_ARM32=1 DSPERATE_A32_SUBSET=1" ++
                 " DSPERATE_R3D_THREADS_DEFAULT=1 DSPERATE_2D_THREAD_DEFAULT=1",
         },
+
+        .{
+            .name = "parallel_n64",
+            .c_wrapper = "tools/zig-cc-wrapper.sh",
+            .dir = "vendor/cores/parallel_n64",
+            .makefile = "Makefile",
+            .output = "parallel_n64_libretro.so",
+            .tag = "N64",
+            .platform = "unix",
+            .uses_cxx = true,
+            .tuned = true,
+            .extra_cflags = " -O3 -DNDEBUG -ffast-math -DNO_ASM -DARM -D__arm__ -DARM_ASM -D__NEON_OPT -DNOSSE -DARM_FIX",
+            .extra_make_args = " GIT_VERSION= WITH_DYNAREC=arm HAVE_NEON=1 HAVE_OPENGL=0 GLES=0 HAVE_PARALLEL=0 HAVE_PARALLEL_RSP=0 HAVE_THR_AL=1",
+        },
     };
 
     inline for (core_configs) |core| {

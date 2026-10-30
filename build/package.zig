@@ -90,6 +90,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         .{ .tag = "SNES", .core = "mednafen_supafaust_libretro.so", .core_src_tag = "SNES" },
 
         .{ .tag = "DS", .core = "dsperate_libretro.so", .core_src_tag = "DS" },
+        .{ .tag = "N64", .core = "parallel_n64_libretro.so", .core_src_tag = "N64" },
     };
 
     const err_msg = " || { echo 'Run `zig build` and `zig build cores` first, then re-run `zig build dist`' >&2; exit 1; }";
