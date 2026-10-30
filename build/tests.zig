@@ -591,8 +591,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
-
             .{ .name = "vol_brt", .module = host_vol_brt_mod },
+            .{ .name = "libretro", .module = host_libretro_mod },
         },
         .step = .{ "runner-input-tests", "Run runner input host tests" },
         .aggregate = false,
@@ -732,6 +732,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     }
     save_state_menu_tests.compile.root_module.addImport("runner_input", host_runner_input_stub_mod);
     runner_control_tests.compile.root_module.addImport("runner_input", host_runner_input_mod);
+    argonrun_input_tests.compile.root_module.addImport("input", host_input_mod);
+    argonrun_input_tests.compile.root_module.addImport("clock", host_clock_mod);
+    video_tests.compile.root_module.addImport("runner_log", host_runner_log_mod);
+    video_tests.compile.root_module.addImport("libretro", host_libretro_mod);
+    video_tests.compile.root_module.addImport("runner_ff", host_runner_ff_mod);
+    video_tests.compile.root_module.addImport("runner_shutdown_lifecycle", host_runner_shutdown_lifecycle_mod);
+    video_tests.compile.root_module.addImport("runner_input", host_runner_input_mod);
 
     const host_device_notify_mod = hostModule(b, optimize, .{ .root = "src/shared/device_notify.zig" });
     _ = addTest(b, test_step, optimize, .{
