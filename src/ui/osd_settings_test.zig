@@ -16,6 +16,9 @@ const scaleModeLabel = subject.scaleModeLabel;
 const scaleModeNext = subject.scaleModeNext;
 const scaleModePrev = subject.scaleModePrev;
 const scaleModeToString = subject.scaleModeToString;
+const effectsAvailable = subject.effectsAvailable;
+const resolveScaleMode = subject.resolveScaleMode;
+const ScalingFilter = subject.ScalingFilter;
 const std = @import("std");
 
 test "DS layout navigates independently of the LCD effect" {
@@ -154,15 +157,15 @@ test "scaleModeLabel: UI labels" {
 }
 
 test "scaleModeNext: cycles forward with wrap" {
-    try std.testing.expectEqual(ScaleMode.integer, scaleModeNext(.fit));
-    try std.testing.expectEqual(ScaleMode.stretch, scaleModeNext(.integer));
-    try std.testing.expectEqual(ScaleMode.fit, scaleModeNext(.stretch));
+    try std.testing.expectEqual(ScaleMode.integer, scaleModeNext(.fit, false));
+    try std.testing.expectEqual(ScaleMode.stretch, scaleModeNext(.integer, false));
+    try std.testing.expectEqual(ScaleMode.fit, scaleModeNext(.stretch, false));
 }
 
 test "scaleModePrev: cycles backward with wrap" {
-    try std.testing.expectEqual(ScaleMode.stretch, scaleModePrev(.fit));
-    try std.testing.expectEqual(ScaleMode.fit, scaleModePrev(.integer));
-    try std.testing.expectEqual(ScaleMode.integer, scaleModePrev(.stretch));
+    try std.testing.expectEqual(ScaleMode.stretch, scaleModePrev(.fit, false));
+    try std.testing.expectEqual(ScaleMode.fit, scaleModePrev(.integer, false));
+    try std.testing.expectEqual(ScaleMode.integer, scaleModePrev(.stretch, false));
 }
 
 test "isKnownScaleModeString: canonical values only" {
@@ -220,4 +223,44 @@ test "effect row ignores left and right when effects are unavailable" {
     try std.testing.expect(!subject.effectsAvailable(.fit, .bilinear));
     try std.testing.expect(!subject.effectsAvailable(.fit, .nearest));
     try std.testing.expect(subject.effectsAvailable(.integer, .bilinear));
+}
+
+test "overscale string round-trips" {
+    try std.testing.expectEqual(ScaleMode.overscale, scaleModeFromString("overscale"));
+    try std.testing.expectEqualStrings("overscale", scaleModeToString(.overscale));
+    try std.testing.expectEqualStrings("Overscale", scaleModeLabel(.overscale));
+    try std.testing.expect(isKnownScaleModeString("overscale"));
+}
+
+test "cycle includes overscale only when allowed" {
+    try std.testing.expectEqual(ScaleMode.overscale, scaleModeNext(.integer, true));
+    try std.testing.expectEqual(ScaleMode.stretch, scaleModeNext(.overscale, true));
+    try std.testing.expectEqual(ScaleMode.stretch, scaleModeNext(.integer, false));
+    try std.testing.expectEqual(ScaleMode.overscale, scaleModePrev(.stretch, true));
+    try std.testing.expectEqual(ScaleMode.integer, scaleModePrev(.stretch, false));
+    try std.testing.expectEqual(ScaleMode.integer, scaleModePrev(.overscale, true));
+}
+
+test "settings input cycles to overscale when allowed" {
+    const base: SettingsNavigationState = .{ .focus = .scaling, .scale_mode = .integer, .overlay_index = 0, .overlay_count = 1 };
+    try std.testing.expectEqual(ScaleMode.stretch, applySettingsInput(base, .right).scale_mode);
+    var allowed = base;
+    allowed.overscale_allowed = true;
+    try std.testing.expectEqual(ScaleMode.overscale, applySettingsInput(allowed, .right).scale_mode);
+}
+
+test "overscale locks filter and allows effects" {
+    try std.testing.expect(effectsAvailable(.overscale, .nearest));
+    const s = applySettingsInput(.{ .focus = .filter, .scale_mode = .overscale, .filter = .nearest, .overlay_index = 0, .overlay_count = 1 }, .right);
+    try std.testing.expectEqual(ScalingFilter.nearest, s.filter);
+}
+
+test "overscale clamps overlay index like integer" {
+    try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.overscale, 5, 2));
+}
+
+test "resolveScaleMode falls back to integer without opt-in" {
+    try std.testing.expectEqual(ScaleMode.integer, resolveScaleMode(.overscale, false));
+    try std.testing.expectEqual(ScaleMode.overscale, resolveScaleMode(.overscale, true));
+    try std.testing.expectEqual(ScaleMode.fit, resolveScaleMode(.fit, false));
 }

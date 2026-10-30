@@ -98,9 +98,9 @@ pub const ScaleState = struct {
     base_w: u32 = 0,
     /// Stores unscaled source height in pixels.
     base_h: u32 = 0,
-    /// Uses exact pixel replication for Integer while retaining the selected filter.
+    /// Uses exact pixel replication for Integer and Overscale while retaining the selected filter.
     pub fn effectiveFilter(self: *const ScaleState) @import("osd").ScalingFilter {
-        return if (self.mode == .integer) .nearest else self.filter;
+        return if (osd.isIntegerFamily(self.mode)) .nearest else self.filter;
     }
 };
 
@@ -112,7 +112,7 @@ pub const DisplayEffectState = struct {
 
 /// Returns the effect to draw: Off unless the effective filter is Nearest. The saved choice is unchanged.
 pub fn drawnEffect(state: *const State) display_effect.DisplayEffect {
-    return if (state.scale.mode == .integer) state.effect.active else .off;
+    return if (osd.isIntegerFamily(state.scale.mode)) state.effect.active else .off;
 }
 
 /// Identifies the native pixel format of a cached core frame.

@@ -49,7 +49,7 @@ pub fn setTheme(background: u32, foreground: u32, accent: u32) void {
 
 fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {
     const paths: []const []const u8 = switch (osd.get().settings_scale_mode) {
-        .integer => params.overlay_integer_paths,
+        .integer, .overscale => params.overlay_integer_paths,
         .fit => params.overlay_fit_paths,
         .stretch => &.{},
     };
@@ -87,7 +87,7 @@ fn applyScaleMode(params: anytype, allocator: std.mem.Allocator, new_mode: osd.S
     osd.setSettingsScaleMode(new_mode);
     scale_mode = new_mode;
 
-    const paths: []const []const u8 = if (new_mode == .integer) params.overlay_integer_paths else params.overlay_fit_paths;
+    const paths: []const []const u8 = if (osd.isIntegerFamily(new_mode)) params.overlay_integer_paths else params.overlay_fit_paths;
     overlay_index = @intCast(osd.clampOverlayIndexForMode(new_mode, overlay_index, paths.len));
     const dims = video.getBaseDimensions();
     const geometry = libretro.c.retro_game_geometry{
@@ -125,7 +125,7 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     osd.beginSettingsCard();
     osd.clearSettingsOverlayLabel();
     const paths: []const []const u8 = switch (scale_mode) {
-        .integer => params.overlay_integer_paths,
+        .integer, .overscale => params.overlay_integer_paths,
         .fit, .stretch => params.overlay_fit_paths,
     };
     overlay_count = @intCast(paths.len + 1);

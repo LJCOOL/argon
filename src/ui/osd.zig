@@ -171,7 +171,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
                     .effect => index == 3,
                     .ds_layout => index == 4,
                 };
-                const disabled = (index == 1 and osd_state.settings_scale_mode == .integer) or (index == 2 and osd_state.settings_scale_mode == .stretch) or (index == 3 and (!effectsAvailable(osd_state.settings_scale_mode, osd_state.settings_scaling_filter)));
+                const disabled = (index == 1 and settings_ops.isIntegerFamily(osd_state.settings_scale_mode)) or (index == 2 and osd_state.settings_scale_mode == .stretch) or (index == 3 and (!effectsAvailable(osd_state.settings_scale_mode, osd_state.settings_scaling_filter)));
                 const text_color = if (disabled) mutedSettingsTextColour(if (selected) ui.accentTextColour(accent, bg, fg) else fg, if (selected) accent else bg) else if (selected) ui.accentTextColour(accent, bg, fg) else fg;
                 atlas.drawTextUpright(body, pixels, width, label, @floatCast(14 * scale), @floatCast(y), text_color);
                 var buf: [96]u8 = undefined;
@@ -576,11 +576,17 @@ pub const scaleModeToString = settings_ops.scaleModeToString;
 /// Returns the display label for a mode.
 pub const scaleModeLabel = settings_ops.scaleModeLabel;
 
-/// Returns the next mode, wrapping from `.stretch` to `.fit`.
+/// Returns the next mode, wrapping from `.stretch` to `.fit`; skips `.overscale` unless allowed.
 pub const scaleModeNext = settings_ops.scaleModeNext;
 
-/// Returns the previous mode, wrapping from `.fit` to `.stretch`.
+/// Returns the previous mode, wrapping from `.fit` to `.stretch`; skips `.overscale` unless allowed.
 pub const scaleModePrev = settings_ops.scaleModePrev;
+
+/// Reports whether a mode uses whole-pixel multiples: Integer or Overscale.
+pub const isIntegerFamily = settings_ops.isIntegerFamily;
+
+/// Replaces `.overscale` with `.integer` when the system has not opted in.
+pub const resolveScaleMode = settings_ops.resolveScaleMode;
 
 /// Reports whether the input exactly names a supported mode.
 pub const isKnownScaleModeString = settings_ops.isKnownScaleModeString;
@@ -1015,7 +1021,7 @@ pub fn renderCardTile(
 
         const row_labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect", "DS layout" };
         const row_selected = [_]bool{ osd_state.settings_focus == .scaling, osd_state.settings_focus == .filter, osd_state.settings_focus == .overlay, osd_state.settings_focus == .effect, osd_state.settings_focus == .ds_layout };
-        const row_disabled = [_]bool{ false, osd_state.settings_scale_mode == .integer, overlay_disabled, !effectsAvailable(osd_state.settings_scale_mode, osd_state.settings_scaling_filter), false };
+        const row_disabled = [_]bool{ false, settings_ops.isIntegerFamily(osd_state.settings_scale_mode), overlay_disabled, !effectsAvailable(osd_state.settings_scale_mode, osd_state.settings_scaling_filter), false };
         const mode_value = scaleModeLabel(osd_state.settings_scale_mode);
         const overlay_value = settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_label);
         const effect_value = display_effect.label(osd_state.settings_display_effect);

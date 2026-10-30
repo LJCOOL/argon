@@ -87,7 +87,7 @@ pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, g
         return;
     }
     switch (scale_mode) {
-        .integer => {
+        .integer, .overscale => {
             const rect = computeIntegerRect(state.base_w, state.base_h);
             state.scale_draw_w = rect.draw_w;
             state.scale_draw_h = rect.draw_h;

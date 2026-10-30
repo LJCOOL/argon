@@ -52,7 +52,7 @@ pub fn saveRestore(allocator: std.mem.Allocator, system_tag: []const u8, stem: [
 pub fn selectOverlayPath(buf: []u8, system: *const argon_mod.System, scale_mode: osd.ScaleMode, overlay_index: usize) ?[:0]const u8 {
     if (scale_mode == .stretch) return null;
     if (overlay_index == 0) return null;
-    const array: []const []const u8 = if (scale_mode == .integer) system.overlays_integer else system.overlays_fit;
+    const array: []const []const u8 = if (osd.isIntegerFamily(scale_mode)) system.overlays_integer else system.overlays_fit;
     const real_idx = overlay_index - 1;
     if (real_idx >= array.len) return null;
     const roots = device.release_paths.Roots.fromEnvironment() catch return null;

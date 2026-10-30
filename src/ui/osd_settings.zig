@@ -57,6 +57,8 @@ pub const SettingsNavigationState = struct {
     system_tag: []const u8 = "",
     /// Stores the selected DS screen composition.
     ds_layout: DsLayout = .pip,
+    /// Offers Overscale while cycling Screen size when true.
+    overscale_allowed: bool = false,
 };
 
 /// Moves settings focus vertically and clamps at the first or last row.
@@ -89,8 +91,8 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
             result.focus = if (@intFromEnum(moved) < settingsRowCount(state.system_tag)) moved else state.focus;
         },
         .left => switch (state.focus) {
-            .scaling => result.scale_mode = scaleModePrev(state.scale_mode),
-            .filter => if (state.scale_mode != .integer) {
+            .scaling => result.scale_mode = scaleModePrev(state.scale_mode, state.overscale_allowed),
+            .filter => if (!isIntegerFamily(state.scale_mode)) {
                 result.filter = state.filter.previous();
             },
             .overlay => {
@@ -104,8 +106,8 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
             },
         },
         .right => switch (state.focus) {
-            .scaling => result.scale_mode = scaleModeNext(state.scale_mode),
-            .filter => if (state.scale_mode != .integer) {
+            .scaling => result.scale_mode = scaleModeNext(state.scale_mode, state.overscale_allowed),
+            .filter => if (!isIntegerFamily(state.scale_mode)) {
                 result.filter = state.filter.next();
             },
             .overlay => {
@@ -136,11 +138,12 @@ pub fn previousOverlayIndex(index: usize, count: usize) usize {
 }
 
 /// Video scaling mode selection.
-pub const ScaleMode = enum { fit, integer, stretch };
+pub const ScaleMode = enum { fit, integer, overscale, stretch };
 
 /// Parses a mode string; unknown values return `.fit`.
 pub fn scaleModeFromString(s: []const u8) ScaleMode {
     if (std.mem.eql(u8, s, "integer")) return .integer;
+    if (std.mem.eql(u8, s, "overscale")) return .overscale;
     if (std.mem.eql(u8, s, "stretch")) return .stretch;
     return .fit;
 }
@@ -150,6 +153,7 @@ pub fn scaleModeToString(m: ScaleMode) []const u8 {
     return switch (m) {
         .fit => "fit",
         .integer => "integer",
+        .overscale => "overscale",
         .stretch => "stretch",
     };
 }
@@ -159,31 +163,44 @@ pub fn scaleModeLabel(m: ScaleMode) []const u8 {
     return switch (m) {
         .fit => "Fit",
         .integer => "Integer",
+        .overscale => "Overscale",
         .stretch => "Stretch",
     };
 }
 
-/// Returns the next mode, wrapping from `.stretch` to `.fit`.
-pub fn scaleModeNext(m: ScaleMode) ScaleMode {
+/// Returns the next mode, wrapping from `.stretch` to `.fit`; skips `.overscale` unless allowed.
+pub fn scaleModeNext(m: ScaleMode, overscale_allowed: bool) ScaleMode {
     return switch (m) {
         .fit => .integer,
-        .integer => .stretch,
+        .integer => if (overscale_allowed) .overscale else .stretch,
+        .overscale => .stretch,
         .stretch => .fit,
     };
 }
 
-/// Returns the previous mode, wrapping from `.fit` to `.stretch`.
-pub fn scaleModePrev(m: ScaleMode) ScaleMode {
+/// Returns the previous mode, wrapping from `.fit` to `.stretch`; skips `.overscale` unless allowed.
+pub fn scaleModePrev(m: ScaleMode, overscale_allowed: bool) ScaleMode {
     return switch (m) {
         .fit => .stretch,
         .integer => .fit,
-        .stretch => .integer,
+        .overscale => .integer,
+        .stretch => if (overscale_allowed) .overscale else .integer,
     };
+}
+
+/// Reports whether a mode uses whole-pixel multiples: Integer or Overscale.
+pub fn isIntegerFamily(m: ScaleMode) bool {
+    return m == .integer or m == .overscale;
+}
+
+/// Replaces `.overscale` with `.integer` when the system has not opted in.
+pub fn resolveScaleMode(m: ScaleMode, overscale_allowed: bool) ScaleMode {
+    return if (m == .overscale and !overscale_allowed) .integer else m;
 }
 
 /// Reports whether the input exactly names a supported mode.
 pub fn isKnownScaleModeString(s: []const u8) bool {
-    return std.mem.eql(u8, s, "fit") or std.mem.eql(u8, s, "integer") or std.mem.eql(u8, s, "stretch");
+    return std.mem.eql(u8, s, "fit") or std.mem.eql(u8, s, "integer") or std.mem.eql(u8, s, "overscale") or std.mem.eql(u8, s, "stretch");
 }
 
 /// Returns zero for out-of-range fit/integer indices; stretch preserves every index.
@@ -191,7 +208,7 @@ pub fn clampOverlayIndexForMode(mode: ScaleMode, index: usize, array_len: usize)
     // Overlay index zero disables overlays; valid indices start at one.
     return switch (mode) {
         .stretch => index,
-        .fit, .integer => if (index > array_len) 0 else index,
+        .fit, .integer, .overscale => if (index > array_len) 0 else index,
     };
 }
 
@@ -209,9 +226,9 @@ pub fn settingsRowCount(system_tag: []const u8) usize {
     return if (display_effect.systemEffect(system_tag) == .off) 3 else 4;
 }
 
-/// Reports whether display effects can draw; only Integer mode aligns effects with source pixels.
+/// Reports whether display effects can draw; only Integer and Overscale align effects with source pixels.
 pub fn effectsAvailable(scale_mode: ScaleMode, _: ScalingFilter) bool {
-    return scale_mode == .integer;
+    return isIntegerFamily(scale_mode);
 }
 
 /// Selects pixel interpolation independently of viewport dimensions.
