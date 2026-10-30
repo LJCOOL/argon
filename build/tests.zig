@@ -55,7 +55,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const host_archive_file_mod = hostModule(b, optimize, .{ .root = "src/shared/archive_file.zig", .libc = true });
     _ = addTest(b, test_step, optimize, .{
-        .root = "src/runner/rom_zip_test.zig",
+        .root = "src/runner/rom/rom_zip_test.zig",
         .libc = true,
         .imports = &.{.{ .name = "archive_file", .module = host_archive_file_mod }},
         .step = .{ "rom-zip-tests", "Run cartridge ZIP loading tests" },
@@ -331,7 +331,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_flip_gfx_queue_mod = hostModule(b, optimize, .{ .root = "src/devices/flip/flip_gfx_queue.zig" });
-    const host_source_lease_mod = hostModule(b, optimize, .{ .root = "src/runner/source_lease.zig" });
+    const host_source_lease_mod = hostModule(b, optimize, .{ .root = "src/runner/rom/source_lease.zig" });
     for ([_]*std.Build.Module{ host_flip_gfx_queue_mod, host_source_lease_mod }) |subject_mod| {
         const subject_tests = b.addTest(.{ .root_module = subject_mod });
         test_step.dependOn(&b.addRunArtifact(subject_tests).step);
@@ -665,9 +665,9 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .step = .{ "browse-tests", "Run browse tests" },
         .run_name = "run browse_tests",
     });
-    browse_tests.compile.root_module.addAnonymousImport("cartridge_zip_fixture", .{ .root_source_file = b.path("src/runner/testing/zip/stored.zip") });
-    browse_tests.compile.root_module.addAnonymousImport("ds_zip_fixture", .{ .root_source_file = b.path("src/runner/testing/zip/ds.zip") });
-    browse_tests.compile.root_module.addAnonymousImport("multiple_zip_fixture", .{ .root_source_file = b.path("src/runner/testing/zip/multiple.zip") });
+    browse_tests.compile.root_module.addAnonymousImport("cartridge_zip_fixture", .{ .root_source_file = b.path("src/runner/rom/testing/zip/stored.zip") });
+    browse_tests.compile.root_module.addAnonymousImport("ds_zip_fixture", .{ .root_source_file = b.path("src/runner/rom/testing/zip/ds.zip") });
+    browse_tests.compile.root_module.addAnonymousImport("multiple_zip_fixture", .{ .root_source_file = b.path("src/runner/rom/testing/zip/multiple.zip") });
 
     const host_recents_mod = hostModule(b, optimize, .{
         .root = "src/launcher/library/recents.zig",
@@ -1521,7 +1521,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     runner_tests.compile.root_module.addImport("libretro", host_libretro_mod);
 
     const rom_loader_tests = addTest(b, test_step, optimize, .{
-        .root = "src/runner/rom_loader_test.zig",
+        .root = "src/runner/rom/rom_loader_test.zig",
         .libc = true,
         .imports = &.{.{ .name = "archive_file", .module = host_archive_file_mod }},
         .step = .{ "rom-loader-tests", "Run core-free ROM loading tests" },

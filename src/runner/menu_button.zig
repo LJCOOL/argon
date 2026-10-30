@@ -1,7 +1,7 @@
 //! Interprets Menu button holds: hint overlay display and exit-on-release.
 const input = @import("runner_input");
 const osd = @import("osd");
-const disc_swap = @import("disc_swap.zig");
+const rom = @import("rom/root.zig");
 const video = @import("video/root.zig");
 const monotonicNs = @import("clock").monotonicNs;
 
@@ -22,7 +22,7 @@ pub const MenuButton = struct {
                 self.hold_start_ns = monotonicNs();
             } else if (monotonicNs() - self.hold_start_ns >= 500_000_000) {
                 if (osd.get().active_osd == .none and !input_state.r_chord_live) {
-                    disc_swap.refreshDiscHint();
+                    rom.refreshDiscHint();
                     video.notifyHintOsd();
                 }
             }

@@ -4,8 +4,7 @@ const linux = std.os.linux;
 const core_frame = @import("core_frame");
 
 const libretro = @import("libretro");
-const rom_loader = @import("rom_loader.zig");
-const bios_check = @import("bios_check.zig");
+const rom_subsystem = @import("rom/root.zig");
 const video = @import("video/root.zig");
 const settings_card = @import("settings_card.zig");
 const settings_snapshot = @import("settings_snapshot.zig");
@@ -34,7 +33,6 @@ const ff_pacing = @import("ff_pacing.zig");
 const save_state_overlay = @import("savestate/root.zig");
 const core_startup = @import("core_startup.zig");
 const frame_pacing = @import("frame_pacing.zig");
-const disc_swap = @import("disc_swap.zig");
 const idle_watch = @import("idle_watch.zig");
 const menu_button = @import("menu_button.zig");
 const shutdown_session = @import("shutdown_session.zig");
@@ -94,7 +92,7 @@ pub fn saveRestoreSlot(
 }
 
 /// Prefetches a core and ROM off the main thread during launcher transitions.
-pub const launch_prefetch = @import("launch_prefetch.zig");
+pub const launch_prefetch = rom_subsystem.launch_prefetch;
 
 /// Carries paths, options, and runtime configuration.
 pub const GameParams = struct {
@@ -208,7 +206,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     settings_card.setTheme(params.theme_background, params.theme_foreground, params.theme_accent);
     osd.setSettingsButtonLayout(params.button_layout);
 
-    if (params.requires_bios) bios_check.check(params.bios_dir);
+    if (params.requires_bios) rom_subsystem.checkBios(params.bios_dir);
 
     const perf_log_startup: bool = if (std.c.getenv("ARGON_PERF_LOG")) |v| std.mem.len(v) > 0 else false;
 
@@ -241,7 +239,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         core_options.release(allocator, core_options_z);
     }
 
-    var prefetched_rom: ?rom_loader.Loaded = if (params.prefetched) |claimed| claimed.rom else null;
+    var prefetched_rom: ?rom_subsystem.LoadedRom = if (params.prefetched) |claimed| claimed.rom else null;
     defer if (prefetched_rom) |*unused| unused.deinit(allocator);
     var core_lib = if (params.prefetched) |claimed| claimed.lib else core_library.open(params.core_so_path) orelse return .{};
     defer core_lib.close();
@@ -306,7 +304,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     var rom = if (prefetched_rom) |claimed_rom| blk: {
         prefetched_rom = null;
         break :blk claimed_rom;
-    } else switch (rom_loader.load(allocator, params.io, params.core_name, params.rom_path, params.rom_extensions, &fns, sys_info)) {
+    } else switch (rom_subsystem.loadRom(allocator, params.io, params.core_name, params.rom_path, params.rom_extensions, &fns, sys_info)) {
         .loaded => |loaded_rom| loaded_rom,
         .failed => |launch_error| return .{ .launch_error = launch_error },
     };
@@ -326,7 +324,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     } else {
         core_startup.logSince("runner: retro_load_game ok", run_start_ns);
     }
-    disc_swap.refreshDiscHint();
+    rom_subsystem.refreshDiscHint();
 
     var av_info: libretro.c.retro_system_av_info = undefined;
     fns.retro_get_system_av_info(&av_info);
@@ -489,7 +487,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
             menu_button_state.updateHints(&input_state);
 
-            disc_swap.step(&input_state, &swap_after_one_frame);
+            rom_subsystem.stepDiscSwap(&input_state, &swap_after_one_frame);
         }
 
         const ff_pace_active = ff_pacing_state.update(&input_state, &frame_perf, &video_state);

@@ -412,7 +412,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .libc = true,
         .imports = &.{
             .{ .name = "flip_gfx_queue", .module = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_gfx_queue.zig" }) },
-            .{ .name = "source_lease", .module = appModule(b, target, optimize, .{ .root = "src/runner/source_lease.zig" }) },
+            .{ .name = "source_lease", .module = appModule(b, target, optimize, .{ .root = "src/runner/rom/source_lease.zig" }) },
             .{ .name = "display_effect", .module = display_effect_mod },
             .{ .name = "flip_gfx_backend", .module = flip_gfx_backend_mod },
             .{ .name = "device", .module = device_mod },

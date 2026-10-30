@@ -1,6 +1,6 @@
 //! Exercises launch prefetch claiming and release paths.
 const std = @import("std");
-const subject = @import("launch_prefetch.zig");
+const subject = @import("rom/launch_prefetch.zig");
 
 const missing_core: subject.Request = .{
     .core_name = "missing",

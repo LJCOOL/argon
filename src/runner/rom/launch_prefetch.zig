@@ -2,7 +2,7 @@
 const std = @import("std");
 const libretro = @import("libretro");
 const rom_loader = @import("rom_loader.zig");
-const core_library = @import("core_library.zig");
+const core_library = @import("../core_library.zig");
 const argonrun_log = @import("runner_log");
 
 /// Names the core and ROM to prefetch; `start` copies every path.
