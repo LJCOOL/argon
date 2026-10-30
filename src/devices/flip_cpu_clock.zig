@@ -12,9 +12,14 @@ pub const min_experimental_mhz = 1500;
 /// Gives the highest accepted experimental clock in MHz.
 pub const max_experimental_mhz = 1800;
 
-/// Parses an explicit DS clock request, or returns null when it is absent or out of range.
+/// Reports whether a core may use benchmark mode and experimental clocks.
+pub fn benchmarkCore(core: []const u8) bool {
+    return std.mem.eql(u8, core, "dsperate") or std.mem.eql(u8, core, "parallel_n64");
+}
+
+/// Parses an explicit clock request for a benchmark core, or returns null when absent or out of range.
 pub fn requested(core: []const u8, value: ?[]const u8) ?u32 {
-    if (!std.mem.eql(u8, core, "dsperate")) return null;
+    if (!benchmarkCore(core)) return null;
     const text = value orelse return null;
     const mhz = std.fmt.parseInt(u32, text, 10) catch return null;
     if (mhz < min_experimental_mhz or mhz > max_experimental_mhz) return null;

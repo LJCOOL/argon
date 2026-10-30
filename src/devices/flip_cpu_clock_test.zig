@@ -48,3 +48,15 @@ test "divider changes preserve unrelated register bits and restore low clocks" {
     try std.testing.expectEqual(@as(u16, 0xa5f3), regs[0x232]);
     try std.testing.expectEqual(low, try clock.read(&regs));
 }
+
+test "parallel_n64 accepts the same experimental clock range as DS" {
+    try std.testing.expectEqual(@as(?u32, 1600), clock.requested("parallel_n64", "1600"));
+    try std.testing.expectEqual(@as(?u32, null), clock.requested("parallel_n64", "1400"));
+    try std.testing.expectEqual(@as(?u32, null), clock.requested("gambatte", "1600"));
+}
+
+test "benchmark cores are dsperate and parallel_n64 only" {
+    try std.testing.expect(clock.benchmarkCore("dsperate"));
+    try std.testing.expect(clock.benchmarkCore("parallel_n64"));
+    try std.testing.expect(!clock.benchmarkCore("gambatte"));
+}

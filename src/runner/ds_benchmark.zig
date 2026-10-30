@@ -22,9 +22,9 @@ pub const Benchmark = struct {
     /// Reports whether the measurement window finished.
     complete: bool = false,
 
-    /// Enables benchmark mode for dsperate when ARGON_DS_BENCHMARK is 1.
+    /// Enables benchmark mode for dsperate or parallel_n64 when ARGON_DS_BENCHMARK is 1.
     pub fn init(core_name: []const u8) Benchmark {
-        return .{ .enabled = std.mem.eql(u8, core_name, "dsperate") and envEquals("ARGON_DS_BENCHMARK", "1") };
+        return .{ .enabled = benchmarkCore(core_name) and envEquals("ARGON_DS_BENCHMARK", "1") };
     }
 
     /// Runs one core frame with hash capture and returns its measured duration.
@@ -67,6 +67,10 @@ pub const Benchmark = struct {
         }
     }
 };
+
+fn benchmarkCore(core: []const u8) bool {
+    return std.mem.eql(u8, core, "dsperate") or std.mem.eql(u8, core, "parallel_n64");
+}
 
 fn envEquals(name: [*:0]const u8, expected: []const u8) bool {
     const value = std.c.getenv(name) orelse return false;
