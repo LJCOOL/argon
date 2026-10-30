@@ -33,6 +33,9 @@ pub const primeAsync = audio.primeAsync;
 /// Silences or restores fast-forward output.
 pub const setFastForwardMute = audio.setFastForwardMute;
 
+/// Retargets the resampler to a new core sample rate.
+pub const setSourceRate = audio.setSourceRate;
+
 /// Persists mute state and logs failures.
 pub const setInternalMute = audio.setInternalMute;
 

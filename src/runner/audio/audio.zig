@@ -49,8 +49,8 @@ pub const State = struct {
     writer_start_attempted: bool = false,
     /// Main thread only; counts frames staged in `single_accum_buf`.
     single_accum_frames: usize = 0,
-    /// Main stores it in `startGame` before spawning the writer; the writer then only reads it.
-    source_rate: u32 = 0,
+    /// Main stores at start and on core rate changes; the writer loads it per batch.
+    source_rate: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
     /// Writer thread only; resampler phase.
     rs_phase: u64 = 0,
     /// Writer thread only; previous left sample.
@@ -116,6 +116,13 @@ pub fn setHeadphoneBoost(enabled: bool) void {
     AudioCtl.setHeadphoneBoost(enabled);
 }
 
+/// Retargets the resampler when the core changes its sample rate; zero is ignored.
+pub fn setSourceRate(rate: u32) void {
+    const s = bound orelse return;
+    if (rate == 0) return;
+    s.source_rate.store(rate, .release);
+}
+
 /// Silences or restores fast-forward output.
 pub fn setFastForwardMute(muted: bool) void {
     const s = bound orelse return;
@@ -172,7 +179,8 @@ fn setWriterRealtime(prio: i32) void {
 fn writerLoop(s: *State) void {
     setWriterRealtime(40);
 
-    const src: u64 = if (s.source_rate != 0) s.source_rate else 48000;
+    const src_now = s.source_rate.load(.acquire);
+    const src: u64 = if (src_now != 0) src_now else 48000;
     const dst: u64 = if (prime.native_rate != 0) prime.native_rate else 48000;
     const period: u64 = prime.period_frames;
     var target_frames: u32 = @intCast((period * src + dst - 1) / dst);
@@ -256,7 +264,7 @@ fn stopWriterThread(s: *State) void {
 var scratch_buf: [8192]i16 = undefined;
 
 fn resampleStereoLinear(s: *State, src: [*c]const i16, src_frames: usize, out: []i16) usize {
-    const src_rate: u64 = s.source_rate;
+    const src_rate: u64 = s.source_rate.load(.acquire);
     const dst_rate: u64 = prime.native_rate;
     if (src_frames == 0) return 0;
     const max_out = out.len / 2;
@@ -299,7 +307,8 @@ fn writeiFramesNative(s: *State, data: [*c]const i16, frames: usize) audio_backo
     if (audio_ctl.output.load(.acquire) == .none) return .muted;
 
     var staged_frames: usize = frames;
-    if (s.source_rate != 0 and s.source_rate != prime.native_rate) {
+    const src_rate = s.source_rate.load(.acquire);
+    if (src_rate != 0 and src_rate != prime.native_rate) {
         staged_frames = resampleStereoLinear(s, data, frames, scratch_buf[0..]);
     } else {
         const cap = scratch_buf.len / 2;
@@ -375,7 +384,7 @@ pub fn ensurePrimed() bool {
 /// Resets audio state for a game.
 pub fn startGame(s: *State, core_sample_rate: u32) void {
     _ = ensurePrimed();
-    s.source_rate = core_sample_rate;
+    s.source_rate.store(core_sample_rate, .release);
 
     s.rs_phase = 0;
     s.rs_prev_l = 0;

@@ -22,6 +22,7 @@ pub const RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL: c_uint = 8;
 pub const RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY: c_uint = 9;
 /// Selects the accepted core pixel format.
 pub const RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: c_uint = 10;
+pub const RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: c_uint = 32;
 /// Supplies disk-control callbacks to the core.
 pub const RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE: c_uint = 13;
 /// Requests a configured core option value.
@@ -204,6 +205,9 @@ pub const DsNativeFrame = extern struct {
 };
 pub var ds_native_present: ?*const fn (*const DsNativeFrame) bool = null;
 
+/// Receives the core's new audio sample rate when it changes mid-run.
+pub var sample_rate_changed: ?*const fn (f64) void = null;
+
 /// Handles environment commands through C ABI.
 pub fn environmentCallback(cmd: c_uint, data: ?*anyopaque) callconv(.c) bool {
     return switch (cmd) {
@@ -231,6 +235,12 @@ pub fn environmentCallback(cmd: c_uint, data: ?*anyopaque) callconv(.c) bool {
             break :blk true;
         },
 
+        RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO => blk: {
+            const d = data orelse break :blk false;
+            const info: *const c.retro_system_av_info = @ptrCast(@alignCast(d));
+            if (sample_rate_changed) |hook| hook(info.timing.sample_rate);
+            break :blk true;
+        },
         RETRO_ENVIRONMENT_GET_VARIABLE => blk: {
             const rv = if (data) |d| @as(*c.retro_variable, @ptrCast(@alignCast(d))) else break :blk false;
             if (rv.key) |key_ptr| {
@@ -324,4 +334,19 @@ test "native DS environment handoff is optional and rejects invalid data" {
     try std.testing.expect(environmentCallback(ARGON_ENVIRONMENT_DS_NATIVE_FRAME, &frame));
     frame.version = 2;
     try std.testing.expect(!environmentCallback(ARGON_ENVIRONMENT_DS_NATIVE_FRAME, &frame));
+}
+
+test "system av info change forwards the new sample rate" {
+    const Hook = struct {
+        var seen: f64 = 0;
+        fn changed(rate: f64) void {
+            seen = rate;
+        }
+    };
+    sample_rate_changed = Hook.changed;
+    defer sample_rate_changed = null;
+    var info = std.mem.zeroes(c.retro_system_av_info);
+    info.timing.sample_rate = 22050;
+    try std.testing.expect(environmentCallback(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info));
+    try std.testing.expectEqual(@as(f64, 22050), Hook.seen);
 }

@@ -35,6 +35,12 @@ const shutdown_session = @import("shutdown_session.zig");
 const ControlIteration = @import("menu/root.zig").ControlIteration;
 const UiLayout = @import("ui_layout");
 
+/// Retargets audio when the core reports a new sample rate; rejects implausible values.
+fn applyCoreSampleRate(rate: f64) void {
+    if (!(rate > 0 and rate < 1_000_000)) return;
+    audio.setSourceRate(@intFromFloat(rate));
+}
+
 /// Starts asynchronous audio priming.
 pub fn primeAudioAsync(sample_rate: u32) void {
     audio.primeAsync(sample_rate);
@@ -338,6 +344,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     if (ds_overclock == null) cpu_ctl.setCpuGovernorOndemand();
 
     core_subsystem.startAudio(&audio_state, av_info.timing.sample_rate, run_start_ns);
+    libretro.sample_rate_changed = applyCoreSampleRate;
+    defer libretro.sample_rate_changed = null;
 
     audio.synchronizeHeadphone(true);
     audio.setVolumeLevel(vol_brt.currentVolumePercent());

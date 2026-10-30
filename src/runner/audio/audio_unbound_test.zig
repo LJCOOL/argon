@@ -32,3 +32,13 @@ test "ensurePrimed joins an async prime so no thread stays pending" {
     _ = subject.ensurePrimed();
     try std.testing.expect(!subject.primePending());
 }
+
+test "setSourceRate retargets the bound state and ignores zero" {
+    var state: subject.State = .{};
+    subject.bind(&state);
+    defer subject.unbind();
+    subject.setSourceRate(22050);
+    try std.testing.expectEqual(@as(u32, 22050), state.source_rate.load(.acquire));
+    subject.setSourceRate(0);
+    try std.testing.expectEqual(@as(u32, 22050), state.source_rate.load(.acquire));
+}
