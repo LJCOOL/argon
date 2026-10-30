@@ -22,17 +22,15 @@ const vol_brt = @import("vol_brt");
 const input_map = @import("input_map");
 const core_subsystem = @import("core/root.zig");
 const console_settings = @import("console_settings");
-const headphone_sync = @import("audio/root.zig");
 const monotonicNs = @import("clock").monotonicNs;
 const control_iteration = @import("menu/root.zig").control_iteration;
 const frame_perf_mod = @import("frame_perf.zig");
 const ds_benchmark = @import("ds_benchmark.zig");
 const invokeCore = libretro.invokeCore;
 const ff_pacing = @import("ff_pacing.zig");
-const save_state_overlay = @import("savestate/root.zig");
 const frame_pacing = @import("frame_pacing.zig");
 const idle_watch = @import("idle_watch.zig");
-const menu_button = @import("menu/root.zig");
+const menu = @import("menu/root.zig");
 const shutdown_session = @import("shutdown_session.zig");
 const ControlIteration = @import("menu/root.zig").ControlIteration;
 const UiLayout = @import("ui_layout");
@@ -171,12 +169,12 @@ pub const RunResult = struct {
 
 /// Synchronizes headphone hardware and gain after a notification or lifecycle boundary.
 pub fn synchronizeHeadphone(force: bool) void {
-    headphone_sync.synchronizeHeadphone(force);
+    audio.synchronizeHeadphone(force);
 }
 
 /// Returns the last successfully synchronized headphone state for launcher rendering.
 pub fn headphoneState() ?bool {
-    return headphone_sync.headphoneState();
+    return audio.headphoneState();
 }
 
 /// Opens input through `Ops`, logs the error name on failure, and returns a launcher message.
@@ -341,7 +339,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     core_subsystem.startAudio(&audio_state, av_info.timing.sample_rate, run_start_ns);
 
-    headphone_sync.synchronizeHeadphone(true);
+    audio.synchronizeHeadphone(true);
     audio.setVolumeLevel(vol_brt.currentVolumePercent());
 
     savestate.loadSram(&fns, allocator, params.save_path);
@@ -407,12 +405,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     var swap_after_one_frame: bool = false;
 
-    var menu_button_state: menu_button.MenuButton = .{};
+    var menu_button_state: menu.MenuButton = .{};
 
     var ff_pacing_state: ff_pacing.FfPacing = .{};
     var should_exit: bool = false;
-    var save_overlay: save_state_overlay.Overlay = .{};
-    const overlay_config: save_state_overlay.Config = .{
+    var save_overlay: savestate.Overlay = .{};
+    const overlay_config: savestate.Config = .{
         .io = params.io,
         .slot_dir = params.savestate_slot_dir,
         .ui_layout = runner_ui_layout,
@@ -481,7 +479,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             video.renderBrightnessOsdIfActive();
 
             control_iteration.runSteadyStateControls(control_ops, true);
-            control_iteration.synchronizePendingHeadphone(headphone_sync.PendingHeadphoneOps);
+            control_iteration.synchronizePendingHeadphone(audio.PendingHeadphoneOps);
 
             menu_button_state.updateHints(&input_state);
 
@@ -502,7 +500,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
         ff_pacing_state.pace(&deadline_ns, ff_pace_active, frame_target_ns);
 
-        if (menu_button.MenuButton.consumeExit(&input_state)) {
+        if (menu.MenuButton.consumeExit(&input_state)) {
             should_exit = true;
             break;
         }
