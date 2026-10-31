@@ -143,7 +143,7 @@ pub fn register(b: *std.Build, config: modules.Config, aggregate: *std.Build.Ste
             .platform = "unix",
             .uses_cxx = true,
             .tuned = true,
-            .extra_cflags = " -O3 -DNDEBUG -ffast-math -DNO_ASM -DARM -D__arm__ -DARM_ASM -D__NEON_OPT -DNOSSE -DARM_FIX -DNO_64DD -DPARALLEL_MAX_WORKERS=2u -DCART_ROM_MAX_BYTES=0x1000000 -DSOFT_STATS",
+            .extra_cflags = " -O3 -DNDEBUG -ffast-math -DNO_ASM -DARM -D__arm__ -DARM_ASM -D__NEON_OPT -DNOSSE -DARM_FIX -DNO_64DD -DPARALLEL_MAX_WORKERS=2u -DCART_ROM_MAX_BYTES=0x2000000 -DNEW_DYNAREC_CACHE_SHIFT=24 -DSOFT_STATS",
             .extra_make_args = " GIT_VERSION= WITH_DYNAREC=arm HAVE_NEON=1 HAVE_OPENGL=0 GLES=0 HAVE_PARALLEL=0 HAVE_PARALLEL_RSP=0 HAVE_THR_AL=1 HAVE_SOFT=1",
         },
     };
