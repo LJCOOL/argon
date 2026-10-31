@@ -249,7 +249,10 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     var prefetched_rom: ?rom_subsystem.LoadedRom = if (params.prefetched) |claimed| claimed.rom else null;
     defer if (prefetched_rom) |*unused| unused.deinit(allocator);
     var core_lib = if (params.prefetched) |claimed| claimed.lib else core_subsystem.openCoreLibrary(params.core_so_path) orelse return .{};
-    defer core_lib.close();
+    defer {
+        core_lib.close();
+        core_subsystem.logCoreMemory("runner: memory after core close");
+    }
 
     if (params.prefetched != null) {
         core_subsystem.logSince("runner: core dlopen done (prefetched)", run_start_ns);

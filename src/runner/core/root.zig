@@ -18,6 +18,8 @@ pub const logSince = core_startup.logSince;
 
 /// Opens the core library, or logs the dlerror text and returns null.
 pub const openCoreLibrary = core_library.open;
+/// Logs system and process memory figures under a label.
+pub const logCoreMemory = core_library.logMemory;
 
 /// Frees an array from build; clear any libretro reference to it first.
 pub const releaseCoreOptions = core_options.release;
