@@ -36,6 +36,7 @@ test "layout tiles render each overlay class at native Flip and 1024x768 layout 
         .{ .kind = .brightness, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
         .{ .kind = .disc, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
         .{ .kind = .warning, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
+        .{ .kind = .control_layout, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
         .{ .kind = .hints, .flip_w = 400, .flip_h = 272, .large_w = 600, .large_h = 408 },
         .{ .kind = .settings, .flip_w = 560, .flip_h = 312, .large_w = 840, .large_h = 468 },
     };
@@ -92,7 +93,7 @@ test "layout overlay positions preserve Flip and fit centered 1024x768 layout vi
     const flip_strip = layoutTilePosition(flip, .volume, 1, true);
     try std.testing.expectEqual(@as(u32, 0), flip_strip.x);
     try std.testing.expectEqual(@as(u32, 504), flip_strip.y);
-    for ([_]CardType{ .volume, .brightness, .disc, .warning, .hints, .settings }) |kind| {
+    for ([_]CardType{ .volume, .brightness, .disc, .warning, .hints, .settings, .control_layout }) |kind| {
         const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, kind, 5, 0xff101010, 0xfff0f0f0, 0xffe94560);
         const pos = layoutTilePosition(large, kind, 1, true);
         try std.testing.expect(pos.x >= large.origin_x);
@@ -325,4 +326,9 @@ test "adaptive hints tile without disc hint leaves one row step transparent at t
     const top: usize = 20 * 3;
     for (tile.pixels[0 .. top * tile.width]) |pixel| try std.testing.expectEqual(@as(u8, 0), pixel.a);
     try std.testing.expect(tile.pixels[(top + 2) * tile.width + tile.width / 2].a != 0);
+}
+
+test "control layout strip names the D-pad and stick layouts" {
+    try std.testing.expectEqualStrings("DPAD", subject.controlLayoutLabel(0));
+    try std.testing.expectEqualStrings("STICK", subject.controlLayoutLabel(1));
 }

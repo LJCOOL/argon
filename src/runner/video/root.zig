@@ -44,6 +44,9 @@ pub const notifyBrightnessChange = video.notifyBrightnessChange;
 /// Shows the disc swap overlay.
 pub const notifyDiscSwap = video.notifyDiscSwap;
 
+/// Shows the N64 control layout overlay.
+pub const notifyControlLayout = video.notifyControlLayout;
+
 /// Shows a transient hint overlay.
 pub const notifyHintOsd = video.notifyHintOsd;
 

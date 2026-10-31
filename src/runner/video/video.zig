@@ -830,6 +830,8 @@ pub const notifyDiscSwap = osd_events.notifyDiscSwap;
 /// Re-exports the OSD event entry point.
 pub const notifyBrightnessChange = osd_events.notifyBrightnessChange;
 /// Re-exports the OSD event entry point.
+pub const notifyControlLayout = osd_events.notifyControlLayout;
+/// Re-exports the OSD event entry point.
 pub const notifyHintOsd = osd_events.notifyHintOsd;
 /// Re-exports the OSD event entry point.
 pub const notifyIdleWarning = osd_events.notifyIdleWarning;

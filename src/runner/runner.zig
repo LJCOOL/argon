@@ -497,6 +497,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             menu_button_state.updateHints(&input_state);
 
             rom_subsystem.stepDiscSwap(&input_state, &swap_after_one_frame);
+            if (input.consumePendingControlLayoutChange(&input_state)) video.notifyControlLayout(input_state.n64_stick_layout);
         }
 
         const ff_pace_active = ff_pacing_state.update(&input_state, &frame_perf, &video_state);

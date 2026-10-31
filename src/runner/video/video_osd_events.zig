@@ -19,6 +19,11 @@ pub fn notifyDiscSwap(disc_num: u8) void {
     osd.triggerOsd(.disc, 0, disc_num, 1_000_000_000, @as(i64, @intCast(clock.nowNs())));
 }
 
+/// Shows the active N64 control layout for one second.
+pub fn notifyControlLayout(stick: bool) void {
+    osd.triggerOsd(.control_layout, @intFromBool(stick), 0, 1_000_000_000, @as(i64, @intCast(clock.nowNs())));
+}
+
 /// Shows brightness level for one second.
 pub fn notifyBrightnessChange(level: u8) void {
     const osd_state = &video_state.current().osd_state;

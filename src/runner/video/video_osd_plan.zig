@@ -64,7 +64,7 @@ pub fn activeOsdState(requested_ui_scale: ?u8) OsdState {
         });
     }
     switch (osd.get().active_osd) {
-        .volume, .brightness, .disc, .warning => {
+        .volume, .brightness, .disc, .warning, .control_layout => {
             if (!osd.get().strip_tile_ready) {
                 const card_type = osd.getActiveCardType();
                 const level = if (card_type == .disc) osd.get().disc_num_cache else osd.get().osd_level_cache;

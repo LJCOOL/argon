@@ -89,7 +89,7 @@ test "adaptive OSD positions clamp progress in both directions" {
         .{ .layout = Layout.init(1025, 769, null, 3), .strip_x = 1, .card_x = 212, .settings_x = 92, .strip_y = 684, .hints_y = 240, .settings_y = 180, .offscreen_y = 798 },
     };
     for (cases) |case| {
-        for ([_]CardType{ .volume, .brightness, .disc, .warning, .hints, .settings }) |kind| {
+        for ([_]CardType{ .volume, .brightness, .disc, .warning, .hints, .settings, .control_layout }) |kind| {
             const x = if (kind == .settings) case.settings_x else if (kind == .hints) case.card_x else case.strip_x;
             const y = if (kind == .hints) case.hints_y else if (kind == .settings) case.settings_y else case.strip_y;
             for ([_]bool{ true, false }) |appearing| {

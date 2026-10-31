@@ -198,12 +198,13 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
             .volume => "VOLUME",
             .brightness => "BRIGHTNESS",
             .warning => "AUTO POWER OFF",
+            .control_layout => controlLayoutLabel(level),
             else => "DISC",
         };
         var disc_buf: [16]u8 = undefined;
         if (kind == .disc) label = std.fmt.bufPrint(&disc_buf, "DISC {d}", .{level}) catch "DISC";
         atlas.drawTextUpright(header, pixels, width, label, @floatCast(12 * scale), @floatCast(4 * scale), fg);
-        if (kind != .disc) {
+        if (kind != .disc and kind != .control_layout) {
             const x = (12.0 + @as(f64, atlas.measureText(header, label)) / scale + 16.0) * scale;
             widgets.drawSegmentedBar(&ctx, x, 7 * scale, 5 * scale, 14 * scale, scale, @as(f64, @floatFromInt(if (kind == .warning) osd_state.osd_level_cache else stripFilledSegments(level))) / 10.0, bg, accent, STRIP_BACKDROP_ALPHA) catch {};
         }
@@ -602,7 +603,7 @@ pub const CardType = geometry_ops.CardType;
 pub const OsdAnimState = enum { idle, appearing, visible, dismissing, held_visible };
 
 /// Active OSD content selection.
-pub const OsdType = enum { none, volume, brightness, disc, warning, hints, settings };
+pub const OsdType = enum { none, volume, brightness, disc, warning, hints, settings, control_layout };
 
 /// OSD animation duration (monotonic nanoseconds).
 pub const ANIM_DURATION_NS: i64 = 120_000_000;
@@ -757,6 +758,7 @@ pub fn getActiveCardType() CardType {
         .warning => CardType.warning,
         .hints => CardType.hints,
         .settings => CardType.settings,
+        .control_layout => CardType.control_layout,
         .none => CardType.volume,
     };
 }
@@ -764,9 +766,14 @@ pub fn getActiveCardType() CardType {
 /// Reports whether active OSD content uses a full-width strip.
 pub fn activeOsdIsStrip() bool {
     return switch (osd_state.active_osd) {
-        .volume, .brightness, .disc, .warning => true,
+        .volume, .brightness, .disc, .warning, .control_layout => true,
         else => false,
     };
+}
+
+/// Names the N64 control layout strip: level 0 is the D-pad, otherwise the stick.
+pub fn controlLayoutLabel(level: u8) []const u8 {
+    return if (level == 0) "DPAD" else "STICK";
 }
 
 /// Maps a percentage level to ten floor-rounded segments, capped at ten.
@@ -880,6 +887,7 @@ pub fn renderStripTile(
             label_text = std.fmt.bufPrint(&text_buf, "DISC {d}", .{level}) catch "DISC ?";
         },
         .warning => label_text = "AUTO POWER OFF",
+        .control_layout => label_text = controlLayoutLabel(level),
         else => {},
     }
     const label_first_char: u21 = switch (card_type) {

@@ -973,42 +973,57 @@ test "n64 L2 autorepeat does not toggle" {
     try std.testing.expect(!h.st.n64_stick_layout);
 }
 
-test "n64 L2 and R2 never reach the core" {
+test "n64 L2 never reaches the core but R2 does" {
     var h: ChordHarness = undefined;
     try n64Harness(&h);
     defer h.end();
     try h.feed(&.{ chordKey(K.KEY_L2, EV_KEY_DOWN), chordKey(K.KEY_R2, EV_KEY_DOWN) });
     try std.testing.expectEqual(@as(i16, 0), joy(libretro.RETRO_DEVICE_ID_JOYPAD_L2));
-    try std.testing.expectEqual(@as(i16, 0), joy(libretro.RETRO_DEVICE_ID_JOYPAD_R2));
-    const trig = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2) | joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2);
-    try std.testing.expectEqual(@as(u32, 0), h.st.button_state & trig);
+    try std.testing.expectEqual(@as(i16, 1), joy(libretro.RETRO_DEVICE_ID_JOYPAD_R2));
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2));
 }
 
-test "n64 X and A are C-Left and C-Down without shift" {
+test "n64 stick layout maps A to L" {
     var h: ChordHarness = undefined;
     try n64Harness(&h);
     defer h.end();
-    try h.feed(&.{ chordKey(K.KEY_X, EV_KEY_DOWN), chordKey(K.KEY_A, EV_KEY_DOWN) });
-    try std.testing.expectEqual(@as(i16, 32767), stick(RIGHT_STICK, AX));
-    try std.testing.expectEqual(@as(i16, 32767), stick(RIGHT_STICK, AY));
-    try std.testing.expectEqual(@as(i16, 0), joy(libretro.RETRO_DEVICE_ID_JOYPAD_X));
+    try h.feed(&.{chordKey(K.KEY_A, EV_KEY_DOWN)});
+    try std.testing.expectEqual(@as(i16, 1), joy(libretro.RETRO_DEVICE_ID_JOYPAD_L));
     try std.testing.expectEqual(@as(i16, 0), joy(libretro.RETRO_DEVICE_ID_JOYPAD_A));
+    try std.testing.expectEqual(@as(i16, 0), joy(libretro.RETRO_DEVICE_ID_JOYPAD_L2));
 }
 
-test "n64 R2 shifts X and A to C-Up and C-Right" {
+test "n64 dpad layout maps A to Z" {
     var h: ChordHarness = undefined;
     try n64Harness(&h);
     defer h.end();
-    try h.feed(&.{
-        chordKey(K.KEY_R2, EV_KEY_DOWN),
-        chordKey(K.KEY_X, EV_KEY_DOWN),
-        chordKey(K.KEY_A, EV_KEY_DOWN),
-    });
-    try std.testing.expectEqual(@as(i16, -32767), stick(RIGHT_STICK, AY));
-    try std.testing.expectEqual(@as(i16, -32767), stick(RIGHT_STICK, AX));
-    try h.feed(&.{ chordKey(K.KEY_A, EV_KEY_UP), chordKey(K.KEY_R2, EV_KEY_UP) });
-    try std.testing.expectEqual(@as(i16, 32767), stick(RIGHT_STICK, AX));
-    try std.testing.expectEqual(@as(i16, 0), stick(RIGHT_STICK, AY));
+    try h.feed(&.{ chordKey(K.KEY_L2, EV_KEY_DOWN), chordKey(K.KEY_L2, EV_KEY_UP), chordKey(K.KEY_A, EV_KEY_DOWN) });
+    try std.testing.expectEqual(@as(i16, 1), joy(libretro.RETRO_DEVICE_ID_JOYPAD_L2));
+    try std.testing.expectEqual(@as(i16, 0), joy(libretro.RETRO_DEVICE_ID_JOYPAD_A));
+    try std.testing.expectEqual(@as(i16, 0), joy(libretro.RETRO_DEVICE_ID_JOYPAD_L));
+}
+
+test "n64 R2 held passes face buttons to the core C-button mode" {
+    var h: ChordHarness = undefined;
+    try n64Harness(&h);
+    defer h.end();
+    try h.feed(&.{ chordKey(K.KEY_R2, EV_KEY_DOWN), chordKey(K.KEY_A, EV_KEY_DOWN), chordKey(K.KEY_X, EV_KEY_DOWN) });
+    try std.testing.expectEqual(@as(i16, 1), joy(libretro.RETRO_DEVICE_ID_JOYPAD_A));
+    try std.testing.expectEqual(@as(i16, 1), joy(libretro.RETRO_DEVICE_ID_JOYPAD_X));
+    try std.testing.expectEqual(@as(i16, 0), joy(libretro.RETRO_DEVICE_ID_JOYPAD_L));
+    try std.testing.expectEqual(@as(i16, 0), stick(RIGHT_STICK, AX));
+    try h.feed(&.{chordKey(K.KEY_R2, EV_KEY_UP)});
+    try std.testing.expectEqual(@as(i16, 1), joy(libretro.RETRO_DEVICE_ID_JOYPAD_L));
+}
+
+test "n64 L2 press queues one layout notice" {
+    var h: ChordHarness = undefined;
+    try n64Harness(&h);
+    defer h.end();
+    try std.testing.expect(!subject.consumePendingControlLayoutChange(&h.st));
+    try h.feed(&.{ chordKey(K.KEY_L2, EV_KEY_DOWN), chordKey(K.KEY_L2, 2), chordKey(K.KEY_L2, EV_KEY_UP) });
+    try std.testing.expect(subject.consumePendingControlLayoutChange(&h.st));
+    try std.testing.expect(!subject.consumePendingControlLayoutChange(&h.st));
 }
 
 test "n64 L2 ignored while save state menu active" {
@@ -1037,17 +1052,4 @@ test "layouts disabled leaves joypad and analog unchanged" {
     try std.testing.expectEqual(@as(i16, 1), joy(libretro.RETRO_DEVICE_ID_JOYPAD_X));
     try std.testing.expectEqual(@as(i16, 0), stick(LEFT_STICK, AX));
     try std.testing.expectEqual(@as(i16, 0), stick(RIGHT_STICK, AX));
-}
-
-test "n64 R2 shift clears across the save state menu" {
-    var h: ChordHarness = undefined;
-    try n64Harness(&h);
-    defer h.end();
-    try h.feed(&.{chordKey(K.KEY_R2, EV_KEY_DOWN)});
-    subject.setSaveStateMenuActive(&h.st, true);
-    try h.feed(&.{chordKey(K.KEY_R2, EV_KEY_UP)});
-    subject.setSaveStateMenuActive(&h.st, false);
-    try h.feed(&.{chordKey(K.KEY_X, EV_KEY_DOWN)});
-    try std.testing.expect(!h.st.n64_c_shift);
-    try std.testing.expectEqual(@as(i16, 32767), stick(RIGHT_STICK, AX));
 }

@@ -77,7 +77,7 @@ pub const STRIP_Y_OFFSCREEN: u32 = SCREEN_H + SLIDE_OFFSET;
 /// Strip slide distance (pixels).
 pub const STRIP_SLIDE_DISTANCE: u32 = STRIP_Y_OFFSCREEN - STRIP_Y_FINAL;
 /// OSD card tile content selection.
-pub const CardType = enum { volume, brightness, disc, warning, hints, settings };
+pub const CardType = enum { volume, brightness, disc, warning, hints, settings, control_layout };
 
 /// Card slide offset beyond screen height (pixels).
 pub const SLIDE_OFFSET: u32 = 20;

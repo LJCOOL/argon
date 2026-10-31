@@ -35,12 +35,12 @@ pub const State = struct {
     stylus_y: u8 = 96,
     /// Whether DS stylus emulation is enabled for this game.
     touch_controls_enabled: bool = false,
-    /// Whether L2 layout switching and R2 C-button shift are enabled.
+    /// Whether L2 layout switching and the A-button remap are enabled.
     n64_control_layouts_enabled: bool = false,
     /// Whether the D-pad drives the N64 stick and L acts as Z.
     n64_stick_layout: bool = true,
-    /// Whether R2 currently shifts X and A to C-Up and C-Right.
-    n64_c_shift: bool = false,
+    /// Pending N64 layout-switch edge for the on-screen notice.
+    pending_control_layout_change: bool = false,
     /// Latest volume change awaiting consumption.
     pending_volume: ?u8 = null,
     /// Latest brightness change awaiting consumption.
@@ -192,7 +192,7 @@ const monotonicNs = clock.monotonicNsSigned;
 pub const Mode = struct {
     /// Enables the DS L2 stylus mapping.
     touch_controls: bool = false,
-    /// Enables the N64 L2 layout switch and R2 C-button shift.
+    /// Enables the N64 L2 layout switch and A-button remap.
     n64_control_layouts: bool = false,
 };
 
@@ -257,21 +257,21 @@ pub fn handleScreenSwapEvent(s: *State, menu_is_held: bool, code: u16, value: i3
     return true;
 }
 
-/// Consumes N64 L2 and R2 events: L2 presses switch layouts, R2 holds shift C buttons.
+/// Consumes N64 L2 events; each press switches layouts and queues the layout notice.
 pub fn handleN64LayoutEvent(s: *State, code: u16, value: i32) bool {
-    if (!s.n64_control_layouts_enabled) return false;
-    switch (buttons.fromKeycode(code)) {
-        .l2 => if (value == EV_KEY_DOWN) {
-            s.n64_stick_layout = !s.n64_stick_layout;
-        },
-        .r2 => if (value == EV_KEY_DOWN) {
-            s.n64_c_shift = true;
-        } else if (value == EV_KEY_UP) {
-            s.n64_c_shift = false;
-        },
-        else => return false,
+    if (!s.n64_control_layouts_enabled or buttons.fromKeycode(code) != .l2) return false;
+    if (value == EV_KEY_DOWN) {
+        s.n64_stick_layout = !s.n64_stick_layout;
+        s.pending_control_layout_change = true;
     }
     return true;
+}
+
+/// Returns and clears the pending N64 layout-switch edge.
+pub fn consumePendingControlLayoutChange(s: *State) bool {
+    const p = s.pending_control_layout_change;
+    s.pending_control_layout_change = false;
+    return p;
 }
 
 const DPAD_BITS = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP) |
@@ -279,14 +279,21 @@ const DPAD_BITS = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP) |
     joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT) |
     joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT);
 
+// R2 is the core's C-button mode, which needs A as C-Right.
 fn n64JoypadBits(s: *State) u32 {
     const l = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L);
     const l2 = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2);
-    var bits = s.button_state & ~(l2 | joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2) |
-        joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_X) | joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_A));
+    const a = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_A);
+    var bits = s.button_state & ~l2;
+    const c_mode = bits & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2) != 0;
+    const a_held = !c_mode and bits & a != 0;
+    if (!c_mode) bits &= ~a;
     if (s.n64_stick_layout) {
         if (bits & l != 0) bits |= l2;
         bits &= ~(DPAD_BITS | l);
+        if (a_held) bits |= l;
+    } else if (a_held) {
+        bits |= l2;
     }
     return bits;
 }
@@ -297,22 +304,11 @@ fn axis(s: *State, negative: c_uint, positive: c_uint) i16 {
     return (pos - neg) * 0x7fff;
 }
 
-// Core reads right-stick X<0 as C-Right, Y<0 as C-Up.
 fn n64Analog(s: *State, index: c_uint, id: c_uint) i16 {
-    const x_id = libretro.RETRO_DEVICE_ID_JOYPAD_X;
-    const a_id = libretro.RETRO_DEVICE_ID_JOYPAD_A;
-    const none = libretro.RETRO_DEVICE_ID_JOYPAD_R3;
-    return switch (index) {
-        libretro.RETRO_DEVICE_INDEX_ANALOG_LEFT => if (!s.n64_stick_layout) 0 else switch (id) {
-            libretro.RETRO_DEVICE_ID_ANALOG_X => axis(s, libretro.RETRO_DEVICE_ID_JOYPAD_LEFT, libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT),
-            libretro.RETRO_DEVICE_ID_ANALOG_Y => axis(s, libretro.RETRO_DEVICE_ID_JOYPAD_UP, libretro.RETRO_DEVICE_ID_JOYPAD_DOWN),
-            else => 0,
-        },
-        libretro.RETRO_DEVICE_INDEX_ANALOG_RIGHT => switch (id) {
-            libretro.RETRO_DEVICE_ID_ANALOG_X => if (s.n64_c_shift) axis(s, a_id, none) else axis(s, none, x_id),
-            libretro.RETRO_DEVICE_ID_ANALOG_Y => if (s.n64_c_shift) axis(s, x_id, none) else axis(s, none, a_id),
-            else => 0,
-        },
+    if (index != libretro.RETRO_DEVICE_INDEX_ANALOG_LEFT or !s.n64_stick_layout) return 0;
+    return switch (id) {
+        libretro.RETRO_DEVICE_ID_ANALOG_X => axis(s, libretro.RETRO_DEVICE_ID_JOYPAD_LEFT, libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT),
+        libretro.RETRO_DEVICE_ID_ANALOG_Y => axis(s, libretro.RETRO_DEVICE_ID_JOYPAD_UP, libretro.RETRO_DEVICE_ID_JOYPAD_DOWN),
         else => 0,
     };
 }
@@ -369,7 +365,6 @@ pub fn setSaveStateMenuActive(s: *State, active: bool) void {
     clearSaveStateMenuEvents(s);
     s.save_state_menu_active = active;
     s.button_state = 0;
-    s.n64_c_shift = false;
 
     for (&s.suppressed_keys, 0..) |*suppressed, index| {
         suppressed.* = s.physical_keys[index];
