@@ -35,7 +35,7 @@ pub const State = struct {
     stylus_y: u8 = 96,
     /// Whether DS stylus emulation is enabled for this game.
     touch_controls_enabled: bool = false,
-    /// Whether L2 layout switching and the A-button remap are enabled.
+    /// Whether L2 layout switching, the A remap, and R2 C buttons are enabled.
     n64_control_layouts_enabled: bool = false,
     /// Whether the D-pad drives the N64 stick and L acts as Z.
     n64_stick_layout: bool = true,
@@ -192,7 +192,7 @@ const monotonicNs = clock.monotonicNsSigned;
 pub const Mode = struct {
     /// Enables the DS L2 stylus mapping.
     touch_controls: bool = false,
-    /// Enables the N64 L2 layout switch and A-button remap.
+    /// Enables the N64 L2 layout switch, A remap, and R2 C buttons.
     n64_control_layouts: bool = false,
 };
 
@@ -279,15 +279,24 @@ const DPAD_BITS = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP) |
     joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT) |
     joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT);
 
-// R2 is the core's C-button mode, which needs A as C-Right.
+const FACE_BITS = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_A) |
+    joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_B) |
+    joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_X) |
+    joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y);
+
+fn n64CMode(s: *State) bool {
+    return s.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2) != 0;
+}
+
+// Holding R2 hands the face buttons to the right-stick C buttons.
 fn n64JoypadBits(s: *State) u32 {
     const l = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L);
     const l2 = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L2);
     const a = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_A);
-    var bits = s.button_state & ~l2;
-    const c_mode = bits & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2) != 0;
-    const a_held = !c_mode and bits & a != 0;
-    if (!c_mode) bits &= ~a;
+    var bits = s.button_state & ~(l2 | joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2));
+    if (n64CMode(s)) bits &= ~FACE_BITS;
+    const a_held = bits & a != 0;
+    bits &= ~a;
     if (s.n64_stick_layout) {
         if (bits & l != 0) bits |= l2;
         bits &= ~(DPAD_BITS | l);
@@ -304,11 +313,19 @@ fn axis(s: *State, negative: c_uint, positive: c_uint) i16 {
     return (pos - neg) * 0x7fff;
 }
 
+// Core reads right-stick X<0 as C-Right, Y<0 as C-Up.
 fn n64Analog(s: *State, index: c_uint, id: c_uint) i16 {
-    if (index != libretro.RETRO_DEVICE_INDEX_ANALOG_LEFT or !s.n64_stick_layout) return 0;
-    return switch (id) {
-        libretro.RETRO_DEVICE_ID_ANALOG_X => axis(s, libretro.RETRO_DEVICE_ID_JOYPAD_LEFT, libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT),
-        libretro.RETRO_DEVICE_ID_ANALOG_Y => axis(s, libretro.RETRO_DEVICE_ID_JOYPAD_UP, libretro.RETRO_DEVICE_ID_JOYPAD_DOWN),
+    return switch (index) {
+        libretro.RETRO_DEVICE_INDEX_ANALOG_LEFT => if (!s.n64_stick_layout) 0 else switch (id) {
+            libretro.RETRO_DEVICE_ID_ANALOG_X => axis(s, libretro.RETRO_DEVICE_ID_JOYPAD_LEFT, libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT),
+            libretro.RETRO_DEVICE_ID_ANALOG_Y => axis(s, libretro.RETRO_DEVICE_ID_JOYPAD_UP, libretro.RETRO_DEVICE_ID_JOYPAD_DOWN),
+            else => 0,
+        },
+        libretro.RETRO_DEVICE_INDEX_ANALOG_RIGHT => if (!n64CMode(s)) 0 else switch (id) {
+            libretro.RETRO_DEVICE_ID_ANALOG_X => axis(s, libretro.RETRO_DEVICE_ID_JOYPAD_A, libretro.RETRO_DEVICE_ID_JOYPAD_Y),
+            libretro.RETRO_DEVICE_ID_ANALOG_Y => axis(s, libretro.RETRO_DEVICE_ID_JOYPAD_X, libretro.RETRO_DEVICE_ID_JOYPAD_B),
+            else => 0,
+        },
         else => 0,
     };
 }
