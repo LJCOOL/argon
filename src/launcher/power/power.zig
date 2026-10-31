@@ -102,6 +102,54 @@ pub fn daemonLog(msg: []const u8) void {
     _ = linux.write(fd, "\n", 1);
 }
 
+/// Logs each thread of pid with its state, CPU, kernel wait channel and syscall, to diagnose hangs.
+pub fn logThreadStates(pid: linux.pid_t) void {
+    var dir_buf: [64]u8 = undefined;
+    const dir_path = std.fmt.bufPrintZ(&dir_buf, "/proc/{d}/task", .{pid}) catch return;
+    const dir = std.c.opendir(dir_path.ptr) orelse return;
+    defer _ = std.c.closedir(dir);
+    while (std.c.readdir(dir)) |entry| {
+        const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0);
+        if (name.len == 0 or name[0] == '.') continue;
+        var stat_buf: [512]u8 = undefined;
+        var wchan_buf: [64]u8 = undefined;
+        var syscall_buf: [128]u8 = undefined;
+        const stat = readTaskFile(pid, name, "stat", &stat_buf);
+        // stat is "tid (comm) state ..."; field 39 is the CPU it last ran on.
+        const close_paren = std.mem.lastIndexOfScalar(u8, stat, ')') orelse continue;
+        var fields = std.mem.tokenizeScalar(u8, stat[close_paren + 1 ..], ' ');
+        var state: []const u8 = "?";
+        var cpu: []const u8 = "?";
+        var index: usize = 3;
+        while (fields.next()) |field| : (index += 1) {
+            if (index == 3) state = field;
+            if (index == 39) {
+                cpu = field;
+                break;
+            }
+        }
+        daemonLogFmt("hang: tid={s} {s} state={s} cpu={s} wchan={s} syscall={s}", .{
+            name,
+            stat[0 .. close_paren + 1],
+            state,
+            cpu,
+            readTaskFile(pid, name, "wchan", &wchan_buf),
+            std.mem.trimEnd(u8, readTaskFile(pid, name, "syscall", &syscall_buf), "\n"),
+        });
+    }
+}
+
+fn readTaskFile(pid: linux.pid_t, tid: []const u8, leaf: []const u8, buf: []u8) []const u8 {
+    var path_buf: [96]u8 = undefined;
+    const path = std.fmt.bufPrintZ(&path_buf, "/proc/{d}/task/{s}/{s}", .{ pid, tid, leaf }) catch return "";
+    const fd_i: isize = @bitCast(linux.open(path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
+    if (fd_i < 0) return "";
+    const fd: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd);
+    const n: isize = @bitCast(linux.read(fd, buf.ptr, buf.len));
+    return if (n > 0) buf[0..@intCast(n)] else "";
+}
+
 /// Formats and logs one diagnostic line.
 pub fn daemonLogFmt(comptime fmt: []const u8, args: anytype) void {
     var buf: [256]u8 = undefined;

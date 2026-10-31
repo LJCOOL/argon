@@ -63,7 +63,8 @@ fn advancePoweroffSequence(sequence: *PoweroffSequence, event: lifecycle.WorkerE
 }
 
 fn classifyPoweroffResult(status: lifecycle.WaitKind, sequence: PoweroffSequence) PoweroffResult {
-    if (status == .signaled) return .signaled;
+    // Once poweroff has started, init killing the worker is the shutdown itself.
+    if (status == .signaled) return if (sequence == .waiting_started) .signaled else .complete;
     return if (sequence == .complete) .complete else .incomplete;
 }
 
@@ -714,6 +715,7 @@ fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd
                     } else {
                         beginWorkerPowerOff(status_fd);
                         power.consumeShutdownFlag();
+                        power.logThreadStates(state.owner_pid);
                         var owner_hold = power.renderCrtShutdown(state.owner_pid);
                         completeWorkerPowerOff(status_fd, &owner_hold);
                         return;
@@ -769,6 +771,7 @@ fn checkHallSensor(state: *DaemonState, status_fd: i32) bool {
             _ = linux.kill(emu_pid, linux.SIG.TERM);
             power.waitForRunnerExit(emu_pid);
         } else {
+            power.logThreadStates(state.owner_pid);
             var owner_hold = power.renderCrtShutdown(state.owner_pid);
             completeWorkerPowerOff(status_fd, &owner_hold);
             return true;
@@ -828,11 +831,13 @@ fn checkPowerTimer(state: *DaemonState, status_fd: i32) bool {
 
     const emu_pid = readPidFile();
     if (emu_pid != 0) {
+        power.logThreadStates(emu_pid);
         power.daemonLog("checkPowerTimer: signalling emulator for shutdown");
         _ = linux.kill(emu_pid, linux.SIG.TERM);
 
         power.waitForRunnerExit(emu_pid);
     } else {
+        power.logThreadStates(state.owner_pid);
         var owner_hold = power.renderCrtShutdown(state.owner_pid);
         completeWorkerPowerOff(status_fd, &owner_hold);
         return true;
@@ -943,6 +948,7 @@ fn checkBatteryLevel(state: *DaemonState, status_fd: i32) bool {
         _ = linux.kill(emu_pid, linux.SIG.TERM);
         power.waitForRunnerExit(emu_pid);
     } else {
+        power.logThreadStates(state.owner_pid);
         var owner_hold = power.renderCrtShutdown(state.owner_pid);
         completeWorkerPowerOff(status_fd, &owner_hold);
         return true;

@@ -163,7 +163,12 @@ test "poweroff status sequence requires start before completion" {
 test "poweroff wait classification requires normal exit and complete status" {
     try std.testing.expectEqual(.complete, classifyPoweroffResult(.exited, .complete));
     try std.testing.expectEqual(.incomplete, classifyPoweroffResult(.exited, .waiting_complete));
-    try std.testing.expectEqual(.signaled, classifyPoweroffResult(.signaled, .complete));
+    try std.testing.expectEqual(.signaled, classifyPoweroffResult(.signaled, .waiting_started));
+}
+
+test "a worker killed after poweroff started counts as a completed poweroff" {
+    try std.testing.expectEqual(.complete, classifyPoweroffResult(.signaled, .waiting_complete));
+    try std.testing.expectEqual(.complete, classifyPoweroffResult(.signaled, .complete));
 }
 
 test "startup state cleanup is safe for host tests" {
