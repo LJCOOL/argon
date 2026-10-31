@@ -62,16 +62,16 @@ test "pending runner notification synchronizes before the next iteration" {
 test "input init failure refuses launch with a launcher message" {
     const Failing = struct {
         /// Fails like an unopenable input device.
-        pub fn init(_: *subject.TestAccess.InputState, _: bool) !void {
+        pub fn init(_: *subject.TestAccess.InputState, _: subject.TestAccess.InputMode) !void {
             return error.InputOpenFailed;
         }
     };
     const Working = struct {
         /// Succeeds without touching hardware.
-        pub fn init(_: *subject.TestAccess.InputState, _: bool) !void {}
+        pub fn init(_: *subject.TestAccess.InputState, _: subject.TestAccess.InputMode) !void {}
     };
     var state: subject.TestAccess.InputState = .{};
-    const message = subject.TestAccess.startInput(Failing, &state, false);
+    const message = subject.TestAccess.startInput(Failing, &state, .{});
     try std.testing.expect(message != null);
-    try std.testing.expect(subject.TestAccess.startInput(Working, &state, false) == null);
+    try std.testing.expect(subject.TestAccess.startInput(Working, &state, .{}) == null);
 }

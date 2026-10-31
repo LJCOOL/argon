@@ -55,8 +55,18 @@ pub const RETRO_PIXEL_FORMAT_RGB565: u32 = 2;
 pub const RETRO_DEVICE_NONE: c_uint = 0;
 /// Identifies the joypad input device.
 pub const RETRO_DEVICE_JOYPAD: c_uint = 1;
+/// Identifies the analog stick input device.
+pub const RETRO_DEVICE_ANALOG: c_uint = 5;
 /// Identifies the pointer input device.
 pub const RETRO_DEVICE_POINTER: c_uint = 6;
+/// Selects the left analog stick.
+pub const RETRO_DEVICE_INDEX_ANALOG_LEFT: c_uint = 0;
+/// Selects the right analog stick.
+pub const RETRO_DEVICE_INDEX_ANALOG_RIGHT: c_uint = 1;
+/// Selects an analog stick's horizontal axis.
+pub const RETRO_DEVICE_ID_ANALOG_X: c_uint = 0;
+/// Selects an analog stick's vertical axis.
+pub const RETRO_DEVICE_ID_ANALOG_Y: c_uint = 1;
 
 /// Identifies the pointer X-axis query.
 pub const RETRO_DEVICE_ID_POINTER_X: c_uint = 0;

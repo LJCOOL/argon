@@ -186,8 +186,8 @@ pub fn headphoneState() ?bool {
 }
 
 /// Opens input through `Ops`, logs the error name on failure, and returns a launcher message.
-fn startInput(comptime Ops: type, state: *input.State, touch_controls: bool) ?[]const u8 {
-    Ops.init(state, touch_controls) catch |err| {
+fn startInput(comptime Ops: type, state: *input.State, mode: input.Mode) ?[]const u8 {
+    Ops.init(state, mode) catch |err| {
         var buf: [128]u8 = undefined;
         const msg = std.fmt.bufPrint(&buf, "runner: input.init failed, refusing launch: {s}", .{@errorName(err)}) catch "runner: input.init failed, refusing launch";
         argonrun_log.err(msg);
@@ -269,7 +269,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     defer cpu_ctl.removePidFile();
 
     var input_state: input.State = .{};
-    if (startInput(input, &input_state, params.touch_controls)) |message| return .{ .launch_error = message };
+    if (startInput(input, &input_state, .{ .touch_controls = params.touch_controls })) |message| return .{ .launch_error = message };
     input.bind(&input_state);
     defer {
         input.unbind();
@@ -538,4 +538,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const startInput = runner_startInput;
     /// Provides the input state type for regression tests.
     pub const InputState = input.State;
+    /// Provides the original declaration for regression tests.
+    pub const InputMode = input.Mode;
 } else struct {};
