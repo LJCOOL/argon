@@ -5,8 +5,8 @@ const c = std.c;
 
 var log_fd: c_int = -1;
 
-/// Selects whether opening discards existing log content.
-pub const OpenMode = enum { truncate, append };
+/// Selects whether opening discards, keeps, or moves existing content to "<path>.prev".
+pub const OpenMode = enum { truncate, append, rotate };
 
 /// Opens the log at path, creating its parent directory; does nothing if already open.
 pub fn open(path: [*:0]const u8, mode: OpenMode) void {
@@ -19,10 +19,17 @@ pub fn open(path: [*:0]const u8, mode: OpenMode) void {
         } else |_| {}
     }
 
+    if (mode == .rotate) {
+        var prev_buf: [256]u8 = undefined;
+        if (std.fmt.bufPrintZ(&prev_buf, "{s}.prev", .{std.mem.span(path)})) |prev| {
+            _ = c.rename(path, prev.ptr);
+        } else |_| {}
+    }
+
     const fd = c.open(path, .{
         .ACCMODE = .WRONLY,
         .CREAT = true,
-        .TRUNC = mode == .truncate,
+        .TRUNC = mode != .append,
         .APPEND = true,
         .CLOEXEC = true,
     }, @as(c.mode_t, 0o644));

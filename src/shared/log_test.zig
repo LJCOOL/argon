@@ -68,3 +68,22 @@ test "write before open is a no-op" {
     log.info("ignored");
     log.write("INFO", "ignored");
 }
+
+test "rotate keeps the previous log beside the new one" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var pbuf: [std.fs.max_path_bytes + 32]u8 = undefined;
+    const path = try pathZ(&pbuf, &tmp);
+
+    log.open(path.ptr, .truncate);
+    log.info("old");
+    log.close();
+    log.open(path.ptr, .rotate);
+    log.info("new");
+    log.close();
+
+    var buf: [256]u8 = undefined;
+    try std.testing.expectEqualStrings("[INFO] new\n", try readLog(&tmp, &buf));
+    const prev = try tmp.dir.readFile(std.testing.io, "logs/argon.log.prev", &buf);
+    try std.testing.expectEqualStrings("[INFO] old\n", prev);
+}
