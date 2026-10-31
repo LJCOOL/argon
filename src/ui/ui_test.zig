@@ -2323,3 +2323,41 @@ test "semantic bars, cards, and badges preserve caller storage" {
         try std.testing.expectEqualSlices(z2d.pixel.ARGB, expected[0..], actual[0..]);
     }
 }
+
+fn fillQuad(ctx: *z2d.Context, x0: f64, y0: f64, x1: f64, y1: f64) !void {
+    ctx.resetPath();
+    ctx.setSourceToPixel(.{ .argb = .{ .b = 0xff, .g = 0xff, .r = 0xff, .a = 0xff } });
+    try ctx.moveTo(x0, y0);
+    try ctx.lineTo(x1, y0);
+    try ctx.lineTo(x1, y1);
+    try ctx.lineTo(x0, y1);
+    try ctx.closePath();
+    try ui.fillPath(ctx);
+}
+
+test "fills ending exactly on the left or top edge draw nothing" {
+    var pixels: [16 * 16]z2d.pixel.ARGB = undefined;
+    @memset(&pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 16, .height = 16 } };
+    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer ctx.deinit();
+
+    try fillQuad(&ctx, -8.0, 2.0, 0.0, 10.0);
+    try fillQuad(&ctx, 2.0, -8.0, 10.0, 0.0);
+    try ctx.moveTo(-8.0, 4.0);
+    try ctx.lineTo(0.0, 4.0);
+    ctx.setLineWidth(0.0);
+    try ui.strokePath(&ctx);
+    for (pixels) |pixel| try std.testing.expectEqual(@as(u8, 0), pixel.a);
+}
+
+test "fills straddling the left edge still draw" {
+    var pixels: [16 * 16]z2d.pixel.ARGB = undefined;
+    @memset(&pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 16, .height = 16 } };
+    var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer ctx.deinit();
+
+    try fillQuad(&ctx, -8.0, 2.0, 4.0, 10.0);
+    try std.testing.expectEqual(@as(u8, 0xff), pixels[5 * 16 + 1].a);
+}

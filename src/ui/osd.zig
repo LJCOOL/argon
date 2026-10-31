@@ -873,7 +873,7 @@ pub fn renderStripTile(
         .r = @intCast(@as(u32, bg_argb.r) * internal.background_alpha / 255),
         .a = internal.background_alpha,
     } });
-    ctx.fill() catch {
+    ui.fillPath(&ctx) catch {
         drew_ok = false;
     };
 

@@ -116,12 +116,48 @@ fn roundedRectImpl(
     if (width == 0.0 or height == 0.0) return;
     ctx.setSourceToPixel(.{ .argb = color });
     switch (mode) {
-        .fill => try ctx.fill(),
+        .fill => try fillPath(ctx),
         .stroke => {
             ctx.setLineWidth(line_width);
-            try ctx.stroke();
+            try strokePath(ctx);
         },
     }
+}
+
+/// Fills the current path unless it lies wholly left of or above the surface.
+/// z2d 0.11 panics on a shape whose right or bottom edge rounds to exactly zero.
+pub fn fillPath(ctx: *z2d.Context) !void {
+    if (pathOffscreen(ctx, 0.0)) return;
+    try ctx.fill();
+}
+
+/// Strokes the current path unless its widened bounds lie wholly left of or above the surface.
+pub fn strokePath(ctx: *z2d.Context) !void {
+    if (pathOffscreen(ctx, ctx.line_width / 2.0)) return;
+    try ctx.stroke();
+}
+
+fn pathOffscreen(ctx: *const z2d.Context, margin: f64) bool {
+    var max_x = -std.math.inf(f64);
+    var max_y = -std.math.inf(f64);
+    for (ctx.path.nodes.items) |node| {
+        switch (node) {
+            .move_to => |n| growMax(&max_x, &max_y, n.point),
+            .line_to => |n| growMax(&max_x, &max_y, n.point),
+            .curve_to => |n| {
+                growMax(&max_x, &max_y, n.p1);
+                growMax(&max_x, &max_y, n.p2);
+                growMax(&max_x, &max_y, n.p3);
+            },
+            .close_path => {},
+        }
+    }
+    return max_x + margin <= 0.0 or max_y + margin <= 0.0;
+}
+
+fn growMax(max_x: *f64, max_y: *f64, point: anytype) void {
+    max_x.* = @max(max_x.*, point.x);
+    max_y.* = @max(max_y.*, point.y);
 }
 
 /// Draws rounded rectangles; invalid geometry errors.
@@ -175,5 +211,5 @@ pub fn spinner(ctx: *z2d.Context, cx: f64, cy: f64, radius: f64, phase: f64, col
     try ctx.arc(cx, cy, radius, start_angle, start_angle + 1.5 * std.math.pi);
     ctx.setSourceToPixel(.{ .argb = color });
     ctx.setLineWidth(4.0);
-    try ctx.stroke();
+    try strokePath(ctx);
 }

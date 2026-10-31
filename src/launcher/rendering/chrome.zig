@@ -152,7 +152,7 @@ pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_
         try zctx.lineTo(bolt_cx + 8.0 * scale, bolt_mid);
         try zctx.lineTo(bolt_cx - 10.0 * scale, bolt_bot);
         try zctx.closePath();
-        try zctx.fill();
+        try ui.fillPath(zctx);
     }
 
     if (headphone_plugged) {
@@ -172,7 +172,7 @@ pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_
         const arc_cy: f64 = hp_top - ear_gap;
         const arc_r: f64 = hp_w / 2.0;
         try zctx.arc(arc_cx, arc_cy + arc_r, arc_r, std.math.pi, 0.0);
-        try zctx.stroke();
+        try ui.strokePath(zctx);
 
         zctx.resetPath();
         zctx.setSourceToPixel(.{ .argb = batt_fg });
@@ -181,7 +181,7 @@ pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_
         try zctx.lineTo(hp_left + ear_w, hp_top + ear_gap + ear_h);
         try zctx.lineTo(hp_left, hp_top + ear_gap + ear_h);
         try zctx.closePath();
-        try zctx.fill();
+        try ui.fillPath(zctx);
 
         zctx.resetPath();
         zctx.setSourceToPixel(.{ .argb = batt_fg });
@@ -190,7 +190,7 @@ pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_
         try zctx.lineTo(hp_right, hp_top + ear_gap + ear_h);
         try zctx.lineTo(hp_right - ear_w, hp_top + ear_gap + ear_h);
         try zctx.closePath();
-        try zctx.fill();
+        try ui.fillPath(zctx);
     }
 }
 

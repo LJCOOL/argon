@@ -56,10 +56,10 @@ fn drawCircle(ctx: *z2d.Context, cx: f64, cy: f64, scale: f64, variant: ButtonVa
     try ctx.closePath();
     ctx.setSourceToPixel(.{ .argb = color });
     switch (variant) {
-        .filled => try ctx.fill(),
+        .filled => try ui.fillPath(ctx),
         .outlined => {
             ctx.setLineWidth(LINE_W * scale);
-            try ctx.stroke();
+            try ui.strokePath(ctx);
         },
     }
 }
@@ -82,19 +82,19 @@ fn drawPlayStationGlyph(ctx: *z2d.Context, cx: f64, cy: f64, scale: f64, glyph: 
             try ctx.lineTo(cx + 7.0 * scale, cy + 7.0 * scale);
             try ctx.moveTo(cx + 7.0 * scale, cy - 7.0 * scale);
             try ctx.lineTo(cx - 7.0 * scale, cy + 7.0 * scale);
-            try ctx.stroke();
+            try ui.strokePath(ctx);
         },
         .circle => {
             try ctx.arc(cx, cy, 8.0 * scale, 0.0, 2.0 * std.math.pi);
             try ctx.closePath();
-            try ctx.stroke();
+            try ui.strokePath(ctx);
         },
         .triangle => {
             try ctx.moveTo(cx, cy - 8.0 * scale);
             try ctx.lineTo(cx + 8.0 * scale, cy + 7.0 * scale);
             try ctx.lineTo(cx - 8.0 * scale, cy + 7.0 * scale);
             try ctx.closePath();
-            try ctx.stroke();
+            try ui.strokePath(ctx);
         },
         .square => {
             try ctx.moveTo(cx - 7.0 * scale, cy - 7.0 * scale);
@@ -102,7 +102,7 @@ fn drawPlayStationGlyph(ctx: *z2d.Context, cx: f64, cy: f64, scale: f64, glyph: 
             try ctx.lineTo(cx + 7.0 * scale, cy + 7.0 * scale);
             try ctx.lineTo(cx - 7.0 * scale, cy + 7.0 * scale);
             try ctx.closePath();
-            try ctx.stroke();
+            try ui.strokePath(ctx);
         },
     }
 }
@@ -304,7 +304,7 @@ pub fn drawChargingBolt(ctx: *z2d.Context, cx: f64, top: f64, middle: f64, botto
     try ctx.lineTo(cx + 8.0, middle);
     try ctx.lineTo(cx - 10.0, bottom);
     try ctx.closePath();
-    try ctx.fill();
+    try ui.fillPath(ctx);
 }
 
 /// Draws a directional triangle in caller-owned context using explicit geometry and style; rejects invalid geometry.
@@ -325,10 +325,10 @@ pub fn drawTriangle(ctx: *z2d.Context, cx: f64, cy: f64, width: f64, height: f64
     try ctx.closePath();
     ctx.setSourceToPixel(.{ .argb = ui.argbFromU32(color) });
     switch (style) {
-        .filled => try ctx.fill(),
+        .filled => try ui.fillPath(ctx),
         .outlined => {
             ctx.setLineWidth(line_width);
-            try ctx.stroke();
+            try ui.strokePath(ctx);
         },
     }
 }
