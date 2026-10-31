@@ -334,6 +334,12 @@ pub fn saveAndDiscard(
     argonrun_log.info(std.fmt.bufPrint(&size_msg_buf, "savestate: retro_serialize_size returned {d}", .{state_size}) catch "savestate: retro_serialize_size returned (fmt err)");
     if (state_size == 0) return false;
 
+    if (path_opt) |path| switch (saveMapped(fns, state_size, path)) {
+        .saved => return true,
+        .failed => return false,
+        .unmapped => {},
+    };
+
     const buf = allocator.alloc(u8, state_size) catch {
         argonrun_log.err("savestate: alloc failed");
         return false;
@@ -367,7 +373,54 @@ pub fn saveAndDiscard(
     return true;
 }
 
+const MappedSave = enum { saved, failed, unmapped };
+
+fn mmapFailed(raw: usize) bool {
+    return raw >= (@as(usize, 0) -% 4095);
+}
+
+/// Serializes into a mapped temporary file, then renames it over path. File pages stay
+/// reclaimable, so a large state needs no anonymous buffer; `.unmapped` asks for the buffered path.
+fn saveMapped(fns: *const libretro.CoreFns, state_size: usize, path: [:0]const u8) MappedSave {
+    var tmp_buf: [1024]u8 = undefined;
+    const tmp = std.fmt.bufPrintZ(&tmp_buf, "{s}.tmp", .{path}) catch return .unmapped;
+    const fd_raw: isize = @bitCast(linux.open(tmp.ptr, .{ .ACCMODE = .RDWR, .CREAT = true, .TRUNC = true }, 0o644));
+    if (fd_raw < 0) return .unmapped;
+    const fd: i32 = @intCast(fd_raw);
+    var keep_tmp = false;
+    defer {
+        _ = linux.close(fd);
+        if (!keep_tmp) _ = linux.unlink(tmp.ptr);
+    }
+    if (@as(isize, @bitCast(linux.ftruncate(fd, @intCast(state_size)))) < 0) return .unmapped;
+    const raw = linux.mmap(null, state_size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0);
+    if (mmapFailed(raw)) return .unmapped;
+    const mapped: [*]u8 = @ptrFromInt(raw);
+    const ok = fns.retro_serialize(mapped, state_size);
+    argonrun_log.info(if (ok) "savestate: retro_serialize returned true (mapped)" else "savestate: retro_serialize returned false");
+    const synced = ok and @as(isize, @bitCast(linux.msync(mapped, state_size, linux.MSF.SYNC))) >= 0;
+    _ = linux.munmap(mapped, state_size);
+    if (!synced) return .failed;
+    if (@as(isize, @bitCast(linux.syscall1(.fsync, @intCast(fd)))) < 0) {
+        argonrun_log.err("savestate: fsync failed");
+        return .failed;
+    }
+    if (@as(isize, @bitCast(linux.rename(tmp.ptr, path.ptr))) < 0) {
+        argonrun_log.err("savestate: rename failed");
+        return .failed;
+    }
+    keep_tmp = true;
+    var msg_buf: [64]u8 = undefined;
+    argonrun_log.info(std.fmt.bufPrint(&msg_buf, "savestate: wrote {d} bytes OK", .{state_size}) catch "savestate: wrote bytes OK");
+    return .saved;
+}
+
 /// Loads bounded state data into core.
+/// Accepts non-empty states up to 64 MiB; N64 states run just over 16 MiB.
+fn stateSizeLoadable(size: u64) bool {
+    return size != 0 and size <= 64 * 1024 * 1024;
+}
+
 pub fn load(
     fns: *const libretro.CoreFns,
     allocator: std.mem.Allocator,
@@ -379,9 +432,16 @@ pub fn load(
     defer _ = linux.close(fd);
 
     const file_size_u64 = fileSize(fd) orelse return false;
-    if (file_size_u64 == 0 or file_size_u64 > 16 * 1024 * 1024) return false;
+    if (!stateSizeLoadable(file_size_u64)) return false;
     const file_size: usize = @intCast(file_size_u64);
-    if (file_size == 0 or file_size > 16 * 1024 * 1024) return false;
+
+    // A read-only private map reads the state from page cache without an anonymous copy.
+    const raw = linux.mmap(null, file_size, .{ .READ = true }, .{ .TYPE = .PRIVATE }, fd, 0);
+    if (!mmapFailed(raw)) {
+        const mapped: [*]const u8 = @ptrFromInt(raw);
+        defer _ = linux.munmap(mapped, file_size);
+        return unserializeState(fns, mapped[0..file_size]);
+    }
 
     const buf = allocator.alloc(u8, file_size) catch return false;
     defer allocator.free(buf);
@@ -393,7 +453,11 @@ pub fn load(
         total += @intCast(n);
     }
     if (total != file_size) return false;
+    return unserializeState(fns, buf);
+}
 
+fn unserializeState(fns: *const libretro.CoreFns, buf: []const u8) bool {
+    const total = buf.len;
     if (total >= 6 and buf[0] == 'f' and buf[1] == '8') {
         const lua_size = @as(u32, buf[2]) | (@as(u32, buf[3]) << 8) | (@as(u32, buf[4]) << 16) | (@as(u32, buf[5]) << 24);
         if (lua_size == 0) {
@@ -630,4 +694,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const libretro = ModuleTestOwner.libretro;
     /// Provides the original declaration for regression tests.
     pub const parseStateFilename = ModuleTestOwner.parseStateFilename;
+    /// Provides the original declaration for regression tests.
+    pub const stateSizeLoadable = ModuleTestOwner.stateSizeLoadable;
 } else struct {};

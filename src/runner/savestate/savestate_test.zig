@@ -11,6 +11,7 @@ const loadWithRestore = subject.loadWithRestore;
 const parseStateFilename = subject.TestAccess.parseStateFilename;
 const readFrameRecord = subject.readFrameRecord;
 const restoreStatePath = subject.restoreStatePath;
+const stateSizeLoadable = subject.TestAccess.stateSizeLoadable;
 const saveAndDiscard = subject.saveAndDiscard;
 const saveNewStateFromCore = subject.saveNewStateFromCore;
 const savedFramePath = subject.savedFramePath;
@@ -218,4 +219,46 @@ test "loading a saved state makes the displaced state restorable" {
     try std.testing.expectEqualStrings("OLD!", &Fake.state);
     try std.testing.expect(load(&fns, std.testing.allocator, restore));
     try std.testing.expectEqualStrings("NEW!", &Fake.state);
+}
+
+test "loading accepts an N64-sized state over 16 MiB" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
+    const n64_state_len = 16_790_786;
+    const Fake = struct {
+        var loaded_len: usize = 0;
+
+        fn loadState(_: [*]const u8, len: usize) bool {
+            loaded_len = len;
+            return true;
+        }
+    };
+    Fake.loaded_len = 0;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const data = try std.testing.allocator.alloc(u8, n64_state_len);
+    defer std.testing.allocator.free(data);
+    @memset(data, 0x5a);
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "n64.state", .data = data });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const path = try std.fmt.bufPrintZ(&path_buf, "{s}/n64.state", .{root_buf[0..root_len]});
+    const fns = libretro.CoreFns{
+        .retro_serialize_size = undefined,
+        .retro_serialize = undefined,
+        .retro_unserialize = Fake.loadState,
+        .retro_get_memory_data = undefined,
+        .retro_get_memory_size = undefined,
+    };
+
+    try std.testing.expect(load(&fns, std.testing.allocator, path));
+    try std.testing.expectEqual(@as(usize, n64_state_len), Fake.loaded_len);
+}
+
+test "state size check accepts N64 states and rejects empty or oversized files" {
+    try std.testing.expect(stateSizeLoadable(16_790_786));
+    try std.testing.expect(!stateSizeLoadable(0));
+    try std.testing.expect(!stateSizeLoadable(64 * 1024 * 1024 + 1));
 }
