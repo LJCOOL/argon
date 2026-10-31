@@ -240,14 +240,21 @@ fn react(outcome: audio_backoff.Outcome, consecutive_failures: u32) u32 {
     return p.failures;
 }
 
+/// Audio threads use 1 MiB stacks: room beyond Argon's 256 KiB TLS, unlike the 16 MiB default.
+const audio_thread_config: std.Thread.SpawnConfig = .{ .stack_size = 1024 * 1024 };
+
 fn startWriterThread(s: *State) void {
     s.writer_running.store(true, .release);
-    s.writer_thread = std.Thread.spawn(.{}, writerLoop, .{s}) catch |e| blk: {
-        var b: [96]u8 = undefined;
-        const m = std.fmt.bufPrint(&b, "audio: writer thread spawn failed: {s}", .{@errorName(e)}) catch "audio: writer thread spawn failed";
-        argonrun_log.err(m);
-        s.writer_running.store(false, .release);
-        break :blk null;
+    s.writer_thread = std.Thread.spawn(audio_thread_config, writerLoop, .{s}) catch |small| blk: {
+        var sb: [96]u8 = undefined;
+        argonrun_log.warn(std.fmt.bufPrint(&sb, "audio: small-stack writer spawn failed: {s}; retrying", .{@errorName(small)}) catch "audio: small-stack writer spawn failed");
+        break :blk std.Thread.spawn(.{}, writerLoop, .{s}) catch |e| {
+            var b: [96]u8 = undefined;
+            const m = std.fmt.bufPrint(&b, "audio: writer thread spawn failed: {s}", .{@errorName(e)}) catch "audio: writer thread spawn failed";
+            argonrun_log.err(m);
+            s.writer_running.store(false, .release);
+            break :blk null;
+        };
     };
     if (s.writer_thread != null) argonrun_log.info("audio: writer thread started");
 }
@@ -361,7 +368,7 @@ fn primeThreadFn(sample_rate: u32) void {
 
 /// Starts asynchronous audio priming with fallback.
 pub fn primeAsync(sample_rate: u32) void {
-    prime.thread = std.Thread.spawn(.{}, primeThreadFn, .{sample_rate}) catch {
+    prime.thread = std.Thread.spawn(audio_thread_config, primeThreadFn, .{sample_rate}) catch {
         prime.ok = primeOnce(sample_rate);
         return;
     };
