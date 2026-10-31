@@ -39,6 +39,8 @@ pub const ParseResult = struct {
     requires_bios: bool = false,
     /// Reports whether L2 can control touch input for the system.
     touch_controls: bool = false,
+    /// Reports whether L2 switches N64 layouts and R2 shifts C buttons.
+    n64_control_layouts: bool = false,
     /// Reports whether Overscale is offered at the parsed resolution.
     overscale: bool = false,
 };
@@ -183,6 +185,8 @@ fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?R
                 result.requires_bios = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
             } else if (std.mem.eql(u8, key, "touch_controls")) {
                 result.touch_controls = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
+            } else if (std.mem.eql(u8, key, "n64_control_layouts")) {
+                result.n64_control_layouts = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
             }
         }
     }

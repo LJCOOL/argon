@@ -134,6 +134,9 @@ pub const GameParams = struct {
     /// Enables the system's optional L2 touch-control mapping.
     touch_controls: bool = false,
 
+    /// Enables the system's N64 L2 layout switch and R2 C-button shift.
+    n64_control_layouts: bool = false,
+
     aspect_ratio_override: ?[]const u8,
 
     core_options: []const toml.CoreOption,
@@ -269,7 +272,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     defer cpu_ctl.removePidFile();
 
     var input_state: input.State = .{};
-    if (startInput(input, &input_state, .{ .touch_controls = params.touch_controls })) |message| return .{ .launch_error = message };
+    if (startInput(input, &input_state, .{ .touch_controls = params.touch_controls, .n64_control_layouts = params.n64_control_layouts })) |message| return .{ .launch_error = message };
     input.bind(&input_state);
     defer {
         input.unbind();

@@ -383,6 +383,7 @@ test "parse empty content returns defaults" {
     try std.testing.expectEqual(@as(usize, 0), result.core_options.len);
     try std.testing.expectEqual(false, result.requires_bios);
     try std.testing.expectEqual(false, result.touch_controls);
+    try std.testing.expectEqual(false, result.n64_control_layouts);
 }
 
 test "parse requires_bios true" {
@@ -419,6 +420,17 @@ test "parse touch_controls true" {
     defer freeParseResult(allocator, result);
 
     try std.testing.expectEqual(true, result.touch_controls);
+}
+
+test "parse n64_control_layouts true" {
+    const allocator = std.testing.allocator;
+    const content =
+        \\n64_control_layouts = true
+    ;
+    const result = try parse(allocator, content);
+    defer freeParseResult(allocator, result);
+
+    try std.testing.expectEqual(true, result.n64_control_layouts);
 }
 
 test "parse malformed line without equals" {

@@ -23,6 +23,8 @@ pub const System = struct {
     requires_bios: bool,
     /// Reports whether L2 can control touch input for the system.
     touch_controls: bool = false,
+    /// Reports whether L2 switches N64 layouts and R2 shifts C buttons.
+    n64_control_layouts: bool = false,
     /// Reports whether Overscale is offered at the device resolution.
     overscale: bool = false,
 };
@@ -188,6 +190,7 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
         .core_options = core_options,
         .requires_bios = parsed.requires_bios,
         .touch_controls = parsed.touch_controls,
+        .n64_control_layouts = parsed.n64_control_layouts,
         .overscale = parsed.overscale,
     };
 }
