@@ -34,6 +34,13 @@ pub fn logMemory(label: []const u8) void {
     argonrun_log.info(out[0..w]);
 }
 
+extern "c" fn malloc_trim(pad: usize) c_int;
+
+/// Returns free pages from every malloc arena, including those core threads left behind.
+pub fn trimHeap() void {
+    _ = malloc_trim(0);
+}
+
 fn copyInto(dst: []u8, src: []const u8) usize {
     const n = @min(dst.len, src.len);
     @memcpy(dst[0..n], src[0..n]);

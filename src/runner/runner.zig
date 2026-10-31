@@ -252,6 +252,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     var core_lib = if (params.prefetched) |claimed| claimed.lib else core_subsystem.openCoreLibrary(params.core_so_path) orelse return .{};
     defer {
         core_lib.close();
+        core_subsystem.trimHeap();
         core_subsystem.logCoreMemory("runner: memory after core close");
     }
 

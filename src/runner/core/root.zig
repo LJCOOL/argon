@@ -20,6 +20,8 @@ pub const logSince = core_startup.logSince;
 pub const openCoreLibrary = core_library.open;
 /// Logs system and process memory figures under a label.
 pub const logCoreMemory = core_library.logMemory;
+/// Returns free heap pages from every malloc arena to the kernel.
+pub const trimHeap = core_library.trimHeap;
 
 /// Frees an array from build; clear any libretro reference to it first.
 pub const releaseCoreOptions = core_options.release;
