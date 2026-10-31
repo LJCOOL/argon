@@ -691,6 +691,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "clock", .module = host_clock_mod },
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "toml", .module = platform_mod },
+            .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
         },
     });
 

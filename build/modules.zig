@@ -241,6 +241,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .imports = &.{
             .{ .name = "browse", .module = browse_mod },
             .{ .name = "toml", .module = platform_mod },
+            .{ .name = "dev_screenshot", .module = dev_screenshot_mod },
         },
     });
     exe.root_module.addImport("screen", screen_mod);

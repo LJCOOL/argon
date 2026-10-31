@@ -5,7 +5,7 @@ const captureInDirectory = subject.TestAccess.captureInDirectory;
 const claim = subject.claim;
 const complete = subject.complete;
 const completeClaim = subject.completeClaim;
-const devModeEnabledValue = subject.devModeEnabledValue;
+const devModeEnabledAt = subject.devModeEnabledAt;
 const pending = subject.pending;
 const request = subject.request;
 const restoreClaim = subject.restoreClaim;
@@ -13,11 +13,18 @@ const rotatePixels180 = subject.TestAccess.rotatePixels180;
 const std = @import("std");
 const z2d = subject.TestAccess.z2d;
 
-test "development mode requires the exact value 1" {
-    try std.testing.expect(devModeEnabledValue("1"));
-    try std.testing.expect(!devModeEnabledValue("0"));
-    try std.testing.expect(!devModeEnabledValue("01"));
-    try std.testing.expect(!devModeEnabledValue(null));
+test "development mode follows marker file existence" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(std.testing.io, &path_buf);
+    const marker = try std.fmt.bufPrintZ(path_buf[dir_len..], "/dev_mode", .{});
+    const path: [*:0]const u8 = @ptrCast(path_buf[0 .. dir_len + marker.len :0]);
+
+    try std.testing.expect(!devModeEnabledAt(path));
+    try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "dev_mode", .data = "" });
+    try std.testing.expect(devModeEnabledAt(path));
 }
 
 test "capture requests coalesce and complete clears the edge" {

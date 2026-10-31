@@ -32,10 +32,6 @@ const vol_brt = subject.TestAccess.vol_brt;
 const consumePendingVolume = subject.consumePendingVolume;
 const consumePendingBrightness = subject.consumePendingBrightness;
 const consumePendingSaveStateOpen = subject.consumePendingSaveStateOpen;
-const env = struct {
-    extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
-    extern "c" fn unsetenv(name: [*:0]const u8) c_int;
-};
 
 test "pointer callback maps the centered stylus" {
     var st: subject.State = .{};
@@ -815,8 +811,8 @@ test "menu+screenshot key with dev mode takes screenshot once on press" {
     try h.begin();
     defer h.end();
 
-    try std.testing.expectEqual(@as(c_int, 0), env.setenv("ARGON_DEV_MODE", "1", 1));
-    defer _ = env.unsetenv("ARGON_DEV_MODE");
+    dev_screenshot.TestAccess.setDevMode(true);
+    defer dev_screenshot.TestAccess.setDevMode(null);
     dev_screenshot.complete();
     defer dev_screenshot.complete();
 
@@ -842,7 +838,8 @@ test "menu+screenshot key without dev mode passes Y through" {
     try h.begin();
     defer h.end();
 
-    _ = env.unsetenv("ARGON_DEV_MODE");
+    dev_screenshot.TestAccess.setDevMode(false);
+    defer dev_screenshot.TestAccess.setDevMode(null);
     dev_screenshot.complete();
     defer dev_screenshot.complete();
 

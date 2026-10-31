@@ -26,15 +26,27 @@ pub const CaptureOrientation = enum {
     }
 };
 
-/// Returns whether the supplied environment value enables development screenshots.
-pub fn devModeEnabledValue(value: ?[]const u8) bool {
-    return if (value) |text| std.mem.eql(u8, text, "1") else false;
+/// Marker file whose existence enables developer mode.
+pub const dev_mode_path = device.data_path ++ "/dev_mode";
+
+const dev_mode_unknown: u8 = 0;
+const dev_mode_off: u8 = 1;
+const dev_mode_on: u8 = 2;
+
+var dev_mode_state = std.atomic.Value(u8).init(dev_mode_unknown);
+
+/// Returns whether a file exists at the given path.
+pub fn devModeEnabledAt(path: [*:0]const u8) bool {
+    return std.c.access(path, std.c.F_OK) == 0;
 }
 
-/// Reads ARGON_DEV_MODE and returns whether development screenshots are enabled.
+/// Returns whether the developer mode marker exists, checking once per process.
 pub fn devModeEnabled() bool {
-    const value = if (std.c.getenv("ARGON_DEV_MODE")) |text| std.mem.span(text) else null;
-    return devModeEnabledValue(value);
+    const state = dev_mode_state.load(.acquire);
+    if (state != dev_mode_unknown) return state == dev_mode_on;
+    const enabled = devModeEnabledAt(dev_mode_path);
+    dev_mode_state.store(if (enabled) dev_mode_on else dev_mode_off, .release);
+    return enabled;
 }
 
 /// Queues one pending development screenshot request.
@@ -155,4 +167,10 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const rotatePixels180 = ModuleTestOwner.rotatePixels180;
     /// Provides the original declaration for regression tests.
     pub const z2d = ModuleTestOwner.z2d;
+
+    /// Forces the cached developer mode result; null restores the file check.
+    pub fn setDevMode(enabled: ?bool) void {
+        const state = if (enabled) |on| (if (on) dev_mode_on else dev_mode_off) else dev_mode_unknown;
+        dev_mode_state.store(state, .release);
+    }
 } else struct {};

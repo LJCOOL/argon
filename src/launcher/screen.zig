@@ -4,6 +4,7 @@ const std = @import("std");
 const clock = @import("clock");
 const browse = @import("browse");
 const toml = @import("toml");
+const dev_screenshot = @import("dev_screenshot");
 
 /// Visible settings entry.
 pub const SettingsEntry = struct {
@@ -22,12 +23,9 @@ pub const system_settings_entries = [_]SettingsEntry{
     .{ .name = "UI Scale", .description = "Choose interface size" },
 };
 
-/// Returns preferences entries, including UI scale only when ARGON_DEV_MODE equals 1.
+/// Returns preferences entries, including UI scale only in developer mode.
 pub fn systemSettingsEntries() []const SettingsEntry {
-    const dev_mode = if (std.c.getenv("ARGON_DEV_MODE")) |value|
-        std.mem.eql(u8, std.mem.span(value), "1")
-    else
-        false;
+    const dev_mode = dev_screenshot.devModeEnabled();
     return system_settings_entries[0..if (dev_mode) system_settings_entries.len else system_settings_entries.len - 1];
 }
 
