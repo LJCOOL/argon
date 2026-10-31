@@ -369,6 +369,7 @@ pub fn setSaveStateMenuActive(s: *State, active: bool) void {
     clearSaveStateMenuEvents(s);
     s.save_state_menu_active = active;
     s.button_state = 0;
+    s.n64_c_shift = false;
 
     for (&s.suppressed_keys, 0..) |*suppressed, index| {
         suppressed.* = s.physical_keys[index];

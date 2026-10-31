@@ -1038,3 +1038,16 @@ test "layouts disabled leaves joypad and analog unchanged" {
     try std.testing.expectEqual(@as(i16, 0), stick(LEFT_STICK, AX));
     try std.testing.expectEqual(@as(i16, 0), stick(RIGHT_STICK, AX));
 }
+
+test "n64 R2 shift clears across the save state menu" {
+    var h: ChordHarness = undefined;
+    try n64Harness(&h);
+    defer h.end();
+    try h.feed(&.{chordKey(K.KEY_R2, EV_KEY_DOWN)});
+    subject.setSaveStateMenuActive(&h.st, true);
+    try h.feed(&.{chordKey(K.KEY_R2, EV_KEY_UP)});
+    subject.setSaveStateMenuActive(&h.st, false);
+    try h.feed(&.{chordKey(K.KEY_X, EV_KEY_DOWN)});
+    try std.testing.expect(!h.st.n64_c_shift);
+    try std.testing.expectEqual(@as(i16, 32767), stick(RIGHT_STICK, AX));
+}
