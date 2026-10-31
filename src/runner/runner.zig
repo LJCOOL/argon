@@ -228,6 +228,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_0RGB1555;
 
     libretro.env_state.disk_control_callback = null;
+    libretro.env_state.serialization_quirks = 0;
     video.resetState();
     const requested_ui_scale = params.ui_scale;
     video.setUiScale(requested_ui_scale);
@@ -362,6 +363,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     argonrun_log.info("runner: SRAM load attempted (no-op if file not found or core manages saves)");
 
     if (params.autoload) {
+        // Cores that need an initialized emulator reject states until one frame has run.
+        if (libretro.loadNeedsFirstFrame()) invokeCore(fns.retro_run, .suppress_video);
         if (savestate.load(&fns, allocator, params.savestate_path)) {
             core_subsystem.logSince("runner: savestate loaded", run_start_ns);
         } else {

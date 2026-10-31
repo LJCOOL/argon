@@ -25,6 +25,10 @@ pub const RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: c_uint = 10;
 pub const RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: c_uint = 32;
 /// Supplies disk-control callbacks to the core.
 pub const RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE: c_uint = 13;
+/// Receives the core's savestate quirk flags.
+pub const RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS: c_uint = 44;
+/// Marks cores that cannot unserialize before their first frame runs.
+pub const RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE: u64 = 1 << 1;
 /// Requests a configured core option value.
 pub const RETRO_ENVIRONMENT_GET_VARIABLE: c_uint = 15;
 /// Reports whether core options changed.
@@ -204,7 +208,15 @@ pub const env_state = struct {
 
     /// Stores optional disk-control callback.
     pub var disk_control_callback: ?c.retro_disk_control_callback = null;
+
+    /// Stores the savestate quirk flags the core declared.
+    pub var serialization_quirks: u64 = 0;
 };
+
+/// Reports whether the core must run one frame before a savestate can load.
+pub fn loadNeedsFirstFrame() bool {
+    return env_state.serialization_quirks & RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE != 0;
+}
 
 /// Private synchronous handoff; pointers are borrowed only during the call.
 pub const ARGON_ENVIRONMENT_DS_NATIVE_FRAME: c_uint = 0x20000001;
@@ -284,6 +296,11 @@ pub fn environmentCallback(cmd: c_uint, data: ?*anyopaque) callconv(.c) bool {
             break :blk true;
         },
 
+        RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS => blk: {
+            const d = data orelse break :blk false;
+            env_state.serialization_quirks = @as(*const u64, @ptrCast(@alignCast(d))).*;
+            break :blk true;
+        },
         RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE => blk: {
             if (data) |d| {
                 env_state.disk_control_callback =
@@ -359,4 +376,13 @@ test "system av info change forwards the new sample rate" {
     info.timing.sample_rate = 22050;
     try std.testing.expect(environmentCallback(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info));
     try std.testing.expectEqual(@as(f64, 22050), Hook.seen);
+}
+
+test "serialization quirks record that loads must wait for the first frame" {
+    env_state.serialization_quirks = 0;
+    try std.testing.expect(!loadNeedsFirstFrame());
+    var quirks: u64 = RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE;
+    try std.testing.expect(environmentCallback(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &quirks));
+    try std.testing.expect(loadNeedsFirstFrame());
+    env_state.serialization_quirks = 0;
 }
