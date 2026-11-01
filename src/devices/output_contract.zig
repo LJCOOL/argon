@@ -2,16 +2,16 @@
 
 /// Lists the members every `FramePresenter` must declare.
 pub const frame_presenter = [_][]const u8{
-    "FrameRequest",  "Layer",              "Frame",          "Status",           "DisplayLayout",
-    "init",          "deinit",             "isInitialized",  "displayReady",     "setIo",
-    "setLogger",     "osdLayerDimensions", "layerBytes",     "layerStrideBytes", "stagingStrideBytes",
-    "stagingPixels", "stageFullFrame",     "acquireStaging", "releaseStaging",   "beginFrame",
-    "cancelFrame",   "submission",         "present",        "recoverFrame",
+    "FrameRequest",       "Layer",          "Frame",            "Status",             "DisplayLayout",
+    "init",               "deinit",         "isInitialized",    "displayReady",       "setIo",
+    "osdLayerDimensions", "layerBytes",     "layerStrideBytes", "stagingStrideBytes", "stagingPixels",
+    "stageFullFrame",     "acquireStaging", "releaseStaging",   "beginFrame",         "cancelFrame",
+    "submission",         "present",        "recoverFrame",
 };
 
 /// Lists the members every `AudioSink` must declare.
 pub const audio_sink = [_][]const u8{
-    "Channels", "isLoaded", "prime", "beginSend", "sendAndLimit", "stopSend", "setLogger",
+    "Channels", "isLoaded", "prime", "beginSend", "sendAndLimit", "stopSend",
 };
 
 /// Lists the members every launcher `Presenter` must declare.

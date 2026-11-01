@@ -1,23 +1,19 @@
 //! Owns dynamically loaded MI audio.
 const std = @import("std");
+const log = @import("log");
 
 const c = @cImport({
     @cInclude("dlfcn.h");
     @cInclude("unistd.h");
 });
 
-/// Receives optional device diagnostics; assign once on the main thread before any audio thread starts.
-pub var logFn: ?*const fn (msg: []const u8) void = null;
-
 fn logMsg(msg: []const u8) void {
-    if (logFn) |f| f(msg);
+    log.info(msg);
 }
 fn logFmt(comptime fmt: []const u8, args: anytype) void {
-    if (logFn) |f| {
-        var b: [256]u8 = undefined;
-        const m = std.fmt.bufPrint(&b, fmt, args) catch return;
-        f(m);
-    }
+    var b: [256]u8 = undefined;
+    const m = std.fmt.bufPrint(&b, fmt, args) catch return;
+    log.info(m);
 }
 
 const I2sConfig = extern struct {

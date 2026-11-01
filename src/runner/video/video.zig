@@ -367,7 +367,6 @@ fn initPresenter() void {
     const session = &video_state.current().session;
     session.overlay_layer_ready = false;
     session.overlay_rects_cache.valid = false;
-    presenter.setLogger(argonrun_log.info);
     if (presenter.init(.{
         .fd = framebuffer.fb_fd,
         .page_count = framebuffer.active_pages,

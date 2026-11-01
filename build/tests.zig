@@ -326,6 +326,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const host_flip_gfx_backend_mod = hostModule(b, optimize, .{ .root = "src/devices/flip/flip_gfx_backend.zig", .libc = true });
     host_flip_gfx_backend_mod.addImport("device", test_dev_mod);
+    host_flip_gfx_backend_mod.addImport("log", test_log_mod);
+    test_dev_mod.addImport("log", test_log_mod);
     const host_flip_gfx_presenter_mod = hostModule(b, optimize, .{
         .root = "src/devices/flip/flip_gfx_presenter.zig",
         .libc = true,
@@ -353,6 +355,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "flip_gfx_backend", .module = host_flip_gfx_backend_mod },
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "fb", .module = host_fb_mod },
+            .{ .name = "log", .module = test_log_mod },
         },
     });
     const host_audio_periods_mod = hostModule(b, optimize, .{ .root = "src/runner/audio/audio_periods.zig" });

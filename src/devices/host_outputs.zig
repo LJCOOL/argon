@@ -206,11 +206,6 @@ pub const FramePresenter = struct {
         _ = io;
     }
 
-    /// Ignores the log sink.
-    pub fn setLogger(log_fn: ?*const fn (msg: []const u8) void) void {
-        _ = log_fn;
-    }
-
     /// Computes OSD layer geometry from screen width and scale without allocating.
     pub fn osdLayerDimensions(screen_width: u32, ui_scale: u8) struct { stride_bytes: u32, height: u32, bytes: u32 } {
         const stride_bytes = screen_width * 4;
@@ -321,11 +316,6 @@ pub const AudioSink = struct {
 
     /// Does nothing.
     pub fn stopSend() void {}
-
-    /// Ignores the log sink.
-    pub fn setLogger(log_fn: ?*const fn (msg: []const u8) void) void {
-        _ = log_fn;
-    }
 };
 
 /// Display memory stub that is never open and never allocates.

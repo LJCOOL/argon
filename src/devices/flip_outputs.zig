@@ -43,8 +43,6 @@ pub const FramePresenter = struct {
     pub const displayReady = flip.displayReady;
     /// Supplies the I/O instance used by the presenter.
     pub const setIo = flip.setIo;
-    /// Installs the diagnostic log sink, or clears it with null.
-    pub const setLogger = flip.setLogger;
 
     // Layers.
 
@@ -96,11 +94,6 @@ pub const AudioSink = struct {
     pub const sendAndLimit = flip_ao.sendAndLimit;
     /// Stops the send session.
     pub const stopSend = flip_ao.stopSend;
-
-    /// Installs the diagnostic log sink, or clears it with null.
-    pub fn setLogger(log_fn: ?*const fn (msg: []const u8) void) void {
-        flip_ao.logFn = log_fn;
-    }
 };
 
 /// Exposes device display memory used for artwork buffers.

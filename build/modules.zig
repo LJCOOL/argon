@@ -72,6 +72,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     exe.root_module.addImport("build_options", build_options.createModule());
 
+    const log_mod = appModule(b, target, optimize, .{ .root = "src/shared/log.zig", .libc = true });
     const platform_mod = appModule(b, target, optimize, .{ .root = "src/config/toml.zig", .inherit = true });
     exe.root_module.addImport("toml", platform_mod);
 
@@ -113,6 +114,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     device_mod.addImport("build_options", build_options.createModule());
     device_mod.addImport("release_paths", appModule(b, target, optimize, .{ .root = "src/shared/release_paths.zig", .libc = true }));
     flip_gfx_backend_mod.addImport("device", device_mod);
+    flip_gfx_backend_mod.addImport("log", log_mod);
+    device_mod.addImport("log", log_mod);
     art_mod.addImport("device", device_mod);
     device_mod.addImport("flip_gfx_backend", flip_gfx_backend_mod);
     argon_named_mod.addImport("device", device_mod);
@@ -203,7 +206,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("vol_brt", vol_brt_mod);
     vol_brt_mod.addImport("clock", clock_mod);
 
-    const log_mod = appModule(b, target, optimize, .{ .root = "src/shared/log.zig", .libc = true });
     const fs_util_mod = appModule(b, target, optimize, .{
         .root = "src/shared/fs_util.zig",
         .imports = &.{.{ .name = "log", .module = log_mod }},
@@ -332,6 +334,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
 
     const updater_device_mod = appModule(b, target, optimize, .{ .root = "src/devices/device.zig" });
+    updater_device_mod.addImport("log", log_mod);
     updater_device_mod.addImport("build_options", build_options.createModule());
     updater_device_mod.addImport("release_paths", appModule(b, target, optimize, .{ .root = "src/shared/release_paths.zig", .libc = true }));
 
@@ -431,10 +434,12 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "fb", .module = fb_mod },
         },
     });
+    flip_gfx_mod.addImport("log", log_mod);
     device_mod.addImport("flip_gfx", flip_gfx_mod);
     const audio_periods_mod = appModule(b, target, optimize, .{ .root = "src/runner/audio/audio_periods.zig" });
     const flip_ao_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_ao.zig", .libc = true });
     flip_ao_mod.addImport("audio_periods", audio_periods_mod);
+    flip_ao_mod.addImport("log", log_mod);
     device_mod.addImport("flip_ao", flip_ao_mod);
     runner_mod.addImport("audio_periods", audio_periods_mod);
 

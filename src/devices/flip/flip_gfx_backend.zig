@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const device = @import("device");
+const log = @import("log");
 
 const c = @cImport({
     @cInclude("dlfcn.h");
@@ -165,7 +166,6 @@ const FnMiGfxClose = *const fn () callconv(.c) i32;
 const FnMiGfxBitBlit = *const fn (*GfxSurface, *GfxRect, *GfxSurface, *GfxRect, *GfxOpt, *u16) callconv(.c) i32;
 const FnMiGfxWaitAllDone = *const fn (wait_all_done: i32, fence: u16) callconv(.c) i32;
 
-var logger: ?*const fn (msg: []const u8) void = null;
 var gfx_lib: ?*anyopaque = null;
 var loaded = false;
 var device_open = false;
@@ -183,16 +183,14 @@ var f_bit_blit: ?FnMiGfxBitBlit = null;
 var f_wait_all_done: ?FnMiGfxWaitAllDone = null;
 
 fn logMsg(msg: []const u8) void {
-    if (logger) |f| f(msg);
+    log.info(msg);
 }
 
-/// Formats a diagnostic message and sends it to the configured logger.
+/// Formats a diagnostic message and writes it to the shared log.
 pub fn logFmt(comptime fmt: []const u8, args: anytype) void {
-    if (logger) |f| {
-        var buffer: [256]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buffer, fmt, args) catch return;
-        f(msg);
-    }
+    var buffer: [256]u8 = undefined;
+    const msg = std.fmt.bufPrint(&buffer, fmt, args) catch return;
+    log.info(msg);
 }
 
 fn castSymbol(comptime T: type, symbol: ?*anyopaque) ?T {
@@ -212,11 +210,6 @@ fn preloadGlobal(path: [*:0]const u8) ?*anyopaque {
         logFmt("mi_gfx: preload {s} failed: {s}", .{ path, message });
     }
     return handle;
-}
-
-/// Supplies optional device diagnostics to the backend.
-pub fn setLogger(log_fn: ?*const fn (msg: []const u8) void) void {
-    logger = log_fn;
 }
 
 /// Computes a byte stride for a tightly packed surface with checked arithmetic.

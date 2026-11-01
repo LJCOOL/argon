@@ -23,10 +23,6 @@ const c = @cImport({
     @cInclude("sys/wait.h");
 });
 
-fn sinkLog(m: []const u8) void {
-    argonrun_log.info(m);
-}
-
 /// Holds device parameters chosen while priming.
 /// The prime thread writes them; readers rely on the join in `ensurePrimed`.
 const Prime = struct {
@@ -350,7 +346,6 @@ fn writeiFramesNative(s: *State, data: [*c]const i16, frames: usize) audio_backo
 /// Primes audio and reports availability.
 pub fn primeOnce(sample_rate: u32) bool {
     _ = sample_rate;
-    audio_sink.setLogger(sinkLog);
     prime.native_rate = 48000;
     prime.native_channels = 1;
     prime.period_frames = WRITER_PERIOD_FRAMES;

@@ -191,11 +191,6 @@ pub fn setIo(io: std.Io) void {
 }
 var frame_lease: FrameLease = .{};
 
-/// Supplies optional device diagnostics to the shared MI_GFX backend.
-pub fn setLogger(log_fn: ?*const fn (msg: []const u8) void) void {
-    flip_gfx_backend.setLogger(log_fn);
-}
-
 /// Loads the vendor MI_SYS and MI_GFX libraries.
 pub fn loadLibs() bool {
     return flip_gfx_backend.loadLibs();

@@ -3,6 +3,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const device = @import("device");
+const shared_log = @import("log");
 const fb = @import("fb");
 const flip_gfx = @import("flip_gfx.zig");
 const flip_gfx_backend = @import("flip_gfx_backend");
@@ -91,16 +92,9 @@ pub const PanelRect = struct { x: u32, y: u32 };
 var display_base: u64 = 0;
 var display_line_length: u32 = 0;
 var display_rows: u32 = 0;
-var log_fn: ?*const fn (msg: []const u8) void = null;
 
 fn log(msg: []const u8) void {
-    if (log_fn) |sink| sink(msg);
-}
-
-/// Installs the diagnostic log sink, or clears it with null.
-pub fn setLogger(sink: ?*const fn (msg: []const u8) void) void {
-    log_fn = sink;
-    flip_gfx.setLogger(sink);
+    shared_log.info(msg);
 }
 
 /// Reports whether a framebuffer stride and height allow tightly packed page addressing.
