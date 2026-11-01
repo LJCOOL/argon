@@ -359,7 +359,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "fb", .module = updater_fb_mod },
             .{ .name = "ui_layout", .module = createLayout(b, target, optimize) },
-            .{ .name = "settings", .module = appModule(b, target, optimize, .{ .root = "src/config/settings.zig", .imports = &.{ .{ .name = "device", .module = updater_device_mod }, .{ .name = "toml", .module = platform_mod }, .{ .name = "fs_util", .module = fs_util_mod }, .{ .name = "log", .module = log_mod } } }) },
+            .{ .name = "settings", .module = appModule(b, target, optimize, .{ .root = "src/config/settings.zig", .imports = &.{ .{ .name = "device", .module = updater_device_mod }, .{ .name = "toml", .module = platform_mod }, .{ .name = "fs_util", .module = fs_util_mod } } }) },
         },
     });
 

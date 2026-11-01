@@ -182,10 +182,6 @@ var f_gfx_close: ?FnMiGfxClose = null;
 var f_bit_blit: ?FnMiGfxBitBlit = null;
 var f_wait_all_done: ?FnMiGfxWaitAllDone = null;
 
-fn logMsg(msg: []const u8) void {
-    log.info(msg);
-}
-
 /// Formats a diagnostic message and writes it to the shared log.
 pub fn logFmt(comptime fmt: []const u8, args: anytype) void {
     var buffer: [256]u8 = undefined;
@@ -305,7 +301,7 @@ pub fn loadLibs() bool {
         f_munmap == null or f_flush_inv_cache == null or f_gfx_open == null or
         f_gfx_close == null or f_bit_blit == null or f_wait_all_done == null)
     {
-        logMsg("mi_gfx: required symbol missing");
+        log.info("mi_gfx: required symbol missing");
         _ = c.dlclose(gfx_lib);
         gfx_lib = null;
         return false;

@@ -18,7 +18,7 @@ const view_mode = @import("view_mode");
 const Layout = osd.Layout;
 
 /// Longest theme name, in bytes, that `ThemeName` can store.
-pub const max_theme_name = 64;
+pub const max_theme_name = 255;
 
 /// Stores the active theme name inline so no allocation is needed.
 pub const ThemeName = struct {

@@ -7,9 +7,6 @@ const c = @cImport({
     @cInclude("unistd.h");
 });
 
-fn logMsg(msg: []const u8) void {
-    log.info(msg);
-}
 fn logFmt(comptime fmt: []const u8, args: anytype) void {
     var b: [256]u8 = undefined;
     const m = std.fmt.bufPrint(&b, fmt, args) catch return;
@@ -168,7 +165,7 @@ pub fn loadLibs() bool {
     if (loader.f_mi_sys_init) |fsi| {
         logFmt("mi_ao: MI_SYS_Init={d}", .{fsi(0)});
     } else {
-        logMsg("mi_ao: MI_SYS_Init not found (continuing)");
+        log.info("mi_ao: MI_SYS_Init not found (continuing)");
     }
     loader.loaded = true;
     return true;
@@ -201,7 +198,7 @@ pub fn prime(sample_rate: u32, channels: Channels, latency_ms: u32) bool {
     const rc_chn = loader.f_enablechn(DEV, CHN);
     logFmt("mi_ao: prime SetPubAttr={d} Enable={d} EnableChn={d} (rate={d} mono={} pt={d} frm={d})", .{ rc_attr, rc_en, rc_chn, sample_rate, mono, pt_num, frm_num });
     if (rc_attr != 0 or rc_en != 0 or rc_chn != 0) {
-        logMsg("mi_ao: prime failed");
+        log.info("mi_ao: prime failed");
         return false;
     }
     if (loader.f_setvolume) |fv| _ = fv(DEV, 0);

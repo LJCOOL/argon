@@ -93,10 +93,6 @@ var display_base: u64 = 0;
 var display_line_length: u32 = 0;
 var display_rows: u32 = 0;
 
-fn log(msg: []const u8) void {
-    shared_log.info(msg);
-}
-
 /// Reports whether a framebuffer stride and height allow tightly packed page addressing.
 pub fn layoutCompatible(line_length_bytes: u32, rows: u32) bool {
     return line_length_bytes == screen_width * device.config.bytes_per_pixel and rows == screen_height;
@@ -118,7 +114,7 @@ pub fn init(layout: DisplayLayout) bool {
     const base = readDisplayBase(layout.fd);
     if (std.c.getenv("ARGON_MI_GFX")) |value| {
         if (std.mem.eql(u8, std.mem.span(value), "0")) {
-            log("video: MI_GFX disabled by ARGON_MI_GFX=0");
+            shared_log.info("video: MI_GFX disabled by ARGON_MI_GFX=0");
             return false;
         }
     }
@@ -126,13 +122,13 @@ pub fn init(layout: DisplayLayout) bool {
     if (layout.page_count < 2 or base == 0) return false;
     if (layout.rows != screen_height) return false;
     if (layout.line_length_bytes != screen_width * device.config.bytes_per_pixel) {
-        log("video: framebuffer stride mismatch; MI_GFX disabled");
+        shared_log.info("video: framebuffer stride mismatch; MI_GFX disabled");
         return false;
     }
     if (layout.virtual_rows < layout.rows * layout.page_count) return false;
     if (!flip_gfx.loadLibs() or !flip_gfx.initMma()) return false;
     display_base = base;
-    log("video: MI_GFX present active");
+    shared_log.info("video: MI_GFX present active");
     return true;
 }
 
@@ -682,7 +678,7 @@ pub fn recoverFrom(frame: ?*const Frame, page: []u8, source: []const u8, source_
         break :blk copyStagedToPage(page, source, source_stride_bytes);
     };
     if (!copied) {
-        log("video: could not copy the staged MI_GFX frame for software fallback");
+        shared_log.info("video: could not copy the staged MI_GFX frame for software fallback");
         return false;
     }
     return true;
@@ -691,11 +687,11 @@ pub fn recoverFrom(frame: ?*const Frame, page: []u8, source: []const u8, source_
 /// Rebuilds a failed frame's final pixels from staging into a display page.
 pub fn recoverFrame(frame: ?*const Frame, page: []u8) bool {
     const stride_bytes = flip_gfx.stagingArgb8888StrideBytes(screen_width) orelse {
-        log("video: MI_GFX staging stride unavailable for software fallback");
+        shared_log.info("video: MI_GFX staging stride unavailable for software fallback");
         return false;
     };
     const staging = flip_gfx.stagingPtr() orelse {
-        log("video: MI_GFX staging buffer unavailable for software fallback");
+        shared_log.info("video: MI_GFX staging buffer unavailable for software fallback");
         return false;
     };
     const source = @as([*]const u8, @ptrCast(staging))[0..flip_gfx.stagingAllocationBytes()];

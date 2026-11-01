@@ -770,6 +770,13 @@ test "ThemeName at limit" {
     try std.testing.expectEqualStrings(long, name.slice().?);
 }
 
+test "ThemeName accepts a 100 byte name" {
+    var name: subject.ThemeName = .{};
+    const mid = "y" ** 100;
+    try name.set(mid);
+    try std.testing.expectEqualStrings(mid, name.slice().?);
+}
+
 test "ThemeName over limit keeps previous" {
     var name: subject.ThemeName = .{};
     try name.set("A");

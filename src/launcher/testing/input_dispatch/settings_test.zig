@@ -349,7 +349,7 @@ test "theme_browser: KEY_A with over-limit name keeps theme and name" {
     const systems = [_]argon_mod.System{system};
     var ctx = testCtx(&systems);
     defer ctx.deinit();
-    const long_name = "x" ** 65;
+    const long_name = "x" ** 256;
     const themes = try makeThemes(allocator, &.{long_name}, 0xff12101a, 0xff9d7fe8, &.{0xffe94560});
     ctx.screen = .{ .theme_browser = .{
         .selected = 0,

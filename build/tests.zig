@@ -264,7 +264,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "fb", .module = host_fb_mod },
             .{ .name = "ui_layout", .module = host_updater_layout_mod },
-            .{ .name = "settings", .module = hostModule(b, optimize, .{ .root = "src/config/settings.zig", .imports = &.{ .{ .name = "device", .module = test_dev_mod }, .{ .name = "toml", .module = platform_mod }, .{ .name = "fs_util", .module = test_fs_util_mod }, .{ .name = "log", .module = test_log_mod } } }) },
+            .{ .name = "settings", .module = hostModule(b, optimize, .{ .root = "src/config/settings.zig", .imports = &.{ .{ .name = "device", .module = test_dev_mod }, .{ .name = "toml", .module = platform_mod }, .{ .name = "fs_util", .module = test_fs_util_mod } } }) },
         },
     });
 
