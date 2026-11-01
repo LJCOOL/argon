@@ -183,7 +183,7 @@ test "theme_browser: KEY_A persists selection" {
         .themes_owned = true,
         .load_result = .loaded,
     } };
-    ctx.current_theme_name = null;
+    ctx.current_theme_name = .{};
     ctx.saved_theme = .{};
     osd.get().card_tile_ready = true;
     osd.get().ff_badge_tile_ready = true;
@@ -192,10 +192,9 @@ test "theme_browser: KEY_A persists selection" {
     osd.get().settings_card_tile_ready = true;
 
     const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
-    defer allocator.free(ctx.current_theme_name.?);
 
     try testing.expect(intent == .pop);
-    try testing.expectEqualStrings("Argon Dark", ctx.current_theme_name.?);
+    try testing.expectEqualStrings("Argon Dark", ctx.current_theme_name.slice().?);
     try testing.expectEqual(@as(u32, 0xff12101a), ctx.saved_theme.background);
     try testing.expectEqual(@as(u32, 0xffc5a8ff), ctx.saved_theme.foreground);
     try testing.expectEqual(@as(u32, 0xffe14b58), ctx.saved_theme.accent);

@@ -17,7 +17,7 @@ pub fn testCtx(systems: []const argon_mod.System) Ctx {
         .systems = systems,
         .max_visible = 5,
         .theme = .{},
-        .current_theme_name = null,
+        .current_theme_name = .{},
         .saved_theme = .{},
         .view_mode = .list,
         .osd_last_read = 0,

@@ -27,8 +27,8 @@ const view_mode = @import("view_mode");
 pub const Settings = struct {
     /// Stores parsed theme colors and display settings.
     saved_theme: toml.ThemeResult = .{},
-    /// Owns the allocated current theme name until transferred.
-    current_theme_name: ?[]u8 = null,
+    /// Holds the persisted theme name.
+    current_theme_name: input_dispatch.ThemeName = .{},
     /// Selects the persisted launcher browse view.
     view_mode: view_mode.BrowseView = .list,
     /// Selects the configured physical button arrangement.
@@ -36,17 +36,9 @@ pub const Settings = struct {
     /// Positive preferred UI scale; Layout checks panel fit.
     ui_scale: ?u8 = null,
 
-    /// Transfers the allocated theme name and clears this structure's ownership.
-    pub fn takeThemeName(self: *Settings) ?[]u8 {
-        const name = self.current_theme_name;
-        self.current_theme_name = null;
-        return name;
-    }
-
-    /// Releases the allocated theme name retained by these settings.
-    pub fn deinit(self: *Settings, allocator: std.mem.Allocator) void {
-        if (self.current_theme_name) |name| allocator.free(name);
-        self.current_theme_name = null;
+    /// Borrows the persisted theme name, or null when none is set.
+    pub fn themeName(self: *const Settings) ?[]const u8 {
+        return self.current_theme_name.slice();
     }
 };
 
@@ -133,7 +125,7 @@ pub fn loadSettings(io: std.Io, allocator: std.mem.Allocator) Settings {
         if (content.len > 0) {
             const theme_name = toml.parseSettings(content);
             if (theme_name) |name| {
-                result.current_theme_name = allocator.dupe(u8, name) catch @panic("OOM");
+                result.current_theme_name.set(name) catch log.warn("settings: theme name too long; keeping default");
 
                 var themes_path_buf: [512]u8 = undefined;
                 const roots = device.release_paths.Roots.fromEnvironment() catch return result;

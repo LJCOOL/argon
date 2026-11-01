@@ -39,7 +39,7 @@ fn testLauncherContext(screen: screen_mod.Screen) input_dispatch.Ctx {
         .systems = &.{},
         .max_visible = 5,
         .theme = .{},
-        .current_theme_name = null,
+        .current_theme_name = .{},
         .saved_theme = .{},
         .view_mode = .list,
         .osd_last_read = 0,

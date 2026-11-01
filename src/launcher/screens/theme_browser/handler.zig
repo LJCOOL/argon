@@ -56,8 +56,7 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
 
                 settings.writeSetting(ctx.io, ctx.allocator, "theme", chosen.name, log.info);
 
-                if (ctx.current_theme_name) |old| ctx.allocator.free(old);
-                ctx.current_theme_name = ctx.allocator.dupe(u8, chosen.name) catch @panic("OOM");
+                ctx.current_theme_name.set(chosen.name) catch log.warn("theme: name too long; keeping current theme name");
 
                 invalidateThemedOsdTiles();
             }

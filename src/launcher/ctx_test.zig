@@ -23,7 +23,7 @@ test "Ctx normalizes an invalid saved UI scale to device default" {
         .max_visible = 5,
         .ui_scale = 255,
         .theme = .{},
-        .current_theme_name = null,
+        .current_theme_name = .{},
         .saved_theme = .{},
         .view_mode = .list,
         .osd_last_read = 0,
@@ -44,7 +44,7 @@ fn initTestCtx(allocator: std.mem.Allocator, systems: []const argon_mod.System, 
         .systems = systems,
         .max_visible = 5,
         .theme = .{},
-        .current_theme_name = null,
+        .current_theme_name = .{},
         .saved_theme = .{},
         .view_mode = .list,
         .osd_last_read = 0,
@@ -282,7 +282,7 @@ test "Ctx init preserves the boot button layout and settles the selected row" {
         .systems = &.{},
         .max_visible = 5,
         .theme = .{},
-        .current_theme_name = null,
+        .current_theme_name = .{},
         .saved_theme = .{},
         .view_mode = .list,
         .osd_last_read = 0,
@@ -307,7 +307,7 @@ test "Ctx BootArgs defaults autosave validation to the device state root" {
         .systems = &.{},
         .max_visible = 5,
         .theme = .{},
-        .current_theme_name = null,
+        .current_theme_name = .{},
         .saved_theme = .{},
         .view_mode = .list,
         .osd_last_read = 0,
@@ -750,4 +750,30 @@ test "settling a resumed selection resets vertical cover state" {
     try std.testing.expectEqual(@as(usize, 7), ctx.cover_transition.cards[1].?.index);
     try std.testing.expectEqual(@as(f32, 0), ctx.cover_transition.cards[1].?.position);
     try std.testing.expectEqual(@as(f32, 1), ctx.cover_transition.cards[1].?.opacity);
+}
+
+test "ThemeName set and slice round-trip" {
+    var name: subject.ThemeName = .{};
+    try name.set("Midnight");
+    try std.testing.expectEqualStrings("Midnight", name.slice().?);
+}
+
+test "ThemeName empty slice is null" {
+    const name: subject.ThemeName = .{};
+    try std.testing.expect(name.slice() == null);
+}
+
+test "ThemeName at limit" {
+    var name: subject.ThemeName = .{};
+    const long = "x" ** subject.max_theme_name;
+    try name.set(long);
+    try std.testing.expectEqualStrings(long, name.slice().?);
+}
+
+test "ThemeName over limit keeps previous" {
+    var name: subject.ThemeName = .{};
+    try name.set("A");
+    const too_long = "x" ** (subject.max_theme_name + 1);
+    try std.testing.expectError(error.NameTooLong, name.set(too_long));
+    try std.testing.expectEqualStrings("A", name.slice().?);
 }

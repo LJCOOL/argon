@@ -17,6 +17,28 @@ const input_map = @import("input_map");
 const view_mode = @import("view_mode");
 const Layout = osd.Layout;
 
+/// Longest theme name, in bytes, that `ThemeName` can store.
+pub const max_theme_name = 64;
+
+/// Stores the active theme name inline so no allocation is needed.
+pub const ThemeName = struct {
+    buf: [max_theme_name]u8 = undefined,
+    len: u8 = 0,
+
+    /// Returns the stored name, or null when none is set.
+    pub fn slice(self: *const ThemeName) ?[]const u8 {
+        if (self.len == 0) return null;
+        return self.buf[0..self.len];
+    }
+
+    /// Replaces the stored name; leaves it unchanged when `name` does not fit.
+    pub fn set(self: *ThemeName, name: []const u8) error{NameTooLong}!void {
+        if (name.len > max_theme_name) return error.NameTooLong;
+        @memcpy(self.buf[0..name.len], name);
+        self.len = @intCast(name.len);
+    }
+};
+
 const ReturnFrame = struct {
     screen: screen_mod.Screen,
     marquee_start_ns: i64,
@@ -63,7 +85,7 @@ pub const Ctx = struct {
     max_visible: usize,
     ui_scale: u8,
     theme: theme_mod.Theme,
-    current_theme_name: ?[]const u8,
+    current_theme_name: ThemeName,
     saved_theme: theme_mod.Theme,
     /// Stores the active launcher face-button layout.
     button_layout: input_map.ButtonLayout,
@@ -99,7 +121,7 @@ pub const Ctx = struct {
         max_visible: usize,
         ui_scale: u8 = device.config.default_ui_scale,
         theme: theme_mod.Theme,
-        current_theme_name: ?[]const u8,
+        current_theme_name: ThemeName,
         saved_theme: theme_mod.Theme,
         /// Sets the initial face-button layout.
         button_layout: input_map.ButtonLayout = .nintendo,

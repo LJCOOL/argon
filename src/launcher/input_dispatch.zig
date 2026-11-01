@@ -14,6 +14,7 @@ const handler_button_layout = @import("screens/button_layout/handler.zig");
 
 /// Mutable launcher state shared with input handlers.
 pub const Ctx = ctx_mod.Ctx;
+pub const ThemeName = ctx_mod.ThemeName;
 /// Navigation, launch, and screen-update requests returned by handlers.
 pub const Intent = ctx_mod.Intent;
 

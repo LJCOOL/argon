@@ -34,7 +34,7 @@ test "1024x768 layout button-layout row follows 66 pixel pitch and list transiti
         .systems = &.{},
         .max_visible = 8,
         .theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff4477aa },
-        .current_theme_name = null,
+        .current_theme_name = .{},
         .saved_theme = .{},
         .view_mode = .list,
         .osd_last_read = 0,

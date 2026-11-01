@@ -85,7 +85,7 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
                     };
 
                     theme_mod.sortByName(themes);
-                    const tb_selected: usize = theme_mod.resolveByName(ctx.current_theme_name, themes).index;
+                    const tb_selected: usize = theme_mod.resolveByName(ctx.current_theme_name.slice(), themes).index;
                     return .{ .push = screen_mod.Screen{ .theme_browser = .{
                         .selected = tb_selected,
                         .scroll = if (tb_selected >= ctx.max_visible / 2) tb_selected - ctx.max_visible / 2 else 0,
