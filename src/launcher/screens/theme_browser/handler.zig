@@ -52,11 +52,14 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
             if (payload.selected < payload.themes.len) {
                 const chosen = payload.themes[payload.selected];
 
+                ctx.current_theme_name.set(chosen.name) catch {
+                    log.warn("theme: name too long; keeping current theme");
+                    return .{ .pop = {} };
+                };
+
                 ctx.theme = .{ .background = chosen.background, .foreground = chosen.foreground, .accent = chosen.accent };
 
                 settings.writeSetting(ctx.io, ctx.allocator, "theme", chosen.name, log.info);
-
-                ctx.current_theme_name.set(chosen.name) catch log.warn("theme: name too long; keeping current theme name");
 
                 invalidateThemedOsdTiles();
             }

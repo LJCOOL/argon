@@ -35,11 +35,6 @@ pub const Settings = struct {
     button_layout: input_map.ButtonLayout = .nintendo,
     /// Positive preferred UI scale; Layout checks panel fit.
     ui_scale: ?u8 = null,
-
-    /// Borrows the persisted theme name, or null when none is set.
-    pub fn themeName(self: *const Settings) ?[]const u8 {
-        return self.current_theme_name.slice();
-    }
 };
 
 /// Contains the detected browse mode and launcher lists prepared at boot.

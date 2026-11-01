@@ -342,3 +342,30 @@ test "Iosevka confirmation retains choice and cancellation restores it" {
     ctx.applyIntent(dispatch(&ctx, keyEvent(device.config.KEY_B)));
     try testing.expectEqualStrings("iosevka", @tagName(atlas.currentFont()));
 }
+
+test "theme_browser: KEY_A with over-limit name keeps theme and name" {
+    const system = testSystem();
+    const allocator = testing.allocator;
+    const systems = [_]argon_mod.System{system};
+    var ctx = testCtx(&systems);
+    defer ctx.deinit();
+    const long_name = "x" ** 65;
+    const themes = try makeThemes(allocator, &.{long_name}, 0xff12101a, 0xff9d7fe8, &.{0xffe94560});
+    ctx.screen = .{ .theme_browser = .{
+        .selected = 0,
+        .scroll = 0,
+        .themes = themes,
+        .themes_owned = true,
+        .load_result = .loaded,
+    } };
+    try ctx.current_theme_name.set("Keep");
+    const before = ctx.theme;
+
+    const intent = dispatch(&ctx, keyEvent(device.config.KEY_A)) orelse return error.ExpectedIntent;
+
+    try testing.expect(intent == .pop);
+    try testing.expectEqualStrings("Keep", ctx.current_theme_name.slice().?);
+    try testing.expectEqual(before.background, ctx.theme.background);
+    try testing.expectEqual(before.foreground, ctx.theme.foreground);
+    try testing.expectEqual(before.accent, ctx.theme.accent);
+}
