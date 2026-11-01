@@ -806,6 +806,17 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("blur", blur_mod);
     runner_mod.addImport("blur", blur_mod);
 
+    const list_rows_mod = appModule(b, target, optimize, .{
+        .root = "src/launcher/rendering/list_rows.zig",
+        .imports = &.{
+            .{ .name = "render_frame", .module = render_frame_mod },
+            .{ .name = "widgets", .module = widgets_mod },
+            .{ .name = "atlas", .module = atlas_mod },
+            .{ .name = "ui", .module = ui_mod },
+            .{ .name = "input_dispatch", .module = dispatch_mod },
+        },
+    });
+
     const render_mod = appModule(b, target, optimize, .{
         .root = "src/launcher/render_dispatch.zig",
         .imports = &.{
@@ -825,6 +836,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "art", .module = art_mod },
 
             .{ .name = "render_frame", .module = render_frame_mod },
+            .{ .name = "list_rows", .module = list_rows_mod },
             .{ .name = "launcher_transition", .module = launcher_transition_mod },
         },
     });

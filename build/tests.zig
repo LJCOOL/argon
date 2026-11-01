@@ -1345,6 +1345,16 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const host_marquee_mod = hostModule(b, optimize, .{ .root = "src/launcher/rendering/marquee.zig" });
     const host_idle_mod = hostModule(b, optimize, .{ .root = "src/shared/idle.zig" });
+    const host_list_rows_mod = hostModule(b, optimize, .{
+        .root = "src/launcher/rendering/list_rows.zig",
+        .imports = &.{
+            .{ .name = "render_frame", .module = host_render_frame_mod },
+            .{ .name = "widgets", .module = host_widgets_mod },
+            .{ .name = "atlas", .module = host_atlas_mod },
+            .{ .name = "ui", .module = host_ui_mod },
+            .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
+        },
+    });
     const host_render_mod = hostModule(b, optimize, .{
         .root = "src/launcher/render_dispatch.zig",
         .libc = true,
@@ -1363,6 +1373,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "art", .module = host_art_mod },
             .{ .name = "render_frame", .module = host_render_frame_mod },
+            .{ .name = "list_rows", .module = host_list_rows_mod },
             .{ .name = "launcher_transition", .module = host_launcher_transition_mod },
         },
     });
@@ -1449,11 +1460,18 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .{ .name = "input_dispatch", .module = host_input_dispatch_mod },
         .{ .name = "widgets", .module = host_widgets_mod },
         .{ .name = "render_frame", .module = host_render_frame_mod },
+        .{ .name = "list_rows", .module = host_list_rows_mod },
         .{ .name = "marquee", .module = hostModule(b, optimize, .{ .root = "src/launcher/rendering/marquee.zig" }) },
         .{ .name = "coverflow", .module = host_coverflow_mod },
         .{ .name = "footer", .module = host_footer_mod },
         .{ .name = "ui", .module = host_ui_mod },
     };
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/launcher/rendering/list_rows_test.zig",
+        .libc = true,
+        .imports = renderer_test_imports,
+        .run_name = "run list_rows_tests",
+    });
     const rom_renderer_tests = b.addTest(.{
         .root_module = hostModule(b, optimize, .{ .root = "src/launcher/screens/rom_browse/render_test.zig", .libc = true, .imports = renderer_test_imports }),
     });
