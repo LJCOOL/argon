@@ -11,18 +11,11 @@ const frame_mod = @import("render_frame");
 const marquee = @import("marquee");
 const coverflow_mod = @import("coverflow");
 const ui = @import("ui");
+const list_rows = @import("list_rows");
 
 const Ctx = ctx_mod.Ctx;
 
 const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
-
-fn selectedRowFill(theme: anytype) u32 {
-    return theme.accent;
-}
-
-fn selectedRowTextColour(theme: anytype) u32 {
-    return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
-}
 
 const HORIZONTAL_TITLE_Y: f32 = 442.0;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
@@ -111,7 +104,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(state.selected);
         const bar_y = f.metrics.selectionBarYAt(selection_position - scroll_position, 0);
         const bar_h: f64 = @as(f64, @floatFromInt(f.metrics.row_pitch));
-        try widgets.drawSelectedRow(list_zctx, f.metrics.clip_left + f.metrics.bar_margin_x + list_x, bar_y, panel_width - 2.0 * f.metrics.bar_margin_x, bar_h, f.metrics.bar_radius, selectedRowFill(ctx.theme));
+        try widgets.drawSelectedRow(list_zctx, f.metrics.clip_left + f.metrics.bar_margin_x + list_x, bar_y, panel_width - 2.0 * f.metrics.bar_margin_x, bar_h, f.metrics.bar_radius, list_rows.selectionFill(ctx.theme));
     }
 
     var idx: usize = @intFromFloat(@max(0, @floor(scroll_position)));
@@ -128,7 +121,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         } else 0.0;
 
         const text_inset = if (is_sel) f.metrics.bar_margin_x + f.metrics.bar_radius else 0.0;
-        const fg = if (is_sel) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
+        const fg = list_rows.rowColour(ctx.theme, is_sel);
         atlas.drawTextClippedRect(atl, list_pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(y + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + text_inset + list_x), @floatCast(list_right - text_inset + list_x), @floatCast(clip_top), @floatCast(clip_bottom));
     }
 }
@@ -193,10 +186,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const horizontalMetadataGeometry = ModuleTestOwner.horizontalMetadataGeometry;
     /// Provides the original declaration for regression tests.
     pub const renderHorizontalMetadata = ModuleTestOwner.renderHorizontalMetadata;
-    /// Provides the original declaration for regression tests.
-    pub const selectedRowFill = ModuleTestOwner.selectedRowFill;
-    /// Provides the original declaration for regression tests.
-    pub const selectedRowTextColour = ModuleTestOwner.selectedRowTextColour;
     /// Provides the original declaration for regression tests.
     pub const ui = ModuleTestOwner.ui;
 } else struct {};

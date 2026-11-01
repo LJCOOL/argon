@@ -8,8 +8,7 @@ const atlas = subject.TestAccess.atlas;
 const frame_mod = subject.TestAccess.frame_mod;
 const horizontalMetadataGeometry = subject.TestAccess.horizontalMetadataGeometry;
 const render = subject.render;
-const selectedRowFill = subject.TestAccess.selectedRowFill;
-const selectedRowTextColour = subject.TestAccess.selectedRowTextColour;
+const list_rows = @import("list_rows");
 const std = @import("std");
 const ui = subject.TestAccess.ui;
 
@@ -45,8 +44,8 @@ test "1024x768 layout coverflow title uses scaled native bounds" {
 
 test "ROM selected row uses accent and readable text" {
     const theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff404040 };
-    try std.testing.expectEqual(@as(u32, 0xff404040), selectedRowFill(theme));
-    try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
+    try std.testing.expectEqual(@as(u32, 0xff404040), list_rows.selectionFill(theme));
+    try std.testing.expectEqual(@as(u32, 0xffffffff), list_rows.rowColour(theme, true));
 }
 
 test "rom browser clips long list text to the list viewport" {
