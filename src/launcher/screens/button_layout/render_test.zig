@@ -5,19 +5,11 @@ const Ctx = subject.TestAccess.Ctx;
 const atlas = subject.TestAccess.atlas;
 const frame_mod = subject.TestAccess.frame_mod;
 const render = subject.render;
-const selectedRowFill = subject.TestAccess.selectedRowFill;
-const selectedRowTextColour = subject.TestAccess.selectedRowTextColour;
 const ui = subject.TestAccess.ui;
 
 const std = @import("std");
 
 const z2d = @import("z2d");
-
-test "button-layout selected row uses accent and readable text" {
-    const theme = .{ .background = 0xff000000, .foreground = 0xffffffff, .accent = 0xff404040 };
-    try std.testing.expectEqual(@as(u32, 0xff404040), selectedRowFill(theme));
-    try std.testing.expectEqual(@as(u32, 0xffffffff), selectedRowTextColour(theme));
-}
 
 test "1024x768 layout button-layout row follows 66 pixel pitch and list transition" {
     const allocator = std.testing.allocator;

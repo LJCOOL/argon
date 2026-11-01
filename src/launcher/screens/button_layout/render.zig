@@ -3,43 +3,20 @@
 const screen_mod = @import("screen");
 const atlas = @import("atlas");
 const ctx_mod = @import("input_dispatch");
-const widgets = @import("widgets");
 const frame_mod = @import("render_frame");
 const ui = @import("ui");
+const list_rows = @import("list_rows");
 
 const Ctx = ctx_mod.Ctx;
 const ButtonLayoutState = @FieldType(screen_mod.Screen, "button_layout");
 
-fn selectedRowFill(theme: anytype) u32 {
-    return theme.accent;
-}
-
-fn selectedRowTextColour(theme: anytype) u32 {
-    return ui.accentTextColour(theme.accent, theme.background, theme.foreground);
-}
-
 /// Renders button-layout options with the shared settings row geometry.
 pub fn render(ctx: *Ctx, payload: *ButtonLayoutState) !void {
-    const f = &frame_mod.frame;
-    const list_x = f.transition.list_x;
+    const options = screen_mod.button_layout_options;
+    try list_rows.drawSelectionBar(ctx, payload.selected, payload.scroll, options.len);
 
-    if (payload.selected < screen_mod.button_layout_options.len) {
-        const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(payload.selected);
-        const bar_y = f.metrics.selectionBarYAt(selection_position, payload.scroll);
-        const bar_w: f64 = f.metrics.clip_right - f.metrics.clip_left - 2.0 * f.metrics.bar_margin_x;
-        const bar_h: f64 = @as(f64, @floatFromInt(f.metrics.row_pitch));
-        try widgets.drawSelectedRow(f.zctx, f.metrics.clip_left + f.metrics.bar_margin_x + list_x, bar_y, bar_w, bar_h, f.metrics.bar_radius, selectedRowFill(ctx.theme));
-    }
-
-    var visible: usize = 0;
-    while (visible < @min(ctx.max_visible, f.metrics.list_capacity) and payload.scroll + visible < screen_mod.button_layout_options.len) : (visible += 1) {
-        const idx = payload.scroll + visible;
-        const y: u32 = @intCast(f.metrics.rowTop(visible));
-        const selected = idx == payload.selected;
-        const fg = if (selected) selectedRowTextColour(ctx.theme) else ctx.theme.foreground;
-        const text_atlas = atlas.getAtlas(.regular, @as(f64, @floatFromInt(f.metrics.body_font)));
-        atlas.drawTextClipped(text_atlas, f.pixels, f.screen_width, screen_mod.button_layout_options[idx], @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius + list_x), @floatCast(@as(f64, @floatFromInt(y)) + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + list_x), @floatCast(f.metrics.clip_right + list_x));
-    }
+    var rows = list_rows.visibleRows(ctx, payload.scroll, payload.selected, options.len);
+    while (rows.next()) |row| list_rows.drawRowLabel(ctx, row, options[row.idx]);
 }
 
 /// Renders the button-layout breadcrumb.
@@ -60,10 +37,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const atlas = ModuleTestOwner.atlas;
     /// Provides the original declaration for regression tests.
     pub const frame_mod = ModuleTestOwner.frame_mod;
-    /// Provides the original declaration for regression tests.
-    pub const selectedRowFill = ModuleTestOwner.selectedRowFill;
-    /// Provides the original declaration for regression tests.
-    pub const selectedRowTextColour = ModuleTestOwner.selectedRowTextColour;
     /// Provides the original declaration for regression tests.
     pub const ui = ModuleTestOwner.ui;
 } else struct {};
