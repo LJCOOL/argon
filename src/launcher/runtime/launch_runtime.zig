@@ -72,7 +72,8 @@ pub const LaunchRuntime = struct {
         self.pending = pending;
         game_launch.startPrefetch(&self.prefetch, self.ctx.allocator, self.ctx.io, pending.system, pending.romPath());
         self.ctx.beginLaunch();
-        boot.reloadBackground(self.ctx, pending.identity(), self.bg_pixels_buf);
+        // A launch that skips the autosave must not preview the moment it discards.
+        if (pending.autoload) boot.reloadBackground(self.ctx, pending.identity(), self.bg_pixels_buf) else boot.clearBackground(self.ctx);
         self.transition_state.begin(.leaving, screen_mod.getMonotonicNs());
     }
 
@@ -128,9 +129,13 @@ const ModuleTestOwner = @This();
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
+    pub const boot = ModuleTestOwner.boot;
+    /// Provides the original declaration for regression tests.
     pub const game_launch = ModuleTestOwner.game_launch;
     /// Provides the original declaration for regression tests.
     pub const input_dispatch = ModuleTestOwner.input_dispatch;
     /// Provides the original declaration for regression tests.
     pub const screen_mod = ModuleTestOwner.screen_mod;
+    /// Provides the original declaration for regression tests.
+    pub const z2d = ModuleTestOwner.z2d;
 } else struct {};

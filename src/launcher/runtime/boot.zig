@@ -262,11 +262,16 @@ pub fn canonicalResumeIdentity(allocator: std.mem.Allocator, io: std.Io, systems
     return .{ .system_tag = system.tag, .rom_path = rom_path };
 }
 
-/// Composes the saved raw core frame into launcher memory for the supplied game.
-pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, bg_pixels_buf: []z2d.pixel.ARGB) void {
+/// Drops the composed backdrop so the plain theme background renders.
+pub fn clearBackground(ctx: *input_dispatch.Ctx) void {
     ctx.background_revision +%= 1;
     ctx.bg_pixels = null;
     ctx.bg_raw_pixels = null;
+}
+
+/// Composes the saved raw core frame into launcher memory for the supplied game.
+pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, bg_pixels_buf: []z2d.pixel.ARGB) void {
+    clearBackground(ctx);
     var path_buf: [512]u8 = undefined;
     const core_frame_path = autosave.screenshotPath(&path_buf, ctx.autosave_state_path, identity) orelse {
         log.err("launcher: core-frame background path is too long");
