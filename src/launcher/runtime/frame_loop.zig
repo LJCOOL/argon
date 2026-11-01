@@ -28,6 +28,7 @@ const art_worker_mod = @import("art_worker");
 const boot = @import("boot");
 const daemon = @import("daemon");
 const vol_brt = @import("vol_brt");
+const control_ops_contract = @import("control_ops_contract");
 
 const log = @import("log");
 
@@ -805,6 +806,7 @@ const ControlIteration = struct {
 };
 
 fn runSteadyStateControls(comptime Ops: type) void {
+    comptime control_ops_contract.assertControlOps(Ops);
     Ops.consumePendingVolume();
     Ops.consumePendingBrightness();
     Ops.checkVolumePersist();

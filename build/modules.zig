@@ -209,6 +209,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .imports = &.{.{ .name = "log", .module = log_mod }},
     });
 
+    const control_ops_contract_mod = appModule(b, target, optimize, .{ .root = "src/shared/control_ops_contract.zig" });
+
     const settings_mod = appModule(b, target, optimize, .{
         .root = "src/config/settings.zig",
         .imports = &.{
@@ -406,6 +408,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("widgets", widgets_mod);
     runner_mod.addImport("idle", idle_mod);
     runner_mod.addImport("vol_brt", vol_brt_mod);
+    runner_mod.addImport("control_ops_contract", control_ops_contract_mod);
     runner_mod.addImport("clock", clock_mod);
     runner_mod.addImport("easing", easing_mod);
     runner_mod.addImport("tmpfs", shared_tmpfs_mod);
@@ -868,6 +871,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "osd", .module = osd_mod },
             .{ .name = "idle", .module = idle_mod },
             .{ .name = "runner", .module = runner_mod },
+            .{ .name = "control_ops_contract", .module = control_ops_contract_mod },
             .{ .name = "scheduler", .module = scheduler_mod },
             .{ .name = "input_runtime", .module = input_runtime_mod },
             .{ .name = "launch_runtime", .module = launch_runtime_mod },

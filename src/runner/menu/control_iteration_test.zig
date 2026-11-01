@@ -84,3 +84,44 @@ test "delayed persistence writes through the real test backend" {
     runSteadyStateControls(TestOps, true);
     try std.testing.expectEqual(@as(u32, 1), backend.brightness.persistence_writes);
 }
+
+test "assertControlOps accepts complete ops" {
+    const Stub = struct {
+        var calls: u32 = 0;
+        /// Counts the call made by the fixture.
+        pub fn consumePendingVolume() void {
+            calls += 1;
+        }
+        /// Counts the call made by the fixture.
+        pub fn consumePendingBrightness() void {
+            calls += 1;
+        }
+        /// Counts the call made by the fixture.
+        pub fn checkVolumePersist() void {
+            calls += 1;
+        }
+        /// Counts the call made by the fixture.
+        pub fn checkBrightnessPersist() void {
+            calls += 1;
+        }
+    };
+    comptime subject.assertControlOps(Stub);
+    runSteadyStateControls(Stub, true);
+    try std.testing.expectEqual(@as(u32, 4), Stub.calls);
+}
+
+test "assertControlOps accepts instance methods taking self" {
+    const Inst = struct {
+        n: u8 = 0,
+        /// Supplies the control operation required by the fixture.
+        pub fn consumePendingVolume(_: @This()) void {}
+        /// Supplies the control operation required by the fixture.
+        pub fn consumePendingBrightness(_: @This()) void {}
+        /// Supplies the control operation required by the fixture.
+        pub fn checkVolumePersist(_: @This()) void {}
+        /// Supplies the control operation required by the fixture.
+        pub fn checkBrightnessPersist(_: @This()) void {}
+    };
+    comptime subject.assertControlOps(Inst);
+    runSteadyStateControls(Inst{}, true);
+}

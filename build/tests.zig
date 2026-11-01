@@ -630,6 +630,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .imports = &.{.{ .name = "log", .module = host_log_mod }},
     });
 
+    const host_control_ops_contract_mod = hostModule(b, optimize, .{ .root = "src/shared/control_ops_contract.zig" });
+
     const runner_control_tests = addTest(b, test_step, optimize, .{
         .root = "src/runner/menu/control_iteration_test.zig",
         .imports = &.{
@@ -637,6 +639,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "audio_periods", .module = host_audio_periods_mod },
             .{ .name = "tmpfs", .module = hostModule(b, optimize, .{ .root = "src/shared/tmpfs.zig", .imports = &.{.{ .name = "device", .module = test_dev_mod }} }) },
             .{ .name = "vol_brt", .module = host_vol_brt_mod },
+            .{ .name = "control_ops_contract", .module = host_control_ops_contract_mod },
         },
         .run_name = "run runner_control_tests",
     });
@@ -1415,6 +1418,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "osd", .module = host_osd_mod },
             .{ .name = "idle", .module = host_idle_mod },
             .{ .name = "runner", .module = test_runner_mod },
+            .{ .name = "control_ops_contract", .module = host_control_ops_contract_mod },
             .{ .name = "scheduler", .module = host_scheduler_mod },
             .{ .name = "input_runtime", .module = host_input_runtime_mod },
             .{ .name = "launch_runtime", .module = host_launch_runtime_mod },
