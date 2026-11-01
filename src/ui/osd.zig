@@ -89,6 +89,11 @@ const Internal = struct {
 var osd_state: OsdState = .{};
 var internal: Internal = .{};
 
+/// Discards a failed overlay primitive so one bad draw never drops the frame.
+fn draw(result: anyerror!void) void {
+    result catch {}; // best-effort: a failed overlay primitive must not drop the frame
+}
+
 /// Returns the single owner of logical OSD state; non-test code reads it and mutates through osd setters; tests may write directly.
 pub fn get() *OsdState {
     return &osd_state;
@@ -149,19 +154,19 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
         const row_height: f64 = if (is_ds) 18 else 22;
         // Bottom-anchored card drops the space of hidden rows from its top.
         const top: f64 = if (kind == .settings) settingsHiddenRows(row_count) * row_step * scale else hintsHiddenRows() * 20 * scale;
-        widgets.drawCard(&ctx, 0, top, @floatFromInt(width), @as(f64, @floatFromInt(height)) - top, 6 * scale, bg, internal.background_alpha) catch {};
+        draw(widgets.drawCard(&ctx, 0, top, @floatFromInt(width), @as(f64, @floatFromInt(height)) - top, 6 * scale, bg, internal.background_alpha));
         const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
         atlas.drawTextUpright(header, pixels, width, if (kind == .hints) "HOTKEYS" else "DISPLAY", @floatCast(12 * scale), @floatCast(top + 6 * scale), fg);
         const body = atlas.getAtlas(.regular, @floatCast(14 * scale));
         if (kind == .hints) {
             for (visibleHintEntries(), 0..) |entry, index| {
                 const y = top + (41.0 + @as(f64, @floatFromInt(index)) * 20.0) * scale;
-                drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, entry.key, entry.label, if (index == 0) .auxiliary else null, fg, ui.accentTextColour(fg, bg, fg), fg, layout.scale) catch {};
+                draw(drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, entry.key, entry.label, if (index == 0) .auxiliary else null, fg, ui.accentTextColour(fg, bg, fg), fg, layout.scale));
             }
         } else {
             const labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect", "DS layout" };
             const values = [_][]const u8{ scaleModeLabel(osd_state.settings_scale_mode), osd_state.settings_scaling_filter.label(), settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_label), display_effect.label(osd_state.settings_display_effect), osd_state.settings_ds_layout.label() };
-            widgets.drawSelectedRow(&ctx, 12 * scale, top + (22.0 + settingsSelectionPosition() * row_step) * scale, 256 * scale, row_height * scale, 3 * scale, accent) catch {};
+            draw(widgets.drawSelectedRow(&ctx, 12 * scale, top + (22.0 + settingsSelectionPosition() * row_step) * scale, 256 * scale, row_height * scale, 3 * scale, accent));
             for (labels[0..row_count], values[0..row_count], 0..) |label, value, index| {
                 const y = top + (27.0 + @as(f64, @floatFromInt(index)) * row_step) * scale;
                 const selected = switch (osd_state.settings_focus) {
@@ -179,20 +184,20 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
                 atlas.drawTextUpright(body, pixels, width, fitted, @floatCast(136 * scale), @floatCast(y), text_color);
                 if (!disabled) {
                     const arrow_y = top + (32.0 + @as(f64, @floatFromInt(index)) * row_step) * scale;
-                    widgets.drawTriangle(&ctx, 128 * scale, arrow_y, 4 * scale, 6 * scale, .left, .filled, if (selected) text_color else accent, 0) catch {};
-                    widgets.drawTriangle(&ctx, 258 * scale, arrow_y, 4 * scale, 6 * scale, .right, .filled, if (selected) text_color else accent, 0) catch {};
+                    draw(widgets.drawTriangle(&ctx, 128 * scale, arrow_y, 4 * scale, 6 * scale, .left, .filled, if (selected) text_color else accent, 0));
+                    draw(widgets.drawTriangle(&ctx, 258 * scale, arrow_y, 4 * scale, 6 * scale, .right, .filled, if (selected) text_color else accent, 0));
                 }
             }
             if (osd_state.settings_button_layout == .playstation) {
-                widgets.drawPlayStationControllerHintScaled(&ctx, pixels, width, 14 * scale, 142 * scale, playStationGlyph(.auxiliary), "Hide", .circle, .filled, 10, 0, fg, bg, fg, layout.scale) catch {};
+                draw(widgets.drawPlayStationControllerHintScaled(&ctx, pixels, width, 14 * scale, 142 * scale, playStationGlyph(.auxiliary), "Hide", .circle, .filled, 10, 0, fg, bg, fg, layout.scale));
             } else {
-                widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 14 * scale, 142 * scale, input_map.label(osd_state.settings_button_layout, .auxiliary), "Hide", .circle, .filled, 10, 0, fg, bg, fg, layout.scale) catch {};
+                draw(widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 14 * scale, 142 * scale, input_map.label(osd_state.settings_button_layout, .auxiliary), "Hide", .circle, .filled, 10, 0, fg, bg, fg, layout.scale));
             }
-            widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 140 * scale, 142 * scale, "B", "Cancel", .circle, .filled, 10, 0, fg, bg, fg, layout.scale) catch {};
-            widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 222 * scale, 142 * scale, "A", "Apply", .circle, .filled, 10, 0, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale) catch {};
+            draw(widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 140 * scale, 142 * scale, "B", "Cancel", .circle, .filled, 10, 0, fg, bg, fg, layout.scale));
+            draw(widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 222 * scale, 142 * scale, "A", "Apply", .circle, .filled, 10, 0, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale));
         }
     } else {
-        widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 0, bg, internal.background_alpha) catch {};
+        draw(widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 0, bg, internal.background_alpha));
         const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
         var label: []const u8 = switch (kind) {
             .volume => "VOLUME",
@@ -206,7 +211,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
         atlas.drawTextUpright(header, pixels, width, label, @floatCast(12 * scale), @floatCast(4 * scale), fg);
         if (kind != .disc and kind != .control_layout) {
             const x = (12.0 + @as(f64, atlas.measureText(header, label)) / scale + 16.0) * scale;
-            widgets.drawSegmentedBar(&ctx, x, 7 * scale, 5 * scale, 14 * scale, scale, @as(f64, @floatFromInt(if (kind == .warning) osd_state.osd_level_cache else stripFilledSegments(level))) / 10.0, bg, accent, STRIP_BACKDROP_ALPHA) catch {};
+            draw(widgets.drawSegmentedBar(&ctx, x, 7 * scale, 5 * scale, 14 * scale, scale, @as(f64, @floatFromInt(if (kind == .warning) osd_state.osd_level_cache else stripFilledSegments(level))) / 10.0, bg, accent, STRIP_BACKDROP_ALPHA));
         }
     }
     return .{ .pixels = storage, .width = width, .height = height };
@@ -218,7 +223,6 @@ pub const DisplayEffect = display_effect.DisplayEffect;
 /// Selects the DS screen composition shown by the display card.
 pub const DsLayout = settings_ops.DsLayout;
 
-
 /// Standard OSD card width (pixels).
 pub const CARD_W = geometry_ops.CARD_W;
 
@@ -229,7 +233,6 @@ pub const CARD_H = geometry_ops.CARD_H;
 pub const CARD_R: f64 = ui.CARD_RADIUS;
 /// Standard card alpha (0–255).
 pub const CARD_ALPHA: u8 = 204;
-
 
 /// Selects 90% tint for light runner backgrounds and 80% otherwise, invalidating tiles when opacity changes.
 pub fn setRunnerBackgroundTint(bg: u32) void {
@@ -447,7 +450,6 @@ pub const SettingsFocus = settings_ops.SettingsFocus;
 /// Selects vertical movement within the settings card.
 pub const SettingsFocusDirection = settings_ops.SettingsFocusDirection;
 
-
 /// Identifies a directional input for the settings card.
 pub const SettingsInput = settings_ops.SettingsInput;
 
@@ -474,7 +476,6 @@ const SettingsSelection = struct {
     start_ns: i64 = 0,
     moving: bool = false,
 };
-
 
 const HintEntry = struct { key: []const u8, label: []const u8 };
 const all_hint_entries = [_]HintEntry{
@@ -553,8 +554,6 @@ pub fn setSettingsOverlayLabel(stem: []const u8) void {
     osd_state.settings_overlay_label = settings_overlay_label_buf[0 .. prefix_end + suffix.len];
 }
 
-
-
 /// Module-owned overlay label formatting buffer.
 pub var settings_overlay_label_buf: [64]u8 = undefined;
 
@@ -566,7 +565,6 @@ pub const effectsAvailable = settings_ops.effectsAvailable;
 
 /// Selects pixel interpolation for Fit and Stretch.
 pub const ScalingFilter = settings_ops.ScalingFilter;
-
 
 /// Parses a mode string; unknown values return `.fit`.
 pub const scaleModeFromString = settings_ops.scaleModeFromString;
@@ -598,7 +596,6 @@ pub const clampOverlayIndexForMode = settings_ops.clampOverlayIndexForMode;
 /// OSD card tile content selection.
 pub const CardType = geometry_ops.CardType;
 
-
 /// OSD animation phase selection.
 pub const OsdAnimState = enum { idle, appearing, visible, dismissing, held_visible };
 
@@ -619,13 +616,6 @@ pub const CARD_Y_FINAL = geometry_ops.CARD_Y_FINAL;
 
 /// Standard card slide distance (pixels).
 pub const SLIDE_DISTANCE = geometry_ops.SLIDE_DISTANCE;
-
-
-
-
-
-
-
 
 /// Returns the current monotonic time in nanoseconds.
 pub fn nowNs() i64 {
@@ -1019,7 +1009,7 @@ pub fn renderCardTile(
         const top = settingsHiddenRows(row_count) * row_step;
         const settings_card_h: f64 = @floatFromInt(SETTINGS_CARD_TILE_H);
         const settings_card_w: f64 = @floatFromInt(SETTINGS_CARD_TILE_W);
-        widgets.drawCard(&settings_ctx, 0.0, top, settings_card_w, settings_card_h - top, CARD_R, bg, internal.background_alpha) catch {};
+        draw(widgets.drawCard(&settings_ctx, 0.0, top, settings_card_w, settings_card_h - top, CARD_R, bg, internal.background_alpha));
 
         const atl = atlas.getAtlas(.regular, 28.0);
         const row_atl = atlas.getAtlas(.regular, 28.0);
@@ -1036,7 +1026,7 @@ pub fn renderCardTile(
         const row_values = [_][]const u8{ mode_value, osd_state.settings_scaling_filter.label(), overlay_value, effect_value, osd_state.settings_ds_layout.label() };
 
         const selection_y = top + SETTINGS_ROW_1_Y + settingsSelectionPosition() * row_step;
-        widgets.drawSelectedRow(&settings_ctx, SETTINGS_ROW_X, selection_y, SETTINGS_ROW_W, row_height, SETTINGS_ROW_R, accent) catch {};
+        draw(widgets.drawSelectedRow(&settings_ctx, SETTINGS_ROW_X, selection_y, SETTINGS_ROW_W, row_height, SETTINGS_ROW_R, accent));
 
         const header_y = centeredSettingsTextY(header_atl, "DISPLAY", top + SETTINGS_TOP_PADDING, SETTINGS_HEADER_H);
         atlas.drawTextUpright(header_atl, settings_pixels, settings_card_pixels_width, "DISPLAY", @floatCast(SETTINGS_HEADER_X), @floatCast(header_y), fg);
@@ -1062,16 +1052,16 @@ pub fn renderCardTile(
 
             const arrow_cy = y + row_height / 2.0;
             if (!disabled) {
-                widgets.drawTriangle(&settings_ctx, SETTINGS_LEFT_ARROW_CX, arrow_cy, SETTINGS_ARROW_W, SETTINGS_ARROW_H, .left, .filled, arrow_color, 0.0) catch {};
-                widgets.drawTriangle(&settings_ctx, SETTINGS_RIGHT_ARROW_CX, arrow_cy, SETTINGS_ARROW_W, SETTINGS_ARROW_H, .right, .filled, arrow_color, 0.0) catch {};
+                draw(widgets.drawTriangle(&settings_ctx, SETTINGS_LEFT_ARROW_CX, arrow_cy, SETTINGS_ARROW_W, SETTINGS_ARROW_H, .left, .filled, arrow_color, 0.0));
+                draw(widgets.drawTriangle(&settings_ctx, SETTINGS_RIGHT_ARROW_CX, arrow_cy, SETTINGS_ARROW_W, SETTINGS_ARROW_H, .right, .filled, arrow_color, 0.0));
             }
         }
 
         {
             if (osd_state.settings_button_layout == .playstation) {
-                widgets.drawPlayStationControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, SETTINGS_LABEL_X, SETTINGS_FOOTER_BASELINE + 18.0, playStationGlyph(.auxiliary), "Hide", .circle, .filled, .tile, 14.0, 0.0, fg, bg, fg) catch {};
+                draw(widgets.drawPlayStationControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, SETTINGS_LABEL_X, SETTINGS_FOOTER_BASELINE + 18.0, playStationGlyph(.auxiliary), "Hide", .circle, .filled, .tile, 14.0, 0.0, fg, bg, fg));
             } else {
-                widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, SETTINGS_LABEL_X, SETTINGS_FOOTER_BASELINE + 18.0, input_map.label(osd_state.settings_button_layout, .auxiliary), "Hide", .circle, .filled, .tile, 14.0, 0.0, fg, bg) catch {};
+                draw(widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, SETTINGS_LABEL_X, SETTINGS_FOOTER_BASELINE + 18.0, input_map.label(osd_state.settings_button_layout, .auxiliary), "Hide", .circle, .filled, .tile, 14.0, 0.0, fg, bg));
             }
             const circle_r: f64 = 16.0;
             const circle_d: f64 = 32.0;
@@ -1088,17 +1078,17 @@ pub fn renderCardTile(
             const b_cx = hints_x_start + circle_r;
             const b_cy = SETTINGS_FOOTER_BASELINE + 18.0;
             if (osd_state.settings_button_layout == .playstation) {
-                widgets.drawPlayStationControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, playStationGlyph(.back), "Cancel", .circle, .filled, .tile, 14.0, 0.0, fg, bg, fg) catch {};
+                draw(widgets.drawPlayStationControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, playStationGlyph(.back), "Cancel", .circle, .filled, .tile, 14.0, 0.0, fg, bg, fg));
             } else {
-                widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, input_map.label(osd_state.settings_button_layout, .back), "Cancel", .circle, .filled, .tile, 14.0, 0.0, fg, bg) catch {};
+                draw(widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, input_map.label(osd_state.settings_button_layout, .back), "Cancel", .circle, .filled, .tile, 14.0, 0.0, fg, bg));
             }
 
             const a_cx = hints_x_start + group_b_w + desc_gap + circle_r;
             const a_cy = SETTINGS_FOOTER_BASELINE + 18.0;
             if (osd_state.settings_button_layout == .playstation) {
-                widgets.drawPlayStationControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, a_cx - circle_r - (-1.0), a_cy, playStationGlyph(.confirm), "Apply", .circle, .filled, .tile, 14.0, 0.0, accent, selected_text, accent) catch {};
+                draw(widgets.drawPlayStationControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, a_cx - circle_r - (-1.0), a_cy, playStationGlyph(.confirm), "Apply", .circle, .filled, .tile, 14.0, 0.0, accent, selected_text, accent));
             } else {
-                widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, a_cx - circle_r - (-1.0), a_cy, input_map.label(osd_state.settings_button_layout, .confirm), "Apply", .circle, .filled, .tile, 14.0, 0.0, accent, selected_text) catch {};
+                draw(widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, a_cx - circle_r - (-1.0), a_cy, input_map.label(osd_state.settings_button_layout, .confirm), "Apply", .circle, .filled, .tile, 14.0, 0.0, accent, selected_text));
             }
         }
 

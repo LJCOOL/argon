@@ -13,6 +13,7 @@ const settings = @import("settings");
 const tmpfs = @import("tmpfs");
 const osd = @import("osd");
 const log = @import("log");
+const fs_util = @import("fs_util");
 const recents = @import("recents");
 const art_worker = @import("art_worker");
 const linux = std.os.linux;
@@ -371,11 +372,11 @@ pub fn launchGame(
         const save_dir = std.fmt.bufPrintZ(&save_dir_buf, "{s}/{s}", .{ device.saves_path, system.tag }) catch "";
         var ss_dir_buf: [512]u8 = undefined;
         const ss_dir = std.fmt.bufPrintZ(&ss_dir_buf, "{s}/{s}", .{ device.savestates_path, system.tag }) catch "";
-        std.Io.Dir.createDirAbsolute(io, device.saves_path, .default_dir) catch {};
-        std.Io.Dir.createDirAbsolute(io, device.data_path, .default_dir) catch {};
-        std.Io.Dir.createDirAbsolute(io, device.savestates_path, .default_dir) catch {};
-        if (save_dir.len > 0) std.Io.Dir.createDirAbsolute(io, save_dir, .default_dir) catch {};
-        if (ss_dir.len > 0) std.Io.Dir.createDirAbsolute(io, ss_dir, .default_dir) catch {};
+        fs_util.ensureDir(io, device.saves_path);
+        fs_util.ensureDir(io, device.data_path);
+        fs_util.ensureDir(io, device.savestates_path);
+        fs_util.ensureDir(io, save_dir);
+        fs_util.ensureDir(io, ss_dir);
     }
 
     var rom_path_buf: [1024]u8 = undefined;

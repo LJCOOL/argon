@@ -38,7 +38,7 @@ test "lease excludes a contender until another thread releases it" {
     defer thread.join();
     while (!state.entered.load(.acquire)) std.atomic.spinLoopHint();
     // Allow the contender to reach the ownership wait.
-    std.Io.sleep(std.testing.io, .fromMilliseconds(20), .awake) catch {};
+    std.Io.sleep(std.testing.io, .fromMilliseconds(20), .awake) catch {}; // best-effort: an interrupted sleep only shortens the test delay
     const prematurely_acquired = state.acquired.load(.acquire);
     state.lease.release(std.testing.io);
     try std.testing.expect(!prematurely_acquired);

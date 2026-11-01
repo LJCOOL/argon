@@ -232,7 +232,7 @@ pub const Engine = struct {
         self.stage(root, &archive, candidate) catch |err| {
             self.log("phase: stage error={s}", .{@errorName(err)});
             archive.deinit();
-            self.removeTreeIfExists(root, ".updates/staging") catch {};
+            self.removeTreeIfExists(root, ".updates/staging") catch {}; // best-effort: stale staging cleanup must not fail the update
             return self.reject(root, err, stageFailureKind(err));
         };
         self.log("phase: stage complete", .{});
@@ -686,7 +686,7 @@ pub const Engine = struct {
         var renamed = false;
         defer {
             if (!closed) file.close(self.io);
-            if (!renamed) root.deleteFile(self.io, temporary) catch {};
+            if (!renamed) root.deleteFile(self.io, temporary) catch {}; // best-effort: a leftover temporary file is harmless after the rename fallback
         }
         try file.writeStreamingAll(self.io, data);
         try fs_compat.syncFile(file);
@@ -869,7 +869,7 @@ pub const Engine = struct {
         if (self.log_file == null) return;
         var buffer: [2048]u8 = undefined;
         const message = std.fmt.bufPrint(&buffer, format ++ "\n", args) catch return;
-        self.log_file.?.writeStreamingAll(self.io, message) catch {};
+        self.log_file.?.writeStreamingAll(self.io, message) catch {}; // best-effort: a failed log write must not abort the update
     }
 
     fn emit(self: *Engine, event: ProgressEvent) void {

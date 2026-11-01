@@ -205,7 +205,7 @@ pub const ArtWorker = struct {
         while (attempt < RESUME_ATTEMPTS) : (attempt += 1) {
             if (self.start(self.allocator, self.io)) return true;
             if (attempt + 1 < RESUME_ATTEMPTS) {
-                std.Io.sleep(self.io, RESUME_RETRY_DURATION, .awake) catch {};
+                std.Io.sleep(self.io, RESUME_RETRY_DURATION, .awake) catch {}; // best-effort: an interrupted backoff sleep only shortens the retry delay
             }
         }
         return false;

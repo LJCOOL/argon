@@ -547,8 +547,8 @@ pub const Menu = struct {
             .saved => .save_states_committed,
         };
         switch (button_layout) {
-            .nintendo => footer.drawFooterScaled(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .nintendo, 0.0, self.ui_layout) catch {},
-            .playstation => footer.drawFooterScaled(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .playstation, 0.0, self.ui_layout) catch {},
+            .nintendo => footer.drawFooterScaled(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .nintendo, 0.0, self.ui_layout) catch {}, // best-effort: a failed footer draw must not drop the menu frame
+            .playstation => footer.drawFooterScaled(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .playstation, 0.0, self.ui_layout) catch {}, // best-effort: a failed footer draw must not drop the menu frame
         }
         if (self.transition == .closing) {
             if (self.closing_preview) |preview| {

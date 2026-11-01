@@ -46,20 +46,20 @@ fn finalProgressEvent(result: transaction.RunResult) ?transaction.ProgressEvent 
 fn writeDiagnostic(io: std.Io, stdout: std.Io.File, comptime prefix: []const u8, err: anyerror) void {
     var diagnostic: [128]u8 = undefined;
     const message = std.fmt.bufPrint(&diagnostic, prefix ++ " error={s}\n", .{@errorName(err)}) catch prefix ++ "\n";
-    stdout.writeStreamingAll(io, message) catch {};
+    stdout.writeStreamingAll(io, message) catch {}; // best-effort: progress output to a closed stdout must not abort the update
 }
 
 fn runSynchronously(engine: *transaction.Engine, io: std.Io, stdout: std.Io.File) noreturn {
     const result = engine.run() catch |err| {
         var diagnostic: [128]u8 = undefined;
         const message = std.fmt.bufPrint(&diagnostic, "result: error={s}\n", .{@errorName(err)}) catch "result: error\n";
-        stdout.writeStreamingAll(io, message) catch {};
+        stdout.writeStreamingAll(io, message) catch {}; // best-effort: progress output to a closed stdout must not abort the update
         std.process.exit(errorExitCode(err));
     };
 
     var diagnostic: [64]u8 = undefined;
     const message = std.fmt.bufPrint(&diagnostic, "result: {s}\n", .{@tagName(result)}) catch "result: complete\n";
-    stdout.writeStreamingAll(io, message) catch {};
+    stdout.writeStreamingAll(io, message) catch {}; // best-effort: progress output to a closed stdout must not abort the update
     std.process.exit(exitCode(result));
 }
 
@@ -68,13 +68,13 @@ fn finishOutcome(outcome: WorkerOutcome, io: std.Io, stdout: std.Io.File) noretu
         .result => |result| {
             var diagnostic: [64]u8 = undefined;
             const message = std.fmt.bufPrint(&diagnostic, "result: {s}\n", .{@tagName(result)}) catch "result: complete\n";
-            stdout.writeStreamingAll(io, message) catch {};
+            stdout.writeStreamingAll(io, message) catch {}; // best-effort: progress output to a closed stdout must not abort the update
             std.process.exit(exitCode(result));
         },
         .failure => |err| {
             var diagnostic: [128]u8 = undefined;
             const message = std.fmt.bufPrint(&diagnostic, "result: error={s}\n", .{@errorName(err)}) catch "result: error\n";
-            stdout.writeStreamingAll(io, message) catch {};
+            stdout.writeStreamingAll(io, message) catch {}; // best-effort: progress output to a closed stdout must not abort the update
             std.process.exit(errorExitCode(err));
         },
     }
@@ -85,7 +85,7 @@ pub fn main(init: std.process.Init) void {
     const io = init.io;
     const stdout = std.Io.File.stdout();
 
-    stdout.writeStreamingAll(io, "phase: run\n") catch {};
+    stdout.writeStreamingAll(io, "phase: run\n") catch {}; // best-effort: progress output to a closed stdout must not abort the update
 
     var engine = transaction.Engine{
         .allocator = std.heap.c_allocator,
@@ -132,7 +132,7 @@ pub fn main(init: std.process.Init) void {
             };
             spinner_phase = @mod(spinner_phase + 0.1, 1.0);
         }
-        std.Io.sleep(io, std.Io.Duration.fromMilliseconds(100), .awake) catch {};
+        std.Io.sleep(io, std.Io.Duration.fromMilliseconds(100), .awake) catch {}; // best-effort: an interrupted sleep only shortens the display delay
     }
 
     thread.join();

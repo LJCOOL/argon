@@ -203,11 +203,19 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     exe.root_module.addImport("vol_brt", vol_brt_mod);
     vol_brt_mod.addImport("clock", clock_mod);
 
+    const log_mod = appModule(b, target, optimize, .{ .root = "src/shared/log.zig", .libc = true });
+    const fs_util_mod = appModule(b, target, optimize, .{
+        .root = "src/shared/fs_util.zig",
+        .imports = &.{.{ .name = "log", .module = log_mod }},
+    });
+
     const settings_mod = appModule(b, target, optimize, .{
         .root = "src/config/settings.zig",
         .imports = &.{
             .{ .name = "device", .module = device_mod },
             .{ .name = "toml", .module = platform_mod },
+            .{ .name = "fs_util", .module = fs_util_mod },
+            .{ .name = "log", .module = log_mod },
         },
     });
     exe.root_module.addImport("settings", settings_mod);
@@ -346,7 +354,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "fb", .module = updater_fb_mod },
             .{ .name = "ui_layout", .module = createLayout(b, target, optimize) },
-            .{ .name = "settings", .module = appModule(b, target, optimize, .{ .root = "src/config/settings.zig", .imports = &.{ .{ .name = "device", .module = updater_device_mod }, .{ .name = "toml", .module = platform_mod } } }) },
+            .{ .name = "settings", .module = appModule(b, target, optimize, .{ .root = "src/config/settings.zig", .imports = &.{ .{ .name = "device", .module = updater_device_mod }, .{ .name = "toml", .module = platform_mod }, .{ .name = "fs_util", .module = fs_util_mod }, .{ .name = "log", .module = log_mod } } }) },
         },
     });
 
@@ -457,7 +465,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     exe.root_module.addImport("device", device_mod);
 
-    const log_mod = appModule(b, target, optimize, .{ .root = "src/shared/log.zig", .libc = true });
     flip_gfx_presenter_mod.addImport("log", log_mod);
     exe.root_module.addImport("log", log_mod);
     browse_mod.addImport("log", log_mod);
@@ -576,6 +583,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "settings", .module = settings_mod },
             .{ .name = "osd", .module = osd_mod },
             .{ .name = "log", .module = log_mod },
+            .{ .name = "fs_util", .module = fs_util_mod },
             .{ .name = "recents", .module = recents_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "input_map", .module = input_map_mod },

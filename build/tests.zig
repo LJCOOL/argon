@@ -24,6 +24,11 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const host_clock_mod = hostModule(b, optimize, .{ .root = "src/shared/clock.zig" });
     const host_easing_mod = hostModule(b, optimize, .{ .root = "src/shared/easing.zig" });
     const host_log_mod = hostModule(b, optimize, .{ .root = "src/shared/log.zig", .libc = true });
+    const test_log_mod = hostModule(b, optimize, .{ .root = "src/devices/test_log.zig" });
+    const test_fs_util_mod = hostModule(b, optimize, .{
+        .root = "src/shared/fs_util.zig",
+        .imports = &.{.{ .name = "log", .module = test_log_mod }},
+    });
 
     const host_ui_mod = hostModule(b, optimize, .{ .root = "src/ui/ui.zig", .imports = &.{.{ .name = "z2d", .module = host_z2d_mod }} });
 
@@ -259,7 +264,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "fb", .module = host_fb_mod },
             .{ .name = "ui_layout", .module = host_updater_layout_mod },
-            .{ .name = "settings", .module = hostModule(b, optimize, .{ .root = "src/config/settings.zig", .imports = &.{ .{ .name = "device", .module = test_dev_mod }, .{ .name = "toml", .module = platform_mod } } }) },
+            .{ .name = "settings", .module = hostModule(b, optimize, .{ .root = "src/config/settings.zig", .imports = &.{ .{ .name = "device", .module = test_dev_mod }, .{ .name = "toml", .module = platform_mod }, .{ .name = "fs_util", .module = test_fs_util_mod }, .{ .name = "log", .module = test_log_mod } } }) },
         },
     });
 
@@ -300,6 +305,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "toml", .module = platform_mod },
+            .{ .name = "fs_util", .module = test_fs_util_mod },
+            .{ .name = "log", .module = test_log_mod },
         },
     });
 
@@ -358,7 +365,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const test_libretro_mod = hostModule(b, optimize, .{ .root = "src/runner/test_libretro.zig" });
-    const test_log_mod = hostModule(b, optimize, .{ .root = "src/devices/test_log.zig" });
     const host_runner_log_mod = hostModule(b, optimize, .{
         .root = "src/runner/log.zig",
         .libc = true,
@@ -606,6 +612,17 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     _ = addTest(b, test_step, optimize, .{
         .root = "src/shared/clock_test.zig",
         .imports = &.{.{ .name = "clock", .module = host_clock_mod }},
+    });
+
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/shared/fs_util_test.zig",
+        .imports = &.{
+            .{ .name = "log", .module = host_log_mod },
+            .{ .name = "fs_util", .module = hostModule(b, optimize, .{
+                .root = "src/shared/fs_util.zig",
+                .imports = &.{.{ .name = "log", .module = host_log_mod }},
+            }) },
+        },
     });
 
     _ = addTest(b, test_step, optimize, .{
@@ -1018,6 +1035,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "osd", .module = host_osd_mod },
             .{ .name = "atlas", .module = host_atlas_mod },
             .{ .name = "log", .module = test_log_mod },
+            .{ .name = "fs_util", .module = test_fs_util_mod },
             .{ .name = "recents", .module = host_recents_mod },
             .{ .name = "art_worker", .module = host_art_worker_mod },
             .{ .name = "input_map", .module = host_input_map_mod },

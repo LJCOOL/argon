@@ -18,7 +18,7 @@ pub const Content = struct {
     /// Releases content after core unload, including files left by failed launches.
     pub fn deinit(self: *Content) void {
         if (self.temp_dir) |dir| {
-            std.Io.Dir.cwd().deleteTree(self.io, dir) catch {};
+            std.Io.Dir.cwd().deleteTree(self.io, dir) catch {}; // best-effort: temp extraction cleanup must not fail unload
             self.allocator.free(dir);
         }
         if (self.data) |data| self.allocator.free(data);
@@ -103,7 +103,7 @@ pub fn load(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8, extens
     const dir_z = try allocator.dupeZ(u8, &template);
     errdefer allocator.free(dir_z);
     if (mkdtemp(dir_z.ptr) == null) return error.TempDirectoryFailed;
-    errdefer std.Io.Dir.cwd().deleteTree(io, dir_z) catch {};
+    errdefer std.Io.Dir.cwd().deleteTree(io, dir_z) catch {}; // best-effort: temp extraction cleanup must not mask the original error
     const output_path = try std.fmt.allocPrintSentinel(allocator, "{s}/{s}{s}", .{ dir_z, std.fs.path.basename(stem), ext }, 0);
     errdefer allocator.free(output_path);
     const output = try std.Io.Dir.createFileAbsolute(io, output_path, .{ .exclusive = true });

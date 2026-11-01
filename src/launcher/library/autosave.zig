@@ -141,7 +141,7 @@ pub fn writeRecord(io: std.Io, record_path: []const u8, identity: Identity) bool
     var replaced = false;
     defer {
         if (!closed) temp.close(io);
-        if (!replaced) std.Io.Dir.deleteFileAbsolute(io, temp_path) catch {};
+        if (!replaced) std.Io.Dir.deleteFileAbsolute(io, temp_path) catch {}; // best-effort: a leftover temp file is harmless and the save already reported its result
     }
 
     temp.writeStreamingAll(io, identity.system_tag) catch return false;

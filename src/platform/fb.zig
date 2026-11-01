@@ -494,7 +494,7 @@ pub const BlitThread = struct {
     fn waitStep(self: *BlitThread, deadline_ns: u64) bool {
         if (nowNs() >= deadline_ns) return false;
         self.mutex.unlock(self.io);
-        self.io.sleep(.fromMicroseconds(200), .awake) catch {};
+        self.io.sleep(.fromMicroseconds(200), .awake) catch {}; // best-effort: an interrupted wait only shortens the pacing sleep
         self.mutex.lockUncancelable(self.io);
         return true;
     }
@@ -783,7 +783,7 @@ pub const BlitThread = struct {
             const has_page = self.flip_page.load(.acquire) >= 0;
             self.mutex.unlock(self.io);
             if (!has_page) break;
-            if (!self.flipOnce()) self.io.sleep(.fromMicroseconds(200), .awake) catch {};
+            if (!self.flipOnce()) self.io.sleep(.fromMicroseconds(200), .awake) catch {}; // best-effort: an interrupted wait only shortens the pacing sleep
         }
     }
 

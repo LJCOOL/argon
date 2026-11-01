@@ -5,6 +5,7 @@ const builtin = @import("builtin");
 const linux = std.os.linux;
 const device = @import("device");
 const platform = @import("toml");
+const fs_util = @import("fs_util");
 
 fn hasSettingKey(content: []const u8, key: []const u8) bool {
     var in_section = false;
@@ -247,7 +248,7 @@ pub fn writeUiScale(io: std.Io, allocator: std.mem.Allocator, scale: u8, logger:
 fn writeSettingInternal(io: std.Io, allocator: std.mem.Allocator, key: []const u8, value: []const u8, raw_scale: ?u8, logger: ?*const fn ([]const u8) void) void {
     if (comptime builtin.os.tag != .linux) return;
     const path = device.data_path ++ "/settings.toml";
-    std.Io.Dir.createDirAbsolute(io, device.data_path, .default_dir) catch {};
+    fs_util.ensureDir(io, device.data_path);
 
     var content: []u8 = &.{};
     var n: usize = 0;
@@ -291,7 +292,7 @@ fn writeSettingInternal(io: std.Io, allocator: std.mem.Allocator, key: []const u
 pub fn writeSectionSetting(io: std.Io, allocator: std.mem.Allocator, section: []const u8, key: []const u8, value: []const u8, logger: ?*const fn ([]const u8) void) void {
     if (comptime builtin.os.tag != .linux) return;
     const path = device.data_path ++ "/settings.toml";
-    std.Io.Dir.createDirAbsolute(io, device.data_path, .default_dir) catch {};
+    fs_util.ensureDir(io, device.data_path);
 
     var content: []u8 = &.{};
     var n: usize = 0;
