@@ -47,6 +47,17 @@ comptime {
 
 const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 
+extern "c" fn mallopt(param: c_int, value: c_int) c_int;
+
+/// Fixes glibc's mmap threshold so large frees unmap; the vendor kernel lacks madvise, so heap holes never shrink.
+fn pinMallocThresholds() void {
+    if (comptime @import("builtin").os.tag != .linux or !@import("builtin").abi.isGnu()) return;
+    const m_trim_threshold: c_int = -1;
+    const m_mmap_threshold: c_int = -3;
+    _ = mallopt(m_mmap_threshold, 128 * 1024);
+    _ = mallopt(m_trim_threshold, 256 * 1024);
+}
+
 fn backgroundCacheOptIn() bool {
     const value = std.c.getenv("ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE") orelse return true;
     return !std.mem.eql(u8, std.mem.span(value), "0");
@@ -55,6 +66,7 @@ fn backgroundCacheOptIn() bool {
 /// Initializes launcher resources, runs the frame loop, and propagates top-level failures.
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
+    pinMallocThresholds();
 
     try device_notify.install();
 
