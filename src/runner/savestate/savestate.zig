@@ -334,85 +334,139 @@ pub fn saveAndDiscard(
     argonrun_log.info(std.fmt.bufPrint(&size_msg_buf, "savestate: retro_serialize_size returned {d}", .{state_size}) catch "savestate: retro_serialize_size returned (fmt err)");
     if (state_size == 0) return false;
 
-    if (path_opt) |path| switch (saveMapped(fns, state_size, path)) {
-        .saved => return true,
-        .failed => return false,
-        .unmapped => {},
-    };
-
-    const buf = allocator.alloc(u8, state_size) catch {
+    const buf = mapAnonymous(state_size) orelse {
         argonrun_log.err("savestate: alloc failed");
         return false;
     };
-    defer allocator.free(buf);
+    defer _ = linux.munmap(buf.ptr, buf.len);
 
     const ok = fns.retro_serialize(buf.ptr, state_size);
     argonrun_log.info(if (ok) "savestate: retro_serialize returned true" else "savestate: retro_serialize returned false");
     if (!ok) return false;
 
     const path = path_opt orelse return true;
-
-    argonrun_log.info(std.fmt.bufPrint(&size_msg_buf, "savestate: opening {s}", .{path}) catch "savestate: opening (fmt err)");
-    const fd_raw: isize = @bitCast(linux.open(path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644));
-    if (fd_raw < 0) {
-        argonrun_log.err("savestate: open failed");
-        return false;
-    }
-    const fd: i32 = @intCast(fd_raw);
-    defer _ = linux.close(fd);
-    if (!writeAll(fd, buf)) {
-        argonrun_log.err("savestate: writeAll failed");
-        return false;
-    }
-    const sync_result: isize = @bitCast(linux.syscall1(.fsync, @intCast(fd)));
-    if (sync_result < 0) {
-        argonrun_log.err("savestate: fsync failed");
+    if (!writeSparse(allocator, path, buf)) {
+        argonrun_log.err("savestate: write failed");
         return false;
     }
     argonrun_log.info(std.fmt.bufPrint(&size_msg_buf, "savestate: wrote {d} bytes OK", .{state_size}) catch "savestate: wrote bytes OK (fmt err)");
     return true;
 }
 
-const MappedSave = enum { saved, failed, unmapped };
+/// Sparse state files store a header, a nonzero-page bitmap, then only nonzero pages.
+const sparse_magic = "ARGNSPS1";
+const sparse_page: usize = 4096;
+const sparse_header_len: usize = 16;
 
 fn mmapFailed(raw: usize) bool {
     return raw >= (@as(usize, 0) -% 4095);
 }
 
-/// Serializes into a mapped temporary file, then renames it over path. File pages stay
-/// reclaimable, so a large state needs no anonymous buffer; `.unmapped` asks for the buffered path.
-fn saveMapped(fns: *const libretro.CoreFns, state_size: usize, path: [:0]const u8) MappedSave {
-    var tmp_buf: [1024]u8 = undefined;
-    const tmp = std.fmt.bufPrintZ(&tmp_buf, "{s}.tmp", .{path}) catch return .unmapped;
-    const fd_raw: isize = @bitCast(linux.open(tmp.ptr, .{ .ACCMODE = .RDWR, .CREAT = true, .TRUNC = true }, 0o644));
-    if (fd_raw < 0) return .unmapped;
+/// Untouched anonymous pages read as zero and cost no memory until written.
+fn mapAnonymous(len: usize) ?[]align(std.heap.page_size_min) u8 {
+    const raw = linux.mmap(null, len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0);
+    if (mmapFailed(raw)) return null;
+    const ptr: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(raw);
+    return ptr[0..len];
+}
+
+fn pageCount(size: usize) usize {
+    return (size + sparse_page - 1) / sparse_page;
+}
+
+fn pageIsZero(page: []const u8) bool {
+    const words = page.len / @sizeOf(usize);
+    const head: []align(1) const usize = std.mem.bytesAsSlice(usize, page[0 .. words * @sizeOf(usize)]);
+    for (head) |w| if (w != 0) return false;
+    for (page[words * @sizeOf(usize) ..]) |byte| if (byte != 0) return false;
+    return true;
+}
+
+fn pageSlice(state: []const u8, index: usize) []const u8 {
+    const start = index * sparse_page;
+    return state[start..@min(start + sparse_page, state.len)];
+}
+
+fn bitSet(bitmap: []const u8, index: usize) bool {
+    return bitmap[index / 8] & (@as(u8, 1) << @intCast(index % 8)) != 0;
+}
+
+fn writeSparse(allocator: std.mem.Allocator, path: [:0]const u8, state: []const u8) bool {
+    const pages = pageCount(state.len);
+    const head = allocator.alloc(u8, sparse_header_len + (pages + 7) / 8) catch return false;
+    defer allocator.free(head);
+    @memset(head, 0);
+    @memcpy(head[0..8], sparse_magic);
+    std.mem.writeInt(u64, head[8..16], state.len, .little);
+    const bitmap = head[sparse_header_len..];
+    for (0..pages) |i| {
+        if (!pageIsZero(pageSlice(state, i))) bitmap[i / 8] |= @as(u8, 1) << @intCast(i % 8);
+    }
+
+    var temp_buf: [1024]u8 = undefined;
+    const temp_path = std.fmt.bufPrintZ(&temp_buf, "{s}.tmp", .{path}) catch return false;
+    const fd_raw: isize = @bitCast(linux.open(temp_path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644));
+    if (fd_raw < 0) return false;
     const fd: i32 = @intCast(fd_raw);
-    var keep_tmp = false;
-    defer {
-        _ = linux.close(fd);
-        if (!keep_tmp) _ = linux.unlink(tmp.ptr);
+    var wrote = writeAll(fd, head);
+    // Coalesce runs of nonzero pages into single writes.
+    var i: usize = 0;
+    while (wrote and i < pages) {
+        if (!bitSet(bitmap, i)) {
+            i += 1;
+            continue;
+        }
+        var end = i + 1;
+        while (end < pages and bitSet(bitmap, end)) end += 1;
+        wrote = writeAll(fd, state[i * sparse_page .. @min(end * sparse_page, state.len)]);
+        i = end;
     }
-    if (@as(isize, @bitCast(linux.ftruncate(fd, @intCast(state_size)))) < 0) return .unmapped;
-    const raw = linux.mmap(null, state_size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0);
-    if (mmapFailed(raw)) return .unmapped;
-    const mapped: [*]u8 = @ptrFromInt(raw);
-    const ok = fns.retro_serialize(mapped, state_size);
-    argonrun_log.info(if (ok) "savestate: retro_serialize returned true (mapped)" else "savestate: retro_serialize returned false");
-    const synced = ok and @as(isize, @bitCast(linux.msync(mapped, state_size, linux.MSF.SYNC))) >= 0;
-    _ = linux.munmap(mapped, state_size);
-    if (!synced) return .failed;
-    if (@as(isize, @bitCast(linux.syscall1(.fsync, @intCast(fd)))) < 0) {
-        argonrun_log.err("savestate: fsync failed");
-        return .failed;
+    const synced = wrote and @as(isize, @bitCast(linux.syscall1(.fsync, @intCast(fd)))) >= 0;
+    _ = linux.close(fd);
+    if (!synced or @as(isize, @bitCast(linux.rename(temp_path.ptr, path.ptr))) < 0) {
+        _ = linux.unlink(temp_path.ptr);
+        return false;
     }
-    if (@as(isize, @bitCast(linux.rename(tmp.ptr, path.ptr))) < 0) {
-        argonrun_log.err("savestate: rename failed");
-        return .failed;
+    return true;
+}
+
+fn preadAll(fd: i32, buf: []u8, offset: u64) bool {
+    var total: usize = 0;
+    while (total < buf.len) {
+        const n: isize = @bitCast(linux.pread(fd, buf.ptr + total, buf.len - total, @intCast(offset + total)));
+        if (n <= 0) return false;
+        total += @intCast(n);
     }
-    keep_tmp = true;
-    var msg_buf: [64]u8 = undefined;
-    argonrun_log.info(std.fmt.bufPrint(&msg_buf, "savestate: wrote {d} bytes OK", .{state_size}) catch "savestate: wrote bytes OK");
-    return .saved;
+    return true;
+}
+
+/// Expands a sparse state into zero-filled anonymous memory and loads it.
+fn loadSparse(fns: *const libretro.CoreFns, allocator: std.mem.Allocator, fd: i32, file_size: u64, raw_size: u64) bool {
+    if (!stateSizeLoadable(raw_size)) return false;
+    const size: usize = @intCast(raw_size);
+    const pages = pageCount(size);
+    const bitmap = allocator.alloc(u8, (pages + 7) / 8) catch return false;
+    defer allocator.free(bitmap);
+    if (!preadAll(fd, bitmap, sparse_header_len)) return false;
+
+    const state = mapAnonymous(size) orelse return false;
+    defer _ = linux.munmap(state.ptr, state.len);
+    var offset: u64 = sparse_header_len + bitmap.len;
+    var i: usize = 0;
+    while (i < pages) {
+        if (!bitSet(bitmap, i)) {
+            i += 1;
+            continue;
+        }
+        var end = i + 1;
+        while (end < pages and bitSet(bitmap, end)) end += 1;
+        const run = state[i * sparse_page .. @min(end * sparse_page, size)];
+        if (!preadAll(fd, run, offset)) return false;
+        offset += run.len;
+        i = end;
+    }
+    if (offset != file_size) return false;
+    return unserializeState(fns, state);
 }
 
 /// Loads bounded state data into core.
@@ -433,6 +487,9 @@ pub fn load(
 
     const file_size_u64 = fileSize(fd) orelse return false;
     if (!stateSizeLoadable(file_size_u64)) return false;
+    var head: [sparse_header_len]u8 = undefined;
+    if (file_size_u64 >= sparse_header_len and preadAll(fd, &head, 0) and std.mem.eql(u8, head[0..8], sparse_magic))
+        return loadSparse(fns, allocator, fd, file_size_u64, std.mem.readInt(u64, head[8..16], .little));
     const file_size: usize = @intCast(file_size_u64);
 
     // A read-only private map reads the state from page cache without an anonymous copy.

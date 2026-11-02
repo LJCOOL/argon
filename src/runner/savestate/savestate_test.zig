@@ -262,3 +262,53 @@ test "state size check accepts N64 states and rejects empty or oversized files" 
     try std.testing.expect(!stateSizeLoadable(0));
     try std.testing.expect(!stateSizeLoadable(64 * 1024 * 1024 + 1));
 }
+
+test "sparse states skip zero pages and round-trip exactly" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
+    const Fake = struct {
+        var state: [3 * 4096 + 100]u8 = undefined;
+        var loaded: [3 * 4096 + 100]u8 = undefined;
+
+        fn size() usize {
+            return state.len;
+        }
+
+        fn save(data: [*]u8, len: usize) bool {
+            @memcpy(data[0..len], &state);
+            return true;
+        }
+
+        fn loadState(data: [*]const u8, len: usize) bool {
+            if (len != loaded.len) return false;
+            @memcpy(&loaded, data[0..len]);
+            return true;
+        }
+    };
+    @memset(&Fake.state, 0);
+    Fake.state[10] = 1;
+    Fake.state[Fake.state.len - 1] = 2;
+    @memset(&Fake.loaded, 0xff);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const path = try std.fmt.bufPrintZ(&path_buf, "{s}/sparse.state", .{root_buf[0..root_len]});
+    const fns = libretro.CoreFns{
+        .retro_serialize_size = Fake.size,
+        .retro_serialize = Fake.save,
+        .retro_unserialize = Fake.loadState,
+        .retro_get_memory_data = undefined,
+        .retro_get_memory_size = undefined,
+    };
+
+    try std.testing.expect(saveAndDiscard(&fns, std.testing.allocator, path));
+    const fd: i32 = @intCast(@as(isize, @bitCast(std.os.linux.open(path.ptr, .{ .ACCMODE = .RDONLY }, 0))));
+    defer _ = std.os.linux.close(fd);
+    const end: isize = @bitCast(std.os.linux.lseek(fd, 0, std.os.linux.SEEK.END));
+    try std.testing.expectEqual(@as(isize, 16 + 1 + 4096 + 100), end);
+    try std.testing.expect(load(&fns, std.testing.allocator, path));
+    try std.testing.expectEqualSlices(u8, &Fake.state, &Fake.loaded);
+}
