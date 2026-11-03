@@ -13,6 +13,23 @@ test "PiP blends the inset equally over the enlarged screen" {
     try std.testing.expectEqual(@as(u32, 0xff000000), out[0]);
 }
 
+test "packOpaqueMain makes only the main screen opaque" {
+    const top = try std.testing.allocator.alloc(u32, screen_pixels);
+    defer std.testing.allocator.free(top);
+    const bottom = try std.testing.allocator.alloc(u32, screen_pixels);
+    defer std.testing.allocator.free(bottom);
+    const out = try std.testing.allocator.alloc(u32, screen_pixels * 2);
+    defer std.testing.allocator.free(out);
+    @memset(top, 0x00112233);
+    @memset(bottom, 0x00445566);
+    packOpaqueMain(out, top.ptr, bottom.ptr, false);
+    try std.testing.expectEqual(@as(u32, 0xff112233), out[0]);
+    try std.testing.expectEqual(@as(u32, 0x00445566), out[screen_pixels]);
+    packOpaqueMain(out, top.ptr, bottom.ptr, true);
+    try std.testing.expectEqual(@as(u32, 0x00112233), out[0]);
+    try std.testing.expectEqual(@as(u32, 0xff445566), out[screen_pixels]);
+}
+
 test "single screen hides the inset and follows screen swapping in captures" {
     const pixels = try std.testing.allocator.alloc(u32, screen_pixels * 2);
     defer std.testing.allocator.free(pixels);
@@ -35,6 +52,15 @@ pub const screen_pixels = 256 * 192;
 pub fn pack(out: []u32, top: [*]const u32, bottom: [*]const u32) void {
     @memcpy(out[0..screen_pixels], top[0..screen_pixels]);
     @memcpy(out[screen_pixels..][0..screen_pixels], bottom[0..screen_pixels]);
+}
+/// Packs both screens, forcing opaque alpha on the main screen during the copy.
+pub fn packOpaqueMain(out: []u32, top: [*]const u32, bottom: [*]const u32, swapped: bool) void {
+    const main_src = if (swapped) bottom else top;
+    const inset_src = if (swapped) top else bottom;
+    const main_offset: usize = if (swapped) screen_pixels else 0;
+    const inset_offset: usize = if (swapped) 0 else screen_pixels;
+    for (out[main_offset..][0..screen_pixels], main_src[0..screen_pixels]) |*dst, pixel| dst.* = pixel | 0xff000000;
+    @memcpy(out[inset_offset..][0..screen_pixels], inset_src[0..screen_pixels]);
 }
 /// Composes packed screens into the 512×384 display layout.
 pub fn compose(out: []u32, pixels: []const u32) void {

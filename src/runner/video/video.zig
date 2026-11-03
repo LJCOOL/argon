@@ -660,13 +660,11 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
         perf.blit_frames += 1;
     }
     ds.staged_preview.clear();
-    ds_native.pack(pixels, top, bottom);
+    ds_native.packOpaqueMain(pixels, top, bottom, ds.screens_swapped);
     if (runner_input.pointerPosition()) |pointer| {
-        ds_native.drawPointer(pixels[ds_native.screen_pixels..], 256, pointer.x, pointer.y, framebuffer.g_osd_bg, framebuffer.g_osd_accent);
+        ds_native.drawPointer(pixels[ds_native.screen_pixels..], 256, pointer.x, pointer.y, framebuffer.g_osd_bg | 0xff000000, framebuffer.g_osd_accent | 0xff000000);
     }
-    const main_offset: usize = if (ds.screens_swapped) ds_native.screen_pixels else 0;
     const inset_offset: usize = if (ds.screens_swapped) 0 else ds_native.screen_pixels;
-    for (pixels[main_offset..][0..ds_native.screen_pixels]) |*pixel| pixel.* |= 0xff000000;
     if (ds.layout == .pip) {
         for (pixels[inset_offset..][0..ds_native.screen_pixels]) |*pixel| pixel.* = (pixel.* & 0x00ffffff) | 0x80000000;
     }
