@@ -297,7 +297,7 @@ pub fn buildConsoleList(allocator: std.mem.Allocator, io: std.Io, roms_path: []c
 
         const matched_system = findConsoleFolderSystem(systems, entry.name) orelse continue;
 
-        const dn = try display.cleanDisplayName(allocator, entry.name);
+        const dn = try allocator.dupe(u8, matched_system.name);
         errdefer allocator.free(dn);
 
         const rom_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ roms_path, entry.name });
@@ -308,6 +308,17 @@ pub fn buildConsoleList(allocator: std.mem.Allocator, io: std.Io, roms_path: []c
             .system = matched_system,
             .rom_path = rom_path,
         });
+    }
+
+    // Rows sharing a system name are told apart by their folder.
+    for (list.items, 0..) |*e, i| {
+        const clashes = for (list.items, 0..) |other, j| {
+            if (i != j and std.mem.eql(u8, e.system.name, other.system.name)) break true;
+        } else false;
+        if (!clashes) continue;
+        const labelled = try std.fmt.allocPrint(allocator, "{s} ({s})", .{ e.system.name, std.fs.path.basename(e.rom_path) });
+        allocator.free(e.display_name);
+        e.display_name = labelled;
     }
 
     std.mem.sort(ConsoleEntry, list.items, {}, struct {

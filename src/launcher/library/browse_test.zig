@@ -9,9 +9,11 @@ const RestoreInput = subject.RestoreInput;
 const RomEntry = subject.RomEntry;
 const ScanFaults = subject.TestAccess.ScanFaults;
 const argon_mod = subject.TestAccess.argon_mod;
+const buildConsoleList = subject.buildConsoleList;
 const buildRomList = subject.buildRomList;
 const buildRomListWithFaults = subject.TestAccess.buildRomListWithFaults;
 const detectMode = subject.detectMode;
+const freeConsoleList = subject.freeConsoleList;
 const freeRomList = subject.freeRomList;
 const findConsoleFolderSystem = subject.findConsoleFolderSystem;
 const isConsoleFolderEntry = subject.isConsoleFolderEntry;
@@ -535,4 +537,81 @@ test "console folder entry requires a tagged bundle" {
     var file = tagged;
     file.is_bundle = false;
     try std.testing.expect(!isConsoleFolderEntry(&systems, file));
+}
+
+fn consoleLabels(tmp: *std.testing.TmpDir, folders: []const []const u8, systems: []const argon_mod.System) ![]ConsoleEntry {
+    for (folders) |name| try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, name);
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = try browseTestRoot(tmp, &root_buf);
+    return buildConsoleList(std.testing.allocator, std.testing.io, root, systems);
+}
+
+test "console rows are titled with the system name" {
+    const systems = [_]argon_mod.System{browseTestSystem()};
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const list = try consoleLabels(&tmp, &.{"GB"}, &systems);
+    defer freeConsoleList(std.testing.allocator, list);
+    try std.testing.expectEqual(@as(usize, 1), list.len);
+    try std.testing.expectEqualStrings("Game Boy", list[0].display_name);
+}
+
+test "console rows reaching one system through aliases get folder suffixes" {
+    const alias_tags = [_][]u8{@constCast("DMG")};
+    var gb = browseTestSystem();
+    gb.tags = @constCast(&alias_tags);
+    const systems = [_]argon_mod.System{gb};
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const list = try consoleLabels(&tmp, &.{ "GB", "DMG" }, &systems);
+    defer freeConsoleList(std.testing.allocator, list);
+    try std.testing.expectEqual(@as(usize, 2), list.len);
+    try std.testing.expectEqualStrings("Game Boy (DMG)", list[0].display_name);
+    try std.testing.expectEqualStrings("Game Boy (GB)", list[1].display_name);
+}
+
+test "console rows suffix every member of a three-way clash" {
+    const alias_tags = [_][]u8{ @constCast("DMG"), @constCast("GAMEBOY") };
+    var gb = browseTestSystem();
+    gb.tags = @constCast(&alias_tags);
+    const systems = [_]argon_mod.System{gb};
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const list = try consoleLabels(&tmp, &.{ "GB", "DMG", "GAMEBOY" }, &systems);
+    defer freeConsoleList(std.testing.allocator, list);
+    try std.testing.expectEqual(@as(usize, 3), list.len);
+    try std.testing.expectEqualStrings("Game Boy (DMG)", list[0].display_name);
+    try std.testing.expectEqualStrings("Game Boy (GAMEBOY)", list[1].display_name);
+    try std.testing.expectEqualStrings("Game Boy (GB)", list[2].display_name);
+}
+
+test "console rows of distinct systems sharing a name get folder suffixes" {
+    var gb = browseTestSystem();
+    var other = browseTestSystem();
+    other.tag = @constCast("GBX");
+    const systems = [_]argon_mod.System{ gb, other };
+    _ = &gb;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const list = try consoleLabels(&tmp, &.{ "GB", "GBX" }, &systems);
+    defer freeConsoleList(std.testing.allocator, list);
+    try std.testing.expectEqual(@as(usize, 2), list.len);
+    try std.testing.expectEqualStrings("Game Boy (GB)", list[0].display_name);
+    try std.testing.expectEqualStrings("Game Boy (GBX)", list[1].display_name);
+}
+
+test "console rows sort by system name" {
+    var gb = browseTestSystem();
+    gb.tag = @constCast("ZZ");
+    var arcade = browseTestSystem();
+    arcade.tag = @constCast("AA");
+    arcade.name = @constCast("Zebra Arcade");
+    const systems = [_]argon_mod.System{ gb, arcade };
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const list = try consoleLabels(&tmp, &.{ "ZZ", "AA" }, &systems);
+    defer freeConsoleList(std.testing.allocator, list);
+    try std.testing.expectEqual(@as(usize, 2), list.len);
+    try std.testing.expectEqualStrings("Game Boy", list[0].display_name);
+    try std.testing.expectEqualStrings("Zebra Arcade", list[1].display_name);
 }
