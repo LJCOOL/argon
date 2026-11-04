@@ -586,11 +586,10 @@ test "console rows suffix every member of a three-way clash" {
 }
 
 test "console rows of distinct systems sharing a name get folder suffixes" {
-    var gb = browseTestSystem();
+    const gb = browseTestSystem();
     var other = browseTestSystem();
     other.tag = @constCast("GBX");
     const systems = [_]argon_mod.System{ gb, other };
-    _ = &gb;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const list = try consoleLabels(&tmp, &.{ "GB", "GBX" }, &systems);
@@ -614,4 +613,40 @@ test "console rows sort by system name" {
     try std.testing.expectEqual(@as(usize, 2), list.len);
     try std.testing.expectEqualStrings("Game Boy", list[0].display_name);
     try std.testing.expectEqualStrings("Zebra Arcade", list[1].display_name);
+}
+
+test "console rows suffix only the clashing names in a mixed list" {
+    const alias_tags = [_][]u8{@constCast("DMG")};
+    var gb = browseTestSystem();
+    gb.tags = @constCast(&alias_tags);
+    var nes = browseTestSystem();
+    nes.tag = @constCast("FC");
+    nes.name = @constCast("Nintendo");
+    const systems = [_]argon_mod.System{ gb, nes };
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const list = try consoleLabels(&tmp, &.{ "GB", "DMG", "FC" }, &systems);
+    defer freeConsoleList(std.testing.allocator, list);
+    try std.testing.expectEqual(@as(usize, 3), list.len);
+    try std.testing.expectEqualStrings("Game Boy (DMG)", list[0].display_name);
+    try std.testing.expectEqualStrings("Game Boy (GB)", list[1].display_name);
+    try std.testing.expectEqualStrings("Nintendo", list[2].display_name);
+}
+
+test "console list frees every label when allocation fails" {
+    const alias_tags = [_][]u8{@constCast("DMG")};
+    var gb = browseTestSystem();
+    gb.tags = @constCast(&alias_tags);
+    const systems = [_]argon_mod.System{gb};
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_][]const u8{ "GB", "DMG" }) |name| try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, name);
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = try browseTestRoot(&tmp, &root_buf);
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, struct {
+        fn run(allocator: std.mem.Allocator, r: []const u8, s: []const argon_mod.System) !void {
+            const list = try buildConsoleList(allocator, std.testing.io, r, s);
+            freeConsoleList(allocator, list);
+        }
+    }.run, .{ root, @as([]const argon_mod.System, &systems) });
 }
