@@ -22,3 +22,4 @@ src/runner/dsperate/build/
 src/runner/dsperate/dsperate_libretro.so
 
 .act/
+.superpowers/
