@@ -7,7 +7,7 @@ Argon is a Zig (0.16.0) libretro frontend for the Miyoo Mini Flip (ARMv7 NEON, g
 ## Commands
 
 ```sh
-zig build                                  # ARM launcher + updater (-Ddevice=flip default)
+zig build -Doptimize=ReleaseFast           # ARM launcher + updater (-Ddevice=flip default)
 zig build cores -Doptimize=ReleaseFast     # cross-compile libretro cores from vendor/argon
 zig build test                             # all host-side tests
 zig build run-<suite>_tests                # one suite, e.g. run-renderer_tests, run-scheduler_tests
