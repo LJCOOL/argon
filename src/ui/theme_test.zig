@@ -401,3 +401,82 @@ test "D-05: stale Dark/Light names resolve to Argon Dark via shared chain" {
     try std.testing.expectEqual(@as(u32, 0xff9d7fe8), m_light.theme.accent);
     try std.testing.expectEqual(@as(usize, 0), m_light.index);
 }
+
+fn writeThemes(dir: std.Io.Dir, sub_path: []const u8, data: []const u8) !void {
+    if (std.fs.path.dirname(sub_path)) |parent| try std.Io.Dir.createDirPath(dir, std.testing.io, parent);
+    try std.Io.Dir.writeFile(dir, std.testing.io, .{ .sub_path = sub_path, .data = data });
+}
+
+fn loadFromTmp(dir: std.Io.Dir) ![]platform.Theme {
+    var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const n = try dir.realPath(std.testing.io, &abs_buf);
+    var b_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var u_buf: [std.fs.max_path_bytes]u8 = undefined;
+    return subject.loadAllThemes(
+        std.testing.io,
+        std.testing.allocator,
+        try std.fmt.bufPrint(&b_buf, "{s}/themes.toml", .{abs_buf[0..n]}),
+        try std.fmt.bufPrint(&u_buf, "{s}/user.toml", .{abs_buf[0..n]}),
+    );
+}
+
+test "loadAllThemes: user themes add to and override release themes" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeThemes(tmp.dir, "themes.toml",
+        \\[[theme]]
+        \\name = "Argon Dark"
+        \\background = "#000001"
+        \\foreground = "#000002"
+        \\
+        \\[[theme]]
+        \\name = "Spruce"
+        \\background = "#000003"
+        \\foreground = "#000004"
+        \\
+    );
+    try writeThemes(tmp.dir, "user.toml",
+        \\[[theme]]
+        \\name = "argon dark"
+        \\background = "#0000AA"
+        \\foreground = "#0000BB"
+        \\
+        \\[[theme]]
+        \\name = "Mine"
+        \\background = "#0000CC"
+        \\foreground = "#0000DD"
+        \\
+    );
+
+    const themes = try loadFromTmp(tmp.dir);
+    defer platform.freeThemes(std.testing.allocator, themes);
+    try std.testing.expectEqual(@as(usize, 3), themes.len);
+
+    const dark = resolveByName("Argon Dark", themes);
+    try std.testing.expectEqualStrings("Argon Dark", themes[dark.index].name);
+    try std.testing.expectEqual(@as(u32, 0xff0000aa), dark.theme.background);
+    try std.testing.expectEqualStrings("Mine", themes[resolveByName("Mine", themes).index].name);
+    try std.testing.expectEqual(@as(u32, 0xff000003), resolveByName("Spruce", themes).theme.background);
+}
+
+test "loadAllThemes: user themes stand in for a missing release file" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeThemes(tmp.dir, "user.toml",
+        \\[[theme]]
+        \\name = "Solo"
+        \\background = "#010203"
+        \\foreground = "#040506"
+        \\
+    );
+    const themes = try loadFromTmp(tmp.dir);
+    defer platform.freeThemes(std.testing.allocator, themes);
+    try std.testing.expectEqual(@as(usize, 1), themes.len);
+    try std.testing.expectEqualStrings("Solo", themes[0].name);
+}
+
+test "loadAllThemes: reports missing when no theme source exists" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.testing.expectError(error.FileNotFound, loadFromTmp(tmp.dir));
+}

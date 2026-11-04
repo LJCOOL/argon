@@ -53,11 +53,7 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
         .a => {
             if (payload.selected >= entries.len) {} else if (std.mem.eql(u8, entries[payload.selected].name, "Theme")) {
                 ctx.saved_theme = ctx.theme;
-                var themes_path_buf: [512]u8 = undefined;
-                const roots = device.release_paths.Roots.fromEnvironment() catch device.release_paths.Roots{ .common = "", .profile = "" };
-                const themes_path = roots.themeFile(&themes_path_buf) catch "";
-                var themes_buf: [4096]u8 = undefined;
-                const themes_file = std.Io.Dir.openFileAbsolute(ctx.io, themes_path, .{}) catch {
+                const themes = theme_mod.loadThemes(ctx.io, ctx.allocator) catch {
                     return .{ .push = screen_mod.Screen{ .theme_browser = .{
                         .selected = 0,
                         .scroll = 0,
@@ -65,35 +61,24 @@ pub fn handle(ctx: *Ctx, payload: *SystemSettingsState, event: input_mod.InputEv
                         .load_result = .missing,
                     } } };
                 };
-                defer themes_file.close(ctx.io);
-                const n = themes_file.readPositionalAll(ctx.io, &themes_buf, 0) catch 0;
-                if (n == 0) {
+                if (themes.len == 0) {
+                    toml.freeThemes(ctx.allocator, themes);
                     return .{ .push = screen_mod.Screen{ .theme_browser = .{
                         .selected = 0,
                         .scroll = 0,
                         .themes = &.{},
                         .load_result = .empty,
                     } } };
-                } else {
-                    const themes = toml.parseThemesArray(ctx.allocator, themes_buf[0..n]) catch {
-                        return .{ .push = screen_mod.Screen{ .theme_browser = .{
-                            .selected = 0,
-                            .scroll = 0,
-                            .themes = &.{},
-                            .load_result = .empty,
-                        } } };
-                    };
-
-                    theme_mod.sortByName(themes);
-                    const tb_selected: usize = theme_mod.resolveByName(ctx.current_theme_name.slice(), themes).index;
-                    return .{ .push = screen_mod.Screen{ .theme_browser = .{
-                        .selected = tb_selected,
-                        .scroll = if (tb_selected >= ctx.max_visible / 2) tb_selected - ctx.max_visible / 2 else 0,
-                        .themes = themes,
-                        .themes_owned = true,
-                        .load_result = .loaded,
-                    } } };
                 }
+                theme_mod.sortByName(themes);
+                const tb_selected: usize = theme_mod.resolveByName(ctx.current_theme_name.slice(), themes).index;
+                return .{ .push = screen_mod.Screen{ .theme_browser = .{
+                    .selected = tb_selected,
+                    .scroll = if (tb_selected >= ctx.max_visible / 2) tb_selected - ctx.max_visible / 2 else 0,
+                    .themes = themes,
+                    .themes_owned = true,
+                    .load_result = .loaded,
+                } } };
             } else if (std.mem.eql(u8, entries[payload.selected].name, "Button Layout")) {
                 ctx.saved_button_layout = ctx.button_layout;
                 return .{ .push = .{ .button_layout = .{

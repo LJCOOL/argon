@@ -122,24 +122,10 @@ pub fn loadSettings(io: std.Io, allocator: std.mem.Allocator) Settings {
             if (theme_name) |name| {
                 result.current_theme_name.set(name) catch log.warn("settings: theme name too long; keeping default");
 
-                var themes_path_buf: [512]u8 = undefined;
-                const roots = device.release_paths.Roots.fromEnvironment() catch return result;
-                const themes_path = roots.themeFile(&themes_path_buf) catch return result;
-                var themes_buf: [4096]u8 = undefined;
-                const themes_file = std.Io.Dir.openFileAbsolute(io, themes_path, .{}) catch null;
-                if (themes_file) |tf| {
-                    defer tf.close(io);
-                    const tn = tf.readPositionalAll(io, &themes_buf, 0) catch 0;
-                    if (tn > 0) {
-                        const themes = toml.parseThemesArray(allocator, themes_buf[0..tn]) catch null;
-                        if (themes) |ts| {
-                            defer toml.freeThemes(allocator, ts);
-
-                            const m = theme_mod.resolveByName(name, ts);
-                            result.saved_theme = m.theme;
-                        }
-                    }
-                }
+                if (theme_mod.loadThemes(io, allocator)) |ts| {
+                    defer toml.freeThemes(allocator, ts);
+                    result.saved_theme = theme_mod.resolveByName(name, ts).theme;
+                } else |_| {}
             }
             result.view_mode = parseViewMode(content);
             result.button_layout = input_map.parseSetting(content);

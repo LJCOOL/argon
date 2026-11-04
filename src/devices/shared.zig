@@ -8,6 +8,8 @@ pub const roms_path = sdcard_path ++ "/Roms";
 pub const systems_path = sdcard_path ++ "/.systems";
 /// Holds user system packages dropped onto the SD card.
 pub const systems_user_path = sdcard_path ++ "/Systems";
+/// Holds user themes added to the SD card root.
+pub const themes_user_file = sdcard_path ++ "/themes.toml";
 /// Identifies the saved-game directory.
 pub const saves_path = sdcard_path ++ "/Saves";
 /// Identifies the savestate directory.
