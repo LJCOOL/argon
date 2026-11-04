@@ -56,8 +56,7 @@ pub fn selectOverlayPath(buf: []u8, system: *const argon_mod.System, scale_mode:
     const array: []const []const u8 = if (osd.isIntegerFamily(scale_mode)) system.overlays_integer else system.overlays_fit;
     const real_idx = overlay_index - 1;
     if (real_idx >= array.len) return null;
-    const roots = device.release_paths.Roots.fromEnvironment() catch return null;
-    const path = roots.overlayFile(buf[0 .. buf.len - 1], system.tag, array[real_idx]) catch return null;
+    const path = device.release_paths.systemFile(buf[0 .. buf.len - 1], system.dir, array[real_idx]) catch return null;
     buf[path.len] = 0;
     return buf[0..path.len :0];
 }
@@ -210,7 +209,10 @@ pub fn resolveCorePath(io: std.Io, system: *const argon_mod.System, buf: *[512]u
     if (system.core.len > lower_buf.len) return error.InvalidCorePath;
     const lower_core = std.ascii.lowerString(lower_buf[0..system.core.len], system.core);
     const roots = device.release_paths.Roots.fromEnvironment() catch return error.ProfileUnavailable;
-    const core_path = roots.coreFile(buf[0 .. buf.len - 1], lower_core) catch return error.InvalidCorePath;
+    const core_path = switch (system.origin) {
+        .builtin => roots.coreFile(buf[0 .. buf.len - 1], lower_core),
+        .user => device.release_paths.userCoreFile(buf[0 .. buf.len - 1], system.dir, roots.profileName(), lower_core),
+    } catch return error.InvalidCorePath;
     buf[core_path.len] = 0;
     const core_so_path: [:0]const u8 = buf[0..core_path.len :0];
     if (!device.release_paths.coreAvailable(io, core_so_path)) return error.CoreUnavailable;
@@ -474,6 +476,7 @@ pub fn launchGame(
         .overlay_integer_paths = system.overlays_integer,
         .overscale_allowed = system.overscale,
         .system_tag = system.tag,
+        .system_dir = system.dir,
         .io = io,
     });
 

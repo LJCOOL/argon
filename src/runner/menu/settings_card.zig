@@ -68,21 +68,21 @@ fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {
         return;
     }
     var path_buf: [512]u8 = undefined;
-    const roots = device.release_paths.Roots.fromEnvironment() catch {
+    const path = overlayPath(&path_buf, params, paths[path_index]) orelse {
         video.reloadOverlay(allocator, "");
         osd.clearSettingsOverlayLabel();
         return;
     };
-    const overlay_path = roots.overlayFile(path_buf[0 .. path_buf.len - 1], system_tag, paths[path_index]) catch {
-        video.reloadOverlay(allocator, "");
-        osd.clearSettingsOverlayLabel();
-        return;
-    };
-    path_buf[overlay_path.len] = 0;
-    const path: [:0]const u8 = path_buf[0..overlay_path.len :0];
     video.reloadOverlay(allocator, path);
     const stem = std.fs.path.stem(paths[path_index]);
     osd.setSettingsOverlayLabel(stem);
+}
+
+/// Resolves an overlay file inside the launched system's package folder.
+fn overlayPath(buf: *[512]u8, params: anytype, file: []const u8) ?[:0]const u8 {
+    const path = device.release_paths.systemFile(buf[0 .. buf.len - 1], params.system_dir, file) catch return null;
+    buf[path.len] = 0;
+    return buf[0..path.len :0];
 }
 
 fn applyScaleMode(params: anytype, allocator: std.mem.Allocator, new_mode: osd.ScaleMode) void {
@@ -272,6 +272,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const navigationState = ModuleTestOwner.navigationState;
     /// Provides the apply-path session update for regression tests.
     pub const recordApplied = ModuleTestOwner.recordApplied;
+    /// Provides overlay path resolution for regression tests.
+    pub const overlayPath = ModuleTestOwner.overlayPath;
     /// Borrows original mutable storage for regression tests.
     pub const scale_mode = &ModuleTestOwner.scale_mode;
     /// Borrows original mutable storage for regression tests.

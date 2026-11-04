@@ -210,9 +210,10 @@ test "device overlay sets reach launch path selection" {
     defer argon_mod.freeSystems(std.testing.allocator, systems);
     try std.testing.expectEqual(@as(usize, 2), systems.len);
     var path_buf: [512]u8 = undefined;
-    try std.testing.expectEqualStrings("/card/.argon/releases/test/common/systems/GBA.system/bezels/752x560/fit.png", subject.selectOverlayPath(&path_buf, &systems[1], .fit, 1).?);
-    try std.testing.expectEqualStrings("/card/.argon/releases/test/common/systems/GBA.system/bezels/752x560/integer.png", subject.selectOverlayPath(&path_buf, &systems[1], .integer, 1).?);
-    try std.testing.expectEqualStrings("/card/.argon/releases/test/common/systems/GBA.system/bezels/752x560/integer.png", subject.selectOverlayPath(&path_buf, &systems[1], .overscale, 1).?);
+    var expected_buf: [std.fs.max_path_bytes]u8 = undefined;
+    try std.testing.expectEqualStrings(try std.fmt.bufPrint(&expected_buf, "{s}/GBA.system/bezels/752x560/fit.png", .{abs_buf[0..n]}), subject.selectOverlayPath(&path_buf, &systems[1], .fit, 1).?);
+    try std.testing.expectEqualStrings(try std.fmt.bufPrint(&expected_buf, "{s}/GBA.system/bezels/752x560/integer.png", .{abs_buf[0..n]}), subject.selectOverlayPath(&path_buf, &systems[1], .integer, 1).?);
+    try std.testing.expectEqualStrings(try std.fmt.bufPrint(&expected_buf, "{s}/GBA.system/bezels/752x560/integer.png", .{abs_buf[0..n]}), subject.selectOverlayPath(&path_buf, &systems[1], .overscale, 1).?);
     try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .stretch, 1) == null);
     try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .fit, 0) == null);
     try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .fit, 2) == null);
@@ -246,4 +247,85 @@ fn missingCoreSystem() argon_mod.System {
         .core_options = &.{},
         .requires_bios = false,
     };
+}
+
+const ProfileEnv = struct {
+    const c = @cImport(@cInclude("stdlib.h"));
+    previous: ?[:0]u8,
+
+    fn set(profile_root: [:0]const u8) !ProfileEnv {
+        const previous = if (std.c.getenv("ARGON_PROFILE_ROOT")) |value| try std.testing.allocator.dupeZ(u8, std.mem.span(value)) else null;
+        _ = c.setenv("ARGON_COMMON_ROOT", "/card/.argon/releases/test/common", 1);
+        _ = c.setenv("ARGON_PROFILE_ROOT", profile_root.ptr, 1);
+        return .{ .previous = previous };
+    }
+
+    fn restore(self: ProfileEnv) void {
+        if (self.previous) |value| {
+            _ = c.setenv("ARGON_PROFILE_ROOT", value, 1);
+            std.testing.allocator.free(value);
+        } else {
+            _ = c.unsetenv("ARGON_PROFILE_ROOT");
+        }
+    }
+};
+
+fn userSystem(dir: []u8, core: []const u8) argon_mod.System {
+    var system = missingCoreSystem();
+    system.core = @constCast(core);
+    system.origin = .user;
+    system.dir = dir;
+    return system;
+}
+
+test "resolveCorePath: user system uses its own per-profile core" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "X.system/cores/armv7-neon-gnueabihf-glibc217");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "X.system/cores/armv7-neon-gnueabihf-glibc217/gpsp_libretro.so", .data = "" });
+    var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const n = try tmp.dir.realPath(std.testing.io, &abs_buf);
+    const env = try ProfileEnv.set("/card/.argon/releases/test/profiles/armv7-neon-gnueabihf-glibc217");
+    defer env.restore();
+
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const system = userSystem(try std.fmt.bufPrint(&dir_buf, "{s}/X.system", .{abs_buf[0..n]}), "gpSP");
+    var buf: [512]u8 = undefined;
+    var expected_buf: [std.fs.max_path_bytes]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        try std.fmt.bufPrint(&expected_buf, "{s}/X.system/cores/armv7-neon-gnueabihf-glibc217/gpsp_libretro.so", .{abs_buf[0..n]}),
+        try subject.resolveCorePath(std.testing.io, &system, &buf),
+    );
+}
+
+test "resolveCorePath: user system without core for this profile is CoreUnavailable" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "X.system/cores/other-profile");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "X.system/cores/other-profile/gpsp_libretro.so", .data = "" });
+    var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const n = try tmp.dir.realPath(std.testing.io, &abs_buf);
+    const env = try ProfileEnv.set("/card/.argon/releases/test/profiles/armv7-neon-gnueabihf-glibc217");
+    defer env.restore();
+
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const system = userSystem(try std.fmt.bufPrint(&dir_buf, "{s}/X.system", .{abs_buf[0..n]}), "gpsp");
+    var buf: [512]u8 = undefined;
+    try std.testing.expectError(error.CoreUnavailable, subject.resolveCorePath(std.testing.io, &system, &buf));
+}
+
+test "resolveCorePath: user core ../evil is InvalidCorePath" {
+    const env = try ProfileEnv.set("/card/.argon/releases/test/profiles/armv7-neon-gnueabihf-glibc217");
+    defer env.restore();
+    const system = userSystem(@constCast("/mnt/SDCARD/Systems/X.system"), "../evil");
+    var buf: [512]u8 = undefined;
+    try std.testing.expectError(error.InvalidCorePath, subject.resolveCorePath(std.testing.io, &system, &buf));
+}
+
+test "selectOverlayPath: user system bezel resolves inside user dir" {
+    var system = userSystem(@constCast("/mnt/SDCARD/Systems/GBA.system"), "mgba");
+    const fit = [_][]u8{@constCast("bezels/752x560/fit.png")};
+    system.overlays_fit = @constCast(&fit);
+    var buf: [512]u8 = undefined;
+    try std.testing.expectEqualStrings("/mnt/SDCARD/Systems/GBA.system/bezels/752x560/fit.png", subject.selectOverlayPath(&buf, &system, .fit, 1).?);
 }

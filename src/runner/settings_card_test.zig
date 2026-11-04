@@ -37,6 +37,7 @@ const FixtureParams = struct {
     console: console_settings.ConsoleOverrides,
     button_layout: input_map.ButtonLayout = .nintendo,
     system_tag: []const u8 = "DS",
+    system_dir: []const u8 = "/mnt/SDCARD/Systems/DS.system",
     overlay_fit_paths: []const []const u8 = empty_paths,
     overlay_integer_paths: []const []const u8 = empty_paths,
     aspect_ratio_override: ?[]const u8 = null,
@@ -116,4 +117,11 @@ test "a new session starts from launch params" {
     const next = FixtureParams{ .console = .{ .scale_mode = .fit }, .system_tag = "GB" };
     subject.initialize(&next, std.testing.allocator);
     try std.testing.expectEqual(osd.ScaleMode.fit, subject.TestAccess.scale_mode.*);
+}
+
+test "overlay reload path is under params.system_dir" {
+    const params = FixtureParams{ .console = .{ .scale_mode = .fit } };
+    var buf: [512]u8 = undefined;
+    try std.testing.expectEqualStrings("/mnt/SDCARD/Systems/DS.system/bezels/752x560/fit.png", subject.TestAccess.overlayPath(&buf, &params, "bezels/752x560/fit.png").?);
+    try std.testing.expect(subject.TestAccess.overlayPath(&buf, &params, "../escape.png") == null);
 }
