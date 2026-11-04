@@ -156,7 +156,7 @@ pub fn scanSystems(allocator: std.mem.Allocator, io: std.Io, surface: *z2d.Surfa
     const roots = try device.release_paths.Roots.fromEnvironment();
     var systems_path_buf: [512]u8 = undefined;
     const systems_path = try roots.systemsDir(&systems_path_buf);
-    return argon_mod.scanSystems(allocator, io, systems_path) catch |e| {
+    return argon_mod.scanAllSystems(allocator, io, systems_path, device.systems_user_path) catch |e| {
         log.err("scanSystems failed");
         showFatalError(surface, io, allocator, fd_int, "scanSystems failed");
         return e;

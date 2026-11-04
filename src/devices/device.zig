@@ -55,6 +55,7 @@ pub const sdcard_path = _shared.sdcard_path;
 pub const roms_path = _shared.roms_path;
 /// Re-exports the system collection directory.
 pub const systems_path = _shared.systems_path;
+pub const systems_user_path = _shared.systems_user_path;
 /// Re-exports the saved-game directory.
 pub const saves_path = _shared.saves_path;
 /// Re-exports the savestate directory.

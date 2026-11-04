@@ -78,6 +78,8 @@ pub const sdcard_path = "/mnt/SDCARD";
 pub const roms_path = sdcard_path ++ "/Roms";
 /// Identifies the host-test system collection.
 pub const systems_path = sdcard_path ++ "/.systems";
+/// Holds user system packages dropped onto the SD card.
+pub const systems_user_path = sdcard_path ++ "/Systems";
 /// Identifies the host-test saved-game directory.
 pub const saves_path = sdcard_path ++ "/Saves";
 /// Identifies the host-test savestate directory.

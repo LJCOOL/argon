@@ -7,6 +7,9 @@ const device = @import("device");
 /// Re-exports parsed core option entries.
 pub const CoreOption = platform.CoreOption;
 
+/// Records where a system package was found.
+pub const Origin = enum { builtin, user };
+
 /// Owns one parsed system package.
 pub const System = struct {
     tag: []u8,
@@ -27,10 +30,14 @@ pub const System = struct {
     n64_control_layouts: bool = false,
     /// Reports whether Overscale is offered at the device resolution.
     overscale: bool = false,
+    /// Records whether the package ships in the release or on the SD card.
+    origin: Origin = .builtin,
+    /// Stores the absolute package folder.
+    dir: []u8 = &.{},
 };
 
 /// Scans directories into sorted entries.
-pub fn scanSystems(allocator: std.mem.Allocator, io: std.Io, path: []const u8) ![]System {
+pub fn scanSystems(allocator: std.mem.Allocator, io: std.Io, path: []const u8, origin: Origin) ![]System {
     var dir = std.Io.Dir.openDirAbsolute(io, path, .{ .iterate = true }) catch |err| switch (err) {
         error.FileNotFound, error.NotDir, error.AccessDenied => return allocator.dupe(System, &.{}),
         else => return err,
@@ -61,26 +68,62 @@ pub fn scanSystems(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !
         const system_dir_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ path, entry.name });
         defer allocator.free(system_dir_path);
 
-        const system = parseSystem(allocator, io, system_dir_path, tag_raw) catch |err| {
+        var system = parseSystem(allocator, io, system_dir_path, tag_raw) catch |err| {
             std.debug.print("argon: skipping {s}: {}\n", .{ entry.name, err });
             continue;
         };
+        system.origin = origin;
+        system.dir = allocator.dupe(u8, system_dir_path) catch |err| {
+            freeSystem(allocator, &system);
+            return err;
+        };
 
         systems.append(allocator, system) catch |err| {
-            freeSystem(allocator, @constCast(&system));
+            freeSystem(allocator, &system);
             return err;
         };
 
         try seen_tags.put(systems.items[systems.items.len - 1].tag, {});
     }
 
-    std.mem.sort(System, systems.items, {}, struct {
+    sortByTag(systems.items);
+    return systems.toOwnedSlice(allocator);
+}
+
+/// Scans release systems, then lets SD card systems replace same-tag entries.
+pub fn scanAllSystems(allocator: std.mem.Allocator, io: std.Io, builtin_path: []const u8, user_path: []const u8) ![]System {
+    const user = try scanSystems(allocator, io, user_path, .user);
+    defer allocator.free(user);
+    errdefer for (user) |*system| freeSystem(allocator, system);
+
+    const builtin = try scanSystems(allocator, io, builtin_path, .builtin);
+    defer allocator.free(builtin);
+
+    var merged: std.ArrayList(System) = try .initCapacity(allocator, user.len + builtin.len);
+    merged.appendSliceAssumeCapacity(user);
+    for (builtin) |*system| {
+        if (overridden(user, system.tag)) {
+            freeSystem(allocator, system);
+        } else {
+            merged.appendAssumeCapacity(system.*);
+        }
+    }
+
+    sortByTag(merged.items);
+    return merged.toOwnedSlice(allocator);
+}
+
+fn overridden(user: []const System, tag: []const u8) bool {
+    for (user) |system| if (std.ascii.eqlIgnoreCase(system.tag, tag)) return true;
+    return false;
+}
+
+fn sortByTag(systems: []System) void {
+    std.mem.sort(System, systems, {}, struct {
         fn lessThan(_: void, a: System, b: System) bool {
             return std.mem.lessThan(u8, a.tag, b.tag);
         }
     }.lessThan);
-
-    return systems.toOwnedSlice(allocator);
 }
 
 /// Parses TOML into owned system data.
@@ -214,6 +257,7 @@ fn freeSystem(allocator: std.mem.Allocator, system: *System) void {
         allocator.free(co.value);
     }
     allocator.free(system.core_options);
+    allocator.free(system.dir);
 }
 
 /// Frees systems and every nested allocation.

@@ -206,7 +206,7 @@ test "device overlay sets reach launch path selection" {
     });
     var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
     const n = try tmp.dir.realPath(std.testing.io, &abs_buf);
-    const systems = try argon_mod.scanSystems(std.testing.allocator, std.testing.io, abs_buf[0..n]);
+    const systems = try argon_mod.scanSystems(std.testing.allocator, std.testing.io, abs_buf[0..n], .builtin);
     defer argon_mod.freeSystems(std.testing.allocator, systems);
     try std.testing.expectEqual(@as(usize, 2), systems.len);
     var path_buf: [512]u8 = undefined;
