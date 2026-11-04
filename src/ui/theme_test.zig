@@ -25,7 +25,7 @@ test "theme browser sorts names ignoring case and preserves selected palette" {
 }
 
 test "bundled Spruce theme resolves its default palette" {
-    const content = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "src/ui/assets/themes.toml", std.testing.allocator, .limited(4096));
+    const content = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "vendor/argon/themes.toml", std.testing.allocator, .limited(4096));
     defer std.testing.allocator.free(content);
     const themes = try platform.parseThemesArray(std.testing.allocator, content);
     defer platform.freeThemes(std.testing.allocator, themes);
@@ -110,7 +110,7 @@ test "parseThemesArray multiple entries" {
 test "bundled Argon themes use spectrum-separated palette roles" {
     const content = try std.Io.Dir.cwd().readFileAlloc(
         std.testing.io,
-        "src/ui/assets/themes.toml",
+        "vendor/argon/themes.toml",
         std.testing.allocator,
         std.Io.Limit.limited(4096),
     );
@@ -138,7 +138,7 @@ test "bundled Argon themes use spectrum-separated palette roles" {
 test "bundled Nord themes use official dark and light palette roles" {
     const content = try std.Io.Dir.cwd().readFileAlloc(
         std.testing.io,
-        "src/ui/assets/themes.toml",
+        "vendor/argon/themes.toml",
         std.testing.allocator,
         std.Io.Limit.limited(4096),
     );
@@ -169,7 +169,7 @@ test "bundled Nord themes use official dark and light palette roles" {
 test "bundled Min theme uses a dark monochrome palette" {
     const content = try std.Io.Dir.cwd().readFileAlloc(
         std.testing.io,
-        "src/ui/assets/themes.toml",
+        "vendor/argon/themes.toml",
         std.testing.allocator,
         std.Io.Limit.limited(4096),
     );

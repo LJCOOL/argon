@@ -4,6 +4,7 @@ const std = @import("std");
 const modules = @import("modules.zig");
 const tests = @import("tests.zig");
 const test_module = @import("test_module.zig");
+const cores = @import("cores.zig");
 
 /// Returns the host package generator and its installation step.
 pub const Tools = struct {
@@ -73,59 +74,22 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     const profile_dir = "dist/profiles/armv7-neon-gnueabihf-glibc217";
     const common_dir = "dist/common";
 
-    const SystemPackage = struct {
-        tag: []const u8,
-        core: ?[]const u8,
-        core_src_tag: ?[]const u8,
-    };
-    const system_packages = [_]SystemPackage{
-        .{ .tag = "GB", .core = "gambatte_libretro.so", .core_src_tag = "GB" },
-        .{ .tag = "GBA", .core = "gpsp_libretro.so", .core_src_tag = "GBA" },
-        .{ .tag = "GG", .core = "picodrive_libretro.so", .core_src_tag = "MD" },
-        .{ .tag = "MD", .core = "picodrive_libretro.so", .core_src_tag = "MD" },
-        .{ .tag = "NES", .core = "fceumm_libretro.so", .core_src_tag = "NES" },
-        .{ .tag = "PS1", .core = "pcsx_rearmed_libretro.so", .core_src_tag = "PS1" },
-        .{ .tag = "SMS", .core = "picodrive_libretro.so", .core_src_tag = "MD" },
-        .{ .tag = "SNES", .core = "snes9x2005_plus_libretro.so", .core_src_tag = "SNES" },
-        .{ .tag = "SNES", .core = "mednafen_supafaust_libretro.so", .core_src_tag = "SNES" },
-
-        .{ .tag = "DS", .core = "dsperate_libretro.so", .core_src_tag = "DS" },
-        .{ .tag = "N64", .core = "parallel_n64_libretro.so", .core_src_tag = "N64" },
-    };
+    const allow_unpushed_argon = b.option(bool, "allow-unpushed-argon", "Package a vendor/argon commit that is not on its remote (local testing only)") orelse false;
+    const argon_cores = cores.argon_out ++ "/cores/" ++ cores.profile_name;
+    const argon_systems = cores.argon_out ++ "/common/systems";
 
     const err_msg = " || { echo 'Run `zig build` and `zig build cores` first, then re-run `zig build dist`' >&2; exit 1; }";
-    const preflight_script = comptime blk: {
-        @setEvalBranchQuota(2000);
-        var script: []const u8 =
-            "test -f zig-out/bin/argon" ++ err_msg;
-
-        var seen: []const u8 = "";
-        for (system_packages) |pkg| {
-            if (pkg.core != null and pkg.core_src_tag != null) {
-                const key = pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
-
-                var already_seen = false;
-                var start: usize = 0;
-                while (start < seen.len) {
-                    var end = start;
-                    while (end < seen.len and seen[end] != '|') : (end += 1) {}
-                    if (std.mem.eql(u8, seen[start..end], key)) {
-                        already_seen = true;
-                        break;
-                    }
-                    start = end + 1;
-                }
-                if (!already_seen) {
-                    seen = seen ++ key ++ "|";
-                    const core_path = "zig-out/cores/" ++ pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
-                    script = script ++ " && test -f " ++ core_path ++ err_msg;
-                }
-            }
-        }
-        break :blk script;
-    };
-
-    const preflight = b.addSystemCommand(&.{ "sh", "-c", preflight_script });
+    const argon_clean = "test -z \"$(git -C vendor/argon status --porcelain --ignore-submodules=dirty)\"" ++
+        " || { echo 'vendor/argon has uncommitted changes; commit them to argon first' >&2; exit 1; }";
+    const argon_pushed = " && test -n \"$(git -C vendor/argon branch -r --contains HEAD)\"" ++
+        " || { echo 'vendor/argon HEAD is not pushed; push it or pass -Dallow-unpushed-argon' >&2; exit 1; }";
+    const preflight = b.addSystemCommand(&.{
+        "sh", "-c", b.fmt(
+            "test -f zig-out/bin/argon{s} && for make in vendor/argon/*.system/Makefile; do" ++
+                " core=$(sed -n 's/^CORE := //p' \"$make\"); test -f " ++ argon_cores ++ "/${{core}}_libretro.so{s}; done && {s}{s}",
+            .{ err_msg, err_msg, argon_clean, if (allow_unpushed_argon) "" else argon_pushed },
+        ),
+    });
     assembly_step.dependOn(&preflight.step);
 
     const mk_bin = b.addSystemCommand(&.{
@@ -139,57 +103,43 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     cp_argon.step.dependOn(&mk_bin.step);
     assembly_step.dependOn(&cp_argon.step);
 
+    const cp_cores = b.addSystemCommand(&.{
+        "sh", "-c", "cp -p " ++ argon_cores ++ "/*_libretro.so " ++ profile_dir ++ "/cores/",
+    });
+    cp_cores.step.dependOn(&cp_argon.step);
+    assembly_step.dependOn(&cp_cores.step);
+
     const mk_themes_dir = b.addSystemCommand(&.{
         "sh", "-c", "mkdir -p " ++ common_dir ++ "/system",
     });
     mk_themes_dir.step.dependOn(&preflight.step);
     const cp_themes = b.addSystemCommand(&.{
-        "sh", "-c", "cp -p src/ui/assets/themes.toml " ++ common_dir ++ "/system/themes.toml",
+        "sh", "-c", "cp -p vendor/argon/themes.toml " ++ common_dir ++ "/system/themes.toml",
     });
     cp_themes.step.dependOn(&mk_themes_dir.step);
     assembly_step.dependOn(&cp_themes.step);
 
-    inline for (system_packages, 0..) |pkg, pkg_index| {
-        const system_dir = common_dir ++ "/systems/" ++ pkg.tag ++ ".system";
-        const mk_dirs_cmd = "mkdir -p " ++ system_dir;
-        const mk_system_dir = b.addSystemCommand(&.{ "sh", "-c", mk_dirs_cmd });
-        mk_system_dir.step.dependOn(&preflight.step);
+    const cp_systems = b.addSystemCommand(&.{
+        "sh", "-c", "for dir in vendor/argon/*.system; do make -s -C \"$dir\" system OUT=\"$(pwd)/" ++ cores.argon_out ++ "\" || exit 1; done" ++
+            " && mkdir -p " ++ common_dir ++ "/systems && cp -Rp " ++ argon_systems ++ "/. " ++ common_dir ++ "/systems/",
+    });
+    cp_systems.step.dependOn(&preflight.step);
+    assembly_step.dependOn(&cp_systems.step);
 
-        const cp_toml = b.addSystemCommand(&.{
-            "sh", "-c", "cp -p systems/" ++ pkg.tag ++ ".system/system.toml " ++ system_dir ++ "/system.toml",
-        });
-        cp_toml.step.dependOn(&mk_system_dir.step);
-        assembly_step.dependOn(&cp_toml.step);
-
-        const cp_bezels = b.addSystemCommand(&.{
-            "sh", "-c",
-            "if [ -d systems/" ++ pkg.tag ++ ".system/bezels ]; then " ++
-                "mkdir -p " ++ system_dir ++ "/bezels" ++
-                " && cp -Rp systems/" ++ pkg.tag ++ ".system/bezels/. " ++ system_dir ++ "/bezels/; fi",
-        });
-        cp_bezels.step.dependOn(&mk_system_dir.step);
-        assembly_step.dependOn(&cp_bezels.step);
-
-        if (pkg.core != null and pkg.core_src_tag != null) {
-            const already_packaged = comptime blk: {
-                for (system_packages[0..pkg_index]) |earlier| {
-                    if (earlier.core) |core| {
-                        if (std.mem.eql(u8, core, pkg.core.?)) break :blk true;
-                    }
-                }
-                break :blk false;
-            };
-            if (!already_packaged) {
-                const core_src = "zig-out/cores/" ++ pkg.core_src_tag.? ++ "/" ++ pkg.core.?;
-                const core_dst = profile_dir ++ "/cores/" ++ pkg.core.?;
-                const cp_core = b.addSystemCommand(&.{
-                    "sh", "-c", "cp -p " ++ core_src ++ " " ++ core_dst,
-                });
-                cp_core.step.dependOn(&cp_argon.step);
-                assembly_step.dependOn(&cp_core.step);
-            }
-        }
-    }
+    // Each core's own license travels with the binaries, plus a pointer to the exact source.
+    const cp_licenses = b.addSystemCommand(&.{
+        "sh", "-c", "set -e; licenses=" ++ common_dir ++ "/licenses; rm -rf \"$licenses\"; mkdir -p \"$licenses/argon\";" ++
+            " cp -p vendor/argon/LICENSE \"$licenses/argon/\";" ++
+            " for dir in vendor/argon/cores/*/; do name=$(basename \"$dir\"); mkdir -p \"$licenses/$name\";" ++
+            " find \"$dir\" -maxdepth 1 -type f \\( -iname 'copying*' -o -iname 'licen[cs]e*' -o -iname copyright \\) -exec cp -p {} \"$licenses/$name/\" \\; ;" ++
+            " done;" ++
+            " cp -p vendor/argon/cores/parallel_n64/mupen64plus-core/LICENSES \"$licenses/parallel_n64/\";" ++
+            " cp -p vendor/argon/cores/libretro-common/include/libretro.h \"$licenses/libretro-common/\";" ++
+            " for dir in \"$licenses\"/*/; do test -n \"$(ls \"$dir\")\" || { echo \"no license found for $dir\" >&2; exit 1; }; done;" ++
+            " echo \"Source: https://github.com/LJCOOL/argon/tree/$(git -C vendor/argon rev-parse HEAD)\" > \"$licenses/SOURCE.txt\"",
+    });
+    cp_licenses.step.dependOn(&mk_themes_dir.step);
+    assembly_step.dependOn(&cp_licenses.step);
 
     const mk_tmp_update = b.addSystemCommand(&.{
         "sh", "-c", "mkdir -p dist/boot/bootstrap/armv7-neon-gnueabihf-glibc217",
