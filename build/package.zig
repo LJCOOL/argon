@@ -85,7 +85,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         " || { echo 'vendor/argon HEAD is not pushed; push it or pass -Dallow-unpushed-argon' >&2; exit 1; }";
     const preflight = b.addSystemCommand(&.{
         "sh", "-c", b.fmt(
-            "test -f zig-out/bin/argon{s} && for make in vendor/argon/Systems/*.system/Makefile; do" ++
+            "test -f zig-out/bin/argon{s} && for make in vendor/argon/systems/*.system/Makefile; do" ++
                 " core=$(sed -n 's/^CORE := //p' \"$make\"); test -f " ++ argon_cores ++ "/${{core}}_libretro.so{s}; done && {s}{s}",
             .{ err_msg, err_msg, argon_clean, if (allow_unpushed_argon) "" else argon_pushed },
         ),
@@ -121,7 +121,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     assembly_step.dependOn(&cp_themes.step);
 
     const cp_systems = b.addSystemCommand(&.{
-        "sh", "-c", "rm -rf " ++ argon_systems ++ " " ++ common_dir ++ "/systems && for dir in vendor/argon/Systems/*.system; do make -s -C \"$dir\" system OUT=\"$(pwd)/" ++ cores.argon_out ++ "\" || exit 1; done" ++
+        "sh", "-c", "rm -rf " ++ argon_systems ++ " " ++ common_dir ++ "/systems && for dir in vendor/argon/systems/*.system; do make -s -C \"$dir\" system OUT=\"$(pwd)/" ++ cores.argon_out ++ "\" || exit 1; done" ++
             " && mkdir -p " ++ common_dir ++ "/systems && cp -Rp " ++ argon_systems ++ "/. " ++ common_dir ++ "/systems/",
     });
     cp_systems.step.dependOn(&preflight.step);

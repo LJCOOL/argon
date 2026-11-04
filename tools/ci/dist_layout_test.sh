@@ -10,8 +10,8 @@ status=0
 
 fail() { echo "FAIL: $*"; status=1; }
 
-[ -n "$(ls -d "$argon"/Systems/*.system 2>/dev/null)" ] || fail "no systems in vendor/argon/Systems"
-for system in "$argon"/Systems/*.system; do
+[ -n "$(ls -d "$argon"/systems/*.system 2>/dev/null)" ] || fail "no systems in vendor/argon/systems"
+for system in "$argon"/systems/*.system; do
     tag=$(basename "$system")
     [ -f "$dist/common/systems/$tag/system.toml" ] || fail "missing common/systems/$tag/system.toml"
     core=$(sed -n 's/^CORE := //p' "$system/Makefile")
@@ -21,7 +21,7 @@ for core in $(sed -n 's/^CORES := //p' "$argon/cores/Makefile"); do
     [ -f "$dist/profiles/$profile/cores/${core}_libretro.so" ] || fail "missing core $core"
 done
 for dir in "$dist"/common/systems/*.system; do
-    [ -d "$argon/Systems/$(basename "$dir")" ] || fail "stale system $(basename "$dir")"
+    [ -d "$argon/systems/$(basename "$dir")" ] || fail "stale system $(basename "$dir")"
 done
 cores=" $(sed -n 's/^CORES := //p' "$argon/cores/Makefile") "
 for so in "$dist/profiles/$profile/cores"/*_libretro.so; do
