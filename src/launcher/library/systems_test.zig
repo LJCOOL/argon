@@ -138,6 +138,7 @@ test "scanAllSystems: user gba.system overrides built-in GBA.system" {
 
     try std.testing.expectEqual(@as(usize, 1), systems.len);
     try std.testing.expectEqualStrings("mgba", systems[0].core);
+    try std.testing.expectEqualStrings("GBA", systems[0].tag);
     try std.testing.expectEqual(subject.Origin.user, systems[0].origin);
     try std.testing.expect(std.mem.endsWith(u8, systems[0].dir, "/user/gba.system"));
 }

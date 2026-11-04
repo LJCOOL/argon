@@ -104,7 +104,8 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     assembly_step.dependOn(&cp_argon.step);
 
     const cp_cores = b.addSystemCommand(&.{
-        "sh", "-c", "cp -p " ++ argon_cores ++ "/*_libretro.so " ++ profile_dir ++ "/cores/",
+        "sh", "-c", "rm -f " ++ profile_dir ++ "/cores/*_libretro.so && for core in $(sed -n 's/^CORES := //p' vendor/argon/cores/Makefile); do" ++
+            " cp -p " ++ argon_cores ++ "/${core}_libretro.so " ++ profile_dir ++ "/cores/ || exit 1; done",
     });
     cp_cores.step.dependOn(&cp_argon.step);
     assembly_step.dependOn(&cp_cores.step);
@@ -120,7 +121,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     assembly_step.dependOn(&cp_themes.step);
 
     const cp_systems = b.addSystemCommand(&.{
-        "sh", "-c", "for dir in vendor/argon/*.system; do make -s -C \"$dir\" system OUT=\"$(pwd)/" ++ cores.argon_out ++ "\" || exit 1; done" ++
+        "sh", "-c", "rm -rf " ++ argon_systems ++ " " ++ common_dir ++ "/systems && for dir in vendor/argon/*.system; do make -s -C \"$dir\" system OUT=\"$(pwd)/" ++ cores.argon_out ++ "\" || exit 1; done" ++
             " && mkdir -p " ++ common_dir ++ "/systems && cp -Rp " ++ argon_systems ++ "/. " ++ common_dir ++ "/systems/",
     });
     cp_systems.step.dependOn(&preflight.step);

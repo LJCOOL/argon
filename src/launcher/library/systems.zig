@@ -102,7 +102,11 @@ pub fn scanAllSystems(allocator: std.mem.Allocator, io: std.Io, builtin_path: []
     var merged: std.ArrayList(System) = try .initCapacity(allocator, user.len + builtin.len);
     merged.appendSliceAssumeCapacity(user);
     for (builtin) |*system| {
-        if (overridden(user, system.tag)) {
+        if (overriding(merged.items[0..user.len], system.tag)) |replacement| {
+            // Keep the release spelling so tag-keyed saves and recents stay put.
+            allocator.free(replacement.tag);
+            replacement.tag = system.tag;
+            system.tag = &.{};
             freeSystem(allocator, system);
         } else {
             merged.appendAssumeCapacity(system.*);
@@ -113,9 +117,9 @@ pub fn scanAllSystems(allocator: std.mem.Allocator, io: std.Io, builtin_path: []
     return merged.toOwnedSlice(allocator);
 }
 
-fn overridden(user: []const System, tag: []const u8) bool {
-    for (user) |system| if (std.ascii.eqlIgnoreCase(system.tag, tag)) return true;
-    return false;
+fn overriding(user: []System, tag: []const u8) ?*System {
+    for (user) |*system| if (std.ascii.eqlIgnoreCase(system.tag, tag)) return system;
+    return null;
 }
 
 fn sortByTag(systems: []System) void {
