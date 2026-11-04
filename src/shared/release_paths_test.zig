@@ -22,3 +22,23 @@ test "missing core is rejected before launch" {
     defer std.testing.allocator.free(missing);
     try std.testing.expect(!paths.coreAvailable(std.testing.io, missing));
 }
+
+test "profileName returns profile root basename" {
+    const roots = paths.Roots{ .common = "/r/common", .profile = "/r/profiles/armv7-neon-gnueabihf-glibc217" };
+    try std.testing.expectEqualStrings("armv7-neon-gnueabihf-glibc217", roots.profileName());
+}
+
+test "userCoreFile builds per-profile path and rejects traversal" {
+    var buf: [256]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        "/mnt/SDCARD/Systems/GBA.system/cores/armv7-neon-gnueabihf-glibc217/gpsp_libretro.so",
+        try paths.userCoreFile(&buf, "/mnt/SDCARD/Systems/GBA.system", "armv7-neon-gnueabihf-glibc217", "gpsp"),
+    );
+    try std.testing.expectError(error.InvalidPathComponent, paths.userCoreFile(&buf, "/s/X.system", "p", "../x"));
+}
+
+test "systemFile joins relative bezel paths and rejects absolute" {
+    var buf: [256]u8 = undefined;
+    try std.testing.expectEqualStrings("/s/GBA.system/bezels/752x560/3x2.png", try paths.systemFile(&buf, "/s/GBA.system", "bezels/752x560/3x2.png"));
+    try std.testing.expectError(error.InvalidPathComponent, paths.systemFile(&buf, "/s/GBA.system", "/etc/passwd"));
+}

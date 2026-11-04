@@ -34,7 +34,23 @@ pub const Roots = struct {
         if (!safeComponent(core)) return error.InvalidPathComponent;
         return std.fmt.bufPrint(buf, "{s}/cores/{s}_libretro.so", .{ self.profile, core });
     }
+
+    pub fn profileName(self: Roots) []const u8 {
+        return std.fs.path.basename(self.profile);
+    }
 };
+
+/// Resolves a file inside a system folder, built-in or user.
+pub fn systemFile(buf: []u8, system_dir: []const u8, file: []const u8) ![]const u8 {
+    if (!safeRelativeFile(file)) return error.InvalidPathComponent;
+    return std.fmt.bufPrint(buf, "{s}/{s}", .{ system_dir, file });
+}
+
+/// Resolves a user system's core built for one profile.
+pub fn userCoreFile(buf: []u8, system_dir: []const u8, profile_name: []const u8, core: []const u8) ![]const u8 {
+    if (!safeComponent(profile_name) or !safeComponent(core)) return error.InvalidPathComponent;
+    return std.fmt.bufPrint(buf, "{s}/cores/{s}/{s}_libretro.so", .{ system_dir, profile_name, core });
+}
 
 fn safeComponent(value: []const u8) bool {
     return value.len > 0 and !std.mem.eql(u8, value, ".") and !std.mem.eql(u8, value, "..") and std.mem.indexOfAny(u8, value, "/\\\x00") == null;
