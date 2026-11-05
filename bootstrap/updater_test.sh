@@ -21,10 +21,10 @@ prepare() {
     fi
     : > "$EVENTS"
     printf '7 loop\n' > "$CARD/drivers"
-    printf '1.2.4\n' > "$CARD/.updates/active-version"
+    printf '%s\n' "${ACTIVE:-1.2.4}" > "$CARD/.updates/active-version"
     unset FAKE_MOUNT FAKE_LAUNCH FAKE_POWEROFF FAKE_HELPER ARGON_STABLE_SECONDS || :
     export ARGON_RUNTIME_COMMAND_SECONDS=20 ARGON_BACKOFFS=0 ARGON_SAFE_FAILURES=2 ARGON_STOP_GRACE_SECONDS=0
-    for version in 1.2.3 1.2.4; do
+    for version in 1.2.3 "${ACTIVE:-1.2.4}"; do
         release=$CARD/.argon/releases/$version
         mkdir -p "$release/fixture/common" "$release/fixture/profiles/$PROFILE" "$release/.tmp_update"
         printf image > "$release/runtime.sqfs"
@@ -178,6 +178,9 @@ contains 'umount' "$EVENTS"
 contains '/tmp/argon-runtime.' "$CARD/environment"
 contains 'mknod' "$EVENTS"
 ! grep -q insmod "$EVENTS" || fail 'already-loaded driver reloaded'
+ACTIVE=1.0.0-beta.5; prepare beta-clean; unset ACTIVE; run_case
+[ "$status" = 0 ] || fail 'beta launch failed'
+contains 'launch 1.0.0-beta.5' "$EVENTS"
 prepare existing-node; ln -s /dev/null "$CARD/dev/loop-control"; run_case
 ! grep -q 'mknod .*loop-control' "$EVENTS" || fail 'existing control node replaced'
 prepare module; : > "$CARD/drivers"; run_case
