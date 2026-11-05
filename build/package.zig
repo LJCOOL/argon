@@ -144,7 +144,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
             " for dir in vendor/argon/cores/*/; do name=$(basename \"$dir\"); mkdir -p \"$licenses/$name\";" ++
             " find \"$dir\" -maxdepth 1 -type f \\( -iname 'copying*' -o -iname 'licen[cs]e*' -o -iname copyright \\) -exec cp -p {} \"$licenses/$name/\" \\; ;" ++
             " done;" ++
-            " cp -p vendor/argon/cores/parallel_n64/mupen64plus-core/LICENSES \"$licenses/parallel_n64/\";" ++
+            " if [ -d vendor/argon/cores/parallel_n64 ]; then cp -p vendor/argon/cores/parallel_n64/mupen64plus-core/LICENSES \"$licenses/parallel_n64/\"; fi;" ++
             " cp -p vendor/argon/cores/libretro-common/include/libretro.h \"$licenses/libretro-common/\";" ++
             " for dir in \"$licenses\"/*/; do test -n \"$(ls \"$dir\")\" || { echo \"no license found for $dir\" >&2; exit 1; }; done;" ++
             " echo \"Source: https://github.com/LJCOOL/argon/tree/$(git -C vendor/argon rev-parse HEAD)\" > \"$licenses/SOURCE.txt\"",

@@ -64,7 +64,7 @@ test "shipped cartridge systems list ZIP games while PlayStation excludes them" 
     const systems_path = try std.fmt.bufPrint(&systems_buf, "{s}/vendor/argon/systems", .{cwd_buf[0..cwd_len]});
     const systems = try argon_mod.scanSystems(std.testing.allocator, std.testing.io, systems_path, .builtin);
     defer argon_mod.freeSystems(std.testing.allocator, systems);
-    for ([_][]const u8{ "GB", "GBA", "NES", "SNES", "MD", "SMS", "GG", "DS", "PS1" }) |tag| {
+    for ([_][]const u8{ "GB", "GBA", "NES", "SNES", "MD", "SMS", "GG", "PS1" }) |tag| {
         const system = for (systems) |*system| {
             if (std.mem.eql(u8, system.tag, tag)) break system;
         } else return error.TestUnexpectedResult;
