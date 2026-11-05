@@ -8,10 +8,23 @@ test "version parser accepts three numeric components" {
     try std.testing.expectEqual(Version{ .major = 1, .minor = 24, .patch = 3 }, try Version.parse("1.24.3"));
 }
 
-test "version parser rejects malformed versions" {
-    for ([_][]const u8{ "1.2", "+1.2.3", "1.2.3.4", "1.0.0B", "1.0.0b1", "1.0.0B1x", "1.0.0-beta", "1.0.0-beta.", "1.0.0-alpha.1", "1.0.0-beta.1x", "1.0.0-beta1", "1.0-beta.1", "1.0.0B1-beta.1" }) |value| {
-        try std.testing.expectError(error.InvalidVersion, Version.parse(value));
+test "version table matches Version.parse" {
+    var lines = std.mem.tokenizeScalar(u8, @embedFile("version_cases.txt"), '\n');
+    var cases: usize = 0;
+    while (lines.next()) |line| {
+        if (line[0] == '#') continue;
+        const space = std.mem.indexOfScalar(u8, line, ' ').?;
+        const kind = line[0..space];
+        const value = line[space + 1 ..];
+        if (std.mem.eql(u8, kind, "valid")) {
+            _ = try Version.parse(value);
+        } else {
+            try std.testing.expectEqualStrings("invalid", kind);
+            try std.testing.expectError(error.InvalidVersion, Version.parse(value));
+        }
+        cases += 1;
     }
+    try std.testing.expect(cases >= 10);
 }
 
 test "beta versions sort before their final release" {

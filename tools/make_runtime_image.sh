@@ -5,7 +5,32 @@ SOURCE=$1
 OUTPUT=$2
 VERSION=$3
 PROFILE=armv7-neon-gnueabihf-glibc217
-case "$VERSION" in ''|*[!0-9.Bbeta-]*) printf 'invalid release version\n' >&2; exit 1 ;; esac
+valid_version() (
+    value=$1
+    case "$value" in ''|*[!0-9.Bbeta-]*|*..*) exit 1 ;; esac
+    base=${value%%-*}
+    if [ "$base" != "$value" ]; then
+        beta=${value#*-beta.}
+        [ "$base-beta.$beta" = "$value" ] || exit 1
+        case "$beta" in ''|*[!0-9]*) exit 1 ;; esac
+    else
+        base=${value%%B*}
+        if [ "$base" != "$value" ]; then
+            beta=${value#*B}
+            case "$beta" in ''|*[!0-9]*) exit 1 ;; esac
+        fi
+    fi
+    old_ifs=$IFS
+    IFS=.
+    set -- $base
+    IFS=$old_ifs
+    [ "$#" -eq 3 ] || exit 1
+    for part do
+        case "$part" in ''|*[!0-9]*) exit 1 ;; esac
+    done
+    exit 0
+)
+valid_version "$VERSION" || { printf 'invalid release version\n' >&2; exit 1; }
 command -v mksquashfs > /dev/null || { printf 'Install SquashFS tools 4.7.5 and add mksquashfs to PATH\n' >&2; exit 1; }
 mksquashfs -version 2>&1 | grep '^mksquashfs version 4\.7\.5 ' > /dev/null || { printf 'SquashFS tools 4.7.5 required\n' >&2; exit 1; }
 [ -d "$SOURCE/common" ] && [ -d "$SOURCE/profiles/$PROFILE" ] || { printf 'runtime source roots missing\n' >&2; exit 1; }

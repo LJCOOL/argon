@@ -1,0 +1,29 @@
+# Release version grammar shared by Version.parse and the bootstrap shell validators.
+# Each line: valid|invalid <version>
+valid 1.24.3
+valid 1.2.3
+valid 1.10.0
+valid 1.0.0B1
+valid 1.0.0B13
+valid 1.0.0-beta.1
+valid 1.0.0-beta.5
+valid 1.0.0-beta.05
+invalid bad
+invalid 1.2
+invalid 1..0
+invalid +1.2.3
+invalid 1.2.3.4
+invalid 1.0.0B
+invalid 1.0.0b1
+invalid 1.0.0B1x
+invalid 1.0.0-beta
+invalid 1.0.0-beta.
+invalid 1.0.0-alpha.1
+invalid 1.0.0-beta.1x
+invalid 1.0.0-beta1
+invalid 1.0-beta.1
+invalid 1.0.0B1-beta.1
+invalid 1.0.0--beta.1
+invalid 1.0.0-beta.1-beta.2
+invalid 1.0.0-beta.-1
+invalid 1.0.0-Beta.1

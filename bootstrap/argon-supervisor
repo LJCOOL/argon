@@ -31,12 +31,18 @@ log() {
 
 valid_version() (
     value=$1
-    case "$value" in ''|*[!0-9.B]*|*..*) exit 1 ;; esac
-    base=${value%%B*}
+    case "$value" in ''|*[!0-9.Bbeta-]*|*..*) exit 1 ;; esac
+    base=${value%%-*}
     if [ "$base" != "$value" ]; then
-        beta=${value#*B}
+        beta=${value#*-beta.}
+        [ "$base-beta.$beta" = "$value" ] || exit 1
         case "$beta" in ''|*[!0-9]*) exit 1 ;; esac
-        case "$base" in *B*) exit 1 ;; esac
+    else
+        base=${value%%B*}
+        if [ "$base" != "$value" ]; then
+            beta=${value#*B}
+            case "$beta" in ''|*[!0-9]*) exit 1 ;; esac
+        fi
     fi
     old_ifs=$IFS
     IFS=.

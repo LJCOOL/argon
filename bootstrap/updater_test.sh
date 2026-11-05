@@ -152,6 +152,21 @@ shutdown_expected() {
     power_line=$(grep -n '^busybox poweroff$' "$EVENTS" | head -1 | cut -d: -f1)
     [ "$sync_line" -lt "$power_line" ] || fail 'poweroff preceded sync'
 }
+CASES=$SCRIPT_DIR/../src/updater/version_cases.txt
+for script in "$SCRIPT_DIR/argon-supervisor" "$SCRIPT_DIR/updater" "$SCRIPT_DIR/../tools/make_runtime_image.sh"; do
+    sed -n '/^valid_version() (/,/^)/p' "$script" > "$TMP/valid_version.sh"
+    [ -s "$TMP/valid_version.sh" ] || fail "$script: valid_version missing"
+    . "$TMP/valid_version.sh"
+    ! valid_version '' || fail "$script: empty version accepted"
+    count=0
+    while read -r kind value; do
+        case "$kind" in valid|invalid) ;; *) continue ;; esac
+        if valid_version "$value"; then actual=valid; else actual=invalid; fi
+        [ "$actual" = "$kind" ] || fail "$script: $value expected $kind"
+        count=$((count + 1))
+    done < "$CASES"
+    [ "$count" -ge 10 ] || fail "version table too short"
+done
 prepare clean; run_case
 [ "$status" = 0 ] || fail 'clean launch failed'
 contains 'launch 1.2.4' "$EVENTS"
