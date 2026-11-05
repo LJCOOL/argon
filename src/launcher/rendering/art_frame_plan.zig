@@ -28,8 +28,30 @@ pub const LayerOp = struct {
     /// Modulates source alpha from transparent zero to fully opaque 255.
     opacity: u8 = 255,
 };
+/// Type-erased handle to a cover pool that stages heap sources into graphics memory.
+pub const PoolRef = struct {
+    context: *anyopaque,
+    stage_fn: *const fn (*anyopaque, *art.ArtSource) ?*art.ArtSource,
+
+    /// Wraps a pointer to any pool type with `stage(*ArtSource) ?*ArtSource`; the pool must outlive the plan and not move.
+    pub fn from(pool: anytype) PoolRef {
+        const Pool = @typeInfo(@TypeOf(pool)).pointer.child;
+        return .{
+            .context = pool,
+            .stage_fn = struct {
+                fn call(context: *anyopaque, source: *art.ArtSource) ?*art.ArtSource {
+                    const typed: *Pool = @ptrCast(@alignCast(context));
+                    return typed.stage(source);
+                }
+            }.call,
+        };
+    }
+};
+
 /// Owns retained frame sources until released or transferred.
 pub const Plan = struct {
+    /// Stages heap-only sources into graphics memory on `append`; heap sources are rejected when null.
+    pool: ?PoolRef = null,
     background: ?*art.ArtSource = null,
     ops: [MAX_LAYER_OPS]LayerOp = undefined,
     len: u8 = 0,
@@ -58,14 +80,25 @@ pub const Plan = struct {
         return true;
     }
 
-    /// Retains a physically addressable layer; invalidates the plan when capacity or source constraints fail.
+    /// Retains a layer, staging heap sources through the pool; invalidates the plan when capacity or source constraints fail.
     pub fn append(self: *Plan, op: LayerOp) bool {
-        if (!self.valid or self.len >= @as(u8, @intCast(MAX_LAYER_OPS)) or op.source.physicalAddress() == null) {
+        if (!self.valid or self.len >= @as(u8, @intCast(MAX_LAYER_OPS))) {
             self.valid = false;
             return false;
         }
-        op.source.retain();
-        self.ops[@intCast(self.len)] = op;
+        var staged = op;
+        if (op.source.physicalAddress() == null) {
+            const pool = self.pool orelse {
+                self.valid = false;
+                return false;
+            };
+            staged.source = pool.stage_fn(pool.context, op.source) orelse {
+                self.valid = false;
+                return false;
+            };
+        }
+        staged.source.retain();
+        self.ops[@intCast(self.len)] = staged;
         self.len += 1;
         return true;
     }

@@ -114,3 +114,106 @@ test "full plan falls back to blended background and never shows raw alone" {
     try std.testing.expectEqual(blended, plan.background.?);
     try std.testing.expect(plan.valid);
 }
+
+const cover_pool = @import("cover_pool");
+
+const FakeMemory = struct {
+    const Buffer = @import("device").DisplayMemory.Buffer;
+    var allocated: usize = 0;
+
+    pub fn isOpen() bool {
+        return true;
+    }
+
+    pub fn alloc(size: u32) ?Buffer {
+        const bytes = std.testing.allocator.alloc(u8, size) catch return null;
+        allocated += 1;
+        return .{ .padd = 0x1000 * allocated, .vadd = bytes.ptr, .alloc_bytes = size };
+    }
+
+    pub fn free(buffer: *Buffer) void {
+        std.testing.allocator.free(buffer.vadd[0..buffer.alloc_bytes]);
+    }
+};
+
+const FakePool = cover_pool.CoverPoolFor(FakeMemory);
+
+fn heapSource() !*art.ArtSource {
+    const allocator = std.testing.allocator;
+    const pixels = try allocator.alloc(u8, 4);
+    @memset(pixels, 7);
+    const source = try allocator.create(art.ArtSource);
+    source.* = .{ .allocator = allocator, .pixels = pixels, .byte_len = 4, .width = 1, .height = 1, .stride_bytes = 4 };
+    return source;
+}
+
+fn heapOp(source: *art.ArtSource) subject.LayerOp {
+    return .{ .source = source, .logical_rect = screen_rect, .source_orientation = .card_local };
+}
+
+test "heap source is staged into a pool slot" {
+    var pool = FakePool.init(16);
+    defer pool.deinit();
+    const source = try heapSource();
+    defer source.release();
+    var plan = Plan{ .pool = .from(&pool) };
+    try std.testing.expect(plan.append(heapOp(source)));
+    try std.testing.expect(plan.valid);
+    try std.testing.expect(plan.ops[0].source != source);
+    try std.testing.expect(plan.ops[0].source.physicalAddress() != null);
+    try std.testing.expectEqual(@as(u32, 2), plan.ops[0].source.references.load(.acquire));
+    plan.release();
+}
+
+test "duplicate source in one plan shares a slot" {
+    var pool = FakePool.init(16);
+    defer pool.deinit();
+    const source = try heapSource();
+    defer source.release();
+    var plan = Plan{ .pool = .from(&pool) };
+    try std.testing.expect(plan.append(heapOp(source)));
+    try std.testing.expect(plan.append(heapOp(source)));
+    try std.testing.expectEqual(plan.ops[0].source, plan.ops[1].source);
+    try std.testing.expectEqual(@as(u32, 3), plan.ops[0].source.references.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), pool.misses);
+    plan.release();
+}
+
+test "plan without pool still rejects heap sources" {
+    const source = try heapSource();
+    defer source.release();
+    var plan = Plan{};
+    try std.testing.expect(!plan.append(heapOp(source)));
+    try std.testing.expect(!plan.valid);
+}
+
+test "pool exhaustion invalidates the plan" {
+    var pool = FakePool.init(16);
+    defer pool.deinit();
+    // Keep a single slot by pinning the rest.
+    var pins: [cover_pool.SLOT_COUNT - 1]*art.ArtSource = undefined;
+    const first = try heapSource();
+    defer first.release();
+    var plan = Plan{ .pool = .from(&pool) };
+    try std.testing.expect(plan.append(heapOp(first)));
+    const slot = plan.ops[0].source;
+    var pinned: usize = 0;
+    var extras: [cover_pool.SLOT_COUNT]*art.ArtSource = undefined;
+    var made: usize = 0;
+    defer for (extras[0..made]) |s| s.release();
+    while (pinned < pins.len) : (pinned += 1) {
+        const s = try heapSource();
+        extras[made] = s;
+        made += 1;
+        const staged = pool.stage(s).?;
+        staged.retain();
+        pins[pinned] = staged;
+    }
+    defer for (pins[0..pinned]) |s| s.release();
+    const overflow = try heapSource();
+    defer overflow.release();
+    try std.testing.expect(!plan.append(heapOp(overflow)));
+    try std.testing.expect(!plan.valid);
+    plan.release();
+    try std.testing.expectEqual(@as(u32, 1), slot.references.load(.acquire));
+}

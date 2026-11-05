@@ -825,6 +825,10 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_art_frame_plan_mod = hostModule(b, optimize, .{ .root = "src/launcher/rendering/art_frame_plan.zig", .imports = &.{.{ .name = "art", .module = host_art_mod }} });
+    const host_cover_pool_mod = hostModule(b, optimize, .{ .root = "src/launcher/rendering/cover_pool.zig", .imports = &.{
+        .{ .name = "art", .module = host_art_mod },
+        .{ .name = "device", .module = test_dev_mod },
+    } });
     _ = addTest(b, test_step, optimize, .{
         .root = "src/launcher/rendering/cover_pool_test.zig",
         .imports = &.{
@@ -1535,6 +1539,9 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .from = host_art_frame_plan_mod,
     });
     art_frame_plan_suite.compile.root_module.addImport("art_frame_plan", host_art_frame_plan_mod);
+    art_frame_plan_suite.compile.root_module.addImport("cover_pool", host_cover_pool_mod);
+    art_frame_plan_suite.compile.root_module.addImport("art", host_art_mod);
+    art_frame_plan_suite.compile.root_module.addImport("device", test_dev_mod);
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/launcher/render_dispatch_test.zig", .from = host_render_mod });
 
