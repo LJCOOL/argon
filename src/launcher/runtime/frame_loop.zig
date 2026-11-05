@@ -525,6 +525,8 @@ pub const FrameLoop = struct {
                 if (self.deps.presenter) |presenter| {
                     presenter.waitForIdle();
                     self.drainPresenterCompletions();
+                    presenter.stop();
+                    // Stopping releases plans the presenter quarantined, so slots are unreferenced only now.
                     if (self.deps.cover_pool.*) |*pool| {
                         var buf: [96]u8 = undefined;
                         const msg = std.fmt.bufPrint(&buf, "cover pool: misses={d} exhausted={d}", .{ pool.misses, pool.exhausted }) catch "cover pool closed";
@@ -532,7 +534,6 @@ pub const FrameLoop = struct {
                         pool.deinit();
                         self.deps.cover_pool.* = null;
                     }
-                    presenter.stop();
                 }
                 runner.synchronizeHeadphone(true);
                 const outcome = try self.launch.executePending(screen_mod.getMonotonicNs());

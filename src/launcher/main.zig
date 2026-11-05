@@ -263,6 +263,9 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
+    // Declared before the presenter so it is freed after the presenter releases every plan that references its slots.
+    var pool: ?cover_pool.CoverPool = null;
+    defer if (pool) |*p| p.deinit();
     var presenter = device.Presenter.init(
         allocator,
         io,
@@ -332,12 +335,7 @@ pub fn main(init: std.process.Init) !void {
 
     presenter.start();
     const cover_pool_slot_bytes: u32 = @intCast(art_mod.targetForScale(art_worker.art_worker.max_ui_scale).bytes_per_source);
-    var pool: ?cover_pool.CoverPool = null;
     if (presenter.enabled()) pool = frame_loop.openCoverPool(cover_pool_slot_bytes);
-    defer if (pool) |*p| {
-        presenter.waitForIdle();
-        p.deinit();
-    };
 
     var background_cache: ?background_cache_mod.BackgroundCache = null;
     if (presenter.enabled() and backgroundCacheOptIn()) {
