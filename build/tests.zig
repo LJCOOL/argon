@@ -1451,6 +1451,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "launch_runtime", .module = host_launch_runtime_mod },
             .{ .name = "art_schedule", .module = host_art_schedule_mod },
             .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
+            .{ .name = "cover_pool", .module = host_cover_pool_mod },
             .{ .name = "art_worker", .module = host_art_worker_mod },
             .{ .name = "boot", .module = host_boot_mod },
             .{ .name = "daemon", .module = host_daemon_mod },

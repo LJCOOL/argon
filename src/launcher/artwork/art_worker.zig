@@ -79,7 +79,6 @@ pub const ArtWorker = struct {
     win0: art_mod.ArtCache = undefined,
     win1: art_mod.ArtCache = undefined,
 
-    mma_source_mode: bool = false,
     max_ui_scale: u8 = 2,
 
     win_paths: [2][art_mod.CACHE_SIZE][512:0]u8 = undefined,
@@ -115,8 +114,6 @@ pub const ArtWorker = struct {
             self.allocator = allocator;
             self.win0 = art_mod.ArtCache.initForScale(allocator, self.max_ui_scale);
             self.win1 = art_mod.ArtCache.initForScale(allocator, self.max_ui_scale);
-            self.win0.mma_source_mode = self.mma_source_mode;
-            self.win1.mma_source_mode = self.mma_source_mode;
             self.win_paths = std.mem.zeroes([2][art_mod.CACHE_SIZE][512:0]u8);
             self.win_path_valid = std.mem.zeroes([2][art_mod.CACHE_SIZE]bool);
             self.pending.store(-1, .release);
@@ -139,50 +136,6 @@ pub const ArtWorker = struct {
     /// Enables or defers artwork cache-miss decoding without dropping requests.
     pub fn setArtLoadingEnabled(self: *ArtWorker, enabled: bool) void {
         self.art_loading_enabled.store(enabled, .release);
-    }
-
-    /// Changes cache source storage after stopping request processing and
-    /// waiting for render snapshots to release both cache windows.
-    pub fn setMmaSourceMode(self: *ArtWorker, enabled: bool) void {
-        if (self.mma_source_mode == enabled) return;
-        if (!self.started) {
-            self.mma_source_mode = enabled;
-            return;
-        }
-        const restart_worker = self.thread != null;
-        self.park();
-
-        self.art_frame_mutex.lockUncancelable(self.io);
-        self.win0.mma_source_mode = enabled;
-        self.win1.mma_source_mode = enabled;
-        var seen: [art_mod.CACHE_SIZE * 2]?*art_mod.ArtSource = .{null} ** (art_mod.CACHE_SIZE * 2);
-        var seen_len: usize = 0;
-        for (0..2) |win_idx| {
-            const win = self.windowPtr(@intCast(win_idx));
-            for (0..art_mod.CACHE_SIZE) |slot| {
-                if (!self.win_path_valid[win_idx][slot]) continue;
-                const source = win.entries[slot].source orelse continue;
-                var already_seen = false;
-                for (seen[0..seen_len]) |prior| {
-                    if (prior.? == source) {
-                        already_seen = true;
-                        break;
-                    }
-                }
-                if (already_seen) continue;
-                seen[seen_len] = source;
-                seen_len += 1;
-                if (enabled) {
-                    _ = source.promoteToMma();
-                } else {
-                    _ = source.demoteToHeap();
-                }
-            }
-        }
-        self.mma_source_mode = enabled;
-        self.art_frame_mutex.unlock(self.io);
-
-        if (restart_worker) _ = self.@"resume"();
     }
 
     /// Stops processing and joins worker thread.

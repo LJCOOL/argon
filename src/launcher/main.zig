@@ -28,6 +28,8 @@ const input_runtime = @import("input_runtime");
 const art_schedule = @import("art_schedule");
 const boot = @import("boot");
 const frame_loop = @import("frame_loop");
+const art_mod = @import("art");
+const cover_pool = @import("cover_pool");
 const device_notify = @import("device_notify");
 
 /// Prints faulting addresses and backtraces to stderr in release builds, which the supervisor logs.
@@ -329,7 +331,13 @@ pub fn main(init: std.process.Init) !void {
     }
 
     presenter.start();
-    if (presenter.enabled()) art_worker.art_worker.setMmaSourceMode(true);
+    const cover_pool_slot_bytes: u32 = @intCast(art_mod.targetForScale(art_worker.art_worker.max_ui_scale).bytes_per_source);
+    var pool: ?cover_pool.CoverPool = null;
+    if (presenter.enabled()) pool = frame_loop.openCoverPool(cover_pool_slot_bytes);
+    defer if (pool) |*p| {
+        presenter.waitForIdle();
+        p.deinit();
+    };
 
     var background_cache: ?background_cache_mod.BackgroundCache = null;
     if (presenter.enabled() and backgroundCacheOptIn()) {
@@ -382,6 +390,8 @@ pub fn main(init: std.process.Init) !void {
         .presenter = &presenter,
         .background_cache = if (background_cache != null) &background_cache.? else null,
         .raw_background_cache = if (raw_background_cache != null) &raw_background_cache.? else null,
+        .cover_pool = &pool,
+        .cover_pool_slot_bytes = cover_pool_slot_bytes,
     }, &input, &launch, &art);
     try loop.run();
 }

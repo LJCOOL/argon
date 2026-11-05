@@ -910,6 +910,27 @@ test "art worker records missing artwork without creating a cover source" {
     try testing.expect(entry.source == null);
 }
 
+test "decoded covers never use display memory" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{"Game.gb"};
+    try writeArtFixture(&tmp, &names, &.{});
+    const fixture = try makeRoms(&tmp, &names);
+    defer std.testing.allocator.free(fixture.roms);
+    defer std.testing.allocator.free(fixture.paths);
+    defer for (fixture.paths) |path| std.testing.allocator.free(path);
+
+    var worker = ArtWorker{};
+    initWorker(&worker);
+    defer worker.stop();
+
+    worker.post(makeWindowRequest(1, fixture.roms));
+    processPosted(&worker);
+
+    const source = worker.frontWindow().getSource(0, fixture.paths[0]).?;
+    try testing.expect(source.physicalAddress() == null);
+}
+
 test "art worker: preloads twelve covers either side and reuses a sliding window" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

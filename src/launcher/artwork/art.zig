@@ -90,18 +90,6 @@ pub const ArtSource = struct {
         return true;
     }
 
-    /// Moves pixels into heap storage; preserves graphics storage if heap allocation fails.
-    pub fn demoteToHeap(self: *ArtSource) bool {
-        var buffer = self.mma orelse return true;
-        const heap_pixels = self.allocator.alloc(u8, self.byte_len) catch return false;
-        @memcpy(heap_pixels, self.pixels);
-        display_memory.free(&buffer);
-        self.mma = null;
-        self.pixels = heap_pixels;
-        self.dirty.store(false, .release);
-        return true;
-    }
-
     /// Returns the graphics address when this source owns graphics memory.
     pub fn physicalAddress(self: *const ArtSource) ?u64 {
         if (self.mma) |buffer| return buffer.padd;
@@ -136,7 +124,6 @@ pub const ArtCache = struct {
     entries: [CACHE_SIZE]ArtEntry,
     allocator: std.mem.Allocator,
     target: Target = targetForScale(2),
-    mma_source_mode: bool = false,
     decode_count: std.atomic.Value(u32) = .init(0),
 
     /// Creates an empty cache for scale two using the supplied allocator.
@@ -263,7 +250,6 @@ pub const ArtCache = struct {
             .height = height,
             .stride_bytes = width * 4,
         };
-        if (self.mma_source_mode) _ = source.promoteToMma();
         return source;
     }
 

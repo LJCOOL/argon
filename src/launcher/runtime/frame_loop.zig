@@ -23,6 +23,7 @@ const input_runtime = @import("input_runtime");
 const launch_runtime = @import("launch_runtime");
 const art_schedule = @import("art_schedule");
 const art_frame_plan = @import("art_frame_plan");
+const cover_pool = @import("cover_pool");
 const background_cache = @import("background_cache");
 const art_worker_mod = @import("art_worker");
 const boot = @import("boot");
@@ -206,7 +207,20 @@ pub const Dependencies = struct {
     background_cache: ?*background_cache.BackgroundCache = null,
     /// Caches the unblended backdrop shown beneath the fading theme blend.
     raw_background_cache: ?*background_cache.BackgroundCache = null,
+    /// Owns the graphics-memory slots frames stage visible covers into; null without a presenter.
+    cover_pool: *?cover_pool.CoverPool,
+    /// Sizes each cover pool slot.
+    cover_pool_slot_bytes: u32,
 };
+
+/// Opens a cover pool and logs how many slots were granted.
+pub fn openCoverPool(slot_bytes: u32) cover_pool.CoverPool {
+    const pool = cover_pool.CoverPool.init(slot_bytes);
+    var buf: [64]u8 = undefined;
+    const msg = std.fmt.bufPrint(&buf, "cover pool: {d}/{d} slots", .{ pool.slotCount(), cover_pool.SLOT_COUNT }) catch "cover pool opened";
+    if (pool.slotCount() < cover_pool.SLOT_COUNT) log.warn(msg) else log.info(msg);
+    return pool;
+}
 
 /// Coordinates rendering, framebuffer presentation, launch boundaries, and input scheduling.
 pub const FrameLoop = struct {
@@ -289,6 +303,7 @@ pub const FrameLoop = struct {
             };
             var layered_plan = art_frame_plan.Plan{};
             defer layered_plan.release();
+            if (self.deps.cover_pool.*) |*pool| layered_plan.pool = .from(pool);
             var layered_frame = false;
             self.lease_submitted = false;
             if (self.deps.presenter) |presenter| {
@@ -510,7 +525,13 @@ pub const FrameLoop = struct {
                 if (self.deps.presenter) |presenter| {
                     presenter.waitForIdle();
                     self.drainPresenterCompletions();
-                    self.deps.art_worker.setMmaSourceMode(false);
+                    if (self.deps.cover_pool.*) |*pool| {
+                        var buf: [96]u8 = undefined;
+                        const msg = std.fmt.bufPrint(&buf, "cover pool: misses={d} exhausted={d}", .{ pool.misses, pool.exhausted }) catch "cover pool closed";
+                        log.info(msg);
+                        pool.deinit();
+                        self.deps.cover_pool.* = null;
+                    }
                     presenter.stop();
                 }
                 runner.synchronizeHeadphone(true);
@@ -525,7 +546,7 @@ pub const FrameLoop = struct {
                     runner.synchronizeHeadphone(true);
                     if (self.deps.presenter) |presenter| {
                         presenter.@"resume"();
-                        if (presenter.enabled()) self.deps.art_worker.setMmaSourceMode(true);
+                        if (presenter.enabled()) self.deps.cover_pool.* = openCoverPool(self.deps.cover_pool_slot_bytes);
                     }
                 }
             } else if (self.launch.transitionState().phase == .returning and transition_frame_complete) {

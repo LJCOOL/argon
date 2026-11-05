@@ -896,6 +896,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "launch_runtime", .module = launch_runtime_mod },
             .{ .name = "art_schedule", .module = art_schedule_mod },
             .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
+            .{ .name = "cover_pool", .module = cover_pool_mod },
             .{ .name = "art_worker", .module = art_worker_mod },
             .{ .name = "boot", .module = boot_mod },
             .{ .name = "daemon", .module = daemon_mod },
@@ -906,6 +907,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
     exe.root_module.addImport("frame_loop", frame_loop_mod);
+    exe.root_module.addImport("cover_pool", cover_pool_mod);
 
     exe.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
 
