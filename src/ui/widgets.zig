@@ -299,10 +299,15 @@ pub fn drawChargingBolt(ctx: *z2d.Context, cx: f64, top: f64, middle: f64, botto
     const argb = ui.argbFromU32(color);
     ctx.resetPath();
     ctx.setSourceToPixel(.{ .argb = argb });
-    try ctx.moveTo(cx + 10.0, top);
-    try ctx.lineTo(cx - 8.0, middle);
-    try ctx.lineTo(cx + 8.0, middle);
-    try ctx.lineTo(cx - 10.0, bottom);
+    const h = bottom - top;
+    const s = h / 26.0;
+    try ctx.moveTo(cx + 2.0 * s, top);
+    try ctx.lineTo(cx - 7.0 * s, top + 15.0 * s);
+    try ctx.lineTo(cx - 0.5 * s, top + 15.0 * s);
+    try ctx.lineTo(cx - 2.0 * s, bottom);
+    try ctx.lineTo(cx + 7.0 * s, top + 11.0 * s);
+    try ctx.lineTo(cx + 0.5 * s, top + 11.0 * s);
+    _ = middle;
     try ctx.closePath();
     try ui.fillPath(ctx);
 }

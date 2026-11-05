@@ -140,58 +140,53 @@ pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_
         try ui.barClipped(zctx, body_left, icon_top, body_w, body_h, 0.0, @as(f64, @floatFromInt(batt_pct)) / 100.0, fill_color);
     }
 
+    // Status icons line up right-to-left from the battery, centred on its body.
+    const icon_gap: f64 = 10.0 * scale;
+    const body_cy: f64 = icon_top + body_h / 2.0;
+    var cursor: f64 = body_left - icon_gap;
+
     if (charging) {
-        const bolt_cx: f64 = body_left - 16.0 * scale;
-        const bolt_top: f64 = icon_top + 4.0 * scale;
-        const bolt_bot: f64 = icon_top + 28.0 * scale;
-        const bolt_mid: f64 = icon_top + 16.0 * scale;
-        zctx.resetPath();
-        zctx.setSourceToPixel(.{ .argb = batt_fg });
-        try zctx.moveTo(bolt_cx + 10.0 * scale, bolt_top);
-        try zctx.lineTo(bolt_cx - 8.0 * scale, bolt_mid);
-        try zctx.lineTo(bolt_cx + 8.0 * scale, bolt_mid);
-        try zctx.lineTo(bolt_cx - 10.0 * scale, bolt_bot);
-        try zctx.closePath();
-        try ui.fillPath(zctx);
+        const bolt_w: f64 = 16.0 * scale;
+        try drawBolt(zctx, cursor - bolt_w, body_cy - 13.0 * scale, scale, batt_fg);
+        cursor -= bolt_w + icon_gap;
     }
 
     if (headphone_plugged) {
-        const hp_w: f64 = 28.0 * scale;
-        const hp_h: f64 = 22.0 * scale;
-        const hp_right: f64 = body_left - 14.0 * scale;
-        const hp_left: f64 = hp_right - hp_w;
-        const hp_top: f64 = icon_top + (body_h - hp_h) / 2.0;
-        const ear_w: f64 = 5.0 * scale;
-        const ear_h: f64 = 12.0 * scale;
-        const ear_gap: f64 = (hp_h - ear_h) / 2.0;
-
-        zctx.resetPath();
-        zctx.setLineWidth(2.0 * scale);
-        zctx.setSourceToPixel(.{ .argb = batt_fg });
-        const arc_cx: f64 = hp_left + hp_w / 2.0;
-        const arc_cy: f64 = hp_top - ear_gap;
-        const arc_r: f64 = hp_w / 2.0;
-        try zctx.arc(arc_cx, arc_cy + arc_r, arc_r, std.math.pi, 0.0);
-        try ui.strokePath(zctx);
-
-        zctx.resetPath();
-        zctx.setSourceToPixel(.{ .argb = batt_fg });
-        try zctx.moveTo(hp_left, hp_top + ear_gap);
-        try zctx.lineTo(hp_left + ear_w, hp_top + ear_gap);
-        try zctx.lineTo(hp_left + ear_w, hp_top + ear_gap + ear_h);
-        try zctx.lineTo(hp_left, hp_top + ear_gap + ear_h);
-        try zctx.closePath();
-        try ui.fillPath(zctx);
-
-        zctx.resetPath();
-        zctx.setSourceToPixel(.{ .argb = batt_fg });
-        try zctx.moveTo(hp_right - ear_w, hp_top + ear_gap);
-        try zctx.lineTo(hp_right, hp_top + ear_gap);
-        try zctx.lineTo(hp_right, hp_top + ear_gap + ear_h);
-        try zctx.lineTo(hp_right - ear_w, hp_top + ear_gap + ear_h);
-        try zctx.closePath();
-        try ui.fillPath(zctx);
+        const hp_w: f64 = 26.0 * scale;
+        try drawHeadphones(zctx, cursor - hp_w, body_cy - 12.0 * scale, scale, batt_fg);
     }
+}
+
+/// Fills a 16x26 lightning bolt with its top-left at (x, y).
+fn drawBolt(zctx: *z2d.Context, x: f64, y: f64, s: f64, color: z2d.pixel.ARGB) !void {
+    zctx.resetPath();
+    zctx.setSourceToPixel(.{ .argb = color });
+    try zctx.moveTo(x + 10.0 * s, y);
+    try zctx.lineTo(x + 1.0 * s, y + 15.0 * s);
+    try zctx.lineTo(x + 7.5 * s, y + 15.0 * s);
+    try zctx.lineTo(x + 6.0 * s, y + 26.0 * s);
+    try zctx.lineTo(x + 15.0 * s, y + 11.0 * s);
+    try zctx.lineTo(x + 8.5 * s, y + 11.0 * s);
+    try zctx.closePath();
+    try ui.fillPath(zctx);
+}
+
+/// Draws 26x24 headphones (stroked band, rounded cups) with top-left at (x, y).
+fn drawHeadphones(zctx: *z2d.Context, x: f64, y: f64, s: f64, color: z2d.pixel.ARGB) !void {
+    const band_w: f64 = 2.5 * s;
+    const cup_w: f64 = 7.0 * s;
+    const cup_top: f64 = y + 13.0 * s;
+    const cup_h: f64 = 11.0 * s;
+    // Band ends sit inside the cups so the joins are hidden.
+    const band_r: f64 = 13.0 * s - band_w / 2.0;
+    zctx.resetPath();
+    zctx.setLineWidth(band_w);
+    zctx.setSourceToPixel(.{ .argb = color });
+    try zctx.arc(x + 13.0 * s, cup_top + 2.0 * s, band_r, std.math.pi, 0.0);
+    try ui.strokePath(zctx);
+
+    try ui.roundedRect(zctx, x, cup_top, cup_w, cup_h, 2.0 * s, color, .fill, 0.0);
+    try ui.roundedRect(zctx, x + 26.0 * s - cup_w, cup_top, cup_w, cup_h, 2.0 * s, color, .fill, 0.0);
 }
 
 /// Describes one prepared strip tile and its current animated placement.
