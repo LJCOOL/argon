@@ -307,8 +307,7 @@ fn isAllowedPayloadPath(path: []const u8) bool {
 }
 
 fn writeManifest(writer: *std.Io.Writer, version: PackageVersion, files: []const PackageFile) !void {
-    try writer.print("format = 3\nversion = \"{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
-    if (version.beta) |beta| try writer.print("B{d}", .{beta});
+    try writer.print("format = 3\nversion = \"{f}", .{version});
     try writer.writeAll("\"\nprofiles = [\"armv7-neon-gnueabihf-glibc217\"]\nminimum_updater = \"1.0.0\"\n");
     for (files) |file| {
         const digest_text = std.fmt.bytesToHex(file.sha256, .lower);

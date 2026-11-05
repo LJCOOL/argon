@@ -13,7 +13,9 @@ expect_tag v1.2.3 1.2.3 false
 expect_tag v1.2.3B4 1.2.3B4 true
 expect_tag v4294967295.0.0B4294967295 4294967295.0.0B4294967295 true
 expect_tag v0001.02.3 0001.02.3 false
-for tag in 1.2.3 v1.2 v1.2.3extra v1.2.3B v1.2.3B-1 v1.2.3b1 v1.2.3.4 v4294967296.0.0 v1.2.3B4294967296 'v1.2.3;echo bad' 'v1\0562\0563'; do
+expect_tag v1.0.0-beta.5 1.0.0-beta.5 true
+expect_tag v1.0.0-beta.4294967295 1.0.0-beta.4294967295 true
+for tag in 1.2.3 v1.2 v1.2.3extra v1.2.3B v1.2.3B-1 v1.2.3b1 v1.2.3-beta v1.2.3-beta. v1.2.3-beta.1x v1.2.3-alpha.1 v1.2.3-beta.4294967296 v1.2.3B1-beta.1 v1.2.3.4 v4294967296.0.0 v1.2.3B4294967296 'v1.2.3;echo bad' 'v1\0562\0563'; do
     if sh "$ci_dir/version.sh" "$tag" >/dev/null 2>&1; then
         echo "accepted invalid tag: $tag" >&2
         exit 1

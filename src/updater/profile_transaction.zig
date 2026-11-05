@@ -331,6 +331,5 @@ pub const Engine = struct {
 };
 
 fn versionLine(buf: []u8, version: Version) ![]const u8 {
-    if (version.beta) |beta| return std.fmt.bufPrint(buf, "{d}.{d}.{d}B{d}\n", .{ version.major, version.minor, version.patch, beta });
-    return std.fmt.bufPrint(buf, "{d}.{d}.{d}\n", .{ version.major, version.minor, version.patch });
+    return std.fmt.bufPrint(buf, "{f}\n", .{version});
 }

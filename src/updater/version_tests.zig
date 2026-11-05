@@ -9,13 +9,13 @@ test "version parser accepts three numeric components" {
 }
 
 test "version parser rejects malformed versions" {
-    for ([_][]const u8{ "1.2", "+1.2.3", "1.2.3.4", "1.0.0B", "1.0.0b1", "1.0.0B1x" }) |value| {
+    for ([_][]const u8{ "1.2", "+1.2.3", "1.2.3.4", "1.0.0B", "1.0.0b1", "1.0.0B1x", "1.0.0-beta", "1.0.0-beta.", "1.0.0-alpha.1", "1.0.0-beta.1x", "1.0.0-beta1", "1.0-beta.1", "1.0.0B1-beta.1" }) |value| {
         try std.testing.expectError(error.InvalidVersion, Version.parse(value));
     }
 }
 
 test "beta versions sort before their final release" {
-    const beta_one = try Version.parse("1.0.0B1");
+    const beta_one = try Version.parse("1.0.0-beta.1");
     const beta_thirteen = try Version.parse("1.0.0B13");
     const release = try Version.parse("1.0.0");
     try std.testing.expectEqual(std.math.Order.lt, beta_one.compare(beta_thirteen));
@@ -53,4 +53,11 @@ test "payload allowlist rejects traversal and user data" {
         ".tmp_update/updater/extra", ".tmp_update/bootstrap/../argon-update",
         "/.argon/releases/1.2.3/devices.toml",
     }) |path| try std.testing.expect(!paths.isAllowedPayloadPath(path));
+}
+
+test "semver beta versions format canonically and legacy betas keep their spelling" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings(".argon/releases/1.0.0-beta.5", try paths.releasePath(&buf, try Version.parse("1.0.0-beta.5")));
+    try std.testing.expectEqualStrings(".argon/releases/1.0.0B5", try paths.releasePath(&buf, try Version.parse("1.0.0B5")));
+    try std.testing.expectEqual(std.math.Order.eq, (try Version.parse("1.0.0B5")).compare(try Version.parse("1.0.0-beta.5")));
 }

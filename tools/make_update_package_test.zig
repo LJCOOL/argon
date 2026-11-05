@@ -256,14 +256,14 @@ test "package resolves mixed-case core names to lowercase filenames" {
 test "package manifest preserves a terminal beta version" {
     var fixture = try PackageFixture.releaseTree();
     defer fixture.deinit();
-    var archive = try fixture.makeArchive("1.3.0B13");
+    var archive = try fixture.makeArchive("1.3.0-beta.13");
     defer archive.deinit();
 
     const entry = archive.find("manifest.toml") orelse return error.TestUnexpectedResult;
     var bytes: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer bytes.deinit();
     try archive.copyEntry(std.testing.io, entry, &bytes.writer);
-    try std.testing.expect(std.mem.indexOf(u8, bytes.written(), "version = \"1.3.0B13\"\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes.written(), "version = \"1.3.0-beta.13\"\n") != null);
 }
 
 test "package excludes user data paths" {

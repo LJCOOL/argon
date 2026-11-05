@@ -168,12 +168,12 @@ test "release JSON hashes complete archives" {
     try write(tmp.dir, "seed.tmp", "");
     var output: std.Io.Writer.Allocating = .init(allocator);
     defer output.deinit();
-    try subject.writeReleaseManifest(allocator, io, tmp.dir, "application.tmp", "seed.tmp", "1.2.3B1", &output.writer);
+    try subject.writeReleaseManifest(allocator, io, tmp.dir, "application.tmp", "seed.tmp", "1.2.3-beta.1", &output.writer);
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, output.written(), .{});
     defer parsed.deinit();
     const root = parsed.value.object;
     try std.testing.expectEqual(2, root.get("schema").?.integer);
-    try std.testing.expectEqualStrings("1.2.3B1", root.get("version").?.string);
+    try std.testing.expectEqualStrings("1.2.3-beta.1", root.get("version").?.string);
     const app = root.get("application").?.object;
     try std.testing.expectEqualStrings("argon.zip", app.get("asset").?.string);
     try std.testing.expectEqualStrings("argon.zip", app.get("destination").?.string);

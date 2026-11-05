@@ -12,24 +12,40 @@ pub const Version = struct {
     patch: u32,
     /// Stores the beta sequence number, or null for a final release.
     beta: ?u32 = null,
+    /// Records a legacy `XBN` beta spelling so on-card release paths keep their original name.
+    legacy_beta: bool = false,
 
-    /// Parses three unsigned decimal components and an optional terminal uppercase B suffix.
+    /// Parses `MAJOR.MINOR.PATCH`, optionally followed by `-beta.N` or the legacy `BN` suffix.
     pub fn parse(text: []const u8) !Version {
-        var iterator = std.mem.splitScalar(u8, text, '.');
+        var core = text;
+        var beta: ?u32 = null;
+        var legacy_beta = false;
+        if (std.mem.indexOfScalar(u8, text, '-')) |dash| {
+            const suffix = text[dash + 1 ..];
+            if (!std.mem.startsWith(u8, suffix, "beta.")) return error.InvalidVersion;
+            beta = try parseComponent(suffix["beta.".len..]);
+            core = text[0..dash];
+        } else if (std.mem.indexOfScalar(u8, text, 'B')) |marker| {
+            beta = try parseComponent(text[marker + 1 ..]);
+            legacy_beta = true;
+            core = text[0..marker];
+        }
+
+        var iterator = std.mem.splitScalar(u8, core, '.');
         const major = try parseComponent(iterator.next() orelse return error.InvalidVersion);
         const minor = try parseComponent(iterator.next() orelse return error.InvalidVersion);
-        const patch_part = iterator.next() orelse return error.InvalidVersion;
+        const patch = try parseComponent(iterator.next() orelse return error.InvalidVersion);
         if (iterator.next() != null) return error.InvalidVersion;
 
-        const beta_marker = std.mem.indexOfScalar(u8, patch_part, 'B');
-        const patch_end = beta_marker orelse patch_part.len;
-        const patch = try parseComponent(patch_part[0..patch_end]);
-        const beta = if (beta_marker) |marker| blk: {
-            const beta_text = patch_part[marker + 1 ..];
-            break :blk try parseComponent(beta_text);
-        } else null;
+        return .{ .major = major, .minor = minor, .patch = patch, .beta = beta, .legacy_beta = legacy_beta };
+    }
 
-        return .{ .major = major, .minor = minor, .patch = patch, .beta = beta };
+    /// Formats the version in the spelling it was parsed from.
+    pub fn format(self: Version, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+        try writer.print("{d}.{d}.{d}", .{ self.major, self.minor, self.patch });
+        if (self.beta) |beta| {
+            if (self.legacy_beta) try writer.print("B{d}", .{beta}) else try writer.print("-beta.{d}", .{beta});
+        }
     }
 
     /// Compares release components numerically, with beta releases before the matching final release.

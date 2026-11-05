@@ -5,7 +5,7 @@ SOURCE=$1
 OUTPUT=$2
 VERSION=$3
 PROFILE=armv7-neon-gnueabihf-glibc217
-case "$VERSION" in ''|*[!0-9.B]*) printf 'invalid release version\n' >&2; exit 1 ;; esac
+case "$VERSION" in ''|*[!0-9.Bbeta-]*) printf 'invalid release version\n' >&2; exit 1 ;; esac
 command -v mksquashfs > /dev/null || { printf 'Install SquashFS tools 4.7.5 and add mksquashfs to PATH\n' >&2; exit 1; }
 mksquashfs -version 2>&1 | grep '^mksquashfs version 4\.7\.5 ' > /dev/null || { printf 'SquashFS tools 4.7.5 required\n' >&2; exit 1; }
 [ -d "$SOURCE/common" ] && [ -d "$SOURCE/profiles/$PROFILE" ] || { printf 'runtime source roots missing\n' >&2; exit 1; }

@@ -7,10 +7,7 @@ pub const flip_profile_id = "armv7-neon-gnueabihf-glibc217";
 
 /// Formats the card-relative directory for one release version.
 pub fn releasePath(buf: []u8, version: anytype) ![]const u8 {
-    if (version.beta) |beta| {
-        return std.fmt.bufPrint(buf, ".argon/releases/{d}.{d}.{d}B{d}", .{ version.major, version.minor, version.patch, beta });
-    }
-    return std.fmt.bufPrint(buf, ".argon/releases/{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
+    return std.fmt.bufPrint(buf, ".argon/releases/{f}", .{version});
 }
 
 /// Lists bootstrap files in publication order, with the asynchronous hook last.
