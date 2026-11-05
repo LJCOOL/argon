@@ -51,7 +51,7 @@ pub fn makePackage(
 }
 
 /// Generates both archives and publishes their metadata last, invalidating stale metadata before replacing final archives.
-pub fn makeReleaseBundle(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, version_text: []const u8) !void {
+pub fn makeReleaseBundle(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, roms: std.Io.Dir, version_text: []const u8) !void {
     _ = PackageVersion.parse(version_text) catch return error.InvalidVersion;
     const names = .{ "argon.zip", "argon-seed.zip", "argon-release.json" };
     defer inline for (names) |name| {
@@ -65,7 +65,7 @@ pub fn makeReleaseBundle(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.
     {
         const file = try dist.createFile(io, "argon-seed.zip.tmp", .{});
         defer file.close(io);
-        try release_bundle.makeSeed(allocator, io, dist, file);
+        try release_bundle.makeSeed(allocator, io, dist, roms, file);
     }
     {
         const file = try dist.createFile(io, "argon-release.json.tmp", .{});
@@ -184,9 +184,12 @@ fn hasPackageFile(files: []const PackageFile, path: []const u8) bool {
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    const io = init.io;
+    if (args.len == 6 and std.mem.eql(u8, args[1], "--release-bundle")) {
+        return releaseBundleFromPaths(allocator, io, args[2], args[3], args[4], args[5]);
+    }
     if (args.len != 5) return error.InvalidArguments;
 
-    const io = init.io;
     if (std.mem.eql(u8, args[1], "--image-only")) {
         const source = try std.Io.Dir.cwd().openDir(io, args[2], .{ .iterate = true });
         defer source.close(io);
@@ -194,13 +197,7 @@ pub fn main(init: std.process.Init) !void {
         try copyHelper(io, source, args[4], "profiles/armv7-neon-gnueabihf-glibc217/argon-update");
         return buildImage(allocator, io, source, args[3]);
     }
-    if (std.mem.eql(u8, args[1], "--release-bundle")) {
-        const source = try std.Io.Dir.cwd().openDir(io, args[2], .{ .iterate = true });
-        defer source.close(io);
-        try copyHelper(io, source, args[4], "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
-        try copyHelper(io, source, args[4], "profiles/armv7-neon-gnueabihf-glibc217/argon-update");
-        return makeReleaseBundle(allocator, io, source, args[3]);
-    }
+    if (std.mem.eql(u8, args[1], "--release-bundle")) return error.InvalidArguments;
     const dist = try std.Io.Dir.cwd().openDir(io, args[1], .{ .iterate = true });
     defer dist.close(io);
     const archive = try std.Io.Dir.cwd().createFile(io, args[2], .{ .truncate = true });
@@ -208,6 +205,17 @@ pub fn main(init: std.process.Init) !void {
     try copyHelper(io, dist, args[4], "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
     try copyHelper(io, dist, args[4], "profiles/armv7-neon-gnueabihf-glibc217/argon-update");
     try makePackage(allocator, io, dist, archive, args[3]);
+}
+
+/// Runs `--release-bundle <dist> <version> <updater> <roms-dir>`, opening the Roms directory before writing anything.
+pub fn releaseBundleFromPaths(allocator: std.mem.Allocator, io: std.Io, dist_path: []const u8, version_text: []const u8, updater_path: []const u8, roms_path: []const u8) !void {
+    const roms = try std.Io.Dir.cwd().openDir(io, roms_path, .{ .iterate = true });
+    defer roms.close(io);
+    const source = try std.Io.Dir.cwd().openDir(io, dist_path, .{ .iterate = true });
+    defer source.close(io);
+    try copyHelper(io, source, updater_path, "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
+    try copyHelper(io, source, updater_path, "profiles/armv7-neon-gnueabihf-glibc217/argon-update");
+    return makeReleaseBundle(allocator, io, source, roms, version_text);
 }
 
 fn copyHelper(io: std.Io, dist: std.Io.Dir, source_path: []const u8, destination_path: []const u8) !void {

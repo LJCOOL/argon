@@ -6,6 +6,7 @@ const manifest = subject.TestAccess.manifest;
 const std = @import("std");
 const zip_writer = subject.TestAccess.zip_writer;
 
+const zip_reader = @import("zip_test_reader.zig");
 const NativeArchive = std.meta.Child(@typeInfo(@TypeOf(manifest.validateArchive)).@"fn".params[2].type.?);
 
 const arm_elf = blk: {
@@ -330,6 +331,13 @@ test "package streams payloads larger than its buffers" {
     try fixture.expectReadableByUpdateReader(archive);
 }
 
+fn makeBundle(fixture: *PackageFixture, version: []const u8) !void {
+    var roms = std.testing.tmpDir(.{ .iterate = true });
+    defer roms.cleanup();
+    try roms.dir.createDir(std.testing.io, "GBA", .default_dir);
+    return subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, roms.dir, version);
+}
+
 fn readBundleFile(fixture: *PackageFixture, path: []const u8) ![]u8 {
     return fixture.tmp.dir.readFileAlloc(std.testing.io, path, std.testing.allocator, .limited(1024 * 1024));
 }
@@ -352,20 +360,26 @@ fn verifyBundle(fixture: *PackageFixture, version: []const u8) !void {
     }
     var application = try NativeArchive.open(std.testing.allocator, std.testing.io, try fixture.tmp.dir.openFile(std.testing.io, names[0], .{}));
     defer application.deinit();
-    var seed = try NativeArchive.open(std.testing.allocator, std.testing.io, try fixture.tmp.dir.openFile(std.testing.io, names[1], .{}));
-    defer seed.deinit();
+    var seed = try zip_reader.read(std.testing.allocator, std.testing.io, fixture.tmp.dir, names[1]);
+    defer seed.deinit(std.testing.allocator);
+    var directories: usize = 0;
     for (seed.entries) |entry| {
+        if (std.mem.endsWith(u8, entry.name, "/")) {
+            directories += 1;
+            continue;
+        }
         const path = try std.fmt.allocPrint(std.testing.allocator, "payload/{s}", .{entry.name});
         defer std.testing.allocator.free(path);
         const matching = application.find(path) orelse return error.TestUnexpectedResult;
         var a: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer a.deinit();
-        var b: std.Io.Writer.Allocating = .init(std.testing.allocator);
-        defer b.deinit();
         try application.copyEntry(std.testing.io, matching, &a.writer);
-        try seed.copyEntry(std.testing.io, entry, &b.writer);
-        try std.testing.expectEqualSlices(u8, a.written(), b.written());
+        try std.testing.expectEqualSlices(u8, a.written(), entry.data);
     }
+    try std.testing.expectEqual(3, directories);
+    try std.testing.expectEqualStrings("Bios/", seed.entries[seed.entries.len - 3].name);
+    try std.testing.expectEqualStrings("Roms/", seed.entries[seed.entries.len - 2].name);
+    try std.testing.expectEqualStrings("Roms/GBA/", seed.entries[seed.entries.len - 1].name);
     var toml: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer toml.deinit();
     try application.copyEntry(std.testing.io, application.find("manifest.toml").?, &toml.writer);
@@ -377,21 +391,21 @@ fn verifyBundle(fixture: *PackageFixture, version: []const u8) !void {
 test "release bundle contains matching version and helpers" {
     var fixture = try PackageFixture.releaseTree();
     defer fixture.deinit();
-    try subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.3");
+    try makeBundle(&fixture, "1.2.3");
     try verifyBundle(&fixture, "1.2.3");
 }
 
 test "failed bundle keeps manifest from describing mixed outputs" {
     var fixture = try PackageFixture.releaseTree();
     defer fixture.deinit();
-    try subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.3");
+    try makeBundle(&fixture, "1.2.3");
     try fixture.tmp.dir.deleteFile(std.testing.io, ".tmp_update/runtime.sh");
-    try std.testing.expectError(error.MissingProfile, subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.4"));
+    try std.testing.expectError(error.MissingProfile, makeBundle(&fixture, "1.2.4"));
     try verifyBundle(&fixture, "1.2.3");
     try fixture.write(".tmp_update/runtime.sh", "bootstrap", 0o755);
     try fixture.tmp.dir.deleteFile(std.testing.io, "argon-seed.zip");
     try fixture.tmp.dir.createDir(std.testing.io, "argon-seed.zip", .default_dir);
-    if (subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.4")) |_| {
+    if (makeBundle(&fixture, "1.2.4")) |_| {
         return error.TestUnexpectedResult;
     } else |_| {}
     try std.testing.expectError(error.FileNotFound, fixture.tmp.dir.statFile(std.testing.io, "argon-release.json", .{}));
@@ -403,8 +417,19 @@ test "failed bundle keeps manifest from describing mixed outputs" {
 test "bundle regeneration replaces all companions" {
     var fixture = try PackageFixture.releaseTree();
     defer fixture.deinit();
-    try subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.3");
+    try makeBundle(&fixture, "1.2.3");
     try fixture.write(".tmp_update/runtime.sh", "new bootstrap", 0o755);
-    try subject.makeReleaseBundle(std.testing.allocator, std.testing.io, fixture.tmp.dir, "1.2.4");
+    try makeBundle(&fixture, "1.2.4");
     try verifyBundle(&fixture, "1.2.4");
+}
+
+test "release bundle requires roms directory" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    const dist = try fixture.tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dist);
+    const roms = try std.fmt.allocPrint(std.testing.allocator, "{s}/missing-roms", .{dist});
+    defer std.testing.allocator.free(roms);
+    try std.testing.expectError(error.FileNotFound, subject.releaseBundleFromPaths(std.testing.allocator, std.testing.io, dist, "1.2.3", "unused-helper", roms));
+    try std.testing.expectError(error.FileNotFound, fixture.tmp.dir.statFile(std.testing.io, "argon-seed.zip", .{}));
 }

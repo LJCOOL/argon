@@ -5,7 +5,6 @@ const subject = @import("release_bundle.zig");
 const manifest = @import("manifest");
 const zip = @import("zip_writer");
 const zip_reader = @import("zip_test_reader.zig");
-const Archive = std.meta.Child(@typeInfo(@TypeOf(manifest.validateArchive)).@"fn".params[2].type.?);
 const io = std.testing.io;
 const allocator = std.testing.allocator;
 const paths = [_][]const u8{
@@ -25,6 +24,8 @@ fn write(dir: std.Io.Dir, path: []const u8, bytes: []const u8) !void {
     try file.writeStreamingAll(io, bytes);
 }
 
+const systems = [_][]const u8{ "GBA", "DS", "GB" };
+
 fn fixture() !std.testing.TmpDir {
     var tmp = std.testing.tmpDir(.{});
     errdefer tmp.cleanup();
@@ -32,11 +33,26 @@ fn fixture() !std.testing.TmpDir {
     return tmp;
 }
 
-fn seed(dir: std.Io.Dir, name: []const u8) !Archive {
+fn romsFixture(order: []const []const u8) !std.testing.TmpDir {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    errdefer tmp.cleanup();
+    for (order) |name| try tmp.dir.createDir(io, name, .default_dir);
+    try write(tmp.dir, "notes.txt", "not a system");
+    try tmp.dir.symLink(io, "GBA", "link", .{});
+    return tmp;
+}
+
+fn makeSeedWith(dir: std.Io.Dir, roms: std.Io.Dir, name: []const u8) !void {
     const output = try dir.createFile(io, name, .{});
     defer output.close(io);
-    try subject.makeSeed(allocator, io, dir, output);
-    return Archive.open(allocator, io, try dir.openFile(io, name, .{}));
+    try subject.makeSeed(allocator, io, dir, roms, output);
+}
+
+fn seed(dir: std.Io.Dir, name: []const u8) !zip_reader.Archive {
+    var roms = try romsFixture(&systems);
+    defer roms.cleanup();
+    try makeSeedWith(dir, roms.dir, name);
+    return zip_reader.read(allocator, io, dir, name);
 }
 
 fn read(dir: std.Io.Dir, path: []const u8) ![]u8 {
@@ -52,16 +68,19 @@ test "seed contains matching bootstrap files" {
     var tmp = try fixture();
     defer tmp.cleanup();
     var archive = try seed(tmp.dir, "seed.zip");
-    defer archive.deinit();
-    try std.testing.expectEqual(6, archive.entries.len);
-    for (archive.entries, paths, contents, 0..) |entry, path, bytes, i| {
+    defer archive.deinit(allocator);
+    try std.testing.expectEqual(11, archive.entries.len);
+    for (archive.entries[0..6], paths, contents, 0..) |entry, path, bytes, i| {
         try std.testing.expectEqualStrings(path, entry.name);
         try std.testing.expectEqual(@as(u32, if (i == 0 or i == 3) 0o644 else 0o755), entry.mode);
-        try std.testing.expectEqual(.stored, entry.compression);
-        var output: std.Io.Writer.Allocating = .init(allocator);
-        defer output.deinit();
-        try archive.copyEntry(io, entry, &output.writer);
-        try std.testing.expectEqualStrings(bytes, output.written());
+        try std.testing.expectEqual(0, entry.compression);
+        try std.testing.expectEqualStrings(bytes, entry.data);
+    }
+    const directories = [_][]const u8{ "Bios/", "Roms/", "Roms/DS/", "Roms/GB/", "Roms/GBA/" };
+    for (archive.entries[6..], directories) |entry, name| {
+        try std.testing.expectEqualStrings(name, entry.name);
+        try std.testing.expectEqual(@as(u32, 0o755), entry.mode);
+        try std.testing.expectEqual(0, entry.data.len);
     }
 }
 
@@ -105,14 +124,15 @@ test "seed metadata is deterministic" {
     var tmp = try fixture();
     defer tmp.cleanup();
     var first = try seed(tmp.dir, "first.zip");
-    first.deinit();
+    first.deinit(allocator);
     for (paths) |path| {
         const file = try tmp.dir.openFile(io, path, .{});
         defer file.close(io);
         try file.setTimestampsNow(io);
     }
-    var second = try seed(tmp.dir, "second.zip");
-    second.deinit();
+    var reversed = try romsFixture(&.{ "GB", "DS", "GBA" });
+    defer reversed.cleanup();
+    try makeSeedWith(tmp.dir, reversed.dir, "second.zip");
     const a = try read(tmp.dir, "first.zip");
     defer allocator.free(a);
     const b = try read(tmp.dir, "second.zip");
@@ -161,8 +181,8 @@ test "release JSON hashes complete archives" {
     const boot = root.get("seed").?.object;
     try std.testing.expectEqualStrings("argon-seed.zip", boot.get("asset").?.string);
     try std.testing.expectEqualStrings("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", boot.get("sha256").?.string);
-    try std.testing.expectEqual(2, boot.get("writeRoots").?.array.items.len);
-    try std.testing.expectEqualStrings(".tmp_update", boot.get("writeRoots").?.array.items[0].string);
-    try std.testing.expectEqualStrings("boot", boot.get("writeRoots").?.array.items[1].string);
+    const roots = [_][]const u8{ ".tmp_update", "boot", "Roms", "Bios" };
+    try std.testing.expectEqual(roots.len, boot.get("writeRoots").?.array.items.len);
+    for (roots, boot.get("writeRoots").?.array.items) |root_name, item| try std.testing.expectEqualStrings(root_name, item.string);
     try std.testing.expectError(error.InvalidVersion, subject.writeReleaseManifest(allocator, io, tmp.dir, "application.tmp", "seed.tmp", "invalid", &output.writer));
 }
