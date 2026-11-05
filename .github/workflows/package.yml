@@ -26,8 +26,6 @@ jobs:
         run: sh tools/ci/setup.sh
       - name: Build launcher
         run: zig build -Doptimize=ReleaseFast
-      - name: Build cores
-        run: zig build cores -Doptimize=ReleaseFast
       - name: Package installer assets
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -43,7 +41,7 @@ jobs:
           metadata = json.loads((root / 'argon-release.json').read_text())
           assert metadata['schema'] == 2 and metadata['version'] == os.environ['VERSION']
           assert metadata['application']['destination'] == 'argon.zip'
-          assert metadata['seed']['writeRoots'] == ['.tmp_update', 'boot']
+          assert metadata['seed']['writeRoots'] == ['.tmp_update', 'boot', 'Roms', 'Bios']
           for key, name in [('application', 'argon.zip'), ('seed', 'argon-seed.zip')]:
               assert metadata[key]['asset'] == name
               assert hashlib.sha256((root / name).read_bytes()).hexdigest() == metadata[key]['sha256']

@@ -6,23 +6,22 @@ All Argon startup machinery lives in `/boot`; `.tmp_update` contains only the st
 
 ## Fresh card
 
-Install SquashFS tools 4.7.5 and put `mksquashfs` and `unsquashfs` on PATH. Build the ARM launcher and cores, then assemble the distribution and archive:
+Install SquashFS tools 4.7.5 and put `mksquashfs` and `unsquashfs` on PATH. Build the ARM launcher, then assemble the distribution and archive:
 
 ```sh
 zig build -Doptimize=ReleaseFast
-zig build cores -Doptimize=ReleaseFast
 zig build package -Doptimize=ReleaseFast -Dversion=1.2.3
 ```
 
-`zig build dist` stages runtime files and creates `dist/runtime.sqfs`. Both commands validate launcher/core compatibility before image creation. `zig build package` creates `dist/argon.zip`, `dist/argon-seed.zip`, and `dist/argon-release.json`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
+`zig build dist` runs `make -C vendor/argon dist` into `zig-out/argon` to build cores, system metadata and the `Roms/<system>` layout, stages runtime files and creates `dist/runtime.sqfs`. Both commands validate launcher/core compatibility before image creation. `zig build package` creates `dist/argon.zip`, `dist/argon-seed.zip`, and `dist/argon-release.json`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
 
-Extract `dist/argon-seed.zip` into the card root, then copy `dist/argon.zip` to `/argon.zip`. The seed installs both numbered modules, `boot/argon-early-start`, `boot/argon-supervisor`, `boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update`, and `.tmp_update/runtime.sh`. Preserve the helpers' executable modes. Format 3 requires a clean installation with these matching bootstrap files; the old directory updater cannot install it.
+Extract `dist/argon-seed.zip` into the card root, then copy `dist/argon.zip` to `/argon.zip`. The seed installs both numbered modules, `boot/argon-early-start`, `boot/argon-supervisor`, `boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update`, and `.tmp_update/runtime.sh`, plus empty `Bios/` and `Roms/<system>/` folders for every system. Preserve the helpers' executable modes. Format 3 requires a clean installation with these matching bootstrap files; the old directory updater cannot install it.
 
 The archive contains `runtime.sqfs`, `devices.toml`, and the complete boot payload from the seed. The image contains Argon, cores, libraries, common system metadata, themes, and `release.toml`. The module and update helpers remain outside the image. Packaging validates the checked-in early module and loop digests; the separate `argon-miyoo-modules` repository builds modules with pinned inputs documented in [early boot](early-boot.md). This release supports only the Mini Flip profile `armv7-neon-gnueabihf-glibc217`.
 
 ## GitHub Actions and local act runs
 
-Pull requests and branch pushes run the host, package, runtime-image, and bootstrap checks. Pushing a version tag such as `v1.2.3` runs those checks, builds the launcher and cores, and packages the three installer assets. Tags accept three unsigned decimal components and an optional uppercase beta suffix, such as `v1.2.3B1`. Hosted beta releases are marked as prereleases.
+Pull requests and branch pushes run the host, package, runtime-image, and bootstrap checks. Pushing a version tag such as `v1.2.3` runs those checks, builds the launcher, and packages the three installer assets. Tags accept three unsigned decimal components and an optional uppercase beta suffix, such as `v1.2.3B1`. Hosted beta releases are marked as prereleases.
 
 The workflows install Zig 0.16.0 and SquashFS tools 4.7.5 from verified upstream archives. Build and check jobs have read-only repository permission. After checks and packaging succeed, a separate job creates a GitHub Release with individually downloadable `argon.zip`, `argon-seed.zip`, and `argon-release.json` assets. An existing release causes publication to fail rather than replace its assets.
 
@@ -61,7 +60,7 @@ Change `ref` in `.github/act/tag-push.json` to test another version. Keep its `"
 
 act uses local working files, so it includes uncommitted changes. It does not guarantee a clean checkout. Patched cores build from fork branches, so builds leave submodules clean. Keep unrelated edits out of core submodules before running.
 
-If using act's downloaded wrapper, replace the `dist/` source paths with the extracted files. The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write roots `.tmp_update` and `boot`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
+If using act's downloaded wrapper, replace the `dist/` source paths with the extracted files. The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write roots `.tmp_update`, `boot`, `Roms` and `Bios`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
 
 ## Update and recovery
 

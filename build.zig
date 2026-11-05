@@ -3,7 +3,6 @@
 const std = @import("std");
 const modules = @import("build/modules.zig");
 const tests = @import("build/tests.zig");
-const cores = @import("build/cores.zig");
 const boot = @import("build/boot.zig");
 const package = @import("build/package.zig");
 const device_profiles = @import("build/device_profiles.zig");
@@ -39,7 +38,6 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(production.launcher);
     b.installArtifact(production.updater);
     const host = tests.register(b, config);
-    cores.register(b, config, host.aggregate);
     const tools = package.createTools(b, config);
     package.register(b, config, production, tools, host);
 

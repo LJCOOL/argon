@@ -8,19 +8,18 @@ Argon is a Zig (0.16.0) libretro frontend for the Miyoo Mini Flip (ARMv7 NEON, g
 
 ```sh
 zig build -Doptimize=ReleaseFast           # ARM launcher + updater (-Ddevice=flip default)
-zig build cores -Doptimize=ReleaseFast     # cross-compile libretro cores from vendor/argon
 zig build test                             # all host-side tests
 zig build run-<suite>_tests                # one suite, e.g. run-renderer_tests, run-scheduler_tests
 zig build -l                               # list every step (many targeted test steps exist)
 sh tools/ci/check.sh                       # what CI runs (also bootstrap shell tests)
-zig build package -Doptimize=ReleaseFast -Dversion=X.Y.Z   # release bundle in dist/
+zig build package -Doptimize=ReleaseFast -Dversion=X.Y.Z   # release bundle in dist/ (runs make -C vendor/argon dist for cores)
 ```
 
 Bump `-Dversion` on every package. Local CI runs use `act` (see `.actrc`).
 
 ## Layout
 
-- `build.zig` is a thin coordinator; real logic is in `build/`: `modules.zig` (production module graph), `tests.zig` (host test graph), `cores.zig`, `package.zig`, `boot.zig`, `device_profiles.zig`.
+- `build.zig` is a thin coordinator; real logic is in `build/`: `modules.zig` (production module graph), `tests.zig` (host test graph), `package.zig`, `boot.zig`, `device_profiles.zig`.
 - `src/launcher` is the frontend UI; `src/runner` hosts a libretro core (video, audio, savestates, in-game menu); `src/ui` is shared drawing/OSD; `src/shared` holds cross-process utilities; `src/updater` and `src/boot` are startup and update helpers.
 - `src/devices/` abstracts hardware. Code imports a `device` module that is `flip` on target and `test_device.zig`/`test_backend.zig`/`test_fb.zig` in tests. `TEMPLATE.zig` is the starting point for a new device.
 - Tests are `*_test.zig` beside their subject. They are **not** discovered automatically: each test file is wired into `build/tests.zig` with explicit simulated module imports. Register new test files there.

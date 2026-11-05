@@ -4,7 +4,11 @@ const std = @import("std");
 const modules = @import("modules.zig");
 const tests = @import("tests.zig");
 const test_module = @import("test_module.zig");
-const cores = @import("cores.zig");
+
+/// Names the release profile `make dist` builds cores for.
+const profile_name = "armv7-neon-gnueabihf-glibc217";
+/// Receives `make -C vendor/argon dist` output: cores/<profile>/, common/systems/ and Roms/.
+const argon_out = "zig-out/argon";
 
 /// Returns the host package generator and its installation step.
 pub const Tools = struct {
@@ -75,22 +79,28 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     const common_dir = "dist/common";
 
     const allow_unpushed_argon = b.option(bool, "allow-unpushed-argon", "Package a vendor/argon commit that is not on its remote (local testing only)") orelse false;
-    const argon_cores = cores.argon_out ++ "/cores/" ++ cores.profile_name;
-    const argon_systems = cores.argon_out ++ "/common/systems";
+    const argon_cores = argon_out ++ "/cores/" ++ profile_name;
+    const argon_systems = argon_out ++ "/common/systems";
 
-    const err_msg = " || { echo 'Run `zig build` and `zig build cores` first, then re-run `zig build dist`' >&2; exit 1; }";
+    const err_msg = " || { echo 'Run `zig build` first, then re-run `zig build dist`' >&2; exit 1; }";
     const argon_clean = "test -z \"$(git -C vendor/argon status --porcelain --ignore-submodules=dirty)\"" ++
         " || { echo 'vendor/argon has uncommitted changes; commit them to argon first' >&2; exit 1; }";
     const argon_pushed = " && test -n \"$(git -C vendor/argon branch -r --contains HEAD)\"" ++
         " || { echo 'vendor/argon HEAD is not pushed; push it or pass -Dallow-unpushed-argon' >&2; exit 1; }";
     const preflight = b.addSystemCommand(&.{
         "sh", "-c", b.fmt(
-            "test -f zig-out/bin/argon{s} && for make in vendor/argon/systems/*.system/Makefile; do" ++
-                " core=$(sed -n 's/^CORE := //p' \"$make\"); test -f " ++ argon_cores ++ "/${{core}}_libretro.so{s}; done && {s}{s}",
-            .{ err_msg, err_msg, argon_clean, if (allow_unpushed_argon) "" else argon_pushed },
+            "test -f zig-out/bin/argon{s} && {s}{s}",
+            .{ err_msg, argon_clean, if (allow_unpushed_argon) "" else argon_pushed },
         ),
     });
     assembly_step.dependOn(&preflight.step);
+
+    // argon's Makefile owns core builds (including DSperate's DS_* options) and the Roms layout.
+    const make_dist = b.addSystemCommand(&.{
+        "sh", "-c", "rm -rf " ++ argon_systems ++ " " ++ argon_out ++ "/Roms && make -C vendor/argon dist PROFILES=" ++ profile_name ++
+            " OUT=\"$(pwd)/" ++ argon_out ++ "\"",
+    });
+    make_dist.step.dependOn(&preflight.step);
 
     const mk_bin = b.addSystemCommand(&.{
         "sh", "-c", "mkdir -p " ++ profile_dir ++ " " ++ profile_dir ++ "/cores",
@@ -108,6 +118,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
             " cp -p " ++ argon_cores ++ "/${core}_libretro.so " ++ profile_dir ++ "/cores/ || exit 1; done",
     });
     cp_cores.step.dependOn(&cp_argon.step);
+    cp_cores.step.dependOn(&make_dist.step);
     assembly_step.dependOn(&cp_cores.step);
 
     const mk_themes_dir = b.addSystemCommand(&.{
@@ -121,10 +132,9 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     assembly_step.dependOn(&cp_themes.step);
 
     const cp_systems = b.addSystemCommand(&.{
-        "sh", "-c", "rm -rf " ++ argon_systems ++ " " ++ common_dir ++ "/systems && for dir in vendor/argon/systems/*.system; do make -s -C \"$dir\" system OUT=\"$(pwd)/" ++ cores.argon_out ++ "\" || exit 1; done" ++
-            " && mkdir -p " ++ common_dir ++ "/systems && cp -Rp " ++ argon_systems ++ "/. " ++ common_dir ++ "/systems/",
+        "sh", "-c", "rm -rf " ++ common_dir ++ "/systems && mkdir -p " ++ common_dir ++ "/systems && cp -Rp " ++ argon_systems ++ "/. " ++ common_dir ++ "/systems/",
     });
-    cp_systems.step.dependOn(&preflight.step);
+    cp_systems.step.dependOn(&make_dist.step);
     assembly_step.dependOn(&cp_systems.step);
 
     // Each core's own license travels with the binaries, plus a pointer to the exact source.
@@ -140,6 +150,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
             " echo \"Source: https://github.com/LJCOOL/argon/tree/$(git -C vendor/argon rev-parse HEAD)\" > \"$licenses/SOURCE.txt\"",
     });
     cp_licenses.step.dependOn(&mk_themes_dir.step);
+    cp_licenses.step.dependOn(&make_dist.step);
     assembly_step.dependOn(&cp_licenses.step);
 
     const mk_tmp_update = b.addSystemCommand(&.{
@@ -199,6 +210,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     const run_package = b.addRunArtifact(package_exe);
     run_package.addArgs(&.{ "--release-bundle", "dist", version });
     run_package.addFileArg(updater_exe.getEmittedBin());
+    run_package.addArg(argon_out ++ "/Roms");
     run_package.step.dependOn(dist_step);
     const package_step = b.step("package", "Assemble deterministic installer release bundle");
     package_step.dependOn(&run_package.step);
