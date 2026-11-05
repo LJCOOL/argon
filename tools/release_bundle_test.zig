@@ -3,6 +3,8 @@
 const std = @import("std");
 const subject = @import("release_bundle.zig");
 const manifest = @import("manifest");
+const zip = @import("zip_writer");
+const zip_reader = @import("zip_test_reader.zig");
 const Archive = std.meta.Child(@typeInfo(@TypeOf(manifest.validateArchive)).@"fn".params[2].type.?);
 const io = std.testing.io;
 const allocator = std.testing.allocator;
@@ -61,6 +63,42 @@ test "seed contains matching bootstrap files" {
         try archive.copyEntry(io, entry, &output.writer);
         try std.testing.expectEqualStrings(bytes, output.written());
     }
+}
+
+test "seed writer stores directory entries" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const names = [_][]const u8{ "Bios/", "Roms/", "Roms/GBA/" };
+    {
+        const output = try tmp.dir.createFile(io, "dirs.zip", .{});
+        defer output.close(io);
+        var writer = try zip.Writer.initSeed(allocator, io, output);
+        defer writer.deinit();
+        for (names) |name| try writer.addDirectory(name);
+        try writer.finish();
+    }
+    var archive = try zip_reader.read(allocator, io, tmp.dir, "dirs.zip");
+    defer archive.deinit(allocator);
+    try std.testing.expectEqual(3, archive.entries.len);
+    for (archive.entries, names) |entry, name| {
+        try std.testing.expectEqualStrings(name, entry.name);
+        try std.testing.expectEqual(@as(u32, 0o755), entry.mode);
+        try std.testing.expectEqual(0, entry.compression);
+        try std.testing.expectEqual(0, entry.data.len);
+    }
+}
+
+test "seed writer rejects unsafe directories" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const output = try tmp.dir.createFile(io, "unsafe.zip", .{});
+    defer output.close(io);
+    var writer = try zip.Writer.initSeed(allocator, io, output);
+    defer writer.deinit();
+    for ([_][]const u8{ "Roms/../", "Roms/./", "Roms/a/b/", "Roms//", "Roms/a\\b/", "Other/", "Roms/GBA", "Bios/x/" }) |name| {
+        try std.testing.expectError(error.UnsafePath, writer.addDirectory(name));
+    }
+    try std.testing.expectError(error.UnsafePath, writer.addBytes("Roms/GBA/", "", 0o755, .stored));
 }
 
 test "seed metadata is deterministic" {

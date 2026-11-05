@@ -90,6 +90,13 @@ pub const Writer = struct {
         try self.addReader(name, &input.interface, info);
     }
 
+    /// Adds an empty directory entry; only seed writers accept `Bios/`, `Roms/` and `Roms/<system>/`.
+    pub fn addDirectory(self: *Writer, name: []const u8) !void {
+        if (!self.seed or !isSeedDirectory(name)) return error.UnsafePath;
+        var input = std.Io.Reader.fixed("");
+        try self.writeEntry(name, &input, .{ .size = 0, .crc32 = 0, .mode = 0o755 });
+    }
+
     /// Finalizes central-directory records and the ZIP end record.
     pub fn finish(self: *Writer) !void {
         if (self.finished) return error.ArchiveFinished;
@@ -138,6 +145,11 @@ pub const Writer = struct {
             };
             if (!valid) return error.UnsafePath;
         } else try validateName(name);
+        try self.writeEntry(name, reader, info);
+    }
+
+    fn writeEntry(self: *Writer, name: []const u8, reader: *std.Io.Reader, info: FileInfo) !void {
+        if (self.finished) return error.ArchiveFinished;
         for (self.central.items) |entry| {
             if (std.mem.eql(u8, entry.name, name)) return error.DuplicateEntry;
         }
@@ -229,6 +241,14 @@ pub const Writer = struct {
         try self.output.interface.writeAll(entry.name);
     }
 };
+
+fn isSeedDirectory(name: []const u8) bool {
+    if (std.mem.eql(u8, name, "Bios/") or std.mem.eql(u8, name, "Roms/")) return true;
+    if (!std.mem.startsWith(u8, name, "Roms/") or !std.mem.endsWith(u8, name, "/")) return false;
+    const system = name["Roms/".len .. name.len - 1];
+    return system.len != 0 and !std.mem.eql(u8, system, ".") and !std.mem.eql(u8, system, "..") and
+        std.mem.indexOfAny(u8, system, "/\\") == null;
+}
 
 fn validateName(name: []const u8) !void {
     if (std.mem.eql(u8, name, "manifest.toml")) return;
