@@ -21,6 +21,7 @@ var overlay_index: u32 = 0;
 var overlay_count: u32 = 0;
 var previous_buttons: u32 = 0;
 var system_tag: []const u8 = undefined;
+var native_effect: display_effect_mod.DisplayEffect = .off;
 var overscale_allowed: bool = false;
 var session_console: ?console_settings.ConsoleOverrides = null;
 var theme_background: u32 = 0xff12101a;
@@ -126,6 +127,7 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     osd.setSettingsScaleMode(scale_mode);
     osd.setSettingsDisplayEffect(display_effect);
     osd.setSettingsSystemTag(params.system_tag);
+    osd.setSettingsNativeEffect(params.native_display_effect);
     osd.beginSettingsCard();
     osd.clearSettingsOverlayLabel();
     const paths: []const []const u8 = switch (scale_mode) {
@@ -135,6 +137,7 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     overlay_count = @intCast(paths.len + 1);
     previous_buttons = 0;
     system_tag = params.system_tag;
+    native_effect = params.native_display_effect;
     video.setDisplayEffect(display_effect);
     overlay_index = @intCast(console.overlay_index);
     if (overlay_index > 0) loadOverlay(allocator, params);
@@ -163,6 +166,7 @@ fn navigationState() osd.SettingsNavigationState {
         .overlay_count = @intCast(overlay_count),
         .effect = osd.get().settings_display_effect,
         .system_tag = system_tag,
+        .native_effect = native_effect,
         .filter = osd.get().settings_scaling_filter,
         .ds_layout = osd.get().settings_ds_layout,
         .overscale_allowed = overscale_allowed,
@@ -253,7 +257,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const
             osd.startDismissal(now);
         }
         if (pressed & cancel_bit != 0) {
-            applySaved(params, allocator, console_settings.readConsoleOverrides(params.io, allocator, system_tag, params.console.scale_mode));
+            applySaved(params, allocator, console_settings.readConsoleOverrides(params.io, allocator, system_tag, params.console.scale_mode, native_effect));
             osd.startDismissal(now);
         }
     }

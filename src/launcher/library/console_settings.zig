@@ -19,8 +19,11 @@ pub const ConsoleOverrides = struct {
     ds_layout: osd.DsLayout = .pip,
 };
 
+/// Resolves a system package's display_effect name to the effect it offers.
+pub const nativeEffect = display_effect.nativeEffect;
+
 /// Parses overrides, defaulting invalid values safely.
-pub fn parseConsoleOverridesFromContent(content: []const u8, system_tag: []const u8, default_scale_mode: ?osd.ScaleMode) ConsoleOverrides {
+pub fn parseConsoleOverridesFromContent(content: []const u8, system_tag: []const u8, default_scale_mode: ?osd.ScaleMode, native_effect: display_effect.DisplayEffect) ConsoleOverrides {
     const parsed_scale = platform.parseSectionString(content, system_tag, "scale_mode");
     const scale: osd.ScaleMode = if (parsed_scale) |s|
         osd.scaleModeFromString(s)
@@ -39,19 +42,19 @@ pub fn parseConsoleOverridesFromContent(content: []const u8, system_tag: []const
     return .{
         .scale_mode = scale,
         .overlay_index = overlay_idx,
-        .display_effect = display_effect.forSystem(effect, system_tag),
+        .display_effect = display_effect.forSystem(effect, native_effect),
         .scaling_filter = filter,
         .ds_layout = osd.DsLayout.fromString(layout_raw orelse "pip"),
     };
 }
 
 /// Reads persisted overrides once, defaulting missing values.
-pub fn readConsoleOverrides(io: std.Io, allocator: std.mem.Allocator, system_tag: []const u8, default_scale_mode: ?osd.ScaleMode) ConsoleOverrides {
+pub fn readConsoleOverrides(io: std.Io, allocator: std.mem.Allocator, system_tag: []const u8, default_scale_mode: ?osd.ScaleMode, native_effect: display_effect.DisplayEffect) ConsoleOverrides {
     const path = device.data_path ++ "/settings.toml";
     const content = settings.readFileAlloc(io, allocator, path) orelse
-        return parseConsoleOverridesFromContent("", system_tag, default_scale_mode);
+        return parseConsoleOverridesFromContent("", system_tag, default_scale_mode, native_effect);
     defer allocator.free(content);
-    return parseConsoleOverridesFromContent(content, system_tag, default_scale_mode);
+    return parseConsoleOverridesFromContent(content, system_tag, default_scale_mode, native_effect);
 }
 
 const ModuleTestOwner = @This();

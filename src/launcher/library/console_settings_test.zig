@@ -12,7 +12,7 @@ test "parseConsoleOverrides: fit mode" {
         \\[GBA]
         \\scale_mode = "fit"
     ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null);
+    const result = parseConsoleOverridesFromContent(content, "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
     try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
 }
@@ -22,7 +22,7 @@ test "parseConsoleOverrides: integer mode" {
         \\[GBA]
         \\scale_mode = "integer"
     ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null);
+    const result = parseConsoleOverridesFromContent(content, "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.integer, result.scale_mode);
     try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
 }
@@ -32,7 +32,7 @@ test "parseConsoleOverrides: stretch mode" {
         \\[GBA]
         \\scale_mode = "stretch"
     ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null);
+    const result = parseConsoleOverridesFromContent(content, "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.stretch, result.scale_mode);
     try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
 }
@@ -42,7 +42,7 @@ test "parseConsoleOverrides: unknown junk defaults to fit" {
         \\[GBA]
         \\scale_mode = "banana"
     ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null);
+    const result = parseConsoleOverridesFromContent(content, "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
     try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
 }
@@ -52,7 +52,7 @@ test "parseConsoleOverrides: missing scale mode falls back to default" {
         \\[GBA]
         \\overlay_index = "2"
     ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", .fit);
+    const result = parseConsoleOverridesFromContent(content, "GBA", .fit, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
     try std.testing.expectEqual(@as(usize, 2), result.overlay_index);
 }
@@ -62,13 +62,13 @@ test "parseConsoleOverrides: missing section returns defaults" {
         \\[SNES]
         \\scale_mode = "integer"
     ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null);
+    const result = parseConsoleOverridesFromContent(content, "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
     try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
 }
 
 test "parseConsoleOverrides: empty content returns defaults" {
-    const result = parseConsoleOverridesFromContent("", "GBA", null);
+    const result = parseConsoleOverridesFromContent("", "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
     try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
 }
@@ -79,7 +79,7 @@ test "parseConsoleOverrides: overlay_index parsed correctly" {
         \\scale_mode = "fit"
         \\overlay_index = "3"
     ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null);
+    const result = parseConsoleOverridesFromContent(content, "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
     try std.testing.expectEqual(@as(usize, 3), result.overlay_index);
 }
@@ -88,27 +88,27 @@ test "parseConsoleOverrides reads lcd" {
     const content =
         "[GBA]\n" ++
         "display_effect = \"lcd\"\n";
-    try std.testing.expectEqual(display_effect.DisplayEffect.lcd, parseConsoleOverridesFromContent(content, "GBA", null).display_effect);
+    try std.testing.expectEqual(display_effect.DisplayEffect.lcd, parseConsoleOverridesFromContent(content, "GBA", null, .lcd).display_effect);
 }
 
 test "parseConsoleOverrides drops disabled CRT effect" {
-    const scanlines = parseConsoleOverridesFromContent("[NES]\ndisplay_effect = \"scanlines\"\n", "NES", null);
+    const scanlines = parseConsoleOverridesFromContent("[NES]\ndisplay_effect = \"scanlines\"\n", "NES", null, .lcd);
     try std.testing.expectEqual(display_effect.DisplayEffect.off, scanlines.display_effect);
 }
 
 test "parseConsoleOverrides maps unknown effects to off" {
-    const unknown = parseConsoleOverridesFromContent("[GBA]\ndisplay_effect = \"unsupported\"\n", "GBA", null);
+    const unknown = parseConsoleOverridesFromContent("[GBA]\ndisplay_effect = \"unsupported\"\n", "GBA", null, .lcd);
     try std.testing.expectEqual(display_effect.DisplayEffect.off, unknown.display_effect);
 }
 
 test "parseConsoleOverrides parses ds_layout" {
-    const result = parseConsoleOverridesFromContent("[NDS]\nds_layout = \"single_screen\"\n", "NDS", null);
+    const result = parseConsoleOverridesFromContent("[NDS]\nds_layout = \"single_screen\"\n", "NDS", null, .lcd);
     try std.testing.expectEqual(osd.DsLayout.single_screen, result.ds_layout);
     try std.testing.expect(result.ds_layout != osd.DsLayout.pip);
 }
 
 test "parseConsoleOverrides missing ds_layout defaults to pip" {
-    const result = parseConsoleOverridesFromContent("[NDS]\nscale_mode = \"fit\"\n", "NDS", null);
+    const result = parseConsoleOverridesFromContent("[NDS]\nscale_mode = \"fit\"\n", "NDS", null, .lcd);
     try std.testing.expectEqual(osd.DsLayout.pip, result.ds_layout);
 }
 
@@ -182,9 +182,9 @@ test "selectOverlayPath: empty arrays return null" {
 }
 
 test "console overrides default the filter and retain the shared saved selection" {
-    const defaults = parseConsoleOverridesFromContent("[GBA]\n", "GBA", null);
+    const defaults = parseConsoleOverridesFromContent("[GBA]\n", "GBA", null, .lcd);
     try std.testing.expectEqual(subject.TestAccess.osd.ScalingFilter.nearest, defaults.scaling_filter);
-    const saved = parseConsoleOverridesFromContent("[GBA]\nscale_mode = \"integer\"\nscaling_filter = \"bilinear\"\n", "GBA", null);
+    const saved = parseConsoleOverridesFromContent("[GBA]\nscale_mode = \"integer\"\nscaling_filter = \"bilinear\"\n", "GBA", null, .lcd);
     try std.testing.expectEqual(subject.TestAccess.osd.ScalingFilter.bilinear, saved.scaling_filter);
 }
 
@@ -194,11 +194,11 @@ test "console overrides reject effects for the wrong display type" {
     var buf: [128]u8 = undefined;
     for (handhelds) |tag| {
         const content = try std.fmt.bufPrint(&buf, "[{s}]\ndisplay_effect = \"crt\"\n", .{tag});
-        try std.testing.expectEqual(display_effect.DisplayEffect.off, parseConsoleOverridesFromContent(content, tag, null).display_effect);
+        try std.testing.expectEqual(display_effect.DisplayEffect.off, parseConsoleOverridesFromContent(content, tag, null, .lcd).display_effect);
     }
     for (consoles) |tag| {
         const content = try std.fmt.bufPrint(&buf, "[{s}]\ndisplay_effect = \"lcd\"\n", .{tag});
-        try std.testing.expectEqual(display_effect.DisplayEffect.off, parseConsoleOverridesFromContent(content, tag, null).display_effect);
+        try std.testing.expectEqual(display_effect.DisplayEffect.off, parseConsoleOverridesFromContent(content, tag, null, .off).display_effect);
     }
-    try std.testing.expectEqual(display_effect.DisplayEffect.off, parseConsoleOverridesFromContent("[CUSTOM]\ndisplay_effect = \"crt\"\n", "CUSTOM", null).display_effect);
+    try std.testing.expectEqual(display_effect.DisplayEffect.off, parseConsoleOverridesFromContent("[CUSTOM]\ndisplay_effect = \"crt\"\n", "CUSTOM", null, .off).display_effect);
 }

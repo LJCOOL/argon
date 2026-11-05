@@ -94,19 +94,21 @@ test "CRT coverage cache invalidates on source destination and visible row chang
     try std.testing.expectEqualSlices(u8, &.{ 0, 0 }, cache.prepare(4, 2, 2).?);
 }
 
-test "system effect cycling stays within the original display type" {
-    for ([_][]const u8{ "GB", "GBA", "GG", "DS" }) |tag| {
-        try std.testing.expectEqual(DisplayEffect.lcd, subject.nextForSystem(.off, tag));
-        try std.testing.expectEqual(DisplayEffect.off, subject.nextForSystem(.lcd, tag));
-        try std.testing.expectEqual(DisplayEffect.lcd, subject.previousForSystem(.off, tag));
-        try std.testing.expectEqual(DisplayEffect.off, subject.previousForSystem(.lcd, tag));
-    }
-    for ([_][]const u8{ "NES", "SNES", "SMS", "MD", "PS1" }) |tag| {
-        try std.testing.expectEqual(DisplayEffect.off, subject.systemEffect(tag));
-        try std.testing.expectEqual(DisplayEffect.off, subject.nextForSystem(.off, tag));
-        try std.testing.expectEqual(DisplayEffect.off, subject.forSystem(.crt, tag));
-    }
-    try std.testing.expectEqual(DisplayEffect.off, subject.nextForSystem(.off, "CUSTOM"));
+test "native effect comes from the system package name" {
+    try std.testing.expectEqual(DisplayEffect.lcd, subject.nativeEffect("lcd"));
+    try std.testing.expectEqual(DisplayEffect.off, subject.nativeEffect(null));
+    try std.testing.expectEqual(DisplayEffect.off, subject.nativeEffect("crt"));
+    try std.testing.expectEqual(DisplayEffect.off, subject.nativeEffect("unsupported"));
+}
+
+test "system effect cycling stays within the native effect" {
+    try std.testing.expectEqual(DisplayEffect.lcd, subject.nextForSystem(.off, .lcd));
+    try std.testing.expectEqual(DisplayEffect.off, subject.nextForSystem(.lcd, .lcd));
+    try std.testing.expectEqual(DisplayEffect.lcd, subject.previousForSystem(.off, .lcd));
+    try std.testing.expectEqual(DisplayEffect.off, subject.previousForSystem(.lcd, .lcd));
+    try std.testing.expectEqual(DisplayEffect.off, subject.forSystem(.crt, .lcd));
+    try std.testing.expectEqual(DisplayEffect.off, subject.nextForSystem(.off, .off));
+    try std.testing.expectEqual(DisplayEffect.off, subject.forSystem(.lcd, .off));
 }
 
 test "LCD stripes split each source pixel into red, green, blue" {

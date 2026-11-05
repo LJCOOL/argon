@@ -634,6 +634,16 @@ test "display table opts into overscale for the matching resolution" {
     try std.testing.expect(!other.overscale);
 }
 
+test "root display_effect names the system's native effect" {
+    const allocator = std.testing.allocator;
+    const named = try subject.parseForResolution(allocator, "display_effect = \"lcd\"\n", .{ .width = 752, .height = 560 });
+    defer freeParseResult(allocator, named);
+    try std.testing.expectEqualStrings("lcd", named.display_effect.?);
+    const absent = try subject.parseForResolution(allocator, "name = \"NES\"\n", .{ .width = 752, .height = 560 });
+    defer freeParseResult(allocator, absent);
+    try std.testing.expect(absent.display_effect == null);
+}
+
 test "display table overscale false stays disabled" {
     const allocator = std.testing.allocator;
     const content =

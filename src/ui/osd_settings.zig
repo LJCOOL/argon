@@ -55,6 +55,8 @@ pub const SettingsNavigationState = struct {
     effect: DisplayEffect = .off,
     /// Identifies the system whose display effects are available.
     system_tag: []const u8 = "",
+    /// Names the effect the system offers besides Off.
+    native_effect: DisplayEffect = .off,
     /// Stores the selected DS screen composition.
     ds_layout: DsLayout = .pip,
     /// Offers Overscale while cycling Screen size when true.
@@ -88,7 +90,7 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
         .up => result.focus = moveSettingsFocus(state.focus, .up),
         .down => {
             const moved = if (state.focus == .effect and std.mem.eql(u8, state.system_tag, "DS")) .ds_layout else moveSettingsFocus(state.focus, .down);
-            result.focus = if (@intFromEnum(moved) < settingsRowCount(state.system_tag)) moved else state.focus;
+            result.focus = if (@intFromEnum(moved) < settingsRowCount(state.system_tag, state.native_effect)) moved else state.focus;
         },
         .left => switch (state.focus) {
             .scaling => result.scale_mode = scaleModePrev(state.scale_mode, state.overscale_allowed),
@@ -99,7 +101,7 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
                 if (state.scale_mode != .stretch) result.overlay_index = previousOverlayIndex(state.overlay_index, state.overlay_count);
             },
             .effect => if (effectsAvailable(state.scale_mode, state.filter)) {
-                result.effect = display_effect.previousForSystem(state.effect, state.system_tag);
+                result.effect = display_effect.previousForSystem(state.effect, state.native_effect);
             },
             .ds_layout => if (std.mem.eql(u8, state.system_tag, "DS")) {
                 result.ds_layout = state.ds_layout.toggle();
@@ -114,7 +116,7 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
                 if (state.scale_mode != .stretch) result.overlay_index = nextOverlayIndex(state.overlay_index, state.overlay_count);
             },
             .effect => if (effectsAvailable(state.scale_mode, state.filter)) {
-                result.effect = display_effect.nextForSystem(state.effect, state.system_tag);
+                result.effect = display_effect.nextForSystem(state.effect, state.native_effect);
             },
             .ds_layout => if (std.mem.eql(u8, state.system_tag, "DS")) {
                 result.ds_layout = state.ds_layout.toggle();
@@ -221,9 +223,9 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
 } else struct {};
 
 /// Returns visible settings rows; hides Effect when the system supports none and DS layout outside DS.
-pub fn settingsRowCount(system_tag: []const u8) usize {
+pub fn settingsRowCount(system_tag: []const u8, native_effect: DisplayEffect) usize {
     if (std.mem.eql(u8, system_tag, "DS")) return 5;
-    return if (display_effect.systemEffect(system_tag) == .off) 3 else 4;
+    return if (native_effect == .off) 3 else 4;
 }
 
 /// Reports whether display effects can draw; only Integer and Overscale align effects with source pixels.

@@ -154,6 +154,9 @@ pub const GameParams = struct {
     /// Offers Overscale in the settings card for this system and resolution.
     overscale_allowed: bool = false,
 
+    /// Names the effect the settings card offers for this system.
+    native_display_effect: osd.DisplayEffect = .off,
+
     system_tag: []const u8,
 
     /// Names the system package folder that overlay paths are relative to.

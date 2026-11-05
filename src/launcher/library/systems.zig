@@ -20,6 +20,8 @@ pub const System = struct {
     extensions: [][]u8,
     aspect_ratio: ?[]u8,
     scale_mode: ?[]u8,
+    /// Names the display effect matching the system's original screen.
+    display_effect: ?[]u8 = null,
     overlays_fit: [][]u8,
     overlays_integer: [][]u8,
     core_options: []platform.CoreOption,
@@ -182,6 +184,9 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
     const aspect_ratio = if (parsed.aspect_ratio) |ar| try allocator.dupe(u8, ar) else null;
     errdefer if (aspect_ratio) |ar| allocator.free(ar);
 
+    const display_effect = if (parsed.display_effect) |de| try allocator.dupe(u8, de) else null;
+    errdefer if (display_effect) |de| allocator.free(de);
+
     const scale_mode = if (parsed.scale_mode) |sm| try allocator.dupe(u8, sm) else null;
     errdefer if (scale_mode) |sm| allocator.free(sm);
 
@@ -232,6 +237,7 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
         .extensions = extensions,
         .aspect_ratio = aspect_ratio,
         .scale_mode = scale_mode,
+        .display_effect = display_effect,
         .overlays_fit = overlays_fit,
         .overlays_integer = overlays_integer,
         .core_options = core_options,
@@ -252,6 +258,7 @@ fn freeSystem(allocator: std.mem.Allocator, system: *System) void {
     allocator.free(system.extensions);
     if (system.aspect_ratio) |ar| allocator.free(ar);
     if (system.scale_mode) |sm| allocator.free(sm);
+    if (system.display_effect) |de| allocator.free(de);
     for (system.overlays_fit) |path| allocator.free(path);
     allocator.free(system.overlays_fit);
     for (system.overlays_integer) |path| allocator.free(path);

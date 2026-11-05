@@ -97,6 +97,7 @@ test "scanSystems reads the device overscale opt-in" {
         \\name = "GB"
         \\core = "gambatte"
         \\extensions = [".gb"]
+        \\display_effect = "lcd"
         \\[display.752x560]
         \\overscale = true
         ,
@@ -106,6 +107,7 @@ test "scanSystems reads the device overscale opt-in" {
     const systems = try scanSystems(std.testing.allocator, std.testing.io, abs_buf[0..n], .builtin);
     defer freeSystems(std.testing.allocator, systems);
     try std.testing.expect(systems[0].overscale);
+    try std.testing.expectEqualStrings("lcd", systems[0].display_effect.?);
 }
 
 fn writeSystem(dir: std.Io.Dir, name: []const u8, core: []const u8) !void {

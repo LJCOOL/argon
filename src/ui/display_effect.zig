@@ -234,29 +234,23 @@ pub fn previous(effect: DisplayEffect) DisplayEffect {
     };
 }
 
-/// Returns the effect matching a known system's original display, or Off for unknown systems.
-pub fn systemEffect(system_tag: []const u8) DisplayEffect {
-    for ([_][]const u8{ "GB", "GBA", "GG", "DS" }) |tag| {
-        if (std.mem.eql(u8, system_tag, tag)) return .lcd;
-    }
-    if (!CRT_ENABLED) return .off;
-    for ([_][]const u8{ "NES", "SNES", "SMS", "MD", "PS1" }) |tag| {
-        if (std.mem.eql(u8, system_tag, tag)) return .crt;
-    }
-    return .off;
+/// Returns the effect a system package names for its original display; unknown names and disabled CRT give Off.
+pub fn nativeEffect(name: ?[]const u8) DisplayEffect {
+    const effect = fromString(name orelse return .off);
+    return if (effect == .crt and !CRT_ENABLED) .off else effect;
 }
 
-/// Disables effects that do not match the system's original display.
-pub fn forSystem(effect: DisplayEffect, system_tag: []const u8) DisplayEffect {
-    return if (effect == systemEffect(system_tag)) effect else .off;
+/// Disables effects that do not match the system's native effect.
+pub fn forSystem(effect: DisplayEffect, native: DisplayEffect) DisplayEffect {
+    return if (effect == native) effect else .off;
 }
 
-/// Advances between Off and the effect matching the system's original display.
-pub fn nextForSystem(effect: DisplayEffect, system_tag: []const u8) DisplayEffect {
-    return if (forSystem(effect, system_tag) == .off) systemEffect(system_tag) else .off;
+/// Advances between Off and the system's native effect.
+pub fn nextForSystem(effect: DisplayEffect, native: DisplayEffect) DisplayEffect {
+    return if (forSystem(effect, native) == .off) native else .off;
 }
 
-/// Reverses between Off and the effect matching the system's original display.
-pub fn previousForSystem(effect: DisplayEffect, system_tag: []const u8) DisplayEffect {
-    return nextForSystem(effect, system_tag);
+/// Reverses between Off and the system's native effect.
+pub fn previousForSystem(effect: DisplayEffect, native: DisplayEffect) DisplayEffect {
+    return nextForSystem(effect, native);
 }

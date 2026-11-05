@@ -439,7 +439,8 @@ pub fn launchGame(
         }
         break :blk osd.scaleModeFromString(sm);
     } else null;
-    var overrides = console_settings.readConsoleOverrides(io, allocator, system.tag, default_scale_mode);
+    const native_effect = console_settings.nativeEffect(system.display_effect);
+    var overrides = console_settings.readConsoleOverrides(io, allocator, system.tag, default_scale_mode, native_effect);
     overrides.scale_mode = osd.resolveScaleMode(overrides.scale_mode, system.overscale);
     var overlay_path_buf: [512]u8 = undefined;
     const overlay_path = selectOverlayPath(&overlay_path_buf, system, overrides.scale_mode, overrides.overlay_index);
@@ -475,6 +476,7 @@ pub fn launchGame(
         .overlay_fit_paths = system.overlays_fit,
         .overlay_integer_paths = system.overlays_integer,
         .overscale_allowed = system.overscale,
+        .native_display_effect = native_effect,
         .system_tag = system.tag,
         .system_dir = system.dir,
         .io = io,

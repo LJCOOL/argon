@@ -44,12 +44,18 @@ const setSettingsFocus = subject.setSettingsFocus;
 
 // Renders with an LCD system so the full four-row card is shown.
 fn renderCardTile(io: std.Io, allocator: std.mem.Allocator, kind: subject.CardType, level: u8, bg: u32, fg: u32, accent: u32) void {
-    if (subject.get().settings_system_tag.len == 0) subject.setSettingsSystemTag("GBA");
+    if (subject.get().settings_system_tag.len == 0) {
+        subject.setSettingsSystemTag("GBA");
+        subject.setSettingsNativeEffect(.lcd);
+    }
     fixtures.renderCardTile(io, allocator, kind, level, bg, fg, accent);
 }
 
 fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout, kind: subject.CardType, level: u8, bg: u32, fg: u32, accent: u32) subject.LayoutTile {
-    if (subject.get().settings_system_tag.len == 0) subject.setSettingsSystemTag("GBA");
+    if (subject.get().settings_system_tag.len == 0) {
+        subject.setSettingsSystemTag("GBA");
+        subject.setSettingsNativeEffect(.lcd);
+    }
     return fixtures.renderLayoutTile(io, allocator, layout, kind, level, bg, fg, accent);
 }
 

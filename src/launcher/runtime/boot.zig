@@ -266,6 +266,7 @@ pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, b
             ctx.allocator,
             game_system.tag,
             default_scale_mode,
+            console_settings.nativeEffect(game_system.display_effect),
         );
         preview_settings = .{
             .scale_mode = overrides.scale_mode,

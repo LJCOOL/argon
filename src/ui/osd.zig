@@ -53,6 +53,8 @@ pub const OsdState = struct {
     settings_display_effect: DisplayEffect = .off,
     /// Identifies the system whose display effects are available.
     settings_system_tag: []const u8 = "",
+    /// Names the effect the system offers besides Off.
+    settings_native_effect: DisplayEffect = .off,
     /// Hides the settings card while the preview button remains held.
     settings_hidden: bool = false,
     /// Current overlay display label, backed by `settings_overlay_label_buf` when truncated.
@@ -149,7 +151,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
     const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(storage));
     if (kind == .hints or kind == .settings) {
         const is_ds = std.mem.eql(u8, osd_state.settings_system_tag, "DS");
-        const row_count = settingsRowCount(osd_state.settings_system_tag);
+        const row_count = settingsRowCount(osd_state.settings_system_tag, osd_state.settings_native_effect);
         const row_step: f64 = if (is_ds) 21 else 26;
         const row_height: f64 = if (is_ds) 18 else 22;
         // Bottom-anchored card drops the space of hidden rows from its top.
@@ -391,6 +393,11 @@ pub fn setSettingsDisplayEffect(effect: DisplayEffect) void {
 /// Records the settings system tag; assume the slice is not copied and outlives the card.
 pub fn setSettingsSystemTag(tag: []const u8) void {
     osd_state.settings_system_tag = tag;
+}
+
+/// Records the effect the settings card offers besides Off.
+pub fn setSettingsNativeEffect(effect: DisplayEffect) void {
+    osd_state.settings_native_effect = effect;
 }
 
 /// Sets whether the settings card is hidden for preview.
@@ -1002,7 +1009,7 @@ pub fn renderCardTile(
         defer settings_ctx.deinit();
 
         const is_ds = std.mem.eql(u8, osd_state.settings_system_tag, "DS");
-        const row_count = settingsRowCount(osd_state.settings_system_tag);
+        const row_count = settingsRowCount(osd_state.settings_system_tag, osd_state.settings_native_effect);
         const row_step: f64 = if (is_ds) 42 else SETTINGS_ROW_H + SETTINGS_ROW_GAP;
         const row_height: f64 = if (is_ds) 36 else SETTINGS_ROW_H;
         // Bottom-anchored card drops the space of hidden rows from its top.

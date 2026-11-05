@@ -29,6 +29,8 @@ pub const ParseResult = struct {
     aspect_ratio: ?[]u8 = null,
     /// Stores the optional scaling-mode setting.
     scale_mode: ?[]u8 = null,
+    /// Names the display effect matching the system's original screen.
+    display_effect: ?[]u8 = null,
     /// Stores overlays used in fit mode.
     overlays_fit: [][]u8 = &.{},
     /// Stores overlays used in integer mode.
@@ -177,6 +179,10 @@ fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?R
                 if (result.aspect_ratio) |old| allocator.free(old);
                 result.aspect_ratio = null;
                 result.aspect_ratio = try parseString(allocator, val_raw) orelse continue;
+            } else if (std.mem.eql(u8, key, "display_effect")) {
+                if (result.display_effect) |old| allocator.free(old);
+                result.display_effect = null;
+                result.display_effect = try parseString(allocator, val_raw) orelse continue;
             } else if (std.mem.eql(u8, key, "scale_mode")) {
                 if (result.scale_mode) |old| allocator.free(old);
                 result.scale_mode = null;
@@ -208,6 +214,7 @@ pub fn freeParseResult(allocator: std.mem.Allocator, result: ParseResult) void {
     for (result.tags) |tag| allocator.free(tag);
     allocator.free(result.tags);
     if (result.aspect_ratio) |ar| allocator.free(ar);
+    if (result.display_effect) |de| allocator.free(de);
     if (result.scale_mode) |sm| allocator.free(sm);
     for (result.overlays_fit) |path| allocator.free(path);
     allocator.free(result.overlays_fit);
