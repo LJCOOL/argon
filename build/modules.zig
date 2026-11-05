@@ -103,6 +103,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     art_mod.addImport("clock", clock_mod);
 
     const art_frame_plan_mod = appModule(b, target, optimize, .{ .root = "src/launcher/rendering/art_frame_plan.zig", .imports = &.{.{ .name = "art", .module = art_mod }} });
+    const cover_pool_mod = appModule(b, target, optimize, .{ .root = "src/launcher/rendering/cover_pool.zig", .imports = &.{.{ .name = "art", .module = art_mod }} });
 
     exe.root_module.addCSourceFile(.{
         .file = b.path("src/launcher/artwork/stb_image_impl.c"),
@@ -117,6 +118,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     flip_gfx_backend_mod.addImport("log", log_mod);
     device_mod.addImport("log", log_mod);
     art_mod.addImport("device", device_mod);
+    cover_pool_mod.addImport("device", device_mod);
     device_mod.addImport("flip_gfx_backend", flip_gfx_backend_mod);
     argon_named_mod.addImport("device", device_mod);
 

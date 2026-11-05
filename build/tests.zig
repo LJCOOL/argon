@@ -825,6 +825,15 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     const host_art_frame_plan_mod = hostModule(b, optimize, .{ .root = "src/launcher/rendering/art_frame_plan.zig", .imports = &.{.{ .name = "art", .module = host_art_mod }} });
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/launcher/rendering/cover_pool_test.zig",
+        .imports = &.{
+            .{ .name = "art", .module = host_art_mod },
+            .{ .name = "device", .module = test_dev_mod },
+        },
+        .step = .{ "cover-pool-tests", "Run launcher cover pool host tests" },
+    });
+
     host_flip_gfx_presenter_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
     test_dev_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
     test_dev_mod.addImport("fb", host_fb_mod);
