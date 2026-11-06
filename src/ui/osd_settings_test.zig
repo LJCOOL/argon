@@ -140,15 +140,15 @@ test "scaleModeLabel: UI labels" {
 }
 
 test "scaleModeNext: cycles forward with wrap" {
-    try std.testing.expectEqual(ScaleMode.integer, scaleModeNext(.fit, false));
-    try std.testing.expectEqual(ScaleMode.stretch, scaleModeNext(.integer, false));
-    try std.testing.expectEqual(ScaleMode.fit, scaleModeNext(.stretch, false));
+    try std.testing.expectEqual(ScaleMode.integer, scaleModeNext(.fit, false, true));
+    try std.testing.expectEqual(ScaleMode.stretch, scaleModeNext(.integer, false, true));
+    try std.testing.expectEqual(ScaleMode.fit, scaleModeNext(.stretch, false, true));
 }
 
 test "scaleModePrev: cycles backward with wrap" {
-    try std.testing.expectEqual(ScaleMode.stretch, scaleModePrev(.fit, false));
-    try std.testing.expectEqual(ScaleMode.fit, scaleModePrev(.integer, false));
-    try std.testing.expectEqual(ScaleMode.integer, scaleModePrev(.stretch, false));
+    try std.testing.expectEqual(ScaleMode.stretch, scaleModePrev(.fit, false, true));
+    try std.testing.expectEqual(ScaleMode.fit, scaleModePrev(.integer, false, true));
+    try std.testing.expectEqual(ScaleMode.integer, scaleModePrev(.stretch, false, true));
 }
 
 test "isKnownScaleModeString: canonical values only" {
@@ -203,12 +203,12 @@ test "overscale string round-trips" {
 }
 
 test "cycle includes overscale only when allowed" {
-    try std.testing.expectEqual(ScaleMode.overscale, scaleModeNext(.integer, true));
-    try std.testing.expectEqual(ScaleMode.stretch, scaleModeNext(.overscale, true));
-    try std.testing.expectEqual(ScaleMode.stretch, scaleModeNext(.integer, false));
-    try std.testing.expectEqual(ScaleMode.overscale, scaleModePrev(.stretch, true));
-    try std.testing.expectEqual(ScaleMode.integer, scaleModePrev(.stretch, false));
-    try std.testing.expectEqual(ScaleMode.integer, scaleModePrev(.overscale, true));
+    try std.testing.expectEqual(ScaleMode.overscale, scaleModeNext(.integer, true, true));
+    try std.testing.expectEqual(ScaleMode.stretch, scaleModeNext(.overscale, true, true));
+    try std.testing.expectEqual(ScaleMode.stretch, scaleModeNext(.integer, false, true));
+    try std.testing.expectEqual(ScaleMode.overscale, scaleModePrev(.stretch, true, true));
+    try std.testing.expectEqual(ScaleMode.integer, scaleModePrev(.stretch, false, true));
+    try std.testing.expectEqual(ScaleMode.integer, scaleModePrev(.overscale, true, true));
 }
 
 test "settings input cycles to overscale when allowed" {
@@ -226,7 +226,20 @@ test "overscale locks filter and allows effects" {
 }
 
 test "resolveScaleMode falls back to integer without opt-in" {
-    try std.testing.expectEqual(ScaleMode.integer, resolveScaleMode(.overscale, false));
-    try std.testing.expectEqual(ScaleMode.overscale, resolveScaleMode(.overscale, true));
-    try std.testing.expectEqual(ScaleMode.fit, resolveScaleMode(.fit, false));
+    try std.testing.expectEqual(ScaleMode.integer, resolveScaleMode(.overscale, false, true));
+    try std.testing.expectEqual(ScaleMode.overscale, resolveScaleMode(.overscale, true, true));
+    try std.testing.expectEqual(ScaleMode.fit, resolveScaleMode(.fit, false, true));
+}
+
+test "scale-mode cycling skips Integer when disallowed" {
+    try std.testing.expectEqual(ScaleMode.stretch, scaleModeNext(.fit, false, false));
+    try std.testing.expectEqual(ScaleMode.fit, scaleModeNext(.stretch, false, false));
+    try std.testing.expectEqual(ScaleMode.fit, scaleModePrev(.stretch, false, false));
+    try std.testing.expectEqual(ScaleMode.stretch, scaleModePrev(.fit, false, false));
+}
+
+test "resolveScaleMode falls back to fit without Integer" {
+    try std.testing.expectEqual(ScaleMode.fit, resolveScaleMode(.integer, false, false));
+    try std.testing.expectEqual(ScaleMode.fit, resolveScaleMode(.overscale, false, false));
+    try std.testing.expectEqual(ScaleMode.integer, resolveScaleMode(.overscale, false, true));
 }

@@ -434,7 +434,7 @@ pub fn launchGame(
     } else null;
     const native_effect = console_settings.nativeEffect(system.display_effect);
     var overrides = console_settings.readConsoleOverrides(io, allocator, system.tag, default_scale_mode, native_effect);
-    overrides.scale_mode = osd.resolveScaleMode(overrides.scale_mode, system.overscale);
+    overrides.scale_mode = osd.resolveScaleMode(overrides.scale_mode, system.overscale, true);
     const prefetched = if (prefetch) |pending_prefetch| pending_prefetch.claim(core_so_path, rom_z) else null;
     art_worker.art_worker.park();
     const run_result = runner.runGame(allocator, .{

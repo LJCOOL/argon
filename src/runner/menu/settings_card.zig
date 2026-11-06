@@ -21,6 +21,7 @@ var previous_buttons: u32 = 0;
 var system_tag: []const u8 = undefined;
 var native_effect: display_effect_mod.DisplayEffect = .off;
 var overscale_allowed: bool = false;
+var integer_allowed: bool = true;
 var session_console: ?console_settings.ConsoleOverrides = null;
 var theme_background: u32 = 0xff12101a;
 var theme_foreground: u32 = 0xffc5a8ff;
@@ -90,7 +91,7 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     osd.setSettingsButtonLayout(params.button_layout);
     applyDsLayout(console.ds_layout);
     overscale_allowed = params.overscale_allowed;
-    scale_mode = osd.resolveScaleMode(console.scale_mode, overscale_allowed);
+    scale_mode = osd.resolveScaleMode(console.scale_mode, overscale_allowed, integer_allowed);
     display_effect = console.display_effect;
     scaling_filter = console.scaling_filter;
     osd.setSettingsScalingFilter(scaling_filter);
@@ -136,12 +137,13 @@ fn navigationState(params: anytype) osd.SettingsNavigationState {
         .filter = osd.get().settings_scaling_filter,
         .ds_layout = osd.get().settings_ds_layout,
         .overscale_allowed = overscale_allowed,
+        .integer_allowed = integer_allowed,
     };
 }
 
 fn applySaved(params: anytype, allocator: std.mem.Allocator, saved: console_settings.ConsoleOverrides) void {
     applyDsLayout(saved.ds_layout);
-    scale_mode = osd.resolveScaleMode(saved.scale_mode, overscale_allowed);
+    scale_mode = osd.resolveScaleMode(saved.scale_mode, overscale_allowed, integer_allowed);
     overlay = saved.overlay;
     display_effect = saved.display_effect;
     scaling_filter = saved.scaling_filter;

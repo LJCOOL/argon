@@ -61,6 +61,8 @@ pub const SettingsNavigationState = struct {
     ds_layout: DsLayout = .pip,
     /// Offers Overscale while cycling Screen size when true.
     overscale_allowed: bool = false,
+    /// Offers Integer while cycling Screen size when true.
+    integer_allowed: bool = true,
 };
 
 /// Moves settings focus vertically and clamps at the first or last row.
@@ -93,7 +95,7 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
             result.focus = if (@intFromEnum(moved) < settingsRowCount(state.system_tag, state.native_effect)) moved else state.focus;
         },
         .left => switch (state.focus) {
-            .scaling => result.scale_mode = scaleModePrev(state.scale_mode, state.overscale_allowed),
+            .scaling => result.scale_mode = scaleModePrev(state.scale_mode, state.overscale_allowed, state.integer_allowed),
             .filter => if (!isIntegerFamily(state.scale_mode)) {
                 result.filter = state.filter.previous();
             },
@@ -108,7 +110,7 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
             },
         },
         .right => switch (state.focus) {
-            .scaling => result.scale_mode = scaleModeNext(state.scale_mode, state.overscale_allowed),
+            .scaling => result.scale_mode = scaleModeNext(state.scale_mode, state.overscale_allowed, state.integer_allowed),
             .filter => if (!isIntegerFamily(state.scale_mode)) {
                 result.filter = state.filter.next();
             },
@@ -161,23 +163,39 @@ pub fn scaleModeLabel(m: ScaleMode) []const u8 {
     };
 }
 
-/// Returns the next mode, wrapping from `.stretch` to `.fit`; skips `.overscale` unless allowed.
-pub fn scaleModeNext(m: ScaleMode, overscale_allowed: bool) ScaleMode {
-    return switch (m) {
-        .fit => .integer,
-        .integer => if (overscale_allowed) .overscale else .stretch,
-        .overscale => .stretch,
-        .stretch => .fit,
-    };
+/// Returns the next mode, wrapping from `.stretch` to `.fit`; skips `.integer` and `.overscale` unless allowed.
+pub fn scaleModeNext(m: ScaleMode, overscale_allowed: bool, integer_allowed: bool) ScaleMode {
+    var next = m;
+    while (true) {
+        next = switch (next) {
+            .fit => .integer,
+            .integer => .overscale,
+            .overscale => .stretch,
+            .stretch => .fit,
+        };
+        if (scaleModeAllowed(next, overscale_allowed, integer_allowed)) return next;
+    }
 }
 
-/// Returns the previous mode, wrapping from `.fit` to `.stretch`; skips `.overscale` unless allowed.
-pub fn scaleModePrev(m: ScaleMode, overscale_allowed: bool) ScaleMode {
+/// Returns the previous mode, wrapping from `.fit` to `.stretch`; skips `.integer` and `.overscale` unless allowed.
+pub fn scaleModePrev(m: ScaleMode, overscale_allowed: bool, integer_allowed: bool) ScaleMode {
+    var prev = m;
+    while (true) {
+        prev = switch (prev) {
+            .fit => .stretch,
+            .integer => .fit,
+            .overscale => .integer,
+            .stretch => .overscale,
+        };
+        if (scaleModeAllowed(prev, overscale_allowed, integer_allowed)) return prev;
+    }
+}
+
+fn scaleModeAllowed(m: ScaleMode, overscale_allowed: bool, integer_allowed: bool) bool {
     return switch (m) {
-        .fit => .stretch,
-        .integer => .fit,
-        .overscale => .integer,
-        .stretch => if (overscale_allowed) .overscale else .integer,
+        .integer => integer_allowed,
+        .overscale => overscale_allowed,
+        .fit, .stretch => true,
     };
 }
 
@@ -192,9 +210,10 @@ pub fn overlayForMode(m: ScaleMode, enabled: bool, fit: ?[:0]const u8, integer: 
     return if (isIntegerFamily(m)) integer else fit;
 }
 
-/// Replaces `.overscale` with `.integer` when the system has not opted in.
-pub fn resolveScaleMode(m: ScaleMode, overscale_allowed: bool) ScaleMode {
-    return if (m == .overscale and !overscale_allowed) .integer else m;
+/// Replaces a mode the system does not offer: Overscale with Integer, and Integer with Fit.
+pub fn resolveScaleMode(m: ScaleMode, overscale_allowed: bool, integer_allowed: bool) ScaleMode {
+    const resolved = if (m == .overscale and !overscale_allowed) .integer else m;
+    return if (resolved == .integer and !integer_allowed) .fit else resolved;
 }
 
 /// Reports whether the input exactly names a supported mode.
