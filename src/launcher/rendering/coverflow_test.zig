@@ -25,12 +25,13 @@ const horizontalScrollOpacity = subject.TestAccess.horizontalScrollOpacity;
 const std = @import("std");
 const z2d = subject.TestAccess.z2d;
 
-test "horizontal outer covers fade across the outer slot" {
-    try std.testing.expectEqual(@as(u8, 255), horizontalScrollOpacity(1.0));
-    try std.testing.expectEqual(@as(u8, 255), horizontalScrollOpacity(2.0));
-    try std.testing.expectEqual(@as(u8, 128), horizontalScrollOpacity(2.5));
+test "horizontal covers fade with distance and across the outer slot" {
+    try std.testing.expectEqual(@as(u8, 255), horizontalScrollOpacity(0.0));
+    try std.testing.expectEqual(@as(u8, 217), horizontalScrollOpacity(1.0));
+    try std.testing.expectEqual(@as(u8, 179), horizontalScrollOpacity(2.0));
+    try std.testing.expectEqual(@as(u8, 80), horizontalScrollOpacity(2.5));
     try std.testing.expectEqual(@as(u8, 0), horizontalScrollOpacity(3.0));
-    try std.testing.expectEqual(@as(u8, 128), horizontalScrollOpacity(-2.5));
+    try std.testing.expectEqual(@as(u8, 80), horizontalScrollOpacity(-2.5));
 }
 
 test "selection transition retains departing and arriving edge covers" {
@@ -38,12 +39,12 @@ test "selection transition retains departing and arriving edge covers" {
     const layout = TestLayout.init(752, 560, 2);
     try std.testing.expect(frame.present[0]);
     try std.testing.expectEqual(@as(usize, 0), frame.cards[0].rom_index);
-    try std.testing.expectEqual(@as(u8, 191), horizontalScrollOpacity(frame.cards[0].relative));
+    try std.testing.expectEqual(@as(u8, 127), horizontalScrollOpacity(frame.cards[0].relative));
     try std.testing.expect(frame.present[5]);
     try std.testing.expectEqual(@as(usize, 5), frame.cards[5].rom_index);
-    try std.testing.expectEqual(@as(u8, 64), horizontalScrollOpacity(frame.cards[5].relative));
+    try std.testing.expectEqual(@as(u8, 37), horizontalScrollOpacity(frame.cards[5].relative));
     try std.testing.expectEqual(@as(u8, 0), horizontalScrollOpacity(3.0));
-    try std.testing.expectEqual(@as(u8, 255), horizontalScrollOpacity(2.0));
+    try std.testing.expectEqual(@as(u8, 179), horizontalScrollOpacity(2.0));
     for (frame.cards, frame.present) |card, present| {
         if (!present) continue;
         const placement = horizontalPlacementForLayout(layout, card.relative, 0);
@@ -133,6 +134,51 @@ test "stacked cards keep the hardware plan inside centered viewport remainder" {
     try std.testing.expect(buildHorizontalCardPlan(&roms, flip, 2, 2, &cache, 0, 0, &plan));
     try std.testing.expect(buildHorizontalCardPlan(&roms, offset, 2, 2, &cache, 0, 0, &plan));
     plan.release();
+}
+
+test "hardware card plan fades cards with distance from the selection" {
+    const allocator = std.testing.allocator;
+    const roms = [_]struct { file_path: []const u8 }{
+        .{ .file_path = "a" }, .{ .file_path = "b" }, .{ .file_path = "c" }, .{ .file_path = "d" }, .{ .file_path = "e" },
+    };
+    var cache = art_mod.ArtCache.init(allocator);
+    defer cache.deinit();
+    for (roms, 0..) |rom, index| {
+        const pixels = try allocator.alloc(u8, 4);
+        @memset(pixels, 0xff);
+        cache.entries[index] = .{
+            .rom_index = index,
+            .source = try testArtSource(allocator, pixels, 1, 1),
+            .width = 1,
+            .height = 1,
+            .loaded = true,
+            .path = std.mem.zeroes([512:0]u8),
+            .path_valid = true,
+        };
+        @memcpy(cache.entries[index].path[0..rom.file_path.len], rom.file_path);
+    }
+    // Pass heap sources through unchanged; only the opacities matter here.
+    const PassThrough = struct {
+        fn stage(_: *anyopaque, source: *art_mod.ArtSource) ?*art_mod.ArtSource {
+            return source;
+        }
+    };
+    var context: u8 = 0;
+    const layout = TestLayout.init(752, 560, 2);
+    // Ops are drawn farthest first.
+    const cases = [_]struct { position: f32, opacities: []const u8 }{
+        .{ .position = 2.0, .opacities = &.{ 179, 179, 217, 217, 255 } },
+        .{ .position = 2.25, .opacities = &.{ 127, 188, 207, 226, 245 } },
+    };
+    for (cases) |case| {
+        var plan: art_frame_plan.Plan = .{ .pool = .{ .context = &context, .stage_fn = PassThrough.stage } };
+        defer plan.release();
+        try std.testing.expect(buildHorizontalCardPlan(&roms, layout, case.position, 2, &cache, 0, 0, &plan));
+        try std.testing.expectEqual(case.opacities.len, @as(usize, plan.len));
+        for (case.opacities, plan.ops[0..case.opacities.len]) |expected, op| {
+            try std.testing.expectEqual(expected, op.opacity);
+        }
+    }
 }
 
 test "1024x768 layout software card pixels match hardware plan rectangle" {
@@ -315,19 +361,32 @@ test "horizontal coverflow fades the outer flanking cards" {
         255,
     );
 
-    const samples = [_]struct { x: i32, expected: z2d.pixel.ARGB }{
-        .{ .x = 20, .expected = colors[1] },
-        .{ .x = 45, .expected = colors[1] },
-        .{ .x = 100, .expected = colors[1] },
-        .{ .x = 248, .expected = colors[2] },
-        .{ .x = 300, .expected = colors[2] },
-        .{ .x = 504, .expected = colors[2] },
-        .{ .x = 600, .expected = colors[3] },
-        .{ .x = 707, .expected = colors[3] },
-        .{ .x = 740, .expected = colors[4] },
+    // Faded cards blend over whatever lies beneath: the background, or the ±2 card a ±1 card overlaps.
+    // Two rounding steps allow a difference of 2.
+    const samples = [_]struct { x: i32, color: z2d.pixel.ARGB, relative: f32, under: ?z2d.pixel.ARGB = null }{
+        .{ .x = 20, .color = colors[1], .relative = -1.0, .under = colors[0] },
+        .{ .x = 45, .color = colors[1], .relative = -1.0, .under = colors[0] },
+        .{ .x = 100, .color = colors[1], .relative = -1.0, .under = colors[0] },
+        .{ .x = 248, .color = colors[2], .relative = 0.0 },
+        .{ .x = 300, .color = colors[2], .relative = 0.0 },
+        .{ .x = 504, .color = colors[2], .relative = 0.0 },
+        .{ .x = 600, .color = colors[3], .relative = 1.0, .under = colors[4] },
+        .{ .x = 707, .color = colors[3], .relative = 1.0, .under = colors[4] },
+        .{ .x = 740, .color = colors[4], .relative = 2.0 },
     };
     for (samples) |sample| {
-        try std.testing.expectEqual(sample.expected, logicalCardPixel(surface.image_surface_argb.buf, .software, sample.x, 200));
+        const pixel = logicalCardPixel(surface.image_surface_argb.buf, .software, sample.x, 200);
+        const alpha: i32 = horizontalScrollOpacity(sample.relative);
+        inline for (.{ "r", "g", "b" }) |channel| {
+            const src: i32 = @field(sample.color, channel);
+            var dst: i32 = 0x10;
+            if (sample.under) |under| {
+                const under_alpha: i32 = horizontalScrollOpacity(-2.0);
+                dst = @divTrunc(@as(i32, @field(under, channel)) * under_alpha + dst * (255 - under_alpha) + 127, 255);
+            }
+            const expected = @divTrunc(src * alpha + dst * (255 - alpha) + 127, 255);
+            try std.testing.expect(@abs(@as(i32, @field(pixel, channel)) - expected) <= 2);
+        }
     }
 
     for ([_]u8{ 0, 128, 255 }, [_]u8{ 0, 128, 255 }) |opacity, expected_red| {

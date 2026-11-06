@@ -780,16 +780,21 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     try render(&ctx, &ctx.screen.rom_browse);
 
     const accent = ui.argbFromU32(ctx.theme.accent);
+    const background: z2d.pixel.ARGB = .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff };
     var center_pixels: usize = 0;
     var left_pixels: usize = 0;
     var right_pixels: usize = 0;
     var list_row_pixels: usize = 0;
     for (0..560) |y| {
         for (0..752) |x| {
-            if (!std.meta.eql(logicalPixel(&surface, x, y), accent)) continue;
+            const pixel = logicalPixel(&surface, x, y);
+            // Neighbor cards draw the accent art faded to 217 over the background.
+            if (isBlend(pixel, accent, background, 217)) {
+                if (x >= 16 and x < 180 and y >= 180 and y < 344) left_pixels += 1;
+                if (x >= 572 and x < 736 and y >= 180 and y < 344) right_pixels += 1;
+            }
+            if (!std.meta.eql(pixel, accent)) continue;
             if (x >= 196 and x < 556 and y >= 74 and y < 434) center_pixels += 1;
-            if (x >= 16 and x < 180 and y >= 180 and y < 344) left_pixels += 1;
-            if (x >= 572 and x < 736 and y >= 180 and y < 344) right_pixels += 1;
             const in_uncovered_row_band =
                 (x >= 8 and x < 16) or
                 (x >= 180 and x < 196) or
@@ -800,8 +805,8 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     }
 
     try std.testing.expect(center_pixels > 0);
-    try std.testing.expect(left_pixels > 0);
-    try std.testing.expect(right_pixels > 0);
+    try std.testing.expect(left_pixels > 1000);
+    try std.testing.expect(right_pixels > 1000);
     try std.testing.expectEqual(@as(usize, 0), list_row_pixels);
 }
 
@@ -1519,4 +1524,12 @@ test "1024x768 horizontal coverflow stacks covers, title and dots above the foot
     try std.testing.expect(cover_bottom < title_top);
     try std.testing.expect(title_bottom + @as(f64, @floatFromInt(layout.px(4))) <= dots.cy - dots.radius);
     try std.testing.expect(dots.cy + dots.radius < footer_top);
+}
+
+fn isBlend(pixel: z2d.pixel.ARGB, top: z2d.pixel.ARGB, bottom: z2d.pixel.ARGB, alpha: i32) bool {
+    inline for (.{ "r", "g", "b" }) |channel| {
+        const expected = @divTrunc(@as(i32, @field(top, channel)) * alpha + @as(i32, @field(bottom, channel)) * (255 - alpha) + 127, 255);
+        if (@abs(@as(i32, @field(pixel, channel)) - expected) > 2) return false;
+    }
+    return true;
 }

@@ -14,6 +14,8 @@ const H_SEL_X: f32 = 196.0;
 const H_SEL_Y: f32 = 74.0;
 const H_SIDE_SCALE: f32 = 0.78;
 const H_GAP: f32 = 16.0;
+/// Opacity lost per card of distance from the selected cover.
+const H_DISTANCE_FADE: f32 = 0.15;
 /// Logical layout units from the footer up to the horizontal title's top edge.
 pub const H_TITLE_RISE: u32 = 31;
 /// Logical layout units kept between the cover bottom and the title top.
@@ -272,7 +274,8 @@ fn horizontalFrame(roms_len: usize, current_pos: f32, selected: usize) Horizonta
 }
 
 fn horizontalScrollOpacity(relative: f32) u8 {
-    const fade = std.math.clamp(3.0 - @abs(relative), 0.0, 1.0);
+    const edge_fade = std.math.clamp(3.0 - @abs(relative), 0.0, 1.0);
+    const fade = edge_fade * (1.0 - H_DISTANCE_FADE * @abs(relative));
     return @intFromFloat(@round(fade * 255.0));
 }
 
