@@ -630,12 +630,13 @@ test "Save States hides scroll dots with a single entry" {
     for (0..width) |x| try std.testing.expectEqual(dots_theme.background, pixels[physicalIndex(width, height, @intCast(x), cy)]);
 }
 
-test "Save States toast stays clear of the dots" {
+test "Save States toast stays clear of the cards and dots" {
     for ([_]u8{ 1, 2, 3 }) |scale| {
         const ui = defaultLayout(scale);
         const l = menuLayout(device.config.screen_width, device.config.screen_height, ui);
         const body_line: f64 = @floatFromInt(ui.px(14) * 13 / 10);
         try std.testing.expect(@as(f64, @floatFromInt(l.message_y)) + body_line < l.dots_cy - l.dot_radius);
+        try std.testing.expect(@as(f32, @floatFromInt(l.message_y)) + @as(f32, @floatCast(body_line)) <= l.band_top);
     }
 }
 

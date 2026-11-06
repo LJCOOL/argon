@@ -500,13 +500,12 @@ pub const Menu = struct {
         const selected_status = entryStatus(selected_entry, selected_has_preview);
         const slide_down: u32 = @intCast(@max(slide_y, 0));
         drawCenteredTextWithAtlas(title_atlas, pixels, width, selected_title, theme.foreground, 0, layout.title_y + slide_down, width);
-        drawCenteredTextWithAtlas(body_atlas, pixels, width, selected_status, if (entryIsLoadable(selected_entry) or entryIsPending(selected_entry)) theme.accent else theme.foreground, 0, layout.status_y + slide_down, width);
-
-        if (self.message) |message| {
-            if (now <= self.message_expiry_ns) {
-                const message_margin = @as(u32, @intFromFloat(110.0 * scale));
-                drawCenteredTextWithAtlas(body_atlas, pixels, width, message, theme.accent, message_margin, layout.message_y, width -| message_margin * 2);
-            }
+        const showing_message = if (self.message != null) now <= self.message_expiry_ns else false;
+        if (showing_message) {
+            const message_margin = @as(u32, @intFromFloat(110.0 * scale));
+            drawCenteredTextWithAtlas(body_atlas, pixels, width, self.message.?, theme.accent, message_margin, layout.message_y + slide_down, width -| message_margin * 2);
+        } else {
+            drawCenteredTextWithAtlas(body_atlas, pixels, width, selected_status, if (entryIsLoadable(selected_entry) or entryIsPending(selected_entry)) theme.accent else theme.foreground, 0, layout.status_y + slide_down, width);
         }
 
         var surface = z2d.Surface{ .image_surface_argb = .{
@@ -626,7 +625,8 @@ fn menuLayout(width: u32, height: u32, ui_layout: UiLayout) MenuLayout {
         .footer_top = @floatFromInt(footer_top),
         .dot_spacing = @floatFromInt(ui_layout.px(14)),
         .dot_radius = dot_radius,
-        .message_y = @intFromFloat(@max(0.0, dots_cy - dot_radius - @as(f64, @floatFromInt(ui_layout.px(8) + body_line)))),
+        // The toast takes the status line's place, clear of the cards and the dots.
+        .message_y = status_y,
         .selected_width = selected_width,
         .selected_height = selected_height,
         .adjacent_width = @floatFromInt(width * 27 / 100),
