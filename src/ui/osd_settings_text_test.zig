@@ -68,3 +68,10 @@ test "filter row reads Unavailable in integer and overscale" {
     try std.testing.expectEqualStrings("Bilinear", subject.settingsFilterValue(.fit, .bilinear));
     try std.testing.expectEqualStrings("Nearest", subject.settingsFilterValue(.stretch, .nearest));
 }
+
+test "effect row reads Unavailable outside integer and overscale" {
+    try std.testing.expectEqualStrings("Unavailable", subject.settingsEffectValue(.fit, .lcd));
+    try std.testing.expectEqualStrings("Unavailable", subject.settingsEffectValue(.stretch, .off));
+    try std.testing.expect(!std.mem.eql(u8, "Unavailable", subject.settingsEffectValue(.integer, .lcd)));
+    try std.testing.expect(!std.mem.eql(u8, "Unavailable", subject.settingsEffectValue(.overscale, .off)));
+}

@@ -5,6 +5,7 @@ const atlas = @import("atlas");
 const ui = @import("ui");
 const ScaleMode = @import("osd_settings.zig").ScaleMode;
 const ScalingFilter = @import("osd_settings.zig").ScalingFilter;
+const display_effect = @import("display_effect");
 
 /// Returns opaque muted text, retaining the original colour when contrast would fall below three.
 pub fn mutedSettingsTextColour(color: u32, background: u32) u32 {
@@ -50,6 +51,12 @@ pub fn fitSettingsValueText(atl: *const atlas.Atlas, text: []const u8, max_width
 pub fn settingsFilterValue(mode: ScaleMode, filter: ScalingFilter) []const u8 {
     if (mode == .integer or mode == .overscale) return "Unavailable";
     return filter.label();
+}
+
+/// Labels the effect row: the selected effect in Integer and Overscale, else Unavailable.
+pub fn settingsEffectValue(mode: ScaleMode, effect: display_effect.DisplayEffect) []const u8 {
+    if (mode != .integer and mode != .overscale) return "Unavailable";
+    return display_effect.label(effect);
 }
 
 /// Greys out the overlay row in Stretch and when the current mode has no overlay file.

@@ -169,7 +169,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
             }
         } else {
             const labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect", "DS layout" };
-            const values = [_][]const u8{ scaleModeLabel(osd_state.settings_scale_mode), settingsFilterValue(osd_state.settings_scale_mode, osd_state.settings_scaling_filter), settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_available, osd_state.settings_overlay), display_effect.label(osd_state.settings_display_effect), osd_state.settings_ds_layout.label() };
+            const values = [_][]const u8{ scaleModeLabel(osd_state.settings_scale_mode), settingsFilterValue(osd_state.settings_scale_mode, osd_state.settings_scaling_filter), settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_available, osd_state.settings_overlay), settingsEffectValue(osd_state.settings_scale_mode, osd_state.settings_display_effect), osd_state.settings_ds_layout.label() };
             draw(widgets.drawSelectedRow(&ctx, 12 * scale, top + (22.0 + settingsSelectionPosition() * row_step) * scale, 256 * scale, row_height * scale, 3 * scale, accent));
             for (labels[0..row_count], values[0..row_count], 0..) |label, value, index| {
                 const y = top + (27.0 + @as(f64, @floatFromInt(index)) * row_step) * scale;
@@ -791,6 +791,7 @@ const fitSettingsValueText = text_ops.fitSettingsValueText;
 
 const settingsOverlayValue = text_ops.settingsOverlayValue;
 const settingsFilterValue = text_ops.settingsFilterValue;
+const settingsEffectValue = text_ops.settingsEffectValue;
 const settingsOverlayRowDisabled = text_ops.settingsOverlayRowDisabled;
 
 const centeredSettingsTextY = text_ops.centeredSettingsTextY;
@@ -1006,7 +1007,7 @@ pub fn renderCardTile(
         const row_disabled = [_]bool{ false, settings_ops.isIntegerFamily(osd_state.settings_scale_mode), overlay_disabled, !effectsAvailable(osd_state.settings_scale_mode, osd_state.settings_scaling_filter), false };
         const mode_value = scaleModeLabel(osd_state.settings_scale_mode);
         const overlay_value = settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_available, osd_state.settings_overlay);
-        const effect_value = display_effect.label(osd_state.settings_display_effect);
+        const effect_value = settingsEffectValue(osd_state.settings_scale_mode, osd_state.settings_display_effect);
         const row_values = [_][]const u8{ mode_value, settingsFilterValue(osd_state.settings_scale_mode, osd_state.settings_scaling_filter), overlay_value, effect_value, osd_state.settings_ds_layout.label() };
 
         const selection_y = top + SETTINGS_ROW_1_Y + settingsSelectionPosition() * row_step;
