@@ -70,4 +70,3 @@ fn appendFields(dst: []u8, path: [*:0]const u8, keys: []const []const u8) usize 
     }
     return w;
 }
-

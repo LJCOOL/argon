@@ -49,16 +49,9 @@ pub fn saveRestore(allocator: std.mem.Allocator, system_tag: []const u8, stem: [
     return runner.saveRestoreSlot(allocator, auto_path, screenshot_path, slot_dir);
 }
 
-/// Returns optional overlay path; disabled or invalid requests return null.
-pub fn selectOverlayPath(buf: []u8, system: *const argon_mod.System, scale_mode: osd.ScaleMode, overlay_index: usize) ?[:0]const u8 {
-    if (scale_mode == .stretch) return null;
-    if (overlay_index == 0) return null;
-    const array: []const []const u8 = if (osd.isIntegerFamily(scale_mode)) system.overlays_integer else system.overlays_fit;
-    const real_idx = overlay_index - 1;
-    if (real_idx >= array.len) return null;
-    const path = device.release_paths.systemFile(buf[0 .. buf.len - 1], system.dir, array[real_idx]) catch return null;
-    buf[path.len] = 0;
-    return buf[0..path.len :0];
+/// Returns the system's overlay for a scale mode, or null when off, in Stretch, or missing.
+pub fn selectOverlayPath(system: *const argon_mod.System, scale_mode: osd.ScaleMode, enabled: bool) ?[:0]const u8 {
+    return osd.overlayForMode(scale_mode, enabled, system.overlay_fit, system.overlay_integer);
 }
 
 /// Returns an existing or generated playlist; failures return null.
@@ -442,9 +435,6 @@ pub fn launchGame(
     const native_effect = console_settings.nativeEffect(system.display_effect);
     var overrides = console_settings.readConsoleOverrides(io, allocator, system.tag, default_scale_mode, native_effect);
     overrides.scale_mode = osd.resolveScaleMode(overrides.scale_mode, system.overscale);
-    var overlay_path_buf: [512]u8 = undefined;
-    const overlay_path = selectOverlayPath(&overlay_path_buf, system, overrides.scale_mode, overrides.overlay_index);
-
     const prefetched = if (prefetch) |pending_prefetch| pending_prefetch.claim(core_so_path, rom_z) else null;
     art_worker.art_worker.park();
     const run_result = runner.runGame(allocator, .{
@@ -471,10 +461,8 @@ pub fn launchGame(
         .aspect_ratio_override = system.aspect_ratio,
         .core_options = system.core_options,
         .requires_bios = system.requires_bios,
-        .overlay_path = overlay_path,
-        .overlay_enabled = overrides.overlay_index > 0,
-        .overlay_fit_paths = system.overlays_fit,
-        .overlay_integer_paths = system.overlays_integer,
+        .overlay_fit_path = system.overlay_fit,
+        .overlay_integer_path = system.overlay_integer,
         .overscale_allowed = system.overscale,
         .native_display_effect = native_effect,
         .system_tag = system.tag,

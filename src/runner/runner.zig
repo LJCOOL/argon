@@ -143,13 +143,11 @@ pub const GameParams = struct {
 
     requires_bios: bool,
 
-    overlay_path: ?[:0]const u8 = null,
+    /// Carries the absolute fit-mode overlay, or null when the system has none.
+    overlay_fit_path: ?[:0]const u8 = null,
 
-    overlay_enabled: bool = true,
-
-    overlay_fit_paths: []const []const u8 = &.{},
-
-    overlay_integer_paths: []const []const u8 = &.{},
+    /// Carries the absolute integer-mode overlay, or null when the system has none.
+    overlay_integer_path: ?[:0]const u8 = null,
 
     /// Offers Overscale in the settings card for this system and resolution.
     overscale_allowed: bool = false,
@@ -296,7 +294,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     fns.retro_set_environment(libretro.environmentCallback);
 
-    const effective_overlay: ?[:0]const u8 = if (params.overlay_enabled) params.overlay_path else null;
+    const effective_overlay = osd.overlayForMode(params.console.scale_mode, params.console.overlay, params.overlay_fit_path, params.overlay_integer_path);
     video.init(params.io, allocator, effective_overlay) catch |err| {
         var buf: [128]u8 = undefined;
         const msg = std.fmt.bufPrint(&buf, "runner: video.init failed: {s}", .{@errorName(err)}) catch "runner: video.init failed";

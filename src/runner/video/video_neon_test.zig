@@ -637,7 +637,18 @@ test "NEON scaler keeps duplicate rows exact under varying coverage" {
     inline for (.{ true, false }) |reversed| {
         var output = [_]u32{0xa5a5a5a5} ** (fb_w * fb_h);
         (if (reversed) &c_neon.scale_neon_xrgb8888_beam_to_bgra32 else &c_neon.scale_neon_xrgb8888_beam_to_bgra32_upright)(
-            &source, 4, &output, fb_w, fb_h, cols.len, rows.len, &cols, &rows, 2, 0, &beam,
+            &source,
+            4,
+            &output,
+            fb_w,
+            fb_h,
+            cols.len,
+            rows.len,
+            &cols,
+            &rows,
+            2,
+            0,
+            &beam,
         );
         for (rows, 0..) |source_row, y| {
             const physical_y = if (reversed) fb_h - 1 - y else y;
@@ -661,7 +672,19 @@ test "NEON RGB565 beam scaling matches exact channel attenuation" {
         const beam = [_]u8{@intCast(coverage)};
         inline for (.{ true, false }) |reversed| {
             (if (reversed) &c_neon.scale_neon_rgb565_to_bgra32 else &c_neon.scale_neon_rgb565_to_bgra32_upright)(
-                &source, 257, &output, 259, 1, 257, 1, &columns, &rows, 1, 0, c_neon.SCALE_EFFECT_OFF, &beam,
+                &source,
+                257,
+                &output,
+                259,
+                1,
+                257,
+                1,
+                &columns,
+                &rows,
+                1,
+                0,
+                c_neon.SCALE_EFFECT_OFF,
+                &beam,
             );
             try std.testing.expectEqual(@as(u32, 0xff000000), output[0]);
             try std.testing.expectEqual(@as(u32, 0xff000000), output[258]);

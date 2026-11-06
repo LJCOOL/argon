@@ -8,7 +8,6 @@ const preview_ops = @import("video_preview.zig");
 const osd_plan = @import("video_osd_plan.zig");
 const video_state = @import("video_state.zig");
 
-
 /// Main-thread settings backdrop pixels; valid after `prepareSettingsBackground` succeeds.
 var settings_background: [device.config.screen_width * device.config.screen_height]u32 align(64) = undefined;
 

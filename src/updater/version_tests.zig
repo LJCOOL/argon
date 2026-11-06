@@ -60,10 +60,9 @@ test "payload allowlist accepts release files and bootstrap entrypoints" {
 
 test "payload allowlist rejects traversal and user data" {
     for ([_][]const u8{
-        "Roms/Game.gb", "Saves/game.sav", ".updates/active-version", ".bin/argon",
-        "common/../Roms/game", "common//theme", ".argon/releases/../../Roms/game",
-        ".argon/releases/1.2.3/common/theme", "profiles/../common/theme", "profiles//argon",
-        ".tmp_update/updater/extra", ".tmp_update/bootstrap/../argon-update",
+        "Roms/Game.gb",                        "Saves/game.sav",  ".updates/active-version",         ".bin/argon",
+        "common/../Roms/game",                 "common//theme",   ".argon/releases/../../Roms/game", ".argon/releases/1.2.3/common/theme",
+        "profiles/../common/theme",            "profiles//argon", ".tmp_update/updater/extra",       ".tmp_update/bootstrap/../argon-update",
         "/.argon/releases/1.2.3/devices.toml",
     }) |path| try std.testing.expect(!paths.isAllowedPayloadPath(path));
 }

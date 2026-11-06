@@ -6,7 +6,6 @@ const osd = @import("osd");
 const log = @import("runner_log");
 const video_state = @import("video_state.zig");
 
-
 fn parseAspectString(value: []const u8) ?f32 {
     const colon = std.mem.indexOfScalar(u8, value, ':') orelse return null;
     const num = std.fmt.parseInt(u32, value[0..colon], 10) catch return null;

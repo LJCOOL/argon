@@ -6,11 +6,8 @@ test "release paths keep shared files and profile cores separate" {
     var buf: [256]u8 = undefined;
     try std.testing.expectEqualStrings("/card/.argon/releases/1.2.3/common/systems", try roots.systemsDir(&buf));
     try std.testing.expectEqualStrings("/card/.argon/releases/1.2.3/common/system/themes.toml", try roots.themeFile(&buf));
-    try std.testing.expectEqualStrings("/card/.argon/releases/1.2.3/common/systems/GBA.system/overlay.png", try roots.overlayFile(&buf, "GBA", "overlay.png"));
-    try std.testing.expectEqualStrings("/card/.argon/releases/1.2.3/common/systems/GBA.system/bezels/3x2.png", try roots.overlayFile(&buf, "GBA", "bezels/3x2.png"));
     try std.testing.expectEqualStrings("/card/.argon/releases/1.2.3/profiles/armv7-neon-gnueabihf-glibc217/cores/mgba_libretro.so", try roots.coreFile(&buf, "mgba"));
     try std.testing.expectError(error.InvalidPathComponent, roots.coreFile(&buf, "../mgba"));
-    try std.testing.expectError(error.InvalidPathComponent, roots.overlayFile(&buf, "GBA", "../escape.png"));
 }
 
 test "missing core is rejected before launch" {

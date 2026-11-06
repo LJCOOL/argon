@@ -166,54 +166,6 @@ test "game launch publishes autosave only after a successful save" {
     try std.testing.expectEqualStrings("GB\n/mnt/SDCARD/Roms/Metroid.gb\n", content_buf[0..content_len]);
 }
 
-test "device overlay sets reach launch path selection" {
-    const c = @cImport(@cInclude("stdlib.h"));
-    const previous_common = if (std.c.getenv("ARGON_COMMON_ROOT")) |value| try std.testing.allocator.dupeZ(u8, std.mem.span(value)) else null;
-    defer if (previous_common) |value| std.testing.allocator.free(value);
-    const previous_profile = if (std.c.getenv("ARGON_PROFILE_ROOT")) |value| try std.testing.allocator.dupeZ(u8, std.mem.span(value)) else null;
-    defer if (previous_profile) |value| std.testing.allocator.free(value);
-    defer {
-        if (previous_common) |value| {
-            _ = c.setenv("ARGON_COMMON_ROOT", value, 1);
-        } else {
-            _ = c.unsetenv("ARGON_COMMON_ROOT");
-        }
-        if (previous_profile) |value| {
-            _ = c.setenv("ARGON_PROFILE_ROOT", value, 1);
-        } else {
-            _ = c.unsetenv("ARGON_PROFILE_ROOT");
-        }
-    }
-    try std.testing.expectEqual(@as(c_int, 0), c.setenv("ARGON_COMMON_ROOT", "/card/.argon/releases/test/common", 1));
-    try std.testing.expectEqual(@as(c_int, 0), c.setenv("ARGON_PROFILE_ROOT", "/card/.argon/releases/test/profiles/flip", 1));
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.createDirPath(std.testing.io, "GBA.system");
-    try tmp.dir.writeFile(std.testing.io, .{
-        .sub_path = "GBA.system/system.toml",
-        .data = "name = \"GBA\"\ncore = \"gpSP\"\nextensions = [\".gba\"]\n[overlays.752x560]\nfit = [\"bezels/752x560/fit.png\"]\ninteger = [\"bezels/752x560/integer.png\"]\n[overlays.1024x768]\nfit = [\"bezels/1024x768/other.png\"]",
-    });
-    try tmp.dir.createDirPath(std.testing.io, "GB.system");
-    try tmp.dir.writeFile(std.testing.io, .{
-        .sub_path = "GB.system/system.toml",
-        .data = "name = \"GB\"\ncore = \"gambatte\"\nextensions = [\".gb\"]\n[overlays.1024x768]\nfit = [\"other.png\"]",
-    });
-    var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const n = try tmp.dir.realPath(std.testing.io, &abs_buf);
-    const systems = try argon_mod.scanSystems(std.testing.allocator, std.testing.io, abs_buf[0..n], .builtin);
-    defer argon_mod.freeSystems(std.testing.allocator, systems);
-    try std.testing.expectEqual(@as(usize, 2), systems.len);
-    var path_buf: [512]u8 = undefined;
-    var expected_buf: [std.fs.max_path_bytes]u8 = undefined;
-    try std.testing.expectEqualStrings(try std.fmt.bufPrint(&expected_buf, "{s}/GBA.system/bezels/752x560/fit.png", .{abs_buf[0..n]}), subject.selectOverlayPath(&path_buf, &systems[1], .fit, 1).?);
-    try std.testing.expectEqualStrings(try std.fmt.bufPrint(&expected_buf, "{s}/GBA.system/bezels/752x560/integer.png", .{abs_buf[0..n]}), subject.selectOverlayPath(&path_buf, &systems[1], .integer, 1).?);
-    try std.testing.expectEqualStrings(try std.fmt.bufPrint(&expected_buf, "{s}/GBA.system/bezels/752x560/integer.png", .{abs_buf[0..n]}), subject.selectOverlayPath(&path_buf, &systems[1], .overscale, 1).?);
-    try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .stretch, 1) == null);
-    try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .fit, 0) == null);
-    try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[1], .fit, 2) == null);
-    try std.testing.expect(subject.selectOverlayPath(&path_buf, &systems[0], .fit, 1) == null);
-}
-
 test "resolveCorePath returns null for an unavailable core" {
     var system = missingCoreSystem();
     var buf: [512]u8 = undefined;
@@ -314,10 +266,36 @@ test "resolveCorePath: user core ../evil is InvalidCorePath" {
     try std.testing.expectError(error.InvalidCorePath, subject.resolveCorePath(std.testing.io, &system, &buf));
 }
 
-test "selectOverlayPath: user system bezel resolves inside user dir" {
+test "selectOverlayPath: fit and on selects the fit path" {
     var system = userSystem(@constCast("/mnt/SDCARD/Systems/GBA.system"), "mgba");
-    const fit = [_][]u8{@constCast("bezels/752x560/fit.png")};
-    system.overlays_fit = @constCast(&fit);
-    var buf: [512]u8 = undefined;
-    try std.testing.expectEqualStrings("/mnt/SDCARD/Systems/GBA.system/bezels/752x560/fit.png", subject.selectOverlayPath(&buf, &system, .fit, 1).?);
+    system.overlay_fit = @constCast("/fit.png");
+    system.overlay_integer = @constCast("/integer.png");
+    try std.testing.expectEqualStrings("/fit.png", subject.selectOverlayPath(&system, .fit, true).?);
+}
+
+test "selectOverlayPath: overscale and on selects the integer path" {
+    var system = userSystem(@constCast("/mnt/SDCARD/Systems/GBA.system"), "mgba");
+    system.overlay_fit = @constCast("/fit.png");
+    system.overlay_integer = @constCast("/integer.png");
+    try std.testing.expectEqualStrings("/integer.png", subject.selectOverlayPath(&system, .overscale, true).?);
+    try std.testing.expectEqualStrings("/integer.png", subject.selectOverlayPath(&system, .integer, true).?);
+}
+
+test "selectOverlayPath: stretch never has an overlay" {
+    var system = userSystem(@constCast("/mnt/SDCARD/Systems/GBA.system"), "mgba");
+    system.overlay_fit = @constCast("/fit.png");
+    system.overlay_integer = @constCast("/integer.png");
+    try std.testing.expect(subject.selectOverlayPath(&system, .stretch, true) == null);
+}
+
+test "selectOverlayPath: off returns null" {
+    var system = userSystem(@constCast("/mnt/SDCARD/Systems/GBA.system"), "mgba");
+    system.overlay_fit = @constCast("/fit.png");
+    try std.testing.expect(subject.selectOverlayPath(&system, .fit, false) == null);
+}
+
+test "selectOverlayPath: integer without an integer file returns null" {
+    var system = userSystem(@constCast("/mnt/SDCARD/Systems/GBA.system"), "mgba");
+    system.overlay_fit = @constCast("/fit.png");
+    try std.testing.expect(subject.selectOverlayPath(&system, .integer, true) == null);
 }

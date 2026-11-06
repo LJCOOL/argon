@@ -590,6 +590,7 @@ pub const scaleModePrev = settings_ops.scaleModePrev;
 
 /// Reports whether a mode uses whole-pixel multiples: Integer or Overscale.
 pub const isIntegerFamily = settings_ops.isIntegerFamily;
+pub const overlayForMode = settings_ops.overlayForMode;
 
 /// Replaces `.overscale` with `.integer` when the system has not opted in.
 pub const resolveScaleMode = settings_ops.resolveScaleMode;

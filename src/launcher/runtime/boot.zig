@@ -252,7 +252,6 @@ pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, b
     };
 
     var preview_settings: runner.CorePreviewSettings = .{ .scale_mode = .fit };
-    var overlay_path_buf: [512]u8 = undefined;
     const system = for (ctx.systems) |*candidate| {
         if (std.ascii.eqlIgnoreCase(candidate.tag, identity.system_tag)) break candidate;
     } else null;
@@ -273,12 +272,7 @@ pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, b
             .aspect_ratio_override = game_system.aspect_ratio,
             .display_effect = overrides.display_effect,
             .scaling_filter = overrides.scaling_filter,
-            .overlay_path = game_launch.selectOverlayPath(
-                &overlay_path_buf,
-                game_system,
-                overrides.scale_mode,
-                overrides.overlay_index,
-            ),
+            .overlay_path = game_launch.selectOverlayPath(game_system, overrides.scale_mode, overrides.overlay),
         };
     }
 

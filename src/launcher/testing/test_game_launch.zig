@@ -157,12 +157,11 @@ pub fn generateM3u(
     return null;
 }
 
-/// Returns null without selecting an overlay or modifying the caller buffer.
-pub fn selectOverlayPath(buf: []u8, system: *const @import("systems").System, scale_mode: osd.ScaleMode, overlay_index: usize) ?[:0]const u8 {
-    _ = buf;
+/// Returns null without selecting an overlay.
+pub fn selectOverlayPath(system: *const @import("systems").System, scale_mode: osd.ScaleMode, enabled: bool) ?[:0]const u8 {
     _ = system;
     _ = scale_mode;
-    _ = overlay_index;
+    _ = enabled;
     return null;
 }
 

@@ -25,11 +25,6 @@ pub const Roots = struct {
         return std.fmt.bufPrint(buf, "{s}/system/themes.toml", .{self.common});
     }
 
-    pub fn overlayFile(self: Roots, buf: []u8, system_tag: []const u8, file: []const u8) ![]const u8 {
-        if (!safeComponent(system_tag) or !safeRelativeFile(file)) return error.InvalidPathComponent;
-        return std.fmt.bufPrint(buf, "{s}/systems/{s}.system/{s}", .{ self.common, system_tag, file });
-    }
-
     pub fn coreFile(self: Roots, buf: []u8, core: []const u8) ![]const u8 {
         if (!safeComponent(core)) return error.InvalidPathComponent;
         return std.fmt.bufPrint(buf, "{s}/cores/{s}_libretro.so", .{ self.profile, core });

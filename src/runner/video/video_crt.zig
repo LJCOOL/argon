@@ -9,7 +9,6 @@ const screenshot = @import("video_screenshot.zig");
 const std = @import("std");
 const video_state = @import("video_state.zig");
 
-
 /// Draws the vertical squeeze from the animation source at eased progress `t` in 0..1.
 pub fn renderSqueezeFrame(t: f32) void {
     const framebuffer = &video_state.current().framebuffer;

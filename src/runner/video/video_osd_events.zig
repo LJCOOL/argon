@@ -4,7 +4,6 @@ const osd = @import("osd");
 const clock = @import("video_clock.zig");
 const video_state = @import("video_state.zig");
 
-
 /// Shows volume level for one second.
 pub fn notifyVolumeChange(level: u8) void {
     const osd_state = &video_state.current().osd_state;
