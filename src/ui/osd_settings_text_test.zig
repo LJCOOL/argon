@@ -5,6 +5,7 @@ const atlas = subject.TestAccess.atlas;
 const fitSettingsValueText = subject.fitSettingsValueText;
 const mutedSettingsTextColour = subject.mutedSettingsTextColour;
 const settingsOverlayValue = subject.settingsOverlayValue;
+const settingsOverlayRowDisabled = subject.settingsOverlayRowDisabled;
 const std = @import("std");
 const ui = subject.TestAccess.ui;
 
@@ -51,4 +52,12 @@ test "settings text fitting preserves UTF-8 boundaries and borrowed storage" {
     try std.testing.expect(std.unicode.utf8ValidateSlice(fitted));
     try std.testing.expect(@as(f64, atlas.measureText(atl, fitted)) <= max_width);
     try std.testing.expect(fitted.ptr == buffer[0..].ptr);
+}
+
+test "overlay row greys out in stretch and when the mode has no overlay" {
+    try std.testing.expect(settingsOverlayRowDisabled(.stretch, true));
+    try std.testing.expect(settingsOverlayRowDisabled(.fit, false));
+    try std.testing.expect(settingsOverlayRowDisabled(.integer, false));
+    try std.testing.expect(!settingsOverlayRowDisabled(.fit, true));
+    try std.testing.expect(!settingsOverlayRowDisabled(.overscale, true));
 }

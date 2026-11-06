@@ -45,6 +45,11 @@ pub fn fitSettingsValueText(atl: *const atlas.Atlas, text: []const u8, max_width
     return ellipsis;
 }
 
+/// Greys out the overlay row in Stretch and when the current mode has no overlay file.
+pub fn settingsOverlayRowDisabled(mode: ScaleMode, available: bool) bool {
+    return mode == .stretch or !available;
+}
+
 /// Labels the overlay row: Unavailable in Stretch, None without a file, else On or Off.
 pub fn settingsOverlayValue(mode: ScaleMode, available: bool, on: bool) []const u8 {
     if (mode == .stretch) return "Unavailable";

@@ -180,7 +180,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
                     .effect => index == 3,
                     .ds_layout => index == 4,
                 };
-                const disabled = (index == 1 and settings_ops.isIntegerFamily(osd_state.settings_scale_mode)) or (index == 2 and osd_state.settings_scale_mode == .stretch) or (index == 3 and (!effectsAvailable(osd_state.settings_scale_mode, osd_state.settings_scaling_filter)));
+                const disabled = (index == 1 and settings_ops.isIntegerFamily(osd_state.settings_scale_mode)) or (index == 2 and settingsOverlayRowDisabled(osd_state.settings_scale_mode, osd_state.settings_overlay_available)) or (index == 3 and (!effectsAvailable(osd_state.settings_scale_mode, osd_state.settings_scaling_filter)));
                 const text_color = if (disabled) mutedSettingsTextColour(if (selected) ui.accentTextColour(accent, bg, fg) else fg, if (selected) accent else bg) else if (selected) ui.accentTextColour(accent, bg, fg) else fg;
                 atlas.drawTextUpright(body, pixels, width, label, @floatCast(14 * scale), @floatCast(y), text_color);
                 var buf: [96]u8 = undefined;
@@ -790,6 +790,7 @@ const mutedSettingsTextColour = text_ops.mutedSettingsTextColour;
 const fitSettingsValueText = text_ops.fitSettingsValueText;
 
 const settingsOverlayValue = text_ops.settingsOverlayValue;
+const settingsOverlayRowDisabled = text_ops.settingsOverlayRowDisabled;
 
 const centeredSettingsTextY = text_ops.centeredSettingsTextY;
 
@@ -997,7 +998,7 @@ pub fn renderCardTile(
         const row_atl = atlas.getAtlas(.regular, 28.0);
         const header_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE);
         const selected_text = ui.accentTextColour(accent, bg, fg);
-        const overlay_disabled = osd_state.settings_scale_mode == .stretch;
+        const overlay_disabled = settingsOverlayRowDisabled(osd_state.settings_scale_mode, osd_state.settings_overlay_available);
 
         const row_labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect", "DS layout" };
         const row_selected = [_]bool{ osd_state.settings_focus == .scaling, osd_state.settings_focus == .filter, osd_state.settings_focus == .overlay, osd_state.settings_focus == .effect, osd_state.settings_focus == .ds_layout };
