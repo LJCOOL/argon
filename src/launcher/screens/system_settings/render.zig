@@ -26,6 +26,7 @@ pub fn render(ctx: *Ctx, payload: *SystemSettingsState) !void {
             entry.name;
         list_rows.drawRowLabel(ctx, row, label);
     }
+    try list_rows.drawListScrollIndicator(ctx, payload.scroll, entries.len);
 }
 
 /// Renders system-settings breadcrumb text into caller-owned launcher-frame pixels.

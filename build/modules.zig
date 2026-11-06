@@ -816,6 +816,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     const list_rows_mod = appModule(b, target, optimize, .{
         .root = "src/launcher/rendering/list_rows.zig",
         .imports = &.{
+            .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "render_frame", .module = render_frame_mod },
             .{ .name = "widgets", .module = widgets_mod },
             .{ .name = "atlas", .module = atlas_mod },

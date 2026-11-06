@@ -93,7 +93,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     const list_right = if (ctx.view_mode == .vertical_coverflow)
         f.metrics.clip_left + (f.metrics.clip_right - f.metrics.clip_left) * 3.0 / 5.0 - @as(f64, @floatFromInt(f.layout.px(8)))
     else
-        f.metrics.clip_right;
+        f.metrics.clip_right - list_rows.scrollGutter(ctx, state.roms.len);
     const list_x = f.transition.list_x;
     const scroll_position: f32 = if (ctx.animating) ctx.current_scroll else @floatFromInt(state.scroll);
     const capacity = @min(ctx.max_visible, f.metrics.list_capacity);
@@ -124,6 +124,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         const fg = list_rows.rowColour(ctx.theme, is_sel);
         atlas.drawTextClippedRect(atl, list_pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(y + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + text_inset + list_x), @floatCast(list_right - text_inset + list_x), @floatCast(clip_top), @floatCast(clip_bottom));
     }
+    try list_rows.drawScrollIndicator(ctx, list_zctx, state.scroll, state.roms.len, f.metrics.clip_right);
 }
 
 /// Builds the artwork plan for the active ROM-browse coverflow mode.

@@ -548,7 +548,7 @@ pub fn buildHorizontalCardPlan(
 /// Places a whole cover inside the right content panel, clamping movement and transition offsets before rounding.
 pub fn verticalCardRect(layout: anytype, position: f32, transition_x: f64) art_frame_plan.Rect {
     const left = layout.origin_x + layout.px(layout.viewport_width) * 3 / 5 + layout.px(8);
-    const right = layout.origin_x + layout.px(layout.viewport_width) - layout.px(8);
+    const right = layout.origin_x + layout.px(layout.viewport_width) - layout.px(14);
     const top = layout.origin_y + layout.px(32);
     const bottom = layout.origin_y + layout.px(layout.viewport_height - 28);
     const size = @min(layout.px(180), @min(right - left, bottom - top));

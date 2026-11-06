@@ -20,6 +20,7 @@ pub fn render(ctx: *Ctx, payload: *ThemeBrowserState) !void {
 
     var rows = list_rows.visibleRows(ctx, payload.scroll, payload.selected, payload.themes.len);
     while (rows.next()) |row| list_rows.drawRowLabel(ctx, row, payload.themes[row.idx].name);
+    try list_rows.drawListScrollIndicator(ctx, payload.scroll, payload.themes.len);
 
     if (payload.themes.len == 0) {
         const tb_msg: []const u8 = switch (payload.load_result) {

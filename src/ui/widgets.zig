@@ -302,8 +302,8 @@ pub fn scrollBarThumb(track_y: f64, track_h: f64, scroll: f32, len: usize, visib
 /// Draws a rounded scroll track and thumb; draws nothing when every row fits.
 pub fn drawScrollBar(ctx: *z2d.Context, x: f64, track_y: f64, width: f64, track_h: f64, scroll: f32, len: usize, visible: usize, min_thumb: f64, track_color: u32, thumb_color: u32) !void {
     const thumb = scrollBarThumb(track_y, track_h, scroll, len, visible, min_thumb) orelse return;
-    try ui.roundedRect(ctx, x, track_y, width, track_h, width / 2.0, ui.argbFromU32(track_color), .fill, 0.0);
-    try ui.roundedRect(ctx, x, thumb.y, width, thumb.height, width / 2.0, ui.argbFromU32(thumb_color), .fill, 0.0);
+    try ui.roundedRect(ctx, x, track_y, width, track_h, width / 2.0, straightArgb(track_color), .fill, 0.0);
+    try ui.roundedRect(ctx, x, thumb.y, width, thumb.height, width / 2.0, straightArgb(thumb_color), .fill, 0.0);
 }
 
 /// Most dots a page-dot row shows at once.
@@ -357,8 +357,13 @@ pub fn pageDotHighlightX(row: DotRow, start: usize, position: f32) f64 {
 /// Draws every dot, then one full-size highlight at `highlight_x`.
 pub fn drawPageDots(ctx: *z2d.Context, cy: f64, row: DotRow, highlight_x: f64, radius: f64, dot_color: u32, active_color: u32) !void {
     if (row.count == 0) return;
-    for (row.dots[0..row.count]) |dot| try fillDot(ctx, dot.cx, cy, dot.radius, ui.argbFromU32(dot_color));
-    try fillDot(ctx, highlight_x, cy, radius, ui.argbFromU32(active_color));
+    for (row.dots[0..row.count]) |dot| try fillDot(ctx, dot.cx, cy, dot.radius, straightArgb(dot_color));
+    try fillDot(ctx, highlight_x, cy, radius, straightArgb(active_color));
+}
+
+/// Premultiplies a straight-alpha colour so translucent indicator colours blend correctly.
+fn straightArgb(color: u32) z2d.pixel.ARGB {
+    return ui.withAlpha(ui.argbFromU32(color), @truncate(color >> 24));
 }
 
 fn fillDot(ctx: *z2d.Context, cx: f64, cy: f64, radius: f64, color: z2d.pixel.ARGB) !void {

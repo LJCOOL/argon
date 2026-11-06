@@ -519,9 +519,9 @@ test "vertical covers stay wholly inside their panel throughout movement and tra
     const center = subject.verticalCardRect(layout, 0, 0);
     const bottom = subject.verticalCardRect(layout, 1, 0);
     try std.testing.expectEqual(@as(i32, 64), top.y);
-    try std.testing.expectEqual(@as(i32, 150), center.y);
-    try std.testing.expectEqual(@as(i32, 235), bottom.y);
-    try std.testing.expectEqual(@as(u32, 269), center.width);
+    try std.testing.expectEqual(@as(i32, 156), center.y);
+    try std.testing.expectEqual(@as(i32, 247), bottom.y);
+    try std.testing.expectEqual(@as(u32, 257), center.width);
 }
 
 fn panelCardPixel(
@@ -575,6 +575,15 @@ test "native-order card sources reach logical positions for every orientation" {
                     try std.testing.expectEqual(expected, panelCardPixel(panel, destination, target, x, y));
                 }
             }
+        }
+    }
+}
+
+test "vertical cover rect clears the scroll bar" {
+    for ([_]TestLayout{ TestLayout.init(752, 560, 2), TestLayout.init(1024, 768, 3) }) |layout| {
+        for ([_]f32{ -1, 0, 1 }) |position| {
+            const rect = subject.verticalCardRect(layout, position, 0);
+            try std.testing.expect(@as(i64, rect.x) + rect.width <= @as(i64, layout.origin_x + layout.px(layout.viewport_width) - layout.px(14)));
         }
     }
 }
