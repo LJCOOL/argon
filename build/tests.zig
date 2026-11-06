@@ -1175,6 +1175,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .step = .{ "footer-tests", "Run launcher footer tests" },
     });
     save_state_menu_tests.compile.root_module.addImport("footer", host_footer_mod);
+    save_state_menu_tests.compile.root_module.addImport("widgets", host_widgets_mod);
     save_state_menu_tests.compile.root_module.addImport("theme", host_theme_mod);
     const host_render_frame_mod = hostModule(b, optimize, .{
         .root = "src/launcher/rendering/render_frame.zig",

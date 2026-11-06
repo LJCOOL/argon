@@ -13,6 +13,7 @@ const savestate = @import("savestate.zig");
 const video = @import("../video/root.zig");
 const atlas = @import("atlas");
 const footer = @import("footer");
+const widgets = @import("widgets");
 const theme_mod = @import("theme");
 const UiLayout = @import("ui_layout");
 const osd = @import("osd");
@@ -530,6 +531,7 @@ pub const Menu = struct {
             .nintendo => footer.drawFooterScaled(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .nintendo, 0.0, self.ui_layout) catch {}, // best-effort: a failed footer draw must not drop the menu frame
             .playstation => footer.drawFooterScaled(&footer_ctx, pixels, width, footer_screen, footer_theme, false, .playstation, 0.0, self.ui_layout) catch {}, // best-effort: a failed footer draw must not drop the menu frame
         }
+        drawScrollDots(&footer_ctx, layout, width, selection_position, self.entries.len, slide_y, theme) catch {}; // best-effort: failed dots must not drop the menu frame
         if (self.transition == .closing) {
             if (self.closing_preview) |preview| {
                 const grow_t = easing.easeInCubic(std.math.clamp(transition_t, 0.0, 1.0));
@@ -587,6 +589,7 @@ const MenuLayout = struct {
     band_top: f32,
     band_bottom: f32,
     dots_cy: f64,
+    footer_top: f64,
     dot_spacing: f64,
     dot_radius: f64,
     message_y: u32,
@@ -620,6 +623,7 @@ fn menuLayout(width: u32, height: u32, ui_layout: UiLayout) MenuLayout {
         .band_top = band_top,
         .band_bottom = band_bottom,
         .dots_cy = dots_cy,
+        .footer_top = @floatFromInt(footer_top),
         .dot_spacing = @floatFromInt(ui_layout.px(14)),
         .dot_radius = dot_radius,
         .message_y = @intFromFloat(@max(0.0, dots_cy - dot_radius - @as(f64, @floatFromInt(ui_layout.px(8) + body_line)))),
@@ -644,6 +648,18 @@ fn selectionCardGeometry(layout: MenuLayout, width: u32, relative_position: f32)
         .width = card_width,
         .height = card_height,
     };
+}
+
+/// Draws the coverflow-style position dots above the footer, sliding with the entry transition.
+fn drawScrollDots(ctx: *z2d.Context, layout: MenuLayout, width: u32, position: f32, len: usize, slide_y: i32, theme: Menu.Theme) !void {
+    const window = @min(@as(usize, 15), @as(usize, @intFromFloat(@as(f64, @floatFromInt(width)) / layout.dot_spacing)) -| 2);
+    const row = widgets.pageDotsLayout(@as(f64, @floatFromInt(width)) / 2.0, position, len, window, layout.dot_spacing, layout.dot_radius);
+    const dot_color = (theme.foreground & 0x00ff_ffff) | 0x5000_0000;
+    const active_color = theme.accent | 0xff00_0000;
+    // The entry slide moves the dots down only as far as the footer top, so they never cover the hints.
+    const max_drop = @max(0.0, layout.footer_top - layout.dots_cy - layout.dot_radius - 1.0);
+    const cy = layout.dots_cy + @min(@as(f64, @floatFromInt(@max(slide_y, 0))), max_drop);
+    try widgets.drawPageDots(ctx, cy, row, widgets.pageDotHighlightX(row, row.start, position), layout.dot_radius, dot_color, active_color);
 }
 
 const CardRect = struct { x: u32, y: u32, width: u32, height: u32 };
@@ -850,6 +866,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const MenuLayout = ModuleTestOwner.MenuLayout;
     /// Provides the original declaration for regression tests.
     pub const menuLayout = ModuleTestOwner.menuLayout;
+    /// Provides the original declaration for regression tests.
+    pub const widgets = ModuleTestOwner.widgets;
     /// Provides the original declaration for regression tests.
     pub const selectedCardRect = ModuleTestOwner.selectedCardRect;
     /// Provides the original declaration for regression tests.

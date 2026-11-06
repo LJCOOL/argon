@@ -19,6 +19,7 @@ const savestate = subject.TestAccess.savestate;
 const selectionCardGeometry = subject.TestAccess.selectionCardGeometry;
 const menuLayout = subject.TestAccess.menuLayout;
 const selectedCardRect = subject.TestAccess.selectedCardRect;
+const widgets = subject.TestAccess.widgets;
 const selection_animation_duration_ns = subject.TestAccess.selection_animation_duration_ns;
 const std = @import("std");
 const transition_duration_ns = subject.TestAccess.transition_duration_ns;
@@ -580,4 +581,81 @@ test "Save States stays open when a save fails" {
 
     try std.testing.expectEqual(Action.stay, subject.TestAccess.finishSave(&menu, std.testing.allocator, .failed));
     try std.testing.expectEqual(@as(?usize, 1), menu.pending_index);
+}
+
+const dots_theme = Menu.Theme{ .background = 0xff102030, .foreground = 0xffffffff, .accent = 0xff00ff00 };
+
+fn dotRowFor(menu: *const Menu, width: u32) widgets.DotRow {
+    const l = menuLayout(width, device.config.screen_height, menu.ui_layout);
+    const window = @min(@as(usize, 15), @as(usize, @intFromFloat(@as(f64, @floatFromInt(width)) / l.dot_spacing)) -| 2);
+    return widgets.pageDotsLayout(@as(f64, @floatFromInt(width)) / 2.0, @floatFromInt(menu.selected), menu.entries.len, window, l.dot_spacing, l.dot_radius);
+}
+
+test "Save States draws scroll dots above the footer" {
+    var menu = try testMenu();
+    defer menu.deinit(std.testing.allocator);
+    menu.transition = .none;
+    menu.selected = 2;
+    const width: u32 = @intCast(device.config.screen_width);
+    const height: u32 = @intCast(device.config.screen_height);
+    const pixels = try std.testing.allocator.alloc(u32, @as(usize, width) * height);
+    defer std.testing.allocator.free(pixels);
+    menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns), dots_theme, .nintendo);
+
+    const l = menuLayout(width, height, menu.ui_layout);
+    const row = dotRowFor(&menu, width);
+    const cy: u32 = @intFromFloat(@round(l.dots_cy));
+    const hx: u32 = @intFromFloat(@round(widgets.pageDotHighlightX(row, row.start, 2.0)));
+    try std.testing.expectEqual(dots_theme.accent, pixels[physicalIndex(width, height, hx, cy)]);
+    const other_x: u32 = @intFromFloat(@round(row.dots[0].cx));
+    try std.testing.expect(pixels[physicalIndex(width, height, other_x, cy)] != dots_theme.background);
+}
+
+test "Save States hides scroll dots with a single entry" {
+    var menu = try testMenu();
+    defer menu.deinit(std.testing.allocator);
+    std.testing.allocator.free(menu.entries);
+    menu.entries = try std.testing.allocator.alloc(Entry, 1);
+    menu.entries[0] = .pending;
+    menu.has_restore = false;
+    menu.pending_index = 0;
+    menu.selected = 0;
+    menu.transition = .none;
+    const width: u32 = @intCast(device.config.screen_width);
+    const height: u32 = @intCast(device.config.screen_height);
+    const pixels = try std.testing.allocator.alloc(u32, @as(usize, width) * height);
+    defer std.testing.allocator.free(pixels);
+    menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns), dots_theme, .nintendo);
+    const cy: u32 = @intFromFloat(@round(menuLayout(width, height, menu.ui_layout).dots_cy));
+    for (0..width) |x| try std.testing.expectEqual(dots_theme.background, pixels[physicalIndex(width, height, @intCast(x), cy)]);
+}
+
+test "Save States toast stays clear of the dots" {
+    for ([_]u8{ 1, 2, 3 }) |scale| {
+        const ui = defaultLayout(scale);
+        const l = menuLayout(device.config.screen_width, device.config.screen_height, ui);
+        const body_line: f64 = @floatFromInt(ui.px(14) * 13 / 10);
+        try std.testing.expect(@as(f64, @floatFromInt(l.message_y)) + body_line < l.dots_cy - l.dot_radius);
+    }
+}
+
+test "Save States dots follow the entry slide" {
+    var menu = try testMenu();
+    defer menu.deinit(std.testing.allocator);
+    menu.transition = .entry;
+    menu.selected = 2;
+    const width: u32 = @intCast(device.config.screen_width);
+    const height: u32 = @intCast(device.config.screen_height);
+    const pixels = try std.testing.allocator.alloc(u32, @as(usize, width) * height);
+    defer std.testing.allocator.free(pixels);
+    menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns), dots_theme, .nintendo);
+    const l = menuLayout(width, height, menu.ui_layout);
+    const row = dotRowFor(&menu, width);
+    const hx: u32 = @intFromFloat(@round(widgets.pageDotHighlightX(row, row.start, 2.0)));
+    const settled_cy: u32 = @intFromFloat(@round(l.dots_cy));
+    const footer_top = menu.ui_layout.origin_y + menu.ui_layout.px(menu.ui_layout.viewport_height - UiLayout.footer_height);
+    for (footer_top..height) |y| try std.testing.expect(pixels[physicalIndex(width, height, hx, @intCast(y))] != dots_theme.accent);
+    var found = false;
+    for (settled_cy..footer_top) |y| found = found or pixels[physicalIndex(width, height, hx, @intCast(y))] == dots_theme.accent;
+    try std.testing.expect(found);
 }
