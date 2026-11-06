@@ -18,7 +18,6 @@ const Ctx = ctx_mod.Ctx;
 
 const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
 
-const HORIZONTAL_TITLE_Y: f32 = 438.0;
 const HORIZONTAL_MAX_DOTS: usize = 12;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
@@ -83,7 +82,7 @@ fn horizontalMetadataGeometry(layout: frame_mod.Layout) struct { baseline_y: f32
     const viewport_left = @as(f64, @floatFromInt(layout.origin_x));
     const viewport_right = viewport_left + @as(f64, @floatFromInt(layout.px(layout.viewport_width)));
     return .{
-        .baseline_y = @floatCast(@as(f64, @floatFromInt(layout.origin_y)) + (HORIZONTAL_TITLE_Y + 12.0) * scale),
+        .baseline_y = @floatFromInt(coverflow_mod.horizontalTitleTop(layout)),
         .clip_left = viewport_left + HORIZONTAL_TEXT_MARGIN * scale,
         .clip_right = viewport_right - HORIZONTAL_TEXT_MARGIN * scale,
         .font_size = 32.0 * scale,
@@ -228,4 +227,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const renderHorizontalMetadata = ModuleTestOwner.renderHorizontalMetadata;
     /// Provides the original declaration for regression tests.
     pub const ui = ModuleTestOwner.ui;
+    /// Provides the original declaration for regression tests.
+    pub const coverflow_mod = ModuleTestOwner.coverflow_mod;
 } else struct {};

@@ -36,7 +36,7 @@ fn testArtSource(
 
 test "1024x768 layout coverflow title uses scaled native bounds" {
     const bounds = horizontalMetadataGeometry(frame_mod.Layout.init(1024, 768, null, 3));
-    try std.testing.expectEqual(@as(f32, 675), bounds.baseline_y);
+    try std.testing.expectEqual(@as(f32, 603), bounds.baseline_y);
     try std.testing.expectEqual(@as(f64, 24), bounds.clip_left);
     try std.testing.expectEqual(@as(f64, 999), bounds.clip_right);
     try std.testing.expectEqual(@as(f64, 48), bounds.font_size);
@@ -1501,4 +1501,17 @@ test "horizontal coverflow dots keep clear of the title and cap at twelve" {
     try std.testing.expect(dots.cy - dots.radius - title_bottom >= @as(f64, @floatFromInt(layout.px(3))));
     try std.testing.expectEqual(@as(usize, 12), dots.window);
     try std.testing.expectEqual(@as(usize, 12), subject.TestAccess.horizontalDotsGeometry(frame_mod.Layout.init(1024, 768, null, 3)).window);
+}
+
+test "1024x768 horizontal coverflow stacks covers, title and dots above the footer" {
+    const layout = frame_mod.Layout.init(1024, 768, null, 3);
+    const footer_top: f64 = @floatFromInt(layout.origin_y + layout.px(layout.viewport_height - frame_mod.Layout.footer_height));
+    const dots = subject.TestAccess.horizontalDotsGeometry(layout);
+    const title = subject.TestAccess.horizontalMetadataGeometry(layout);
+    const title_top: f64 = title.baseline_y;
+    const title_bottom = title_top + title.font_size;
+    const cover_bottom: f64 = @floatFromInt(subject.TestAccess.coverflow_mod.horizontalCoverBottom(layout));
+    try std.testing.expect(cover_bottom < title_top);
+    try std.testing.expect(title_bottom + @as(f64, @floatFromInt(layout.px(3))) <= dots.cy - dots.radius);
+    try std.testing.expect(dots.cy + dots.radius < footer_top);
 }

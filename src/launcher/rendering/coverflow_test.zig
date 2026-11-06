@@ -89,8 +89,8 @@ test "1024x768 layout coverflow cards fit centered native viewport and preserve 
         try std.testing.expect(card.bounds.max_y <= @as(f32, @floatFromInt(large.origin_y + large.px(large.viewport_height))));
     }
     const selected = horizontalPlacementForLayout(large, 0, 0);
-    try std.testing.expectEqual(@as(f32, 540), selected.width);
-    try std.testing.expectEqual(@as(f32, 540), selected.height);
+    try std.testing.expectEqual(@as(f32, 467), selected.width);
+    try std.testing.expectEqual(@as(f32, 467), selected.height);
 }
 
 test "five coverflow cards stack inside the viewport throughout a selection change" {
@@ -154,10 +154,10 @@ test "1024x768 layout software card pixels match hardware plan rectangle" {
     for (surface.image_surface_argb.buf) |pixel| {
         if (pixel.a != 0) count += 1;
     }
-    try std.testing.expectEqual(@as(i32, 241), planned.x);
+    try std.testing.expectEqual(@as(i32, 278), planned.x);
     try std.testing.expectEqual(@as(i32, 123), planned.y);
-    try std.testing.expectEqual(@as(u32, 540), planned.width);
-    try std.testing.expectEqual(@as(u32, 540), planned.height);
+    try std.testing.expectEqual(@as(u32, 467), planned.width);
+    try std.testing.expectEqual(@as(u32, 467), planned.height);
     try std.testing.expectEqual(@as(usize, planned.width * planned.height), count);
 
     const offset_layout = TestLayout.init(1025, 769, 3);
