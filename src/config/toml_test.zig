@@ -103,7 +103,7 @@ test "parse: [overlays.752x560] table is ignored" {
     const content =
         \\name = "GBA"
         \\[overlays.752x560]
-        \\fit = ["bezels/fit.png"]
+        \\fit = ["overlays/fit.png"]
         \\[core_options]
         \\gpsp_save_method = "libretro"
     ;
@@ -135,7 +135,7 @@ test "parse core_options and overlays sections independent" {
     const content =
         \\name = "SNES"
         \\[overlays.752x560]
-        \\fit = ["bezels/fit.png"]
+        \\fit = ["overlays/fit.png"]
         \\[core_options]
         \\snes9x_2005_overclock_cycles = "compatible"
     ;
@@ -395,8 +395,8 @@ test "parse realistic full system.toml" {
         \\scale_mode = "fit"
         \\requires_bios = false
         \\[overlays.752x560]
-        \\fit = ["bezels/fit_snes.png"]
-        \\integer = ["bezels/int_snes.png"]
+        \\fit = ["overlays/fit_snes.png"]
+        \\integer = ["overlays/int_snes.png"]
         \\[core_options]
         \\snes9x_2005_overclock_cycles = "compatible"
     ;
@@ -467,13 +467,13 @@ const resolution_fixture =
     \\aspect_ratio = "3:2"
     \\scale_mode = "fit"
     \\[overlays.752x560]
-    \\fit = ["bezels/752x560/first.png", "bezels/752x560/second.png"]
-    \\integer = ["bezels/752x560/integer.png"]
+    \\fit = ["overlays/752x560/first.png", "overlays/752x560/second.png"]
+    \\integer = ["overlays/752x560/integer.png"]
     \\[overlays.1024x768]
     \\name = "Wrong name"
     \\extensions = [".wrong"]
-    \\fit = ["bezels/1024x768/first.png"]
-    \\integer = ["bezels/1024x768/integer.png"]
+    \\fit = ["overlays/1024x768/first.png"]
+    \\integer = ["overlays/1024x768/integer.png"]
     \\[core_options]
     \\frameskip = "disabled"
 ;

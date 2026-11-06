@@ -38,4 +38,4 @@ Read these when the task touches the area:
 - `docs/argon-bootstrap.md`: supervisor, card layout, packaging outputs, GitHub Actions and `act`.
 - `docs/early-boot.md`: kernel-module boot chain, deployment, update publication.
 - `docs/cores.md` and `vendor/argon/docs/cores.md`: core forks and bumping them.
-- `docs/overlay-sets.md`: per-resolution bezel overlays in `system.toml`.
+- `docs/overlay-sets.md`: overlay filenames, locations and SD card overrides.

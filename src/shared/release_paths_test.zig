@@ -36,6 +36,6 @@ test "userCoreFile builds per-profile path and rejects traversal" {
 
 test "systemFile joins relative bezel paths and rejects absolute" {
     var buf: [256]u8 = undefined;
-    try std.testing.expectEqualStrings("/s/GBA.system/bezels/752x560/3x2.png", try paths.systemFile(&buf, "/s/GBA.system", "bezels/752x560/3x2.png"));
+    try std.testing.expectEqualStrings("/s/GBA.system/overlays/752x560.fit.png", try paths.systemFile(&buf, "/s/GBA.system", "overlays/752x560.fit.png"));
     try std.testing.expectError(error.InvalidPathComponent, paths.systemFile(&buf, "/s/GBA.system", "/etc/passwd"));
 }

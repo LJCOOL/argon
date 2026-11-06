@@ -1,27 +1,33 @@
-# Overlay sets
+# Overlays
 
-Each system defines one overlay set per rendering resolution in its `system.toml`. Argon automatically selects the set matching the device's screen width and height. Devices with the same rendering resolution share that set.
+A system has at most one overlay per rendering resolution and screen-size mode. Argon finds it by filename; `system.toml` does not list overlays.
 
-```toml
-[overlays.752x560]
-fit = ["bezels/752x560/3x2.png"]
-integer = ["bezels/752x560/3x2.png"]
+## Filenames
 
-[overlays.1024x768]
-fit = ["bezels/1024x768/3x2.png"]
-integer = ["bezels/1024x768/3x2.png"]
+```
+<width>x<height>.fit.png
+<width>x<height>.integer.png
 ```
 
-Use positive decimal dimensions separated by a lowercase `x`, without leading zeros. Use Argon's rendering dimensions from `device.config`: Flip uses `752x560`.
+Width and height are Argon's rendering dimensions from `device.config` (Flip: `752x560`). Each image must match them exactly; Argon does not resize overlays.
 
-Store PNGs in `systems/<TAG>.system/bezels/<width>x<height>/`. Paths in the arrays are relative to the system directory. Parent-directory traversal and absolute paths are invalid. Each image must exactly match the device's rendering dimensions; Argon does not resize overlays.
+## Locations
 
-The `fit` and `integer` arrays list the available overlays for each screen-size mode, in selection order. An omitted array has no overlays. Stretch mode continues to disable overlays.
+1. `/mnt/SDCARD/Overlays/<TAG>/<file>` — SD card override. The `<TAG>` folder matches the system tag case-insensitively.
+2. `<system dir>/overlays/<file>` — the overlay shipped in the system package, or in a `/mnt/SDCARD/Systems/<TAG>.system` override.
 
-If the system has no set for the device's resolution, Argon offers no overlays. It does not fall back to another resolution. Missing or invalid images retain the existing loader warnings and remain unavailable for rendering.
+Argon checks each mode separately, so an override for `752x560.fit.png` replaces only the fit overlay. Lookup happens once when systems are scanned at launcher start.
 
-Release packaging includes all supplied resolution directories in common system assets. The existing artwork supplies the `752x560` sets; `1024x768` artwork must be supplied separately.
+## Modes
 
-## Migrating existing configurations
+- Fit uses `.fit.png`.
+- Integer and Overscale use `.integer.png`.
+- Stretch never shows an overlay.
 
-Replace `[overlays]` with `[overlays.<width>x<height>]`, move the images into the matching resolution directory, and update the array paths. Unqualified `[overlays]` tables no longer supply choices. Existing persisted overlay indices retain their meaning within the selected mode's ordered list and use the existing bounds handling.
+There is no fallback between modes or resolutions. A mode without its file has no overlay.
+
+## Setting
+
+The in-game Overlay row is On or Off. It reads None when the current mode has no overlay and Unavailable in Stretch. The choice persists in `settings.toml` as `overlay = "on"` or `"off"` and survives switching to a mode without an overlay.
+
+Older `overlay_index` values read as On when greater than zero and Off otherwise. `[overlays]` and `[overlays.<W>x<H>]` tables in `system.toml` are ignored.
