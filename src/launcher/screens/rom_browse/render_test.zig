@@ -37,7 +37,7 @@ fn testArtSource(
 
 test "1024x768 layout coverflow title uses scaled native bounds" {
     const bounds = horizontalMetadataGeometry(frame_mod.Layout.init(1024, 768, null, 3));
-    try std.testing.expectEqual(@as(f32, 597), bounds.baseline_y);
+    try std.testing.expectEqual(@as(f32, 591), bounds.baseline_y);
     try std.testing.expectEqual(@as(f64, 24), bounds.clip_left);
     try std.testing.expectEqual(@as(f64, 999), bounds.clip_right);
     try std.testing.expectEqual(@as(f64, 48), bounds.font_size);
@@ -787,7 +787,7 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     for (0..560) |y| {
         for (0..752) |x| {
             if (!std.meta.eql(logicalPixel(&surface, x, y), accent)) continue;
-            if (x >= 196 and x < 556 and y >= 78 and y < 438) center_pixels += 1;
+            if (x >= 196 and x < 556 and y >= 74 and y < 434) center_pixels += 1;
             if (x >= 16 and x < 180 and y >= 180 and y < 344) left_pixels += 1;
             if (x >= 572 and x < 736 and y >= 180 and y < 344) right_pixels += 1;
             const in_uncovered_row_band =
@@ -970,7 +970,7 @@ test "rom browser horizontal coverflow leaves missing art blank with a stale sna
     @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
     try render(&ctx, &ctx.screen.rom_browse);
     var border_pixels: usize = 0;
-    for (78..438) |y| {
+    for (74..434) |y| {
         for (256..496) |x| {
             if (std.meta.eql(logicalPixel(&surface, x, y), ui.argbFromU32(ctx.theme.accent))) border_pixels += 1;
         }
@@ -992,7 +992,7 @@ test "rom browser horizontal coverflow leaves missing art blank with a stale sna
     @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
     try render(&ctx, &ctx.screen.rom_browse);
     border_pixels = 0;
-    for (78..438) |y| {
+    for (74..434) |y| {
         for (256..496) |x| {
             if (std.meta.eql(logicalPixel(&surface, x, y), ui.argbFromU32(ctx.theme.accent))) border_pixels += 1;
         }
@@ -1093,14 +1093,14 @@ test "rom browser horizontal coverflow moves cards and title without a position 
             for (0..752) |x| {
                 const pixel = logicalPixel(&surface, x, y);
                 if (std.meta.eql(pixel, accent) and x >= 256 and x < 496) accent_min_y[sample] = @min(accent_min_y[sample], y);
-                if (y >= 438 + @as(usize, @intFromFloat(coverflow_y)) and std.meta.eql(pixel, accent)) metadata_min_y[sample] = @min(metadata_min_y[sample], y);
+                if (y >= 434 + @as(usize, @intFromFloat(coverflow_y)) and std.meta.eql(pixel, accent)) metadata_min_y[sample] = @min(metadata_min_y[sample], y);
                 if (y >= position_band_start and !std.meta.eql(pixel, background)) position_band_pixels[sample] += 1;
             }
         }
     }
 
-    try std.testing.expectEqual(@as(usize, 78), accent_min_y[0]);
-    try std.testing.expectEqual(@as(usize, 98), accent_min_y[1]);
+    try std.testing.expectEqual(@as(usize, 74), accent_min_y[0]);
+    try std.testing.expectEqual(@as(usize, 94), accent_min_y[1]);
     try std.testing.expect(metadata_min_y[0] < 560);
     try std.testing.expectEqual(metadata_min_y[0] + 20, metadata_min_y[1]);
     try std.testing.expectEqual(@as(usize, 0), position_band_pixels[0]);

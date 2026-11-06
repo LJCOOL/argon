@@ -76,7 +76,7 @@ const TestLayout = struct {
 test "1024x768 layout coverflow cards fit centered native viewport and preserve Flip bounds" {
     const flip = horizontalPlacementForLayout(TestLayout.init(752, 560, 2), 0, 0);
     try std.testing.expectEqual(@as(f32, 196), flip.bounds.min_x);
-    try std.testing.expectEqual(@as(f32, 78), flip.bounds.min_y);
+    try std.testing.expectEqual(@as(f32, 74), flip.bounds.min_y);
     try std.testing.expectEqual(@as(f32, 556), flip.bounds.max_x);
     try std.testing.expectEqual(@as(f32, 360), flip.width);
     try std.testing.expectEqual(@as(f32, 360), flip.height);
@@ -155,7 +155,7 @@ test "1024x768 layout software card pixels match hardware plan rectangle" {
         if (pixel.a != 0) count += 1;
     }
     try std.testing.expectEqual(@as(i32, 278), planned.x);
-    try std.testing.expectEqual(@as(i32, 117), planned.y);
+    try std.testing.expectEqual(@as(i32, 111), planned.y);
     try std.testing.expectEqual(@as(u32, 467), planned.width);
     try std.testing.expectEqual(@as(u32, 467), planned.height);
     try std.testing.expectEqual(@as(usize, planned.width * planned.height), count);
@@ -202,7 +202,7 @@ fn logicalCardPixel(
 test "horizontal center placement is centered and full size" {
     const placement = horizontalPlacement(0.0, 0.0);
     try std.testing.expectEqual(@as(f32, 196.0), placement.quad[0].x);
-    try std.testing.expectEqual(@as(f32, 78.0), placement.quad[0].y);
+    try std.testing.expectEqual(@as(f32, 74.0), placement.quad[0].y);
     try std.testing.expectEqual(@as(f32, 360.0), placement.width);
     try std.testing.expectEqual(@as(f32, 360.0), placement.height);
 }
@@ -375,7 +375,7 @@ test "scaled card samples source pixels through logical coordinates" {
     atlas.setPixelTarget(.software);
     drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
 
-    const physical = atlas.sourcePixelPosition(.software, SCREEN_W, SCREEN_H, 376, 258);
+    const physical = atlas.sourcePixelPosition(.software, SCREEN_W, SCREEN_H, 376, 254);
     const pixel = destination[@as(usize, @intCast(physical.y)) * SCREEN_W + @as(usize, @intCast(physical.x))];
     try std.testing.expectEqual(@as(u8, 0xff), pixel.r);
 }
@@ -402,10 +402,10 @@ test "scaled card reverses software-rotated source for hardware targets" {
     defer atlas.setPixelTarget(previous_target);
     atlas.setPixelTarget(.hardware);
     drawScaledCard(&surface, source[0 .. source.len - 1], horizontalPlacement(0.0, 0.0));
-    try std.testing.expectEqual(@as(u8, 0), destination[78 * SCREEN_W + 196].b);
+    try std.testing.expectEqual(@as(u8, 0), destination[74 * SCREEN_W + 196].b);
 
     drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
-    const pixel = destination[78 * SCREEN_W + 196];
+    const pixel = destination[74 * SCREEN_W + 196];
     try std.testing.expectEqual(@as(u8, 0xff), pixel.b);
 }
 

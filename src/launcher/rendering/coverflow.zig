@@ -11,11 +11,11 @@ const SCREEN_W: u32 = device.config.screen_width;
 const SCREEN_H: u32 = device.config.screen_height;
 
 const H_SEL_X: f32 = 196.0;
-const H_SEL_Y: f32 = 78.0;
+const H_SEL_Y: f32 = 74.0;
 const H_SIDE_SCALE: f32 = 0.78;
 const H_GAP: f32 = 16.0;
 /// Logical layout units from the footer up to the horizontal title's top edge.
-pub const H_TITLE_RISE: u32 = 29;
+pub const H_TITLE_RISE: u32 = 31;
 /// Logical layout units kept between the cover bottom and the title top.
 const H_TITLE_GAP: u32 = 4;
 /// Logical footer height, matching the shared launcher layout.
