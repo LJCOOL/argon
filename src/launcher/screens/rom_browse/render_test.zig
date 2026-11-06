@@ -1477,3 +1477,17 @@ test "horizontal coverflow dot snaps when animations are off" {
         }
     }.check);
 }
+
+test "horizontal coverflow dots fade with the coverflow transition" {
+    try renderHorizontalDotsFor(50, 0, struct {
+        fn setup(_: *Ctx) void {
+            frame_mod.frame.transition = .{ .coverflow_opacity = 0 };
+        }
+    }.setup, struct {
+        fn check(surface: *const z2d.Surface, ctx: *Ctx) !void {
+            const background = ui.argbFromU32(ctx.theme.background);
+            try std.testing.expectEqual(background, logicalPixel(surface, dotX(0), dotY()));
+            try std.testing.expectEqual(background, logicalPixel(surface, dotX(1), dotY()));
+        }
+    }.check);
+}

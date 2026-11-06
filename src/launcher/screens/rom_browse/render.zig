@@ -65,8 +65,18 @@ fn renderHorizontalDots(ctx: *const Ctx, state: *const RomBrowseState, zctx: *z2
     const geometry = horizontalDotsGeometry(f.layout);
     const position = ctx.current_pos;
     const row = widgets.pageDotsLayout(geometry.center_x + transition_x, position, state.roms.len, geometry.window, geometry.spacing, geometry.radius);
-    const dot_color = (ctx.theme.foreground & 0x00ffffff) | 0x50000000;
-    try widgets.drawPageDots(zctx, geometry.cy + transition_y, row, widgets.pageDotHighlightX(row, row.start, position), geometry.radius, dot_color, ctx.theme.accent);
+    // Fade with the title and covers on game launch and exit.
+    const opacity = f.transition.coverflow_opacity;
+    if (opacity == 0) return;
+    const dot_color = withOpacity(ctx.theme.foreground, 0x50, opacity);
+    const active_color = withOpacity(ctx.theme.accent, 0xff, opacity);
+    try widgets.drawPageDots(zctx, geometry.cy + transition_y, row, widgets.pageDotHighlightX(row, row.start, position), geometry.radius, dot_color, active_color);
+}
+
+/// Replaces a colour's alpha with `alpha` scaled by the transition `opacity`.
+fn withOpacity(color: u32, alpha: u8, opacity: u8) u32 {
+    const scaled: u32 = @as(u32, alpha) * opacity / 255;
+    return (color & 0x00ffffff) | (scaled << 24);
 }
 
 fn horizontalMetadataGeometry(layout: frame_mod.Layout) struct { baseline_y: f32, clip_left: f64, clip_right: f64, font_size: f64 } {
