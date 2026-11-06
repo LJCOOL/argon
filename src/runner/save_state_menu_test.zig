@@ -525,6 +525,7 @@ test "Save States returns to the game after a successful save" {
     menu.selected = 1;
 
     try std.testing.expectEqual(Action.close, subject.TestAccess.finishSave(&menu, std.testing.allocator, .{ .saved = 11 }));
+    try std.testing.expectEqual(@as(?[]const u8, null), menu.message);
     try std.testing.expect(menu.transitionComplete(@intCast(menu.transition_started_ns + transition_duration_ns)));
 }
 

@@ -287,7 +287,6 @@ pub const Menu = struct {
                 }
                 self.transition = .loading;
                 self.transition_started_ns = monotonicNs();
-                self.setMessage("Loaded");
                 return .loaded;
             },
             .delete => {
@@ -330,8 +329,7 @@ pub const Menu = struct {
                 self.setMessage("Save failed");
                 return .stay;
             },
-            .saved => self.setMessage("Saved"),
-            .saved_without_preview => self.setMessage("Saved without preview"),
+            .saved, .saved_without_preview => {},
         }
         return self.beginClose(allocator);
     }
