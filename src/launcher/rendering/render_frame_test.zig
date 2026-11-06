@@ -18,14 +18,14 @@ test "launcher metrics preserve Flip geometry and expand 1024x768 layout rows" {
     try std.testing.expectEqual(@as(u32, 44), flip.row_pitch);
     try std.testing.expectEqual(@as(u32, 32), flip.body_font);
     try std.testing.expectEqual(@as(u32, 55), flip.list_top);
-    try std.testing.expectEqual(@as(usize, 9), flip.list_capacity);
+    try std.testing.expectEqual(@as(usize, 10), flip.list_capacity);
     try std.testing.expectEqual(@as(f64, 8), flip.bar_margin_x);
     try std.testing.expectEqual(@as(f64, 752), flip.clip_right);
     const large = LauncherMetrics.init(Layout.init(1024, 768, null, 3));
     try std.testing.expectEqual(@as(u32, 66), large.row_pitch);
     try std.testing.expectEqual(@as(u32, 48), large.body_font);
     try std.testing.expectEqual(@as(u32, 82), large.list_top);
-    try std.testing.expectEqual(@as(usize, 8), large.list_capacity);
+    try std.testing.expectEqual(@as(usize, 9), large.list_capacity);
     try std.testing.expectEqual(@as(f64, 1023), large.clip_right);
 }
 

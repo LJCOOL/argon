@@ -44,7 +44,7 @@ pub const LauncherMetrics = struct {
         const list_top = layout.origin_y + 55 * scale / 2;
         const footer_top = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
         const row_pitch = layout.px(Layout.row_pitch);
-        const available = footer_top - @min(footer_top, list_top + 10 * scale / 2);
+        const available = footer_top - @min(footer_top, list_top + 4 * scale / 2);
         return .{
             .row_pitch = row_pitch,
             .body_font = layout.px(Layout.body_font),
