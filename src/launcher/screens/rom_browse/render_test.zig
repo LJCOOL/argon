@@ -1401,3 +1401,79 @@ test "vertical coverflow scroll bar sits at the screen right edge" {
     const bar_y = frame_mod.frame.metrics.list_top + layout.px(8);
     try std.testing.expectEqual(ui.argbFromU32(ctx.theme.accent), logicalPixel(&surface, bar_x, bar_y));
 }
+
+fn renderHorizontalDotsFor(rom_count: usize, selected: usize, setup: *const fn (*Ctx) void, check: *const fn (*const z2d.Surface, *Ctx) anyerror!void) !void {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752, 560);
+    zctx.rotate(std.math.pi);
+    var ctx: Ctx = undefined;
+    var cache: art_mod.ArtCache = undefined;
+    const roms = try allocator.alloc(browse.RomEntry, rom_count);
+    defer allocator.free(roms);
+    for (roms) |*rom| rom.* = .{ .display_name = @constCast("Game"), .file_path = @constCast("/game.gb"), .system = undefined, .is_bundle = false };
+    try initHorizontalRenderTest(allocator, &surface, &zctx, roms[0..@min(rom_count, 3)], &ctx, &cache);
+    defer cache.deinit();
+    defer ctx.deinit();
+    ctx.screen.rom_browse.roms = roms;
+    ctx.screen.rom_browse.selected = selected;
+    ctx.current_pos = @floatFromInt(selected);
+    ctx.animating = false;
+    frame_mod.frame.art_snap_valid = false;
+    setup(&ctx);
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    try render(&ctx, &ctx.screen.rom_browse);
+    try check(&surface, &ctx);
+}
+
+fn noSetup(_: *Ctx) void {}
+
+fn dotX(index: usize) usize {
+    const g = subject.TestAccess.horizontalDotsGeometry(frame_mod.frame.layout);
+    const first = g.center_x - g.spacing * @as(f64, @floatFromInt(g.window - 1)) / 2.0;
+    return @intFromFloat(first + g.spacing * @as(f64, @floatFromInt(index)));
+}
+
+fn dotY() usize {
+    return @intFromFloat(subject.TestAccess.horizontalDotsGeometry(frame_mod.frame.layout).cy);
+}
+
+test "horizontal coverflow draws a lit dot under the selection" {
+    try renderHorizontalDotsFor(50, 0, noSetup, struct {
+        fn check(surface: *const z2d.Surface, ctx: *Ctx) !void {
+            const accent = ui.argbFromU32(ctx.theme.accent);
+            try std.testing.expectEqual(accent, logicalPixel(surface, dotX(0), dotY()));
+            try std.testing.expect(!std.meta.eql(accent, logicalPixel(surface, dotX(1), dotY())));
+        }
+    }.check);
+}
+
+test "horizontal coverflow draws no dots for a single ROM" {
+    try renderHorizontalDotsFor(1, 0, noSetup, struct {
+        fn check(surface: *const z2d.Surface, ctx: *Ctx) !void {
+            const background = ui.argbFromU32(ctx.theme.background);
+            const y = dotY();
+            for (0..752) |x| try std.testing.expectEqual(background, logicalPixel(surface, x, y));
+        }
+    }.check);
+}
+
+test "horizontal coverflow dot snaps when animations are off" {
+    defer @import("osd").resetState();
+    try renderHorizontalDotsFor(50, 0, struct {
+        fn setup(ctx: *Ctx) void {
+            @import("osd").setAnimationsEnabled(false);
+            ctx.screen.rom_browse.selected = 1;
+            ctx.startLerp(1);
+            // A settled lerp leaves nothing to animate.
+            std.debug.assert(!ctx.animating);
+        }
+    }.setup, struct {
+        fn check(surface: *const z2d.Surface, ctx: *Ctx) !void {
+            try std.testing.expectEqual(ui.argbFromU32(ctx.theme.accent), logicalPixel(surface, dotX(1), dotY()));
+        }
+    }.check);
+}

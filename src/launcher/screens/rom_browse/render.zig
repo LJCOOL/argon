@@ -12,6 +12,7 @@ const marquee = @import("marquee");
 const coverflow_mod = @import("coverflow");
 const ui = @import("ui");
 const list_rows = @import("list_rows");
+const z2d = @import("z2d");
 
 const Ctx = ctx_mod.Ctx;
 
@@ -41,6 +42,31 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixel
         @floatCast(geometry.clip_right + transition_x),
         f.transition.coverflow_opacity,
     );
+}
+
+fn horizontalDotsGeometry(layout: frame_mod.Layout) struct { center_x: f64, cy: f64, spacing: f64, radius: f64, window: usize } {
+    const metadata = horizontalMetadataGeometry(layout);
+    const viewport_w = layout.px(layout.viewport_width);
+    const spacing = layout.px(14);
+    const footer_top: f64 = @floatFromInt(layout.origin_y + layout.px(layout.viewport_height - frame_mod.Layout.footer_height));
+    // Sit midway between the title's bottom edge and the footer; the title is drawn downwards from baseline_y.
+    const title_bottom = @as(f64, metadata.baseline_y) + metadata.font_size;
+    return .{
+        .center_x = @as(f64, @floatFromInt(layout.origin_x)) + @as(f64, @floatFromInt(viewport_w)) / 2.0,
+        .cy = @round((title_bottom + footer_top) / 2.0),
+        .spacing = @floatFromInt(spacing),
+        .radius = @floatFromInt(layout.px(3)),
+        .window = @min(widgets.max_dots, (viewport_w / spacing) -| 2),
+    };
+}
+
+fn renderHorizontalDots(ctx: *const Ctx, state: *const RomBrowseState, zctx: *z2d.Context, transition_x: f64, transition_y: f64) !void {
+    const f = &frame_mod.frame;
+    const geometry = horizontalDotsGeometry(f.layout);
+    const position = ctx.current_pos;
+    const row = widgets.pageDotsLayout(geometry.center_x + transition_x, position, state.roms.len, geometry.window, geometry.spacing, geometry.radius);
+    const dot_color = (ctx.theme.foreground & 0x00ffffff) | 0x50000000;
+    try widgets.drawPageDots(zctx, geometry.cy + transition_y, row, widgets.pageDotHighlightX(row, row.start, position), geometry.radius, dot_color, ctx.theme.accent);
 }
 
 fn horizontalMetadataGeometry(layout: frame_mod.Layout) struct { baseline_y: f32, clip_left: f64, clip_right: f64, font_size: f64 } {
@@ -79,6 +105,8 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                 }
                 const metadata_pixels = if (f.art_plan != null) f.foreground_pixels orelse f.pixels else f.pixels;
                 renderHorizontalMetadata(ctx, state, metadata_pixels, f.transition.list_x, f.transition.coverflow_y);
+                const dots_zctx = if (f.art_plan != null) f.foreground_zctx orelse f.zctx else f.zctx;
+                try renderHorizontalDots(ctx, state, dots_zctx, f.transition.list_x, f.transition.coverflow_y);
             }
             return;
         },
@@ -185,6 +213,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const frame_mod = ModuleTestOwner.frame_mod;
     /// Provides the original declaration for regression tests.
     pub const horizontalMetadataGeometry = ModuleTestOwner.horizontalMetadataGeometry;
+    /// Provides the original declaration for regression tests.
+    pub const horizontalDotsGeometry = ModuleTestOwner.horizontalDotsGeometry;
     /// Provides the original declaration for regression tests.
     pub const renderHorizontalMetadata = ModuleTestOwner.renderHorizontalMetadata;
     /// Provides the original declaration for regression tests.
