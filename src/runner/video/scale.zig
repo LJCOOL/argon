@@ -55,8 +55,15 @@ pub fn refreshLutsForSourceDimensions(src_w: u32, src_h: u32) bool {
     if (!state.scale_ready) return false;
     if (src_w == state.last_src_w and src_h == state.last_src_h) return false;
 
-    // Overscale crop depends on source size, so its rect follows the new dimensions.
-    if (state.mode == .overscale and src_w > 0 and src_h > 0) applyOverscaleRect(state, src_w, src_h);
+    // Integer and Overscale rects depend on source size, so they follow the new dimensions.
+    if (src_w > 0 and src_h > 0) switch (state.mode) {
+        .overscale => applyOverscaleRect(state, src_w, src_h),
+        .integer => {
+            const rect = computeIntegerRect(src_w, src_h);
+            applyRect(state, rect.draw_w, rect.draw_h, rect.x_off, rect.y_off);
+        },
+        else => {},
+    };
     computeNearestLuts(src_w, src_h);
     state.last_src_w = src_w;
     state.last_src_h = src_h;
@@ -76,8 +83,8 @@ pub fn computeIntegerRect(src_w: u32, src_h: u32) struct { draw_w: u32, draw_h: 
     const fb_w = device.config.screen_width;
     const fb_h = device.config.screen_height;
     const multiplier = @max(@min(fb_w / src_w, fb_h / src_h), 1);
-    const draw_w = src_w * multiplier;
-    const draw_h = src_h * multiplier;
+    const draw_w = @min(src_w * multiplier, fb_w);
+    const draw_h = @min(src_h * multiplier, fb_h);
     return .{ .draw_w = draw_w, .draw_h = draw_h, .x_off = (fb_w - draw_w) / 2, .y_off = (fb_h - draw_h) / 2 };
 }
 

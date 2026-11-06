@@ -156,3 +156,25 @@ test "overscale lookups skip cropped rows and reset outside overscale" {
     try std.testing.expectEqual(@as(u32, 0), state.scale.crop_x);
     try std.testing.expectEqual(@as(u32, 0), state.scale.crop_y);
 }
+
+test "integer rect follows a frame size change" {
+    var state: subject.State = .{};
+    subject.bind(&state);
+    defer subject.unbind();
+    const geo: @import("libretro").c.retro_game_geometry = .{ .base_width = 320, .base_height = 240, .max_width = 640, .max_height = 480, .aspect_ratio = 0 };
+    scale.setScaleParams(.integer, null, geo);
+    try std.testing.expect(scale.refreshLutsForSourceDimensions(512, 240));
+    const r = scale.computeIntegerRect(512, 240);
+    try std.testing.expectEqual(r.draw_w, state.scale.scale_draw_w);
+    try std.testing.expectEqual(r.draw_h, state.scale.scale_draw_h);
+    try std.testing.expectEqual(r.x_off, state.scale.scale_x_off);
+    try std.testing.expectEqual(r.y_off, state.scale.scale_y_off);
+}
+
+test "integer rect clamps a frame wider than the screen" {
+    const r = scale.computeIntegerRect(1024, 480);
+    try std.testing.expectEqual(@as(u32, 752), r.draw_w);
+    try std.testing.expectEqual(@as(u32, 0), r.x_off);
+    try std.testing.expectEqual(@as(u32, 480), r.draw_h);
+    try std.testing.expectEqual(@as(u32, 40), r.y_off);
+}
