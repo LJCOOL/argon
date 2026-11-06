@@ -18,7 +18,8 @@ const Ctx = ctx_mod.Ctx;
 
 const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
 
-const HORIZONTAL_TITLE_Y: f32 = 442.0;
+const HORIZONTAL_TITLE_Y: f32 = 438.0;
+const HORIZONTAL_MAX_DOTS: usize = 12;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
 fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixels: []u32, transition_x: f64, transition_y: f64) void {
@@ -45,18 +46,16 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixel
 }
 
 fn horizontalDotsGeometry(layout: frame_mod.Layout) struct { center_x: f64, cy: f64, spacing: f64, radius: f64, window: usize } {
-    const metadata = horizontalMetadataGeometry(layout);
     const viewport_w = layout.px(layout.viewport_width);
     const spacing = layout.px(14);
-    const footer_top: f64 = @floatFromInt(layout.origin_y + layout.px(layout.viewport_height - frame_mod.Layout.footer_height));
-    // Sit midway between the title's bottom edge and the footer; the title is drawn downwards from baseline_y.
-    const title_bottom = @as(f64, metadata.baseline_y) + metadata.font_size;
+    const footer_top = layout.origin_y + layout.px(layout.viewport_height - frame_mod.Layout.footer_height);
     return .{
         .center_x = @as(f64, @floatFromInt(layout.origin_x)) + @as(f64, @floatFromInt(viewport_w)) / 2.0,
-        .cy = @round((title_bottom + footer_top) / 2.0),
+        // Anchored to the footer so the title can move without crowding the dots.
+        .cy = @floatFromInt(footer_top - layout.px(5)),
         .spacing = @floatFromInt(spacing),
         .radius = @floatFromInt(layout.px(3)),
-        .window = @min(widgets.max_dots, (viewport_w / spacing) -| 2),
+        .window = @min(HORIZONTAL_MAX_DOTS, (viewport_w / spacing) -| 2),
     };
 }
 

@@ -36,7 +36,7 @@ fn testArtSource(
 
 test "1024x768 layout coverflow title uses scaled native bounds" {
     const bounds = horizontalMetadataGeometry(frame_mod.Layout.init(1024, 768, null, 3));
-    try std.testing.expectEqual(@as(f32, 681), bounds.baseline_y);
+    try std.testing.expectEqual(@as(f32, 675), bounds.baseline_y);
     try std.testing.expectEqual(@as(f64, 24), bounds.clip_left);
     try std.testing.expectEqual(@as(f64, 999), bounds.clip_right);
     try std.testing.expectEqual(@as(f64, 48), bounds.font_size);
@@ -1490,4 +1490,15 @@ test "horizontal coverflow dots fade with the coverflow transition" {
             try std.testing.expectEqual(background, logicalPixel(surface, dotX(1), dotY()));
         }
     }.check);
+}
+
+test "horizontal coverflow dots keep clear of the title and cap at twelve" {
+    // Flip layout only: the 1024x768 coverflow is laid out in scaled 2x pixels and its title already meets the footer.
+    const layout = frame_mod.Layout.init(752, 560, null, 2);
+    const dots = subject.TestAccess.horizontalDotsGeometry(layout);
+    const title = subject.TestAccess.horizontalMetadataGeometry(layout);
+    const title_bottom = @as(f64, title.baseline_y) + title.font_size;
+    try std.testing.expect(dots.cy - dots.radius - title_bottom >= @as(f64, @floatFromInt(layout.px(3))));
+    try std.testing.expectEqual(@as(usize, 12), dots.window);
+    try std.testing.expectEqual(@as(usize, 12), subject.TestAccess.horizontalDotsGeometry(frame_mod.Layout.init(1024, 768, null, 3)).window);
 }
