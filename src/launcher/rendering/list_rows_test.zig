@@ -179,13 +179,15 @@ test "scroll indicator is absent when the list fits" {
     for (result.buf) |pixel| try std.testing.expect(std.meta.eql(pixel, result.background));
 }
 
-test "scroll indicator follows the list transition offset" {
-    const result = try drawIndicatorFor(20, -40);
+test "scroll indicator exits to the right as the list slides left" {
+    const result = try drawIndicatorFor(20, -4);
     defer std.testing.allocator.free(result.buf);
     const l = frame_mod.frame.layout;
     const y = frame_mod.frame.metrics.list_top + l.px(8);
-    try std.testing.expect(std.meta.eql(pixelAt(result.buf, scrollBarColumn(l.px(4), l.px(2), -40), y), result.accent));
-    try std.testing.expect(!std.meta.eql(pixelAt(result.buf, scrollBarColumn(l.px(4), l.px(2), 0), y), result.accent));
+    const settled_left: usize = @intFromFloat(frame_mod.frame.metrics.clip_right - @as(f64, @floatFromInt(l.px(4) + l.px(2))));
+    // Moved 4px right: the settled left edge is clear and the shifted bar is lit.
+    try std.testing.expect(!std.meta.eql(pixelAt(result.buf, settled_left + 1, y), result.accent));
+    try std.testing.expect(std.meta.eql(pixelAt(result.buf, settled_left + 5, y), result.accent));
 }
 
 test "selection bar leaves room for the scroll bar when the list overflows" {
