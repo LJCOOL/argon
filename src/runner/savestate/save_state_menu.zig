@@ -76,12 +76,12 @@ pub const Menu = struct {
     slot_dir: [:0]u8,
     /// Stores the I/O interface used for subsequent preview refreshes.
     io: std.Io,
-    /// Stores Restore, Pending, then committed states newest first.
+    /// Stores Restore if present, Pending if uncommitted, then committed states newest first.
     entries: []Entry,
     /// Records whether a Restore state existed when the menu opened.
     has_restore: bool = false,
     /// Identifies the temporary capture while it remains uncommitted.
-    pending_index: ?usize = 1,
+    pending_index: ?usize = null,
     /// Borrows the latest retained game frame while the modal menu is open.
     pending_frame: ?core_frame.FrameView,
     /// Owns the paused game's preview independently of the history cache during closing.
@@ -89,7 +89,7 @@ pub const Menu = struct {
     /// Sets the scale for menu text, spacing, and footer hints.
     ui_layout: UiLayout = UiLayout.init(device.config.screen_width, device.config.screen_height, null, device.config.default_ui_scale),
     /// Identifies the selected display-order entry.
-    selected: usize = 1,
+    selected: usize = 0,
     /// Stores the starting position of the active entry-selection lerp.
     selection_animation: ?SelectionAnimation = null,
     /// Lazily caches previews for the five cards nearest the selection.
@@ -322,6 +322,11 @@ pub const Menu = struct {
                     return .stay;
                 };
                 self.setMessage("Deleted");
+                if (self.entries.len == 0) {
+                    self.transition = .closing;
+                    self.transition_started_ns = monotonicNs();
+                    return .close;
+                }
             },
             .close => {
                 if (self.pending_frame) |frame| self.closing_preview = composePreview(allocator, frame);
@@ -352,7 +357,7 @@ pub const Menu = struct {
         self.clearPreviewCards(allocator);
         allocator.free(self.entries);
         self.entries = entries;
-        self.selected = @min(self.selected, entries.len - 1);
+        self.selected = @min(self.selected, entries.len -| 1);
         self.selection_animation = null;
         self.refreshVisiblePreviews(allocator, self.io);
     }
@@ -397,6 +402,8 @@ pub const Menu = struct {
         atlas.setPixelTarget(.software);
         defer atlas.setPixelTarget(previous_pixel_target);
         @memset(pixels[0..required], theme.background);
+        // Deleting the last state leaves no card to draw while the menu closes.
+        if (self.entries.len == 0) return;
 
         const now: u64 = if (now_ns < 0) 0 else @intCast(now_ns);
         const transition_t = if (!osd.get().animations_enabled) @as(f32, 1) else @min(1.0, @as(f32, @floatFromInt(now -| self.transition_started_ns)) / @as(f32, @floatFromInt(transition_duration_ns)));
@@ -491,7 +498,7 @@ pub const Menu = struct {
             const expanded_h = selected_height + @as(u32, @intFromFloat(@as(f32, @floatFromInt(height - selected_height)) * reverse_zoom_t));
             const expanded_x = (width -| expanded_w) / 2;
             const expanded_y = (height -| expanded_h) / 2;
-            if (self.cachedPreview(1)) |pending_card| {
+            if (self.cachedPreview(self.pending_index orelse self.selected)) |pending_card| {
                 if (pending_card.pixels) |preview| {
                     blitScaled(pixels, width, height, preview, preview_width, preview_height, @intCast(expanded_x), @intCast(expanded_y), expanded_w, expanded_h);
                 }

@@ -465,3 +465,56 @@ test "physicalIndexFor maps logical pixels per orientation" {
         try std.testing.expectEqual(expected, mapped);
     }
 }
+
+fn menuWithEntries(entries: []Entry, pending_index: ?usize) !Menu {
+    const slot_dir = try std.testing.allocator.dupeZ(u8, "test-slots");
+    return .{
+        .slot_dir = slot_dir,
+        .io = std.testing.io,
+        .entries = entries,
+        .pending_index = pending_index,
+        .pending_frame = null,
+        .selected = pending_index orelse 0,
+        .transition_started_ns = monotonicNs(),
+    };
+}
+
+test "Save States opening without Restore zooms from the pending preview" {
+    var menu = try menuWithEntries(try buildEntries(std.testing.allocator, false, true, &.{10}), 0);
+    defer menu.deinit(std.testing.allocator);
+
+    const width: u32 = @intCast(device.config.screen_width);
+    const height: u32 = @intCast(device.config.screen_height);
+    const pixels = try std.testing.allocator.alloc(u32, @as(usize, width) * height);
+    defer std.testing.allocator.free(pixels);
+    const pending_preview = try std.testing.allocator.alloc(u32, @as(usize, preview_width) * preview_height);
+    @memset(pending_preview, 0xff456789);
+    const saved_preview = try std.testing.allocator.alloc(u32, @as(usize, preview_width) * preview_height);
+    @memset(saved_preview, 0xff789abc);
+    menu.preview_cards[0] = .{ .entry_index = 0, .pixels = pending_preview };
+    menu.preview_cards[1] = .{ .entry_index = 1, .pixels = saved_preview };
+    menu.transition = .pending_entry;
+    menu.transition_started_ns = 10_000;
+
+    menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns), .{
+        .background = 0xff102030,
+        .foreground = 0xffffffff,
+        .accent = 0xff00ff00,
+    }, .nintendo);
+    try std.testing.expectEqual(@as(u32, 0xff456789), pixels[physicalIndex(width, height, 1, height / 2)]);
+}
+
+test "Save States renders after its last entry is deleted" {
+    var menu = try menuWithEntries(try buildEntries(std.testing.allocator, false, false, &.{}), null);
+    defer menu.deinit(std.testing.allocator);
+    menu.transition = .closing;
+
+    const pixels = try std.testing.allocator.alloc(u32, @as(usize, device.config.screen_width) * device.config.screen_height);
+    defer std.testing.allocator.free(pixels);
+    menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns), .{
+        .background = 0xff102030,
+        .foreground = 0xffffffff,
+        .accent = 0xff00ff00,
+    }, .nintendo);
+    try std.testing.expectEqual(@as(u32, 0xff102030), pixels[0]);
+}
