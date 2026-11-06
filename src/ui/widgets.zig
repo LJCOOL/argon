@@ -5,6 +5,9 @@ const z2d = @import("z2d");
 const atlas = @import("atlas");
 const ui = @import("ui");
 
+/// Alpha for dimmed foreground slots: scroll tracks and empty OSD level segments.
+pub const dim_slot_alpha: u8 = 0x50;
+
 /// Controller hint shape selection.
 pub const HintShape = enum { circle, rounded_rect };
 

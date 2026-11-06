@@ -213,7 +213,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
         atlas.drawTextUpright(header, pixels, width, label, @floatCast(12 * scale), @floatCast(4 * scale), fg);
         if (kind != .disc and kind != .control_layout) {
             const x = (12.0 + @as(f64, atlas.measureText(header, label)) / scale + 16.0) * scale;
-            draw(widgets.drawSegmentedBar(&ctx, x, 7 * scale, 5 * scale, 14 * scale, scale, @as(f64, @floatFromInt(if (kind == .warning) osd_state.osd_level_cache else stripFilledSegments(level))) / 10.0, bg, accent, STRIP_BACKDROP_ALPHA));
+            draw(widgets.drawSegmentedBar(&ctx, x, 7 * scale, 5 * scale, 14 * scale, scale, @as(f64, @floatFromInt(if (kind == .warning) osd_state.osd_level_cache else stripFilledSegments(level))) / 10.0, fg, accent, widgets.dim_slot_alpha));
         }
     }
     return .{ .pixels = storage, .width = width, .height = height };
@@ -902,7 +902,7 @@ pub fn renderStripTile(
     const cluster_x: f64 = label_x + label_w + 32.0;
     const filled = if (card_type == .volume or card_type == .brightness) stripFilledSegments(level) else if (card_type == .warning) osd_state.osd_level_cache else 0;
     if (card_type == .volume or card_type == .brightness or card_type == .warning) {
-        widgets.drawSegmentedBar(&ctx, cluster_x, 14.0, 10.0, 28.0, BAR_SEG_R, @as(f64, @floatFromInt(filled)) / 10.0, bg, accent, STRIP_BACKDROP_ALPHA) catch {
+        widgets.drawSegmentedBar(&ctx, cluster_x, 14.0, 10.0, 28.0, BAR_SEG_R, @as(f64, @floatFromInt(filled)) / 10.0, fg, accent, widgets.dim_slot_alpha) catch {
             drew_ok = false;
         };
     }
