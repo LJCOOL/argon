@@ -660,3 +660,40 @@ test "Save States dots follow the entry slide" {
     for (settled_cy..footer_top) |y| found = found or pixels[physicalIndex(width, height, hx, @intCast(y))] == dots_theme.accent;
     try std.testing.expect(found);
 }
+
+fn referenceBlitScaled(comptime orientation: device.PanelOrientation, destination: []u32, width: u32, height: u32, source: []const u32, source_width: u32, source_height: u32, x: i32, y: i32, draw_width: u32, draw_height: u32) void {
+    var dy: i64 = @max(0, y);
+    while (dy < @min(@as(i64, height), @as(i64, y) + draw_height)) : (dy += 1) {
+        const sy: u32 = @intCast(@min(@as(u64, source_height - 1), @as(u64, @intCast(dy - y)) * source_height / draw_height));
+        var dx: i64 = @max(0, x);
+        while (dx < @min(@as(i64, width), @as(i64, x) + draw_width)) : (dx += 1) {
+            const sx: u32 = @intCast(@min(@as(u64, source_width - 1), @as(u64, @intCast(dx - x)) * source_width / draw_width));
+            destination[subject.TestAccess.physicalIndexFor(orientation, width, height, @intCast(dx), @intCast(dy))] = source[@as(usize, sy) * source_width + sx];
+        }
+    }
+}
+
+test "Save States scaled blit matches the per-pixel reference" {
+    const width: u32 = 96;
+    const height: u32 = 64;
+    const source_width: u32 = 37;
+    const source_height: u32 = 23;
+    var source: [source_width * source_height]u32 = undefined;
+    for (&source, 0..) |*pixel, i| pixel.* = 0xff000000 | @as(u32, @intCast(i * 2654435761 % 0xffffff));
+    const rects = [_][4]i32{
+        .{ 10, 8, 50, 30 }, // downscale-ish, inside
+        .{ -20, -5, 70, 40 }, // clipped top-left
+        .{ 60, 40, 80, 50 }, // clipped bottom-right
+        .{ 0, 0, 96, 64 }, // full screen upscale
+        .{ 3, 2, 17, 9 }, // shrink below source size
+    };
+    inline for (.{ device.PanelOrientation.upright, device.PanelOrientation.rotated_180 }) |orientation| {
+        for (rects) |r| {
+            var expected = [_]u32{0} ** (width * height);
+            var actual = [_]u32{0} ** (width * height);
+            referenceBlitScaled(orientation, &expected, width, height, &source, source_width, source_height, r[0], r[1], @intCast(r[2]), @intCast(r[3]));
+            subject.TestAccess.blitScaledFor(orientation, &actual, width, height, &source, source_width, source_height, r[0], r[1], @intCast(r[2]), @intCast(r[3]));
+            try std.testing.expectEqualSlices(u32, &expected, &actual);
+        }
+    }
+}

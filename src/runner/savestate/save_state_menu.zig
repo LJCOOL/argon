@@ -23,6 +23,8 @@ const max_preview_width: u32 = @as(u32, device.config.screen_width) * 4;
 const max_preview_height: u32 = @as(u32, device.config.screen_height) * 4;
 const preview_width: u32 = @as(u32, device.config.screen_width) / 2;
 const preview_height: u32 = @as(u32, device.config.screen_height) / 2;
+/// Widest destination span a scaled blit can write.
+const max_blit_width: usize = @max(device.config.screen_width, device.config.screen_height);
 const transition_duration_ns: u64 = 200_000_000;
 const selection_animation_duration_ns: u64 = 120_000_000;
 const message_duration_ns: u64 = 1_500_000_000;
@@ -728,6 +730,11 @@ fn physicalIndexFor(comptime orientation: device.PanelOrientation, width: u32, h
 }
 
 fn blitScaled(destination: []u32, width: u32, height: u32, source: []const u32, source_width: u32, source_height: u32, x: i32, y: i32, draw_width: u32, draw_height: u32) void {
+    blitScaledFor(device.config.panel_orientation, destination, width, height, source, source_width, source_height, x, y, draw_width, draw_height);
+}
+
+/// Nearest-neighbour scale with source columns resolved once per blit and one division per row, like the launcher coverflow's row blits; ARMv7 has no 64-bit divide, so per-pixel division stalls three-card frames.
+fn blitScaledFor(comptime orientation: device.PanelOrientation, destination: []u32, width: u32, height: u32, source: []const u32, source_width: u32, source_height: u32, x: i32, y: i32, draw_width: u32, draw_height: u32) void {
     if (source_width == 0 or source_height == 0 or draw_width == 0 or draw_height == 0) return;
     const left: i64 = @max(0, x);
     const top: i64 = @max(0, y);
@@ -735,15 +742,28 @@ fn blitScaled(destination: []u32, width: u32, height: u32, source: []const u32, 
     const bottom: i64 = @min(@as(i64, @intCast(height)), @as(i64, y) + @as(i64, @intCast(draw_height)));
     if (left >= right or top >= bottom) return;
 
+    const span: usize = @intCast(right - left);
+    var source_columns_buf: [max_blit_width]u32 = undefined;
+    if (span > source_columns_buf.len) return;
+    const source_columns = source_columns_buf[0..span];
+    for (source_columns, 0..) |*column, i| {
+        const source_offset_x: u64 = @intCast(left + @as(i64, @intCast(i)) - @as(i64, x));
+        column.* = @intCast(@min(@as(u64, source_width - 1), source_offset_x * source_width / draw_width));
+    }
+
     var destination_y = top;
     while (destination_y < bottom) : (destination_y += 1) {
         const source_offset_y: u64 = @intCast(destination_y - @as(i64, y));
         const source_y: u32 = @intCast(@min(@as(u64, source_height - 1), source_offset_y * source_height / draw_height));
-        var destination_x = left;
-        while (destination_x < right) : (destination_x += 1) {
-            const source_offset_x: u64 = @intCast(destination_x - @as(i64, x));
-            const source_x: u32 = @intCast(@min(@as(u64, source_width - 1), source_offset_x * source_width / draw_width));
-            destination[physicalIndex(width, height, @intCast(destination_x), @intCast(destination_y))] = source[@as(usize, source_y) * source_width + source_x];
+        const source_row = source[@as(usize, source_y) * source_width ..][0..source_width];
+        const row_start = physicalIndexFor(orientation, width, height, @intCast(left), @intCast(destination_y));
+        switch (orientation) {
+            .upright => for (destination[row_start..][0..span], source_columns) |*pixel, column| {
+                pixel.* = source_row[column];
+            },
+            .rotated_180 => for (source_columns, 0..) |column, i| {
+                destination[row_start - i] = source_row[column];
+            },
         }
     }
 }
@@ -834,6 +854,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const physicalIndex = ModuleTestOwner.physicalIndex;
     /// Provides the original declaration for regression tests.
     pub const physicalIndexFor = ModuleTestOwner.physicalIndexFor;
+    /// Provides the original declaration for regression tests.
+    pub const blitScaledFor = ModuleTestOwner.blitScaledFor;
     /// Provides the original declaration for regression tests.
     pub const preview_height = ModuleTestOwner.preview_height;
     /// Provides the original declaration for regression tests.
