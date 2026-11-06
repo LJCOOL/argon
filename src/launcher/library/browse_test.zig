@@ -103,8 +103,6 @@ fn browseTestSystem() argon_mod.System {
         .extensions = browse_test_ext[0..],
         .aspect_ratio = null,
         .scale_mode = null,
-        .overlays_fit = &.{},
-        .overlays_integer = &.{},
         .core_options = &.{},
         .requires_bios = false,
     };

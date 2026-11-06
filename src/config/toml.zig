@@ -31,10 +31,6 @@ pub const ParseResult = struct {
     scale_mode: ?[]u8 = null,
     /// Names the display effect matching the system's original screen.
     display_effect: ?[]u8 = null,
-    /// Stores overlays used in fit mode.
-    overlays_fit: [][]u8 = &.{},
-    /// Stores overlays used in integer mode.
-    overlays_integer: [][]u8 = &.{},
     /// Stores allocated core options.
     core_options: []CoreOption = &.{},
     /// Reports whether BIOS files are required.
@@ -47,7 +43,7 @@ pub const ParseResult = struct {
     overscale: bool = false,
 };
 
-/// Identifies the device rendering dimensions used to select overlays.
+/// Identifies the device rendering dimensions used to select display tables.
 pub const Resolution = struct {
     /// Supplies the positive rendering width in pixels.
     width: u32,
@@ -55,12 +51,12 @@ pub const Resolution = struct {
     height: u32,
 };
 
-/// Parses owned system metadata without selecting an overlay set.
+/// Parses owned system metadata without selecting a display table.
 pub fn parse(allocator: std.mem.Allocator, content: []const u8) !ParseResult {
     return parseSystem(allocator, content, null);
 }
 
-/// Parses owned system metadata and the overlay set matching the supplied positive rendering dimensions.
+/// Parses owned system metadata and the display table matching the supplied positive rendering dimensions.
 pub fn parseForResolution(allocator: std.mem.Allocator, content: []const u8, resolution: Resolution) !ParseResult {
     std.debug.assert(resolution.width > 0 and resolution.height > 0);
     return parseSystem(allocator, content, resolution);
@@ -86,18 +82,6 @@ fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?R
         tags_list.deinit(allocator);
     }
 
-    var overlays_fit_list: std.ArrayList([]u8) = .empty;
-    errdefer {
-        for (overlays_fit_list.items) |path| allocator.free(path);
-        overlays_fit_list.deinit(allocator);
-    }
-
-    var overlays_integer_list: std.ArrayList([]u8) = .empty;
-    errdefer {
-        for (overlays_integer_list.items) |path| allocator.free(path);
-        overlays_integer_list.deinit(allocator);
-    }
-
     var core_options_list: std.ArrayList(CoreOption) = .empty;
     errdefer {
         for (core_options_list.items) |co| {
@@ -107,13 +91,8 @@ fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?R
         core_options_list.deinit(allocator);
     }
 
-    const Section = enum { root, overlays, display, core_options, ignored };
+    const Section = enum { root, display, core_options, ignored };
     var section: Section = .root;
-    var overlay_table_buf: [48]u8 = undefined;
-    const overlay_table: ?[]const u8 = if (resolution) |size|
-        try std.fmt.bufPrint(&overlay_table_buf, "[overlays.{d}x{d}]", .{ size.width, size.height })
-    else
-        null;
     var display_table_buf: [48]u8 = undefined;
     const display_table: ?[]const u8 = if (resolution) |size|
         try std.fmt.bufPrint(&display_table_buf, "[display.{d}x{d}]", .{ size.width, size.height })
@@ -127,9 +106,7 @@ fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?R
         if (line.len == 0 or line[0] == '#') continue;
 
         if (line[0] == '[') {
-            section = if (overlay_table != null and std.mem.eql(u8, line, overlay_table.?))
-                .overlays
-            else if (display_table != null and std.mem.eql(u8, line, display_table.?))
+            section = if (display_table != null and std.mem.eql(u8, line, display_table.?))
                 .display
             else if (std.mem.eql(u8, line, "[core_options]"))
                 .core_options
@@ -142,14 +119,7 @@ fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?R
         const key = std.mem.trim(u8, line[0..eq_idx], " \t");
         const val_raw = std.mem.trim(u8, line[eq_idx + 1 ..], " \t");
 
-        if (section == .overlays) {
-            if (key.len == 0) continue;
-            if (std.mem.eql(u8, key, "fit")) {
-                try parseStringArray(allocator, val_raw, &overlays_fit_list);
-            } else if (std.mem.eql(u8, key, "integer")) {
-                try parseStringArray(allocator, val_raw, &overlays_integer_list);
-            }
-        } else if (section == .display) {
+        if (section == .display) {
             if (std.mem.eql(u8, key, "overscale")) result.overscale = std.mem.eql(u8, val_raw, "true");
         } else if (section == .core_options) {
             if (key.len == 0) continue;
@@ -199,8 +169,6 @@ fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?R
 
     result.extensions = try extensions_list.toOwnedSlice(allocator);
     result.tags = try tags_list.toOwnedSlice(allocator);
-    result.overlays_fit = try overlays_fit_list.toOwnedSlice(allocator);
-    result.overlays_integer = try overlays_integer_list.toOwnedSlice(allocator);
     result.core_options = try core_options_list.toOwnedSlice(allocator);
     return result;
 }
@@ -216,10 +184,6 @@ pub fn freeParseResult(allocator: std.mem.Allocator, result: ParseResult) void {
     if (result.aspect_ratio) |ar| allocator.free(ar);
     if (result.display_effect) |de| allocator.free(de);
     if (result.scale_mode) |sm| allocator.free(sm);
-    for (result.overlays_fit) |path| allocator.free(path);
-    allocator.free(result.overlays_fit);
-    for (result.overlays_integer) |path| allocator.free(path);
-    allocator.free(result.overlays_integer);
     for (result.core_options) |co| {
         allocator.free(co.key);
         allocator.free(co.value);

@@ -521,6 +521,12 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "toml", .module = platform_mod },
             .{ .name = "device", .module = test_dev_mod },
         },
+        .step = .{ "systems-tests", "Run system package host tests" },
+    });
+
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/launcher/library/overlays_test.zig",
+        .step = .{ "overlays-tests", "Run overlay resolution host tests" },
     });
 
     _ = addTest(b, test_step, optimize, .{

@@ -82,6 +82,8 @@ pub const systems_path = sdcard_path ++ "/.systems";
 pub const systems_user_path = sdcard_path ++ "/Systems";
 /// Holds user themes added to the SD card root.
 pub const themes_user_file = sdcard_path ++ "/themes.toml";
+/// Holds per-system overlay overrides in `<TAG>/<W>x<H>.<mode>.png` files.
+pub const overlays_user_path = sdcard_path ++ "/Overlays";
 /// Identifies the host-test saved-game directory.
 pub const saves_path = sdcard_path ++ "/Saves";
 /// Identifies the host-test savestate directory.

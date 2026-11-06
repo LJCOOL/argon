@@ -41,50 +41,52 @@ test "scanSystems: discovers .system folders only, sorted by tag" {
     try std.testing.expect(systems[1].n64_control_layouts);
 }
 
-test "scanSystems selects only the device resolution set" {
+test "scanSystems resolves overlays from files at the device resolution" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.createDirPath(std.testing.io, "GBA.system");
+    try tmp.dir.createDirPath(std.testing.io, "GBA.system/overlays");
     try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "GBA.system/system.toml",
-        .data =
-        \\name = "GBA"
-        \\core = "gpSP"
-        \\extensions = [".gba"]
-        \\[overlays.752x560]
-        \\fit = ["bezels/752x560/fit.png"]
-        \\integer = ["bezels/752x560/integer.png"]
-        \\[overlays.1024x768]
-        \\fit = ["bezels/1024x768/fit.png"]
-        \\integer = ["bezels/1024x768/integer.png"]
-        ,
+        .data = "name = \"GBA\"\ncore = \"gpSP\"\nextensions = [\".gba\"]\n[overlays.752x560]\nfit = [\"ignored.png\"]\n",
     });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "GBA.system/overlays/752x560.fit.png", .data = "png" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "GBA.system/overlays/1024x768.integer.png", .data = "png" });
     var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
     const n = try tmp.dir.realPath(std.testing.io, &abs_buf);
     const systems = try scanSystems(std.testing.allocator, std.testing.io, abs_buf[0..n], .builtin);
     defer freeSystems(std.testing.allocator, systems);
     try std.testing.expectEqual(@as(usize, 1), systems.len);
-    try std.testing.expectEqual(@as(usize, 1), systems[0].overlays_fit.len);
-    try std.testing.expectEqual(@as(usize, 1), systems[0].overlays_integer.len);
-    try std.testing.expectEqualStrings("bezels/752x560/fit.png", systems[0].overlays_fit[0]);
-    try std.testing.expectEqualStrings("bezels/752x560/integer.png", systems[0].overlays_integer[0]);
+    const want = try std.fmt.allocPrint(std.testing.allocator, "{s}/GBA.system/overlays/752x560.fit.png", .{abs_buf[0..n]});
+    defer std.testing.allocator.free(want);
+    try std.testing.expectEqualStrings(want, systems[0].overlay_fit.?);
+    try std.testing.expectEqual(@as(?[:0]u8, null), systems[0].overlay_integer);
 }
 
-test "scanSystems leaves missing device overlay sets empty" {
+test "scanAllSystems: user system override resolves overlays from its own folder" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.createDirPath(std.testing.io, "GB.system");
-    try tmp.dir.writeFile(std.testing.io, .{
-        .sub_path = "GB.system/system.toml",
-        .data = "name = \"GB\"\ncore = \"gambatte\"\nextensions = [\".gb\"]\n[overlays.640x480]\nfit = [\"wrong.png\"]\ninteger = [\"wrong.png\"]",
-    });
+    const toml = "name = \"GBA\"\ncore = \"gpSP\"\nextensions = [\".gba\"]\n";
+    try tmp.dir.createDirPath(std.testing.io, "builtin/GBA.system/overlays");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "builtin/GBA.system/system.toml", .data = toml });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "builtin/GBA.system/overlays/752x560.fit.png", .data = "png" });
+    try tmp.dir.createDirPath(std.testing.io, "user/gba.system/overlays");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "user/gba.system/system.toml", .data = toml });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "user/gba.system/overlays/752x560.integer.png", .data = "png" });
     var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
     const n = try tmp.dir.realPath(std.testing.io, &abs_buf);
-    const systems = try scanSystems(std.testing.allocator, std.testing.io, abs_buf[0..n], .builtin);
+    const root = abs_buf[0..n];
+    const builtin_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/builtin", .{root});
+    defer std.testing.allocator.free(builtin_path);
+    const user_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/user", .{root});
+    defer std.testing.allocator.free(user_path);
+
+    const systems = try scanAllSystems(std.testing.allocator, std.testing.io, builtin_path, user_path);
     defer freeSystems(std.testing.allocator, systems);
     try std.testing.expectEqual(@as(usize, 1), systems.len);
-    try std.testing.expectEqual(@as(usize, 0), systems[0].overlays_fit.len);
-    try std.testing.expectEqual(@as(usize, 0), systems[0].overlays_integer.len);
+    try std.testing.expectEqual(@as(?[:0]u8, null), systems[0].overlay_fit);
+    const want = try std.fmt.allocPrint(std.testing.allocator, "{s}/gba.system/overlays/752x560.integer.png", .{user_path});
+    defer std.testing.allocator.free(want);
+    try std.testing.expectEqualStrings(want, systems[0].overlay_integer.?);
 }
 
 test "scanSystems reads the device overscale opt-in" {

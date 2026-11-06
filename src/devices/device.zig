@@ -57,6 +57,7 @@ pub const roms_path = _shared.roms_path;
 pub const systems_path = _shared.systems_path;
 pub const systems_user_path = _shared.systems_user_path;
 pub const themes_user_file = _shared.themes_user_file;
+pub const overlays_user_path = _shared.overlays_user_path;
 /// Re-exports the saved-game directory.
 pub const saves_path = _shared.saves_path;
 /// Re-exports the savestate directory.

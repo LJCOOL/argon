@@ -3,6 +3,7 @@
 const std = @import("std");
 const platform = @import("toml");
 const device = @import("device");
+const overlays = @import("overlays.zig");
 
 /// Re-exports parsed core option entries.
 pub const CoreOption = platform.CoreOption;
@@ -22,8 +23,10 @@ pub const System = struct {
     scale_mode: ?[]u8,
     /// Names the display effect matching the system's original screen.
     display_effect: ?[]u8 = null,
-    overlays_fit: [][]u8,
-    overlays_integer: [][]u8,
+    /// Stores the absolute fit-mode overlay path at the device resolution.
+    overlay_fit: ?[:0]u8 = null,
+    /// Stores the absolute integer-mode overlay path at the device resolution.
+    overlay_integer: ?[:0]u8 = null,
     core_options: []platform.CoreOption,
     requires_bios: bool,
     /// Reports whether L2 can control touch input for the system.
@@ -190,27 +193,11 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
     const scale_mode = if (parsed.scale_mode) |sm| try allocator.dupe(u8, sm) else null;
     errdefer if (scale_mode) |sm| allocator.free(sm);
 
-    const overlays_fit = try allocator.alloc([]u8, parsed.overlays_fit.len);
-    errdefer allocator.free(overlays_fit);
-    var ov_fit_idx: usize = 0;
-    errdefer {
-        for (overlays_fit[0..ov_fit_idx]) |path| allocator.free(path);
-    }
-    for (parsed.overlays_fit) |path| {
-        overlays_fit[ov_fit_idx] = try allocator.dupe(u8, path);
-        ov_fit_idx += 1;
-    }
+    const overlay_fit = try resolveOverlay(allocator, io, system_dir_path, tag_raw, .fit);
+    errdefer if (overlay_fit) |path| allocator.free(path);
 
-    const overlays_integer = try allocator.alloc([]u8, parsed.overlays_integer.len);
-    errdefer allocator.free(overlays_integer);
-    var ov_int_idx: usize = 0;
-    errdefer {
-        for (overlays_integer[0..ov_int_idx]) |path| allocator.free(path);
-    }
-    for (parsed.overlays_integer) |path| {
-        overlays_integer[ov_int_idx] = try allocator.dupe(u8, path);
-        ov_int_idx += 1;
-    }
+    const overlay_integer = try resolveOverlay(allocator, io, system_dir_path, tag_raw, .integer);
+    errdefer if (overlay_integer) |path| allocator.free(path);
 
     const core_options = try allocator.alloc(platform.CoreOption, parsed.core_options.len);
     errdefer allocator.free(core_options);
@@ -238,14 +225,18 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
         .aspect_ratio = aspect_ratio,
         .scale_mode = scale_mode,
         .display_effect = display_effect,
-        .overlays_fit = overlays_fit,
-        .overlays_integer = overlays_integer,
+        .overlay_fit = overlay_fit,
+        .overlay_integer = overlay_integer,
         .core_options = core_options,
         .requires_bios = parsed.requires_bios,
         .touch_controls = parsed.touch_controls,
         .n64_control_layouts = parsed.n64_control_layouts,
         .overscale = parsed.overscale,
     };
+}
+
+fn resolveOverlay(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []const u8, tag: []const u8, mode: overlays.Mode) !?[:0]u8 {
+    return overlays.resolve(allocator, io, device.overlays_user_path, system_dir_path, tag, device.config.screen_width, device.config.screen_height, mode);
 }
 
 fn freeSystem(allocator: std.mem.Allocator, system: *System) void {
@@ -259,10 +250,8 @@ fn freeSystem(allocator: std.mem.Allocator, system: *System) void {
     if (system.aspect_ratio) |ar| allocator.free(ar);
     if (system.scale_mode) |sm| allocator.free(sm);
     if (system.display_effect) |de| allocator.free(de);
-    for (system.overlays_fit) |path| allocator.free(path);
-    allocator.free(system.overlays_fit);
-    for (system.overlays_integer) |path| allocator.free(path);
-    allocator.free(system.overlays_integer);
+    if (system.overlay_fit) |path| allocator.free(path);
+    if (system.overlay_integer) |path| allocator.free(path);
     for (system.core_options) |co| {
         allocator.free(co.key);
         allocator.free(co.value);

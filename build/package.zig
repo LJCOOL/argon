@@ -88,7 +88,8 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     const argon_pushed = " && test -n \"$(git -C vendor/argon branch -r --contains HEAD)\"" ++
         " || { echo 'vendor/argon HEAD is not pushed; push it or pass -Dallow-unpushed-argon' >&2; exit 1; }";
     const preflight = b.addSystemCommand(&.{
-        "sh", "-c", b.fmt(
+        "sh", "-c",
+        b.fmt(
             "test -f zig-out/bin/argon{s} && {s}{s}",
             .{ err_msg, argon_clean, if (allow_unpushed_argon) "" else argon_pushed },
         ),
@@ -97,7 +98,8 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
 
     // argon's Makefile owns core builds (including DSperate's DS_* options) and the Roms layout.
     const make_dist = b.addSystemCommand(&.{
-        "sh", "-c", "rm -rf " ++ argon_systems ++ " " ++ argon_out ++ "/Roms && make -C vendor/argon dist PROFILES=" ++ profile_name ++
+        "sh", "-c",
+        "rm -rf " ++ argon_systems ++ " " ++ argon_out ++ "/Roms && make -C vendor/argon dist PROFILES=" ++ profile_name ++
             " OUT=\"$(pwd)/" ++ argon_out ++ "\"",
     });
     make_dist.step.dependOn(&preflight.step);
@@ -114,7 +116,8 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     assembly_step.dependOn(&cp_argon.step);
 
     const cp_cores = b.addSystemCommand(&.{
-        "sh", "-c", "rm -f " ++ profile_dir ++ "/cores/*_libretro.so && for core in $(sed -n 's/^CORES := //p' vendor/argon/cores/Makefile); do" ++
+        "sh", "-c",
+        "rm -f " ++ profile_dir ++ "/cores/*_libretro.so && for core in $(sed -n 's/^CORES := //p' vendor/argon/cores/Makefile); do" ++
             " cp -p " ++ argon_cores ++ "/${core}_libretro.so " ++ profile_dir ++ "/cores/ || exit 1; done",
     });
     cp_cores.step.dependOn(&cp_argon.step);
@@ -139,7 +142,8 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
 
     // Each core's own license travels with the binaries, plus a pointer to the exact source.
     const cp_licenses = b.addSystemCommand(&.{
-        "sh", "-c", "set -e; licenses=" ++ common_dir ++ "/licenses; rm -rf \"$licenses\"; mkdir -p \"$licenses/argon\";" ++
+        "sh", "-c",
+        "set -e; licenses=" ++ common_dir ++ "/licenses; rm -rf \"$licenses\"; mkdir -p \"$licenses/argon\";" ++
             " cp -p vendor/argon/LICENSE \"$licenses/argon/\";" ++
             " for dir in vendor/argon/cores/*/; do name=$(basename \"$dir\"); mkdir -p \"$licenses/$name\";" ++
             " find \"$dir\" -maxdepth 1 -type f \\( -iname 'copying*' -o -iname 'licen[cs]e*' -o -iname copyright \\) -exec cp -p {} \"$licenses/$name/\" \\; ;" ++

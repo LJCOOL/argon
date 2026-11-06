@@ -30,8 +30,6 @@ test "resolveRunnerRomPath: preserves a direct ROM path" {
         .extensions = &.{},
         .aspect_ratio = null,
         .scale_mode = null,
-        .overlays_fit = &.{},
-        .overlays_integer = &.{},
         .core_options = &.{},
         .requires_bios = false,
     };
@@ -74,8 +72,6 @@ test "resolveRunnerRomPath: reuses a bundle playlist" {
         .extensions = &extensions,
         .aspect_ratio = null,
         .scale_mode = null,
-        .overlays_fit = &.{},
-        .overlays_integer = &.{},
         .core_options = &.{},
         .requires_bios = false,
     };
@@ -115,8 +111,6 @@ test "game launch uses an existing playlist basename for persistence paths" {
         .extensions = &.{},
         .aspect_ratio = null,
         .scale_mode = null,
-        .overlays_fit = &.{},
-        .overlays_integer = &.{},
         .core_options = &.{},
         .requires_bios = false,
     };
@@ -242,8 +236,6 @@ fn missingCoreSystem() argon_mod.System {
         .extensions = &.{},
         .aspect_ratio = null,
         .scale_mode = null,
-        .overlays_fit = &.{},
-        .overlays_integer = &.{},
         .core_options = &.{},
         .requires_bios = false,
     };
