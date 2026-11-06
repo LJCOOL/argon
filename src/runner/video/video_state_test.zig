@@ -178,3 +178,17 @@ test "integer rect clamps a frame wider than the screen" {
     try std.testing.expectEqual(@as(u32, 480), r.draw_h);
     try std.testing.expectEqual(@as(u32, 40), r.y_off);
 }
+
+test "integer crops a frame wider than the screen at 1x" {
+    var state: subject.State = .{};
+    subject.bind(&state);
+    defer subject.unbind();
+    const geo: @import("libretro").c.retro_game_geometry = .{ .base_width = 320, .base_height = 240, .max_width = 1024, .max_height = 480, .aspect_ratio = 0 };
+    scale.setScaleParams(.integer, null, geo);
+    try std.testing.expect(scale.refreshLutsForSourceDimensions(1024, 480));
+    try std.testing.expectEqual(@as(u32, 752), state.scale.scale_draw_w);
+    try std.testing.expectEqual(@as(u32, 1024), state.scale.full_w);
+    try std.testing.expectEqual(@as(u32, 136), state.scale.crop_x);
+    try std.testing.expectEqual(@as(u32, 136), state.scale.col_lut[0]);
+    try std.testing.expectEqual(@as(u32, 887), state.scale.col_lut[751]);
+}

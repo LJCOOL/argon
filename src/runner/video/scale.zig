@@ -43,6 +43,16 @@ fn applyOverscaleRect(state: *video_state.ScaleState, src_w: u32, src_h: u32) vo
     state.crop_y = rect.crop_y;
 }
 
+fn applyIntegerRect(state: *video_state.ScaleState, src_w: u32, src_h: u32) void {
+    const rect = computeIntegerRect(src_w, src_h);
+    applyRect(state, rect.draw_w, rect.draw_h, rect.x_off, rect.y_off);
+    // A frame larger than the screen stays at 1x and is cropped around its centre.
+    state.full_w = @max(rect.draw_w, src_w);
+    state.full_h = @max(rect.draw_h, src_h);
+    state.crop_x = (state.full_w - rect.draw_w) / 2;
+    state.crop_y = (state.full_h - rect.draw_h) / 2;
+}
+
 /// Fills a physical-order column lookup from the logical-order lookup for `draw_w` columns.
 pub fn fillPhysicalColumnLut(comptime orientation: device.PanelOrientation, physical: []u32, logical: []const u32, draw_w: u32) void {
     var column: u32 = 0;
@@ -58,10 +68,7 @@ pub fn refreshLutsForSourceDimensions(src_w: u32, src_h: u32) bool {
     // Integer and Overscale rects depend on source size, so they follow the new dimensions.
     if (src_w > 0 and src_h > 0) switch (state.mode) {
         .overscale => applyOverscaleRect(state, src_w, src_h),
-        .integer => {
-            const rect = computeIntegerRect(src_w, src_h);
-            applyRect(state, rect.draw_w, rect.draw_h, rect.x_off, rect.y_off);
-        },
+        .integer => applyIntegerRect(state, src_w, src_h),
         else => {},
     };
     computeNearestLuts(src_w, src_h);
@@ -126,10 +133,7 @@ pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, g
         return;
     }
     switch (scale_mode) {
-        .integer => {
-            const rect = computeIntegerRect(state.base_w, state.base_h);
-            applyRect(state, rect.draw_w, rect.draw_h, rect.x_off, rect.y_off);
-        },
+        .integer => applyIntegerRect(state, state.base_w, state.base_h),
         .overscale => applyOverscaleRect(state, state.base_w, state.base_h),
         .stretch => applyRect(state, device.config.screen_width, device.config.screen_height, 0, 0),
         .fit => {
