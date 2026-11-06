@@ -45,7 +45,8 @@ pub fn scrollGutter(ctx: *const Ctx, len: usize) f64 {
 pub fn drawScrollIndicator(ctx: *const Ctx, zctx: *z2d.Context, scroll: usize, len: usize, right_x: f64) !void {
     const f = &frame_mod.frame;
     const visible = visibleCapacity(ctx);
-    const position: f32 = if (ctx.animating) ctx.current_scroll else @floatFromInt(scroll);
+    // Only the ROM list lerps its scroll offset; other screens' current_scroll is stale.
+    const position: f32 = if (ctx.animating and ctx.screen == .rom_browse) ctx.current_scroll else @floatFromInt(scroll);
     const width: f64 = @floatFromInt(f.layout.px(4));
     const x = right_x - width - @as(f64, @floatFromInt(f.layout.px(2))) + f.transition.list_x;
     const track_y: f64 = @floatFromInt(f.metrics.list_top);

@@ -125,3 +125,15 @@ test "highlight interpolates between dot centres" {
     const i = 50 - row.start;
     try std.testing.expectEqual((row.dots[i].cx + row.dots[i + 1].cx) / 2.0, x);
 }
+
+test "highlight moves steadily while the dot window slides" {
+    var previous: f64 = -1;
+    var step: usize = 0;
+    while (step <= 20) : (step += 1) {
+        const position: f32 = 50.0 + @as(f32, @floatFromInt(step)) / 20.0;
+        const row = subject.pageDotsLayout(200, position, 200, 21, 10, 4);
+        const x = subject.pageDotHighlightX(row, row.start, position);
+        try std.testing.expect(x >= previous);
+        previous = x;
+    }
+}

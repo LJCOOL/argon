@@ -204,3 +204,23 @@ test "selection bar leaves room for the scroll bar when the list overflows" {
     const y: usize = @intFromFloat(frame_mod.frame.metrics.selectionBarYAt(0, 0) + @as(f64, @floatFromInt(frame_mod.frame.metrics.row_pitch / 2)));
     try std.testing.expect(std.meta.eql(surface.image_surface_argb.buf[y * width + x], ui.argbFromU32(ctx.theme.background)));
 }
+
+test "scroll indicator ignores the rom-browse scroll lerp on other screens" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, width, height);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    setupFrame(&surface, &zctx);
+    var ctx = testCtx(allocator, 5);
+    defer ctx.deinit();
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    try subject.drawScrollIndicator(&ctx, &zctx, 15, 20, frame_mod.frame.metrics.clip_right);
+    const settled = try allocator.dupe(z2d.pixel.ARGB, surface.image_surface_argb.buf);
+    defer allocator.free(settled);
+    ctx.animating = true;
+    ctx.current_scroll = 0;
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    try subject.drawScrollIndicator(&ctx, &zctx, 15, 20, frame_mod.frame.metrics.clip_right);
+    try std.testing.expectEqualSlices(z2d.pixel.ARGB, settled, surface.image_surface_argb.buf);
+}
