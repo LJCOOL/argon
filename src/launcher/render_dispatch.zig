@@ -41,7 +41,7 @@ pub fn transitionLayout(ctx: *const Ctx, layout: UiLayout) launcher_transition.L
         .rom_browse => switch (ctx.view_mode) {
             .list => travel,
             .vertical_coverflow => .{
-                .list_width = (metrics.clip_right - metrics.clip_left) / 2.0,
+                .list_width = metrics.vertical_list_right - metrics.clip_left,
                 .coverflow_height = @floatFromInt(layout.px(layout.viewport_height)),
                 .header_travel = metrics.header_travel,
                 .footer_travel = metrics.footer_travel,

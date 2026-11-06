@@ -34,6 +34,8 @@ pub const LauncherMetrics = struct {
     bar_midpoint_offset: f64,
     clip_left: f64,
     clip_right: f64,
+    /// Gives the list panel's right edge beside vertical Cover Flow art.
+    vertical_list_right: f64,
     header_travel: f64,
     footer_travel: f64,
     footer_top: u32,
@@ -45,6 +47,8 @@ pub const LauncherMetrics = struct {
         const footer_top = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
         const row_pitch = layout.px(Layout.row_pitch);
         const available = footer_top - @min(footer_top, list_top + 4 * scale / 2);
+        const clip_left: f64 = @floatFromInt(layout.origin_x);
+        const clip_right: f64 = @floatFromInt(layout.origin_x + layout.px(layout.viewport_width));
         return .{
             .row_pitch = row_pitch,
             .body_font = layout.px(Layout.body_font),
@@ -56,8 +60,9 @@ pub const LauncherMetrics = struct {
             .bar_margin_x = @floatFromInt(layout.px(4)),
             .bar_radius = @floatFromInt(layout.px(4)),
             .bar_midpoint_offset = @floatFromInt(layout.px(5)),
-            .clip_left = @floatFromInt(layout.origin_x),
-            .clip_right = @floatFromInt(layout.origin_x + layout.px(layout.viewport_width)),
+            .clip_left = clip_left,
+            .clip_right = clip_right,
+            .vertical_list_right = clip_left + (clip_right - clip_left) * 3.0 / 5.0 - @as(f64, @floatFromInt(layout.px(8))),
             .header_travel = @floatFromInt(layout.px(25)),
             .footer_travel = @floatFromInt(layout.px(28)),
             .footer_top = footer_top,

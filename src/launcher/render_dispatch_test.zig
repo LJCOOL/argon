@@ -46,4 +46,11 @@ test "ROM transition layout follows the active browse view" {
         launcher_transition.Layout{ .list_width = 0.0, .coverflow_height = 560.0 },
         transitionLayout(&ctx, UiLayout.init(752, 560, null, 2)),
     );
+    ctx.view_mode = .vertical_coverflow;
+    const layout = UiLayout.init(752, 560, null, 2);
+    // The list panel ends 3/5 across, less an 8px gap, so it must travel that far to clear the screen.
+    try std.testing.expectEqual(
+        752.0 * 3.0 / 5.0 - @as(f64, @floatFromInt(layout.px(8))),
+        transitionLayout(&ctx, layout).list_width,
+    );
 }
