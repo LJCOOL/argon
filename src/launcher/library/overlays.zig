@@ -21,7 +21,7 @@ pub fn resolve(
     var name_buf: [64]u8 = undefined;
     const name = try std.fmt.bufPrint(&name_buf, "{d}x{d}.{s}.png", .{ width, height, @tagName(mode) });
 
-    if (try userTagFolder(io, user_root, tag)) |folder| {
+    if (userTagFolder(io, user_root, tag)) |folder| {
         const path = try std.fmt.allocPrintSentinel(allocator, "{s}/{s}/{s}", .{ user_root, folder.slice(), name }, 0);
         if (exists(io, path)) return path;
         allocator.free(path);
@@ -42,15 +42,13 @@ const FolderName = struct {
     }
 };
 
-fn userTagFolder(io: std.Io, user_root: []const u8, tag: []const u8) !?FolderName {
-    var dir = std.Io.Dir.openDirAbsolute(io, user_root, .{ .iterate = true }) catch |err| switch (err) {
-        error.FileNotFound, error.NotDir, error.AccessDenied => return null,
-        else => return err,
-    };
+/// Finds the user tag folder; any I/O failure means no override, never a lost system.
+fn userTagFolder(io: std.Io, user_root: []const u8, tag: []const u8) ?FolderName {
+    var dir = std.Io.Dir.openDirAbsolute(io, user_root, .{ .iterate = true }) catch return null;
     defer dir.close(io);
 
     var iter = dir.iterate();
-    while (try iter.next(io)) |entry| {
+    while (iter.next(io) catch return null) |entry| {
         if (entry.kind != .directory) continue;
         if (!std.ascii.eqlIgnoreCase(entry.name, tag)) continue;
         var folder: FolderName = .{ .len = entry.name.len };

@@ -91,3 +91,13 @@ test "resolve: missing user root is not an error" {
     try touch(f.tmp.dir, "GBA.system/overlays/752x560.integer.png");
     try expectPath(f.root, "GBA.system/overlays/752x560.integer.png", try f.resolve(.integer));
 }
+
+test "resolve: unreadable user root falls back to the built-in file" {
+    var f: Fixture = .{ .tmp = undefined };
+    try f.init();
+    defer f.tmp.cleanup();
+    try touch(f.tmp.dir, "GBA.system/overlays/752x560.fit.png");
+    var sys_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const sys = try std.fmt.bufPrint(&sys_buf, "{s}/GBA.system", .{f.root});
+    try expectPath(f.root, "GBA.system/overlays/752x560.fit.png", try subject.resolve(allocator, io, "/bad\x00root", sys, "GBA", 752, 560, .fit));
+}
