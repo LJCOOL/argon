@@ -47,10 +47,10 @@ pub const SettingsNavigationState = struct {
     scale_mode: ScaleMode,
     /// Stores the shared Fit and Stretch filter.
     filter: ScalingFilter = .nearest,
-    /// Stores the selected one-based overlay index.
-    overlay_index: usize,
-    /// Stores the number of overlay choices including zero.
-    overlay_count: usize,
+    /// Shows the overlay for the current mode when one exists.
+    overlay: bool = false,
+    /// Reports whether the current mode has an overlay file.
+    overlay_available: bool = false,
     /// Stores the selected display effect.
     effect: DisplayEffect = .off,
     /// Identifies the system whose display effects are available.
@@ -97,8 +97,8 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
             .filter => if (!isIntegerFamily(state.scale_mode)) {
                 result.filter = state.filter.previous();
             },
-            .overlay => {
-                if (state.scale_mode != .stretch) result.overlay_index = previousOverlayIndex(state.overlay_index, state.overlay_count);
+            .overlay => if (overlayToggleable(state)) {
+                result.overlay = !state.overlay;
             },
             .effect => if (effectsAvailable(state.scale_mode, state.filter)) {
                 result.effect = display_effect.previousForSystem(state.effect, state.native_effect);
@@ -112,8 +112,8 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
             .filter => if (!isIntegerFamily(state.scale_mode)) {
                 result.filter = state.filter.next();
             },
-            .overlay => {
-                if (state.scale_mode != .stretch) result.overlay_index = nextOverlayIndex(state.overlay_index, state.overlay_count);
+            .overlay => if (overlayToggleable(state)) {
+                result.overlay = !state.overlay;
             },
             .effect => if (effectsAvailable(state.scale_mode, state.filter)) {
                 result.effect = display_effect.nextForSystem(state.effect, state.native_effect);
@@ -126,17 +126,8 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
     return result;
 }
 
-/// Selects the next one-based overlay index, wrapping through zero.
-pub fn nextOverlayIndex(index: usize, count: usize) usize {
-    if (count == 0) return 0;
-    return (index + 1) % count;
-}
-
-/// Selects the previous one-based overlay index, wrapping through zero.
-pub fn previousOverlayIndex(index: usize, count: usize) usize {
-    if (count == 0) return 0;
-    const normalized = index % count;
-    return if (normalized == 0) count - 1 else normalized - 1;
+fn overlayToggleable(state: SettingsNavigationState) bool {
+    return state.overlay_available and state.scale_mode != .stretch;
 }
 
 /// Video scaling mode selection.
@@ -209,15 +200,6 @@ pub fn resolveScaleMode(m: ScaleMode, overscale_allowed: bool) ScaleMode {
 /// Reports whether the input exactly names a supported mode.
 pub fn isKnownScaleModeString(s: []const u8) bool {
     return std.mem.eql(u8, s, "fit") or std.mem.eql(u8, s, "integer") or std.mem.eql(u8, s, "overscale") or std.mem.eql(u8, s, "stretch");
-}
-
-/// Returns zero for out-of-range fit/integer indices; stretch preserves every index.
-pub fn clampOverlayIndexForMode(mode: ScaleMode, index: usize, array_len: usize) usize {
-    // Overlay index zero disables overlays; valid indices start at one.
-    return switch (mode) {
-        .stretch => index,
-        .fit, .integer, .overscale => if (index > array_len) 0 else index,
-    };
 }
 
 const ModuleTestOwner = @This();

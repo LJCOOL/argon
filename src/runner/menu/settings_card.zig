@@ -8,7 +8,6 @@ const osd = @import("osd");
 const display_effect_mod = @import("display_effect");
 const input = @import("runner_input");
 const console_settings = @import("console_settings");
-const device = @import("device");
 const settings = @import("settings");
 const log = @import("runner_log");
 const input_map = @import("input_map");
@@ -17,8 +16,7 @@ var scale_mode: osd.ScaleMode = .fit;
 var scaling_filter: osd.ScalingFilter = .nearest;
 var display_effect: osd.DisplayEffect = .off;
 var ds_layout: osd.DsLayout = .pip;
-var overlay_index: u32 = 0;
-var overlay_count: u32 = 0;
+var overlay: bool = false;
 var previous_buttons: u32 = 0;
 var system_tag: []const u8 = undefined;
 var native_effect: display_effect_mod.DisplayEffect = .off;
@@ -50,48 +48,22 @@ pub fn setTheme(background: u32, foreground: u32, accent: u32) void {
     video.setOsdThemeColours(theme_background, theme_foreground, theme_accent);
 }
 
-fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {
-    const paths: []const []const u8 = switch (osd.get().settings_scale_mode) {
-        .integer, .overscale => params.overlay_integer_paths,
-        .fit => params.overlay_fit_paths,
-        .stretch => &.{},
-    };
-    overlay_count = @intCast(paths.len + 1);
-    if (overlay_index == 0) {
-        video.reloadOverlay(allocator, "");
-        osd.clearSettingsOverlayLabel();
-        return;
-    }
-    const path_index = overlay_index - 1;
-    if (path_index >= paths.len) {
-        video.reloadOverlay(allocator, "");
-        osd.clearSettingsOverlayLabel();
-        return;
-    }
-    var path_buf: [512]u8 = undefined;
-    const path = overlayPath(&path_buf, params, paths[path_index]) orelse {
-        video.reloadOverlay(allocator, "");
-        osd.clearSettingsOverlayLabel();
-        return;
-    };
-    video.reloadOverlay(allocator, path);
-    const stem = std.fs.path.stem(paths[path_index]);
-    osd.setSettingsOverlayLabel(stem);
+fn modeOverlayPath(params: anytype) ?[:0]const u8 {
+    return osd.overlayForMode(osd.get().settings_scale_mode, true, params.overlay_fit_path, params.overlay_integer_path);
 }
 
-/// Resolves an overlay file inside the launched system's package folder.
-fn overlayPath(buf: *[512]u8, params: anytype, file: []const u8) ?[:0]const u8 {
-    const path = device.release_paths.systemFile(buf[0 .. buf.len - 1], params.system_dir, file) catch return null;
-    buf[path.len] = 0;
-    return buf[0..path.len :0];
+fn activeOverlayPath(params: anytype) ?[:0]const u8 {
+    return if (overlay) modeOverlayPath(params) else null;
+}
+
+fn loadOverlay(allocator: std.mem.Allocator, params: anytype) void {
+    osd.setSettingsOverlay(overlay, modeOverlayPath(params) != null);
+    video.reloadOverlay(allocator, activeOverlayPath(params) orelse "");
 }
 
 fn applyScaleMode(params: anytype, allocator: std.mem.Allocator, new_mode: osd.ScaleMode) void {
     osd.setSettingsScaleMode(new_mode);
     scale_mode = new_mode;
-
-    const paths: []const []const u8 = if (osd.isIntegerFamily(new_mode)) params.overlay_integer_paths else params.overlay_fit_paths;
-    overlay_index = @intCast(osd.clampOverlayIndexForMode(new_mode, overlay_index, paths.len));
     const dims = video.getBaseDimensions();
     const geometry = libretro.c.retro_game_geometry{
         .base_width = dims.w,
@@ -123,24 +95,18 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     scaling_filter = console.scaling_filter;
     osd.setSettingsScalingFilter(scaling_filter);
     video.setScalingFilter(scaling_filter);
-    overlay_index = 0;
+    overlay = console.overlay;
     osd.setSettingsScaleMode(scale_mode);
     osd.setSettingsDisplayEffect(display_effect);
     osd.setSettingsSystemTag(params.system_tag);
     osd.setSettingsNativeEffect(params.native_display_effect);
     osd.beginSettingsCard();
-    osd.clearSettingsOverlayLabel();
-    const paths: []const []const u8 = switch (scale_mode) {
-        .integer, .overscale => params.overlay_integer_paths,
-        .fit, .stretch => params.overlay_fit_paths,
-    };
-    overlay_count = @intCast(paths.len + 1);
+    osd.setSettingsOverlay(overlay, modeOverlayPath(params) != null);
     previous_buttons = 0;
     system_tag = params.system_tag;
     native_effect = params.native_display_effect;
     video.setDisplayEffect(display_effect);
-    overlay_index = @intCast(console.overlay_index);
-    if (overlay_index > 0) loadOverlay(allocator, params);
+    if (activeOverlayPath(params) != null) loadOverlay(allocator, params);
 }
 
 /// Forgets settings applied during the previous game so the next card opens from launch params.
@@ -151,19 +117,19 @@ pub fn resetSession() void {
 fn recordApplied() void {
     session_console = .{
         .scale_mode = scale_mode,
-        .overlay_index = overlay_index,
+        .overlay = overlay,
         .scaling_filter = scaling_filter,
         .display_effect = display_effect,
         .ds_layout = ds_layout,
     };
 }
 
-fn navigationState() osd.SettingsNavigationState {
+fn navigationState(params: anytype) osd.SettingsNavigationState {
     return .{
         .focus = osd.get().settings_focus,
         .scale_mode = osd.get().settings_scale_mode,
-        .overlay_index = @intCast(overlay_index),
-        .overlay_count = @intCast(overlay_count),
+        .overlay = overlay,
+        .overlay_available = modeOverlayPath(params) != null,
         .effect = osd.get().settings_display_effect,
         .system_tag = system_tag,
         .native_effect = native_effect,
@@ -176,7 +142,7 @@ fn navigationState() osd.SettingsNavigationState {
 fn applySaved(params: anytype, allocator: std.mem.Allocator, saved: console_settings.ConsoleOverrides) void {
     applyDsLayout(saved.ds_layout);
     scale_mode = osd.resolveScaleMode(saved.scale_mode, overscale_allowed);
-    overlay_index = @intCast(saved.overlay_index);
+    overlay = saved.overlay;
     display_effect = saved.display_effect;
     scaling_filter = saved.scaling_filter;
     osd.setSettingsScalingFilter(scaling_filter);
@@ -186,7 +152,7 @@ fn applySaved(params: anytype, allocator: std.mem.Allocator, saved: console_sett
     video.setDisplayEffect(display_effect);
 }
 
-/// Handles settings persistence and one-based overlays.
+/// Handles settings input, preview, and persistence.
 pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const input.State) void {
     const now = @as(i64, @intCast(monotonicNs()));
     video.renderOsdAnimState();
@@ -219,7 +185,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const
         else
             null;
         if (direction) |input_direction| {
-            const before = navigationState();
+            const before = navigationState(params);
             const after = osd.applySettingsInput(before, input_direction);
             _ = osd.setSettingsFocus(after.focus);
             if (after.scale_mode != before.scale_mode) {
@@ -229,8 +195,8 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const
                 osd.setSettingsScalingFilter(scaling_filter);
                 video.setScalingFilter(scaling_filter);
                 osd.invalidateSettingsCard();
-            } else if (after.overlay_index != before.overlay_index) {
-                overlay_index = @intCast(after.overlay_index);
+            } else if (after.overlay != before.overlay) {
+                overlay = after.overlay;
                 loadOverlay(allocator, params);
                 osd.invalidateSettingsCard();
             } else if (after.ds_layout != before.ds_layout) {
@@ -249,9 +215,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const
             if (std.mem.eql(u8, system_tag, "DS")) settings.writeSectionSetting(params.io, allocator, system_tag, "ds_layout", ds_layout.toString(), log.info);
             settings.writeSectionSetting(params.io, allocator, system_tag, "scale_mode", osd.scaleModeToString(scale_mode), log.info);
             settings.writeSectionSetting(params.io, allocator, system_tag, "scaling_filter", scaling_filter.toString(), log.info);
-            var index_buf: [4]u8 = undefined;
-            const index_text = std.fmt.bufPrint(&index_buf, "{}", .{overlay_index}) catch "0";
-            settings.writeSectionSetting(params.io, allocator, system_tag, "overlay_index", index_text, log.info);
+            settings.writeSectionSetting(params.io, allocator, system_tag, "overlay", if (overlay) "on" else "off", log.info);
             settings.writeSectionSetting(params.io, allocator, system_tag, "display_effect", display_effect_mod.toString(display_effect), log.info);
             recordApplied();
             osd.startDismissal(now);
@@ -276,8 +240,12 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const navigationState = ModuleTestOwner.navigationState;
     /// Provides the apply-path session update for regression tests.
     pub const recordApplied = ModuleTestOwner.recordApplied;
-    /// Provides overlay path resolution for regression tests.
-    pub const overlayPath = ModuleTestOwner.overlayPath;
+    /// Provides the overlay path the card would show for regression tests.
+    pub const activeOverlayPath = ModuleTestOwner.activeOverlayPath;
+    /// Provides scale-mode switching for regression tests.
+    pub const applyScaleMode = ModuleTestOwner.applyScaleMode;
+    /// Borrows original mutable storage for regression tests.
+    pub const overlay = &ModuleTestOwner.overlay;
     /// Borrows original mutable storage for regression tests.
     pub const scale_mode = &ModuleTestOwner.scale_mode;
     /// Borrows original mutable storage for regression tests.

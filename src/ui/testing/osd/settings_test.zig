@@ -179,7 +179,7 @@ test "settings card highlights exactly the focused row" {
     const accent = 0xffe94560;
     subject.get().settings_scale_mode = .fit;
     subject.get().settings_display_effect = .off;
-    subject.get().settings_overlay_label = "None";
+    subject.get().settings_overlay_available = false;
 
     for ([_]SettingsFocus{ .scaling, .filter, .overlay, .effect }, 0..) |focus, selected| {
         subject.get().settings_focus = focus;
@@ -202,7 +202,7 @@ test "settings card keeps unselected row content inside each row" {
     subject.get().settings_focus = .effect;
     subject.get().settings_scale_mode = .fit;
     subject.get().settings_display_effect = .off;
-    subject.get().settings_overlay_label = "None";
+    subject.get().settings_overlay_available = false;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     try std.testing.expect(hasOpaqueSettingsPixel(0, SETTINGS_CARD_TILE_W, @intFromFloat(SETTINGS_ROW_1_Y), @intFromFloat(SETTINGS_ROW_1_Y + SETTINGS_ROW_H)));
@@ -217,7 +217,7 @@ test "settings card keeps display heading in the header band" {
     subject.get().settings_focus = .scaling;
     subject.get().settings_scale_mode = .fit;
     subject.get().settings_display_effect = .off;
-    subject.get().settings_overlay_label = "None";
+    subject.get().settings_overlay_available = false;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     try std.testing.expect(hasOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, 0, @intFromFloat(SETTINGS_ROW_1_Y)));
@@ -229,7 +229,7 @@ test "settings card reserves top padding above the display heading" {
     subject.get().settings_focus = .effect;
     subject.get().settings_scale_mode = .fit;
     subject.get().settings_display_effect = .off;
-    subject.get().settings_overlay_label = "None";
+    subject.get().settings_overlay_available = false;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     try expectNoOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, 0, 8);
@@ -242,7 +242,7 @@ test "settings card leaves breathing room below the display heading" {
     subject.get().settings_focus = .effect;
     subject.get().settings_scale_mode = .fit;
     subject.get().settings_display_effect = .off;
-    subject.get().settings_overlay_label = "None";
+    subject.get().settings_overlay_available = false;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     const heading = findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, 8, @intFromFloat(SETTINGS_ROW_1_Y)) orelse return error.ExpectedDisplayHeading;
@@ -256,7 +256,7 @@ test "settings display heading matches the volume typography scale" {
     subject.get().settings_focus = .effect;
     subject.get().settings_scale_mode = .fit;
     subject.get().settings_display_effect = .off;
-    subject.get().settings_overlay_label = "None";
+    subject.get().settings_overlay_available = false;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     const bounds = findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, 8, 38) orelse return error.ExpectedDisplayHeading;
@@ -269,7 +269,7 @@ test "settings card places cancel left of apply" {
     subject.get().settings_focus = .effect;
     subject.get().settings_scale_mode = .fit;
     subject.get().settings_display_effect = .off;
-    subject.get().settings_overlay_label = "None";
+    subject.get().settings_overlay_available = false;
     const accent = 0xffe94560;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
 
@@ -287,7 +287,7 @@ test "settings card renders cancel hint filled" {
     subject.get().settings_focus = .effect;
     subject.get().settings_scale_mode = .fit;
     subject.get().settings_display_effect = .off;
-    subject.get().settings_overlay_label = "None";
+    subject.get().settings_overlay_available = false;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
 
     const atl = atlas.getAtlas(.regular, 28.0);
@@ -329,7 +329,7 @@ test "settings card renders PlayStation glyphs for apply and cancel" {
     subject.get().settings_focus = .effect;
     subject.get().settings_scale_mode = .fit;
     subject.get().settings_display_effect = .off;
-    subject.get().settings_overlay_label = "None";
+    subject.get().settings_overlay_available = false;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
 
     const atl = atlas.getAtlas(.regular, 28.0);

@@ -19,9 +19,10 @@ test "settings card truncates long values within the value region" {
 }
 
 test "settings card keeps overlay visible but unavailable during stretch" {
-    try std.testing.expectEqualStrings("Unavailable", settingsOverlayValue(.stretch, "bezel"));
-    try std.testing.expectEqualStrings("None", settingsOverlayValue(.fit, "none"));
-    try std.testing.expectEqualStrings("bezel", settingsOverlayValue(.integer, "bezel"));
+    try std.testing.expectEqualStrings("Unavailable", settingsOverlayValue(.stretch, true, true));
+    try std.testing.expectEqualStrings("None", settingsOverlayValue(.fit, false, true));
+    try std.testing.expectEqualStrings("On", settingsOverlayValue(.integer, true, true));
+    try std.testing.expectEqualStrings("Off", settingsOverlayValue(.fit, true, false));
 }
 
 test "disabled settings text uses opaque readable colors" {
@@ -50,6 +51,4 @@ test "settings text fitting preserves UTF-8 boundaries and borrowed storage" {
     try std.testing.expect(std.unicode.utf8ValidateSlice(fitted));
     try std.testing.expect(@as(f64, atlas.measureText(atl, fitted)) <= max_width);
     try std.testing.expect(fitted.ptr == buffer[0..].ptr);
-    const label: []const u8 = "bezel";
-    try std.testing.expect(settingsOverlayValue(.integer, label).ptr == label.ptr);
 }

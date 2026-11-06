@@ -45,11 +45,11 @@ pub fn fitSettingsValueText(atl: *const atlas.Atlas, text: []const u8, max_width
     return ellipsis;
 }
 
-/// Returns a borrowed overlay label or a static unavailable or disabled label.
-pub fn settingsOverlayValue(mode: ScaleMode, label: []const u8) []const u8 {
+/// Labels the overlay row: Unavailable in Stretch, None without a file, else On or Off.
+pub fn settingsOverlayValue(mode: ScaleMode, available: bool, on: bool) []const u8 {
     if (mode == .stretch) return "Unavailable";
-    if (std.ascii.eqlIgnoreCase(label, "none")) return "None";
-    return label;
+    if (!available) return "None";
+    return if (on) "On" else "Off";
 }
 
 /// Centers visible glyph bounds; ignores missing glyphs and stops at malformed UTF-8. Returns supplied top without visible glyphs.

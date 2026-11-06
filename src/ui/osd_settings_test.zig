@@ -6,11 +6,8 @@ const ScaleMode = subject.ScaleMode;
 const SettingsFocus = subject.SettingsFocus;
 const SettingsNavigationState = subject.SettingsNavigationState;
 const applySettingsInput = subject.applySettingsInput;
-const clampOverlayIndexForMode = subject.clampOverlayIndexForMode;
 const isKnownScaleModeString = subject.isKnownScaleModeString;
 const moveSettingsFocus = subject.moveSettingsFocus;
-const nextOverlayIndex = subject.nextOverlayIndex;
-const previousOverlayIndex = subject.previousOverlayIndex;
 const scaleModeFromString = subject.scaleModeFromString;
 const scaleModeLabel = subject.scaleModeLabel;
 const scaleModeNext = subject.scaleModeNext;
@@ -25,8 +22,6 @@ test "DS layout navigates independently of the LCD effect" {
     const state: SettingsNavigationState = .{
         .focus = .effect,
         .scale_mode = .fit,
-        .overlay_index = 0,
-        .overlay_count = 1,
         .effect = .lcd,
         .system_tag = "DS",
         .native_effect = .lcd,
@@ -60,35 +55,34 @@ test "settings input changes only the focused value" {
     const initial = SettingsNavigationState{
         .focus = .scaling,
         .scale_mode = .fit,
-        .overlay_index = 0,
-        .overlay_count = 3,
         .effect = .off,
     };
     const scaling = applySettingsInput(initial, .right);
     try std.testing.expectEqual(SettingsFocus.scaling, scaling.focus);
     try std.testing.expectEqual(ScaleMode.integer, scaling.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), scaling.overlay_index);
+    try std.testing.expect(!scaling.overlay);
+}
 
-    const overlay = applySettingsInput(.{
-        .focus = .overlay,
-        .scale_mode = .integer,
-        .overlay_index = 0,
-        .overlay_count = 3,
-        .effect = .off,
-    }, .right);
-    try std.testing.expectEqual(SettingsFocus.overlay, overlay.focus);
-    try std.testing.expectEqual(ScaleMode.integer, overlay.scale_mode);
-    try std.testing.expectEqual(@as(usize, 1), overlay.overlay_index);
+test "right on the overlay row toggles off to on" {
+    const state = SettingsNavigationState{ .focus = .overlay, .scale_mode = .integer, .overlay_available = true };
+    const on = applySettingsInput(state, .right);
+    try std.testing.expectEqual(SettingsFocus.overlay, on.focus);
+    try std.testing.expect(on.overlay);
+    try std.testing.expect(!applySettingsInput(on, .left).overlay);
+}
 
-    const disabled = applySettingsInput(.{
-        .focus = .overlay,
-        .scale_mode = .stretch,
-        .overlay_index = 2,
-        .overlay_count = 3,
-        .effect = .off,
-    }, .left);
-    try std.testing.expectEqual(ScaleMode.stretch, disabled.scale_mode);
-    try std.testing.expectEqual(@as(usize, 2), disabled.overlay_index);
+test "overlay toggle is ignored when the mode has no overlay" {
+    const state = SettingsNavigationState{ .focus = .overlay, .scale_mode = .fit, .overlay_available = false };
+    try std.testing.expect(!applySettingsInput(state, .right).overlay);
+    var on = state;
+    on.overlay = true;
+    try std.testing.expect(applySettingsInput(on, .left).overlay);
+}
+
+test "overlay toggle is ignored in stretch" {
+    const state = SettingsNavigationState{ .focus = .overlay, .scale_mode = .stretch, .overlay = true, .overlay_available = true };
+    try std.testing.expect(applySettingsInput(state, .left).overlay);
+    try std.testing.expect(applySettingsInput(state, .right).overlay);
 }
 
 test "settings focus includes effect and clamps at both ends" {
@@ -102,7 +96,7 @@ test "effect row hides for systems without a supported effect" {
     try std.testing.expectEqual(@as(usize, 3), subject.settingsRowCount("NES", .off));
     try std.testing.expectEqual(@as(usize, 4), subject.settingsRowCount("GBA", .lcd));
     try std.testing.expectEqual(@as(usize, 5), subject.settingsRowCount("DS", .lcd));
-    const state = SettingsNavigationState{ .focus = .overlay, .scale_mode = .integer, .overlay_index = 0, .overlay_count = 0, .system_tag = "NES" };
+    const state = SettingsNavigationState{ .focus = .overlay, .scale_mode = .integer, .system_tag = "NES" };
     try std.testing.expectEqual(SettingsFocus.overlay, applySettingsInput(state, .down).focus);
 }
 
@@ -111,8 +105,6 @@ test "settings input cycles effects for the selected system" {
         const state = subject.SettingsNavigationState{
             .focus = .effect,
             .scale_mode = .integer,
-            .overlay_index = 0,
-            .overlay_count = 2,
             .native_effect = expected,
             .system_tag = tag,
         };
@@ -121,17 +113,6 @@ test "settings input cycles effects for the selected system" {
         try std.testing.expectEqual(DisplayEffect.off, applySettingsInput(enabled, .right).effect);
         try std.testing.expectEqual(expected, applySettingsInput(state, .left).effect);
     }
-}
-
-test "overlay index cycling wraps and handles empty choices" {
-    try std.testing.expectEqual(@as(usize, 1), nextOverlayIndex(0, 3));
-    try std.testing.expectEqual(@as(usize, 0), nextOverlayIndex(2, 3));
-    try std.testing.expectEqual(@as(usize, 2), previousOverlayIndex(0, 3));
-    try std.testing.expectEqual(@as(usize, 0), previousOverlayIndex(1, 3));
-    try std.testing.expectEqual(@as(usize, 2), nextOverlayIndex(4, 3));
-    try std.testing.expectEqual(@as(usize, 0), previousOverlayIndex(4, 3));
-    try std.testing.expectEqual(@as(usize, 0), nextOverlayIndex(4, 0));
-    try std.testing.expectEqual(@as(usize, 0), previousOverlayIndex(4, 0));
 }
 
 test "scaleModeFromString: canonical values" {
@@ -178,19 +159,8 @@ test "isKnownScaleModeString: canonical values only" {
     try std.testing.expect(!isKnownScaleModeString(""));
 }
 
-test "clampOverlayIndexForMode: stretch preserves, fit/integer reset out-of-range" {
-    try std.testing.expectEqual(@as(usize, 3), clampOverlayIndexForMode(.stretch, 3, 2));
-    try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.stretch, 0, 0));
-
-    try std.testing.expectEqual(@as(usize, 2), clampOverlayIndexForMode(.fit, 2, 2));
-    try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.integer, 0, 2));
-
-    try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.fit, 3, 2));
-    try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.integer, 5, 1));
-}
-
 test "fit and stretch share a filter while integer retains it without edits" {
-    var state = SettingsNavigationState{ .focus = .filter, .scale_mode = .fit, .overlay_index = 0, .overlay_count = 1 };
+    var state = SettingsNavigationState{ .focus = .filter, .scale_mode = .fit };
     state = applySettingsInput(state, .right);
     try std.testing.expectEqual(subject.ScalingFilter.sharp_bilinear, state.filter);
     state.scale_mode = .stretch;
@@ -215,8 +185,6 @@ test "effect row ignores left and right when effects are unavailable" {
         .focus = .effect,
         .scale_mode = .fit,
         .filter = .sharp_bilinear,
-        .overlay_index = 0,
-        .overlay_count = 2,
         .effect = .crt,
         .system_tag = "SNES",
     };
@@ -244,7 +212,7 @@ test "cycle includes overscale only when allowed" {
 }
 
 test "settings input cycles to overscale when allowed" {
-    const base: SettingsNavigationState = .{ .focus = .scaling, .scale_mode = .integer, .overlay_index = 0, .overlay_count = 1 };
+    const base: SettingsNavigationState = .{ .focus = .scaling, .scale_mode = .integer };
     try std.testing.expectEqual(ScaleMode.stretch, applySettingsInput(base, .right).scale_mode);
     var allowed = base;
     allowed.overscale_allowed = true;
@@ -253,12 +221,8 @@ test "settings input cycles to overscale when allowed" {
 
 test "overscale locks filter and allows effects" {
     try std.testing.expect(effectsAvailable(.overscale, .nearest));
-    const s = applySettingsInput(.{ .focus = .filter, .scale_mode = .overscale, .filter = .nearest, .overlay_index = 0, .overlay_count = 1 }, .right);
+    const s = applySettingsInput(.{ .focus = .filter, .scale_mode = .overscale, .filter = .nearest }, .right);
     try std.testing.expectEqual(ScalingFilter.nearest, s.filter);
-}
-
-test "overscale clamps overlay index like integer" {
-    try std.testing.expectEqual(@as(usize, 0), clampOverlayIndexForMode(.overscale, 5, 2));
 }
 
 test "resolveScaleMode falls back to integer without opt-in" {

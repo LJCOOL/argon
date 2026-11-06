@@ -466,7 +466,6 @@ pub fn launchGame(
         .overscale_allowed = system.overscale,
         .native_display_effect = native_effect,
         .system_tag = system.tag,
-        .system_dir = system.dir,
         .io = io,
     });
 

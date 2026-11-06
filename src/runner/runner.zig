@@ -157,9 +157,6 @@ pub const GameParams = struct {
 
     system_tag: []const u8,
 
-    /// Names the system package folder that overlay paths are relative to.
-    system_dir: []const u8,
-
     screenshot_path: [:0]const u8,
 
     theme_background: u32,

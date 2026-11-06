@@ -31,15 +31,13 @@ const osd = @import("osd");
 const console_settings = @import("console_settings");
 const input_map = @import("input_map");
 
-const empty_paths: []const []const u8 = &.{};
-
 const FixtureParams = struct {
     console: console_settings.ConsoleOverrides,
     button_layout: input_map.ButtonLayout = .nintendo,
     system_tag: []const u8 = "DS",
-    system_dir: []const u8 = "/mnt/SDCARD/Systems/DS.system",
-    overlay_fit_paths: []const []const u8 = empty_paths,
-    overlay_integer_paths: []const []const u8 = empty_paths,
+    native_display_effect: osd.DisplayEffect = .off,
+    overlay_fit_path: ?[:0]const u8 = null,
+    overlay_integer_path: ?[:0]const u8 = null,
     aspect_ratio_override: ?[]const u8 = null,
     overscale_allowed: bool = false,
 };
@@ -65,6 +63,7 @@ test "cancel restores value saved mid-session" {
         "[DS]\nscale_mode = \"stretch\"\ndisplay_effect = \"lcd\"\nds_layout = \"single_screen\"\n",
         "DS",
         null,
+        .lcd,
     );
     subject.TestAccess.applySaved(&params, std.testing.allocator, saved);
     try std.testing.expectEqual(osd.ScaleMode.stretch, subject.TestAccess.scale_mode.*);
@@ -75,7 +74,7 @@ test "cancel restores value saved mid-session" {
 test "saved overscale falls back to integer without opt-in" {
     const params = FixtureParams{ .console = .{ .scale_mode = .fit }, .system_tag = "GB" };
     subject.initialize(&params, std.testing.allocator);
-    const saved = console_settings.parseConsoleOverridesFromContent("[GB]\nscale_mode = \"overscale\"\n", "GB", null);
+    const saved = console_settings.parseConsoleOverridesFromContent("[GB]\nscale_mode = \"overscale\"\n", "GB", null, .off);
     subject.TestAccess.applySaved(&params, std.testing.allocator, saved);
     try std.testing.expectEqual(osd.ScaleMode.integer, subject.TestAccess.scale_mode.*);
 }
@@ -83,17 +82,17 @@ test "saved overscale falls back to integer without opt-in" {
 test "saved overscale is kept with opt-in" {
     const params = FixtureParams{ .console = .{ .scale_mode = .fit }, .system_tag = "GB", .overscale_allowed = true };
     subject.initialize(&params, std.testing.allocator);
-    const saved = console_settings.parseConsoleOverridesFromContent("[GB]\nscale_mode = \"overscale\"\n", "GB", null);
+    const saved = console_settings.parseConsoleOverridesFromContent("[GB]\nscale_mode = \"overscale\"\n", "GB", null, .off);
     subject.TestAccess.applySaved(&params, std.testing.allocator, saved);
     try std.testing.expectEqual(osd.ScaleMode.overscale, subject.TestAccess.scale_mode.*);
-    try std.testing.expect(subject.TestAccess.navigationState().overscale_allowed);
+    try std.testing.expect(subject.TestAccess.navigationState(&params).overscale_allowed);
 }
 
 test "initialize resolves overscale without opt-in" {
     const params = FixtureParams{ .console = .{ .scale_mode = .overscale }, .system_tag = "GB" };
     subject.initialize(&params, std.testing.allocator);
     try std.testing.expectEqual(osd.ScaleMode.integer, subject.TestAccess.scale_mode.*);
-    try std.testing.expect(!subject.TestAccess.navigationState().overscale_allowed);
+    try std.testing.expect(!subject.TestAccess.navigationState(&params).overscale_allowed);
 }
 
 test "reopening the card shows settings applied this session" {
@@ -101,7 +100,7 @@ test "reopening the card shows settings applied this session" {
     defer subject.resetSession();
     const params = FixtureParams{ .console = .{ .scale_mode = .fit, .display_effect = .off }, .system_tag = "GB", .overscale_allowed = true };
     subject.initialize(&params, std.testing.allocator);
-    const saved = console_settings.parseConsoleOverridesFromContent("[GB]\nscale_mode = \"overscale\"\ndisplay_effect = \"lcd\"\n", "GB", null);
+    const saved = console_settings.parseConsoleOverridesFromContent("[GB]\nscale_mode = \"overscale\"\ndisplay_effect = \"lcd\"\n", "GB", null, .lcd);
     subject.TestAccess.applySaved(&params, std.testing.allocator, saved);
     subject.TestAccess.recordApplied();
     subject.initialize(&params, std.testing.allocator);
@@ -119,9 +118,31 @@ test "a new session starts from launch params" {
     try std.testing.expectEqual(osd.ScaleMode.fit, subject.TestAccess.scale_mode.*);
 }
 
-test "overlay reload path is under params.system_dir" {
-    const params = FixtureParams{ .console = .{ .scale_mode = .fit } };
-    var buf: [512]u8 = undefined;
-    try std.testing.expectEqualStrings("/mnt/SDCARD/Systems/DS.system/bezels/752x560/fit.png", subject.TestAccess.overlayPath(&buf, &params, "bezels/752x560/fit.png").?);
-    try std.testing.expect(subject.TestAccess.overlayPath(&buf, &params, "../escape.png") == null);
+test "overlay stays on across a mode without a file and returns with fit" {
+    subject.resetSession();
+    defer subject.resetSession();
+    const params = FixtureParams{ .console = .{ .scale_mode = .fit, .overlay = true }, .system_tag = "GBA", .overlay_fit_path = "/missing/752x560.fit.png" };
+    subject.initialize(&params, std.testing.allocator);
+    try std.testing.expectEqualStrings("/missing/752x560.fit.png", subject.TestAccess.activeOverlayPath(&params).?);
+    try std.testing.expect(osd.get().settings_overlay_available);
+
+    subject.TestAccess.applyScaleMode(&params, std.testing.allocator, .integer);
+    try std.testing.expect(subject.TestAccess.overlay.*);
+    try std.testing.expect(subject.TestAccess.activeOverlayPath(&params) == null);
+    try std.testing.expect(!osd.get().settings_overlay_available);
+
+    subject.TestAccess.applyScaleMode(&params, std.testing.allocator, .fit);
+    try std.testing.expect(subject.TestAccess.overlay.*);
+    try std.testing.expectEqualStrings("/missing/752x560.fit.png", subject.TestAccess.activeOverlayPath(&params).?);
+}
+
+test "apply records the overlay choice for the session" {
+    subject.resetSession();
+    defer subject.resetSession();
+    const params = FixtureParams{ .console = .{ .scale_mode = .fit, .overlay = true }, .system_tag = "GBA" };
+    subject.initialize(&params, std.testing.allocator);
+    subject.TestAccess.recordApplied();
+    const off = FixtureParams{ .console = .{ .scale_mode = .fit }, .system_tag = "GBA" };
+    subject.initialize(&off, std.testing.allocator);
+    try std.testing.expect(subject.TestAccess.overlay.*);
 }

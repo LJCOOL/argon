@@ -27,7 +27,7 @@ pub const TilePosition = geometry_ops.TilePosition;
 
 const TileLayoutKey = struct { scale: u8, width: u32, height: u32 };
 
-/// Holds public logical OSD values; pixel buffers and the overlay label buffer stay module-level.
+/// Holds public logical OSD values; pixel buffers stay module-level.
 pub const OsdState = struct {
     /// Controller layout used for settings card hints.
     settings_button_layout: input_map.ButtonLayout = .nintendo,
@@ -57,8 +57,10 @@ pub const OsdState = struct {
     settings_native_effect: DisplayEffect = .off,
     /// Hides the settings card while the preview button remains held.
     settings_hidden: bool = false,
-    /// Current overlay display label, backed by `settings_overlay_label_buf` when truncated.
-    settings_overlay_label: []const u8 = "None",
+    /// Shows the overlay for the current mode when one exists.
+    settings_overlay: bool = false,
+    /// Reports whether the current mode has an overlay file.
+    settings_overlay_available: bool = false,
     /// Stores the shared Fit and Stretch filter selection.
     settings_scaling_filter: ScalingFilter = .nearest,
     /// Enables UI motion across the launcher and runner.
@@ -167,7 +169,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
             }
         } else {
             const labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect", "DS layout" };
-            const values = [_][]const u8{ scaleModeLabel(osd_state.settings_scale_mode), osd_state.settings_scaling_filter.label(), settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_label), display_effect.label(osd_state.settings_display_effect), osd_state.settings_ds_layout.label() };
+            const values = [_][]const u8{ scaleModeLabel(osd_state.settings_scale_mode), osd_state.settings_scaling_filter.label(), settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_available, osd_state.settings_overlay), display_effect.label(osd_state.settings_display_effect), osd_state.settings_ds_layout.label() };
             draw(widgets.drawSelectedRow(&ctx, 12 * scale, top + (22.0 + settingsSelectionPosition() * row_step) * scale, 256 * scale, row_height * scale, 3 * scale, accent));
             for (labels[0..row_count], values[0..row_count], 0..) |label, value, index| {
                 const y = top + (27.0 + @as(f64, @floatFromInt(index)) * row_step) * scale;
@@ -405,9 +407,10 @@ pub fn setSettingsHidden(hidden: bool) void {
     osd_state.settings_hidden = hidden;
 }
 
-/// Resets the overlay label to "None".
-pub fn clearSettingsOverlayLabel() void {
-    osd_state.settings_overlay_label = "None";
+/// Stores the overlay choice and whether the current mode has an overlay file.
+pub fn setSettingsOverlay(on: bool, available: bool) void {
+    osd_state.settings_overlay = on;
+    osd_state.settings_overlay_available = available;
 }
 
 /// Selects the face-button convention shown by OSD cards.
@@ -470,12 +473,6 @@ pub const settingsRowCount = settings_ops.settingsRowCount;
 
 /// Applies one directional input without performing video or persistence side effects.
 pub const applySettingsInput = settings_ops.applySettingsInput;
-
-/// Selects the next one-based overlay index, wrapping through zero.
-pub const nextOverlayIndex = settings_ops.nextOverlayIndex;
-
-/// Selects the previous one-based overlay index, wrapping through zero.
-pub const previousOverlayIndex = settings_ops.previousOverlayIndex;
 
 const SettingsSelection = struct {
     position: f64 = 0,
@@ -546,24 +543,6 @@ pub fn setSettingsFocus(focus: SettingsFocus) bool {
     return setSettingsFocusAt(focus, internal.settings_frame_ns);
 }
 
-/// Stores an overlay stem, truncating long labels with an ellipsis.
-pub fn setSettingsOverlayLabel(stem: []const u8) void {
-    if (stem.len <= settings_overlay_label_buf.len) {
-        @memcpy(settings_overlay_label_buf[0..stem.len], stem);
-        osd_state.settings_overlay_label = settings_overlay_label_buf[0..stem.len];
-        return;
-    }
-
-    const suffix = "...";
-    const prefix_end = previousUtf8Boundary(stem, settings_overlay_label_buf.len - suffix.len);
-    @memcpy(settings_overlay_label_buf[0..prefix_end], stem[0..prefix_end]);
-    @memcpy(settings_overlay_label_buf[prefix_end .. prefix_end + suffix.len], suffix);
-    osd_state.settings_overlay_label = settings_overlay_label_buf[0 .. prefix_end + suffix.len];
-}
-
-/// Module-owned overlay label formatting buffer.
-pub var settings_overlay_label_buf: [64]u8 = undefined;
-
 /// Video scaling mode selection.
 pub const ScaleMode = settings_ops.ScaleMode;
 
@@ -597,9 +576,6 @@ pub const resolveScaleMode = settings_ops.resolveScaleMode;
 
 /// Reports whether the input exactly names a supported mode.
 pub const isKnownScaleModeString = settings_ops.isKnownScaleModeString;
-
-/// Returns zero for out-of-range fit/integer indices; stretch preserves every index.
-pub const clampOverlayIndexForMode = settings_ops.clampOverlayIndexForMode;
 
 /// OSD card tile content selection.
 pub const CardType = geometry_ops.CardType;
@@ -808,8 +784,6 @@ const HINTS_HEADER_ROW_GAP: f64 = SETTINGS_HEADER_ROW_GAP;
 const HINTS_ROW_GAP: f64 = 4.0;
 const HINTS_HEADER_X: f64 = SETTINGS_HEADER_X;
 const HINTS_ROW_1_Y: f64 = HINTS_TOP_PADDING + HINTS_HEADER_H + HINTS_HEADER_ROW_GAP;
-
-const previousUtf8Boundary = text_ops.previousUtf8Boundary;
 
 const mutedSettingsTextColour = text_ops.mutedSettingsTextColour;
 
@@ -1029,7 +1003,7 @@ pub fn renderCardTile(
         const row_selected = [_]bool{ osd_state.settings_focus == .scaling, osd_state.settings_focus == .filter, osd_state.settings_focus == .overlay, osd_state.settings_focus == .effect, osd_state.settings_focus == .ds_layout };
         const row_disabled = [_]bool{ false, settings_ops.isIntegerFamily(osd_state.settings_scale_mode), overlay_disabled, !effectsAvailable(osd_state.settings_scale_mode, osd_state.settings_scaling_filter), false };
         const mode_value = scaleModeLabel(osd_state.settings_scale_mode);
-        const overlay_value = settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_label);
+        const overlay_value = settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_available, osd_state.settings_overlay);
         const effect_value = display_effect.label(osd_state.settings_display_effect);
         const row_values = [_][]const u8{ mode_value, osd_state.settings_scaling_filter.label(), overlay_value, effect_value, osd_state.settings_ds_layout.label() };
 
