@@ -173,6 +173,10 @@ fn validateFlipCoverage(files: []const PackageFile) !void {
     }) |required| {
         if (!hasPackageFile(files, required)) return error.MissingProfile;
     }
+    // The device updater rejects bootstrap payloads whose mode differs from its contract.
+    for (manifest.bootstrap_files) |path| {
+        for (files) |file| if (std.mem.eql(u8, file.path, path) and file.mode != manifest.bootstrapMode(path)) return error.ModeMismatch;
+    }
 }
 
 fn hasPackageFile(files: []const PackageFile, path: []const u8) bool {

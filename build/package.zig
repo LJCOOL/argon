@@ -183,13 +183,13 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         loop_probe_step.dependOn(&copy_file.step);
     }
 
-    const cp_bootstrap_helper = b.addSystemCommand(&.{ "cp", "-p" });
+    const cp_bootstrap_helper = b.addSystemCommand(&.{ "install", "-m", "0755" });
     cp_bootstrap_helper.addFileArg(updater_exe.getEmittedBin());
     cp_bootstrap_helper.addArg("dist/boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
     cp_bootstrap_helper.step.dependOn(&mk_tmp_update.step);
     assembly_step.dependOn(&cp_bootstrap_helper.step);
 
-    const cp_profile_helper = b.addSystemCommand(&.{ "cp", "-p" });
+    const cp_profile_helper = b.addSystemCommand(&.{ "install", "-m", "0755" });
     cp_profile_helper.addFileArg(updater_exe.getEmittedBin());
     cp_profile_helper.addArg(profile_dir ++ "/argon-update");
     cp_profile_helper.step.dependOn(&mk_bin.step);

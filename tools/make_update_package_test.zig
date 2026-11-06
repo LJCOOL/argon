@@ -237,6 +237,13 @@ test "package rejects a launcher built for another ELF machine" {
     try std.testing.expectError(error.InvalidElf, fixture.makeArchive("1.2.3"));
 }
 
+test "package rejects a bootstrap helper without the updater's required mode" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.write("boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o777);
+    try std.testing.expectError(error.ModeMismatch, fixture.makeArchive("1.2.3"));
+}
+
 test "package rejects system metadata without its selected core" {
     var fixture = try PackageFixture.releaseTree();
     defer fixture.deinit();
