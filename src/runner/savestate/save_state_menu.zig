@@ -270,18 +270,8 @@ pub const Menu = struct {
             },
             .save => {
                 if (!selected_pending) return .stay;
-                const pending_index = self.pending_index orelse return .stay;
-                switch (savestate.saveNewStateFromCore(fns, allocator, self.slot_dir, self.pending_frame)) {
-                    .failed => self.setMessage("Save failed"),
-                    .saved => |id| {
-                        self.commitPendingEntry(allocator, pending_index, id);
-                        self.setMessage("Saved");
-                    },
-                    .saved_without_preview => |id| {
-                        self.commitPendingEntry(allocator, pending_index, id);
-                        self.setMessage("Saved without preview");
-                    },
-                }
+                if (self.pending_index == null) return .stay;
+                return self.finishSave(allocator, savestate.saveNewStateFromCore(fns, allocator, self.slot_dir, self.pending_frame));
             },
             .load => {
                 const entry = self.entries[self.selected];
@@ -328,23 +318,29 @@ pub const Menu = struct {
                     return .close;
                 }
             },
-            .close => {
-                if (self.pending_frame) |frame| self.closing_preview = composePreview(allocator, frame);
-                self.transition = .closing;
-                self.transition_started_ns = monotonicNs();
-                return .close;
-            },
+            .close => return self.beginClose(allocator),
         }
         return .stay;
     }
 
-    fn commitPendingEntry(self: *Menu, allocator: std.mem.Allocator, pending_index: usize, id: savestate.StateId) void {
-        self.entries[pending_index] = .{ .saved = id };
-        self.pending_index = null;
-        self.clearPreviewCards(allocator);
-        self.selected = pending_index;
-        self.selection_animation = null;
-        self.ensurePreviewRange(allocator, @floatFromInt(pending_index), @floatFromInt(pending_index));
+    /// Returns to the game after a successful save; a failed save keeps the menu open.
+    fn finishSave(self: *Menu, allocator: std.mem.Allocator, result: savestate.SavedStateResult) Action {
+        switch (result) {
+            .failed => {
+                self.setMessage("Save failed");
+                return .stay;
+            },
+            .saved => self.setMessage("Saved"),
+            .saved_without_preview => self.setMessage("Saved without preview"),
+        }
+        return self.beginClose(allocator);
+    }
+
+    fn beginClose(self: *Menu, allocator: std.mem.Allocator) Action {
+        if (self.pending_frame) |frame| self.closing_preview = composePreview(allocator, frame);
+        self.transition = .closing;
+        self.transition_started_ns = monotonicNs();
+        return .close;
     }
 
     fn refreshCommittedEntries(self: *Menu, allocator: std.mem.Allocator) !void {
@@ -760,6 +756,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const firstNonRestoreIndex = ModuleTestOwner.firstNonRestoreIndex;
     /// Supplies timed selection changes for navigation regression tests.
     pub const selectAt = Menu.selectAt;
+    /// Supplies save-outcome handling for regression tests without core I/O.
+    pub const finishSave = Menu.finishSave;
     /// Supplies interpolated selection positions for navigation regression tests.
     pub const selectionPositionAt = Menu.selectionPositionAt;
     /// Provides the original declaration for regression tests.

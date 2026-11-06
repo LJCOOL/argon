@@ -518,3 +518,22 @@ test "Save States renders after its last entry is deleted" {
     }, .nintendo);
     try std.testing.expectEqual(@as(u32, 0xff102030), pixels[0]);
 }
+
+test "Save States returns to the game after a successful save" {
+    var menu = try testMenu();
+    defer menu.deinit(std.testing.allocator);
+    menu.selected = 1;
+
+    try std.testing.expectEqual(Action.close, subject.TestAccess.finishSave(&menu, std.testing.allocator, .{ .saved = 11 }));
+    try std.testing.expect(menu.transitionComplete(@intCast(menu.transition_started_ns + transition_duration_ns)));
+}
+
+test "Save States stays open when a save fails" {
+    var menu = try testMenu();
+    defer menu.deinit(std.testing.allocator);
+    menu.selected = 1;
+    menu.transition = .none;
+
+    try std.testing.expectEqual(Action.stay, subject.TestAccess.finishSave(&menu, std.testing.allocator, .failed));
+    try std.testing.expectEqual(@as(?usize, 1), menu.pending_index);
+}
