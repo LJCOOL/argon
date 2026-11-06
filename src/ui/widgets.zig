@@ -286,6 +286,104 @@ pub fn drawSegmentedBar(ctx: *z2d.Context, x: f64, y: f64, segment_width: f64, s
     }
 }
 
+/// Scroll bar thumb geometry in track coordinates.
+pub const ScrollThumb = struct { y: f64, height: f64 };
+
+/// Returns the thumb for a list scrolled to `scroll` rows, or null when every row fits.
+pub fn scrollBarThumb(track_y: f64, track_h: f64, scroll: f32, len: usize, visible: usize, min_thumb: f64) ?ScrollThumb {
+    if (len <= visible or visible == 0) return null;
+    const len_f: f64 = @floatFromInt(len);
+    const visible_f: f64 = @floatFromInt(visible);
+    const height = @min(track_h, @max(min_thumb, track_h * visible_f / len_f));
+    const fraction = std.math.clamp(@as(f64, scroll) / (len_f - visible_f), 0.0, 1.0);
+    return .{ .y = track_y + (track_h - height) * fraction, .height = height };
+}
+
+/// Draws a rounded scroll track and thumb; draws nothing when every row fits.
+pub fn drawScrollBar(ctx: *z2d.Context, x: f64, track_y: f64, width: f64, track_h: f64, scroll: f32, len: usize, visible: usize, min_thumb: f64, track_color: u32, thumb_color: u32) !void {
+    const thumb = scrollBarThumb(track_y, track_h, scroll, len, visible, min_thumb) orelse return;
+    try ui.roundedRect(ctx, x, track_y, width, track_h, width / 2.0, straightArgb(track_color), .fill, 0.0);
+    try ui.roundedRect(ctx, x, thumb.y, width, thumb.height, width / 2.0, straightArgb(thumb_color), .fill, 0.0);
+}
+
+/// Most dots a page-dot row shows at once.
+pub const max_dots = 32;
+
+/// One dot in a page-dot row.
+pub const Dot = struct { cx: f64, radius: f64, active: bool };
+
+/// A sliding window of dots; dot `i` stands for item `start + i`. One extra slot holds the dot entering while the window slides.
+pub const DotRow = struct { dots: [max_dots + 1]Dot = undefined, count: usize = 0, start: usize = 0 };
+
+/// Radius factor for a dot `d` slots in from a window edge: 0.5 at the edge, 0.75 one in, full from two in.
+fn edgeFactor(d: f64) f64 {
+    if (d <= -1.0) return 0.0;
+    if (d < 0.0) return 0.5 * (1.0 + d);
+    if (d < 1.0) return 0.5 + 0.25 * d;
+    if (d < 2.0) return 0.75 + 0.25 * (d - 1.0);
+    return 1.0;
+}
+
+/// Lays out one dot per item in a window centred on `center_x`. The window follows a fractional `position` continuously,
+/// so dots slide rather than re-map; edge dots shrink when items continue past them.
+pub fn pageDotsLayout(center_x: f64, position: f32, len: usize, window: usize, spacing: f64, radius: f64) DotRow {
+    var row: DotRow = .{};
+    if (len <= 1) return row;
+    const count = @min(len, @min(window, max_dots));
+    if (count == 0) return row;
+    const len_f: f64 = @floatFromInt(len);
+    const count_f: f64 = @floatFromInt(count);
+    const pos = std.math.clamp(@as(f64, position), 0.0, len_f - 1.0);
+    const selected: usize = @intFromFloat(@round(pos));
+    // Continuous window start; equals selected - count/2 at whole positions.
+    const window_start = std.math.clamp(pos - @as(f64, @floatFromInt(count / 2)), 0.0, len_f - count_f);
+    const start: usize = @intFromFloat(@floor(window_start));
+    const last = @min(len - 1, @as(usize, @intFromFloat(@ceil(window_start))) + count - 1);
+    const left_amount = @min(window_start, 1.0);
+    const right_amount = @min(len_f - count_f - window_start, 1.0);
+    const first_x = center_x - spacing * (count_f - 1.0) / 2.0;
+    var n: usize = 0;
+    var item = start;
+    while (item <= last) : (item += 1) {
+        const offset = @as(f64, @floatFromInt(item)) - window_start;
+        const left = 1.0 + (edgeFactor(offset) - 1.0) * left_amount;
+        const right = 1.0 + (edgeFactor(count_f - 1.0 - offset) - 1.0) * right_amount;
+        row.dots[n] = .{ .cx = first_x + spacing * offset, .radius = radius * @min(left, right), .active = item == selected };
+        n += 1;
+    }
+    row.count = n;
+    row.start = start;
+    return row;
+}
+
+/// Returns the x of the highlight for a fractional `position`, interpolated between dot centres.
+pub fn pageDotHighlightX(row: DotRow, start: usize, position: f32) f64 {
+    if (row.count == 0) return 0;
+    if (row.count == 1) return row.dots[0].cx;
+    const spacing = row.dots[1].cx - row.dots[0].cx;
+    return row.dots[0].cx + spacing * (@as(f64, position) - @as(f64, @floatFromInt(start)));
+}
+
+/// Draws every dot, then one full-size highlight at `highlight_x`.
+pub fn drawPageDots(ctx: *z2d.Context, cy: f64, row: DotRow, highlight_x: f64, radius: f64, dot_color: u32, active_color: u32) !void {
+    if (row.count == 0) return;
+    for (row.dots[0..row.count]) |dot| if (dot.radius > 0) try fillDot(ctx, dot.cx, cy, dot.radius, straightArgb(dot_color));
+    try fillDot(ctx, highlight_x, cy, radius, straightArgb(active_color));
+}
+
+/// Premultiplies a straight-alpha colour so translucent indicator colours blend correctly.
+fn straightArgb(color: u32) z2d.pixel.ARGB {
+    return ui.withAlpha(ui.argbFromU32(color), @truncate(color >> 24));
+}
+
+fn fillDot(ctx: *z2d.Context, cx: f64, cy: f64, radius: f64, color: z2d.pixel.ARGB) !void {
+    ctx.resetPath();
+    try ctx.arc(cx, cy, radius, 0.0, 2.0 * std.math.pi);
+    try ctx.closePath();
+    ctx.setSourceToPixel(.{ .argb = color });
+    try ui.fillPath(ctx);
+}
+
 /// Draws a battery outline and clamped fill in caller-owned context; rejects non-finite or negative fractions.
 pub fn drawBattery(ctx: *z2d.Context, x: f64, y: f64, width: f64, height: f64, radius: f64, fraction: f64, color: u32) !void {
     if (!std.math.isFinite(fraction) or fraction < 0.0) return error.InvalidGeometry;

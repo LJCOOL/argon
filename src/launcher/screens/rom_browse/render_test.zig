@@ -36,7 +36,7 @@ fn testArtSource(
 
 test "1024x768 layout coverflow title uses scaled native bounds" {
     const bounds = horizontalMetadataGeometry(frame_mod.Layout.init(1024, 768, null, 3));
-    try std.testing.expectEqual(@as(f32, 681), bounds.baseline_y);
+    try std.testing.expectEqual(@as(f32, 603), bounds.baseline_y);
     try std.testing.expectEqual(@as(f64, 24), bounds.clip_left);
     try std.testing.expectEqual(@as(f64, 999), bounds.clip_right);
     try std.testing.expectEqual(@as(f64, 48), bounds.font_size);
@@ -279,6 +279,8 @@ test "rom browser animates rows and clips them vertically" {
 
             for (surface.image_surface_argb.buf, 0..) |pixel, i| {
                 if (pixel.r == 0 or pixel.g == 0 or pixel.b == 0) continue;
+                // The scroll bar strip is not row text.
+                if (inScrollBarStrip(i)) continue;
                 const logical_y = if (target == .software) 559 - (i / 752) else i / 752;
                 try std.testing.expect(logical_y >= 55);
                 try std.testing.expect(logical_y < 109);
@@ -288,6 +290,21 @@ test "rom browser animates rows and clips them vertically" {
             if (step > 0) try std.testing.expect(!std.mem.eql(u8, std.mem.sliceAsBytes(previous_pixels), std.mem.sliceAsBytes(surface.image_surface_argb.buf)));
             @memcpy(previous_pixels, surface.image_surface_argb.buf);
         }
+    }
+}
+
+/// Width of the edge strip the scroll bar occupies at 2x scale.
+const scroll_bar_column = 16;
+
+/// True for pixels in either physical edge strip; the bar's physical side depends on the panel rotation.
+fn inScrollBarStrip(i: usize) bool {
+    const x = i % 752;
+    return x < scroll_bar_column or x >= 752 - scroll_bar_column;
+}
+
+fn clearScrollBarStrip(pixels: []u32) void {
+    for (pixels, 0..) |*pixel, i| {
+        if (inScrollBarStrip(i)) pixel.* = 0xff000000;
     }
 }
 
@@ -359,6 +376,9 @@ test "last visible ROM retains all glyph pixels" {
         @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
         atlas.drawTextClipped(atlas.getAtlas(.regular, 32), expected, 752, "Last glyphs gjpqy", 16, 67, ctx.theme.foreground, 0, 752);
         try render(&ctx, &ctx.screen.rom_browse);
+        // The scroll bar strip is not row text.
+        clearScrollBarStrip(expected);
+        clearScrollBarStrip(frame_mod.frame.pixels);
         try std.testing.expectEqualSlices(u32, expected, frame_mod.frame.pixels);
     }
 }
@@ -1159,8 +1179,8 @@ test "vertical coverflow renders a centered cover beside a clipped game list" {
     @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
     try render(&ctx, &ctx.screen.rom_browse);
     const accent = ui.argbFromU32(ctx.theme.accent);
-    try std.testing.expectEqual(accent, logicalPixel(&surface, 467, 150));
-    try std.testing.expectEqual(accent, logicalPixel(&surface, 735, 418));
+    try std.testing.expectEqual(accent, logicalPixel(&surface, 467, 156));
+    try std.testing.expectEqual(accent, logicalPixel(&surface, 723, 412));
     try std.testing.expectEqual(ui.argbFromU32(ctx.theme.background), logicalPixel(&surface, 500, 80));
     try std.testing.expectEqual(accent, logicalPixel(&surface, 20, 125));
     try std.testing.expectEqual(ui.argbFromU32(ctx.theme.background), logicalPixel(&surface, 440, 125));
@@ -1206,14 +1226,14 @@ test "vertical hardware plans retain only visible covers and match software boun
             if (progress == 0 or progress == 1) {
                 try std.testing.expectEqual(cache.entries[if (progress == 0) @as(usize, 1) else 2].source.?, plan.ops[0].source);
                 try std.testing.expectEqual(opacity, plan.ops[0].opacity);
-                try std.testing.expectEqual(@as(i32, 150), plan.ops[0].logical_rect.y);
+                try std.testing.expectEqual(@as(i32, 156), plan.ops[0].logical_rect.y);
             } else if (progress == 0.5 and opacity == 255) {
                 try std.testing.expectEqual(cache.entries[1].source.?, plan.ops[0].source);
                 try std.testing.expectEqual(cache.entries[2].source.?, plan.ops[1].source);
                 try std.testing.expectEqual(@as(u8, 128), plan.ops[0].opacity);
                 try std.testing.expectEqual(@as(u8, 128), plan.ops[1].opacity);
-                try std.testing.expectEqual(@as(i32, 107), plan.ops[0].logical_rect.y);
-                try std.testing.expectEqual(@as(i32, 192), plan.ops[1].logical_rect.y);
+                try std.testing.expectEqual(@as(i32, 110), plan.ops[0].logical_rect.y);
+                try std.testing.expectEqual(@as(i32, 201), plan.ops[1].logical_rect.y);
             }
             for (plan.ops[0..plan.len]) |op| {
                 try std.testing.expect(op.logical_rect.x >= 467);
@@ -1349,4 +1369,149 @@ test "horizontal titles start overflowing labels at the left margin and center f
             try std.testing.expectEqualSlices(u32, expected, pixels);
         }
     }
+}
+
+test "vertical coverflow scroll bar sits at the screen right edge" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752, 560);
+    zctx.rotate(std.math.pi);
+    var ctx: Ctx = undefined;
+    var cache: art_mod.ArtCache = undefined;
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First"), .file_path = @constCast("/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Second"), .file_path = @constCast("/second.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Third"), .file_path = @constCast("/third.gb"), .system = undefined, .is_bundle = false },
+    };
+    try initHorizontalRenderTest(allocator, &surface, &zctx, &roms, &ctx, &cache);
+    defer cache.deinit();
+    defer ctx.deinit();
+    ctx.view_mode = .vertical_coverflow;
+    ctx.max_visible = 2;
+    ctx.animating = false;
+    ctx.screen.rom_browse.selected = 0;
+    frame_mod.frame.transition = .{};
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    try render(&ctx, &ctx.screen.rom_browse);
+    const layout = frame_mod.frame.layout;
+    const bar_x = 752 - layout.px(2) - layout.px(4) / 2;
+    const bar_y = frame_mod.frame.metrics.list_top + layout.px(8);
+    try std.testing.expectEqual(ui.argbFromU32(ctx.theme.accent), logicalPixel(&surface, bar_x, bar_y));
+}
+
+fn renderHorizontalDotsFor(rom_count: usize, selected: usize, setup: *const fn (*Ctx) void, check: *const fn (*const z2d.Surface, *Ctx) anyerror!void) !void {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752, 560);
+    zctx.rotate(std.math.pi);
+    var ctx: Ctx = undefined;
+    var cache: art_mod.ArtCache = undefined;
+    const roms = try allocator.alloc(browse.RomEntry, rom_count);
+    defer allocator.free(roms);
+    for (roms) |*rom| rom.* = .{ .display_name = @constCast("Game"), .file_path = @constCast("/game.gb"), .system = undefined, .is_bundle = false };
+    try initHorizontalRenderTest(allocator, &surface, &zctx, roms[0..@min(rom_count, 3)], &ctx, &cache);
+    defer cache.deinit();
+    defer ctx.deinit();
+    ctx.screen.rom_browse.roms = roms;
+    ctx.screen.rom_browse.selected = selected;
+    ctx.current_pos = @floatFromInt(selected);
+    ctx.animating = false;
+    frame_mod.frame.art_snap_valid = false;
+    setup(&ctx);
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    try render(&ctx, &ctx.screen.rom_browse);
+    try check(&surface, &ctx);
+}
+
+fn noSetup(_: *Ctx) void {}
+
+fn dotX(index: usize) usize {
+    const g = subject.TestAccess.horizontalDotsGeometry(frame_mod.frame.layout);
+    const first = g.center_x - g.spacing * @as(f64, @floatFromInt(g.window - 1)) / 2.0;
+    return @intFromFloat(first + g.spacing * @as(f64, @floatFromInt(index)));
+}
+
+fn dotY() usize {
+    return @intFromFloat(subject.TestAccess.horizontalDotsGeometry(frame_mod.frame.layout).cy);
+}
+
+test "horizontal coverflow draws a lit dot under the selection" {
+    try renderHorizontalDotsFor(50, 0, noSetup, struct {
+        fn check(surface: *const z2d.Surface, ctx: *Ctx) !void {
+            const accent = ui.argbFromU32(ctx.theme.accent);
+            try std.testing.expectEqual(accent, logicalPixel(surface, dotX(0), dotY()));
+            try std.testing.expect(!std.meta.eql(accent, logicalPixel(surface, dotX(1), dotY())));
+        }
+    }.check);
+}
+
+test "horizontal coverflow draws no dots for a single ROM" {
+    try renderHorizontalDotsFor(1, 0, noSetup, struct {
+        fn check(surface: *const z2d.Surface, ctx: *Ctx) !void {
+            const background = ui.argbFromU32(ctx.theme.background);
+            const y = dotY();
+            for (0..752) |x| try std.testing.expectEqual(background, logicalPixel(surface, x, y));
+        }
+    }.check);
+}
+
+test "horizontal coverflow dot snaps when animations are off" {
+    defer @import("osd").resetState();
+    try renderHorizontalDotsFor(50, 0, struct {
+        fn setup(ctx: *Ctx) void {
+            @import("osd").setAnimationsEnabled(false);
+            ctx.screen.rom_browse.selected = 1;
+            ctx.startLerp(1);
+            // A settled lerp leaves nothing to animate.
+            std.debug.assert(!ctx.animating);
+        }
+    }.setup, struct {
+        fn check(surface: *const z2d.Surface, ctx: *Ctx) !void {
+            try std.testing.expectEqual(ui.argbFromU32(ctx.theme.accent), logicalPixel(surface, dotX(1), dotY()));
+        }
+    }.check);
+}
+
+test "horizontal coverflow dots fade with the coverflow transition" {
+    try renderHorizontalDotsFor(50, 0, struct {
+        fn setup(_: *Ctx) void {
+            frame_mod.frame.transition = .{ .coverflow_opacity = 0 };
+        }
+    }.setup, struct {
+        fn check(surface: *const z2d.Surface, ctx: *Ctx) !void {
+            const background = ui.argbFromU32(ctx.theme.background);
+            try std.testing.expectEqual(background, logicalPixel(surface, dotX(0), dotY()));
+            try std.testing.expectEqual(background, logicalPixel(surface, dotX(1), dotY()));
+        }
+    }.check);
+}
+
+test "horizontal coverflow dots keep clear of the title and cap at twelve" {
+    // Flip layout only: the 1024x768 coverflow is laid out in scaled 2x pixels and its title already meets the footer.
+    const layout = frame_mod.Layout.init(752, 560, null, 2);
+    const dots = subject.TestAccess.horizontalDotsGeometry(layout);
+    const title = subject.TestAccess.horizontalMetadataGeometry(layout);
+    const title_bottom = @as(f64, title.baseline_y) + title.font_size;
+    try std.testing.expect(dots.cy - dots.radius - title_bottom >= @as(f64, @floatFromInt(layout.px(3))));
+    try std.testing.expectEqual(@as(usize, 12), dots.window);
+    try std.testing.expectEqual(@as(usize, 12), subject.TestAccess.horizontalDotsGeometry(frame_mod.Layout.init(1024, 768, null, 3)).window);
+}
+
+test "1024x768 horizontal coverflow stacks covers, title and dots above the footer" {
+    const layout = frame_mod.Layout.init(1024, 768, null, 3);
+    const footer_top: f64 = @floatFromInt(layout.origin_y + layout.px(layout.viewport_height - frame_mod.Layout.footer_height));
+    const dots = subject.TestAccess.horizontalDotsGeometry(layout);
+    const title = subject.TestAccess.horizontalMetadataGeometry(layout);
+    const title_top: f64 = title.baseline_y;
+    const title_bottom = title_top + title.font_size;
+    const cover_bottom: f64 = @floatFromInt(subject.TestAccess.coverflow_mod.horizontalCoverBottom(layout));
+    try std.testing.expect(cover_bottom < title_top);
+    try std.testing.expect(title_bottom + @as(f64, @floatFromInt(layout.px(3))) <= dots.cy - dots.radius);
+    try std.testing.expect(dots.cy + dots.radius < footer_top);
 }

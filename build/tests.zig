@@ -1364,6 +1364,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const host_list_rows_mod = hostModule(b, optimize, .{
         .root = "src/launcher/rendering/list_rows.zig",
         .imports = &.{
+            .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "render_frame", .module = host_render_frame_mod },
             .{ .name = "widgets", .module = host_widgets_mod },
             .{ .name = "atlas", .module = host_atlas_mod },

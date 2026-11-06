@@ -139,3 +139,90 @@ test "drawSelectionBar uses current_pos while animating" {
     try subject.drawSelectionBar(&ctx, 0, 0, 5);
     try std.testing.expectEqualSlices(z2d.pixel.ARGB, at_two, surface.image_surface_argb.buf);
 }
+
+fn scrollBarColumn(px4: u32, px2: u32, offset: f64) usize {
+    const right = frame_mod.frame.metrics.clip_right + offset;
+    return @intFromFloat(right - @as(f64, @floatFromInt(px2)) - @as(f64, @floatFromInt(px4)) / 2.0);
+}
+
+fn drawIndicatorFor(len: usize, list_x: f64) !struct { buf: []z2d.pixel.ARGB, accent: z2d.pixel.ARGB, background: z2d.pixel.ARGB } {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, width, height);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    setupFrame(&surface, &zctx);
+    frame_mod.frame.transition.list_x = list_x;
+    var ctx = testCtx(allocator, 5);
+    defer ctx.deinit();
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    try subject.drawScrollIndicator(&ctx, &zctx, 0, len, frame_mod.frame.metrics.clip_right);
+    return .{ .buf = try allocator.dupe(z2d.pixel.ARGB, surface.image_surface_argb.buf), .accent = ui.argbFromU32(ctx.theme.accent), .background = ui.argbFromU32(ctx.theme.background) };
+}
+
+fn pixelAt(buf: []const z2d.pixel.ARGB, x: usize, y: usize) z2d.pixel.ARGB {
+    return buf[y * width + x];
+}
+
+test "scroll indicator draws on the right edge when the list overflows" {
+    const result = try drawIndicatorFor(20, 0);
+    defer std.testing.allocator.free(result.buf);
+    const l = frame_mod.frame.layout;
+    const x = scrollBarColumn(l.px(4), l.px(2), 0);
+    const y = frame_mod.frame.metrics.list_top + l.px(8);
+    try std.testing.expect(std.meta.eql(pixelAt(result.buf, x, y), result.accent));
+}
+
+test "scroll indicator is absent when the list fits" {
+    const result = try drawIndicatorFor(3, 0);
+    defer std.testing.allocator.free(result.buf);
+    for (result.buf) |pixel| try std.testing.expect(std.meta.eql(pixel, result.background));
+}
+
+test "scroll indicator exits to the right as the list slides left" {
+    const result = try drawIndicatorFor(20, -4);
+    defer std.testing.allocator.free(result.buf);
+    const l = frame_mod.frame.layout;
+    const y = frame_mod.frame.metrics.list_top + l.px(8);
+    const settled_left: usize = @intFromFloat(frame_mod.frame.metrics.clip_right - @as(f64, @floatFromInt(l.px(4) + l.px(2))));
+    // Moved 4px right: the settled left edge is clear and the shifted bar is lit.
+    try std.testing.expect(!std.meta.eql(pixelAt(result.buf, settled_left + 1, y), result.accent));
+    try std.testing.expect(std.meta.eql(pixelAt(result.buf, settled_left + 5, y), result.accent));
+}
+
+test "selection bar leaves room for the scroll bar when the list overflows" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, width, height);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    setupFrame(&surface, &zctx);
+    var ctx = testCtx(allocator, 5);
+    defer ctx.deinit();
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    try subject.drawSelectionBar(&ctx, 0, 0, 20);
+    const l = frame_mod.frame.layout;
+    const x: usize = @intFromFloat(frame_mod.frame.metrics.clip_right - @as(f64, @floatFromInt(l.px(6))));
+    const y: usize = @intFromFloat(frame_mod.frame.metrics.selectionBarYAt(0, 0) + @as(f64, @floatFromInt(frame_mod.frame.metrics.row_pitch / 2)));
+    try std.testing.expect(std.meta.eql(surface.image_surface_argb.buf[y * width + x], ui.argbFromU32(ctx.theme.background)));
+}
+
+test "scroll indicator ignores the rom-browse scroll lerp on other screens" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, width, height);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    setupFrame(&surface, &zctx);
+    var ctx = testCtx(allocator, 5);
+    defer ctx.deinit();
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    try subject.drawScrollIndicator(&ctx, &zctx, 15, 20, frame_mod.frame.metrics.clip_right);
+    const settled = try allocator.dupe(z2d.pixel.ARGB, surface.image_surface_argb.buf);
+    defer allocator.free(settled);
+    ctx.animating = true;
+    ctx.current_scroll = 0;
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    try subject.drawScrollIndicator(&ctx, &zctx, 15, 20, frame_mod.frame.metrics.clip_right);
+    try std.testing.expectEqualSlices(z2d.pixel.ARGB, settled, surface.image_surface_argb.buf);
+}

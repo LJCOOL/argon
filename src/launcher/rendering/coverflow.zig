@@ -14,6 +14,32 @@ const H_SEL_X: f32 = 196.0;
 const H_SEL_Y: f32 = 82.0;
 const H_SIDE_SCALE: f32 = 0.78;
 const H_GAP: f32 = 16.0;
+/// Logical layout units from the footer up to the horizontal title's top edge.
+pub const H_TITLE_RISE: u32 = 27;
+/// Logical layout units kept between the cover bottom and the title top.
+const H_TITLE_GAP: u32 = 4;
+/// Logical footer height, matching the shared launcher layout.
+const FOOTER_HEIGHT: u32 = 28;
+
+/// Returns the horizontal title's top edge in native pixels, measured up from the footer.
+pub fn horizontalTitleTop(layout: anytype) u32 {
+    return layout.origin_y + layout.px(layout.viewport_height - FOOTER_HEIGHT - H_TITLE_RISE);
+}
+
+/// Returns the scale for selected cover art: the Flip's 2x factor, shrunk when the covers would reach the title.
+fn horizontalCoverFactor(layout: anytype) f32 {
+    const factor = @as(f32, @floatFromInt(layout.scale)) / 2.0;
+    const top = @as(f32, @floatFromInt(layout.origin_y)) + H_SEL_Y * factor;
+    const limit = @as(f32, @floatFromInt(horizontalTitleTop(layout) - layout.px(H_TITLE_GAP)));
+    return @min(factor, @max(0.0, limit - top) / @as(f32, @floatFromInt(art_mod.CARD_SEL_H)));
+}
+
+/// Returns the bottom edge of the selected cover in native pixels.
+pub fn horizontalCoverBottom(layout: anytype) u32 {
+    const factor = @as(f32, @floatFromInt(layout.scale)) / 2.0;
+    const top = @as(f32, @floatFromInt(layout.origin_y)) + H_SEL_Y * factor;
+    return @intFromFloat(top + @floor(@as(f32, @floatFromInt(art_mod.CARD_SEL_H)) * horizontalCoverFactor(layout)));
+}
 
 const Point = struct {
     x: f32,
@@ -164,9 +190,10 @@ fn horizontalPlacement(relative: f32, offset_x: f32) HorizontalPlacement {
 
 fn horizontalPlacementForLayout(layout: anytype, relative: f32, offset_x: f32) HorizontalPlacement {
     const factor = @as(f32, @floatFromInt(layout.scale)) / 2.0;
+    const cover_factor = horizontalCoverFactor(layout);
     const viewport_left = @as(f32, @floatFromInt(layout.origin_x));
     const viewport_width = @as(f32, @floatFromInt(layout.px(layout.viewport_width)));
-    const selected_width = @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) * factor;
+    const selected_width = @floor(@as(f32, @floatFromInt(art_mod.CARD_SEL_W)) * cover_factor);
     const selected_x = @floor(viewport_left + (viewport_width - selected_width) / 2.0);
     const gap = H_GAP * factor;
     const stack_step = gap;
@@ -176,7 +203,7 @@ fn horizontalPlacementForLayout(layout: anytype, relative: f32, offset_x: f32) H
         relative,
         0,
         @intFromFloat(selected_width),
-        @intFromFloat(@as(f32, @floatFromInt(art_mod.CARD_SEL_H)) * factor),
+        @intFromFloat(@floor(@as(f32, @floatFromInt(art_mod.CARD_SEL_H)) * cover_factor)),
         selected_x,
         @as(f32, @floatFromInt(layout.origin_y)) + H_SEL_Y * factor,
         side_scale,
@@ -548,7 +575,7 @@ pub fn buildHorizontalCardPlan(
 /// Places a whole cover inside the right content panel, clamping movement and transition offsets before rounding.
 pub fn verticalCardRect(layout: anytype, position: f32, transition_x: f64) art_frame_plan.Rect {
     const left = layout.origin_x + layout.px(layout.viewport_width) * 3 / 5 + layout.px(8);
-    const right = layout.origin_x + layout.px(layout.viewport_width) - layout.px(8);
+    const right = layout.origin_x + layout.px(layout.viewport_width) - layout.px(14);
     const top = layout.origin_y + layout.px(32);
     const bottom = layout.origin_y + layout.px(layout.viewport_height - 28);
     const size = @min(layout.px(180), @min(right - left, bottom - top));

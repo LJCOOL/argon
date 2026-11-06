@@ -16,6 +16,7 @@ pub fn render(ctx: *Ctx, payload: *FontState) !void {
 
     var rows = list_rows.visibleRows(ctx, payload.scroll, payload.selected, options.len);
     while (rows.next()) |row| list_rows.drawRowLabel(ctx, row, options[row.idx]);
+    try list_rows.drawListScrollIndicator(ctx, payload.scroll, options.len);
 }
 
 /// Renders the font breadcrumb.

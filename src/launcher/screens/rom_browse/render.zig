@@ -12,12 +12,13 @@ const marquee = @import("marquee");
 const coverflow_mod = @import("coverflow");
 const ui = @import("ui");
 const list_rows = @import("list_rows");
+const z2d = @import("z2d");
 
 const Ctx = ctx_mod.Ctx;
 
 const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
 
-const HORIZONTAL_TITLE_Y: f32 = 442.0;
+const HORIZONTAL_MAX_DOTS: usize = 12;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
 fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixels: []u32, transition_x: f64, transition_y: f64) void {
@@ -43,12 +44,45 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixel
     );
 }
 
+fn horizontalDotsGeometry(layout: frame_mod.Layout) struct { center_x: f64, cy: f64, spacing: f64, radius: f64, window: usize } {
+    const viewport_w = layout.px(layout.viewport_width);
+    const spacing = layout.px(14);
+    const footer_top = layout.origin_y + layout.px(layout.viewport_height - frame_mod.Layout.footer_height);
+    return .{
+        .center_x = @as(f64, @floatFromInt(layout.origin_x)) + @as(f64, @floatFromInt(viewport_w)) / 2.0,
+        // Anchored to the footer so the title can move without crowding the dots.
+        .cy = @floatFromInt(footer_top - layout.px(5)),
+        .spacing = @floatFromInt(spacing),
+        .radius = @floatFromInt(layout.px(3)),
+        .window = @min(HORIZONTAL_MAX_DOTS, (viewport_w / spacing) -| 2),
+    };
+}
+
+fn renderHorizontalDots(ctx: *const Ctx, state: *const RomBrowseState, zctx: *z2d.Context, transition_x: f64, transition_y: f64) !void {
+    const f = &frame_mod.frame;
+    const geometry = horizontalDotsGeometry(f.layout);
+    const position = ctx.current_pos;
+    const row = widgets.pageDotsLayout(geometry.center_x + transition_x, position, state.roms.len, geometry.window, geometry.spacing, geometry.radius);
+    // Fade with the title and covers on game launch and exit.
+    const opacity = f.transition.coverflow_opacity;
+    if (opacity == 0) return;
+    const dot_color = withOpacity(ctx.theme.foreground, 0x50, opacity);
+    const active_color = withOpacity(ctx.theme.accent, 0xff, opacity);
+    try widgets.drawPageDots(zctx, geometry.cy + transition_y, row, widgets.pageDotHighlightX(row, row.start, position), geometry.radius, dot_color, active_color);
+}
+
+/// Replaces a colour's alpha with `alpha` scaled by the transition `opacity`.
+fn withOpacity(color: u32, alpha: u8, opacity: u8) u32 {
+    const scaled: u32 = @as(u32, alpha) * opacity / 255;
+    return (color & 0x00ffffff) | (scaled << 24);
+}
+
 fn horizontalMetadataGeometry(layout: frame_mod.Layout) struct { baseline_y: f32, clip_left: f64, clip_right: f64, font_size: f64 } {
     const scale = @as(f64, @floatFromInt(layout.scale)) / 2.0;
     const viewport_left = @as(f64, @floatFromInt(layout.origin_x));
     const viewport_right = viewport_left + @as(f64, @floatFromInt(layout.px(layout.viewport_width)));
     return .{
-        .baseline_y = @floatCast(@as(f64, @floatFromInt(layout.origin_y)) + (HORIZONTAL_TITLE_Y + 12.0) * scale),
+        .baseline_y = @floatFromInt(coverflow_mod.horizontalTitleTop(layout)),
         .clip_left = viewport_left + HORIZONTAL_TEXT_MARGIN * scale,
         .clip_right = viewport_right - HORIZONTAL_TEXT_MARGIN * scale,
         .font_size = 32.0 * scale,
@@ -79,6 +113,8 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                 }
                 const metadata_pixels = if (f.art_plan != null) f.foreground_pixels orelse f.pixels else f.pixels;
                 renderHorizontalMetadata(ctx, state, metadata_pixels, f.transition.list_x, f.transition.coverflow_y);
+                const dots_zctx = if (f.art_plan != null) f.foreground_zctx orelse f.zctx else f.zctx;
+                try renderHorizontalDots(ctx, state, dots_zctx, f.transition.list_x, f.transition.coverflow_y);
             }
             return;
         },
@@ -93,7 +129,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     const list_right = if (ctx.view_mode == .vertical_coverflow)
         f.metrics.clip_left + (f.metrics.clip_right - f.metrics.clip_left) * 3.0 / 5.0 - @as(f64, @floatFromInt(f.layout.px(8)))
     else
-        f.metrics.clip_right;
+        f.metrics.clip_right - list_rows.scrollGutter(ctx, state.roms.len);
     const list_x = f.transition.list_x;
     const scroll_position: f32 = if (ctx.animating) ctx.current_scroll else @floatFromInt(state.scroll);
     const capacity = @min(ctx.max_visible, f.metrics.list_capacity);
@@ -124,6 +160,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         const fg = list_rows.rowColour(ctx.theme, is_sel);
         atlas.drawTextClippedRect(atl, list_pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(y + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + text_inset + list_x), @floatCast(list_right - text_inset + list_x), @floatCast(clip_top), @floatCast(clip_bottom));
     }
+    try list_rows.drawScrollIndicator(ctx, list_zctx, state.scroll, state.roms.len, f.metrics.clip_right);
 }
 
 /// Builds the artwork plan for the active ROM-browse coverflow mode.
@@ -185,7 +222,11 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const horizontalMetadataGeometry = ModuleTestOwner.horizontalMetadataGeometry;
     /// Provides the original declaration for regression tests.
+    pub const horizontalDotsGeometry = ModuleTestOwner.horizontalDotsGeometry;
+    /// Provides the original declaration for regression tests.
     pub const renderHorizontalMetadata = ModuleTestOwner.renderHorizontalMetadata;
     /// Provides the original declaration for regression tests.
     pub const ui = ModuleTestOwner.ui;
+    /// Provides the original declaration for regression tests.
+    pub const coverflow_mod = ModuleTestOwner.coverflow_mod;
 } else struct {};
