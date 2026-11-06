@@ -405,9 +405,8 @@ pub const Menu = struct {
         const last_entry: i64 = @intCast(self.entries.len - 1);
         const selection_position = @max(0.0, @min(@as(f32, @floatFromInt(last_entry)), self.selectionPositionAt(now)));
 
-        const selected_width = width * 55 / 100;
-        const selected_height = height * 55 / 100;
-        const selected_y = (height - selected_height) / 2;
+        const layout = menuLayout(width, height, self.ui_layout);
+        const selected_rect = selectedCardRect(layout, width);
         const slide_y = @as(i32, @intFromFloat((1.0 - entry_t) * 44.0 * scale));
 
         const first_visible: usize = @intCast(@max(0, @as(i64, @intFromFloat(@floor(selection_position))) - 1));
@@ -440,7 +439,7 @@ pub const Menu = struct {
 
         for (draw_order[0..draw_count]) |entry_index| {
             const card_position = @as(f32, @floatFromInt(entry_index)) - selection_position;
-            const geometry = selectionCardGeometry(width, height, card_position);
+            const geometry = selectionCardGeometry(layout, width, card_position);
             const card_width: u32 = @intFromFloat(@max(1.0, @round(geometry.width)));
             const card_height: u32 = @intFromFloat(@max(1.0, @round(geometry.height)));
             const card_x: i32 = @intFromFloat(@floor(geometry.x));
@@ -477,24 +476,18 @@ pub const Menu = struct {
 
         if (self.transition == .loading) {
             const loading_t = easing.easeInCubic(std.math.clamp(transition_t, 0.0, 1.0));
-            const expanded_w = @max(selected_width, @as(u32, @intFromFloat(@as(f32, @floatFromInt(width)) * loading_t)));
-            const expanded_h = @max(selected_height, @as(u32, @intFromFloat(@as(f32, @floatFromInt(height)) * loading_t)));
-            const expanded_x = (width -| expanded_w) / 2;
-            const expanded_y = (height -| expanded_h) / 2;
+            const zoom = zoomRect(selected_rect, width, height, loading_t);
             if (self.cachedPreview(self.selected)) |selected_card| {
                 if (selected_card.pixels) |preview| {
-                    blitScaled(pixels, width, height, preview, preview_width, preview_height, @intCast(expanded_x), @intCast(expanded_y), expanded_w, expanded_h);
+                    blitScaled(pixels, width, height, preview, preview_width, preview_height, @intCast(zoom.x), @intCast(zoom.y), zoom.width, zoom.height);
                 }
             }
         } else if (self.transition == .pending_entry and transition_t < 1.0) {
             const reverse_zoom_t = easing.easeInCubic(std.math.clamp(1.0 - transition_t, 0.0, 1.0));
-            const expanded_w = selected_width + @as(u32, @intFromFloat(@as(f32, @floatFromInt(width - selected_width)) * reverse_zoom_t));
-            const expanded_h = selected_height + @as(u32, @intFromFloat(@as(f32, @floatFromInt(height - selected_height)) * reverse_zoom_t));
-            const expanded_x = (width -| expanded_w) / 2;
-            const expanded_y = (height -| expanded_h) / 2;
+            const zoom = zoomRect(selected_rect, width, height, reverse_zoom_t);
             if (self.cachedPreview(self.pending_index orelse self.selected)) |pending_card| {
                 if (pending_card.pixels) |preview| {
-                    blitScaled(pixels, width, height, preview, preview_width, preview_height, @intCast(expanded_x), @intCast(expanded_y), expanded_w, expanded_h);
+                    blitScaled(pixels, width, height, preview, preview_width, preview_height, @intCast(zoom.x), @intCast(zoom.y), zoom.width, zoom.height);
                 }
             }
         }
@@ -504,14 +497,14 @@ pub const Menu = struct {
         const selected_title = entryTitle(selected_entry, &selected_title_buf);
         const selected_has_preview = if (self.cachedPreview(self.selected)) |card| card.pixels != null else false;
         const selected_status = entryStatus(selected_entry, selected_has_preview);
-        const title_y = selected_y -| @as(u32, @intFromFloat(62.0 * scale)) + @as(u32, @intCast(@max(slide_y, 0)));
-        drawCenteredTextWithAtlas(title_atlas, pixels, width, selected_title, theme.foreground, 0, title_y, width);
-        drawCenteredTextWithAtlas(body_atlas, pixels, width, selected_status, if (entryIsLoadable(selected_entry) or entryIsPending(selected_entry)) theme.accent else theme.foreground, 0, title_y + @as(u32, @intFromFloat(30.0 * scale)), width);
+        const slide_down: u32 = @intCast(@max(slide_y, 0));
+        drawCenteredTextWithAtlas(title_atlas, pixels, width, selected_title, theme.foreground, 0, layout.title_y + slide_down, width);
+        drawCenteredTextWithAtlas(body_atlas, pixels, width, selected_status, if (entryIsLoadable(selected_entry) or entryIsPending(selected_entry)) theme.accent else theme.foreground, 0, layout.status_y + slide_down, width);
 
         if (self.message) |message| {
             if (now <= self.message_expiry_ns) {
                 const message_margin = @as(u32, @intFromFloat(110.0 * scale));
-                drawCenteredTextWithAtlas(body_atlas, pixels, width, message, theme.accent, message_margin, height -| self.ui_layout.px(UiLayout.footer_height) -| @as(u32, @intFromFloat(34.0 * scale)), width -| message_margin * 2);
+                drawCenteredTextWithAtlas(body_atlas, pixels, width, message, theme.accent, message_margin, layout.message_y, width -| message_margin * 2);
             }
         }
 
@@ -540,9 +533,8 @@ pub const Menu = struct {
         if (self.transition == .closing) {
             if (self.closing_preview) |preview| {
                 const grow_t = easing.easeInCubic(std.math.clamp(transition_t, 0.0, 1.0));
-                const expanded_w = selected_width + @as(u32, @intFromFloat(@as(f32, @floatFromInt(width - selected_width)) * grow_t));
-                const expanded_h = selected_height + @as(u32, @intFromFloat(@as(f32, @floatFromInt(height - selected_height)) * grow_t));
-                blitScaled(pixels, width, height, preview, preview_width, preview_height, @intCast((width - expanded_w) / 2), @intCast((height - expanded_h) / 2), expanded_w, expanded_h);
+                const zoom = zoomRect(selected_rect, width, height, grow_t);
+                blitScaled(pixels, width, height, preview, preview_width, preview_height, @intCast(zoom.x), @intCast(zoom.y), zoom.width, zoom.height);
             }
         }
     }
@@ -588,25 +580,95 @@ fn interpolatedSelectionPosition(from: f32, target: f32, started_ns: u64, now_ns
     return from + (target - from) * easing.easeOutCubic(std.math.clamp(progress, 0.0, 1.0));
 }
 
-fn selectionCardGeometry(width: u32, height: u32, relative_position: f32) CardGeometry {
-    const selected_width: f32 = @floatFromInt(width * 55 / 100);
-    const selected_height: f32 = @floatFromInt(height * 55 / 100);
-    const adjacent_width: f32 = @floatFromInt(width * 27 / 100);
-    const adjacent_height: f32 = @floatFromInt(height * 27 / 100);
-    const emphasis = 1.0 - @min(1.0, @abs(relative_position));
-    const card_width = adjacent_width + (selected_width - adjacent_width) * emphasis;
-    const card_height = adjacent_height + (selected_height - adjacent_height) * emphasis;
+/// Vertical anchors and card sizes for one screen size and UI scale.
+const MenuLayout = struct {
+    title_y: u32,
+    status_y: u32,
+    band_top: f32,
+    band_bottom: f32,
+    dots_cy: f64,
+    dot_spacing: f64,
+    dot_radius: f64,
+    message_y: u32,
+    selected_width: f32,
+    selected_height: f32,
+    adjacent_width: f32,
+    adjacent_height: f32,
+};
+
+/// Lays the menu out top-down: title and status at the top, dots above the footer, cards in the band between.
+fn menuLayout(width: u32, height: u32, ui_layout: UiLayout) MenuLayout {
     const width_f: f32 = @floatFromInt(width);
     const height_f: f32 = @floatFromInt(height);
-    const side_step = width_f / 2.0 - (24.0 + adjacent_width / 2.0);
+    const body_line = ui_layout.px(14) * 13 / 10;
+    const title_y = ui_layout.origin_y + ui_layout.px(16);
+    const status_y = title_y + ui_layout.px(15);
+    const band_top: f32 = @floatFromInt(status_y + body_line + ui_layout.px(10));
+    const footer_top = ui_layout.origin_y + ui_layout.px(ui_layout.viewport_height - UiLayout.footer_height);
+    const dot_radius: f64 = @floatFromInt(ui_layout.px(3));
+    const dots_cy: f64 = @floatFromInt(footer_top - ui_layout.px(6));
+    const band_bottom: f32 = @floatCast(dots_cy - dot_radius - @as(f64, @floatFromInt(ui_layout.px(10))));
+    var selected_height = @max(1.0, @min(height_f * 0.62, band_bottom - band_top));
+    var selected_width = selected_height * width_f / height_f;
+    if (selected_width > width_f * 0.62) {
+        selected_width = width_f * 0.62;
+        selected_height = selected_width * height_f / width_f;
+    }
+    return .{
+        .title_y = title_y,
+        .status_y = status_y,
+        .band_top = band_top,
+        .band_bottom = band_bottom,
+        .dots_cy = dots_cy,
+        .dot_spacing = @floatFromInt(ui_layout.px(14)),
+        .dot_radius = dot_radius,
+        .message_y = @intFromFloat(@max(0.0, dots_cy - dot_radius - @as(f64, @floatFromInt(ui_layout.px(8) + body_line)))),
+        .selected_width = selected_width,
+        .selected_height = selected_height,
+        .adjacent_width = @floatFromInt(width * 27 / 100),
+        .adjacent_height = @floatFromInt(height * 27 / 100),
+    };
+}
+
+fn selectionCardGeometry(layout: MenuLayout, width: u32, relative_position: f32) CardGeometry {
+    const emphasis = 1.0 - @min(1.0, @abs(relative_position));
+    const card_width = layout.adjacent_width + (layout.selected_width - layout.adjacent_width) * emphasis;
+    const card_height = layout.adjacent_height + (layout.selected_height - layout.adjacent_height) * emphasis;
+    const width_f: f32 = @floatFromInt(width);
+    const side_step = width_f / 2.0 - (24.0 + layout.adjacent_width / 2.0);
     const center_x = width_f / 2.0 + relative_position * side_step;
 
     return .{
         .x = center_x - card_width / 2.0,
-        .y = height_f / 2.0 - card_height / 2.0,
+        .y = (layout.band_top + layout.band_bottom) / 2.0 - card_height / 2.0,
         .width = card_width,
         .height = card_height,
     };
+}
+
+const CardRect = struct { x: u32, y: u32, width: u32, height: u32 };
+
+/// Rounds the settled selected card to pixels; the zoom animations start and end here.
+fn selectedCardRect(layout: MenuLayout, width: u32) CardRect {
+    const g = selectionCardGeometry(layout, width, 0.0);
+    return .{
+        .x = @intFromFloat(@max(0.0, @round(g.x))),
+        .y = @intFromFloat(@max(0.0, @round(g.y))),
+        .width = @intFromFloat(@max(1.0, @round(g.width))),
+        .height = @intFromFloat(@max(1.0, @round(g.height))),
+    };
+}
+
+/// Interpolates from the selected card rect (t = 0) to the full screen (t = 1).
+fn zoomRect(card: CardRect, width: u32, height: u32, t: f32) CardRect {
+    const lerp = struct {
+        fn f(from: u32, to: u32, amount: f32) u32 {
+            const a: f32 = @floatFromInt(from);
+            const b: f32 = @floatFromInt(to);
+            return @intFromFloat(@round(a + (b - a) * amount));
+        }
+    }.f;
+    return .{ .x = lerp(card.x, 0, t), .y = lerp(card.y, 0, t), .width = lerp(card.width, width, t), .height = lerp(card.height, height, t) };
 }
 
 fn entryIsPending(entry: Entry) bool {
@@ -784,6 +846,12 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const savestate = ModuleTestOwner.savestate;
     /// Provides the original declaration for regression tests.
     pub const selectionCardGeometry = ModuleTestOwner.selectionCardGeometry;
+    /// Provides the original declaration for regression tests.
+    pub const MenuLayout = ModuleTestOwner.MenuLayout;
+    /// Provides the original declaration for regression tests.
+    pub const menuLayout = ModuleTestOwner.menuLayout;
+    /// Provides the original declaration for regression tests.
+    pub const selectedCardRect = ModuleTestOwner.selectedCardRect;
     /// Provides the original declaration for regression tests.
     pub const selection_animation_duration_ns = ModuleTestOwner.selection_animation_duration_ns;
     /// Provides the original declaration for regression tests.

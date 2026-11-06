@@ -17,6 +17,8 @@ const preview_height = subject.TestAccess.preview_height;
 const preview_width = subject.TestAccess.preview_width;
 const savestate = subject.TestAccess.savestate;
 const selectionCardGeometry = subject.TestAccess.selectionCardGeometry;
+const menuLayout = subject.TestAccess.menuLayout;
+const selectedCardRect = subject.TestAccess.selectedCardRect;
 const selection_animation_duration_ns = subject.TestAccess.selection_animation_duration_ns;
 const std = @import("std");
 const transition_duration_ns = subject.TestAccess.transition_duration_ns;
@@ -133,32 +135,73 @@ test "Save States Right input begins the selection animation" {
     try std.testing.expect(menu.selection_animation != null);
 }
 
-test "Save States card geometry lerps between selected and side poses" {
+fn defaultLayout(scale: u8) UiLayout {
+    return UiLayout.init(device.config.screen_width, device.config.screen_height, scale, device.config.default_ui_scale);
+}
+
+test "Save States layout keeps the selected card between status and dots" {
     const width: u32 = @intCast(device.config.screen_width);
     const height: u32 = @intCast(device.config.screen_height);
-    const selected_width = width * 55 / 100;
-    const selected_height = height * 55 / 100;
-    const adjacent_width = width * 27 / 100;
-    const adjacent_height = height * 27 / 100;
+    for ([_]u8{ 1, 2, 3 }) |scale| {
+        const ui = defaultLayout(scale);
+        const l = menuLayout(width, height, ui);
+        try std.testing.expect(l.title_y < l.status_y);
+        try std.testing.expect(@as(f32, @floatFromInt(l.status_y)) < l.band_top);
+        const sel = selectionCardGeometry(l, width, 0.0);
+        try std.testing.expect(sel.y >= l.band_top);
+        try std.testing.expect(sel.y + sel.height <= l.band_bottom + 0.001);
+        try std.testing.expect(l.band_bottom < l.dots_cy - l.dot_radius);
+        const footer_top: f64 = @floatFromInt(ui.origin_y + ui.px(ui.viewport_height - UiLayout.footer_height));
+        try std.testing.expect(l.dots_cy + l.dot_radius <= footer_top);
+        try std.testing.expect(sel.width <= @as(f32, @floatFromInt(width)) * 0.62 + 0.5);
+        try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(width)) / @as(f32, @floatFromInt(height)), sel.width / sel.height, 0.01);
+        if (scale == 2) try std.testing.expect(sel.width > @as(f32, @floatFromInt(width)) * 0.55);
+    }
+}
 
-    const selected = selectionCardGeometry(width, height, 0.0);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(width - selected_width)) / 2.0, selected.x, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(height - selected_height)) / 2.0, selected.y, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(selected_width)), selected.width, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(selected_height)), selected.height, 0.001);
+test "Save States title sits near the top" {
+    const ui = defaultLayout(2);
+    const l = menuLayout(device.config.screen_width, device.config.screen_height, ui);
+    try std.testing.expect(l.title_y <= ui.px(24));
+}
 
-    const side = selectionCardGeometry(width, height, 1.0);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(width - adjacent_width - 24)), side.x, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(height - adjacent_height)) / 2.0, side.y, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(adjacent_width)), side.width, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(adjacent_height)), side.height, 0.001);
+test "Save States card geometry lerps between selected and side poses" {
+    const width: u32 = @intCast(device.config.screen_width);
+    const l = menuLayout(width, device.config.screen_height, defaultLayout(2));
+    const center_y = (l.band_top + l.band_bottom) / 2.0;
 
-    const midway = selectionCardGeometry(width, height, 0.5);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(selected_width + adjacent_width)) / 2.0, midway.width, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(selected_height + adjacent_height)) / 2.0, midway.height, 0.001);
-    const side_step = @as(f32, @floatFromInt(width)) / 2.0 - (24.0 + @as(f32, @floatFromInt(adjacent_width)) / 2.0);
+    const selected = selectionCardGeometry(l, width, 0.0);
+    try std.testing.expectApproxEqAbs((@as(f32, @floatFromInt(width)) - l.selected_width) / 2.0, selected.x, 0.001);
+    try std.testing.expectApproxEqAbs(l.selected_width, selected.width, 0.001);
+    try std.testing.expectApproxEqAbs(l.selected_height, selected.height, 0.001);
+
+    const side = selectionCardGeometry(l, width, 1.0);
+    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(width)) - l.adjacent_width - 24.0, side.x, 0.001);
+    try std.testing.expectApproxEqAbs(l.adjacent_width, side.width, 0.001);
+    try std.testing.expectApproxEqAbs(l.adjacent_height, side.height, 0.001);
+
+    const midway = selectionCardGeometry(l, width, 0.5);
+    try std.testing.expectApproxEqAbs((l.selected_width + l.adjacent_width) / 2.0, midway.width, 0.001);
+    try std.testing.expectApproxEqAbs((l.selected_height + l.adjacent_height) / 2.0, midway.height, 0.001);
+    const side_step = @as(f32, @floatFromInt(width)) / 2.0 - (24.0 + l.adjacent_width / 2.0);
     const midpoint_center = @as(f32, @floatFromInt(width)) / 2.0 + side_step / 2.0;
     try std.testing.expectApproxEqAbs(midpoint_center - midway.width / 2.0, midway.x, 0.001);
+
+    for ([_]f32{ -1.0, -0.5, 0.0, 0.5, 1.0 }) |rel| {
+        const g = selectionCardGeometry(l, width, rel);
+        try std.testing.expectApproxEqAbs(center_y, g.y + g.height / 2.0, 0.001);
+    }
+}
+
+test "Save States zoom starts from the selected card" {
+    const width: u32 = @intCast(device.config.screen_width);
+    const l = menuLayout(width, device.config.screen_height, defaultLayout(2));
+    const g = selectionCardGeometry(l, width, 0.0);
+    const r = selectedCardRect(l, width);
+    try std.testing.expectEqual(@as(u32, @intFromFloat(@round(g.x))), r.x);
+    try std.testing.expectEqual(@as(u32, @intFromFloat(@round(g.y))), r.y);
+    try std.testing.expectEqual(@as(u32, @intFromFloat(@round(g.width))), r.width);
+    try std.testing.expectEqual(@as(u32, @intFromFloat(@round(g.height))), r.height);
 }
 
 test "Save States navigation moves the selected screenshot through the center" {
@@ -240,7 +283,7 @@ test "Save States opening shrinks the pending preview throughout the transition"
     try std.testing.expectEqual(width, shown_widths[0]);
     try std.testing.expect(shown_widths[1] < shown_widths[0]);
     try std.testing.expect(shown_widths[1] > shown_widths[2]);
-    try std.testing.expectEqual(width * 55 / 100, shown_widths[2]);
+    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(selectedCardRect(menuLayout(width, height, menu.ui_layout), width).width)), @as(f32, @floatFromInt(shown_widths[2])), 1.0);
 }
 
 test "Save States menu renders over a solid theme background" {
@@ -420,7 +463,7 @@ test "Save States close grows the paused game even after saving and selecting hi
         while (right < width and pixels[physicalIndex(width, height, right, height / 2)] == paused_color) right += 1;
         shown_widths[index] = right - left;
     }
-    try std.testing.expectEqual(width * 55 / 100, shown_widths[0]);
+    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(selectedCardRect(menuLayout(width, height, menu.ui_layout), width).width)), @as(f32, @floatFromInt(shown_widths[0])), 1.0);
     try std.testing.expect(shown_widths[1] > shown_widths[0]);
     try std.testing.expect(shown_widths[1] < shown_widths[2]);
     try std.testing.expectEqual(width, shown_widths[2]);
