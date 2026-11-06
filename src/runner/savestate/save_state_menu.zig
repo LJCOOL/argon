@@ -244,8 +244,10 @@ pub const Menu = struct {
             self.ensurePreviewRange(allocator, target_position, target_position);
             return;
         }
-        self.selection_animation = .{ .from_position = from_position, .started_ns = now_ns };
+        // Preview loads decode on this thread; start the slide after them so a slow load does not eat the animation.
+        const load_started_ns = monotonicNs();
         self.ensurePreviewRange(allocator, from_position, target_position);
+        self.selection_animation = .{ .from_position = from_position, .started_ns = now_ns +| (monotonicNs() -| load_started_ns) };
     }
 
     /// Handles a modal input action against the paused live core.
