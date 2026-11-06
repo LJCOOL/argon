@@ -9,11 +9,12 @@ const DESC_GAP = subject.TestAccess.DESC_GAP;
 const FOOTER_HEIGHT = subject.FOOTER_HEIGHT;
 const HintPlan = subject.TestAccess.HintPlan;
 const Layout = subject.TestAccess.Layout;
-const MARGIN_R = subject.MARGIN_R;
+const MARGIN = subject.MARGIN;
 const atlas = subject.TestAccess.atlas;
 const device = subject.TestAccess.device;
 const drawFooter = subject.drawFooter;
 const drawFooterScaled = subject.drawFooterScaled;
+const drawFooterWithResume = subject.drawFooterWithResume;
 const footerButtonColour = subject.TestAccess.footerButtonColour;
 const footerButtonTextColour = subject.TestAccess.footerButtonTextColour;
 const getFooterHints = subject.getFooterHints;
@@ -56,7 +57,7 @@ test "secondary footer hints render filled controls" {
         i -= 1;
         total_w += CIRCLE_D + CIRCLE_GAP + @as(f64, atlas.measureText(atl, hints[i].description)) + if (i == 0) 0.0 else DESC_GAP;
     }
-    const first_hint_x = @as(f64, @floatFromInt(device.config.screen_width)) - MARGIN_R - total_w;
+    const first_hint_x = @as(f64, @floatFromInt(device.config.screen_width)) - MARGIN - total_w;
     const secondary_center_x: usize = @intFromFloat(first_hint_x + CIRCLE_R + CIRCLE_ADJ);
     const secondary_center_y: usize = @intFromFloat(@as(f64, @floatFromInt(device.config.screen_height - FOOTER_HEIGHT)) + @as(f64, @floatFromInt(FOOTER_HEIGHT)) / 2.0);
     const packed_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels));
@@ -119,7 +120,7 @@ test "footer transition shifts controls down in visual space" {
         i -= 1;
         total_w += CIRCLE_D + CIRCLE_GAP + @as(f64, atlas.measureText(atl, hints[i].description)) + if (i == 0) 0.0 else DESC_GAP;
     }
-    const first_hint_x = @as(f64, @floatFromInt(device.config.screen_width)) - MARGIN_R - total_w;
+    const first_hint_x = @as(f64, @floatFromInt(device.config.screen_width)) - MARGIN - total_w;
     const secondary_center_x: usize = @intFromFloat(first_hint_x + CIRCLE_R + CIRCLE_ADJ);
 
     try drawFooter(&ctx, packed_pixels, 752, .console_list, theme, true, .nintendo, 0.0);
@@ -141,7 +142,7 @@ fn footerGeometry(layout: Layout) FooterGeometry {
     return .{
         .top = top,
         .center_y = @as(f64, @floatFromInt(top)) + @as(f64, @floatFromInt(layout.px(Layout.footer_height))) / 2.0,
-        .right = @as(f64, @floatFromInt(layout.origin_x + layout.px(layout.viewport_width))) - MARGIN_R * scale,
+        .right = @as(f64, @floatFromInt(layout.origin_x + layout.px(layout.viewport_width))) - MARGIN * scale,
         .font_size = layout.px(14),
         .circle_diameter = CIRCLE_D * scale,
     };
@@ -286,4 +287,24 @@ test "Save States Restore footer shows only close and load" {
         try std.testing.expectEqualStrings(description, hint.description);
         try std.testing.expectEqual(index == 0, hint.primary);
     }
+}
+
+test "resume hint sits at the same left margin as the right-hand hints" {
+    const allocator = std.testing.allocator;
+    const theme: theme_mod.Theme = .{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
+    var pixels: [752 * 560]z2d.pixel.ARGB = undefined;
+    @memset(&pixels, ui.argbFromU32(theme.background));
+    var surface = z2d.Surface{ .image_surface_argb = .{ .buf = &pixels, .width = 752, .height = 560 } };
+    var ctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer ctx.deinit();
+    ctx.translate(752.0, 560.0);
+    ctx.rotate(std.math.pi);
+    const packed_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&pixels));
+    try drawFooterWithResume(&ctx, packed_pixels, 752, .console_list, theme, true, .nintendo, 0.0, Layout.init(752, 560, null, 2), true);
+    var min_x: usize = 752;
+    for (pixels, 0..) |pixel, i| {
+        if (std.meta.eql(pixel, ui.argbFromU32(theme.background))) continue;
+        min_x = @min(min_x, 751 - (i % 752));
+    }
+    try std.testing.expect(min_x >= @as(usize, @intFromFloat(MARGIN)) - 1 and min_x <= @as(usize, @intFromFloat(MARGIN)) + 1);
 }

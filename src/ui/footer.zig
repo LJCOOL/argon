@@ -12,9 +12,8 @@ const input_map = @import("input_map");
 /// Footer height in framebuffer pixels.
 pub const FOOTER_HEIGHT: u32 = 56;
 
-const MARGIN_L: f64 = 24.0;
-/// Right footer margin in framebuffer pixels.
-pub const MARGIN_R: f64 = 12.0;
+/// Left and right footer margin in framebuffer pixels; matches the header.
+pub const MARGIN: f64 = 12.0;
 
 const CIRCLE_R: f64 = 16.0;
 
@@ -156,7 +155,7 @@ fn hintWidth(hints: []const ButtonHint, button_layout: input_map.ButtonLayout, a
 
 fn planHintsReserved(hints: []const ButtonHint, button_layout: input_map.ButtonLayout, atl: *const atlas.Atlas, ui_layout: Layout, reserved: f64) HintPlan {
     const scale = @as(f64, @floatFromInt(ui_layout.scale)) / 2.0;
-    const available = @as(f64, @floatFromInt(ui_layout.px(ui_layout.viewport_width))) - 2.0 * MARGIN_R * scale - reserved;
+    const available = @as(f64, @floatFromInt(ui_layout.px(ui_layout.viewport_width))) - 2.0 * MARGIN * scale - reserved;
     var count = hints.len;
     var gap = DESC_GAP * scale;
     while (true) {
@@ -192,13 +191,13 @@ pub fn drawFooterWithResume(ctx: *z2d.Context, pixels: []u32, screen_width: u32,
         @as(f64, atlas.measureText(atl, "MENU")) + 10.0 * scale + RR_GAP * scale + @as(f64, atlas.measureText(atl, "Resume"))
     else
         0.0;
-    const reserved = if (resume_available) resume_width + (MARGIN_L - MARGIN_R + DESC_GAP) * scale else 0.0;
+    const reserved = if (resume_available) resume_width + DESC_GAP * scale else 0.0;
     if (resume_available) {
-        const left = @as(f64, @floatFromInt(ui_layout.origin_x)) + MARGIN_L * scale;
+        const left = @as(f64, @floatFromInt(ui_layout.origin_x)) + MARGIN * scale;
         try widgets.drawLauncherHintScaled(ctx, pixels, screen_width, left, cy, "MENU", null, "Resume", .rounded_rect, 10.0, 5.0, theme.foreground, theme.background, theme.foreground, ui_layout.scale);
     }
     const plan = planHintsReserved(hints, layout, atl, ui_layout, reserved);
-    var x: f64 = viewport_right - MARGIN_R * scale - plan.width;
+    var x: f64 = viewport_right - MARGIN * scale - plan.width;
 
     var i = plan.count;
 

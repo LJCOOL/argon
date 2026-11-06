@@ -123,7 +123,7 @@ pub fn drawBattery(zctx: *z2d.Context, fg: u32, headphone_plugged: bool, header_
     const batt_fg = ui.argbFromU32(fg);
 
     const viewport_right: f64 = @floatFromInt(layout.origin_x + layout.px(layout.viewport_width));
-    const icon_right: f64 = viewport_right - footer.MARGIN_R * scale;
+    const icon_right: f64 = viewport_right - footer.MARGIN * scale;
     const icon_top: f64 = @as(f64, @floatFromInt(layout.origin_y)) + 8.0 * scale + header_y_offset;
     const body_w: f64 = 56.0 * scale;
     const body_h: f64 = 32.0 * scale;
