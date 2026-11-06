@@ -496,16 +496,13 @@ pub const Menu = struct {
         const selected_entry = self.entries[self.selected];
         var selected_title_buf: [32]u8 = undefined;
         const selected_title = entryTitle(selected_entry, &selected_title_buf);
-        const selected_has_preview = if (self.cachedPreview(self.selected)) |card| card.pixels != null else false;
-        const selected_status = entryStatus(selected_entry, selected_has_preview);
         const slide_down: u32 = @intCast(@max(slide_y, 0));
         drawCenteredTextWithAtlas(title_atlas, pixels, width, selected_title, theme.foreground, 0, layout.title_y + slide_down, width);
-        const showing_message = if (self.message != null) now <= self.message_expiry_ns else false;
-        if (showing_message) {
-            const message_margin = @as(u32, @intFromFloat(110.0 * scale));
-            drawCenteredTextWithAtlas(body_atlas, pixels, width, self.message.?, theme.accent, message_margin, layout.message_y + slide_down, width -| message_margin * 2);
-        } else {
-            drawCenteredTextWithAtlas(body_atlas, pixels, width, selected_status, if (entryIsLoadable(selected_entry) or entryIsPending(selected_entry)) theme.accent else theme.foreground, 0, layout.status_y + slide_down, width);
+        if (self.message) |message| {
+            if (now <= self.message_expiry_ns) {
+                const message_margin = @as(u32, @intFromFloat(110.0 * scale));
+                drawCenteredTextWithAtlas(body_atlas, pixels, width, message, theme.accent, message_margin, layout.message_y + slide_down, width -| message_margin * 2);
+            }
         }
 
         var surface = z2d.Surface{ .image_surface_argb = .{
@@ -584,7 +581,6 @@ fn interpolatedSelectionPosition(from: f32, target: f32, started_ns: u64, now_ns
 /// Vertical anchors and card sizes for one screen size and UI scale.
 const MenuLayout = struct {
     title_y: u32,
-    status_y: u32,
     band_top: f32,
     band_bottom: f32,
     dots_cy: f64,
@@ -598,14 +594,15 @@ const MenuLayout = struct {
     adjacent_height: f32,
 };
 
-/// Lays the menu out top-down: title and status at the top, dots above the footer, cards in the band between.
+/// Lays the menu out top-down: title and toast line at the top, dots above the footer, cards in the band between.
 fn menuLayout(width: u32, height: u32, ui_layout: UiLayout) MenuLayout {
     const width_f: f32 = @floatFromInt(width);
     const height_f: f32 = @floatFromInt(height);
     const body_line = ui_layout.px(14) * 13 / 10;
     const title_y = ui_layout.origin_y + ui_layout.px(16);
-    const status_y = title_y + ui_layout.px(15);
-    const band_top: f32 = @floatFromInt(status_y + body_line + ui_layout.px(10));
+    // One line under the title is kept for toasts.
+    const message_y = title_y + ui_layout.px(15);
+    const band_top: f32 = @floatFromInt(message_y + body_line + ui_layout.px(10));
     const footer_top = ui_layout.origin_y + ui_layout.px(ui_layout.viewport_height - UiLayout.footer_height);
     const dot_radius: f64 = @floatFromInt(ui_layout.px(3));
     const dots_cy: f64 = @floatFromInt(footer_top - ui_layout.px(6));
@@ -618,15 +615,13 @@ fn menuLayout(width: u32, height: u32, ui_layout: UiLayout) MenuLayout {
     }
     return .{
         .title_y = title_y,
-        .status_y = status_y,
         .band_top = band_top,
         .band_bottom = band_bottom,
         .dots_cy = dots_cy,
         .footer_top = @floatFromInt(footer_top),
         .dot_spacing = @floatFromInt(ui_layout.px(14)),
         .dot_radius = dot_radius,
-        // The toast takes the status line's place, clear of the cards and the dots.
-        .message_y = status_y,
+        .message_y = message_y,
         .selected_width = selected_width,
         .selected_height = selected_height,
         .adjacent_width = @floatFromInt(width * 27 / 100),
@@ -687,13 +682,6 @@ fn zoomRect(card: CardRect, width: u32, height: u32, t: f32) CardRect {
     return .{ .x = lerp(card.x, 0, t), .y = lerp(card.y, 0, t), .width = lerp(card.width, width, t), .height = lerp(card.height, height, t) };
 }
 
-fn entryIsPending(entry: Entry) bool {
-    return switch (entry) {
-        .pending => true,
-        else => false,
-    };
-}
-
 fn entryIsLoadable(entry: Entry) bool {
     return switch (entry) {
         .restore => true,
@@ -718,14 +706,6 @@ fn previewRangeForPositions(entry_count: usize, from_position: f32, to_position:
     return .{
         .first_index = @intCast(@max(0, @as(i64, @intFromFloat(@floor(lower_position))) - 1)),
         .last_index = @intCast(@min(last_entry, @as(i64, @intFromFloat(@ceil(upper_position))) + 1)),
-    };
-}
-
-fn entryStatus(entry: Entry, has_preview: bool) []const u8 {
-    return switch (entry) {
-        .restore => "LOAD ONLY",
-        .pending => "PENDING SAVE",
-        .saved => if (has_preview) "SAVED" else "NO PREVIEW",
     };
 }
 

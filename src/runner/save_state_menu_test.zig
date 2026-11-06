@@ -140,14 +140,14 @@ fn defaultLayout(scale: u8) UiLayout {
     return UiLayout.init(device.config.screen_width, device.config.screen_height, scale, device.config.default_ui_scale);
 }
 
-test "Save States layout keeps the selected card between status and dots" {
+test "Save States layout keeps the selected card between title and dots" {
     const width: u32 = @intCast(device.config.screen_width);
     const height: u32 = @intCast(device.config.screen_height);
     for ([_]u8{ 1, 2, 3 }) |scale| {
         const ui = defaultLayout(scale);
         const l = menuLayout(width, height, ui);
-        try std.testing.expect(l.title_y < l.status_y);
-        try std.testing.expect(@as(f32, @floatFromInt(l.status_y)) < l.band_top);
+        try std.testing.expect(l.title_y < l.message_y);
+        try std.testing.expect(@as(f32, @floatFromInt(l.message_y)) < l.band_top);
         const sel = selectionCardGeometry(l, width, 0.0);
         try std.testing.expect(sel.y >= l.band_top);
         try std.testing.expect(sel.y + sel.height <= l.band_bottom + 0.001);
