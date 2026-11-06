@@ -61,3 +61,10 @@ test "overlay row greys out in stretch and when the mode has no overlay" {
     try std.testing.expect(!settingsOverlayRowDisabled(.fit, true));
     try std.testing.expect(!settingsOverlayRowDisabled(.overscale, true));
 }
+
+test "filter row reads Unavailable in integer and overscale" {
+    try std.testing.expectEqualStrings("Unavailable", subject.settingsFilterValue(.integer, .bilinear));
+    try std.testing.expectEqualStrings("Unavailable", subject.settingsFilterValue(.overscale, .nearest));
+    try std.testing.expectEqualStrings("Bilinear", subject.settingsFilterValue(.fit, .bilinear));
+    try std.testing.expectEqualStrings("Nearest", subject.settingsFilterValue(.stretch, .nearest));
+}
