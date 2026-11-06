@@ -136,11 +136,13 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
     const clip_top: f64 = @floatFromInt(f.metrics.list_top);
     const clip_bottom = clip_top + @as(f64, @floatFromInt(capacity * f.metrics.row_pitch)) + f.metrics.bar_midpoint_offset;
     const panel_width = list_right - f.metrics.clip_left;
+    // Beside vertical Cover Flow, unselected names run to `list_right`, so the bar does too.
+    const bar_right_margin: f64 = if (ctx.view_mode == .vertical_coverflow) 0.0 else f.metrics.bar_margin_x;
     if (state.selected < state.roms.len) {
         const selection_position: f32 = if (ctx.animating) ctx.current_pos else @floatFromInt(state.selected);
         const bar_y = f.metrics.selectionBarYAt(selection_position - scroll_position, 0);
         const bar_h: f64 = @as(f64, @floatFromInt(f.metrics.row_pitch));
-        try widgets.drawSelectedRow(list_zctx, f.metrics.clip_left + f.metrics.bar_margin_x + list_x, bar_y, panel_width - 2.0 * f.metrics.bar_margin_x, bar_h, f.metrics.bar_radius, list_rows.selectionFill(ctx.theme));
+        try widgets.drawSelectedRow(list_zctx, f.metrics.clip_left + f.metrics.bar_margin_x + list_x, bar_y, panel_width - f.metrics.bar_margin_x - bar_right_margin, bar_h, f.metrics.bar_radius, list_rows.selectionFill(ctx.theme));
     }
 
     var idx: usize = @intFromFloat(@max(0, @floor(scroll_position)));
@@ -153,12 +155,13 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         const atl = atlas.getAtlas(.regular, @as(f64, @floatFromInt(f.metrics.body_font)));
         const marquee_offset: f64 = if (is_sel) blk: {
             const tw = atlas.measureText(atl, entry.display_name);
-            break :blk marquee.computeMarqueeOffsetScaled(tw, panel_width - 2.0 * (f.metrics.bar_margin_x + f.metrics.bar_radius), ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
+            break :blk marquee.computeMarqueeOffsetScaled(tw, panel_width - f.metrics.bar_margin_x - bar_right_margin - 2.0 * f.metrics.bar_radius, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
         } else 0.0;
 
         const text_inset = if (is_sel) f.metrics.bar_margin_x + f.metrics.bar_radius else 0.0;
+        const text_inset_right = if (is_sel) bar_right_margin + f.metrics.bar_radius else 0.0;
         const fg = list_rows.rowColour(ctx.theme, is_sel);
-        atlas.drawTextClippedRect(atl, list_pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(y + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + text_inset + list_x), @floatCast(list_right - text_inset + list_x), @floatCast(clip_top), @floatCast(clip_bottom));
+        atlas.drawTextClippedRect(atl, list_pixels, f.screen_width, entry.display_name, @floatCast(f.metrics.clip_left + f.metrics.bar_margin_x + f.metrics.bar_radius - marquee_offset + list_x), @floatCast(y + f.metrics.font_ascent_offset), fg, @floatCast(f.metrics.clip_left + text_inset + list_x), @floatCast(list_right - text_inset_right + list_x), @floatCast(clip_top), @floatCast(clip_bottom));
     }
     try list_rows.drawScrollIndicator(ctx, list_zctx, state.scroll, state.roms.len, f.metrics.clip_right);
 }

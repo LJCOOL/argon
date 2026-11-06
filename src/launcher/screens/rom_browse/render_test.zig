@@ -204,7 +204,7 @@ test "rom browser clips scrolling selected text inside the selection bar" {
 
         try std.testing.expect(text_pixels > 0);
         try std.testing.expect(min_x >= @as(usize, @intFromFloat(@max(0.0, frame_mod.frame.metrics.clip_left + frame_mod.frame.metrics.bar_margin_x + frame_mod.frame.metrics.bar_radius + list_x))));
-        try std.testing.expect(max_x <= @as(usize, @intFromFloat(752.0 * 0.6 - 16.0 - frame_mod.frame.metrics.bar_margin_x - frame_mod.frame.metrics.bar_radius + list_x)));
+        try std.testing.expect(max_x <= @as(usize, @intFromFloat(752.0 * 0.6 - 16.0 - frame_mod.frame.metrics.bar_radius + list_x)));
     }
 }
 
@@ -1190,6 +1190,36 @@ test "vertical coverflow renders a centered cover beside a clipped game list" {
     try std.testing.expectEqual(ui.argbFromU32(ctx.theme.background), logicalPixel(&surface, 500, 80));
     try std.testing.expectEqual(accent, logicalPixel(&surface, 20, 125));
     try std.testing.expectEqual(ui.argbFromU32(ctx.theme.background), logicalPixel(&surface, 440, 125));
+}
+
+test "vertical coverflow selection bar reaches the list text edge" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
+    defer zctx.deinit();
+    zctx.translate(752, 560);
+    zctx.rotate(std.math.pi);
+    var cache: art_mod.ArtCache = undefined;
+    var ctx: Ctx = undefined;
+    var roms = [_]browse.RomEntry{
+        .{ .display_name = @constCast("First"), .file_path = @constCast("/first.gb"), .system = undefined, .is_bundle = false },
+        .{ .display_name = @constCast("Second"), .file_path = @constCast("/second.gb"), .system = undefined, .is_bundle = false },
+    };
+    try initHorizontalRenderTest(allocator, &surface, &zctx, &roms, &ctx, &cache);
+    defer cache.deinit();
+    defer ctx.deinit();
+    ctx.view_mode = .vertical_coverflow;
+    ctx.animating = false;
+    ctx.screen.rom_browse.selected = 0;
+    frame_mod.frame.transition = .{};
+    @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
+    try render(&ctx, &ctx.screen.rom_browse);
+    const metrics = frame_mod.frame.metrics;
+    const list_right: usize = @intFromFloat(metrics.vertical_list_right);
+    const bar_y: usize = @intFromFloat(metrics.selectionBarYAt(0, 0) + @as(f64, @floatFromInt(metrics.row_pitch)) / 2.0);
+    try std.testing.expectEqual(ui.argbFromU32(ctx.theme.accent), logicalPixel(&surface, list_right - 1, bar_y));
+    try std.testing.expectEqual(ui.argbFromU32(ctx.theme.background), logicalPixel(&surface, list_right + 1, bar_y));
 }
 
 test "vertical hardware plans retain only visible covers and match software bounds" {
