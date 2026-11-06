@@ -51,7 +51,7 @@ fn horizontalDotsGeometry(layout: frame_mod.Layout) struct { center_x: f64, cy: 
     return .{
         .center_x = @as(f64, @floatFromInt(layout.origin_x)) + @as(f64, @floatFromInt(viewport_w)) / 2.0,
         // Anchored to the footer so the title can move without crowding the dots.
-        .cy = @floatFromInt(footer_top - layout.px(5)),
+        .cy = @floatFromInt(footer_top - layout.px(4)),
         .spacing = @floatFromInt(spacing),
         .radius = @floatFromInt(layout.px(3)),
         .window = @min(HORIZONTAL_MAX_DOTS, (viewport_w / spacing) -| 2),

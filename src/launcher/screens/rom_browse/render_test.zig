@@ -1498,7 +1498,7 @@ test "horizontal coverflow dots keep clear of the title and cap at twelve" {
     const dots = subject.TestAccess.horizontalDotsGeometry(layout);
     const title = subject.TestAccess.horizontalMetadataGeometry(layout);
     const title_bottom = @as(f64, title.baseline_y) + title.font_size;
-    try std.testing.expect(dots.cy - dots.radius - title_bottom >= @as(f64, @floatFromInt(layout.px(3))));
+    try std.testing.expect(dots.cy - dots.radius - title_bottom >= @as(f64, @floatFromInt(layout.px(4))));
     try std.testing.expectEqual(@as(usize, 12), dots.window);
     try std.testing.expectEqual(@as(usize, 12), subject.TestAccess.horizontalDotsGeometry(frame_mod.Layout.init(1024, 768, null, 3)).window);
 }
@@ -1512,6 +1512,6 @@ test "1024x768 horizontal coverflow stacks covers, title and dots above the foot
     const title_bottom = title_top + title.font_size;
     const cover_bottom: f64 = @floatFromInt(subject.TestAccess.coverflow_mod.horizontalCoverBottom(layout));
     try std.testing.expect(cover_bottom < title_top);
-    try std.testing.expect(title_bottom + @as(f64, @floatFromInt(layout.px(3))) <= dots.cy - dots.radius);
+    try std.testing.expect(title_bottom + @as(f64, @floatFromInt(layout.px(4))) <= dots.cy - dots.radius);
     try std.testing.expect(dots.cy + dots.radius < footer_top);
 }
