@@ -289,6 +289,36 @@ test "corrupt archive is rejected before release activation" {
     rejected.close(std.testing.io);
 }
 
+test "rejected archive logs the validation error" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const root = root_buf[0..root_len];
+    try packageFixture(tmp.dir, root, "1.2.3");
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    const archive = try tmp.dir.readFileAlloc(std.testing.io, "card/argon.zip", std.testing.allocator, std.Io.Limit.limited(1024 * 1024));
+    defer std.testing.allocator.free(archive);
+    const offset = std.mem.indexOf(u8, archive, "hsqs") orelse return error.TestUnexpectedResult;
+    archive[offset + 10] ^= 0xff;
+    try write(tmp.dir, "card/argon.zip", archive, 0o644);
+    const log_file = try tmp.dir.createFile(std.testing.io, "updater.log", .{});
+    var engine = subject.Engine{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .layout = paths.Layout.init(card),
+        .target = "flip",
+        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .log_file = log_file,
+    };
+    try std.testing.expectEqual(subject.RunResult.rejected, try engine.run());
+    log_file.close(std.testing.io);
+    const log = try tmp.dir.readFileAlloc(std.testing.io, "updater.log", std.testing.allocator, std.Io.Limit.limited(4096));
+    defer std.testing.allocator.free(log);
+    try std.testing.expectEqualStrings("rejected: reason=CrcMismatch\n", log);
+}
+
 test "consecutive update archives activate without a boot check" {
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();

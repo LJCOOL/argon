@@ -65,21 +65,12 @@ pub const Engine = struct {
             error.FileNotFound => return .no_update,
             else => return err,
         };
-        var archive = zip.Archive.open(self.allocator, self.io, input) catch {
-            try self.quarantineArchive(root);
-            return .rejected;
-        };
+        var archive = zip.Archive.open(self.allocator, self.io, input) catch |err| return self.reject(root, err);
         defer archive.deinit();
         self.emit(.{ .stage = .verifying_release });
-        var candidate = manifest.validateArchive(self.allocator, self.io, &archive, self.target, self.updater_version, current) catch {
-            try self.quarantineArchive(root);
-            return .rejected;
-        };
+        var candidate = manifest.validateArchive(self.allocator, self.io, &archive, self.target, self.updater_version, current) catch |err| return self.reject(root, err);
         defer candidate.deinit(self.allocator);
-        if (candidate.format != 3) {
-            try self.quarantineArchive(root);
-            return .rejected;
-        }
+        if (candidate.format != 3) return self.reject(root, error.UnsupportedFormat);
 
         const stage = ".updates/staging-release";
         self.emit(.{ .stage = .preparing_files });
@@ -239,6 +230,17 @@ pub const Engine = struct {
             try self.removeTree(root, path);
         }
         try self.syncParent(root, ".argon/releases/unused");
+    }
+
+    /// Records why the archive failed verification, then quarantines it.
+    fn reject(self: *Engine, root: std.Io.Dir, reason: anyerror) !RunResult {
+        if (self.log_file) |file| {
+            var buffer: [128]u8 = undefined;
+            const message = std.fmt.bufPrint(&buffer, "rejected: reason={s}\n", .{@errorName(reason)}) catch "rejected\n";
+            file.writeStreamingAll(self.io, message) catch {}; // best-effort: a failed log write must not block quarantine
+        }
+        try self.quarantineArchive(root);
+        return .rejected;
     }
 
     fn quarantineArchive(self: *Engine, root: std.Io.Dir) !void {
