@@ -232,7 +232,8 @@ fn copyHelper(io: std.Io, dist: std.Io.Dir, source_path: []const u8, destination
     if (source_stat.kind != .file) return error.InvalidHelper;
     const destination = try dist.createFile(io, destination_path, .{ .truncate = true });
     defer destination.close(io);
-    try destination.setPermissions(io, .fromMode(source_stat.permissions.toMode() & 0o7777));
+    // Build outputs inherit the builder's umask; the updater requires exactly 0755.
+    try destination.setPermissions(io, .fromMode(0o755));
     var input_buffer: [64 * 1024]u8 = undefined;
     var input = source.reader(io, &input_buffer);
     var output_buffer: [64 * 1024]u8 = undefined;

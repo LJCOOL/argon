@@ -466,6 +466,38 @@ test "image-only generator validates ELF before creating an image" {
     try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "dist/runtime.sqfs", .{}));
 }
 
+test "image-only generator installs the helper with the updater's required mode" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const root = root_buf[0..len];
+    try packageFixture(tmp.dir, root, "1.2.3");
+    try tmp.dir.deleteFile(std.testing.io, "dist/runtime.sqfs");
+    {
+        // Set the mode after creation so the umask cannot mask the permissive helper.
+        const loose = try tmp.dir.openFile(std.testing.io, "helper", .{});
+        defer loose.close(std.testing.io);
+        try loose.setPermissions(std.testing.io, .fromMode(0o777));
+    }
+    const generator = std.mem.span(std.c.getenv("ARGON_PACKAGE_GENERATOR") orelse return error.MissingPackageGenerator);
+    const dist = try std.fmt.allocPrint(std.testing.allocator, "{s}/dist", .{root});
+    defer std.testing.allocator.free(dist);
+    const helper = try std.fmt.allocPrint(std.testing.allocator, "{s}/helper", .{root});
+    defer std.testing.allocator.free(helper);
+    const result = try std.process.run(std.testing.allocator, std.testing.io, .{ .argv = &.{ generator, "--image-only", dist, "1.2.3", helper } });
+    defer std.testing.allocator.free(result.stdout);
+    defer std.testing.allocator.free(result.stderr);
+    try std.testing.expectEqualStrings("", result.stderr);
+    for ([_][]const u8{
+        "dist/boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
+        "dist/profiles/armv7-neon-gnueabihf-glibc217/argon-update",
+    }) |path| {
+        const stat = try tmp.dir.statFile(std.testing.io, path, .{});
+        try std.testing.expectEqual(@as(u32, 0o755), @as(u32, @intCast(stat.permissions.toMode() & 0o7777)));
+    }
+}
+
 fn stopAfterEarlyHookPublication(path: []const u8) !void {
     if (std.mem.eql(u8, path, "boot/10-argon-early.ko")) return error.TestInterruption;
 }
