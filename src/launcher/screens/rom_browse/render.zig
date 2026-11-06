@@ -18,7 +18,7 @@ const Ctx = ctx_mod.Ctx;
 
 const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
 
-const HORIZONTAL_MAX_DOTS: usize = 12;
+const HORIZONTAL_MAX_DOTS: usize = 15;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
 fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixels: []u32, transition_x: f64, transition_y: f64) void {

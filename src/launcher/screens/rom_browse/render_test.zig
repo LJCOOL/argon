@@ -10,6 +10,7 @@ const horizontalMetadataGeometry = subject.TestAccess.horizontalMetadataGeometry
 const render = subject.render;
 const list_rows = @import("list_rows");
 const std = @import("std");
+const widgets = @import("widgets");
 const ui = subject.TestAccess.ui;
 
 const z2d = @import("z2d");
@@ -1492,15 +1493,19 @@ test "horizontal coverflow dots fade with the coverflow transition" {
     }.check);
 }
 
-test "horizontal coverflow dots keep clear of the title and cap at twelve" {
+test "horizontal coverflow dots keep clear of the title and cap at fifteen" {
     // Flip layout only: the 1024x768 coverflow is laid out in scaled 2x pixels and its title already meets the footer.
     const layout = frame_mod.Layout.init(752, 560, null, 2);
     const dots = subject.TestAccess.horizontalDotsGeometry(layout);
     const title = subject.TestAccess.horizontalMetadataGeometry(layout);
     const title_bottom = @as(f64, title.baseline_y) + title.font_size;
     try std.testing.expect(dots.cy - dots.radius - title_bottom >= @as(f64, @floatFromInt(layout.px(4))));
-    try std.testing.expectEqual(@as(usize, 12), dots.window);
-    try std.testing.expectEqual(@as(usize, 12), subject.TestAccess.horizontalDotsGeometry(frame_mod.Layout.init(1024, 768, null, 3)).window);
+    try std.testing.expectEqual(@as(usize, 15), dots.window);
+    try std.testing.expectEqual(@as(usize, 15), subject.TestAccess.horizontalDotsGeometry(frame_mod.Layout.init(1024, 768, null, 3)).window);
+    // An odd window gives mid-list selections a centre dot under the selected cover.
+    const row = widgets.pageDotsLayout(dots.center_x, 50, 100, dots.window, dots.spacing, dots.radius);
+    try std.testing.expectEqual(dots.center_x, widgets.pageDotHighlightX(row, row.start, 50));
+    try std.testing.expectEqual(dots.center_x, row.dots[row.count / 2].cx);
 }
 
 test "1024x768 horizontal coverflow stacks covers, title and dots above the footer" {
