@@ -22,13 +22,46 @@ const std = @import("std");
 const transition_duration_ns = subject.TestAccess.transition_duration_ns;
 
 const builtin = @import("builtin");
+const buildEntries = subject.TestAccess.buildEntries;
+const firstNonRestoreIndex = subject.TestAccess.firstNonRestoreIndex;
+
+test "Save States omits Restore when none exists" {
+    const entries = try buildEntries(std.testing.allocator, false, true, &.{ 10, 9 });
+    defer std.testing.allocator.free(entries);
+    try std.testing.expectEqual(@as(usize, 3), entries.len);
+    try std.testing.expect(entries[0] == .pending);
+    try std.testing.expectEqual(@as(usize, 0), firstNonRestoreIndex(false));
+}
+
+test "Save States lists Restore first when it exists" {
+    const entries = try buildEntries(std.testing.allocator, true, true, &.{10});
+    defer std.testing.allocator.free(entries);
+    try std.testing.expectEqual(@as(usize, 3), entries.len);
+    try std.testing.expect(entries[0] == .restore);
+    try std.testing.expect(entries[1] == .pending);
+    try std.testing.expectEqual(@as(usize, 1), firstNonRestoreIndex(true));
+}
+
+test "Save States with no Restore and no history holds only Pending" {
+    const entries = try buildEntries(std.testing.allocator, false, true, &.{});
+    defer std.testing.allocator.free(entries);
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
+    try std.testing.expect(entries[0] == .pending);
+}
+
+test "Save States refresh after commit without Restore lists only history" {
+    const entries = try buildEntries(std.testing.allocator, false, false, &.{ 11, 10 });
+    defer std.testing.allocator.free(entries);
+    try std.testing.expectEqual(@as(usize, 2), entries.len);
+    try std.testing.expectEqual(Entry{ .saved = 11 }, entries[0]);
+}
 
 fn testMenu() !Menu {
     const slot_dir = try std.testing.allocator.dupeZ(u8, "test-slots");
     errdefer std.testing.allocator.free(slot_dir);
     const entries = try std.testing.allocator.alloc(Entry, 5);
     errdefer std.testing.allocator.free(entries);
-    entries[0] = .{ .restore = false };
+    entries[0] = .restore;
     entries[1] = .pending;
     entries[2] = .{ .saved = 10 };
     entries[3] = .{ .saved = 9 };
@@ -37,6 +70,7 @@ fn testMenu() !Menu {
         .slot_dir = slot_dir,
         .io = std.testing.io,
         .entries = entries,
+        .has_restore = true,
         .pending_index = 1,
         .pending_frame = null,
         .selected = 0,
@@ -223,10 +257,7 @@ test "Save States menu renders over a solid theme background" {
     menu.renderWithLayout(std.testing.allocator, pixels, @intCast(menu.transition_started_ns), theme, .nintendo);
 
     try std.testing.expectEqual(theme.background, pixels[0]);
-    try std.testing.expect(switch (menu.entries[0]) {
-        .restore => |exists| !exists,
-        else => false,
-    });
+    try std.testing.expect(menu.entries[0] == .restore);
 }
 
 test "Save States text keeps software orientation after launcher hardware rendering" {

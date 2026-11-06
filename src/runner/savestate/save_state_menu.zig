@@ -31,7 +31,7 @@ pub const Action = enum { stay, close, loaded };
 
 /// Identifies Restore, the temporary capture, or one committed history item.
 const Entry = union(enum) {
-    restore: bool,
+    restore,
     pending,
     saved: savestate.StateId,
 };
@@ -78,6 +78,8 @@ pub const Menu = struct {
     io: std.Io,
     /// Stores Restore, Pending, then committed states newest first.
     entries: []Entry,
+    /// Records whether a Restore state existed when the menu opened.
+    has_restore: bool = false,
     /// Identifies the temporary capture while it remains uncommitted.
     pending_index: ?usize = 1,
     /// Borrows the latest retained game frame while the modal menu is open.
@@ -113,25 +115,23 @@ pub const Menu = struct {
 
         var saved_states = try savestate.enumerateSavedStates(allocator, slot_dir);
         defer saved_states.deinit();
-        const entry_count = try std.math.add(usize, saved_states.ids.len, 2);
-        const entries = try allocator.alloc(Entry, entry_count);
+        const entries = try buildEntries(allocator, saved_states.restore_exists, true, saved_states.ids);
         errdefer allocator.free(entries);
-        entries[0] = .{ .restore = saved_states.restore_exists };
-        entries[1] = .pending;
-        for (saved_states.ids, 0..) |id, index| entries[index + 2] = .{ .saved = id };
+        const pending = firstNonRestoreIndex(saved_states.restore_exists);
 
         var menu: Menu = .{
             .slot_dir = owned_dir,
             .io = io,
             .entries = entries,
-            .pending_index = 1,
+            .has_restore = saved_states.restore_exists,
+            .pending_index = pending,
             .pending_frame = pending_frame,
-            .selected = 1,
+            .selected = pending,
             .transition_started_ns = monotonicNs(),
         };
         menu.refreshVisiblePreviews(allocator, io);
         menu.transition_started_ns = monotonicNs();
-        if (menu.cachedPreview(1)) |pending_card| {
+        if (menu.cachedPreview(pending)) |pending_card| {
             if (pending_card.pixels != null) menu.transition = .pending_entry;
         }
         return menu;
@@ -187,8 +187,7 @@ pub const Menu = struct {
         var record: ?savestate.FrameRecord = null;
         const frame = switch (self.entries[entry_index]) {
             .pending => self.pending_frame orelse return null,
-            .restore => |exists| blk: {
-                if (!exists) return null;
+            .restore => blk: {
                 var path_buf: [1024]u8 = undefined;
                 const path = savestate.restoreScreenshotPath(&path_buf, self.slot_dir) orelse return null;
                 record = savestate.readFrameRecord(allocator, path, max_preview_width, max_preview_height) catch return null;
@@ -347,21 +346,8 @@ pub const Menu = struct {
         var saved_states = try savestate.enumerateSavedStates(allocator, self.slot_dir);
         defer saved_states.deinit();
 
-        const pending_exists = self.pending_index != null;
-        const extra_count: usize = if (pending_exists) 2 else 1;
-        const entry_count = try std.math.add(usize, saved_states.ids.len, extra_count);
-        const entries = try allocator.alloc(Entry, entry_count);
+        const entries = try buildEntries(allocator, self.has_restore, self.pending_index != null, saved_states.ids);
         errdefer allocator.free(entries);
-        entries[0] = .{ .restore = saved_states.restore_exists };
-        var next_entry: usize = 1;
-        if (pending_exists) {
-            entries[next_entry] = .pending;
-            next_entry += 1;
-        }
-        for (saved_states.ids) |id| {
-            entries[next_entry] = .{ .saved = id };
-            next_entry += 1;
-        }
 
         self.clearPreviewCards(allocator);
         allocator.free(self.entries);
@@ -477,7 +463,7 @@ pub const Menu = struct {
                 );
             } else {
                 const unavailable: []const u8 = switch (self.entries[entry_index]) {
-                    .restore => |exists| if (exists) "NO PREVIEW" else "EMPTY",
+                    .restore => "NO PREVIEW",
                     .pending => if (self.pending_frame == null) "NO FRAME" else "NO PREVIEW",
                     .saved => "NO PREVIEW",
                 };
@@ -631,7 +617,7 @@ fn entryIsPending(entry: Entry) bool {
 
 fn entryIsLoadable(entry: Entry) bool {
     return switch (entry) {
-        .restore => |exists| exists,
+        .restore => true,
         .pending => false,
         .saved => true,
     };
@@ -658,7 +644,7 @@ fn previewRangeForPositions(entry_count: usize, from_position: f32, to_position:
 
 fn entryStatus(entry: Entry, has_preview: bool) []const u8 {
     return switch (entry) {
-        .restore => |exists| if (exists) "LOAD ONLY" else "EMPTY",
+        .restore => "LOAD ONLY",
         .pending => "PENDING SAVE",
         .saved => if (has_preview) "SAVED" else "NO PREVIEW",
     };
@@ -725,12 +711,46 @@ fn drawCenteredTextWithAtlas(font_atlas: anytype, pixels: []u32, width: u32, tex
 
 const monotonicNs = clock.monotonicNs;
 
+/// Builds display-order entries: Restore if present, Pending if uncommitted, then history.
+fn buildEntries(
+    allocator: std.mem.Allocator,
+    has_restore: bool,
+    include_pending: bool,
+    ids: []const savestate.StateId,
+) ![]Entry {
+    const extra_count = @as(usize, @intFromBool(has_restore)) + @intFromBool(include_pending);
+    const entries = try allocator.alloc(Entry, try std.math.add(usize, ids.len, extra_count));
+    var next_entry: usize = 0;
+    if (has_restore) {
+        entries[next_entry] = .restore;
+        next_entry += 1;
+    }
+    if (include_pending) {
+        entries[next_entry] = .pending;
+        next_entry += 1;
+    }
+    for (ids) |id| {
+        entries[next_entry] = .{ .saved = id };
+        next_entry += 1;
+    }
+    return entries;
+}
+
+/// Gives the index of the first entry after Restore.
+fn firstNonRestoreIndex(has_restore: bool) usize {
+    return @intFromBool(has_restore);
+}
+
 const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const Entry = ModuleTestOwner.Entry;
+    /// Supplies display-order entry construction for layout regression tests.
+    pub const buildEntries = ModuleTestOwner.buildEntries;
+    /// Supplies the Pending index after an optional Restore entry.
+    pub const firstNonRestoreIndex = ModuleTestOwner.firstNonRestoreIndex;
     /// Supplies timed selection changes for navigation regression tests.
     pub const selectAt = Menu.selectAt;
     /// Supplies interpolated selection positions for navigation regression tests.
