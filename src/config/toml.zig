@@ -41,6 +41,8 @@ pub const ParseResult = struct {
     n64_control_layouts: bool = false,
     /// Reports whether Overscale is offered at the parsed resolution.
     overscale: bool = false,
+    /// Reports whether Integer is offered; only a root `integer = false` turns it off.
+    integer: bool = true,
 };
 
 /// Identifies the device rendering dimensions used to select display tables.
@@ -161,6 +163,8 @@ fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?R
                 result.requires_bios = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
             } else if (std.mem.eql(u8, key, "touch_controls")) {
                 result.touch_controls = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
+            } else if (std.mem.eql(u8, key, "integer")) {
+                result.integer = !std.mem.eql(u8, val_raw, "false");
             } else if (std.mem.eql(u8, key, "n64_control_layouts")) {
                 result.n64_control_layouts = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
             }

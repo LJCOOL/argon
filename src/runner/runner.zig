@@ -152,6 +152,9 @@ pub const GameParams = struct {
     /// Offers Overscale in the settings card for this system and resolution.
     overscale_allowed: bool = false,
 
+    /// Offers Integer in the settings card for this system.
+    integer_allowed: bool = true,
+
     /// Names the effect the settings card offers for this system.
     native_display_effect: osd.DisplayEffect = .off,
 

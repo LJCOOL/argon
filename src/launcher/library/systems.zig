@@ -35,6 +35,8 @@ pub const System = struct {
     n64_control_layouts: bool = false,
     /// Reports whether Overscale is offered at the device resolution.
     overscale: bool = false,
+    /// Reports whether Integer is offered.
+    integer: bool = true,
     /// Records whether the package ships in the release or on the SD card.
     origin: Origin = .builtin,
     /// Stores the absolute package folder.
@@ -232,6 +234,7 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
         .touch_controls = parsed.touch_controls,
         .n64_control_layouts = parsed.n64_control_layouts,
         .overscale = parsed.overscale,
+        .integer = parsed.integer,
     };
 }
 

@@ -550,3 +550,30 @@ test "display table overscale false stays disabled" {
     defer freeParseResult(allocator, result);
     try std.testing.expect(!result.overscale);
 }
+
+test "root integer false disables Integer" {
+    const allocator = std.testing.allocator;
+    const result = try subject.parseForResolution(allocator, "integer = false\n", .{ .width = 752, .height = 560 });
+    defer freeParseResult(allocator, result);
+    try std.testing.expect(!result.integer);
+}
+
+test "integer defaults to enabled" {
+    const allocator = std.testing.allocator;
+    const result = try subject.parseForResolution(allocator, "name = \"NES\"\n", .{ .width = 752, .height = 560 });
+    defer freeParseResult(allocator, result);
+    try std.testing.expect(result.integer);
+}
+
+test "integer inside a table is ignored" {
+    const allocator = std.testing.allocator;
+    const content =
+        \\[display.752x560]
+        \\integer = false
+        \\[core_options]
+        \\integer = false
+    ;
+    const result = try subject.parseForResolution(allocator, content, .{ .width = 752, .height = 560 });
+    defer freeParseResult(allocator, result);
+    try std.testing.expect(result.integer);
+}

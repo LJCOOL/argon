@@ -40,6 +40,7 @@ const FixtureParams = struct {
     overlay_integer_path: ?[:0]const u8 = null,
     aspect_ratio_override: ?[]const u8 = null,
     overscale_allowed: bool = false,
+    integer_allowed: bool = true,
 };
 
 test "initialize uses params without reading settings" {
@@ -145,4 +146,14 @@ test "apply records the overlay choice for the session" {
     const off = FixtureParams{ .console = .{ .scale_mode = .fit }, .system_tag = "GBA" };
     subject.initialize(&off, std.testing.allocator);
     try std.testing.expect(subject.TestAccess.overlay.*);
+}
+
+test "saved integer falls back to fit without Integer" {
+    const params = FixtureParams{ .console = .{ .scale_mode = .integer }, .system_tag = "PS", .integer_allowed = false };
+    subject.initialize(&params, std.testing.allocator);
+    try std.testing.expectEqual(osd.ScaleMode.fit, subject.TestAccess.scale_mode.*);
+    const saved = console_settings.parseConsoleOverridesFromContent("[PS]\nscale_mode = \"overscale\"\n", "PS", null, .off);
+    subject.TestAccess.applySaved(&params, std.testing.allocator, saved);
+    try std.testing.expectEqual(osd.ScaleMode.fit, subject.TestAccess.scale_mode.*);
+    try std.testing.expect(!subject.TestAccess.navigationState(&params).integer_allowed);
 }

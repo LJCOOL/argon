@@ -91,6 +91,7 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     osd.setSettingsButtonLayout(params.button_layout);
     applyDsLayout(console.ds_layout);
     overscale_allowed = params.overscale_allowed;
+    integer_allowed = params.integer_allowed;
     scale_mode = osd.resolveScaleMode(console.scale_mode, overscale_allowed, integer_allowed);
     display_effect = console.display_effect;
     scaling_filter = console.scaling_filter;
