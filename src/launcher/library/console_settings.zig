@@ -10,7 +10,8 @@ const display_effect = @import("display_effect");
 /// Stores parsed console rendering overrides.
 pub const ConsoleOverrides = struct {
     scale_mode: osd.ScaleMode = .fit,
-    overlay_index: usize = 0,
+    /// Shows the overlay for the current screen size when one exists.
+    overlay: bool = false,
     /// Retains the shared Fit and Stretch filter.
     scaling_filter: osd.ScalingFilter = .nearest,
     /// Stores the selected display effect.
@@ -29,11 +30,12 @@ pub fn parseConsoleOverridesFromContent(content: []const u8, system_tag: []const
         osd.scaleModeFromString(s)
     else
         default_scale_mode orelse .fit;
-    const overlay_idx_raw = platform.parseSectionString(content, system_tag, "overlay_index");
-    const overlay_idx: usize = if (overlay_idx_raw) |s|
-        std.fmt.parseInt(usize, s, 10) catch 0
+    const overlay = if (platform.parseSectionString(content, system_tag, "overlay")) |s|
+        std.mem.eql(u8, s, "on")
+    else if (platform.parseSectionString(content, system_tag, "overlay_index")) |s|
+        (std.fmt.parseInt(usize, s, 10) catch 0) > 0
     else
-        0;
+        false;
     const filter_raw = platform.parseSectionString(content, system_tag, "scaling_filter");
     const filter = osd.ScalingFilter.fromString(filter_raw orelse "nearest");
     const effect_raw = platform.parseSectionString(content, system_tag, "display_effect");
@@ -41,7 +43,7 @@ pub fn parseConsoleOverridesFromContent(content: []const u8, system_tag: []const
     const layout_raw = platform.parseSectionString(content, system_tag, "ds_layout");
     return .{
         .scale_mode = scale,
-        .overlay_index = overlay_idx,
+        .overlay = overlay,
         .display_effect = display_effect.forSystem(effect, native_effect),
         .scaling_filter = filter,
         .ds_layout = osd.DsLayout.fromString(layout_raw orelse "pip"),

@@ -513,6 +513,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "settings", .module = host_settings_mod },
             .{ .name = "display_effect", .module = host_display_effect_mod },
         },
+        .step = .{ "console-settings-tests", "Run console settings host tests" },
     });
 
     _ = addTest(b, test_step, optimize, .{

@@ -14,7 +14,7 @@ test "parseConsoleOverrides: fit mode" {
     ;
     const result = parseConsoleOverridesFromContent(content, "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
+    try std.testing.expect(!result.overlay);
 }
 
 test "parseConsoleOverrides: integer mode" {
@@ -24,7 +24,7 @@ test "parseConsoleOverrides: integer mode" {
     ;
     const result = parseConsoleOverridesFromContent(content, "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.integer, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
+    try std.testing.expect(!result.overlay);
 }
 
 test "parseConsoleOverrides: stretch mode" {
@@ -34,7 +34,7 @@ test "parseConsoleOverrides: stretch mode" {
     ;
     const result = parseConsoleOverridesFromContent(content, "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.stretch, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
+    try std.testing.expect(!result.overlay);
 }
 
 test "parseConsoleOverrides: unknown junk defaults to fit" {
@@ -44,7 +44,7 @@ test "parseConsoleOverrides: unknown junk defaults to fit" {
     ;
     const result = parseConsoleOverridesFromContent(content, "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
+    try std.testing.expect(!result.overlay);
 }
 
 test "parseConsoleOverrides: missing scale mode falls back to default" {
@@ -54,7 +54,7 @@ test "parseConsoleOverrides: missing scale mode falls back to default" {
     ;
     const result = parseConsoleOverridesFromContent(content, "GBA", .fit, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 2), result.overlay_index);
+    try std.testing.expect(result.overlay);
 }
 
 test "parseConsoleOverrides: missing section returns defaults" {
@@ -64,24 +64,38 @@ test "parseConsoleOverrides: missing section returns defaults" {
     ;
     const result = parseConsoleOverridesFromContent(content, "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
+    try std.testing.expect(!result.overlay);
 }
 
 test "parseConsoleOverrides: empty content returns defaults" {
     const result = parseConsoleOverridesFromContent("", "GBA", null, .lcd);
     try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 0), result.overlay_index);
+    try std.testing.expect(!result.overlay);
 }
 
-test "parseConsoleOverrides: overlay_index parsed correctly" {
-    const content =
-        \\[GBA]
-        \\scale_mode = "fit"
-        \\overlay_index = "3"
-    ;
-    const result = parseConsoleOverridesFromContent(content, "GBA", null, .lcd);
-    try std.testing.expectEqual(osd.ScaleMode.fit, result.scale_mode);
-    try std.testing.expectEqual(@as(usize, 3), result.overlay_index);
+test "parseConsoleOverrides: overlay on" {
+    try std.testing.expect(parseConsoleOverridesFromContent("[GBA]\noverlay = \"on\"\n", "GBA", null, .lcd).overlay);
+}
+
+test "parseConsoleOverrides: overlay off" {
+    try std.testing.expect(!parseConsoleOverridesFromContent("[GBA]\noverlay = \"off\"\n", "GBA", null, .lcd).overlay);
+}
+
+test "parseConsoleOverrides: legacy overlay_index above zero reads as on" {
+    try std.testing.expect(parseConsoleOverridesFromContent("[GBA]\noverlay_index = \"2\"\n", "GBA", null, .lcd).overlay);
+}
+
+test "parseConsoleOverrides: legacy overlay_index zero reads as off" {
+    try std.testing.expect(!parseConsoleOverridesFromContent("[GBA]\noverlay_index = \"0\"\n", "GBA", null, .lcd).overlay);
+}
+
+test "parseConsoleOverrides: garbage legacy overlay_index reads as off" {
+    try std.testing.expect(!parseConsoleOverridesFromContent("[GBA]\noverlay_index = \"x\"\n", "GBA", null, .lcd).overlay);
+}
+
+test "parseConsoleOverrides: overlay key wins over legacy overlay_index" {
+    try std.testing.expect(!parseConsoleOverridesFromContent("[GBA]\noverlay_index = \"2\"\noverlay = \"off\"\n", "GBA", null, .lcd).overlay);
+    try std.testing.expect(parseConsoleOverridesFromContent("[GBA]\noverlay_index = \"0\"\noverlay = \"on\"\n", "GBA", null, .lcd).overlay);
 }
 
 test "parseConsoleOverrides reads lcd" {
@@ -110,75 +124,6 @@ test "parseConsoleOverrides parses ds_layout" {
 test "parseConsoleOverrides missing ds_layout defaults to pip" {
     const result = parseConsoleOverridesFromContent("[NDS]\nscale_mode = \"fit\"\n", "NDS", null, .lcd);
     try std.testing.expectEqual(osd.DsLayout.pip, result.ds_layout);
-}
-
-fn replicaSelectOverlayPath(
-    buf: []u8,
-    scale_mode: osd.ScaleMode,
-    overlay_index: usize,
-    overlays_fit: []const []const u8,
-    overlays_integer: []const []const u8,
-) ?[:0]const u8 {
-    if (scale_mode == .stretch) return null;
-    if (overlay_index == 0) return null;
-    const array = if (scale_mode == .integer) overlays_integer else overlays_fit;
-    const real_idx = overlay_index - 1;
-    if (real_idx >= array.len) return null;
-    return std.fmt.bufPrintZ(buf, "{s}/{s}.system/{s}", .{ device.systems_path, "GBA", array[real_idx] }) catch null;
-}
-
-test "selectOverlayPath: fit + valid index selects exactly array[idx-1]" {
-    const overlays_fit = &[_][]const u8{ "bezels/fit1.png", "bezels/fit2.png" };
-    const overlays_integer = &[_][]const u8{};
-    var buf: [512]u8 = undefined;
-    const path = replicaSelectOverlayPath(&buf, .fit, 2, overlays_fit, overlays_integer);
-    try std.testing.expect(path != null);
-    try std.testing.expect(std.mem.indexOf(u8, path.?, "bezels/fit2.png") != null);
-
-    try std.testing.expect(std.mem.indexOf(u8, path.?, "bezels/fit1.png") == null);
-}
-
-test "selectOverlayPath: integer + valid index selects exactly array[idx-1]" {
-    const overlays_fit = &[_][]const u8{};
-    const overlays_integer = &[_][]const u8{ "bezels/int1.png", "bezels/int2.png" };
-    var buf: [512]u8 = undefined;
-    const path = replicaSelectOverlayPath(&buf, .integer, 1, overlays_fit, overlays_integer);
-    try std.testing.expect(path != null);
-    try std.testing.expect(std.mem.indexOf(u8, path.?, "bezels/int1.png") != null);
-}
-
-test "selectOverlayPath: index 0 returns null" {
-    const overlays_fit = &[_][]const u8{"bezels/fit.png"};
-    const overlays_integer = &[_][]const u8{"bezels/int.png"};
-    var buf: [512]u8 = undefined;
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .fit, 0, overlays_fit, overlays_integer) == null);
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .integer, 0, overlays_fit, overlays_integer) == null);
-}
-
-test "selectOverlayPath: out-of-range index returns null" {
-    const overlays_fit = &[_][]const u8{ "bezels/fit1.png", "bezels/fit2.png" };
-    const overlays_integer = &[_][]const u8{"bezels/int.png"};
-    var buf: [512]u8 = undefined;
-
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .fit, overlays_fit.len + 1, overlays_fit, overlays_integer) == null);
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .integer, overlays_integer.len + 1, overlays_fit, overlays_integer) == null);
-}
-
-test "selectOverlayPath: stretch returns null regardless of index" {
-    const overlays_fit = &[_][]const u8{"bezels/fit.png"};
-    const overlays_integer = &[_][]const u8{"bezels/int.png"};
-    var buf: [512]u8 = undefined;
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .stretch, 0, overlays_fit, overlays_integer) == null);
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .stretch, 2, overlays_fit, overlays_integer) == null);
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .stretch, 99, overlays_fit, overlays_integer) == null);
-}
-
-test "selectOverlayPath: empty arrays return null" {
-    const overlays_fit = &[_][]const u8{};
-    const overlays_integer = &[_][]const u8{};
-    var buf: [512]u8 = undefined;
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .fit, 1, overlays_fit, overlays_integer) == null);
-    try std.testing.expect(replicaSelectOverlayPath(&buf, .integer, 1, overlays_fit, overlays_integer) == null);
 }
 
 test "console overrides default the filter and retain the shared saved selection" {
