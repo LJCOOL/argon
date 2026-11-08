@@ -17,23 +17,23 @@ test "launcher metrics preserve Flip geometry and expand 1024x768 layout rows" {
     const flip = LauncherMetrics.init(Layout.init(752, 560, null, 2));
     try std.testing.expectEqual(@as(u32, 44), flip.row_pitch);
     try std.testing.expectEqual(@as(u32, 32), flip.body_font);
-    try std.testing.expectEqual(@as(u32, 55), flip.list_top);
+    try std.testing.expectEqual(@as(u32, 43), flip.list_top);
     try std.testing.expectEqual(@as(usize, 10), flip.list_capacity);
     try std.testing.expectEqual(@as(f64, 8), flip.bar_margin_x);
     try std.testing.expectEqual(@as(f64, 752), flip.clip_right);
     const large = LauncherMetrics.init(Layout.init(1024, 768, null, 3));
     try std.testing.expectEqual(@as(u32, 66), large.row_pitch);
     try std.testing.expectEqual(@as(u32, 48), large.body_font);
-    try std.testing.expectEqual(@as(u32, 82), large.list_top);
+    try std.testing.expectEqual(@as(u32, 64), large.list_top);
     try std.testing.expectEqual(@as(usize, 9), large.list_capacity);
     try std.testing.expectEqual(@as(f64, 1023), large.clip_right);
 }
 
 test "1024x768 layout selected bar follows scaled row midpoint and scroll" {
     const metrics = LauncherMetrics.init(Layout.init(1024, 768, null, 3));
-    try std.testing.expectApproxEqAbs(@as(f64, 166.0), metrics.selectionBarYAt(1.0, 0), 0.001);
-    try std.testing.expectApproxEqAbs(@as(f64, 166.0), metrics.selectionBarYAt(2.0, 1), 0.001);
-    try std.testing.expectEqual(@as(u32, 148), metrics.rowTop(1));
+    try std.testing.expectApproxEqAbs(@as(f64, 148.0), metrics.selectionBarYAt(1.0, 0), 0.001);
+    try std.testing.expectApproxEqAbs(@as(f64, 148.0), metrics.selectionBarYAt(2.0, 1), 0.001);
+    try std.testing.expectEqual(@as(u32, 130), metrics.rowTop(1));
 }
 
 test "launcher selection bar sits ten pixels above row midpoint" {

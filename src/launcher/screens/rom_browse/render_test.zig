@@ -283,8 +283,8 @@ test "rom browser animates rows and clips them vertically" {
                 // The scroll bar strip is not row text.
                 if (inScrollBarStrip(i)) continue;
                 const logical_y = if (target == .software) 559 - (i / 752) else i / 752;
-                try std.testing.expect(logical_y >= 55);
-                try std.testing.expect(logical_y < 109);
+                try std.testing.expect(logical_y >= 43);
+                try std.testing.expect(logical_y < 97);
                 text_pixels += 1;
             }
             try std.testing.expect(text_pixels > 0);
@@ -375,7 +375,7 @@ test "last visible ROM retains all glyph pixels" {
         defer atlas.setPixelTarget(.software);
         @memset(expected, ctx.theme.background);
         @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
-        atlas.drawTextClipped(atlas.getAtlas(.regular, 32), expected, 752, "Last glyphs gjpqy", 16, 67, ctx.theme.foreground, 0, 752);
+        atlas.drawTextClipped(atlas.getAtlas(.regular, 32), expected, 752, "Last glyphs gjpqy", 16, 55, ctx.theme.foreground, 0, 752);
         try render(&ctx, &ctx.screen.rom_browse);
         // The scroll bar strip is not row text.
         clearScrollBarStrip(expected);

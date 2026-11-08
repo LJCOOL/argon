@@ -43,7 +43,7 @@ pub const LauncherMetrics = struct {
     /// Derives physical dimensions and list capacity from the selected layout scale.
     pub fn init(layout: Layout) LauncherMetrics {
         const scale = @as(u32, layout.scale);
-        const list_top = layout.origin_y + 55 * scale / 2;
+        const list_top = layout.origin_y + 43 * scale / 2;
         const footer_top = layout.origin_y + layout.px(layout.viewport_height - Layout.footer_height);
         const row_pitch = layout.px(Layout.row_pitch);
         const available = footer_top - @min(footer_top, list_top + 4 * scale / 2);
