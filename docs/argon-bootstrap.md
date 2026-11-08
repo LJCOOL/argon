@@ -19,48 +19,15 @@ Extract `dist/argon-seed.zip` into the card root, then copy `dist/argon.zip` to 
 
 The archive contains `runtime.sqfs`, `devices.toml`, and the complete boot payload from the seed. The image contains Argon, cores, libraries, common system metadata, themes, and `release.toml`. The module and update helpers remain outside the image. Packaging validates the checked-in early module and loop digests; the separate `argon-miyoo-modules` repository builds modules with pinned inputs documented in [early boot](early-boot.md). This release supports only the Mini Flip profile `armv7-neon-gnueabihf-glibc217`.
 
-## GitHub Actions and local act runs
+## GitHub Actions
 
 Pull requests and branch pushes run the host, package, runtime-image, and bootstrap checks. Pushing a version tag such as `v1.2.3` runs those checks, builds the launcher, and packages the three installer assets. Tags accept three unsigned decimal components and an optional uppercase beta suffix, such as `v1.2.3B1`. Hosted beta releases are marked as prereleases.
 
 The workflows install Zig 0.16.0 and SquashFS tools 4.7.5 from verified upstream archives. Build and check jobs have read-only repository permission. After checks and packaging succeed, a separate job creates a GitHub Release with individually downloadable `argon.zip`, `argon-seed.zip`, and `argon-release.json` assets. An existing release causes publication to fail rather than replace its assets.
 
-For local runs, install [act](https://nektosact.com/installation/index.html) and start a Docker-compatible engine. Run commands from the root of a normal checkout. Linked worktrees can contain Git pointers that resolve outside act's container, preventing patch checks. Initialize recursive submodules and ensure core submodules are clean before running:
+For a local check, run `sh tools/ci/check.sh` and build the assets with a native `zig build package`, which leaves the three files in `dist/`. To exercise the workflows themselves, push a branch and let GitHub run them; a version tag runs the full package and publish path.
 
-```sh
-git submodule update --init --recursive
-git submodule foreach --recursive 'git status --short'
-act pull_request -W .github/workflows/checks.yml
-act push -W .github/workflows/package.yml -e .github/act/tag-push.json
-```
-
-With Podman on macOS, start its machine and point act at the forwarded socket:
-
-```sh
-podman machine start
-export DOCKER_HOST="unix://$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')"
-act pull_request -W .github/workflows/checks.yml --container-daemon-socket=-
-act push -W .github/workflows/package.yml -e .github/act/tag-push.json --container-daemon-socket=-
-```
-
-The socket mount is disabled because these jobs do not invoke Docker inside their runners. Add the machine name to `podman machine start` and `podman machine inspect` if using a nondefault machine.
-
-If artifact uploads time out at `CreateArtifact`, check the address in act's `Start server on` message. A VPN can make act select an address that the Podman runner cannot reach. Pass the Mac's LAN address explicitly, using the active network interface in place of `en0` when necessary:
-
-```sh
-act push -W .github/workflows/package.yml -e .github/act/tag-push.json \
-  --container-daemon-socket=- --artifact-server-addr "$(ipconfig getifaddr en0)"
-```
-
-The address must belong to the Mac and be reachable from the runner. `localhost` and `0.0.0.0` do not solve this: act also advertises the binding address as the runner's artifact endpoint, while Podman runs inside a separate VM. A connection failure before `CreateArtifact` completes occurs before bundle bytes upload; changing compression or increasing upload timeouts does not fix the unreachable address.
-
-Change `ref` in `.github/act/tag-push.json` to test another version. Keep its `"act": true` field: it skips the publishing job locally. The job also rejects an `ACT` environment marker before any Release mutation. Local packaging needs no publishing token.
-
-`.actrc` maps Ubuntu 22.04 to `catthehacker/ubuntu:act-22.04` and enables the artifact server at `.act/artifacts/`. On Apple Silicon, add `--container-architecture linux/amd64` if the selected image or tool requires it. The package command writes all three files into `dist/` inside the runner. act uploads a wrapper bundle containing those files under `.act/artifacts/`; extract that wrapper once to retrieve them. There is no separate `.act/argon.zip` output. A native `zig build package` leaves the three files directly in the local `dist/` directory.
-
-act uses local working files, so it includes uncommitted changes. It does not guarantee a clean checkout. Patched cores build from fork branches, so builds leave submodules clean. Keep unrelated edits out of core submodules before running.
-
-If using act's downloaded wrapper, replace the `dist/` source paths with the extracted files. The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write roots `.tmp_update`, `boot`, `Roms` and `Bios`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
+The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write roots `.tmp_update`, `boot`, `Roms` and `Bios`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
 
 ## Update and recovery
 

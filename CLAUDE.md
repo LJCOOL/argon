@@ -15,7 +15,7 @@ sh tools/ci/check.sh                       # what CI runs (also bootstrap shell 
 zig build package -Doptimize=ReleaseFast -Dversion=X.Y.Z   # release bundle in dist/ (runs make -C vendor/argon dist for cores)
 ```
 
-Bump `-Dversion` on every package. Local CI runs use `act` (see `.actrc`).
+Bump `-Dversion` on every package.
 
 ## Layout
 
@@ -35,7 +35,7 @@ Bump `-Dversion` on every package. Local CI runs use `act` (see `.actrc`).
 
 Read these when the task touches the area:
 
-- `docs/argon-bootstrap.md`: supervisor, card layout, packaging outputs, GitHub Actions and `act`.
+- `docs/argon-bootstrap.md`: supervisor, card layout, packaging outputs, GitHub Actions.
 - `docs/early-boot.md`: kernel-module boot chain, deployment, update publication.
 - `docs/cores.md` and `vendor/argon/docs/cores.md`: core forks and bumping them.
 - `docs/overlay-sets.md`: overlay filenames, locations and SD card overrides.
