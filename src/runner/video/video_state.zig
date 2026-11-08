@@ -69,8 +69,6 @@ pub const FramebufferState = struct {
 pub const ScaleState = struct {
     /// Stores the selected viewport mode.
     mode: @import("osd").ScaleMode = .fit,
-    /// Retains the shared Fit and Stretch filter.
-    filter: @import("osd").ScalingFilter = .nearest,
 
     /// Stores scaled draw width in pixels.
     scale_draw_w: u32 = 0,
@@ -106,9 +104,12 @@ pub const ScaleState = struct {
     base_w: u32 = 0,
     /// Stores unscaled source height in pixels.
     base_h: u32 = 0,
-    /// Uses exact pixel replication for Integer and Overscale while retaining the selected filter.
+    /// Uses exact pixel replication for Integer and Overscale and Sharp Bilinear for Fit and Stretch.
     pub fn effectiveFilter(self: *const ScaleState) @import("osd").ScalingFilter {
-        return if (osd.isIntegerFamily(self.mode)) .nearest else self.filter;
+        return switch (self.mode) {
+            .integer, .overscale => .nearest,
+            .fit, .stretch => .sharp_bilinear,
+        };
     }
 };
 
@@ -373,7 +374,6 @@ pub fn current() *State {
 pub fn resetState(state: *State) void {
     state.save_state_frame.clear();
     state.scale.mode = .fit;
-    state.scale.filter = .nearest;
     state.scale.scale_ready = false;
     state.scale.base_w = 0;
     state.scale.base_h = 0;

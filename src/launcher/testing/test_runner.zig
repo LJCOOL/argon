@@ -8,8 +8,6 @@ const display_effect = @import("display_effect");
 /// Matches the runner compositor settings accepted by the launcher.
 pub const CorePreviewSettings = struct {
     scale_mode: osd.ScaleMode,
-    /// Carries the shared Fit and Stretch filter.
-    scaling_filter: osd.ScalingFilter = .nearest,
     aspect_ratio_override: ?[]const u8 = null,
     display_effect: display_effect.DisplayEffect = .off,
     overlay_path: ?[:0]const u8 = null,

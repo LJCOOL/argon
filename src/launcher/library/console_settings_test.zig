@@ -126,11 +126,10 @@ test "parseConsoleOverrides missing ds_layout defaults to pip" {
     try std.testing.expectEqual(osd.DsLayout.pip, result.ds_layout);
 }
 
-test "console overrides default the filter and retain the shared saved selection" {
-    const defaults = parseConsoleOverridesFromContent("[GBA]\n", "GBA", null, .lcd);
-    try std.testing.expectEqual(subject.TestAccess.osd.ScalingFilter.nearest, defaults.scaling_filter);
-    const saved = parseConsoleOverridesFromContent("[GBA]\nscale_mode = \"integer\"\nscaling_filter = \"bilinear\"\n", "GBA", null, .lcd);
-    try std.testing.expectEqual(subject.TestAccess.osd.ScalingFilter.bilinear, saved.scaling_filter);
+test "scaling_filter key is ignored" {
+    const saved = parseConsoleOverridesFromContent("[GBA]\nscale_mode = \"fit\"\nscaling_filter = \"bilinear\"\n", "GBA", null, .lcd);
+    try std.testing.expectEqual(osd.ScaleMode.fit, saved.scale_mode);
+    try std.testing.expect(!@hasField(@TypeOf(saved), "scaling_filter"));
 }
 
 test "console overrides reject effects for the wrong display type" {

@@ -279,7 +279,6 @@ pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, b
             .scale_mode = overrides.scale_mode,
             .aspect_ratio_override = game_system.aspect_ratio,
             .display_effect = overrides.display_effect,
-            .scaling_filter = overrides.scaling_filter,
             .overlay_path = game_launch.selectOverlayPath(game_system, overrides.scale_mode, overrides.overlay),
         };
     }

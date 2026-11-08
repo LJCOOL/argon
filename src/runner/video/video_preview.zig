@@ -29,8 +29,6 @@ pub const PreviewRect = struct {
 /// Carries the launcher settings used to compose a retained core frame.
 pub const CorePreviewSettings = struct {
     scale_mode: osd.ScaleMode,
-    /// Selects interpolation shared by Fit and Stretch.
-    scaling_filter: osd.ScalingFilter = .nearest,
     aspect_ratio_override: ?[]const u8 = null,
     display_effect: display_effect.DisplayEffect = .off,
     overlay_path: ?[:0]const u8 = null,
@@ -254,7 +252,6 @@ fn composeWithSettings(
     };
     scale_mod.setScaleParams(settings.scale_mode, settings.aspect_ratio_override, geometry);
     video_state.current().effect.active = settings.display_effect;
-    scale_state.filter = settings.scaling_filter;
 
     if (settings.overlay_path) |path| {
         switch (overlay_ops.decodeOverlay(allocator, path.ptr)) {

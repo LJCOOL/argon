@@ -9,6 +9,7 @@ const resetState = subject.resetState;
 const std = @import("std");
 const device = @import("device");
 const scale = @import("scale.zig");
+const osd = @import("osd");
 
 test "framebuffer state stores accent beside background and foreground" {
     const state: FramebufferState = .{
@@ -99,19 +100,26 @@ test "video refresh callback without a bound state leaves state untouched" {
     try std.testing.expectEqual(@as(u32, 0), state.perf.scale_frames);
 }
 
+test "effective filter follows scale mode" {
+    var s: subject.ScaleState = .{};
+    s.mode = .integer;
+    try std.testing.expectEqual(osd.ScalingFilter.nearest, s.effectiveFilter());
+    s.mode = .overscale;
+    try std.testing.expectEqual(osd.ScalingFilter.nearest, s.effectiveFilter());
+    s.mode = .fit;
+    try std.testing.expectEqual(osd.ScalingFilter.sharp_bilinear, s.effectiveFilter());
+    s.mode = .stretch;
+    try std.testing.expectEqual(osd.ScalingFilter.sharp_bilinear, s.effectiveFilter());
+}
+
 test "drawn effect is off outside integer mode and keeps the saved effect" {
     var state: subject.State = .{};
     state.effect.active = .crt;
     state.scale.mode = .fit;
-    state.scale.filter = .bilinear;
     try std.testing.expectEqual(display_effect.DisplayEffect.off, subject.drawnEffect(&state));
     try std.testing.expectEqual(display_effect.DisplayEffect.crt, state.effect.active);
 
-    state.scale.filter = .nearest;
-    try std.testing.expectEqual(display_effect.DisplayEffect.off, subject.drawnEffect(&state));
-
     state.scale.mode = .integer;
-    state.scale.filter = .bilinear;
     try std.testing.expectEqual(display_effect.DisplayEffect.crt, subject.drawnEffect(&state));
 }
 

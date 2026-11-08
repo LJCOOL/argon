@@ -1557,10 +1557,6 @@ test "settings background reuses composed pixels until display settings change" 
     compositeAndSubmitSettingsFrame();
     try std.testing.expectEqual(@as(u32, 0xff112233), pixels[center]);
 
-    subject.setScalingFilter(.bilinear);
-    compositeAndSubmitSettingsFrame();
-    try std.testing.expectEqual(@as(u32, 0xff445566), pixels[center]);
-
     color = 0x00778899;
     @memcpy(osd_state.raw_core_buf[0..4], std.mem.asBytes(&color));
     subject.setDisplayEffect(.lcd);

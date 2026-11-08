@@ -522,14 +522,6 @@ pub fn computeIntegerRect(src_w: u32, src_h: u32) struct { draw_w: u32, draw_h: 
     return scale_mod.computeIntegerRect(src_w, src_h);
 }
 
-/// Selects interpolation for Fit and Stretch; Integer retains exact pixel replication.
-pub fn setScalingFilter(filter: osd.ScalingFilter) void {
-    const scale_state = &video_state.current().scale;
-    const session = &video_state.current().session;
-    if (scale_state.filter != filter) session.settings_background_ready = false;
-    scale_state.filter = filter;
-}
-
 /// Updates scaling geometry and lookup tables.
 pub fn setScaleParams(scale_mode: osd.ScaleMode, aspect_override: ?[]const u8, geo: libretro.c.retro_game_geometry) void {
     const session = &video_state.current().session;

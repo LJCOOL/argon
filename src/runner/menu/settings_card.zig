@@ -13,7 +13,6 @@ const log = @import("runner_log");
 const input_map = @import("input_map");
 
 var scale_mode: osd.ScaleMode = .fit;
-var scaling_filter: osd.ScalingFilter = .nearest;
 var display_effect: osd.DisplayEffect = .off;
 var ds_layout: osd.DsLayout = .pip;
 var overlay: bool = false;
@@ -94,9 +93,6 @@ pub fn initialize(params: anytype, allocator: std.mem.Allocator) void {
     integer_allowed = params.integer_allowed;
     scale_mode = osd.resolveScaleMode(console.scale_mode, overscale_allowed, integer_allowed);
     display_effect = console.display_effect;
-    scaling_filter = console.scaling_filter;
-    osd.setSettingsScalingFilter(scaling_filter);
-    video.setScalingFilter(scaling_filter);
     overlay = console.overlay;
     osd.setSettingsScaleMode(scale_mode);
     osd.setSettingsDisplayEffect(display_effect);
@@ -120,7 +116,6 @@ fn recordApplied() void {
     session_console = .{
         .scale_mode = scale_mode,
         .overlay = overlay,
-        .scaling_filter = scaling_filter,
         .display_effect = display_effect,
         .ds_layout = ds_layout,
     };
@@ -135,7 +130,6 @@ fn navigationState(params: anytype) osd.SettingsNavigationState {
         .effect = osd.get().settings_display_effect,
         .system_tag = system_tag,
         .native_effect = native_effect,
-        .filter = osd.get().settings_scaling_filter,
         .ds_layout = osd.get().settings_ds_layout,
         .overscale_allowed = overscale_allowed,
         .integer_allowed = integer_allowed,
@@ -147,9 +141,6 @@ fn applySaved(params: anytype, allocator: std.mem.Allocator, saved: console_sett
     scale_mode = osd.resolveScaleMode(saved.scale_mode, overscale_allowed, integer_allowed);
     overlay = saved.overlay;
     display_effect = saved.display_effect;
-    scaling_filter = saved.scaling_filter;
-    osd.setSettingsScalingFilter(scaling_filter);
-    video.setScalingFilter(scaling_filter);
     applyScaleMode(params, allocator, scale_mode);
     osd.setSettingsDisplayEffect(display_effect);
     video.setDisplayEffect(display_effect);
@@ -193,11 +184,6 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const
             _ = osd.setSettingsFocus(after.focus);
             if (after.scale_mode != before.scale_mode) {
                 applyScaleMode(params, allocator, after.scale_mode);
-            } else if (after.filter != before.filter) {
-                scaling_filter = after.filter;
-                osd.setSettingsScalingFilter(scaling_filter);
-                video.setScalingFilter(scaling_filter);
-                osd.invalidateSettingsCard();
             } else if (after.overlay != before.overlay) {
                 overlay = after.overlay;
                 loadOverlay(allocator, params);
@@ -217,7 +203,6 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const
         if (pressed & apply_bit != 0) {
             if (std.mem.eql(u8, system_tag, "DS")) settings.writeSectionSetting(params.io, allocator, system_tag, "ds_layout", ds_layout.toString(), log.info);
             settings.writeSectionSetting(params.io, allocator, system_tag, "scale_mode", osd.scaleModeToString(scale_mode), log.info);
-            settings.writeSectionSetting(params.io, allocator, system_tag, "scaling_filter", scaling_filter.toString(), log.info);
             settings.writeSectionSetting(params.io, allocator, system_tag, "overlay", if (overlay) "on" else "off", log.info);
             settings.writeSectionSetting(params.io, allocator, system_tag, "display_effect", display_effect_mod.toString(display_effect), log.info);
             recordApplied();
@@ -251,8 +236,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const overlay = &ModuleTestOwner.overlay;
     /// Borrows original mutable storage for regression tests.
     pub const scale_mode = &ModuleTestOwner.scale_mode;
-    /// Borrows original mutable storage for regression tests.
-    pub const scaling_filter = &ModuleTestOwner.scaling_filter;
     /// Borrows original mutable storage for regression tests.
     pub const display_effect = &ModuleTestOwner.display_effect;
     /// Borrows original mutable storage for regression tests.

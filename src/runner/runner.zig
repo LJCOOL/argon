@@ -122,7 +122,7 @@ pub const GameParams = struct {
 
     autoload: bool,
 
-    /// Carries the console's persisted scale, overlay, filter, effect, and DS layout.
+    /// Carries the console's persisted scale, overlay, effect, and DS layout.
     console: console_settings.ConsoleOverrides,
 
     /// Carries the requested UI scale, or null for the device default.
@@ -349,7 +349,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     video.setScaleParams(params.console.scale_mode, params.aspect_ratio_override, av_info.geometry);
     video.setDisplayEffect(params.console.display_effect);
-    video.setScalingFilter(params.console.scaling_filter);
     settings_card.applyDsLayout(params.console.ds_layout);
     libretro.ds_native_present = if (std.mem.eql(u8, params.core_name, "dsperate")) video.presentNativeDs else null;
     defer libretro.ds_native_present = null;

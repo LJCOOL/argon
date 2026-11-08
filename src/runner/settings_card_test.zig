@@ -46,13 +46,11 @@ const FixtureParams = struct {
 test "initialize uses params without reading settings" {
     const params = FixtureParams{ .console = .{
         .scale_mode = .stretch,
-        .scaling_filter = .bilinear,
         .display_effect = .lcd,
         .ds_layout = .single_screen,
     } };
     subject.initialize(&params, std.testing.allocator);
     try std.testing.expectEqual(osd.ScaleMode.stretch, subject.TestAccess.scale_mode.*);
-    try std.testing.expectEqual(osd.ScalingFilter.bilinear, subject.TestAccess.scaling_filter.*);
     try std.testing.expectEqual(osd.DisplayEffect.lcd, subject.TestAccess.display_effect.*);
     try std.testing.expectEqual(osd.DsLayout.single_screen, subject.TestAccess.ds_layout.*);
 }
