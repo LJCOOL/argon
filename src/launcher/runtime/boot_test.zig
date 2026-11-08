@@ -143,3 +143,20 @@ test "reloadBackground clears a stale raw backdrop when no image loads" {
     try std.testing.expect(ctx.bg_pixels == null);
     try std.testing.expect(ctx.bg_raw_pixels == null);
 }
+
+test "boot cancels resume when menu is held" {
+    device.test_held_key = device.config.KEY_MENU;
+    defer device.test_held_key = null;
+    try std.testing.expect(subject.cancelResumeIfMenuHeld(0));
+}
+
+test "boot keeps resume when menu is not held" {
+    device.test_held_key = null;
+    try std.testing.expect(!subject.cancelResumeIfMenuHeld(0));
+}
+
+test "boot ignores other held keys for resume cancel" {
+    device.test_held_key = device.config.KEY_MENU + 1;
+    defer device.test_held_key = null;
+    try std.testing.expect(!subject.cancelResumeIfMenuHeld(0));
+}

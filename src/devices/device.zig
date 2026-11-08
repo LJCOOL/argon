@@ -141,3 +141,5 @@ pub const cpu_clock = _hw.cpu_clock;
 pub const enableSpeakerAmp = _hw.enableSpeakerAmp;
 /// Re-exports the headphone jack read operation.
 pub const readHeadphonePlugged = _hw.readHeadphonePlugged;
+/// Re-exports the held-key query.
+pub const isKeyHeld = _hw.isKeyHeld;

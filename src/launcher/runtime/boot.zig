@@ -176,6 +176,14 @@ pub fn buildBrowseState(allocator: std.mem.Allocator, io: std.Io, systems: []con
     return result;
 }
 
+/// Clears the last-game marker and returns true when Menu is held on `in_fd`.
+pub fn cancelResumeIfMenuHeld(in_fd: i32) bool {
+    if (!device.isKeyHeld(in_fd, device.config.KEY_MENU)) return false;
+    game_launch.clearLastGame();
+    log.info("resume skipped: menu held");
+    return true;
+}
+
 /// Validates the persisted marker and prepares any console ROM list for resuming.
 pub fn prepareResume(allocator: std.mem.Allocator, io: std.Io, systems: []const argon_mod.System, mode: browse.BrowseMode, consoles: []browse.ConsoleEntry, flat_roms: []browse.RomEntry, buffers: *ResumeBuffers) ResumePlan {
     var result = ResumePlan{};

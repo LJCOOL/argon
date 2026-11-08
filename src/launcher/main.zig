@@ -303,7 +303,7 @@ pub fn main(init: std.process.Init) !void {
     defer if (mode == .console_folder) browse.freeConsoleList(ctx.allocator, consoles);
     defer if (mode == .flat_list) browse.freeRomList(ctx.allocator, flat_roms);
 
-    var resume_plan = boot.prepareResume(ctx.allocator, ctx.io, ctx.systems, mode, consoles, flat_roms, &resume_buffers);
+    var resume_plan = if (boot.cancelResumeIfMenuHeld(ctx.in_fd_int)) boot.ResumePlan{} else boot.prepareResume(ctx.allocator, ctx.io, ctx.systems, mode, consoles, flat_roms, &resume_buffers);
     defer if (resume_plan.console_roms_owned) browse.freeRomList(ctx.allocator, resume_plan.console_roms);
 
     var did_resume = false;

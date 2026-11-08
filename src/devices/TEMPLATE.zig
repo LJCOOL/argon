@@ -107,6 +107,11 @@ pub fn readHeadphonePlugged() ?bool {
     return ???;
 }
 
+/// Reports whether the key `code` is currently held on input fd `fd`.
+pub fn isKeyHeld(fd: i32, code: u16) bool {
+    return ???;
+}
+
 /// Supplies the placeholder launcher presenter; see `output_contract.launcher_presenter`.
 pub const Presenter = ???;
 /// Supplies the placeholder presenter submission descriptor.

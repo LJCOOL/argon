@@ -169,6 +169,15 @@ pub fn readHeadphonePlugged() ?bool {
     return null;
 }
 
+/// Simulated held key for host tests; null means no key is held.
+pub var test_held_key: ?u16 = null;
+
+/// Reports whether `code` matches the simulated held key.
+pub fn isKeyHeld(fd: i32, code: u16) bool {
+    _ = fd;
+    return test_held_key == code;
+}
+
 test "host device declares no optional hardware" {
     try @import("std").testing.expectEqual(@as(?bool, null), readHeadphonePlugged());
     try @import("std").testing.expect(!config.capabilities.overclock);
