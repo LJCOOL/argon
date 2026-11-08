@@ -16,36 +16,15 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Validate release tag
+      - name: Install pinned tools
+        run: sh tools/ci/setup.sh
+      - name: Run checks
+        run: sh tools/ci/check.sh
+      - name: Package installer assets
         id: version
         env:
           RELEASE_REF: ${{ github.ref }}
-        run: sh tools/ci/version.sh "${RELEASE_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-      - name: Install pinned tools
-        id: setup
-        run: sh tools/ci/setup.sh
-      - name: Build launcher
-        run: zig build -Doptimize=ReleaseFast
-      - name: Package installer assets
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: zig build package -Doptimize=ReleaseFast -Dversion="$VERSION"
-      - name: Verify complete bundle
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          python3 - <<'PY'
-          import hashlib, json, os
-          from pathlib import Path
-          root = Path('dist')
-          metadata = json.loads((root / 'argon-release.json').read_text())
-          assert metadata['schema'] == 2 and metadata['version'] == os.environ['VERSION']
-          assert metadata['application']['destination'] == 'argon.zip'
-          assert metadata['seed']['writeRoots'] == ['.tmp_update', 'boot', 'Roms', 'Bios']
-          for key, name in [('application', 'argon.zip'), ('seed', 'argon-seed.zip')]:
-              assert metadata[key]['asset'] == name
-              assert hashlib.sha256((root / name).read_bytes()).hexdigest() == metadata[key]['sha256']
-          PY
+        run: sh tools/ci/package.sh "${RELEASE_REF#refs/tags/}"
       - name: Upload installer bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

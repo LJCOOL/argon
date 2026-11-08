@@ -21,11 +21,11 @@ The archive contains `runtime.sqfs`, `devices.toml`, and the complete boot paylo
 
 ## GitHub Actions
 
-Pull requests and branch pushes run the host, package, runtime-image, and bootstrap checks. Pushing a version tag such as `v1.2.3` runs those checks, builds the launcher, and packages the three installer assets. Tags accept three unsigned decimal components and an optional uppercase beta suffix, such as `v1.2.3B1`. Hosted beta releases are marked as prereleases.
+Pull requests and branch pushes run the host, package, runtime-image, and bootstrap checks. Pushing a version tag such as `v1.2.3` runs `tools/ci/check.sh`, then `tools/ci/package.sh`, which validates the tag, builds the launcher, packages the three installer assets and verifies the bundle. Tags accept three unsigned decimal components and an optional uppercase beta suffix, such as `v1.2.3B1`. Hosted beta releases are marked as prereleases.
 
 The workflows install Zig 0.16.0 and SquashFS tools 4.7.5 from verified upstream archives. Build and check jobs have read-only repository permission. After checks and packaging succeed, a separate job creates a GitHub Release with individually downloadable `argon.zip`, `argon-seed.zip`, and `argon-release.json` assets. An existing release causes publication to fail rather than replace its assets.
 
-For a local check, run `sh tools/ci/check.sh` and build the assets with a native `zig build package`, which leaves the three files in `dist/`. To exercise the workflows themselves, push a branch and let GitHub run them; a version tag runs the full package and publish path.
+Both scripts run locally: `sh tools/ci/check.sh`, then `sh tools/ci/package.sh v1.2.3`, which leaves the three files in `dist/`. Only the workflow uploads the artifact and publishes the release. To exercise the workflows themselves, push a branch or tag.
 
 The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write roots `.tmp_update`, `boot`, `Roms` and `Bios`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
 
