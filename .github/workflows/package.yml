@@ -11,11 +11,15 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      argon-commit: ${{ steps.argon.outputs.commit }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Record argon commit
+        id: argon
+        run: echo "commit=$(git rev-parse HEAD:vendor/argon)" >> "$GITHUB_OUTPUT"
       - name: Install pinned tools
         run: sh tools/ci/setup.sh
       - name: Run checks
@@ -40,7 +44,7 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -48,17 +52,22 @@ jobs:
           path: release
       - name: Publish GitHub Release
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.ARGON_RELEASE_TOKEN }}
+          GH_REPO: LJCOOL/argon
+          ARGON_COMMIT: ${{ needs.package.outputs.argon-commit }}
           RELEASE_REF: ${{ github.ref }}
           PRERELEASE: ${{ needs.package.outputs.prerelease }}
         run: |
           set -eu
+          if [ -z "$GH_TOKEN" ]; then
+            echo 'ARGON_RELEASE_TOKEN is not set' >&2
+            exit 1
+          fi
           tag=${RELEASE_REF#refs/tags/}
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; refusing to replace assets" >&2
             exit 1
           fi
-          set -- "$tag" release/argon.zip release/argon-seed.zip release/argon-release.json --verify-tag --title "Argon $tag" --generate-notes
+          set -- "$tag" release/argon.zip release/argon-seed.zip release/argon-release.json --target "$ARGON_COMMIT" --title "Argon $tag" --generate-notes
           if [ "$PRERELEASE" = true ]; then set -- "$@" --prerelease; fi
           gh release create "$@"
