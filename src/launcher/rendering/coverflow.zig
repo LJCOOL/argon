@@ -14,7 +14,7 @@ const H_SEL_X: f32 = 196.0;
 const H_SEL_Y: f32 = 74.0;
 const H_SIDE_SCALE: f32 = 0.78;
 const H_GAP: f32 = 16.0;
-/// Opacity lost per card of distance from the selected cover.
+/// Brightness lost per card of distance from the selected cover.
 const H_DISTANCE_FADE: f32 = 0.15;
 /// Logical layout units from the footer up to the horizontal title's top edge.
 pub const H_TITLE_RISE: u32 = 35;
@@ -275,8 +275,16 @@ fn horizontalFrame(roms_len: usize, current_pos: f32, selected: usize) Horizonta
 
 fn horizontalScrollOpacity(relative: f32) u8 {
     const edge_fade = std.math.clamp(3.0 - @abs(relative), 0.0, 1.0);
-    const fade = edge_fade * (1.0 - H_DISTANCE_FADE * @abs(relative));
-    return @intFromFloat(@round(fade * 255.0));
+    return @intFromFloat(@round(edge_fade * 255.0));
+}
+
+fn horizontalScrollBrightness(relative: f32) u8 {
+    const dim = 1.0 - H_DISTANCE_FADE * @abs(relative);
+    return @intFromFloat(@round(std.math.clamp(dim, 0.0, 1.0) * 255.0));
+}
+
+fn scaleChannel(value: u8, brightness: u8) u8 {
+    return @intCast((@as(u16, value) * brightness + 127) / 255);
 }
 
 fn horizontalPlacementWithTransition(relative: f32, transition_x: f32, transition_y: f32) HorizontalPlacement {
@@ -325,11 +333,11 @@ fn drawScaledImage(
     source_h: u32,
     placement: HorizontalPlacement,
 ) void {
-    drawScaledImageNative(dst_sfc, source, source_w, source_h, placement, SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H, 255);
+    drawScaledImageNative(dst_sfc, source, source_w, source_h, placement, SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H, 255, 255);
 }
 
 fn drawScaledImageForLayout(dst_sfc: *z2d.Surface, source: []const u8, source_w: u32, source_h: u32, placement: HorizontalPlacement, layout: anytype) void {
-    drawScaledImageNative(dst_sfc, source, source_w, source_h, placement, layout.screen_width, layout.screen_height, layout.origin_x, layout.origin_y, layout.origin_x + layout.px(layout.viewport_width), layout.origin_y + layout.px(layout.viewport_height), 255);
+    drawScaledImageNative(dst_sfc, source, source_w, source_h, placement, layout.screen_width, layout.screen_height, layout.origin_x, layout.origin_y, layout.origin_x + layout.px(layout.viewport_width), layout.origin_y + layout.px(layout.viewport_height), 255, 255);
 }
 
 fn drawScaledImageNative(
@@ -345,8 +353,9 @@ fn drawScaledImageNative(
     clip_right: u32,
     clip_bottom: u32,
     opacity: u8,
+    brightness: u8,
 ) void {
-    drawScaledImageNativeFor(device.config.panel_orientation, dst_sfc, source, source_w, source_h, placement, screen_w, screen_h, clip_left, clip_top, clip_right, clip_bottom, opacity);
+    drawScaledImageNativeFor(device.config.panel_orientation, dst_sfc, source, source_w, source_h, placement, screen_w, screen_h, clip_left, clip_top, clip_right, clip_bottom, opacity, brightness);
 }
 
 fn drawScaledImageNativeFor(
@@ -363,6 +372,7 @@ fn drawScaledImageNativeFor(
     clip_right: u32,
     clip_bottom: u32,
     opacity: u8,
+    brightness: u8,
 ) void {
     if (opacity == 0) return;
     const expected_byte_len = @as(usize, source_w) * @as(usize, source_h) * 4;
@@ -397,8 +407,13 @@ fn drawScaledImageNativeFor(
             var source_x: u32 = @intFromFloat(@floor(source_x_ratio * @as(f32, @floatFromInt(source_w))));
             if (source_x >= source_w) source_x = source_w - 1;
             source_x = @intCast(device.panel_order.index(panel, source_x, source_w));
-            const src = source_pixels[@as(usize, source_y) * source_w + source_x];
+            var src = source_pixels[@as(usize, source_y) * source_w + source_x];
             if (src.a == 0) continue;
+            if (brightness < 255) {
+                src.r = scaleChannel(src.r, brightness);
+                src.g = scaleChannel(src.g, brightness);
+                src.b = scaleChannel(src.b, brightness);
+            }
 
             const destination = atlas.sourcePixelPositionFor(panel, atlas.pixelTarget(), screen_w, screen_h, logical_x, logical_y);
             if (destination.x < 0 or destination.y < 0 or destination.x >= @as(i32, @intCast(screen_w)) or destination.y >= @as(i32, @intCast(screen_h))) continue;
@@ -538,7 +553,7 @@ pub fn renderHorizontalCoverflow(
         const source = cache.getSource(card.rom_index, roms[card.rom_index].file_path) orelse continue;
         const card_opacity = horizontalScrollOpacity(card.relative);
         const combined_opacity: u8 = @intFromFloat(@round(@as(f32, @floatFromInt(opacity)) * @as(f32, @floatFromInt(card_opacity)) / 255.0));
-        drawScaledImageNative(sfc, source.pixels, source.width, source.height, placement, layout.screen_width, layout.screen_height, layout.origin_x, layout.origin_y, layout.origin_x + layout.px(layout.viewport_width), layout.origin_y + layout.px(layout.viewport_height), combined_opacity);
+        drawScaledImageNative(sfc, source.pixels, source.width, source.height, placement, layout.screen_width, layout.screen_height, layout.origin_x, layout.origin_y, layout.origin_x + layout.px(layout.viewport_width), layout.origin_y + layout.px(layout.viewport_height), combined_opacity, horizontalScrollBrightness(card.relative));
     }
 }
 
@@ -570,7 +585,9 @@ pub fn buildHorizontalCardPlan(
             .logical_rect = horizontalLogicalRect(placement),
             .source_orientation = .native_order,
         })) return false;
-        plan.ops[@as(usize, plan.len) - 1].opacity = horizontalScrollOpacity(card.relative);
+        const op = &plan.ops[@as(usize, plan.len) - 1];
+        op.opacity = horizontalScrollOpacity(card.relative);
+        op.brightness = horizontalScrollBrightness(card.relative);
     }
     return plan.valid;
 }
@@ -624,7 +641,7 @@ pub fn renderVerticalCoverflow(sfc: *z2d.Surface, layout: anytype, roms: anytype
         const source = cache.getSource(card.index, roms[card.index].file_path) orelse continue;
         const rect = verticalCardRect(layout, card.position, 0);
         if (!rectFitsScreen(layout, rect)) continue;
-        drawScaledImageNative(sfc, source.pixels, source.width, source.height, placementForRect(rect), layout.screen_width, layout.screen_height, 0, 0, layout.screen_width, layout.screen_height, alpha);
+        drawScaledImageNative(sfc, source.pixels, source.width, source.height, placementForRect(rect), layout.screen_width, layout.screen_height, 0, 0, layout.screen_width, layout.screen_height, alpha, 255);
     }
 }
 
@@ -682,6 +699,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const horizontalFrame = ModuleTestOwner.horizontalFrame;
     /// Reports cover opacity through the outer scrolling slot.
     pub const horizontalScrollOpacity = ModuleTestOwner.horizontalScrollOpacity;
+    /// Reports cover brightness by distance from the selection.
+    pub const horizontalScrollBrightness = ModuleTestOwner.horizontalScrollBrightness;
     /// Provides the original declaration for regression tests.
     pub const horizontalLogicalRect = ModuleTestOwner.horizontalLogicalRect;
     /// Provides the original declaration for regression tests.

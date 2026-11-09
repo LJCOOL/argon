@@ -27,6 +27,8 @@ pub const LayerOp = struct {
     phase: LayerPhase = .before_foreground,
     /// Modulates source alpha from transparent zero to fully opaque 255.
     opacity: u8 = 255,
+    /// Scales source colour from black zero to unchanged 255.
+    brightness: u8 = 255,
 };
 /// Type-erased handle to a cover pool that stages heap sources into graphics memory.
 pub const PoolRef = struct {

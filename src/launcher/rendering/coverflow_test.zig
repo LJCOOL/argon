@@ -22,16 +22,25 @@ const horizontalPlacementForLayoutWithTransition = subject.TestAccess.horizontal
 const renderHorizontalCoverflow = subject.renderHorizontalCoverflow;
 const requiresViewportCrop = subject.TestAccess.requiresViewportCrop;
 const horizontalScrollOpacity = subject.TestAccess.horizontalScrollOpacity;
+const horizontalScrollBrightness = subject.TestAccess.horizontalScrollBrightness;
 const std = @import("std");
 const z2d = subject.TestAccess.z2d;
 
-test "horizontal covers fade with distance and across the outer slot" {
+test "horizontal opacity only fades across the outer slot" {
     try std.testing.expectEqual(@as(u8, 255), horizontalScrollOpacity(0.0));
-    try std.testing.expectEqual(@as(u8, 217), horizontalScrollOpacity(1.0));
-    try std.testing.expectEqual(@as(u8, 179), horizontalScrollOpacity(2.0));
-    try std.testing.expectEqual(@as(u8, 80), horizontalScrollOpacity(2.5));
+    try std.testing.expectEqual(@as(u8, 255), horizontalScrollOpacity(1.0));
+    try std.testing.expectEqual(@as(u8, 255), horizontalScrollOpacity(2.0));
+    try std.testing.expectEqual(@as(u8, 128), horizontalScrollOpacity(2.5));
     try std.testing.expectEqual(@as(u8, 0), horizontalScrollOpacity(3.0));
-    try std.testing.expectEqual(@as(u8, 80), horizontalScrollOpacity(-2.5));
+    try std.testing.expectEqual(@as(u8, 128), horizontalScrollOpacity(-2.5));
+}
+
+test "horizontal brightness steps down with distance" {
+    try std.testing.expectEqual(@as(u8, 255), horizontalScrollBrightness(0.0));
+    try std.testing.expectEqual(@as(u8, 217), horizontalScrollBrightness(1.0));
+    try std.testing.expectEqual(@as(u8, 179), horizontalScrollBrightness(2.0));
+    try std.testing.expectEqual(@as(u8, 217), horizontalScrollBrightness(-1.0));
+    try std.testing.expectEqual(@as(u8, 179), horizontalScrollBrightness(-2.0));
 }
 
 test "selection transition retains departing and arriving edge covers" {
@@ -39,12 +48,12 @@ test "selection transition retains departing and arriving edge covers" {
     const layout = TestLayout.init(752, 560, 2);
     try std.testing.expect(frame.present[0]);
     try std.testing.expectEqual(@as(usize, 0), frame.cards[0].rom_index);
-    try std.testing.expectEqual(@as(u8, 127), horizontalScrollOpacity(frame.cards[0].relative));
+    try std.testing.expectEqual(@as(u8, 191), horizontalScrollOpacity(frame.cards[0].relative));
+    try std.testing.expectEqual(@as(u8, 169), horizontalScrollBrightness(frame.cards[0].relative));
     try std.testing.expect(frame.present[5]);
     try std.testing.expectEqual(@as(usize, 5), frame.cards[5].rom_index);
-    try std.testing.expectEqual(@as(u8, 37), horizontalScrollOpacity(frame.cards[5].relative));
-    try std.testing.expectEqual(@as(u8, 0), horizontalScrollOpacity(3.0));
-    try std.testing.expectEqual(@as(u8, 179), horizontalScrollOpacity(2.0));
+    try std.testing.expectEqual(@as(u8, 64), horizontalScrollOpacity(frame.cards[5].relative));
+    try std.testing.expectEqual(@as(u8, 150), horizontalScrollBrightness(frame.cards[5].relative));
     for (frame.cards, frame.present) |card, present| {
         if (!present) continue;
         const placement = horizontalPlacementForLayout(layout, card.relative, 0);
@@ -136,7 +145,7 @@ test "stacked cards keep the hardware plan inside centered viewport remainder" {
     plan.release();
 }
 
-test "hardware card plan fades cards with distance from the selection" {
+test "hardware card plan dims cards with distance and fades the outer slot" {
     const allocator = std.testing.allocator;
     const roms = [_]struct { file_path: []const u8 }{
         .{ .file_path = "a" }, .{ .file_path = "b" }, .{ .file_path = "c" }, .{ .file_path = "d" }, .{ .file_path = "e" },
@@ -166,17 +175,18 @@ test "hardware card plan fades cards with distance from the selection" {
     var context: u8 = 0;
     const layout = TestLayout.init(752, 560, 2);
     // Ops are drawn farthest first.
-    const cases = [_]struct { position: f32, opacities: []const u8 }{
-        .{ .position = 2.0, .opacities = &.{ 179, 179, 217, 217, 255 } },
-        .{ .position = 2.25, .opacities = &.{ 127, 188, 207, 226, 245 } },
+    const cases = [_]struct { position: f32, opacities: []const u8, brightnesses: []const u8 }{
+        .{ .position = 2.0, .opacities = &.{ 255, 255, 255, 255, 255 }, .brightnesses = &.{ 179, 179, 217, 217, 255 } },
+        .{ .position = 2.25, .opacities = &.{ 191, 255, 255, 255, 255 }, .brightnesses = &.{ 169, 188, 207, 226, 245 } },
     };
     for (cases) |case| {
         var plan: art_frame_plan.Plan = .{ .pool = .{ .context = &context, .stage_fn = PassThrough.stage } };
         defer plan.release();
         try std.testing.expect(buildHorizontalCardPlan(&roms, layout, case.position, 2, &cache, 0, 0, &plan));
         try std.testing.expectEqual(case.opacities.len, @as(usize, plan.len));
-        for (case.opacities, plan.ops[0..case.opacities.len]) |expected, op| {
-            try std.testing.expectEqual(expected, op.opacity);
+        for (case.opacities, case.brightnesses, plan.ops[0..case.opacities.len]) |opacity, brightness, op| {
+            try std.testing.expectEqual(opacity, op.opacity);
+            try std.testing.expectEqual(brightness, op.brightness);
         }
     }
 }
@@ -361,31 +371,25 @@ test "horizontal coverflow fades the outer flanking cards" {
         255,
     );
 
-    // Faded cards blend over whatever lies beneath: the background, or the ±2 card a ±1 card overlaps.
-    // Two rounding steps allow a difference of 2.
-    const samples = [_]struct { x: i32, color: z2d.pixel.ARGB, relative: f32, under: ?z2d.pixel.ARGB = null }{
-        .{ .x = 20, .color = colors[1], .relative = -1.0, .under = colors[0] },
-        .{ .x = 45, .color = colors[1], .relative = -1.0, .under = colors[0] },
-        .{ .x = 100, .color = colors[1], .relative = -1.0, .under = colors[0] },
+    // Flanking cards stay opaque and cover what lies beneath; only their brightness drops.
+    const samples = [_]struct { x: i32, color: z2d.pixel.ARGB, relative: f32 }{
+        .{ .x = 20, .color = colors[1], .relative = -1.0 },
+        .{ .x = 45, .color = colors[1], .relative = -1.0 },
+        .{ .x = 100, .color = colors[1], .relative = -1.0 },
         .{ .x = 248, .color = colors[2], .relative = 0.0 },
         .{ .x = 300, .color = colors[2], .relative = 0.0 },
         .{ .x = 504, .color = colors[2], .relative = 0.0 },
-        .{ .x = 600, .color = colors[3], .relative = 1.0, .under = colors[4] },
-        .{ .x = 707, .color = colors[3], .relative = 1.0, .under = colors[4] },
+        .{ .x = 600, .color = colors[3], .relative = 1.0 },
+        .{ .x = 707, .color = colors[3], .relative = 1.0 },
         .{ .x = 740, .color = colors[4], .relative = 2.0 },
     };
     for (samples) |sample| {
         const pixel = logicalCardPixel(surface.image_surface_argb.buf, .software, sample.x, 200);
-        const alpha: i32 = horizontalScrollOpacity(sample.relative);
+        const brightness: i32 = horizontalScrollBrightness(sample.relative);
         inline for (.{ "r", "g", "b" }) |channel| {
             const src: i32 = @field(sample.color, channel);
-            var dst: i32 = 0x10;
-            if (sample.under) |under| {
-                const under_alpha: i32 = horizontalScrollOpacity(-2.0);
-                dst = @divTrunc(@as(i32, @field(under, channel)) * under_alpha + dst * (255 - under_alpha) + 127, 255);
-            }
-            const expected = @divTrunc(src * alpha + dst * (255 - alpha) + 127, 255);
-            try std.testing.expect(@abs(@as(i32, @field(pixel, channel)) - expected) <= 2);
+            const expected = @divTrunc(src * brightness + 127, 255);
+            try std.testing.expect(@abs(@as(i32, @field(pixel, channel)) - expected) <= 1);
         }
     }
 
@@ -626,7 +630,7 @@ test "native-order card sources reach logical positions for every orientation" {
                 if (blit) {
                     subject.TestAccess.blitCardFor(panel, &surface, source, card_w, card_h, true, @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y));
                 } else {
-                    subject.TestAccess.drawScaledImageNativeFor(panel, &surface, source, card_w, card_h, horizontalPlacement(0.0, 0.0), SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H, 255);
+                    subject.TestAccess.drawScaledImageNativeFor(panel, &surface, source, card_w, card_h, horizontalPlacement(0.0, 0.0), SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H, 255, 255);
                 }
                 for (corners, local) |expected, at| {
                     const x: i32 = @as(i32, @intFromFloat(H_SEL_X)) + @as(i32, @intCast(at[0]));
@@ -643,6 +647,42 @@ test "vertical cover rect clears the scroll bar" {
         for ([_]f32{ -1, 0, 1 }) |position| {
             const rect = subject.verticalCardRect(layout, position, 0);
             try std.testing.expect(@as(i64, rect.x) + rect.width <= @as(i64, layout.origin_x + layout.px(layout.viewport_width) - layout.px(14)));
+        }
+    }
+}
+
+test "software blit scales colour by brightness and keeps alpha" {
+    const allocator = std.testing.allocator;
+    const card_w = art_mod.CARD_SEL_W;
+    const card_h = art_mod.CARD_SEL_H;
+    const source = try allocator.alloc(u8, @as(usize, card_w) * card_h * 4);
+    defer allocator.free(source);
+    const source_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, source);
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, SCREEN_W, SCREEN_H);
+    defer surface.deinit(allocator);
+    const previous_target = atlas.pixelTarget();
+    defer atlas.setPixelTarget(previous_target);
+    atlas.setPixelTarget(.software);
+    const x: i32 = @intFromFloat(H_SEL_X + 10);
+    const y: i32 = @intFromFloat(H_SEL_Y + 10);
+
+    const cases = [_]struct { src: z2d.pixel.ARGB, opacity: u8, brightness: u8, expected: z2d.pixel.ARGB }{
+        // Full brightness copies the source unchanged.
+        .{ .src = .{ .r = 200, .g = 100, .b = 50, .a = 255 }, .opacity = 255, .brightness = 255, .expected = .{ .r = 200, .g = 100, .b = 50, .a = 255 } },
+        // Opaque but dimmed still darkens.
+        .{ .src = .{ .r = 200, .g = 100, .b = 50, .a = 255 }, .opacity = 255, .brightness = 128, .expected = .{ .r = 100, .g = 50, .b = 25, .a = 255 } },
+        // Premultiplied half-alpha source over black: colour halves, alpha unchanged.
+        .{ .src = .{ .r = 100, .g = 50, .b = 24, .a = 128 }, .opacity = 255, .brightness = 128, .expected = .{ .r = 50, .g = 25, .b = 12, .a = 255 } },
+        // Transition opacity still applies on top of brightness.
+        .{ .src = .{ .r = 200, .g = 100, .b = 50, .a = 255 }, .opacity = 128, .brightness = 128, .expected = .{ .r = 50, .g = 25, .b = 13, .a = 255 } },
+    };
+    for (cases) |case| {
+        @memset(surface.image_surface_argb.buf, .{ .b = 0, .g = 0, .r = 0, .a = 255 });
+        @memset(source_pixels, case.src);
+        subject.TestAccess.drawScaledImageNativeFor(device.config.panel_orientation, &surface, source, card_w, card_h, horizontalPlacement(0.0, 0.0), SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H, case.opacity, case.brightness);
+        const pixel = logicalCardPixel(surface.image_surface_argb.buf, .software, x, y);
+        inline for (.{ "r", "g", "b", "a" }) |channel| {
+            try std.testing.expect(@abs(@as(i32, @field(pixel, channel)) - @as(i32, @field(case.expected, channel))) <= 1);
         }
     }
 }
