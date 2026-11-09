@@ -663,6 +663,7 @@ pub const Presenter = struct {
             op.logical_rect.height,
             rotation,
             op.opacity,
+            op.brightness,
             &fence,
         );
         if (result != 0) {

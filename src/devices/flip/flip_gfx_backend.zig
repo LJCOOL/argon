@@ -45,6 +45,7 @@ const BlendFlag = enum(i32) {
     nofx = 0,
     color_alpha = 1,
     alpha_channel = 2,
+    colorize = 4,
 };
 
 /// Describes a physical MI_GFX surface and its backing allocation geometry.
@@ -96,10 +97,12 @@ fn scanlineBlendOptions(rotation: Rotation) GfxOpt {
     return blendOptions(rotation, .src_alpha);
 }
 
-fn opacityBlendOptions(rotation: Rotation, opacity: u8) GfxOpt {
+fn opacityBlendOptions(rotation: Rotation, opacity: u8, brightness: u8) GfxOpt {
     var options = scanlineBlendOptions(rotation);
     if (opacity < 255) options.eDFBBlendFlag |= @intFromEnum(BlendFlag.color_alpha);
-    options.u32GlobalSrcConstColor = (@as(u32, opacity) << 24) | 0x00ffffff;
+    if (brightness < 255) options.eDFBBlendFlag |= @intFromEnum(BlendFlag.colorize);
+    const grey = @as(u32, brightness) * 0x010101;
+    options.u32GlobalSrcConstColor = (@as(u32, opacity) << 24) | grey;
     return options;
 }
 
@@ -568,6 +571,7 @@ pub fn submitArgb8888PremultipliedBlendFromAddr(
         fence,
         .one,
         255,
+        255,
     );
 }
 
@@ -585,10 +589,10 @@ pub fn submitArgb8888BlendAtFromAddr(
     rotation: Rotation,
     fence: *u16,
 ) callconv(.c) i32 {
-    return submitArgb8888BlendAtWithFactor(src_padd, dst_padd, src_w, src_h, src_stride_bytes, dst_x, dst_y, dst_w, dst_h, rotation, fence, .src_alpha, 255);
+    return submitArgb8888BlendAtWithFactor(src_padd, dst_padd, src_w, src_h, src_stride_bytes, dst_x, dst_y, dst_w, dst_h, rotation, fence, .src_alpha, 255, 255);
 }
 
-/// Blends artwork with constant opacity multiplied by its pixel alpha, preserving source pixels.
+/// Blends artwork with constant opacity multiplied by its pixel alpha, scaling its colour by brightness.
 pub fn submitArgb8888OpacityBlendAtFromAddr(
     src_padd: u64,
     dst_padd: u64,
@@ -601,9 +605,10 @@ pub fn submitArgb8888OpacityBlendAtFromAddr(
     dst_h: u32,
     rotation: Rotation,
     opacity: u8,
+    brightness: u8,
     fence: *u16,
 ) callconv(.c) i32 {
-    return submitArgb8888BlendAtWithFactor(src_padd, dst_padd, src_w, src_h, src_stride_bytes, dst_x, dst_y, dst_w, dst_h, rotation, fence, .src_alpha, opacity);
+    return submitArgb8888BlendAtWithFactor(src_padd, dst_padd, src_w, src_h, src_stride_bytes, dst_x, dst_y, dst_w, dst_h, rotation, fence, .src_alpha, opacity, brightness);
 }
 
 fn submitArgb8888BlendAtWithFactor(
@@ -620,6 +625,7 @@ fn submitArgb8888BlendAtWithFactor(
     fence: *u16,
     source_factor: BlendFactor,
     opacity: u8,
+    brightness: u8,
 ) i32 {
     if (!device_open) return -1;
     const bit_blit = f_bit_blit orelse return -1;
@@ -645,7 +651,7 @@ fn submitArgb8888BlendAtWithFactor(
         .u32Width = dst_w,
         .u32Height = dst_h,
     };
-    var options = if (source_factor == .one) foregroundBlendOptions(rotation) else opacityBlendOptions(rotation, opacity);
+    var options = if (source_factor == .one) foregroundBlendOptions(rotation) else opacityBlendOptions(rotation, opacity, brightness);
     return bit_blit(&source, &source_rect, &destination, &destination_rect, &options, fence);
 }
 

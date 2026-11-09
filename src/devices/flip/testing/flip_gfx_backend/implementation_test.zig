@@ -83,6 +83,19 @@ test "1024x768 layout submit options clip physical destination and preserve orie
     try std.testing.expectEqual(@as(i32, 0), blend.eRotate);
 }
 
+test "cover brightness colorizes with a grey constant colour" {
+    const cases = [_]struct { opacity: u8, brightness: u8, flags: i32, color: u32 }{
+        .{ .opacity = 255, .brightness = 255, .flags = 2, .color = 0xFFFFFFFF },
+        .{ .opacity = 255, .brightness = 217, .flags = 2 | 4, .color = 0xFFD9D9D9 },
+        .{ .opacity = 128, .brightness = 179, .flags = 1 | 2 | 4, .color = 0x80B3B3B3 },
+    };
+    for (cases) |case| {
+        const options = subject.TestAccess.opacityBlendOptions(.rotate_180, case.opacity, case.brightness);
+        try std.testing.expectEqual(case.flags, options.eDFBBlendFlag);
+        try std.testing.expectEqual(case.color, options.u32GlobalSrcConstColor);
+    }
+}
+
 test "premultiplied foreground keeps antialiased edges over artwork" {
     const options = subject.TestAccess.foregroundBlendOptions(.rotate_180);
     const source_factor: u32 = switch (options.eSrcDfbBldOp) {
@@ -96,7 +109,7 @@ test "premultiplied foreground keeps antialiased edges over artwork" {
 
 test "cover opacity enables constant and pixel alpha for partial transparency" {
     for ([_]u8{ 0, 128, 255 }, [_]u32{ 0x00ffffff, 0x80ffffff, 0xffffffff }) |opacity, color| {
-        const options = subject.TestAccess.opacityBlendOptions(.rotate_180, opacity);
+        const options = subject.TestAccess.opacityBlendOptions(.rotate_180, opacity, 255);
         try std.testing.expectEqual(color, options.u32GlobalSrcConstColor);
         try std.testing.expectEqual(@as(i32, if (opacity == 255) 2 else 3), options.eDFBBlendFlag);
         try std.testing.expectEqual(@as(i32, 4), options.eSrcDfbBldOp);

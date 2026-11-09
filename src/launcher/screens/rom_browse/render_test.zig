@@ -779,7 +779,7 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     try render(&ctx, &ctx.screen.rom_browse);
 
     const accent = ui.argbFromU32(ctx.theme.accent);
-    const background: z2d.pixel.ARGB = .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff };
+    const black: z2d.pixel.ARGB = .{ .r = 0, .g = 0, .b = 0, .a = 0xff };
     var center_pixels: usize = 0;
     var left_pixels: usize = 0;
     var right_pixels: usize = 0;
@@ -787,8 +787,8 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     for (0..560) |y| {
         for (0..752) |x| {
             const pixel = logicalPixel(&surface, x, y);
-            // Neighbor cards draw the accent art faded to 217 over the background.
-            if (isBlend(pixel, accent, background, 217)) {
+            // Neighbor cards draw the accent art dimmed to 217, opaque over the background.
+            if (isBlend(pixel, accent, black, 217)) {
                 if (x >= 16 and x < 180 and y >= 180 and y < 344) left_pixels += 1;
                 if (x >= 572 and x < 736 and y >= 180 and y < 344) right_pixels += 1;
             }
