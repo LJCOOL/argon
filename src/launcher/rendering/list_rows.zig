@@ -50,8 +50,10 @@ pub fn drawScrollIndicator(ctx: *const Ctx, zctx: *z2d.Context, scroll: usize, l
     const width: f64 = @floatFromInt(f.layout.px(4));
     // The list slides out to the left; the bar mirrors it and leaves through the right edge.
     const x = right_x - width - @as(f64, @floatFromInt(f.layout.px(2))) - f.transition.list_x;
-    const track_y: f64 = @floatFromInt(f.metrics.list_top);
-    const track_h: f64 = @floatFromInt(visible * f.metrics.row_pitch);
+    // Rows start right under the header; inset the track so the bar clears it.
+    const inset = f.layout.px(6);
+    const track_y: f64 = @floatFromInt(f.metrics.list_top + inset);
+    const track_h: f64 = @floatFromInt(visible * f.metrics.row_pitch - inset);
     const track = (ctx.theme.foreground & 0x00ffffff) | (@as(u32, widgets.dim_slot_alpha) << 24);
     try widgets.drawScrollBar(zctx, x, track_y, width, track_h, position, len, visible, @floatFromInt(f.layout.px(16)), track, ctx.theme.accent);
 }
