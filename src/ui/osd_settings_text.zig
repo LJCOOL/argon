@@ -4,7 +4,6 @@ const std = @import("std");
 const atlas = @import("atlas");
 const ui = @import("ui");
 const ScaleMode = @import("osd_settings.zig").ScaleMode;
-const ScalingFilter = @import("osd_settings.zig").ScalingFilter;
 const display_effect = @import("display_effect");
 
 /// Returns opaque muted text, retaining the original colour when contrast would fall below three.
@@ -45,12 +44,6 @@ pub fn fitSettingsValueText(atl: *const atlas.Atlas, text: []const u8, max_width
         prefix_end = previousUtf8Boundary(text, prefix_end);
     }
     return ellipsis;
-}
-
-/// Labels the filter row: Unavailable in Integer and Overscale, else the selected filter.
-pub fn settingsFilterValue(mode: ScaleMode, filter: ScalingFilter) []const u8 {
-    if (mode == .integer or mode == .overscale) return "Unavailable";
-    return filter.label();
 }
 
 /// Labels the effect row: the selected effect in Integer and Overscale, else Unavailable.

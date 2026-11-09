@@ -5,7 +5,7 @@ const display_effect = @import("display_effect");
 const DisplayEffect = display_effect.DisplayEffect;
 
 /// Selects the currently focused row in the settings card.
-pub const SettingsFocus = enum { scaling, filter, overlay, effect, ds_layout };
+pub const SettingsFocus = enum { scaling, overlay, effect, ds_layout };
 
 /// Selects an enlarged DS screen alone or with a translucent inset.
 pub const DsLayout = enum {
@@ -45,8 +45,6 @@ pub const SettingsNavigationState = struct {
     focus: SettingsFocus,
     /// Stores the current scaling choice.
     scale_mode: ScaleMode,
-    /// Stores the shared Fit and Stretch filter.
-    filter: ScalingFilter = .nearest,
     /// Shows the overlay for the current mode when one exists.
     overlay: bool = false,
     /// Reports whether the current mode has an overlay file.
@@ -70,14 +68,12 @@ pub fn moveSettingsFocus(focus: SettingsFocus, direction: SettingsFocusDirection
     return switch (direction) {
         .up => switch (focus) {
             .scaling => .scaling,
-            .filter => .scaling,
-            .overlay => .filter,
+            .overlay => .scaling,
             .effect => .overlay,
             .ds_layout => .effect,
         },
         .down => switch (focus) {
-            .scaling => .filter,
-            .filter => .overlay,
+            .scaling => .overlay,
             .overlay => .effect,
             .effect => .effect,
             .ds_layout => .ds_layout,
@@ -96,13 +92,10 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
         },
         .left => switch (state.focus) {
             .scaling => result.scale_mode = scaleModePrev(state.scale_mode, state.overscale_allowed, state.integer_allowed),
-            .filter => if (!isIntegerFamily(state.scale_mode)) {
-                result.filter = state.filter.previous();
-            },
             .overlay => if (overlayToggleable(state)) {
                 result.overlay = !state.overlay;
             },
-            .effect => if (effectsAvailable(state.scale_mode, state.filter)) {
+            .effect => if (effectsAvailable(state.scale_mode)) {
                 result.effect = display_effect.previousForSystem(state.effect, state.native_effect);
             },
             .ds_layout => if (std.mem.eql(u8, state.system_tag, "DS")) {
@@ -111,13 +104,10 @@ pub fn applySettingsInput(state: SettingsNavigationState, input: SettingsInput) 
         },
         .right => switch (state.focus) {
             .scaling => result.scale_mode = scaleModeNext(state.scale_mode, state.overscale_allowed, state.integer_allowed),
-            .filter => if (!isIntegerFamily(state.scale_mode)) {
-                result.filter = state.filter.next();
-            },
             .overlay => if (overlayToggleable(state)) {
                 result.overlay = !state.overlay;
             },
-            .effect => if (effectsAvailable(state.scale_mode, state.filter)) {
+            .effect => if (effectsAvailable(state.scale_mode)) {
                 result.effect = display_effect.nextForSystem(state.effect, state.native_effect);
             },
             .ds_layout => if (std.mem.eql(u8, state.system_tag, "DS")) {
@@ -231,57 +221,18 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
 
 /// Returns visible settings rows; hides Effect when the system supports none and DS layout outside DS.
 pub fn settingsRowCount(system_tag: []const u8, native_effect: DisplayEffect) usize {
-    if (std.mem.eql(u8, system_tag, "DS")) return 5;
-    return if (native_effect == .off) 3 else 4;
+    if (std.mem.eql(u8, system_tag, "DS")) return 4;
+    return if (native_effect == .off) 2 else 3;
 }
 
 /// Reports whether display effects can draw; only Integer and Overscale align effects with source pixels.
-pub fn effectsAvailable(scale_mode: ScaleMode, _: ScalingFilter) bool {
+pub fn effectsAvailable(scale_mode: ScaleMode) bool {
     return isIntegerFamily(scale_mode);
 }
 
-/// Selects pixel interpolation independently of viewport dimensions.
+/// Selects pixel interpolation; Screen size picks the filter.
 pub const ScalingFilter = enum {
     nearest,
     sharp_bilinear,
     bilinear,
-
-    /// Parses persisted values, defaulting missing or unknown choices to Nearest.
-    pub fn fromString(value: []const u8) ScalingFilter {
-        if (std.mem.eql(u8, value, "sharp_bilinear") or std.mem.eql(u8, value, "sharp_shimmerless")) return .sharp_bilinear;
-        if (std.mem.eql(u8, value, "bilinear")) return .bilinear;
-        return .nearest;
-    }
-
-    /// Returns the stable spelling stored in settings.
-    pub fn toString(self: ScalingFilter) []const u8 {
-        return @tagName(self);
-    }
-
-    /// Returns the name displayed in the filter row.
-    pub fn label(self: ScalingFilter) []const u8 {
-        return switch (self) {
-            .nearest => "Nearest",
-            .sharp_bilinear => "Sharp Bilinear",
-            .bilinear => "Bilinear",
-        };
-    }
-
-    /// Advances the filter selection with wrapping.
-    pub fn next(self: ScalingFilter) ScalingFilter {
-        return switch (self) {
-            .nearest => .sharp_bilinear,
-            .sharp_bilinear => .bilinear,
-            .bilinear => .nearest,
-        };
-    }
-
-    /// Reverses the filter selection with wrapping.
-    pub fn previous(self: ScalingFilter) ScalingFilter {
-        return switch (self) {
-            .nearest => .bilinear,
-            .sharp_bilinear => .nearest,
-            .bilinear => .sharp_bilinear,
-        };
-    }
 };

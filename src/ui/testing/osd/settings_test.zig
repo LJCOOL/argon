@@ -42,7 +42,10 @@ const input_map = subject.TestAccess.input_map;
 
 const setSettingsFocus = subject.setSettingsFocus;
 
-// Renders with an LCD system so the full four-row card is shown.
+// Three-row cards hide one standard row above the header.
+const CARD_TOP: f64 = SETTINGS_ROW_H + SETTINGS_ROW_GAP;
+
+// Renders with an LCD system so the full three-row card is shown.
 fn renderCardTile(io: std.Io, allocator: std.mem.Allocator, kind: subject.CardType, level: u8, bg: u32, fg: u32, accent: u32) void {
     if (subject.get().settings_system_tag.len == 0) {
         subject.setSettingsSystemTag("GBA");
@@ -63,8 +66,9 @@ test "settings card trims the hidden effect row from its top" {
     defer subject.resetState();
     subject.setSettingsSystemTag("NES");
     fixtures.renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
-    try expectNoOpaqueSettingsPixel(0, SETTINGS_CARD_TILE_W, 0, @intFromFloat(SETTINGS_ROW_H + SETTINGS_ROW_GAP - 1));
-    try std.testing.expect(hasOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, @intFromFloat(SETTINGS_ROW_H + SETTINGS_ROW_GAP), @intFromFloat(SETTINGS_ROW_2_Y)));
+    const top = 2 * CARD_TOP;
+    try expectNoOpaqueSettingsPixel(0, SETTINGS_CARD_TILE_W, 0, @intFromFloat(top - 1));
+    try std.testing.expect(hasOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, @intFromFloat(top), @intFromFloat(top + SETTINGS_ROW_1_Y)));
 }
 
 test "1024x768 layout settings tile draws the selected row at native scale" {
@@ -72,7 +76,8 @@ test "1024x768 layout settings tile draws the selected row at native scale" {
     subject.get().settings_focus = .scaling;
     const large = Layout.init(1024, 768, null, 3);
     const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
-    try std.testing.expectEqual(ui.argbFromU32(0xffe94560), tile.pixels[105 * tile.width + 38]);
+    const y = 105 + 26 * @as(usize, large.scale);
+    try std.testing.expectEqual(ui.argbFromU32(0xffe94560), tile.pixels[y * tile.width + 38]);
 }
 
 test "settings card uses the approved expanded geometry" {
@@ -162,12 +167,12 @@ test "changing settings focus invalidates only the settings tile" {
 
     subject.get().settings_focus = .scaling;
     subject.get().settings_card_tile_ready = true;
-    try std.testing.expect(setSettingsFocus(.filter));
-    try std.testing.expectEqual(SettingsFocus.filter, subject.get().settings_focus);
+    try std.testing.expect(setSettingsFocus(.overlay));
+    try std.testing.expectEqual(SettingsFocus.overlay, subject.get().settings_focus);
     try std.testing.expect(!subject.get().settings_card_tile_ready);
 
     subject.get().settings_card_tile_ready = true;
-    try std.testing.expect(!setSettingsFocus(.filter));
+    try std.testing.expect(!setSettingsFocus(.overlay));
     try std.testing.expect(subject.get().settings_card_tile_ready);
 }
 
@@ -181,11 +186,11 @@ test "settings card highlights exactly the focused row" {
     subject.get().settings_display_effect = .off;
     subject.get().settings_overlay_available = false;
 
-    for ([_]SettingsFocus{ .scaling, .filter, .overlay, .effect }, 0..) |focus, selected| {
+    for ([_]SettingsFocus{ .scaling, .overlay, .effect }, 0..) |focus, selected| {
         subject.get().settings_focus = focus;
         renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
-        for (0..4) |index| {
-            const y: usize = @intFromFloat(SETTINGS_ROW_1_Y + @as(f64, @floatFromInt(index)) * (SETTINGS_ROW_H + SETTINGS_ROW_GAP) + 20);
+        for (0..3) |index| {
+            const y: usize = @intFromFloat(CARD_TOP + SETTINGS_ROW_1_Y + @as(f64, @floatFromInt(index)) * (SETTINGS_ROW_H + SETTINGS_ROW_GAP) + 20);
             try std.testing.expectEqual(index == selected, std.meta.eql(ui.argbFromU32(accent), subject.settings_card_tile[y * SETTINGS_CARD_TILE_W + 20]));
         }
     }
@@ -220,7 +225,7 @@ test "settings card keeps display heading in the header band" {
     subject.get().settings_overlay_available = false;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
-    try std.testing.expect(hasOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, 0, @intFromFloat(SETTINGS_ROW_1_Y)));
+    try std.testing.expect(hasOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, @intFromFloat(CARD_TOP), @intFromFloat(CARD_TOP + SETTINGS_ROW_1_Y)));
 }
 
 test "settings card reserves top padding above the display heading" {
@@ -232,8 +237,8 @@ test "settings card reserves top padding above the display heading" {
     subject.get().settings_overlay_available = false;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
-    try expectNoOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, 0, 8);
-    try std.testing.expect(findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, 8, 38) != null);
+    try expectNoOpaqueSettingsPixel(SETTINGS_HEADER_X, 180, @intFromFloat(CARD_TOP), @intFromFloat(CARD_TOP + 8));
+    try std.testing.expect(findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, @intFromFloat(CARD_TOP + 8), @intFromFloat(CARD_TOP + 38)) != null);
 }
 
 test "settings card leaves breathing room below the display heading" {
@@ -245,8 +250,8 @@ test "settings card leaves breathing room below the display heading" {
     subject.get().settings_overlay_available = false;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
-    const heading = findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, 8, @intFromFloat(SETTINGS_ROW_1_Y)) orelse return error.ExpectedDisplayHeading;
-    const row_top: u32 = @intFromFloat(SETTINGS_ROW_1_Y);
+    const heading = findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, @intFromFloat(CARD_TOP + 8), @intFromFloat(CARD_TOP + SETTINGS_ROW_1_Y)) orelse return error.ExpectedDisplayHeading;
+    const row_top: u32 = @intFromFloat(CARD_TOP + SETTINGS_ROW_1_Y);
     try std.testing.expect(row_top > heading.bottom + 8);
 }
 
@@ -259,7 +264,7 @@ test "settings display heading matches the volume typography scale" {
     subject.get().settings_overlay_available = false;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
-    const bounds = findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, 8, 38) orelse return error.ExpectedDisplayHeading;
+    const bounds = findOpaqueSettingsBounds(SETTINGS_HEADER_X, 180, @intFromFloat(CARD_TOP + 8), @intFromFloat(CARD_TOP + 38)) orelse return error.ExpectedDisplayHeading;
     try std.testing.expect(bounds.right - bounds.left + 1 >= 118);
 }
 
@@ -369,16 +374,16 @@ test "settings card opens focused on scaling" {
 test "settings highlight begins navigation at its previous row" {
     defer beginSettingsCard();
     beginSettingsCard();
-    try std.testing.expect(setSettingsFocus(.filter));
+    try std.testing.expect(setSettingsFocus(.overlay));
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
-    const y: usize = @intFromFloat(SETTINGS_ROW_1_Y + 10);
+    const y: usize = @intFromFloat(CARD_TOP + SETTINGS_ROW_1_Y + 10);
     try std.testing.expectEqual(ui.argbFromU32(0xffe94560), subject.settings_card_tile[y * SETTINGS_CARD_TILE_W + 20]);
 }
 
 test "settings highlight eases for 120 milliseconds and retargets continuously" {
     defer beginSettingsCard();
     beginSettingsCard();
-    _ = subject.TestAccess.setSettingsFocusAt(.filter, 1_000_000_000);
+    _ = subject.TestAccess.setSettingsFocusAt(.overlay, 1_000_000_000);
     subject.updateAnimState(1_060_000_000);
     try std.testing.expectApproxEqAbs(@as(f64, 0.875), subject.TestAccess.settingsSelectionPosition(), 0.000001);
     subject.get().settings_card_tile_ready = true;
@@ -397,14 +402,16 @@ test "settings highlight eases for 120 milliseconds and retargets continuously" 
 test "settings layouts render the highlight between rows during navigation" {
     defer beginSettingsCard();
     beginSettingsCard();
-    _ = subject.TestAccess.setSettingsFocusAt(.filter, 1_000_000_000);
+    _ = subject.TestAccess.setSettingsFocusAt(.overlay, 1_000_000_000);
     subject.updateAnimState(1_060_000_000);
     const accent = 0xffe94560;
     renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
-    try std.testing.expectEqual(ui.argbFromU32(accent), subject.settings_card_tile[105 * SETTINGS_CARD_TILE_W + 20]);
+    const card_top: usize = @intFromFloat(CARD_TOP);
+    try std.testing.expectEqual(ui.argbFromU32(accent), subject.settings_card_tile[(card_top + 105) * SETTINGS_CARD_TILE_W + 20]);
     const large = Layout.init(1024, 768, null, 3);
     const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .settings, 0, 0xff101010, 0xfff0f0f0, accent);
-    try std.testing.expectEqual(ui.argbFromU32(accent), tile.pixels[145 * tile.width + 38]);
+    const y = 145 + 26 * @as(usize, large.scale);
+    try std.testing.expectEqual(ui.argbFromU32(accent), tile.pixels[y * tile.width + 38]);
 }
 
 test "settings highlight snaps to its selected row with animations Off" {
@@ -412,7 +419,7 @@ test "settings highlight snaps to its selected row with animations Off" {
     defer subject.resetState();
     beginSettingsCard();
     defer beginSettingsCard();
-    try std.testing.expect(subject.TestAccess.setSettingsFocusAt(.filter, 1_000));
+    try std.testing.expect(subject.TestAccess.setSettingsFocusAt(.overlay, 1_000));
     try std.testing.expectEqual(@as(f64, 1), subject.TestAccess.settingsSelectionPosition());
 }
 

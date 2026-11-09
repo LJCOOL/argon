@@ -62,7 +62,6 @@ pub const OsdState = struct {
     /// Reports whether the current mode has an overlay file.
     settings_overlay_available: bool = false,
     /// Stores the shared Fit and Stretch filter selection.
-    settings_scaling_filter: ScalingFilter = .nearest,
     /// Enables UI motion across the launcher and runner.
     animations_enabled: bool = true,
     /// Active OSD content type.
@@ -157,7 +156,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
         const row_step: f64 = if (is_ds) 21 else 26;
         const row_height: f64 = if (is_ds) 18 else 22;
         // Bottom-anchored card drops the space of hidden rows from its top.
-        const top: f64 = if (kind == .settings) settingsHiddenRows(row_count) * row_step * scale else hintsHiddenRows() * 20 * scale;
+        const top: f64 = if (kind == .settings) settingsCardTop(row_count, row_step, 26) * scale else hintsHiddenRows() * 20 * scale;
         draw(widgets.drawCard(&ctx, 0, top, @floatFromInt(width), @as(f64, @floatFromInt(height)) - top, 6 * scale, bg, internal.background_alpha));
         const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
         atlas.drawTextUpright(header, pixels, width, if (kind == .hints) "HOTKEYS" else "DISPLAY", @floatCast(12 * scale), @floatCast(top + 6 * scale), fg);
@@ -168,19 +167,18 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
                 draw(drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, entry.key, entry.label, if (index == 0) .auxiliary else null, fg, ui.accentTextColour(fg, bg, fg), fg, layout.scale));
             }
         } else {
-            const labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect", "DS layout" };
-            const values = [_][]const u8{ scaleModeLabel(osd_state.settings_scale_mode), settingsFilterValue(osd_state.settings_scale_mode, osd_state.settings_scaling_filter), settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_available, osd_state.settings_overlay), settingsEffectValue(osd_state.settings_scale_mode, osd_state.settings_display_effect), osd_state.settings_ds_layout.label() };
+            const labels = [_][]const u8{ "Screen size", "Overlay", "Effect", "DS layout" };
+            const values = [_][]const u8{ scaleModeLabel(osd_state.settings_scale_mode), settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_available, osd_state.settings_overlay), settingsEffectValue(osd_state.settings_scale_mode, osd_state.settings_display_effect), osd_state.settings_ds_layout.label() };
             draw(widgets.drawSelectedRow(&ctx, 12 * scale, top + (22.0 + settingsSelectionPosition() * row_step) * scale, 256 * scale, row_height * scale, 3 * scale, accent));
             for (labels[0..row_count], values[0..row_count], 0..) |label, value, index| {
                 const y = top + (27.0 + @as(f64, @floatFromInt(index)) * row_step) * scale;
                 const selected = switch (osd_state.settings_focus) {
                     .scaling => index == 0,
-                    .filter => index == 1,
-                    .overlay => index == 2,
-                    .effect => index == 3,
-                    .ds_layout => index == 4,
+                    .overlay => index == 1,
+                    .effect => index == 2,
+                    .ds_layout => index == 3,
                 };
-                const disabled = (index == 1 and settings_ops.isIntegerFamily(osd_state.settings_scale_mode)) or (index == 2 and settingsOverlayRowDisabled(osd_state.settings_scale_mode, osd_state.settings_overlay_available)) or (index == 3 and (!effectsAvailable(osd_state.settings_scale_mode, osd_state.settings_scaling_filter)));
+                const disabled = (index == 1 and settingsOverlayRowDisabled(osd_state.settings_scale_mode, osd_state.settings_overlay_available)) or (index == 2 and !effectsAvailable(osd_state.settings_scale_mode));
                 const text_color = if (disabled) mutedSettingsTextColour(if (selected) ui.accentTextColour(accent, bg, fg) else fg, if (selected) accent else bg) else if (selected) ui.accentTextColour(accent, bg, fg) else fg;
                 atlas.drawTextUpright(body, pixels, width, label, @floatCast(14 * scale), @floatCast(y), text_color);
                 var buf: [96]u8 = undefined;
@@ -382,11 +380,6 @@ pub fn setSettingsDsLayout(layout: DsLayout) void {
     osd_state.settings_ds_layout = layout;
 }
 
-/// Records the selected scaling filter shown on the settings card.
-pub fn setSettingsScalingFilter(filter: ScalingFilter) void {
-    osd_state.settings_scaling_filter = filter;
-}
-
 /// Records the selected display effect shown on the settings card.
 pub fn setSettingsDisplayEffect(effect: DisplayEffect) void {
     osd_state.settings_display_effect = effect;
@@ -506,8 +499,9 @@ pub fn setDiscHintVisible(visible: bool) void {
     osd_state.hints_card_tile_ready = false;
 }
 
-fn settingsHiddenRows(row_count: usize) f64 {
-    return @floatFromInt(4 -| row_count);
+/// Offsets the card so its last row sits above the footer; the tile fits four standard rows.
+fn settingsCardTop(row_count: usize, row_step: f64, standard_step: f64) f64 {
+    return @max(0, 4 * standard_step - @as(f64, @floatFromInt(row_count)) * row_step);
 }
 
 fn settingsSelectionPosition() f64 {
@@ -790,7 +784,6 @@ const mutedSettingsTextColour = text_ops.mutedSettingsTextColour;
 const fitSettingsValueText = text_ops.fitSettingsValueText;
 
 const settingsOverlayValue = text_ops.settingsOverlayValue;
-const settingsFilterValue = text_ops.settingsFilterValue;
 const settingsEffectValue = text_ops.settingsEffectValue;
 const settingsOverlayRowDisabled = text_ops.settingsOverlayRowDisabled;
 
@@ -991,7 +984,7 @@ pub fn renderCardTile(
         const row_step: f64 = if (is_ds) 42 else SETTINGS_ROW_H + SETTINGS_ROW_GAP;
         const row_height: f64 = if (is_ds) 36 else SETTINGS_ROW_H;
         // Bottom-anchored card drops the space of hidden rows from its top.
-        const top = settingsHiddenRows(row_count) * row_step;
+        const top = settingsCardTop(row_count, row_step, SETTINGS_ROW_H + SETTINGS_ROW_GAP);
         const settings_card_h: f64 = @floatFromInt(SETTINGS_CARD_TILE_H);
         const settings_card_w: f64 = @floatFromInt(SETTINGS_CARD_TILE_W);
         draw(widgets.drawCard(&settings_ctx, 0.0, top, settings_card_w, settings_card_h - top, CARD_R, bg, internal.background_alpha));
@@ -1002,13 +995,13 @@ pub fn renderCardTile(
         const selected_text = ui.accentTextColour(accent, bg, fg);
         const overlay_disabled = settingsOverlayRowDisabled(osd_state.settings_scale_mode, osd_state.settings_overlay_available);
 
-        const row_labels = [_][]const u8{ "Screen size", "Scaling filter", "Overlay", "Effect", "DS layout" };
-        const row_selected = [_]bool{ osd_state.settings_focus == .scaling, osd_state.settings_focus == .filter, osd_state.settings_focus == .overlay, osd_state.settings_focus == .effect, osd_state.settings_focus == .ds_layout };
-        const row_disabled = [_]bool{ false, settings_ops.isIntegerFamily(osd_state.settings_scale_mode), overlay_disabled, !effectsAvailable(osd_state.settings_scale_mode, osd_state.settings_scaling_filter), false };
+        const row_labels = [_][]const u8{ "Screen size", "Overlay", "Effect", "DS layout" };
+        const row_selected = [_]bool{ osd_state.settings_focus == .scaling, osd_state.settings_focus == .overlay, osd_state.settings_focus == .effect, osd_state.settings_focus == .ds_layout };
+        const row_disabled = [_]bool{ false, overlay_disabled, !effectsAvailable(osd_state.settings_scale_mode), false };
         const mode_value = scaleModeLabel(osd_state.settings_scale_mode);
         const overlay_value = settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_available, osd_state.settings_overlay);
         const effect_value = settingsEffectValue(osd_state.settings_scale_mode, osd_state.settings_display_effect);
-        const row_values = [_][]const u8{ mode_value, settingsFilterValue(osd_state.settings_scale_mode, osd_state.settings_scaling_filter), overlay_value, effect_value, osd_state.settings_ds_layout.label() };
+        const row_values = [_][]const u8{ mode_value, overlay_value, effect_value, osd_state.settings_ds_layout.label() };
 
         const selection_y = top + SETTINGS_ROW_1_Y + settingsSelectionPosition() * row_step;
         draw(widgets.drawSelectedRow(&settings_ctx, SETTINGS_ROW_X, selection_y, SETTINGS_ROW_W, row_height, SETTINGS_ROW_R, accent));

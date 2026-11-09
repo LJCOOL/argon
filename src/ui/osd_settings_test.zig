@@ -15,7 +15,6 @@ const scaleModePrev = subject.scaleModePrev;
 const scaleModeToString = subject.scaleModeToString;
 const effectsAvailable = subject.effectsAvailable;
 const resolveScaleMode = subject.resolveScaleMode;
-const ScalingFilter = subject.ScalingFilter;
 const std = @import("std");
 
 test "DS layout navigates independently of the LCD effect" {
@@ -46,8 +45,8 @@ test "DS layout restores saved values and defaults to PiP" {
 
 test "settings focus moves vertically without wrapping" {
     try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.scaling, .up));
-    try std.testing.expectEqual(SettingsFocus.filter, moveSettingsFocus(.scaling, .down));
-    try std.testing.expectEqual(SettingsFocus.filter, moveSettingsFocus(.overlay, .up));
+    try std.testing.expectEqual(SettingsFocus.overlay, moveSettingsFocus(.scaling, .down));
+    try std.testing.expectEqual(SettingsFocus.scaling, moveSettingsFocus(.overlay, .up));
     try std.testing.expectEqual(SettingsFocus.effect, moveSettingsFocus(.overlay, .down));
 }
 
@@ -93,9 +92,9 @@ test "settings focus includes effect and clamps at both ends" {
 }
 
 test "effect row hides for systems without a supported effect" {
-    try std.testing.expectEqual(@as(usize, 3), subject.settingsRowCount("NES", .off));
-    try std.testing.expectEqual(@as(usize, 4), subject.settingsRowCount("GBA", .lcd));
-    try std.testing.expectEqual(@as(usize, 5), subject.settingsRowCount("DS", .lcd));
+    try std.testing.expectEqual(@as(usize, 2), subject.settingsRowCount("NES", .off));
+    try std.testing.expectEqual(@as(usize, 3), subject.settingsRowCount("GBA", .lcd));
+    try std.testing.expectEqual(@as(usize, 4), subject.settingsRowCount("DS", .lcd));
     const state = SettingsNavigationState{ .focus = .overlay, .scale_mode = .integer, .system_tag = "NES" };
     try std.testing.expectEqual(SettingsFocus.overlay, applySettingsInput(state, .down).focus);
 }
@@ -159,40 +158,18 @@ test "isKnownScaleModeString: canonical values only" {
     try std.testing.expect(!isKnownScaleModeString(""));
 }
 
-test "fit and stretch share a filter while integer retains it without edits" {
-    var state = SettingsNavigationState{ .focus = .filter, .scale_mode = .fit };
-    state = applySettingsInput(state, .right);
-    try std.testing.expectEqual(subject.ScalingFilter.sharp_bilinear, state.filter);
-    state.scale_mode = .stretch;
-    state = applySettingsInput(state, .right);
-    try std.testing.expectEqual(subject.ScalingFilter.bilinear, state.filter);
-    state.scale_mode = .integer;
-    const disabled = applySettingsInput(state, .right);
-    try std.testing.expectEqual(subject.ScalingFilter.bilinear, disabled.filter);
-    state.scale_mode = .fit;
-    state = applySettingsInput(state, .right);
-    try std.testing.expectEqual(subject.ScalingFilter.nearest, state.filter);
-}
-
-test "saved shimmerless selection migrates to sharp bilinear" {
-    const migrated = subject.ScalingFilter.fromString("sharp_shimmerless");
-    try std.testing.expectEqualStrings("Sharp Bilinear", migrated.label());
-    try std.testing.expectEqualStrings("sharp_bilinear", migrated.toString());
-}
-
 test "effect row ignores left and right when effects are unavailable" {
     const state = SettingsNavigationState{
         .focus = .effect,
         .scale_mode = .fit,
-        .filter = .sharp_bilinear,
         .effect = .crt,
         .system_tag = "SNES",
     };
     try std.testing.expectEqual(DisplayEffect.crt, applySettingsInput(state, .left).effect);
     try std.testing.expectEqual(DisplayEffect.crt, applySettingsInput(state, .right).effect);
-    try std.testing.expect(!subject.effectsAvailable(.fit, .bilinear));
-    try std.testing.expect(!subject.effectsAvailable(.fit, .nearest));
-    try std.testing.expect(subject.effectsAvailable(.integer, .bilinear));
+    try std.testing.expect(!subject.effectsAvailable(.fit));
+    try std.testing.expect(!subject.effectsAvailable(.stretch));
+    try std.testing.expect(subject.effectsAvailable(.integer));
 }
 
 test "overscale string round-trips" {
@@ -219,10 +196,13 @@ test "settings input cycles to overscale when allowed" {
     try std.testing.expectEqual(ScaleMode.overscale, applySettingsInput(allowed, .right).scale_mode);
 }
 
-test "overscale locks filter and allows effects" {
-    try std.testing.expect(effectsAvailable(.overscale, .nearest));
-    const s = applySettingsInput(.{ .focus = .filter, .scale_mode = .overscale, .filter = .nearest }, .right);
-    try std.testing.expectEqual(ScalingFilter.nearest, s.filter);
+test "overscale allows effects" {
+    try std.testing.expect(effectsAvailable(.overscale));
+}
+
+test "DS down from effect reaches ds_layout" {
+    const s = applySettingsInput(.{ .focus = .effect, .scale_mode = .fit, .system_tag = "DS" }, .down);
+    try std.testing.expectEqual(SettingsFocus.ds_layout, s.focus);
 }
 
 test "resolveScaleMode falls back to integer without opt-in" {
