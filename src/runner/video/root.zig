@@ -134,9 +134,6 @@ pub const setOsdThemeColours = video.setOsdThemeColours;
 /// Updates scaling geometry and lookup tables.
 pub const setScaleParams = video.setScaleParams;
 
-/// Selects interpolation for Fit and Stretch; Integer retains exact pixel replication.
-pub const setScalingFilter = video.setScalingFilter;
-
 /// Selects launcher UI scale for OSD geometry without changing core video scaling.
 pub const setUiScale = video.setUiScale;
 
