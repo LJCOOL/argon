@@ -17,7 +17,7 @@ const H_GAP: f32 = 16.0;
 /// Opacity lost per card of distance from the selected cover.
 const H_DISTANCE_FADE: f32 = 0.15;
 /// Logical layout units from the footer up to the horizontal title's top edge.
-pub const H_TITLE_RISE: u32 = 31;
+pub const H_TITLE_RISE: u32 = 35;
 /// Logical layout units kept between the cover bottom and the title top.
 const H_TITLE_GAP: u32 = 4;
 /// Logical footer height, matching the shared launcher layout.

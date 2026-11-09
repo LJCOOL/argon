@@ -21,27 +21,53 @@ const RomBrowseState = @FieldType(screen_mod.Screen, "rom_browse");
 const HORIZONTAL_MAX_DOTS: usize = 15;
 const HORIZONTAL_TEXT_MARGIN: f64 = 16.0;
 
-fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, pixels: []u32, transition_x: f64, transition_y: f64) void {
+fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, zctx: *z2d.Context, pixels: []u32, transition_x: f64, transition_y: f64) !void {
     const f = &frame_mod.frame;
+    // Fade with the covers and dots on game launch and exit.
+    const opacity = f.transition.coverflow_opacity;
+    if (opacity == 0) return;
     const selected = @min(state.selected, state.roms.len - 1);
-    const geometry = horizontalMetadataGeometry(f.layout);
-    const title_atlas = atlas.getAtlas(.bold, geometry.font_size);
-    const title_width = @as(f64, atlas.measureText(title_atlas, state.roms[selected].display_name));
-    const title_viewport = geometry.clip_right - geometry.clip_left;
-    const title_offset = marquee.computeMarqueeOffsetScaled(title_width, title_viewport, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
-    const title_x = @max(geometry.clip_left, (geometry.clip_left + geometry.clip_right - title_width) / 2.0) + transition_x - title_offset;
+    const title = state.roms[selected].display_name;
+    const title_atlas = atlas.getAtlas(.regular, f.metrics.body_font);
+    const title_width = @as(f64, atlas.measureText(title_atlas, title));
+    const pill = horizontalTitlePill(f.layout, f.metrics, title_width);
+    const radius = f.metrics.bar_radius;
+    // Drawn as the list's selected row so the title stays legible over any background.
+    const fill = list_rows.selectionFill(ctx.theme);
+    // Same shape as widgets.drawSelectedRow, premultiplied so the faded fill blends.
+    const fill_alpha: u8 = @intCast(@as(u32, @as(u8, @truncate(fill >> 24))) * opacity / 255);
+    try ui.roundedRectClipped(zctx, pill.x + transition_x, pill.y + transition_y, pill.width, pill.height, radius, ui.withAlpha(ui.argbFromU32(fill), fill_alpha), .fill, 0.0);
+    const title_offset = marquee.computeMarqueeOffsetScaled(title_width, pill.width - 2.0 * radius, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
     atlas.drawTextClippedOpacity(
         title_atlas,
         pixels,
         f.screen_width,
-        state.roms[selected].display_name,
-        @floatCast(title_x),
-        geometry.baseline_y + @as(f32, @floatCast(transition_y)),
-        ctx.theme.accent,
-        @floatCast(geometry.clip_left + transition_x),
-        @floatCast(geometry.clip_right + transition_x),
-        f.transition.coverflow_opacity,
+        title,
+        @floatCast(pill.text_x + transition_x - title_offset),
+        pill.text_y + @as(f32, @floatCast(transition_y)),
+        list_rows.rowColour(ctx.theme, true),
+        @floatCast(pill.x + radius + transition_x),
+        @floatCast(pill.x + pill.width - radius + transition_x),
+        opacity,
     );
+}
+
+/// Places a snug, centred selected-row pill around the title, capped to the text margins.
+fn horizontalTitlePill(layout: frame_mod.Layout, metrics: frame_mod.LauncherMetrics, title_width: f64) struct { x: f64, y: f64, width: f64, height: f64, text_x: f64, text_y: f32 } {
+    const geometry = horizontalMetadataGeometry(layout);
+    const radius = metrics.bar_radius;
+    const width = @min(title_width + 2.0 * radius, geometry.clip_right - geometry.clip_left);
+    const x = (geometry.clip_left + geometry.clip_right - width) / 2.0;
+    // Mirrors a list row: text sits at row_top + font_ascent_offset, the bar at selectionBarYAt.
+    const row_top = @as(f64, geometry.baseline_y) - metrics.font_ascent_offset;
+    return .{
+        .x = x,
+        .y = row_top + @as(f64, @floatFromInt(metrics.row_pitch / 2)) - metrics.bar_midpoint_offset,
+        .width = width,
+        .height = @floatFromInt(metrics.row_pitch),
+        .text_x = x + radius,
+        .text_y = geometry.baseline_y,
+    };
 }
 
 fn horizontalDotsGeometry(layout: frame_mod.Layout) struct { center_x: f64, cy: f64, spacing: f64, radius: f64, window: usize } {
@@ -77,7 +103,7 @@ fn withOpacity(color: u32, alpha: u8, opacity: u8) u32 {
     return (color & 0x00ffffff) | (scaled << 24);
 }
 
-fn horizontalMetadataGeometry(layout: frame_mod.Layout) struct { baseline_y: f32, clip_left: f64, clip_right: f64, font_size: f64 } {
+fn horizontalMetadataGeometry(layout: frame_mod.Layout) struct { baseline_y: f32, clip_left: f64, clip_right: f64 } {
     const scale = @as(f64, @floatFromInt(layout.scale)) / 2.0;
     const viewport_left = @as(f64, @floatFromInt(layout.origin_x));
     const viewport_right = viewport_left + @as(f64, @floatFromInt(layout.px(layout.viewport_width)));
@@ -85,7 +111,6 @@ fn horizontalMetadataGeometry(layout: frame_mod.Layout) struct { baseline_y: f32
         .baseline_y = @floatFromInt(coverflow_mod.horizontalTitleTop(layout)),
         .clip_left = viewport_left + HORIZONTAL_TEXT_MARGIN * scale,
         .clip_right = viewport_right - HORIZONTAL_TEXT_MARGIN * scale,
-        .font_size = 32.0 * scale,
     };
 }
 
@@ -112,9 +137,9 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
                     );
                 }
                 const metadata_pixels = if (f.art_plan != null) f.foreground_pixels orelse f.pixels else f.pixels;
-                renderHorizontalMetadata(ctx, state, metadata_pixels, f.transition.list_x, f.transition.coverflow_y);
-                const dots_zctx = if (f.art_plan != null) f.foreground_zctx orelse f.zctx else f.zctx;
-                try renderHorizontalDots(ctx, state, dots_zctx, f.transition.list_x, f.transition.coverflow_y);
+                const metadata_zctx = if (f.art_plan != null) f.foreground_zctx orelse f.zctx else f.zctx;
+                try renderHorizontalMetadata(ctx, state, metadata_zctx, metadata_pixels, f.transition.list_x, f.transition.coverflow_y);
+                try renderHorizontalDots(ctx, state, metadata_zctx, f.transition.list_x, f.transition.coverflow_y);
             }
             return;
         },
@@ -228,6 +253,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const horizontalDotsGeometry = ModuleTestOwner.horizontalDotsGeometry;
     /// Provides the original declaration for regression tests.
     pub const renderHorizontalMetadata = ModuleTestOwner.renderHorizontalMetadata;
+    /// Provides the original declaration for regression tests.
+    pub const horizontalTitlePill = ModuleTestOwner.horizontalTitlePill;
     /// Provides the original declaration for regression tests.
     pub const ui = ModuleTestOwner.ui;
     /// Provides the original declaration for regression tests.

@@ -37,10 +37,9 @@ fn testArtSource(
 
 test "1024x768 layout coverflow title uses scaled native bounds" {
     const bounds = horizontalMetadataGeometry(frame_mod.Layout.init(1024, 768, null, 3));
-    try std.testing.expectEqual(@as(f32, 591), bounds.baseline_y);
+    try std.testing.expectEqual(@as(f32, 579), bounds.baseline_y);
     try std.testing.expectEqual(@as(f64, 24), bounds.clip_left);
     try std.testing.expectEqual(@as(f64, 999), bounds.clip_right);
-    try std.testing.expectEqual(@as(f64, 48), bounds.font_size);
 }
 
 test "ROM selected row uses accent and readable text" {
@@ -914,6 +913,8 @@ test "rom browser horizontal coverflow leaves missing art blank with a stale sna
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
+    zctx.translate(752, 560);
+    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{.{
         .display_name = @constCast("Missing Cover"),
@@ -1011,6 +1012,8 @@ test "rom browser horizontal coverflow moves cards and title without a position 
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
+    zctx.translate(752, 560);
+    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{.{
         .display_name = @constCast("Transition Title"),
@@ -1141,6 +1144,12 @@ test "horizontal title fades with covers in software and foreground frames" {
     }
     for ([_]atlas.PixelTarget{ .software, .hardware, .foreground }) |target| {
         atlas.setPixelTarget(target);
+        // Production rotates the z2d context only for software frames.
+        zctx.setIdentity();
+        if (target == .software) {
+            zctx.translate(752, 560);
+            zctx.rotate(std.math.pi);
+        }
         frame_mod.frame.art_plan = if (target == .foreground) &plan else null;
         frame_mod.frame.foreground_pixels = if (target == .foreground) frame_mod.frame.pixels else null;
         for ([_]u8{ 255, 128, 0 }) |opacity| {
@@ -1148,13 +1157,13 @@ test "horizontal title fades with covers in software and foreground frames" {
             @memset(frame_mod.frame.pixels, if (target == .foreground) 0 else 0xff000000);
             try render(&ctx, &ctx.screen.rom_browse);
             var brightest: u8 = 0;
-            for (442..495) |y| {
+            for (434..478) |y| {
                 for (0..752) |x| {
                     const position = atlas.sourcePixelPosition(target, 752, 560, @intCast(x), @intCast(y));
                     const pixel = frame_mod.frame.pixels[@as(usize, @intCast(position.y)) * 752 + @as(usize, @intCast(position.x))];
                     const red: u8 = @truncate(pixel >> 16);
                     brightest = @max(brightest, red);
-                    if (target == .foreground) try std.testing.expectEqual(@as(u8, @truncate(pixel >> 24)), red);
+                    if (target == .foreground) try std.testing.expect(red <= @as(u8, @truncate(pixel >> 24)));
                 }
             }
             try std.testing.expectEqual(opacity, brightest);
@@ -1375,36 +1384,78 @@ test "Animations Off still scrolls overflowing coverflow titles and list labels"
     }
 }
 
-test "horizontal titles start overflowing labels at the left margin and center fitting labels" {
-    const allocator = std.testing.allocator;
-    const pixels = try allocator.alloc(u32, 752 * 560);
-    defer allocator.free(pixels);
-    const expected = try allocator.alloc(u32, pixels.len);
-    defer allocator.free(expected);
-    const previous_target = atlas.pixelTarget();
-    defer atlas.setPixelTarget(previous_target);
+fn titlePillBottom(layout: frame_mod.Layout) f64 {
+    const pill = subject.TestAccess.horizontalTitlePill(layout, frame_mod.LauncherMetrics.init(layout), 100);
+    return pill.y + pill.height;
+}
+
+test "horizontal title pill hugs and centres a short title" {
+    const layout = frame_mod.Layout.init(752, 560, null, 2);
+    const metrics = frame_mod.LauncherMetrics.init(layout);
+    const width: f64 = atlas.measureText(atlas.getAtlas(.regular, metrics.body_font), "Short title");
+    const pill = subject.TestAccess.horizontalTitlePill(layout, metrics, width);
+    try std.testing.expectEqual(width + 2 * metrics.bar_radius, pill.width);
+    try std.testing.expectEqual(@as(f64, 376), pill.x + pill.width / 2);
+    try std.testing.expectEqual(@as(f64, @floatFromInt(metrics.row_pitch)), pill.height);
+    try std.testing.expectEqual(pill.x + metrics.bar_radius, pill.text_x);
+    // Text sits in the bar exactly as in a list row.
+    const row_top = @as(f64, pill.text_y) - metrics.font_ascent_offset;
+    try std.testing.expectEqual(row_top + @as(f64, @floatFromInt(metrics.row_pitch / 2)) - metrics.bar_midpoint_offset, pill.y);
+}
+
+test "horizontal title pill caps at text margins for long titles" {
+    const layout = frame_mod.Layout.init(752, 560, null, 2);
+    const pill = subject.TestAccess.horizontalTitlePill(layout, frame_mod.LauncherMetrics.init(layout), 5000);
+    try std.testing.expectEqual(@as(f64, 16), pill.x);
+    try std.testing.expectEqual(@as(f64, 736), pill.x + pill.width);
+}
+
+fn renderTitlePill(allocator: std.mem.Allocator, surface: *z2d.Surface, pixels: []u32, opacity: u8) !void {
+    var zctx = z2d.Context.init(std.testing.io, allocator, surface);
+    defer zctx.deinit();
+    zctx.translate(752, 560);
+    zctx.rotate(std.math.pi);
     frame_mod.frame.layout = frame_mod.Layout.init(752, 560, null, 2);
+    frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.screen_width = 752;
     frame_mod.frame.transition = .{};
-    const geometry = horizontalMetadataGeometry(frame_mod.frame.layout);
-    const title_atlas = atlas.getAtlas(.bold, geometry.font_size);
-    for ([_]atlas.PixelTarget{ .software, .foreground }) |target| {
-        atlas.setPixelTarget(target);
-        for ([_][]const u8{ "Short title", "The beginning of this very long title must remain visible before scrolling starts across the horizontal coverflow viewport" }) |title| {
-            var roms = [_]browse.RomEntry{.{ .display_name = @constCast(title), .file_path = @constCast("/title.gb"), .system = undefined, .is_bundle = false }};
-            var state: @FieldType(@import("screen").Screen, "rom_browse") = .{ .consoles = &.{}, .console_selected = 0, .console_scroll = 0, .roms = &roms, .selected = 0, .scroll = 0 };
-            var ctx: Ctx = undefined;
-            ctx.theme = .{ .foreground = 0xffffffff, .accent = 0xff4477aa };
-            ctx.marquee_start_ns = @import("screen").getMonotonicNs();
-            @memset(pixels, 0);
-            @memset(expected, 0);
-            subject.TestAccess.renderHorizontalMetadata(&ctx, &state, pixels, 0, 0);
-            const width = atlas.measureText(title_atlas, title);
-            const x: f32 = if (width > 720) 16 else (752 - width) / 2;
-            atlas.drawTextClippedOpacity(title_atlas, expected, 752, title, x, geometry.baseline_y, ctx.theme.accent, 16, 736, 255);
-            try std.testing.expectEqualSlices(u32, expected, pixels);
-        }
-    }
+    frame_mod.frame.transition.coverflow_opacity = opacity;
+    var roms = [_]browse.RomEntry{.{ .display_name = @constCast("Short title"), .file_path = @constCast("/title.gb"), .system = undefined, .is_bundle = false }};
+    var state: @FieldType(@import("screen").Screen, "rom_browse") = .{ .consoles = &.{}, .console_selected = 0, .console_scroll = 0, .roms = &roms, .selected = 0, .scroll = 0 };
+    var ctx: Ctx = undefined;
+    ctx.theme = .{ .foreground = 0xffffffff, .accent = 0xff4477aa, .background = 0xff000000 };
+    ctx.marquee_start_ns = @import("screen").getMonotonicNs();
+    try subject.TestAccess.renderHorizontalMetadata(&ctx, &state, &zctx, pixels, 0, 0);
+}
+
+test "horizontal title pill draws selection fill behind title" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    const pixels = try allocator.alloc(u32, 752 * 560);
+    defer allocator.free(pixels);
+    @memset(pixels, 0);
+    try renderTitlePill(allocator, &surface, pixels, 255);
+    const metrics = frame_mod.frame.metrics;
+    const width: f64 = atlas.measureText(atlas.getAtlas(.regular, metrics.body_font), "Short title");
+    const pill = subject.TestAccess.horizontalTitlePill(frame_mod.frame.layout, metrics, width);
+    const inside_x: usize = @intFromFloat(pill.x + 1);
+    const inside_y: usize = @intFromFloat(pill.y + pill.height / 2);
+    try std.testing.expect(std.meta.eql(ui.argbFromU32(0xff4477aa), logicalPixel(&surface, inside_x, inside_y)));
+    try std.testing.expect(std.meta.eql(z2d.pixel.ARGB{ .a = 0, .r = 0, .g = 0, .b = 0 }, logicalPixel(&surface, @intFromFloat(pill.x - 2), inside_y)));
+    try std.testing.expect(std.mem.indexOfNone(u32, pixels, &.{0}) != null);
+}
+
+test "horizontal title pill is hidden at zero coverflow opacity" {
+    const allocator = std.testing.allocator;
+    var surface = try z2d.Surface.init(.image_surface_argb, allocator, 752, 560);
+    defer surface.deinit(allocator);
+    const pixels = try allocator.alloc(u32, 752 * 560);
+    defer allocator.free(pixels);
+    @memset(pixels, 0);
+    try renderTitlePill(allocator, &surface, pixels, 0);
+    try std.testing.expect(std.mem.indexOfNone(u32, pixels, &.{0}) == null);
+    for (surface.image_surface_argb.buf) |px| try std.testing.expectEqual(@as(u8, 0), px.a);
 }
 
 test "vertical coverflow scroll bar sits at the screen right edge" {
@@ -1533,7 +1584,8 @@ test "horizontal coverflow dots keep clear of the title and cap at fifteen" {
     const layout = frame_mod.Layout.init(752, 560, null, 2);
     const dots = subject.TestAccess.horizontalDotsGeometry(layout);
     const title = subject.TestAccess.horizontalMetadataGeometry(layout);
-    const title_bottom = @as(f64, title.baseline_y) + title.font_size;
+    _ = title;
+    const title_bottom = titlePillBottom(layout);
     try std.testing.expect(dots.cy - dots.radius - title_bottom >= @as(f64, @floatFromInt(layout.px(4))));
     try std.testing.expectEqual(@as(usize, 15), dots.window);
     try std.testing.expectEqual(@as(usize, 15), subject.TestAccess.horizontalDotsGeometry(frame_mod.Layout.init(1024, 768, null, 3)).window);
@@ -1549,7 +1601,7 @@ test "1024x768 horizontal coverflow stacks covers, title and dots above the foot
     const dots = subject.TestAccess.horizontalDotsGeometry(layout);
     const title = subject.TestAccess.horizontalMetadataGeometry(layout);
     const title_top: f64 = title.baseline_y;
-    const title_bottom = title_top + title.font_size;
+    const title_bottom = titlePillBottom(layout);
     const cover_bottom: f64 = @floatFromInt(subject.TestAccess.coverflow_mod.horizontalCoverBottom(layout));
     try std.testing.expect(cover_bottom < title_top);
     try std.testing.expect(title_bottom + @as(f64, @floatFromInt(layout.px(4))) <= dots.cy - dots.radius);

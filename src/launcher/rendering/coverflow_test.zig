@@ -76,11 +76,11 @@ const TestLayout = struct {
 
 test "1024x768 layout coverflow cards fit centered native viewport and preserve Flip bounds" {
     const flip = horizontalPlacementForLayout(TestLayout.init(752, 560, 2), 0, 0);
-    try std.testing.expectEqual(@as(f32, 196), flip.bounds.min_x);
+    try std.testing.expectEqual(@as(f32, 200), flip.bounds.min_x);
     try std.testing.expectEqual(@as(f32, 74), flip.bounds.min_y);
-    try std.testing.expectEqual(@as(f32, 556), flip.bounds.max_x);
-    try std.testing.expectEqual(@as(f32, 360), flip.width);
-    try std.testing.expectEqual(@as(f32, 360), flip.height);
+    try std.testing.expectEqual(@as(f32, 552), flip.bounds.max_x);
+    try std.testing.expectEqual(@as(f32, 352), flip.width);
+    try std.testing.expectEqual(@as(f32, 352), flip.height);
     const large = TestLayout.init(1024, 768, 3);
     for ([_]f32{ -1, 0, 1 }) |relative| {
         const card = horizontalPlacementForLayout(large, relative, 0);
@@ -90,8 +90,8 @@ test "1024x768 layout coverflow cards fit centered native viewport and preserve 
         try std.testing.expect(card.bounds.max_y <= @as(f32, @floatFromInt(large.origin_y + large.px(large.viewport_height))));
     }
     const selected = horizontalPlacementForLayout(large, 0, 0);
-    try std.testing.expectEqual(@as(f32, 467), selected.width);
-    try std.testing.expectEqual(@as(f32, 467), selected.height);
+    try std.testing.expectEqual(@as(f32, 456), selected.width);
+    try std.testing.expectEqual(@as(f32, 456), selected.height);
 }
 
 test "five coverflow cards stack inside the viewport throughout a selection change" {
@@ -200,10 +200,10 @@ test "1024x768 layout software card pixels match hardware plan rectangle" {
     for (surface.image_surface_argb.buf) |pixel| {
         if (pixel.a != 0) count += 1;
     }
-    try std.testing.expectEqual(@as(i32, 278), planned.x);
+    try std.testing.expectEqual(@as(i32, 283), planned.x);
     try std.testing.expectEqual(@as(i32, 111), planned.y);
-    try std.testing.expectEqual(@as(u32, 467), planned.width);
-    try std.testing.expectEqual(@as(u32, 467), planned.height);
+    try std.testing.expectEqual(@as(u32, 456), planned.width);
+    try std.testing.expectEqual(@as(u32, 456), planned.height);
     try std.testing.expectEqual(@as(usize, planned.width * planned.height), count);
 
     const offset_layout = TestLayout.init(1025, 769, 3);
