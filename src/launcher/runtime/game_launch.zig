@@ -51,7 +51,7 @@ pub fn saveRestore(allocator: std.mem.Allocator, system_tag: []const u8, stem: [
 
 /// Returns the system's overlay for a scale mode, or null when off, in Stretch, or missing.
 pub fn selectOverlayPath(system: *const argon_mod.System, scale_mode: osd.ScaleMode, enabled: bool) ?[:0]const u8 {
-    return osd.overlayForMode(scale_mode, enabled, system.overlay_fit, system.overlay_integer);
+    return osd.overlayForMode(scale_mode, enabled, system.overlay_fit, system.overlay_integer, system.overlay_overscale);
 }
 
 /// Returns an existing or generated playlist; failures return null.
@@ -463,6 +463,7 @@ pub fn launchGame(
         .requires_bios = system.requires_bios,
         .overlay_fit_path = system.overlay_fit,
         .overlay_integer_path = system.overlay_integer,
+        .overlay_overscale_path = system.overlay_overscale,
         .overscale_allowed = system.overscale,
         .integer_allowed = system.integer,
         .native_display_effect = native_effect,

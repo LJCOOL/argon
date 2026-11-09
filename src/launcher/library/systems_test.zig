@@ -62,6 +62,23 @@ test "scanSystems resolves overlays from files at the device resolution" {
     try std.testing.expectEqual(@as(?[:0]u8, null), systems[0].overlay_integer);
 }
 
+test "scanSystems resolves the overscale overlay separately from integer" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "GBA.system/overlays");
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "GBA.system/system.toml",
+        .data = "name = \"GBA\"\ncore = \"gpSP\"\nextensions = [\".gba\"]\n",
+    });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "GBA.system/overlays/752x560.integer.png", .data = "png" });
+    var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const n = try tmp.dir.realPath(std.testing.io, &abs_buf);
+    const systems = try scanSystems(std.testing.allocator, std.testing.io, abs_buf[0..n], .builtin);
+    defer freeSystems(std.testing.allocator, systems);
+    try std.testing.expect(systems[0].overlay_integer != null);
+    try std.testing.expectEqual(@as(?[:0]u8, null), systems[0].overlay_overscale);
+}
+
 test "scanAllSystems: user system override resolves overlays from its own folder" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

@@ -27,6 +27,8 @@ pub const System = struct {
     overlay_fit: ?[:0]u8 = null,
     /// Stores the absolute integer-mode overlay path at the device resolution.
     overlay_integer: ?[:0]u8 = null,
+    /// Stores the absolute overscale-mode overlay path at the device resolution.
+    overlay_overscale: ?[:0]u8 = null,
     core_options: []platform.CoreOption,
     requires_bios: bool,
     /// Reports whether L2 can control touch input for the system.
@@ -201,6 +203,9 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
     const overlay_integer = try resolveOverlay(allocator, io, system_dir_path, tag_raw, .integer);
     errdefer if (overlay_integer) |path| allocator.free(path);
 
+    const overlay_overscale = try resolveOverlay(allocator, io, system_dir_path, tag_raw, .overscale);
+    errdefer if (overlay_overscale) |path| allocator.free(path);
+
     const core_options = try allocator.alloc(platform.CoreOption, parsed.core_options.len);
     errdefer allocator.free(core_options);
     var co_idx: usize = 0;
@@ -229,6 +234,7 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
         .display_effect = display_effect,
         .overlay_fit = overlay_fit,
         .overlay_integer = overlay_integer,
+        .overlay_overscale = overlay_overscale,
         .core_options = core_options,
         .requires_bios = parsed.requires_bios,
         .touch_controls = parsed.touch_controls,
@@ -255,6 +261,7 @@ fn freeSystem(allocator: std.mem.Allocator, system: *System) void {
     if (system.display_effect) |de| allocator.free(de);
     if (system.overlay_fit) |path| allocator.free(path);
     if (system.overlay_integer) |path| allocator.free(path);
+    if (system.overlay_overscale) |path| allocator.free(path);
     for (system.core_options) |co| {
         allocator.free(co.key);
         allocator.free(co.value);

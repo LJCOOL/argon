@@ -3,7 +3,7 @@
 const std = @import("std");
 
 /// Names the screen-size modes that can carry an overlay.
-pub const Mode = enum { fit, integer };
+pub const Mode = enum { fit, integer, overscale };
 
 /// Returns the owned absolute path of the overlay for one mode, or null when none exists.
 /// Checks `<user_root>/<TAG>/<W>x<H>.<mode>.png` (tag folder matched case-insensitively),

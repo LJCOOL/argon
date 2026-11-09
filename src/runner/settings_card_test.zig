@@ -38,6 +38,7 @@ const FixtureParams = struct {
     native_display_effect: osd.DisplayEffect = .off,
     overlay_fit_path: ?[:0]const u8 = null,
     overlay_integer_path: ?[:0]const u8 = null,
+    overlay_overscale_path: ?[:0]const u8 = null,
     aspect_ratio_override: ?[]const u8 = null,
     overscale_allowed: bool = false,
     integer_allowed: bool = true,

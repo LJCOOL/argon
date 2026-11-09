@@ -7,6 +7,7 @@ A system has at most one overlay per rendering resolution and screen-size mode. 
 ```
 <width>x<height>.fit.png
 <width>x<height>.integer.png
+<width>x<height>.overscale.png
 ```
 
 Width and height are Argon's rendering dimensions from `device.config` (Flip: `752x560`). Each image must match them exactly; Argon does not resize overlays.
@@ -21,7 +22,8 @@ Argon checks each mode separately, so an override for `752x560.fit.png` replaces
 ## Modes
 
 - Fit uses `.fit.png`.
-- Integer and Overscale use `.integer.png`.
+- Integer uses `.integer.png`.
+- Overscale uses `.overscale.png`.
 - Stretch never shows an overlay.
 
 There is no fallback between modes or resolutions. A mode without its file has no overlay.

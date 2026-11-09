@@ -273,11 +273,13 @@ test "selectOverlayPath: fit and on selects the fit path" {
     try std.testing.expectEqualStrings("/fit.png", subject.selectOverlayPath(&system, .fit, true).?);
 }
 
-test "selectOverlayPath: overscale and on selects the integer path" {
+test "selectOverlayPath: overscale selects its own overlay, never the integer one" {
     var system = userSystem(@constCast("/mnt/SDCARD/Systems/GBA.system"), "mgba");
     system.overlay_fit = @constCast("/fit.png");
     system.overlay_integer = @constCast("/integer.png");
-    try std.testing.expectEqualStrings("/integer.png", subject.selectOverlayPath(&system, .overscale, true).?);
+    try std.testing.expect(subject.selectOverlayPath(&system, .overscale, true) == null);
+    system.overlay_overscale = @constCast("/overscale.png");
+    try std.testing.expectEqualStrings("/overscale.png", subject.selectOverlayPath(&system, .overscale, true).?);
     try std.testing.expectEqualStrings("/integer.png", subject.selectOverlayPath(&system, .integer, true).?);
 }
 

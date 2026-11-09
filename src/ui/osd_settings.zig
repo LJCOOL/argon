@@ -194,10 +194,15 @@ pub fn isIntegerFamily(m: ScaleMode) bool {
     return m == .integer or m == .overscale;
 }
 
-/// Returns the overlay for a mode: none in Stretch or when off, else the integer or fit file.
-pub fn overlayForMode(m: ScaleMode, enabled: bool, fit: ?[:0]const u8, integer: ?[:0]const u8) ?[:0]const u8 {
-    if (!enabled or m == .stretch) return null;
-    return if (isIntegerFamily(m)) integer else fit;
+/// Returns the overlay for a mode: none in Stretch or when off, else the mode's own file.
+pub fn overlayForMode(m: ScaleMode, enabled: bool, fit: ?[:0]const u8, integer: ?[:0]const u8, overscale: ?[:0]const u8) ?[:0]const u8 {
+    if (!enabled) return null;
+    return switch (m) {
+        .fit => fit,
+        .integer => integer,
+        .overscale => overscale,
+        .stretch => null,
+    };
 }
 
 /// Replaces a mode the system does not offer: Overscale with Integer, and Integer with Fit.

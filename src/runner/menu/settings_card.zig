@@ -49,7 +49,7 @@ pub fn setTheme(background: u32, foreground: u32, accent: u32) void {
 }
 
 fn modeOverlayPath(params: anytype) ?[:0]const u8 {
-    return osd.overlayForMode(osd.get().settings_scale_mode, true, params.overlay_fit_path, params.overlay_integer_path);
+    return osd.overlayForMode(osd.get().settings_scale_mode, true, params.overlay_fit_path, params.overlay_integer_path, params.overlay_overscale_path);
 }
 
 fn activeOverlayPath(params: anytype) ?[:0]const u8 {
