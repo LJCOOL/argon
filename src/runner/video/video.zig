@@ -195,7 +195,7 @@ pub fn presentUiFrame(pixels: []const u32) void {
     if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
     const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
     @memcpy(destination[0..pixel_count], pixels[0..pixel_count]);
-    submitVideoBuffer(back, false);
+    submitVideoBuffer(back, dev_screenshot.pending());
 }
 
 /// Reports whether a retained settings preview frame is ready.

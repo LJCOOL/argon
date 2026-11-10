@@ -725,6 +725,7 @@ fn chordKey(code: u16, value: i32) [2]i32 {
 
 test "menu+vol_up down and repeat step brightness, not volume" {
     var h: ChordHarness = undefined;
+    h.st = .{};
     try h.begin();
     defer h.end();
 
@@ -747,6 +748,7 @@ test "menu+vol_up down and repeat step brightness, not volume" {
 
 test "menu+vol_down steps brightness down" {
     var h: ChordHarness = undefined;
+    h.st = .{};
     try h.begin();
     defer h.end();
 
@@ -760,6 +762,7 @@ test "menu+vol_down steps brightness down" {
 
 test "vol_down alone steps volume" {
     var h: ChordHarness = undefined;
+    h.st = .{};
     try h.begin();
     defer h.end();
 
@@ -773,6 +776,7 @@ test "vol_down alone steps volume" {
 
 test "vol_up repeat without menu keeps stepping volume" {
     var h: ChordHarness = undefined;
+    h.st = .{};
     try h.begin();
     defer h.end();
 
@@ -787,6 +791,7 @@ test "vol_up repeat without menu keeps stepping volume" {
 
 test "vol release events change nothing with or without menu" {
     var h: ChordHarness = undefined;
+    h.st = .{};
     try h.begin();
     defer h.end();
 
@@ -808,6 +813,7 @@ test "vol release events change nothing with or without menu" {
 
 test "menu+screenshot key with dev mode takes screenshot once on press" {
     var h: ChordHarness = undefined;
+    h.st = .{};
     try h.begin();
     defer h.end();
 
@@ -835,6 +841,7 @@ test "menu+screenshot key with dev mode takes screenshot once on press" {
 
 test "menu+screenshot key without dev mode passes Y through" {
     var h: ChordHarness = undefined;
+    h.st = .{};
     try h.begin();
     defer h.end();
 
@@ -852,8 +859,29 @@ test "menu+screenshot key without dev mode passes Y through" {
     try std.testing.expect(h.st.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_Y) != 0);
 }
 
+test "menu+screenshot key with dev mode takes screenshot while save state menu active" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    dev_screenshot.TestAccess.setDevMode(true);
+    defer dev_screenshot.TestAccess.setDevMode(null);
+    dev_screenshot.complete();
+    defer dev_screenshot.complete();
+
+    h.st.save_state_menu_active = true;
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_Y, EV_KEY_DOWN),
+    });
+    try std.testing.expect(dev_screenshot.pending());
+    try std.testing.expectEqual(@as(usize, 0), h.st.save_state_menu_event_count);
+}
+
 test "chord keys suppressed while save state menu active" {
     var h: ChordHarness = undefined;
+    h.st = .{};
     try h.begin();
     defer h.end();
 
@@ -874,6 +902,7 @@ test "chord keys suppressed while save state menu active" {
 
 test "menu release after volume chord does not open settings" {
     var h: ChordHarness = undefined;
+    h.st = .{};
     try h.begin();
     defer h.end();
 

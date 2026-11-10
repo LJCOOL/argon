@@ -658,6 +658,13 @@ pub fn inputPollCallback() callconv(.c) void {
         }
 
         if (s.save_state_menu_active) {
+            if (handleDevScreenshotEvent(
+                s.menu_held,
+                ev.code,
+                ev.value,
+                dev_screenshot.devModeEnabled(),
+                &s.menu_screenshot_used,
+            )) continue;
             if (s.menu_held and buttons.fromKeycode(ev.code) == .x) s.menu_save_state_used = true;
             if (!s.menu_held and ev.value == EV_KEY_DOWN) {
                 if (saveStateMenuEventForKey(ev.code)) |event| queueSaveStateMenuEvent(s, event);

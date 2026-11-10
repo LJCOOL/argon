@@ -608,7 +608,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "libretro", .module = host_libretro_mod },
         },
         .step = .{ "runner-input-tests", "Run runner input host tests" },
-        .aggregate = false,
     });
     argonrun_input_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
 
