@@ -26,6 +26,8 @@ pub const LauncherMetrics = struct {
     body_font: u32,
     breadcrumb_font: u32,
     footer_font: u32,
+    /// Gives the breadcrumb's top edge so its caps centre on the battery icon.
+    breadcrumb_top: f64,
     font_ascent_offset: f64,
     list_top: u32,
     list_capacity: usize,
@@ -54,6 +56,7 @@ pub const LauncherMetrics = struct {
             .body_font = layout.px(Layout.body_font),
             .breadcrumb_font = layout.px(18),
             .footer_font = layout.px(14),
+            .breadcrumb_top = @floatFromInt(layout.origin_y + scale / 2),
             .font_ascent_offset = @floatFromInt(layout.px(6)),
             .list_top = list_top,
             .list_capacity = @intCast(available / row_pitch),
