@@ -731,13 +731,15 @@ pub fn inputPollCallback() callconv(.c) void {
                 s.menu_vol_used = true;
                 switch (vol_brt.adjustBrightness(sign)) {
                     .changed => |level| s.pending_brightness = level,
-                    else => {},
+                    .unchanged => s.pending_brightness = vol_brt.currentBrightnessPercent(),
+                    .failed => {},
                 }
                 continue;
             },
             .volume => |sign| switch (vol_brt.adjustVolume(sign)) {
                 .changed => |level| s.pending_volume = level,
-                else => {},
+                .unchanged => s.pending_volume = vol_brt.currentVolumePercent(),
+                .failed => {},
             },
             .none, .screenshot => {},
         }

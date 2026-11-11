@@ -242,13 +242,14 @@ pub const InputRuntime = struct {
 
     fn publishBrightness(self: *InputRuntime, adjustment: vol_brt.Adjustment) void {
         switch (adjustment) {
-            .changed => |level| {
+            .changed, .unchanged => {
+                const level = if (adjustment == .changed) adjustment.changed else vol_brt.currentBrightnessPercent();
                 self.ctx.brt_osd_last_read = level;
                 const now = screen_mod.getMonotonicNs();
                 osd.triggerOsd(.brightness, level, 0, 1_000_000_000, now);
                 self.ctx.frame_deadline = now;
             },
-            else => {},
+            .failed => {},
         }
     }
 
@@ -264,13 +265,14 @@ pub const InputRuntime = struct {
 
     fn publishVolume(self: *InputRuntime, adjustment: vol_brt.Adjustment) void {
         switch (adjustment) {
-            .changed => |level| {
+            .changed, .unchanged => {
+                const level = if (adjustment == .changed) adjustment.changed else vol_brt.currentVolumePercent();
                 self.ctx.osd_last_read = level;
                 const now = screen_mod.getMonotonicNs();
                 osd.triggerOsd(.volume, level, 0, 1_000_000_000, now);
                 self.ctx.frame_deadline = now;
             },
-            else => {},
+            .failed => {},
         }
     }
 

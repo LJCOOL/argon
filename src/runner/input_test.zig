@@ -100,6 +100,53 @@ test "pending control values coalesce and consume" {
     try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness(&st));
 }
 
+test "pending control values republish the level at the rails" {
+    var st: subject.State = .{};
+    subject.bind(&st);
+    defer subject.unbind();
+    var pipe_fds: [2]i32 = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(@ptrCast(&pipe_fds)));
+    try std.testing.expectEqual(
+        @as(c_int, 0),
+        std.c.fcntl(pipe_fds[0], std.c.F.SETFL, @as(c_int, @bitCast(std.c.O{ .NONBLOCK = true }))),
+    );
+    defer {
+        _ = std.c.close(pipe_fds[0]);
+        _ = std.c.close(pipe_fds[1]);
+    }
+
+    const old_volume = vol_brt.vol_speaker;
+    const old_brightness = vol_brt.br_level;
+    const old_usb_audio_card = vol_brt.usb_audio_card;
+    defer {
+        vol_brt.vol_speaker = old_volume;
+        vol_brt.br_level = old_brightness;
+        vol_brt.usb_audio_card = old_usb_audio_card;
+    }
+
+    st.event_fd = pipe_fds[0];
+    st.button_state = 0;
+    st.menu_held = false;
+    vol_brt.vol_speaker = 10;
+    vol_brt.br_level = 0;
+    vol_brt.usb_audio_card = -1;
+    st.pending_volume = null;
+    st.pending_brightness = null;
+
+    const events = [_]InputEvent{
+        .{ .time_sec = 1, .time_usec = 0, .type = EV_KEY, .code = device.config.KEY_VOL_UP, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 1, .type = EV_KEY, .code = device.config.KEY_MENU, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 2, .type = EV_KEY, .code = device.config.KEY_VOL_DOWN, .value = EV_KEY_DOWN },
+        .{ .time_sec = 1, .time_usec = 3, .type = EV_KEY, .code = device.config.KEY_MENU, .value = EV_KEY_UP },
+    };
+    const event_bytes = std.mem.sliceAsBytes(events[0..]);
+    try std.testing.expectEqual(@as(isize, @intCast(event_bytes.len)), std.c.write(pipe_fds[1], event_bytes.ptr, event_bytes.len));
+    inputPollCallback();
+
+    try std.testing.expectEqual(@as(?u8, 100), consumePendingVolume(&st));
+    try std.testing.expectEqual(@as(?u8, 0), consumePendingBrightness(&st));
+}
+
 test "input lifecycle clears pending control values" {
     var st: subject.State = .{};
     subject.bind(&st);

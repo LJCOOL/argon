@@ -161,7 +161,7 @@ test "control callbacks publish changed values to launcher state and OSD" {
     try std.testing.expectEqual(osd.OsdType.brightness, osd.get().active_osd);
 }
 
-test "control callbacks ignore unchanged adjustments" {
+test "control callbacks show the osd at the rails" {
     var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
     defer ctx.deinit();
     var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
@@ -175,8 +175,8 @@ test "control callbacks ignore unchanged adjustments" {
     ctx.osd_last_read = 77;
     osd.get().active_osd = .none;
     ops.on_volume(ops.context, -1);
-    try std.testing.expectEqual(@as(u8, 77), ctx.osd_last_read);
-    try std.testing.expectEqual(osd.OsdType.none, osd.get().active_osd);
+    try std.testing.expectEqual(@as(u8, 0), ctx.osd_last_read);
+    try std.testing.expectEqual(osd.OsdType.volume, osd.get().active_osd);
 }
 
 test "control callbacks ignore failed adjustments" {
