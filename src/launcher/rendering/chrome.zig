@@ -185,8 +185,8 @@ fn drawHeadphones(zctx: *z2d.Context, x: f64, y: f64, s: f64, color: z2d.pixel.A
     try zctx.arc(x + 13.0 * s, cup_top + 2.0 * s, band_r, std.math.pi, 0.0);
     try ui.strokePath(zctx);
 
-    try ui.roundedRect(zctx, x, cup_top, cup_w, cup_h, 2.0 * s, color, .fill, 0.0);
-    try ui.roundedRect(zctx, x + 26.0 * s - cup_w, cup_top, cup_w, cup_h, 2.0 * s, color, .fill, 0.0);
+    try ui.roundedRectClipped(zctx, x, cup_top, cup_w, cup_h, 2.0 * s, color, .fill, 0.0);
+    try ui.roundedRectClipped(zctx, x + 26.0 * s - cup_w, cup_top, cup_w, cup_h, 2.0 * s, color, .fill, 0.0);
 }
 
 /// Describes one prepared strip tile and its current animated placement.

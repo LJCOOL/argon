@@ -112,3 +112,16 @@ fn expectSlidingBands(layered: bool) !void {
 fn isTinted(pixels: []const u32, index: usize, layered: bool) bool {
     return if (layered) pixels[index] != 0 else pixels[index] != 0xff000000;
 }
+
+test "battery status icons draw while the header slides off screen" {
+    const layout = Layout.init(752, 560, null, 2);
+    var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 752, 560);
+    defer surface.deinit(std.testing.allocator);
+    var zctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
+    defer zctx.deinit();
+    const band: f64 = @floatFromInt(headerBandHeight(layout));
+    var offset: f64 = 0.0;
+    while (offset <= band) : (offset += 1.0) {
+        try subject.drawBattery(&zctx, 0xffffffff, true, -offset, layout);
+    }
+}
