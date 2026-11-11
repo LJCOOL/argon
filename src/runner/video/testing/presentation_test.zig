@@ -1813,3 +1813,13 @@ test "overlay offsets and settings pixel order follow each orientation" {
         try std.testing.expectEqualSlices(u32, &odd_expected, &odd);
     }
 }
+
+test "volume notification outside a game session shows the shared osd" {
+    const previous = fixtures.video_state.tryCurrent();
+    fixtures.video_state.unbind();
+    defer if (previous) |state| fixtures.video_state.bind(state);
+    defer osd.resetState();
+
+    fixtures.subject.notifyVolumeChange(40);
+    try fixtures.std.testing.expectEqual(osd.OsdType.volume, osd.get().active_osd);
+}
