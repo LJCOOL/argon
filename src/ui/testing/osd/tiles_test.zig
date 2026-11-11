@@ -332,3 +332,12 @@ test "control layout strip names the D-pad and stick layouts" {
     try std.testing.expectEqualStrings("DPAD", subject.controlLayoutLabel(0));
     try std.testing.expectEqualStrings("STICK", subject.controlLayoutLabel(1));
 }
+
+test "volume strip names headphone output and redraws when it changes" {
+    defer subject.setHeadphoneVolume(false);
+    try std.testing.expectEqualStrings("VOLUME", subject.volumeLabel());
+    subject.get().strip_tile_ready = true;
+    subject.setHeadphoneVolume(true);
+    try std.testing.expectEqualStrings("HEADPHONE VOLUME", subject.volumeLabel());
+    try std.testing.expect(!subject.get().strip_tile_ready);
+}

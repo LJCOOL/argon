@@ -3,6 +3,7 @@ const audio = @import("audio.zig");
 const video = @import("../video/root.zig");
 const argonrun_log = @import("runner_log");
 const vol_brt = @import("vol_brt");
+const osd = @import("osd");
 const tmpfs = @import("tmpfs");
 const device_notify = @import("device_notify");
 const audio_ctl = @import("audio_ctl.zig");
@@ -22,6 +23,7 @@ fn applyHeadphoneState(muted: bool, show_volume_osd: bool) bool {
     if (!audio.trySetInternalMute(muted)) return false;
     audio.setHeadphoneBoost(muted);
     vol_brt.setHeadphone(muted);
+    osd.setHeadphoneVolume(muted);
 
     const level = vol_brt.currentVolumePercent();
     audio.setVolumeLevel(level);

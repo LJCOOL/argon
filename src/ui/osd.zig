@@ -80,6 +80,8 @@ pub const OsdState = struct {
     disc_num_cache: u8 = 0,
     /// Shows the change-disc hotkey row on the hints card.
     hints_show_disc: bool = false,
+    /// Names headphone output on the volume strip.
+    headphone_volume: bool = false,
 };
 
 const Internal = struct {
@@ -202,7 +204,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
         draw(widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 0, bg, internal.background_alpha));
         const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
         var label: []const u8 = switch (kind) {
-            .volume => "VOLUME",
+            .volume => volumeLabel(),
             .brightness => "BRIGHTNESS",
             .warning => "AUTO POWER OFF",
             .control_layout => controlLayoutLabel(level),
@@ -744,6 +746,18 @@ pub fn controlLayoutLabel(level: u8) []const u8 {
     return if (level == 0) "DPAD" else "STICK";
 }
 
+/// Names the volume strip after the active audio output.
+pub fn volumeLabel() []const u8 {
+    return if (osd_state.headphone_volume) "HEADPHONE VOLUME" else "VOLUME";
+}
+
+/// Records whether volume applies to headphones and redraws the strip on change.
+pub fn setHeadphoneVolume(headphones: bool) void {
+    if (osd_state.headphone_volume == headphones) return;
+    osd_state.headphone_volume = headphones;
+    osd_state.strip_tile_ready = false;
+}
+
 /// Maps a percentage level to ten floor-rounded segments, capped at ten.
 pub const stripFilledSegments = geometry_ops.stripFilledSegments;
 
@@ -848,7 +862,7 @@ pub fn renderStripTile(
     const atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE);
     var label_text: []const u8 = "VOLUME";
     switch (card_type) {
-        .volume => label_text = "VOLUME",
+        .volume => label_text = volumeLabel(),
         .brightness => label_text = "BRIGHTNESS",
         .disc => {
             var text_buf: [8]u8 = undefined;
