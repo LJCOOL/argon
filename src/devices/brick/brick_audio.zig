@@ -38,13 +38,20 @@ fn primeFailed(step: []const u8, rc: isize) bool {
 pub fn prime(sample_rate: u32, channels: Channels, latency_ms: u32) bool {
     _ = .{ sample_rate, channels, latency_ms };
     if (isLoaded()) return true;
-    const open_rc: isize = @bitCast(linux.open(device_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0));
+    // A busy device fails at once instead of stalling the prime thread; writes then block as usual.
+    const open_rc: isize = @bitCast(linux.open(device_path, pcm.open_flags, 0));
     if (open_rc < 0) return primeFailed("open", open_rc);
     const fd: i32 = @intCast(open_rc);
+    const status_flags = linux.fcntl(fd, linux.F.GETFL, 0);
+    var rc: isize = @bitCast(linux.fcntl(fd, linux.F.SETFL, pcm.blockingStatusFlags(status_flags)));
+    if (@as(isize, @bitCast(status_flags)) < 0 or rc < 0) {
+        _ = linux.close(fd);
+        return primeFailed("fcntl", if (rc < 0) rc else @as(isize, @bitCast(status_flags)));
+    }
 
     var hw_params: pcm.HwParams = undefined;
     pcm.initHwParams(&hw_params, hw);
-    var rc = sysIoctl(fd, pcm.HW_PARAMS, @intFromPtr(&hw_params));
+    rc = sysIoctl(fd, pcm.HW_PARAMS, @intFromPtr(&hw_params));
     if (rc < 0) {
         _ = linux.close(fd);
         return primeFailed("hw_params", rc);

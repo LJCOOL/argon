@@ -87,3 +87,11 @@ test "writer recovers from an underrun with one prepare" {
     try std.testing.expect(!pcm.writeFrames(3, &FakeIoctl.call, &samples, 4));
     try std.testing.expectEqualSlices(u32, &expected, FakeIoctl.requests[0..FakeIoctl.count]);
 }
+
+test "pcm opens without waiting on a busy device, then writes block" {
+    try std.testing.expect(pcm.open_flags.NONBLOCK);
+    try std.testing.expect(pcm.open_flags.ACCMODE == .WRONLY);
+    const nonblock: u32 = @bitCast(std.os.linux.O{ .NONBLOCK = true });
+    const flags: usize = nonblock | 1;
+    try std.testing.expectEqual(@as(usize, 1), pcm.blockingStatusFlags(flags));
+}

@@ -147,6 +147,15 @@ pub fn excessSleepUs(delay_frames: i64, target_frames: u32, rate: u32) u64 {
     return @min(excess * 1_000_000 / rate, 100_000);
 }
 
+/// Opens the playback device without sleeping when another process holds it.
+pub const open_flags: linux.O = .{ .ACCMODE = .WRONLY, .NONBLOCK = true, .CLOEXEC = true };
+
+/// Clears `O_NONBLOCK` from file status flags, so writes block once the device is open.
+pub fn blockingStatusFlags(flags: usize) usize {
+    const nonblock: u32 = @bitCast(linux.O{ .NONBLOCK = true });
+    return flags & ~@as(usize, nonblock);
+}
+
 /// Issues an ioctl and returns the raw result (negative errno on failure).
 pub const Ioctl = *const fn (fd: i32, request: u32, arg: usize) isize;
 
