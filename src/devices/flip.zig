@@ -209,6 +209,11 @@ pub fn enableSpeakerAmp() void {
 pub const isKeyHeld = _shared.isKeyHeld;
 
 /// Reads the headphone jack line, returning true when a plug is present.
+/// Is empty: this device reads its battery through `axp_test_path`.
+pub const battery_capacity_path = "";
+/// Is empty: this device reads its battery through `axp_test_path`.
+pub const battery_status_path = "";
+
 /// Exports GPIO45 and returns null when the line is not yet readable.
 pub fn readHeadphonePlugged() ?bool {
     const val_path: [*:0]const u8 = "/sys/class/gpio/gpio45/value";

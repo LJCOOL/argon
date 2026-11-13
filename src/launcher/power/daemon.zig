@@ -949,10 +949,41 @@ fn writeTmpfsCharging(charging: bool) void {
     _ = linux.close(fd);
 }
 
+/// Reads the battery from the device's power-supply files when it has them, else from `axp_test`.
+fn readBattery() ?AxpReading {
+    if (comptime device.battery_capacity_path.len != 0) return readPowerSupply();
+    return readAxpTest();
+}
+
+fn readPowerSupply() ?AxpReading {
+    var capacity: [16]u8 = undefined;
+    var status: [32]u8 = undefined;
+    const capacity_len = readSmallFile(device.battery_capacity_path, &capacity) orelse return null;
+    const status_len = readSmallFile(device.battery_status_path, &status) orelse return null;
+    return parsePowerSupply(capacity[0..capacity_len], status[0..status_len]);
+}
+
+fn readSmallFile(path: [*:0]const u8, buf: []u8) ?usize {
+    const rc: isize = @bitCast(linux.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
+    if (rc < 0) return null;
+    const fd: i32 = @intCast(rc);
+    defer _ = linux.close(fd);
+    const n: isize = @bitCast(linux.read(fd, buf.ptr, buf.len));
+    if (n < 0) return null;
+    return @intCast(n);
+}
+
+/// Parses power-supply `capacity` and `status` contents, or returns null.
+fn parsePowerSupply(capacity: []const u8, status: []const u8) ?AxpReading {
+    const pct = std.fmt.parseInt(u8, std.mem.trim(u8, capacity, " \t\r\n"), 10) catch return null;
+    if (pct > 100) return null;
+    return .{ .pct = pct, .charging = std.mem.eql(u8, std.mem.trim(u8, status, " \t\r\n"), "Charging") };
+}
+
 fn checkBatteryLevel(state: *DaemonState, status_fd: i32) bool {
     if (state.shutdown_in_progress) return false;
     if (!state.battery_monitor.pollDue(vol_brt.currentMonoNs())) return false;
-    const sample = readAxpTest();
+    const sample = readBattery();
     const confirmed = state.battery_monitor.observe(sample);
     const reading = sample orelse return false;
     const pct = reading.pct;
@@ -1049,8 +1080,8 @@ fn readPidFile() linux.pid_t {
 }
 
 fn initBattery() void {
-    const reading = readAxpTest() orelse {
-        power.daemonLog("batt-diag: axp_test unavailable");
+    const reading = readBattery() orelse {
+        power.daemonLog("batt-diag: battery unavailable");
         return;
     };
     writeTmpfsBattery(reading.pct);
@@ -1123,6 +1154,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const linux = ModuleTestOwner.linux;
     /// Provides the original declaration for regression tests.
     pub const parseAxpReading = ModuleTestOwner.parseAxpReading;
+    /// Provides the original declaration for regression tests.
+    pub const parsePowerSupply = ModuleTestOwner.parsePowerSupply;
     /// Provides the original declaration for regression tests.
     pub const power = ModuleTestOwner.power;
     /// Provides the original declaration for regression tests.

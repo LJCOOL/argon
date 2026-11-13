@@ -141,6 +141,10 @@ pub const device_display_name = _hw.device_display_name;
 pub const cpu_clock = _hw.cpu_clock;
 /// Re-exports the speaker amplifier enable operation.
 pub const enableSpeakerAmp = _hw.enableSpeakerAmp;
+/// Re-exports the battery charge file, empty when the battery is read through `axp_test_path`.
+pub const battery_capacity_path = _hw.battery_capacity_path;
+/// Re-exports the battery status file.
+pub const battery_status_path = _hw.battery_status_path;
 /// Re-exports the headphone jack read operation.
 pub const readHeadphonePlugged = _hw.readHeadphonePlugged;
 /// Re-exports the held-key query.

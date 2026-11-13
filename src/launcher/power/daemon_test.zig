@@ -356,3 +356,18 @@ test "daemon input source opens once the device appears" {
     source.ensure(&fakeOpenAfterFirst);
     try std.testing.expectEqual(@as(u32, 2), fake_open_calls);
 }
+
+test "power supply files parse into a battery reading" {
+    const parse = subject.TestAccess.parsePowerSupply;
+    const discharging = parse("26\n", "Discharging\n").?;
+    try std.testing.expectEqual(@as(u8, 26), discharging.pct);
+    try std.testing.expect(!discharging.charging);
+    const charging = parse("100\n", "Charging\n").?;
+    try std.testing.expectEqual(@as(u8, 100), charging.pct);
+    try std.testing.expect(charging.charging);
+    const full = parse("100\n", "Full\n").?;
+    try std.testing.expectEqual(@as(u8, 100), full.pct);
+    try std.testing.expect(!full.charging);
+    try std.testing.expect(parse("abc", "Charging") == null);
+    try std.testing.expect(parse("101", "Charging") == null);
+}

@@ -1,6 +1,9 @@
 //! Defines TrimUI Brick (TG3040) hardware paths.
 
+const std = @import("std");
+const linux = std.os.linux;
 const Config = @import("config.zig");
+const evdev = @import("brick/evdev.zig");
 const _shared = @import("shared.zig");
 
 /// Supplies the TrimUI Brick hardware configuration.
@@ -69,9 +72,38 @@ pub const cpu_clock = @import("brick_cpu_clock.zig");
 /// Does nothing: the Brick speaker needs no amplifier enable.
 pub fn enableSpeakerAmp() void {}
 
-/// Returns null until the Brick jack switch is read.
+/// Names the battery charge file (percent).
+pub const battery_capacity_path = "/sys/class/power_supply/axp2202-battery/capacity";
+/// Names the battery status file ("Charging", "Discharging", "Full", ...).
+pub const battery_status_path = "/sys/class/power_supply/axp2202-battery/status";
+
+/// Reports whether a switch bitmap has `SW_HEADPHONE_INSERT` (bit 2) set.
+pub fn headphoneInserted(bits: [8]u8) bool {
+    return bits[0] & (1 << 2) != 0;
+}
+
+const jack_name = "audiocodec sunxi Audio Jack";
+var jack_path_buf: [32]u8 = undefined;
+var jack_path: ?[:0]const u8 = null;
+
+fn openJack() ?i32 {
+    if (jack_path == null) jack_path = evdev.findByName(jack_name, &jack_path_buf);
+    const path = jack_path orelse return null;
+    const rc: isize = @bitCast(linux.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, 0));
+    if (rc < 0) {
+        // The node moved or vanished; look it up again next time.
+        jack_path = null;
+        return null;
+    }
+    return @intCast(rc);
+}
+
+/// Reads the jack switch; null when the jack device or its switch state is unreadable.
 pub fn readHeadphonePlugged() ?bool {
-    return null;
+    const fd = openJack() orelse return null;
+    defer _ = linux.close(fd);
+    const bits = evdev.switchBits(fd) orelse return null;
+    return headphoneInserted(bits);
 }
 
 /// Keeps Brick brightness apart from the Flip's on a shared card.

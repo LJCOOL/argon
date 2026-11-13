@@ -64,3 +64,8 @@ test "Brick levels persist apart from the Flip's" {
     try std.testing.expect(!std.mem.eql(u8, brick.brightness_persist_path, flip.brightness_persist_path));
     try std.testing.expect(!std.mem.eql(u8, brick.volume_persist_path, flip.volume_persist_path));
 }
+
+test "headphone switch bit 2 reads as plugged" {
+    try std.testing.expect(brick.headphoneInserted(.{ 0b100, 0, 0, 0, 0, 0, 0, 0 }));
+    try std.testing.expect(!brick.headphoneInserted(.{ 0b010, 0, 0, 0, 0, 0, 0, 0 }));
+}

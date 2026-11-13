@@ -172,6 +172,11 @@ pub const input = struct {
 /// Does nothing on the host.
 pub fn enableSpeakerAmp() void {}
 
+/// Is empty: this device reads its battery through `axp_test_path`.
+pub const battery_capacity_path = "";
+/// Is empty: this device reads its battery through `axp_test_path`.
+pub const battery_status_path = "";
+
 /// Reports no headphone line on the host.
 pub fn readHeadphonePlugged() ?bool {
     return null;

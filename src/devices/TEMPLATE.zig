@@ -105,6 +105,11 @@ pub fn enableSpeakerAmp() void {
     ???;
 }
 
+/// Names the placeholder power-supply capacity file, or "" to read the battery through `axp_test_path`.
+pub const battery_capacity_path = ???;
+/// Names the placeholder power-supply status file, or "".
+pub const battery_status_path = ???;
+
 /// Reads the placeholder headphone line; null when unreadable or absent.
 pub fn readHeadphonePlugged() ?bool {
     return ???;
