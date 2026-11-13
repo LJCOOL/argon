@@ -91,6 +91,10 @@ pub fn main(init: std.process.Init) !void {
     log.open(device.logs_path ++ "/argon.log", .rotate);
     defer log.close();
     log.info("argon started");
+    device.input.start() catch {
+        log.err("input: merged device unavailable");
+        return error.InputOpenFailed;
+    };
 
     const perf_log_enabled: bool = if (std.c.getenv("ARGON_PERF_LOG")) |v| std.mem.len(v) > 0 else false;
 

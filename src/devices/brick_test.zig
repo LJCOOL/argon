@@ -52,3 +52,7 @@ test "every device exposes input start" {
         try std.testing.expectEqual(error{InputUnavailable}!void, ret);
     }
 }
+
+test "brick consumers read the merged input device" {
+    try std.testing.expectEqualStrings("/tmp/argon-input", brick.config.input_device);
+}

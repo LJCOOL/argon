@@ -1139,3 +1139,11 @@ test "layouts disabled leaves joypad and analog unchanged" {
     try std.testing.expectEqual(@as(i16, 0), stick(LEFT_STICK, AX));
     try std.testing.expectEqual(@as(i16, 0), stick(RIGHT_STICK, AX));
 }
+
+test "runner tracks Brick d-pad key codes" {
+    var state: subject.State = .{};
+    subject.TestAccess.trackPhysicalKey(&state, 544, 1);
+    try std.testing.expect(state.physical_keys[544]);
+    subject.TestAccess.trackPhysicalKey(&state, 0x2ff, 1);
+    try std.testing.expect(state.physical_keys[767]);
+}

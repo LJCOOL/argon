@@ -639,21 +639,40 @@ const DaemonState = struct {
     shutdown_in_progress: bool = false,
 };
 
+/// Holds the daemon's input descriptor, opened once the input device exists.
+const InputSource = struct {
+    fd: i32 = -1,
+
+    /// Opens the device through `open_fn` while the source is closed.
+    pub fn ensure(self: *InputSource, open_fn: *const fn () isize) void {
+        if (self.fd >= 0) return;
+        const rc = open_fn();
+        if (rc >= 0) self.fd = @intCast(rc);
+    }
+
+    fn close(self: *InputSource) void {
+        if (self.fd >= 0) _ = linux.close(self.fd);
+        self.fd = -1;
+    }
+};
+
+// The Brick merged device appears after the daemon forks, so the daemon opens it lazily.
+fn openInputDevice() isize {
+    return @bitCast(linux.open(device.config.input_device, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
+}
+
 fn runDaemon(owner_pid: linux.pid_t, command_fd: i32, status_fd: i32) noreturn {
     power.daemonLog("daemon started");
 
-    const event0_raw = linux.open(device.config.input_device, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-    const event0_i: isize = @bitCast(event0_raw);
-    const event0_fd: i32 = if (event0_i >= 0) @intCast(event0_i) else -1;
-
-    daemonLoop(owner_pid, event0_fd, command_fd, status_fd);
-    if (event0_fd >= 0) _ = linux.close(event0_fd);
+    var input_source: InputSource = .{};
+    daemonLoop(owner_pid, &input_source, command_fd, status_fd);
+    input_source.close();
     _ = linux.close(command_fd);
     _ = linux.close(status_fd);
     linux.exit(0);
 }
 
-fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd: i32) void {
+fn daemonLoop(owner_pid: linux.pid_t, input_source: *InputSource, command_fd: i32, status_fd: i32) void {
     var state = DaemonState{ .owner_pid = owner_pid };
 
     state.lid_closed = readHallValue();
@@ -666,6 +685,8 @@ fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd
     _ = writeWorkerByte(status_fd, encodeWorkerEvent(.ready));
 
     while (true) {
+        input_source.ensure(&openInputDevice);
+        const event0_fd = input_source.fd;
         var pfds = [_]linux.pollfd{
             .{ .fd = if (event0_fd >= 0) event0_fd else -1, .events = if (event0_fd >= 0) linux.POLL.IN else 0, .revents = 0 },
             .{ .fd = command_fd, .events = linux.POLL.IN, .revents = 0 },
@@ -693,6 +714,9 @@ fn daemonLoop(owner_pid: linux.pid_t, event0_fd: i32, command_fd: i32, status_fd
                 const n_i: isize = @bitCast(n);
                 if (n_i == @as(isize, @intCast(@sizeOf(InputEvent)))) {
                     handleButtonEvent(ev, &state);
+                } else if (n_i < 0) {
+                    const errno: linux.E = @enumFromInt(-n_i);
+                    if (errno != .AGAIN and errno != .INTR) input_source.close();
                 }
             }
         }
@@ -1041,6 +1065,8 @@ const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const InputSource = ModuleTestOwner.InputSource;
     /// Provides the original declaration for regression tests.
     pub const BatteryMonitor = ModuleTestOwner.BatteryMonitor;
     /// Provides the original declaration for regression tests.

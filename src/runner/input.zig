@@ -18,7 +18,7 @@ const chord_codes = input.ChordCodes{
     .vol_down = buttons.keycode(.volume_down),
     .screenshot = buttons.keycode(.y),
 };
-const TRACKED_KEY_COUNT: usize = 512;
+const TRACKED_KEY_COUNT: usize = input.EVIOCGKEY_BITMAP_BYTES * 8;
 
 /// Actions produced by the modal Save States menu.
 pub const SaveStateMenuEvent = enum { left, right, save, load, delete, close };
@@ -812,6 +812,8 @@ const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const trackPhysicalKey = ModuleTestOwner.trackPhysicalKey;
     /// Provides the original declaration for regression tests.
     pub const EV_KEY = ModuleTestOwner.EV_KEY;
     /// Provides the original declaration for regression tests.

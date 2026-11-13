@@ -10,8 +10,8 @@ pub const config = Config.DeviceConfig{
     .default_ui_scale = 3,
     .bytes_per_pixel = 4,
     .fb_device = "/dev/fb0",
-    // Where stock trimui_inputd's "TRIMUI Player1" lands under takeover; interim until input merges devices by name.
-    .input_device = "/dev/input/event3",
+    // The merged "Argon Input" device that `input.start` publishes.
+    .input_device = "/tmp/argon-input",
     .panel_orientation = .upright,
     .device_display_name = "BRICK",
     .capabilities = .{

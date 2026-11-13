@@ -340,3 +340,19 @@ test "absent lid sensor and headphone jack are skipped" {
     subject.TestAccess.checkHeadphone(&state);
     try std.testing.expectEqual(@as(i8, -1), state.headphone_prev);
 }
+
+var fake_open_calls: u32 = 0;
+fn fakeOpenAfterFirst() isize {
+    fake_open_calls += 1;
+    return if (fake_open_calls == 1) -2 else 7;
+}
+
+test "daemon input source opens once the device appears" {
+    var source: subject.TestAccess.InputSource = .{};
+    source.ensure(&fakeOpenAfterFirst);
+    try std.testing.expectEqual(@as(i32, -1), source.fd);
+    source.ensure(&fakeOpenAfterFirst);
+    try std.testing.expectEqual(@as(i32, 7), source.fd);
+    source.ensure(&fakeOpenAfterFirst);
+    try std.testing.expectEqual(@as(u32, 2), fake_open_calls);
+}
