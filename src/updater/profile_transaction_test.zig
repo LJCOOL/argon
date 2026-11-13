@@ -326,7 +326,12 @@ test "rejected archive logs the validation error" {
     log_file.close(std.testing.io);
     const log = try tmp.dir.readFileAlloc(std.testing.io, "updater.log", std.testing.allocator, std.Io.Limit.limited(4096));
     defer std.testing.allocator.free(log);
-    try std.testing.expectEqualStrings("rejected: reason=CrcMismatch\n", log);
+    // Stage timing lines come first; the rejection is the last line.
+    try std.testing.expect(std.mem.endsWith(u8, log, "rejected: reason=CrcMismatch\n"));
+    var lines = std.mem.splitScalar(u8, log[0 .. log.len - "rejected: reason=CrcMismatch\n".len], '\n');
+    while (lines.next()) |line| {
+        if (line.len != 0) try std.testing.expect(std.mem.startsWith(u8, line, "stage: "));
+    }
 }
 
 test "consecutive update archives activate without a boot check" {
@@ -828,4 +833,34 @@ test "brick helper rejects a format 3 release" {
     for (flip_brick_payloads[2..]) |payload| try expectCardFile(tmp.dir, payload.path, payload.data);
     const quarantined = try tmp.dir.openFile(std.testing.io, "card/.updates/rejected/argon.zip", .{});
     quarantined.close(std.testing.io);
+}
+
+test "format 4 install logs each stage with elapsed time" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(std.testing.io, &root_buf)];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    try writeReleaseArchive(tmp.dir, "1.3.0", flip_brick_profiles, &flip_brick_bootstrap, &flip_brick_payloads);
+    const log_file = try tmp.dir.createFile(std.testing.io, "updater.log", .{});
+    var engine = brickEngine(card);
+    engine.log_file = log_file;
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    log_file.close(std.testing.io);
+    const log = try tmp.dir.readFileAlloc(std.testing.io, "updater.log", std.testing.allocator, std.Io.Limit.limited(4096));
+    defer std.testing.allocator.free(log);
+
+    const expected = [_][]const u8{ "checking_package", "verifying_release", "installing_files", "activating_release", "ready_to_launch" };
+    var lines = std.mem.splitScalar(u8, log, '\n');
+    var next: usize = 0;
+    while (lines.next()) |line| {
+        if (next == expected.len) break;
+        var prefix_buf: [64]u8 = undefined;
+        const prefix = try std.fmt.bufPrint(&prefix_buf, "stage: {s} +", .{expected[next]});
+        if (!std.mem.startsWith(u8, line, prefix)) continue;
+        try std.testing.expect(std.mem.endsWith(u8, line, " ms"));
+        next += 1;
+    }
+    try std.testing.expectEqual(expected.len, next);
 }

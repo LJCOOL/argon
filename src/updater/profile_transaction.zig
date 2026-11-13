@@ -35,9 +35,13 @@ pub const Engine = struct {
     progress: ?ProgressSink = null,
     /// Injects failures after directory syncs for durability tests.
     sync_parent_hook: ?*const fn ([]const u8) anyerror!void = null,
+    /// Marks when `run` started, for the stage timings written to `log_file`.
+    run_start_ns: ?i64 = null,
+    last_logged_stage: ?ProgressStage = null,
 
     /// Recovers pending operations and installs one verified image release.
     pub fn run(self: *Engine) !RunResult {
+        self.run_start_ns = self.monotonicNs();
         self.emit(.{ .stage = .checking_package });
         var root = try std.Io.Dir.openDirAbsolute(self.io, self.layout.root, .{ .iterate = true });
         defer root.close(self.io);
@@ -375,7 +379,24 @@ pub const Engine = struct {
     }
 
     fn emit(self: *Engine, event: ProgressEvent) void {
+        if (event == .stage) self.logStage(event.stage);
         if (self.progress) |sink| sink.publish(event);
+    }
+
+    fn monotonicNs(self: *Engine) i64 {
+        return @intCast(std.Io.Clock.awake.now(self.io).nanoseconds);
+    }
+
+    /// Writes `stage: <tag> +<ms> ms` when the stage changes, so slow card steps show in the log.
+    fn logStage(self: *Engine, stage: ProgressStage) void {
+        const file = self.log_file orelse return;
+        if (self.last_logged_stage == stage) return;
+        self.last_logged_stage = stage;
+        const start = self.run_start_ns orelse return;
+        const elapsed_ms = @divTrunc(self.monotonicNs() - start, std.time.ns_per_ms);
+        var buffer: [64]u8 = undefined;
+        const line = std.fmt.bufPrint(&buffer, "stage: {s} +{d} ms\n", .{ @tagName(stage), elapsed_ms }) catch return;
+        file.writeStreamingAll(self.io, line) catch {}; // best-effort: timing must not block the update
     }
 };
 
