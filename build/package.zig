@@ -4,9 +4,8 @@ const std = @import("std");
 const modules = @import("modules.zig");
 const tests = @import("tests.zig");
 const test_module = @import("test_module.zig");
+const device_profiles = @import("device_profiles.zig");
 
-/// Names the release profile `make dist` builds cores for.
-const profile_name = "armv7-neon-gnueabihf-glibc217";
 /// Receives `make -C vendor/argon dist` output: cores/<profile>/, common/systems/ and Roms/.
 const argon_out = "zig-out/argon";
 
@@ -60,10 +59,9 @@ pub fn createTools(b: *std.Build, config: modules.Config) Tools {
 }
 
 /// Registers deployment, deterministic archives, and updater integration dependencies.
-pub fn register(b: *std.Build, config: modules.Config, production: modules.Production, tools: Tools, host: tests.HostTests) void {
+pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(modules.Device, modules.Production), tools: Tools, host: tests.HostTests) void {
     const optimize = config.optimize;
     const version = config.version;
-    const updater_exe = production.updater;
     const test_step = host.aggregate;
     const install_host_updater = host.install_updater;
     const install_package_exe = tools.install_generator;
@@ -75,54 +73,64 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     const image_tests_step = b.step("runtime-image-tests", "Verify deterministic runtime images");
     image_tests_step.dependOn(&image_tests.step);
     const loop_probe_step = b.step("loop-probe-dist", "Assemble the optional Mini Flip loop probe overlay");
-    const profile_dir = "dist/profiles/armv7-neon-gnueabihf-glibc217";
     const common_dir = "dist/common";
+    var profile_ids: []const u8 = "";
+    for (std.enums.values(modules.Device)) |device| {
+        profile_ids = b.fmt("{s}{s}{s}", .{ profile_ids, if (profile_ids.len == 0) "" else " ", device_profiles.profileFor(device).id });
+    }
 
     const allow_unpushed_argon = b.option(bool, "allow-unpushed-argon", "Package a vendor/argon commit that is not on its remote (local testing only)") orelse false;
-    const argon_cores = argon_out ++ "/cores/" ++ profile_name;
     const argon_systems = argon_out ++ "/common/systems";
 
-    const err_msg = " || { echo 'Run `zig build` first, then re-run `zig build dist`' >&2; exit 1; }";
     const argon_clean = "test -z \"$(git -C vendor/argon status --porcelain --ignore-submodules=dirty)\"" ++
         " || { echo 'vendor/argon has uncommitted changes; commit them to argon first' >&2; exit 1; }";
     const argon_pushed = " && test -n \"$(git -C vendor/argon branch -r --contains HEAD)\"" ++
         " || { echo 'vendor/argon HEAD is not pushed; push it or pass -Dallow-unpushed-argon' >&2; exit 1; }";
     const preflight = b.addSystemCommand(&.{
         "sh", "-c",
-        b.fmt(
-            "test -f zig-out/bin/argon{s} && {s}{s}",
-            .{ err_msg, argon_clean, if (allow_unpushed_argon) "" else argon_pushed },
-        ),
+        b.fmt("{s}{s}", .{ argon_clean, if (allow_unpushed_argon) "" else argon_pushed }),
     });
     assembly_step.dependOn(&preflight.step);
 
     // argon's Makefile owns core builds (including DSperate's DS_* options) and the Roms layout.
     const make_dist = b.addSystemCommand(&.{
         "sh", "-c",
-        "rm -rf " ++ argon_systems ++ " " ++ argon_out ++ "/Roms && make -C vendor/argon dist PROFILES=" ++ profile_name ++
-            " OUT=\"$(pwd)/" ++ argon_out ++ "\"",
+        b.fmt("rm -rf " ++ argon_systems ++ " " ++ argon_out ++ "/Roms && make -C vendor/argon dist PROFILES=\"{s}\"" ++
+            " OUT=\"$(pwd)/" ++ argon_out ++ "\"", .{profile_ids}),
     });
     make_dist.step.dependOn(&preflight.step);
 
-    const mk_bin = b.addSystemCommand(&.{
-        "sh", "-c", "mkdir -p " ++ profile_dir ++ " " ++ profile_dir ++ "/cores",
-    });
-    mk_bin.step.dependOn(&preflight.step);
+    // Each device's binaries come from this build graph, never from a possibly stale zig-out/bin.
+    for (std.enums.values(modules.Device)) |device| {
+        const production = releases.get(device);
+        const id = device_profiles.profileFor(device).id;
+        const profile_dir = b.fmt("dist/profiles/{s}", .{id});
+        const mk_dirs = b.addSystemCommand(&.{ "mkdir", "-p", b.fmt("{s}/cores", .{profile_dir}), b.fmt("dist/boot/bootstrap/{s}", .{id}) });
+        mk_dirs.step.dependOn(&preflight.step);
+        for ([_]struct { *std.Build.Step.Compile, []const u8 }{
+            .{ production.launcher, b.fmt("{s}/argon", .{profile_dir}) },
+            .{ production.updater, b.fmt("{s}/argon-update", .{profile_dir}) },
+            .{ production.updater, b.fmt("dist/boot/bootstrap/{s}/argon-update", .{id}) },
+        }) |binary| {
+            const install = b.addSystemCommand(&.{ "install", "-m", "0755" });
+            install.addFileArg(binary[0].getEmittedBin());
+            install.addArg(binary[1]);
+            install.step.dependOn(&mk_dirs.step);
+            assembly_step.dependOn(&install.step);
+        }
+        const cp_cores = b.addSystemCommand(&.{
+            "sh", "-c",
+            b.fmt("rm -f {0s}/cores/*_libretro.so && for core in $(sed -n 's/^CORES := //p' vendor/argon/cores/Makefile); do" ++
+                " cp -p " ++ argon_out ++ "/cores/{1s}/${{core}}_libretro.so {0s}/cores/ || exit 1; done", .{ profile_dir, id }),
+        });
+        cp_cores.step.dependOn(&mk_dirs.step);
+        cp_cores.step.dependOn(&make_dist.step);
+        assembly_step.dependOn(&cp_cores.step);
+    }
 
-    const cp_argon = b.addSystemCommand(&.{
-        "sh", "-c", "cp -p zig-out/bin/argon " ++ profile_dir ++ "/argon",
-    });
-    cp_argon.step.dependOn(&mk_bin.step);
-    assembly_step.dependOn(&cp_argon.step);
-
-    const cp_cores = b.addSystemCommand(&.{
-        "sh", "-c",
-        "rm -f " ++ profile_dir ++ "/cores/*_libretro.so && for core in $(sed -n 's/^CORES := //p' vendor/argon/cores/Makefile); do" ++
-            " cp -p " ++ argon_cores ++ "/${core}_libretro.so " ++ profile_dir ++ "/cores/ || exit 1; done",
-    });
-    cp_cores.step.dependOn(&cp_argon.step);
-    cp_cores.step.dependOn(&make_dist.step);
-    assembly_step.dependOn(&cp_cores.step);
+    const cp_hook = b.addSystemCommand(&.{ "sh", "-c", "mkdir -p dist/System/starts && install -m 0755 bootstrap/argon-brick-hook dist/System/starts/00-argon.sh" });
+    cp_hook.step.dependOn(&preflight.step);
+    assembly_step.dependOn(&cp_hook.step);
 
     const mk_themes_dir = b.addSystemCommand(&.{
         "sh", "-c", "mkdir -p " ++ common_dir ++ "/system",
@@ -157,9 +165,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     cp_licenses.step.dependOn(&make_dist.step);
     assembly_step.dependOn(&cp_licenses.step);
 
-    const mk_tmp_update = b.addSystemCommand(&.{
-        "sh", "-c", "mkdir -p dist/boot/bootstrap/armv7-neon-gnueabihf-glibc217",
-    });
+    const mk_tmp_update = b.addSystemCommand(&.{ "mkdir", "-p", "dist/boot" });
     mk_tmp_update.step.dependOn(&preflight.step);
 
     const module_dir = b.option([]const u8, "deployment-module-dir", "Verified deployment module artifacts") orelse "bootstrap/early-module/artifacts";
@@ -187,22 +193,10 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
         loop_probe_step.dependOn(&copy_file.step);
     }
 
-    const cp_bootstrap_helper = b.addSystemCommand(&.{ "install", "-m", "0755" });
-    cp_bootstrap_helper.addFileArg(updater_exe.getEmittedBin());
-    cp_bootstrap_helper.addArg("dist/boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update");
-    cp_bootstrap_helper.step.dependOn(&mk_tmp_update.step);
-    assembly_step.dependOn(&cp_bootstrap_helper.step);
-
-    const cp_profile_helper = b.addSystemCommand(&.{ "install", "-m", "0755" });
-    cp_profile_helper.addFileArg(updater_exe.getEmittedBin());
-    cp_profile_helper.addArg(profile_dir ++ "/argon-update");
-    cp_profile_helper.step.dependOn(&mk_bin.step);
-    assembly_step.dependOn(&cp_profile_helper.step);
-
     const cp_devices = b.addSystemCommand(&.{
         "sh", "-c", "cp -p bootstrap/devices.toml dist/devices.toml",
     });
-    cp_devices.step.dependOn(&mk_bin.step);
+    cp_devices.step.dependOn(&preflight.step);
     assembly_step.dependOn(&cp_devices.step);
 
     const run_image = b.addRunArtifact(package_exe);

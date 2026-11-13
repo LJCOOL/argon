@@ -41,7 +41,25 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(production.updater);
     const host = tests.register(b, config);
     const tools = package.createTools(b, config);
-    package.register(b, config, production, tools, host);
+
+    // A release carries every device, whichever one -Ddevice installs.
+    var releases: std.EnumArray(Device, modules.Production) = undefined;
+    for (std.enums.values(Device)) |release_device| {
+        if (release_device == device) {
+            releases.set(release_device, production);
+            continue;
+        }
+        const release_options = b.addOptions();
+        release_options.addOption(Device, "device", release_device);
+        const release_target = b.resolveTargetQuery(device_profiles.profileFor(release_device).targetQuery());
+        var release_config = config;
+        release_config.device = release_device;
+        release_config.target = release_target;
+        release_config.build_options = release_options;
+        release_config.z2d = b.dependency("z2d", .{ .target = release_target, .optimize = optimize }).module("z2d");
+        releases.set(release_device, modules.createProduction(b, release_config));
+    }
+    package.register(b, config, releases, tools, host);
 
     const atlas_gen = b.addExecutable(.{
         .name = "gen_atlas",
