@@ -144,6 +144,9 @@ pub const last_autosave_path = _shared.last_autosave_path;
 /// Re-exports the recents persistence path.
 pub const recents_path = _shared.recents_path;
 
+/// Names the release profile this build belongs to.
+pub const profile_id: []const u8 = "armv7-neon-gnueabihf-glibc217";
+
 /// Identifies Mini Flip hall-sensor sysfs node.
 pub const hall_sensor_sysfs = "/sys/devices/soc0/soc/soc:hall-mh248/hallvalue";
 
@@ -196,17 +199,8 @@ pub fn enableSpeakerAmp() void {
     }
 }
 
-/// Reports whether evdev key `code` is currently held on `fd`; false when the query fails.
-pub fn isKeyHeld(fd: i32, code: u16) bool {
-    const key_max = 0x2ff;
-    var bits = [_]u8{0} ** (key_max / 8 + 1);
-    if (code > key_max) return false;
-    // EVIOCGKEY(len) = _IOC(_IOC_READ, 'E', 0x18, len)
-    const req: u32 = (2 << 30) | (@as(u32, bits.len) << 16) | ('E' << 8) | 0x18;
-    const rc: isize = @bitCast(linux.ioctl(fd, req, @intFromPtr(&bits)));
-    if (rc < 0) return false;
-    return bits[code / 8] & (@as(u8, 1) << @intCast(code % 8)) != 0;
-}
+/// Re-exports the held-key query.
+pub const isKeyHeld = _shared.isKeyHeld;
 
 /// Reads the headphone jack line, returning true when a plug is present.
 /// Exports GPIO45 and returns null when the line is not yet readable.

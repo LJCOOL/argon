@@ -1,5 +1,8 @@
 //! Owns shared storage and transient-state paths.
 
+const std = @import("std");
+const linux = std.os.linux;
+
 /// Identifies the mounted SD-card root.
 pub const sdcard_path = "/mnt/SDCARD";
 /// Identifies the ROM collection directory.
@@ -76,3 +79,15 @@ pub const update_transaction_path = update_dir_path ++ "/transaction";
 pub const update_installed_version_path = update_dir_path ++ "/installed-version";
 /// Identifies the update status record.
 pub const update_status_path = update_dir_path ++ "/status";
+
+/// Reports whether evdev key `code` is currently held on `fd`; false when the query fails.
+pub fn isKeyHeld(fd: i32, code: u16) bool {
+    const key_max = 0x2ff;
+    var bits = [_]u8{0} ** (key_max / 8 + 1);
+    if (code > key_max) return false;
+    // EVIOCGKEY(len) = _IOC(_IOC_READ, 'E', 0x18, len)
+    const req: u32 = (2 << 30) | (@as(u32, bits.len) << 16) | ('E' << 8) | 0x18;
+    const rc: isize = @bitCast(linux.ioctl(fd, req, @intFromPtr(&bits)));
+    if (rc < 0) return false;
+    return bits[code / 8] & (@as(u8, 1) << @intCast(code % 8)) != 0;
+}

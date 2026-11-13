@@ -317,6 +317,15 @@ fn shutdownAnimationsEnabled() bool {
     return settings.parseAnimations(buf[0..@intCast(count)]);
 }
 
+/// Moves `fd` back to offset 0; 32-bit targets have only the split-offset llseek.
+fn rewind(fd: i32) void {
+    if (comptime @bitSizeOf(usize) == 32) {
+        _ = linux.llseek(fd, 0, null, 0);
+    } else {
+        _ = linux.lseek(fd, 0, 0);
+    }
+}
+
 /// Animates shutdown for owner and returns resume ownership to the caller.
 pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
     const stop_ret = linux.kill(owner_pid, linux.SIG.STOP);
@@ -343,7 +352,7 @@ pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
     _ = linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo));
 
     if (!shutdownAnimationsEnabled()) {
-        _ = linux.llseek(fd, 0, null, 0);
+        rewind(fd);
         _ = linux.write(fd, &fb_zero_buf, fb_size);
         vinfo.yoffset = 0;
         vinfo.activate = fb_mod.FB_ACTIVATE_NOW;
@@ -360,7 +369,7 @@ pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
         if (elapsed >= SQUEEZE_NS) break;
         const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(SQUEEZE_NS));
         renderCrtSqueezeFrame(t, &fb_anim_src, &fb_anim_scratch);
-        _ = linux.llseek(fd, 0, null, 0);
+        rewind(fd);
         _ = linux.write(fd, &fb_anim_scratch, fb_size);
         vinfo.yoffset = 0;
         vinfo.activate = fb_mod.FB_ACTIVATE_NOW;
@@ -373,14 +382,14 @@ pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
         if (elapsed >= FADE_NS) break;
         const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(FADE_NS));
         renderCrtFadeFrame(t, &fb_anim_src, &fb_anim_scratch);
-        _ = linux.llseek(fd, 0, null, 0);
+        rewind(fd);
         _ = linux.write(fd, &fb_anim_scratch, fb_size);
         vinfo.yoffset = 0;
         vinfo.activate = fb_mod.FB_ACTIVATE_NOW;
         _ = linux.ioctl(fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(&vinfo));
     }
 
-    _ = linux.llseek(fd, 0, null, 0);
+    rewind(fd);
     _ = linux.write(fd, &fb_zero_buf, fb_size);
     vinfo.yoffset = 0;
     vinfo.activate = fb_mod.FB_ACTIVATE_NOW;

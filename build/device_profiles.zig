@@ -5,6 +5,8 @@ const modules = @import("modules.zig");
 
 /// Describes how to compile application and core code for one device.
 pub const Profile = struct {
+    /// Names the release profile directory.
+    id: []const u8,
     /// Selects the CPU architecture.
     cpu_arch: std.Target.Cpu.Arch,
     /// Selects the CPU model.
@@ -36,6 +38,7 @@ pub const Profile = struct {
 pub fn profileFor(device: modules.Device) Profile {
     return switch (device) {
         .flip => .{
+            .id = "armv7-neon-gnueabihf-glibc217",
             .cpu_arch = .arm,
             .cpu_model = &std.Target.arm.cpu.cortex_a7,
             .abi = .gnueabihf,
@@ -43,6 +46,16 @@ pub fn profileFor(device: modules.Device) Profile {
             .core_target = "arm-linux-gnueabihf.2.17.0",
             .simd_cflags = &.{ "-mfpu=neon-vfpv4", "-mfloat-abi=hard", "-marm" },
             .cpu_cflag = "-mcpu=cortex_a7",
+        },
+        .brick => .{
+            .id = "aarch64-gnu-glibc217",
+            .cpu_arch = .aarch64,
+            .cpu_model = &std.Target.aarch64.cpu.cortex_a53,
+            .abi = .gnu,
+            .glibc_version = .{ .major = 2, .minor = 17, .patch = 0 },
+            .core_target = "aarch64-linux-gnu.2.17.0",
+            .simd_cflags = &.{},
+            .cpu_cflag = "-mcpu=cortex_a53",
         },
     };
 }

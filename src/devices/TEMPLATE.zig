@@ -92,6 +92,9 @@ pub const axp_test_path: []const u8 = ???;
 /// Names the placeholder device for diagnostics.
 pub const device_display_name: []const u8 = ???;
 
+/// Names the placeholder release profile, matching `device_profiles.Profile.id`.
+pub const profile_id: []const u8 = ???;
+
 
 
 /// Exposes the placeholder CPU clock controls; reuse or replace the SigmaStar helpers.

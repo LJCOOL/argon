@@ -11,6 +11,7 @@ pub const DeviceConfig = ConfigType.DeviceConfig;
 /// Selects values for the active target.
 pub const config: DeviceConfig = switch (build_ops.device) {
     .flip => @import("flip.zig").config,
+    .brick => @import("brick.zig").config,
 };
 
 /// Re-exports the panel orientation enumeration.
@@ -23,6 +24,8 @@ pub const frame_request = @import("frame_request.zig");
 
 const _outputs = switch (build_ops.device) {
     .flip => @import("flip_outputs.zig"),
+    // Inert until the Brick presenter and audio sink land; the launcher draws through its CPU fallback.
+    .brick => @import("host_outputs.zig"),
 };
 /// Selects the launcher frame presenter for the build.
 pub const Presenter = _outputs.Presenter;
@@ -122,7 +125,10 @@ pub const update_status_path = _shared.update_status_path;
 
 const _hw = switch (build_ops.device) {
     .flip => @import("flip.zig"),
+    .brick => @import("brick.zig"),
 };
+/// Re-exports the release profile this build belongs to.
+pub const profile_id = _hw.profile_id;
 /// Re-exports the device hall-sensor control path.
 pub const hall_sensor_sysfs = _hw.hall_sensor_sysfs;
 /// Re-exports the device brightness control path.

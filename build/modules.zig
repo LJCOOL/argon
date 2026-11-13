@@ -4,7 +4,7 @@ const std = @import("std");
 const device_profiles = @import("device_profiles.zig");
 
 /// Selects the supported device configuration.
-pub const Device = enum { flip };
+pub const Device = enum { flip, brick };
 
 /// Supplies selected targets, options, and rendering dependencies.
 pub const Config = struct {
@@ -372,6 +372,10 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     const fb_mod = appModule(b, target, optimize, .{ .root = "src/platform/fb.zig" });
     exe.root_module.addImport("fb", fb_mod);
+    // A device without its own outputs selects the inert host outputs, which draw through these.
+    device_mod.addImport("fb", fb_mod);
+    device_mod.addImport("z2d", z2d_mod);
+    device_mod.addImport("art_frame_plan", art_frame_plan_mod);
 
     const power_mod = appModule(b, target, optimize, .{
         .root = "src/launcher/power/power.zig",
