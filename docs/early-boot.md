@@ -11,13 +11,17 @@ The supervisor handles updates, runtime mounting, rollback, retries, and powerof
 Use `zig build package` to create the installer seed, application archive, and release metadata. Extract `dist/argon-seed.zip` to a fresh SD card and copy `dist/argon.zip` to its root. The seed contains:
 
 ```text
-boot/00-argon-miyoo-loop.ko
-boot/10-argon-early.ko
-boot/argon-early-start
-boot/argon-supervisor
 boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update
+boot/bootstrap/aarch64-gnu-glibc217/argon-update
+boot/argon-supervisor
+boot/argon-early-start
+boot/00-argon-miyoo-loop.ko
 .tmp_update/runtime.sh
+System/starts/00-argon.sh
+boot/10-argon-early.ko
 ```
+
+The list is the format 4 publication order. `System/starts/00-argon.sh` is the TrimUI Brick hook; the Mini Flip ignores it, and the Brick ignores the numbered modules and the stock blocker.
 
 Both numbered modules ship under their final names; no manual renaming is required. Native updates publish the same files before selecting the new active release. Publication replaces files atomically, preserving opened files used by the running supervisor and native helper. The early hook is published last. The update journal retries interrupted publication.
 

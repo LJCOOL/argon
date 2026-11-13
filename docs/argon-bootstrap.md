@@ -2,6 +2,10 @@
 
 Stock Miyoo Linux loads `/boot/00-argon-miyoo-loop.ko` followed by `/boot/10-argon-early.ko`. The early module starts `/boot/argon-early-start`, which executes `/boot/argon-supervisor`. The supervisor mounts the selected runtime image read-only beneath `/tmp`, launches Argon, and logs to `/.logs/argon-supervisor.log`. A permanent `/.tmp_update/runtime.sh` blocks the stock frontend.
 
+On the TrimUI Brick (TG3040), stock firmware runs `/System/starts/00-argon.sh` before any stock service. The hook returns at once on any other device. On a Brick it starts stock `trimui_inputd`, waits up to five seconds for the "TRIMUI Player1" gamepad, runs `/boot/argon-supervisor` with `ARGON_PROFILE=aarch64-gnu-glibc217`, and never returns, so stock MainUI never starts. It logs to `/.logs/argon-brick-boot.log`. Without a supervisor it returns to stock. The supervisor defaults to the Mini Flip profile, exports `ARGON_PROFILE` so its post-update restart keeps it, and refuses an unknown profile by powering off. Library paths follow the profile: `/lib:/config/lib:/customer/lib` on the Flip, `/lib:/usr/lib` on the Brick, each after the image's own `lib`.
+
+A Brick card must not carry `/.tmp_update/updater` from another frontend install; stock firmware would run that launcher instead. Rename it aside before the first Argon boot.
+
 All Argon startup machinery lives in `/boot`; `.tmp_update` contains only the stock blocker. Runtime commands poll every 50 ms with a default two-second timeout. There is no stock-launch fallback or loop-driver availability check.
 
 ## Fresh card
@@ -9,15 +13,14 @@ All Argon startup machinery lives in `/boot`; `.tmp_update` contains only the st
 Install SquashFS tools 4.7.5 and put `mksquashfs` and `unsquashfs` on PATH. Build the ARM launcher, then assemble the distribution and archive:
 
 ```sh
-zig build -Doptimize=ReleaseFast
 zig build package -Doptimize=ReleaseFast -Dversion=1.2.3
 ```
 
-`zig build dist` runs `make -C vendor/argon dist` into `zig-out/argon` to build cores, system metadata and the `Roms/<system>` layout, stages runtime files and creates `dist/runtime.sqfs`. Both commands validate launcher/core compatibility before image creation. `zig build package` creates `dist/argon.zip`, `dist/argon-seed.zip`, and `dist/argon-release.json`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
+`zig build dist` builds the launcher and helper for every device, runs `make -C vendor/argon dist` for both profiles into `zig-out/argon` to build cores, system metadata and the `Roms/<system>` layout, stages runtime files and creates `dist/runtime.sqfs`. Staged binaries come from the build graph, never from `zig-out/bin`. Both commands validate launcher/core compatibility before image creation. `zig build package` creates `dist/argon.zip`, `dist/argon-seed.zip`, and `dist/argon-release.json`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
 
-Extract `dist/argon-seed.zip` into the card root, then copy `dist/argon.zip` to `/argon.zip`. The seed installs both numbered modules, `boot/argon-early-start`, `boot/argon-supervisor`, `boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update`, and `.tmp_update/runtime.sh`, plus empty `Bios/` and `Roms/<system>/` folders for every system. Preserve the helpers' executable modes. Format 3 requires a clean installation with these matching bootstrap files; the old directory updater cannot install it.
+Extract `dist/argon-seed.zip` into the card root, then copy `dist/argon.zip` to `/argon.zip`. The seed installs the eight bootstrap files in format 4 publication order: the Flip helper `boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update`, the Brick helper `boot/bootstrap/aarch64-gnu-glibc217/argon-update`, `boot/argon-supervisor`, `boot/argon-early-start`, `boot/00-argon-miyoo-loop.ko`, `.tmp_update/runtime.sh`, `System/starts/00-argon.sh` and `boot/10-argon-early.ko`. It adds empty `Bios/` and `Roms/<system>/` folders for every system. Modules are 0644 and everything else 0755; preserve those modes. No seed or archive ever contains `.tmp_update/updater`.
 
-The archive contains `runtime.sqfs`, `devices.toml`, and the complete boot payload from the seed. The image contains Argon, cores, libraries, common system metadata, themes, and `release.toml`. The module and update helpers remain outside the image. Packaging validates the checked-in early module and loop digests; the separate `argon-miyoo-modules` repository builds modules with pinned inputs documented in [early boot](early-boot.md). This release supports only the Mini Flip profile `armv7-neon-gnueabihf-glibc217`.
+The format 4 archive (`minimum_updater = "1.1.0"`, `profiles = ["armv7-neon-gnueabihf-glibc217", "aarch64-gnu-glibc217"]`) contains `runtime.sqfs`, `devices.toml` with a `[flip]` and a `[brick]` section, and the complete boot payload from the seed. The image contains common system metadata, themes, `release.toml`, and one `profiles/<id>/` tree per device with Argon, cores and libraries. The module and update helpers remain outside the image. Packaging validates the checked-in early module and loop digests; the separate `argon-miyoo-modules` repository builds modules with pinned inputs documented in [early boot](early-boot.md). Packaging refuses a release missing either profile, a binary of the wrong ELF class or machine for its profile, or one needing glibc newer than 2.17.
 
 ## GitHub Actions
 
@@ -27,19 +30,19 @@ The workflows install Zig 0.16.0 and SquashFS tools 4.7.5 from verified upstream
 
 Both scripts run locally: `sh tools/ci/check.sh`, then `sh tools/ci/package.sh v1.2.3`, which leaves the three files in `dist/`. Only the workflow uploads the artifact and publishes the release. To exercise the workflows themselves, push a branch or tag.
 
-The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write roots `.tmp_update`, `boot`, `Roms` and `Bios`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
+The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write roots `.tmp_update`, `boot`, `System`, `Roms` and `Bios`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
 
 ## Update and recovery
 
 For later updates, replace `/argon.zip` and reboot. The card-root native helper verifies manifest sizes and SHA-256 digests, stages the complete release under `/.updates/staging-release/`, syncs it, and renames it to `/.argon/releases/<version>/`. It atomically replaces the native helper, supervisor, early helper, loop module, stock blocker, and early module in that order, then atomically updates `/.updates/active-version`. The prior release remains selected by `/.updates/previous-version`; older releases are pruned.
 
-Helper 1.1.0 also installs format 4 releases, which carry several device profiles. A format 4 manifest lists its card-root bootstrap files in publication order (`bootstrap = [...]`), so a release can add hooks for new devices, such as `System/starts/00-argon.sh`, without a new helper. The helper accepts the release only when it includes the helper's own profile, that profile's `boot/bootstrap/<profile>/argon-update`, and a `devices.toml` entry mapping some device to that profile. Bootstrap files may not touch `.argon`, `.updates`, `argon.zip`, `Roms`, `Saves`, `Bios`, `.data`, `.config`, or `.logs`. Other files must sit at the top level of the release directory. The release records its order in `.bootstrap-order`, so recovery republishes the same files. After a successful helper run, the supervisor restarts once into the published `boot/argon-supervisor`, so the newly installed supervisor checks the new image.
+Helper 1.1.0 also installs format 4 releases, which carry several device profiles. Every package is format 4; only a Flip helper installs a format 3 release. A format 4 manifest lists its card-root bootstrap files in publication order (`bootstrap = [...]`), so a release can add hooks for new devices, such as `System/starts/00-argon.sh`, without a new helper. The helper accepts the release only when it includes the helper's own profile, that profile's `boot/bootstrap/<profile>/argon-update`, and a `devices.toml` entry mapping some device to that profile. Bootstrap files may not touch `.argon`, `.updates`, `argon.zip`, `Roms`, `Saves`, `Bios`, `.data`, `.config`, or `.logs`. Other files must sit at the top level of the release directory. The release records its order in `.bootstrap-order`, so recovery republishes the same files. After a successful helper run, the supervisor restarts once into the published `boot/argon-supervisor`, so the newly installed supervisor checks the new image.
 
-The numbered boot modules load loop before dispatching the supervisor. Before launch, the supervisor creates missing loop device nodes, mounts the image read-only, and checks its version/profile marker. Argon receives `ARGON_COMMON_ROOT`, `ARGON_PROFILE_ROOT`, and `ARGON_RELEASE_VERSION` from the mounted image.
+The numbered boot modules load loop before dispatching the supervisor. Before launch, the supervisor creates missing loop device nodes, mounts the image read-only, and checks its marker. The marker is `version = "<v>"` followed by `profiles = [...]`, which must list the supervisor's profile as a whole element. The single-profile form `profile = "<id>"` of releases 1.0.1 and 1.0.2 is still accepted for the supervisor's own profile, so the Flip can roll back to them. Argon receives `ARGON_COMMON_ROOT`, `ARGON_PROFILE_ROOT`, and `ARGON_RELEASE_VERSION` from the mounted image.
 
 The update journal completes interrupted publication on the next run. A different `argon.zip` can then be processed in the same run. To request manual rollback, create an empty `/.updates/rollback` file and reboot. The rollback journal records a fixed source and target so interruption cannot swap the versions twice. Rollback leaves the card-root bootstrap installed; its format 3 contract supports the retained image.
 
-If the active release cannot mount, validate, or launch successfully, bootstrap tries the distinct previous release once. An abnormal launcher exit before the default 60-second stability threshold counts as an early launch failure. If neither release launches, bootstrap logs the failure, syncs the card, and requests BusyBox poweroff. A failed orderly request triggers `busybox poweroff -f`. If a shutdown request returns control, bootstrap waits without relaunching Argon.
+If the active release cannot mount, validate, or launch successfully, bootstrap tries the distinct previous release once. It first checks that release's `devices.toml` for its own profile; a previous release without it, such as a Flip-only 1.0.x on a Brick, would also downgrade the other device, so bootstrap powers off instead. An abnormal launcher exit before the default 60-second stability threshold counts as an early launch failure. If neither release launches, bootstrap logs the failure, syncs the card, and requests BusyBox poweroff. A failed orderly request triggers `busybox poweroff -f`. If a shutdown request returns control, bootstrap waits without relaunching Argon.
 
 ROMs, BIOS, saves, save states, settings, and logs stay at `/Roms`, `/Bios`, `/Saves`, `/.data`, and `/.logs`. The updater never owns these paths.
 
@@ -60,6 +63,8 @@ zig build test
 zig build runtime-image-tests
 zig build updater-integration-tests
 sh bootstrap/updater_test.sh
+ARGON_TEST_SUPERVISOR="$PWD/bootstrap/argon-supervisor" sh bootstrap/updater_test.sh
+sh bootstrap/brick_hook_test.sh
 ```
 
 Host tests mock mount, module, node, and poweroff commands. On the Mini Flip, verify a clean image install, launcher/core startup, writable saves/settings/logs, a second-image update, manual rollback, invalid-active fallback, and early launcher failure. Deliberately make both retained releases unlaunchable and confirm real device poweroff. Record boot latency, peak update storage, and game/core load behavior. Host checks cannot establish hardware shutdown behavior.
