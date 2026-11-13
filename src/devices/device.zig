@@ -149,3 +149,5 @@ pub const enableSpeakerAmp = _hw.enableSpeakerAmp;
 pub const readHeadphonePlugged = _hw.readHeadphonePlugged;
 /// Re-exports the held-key query.
 pub const isKeyHeld = _hw.isKeyHeld;
+/// Re-exports the input setup run once at launcher start.
+pub const input = _hw.input;

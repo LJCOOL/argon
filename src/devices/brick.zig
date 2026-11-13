@@ -76,3 +76,6 @@ pub fn readHeadphonePlugged() ?bool {
 
 /// Re-exports the held-key query.
 pub const isKeyHeld = _shared.isKeyHeld;
+
+/// Merges the Brick input devices into one device at `config.input_device`.
+pub const input = @import("brick/input_merger.zig");

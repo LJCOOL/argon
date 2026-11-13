@@ -129,3 +129,35 @@ test "sourceForName matches the three Brick devices" {
     try std.testing.expectEqual(@as(?t.Source, .power), t.sourceForName("axp2202-pek"));
     try std.testing.expectEqual(@as(?t.Source, null), t.sourceForName("audiocodec sunxi Audio Jack"));
 }
+
+const evdev = @import("brick/evdev.zig");
+const uinput = @import("brick/uinput.zig");
+
+test "evdev and uinput requests match the 64-bit kernel ABI" {
+    const IOCTL = std.os.linux.IOCTL;
+    try std.testing.expectEqual(IOCTL.IOR('E', 0x06, [256]u8), evdev.EVIOCGNAME_256);
+    try std.testing.expectEqual(@as(u32, 0x81004506), evdev.EVIOCGNAME_256);
+    try std.testing.expectEqual(IOCTL.IOR('E', 0x18, [96]u8), evdev.EVIOCGKEY_96);
+    try std.testing.expectEqual(@as(u32, 0x80604518), evdev.EVIOCGKEY_96);
+    try std.testing.expectEqual(IOCTL.IOR('E', 0x1b, [8]u8), evdev.EVIOCGSW_8);
+    try std.testing.expectEqual(@as(u32, 0x8008451b), evdev.EVIOCGSW_8);
+    try std.testing.expectEqual(IOCTL.IOR('E', 0x40 + 16, [24]u8), evdev.eviocgabs(16));
+    try std.testing.expectEqual(@as(u32, 0x80184545), evdev.eviocgabs(5));
+
+    try std.testing.expectEqual(IOCTL.IOW('U', 100, c_int), uinput.UI_SET_EVBIT);
+    try std.testing.expectEqual(@as(u32, 0x40045564), uinput.UI_SET_EVBIT);
+    try std.testing.expectEqual(IOCTL.IOW('U', 101, c_int), uinput.UI_SET_KEYBIT);
+    try std.testing.expectEqual(@as(u32, 0x40045565), uinput.UI_SET_KEYBIT);
+    try std.testing.expectEqual(IOCTL.IOW('U', 3, uinput.Setup), uinput.UI_DEV_SETUP);
+    try std.testing.expectEqual(@as(u32, 0x405c5503), uinput.UI_DEV_SETUP);
+    try std.testing.expectEqual(IOCTL.IO('U', 1), uinput.UI_DEV_CREATE);
+    try std.testing.expectEqual(@as(u32, 0x5501), uinput.UI_DEV_CREATE);
+    try std.testing.expectEqual(IOCTL.IOR('U', 44, [64]u8), uinput.UI_GET_SYSNAME_64);
+    try std.testing.expectEqual(@as(u32, 0x8040552c), uinput.UI_GET_SYSNAME_64);
+    try std.testing.expectEqual(@as(usize, 92), @sizeOf(uinput.Setup));
+}
+
+test "eventNode picks the event entry" {
+    try std.testing.expectEqualStrings("event7", uinput.eventNode(&.{ "capabilities", "event7", "name" }).?);
+    try std.testing.expectEqual(@as(?[]const u8, null), uinput.eventNode(&.{"name"}));
+}

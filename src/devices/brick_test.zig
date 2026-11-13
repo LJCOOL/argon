@@ -44,3 +44,11 @@ test "brick config pins the spec values" {
 test "brick cpu clock never maps registers" {
     try std.testing.expectError(error.OpenFailed, brick.cpu_clock.mapRegisters());
 }
+
+test "every device exposes input start" {
+    inline for (.{ brick, @import("flip.zig") }) |dev| {
+        try std.testing.expect(@hasDecl(dev, "input"));
+        const ret = @typeInfo(@TypeOf(dev.input.start)).@"fn".return_type.?;
+        try std.testing.expectEqual(error{InputUnavailable}!void, ret);
+    }
+}

@@ -115,6 +115,14 @@ pub fn isKeyHeld(fd: i32, code: u16) bool {
     return ???;
 }
 
+/// Prepares `config.input_device` once at launcher start; return at once when the hardware already has one input device.
+pub const input = struct {
+    /// Starts the placeholder input setup.
+    pub fn start() error{InputUnavailable}!void {
+        ???;
+    }
+};
+
 /// Supplies the placeholder launcher presenter; see `output_contract.launcher_presenter`.
 pub const Presenter = ???;
 /// Supplies the placeholder presenter submission descriptor.

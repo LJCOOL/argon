@@ -163,6 +163,12 @@ pub const profile_id: []const u8 = "armv7-neon-gnueabihf-glibc217";
 /// Exposes the CPU clock helpers for host tests.
 pub const cpu_clock = @import("flip_cpu_clock.zig");
 
+/// Has nothing to start: host tests read one simulated input device.
+pub const input = struct {
+    /// Returns at once.
+    pub fn start() error{InputUnavailable}!void {}
+};
+
 /// Does nothing on the host.
 pub fn enableSpeakerAmp() void {}
 
@@ -187,4 +193,5 @@ test "host device declares no optional hardware" {
     try @import("std").testing.expect(!config.capabilities.speaker_amp);
     try @import("std").testing.expect(!config.capabilities.lid_sensor);
     enableSpeakerAmp();
+    try @import("std").testing.expectEqual(error{InputUnavailable}!void, @typeInfo(@TypeOf(input.start)).@"fn".return_type.?);
 }

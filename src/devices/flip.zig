@@ -168,6 +168,12 @@ pub const device_display_name: []const u8 = "MINI FLIP";
 /// Exposes the SigmaStar PLL clock controls.
 pub const cpu_clock = @import("flip_cpu_clock.zig");
 
+/// Has nothing to start: every Flip button is on one input device.
+pub const input = struct {
+    /// Returns at once.
+    pub fn start() error{InputUnavailable}!void {}
+};
+
 /// Exports GPIO44, configures it as an output and drives the speaker amplifier on.
 /// Ignores sysfs failures.
 pub fn enableSpeakerAmp() void {
