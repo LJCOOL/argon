@@ -122,7 +122,10 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     device_mod.addImport("flip_gfx_backend", flip_gfx_backend_mod);
     argon_named_mod.addImport("device", device_mod);
 
-    const flip_backend_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip_backend.zig" });
+    const backend_mod = appModule(b, target, optimize, .{ .root = switch (config.device) {
+        .flip => "src/devices/flip_backend.zig",
+        .brick => "src/devices/brick_backend.zig",
+    } });
 
     const theme_mod = appModule(b, target, optimize, .{
         .root = "src/ui/theme.zig",
@@ -202,7 +205,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .imports = &.{
             .{ .name = "device", .module = device_mod },
 
-            .{ .name = "backend", .module = flip_backend_mod },
+            .{ .name = "backend", .module = backend_mod },
         },
     });
     exe.root_module.addImport("vol_brt", vol_brt_mod);
@@ -427,7 +430,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("core_frame", core_frame_mod);
     runner_mod.addImport("archive_file", archive_file_mod);
 
-    runner_mod.addImport("backend", flip_backend_mod);
+    runner_mod.addImport("backend", backend_mod);
     const flip_gfx_mod = appModule(b, target, optimize, .{
         .root = "src/devices/flip/flip_gfx.zig",
         .libc = true,

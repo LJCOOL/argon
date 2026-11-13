@@ -93,10 +93,6 @@ pub const internal_audio_mute_tmpfs_path = _shared.internal_audio_mute_tmpfs_pat
 pub const shutdown_requested_tmpfs_path = _shared.shutdown_requested_tmpfs_path;
 /// Re-exports the shutdown-request staging path.
 pub const shutdown_requested_staging_tmpfs_path = _shared.shutdown_requested_staging_tmpfs_path;
-/// Re-exports the persistent brightness value path.
-pub const brightness_persist_path = _shared.brightness_persist_path;
-/// Re-exports the persistent volume value path.
-pub const volume_persist_path = _shared.volume_persist_path;
 /// Re-exports the browse-mode persistence path.
 pub const browse_mode_path = _shared.browse_mode_path;
 /// Re-exports the last-game persistence path.
@@ -149,5 +145,9 @@ pub const enableSpeakerAmp = _hw.enableSpeakerAmp;
 pub const readHeadphonePlugged = _hw.readHeadphonePlugged;
 /// Re-exports the held-key query.
 pub const isKeyHeld = _hw.isKeyHeld;
+/// Re-exports the persistent brightness value path.
+pub const brightness_persist_path = _hw.brightness_persist_path;
+/// Re-exports the persistent volume value path.
+pub const volume_persist_path = _hw.volume_persist_path;
 /// Re-exports the input setup run once at launcher start.
 pub const input = _hw.input;

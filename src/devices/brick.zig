@@ -74,6 +74,11 @@ pub fn readHeadphonePlugged() ?bool {
     return null;
 }
 
+/// Keeps Brick brightness apart from the Flip's on a shared card.
+pub const brightness_persist_path = _shared.data_path ++ "/brightness-brick";
+/// Keeps Brick volume apart from the Flip's on a shared card.
+pub const volume_persist_path = _shared.data_path ++ "/volume-brick";
+
 /// Re-exports the held-key query.
 pub const isKeyHeld = _shared.isKeyHeld;
 

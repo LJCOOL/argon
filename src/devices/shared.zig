@@ -50,10 +50,6 @@ pub const shutdown_requested_tmpfs_path = "/tmp/argon-shutdown-requested";
 /// Identifies the shutdown-request staging path.
 pub const shutdown_requested_staging_tmpfs_path = "/tmp/argon-shutdown-requested.tmp";
 
-/// Identifies persistent brightness state.
-pub const brightness_persist_path = data_path ++ "/brightness";
-/// Identifies persistent volume state.
-pub const volume_persist_path = data_path ++ "/volume";
 /// Identifies persistent browse-mode state.
 pub const browse_mode_path = data_path ++ "/browse_mode";
 /// Identifies the last-game persistence file.

@@ -131,10 +131,10 @@ pub const internal_audio_mute_tmpfs_path = _shared.internal_audio_mute_tmpfs_pat
 pub const shutdown_requested_tmpfs_path = _shared.shutdown_requested_tmpfs_path;
 /// Re-exports the shutdown-request staging path.
 pub const shutdown_requested_staging_tmpfs_path = _shared.shutdown_requested_staging_tmpfs_path;
-/// Re-exports the persistent brightness value path.
-pub const brightness_persist_path = _shared.brightness_persist_path;
-/// Re-exports the persistent volume value path.
-pub const volume_persist_path = _shared.volume_persist_path;
+/// Identifies persistent brightness state.
+pub const brightness_persist_path = _shared.data_path ++ "/brightness";
+/// Identifies persistent volume state.
+pub const volume_persist_path = _shared.data_path ++ "/volume";
 /// Re-exports the browse-mode persistence path.
 pub const browse_mode_path = _shared.browse_mode_path;
 /// Re-exports the last-game persistence path.

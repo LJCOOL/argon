@@ -110,6 +110,11 @@ pub fn readHeadphonePlugged() ?bool {
     return ???;
 }
 
+/// Names the placeholder persistent brightness file; keep it apart from other devices' on a shared card.
+pub const brightness_persist_path = ???;
+/// Names the placeholder persistent volume file.
+pub const volume_persist_path = ???;
+
 /// Reports whether the key `code` is currently held on input fd `fd`.
 pub fn isKeyHeld(fd: i32, code: u16) bool {
     return ???;

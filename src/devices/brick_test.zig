@@ -56,3 +56,11 @@ test "every device exposes input start" {
 test "brick consumers read the merged input device" {
     try std.testing.expectEqualStrings("/tmp/argon-input", brick.config.input_device);
 }
+
+test "Brick levels persist apart from the Flip's" {
+    const flip = @import("flip.zig");
+    try std.testing.expect(std.mem.endsWith(u8, brick.brightness_persist_path, "/brightness-brick"));
+    try std.testing.expect(std.mem.endsWith(u8, brick.volume_persist_path, "/volume-brick"));
+    try std.testing.expect(!std.mem.eql(u8, brick.brightness_persist_path, flip.brightness_persist_path));
+    try std.testing.expect(!std.mem.eql(u8, brick.volume_persist_path, flip.volume_persist_path));
+}
