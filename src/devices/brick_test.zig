@@ -69,3 +69,8 @@ test "headphone switch bit 2 reads as plugged" {
     try std.testing.expect(brick.headphoneInserted(.{ 0b100, 0, 0, 0, 0, 0, 0, 0 }));
     try std.testing.expect(!brick.headphoneInserted(.{ 0b010, 0, 0, 0, 0, 0, 0, 0 }));
 }
+
+test "Brick UI scale is stored under its own key" {
+    try std.testing.expectEqualStrings("ui_scale_brick", brick.ui_scale_setting_key);
+    try std.testing.expectEqualStrings("ui_scale", @import("flip.zig").ui_scale_setting_key);
+}

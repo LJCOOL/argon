@@ -205,6 +205,9 @@ pub fn enableSpeakerAmp() void {
     }
 }
 
+/// Names the settings key that stores the UI scale.
+pub const ui_scale_setting_key = "ui_scale";
+
 /// Re-exports the held-key query.
 pub const isKeyHeld = _shared.isKeyHeld;
 

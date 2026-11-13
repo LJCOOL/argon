@@ -177,6 +177,9 @@ pub const battery_capacity_path = "";
 /// Is empty: this device reads its battery through `axp_test_path`.
 pub const battery_status_path = "";
 
+/// Names the settings key that stores the UI scale.
+pub const ui_scale_setting_key = "ui_scale";
+
 /// Reports no headphone line on the host.
 pub fn readHeadphonePlugged() ?bool {
     return null;

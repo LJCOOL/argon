@@ -35,7 +35,7 @@ pub fn writeUiScaleBuf(content: []const u8, scale: u8, out_buf: []u8) !usize {
     if (scale == 0) return error.InvalidScale;
     var value_buf: [3]u8 = undefined;
     const value = try std.fmt.bufPrint(&value_buf, "{d}", .{scale});
-    return writeSettingBufFormatted(content, "ui_scale", value, out_buf, false);
+    return writeSettingBufFormatted(content, device.ui_scale_setting_key, value, out_buf, false);
 }
 
 fn formatSettingLine(out_buf: []u8, key: []const u8, value: []const u8, quoted: bool) !usize {
@@ -242,7 +242,7 @@ pub fn writeUiScale(io: std.Io, allocator: std.mem.Allocator, scale: u8, logger:
     if (scale == 0) return;
     var value_buf: [3]u8 = undefined;
     const value = std.fmt.bufPrint(&value_buf, "{d}", .{scale}) catch unreachable;
-    writeSettingInternal(io, allocator, "ui_scale", value, scale, logger);
+    writeSettingInternal(io, allocator, device.ui_scale_setting_key, value, scale, logger);
 }
 
 fn writeSettingInternal(io: std.Io, allocator: std.mem.Allocator, key: []const u8, value: []const u8, raw_scale: ?u8, logger: ?*const fn ([]const u8) void) void {
@@ -365,7 +365,7 @@ pub fn readSectionString(io: std.Io, allocator: std.mem.Allocator, path: []const
 
 /// Reads a positive integer UI scale; device layout selection checks screen fit.
 pub fn parseUiScale(content: []const u8) ?u8 {
-    const value = platform.parseStringSetting(content, "ui_scale") orelse return null;
+    const value = platform.parseStringSetting(content, device.ui_scale_setting_key) orelse return null;
     const scale = std.fmt.parseInt(u8, value, 10) catch return null;
     return if (scale > 0) scale else null;
 }

@@ -149,6 +149,8 @@ pub const battery_status_path = _hw.battery_status_path;
 pub const readHeadphonePlugged = _hw.readHeadphonePlugged;
 /// Re-exports the held-key query.
 pub const isKeyHeld = _hw.isKeyHeld;
+/// Re-exports the settings key that stores the UI scale.
+pub const ui_scale_setting_key = _hw.ui_scale_setting_key;
 /// Re-exports the persistent brightness value path.
 pub const brightness_persist_path = _hw.brightness_persist_path;
 /// Re-exports the persistent volume value path.

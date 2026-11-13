@@ -111,6 +111,9 @@ pub const brightness_persist_path = _shared.data_path ++ "/brightness-brick";
 /// Keeps Brick volume apart from the Flip's on a shared card.
 pub const volume_persist_path = _shared.data_path ++ "/volume-brick";
 
+/// Keeps the Brick UI scale apart from the Flip's in the shared settings file.
+pub const ui_scale_setting_key = "ui_scale_brick";
+
 /// Re-exports the held-key query.
 pub const isKeyHeld = _shared.isKeyHeld;
 
