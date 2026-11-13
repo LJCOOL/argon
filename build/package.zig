@@ -207,13 +207,11 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
 
     const run_image = b.addRunArtifact(package_exe);
     run_image.addArgs(&.{ "--image-only", "dist", version });
-    run_image.addFileArg(updater_exe.getEmittedBin());
     run_image.step.dependOn(assembly_step);
     dist_step.dependOn(&run_image.step);
 
     const run_package = b.addRunArtifact(package_exe);
     run_package.addArgs(&.{ "--release-bundle", "dist", version });
-    run_package.addFileArg(updater_exe.getEmittedBin());
     run_package.addArg(argon_out ++ "/Roms");
     run_package.step.dependOn(dist_step);
     const package_step = b.step("package", "Assemble deterministic installer release bundle");

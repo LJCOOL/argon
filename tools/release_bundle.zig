@@ -3,14 +3,7 @@
 const std = @import("std");
 const zip = @import("zip_writer");
 const manifest = @import("manifest");
-const seed_files = .{
-    .{ "boot/00-argon-miyoo-loop.ko", 0o644 },
-    .{ "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", 0o755 },
-    .{ ".tmp_update/runtime.sh", 0o755 },
-    .{ "boot/10-argon-early.ko", 0o644 },
-    .{ "boot/argon-early-start", 0o755 },
-    .{ "boot/argon-supervisor", 0o755 },
-};
+const release_layout = @import("release_layout.zig");
 
 /// Writes regular bootstrap files with fixed metadata, rejecting unsafe inputs and oversized decoded content,
 /// then empty `Bios/`, `Roms/` and one sorted `Roms/<system>/` per real subdirectory of `roms`.
@@ -18,11 +11,11 @@ pub fn makeSeed(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, roms
     var writer = try zip.Writer.initSeed(allocator, io, output);
     defer writer.deinit();
     var total: u64 = 0;
-    inline for (seed_files) |entry| {
+    for (release_layout.bootstrap) |entry| {
         var parent = dist;
         var owned = false;
         defer if (owned) parent.close(io);
-        var components = std.mem.splitScalar(u8, entry[0], '/');
+        var components = std.mem.splitScalar(u8, entry.path, '/');
         var component = components.next().?;
         while (components.next()) |next| {
             const child = try parent.openDir(io, component, .{ .follow_symlinks = false });
@@ -49,7 +42,7 @@ pub fn makeSeed(allocator: std.mem.Allocator, io: std.Io, dist: std.Io.Dir, roms
             crc.update(buffer[0..count]);
             offset += count;
         }
-        try writer.addFile(entry[0], file, .{ .size = actual.size, .crc32 = crc.final(), .mode = entry[1] });
+        try writer.addFile(entry.path, file, .{ .size = actual.size, .crc32 = crc.final(), .mode = entry.mode });
     }
     try writer.addDirectory("Bios/");
     try writer.addDirectory("Roms/");
@@ -97,7 +90,9 @@ pub fn writeReleaseManifest(allocator: std.mem.Allocator, io: std.Io, dist: std.
     try writer.print(
         "{{\n  \"schema\": 2,\n  \"version\": \"{s}\",\n" ++
             "  \"application\": {{\"asset\": \"argon.zip\", \"destination\": \"argon.zip\", \"sha256\": \"{s}\"}},\n" ++
-            "  \"seed\": {{\"asset\": \"argon-seed.zip\", \"sha256\": \"{s}\", \"writeRoots\": [\".tmp_update\", \"boot\", \"Roms\", \"Bios\"]}}\n}}\n",
+            "  \"seed\": {{\"asset\": \"argon-seed.zip\", \"sha256\": \"{s}\", \"writeRoots\": [",
         .{ version_text, application, seed },
     );
+    for (release_layout.seed_write_roots, 0..) |root, index| try writer.print("{s}\"{s}\"", .{ if (index == 0) "" else ", ", root });
+    try writer.writeAll("]}\n}\n");
 }

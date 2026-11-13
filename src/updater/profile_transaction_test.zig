@@ -18,6 +18,19 @@ const arm_elf = blk: {
     break :blk bytes;
 };
 
+const a64_elf = blk: {
+    var bytes: [64]u8 = @splat(0);
+    @memcpy(bytes[0..4], "\x7fELF");
+    bytes[4] = 2;
+    bytes[5] = 1;
+    bytes[6] = 1;
+    std.mem.writeInt(u16, bytes[16..18], 3, .little);
+    std.mem.writeInt(u16, bytes[18..20], 183, .little);
+    std.mem.writeInt(u32, bytes[20..24], 1, .little);
+    std.mem.writeInt(u16, bytes[52..54], 64, .little);
+    break :blk bytes;
+};
+
 fn write(dir: std.Io.Dir, path: []const u8, data: []const u8, mode: u16) !void {
     if (std.fs.path.dirname(path)) |parent| try dir.createDirPath(std.testing.io, parent);
     const file = try dir.createFile(std.testing.io, path, .{ .permissions = .fromMode(mode) });
@@ -25,38 +38,29 @@ fn write(dir: std.Io.Dir, path: []const u8, data: []const u8, mode: u16) !void {
     try file.writeStreamingAll(std.testing.io, data);
 }
 
-/// Builds a format 3 test archive and copies it to the fixture card.
+/// Builds a two-profile format 4 test archive and copies it to the fixture card.
 pub fn packageFixture(tmp: std.Io.Dir, root: []const u8, version: []const u8) !void {
-    const profile = paths.flip_profile_id;
-    const argon = try std.fmt.allocPrint(std.testing.allocator, "dist/profiles/{s}/argon", .{profile});
-    defer std.testing.allocator.free(argon);
-    const core = try std.fmt.allocPrint(std.testing.allocator, "dist/profiles/{s}/cores/core_libretro.so", .{profile});
-    defer std.testing.allocator.free(core);
-    const bootstrap = try std.fmt.allocPrint(std.testing.allocator, "dist/boot/bootstrap/{s}/argon-update", .{profile});
-    defer std.testing.allocator.free(bootstrap);
-    try write(tmp, argon, &arm_elf, 0o755);
-    try write(tmp, core, &arm_elf, 0o755);
+    inline for (.{ .{ paths.flip_profile_id, &arm_elf }, .{ "aarch64-gnu-glibc217", &a64_elf } }) |profile| {
+        try write(tmp, "dist/profiles/" ++ profile[0] ++ "/argon", profile[1], 0o755);
+        try write(tmp, "dist/profiles/" ++ profile[0] ++ "/argon-update", profile[1], 0o755);
+        try write(tmp, "dist/profiles/" ++ profile[0] ++ "/cores/core_libretro.so", profile[1], 0o755);
+        try write(tmp, "dist/boot/bootstrap/" ++ profile[0] ++ "/argon-update", profile[1], 0o755);
+    }
     try write(tmp, "dist/common/systems/GB.system/system.toml", "core = \"core\"\n", 0o644);
-    try write(tmp, "dist/devices.toml", "[flip]\nprofile = \"armv7-neon-gnueabihf-glibc217\"\n", 0o644);
+    try write(tmp, "dist/devices.toml", "[flip]\nprofile = \"armv7-neon-gnueabihf-glibc217\"\n\n[brick]\nprofile = \"aarch64-gnu-glibc217\"\n", 0o644);
     try write(tmp, "dist/.tmp_update/runtime.sh", "#!/bin/sh\n", 0o755);
+    try write(tmp, "dist/System/starts/00-argon.sh", "#!/bin/sh\nbrick hook\n", 0o755);
     try write(tmp, "dist/boot/00-argon-miyoo-loop.ko", "module", 0o644);
     try write(tmp, "dist/boot/10-argon-early.ko", "early module", 0o644);
     try write(tmp, "dist/boot/argon-early-start", "early helper", 0o755);
     try write(tmp, "dist/boot/argon-supervisor", "new supervisor", 0o755);
-    try write(tmp, bootstrap, &arm_elf, 0o755);
-    const profile_helper = try std.fmt.allocPrint(std.testing.allocator, "dist/profiles/{s}/argon-update", .{profile});
-    defer std.testing.allocator.free(profile_helper);
-    try write(tmp, profile_helper, &arm_elf, 0o755);
-    try write(tmp, "helper", &arm_elf, 0o755);
 
     const generator = std.mem.span(std.c.getenv("ARGON_PACKAGE_GENERATOR") orelse return error.MissingPackageGenerator);
     const dist = try std.fmt.allocPrint(std.testing.allocator, "{s}/dist", .{root});
     defer std.testing.allocator.free(dist);
     const output = try std.fmt.allocPrint(std.testing.allocator, "{s}/dist/argon.zip", .{root});
     defer std.testing.allocator.free(output);
-    const helper = try std.fmt.allocPrint(std.testing.allocator, "{s}/helper", .{root});
-    defer std.testing.allocator.free(helper);
-    const result = try std.process.run(std.testing.allocator, std.testing.io, .{ .argv = &.{ generator, dist, output, version, helper } });
+    const result = try std.process.run(std.testing.allocator, std.testing.io, .{ .argv = &.{ generator, dist, output, version } });
     defer std.testing.allocator.free(result.stdout);
     defer std.testing.allocator.free(result.stderr);
     switch (result.term) {
@@ -83,7 +87,7 @@ test "fresh Flip archive publishes a versioned release" {
         .layout = paths.Layout.init(card),
         .target = "flip",
         .profile = paths.flip_profile_id,
-        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .updater_version = .{ .major = 1, .minor = 1, .patch = 0 },
     };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
@@ -107,7 +111,7 @@ test "verified update publishes bootstrap files before returning" {
     const running = try tmp.dir.openFile(std.testing.io, "card/boot/argon-supervisor", .{});
     defer running.close(std.testing.io);
     try packageFixture(tmp.dir, root, "1.2.3");
-    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 1, .patch = 0 } };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     const blocker = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/runtime.sh", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(blocker);
@@ -145,7 +149,7 @@ test "update retains one previous release without a boot check" {
         .layout = paths.Layout.init(card),
         .target = "flip",
         .profile = paths.flip_profile_id,
-        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .updater_version = .{ .major = 1, .minor = 1, .patch = 0 },
     };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
 
@@ -178,7 +182,7 @@ test "old boot markers do not control activation" {
     const root = root_buf[0..root_len];
     const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
     defer std.testing.allocator.free(card);
-    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 1, .patch = 0 } };
     try packageFixture(tmp.dir, root, "1.2.3");
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     try write(tmp.dir, "card/.updates/boot-ok", "1.2.3\n", 0o644);
@@ -197,7 +201,7 @@ test "interrupted staging is discarded before a complete install" {
     defer std.testing.allocator.free(card);
     try write(tmp.dir, "card/.updates/staging-release/common/partial", "incomplete", 0o644);
     try packageFixture(tmp.dir, root, "1.2.3");
-    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 1, .patch = 0 } };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.argon/releases/1.2.3/common/partial", .{}));
 }
@@ -216,7 +220,7 @@ test "third release removes the oldest fallback" {
         .layout = paths.Layout.init(card),
         .target = "flip",
         .profile = paths.flip_profile_id,
-        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .updater_version = .{ .major = 1, .minor = 1, .patch = 0 },
     };
     for ([_][]const u8{ "1.2.3", "1.2.4" }) |version| {
         try packageFixture(tmp.dir, root, version);
@@ -254,7 +258,7 @@ test "interrupted activation finishes publishing bootstrap and active version" {
         .layout = paths.Layout.init(card),
         .target = "flip",
         .profile = paths.flip_profile_id,
-        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .updater_version = .{ .major = 1, .minor = 1, .patch = 0 },
     };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
@@ -286,7 +290,7 @@ test "corrupt archive is rejected before release activation" {
         .layout = paths.Layout.init(card),
         .target = "flip",
         .profile = paths.flip_profile_id,
-        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .updater_version = .{ .major = 1, .minor = 1, .patch = 0 },
     };
     try std.testing.expectEqual(subject.RunResult.rejected, try engine.run());
     try std.testing.expectError(error.FileNotFound, tmp.dir.openDir(std.testing.io, "card/.argon/releases/1.2.3", .{}));
@@ -315,7 +319,7 @@ test "rejected archive logs the validation error" {
         .layout = paths.Layout.init(card),
         .target = "flip",
         .profile = paths.flip_profile_id,
-        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .updater_version = .{ .major = 1, .minor = 1, .patch = 0 },
         .log_file = log_file,
     };
     try std.testing.expectEqual(subject.RunResult.rejected, try engine.run());
@@ -340,7 +344,7 @@ test "consecutive update archives activate without a boot check" {
         .layout = paths.Layout.init(card),
         .target = "flip",
         .profile = paths.flip_profile_id,
-        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .updater_version = .{ .major = 1, .minor = 1, .patch = 0 },
     };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     try packageFixture(tmp.dir, root, "1.2.4");
@@ -358,7 +362,7 @@ test "interrupted stage leaves a newer replacement archive usable" {
     const root = root_buf[0..root_len];
     const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
     defer std.testing.allocator.free(card);
-    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 1, .patch = 0 } };
     try packageFixture(tmp.dir, root, "1.2.3");
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     try write(tmp.dir, "card/.updates/profile-journal", "1.2.4\n", 0o644);
@@ -384,7 +388,7 @@ test "rollback journal recovery finishes a fixed swap exactly once" {
         try write(tmp.dir, "card/.updates/active-version", if (phase == 3) "1.2.3\n" else "1.2.4\n", 0o644);
         try write(tmp.dir, "card/.updates/previous-version", if (phase >= 2) "1.2.4\n" else "1.2.3\n", 0o644);
         if (phase != 0) try write(tmp.dir, "card/.updates/rollback-journal", "1.2.4\n1.2.3\n", 0o644);
-        var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+        var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 1, .patch = 0 } };
         try std.testing.expectEqual(subject.RunResult.rolled_back, try engine.rollback());
         const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
         defer std.testing.allocator.free(active);
@@ -409,7 +413,7 @@ test "rollback rejects missing or identical previous versions without mutation" 
         try write(tmp.dir, "card/.updates/active-version", "1.2.4\n", 0o644);
         try write(tmp.dir, "card/.updates/rollback", "", 0o644);
         if (previous) |value| try write(tmp.dir, "card/.updates/previous-version", value, 0o644);
-        var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+        var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 1, .patch = 0 } };
         try std.testing.expectError(error.NoPreviousRelease, engine.rollback());
         const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
         defer std.testing.allocator.free(active);
@@ -438,7 +442,7 @@ test "rollback durably removes request before deleting journal" {
         .layout = paths.Layout.init(card),
         .target = "flip",
         .profile = paths.flip_profile_id,
-        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .updater_version = .{ .major = 1, .minor = 1, .patch = 0 },
         .sync_parent_hook = stopAfterRequestDeletion,
     };
     try std.testing.expectError(error.TestInterruption, engine.rollback());
@@ -465,16 +469,14 @@ test "image-only generator validates ELF before creating an image" {
     const generator = std.mem.span(std.c.getenv("ARGON_PACKAGE_GENERATOR") orelse return error.MissingPackageGenerator);
     const dist = try std.fmt.allocPrint(std.testing.allocator, "{s}/dist", .{root});
     defer std.testing.allocator.free(dist);
-    const helper = try std.fmt.allocPrint(std.testing.allocator, "{s}/helper", .{root});
-    defer std.testing.allocator.free(helper);
-    const result = try std.process.run(std.testing.allocator, std.testing.io, .{ .argv = &.{ generator, "--image-only", dist, "1.2.3", helper } });
+    const result = try std.process.run(std.testing.allocator, std.testing.io, .{ .argv = &.{ generator, "--image-only", dist, "1.2.3" } });
     defer std.testing.allocator.free(result.stdout);
     defer std.testing.allocator.free(result.stderr);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "InvalidElf") != null);
     try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "dist/runtime.sqfs", .{}));
 }
 
-test "image-only generator installs the helper with the updater's required mode" {
+test "image-only generator refuses a helper without the updater's required mode" {
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -484,26 +486,18 @@ test "image-only generator installs the helper with the updater's required mode"
     try tmp.dir.deleteFile(std.testing.io, "dist/runtime.sqfs");
     {
         // Set the mode after creation so the umask cannot mask the permissive helper.
-        const loose = try tmp.dir.openFile(std.testing.io, "helper", .{});
+        const loose = try tmp.dir.openFile(std.testing.io, "dist/boot/bootstrap/aarch64-gnu-glibc217/argon-update", .{});
         defer loose.close(std.testing.io);
         try loose.setPermissions(std.testing.io, .fromMode(0o777));
     }
     const generator = std.mem.span(std.c.getenv("ARGON_PACKAGE_GENERATOR") orelse return error.MissingPackageGenerator);
     const dist = try std.fmt.allocPrint(std.testing.allocator, "{s}/dist", .{root});
     defer std.testing.allocator.free(dist);
-    const helper = try std.fmt.allocPrint(std.testing.allocator, "{s}/helper", .{root});
-    defer std.testing.allocator.free(helper);
-    const result = try std.process.run(std.testing.allocator, std.testing.io, .{ .argv = &.{ generator, "--image-only", dist, "1.2.3", helper } });
+    const result = try std.process.run(std.testing.allocator, std.testing.io, .{ .argv = &.{ generator, "--image-only", dist, "1.2.3" } });
     defer std.testing.allocator.free(result.stdout);
     defer std.testing.allocator.free(result.stderr);
-    try std.testing.expectEqualStrings("", result.stderr);
-    for ([_][]const u8{
-        "dist/boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
-        "dist/profiles/armv7-neon-gnueabihf-glibc217/argon-update",
-    }) |path| {
-        const stat = try tmp.dir.statFile(std.testing.io, path, .{});
-        try std.testing.expectEqual(@as(u32, 0o755), @as(u32, @intCast(stat.permissions.toMode() & 0o7777)));
-    }
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "ModeMismatch") != null);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "dist/runtime.sqfs", .{}));
 }
 
 fn stopAfterEarlyHookPublication(path: []const u8) !void {
@@ -525,7 +519,7 @@ test "interrupted boot publication keeps active version until recovery completes
         .layout = paths.Layout.init(card),
         .target = "flip",
         .profile = paths.flip_profile_id,
-        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .updater_version = .{ .major = 1, .minor = 1, .patch = 0 },
     };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     try packageFixture(tmp.dir, root, "1.2.4");

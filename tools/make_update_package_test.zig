@@ -23,6 +23,35 @@ const arm_elf = blk: {
     break :blk bytes;
 };
 
+const a64_header = blk: {
+    var bytes: [64]u8 = @splat(0);
+    @memcpy(bytes[0..4], "\x7fELF");
+    bytes[4] = 2;
+    bytes[5] = 1;
+    bytes[6] = 1;
+    std.mem.writeInt(u16, bytes[16..18], 3, .little);
+    std.mem.writeInt(u16, bytes[18..20], 183, .little);
+    std.mem.writeInt(u32, bytes[20..24], 1, .little);
+    std.mem.writeInt(u16, bytes[52..54], 64, .little);
+    break :blk bytes;
+};
+const a64_elf = a64_header ++ "GLIBC_2.17\x00".*;
+
+const flip_profile = "armv7-neon-gnueabihf-glibc217";
+const brick_profile = "aarch64-gnu-glibc217";
+const two_registry = "[flip]\nprofile = \"" ++ flip_profile ++ "\"\n\n[brick]\nprofile = \"" ++ brick_profile ++ "\"\n";
+/// Publication order and modes the device helpers rely on.
+const expected_bootstrap = [_][]const u8{
+    "boot/bootstrap/" ++ flip_profile ++ "/argon-update",
+    "boot/bootstrap/" ++ brick_profile ++ "/argon-update",
+    "boot/argon-supervisor",
+    "boot/argon-early-start",
+    "boot/00-argon-miyoo-loop.ko",
+    ".tmp_update/runtime.sh",
+    "System/starts/00-argon.sh",
+    "boot/10-argon-early.ko",
+};
+
 const PackageFixture = struct {
     tmp: std.testing.TmpDir,
     archive_index: usize = 0,
@@ -34,14 +63,19 @@ const PackageFixture = struct {
         try fixture.write("common/system/themes.toml", "themes", 0o644);
         try fixture.write("common/systems/GB.system/system.toml", "core = \"core\"\n", 0o644);
         try fixture.write("profiles/armv7-neon-gnueabihf-glibc217/cores/core_libretro.so", &arm_elf, 0o755);
-        try fixture.write("devices.toml", "[flip]\nprofile = \"armv7-neon-gnueabihf-glibc217\"\n", 0o644);
+        try fixture.write("devices.toml", two_registry, 0o644);
         try fixture.write("profiles/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
+        try fixture.write("profiles/" ++ brick_profile ++ "/argon", &a64_elf, 0o755);
+        try fixture.write("profiles/" ++ brick_profile ++ "/argon-update", &a64_elf, 0o755);
+        try fixture.write("profiles/" ++ brick_profile ++ "/cores/core_libretro.so", &a64_elf, 0o755);
         try fixture.write(".tmp_update/runtime.sh", "bootstrap", 0o755);
+        try fixture.write("System/starts/00-argon.sh", "#!/bin/sh\nhook\n", 0o755);
         try fixture.write("boot/00-argon-miyoo-loop.ko", "module", 0o644);
         try fixture.write("boot/10-argon-early.ko", "early module", 0o644);
         try fixture.write("boot/argon-early-start", "early helper", 0o755);
         try fixture.write("boot/argon-supervisor", "supervisor", 0o755);
         try fixture.write("boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
+        try fixture.write("boot/bootstrap/" ++ brick_profile ++ "/argon-update", &a64_elf, 0o755);
         return fixture;
     }
 
@@ -114,10 +148,12 @@ const PackageFixture = struct {
     fn releasePaths(_: *const PackageFixture) []const []const u8 {
         return &.{
             ".tmp_update/runtime.sh",
+            "System/starts/00-argon.sh",
             "boot/00-argon-miyoo-loop.ko",
             "boot/10-argon-early.ko",
             "boot/argon-early-start",
             "boot/argon-supervisor",
+            "boot/bootstrap/" ++ brick_profile ++ "/argon-update",
             "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
             "devices.toml",
             "runtime.sqfs",
@@ -168,10 +204,11 @@ const PackageFixture = struct {
             std.testing.io,
             &archive,
             "flip",
-            .{ .major = 1, .minor = 0, .patch = 0 },
+            .{ .major = 1, .minor = 1, .patch = 0 },
             null,
         );
-        parsed.deinit(std.testing.allocator);
+        defer parsed.deinit(std.testing.allocator);
+        try manifest.validateReleaseCoverage(parsed, flip_profile);
     }
 
     fn expectMode(_: *const PackageFixture, archive: NativeArchive, name: []const u8, mode: u32) !void {
@@ -203,8 +240,115 @@ test "package manifest lists every release-owned payload file" {
     var bytes: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer bytes.deinit();
     try archive.copyEntry(std.testing.io, entry, &bytes.writer);
-    try std.testing.expect(std.mem.indexOf(u8, bytes.written(), "format = 3\n") != null);
-    try std.testing.expect(std.mem.indexOf(u8, bytes.written(), "profiles = [\"armv7-neon-gnueabihf-glibc217\"]\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes.written(), "format = 4\n") != null);
+}
+
+fn parsedManifest(archive: NativeArchive) !manifest.Manifest {
+    const entry = archive.find("manifest.toml") orelse return error.TestUnexpectedResult;
+    var bytes: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer bytes.deinit();
+    try archive.copyEntry(std.testing.io, entry, &bytes.writer);
+    return manifest.parseManifest(std.testing.allocator, bytes.written());
+}
+
+fn archiveRegistry(archive: NativeArchive) ![]u8 {
+    var bytes: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    errdefer bytes.deinit();
+    try archive.copyEntry(std.testing.io, archive.find("payload/devices.toml") orelse return error.TestUnexpectedResult, &bytes.writer);
+    return bytes.toOwnedSlice();
+}
+
+test "two-profile release manifest is format 4 in publication order" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    var archive = try fixture.makeArchive("1.2.3");
+    defer archive.deinit();
+    var parsed = try parsedManifest(archive);
+    defer parsed.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(u16, 4), parsed.format);
+    try std.testing.expectEqual(try manifest.Version.parse("1.1.0"), parsed.minimum_updater);
+    try std.testing.expectEqual(@as(usize, 2), parsed.profiles.len);
+    try std.testing.expectEqualStrings(flip_profile, parsed.profiles[0]);
+    try std.testing.expectEqualStrings(brick_profile, parsed.profiles[1]);
+    try std.testing.expectEqual(expected_bootstrap.len, parsed.bootstrap.len);
+    for (expected_bootstrap, parsed.bootstrap) |expected, actual| try std.testing.expectEqualStrings(expected, actual);
+    for (parsed.files) |record| {
+        const expected_mode: u32 = if (std.mem.endsWith(u8, record.path, ".ko") or std.mem.indexOfScalar(u8, record.path, '/') == null) 0o644 else 0o755;
+        try std.testing.expectEqual(expected_mode, record.mode);
+    }
+}
+
+test "two-profile release validates for each device helper" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    var archive = try fixture.makeArchive("1.2.3");
+    defer archive.deinit();
+    var parsed = try manifest.validateArchive(std.testing.allocator, std.testing.io, &archive, "flip", .{ .major = 1, .minor = 1, .patch = 0 }, null);
+    defer parsed.deinit(std.testing.allocator);
+    const registry = try archiveRegistry(archive);
+    defer std.testing.allocator.free(registry);
+    for ([_][]const u8{ flip_profile, brick_profile }) |profile| {
+        try manifest.validateReleaseCoverage(parsed, profile);
+        try manifest.validateRegistryProfile(registry, profile);
+    }
+}
+
+test "release refuses a missing Brick launcher" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.tmp.dir.deleteFile(std.testing.io, "profiles/" ++ brick_profile ++ "/argon");
+    try std.testing.expectError(error.MissingProfile, fixture.makeArchive("1.2.3"));
+}
+
+test "release refuses a 32-bit launcher under the Brick profile" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.write("profiles/" ++ brick_profile ++ "/argon", &arm_elf, 0o755);
+    try std.testing.expectError(error.InvalidElf, fixture.makeArchive("1.2.3"));
+}
+
+test "release refuses a 64-bit launcher under the Flip profile" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.write("profiles/" ++ flip_profile ++ "/argon", &a64_elf, 0o755);
+    try std.testing.expectError(error.InvalidElf, fixture.makeArchive("1.2.3"));
+}
+
+test "release refuses a Brick binary needing GLIBC_2.18" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.write("profiles/" ++ brick_profile ++ "/cores/core_libretro.so", &(a64_header ++ "GLIBC_2.18\x00".*), 0o755);
+    try std.testing.expectError(error.IncompatibleLibc, fixture.makeArchive("1.2.3"));
+}
+
+test "release refuses a registry without the brick section" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.write("devices.toml", "[flip]\nprofile = \"" ++ flip_profile ++ "\"\n", 0o644);
+    try std.testing.expectError(error.InvalidDeviceRegistry, fixture.makeArchive("1.2.3"));
+}
+
+test "release and seed never carry .tmp_update/updater" {
+    var fixture = try PackageFixture.releaseTree();
+    defer fixture.deinit();
+    try fixture.write(".tmp_update/updater", "#!/bin/sh\nforeign updater\n", 0o755);
+    try makeBundle(&fixture, "1.2.3");
+    var application = try NativeArchive.open(std.testing.allocator, std.testing.io, try fixture.tmp.dir.openFile(std.testing.io, "argon.zip", .{}));
+    defer application.deinit();
+    try fixture.expectNoEntry(application, "payload/.tmp_update/updater");
+    var seed = try zip_reader.read(std.testing.allocator, std.testing.io, fixture.tmp.dir, "argon-seed.zip");
+    defer seed.deinit(std.testing.allocator);
+    for (seed.entries) |entry| try std.testing.expect(!std.mem.eql(u8, entry.name, ".tmp_update/updater"));
+    const output = try fixture.tmp.dir.createFile(std.testing.io, "direct.zip", .{});
+    defer output.close(std.testing.io);
+    var writer = try zip_writer.Writer.init(std.testing.allocator, std.testing.io, output);
+    defer writer.deinit();
+    try std.testing.expectError(error.UnsafePath, writer.addBytes("payload/.tmp_update/updater", "x", 0o755, .stored));
+    var seed_output = try fixture.tmp.dir.createFile(std.testing.io, "direct-seed.zip", .{});
+    defer seed_output.close(std.testing.io);
+    var seed_writer = try zip_writer.Writer.initSeed(std.testing.allocator, std.testing.io, seed_output);
+    defer seed_writer.deinit();
+    try std.testing.expectError(error.UnsafePath, seed_writer.addBytes(".tmp_update/updater", "x", 0o755, .stored));
 }
 
 test "package rejects a missing Flip launcher" {
@@ -437,6 +581,6 @@ test "release bundle requires roms directory" {
     defer std.testing.allocator.free(dist);
     const roms = try std.fmt.allocPrint(std.testing.allocator, "{s}/missing-roms", .{dist});
     defer std.testing.allocator.free(roms);
-    try std.testing.expectError(error.FileNotFound, subject.releaseBundleFromPaths(std.testing.allocator, std.testing.io, dist, "1.2.3", "unused-helper", roms));
+    try std.testing.expectError(error.FileNotFound, subject.releaseBundleFromPaths(std.testing.allocator, std.testing.io, dist, "1.2.3", roms));
     try std.testing.expectError(error.FileNotFound, fixture.tmp.dir.statFile(std.testing.io, "argon-seed.zip", .{}));
 }

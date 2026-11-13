@@ -7,15 +7,18 @@ const zip = @import("zip_writer");
 const zip_reader = @import("zip_test_reader.zig");
 const io = std.testing.io;
 const allocator = std.testing.allocator;
+/// The format 4 bootstrap list, in publication order.
 const paths = [_][]const u8{
-    "boot/00-argon-miyoo-loop.ko",
     "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
-    ".tmp_update/runtime.sh",
-    "boot/10-argon-early.ko",
-    "boot/argon-early-start",
+    "boot/bootstrap/aarch64-gnu-glibc217/argon-update",
     "boot/argon-supervisor",
+    "boot/argon-early-start",
+    "boot/00-argon-miyoo-loop.ko",
+    ".tmp_update/runtime.sh",
+    "System/starts/00-argon.sh",
+    "boot/10-argon-early.ko",
 };
-const contents = [_][]const u8{ "module", "native helper", "shell helper", "early module", "early helper", "supervisor" };
+const contents = [_][]const u8{ "flip helper", "brick helper", "supervisor", "early helper", "module", "shell helper", "brick hook", "early module" };
 
 fn write(dir: std.Io.Dir, path: []const u8, bytes: []const u8) !void {
     if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| try dir.createDirPath(io, path[0..i]);
@@ -64,20 +67,30 @@ fn read(dir: std.Io.Dir, path: []const u8) ![]u8 {
     return bytes;
 }
 
-test "seed contains matching bootstrap files" {
+test "seed lists every bootstrap file and System write root" {
     var tmp = try fixture();
     defer tmp.cleanup();
     var archive = try seed(tmp.dir, "seed.zip");
     defer archive.deinit(allocator);
-    try std.testing.expectEqual(11, archive.entries.len);
-    for (archive.entries[0..6], paths, contents, 0..) |entry, path, bytes, i| {
+    try std.testing.expectEqual(13, archive.entries.len);
+    for (archive.entries[0..8], paths, contents) |entry, path, bytes| {
         try std.testing.expectEqualStrings(path, entry.name);
-        try std.testing.expectEqual(@as(u32, if (i == 0 or i == 3) 0o644 else 0o755), entry.mode);
+        try std.testing.expectEqual(@as(u32, if (std.mem.endsWith(u8, path, ".ko")) 0o644 else 0o755), entry.mode);
         try std.testing.expectEqual(0, entry.compression);
         try std.testing.expectEqualStrings(bytes, entry.data);
     }
+    try write(tmp.dir, "application.tmp", "abc");
+    var json: std.Io.Writer.Allocating = .init(allocator);
+    defer json.deinit();
+    try subject.writeReleaseManifest(allocator, io, tmp.dir, "application.tmp", "seed.zip", "1.2.3", &json.writer);
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json.written(), .{});
+    defer parsed.deinit();
+    const roots = [_][]const u8{ ".tmp_update", "boot", "System", "Roms", "Bios" };
+    const write_roots = parsed.value.object.get("seed").?.object.get("writeRoots").?.array.items;
+    try std.testing.expectEqual(roots.len, write_roots.len);
+    for (roots, write_roots) |root_name, item| try std.testing.expectEqualStrings(root_name, item.string);
     const directories = [_][]const u8{ "Bios/", "Roms/", "Roms/DS/", "Roms/GB/", "Roms/GBA/" };
-    for (archive.entries[6..], directories) |entry, name| {
+    for (archive.entries[8..], directories) |entry, name| {
         try std.testing.expectEqualStrings(name, entry.name);
         try std.testing.expectEqual(@as(u32, 0o755), entry.mode);
         try std.testing.expectEqual(0, entry.data.len);
@@ -181,7 +194,7 @@ test "release JSON hashes complete archives" {
     const boot = root.get("seed").?.object;
     try std.testing.expectEqualStrings("argon-seed.zip", boot.get("asset").?.string);
     try std.testing.expectEqualStrings("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", boot.get("sha256").?.string);
-    const roots = [_][]const u8{ ".tmp_update", "boot", "Roms", "Bios" };
+    const roots = [_][]const u8{ ".tmp_update", "boot", "System", "Roms", "Bios" };
     try std.testing.expectEqual(roots.len, boot.get("writeRoots").?.array.items.len);
     for (roots, boot.get("writeRoots").?.array.items) |root_name, item| try std.testing.expectEqualStrings(root_name, item.string);
     try std.testing.expectError(error.InvalidVersion, subject.writeReleaseManifest(allocator, io, tmp.dir, "application.tmp", "seed.tmp", "invalid", &output.writer));

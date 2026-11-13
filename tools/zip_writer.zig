@@ -130,20 +130,7 @@ pub const Writer = struct {
     fn addReader(self: *Writer, name: []const u8, reader: *std.Io.Reader, info: FileInfo) !void {
         if (self.finished) return error.ArchiveFinished;
         if (self.seed) {
-            const allowed = [_][]const u8{
-                "boot/00-argon-miyoo-loop.ko",
-                "boot/10-argon-early.ko",
-                "boot/argon-early-start",
-                "boot/argon-supervisor",
-                "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
-                ".tmp_update/runtime.sh",
-            };
-            var valid = false;
-            for (allowed) |path| if (std.mem.eql(u8, name, path)) {
-                valid = true;
-                break;
-            };
-            if (!valid) return error.UnsafePath;
+            if (!isBootstrapPath(name)) return error.UnsafePath;
         } else try validateName(name);
         try self.writeEntry(name, reader, info);
     }
@@ -256,15 +243,29 @@ fn validateName(name: []const u8) !void {
     if (!isAllowedPayloadPath(name["payload/".len..])) return error.UnsafePath;
 }
 
+/// Reports whether `path` is a card bootstrap file: a fixed boot file or one profile's update helper.
+/// `.tmp_update/updater` is never one, so no seed or archive can carry a MinUI-style launcher.
+fn isBootstrapPath(path: []const u8) bool {
+    for ([_][]const u8{ "boot/00-argon-miyoo-loop.ko", "boot/10-argon-early.ko", "boot/argon-early-start", "boot/argon-supervisor", ".tmp_update/runtime.sh", "System/starts/00-argon.sh" }) |allowed| {
+        if (std.mem.eql(u8, path, allowed)) return true;
+    }
+    if (!std.mem.startsWith(u8, path, "boot/bootstrap/")) return false;
+    var parts = std.mem.splitScalar(u8, path["boot/bootstrap/".len..], '/');
+    const profile = parts.next() orelse return false;
+    const file = parts.next() orelse return false;
+    if (profile.len == 0 or !std.mem.eql(u8, file, "argon-update") or parts.next() != null) return false;
+    for (profile) |char| if (!std.ascii.isAlphanumeric(char) and char != '-' and char != '_') return false;
+    return true;
+}
+
 fn isAllowedPayloadPath(path: []const u8) bool {
     if (path.len == 0 or path[0] == '/' or std.mem.indexOfScalar(u8, path, '\\') != null) return false;
     var parts = std.mem.splitScalar(u8, path, '/');
     while (parts.next()) |part| {
         if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
     }
-    for ([_][]const u8{ "boot/00-argon-miyoo-loop.ko", "boot/10-argon-early.ko", "boot/argon-early-start", "boot/argon-supervisor", "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", ".tmp_update/runtime.sh" }) |allowed| if (std.mem.eql(u8, path, allowed)) return true;
+    if (isBootstrapPath(path)) return true;
     if (std.mem.eql(u8, path, "runtime.sqfs") or std.mem.eql(u8, path, "devices.toml") or
-        std.mem.eql(u8, path, ".tmp_update/updater") or
         std.mem.eql(u8, path, ".tmp_update/argon-miyoo-loop.ko")) return true;
     if (std.mem.startsWith(u8, path, "common/")) return true;
     if (std.mem.startsWith(u8, path, "profiles/")) {
