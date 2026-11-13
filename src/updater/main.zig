@@ -95,7 +95,7 @@ pub fn main(init: std.process.Init) void {
         .io = io,
         .layout = paths.Layout.init(init.environ_map.get("ARGON_ROOT") orelse device.sdcard_path),
         .target = "flip",
-        .profile = paths.flip_profile_id,
+        .profile = device.profile_id,
         .updater_version = updater_version,
         .log_file = stdout,
     };

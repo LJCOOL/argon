@@ -157,6 +157,8 @@ pub const amixer_path = "/usr/bin/amixer";
 pub const axp_test_path = "/customer/app/axp_test";
 /// Names the host-test device in diagnostics.
 pub const device_display_name: []const u8 = "TEST HOST";
+/// Names the release profile the host test device stands in for.
+pub const profile_id: []const u8 = "armv7-neon-gnueabihf-glibc217";
 
 /// Exposes the CPU clock helpers for host tests.
 pub const cpu_clock = @import("flip_cpu_clock.zig");

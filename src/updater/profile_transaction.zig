@@ -73,7 +73,8 @@ pub const Engine = struct {
         var candidate = manifest.validateArchive(self.allocator, self.io, &archive, self.target, self.updater_version, current) catch |err| return self.reject(root, err);
         defer candidate.deinit(self.allocator);
         switch (candidate.format) {
-            3 => {},
+            // Format 3 carries only the Flip profile; any other helper must wait for a release with its own.
+            3 => if (!std.mem.eql(u8, self.profile, paths.flip_profile_id)) return self.reject(root, error.MissingProfile),
             4 => self.validateRelease(&archive, candidate) catch |err| return self.reject(root, err),
             else => return self.reject(root, error.UnsupportedFormat),
         }

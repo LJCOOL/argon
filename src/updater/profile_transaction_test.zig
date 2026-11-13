@@ -596,6 +596,19 @@ fn writeReleaseArchive(tmp: std.Io.Dir, version: []const u8, profiles: []const u
     try manifest.writer.print("format = 4\nversion = \"{s}\"\nprofiles = {s}\nminimum_updater = \"1.1.0\"\nbootstrap = [", .{ version, profiles });
     for (bootstrap, 0..) |path, index| try manifest.writer.print("{s}\"{s}\"", .{ if (index == 0) "" else ", ", path });
     try manifest.writer.writeAll("]\n");
+    try writeArchive(tmp, &manifest, payloads);
+}
+
+/// Writes a Flip-only format 3 release archive to `card/argon.zip`.
+fn writeFlipOnlyArchive(tmp: std.Io.Dir, version: []const u8, payloads: []const Payload) !void {
+    var manifest: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer manifest.deinit();
+    try manifest.writer.print("format = 3\nversion = \"{s}\"\nprofiles = [\"{s}\"]\nminimum_updater = \"1.0.0\"\n", .{ version, paths.flip_profile_id });
+    try writeArchive(tmp, &manifest, payloads);
+}
+
+/// Appends file records for `payloads` to `manifest` and writes the stored archive to `card/argon.zip`.
+fn writeArchive(tmp: std.Io.Dir, manifest: *std.Io.Writer.Allocating, payloads: []const Payload) !void {
     for (payloads) |payload| {
         var digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(payload.data, &digest, .{});
@@ -744,4 +757,81 @@ test "format 4 registry must map the running device's profile" {
     var engine = releaseEngine(card);
     try std.testing.expectEqual(subject.RunResult.rejected, try engine.run());
     try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.updates/active-version", .{}));
+}
+
+const brick_profile = "aarch64-gnu-glibc217";
+const brick_helper = "boot/bootstrap/" ++ brick_profile ++ "/argon-update";
+const flip_brick_profiles = "[\"" ++ paths.flip_profile_id ++ "\", \"" ++ brick_profile ++ "\"]";
+const flip_brick_bootstrap = [_][]const u8{ flip_helper, brick_helper, "boot/argon-supervisor", ".tmp_update/runtime.sh", "System/starts/00-argon.sh" };
+const flip_brick_payloads = [_]Payload{
+    .{ .path = "runtime.sqfs", .data = "hsqs flip and brick", .mode = 0o644 },
+    .{ .path = "devices.toml", .data = "[flip]\nprofile = \"" ++ paths.flip_profile_id ++ "\"\n\n[brick]\nprofile = \"" ++ brick_profile ++ "\"\n", .mode = 0o644 },
+    .{ .path = flip_helper, .data = "flip helper", .mode = 0o755 },
+    .{ .path = brick_helper, .data = "brick helper", .mode = 0o755 },
+    .{ .path = "boot/argon-supervisor", .data = "release supervisor", .mode = 0o755 },
+    .{ .path = ".tmp_update/runtime.sh", .data = "release blocker", .mode = 0o755 },
+    .{ .path = "System/starts/00-argon.sh", .data = "#!/bin/sh\nbrick hook\n", .mode = 0o755 },
+};
+const flip_only_payloads = [_]Payload{
+    .{ .path = "runtime.sqfs", .data = "hsqs flip only", .mode = 0o644 },
+    .{ .path = "devices.toml", .data = "[flip]\nprofile = \"" ++ paths.flip_profile_id ++ "\"\n", .mode = 0o644 },
+    .{ .path = flip_helper, .data = "flip-only helper", .mode = 0o755 },
+    .{ .path = "boot/argon-supervisor", .data = "flip-only supervisor", .mode = 0o755 },
+    .{ .path = ".tmp_update/runtime.sh", .data = "flip-only blocker", .mode = 0o755 },
+    .{ .path = "boot/argon-early-start", .data = "flip-only early start", .mode = 0o755 },
+    .{ .path = "boot/00-argon-miyoo-loop.ko", .data = "flip-only loop module", .mode = 0o644 },
+    .{ .path = "boot/10-argon-early.ko", .data = "flip-only early module", .mode = 0o644 },
+};
+
+fn brickEngine(card: []const u8) subject.Engine {
+    var engine = releaseEngine(card);
+    engine.profile = brick_profile;
+    return engine;
+}
+
+test "brick helper installs a format 4 release listing its profile" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(std.testing.io, &root_buf)];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    try writeReleaseArchive(tmp.dir, "1.3.0", flip_brick_profiles, &flip_brick_bootstrap, &flip_brick_payloads);
+    var engine = brickEngine(card);
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    try expectCardFile(tmp.dir, ".updates/active-version", "1.3.0\n");
+    try expectCardFile(tmp.dir, "System/starts/00-argon.sh", "#!/bin/sh\nbrick hook\n");
+    const hook = try tmp.dir.statFile(std.testing.io, "card/System/starts/00-argon.sh", .{});
+    try std.testing.expectEqual(@as(u32, 0o755), @as(u32, @intCast(hook.permissions.toMode() & 0o777)));
+}
+
+test "flip helper installs the Flip-only format 3 fixture" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(std.testing.io, &root_buf)];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    try writeFlipOnlyArchive(tmp.dir, "1.4.0", &flip_only_payloads);
+    var engine = releaseEngine(card);
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    try expectCardFile(tmp.dir, ".updates/active-version", "1.4.0\n");
+}
+
+test "brick helper rejects a format 3 release" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(std.testing.io, &root_buf)];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    try writeReleaseArchive(tmp.dir, "1.3.0", flip_brick_profiles, &flip_brick_bootstrap, &flip_brick_payloads);
+    var engine = brickEngine(card);
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    try writeFlipOnlyArchive(tmp.dir, "1.4.0", &flip_only_payloads);
+    try std.testing.expectEqual(subject.RunResult.rejected, try engine.run());
+    try expectCardFile(tmp.dir, ".updates/active-version", "1.3.0\n");
+    for (flip_brick_payloads[2..]) |payload| try expectCardFile(tmp.dir, payload.path, payload.data);
+    const quarantined = try tmp.dir.openFile(std.testing.io, "card/.updates/rejected/argon.zip", .{});
+    quarantined.close(std.testing.io);
 }
