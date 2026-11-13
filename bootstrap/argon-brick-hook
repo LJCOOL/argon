@@ -1,0 +1,59 @@
+#!/bin/sh
+# Argon TrimUI Brick boot hook, published as System/starts/00-argon.sh.
+# Stock firmware runs System/starts/*.sh one at a time before any stock service. On a Brick
+# this starts the stock gamepad service, runs Argon's supervisor and never returns, so stock
+# MainUI never starts. On any other device, or without a supervisor, it returns to stock at once.
+# Writes only to the SD card and /tmp.
+
+ROOT=${ARGON_ROOT:-/mnt/SDCARD}
+PROC=${ARGON_PROC:-/proc}
+TMP=${ARGON_TMP:-/tmp}
+TRIMUI_BIN=${ARGON_TRIMUI_BIN:-/usr/trimui/bin}
+TRIMUI_LIB=${ARGON_TRIMUI_LIB:-/usr/trimui/lib}
+INPUTD_WAIT=${ARGON_INPUTD_WAIT:-5}
+SUPERVISOR=$ROOT/boot/argon-supervisor
+LOG=$ROOT/.logs/argon-brick-boot.log
+
+grep -q TG3040 "$PROC/cpuinfo" 2>/dev/null || exit 0
+
+mkdir -p "$ROOT/.logs"
+log() { printf '%s\n' "$*" >> "$LOG"; }
+now_uptime() { cut -d' ' -f1 "$PROC/uptime" 2>/dev/null; }
+
+log "hook-entry uptime=$(now_uptime)"
+if [ ! -f "$SUPERVISOR" ]; then
+    log "supervisor-missing $SUPERVISOR"
+    exit 0
+fi
+
+# Inputd starts here, not in the supervisor: this hook runs once per boot, while the
+# supervisor restarts itself after every update.
+mkdir -p "$TMP/trimui_inputd"
+if [ -x "$TRIMUI_BIN/trimui_inputd" ]; then
+    LD_LIBRARY_PATH="$TRIMUI_LIB" "$TRIMUI_BIN/trimui_inputd" > /dev/null 2>&1 &
+    log "inputd-started pid=$!"
+    start=$(now_uptime)
+    tries=$((INPUTD_WAIT * 20))
+    while [ "$tries" -gt 0 ] && ! grep -q 'TRIMUI Player1' "$PROC/bus/input/devices" 2>/dev/null; do
+        sleep 0.05 2>/dev/null || usleep 50000
+        tries=$((tries - 1))
+    done
+    if [ "$tries" -gt 0 ]; then
+        log "inputd-ready after_ms=$(awk -v a="$start" -v b="$(now_uptime)" 'BEGIN { printf "%d", (b - a) * 1000 }')"
+    else
+        log "inputd-timeout"
+    fi
+else
+    log "inputd-missing $TRIMUI_BIN/trimui_inputd"
+fi
+
+ARGON_PROFILE=aarch64-gnu-glibc217
+ARGON_ROOT=$ROOT
+PATH=${ARGON_HOOK_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}
+export ARGON_PROFILE ARGON_ROOT PATH
+/bin/sh "$SUPERVISOR" >> "$LOG" 2>&1
+log "supervisor-exit status=$?"
+
+# Returning would hand the device to stock MainUI; hold here until power-off.
+trap '' HUP INT TERM
+while :; do sleep 60; done

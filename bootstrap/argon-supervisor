@@ -11,10 +11,18 @@ BACKOFFS=${ARGON_BACKOFFS:-"1 2 4 8 16 30"}
 STABLE_SECONDS=${ARGON_STABLE_SECONDS:-60}
 SAFE_FAILURES=${ARGON_SAFE_FAILURES:-5}
 STOP_GRACE_SECONDS=${ARGON_STOP_GRACE_SECONDS:-5}
-LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib
 # The MI GFX background cache defaults to enabled. Set it to 0 to disable it.
 ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE=${ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE:-1}
-PROFILE=armv7-neon-gnueabihf-glibc217
+# The Brick hook names its profile; the Flip boot chain does not, so the Flip is the default.
+PROFILE=${ARGON_PROFILE:-armv7-neon-gnueabihf-glibc217}
+case "$PROFILE" in
+    armv7-neon-gnueabihf-glibc217) SYSTEM_LIBS=/lib:/config/lib:/customer/lib ;;
+    aarch64-gnu-glibc217) SYSTEM_LIBS=/lib:/usr/lib ;;
+    *) SYSTEM_LIBS= ;;
+esac
+ARGON_PROFILE=$PROFILE
+export ARGON_PROFILE
+LD_LIBRARY_PATH=$SYSTEM_LIBS
 BIN=
 UPDATE_ARCHIVE=$ROOT/argon.zip
 BOOTSTRAP_HELPER=$ROOT/boot/bootstrap/$PROFILE/argon-update
@@ -98,6 +106,27 @@ cleanup_runtime() {
     fi
 }
 
+# Accepts the single-profile marker for this profile, or a profile list holding it as a whole element.
+marker_matches() {
+    [ "$1" = "$(printf 'version = "%s"\nprofile = "%s"' "$selected" "$PROFILE")" ] && return 0
+    head=$(printf 'version = "%s"\nprofiles = [' "$selected")
+    case "$1" in "$head"*"]") ;; *) return 1 ;; esac
+    list=${1#"$head"}
+    list=${list%]}
+    case "$list" in *"
+"*) return 1 ;; esac
+    old_ifs=$IFS
+    IFS=,
+    set -f
+    set -- $list
+    set +f
+    IFS=$old_ifs
+    for item do
+        [ "${item# }" = "\"$PROFILE\"" ] && return 0
+    done
+    return 1
+}
+
 select_release() {
     selected=$1
     valid_version "$selected" || return 1
@@ -127,9 +156,8 @@ select_release() {
         return 1
     fi
     runtime_mounted=1
-    expected=$(printf 'version = "%s"\nprofile = "%s"\n' "$selected" "$PROFILE")
     actual=$(cat "$runtime_point/release.toml") || return 1
-    [ "$actual" = "$expected" ] || { log "runtime marker mismatch: $selected"; return 1; }
+    marker_matches "$actual" || { log "runtime marker mismatch: $selected"; return 1; }
     ARGON_RELEASE_VERSION=$selected
     ARGON_COMMON_ROOT=$runtime_point/common
     ARGON_PROFILE_ROOT=$runtime_point/profiles/$PROFILE
@@ -138,7 +166,7 @@ select_release() {
         log "Argon binary is not executable: $BIN"
         return 1
     }
-    LD_LIBRARY_PATH=$ARGON_PROFILE_ROOT/lib:/lib:/config/lib:/customer/lib
+    LD_LIBRARY_PATH=$ARGON_PROFILE_ROOT/lib:$SYSTEM_LIBS
     export ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION LD_LIBRARY_PATH
     return 0
 }
@@ -164,6 +192,12 @@ fallback_release() {
     [ "$previous_attempted" -eq 0 ] || poweroff_failed_releases
     previous_attempted=1
     [ -n "$previous" ] && [ "$previous" != "$active" ] || poweroff_failed_releases
+    # The card is shared: rolling back to a release without this device's profile would
+    # also downgrade the other device, and still leave this one unable to launch.
+    if ! grep -qx "profile = \"$PROFILE\"" "$ROOT/.argon/releases/$previous/devices.toml" 2>/dev/null; then
+        log "previous release has no $PROFILE profile: $previous"
+        poweroff_failed_releases
+    fi
     cleanup_runtime || poweroff_failed_releases
     [ -x "$BOOTSTRAP_HELPER" ] || poweroff_failed_releases
     log "attempting previous release: $previous"
@@ -226,6 +260,11 @@ trap 'forward_signal INT' INT
 trap 'forward_signal HUP' HUP
 trap 'cleanup_runtime || :' EXIT
 
+if [ -z "$SYSTEM_LIBS" ]; then
+    log "fatal: unknown profile: $PROFILE"
+    poweroff_failed_releases
+fi
+
 update_failed=0
 if [ -f "$UPDATE_ARCHIVE" ] || [ -f "$ROOT/.updates/profile-journal" ] || [ -f "$ROOT/.updates/rollback" ] || [ -f "$ROOT/.updates/rollback-journal" ]; then
     choose_helper
@@ -240,7 +279,7 @@ if [ -f "$UPDATE_ARCHIVE" ] || [ -f "$ROOT/.updates/profile-journal" ] || [ -f "
     fi
     unset ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION
     log "starting update helper: $UPDATE_HELPER"
-    LD_LIBRARY_PATH=$(dirname "$UPDATE_HELPER")/lib:/lib:/config/lib:/customer/lib
+    LD_LIBRARY_PATH=$(dirname "$UPDATE_HELPER")/lib:$SYSTEM_LIBS
     export LD_LIBRARY_PATH
     "$UPDATE_HELPER" >> "$LOG" 2>&1
     update_status=$?

@@ -22,14 +22,16 @@ prepare() {
     : > "$EVENTS"
     printf '7 loop\n' > "$CARD/drivers"
     printf '%s\n' "${ACTIVE:-1.2.4}" > "$CARD/.updates/active-version"
-    unset FAKE_MOUNT FAKE_LAUNCH FAKE_POWEROFF FAKE_HELPER FAKE_PUBLISH_SUPERVISOR ARGON_STABLE_SECONDS ARGON_SUPERVISOR_REEXEC || :
+    unset FAKE_MOUNT FAKE_LAUNCH FAKE_POWEROFF FAKE_HELPER FAKE_PUBLISH_SUPERVISOR ARGON_STABLE_SECONDS ARGON_SUPERVISOR_REEXEC ARGON_PROFILE || :
     export ARGON_RUNTIME_COMMAND_SECONDS=20 ARGON_BACKOFFS=0 ARGON_SAFE_FAILURES=2 ARGON_STOP_GRACE_SECONDS=0
     for version in 1.2.3 "${ACTIVE:-1.2.4}"; do
         release=$CARD/.argon/releases/$version
         mkdir -p "$release/fixture/common" "$release/fixture/profiles/$PROFILE" "$release/.tmp_update"
         printf image > "$release/runtime.sqfs"
         printf module > "$release/.tmp_update/argon-miyoo-loop.ko"
-        printf 'version = "%s"\nprofile = "%s"\n' "$version" "$PROFILE" > "$release/fixture/release.toml"
+        # MARKER_FORMAT takes the version as its only argument; the default is the single-profile form.
+        printf "${MARKER_FORMAT:-version = \"%s\"\nprofile = \"$PROFILE\"\n}" "$version" > "$release/fixture/release.toml"
+        printf '[device]\nprofile = "%s"\n' "$PROFILE" > "$release/devices.toml"
         cat > "$release/fixture/profiles/$PROFILE/argon" <<'INNER'
 #!/bin/sh
 printf 'launch %s\n' "$ARGON_RELEASE_VERSION" >> "$EVENTS"
@@ -56,6 +58,7 @@ INNER
     cat > "$BOOTSTRAP_DIR/argon-update" <<'INNER'
 #!/bin/sh
 printf 'helper %s\n' "${1:-update}" >> "$EVENTS"
+printf '%s\n%s\n' "$0" "$LD_LIBRARY_PATH" > "$ARGON_ROOT/helper-environment"
 [ "${FAKE_HELPER:-}" != failure ] || exit 1
 if [ "${1:-}" = --rollback ] || [ -f "$ARGON_ROOT/.updates/rollback" ]; then
     old=$(cat "$ARGON_ROOT/.updates/active-version" 2>/dev/null || :)
@@ -273,6 +276,62 @@ if [ "$SUPERVISOR" = "$SCRIPT_DIR/argon-supervisor" ]; then
     contains 'launch 1.2.4' "$EVENTS"
     prepare reexec-missing; : > "$CARD/argon.zip"; run_case
     contains 'launch 1.2.4' "$EVENTS"
+
+    FLIP=$PROFILE
+    BRICK=aarch64-gnu-glibc217
+    BOTH_FORMAT="version = \"%s\"\nprofiles = [\"$FLIP\", \"$BRICK\"]\n"
+
+    PROFILE=$BRICK; prepare brick-profile; export ARGON_PROFILE=$BRICK; : > "$CARD/argon.zip"; run_case
+    [ "$status" = 0 ] || fail 'brick launch failed'
+    [ "$(head -1 "$EVENTS")" = 'helper update' ] || fail 'brick update helper did not run first'
+    [ "$(sed -n 1p "$CARD/helper-environment")" = "$CARD/boot/bootstrap/$BRICK/argon-update" ] || fail 'brick ran another helper'
+    case "$(sed -n 2p "$CARD/helper-environment")" in *:/lib:/usr/lib) ;; *) fail 'brick helper library path' ;; esac
+    contains 'launch 1.2.4' "$EVENTS"
+    case "$(sed -n 2p "$CARD/environment")" in */profiles/$BRICK) ;; *) fail 'brick profile root' ;; esac
+    case "$(sed -n 3p "$CARD/environment")" in */profiles/$BRICK/lib:/lib:/usr/lib) ;; *) fail 'brick launcher library path' ;; esac
+    contains "profile=$BRICK" "$CARD/log"
+    PROFILE=$FLIP
+
+    for profile in "$FLIP" "$BRICK"; do
+        PROFILE=$profile; MARKER_FORMAT=$BOTH_FORMAT; prepare "new-marker-$profile"; unset MARKER_FORMAT; export ARGON_PROFILE=$profile; run_case
+        [ "$status" = 0 ] || fail "new marker refused for $profile"
+        contains 'launch 1.2.4' "$EVENTS"
+    done
+    PROFILE=$FLIP
+
+    prepare old-marker-own-profile; run_case
+    [ "$status" = 0 ] || fail 'old marker refused for its own profile'
+    contains 'launch 1.2.4' "$EVENTS"
+
+    PROFILE=$BRICK; MARKER_FORMAT="version = \"%s\"\nprofile = \"$FLIP\"\n"; prepare old-marker-other-profile; unset MARKER_FORMAT
+    export ARGON_PROFILE=$BRICK; run_case
+    contains 'runtime marker mismatch: 1.2.4' "$CARD/log"
+    ! grep -q '^launch' "$EVENTS" || fail 'brick launched a Flip-only image'
+    PROFILE=$FLIP
+
+    PROFILE=$BRICK; MARKER_FORMAT="version = \"%s\"\nprofiles = [\"$FLIP\", \"${BRICK}x\"]\n"; prepare marker-profile-substring; unset MARKER_FORMAT
+    export ARGON_PROFILE=$BRICK; run_case
+    contains 'runtime marker mismatch: 1.2.4' "$CARD/log"
+    ! grep -q '^launch' "$EVENTS" || fail 'marker matched a longer profile id'
+    PROFILE=$FLIP
+
+    prepare unknown-profile; export ARGON_PROFILE=bogus; run_case
+    contains 'fatal: unknown profile: bogus' "$CARD/log"
+    contains 'busybox poweroff' "$EVENTS"
+    ! grep -q '^launch\|^mount' "$EVENTS" || fail 'unknown profile launched'
+
+    PROFILE=$BRICK; prepare brick-fallback-skips-flip-only-previous; previous; export ARGON_PROFILE=$BRICK FAKE_LAUNCH=active-fail
+    printf '[flip]\nprofile = "%s"\n' "$FLIP" > "$CARD/.argon/releases/1.2.3/devices.toml"
+    run_case
+    ! grep -q 'helper --rollback' "$EVENTS" || fail 'brick rolled back to a Flip-only release'
+    [ "$(cat "$CARD/.updates/active-version")" = 1.2.4 ] || fail 'active version changed'
+    contains 'busybox poweroff' "$EVENTS"
+    PROFILE=$FLIP
+
+    PROFILE=$BRICK; prepare brick-fallback; previous; export ARGON_PROFILE=$BRICK FAKE_LAUNCH=active-fail; run_case
+    contains 'helper --rollback' "$EVENTS"
+    contains 'launch 1.2.3' "$EVENTS"
+    PROFILE=$FLIP
 fi
 
 printf 'updater tests passed\n'

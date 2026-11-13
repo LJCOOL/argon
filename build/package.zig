@@ -200,7 +200,7 @@ pub fn register(b: *std.Build, config: modules.Config, production: modules.Produ
     assembly_step.dependOn(&cp_profile_helper.step);
 
     const cp_devices = b.addSystemCommand(&.{
-        "sh", "-c", "cp -p bootstrap/devices-flip.toml dist/devices.toml",
+        "sh", "-c", "cp -p bootstrap/devices.toml dist/devices.toml",
     });
     cp_devices.step.dependOn(&mk_bin.step);
     assembly_step.dependOn(&cp_devices.step);

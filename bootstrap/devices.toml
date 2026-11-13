@@ -1,2 +1,5 @@
 [flip]
 profile = "armv7-neon-gnueabihf-glibc217"
+
+[brick]
+profile = "aarch64-gnu-glibc217"
