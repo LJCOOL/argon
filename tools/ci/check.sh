@@ -1,5 +1,5 @@
 #!/bin/sh
 set -eu
-zig build test package-tests runtime-image-tests early-only-tests early-helper-tests early-overlay-tests
+zig build test package-tests runtime-image-tests early-only-tests early-helper-tests early-overlay-tests brick-probe-tests
 sh bootstrap/updater_test.sh
 ARGON_TEST_SUPERVISOR="$PWD/bootstrap/argon-supervisor" sh bootstrap/updater_test.sh
