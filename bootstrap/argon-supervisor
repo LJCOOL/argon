@@ -28,7 +28,11 @@ UPDATE_ARCHIVE=$ROOT/argon.zip
 BOOTSTRAP_HELPER=$ROOT/boot/bootstrap/$PROFILE/argon-update
 UPDATE_HELPER=$BOOTSTRAP_HELPER
 ACTIVE_VERSION=$ROOT/.updates/active-version
-MARKER=$ROOT/.config/argon-disable-autostart
+# Safe mode is per device on the shared card; the Flip keeps the original name.
+case "$PROFILE" in
+    armv7-neon-gnueabihf-glibc217) MARKER=$ROOT/.config/argon-disable-autostart ;;
+    *) MARKER=$ROOT/.config/argon-disable-autostart-$PROFILE ;;
+esac
 
 mkdir -p "$ROOT/.logs" "$(dirname "$LOG")" || exit 1
 : >> "$LOG" || exit 1

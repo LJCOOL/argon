@@ -332,6 +332,26 @@ if [ "$SUPERVISOR" = "$SCRIPT_DIR/argon-supervisor" ]; then
     contains 'helper --rollback' "$EVENTS"
     contains 'launch 1.2.3' "$EVENTS"
     PROFILE=$FLIP
+
+    # Safe mode is per device: one device's crash loop must not stop the other autostarting.
+    PROFILE=$BRICK; prepare brick-safe-mode; export ARGON_PROFILE=$BRICK FAKE_LAUNCH=stable ARGON_STABLE_SECONDS=1; run_case
+    contains 'safe mode' "$CARD/log"
+    [ -f "$CARD/.config/argon-disable-autostart-$BRICK" ] || fail 'brick safe mode marker missing'
+    [ ! -e "$CARD/.config/argon-disable-autostart" ] || fail 'brick safe mode disabled the Flip'
+    PROFILE=$FLIP
+
+    prepare flip-ignores-brick-marker; mkdir "$CARD/.config"; : > "$CARD/.config/argon-disable-autostart-$BRICK"; run_case
+    contains 'launch 1.2.4' "$EVENTS"
+
+    PROFILE=$BRICK; prepare brick-ignores-flip-marker; mkdir "$CARD/.config"; : > "$CARD/.config/argon-disable-autostart"
+    export ARGON_PROFILE=$BRICK; run_case
+    contains 'launch 1.2.4' "$EVENTS"
+    PROFILE=$FLIP
+
+    PROFILE=$BRICK; prepare brick-marker; mkdir "$CARD/.config"; : > "$CARD/.config/argon-disable-autostart-$BRICK"
+    export ARGON_PROFILE=$BRICK; run_case
+    [ ! -s "$EVENTS" ] || fail 'brick marker did not disable brick autostart'
+    PROFILE=$FLIP
 fi
 
 printf 'updater tests passed\n'

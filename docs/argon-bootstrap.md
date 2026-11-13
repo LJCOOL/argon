@@ -50,7 +50,7 @@ ROMs, BIOS, saves, save states, settings, and logs stay at `/Roms`, `/Bios`, `/S
 
 - Launcher exit `0` ends the supervisor successfully.
 - Launcher exit `75` indicates another launcher instance and ends with `75`.
-- After a stable launch, abnormal exits retain bounded backoff and safe mode. Five rapid failures create `/.config/argon-disable-autostart`.
+- After a stable launch, abnormal exits retain bounded backoff and safe mode. Five rapid failures create `/.config/argon-disable-autostart` on the Mini Flip and `/.config/argon-disable-autostart-aarch64-gnu-glibc217` on the Brick, so one device's safe mode leaves the other autostarting.
 - `TERM`, `INT`, and `HUP` reach the child, with a five-second grace period before `KILL`. Completed runtime mounts are cleaned up on exit.
 - An existing disable-autostart marker skips ordinary runtime mounting and launch.
 
