@@ -22,12 +22,14 @@ pub const ProgressEvent = legacy.ProgressEvent;
 /// Shares updater progress contracts with the display.
 pub const ProgressSink = legacy.ProgressSink;
 
-/// Installs format 3 releases and recovers durable rollback requests.
+/// Installs format 3 and 4 releases and recovers durable rollback requests.
 pub const Engine = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     layout: paths.Layout,
     target: []const u8,
+    /// Names the binary profile of the device running this helper; a release must include it.
+    profile: []const u8,
     updater_version: Version,
     log_file: ?std.Io.File = null,
     progress: ?ProgressSink = null,
@@ -70,7 +72,11 @@ pub const Engine = struct {
         self.emit(.{ .stage = .verifying_release });
         var candidate = manifest.validateArchive(self.allocator, self.io, &archive, self.target, self.updater_version, current) catch |err| return self.reject(root, err);
         defer candidate.deinit(self.allocator);
-        if (candidate.format != 3) return self.reject(root, error.UnsupportedFormat);
+        switch (candidate.format) {
+            3 => {},
+            4 => self.validateRelease(&archive, candidate) catch |err| return self.reject(root, err),
+            else => return self.reject(root, error.UnsupportedFormat),
+        }
 
         const stage = ".updates/staging-release";
         self.emit(.{ .stage = .preparing_files });
@@ -80,6 +86,7 @@ pub const Engine = struct {
         for (candidate.files) |record| {
             try self.stageFile(root, stage, &archive, record);
         }
+        if (candidate.format == 4) try self.stageBootstrapOrder(root, stage, candidate.bootstrap);
         try self.syncTree(root, stage);
 
         var release_buf: [128]u8 = undefined;
@@ -173,10 +180,19 @@ pub const Engine = struct {
         }
         var release_buf: [128]u8 = undefined;
         const release_path = try paths.releasePath(&release_buf, version);
-        for (paths.bootstrap_files) |target| {
-            const source = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ release_path, target });
-            defer self.allocator.free(source);
-            try self.publishBootstrapFile(root, source, target);
+        const order_path = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ release_path, paths.bootstrap_order_name });
+        defer self.allocator.free(order_path);
+        if ((try fs_compat.pathKind(self.io, root, order_path)) != null) {
+            const order = try root.readFileAlloc(self.io, order_path, self.allocator, std.Io.Limit.limited(64 * 1024));
+            defer self.allocator.free(order);
+            var targets = std.mem.splitScalar(u8, order, '\n');
+            while (targets.next()) |target| {
+                if (target.len == 0) continue;
+                if (!paths.isSafePayloadPath(target)) return error.UnsafePath;
+                try self.publishReleaseFile(root, release_path, target);
+            }
+        } else {
+            for (paths.bootstrap_files) |target| try self.publishReleaseFile(root, release_path, target);
         }
         var active_buf: [64]u8 = undefined;
         try self.writeAtomic(root, ".updates/active-version", try versionLine(&active_buf, version));
@@ -203,16 +219,46 @@ pub const Engine = struct {
         return parsed.version.compare(expected) == .eq;
     }
 
+    fn publishReleaseFile(self: *Engine, root: std.Io.Dir, release_path: []const u8, target: []const u8) !void {
+        const source = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ release_path, target });
+        defer self.allocator.free(source);
+        try self.publishBootstrapFile(root, source, target);
+    }
+
     fn publishBootstrapFile(self: *Engine, root: std.Io.Dir, source: []const u8, target: []const u8) !void {
         if ((try fs_compat.pathKind(self.io, root, source)) != .file) return error.MissingPayload;
         if (try fs_compat.pathKind(self.io, root, target)) |kind| if (kind != .file) return error.UnsafePath;
+        if (std.fs.path.dirname(target)) |parent| try fs_compat.createDirPath(self.io, root, parent);
         try fs_compat.copyFile(self.io, root, source, root, target);
         const published = try root.openFile(self.io, target, .{});
         defer published.close(self.io);
         try fs_compat.syncFile(published);
-        try self.syncParent(root, target);
-        try self.syncParent(root, "boot");
-        try self.syncParent(root, ".tmp_update");
+        // Sync every directory from the file up to the card root so new hook directories survive power loss.
+        var path: ?[]const u8 = target;
+        while (path) |current| : (path = std.fs.path.dirname(current)) try self.syncParent(root, current);
+    }
+
+    /// Checks a format 4 release against this device's profile and device registry.
+    fn validateRelease(self: *Engine, archive: *const zip.Archive, candidate: manifest.Manifest) !void {
+        try manifest.validateReleaseCoverage(candidate, self.profile);
+        const entry = archive.find("payload/devices.toml") orelse return error.MissingProfile;
+        var registry: std.Io.Writer.Allocating = .init(self.allocator);
+        defer registry.deinit();
+        try archive.copyEntry(self.io, entry, &registry.writer);
+        try manifest.validateRegistryProfile(registry.written(), self.profile);
+    }
+
+    /// Records format 4 publication order inside the release so recovery republishes the same files.
+    fn stageBootstrapOrder(self: *Engine, root: std.Io.Dir, stage: []const u8, bootstrap: []const []u8) !void {
+        const destination = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ stage, paths.bootstrap_order_name });
+        defer self.allocator.free(destination);
+        const output = try root.createFile(self.io, destination, .{});
+        defer output.close(self.io);
+        for (bootstrap) |path| {
+            try output.writeStreamingAll(self.io, path);
+            try output.writeStreamingAll(self.io, "\n");
+        }
+        try fs_compat.syncFile(output);
     }
 
     fn pruneReleases(self: *Engine, root: std.Io.Dir, active: Version) !void {

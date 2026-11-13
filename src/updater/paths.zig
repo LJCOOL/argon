@@ -48,16 +48,32 @@ pub const Layout = struct {
     }
 };
 
-/// Reports whether a normalized relative path belongs to release ownership.
-pub fn isAllowedPayloadPath(path: []const u8) bool {
+/// Names the release-local record of format 4 bootstrap publication order.
+pub const bootstrap_order_name = ".bootstrap-order";
+
+/// Lists card-root entries no release may write: updater state, the update archive, and user data.
+const protected_roots = [_][]const u8{ ".argon", ".updates", archive_name, bootstrap_order_name, "Roms", "Saves", "Bios", ".data", ".config", ".logs" };
+
+/// Reports whether a payload path is normalized, relative, and outside every protected card root.
+pub fn isSafePayloadPath(path: []const u8) bool {
+    if (!isNormalizedRelative(path)) return false;
+    const first = path[0 .. std.mem.indexOfScalar(u8, path, '/') orelse path.len];
+    for (protected_roots) |root| if (std.ascii.eqlIgnoreCase(first, root)) return false;
+    return true;
+}
+
+fn isNormalizedRelative(path: []const u8) bool {
     if (path.len == 0 or path[0] == '/' or std.mem.indexOfScalar(u8, path, '\\') != null) return false;
-    if (std.mem.eql(u8, path, ".") or std.mem.eql(u8, path, "..")) return false;
-    if (std.mem.startsWith(u8, path, "./") or std.mem.startsWith(u8, path, "../")) return false;
-    if (std.mem.indexOf(u8, path, "/../") != null or std.mem.endsWith(u8, path, "/..")) return false;
     var components = std.mem.splitScalar(u8, path, '/');
     while (components.next()) |component| {
         if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return false;
     }
+    return true;
+}
+
+/// Reports whether a normalized relative path belongs to release ownership in formats 1 to 3.
+pub fn isAllowedPayloadPath(path: []const u8) bool {
+    if (!isNormalizedRelative(path)) return false;
     for (bootstrap_files) |allowed| if (std.mem.eql(u8, path, allowed)) return true;
     if (std.mem.eql(u8, path, ".tmp_update/updater") or
         std.mem.eql(u8, path, ".tmp_update/argon-miyoo-loop.ko")) return true;

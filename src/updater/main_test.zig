@@ -50,3 +50,8 @@ test "final state maps other errors to transaction failure" {
         failureKind(error.AccessDenied),
     );
 }
+
+test "helper advertises the updater version that installs format 4 releases" {
+    const format_4_updater = transaction.Version{ .major = 1, .minor = 1, .patch = 0 };
+    try std.testing.expect(subject.updater_version.compare(format_4_updater) != .lt);
+}
