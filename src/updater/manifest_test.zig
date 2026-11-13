@@ -37,7 +37,7 @@ const duplicatePathText = validManifestText ++
     "sha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n";
 
 const unsupportedFormatText =
-    "format = 4\n" ++
+    "format = 5\n" ++
     "version = \"1.2.3\"\n" ++
     "target = \"flip\"\n" ++
     "minimum_updater = \"1.0.0\"\n\n" ++
@@ -304,4 +304,140 @@ test "image manifest requires exact outer payload coverage and modes" {
     std.testing.allocator.free(candidate.files[0].path);
     candidate.files[0].path = try std.testing.allocator.dupe(u8, "common/system/themes.toml");
     try std.testing.expectError(error.UnexpectedPayload, subject.validateImageCoverage(candidate));
+}
+
+const abc_sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+const flip_profile = "armv7-neon-gnueabihf-glibc217";
+const next_profile = "aarch64-next-gnu-glibc217";
+
+const ReleaseFile = struct { path: []const u8, mode: u32 };
+
+/// Writes a format 4 manifest whose records all describe the three-byte "abc" payload.
+fn releaseManifestText(profiles: []const u8, bootstrap: []const []const u8, files: []const ReleaseFile) ![]u8 {
+    var text: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    errdefer text.deinit();
+    try text.writer.print("format = 4\nversion = \"1.2.3\"\nprofiles = {s}\nminimum_updater = \"1.1.0\"\nbootstrap = [", .{profiles});
+    for (bootstrap, 0..) |path, index| try text.writer.print("{s}\"{s}\"", .{ if (index == 0) "" else ", ", path });
+    try text.writer.writeAll("]\n");
+    for (files) |file| {
+        try text.writer.print("\n[[file]]\npath = \"{s}\"\nsize = 3\nmode = {d}\nsha256 = \"{s}\"\n", .{ file.path, file.mode, abc_sha256 });
+    }
+    return text.toOwnedSlice();
+}
+
+const both_profiles = "[\"" ++ flip_profile ++ "\", \"" ++ next_profile ++ "\"]";
+
+const next_device_bootstrap = [_][]const u8{
+    "boot/bootstrap/" ++ flip_profile ++ "/argon-update",
+    "boot/bootstrap/" ++ next_profile ++ "/argon-update",
+    "boot/argon-supervisor",
+    "System/starts/00-argon.sh",
+    ".tmp_update/runtime.sh",
+    "boot/10-argon-early.ko",
+};
+
+const next_device_files = [_]ReleaseFile{
+    .{ .path = "runtime.sqfs", .mode = 0o644 },
+    .{ .path = "devices.toml", .mode = 0o644 },
+    .{ .path = "runtime-extra.sqfs", .mode = 0o644 },
+    .{ .path = "boot/bootstrap/" ++ flip_profile ++ "/argon-update", .mode = 0o755 },
+    .{ .path = "boot/bootstrap/" ++ next_profile ++ "/argon-update", .mode = 0o755 },
+    .{ .path = "boot/argon-supervisor", .mode = 0o755 },
+    .{ .path = "System/starts/00-argon.sh", .mode = 0o755 },
+    .{ .path = ".tmp_update/runtime.sh", .mode = 0o755 },
+    .{ .path = "boot/10-argon-early.ko", .mode = 0o644 },
+};
+
+fn parseRelease(profiles: []const u8, bootstrap: []const []const u8, files: []const ReleaseFile) !Manifest {
+    const text = try releaseManifestText(profiles, bootstrap, files);
+    defer std.testing.allocator.free(text);
+    return parseManifest(std.testing.allocator, text);
+}
+
+test "format 4 manifest lists bootstrap files in publication order" {
+    var candidate = try parseRelease(both_profiles, &next_device_bootstrap, &next_device_files);
+    defer candidate.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(u16, 4), candidate.format);
+    try std.testing.expectEqual(next_device_bootstrap.len, candidate.bootstrap.len);
+    for (next_device_bootstrap, candidate.bootstrap) |expected, actual| try std.testing.expectEqualStrings(expected, actual);
+}
+
+test "release coverage accepts hooks for devices the helper does not know" {
+    var candidate = try parseRelease(both_profiles, &next_device_bootstrap, &next_device_files);
+    defer candidate.deinit(std.testing.allocator);
+    try subject.validateReleaseCoverage(candidate, flip_profile);
+}
+
+test "release coverage requires the running device's profile and helper" {
+    var other_only = try parseRelease("[\"" ++ next_profile ++ "\"]", &next_device_bootstrap, &next_device_files);
+    defer other_only.deinit(std.testing.allocator);
+    try std.testing.expectError(error.MissingProfile, subject.validateReleaseCoverage(other_only, flip_profile));
+
+    var no_helper = try parseRelease(both_profiles, next_device_bootstrap[1..], &next_device_files);
+    defer no_helper.deinit(std.testing.allocator);
+    try std.testing.expectError(error.MissingProfile, subject.validateReleaseCoverage(no_helper, flip_profile));
+    var no_helper_record = try parseRelease(both_profiles, next_device_bootstrap[1..], &(next_device_files[0..3].* ++ next_device_files[4..].*));
+    defer no_helper_record.deinit(std.testing.allocator);
+    try std.testing.expectError(error.MissingProfile, subject.validateReleaseCoverage(no_helper_record, flip_profile));
+}
+
+test "release coverage requires the runtime image and device registry" {
+    for ([_]usize{ 0, 1 }) |missing| {
+        var files: [next_device_files.len - 1]ReleaseFile = undefined;
+        var count: usize = 0;
+        for (next_device_files, 0..) |file, index| if (index != missing) {
+            files[count] = file;
+            count += 1;
+        };
+        var candidate = try parseRelease(both_profiles, &next_device_bootstrap, &files);
+        defer candidate.deinit(std.testing.allocator);
+        try std.testing.expectError(error.MissingProfile, subject.validateReleaseCoverage(candidate, flip_profile));
+    }
+}
+
+test "release coverage keeps undeclared files inside the release root" {
+    var candidate = try parseRelease(both_profiles, &next_device_bootstrap, &(next_device_files ++ [_]ReleaseFile{.{ .path = "common/extra", .mode = 0o644 }}));
+    defer candidate.deinit(std.testing.allocator);
+    try std.testing.expectError(error.UnexpectedPayload, subject.validateReleaseCoverage(candidate, flip_profile));
+}
+
+test "release coverage requires a record for every bootstrap file" {
+    var candidate = try parseRelease(both_profiles, &(next_device_bootstrap ++ [_][]const u8{"boot/extra"}), &next_device_files);
+    defer candidate.deinit(std.testing.allocator);
+    try std.testing.expectError(error.MissingPayload, subject.validateReleaseCoverage(candidate, flip_profile));
+}
+
+test "release coverage allows only regular file modes" {
+    var files = next_device_files;
+    files[6].mode = 0o777;
+    var candidate = try parseRelease(both_profiles, &next_device_bootstrap, &files);
+    defer candidate.deinit(std.testing.allocator);
+    try std.testing.expectError(error.ModeMismatch, subject.validateReleaseCoverage(candidate, flip_profile));
+}
+
+test "format 4 refuses user data and updater state paths" {
+    for ([_][]const u8{ "Saves/game.sav", "saves/game.sav", "ROMS/x", ".updates/active-version", ".argon/releases/x", "argon.zip", ".bootstrap-order" }) |path| {
+        const files = next_device_files ++ [_]ReleaseFile{.{ .path = path, .mode = 0o755 }};
+        try std.testing.expectError(error.UnsafePath, parseRelease(both_profiles, &(next_device_bootstrap ++ [_][]const u8{path}), &files));
+    }
+}
+
+test "earlier formats keep their fixed payload paths" {
+    const text = "format = 3\nversion = \"1.2.3\"\nprofiles = [\"" ++ flip_profile ++ "\"]\nminimum_updater = \"1.0.0\"\n\n" ++
+        "[[file]]\npath = \"System/starts/00-argon.sh\"\nsize = 3\nmode = 493\nsha256 = \"" ++ abc_sha256 ++ "\"\n";
+    try expectParserError(text, error.UnsafePath);
+}
+
+test "bootstrap list belongs to format 4 only" {
+    const text = "format = 3\nversion = \"1.2.3\"\nprofiles = [\"" ++ flip_profile ++ "\"]\nminimum_updater = \"1.0.0\"\nbootstrap = [\"boot/argon-supervisor\"]\n";
+    try expectParserError(text, error.InvalidField);
+    const missing = "format = 4\nversion = \"1.2.3\"\nprofiles = [\"" ++ flip_profile ++ "\"]\nminimum_updater = \"1.1.0\"\n";
+    try expectParserError(missing, error.MissingField);
+}
+
+test "device registry must name the running device's profile" {
+    const both = "[flip]\nprofile = \"" ++ flip_profile ++ "\"\n\n[next]\nprofile = \"" ++ next_profile ++ "\"\n";
+    try subject.validateRegistryProfile(both, flip_profile);
+    try subject.validateRegistryProfile(both, next_profile);
+    try std.testing.expectError(error.InvalidDeviceRegistry, subject.validateRegistryProfile("[next]\nprofile = \"" ++ next_profile ++ "\"\n", flip_profile));
 }

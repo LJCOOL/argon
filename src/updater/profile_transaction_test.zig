@@ -82,6 +82,7 @@ test "fresh Flip archive publishes a versioned release" {
         .io = std.testing.io,
         .layout = paths.Layout.init(card),
         .target = "flip",
+        .profile = paths.flip_profile_id,
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
@@ -106,7 +107,7 @@ test "verified update publishes bootstrap files before returning" {
     const running = try tmp.dir.openFile(std.testing.io, "card/boot/argon-supervisor", .{});
     defer running.close(std.testing.io);
     try packageFixture(tmp.dir, root, "1.2.3");
-    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     const blocker = try tmp.dir.readFileAlloc(std.testing.io, "card/.tmp_update/runtime.sh", std.testing.allocator, std.Io.Limit.limited(64));
     defer std.testing.allocator.free(blocker);
@@ -143,6 +144,7 @@ test "update retains one previous release without a boot check" {
         .io = std.testing.io,
         .layout = paths.Layout.init(card),
         .target = "flip",
+        .profile = paths.flip_profile_id,
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
@@ -176,7 +178,7 @@ test "old boot markers do not control activation" {
     const root = root_buf[0..root_len];
     const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
     defer std.testing.allocator.free(card);
-    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
     try packageFixture(tmp.dir, root, "1.2.3");
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     try write(tmp.dir, "card/.updates/boot-ok", "1.2.3\n", 0o644);
@@ -195,7 +197,7 @@ test "interrupted staging is discarded before a complete install" {
     defer std.testing.allocator.free(card);
     try write(tmp.dir, "card/.updates/staging-release/common/partial", "incomplete", 0o644);
     try packageFixture(tmp.dir, root, "1.2.3");
-    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.argon/releases/1.2.3/common/partial", .{}));
 }
@@ -213,6 +215,7 @@ test "third release removes the oldest fallback" {
         .io = std.testing.io,
         .layout = paths.Layout.init(card),
         .target = "flip",
+        .profile = paths.flip_profile_id,
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };
     for ([_][]const u8{ "1.2.3", "1.2.4" }) |version| {
@@ -250,6 +253,7 @@ test "interrupted activation finishes publishing bootstrap and active version" {
         .io = std.testing.io,
         .layout = paths.Layout.init(card),
         .target = "flip",
+        .profile = paths.flip_profile_id,
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
@@ -281,6 +285,7 @@ test "corrupt archive is rejected before release activation" {
         .io = std.testing.io,
         .layout = paths.Layout.init(card),
         .target = "flip",
+        .profile = paths.flip_profile_id,
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };
     try std.testing.expectEqual(subject.RunResult.rejected, try engine.run());
@@ -309,6 +314,7 @@ test "rejected archive logs the validation error" {
         .io = std.testing.io,
         .layout = paths.Layout.init(card),
         .target = "flip",
+        .profile = paths.flip_profile_id,
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
         .log_file = log_file,
     };
@@ -333,6 +339,7 @@ test "consecutive update archives activate without a boot check" {
         .io = std.testing.io,
         .layout = paths.Layout.init(card),
         .target = "flip",
+        .profile = paths.flip_profile_id,
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
@@ -351,7 +358,7 @@ test "interrupted stage leaves a newer replacement archive usable" {
     const root = root_buf[0..root_len];
     const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
     defer std.testing.allocator.free(card);
-    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+    var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
     try packageFixture(tmp.dir, root, "1.2.3");
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
     try write(tmp.dir, "card/.updates/profile-journal", "1.2.4\n", 0o644);
@@ -377,7 +384,7 @@ test "rollback journal recovery finishes a fixed swap exactly once" {
         try write(tmp.dir, "card/.updates/active-version", if (phase == 3) "1.2.3\n" else "1.2.4\n", 0o644);
         try write(tmp.dir, "card/.updates/previous-version", if (phase >= 2) "1.2.4\n" else "1.2.3\n", 0o644);
         if (phase != 0) try write(tmp.dir, "card/.updates/rollback-journal", "1.2.4\n1.2.3\n", 0o644);
-        var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+        var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
         try std.testing.expectEqual(subject.RunResult.rolled_back, try engine.rollback());
         const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
         defer std.testing.allocator.free(active);
@@ -402,7 +409,7 @@ test "rollback rejects missing or identical previous versions without mutation" 
         try write(tmp.dir, "card/.updates/active-version", "1.2.4\n", 0o644);
         try write(tmp.dir, "card/.updates/rollback", "", 0o644);
         if (previous) |value| try write(tmp.dir, "card/.updates/previous-version", value, 0o644);
-        var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
+        var engine = subject.Engine{ .allocator = std.testing.allocator, .io = std.testing.io, .layout = paths.Layout.init(card), .target = "flip", .profile = paths.flip_profile_id, .updater_version = .{ .major = 1, .minor = 0, .patch = 0 } };
         try std.testing.expectError(error.NoPreviousRelease, engine.rollback());
         const active = try tmp.dir.readFileAlloc(std.testing.io, "card/.updates/active-version", std.testing.allocator, std.Io.Limit.limited(64));
         defer std.testing.allocator.free(active);
@@ -430,6 +437,7 @@ test "rollback durably removes request before deleting journal" {
         .io = std.testing.io,
         .layout = paths.Layout.init(card),
         .target = "flip",
+        .profile = paths.flip_profile_id,
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
         .sync_parent_hook = stopAfterRequestDeletion,
     };
@@ -516,6 +524,7 @@ test "interrupted boot publication keeps active version until recovery completes
         .io = std.testing.io,
         .layout = paths.Layout.init(card),
         .target = "flip",
+        .profile = paths.flip_profile_id,
         .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
     };
     try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
@@ -533,4 +542,206 @@ test "interrupted boot publication keeps active version until recovery completes
     defer std.testing.allocator.free(recovered);
     try std.testing.expectEqualStrings("1.2.4\n", recovered);
     try std.testing.expectEqual(subject.RunResult.no_update, try engine.run());
+}
+
+const next_profile = "aarch64-next-gnu-glibc217";
+const flip_helper = "boot/bootstrap/" ++ paths.flip_profile_id ++ "/argon-update";
+const next_helper = "boot/bootstrap/" ++ next_profile ++ "/argon-update";
+const both_registry = "[flip]\nprofile = \"" ++ paths.flip_profile_id ++ "\"\n\n[next]\nprofile = \"" ++ next_profile ++ "\"\n";
+
+const Payload = struct { path: []const u8, data: []const u8, mode: u32 };
+
+const release_bootstrap = [_][]const u8{ flip_helper, next_helper, "boot/argon-supervisor", "System/starts/00-argon.sh", ".tmp_update/runtime.sh" };
+
+const release_payloads = [_]Payload{
+    .{ .path = "runtime.sqfs", .data = "hsqs two profiles", .mode = 0o644 },
+    .{ .path = "devices.toml", .data = both_registry, .mode = 0o644 },
+    .{ .path = flip_helper, .data = "flip helper", .mode = 0o755 },
+    .{ .path = next_helper, .data = "next helper", .mode = 0o755 },
+    .{ .path = "boot/argon-supervisor", .data = "release supervisor", .mode = 0o755 },
+    .{ .path = "System/starts/00-argon.sh", .data = "#!/bin/sh\nnext device hook\n", .mode = 0o755 },
+    .{ .path = ".tmp_update/runtime.sh", .data = "release blocker", .mode = 0o755 },
+};
+
+fn appendStored(archive: *std.ArrayList(u8), central: *std.ArrayList(u8), name: []const u8, data: []const u8, mode: u32) !void {
+    const local_offset = archive.items.len;
+    var local: [30]u8 = @splat(0);
+    @memcpy(local[0..4], "PK\x03\x04");
+    std.mem.writeInt(u16, local[4..6], 20, .little);
+    std.mem.writeInt(u32, local[14..18], std.hash.Crc32.hash(data), .little);
+    std.mem.writeInt(u32, local[18..22], @intCast(data.len), .little);
+    std.mem.writeInt(u32, local[22..26], @intCast(data.len), .little);
+    std.mem.writeInt(u16, local[26..28], @intCast(name.len), .little);
+    try archive.appendSlice(std.testing.allocator, &local);
+    try archive.appendSlice(std.testing.allocator, name);
+    try archive.appendSlice(std.testing.allocator, data);
+    var header: [46]u8 = @splat(0);
+    @memcpy(header[0..4], "PK\x01\x02");
+    std.mem.writeInt(u16, header[4..6], 20, .little);
+    std.mem.writeInt(u16, header[6..8], 20, .little);
+    std.mem.writeInt(u32, header[16..20], std.hash.Crc32.hash(data), .little);
+    std.mem.writeInt(u32, header[20..24], @intCast(data.len), .little);
+    std.mem.writeInt(u32, header[24..28], @intCast(data.len), .little);
+    std.mem.writeInt(u16, header[28..30], @intCast(name.len), .little);
+    std.mem.writeInt(u32, header[38..42], (0o100000 | mode) << 16, .little);
+    std.mem.writeInt(u32, header[42..46], @intCast(local_offset), .little);
+    try central.appendSlice(std.testing.allocator, &header);
+    try central.appendSlice(std.testing.allocator, name);
+}
+
+/// Writes a format 4 release archive to `card/argon.zip` with the given profiles and payloads.
+fn writeReleaseArchive(tmp: std.Io.Dir, version: []const u8, profiles: []const u8, bootstrap: []const []const u8, payloads: []const Payload) !void {
+    var manifest: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer manifest.deinit();
+    try manifest.writer.print("format = 4\nversion = \"{s}\"\nprofiles = {s}\nminimum_updater = \"1.1.0\"\nbootstrap = [", .{ version, profiles });
+    for (bootstrap, 0..) |path, index| try manifest.writer.print("{s}\"{s}\"", .{ if (index == 0) "" else ", ", path });
+    try manifest.writer.writeAll("]\n");
+    for (payloads) |payload| {
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(payload.data, &digest, .{});
+        try manifest.writer.print("\n[[file]]\npath = \"{s}\"\nsize = {d}\nmode = {d}\nsha256 = \"{s}\"\n", .{ payload.path, payload.data.len, payload.mode, std.fmt.bytesToHex(digest, .lower) });
+    }
+
+    var archive: std.ArrayList(u8) = .empty;
+    defer archive.deinit(std.testing.allocator);
+    var central: std.ArrayList(u8) = .empty;
+    defer central.deinit(std.testing.allocator);
+    try appendStored(&archive, &central, "manifest.toml", manifest.written(), 0o644);
+    for (payloads) |payload| {
+        const name = try std.fmt.allocPrint(std.testing.allocator, "payload/{s}", .{payload.path});
+        defer std.testing.allocator.free(name);
+        try appendStored(&archive, &central, name, payload.data, payload.mode);
+    }
+    const central_offset = archive.items.len;
+    try archive.appendSlice(std.testing.allocator, central.items);
+    var end: [22]u8 = @splat(0);
+    @memcpy(end[0..4], "PK\x05\x06");
+    std.mem.writeInt(u16, end[8..10], @intCast(payloads.len + 1), .little);
+    std.mem.writeInt(u16, end[10..12], @intCast(payloads.len + 1), .little);
+    std.mem.writeInt(u32, end[12..16], @intCast(central.items.len), .little);
+    std.mem.writeInt(u32, end[16..20], @intCast(central_offset), .little);
+    try archive.appendSlice(std.testing.allocator, &end);
+    try write(tmp, "card/argon.zip", archive.items, 0o644);
+}
+
+const both_profiles = "[\"" ++ paths.flip_profile_id ++ "\", \"" ++ next_profile ++ "\"]";
+
+fn releaseEngine(card: []const u8) subject.Engine {
+    return .{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .layout = paths.Layout.init(card),
+        .target = "flip",
+        .profile = paths.flip_profile_id,
+        .updater_version = .{ .major = 1, .minor = 1, .patch = 0 },
+    };
+}
+
+fn expectCardFile(tmp: std.Io.Dir, path: []const u8, expected: []const u8) !void {
+    var path_buf: [256]u8 = undefined;
+    const bytes = try tmp.readFileAlloc(std.testing.io, try std.fmt.bufPrint(&path_buf, "card/{s}", .{path}), std.testing.allocator, std.Io.Limit.limited(1024));
+    defer std.testing.allocator.free(bytes);
+    try std.testing.expectEqualStrings(expected, bytes);
+}
+
+test "format 4 release publishes the card hooks it declares" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(std.testing.io, &root_buf)];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    try writeReleaseArchive(tmp.dir, "1.3.0", both_profiles, &release_bootstrap, &release_payloads);
+    var engine = releaseEngine(card);
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    try expectCardFile(tmp.dir, ".updates/active-version", "1.3.0\n");
+    try expectCardFile(tmp.dir, ".argon/releases/1.3.0/runtime.sqfs", "hsqs two profiles");
+    for (release_payloads[2..]) |payload| try expectCardFile(tmp.dir, payload.path, payload.data);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/argon.zip", .{}));
+}
+
+var published_order: [16][64]u8 = undefined;
+var published_lengths: [16]usize = undefined;
+var published_count: usize = 0;
+
+fn recordBootstrapPublication(path: []const u8) !void {
+    for (release_bootstrap) |target| if (std.mem.eql(u8, path, target)) {
+        for (published_order[0..published_count], published_lengths[0..published_count]) |seen, len| if (std.mem.eql(u8, seen[0..len], path)) return;
+        @memcpy(published_order[published_count][0..path.len], path);
+        published_lengths[published_count] = path.len;
+        published_count += 1;
+    };
+}
+
+test "format 4 publication follows the declared order" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(std.testing.io, &root_buf)];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    const reversed = [_][]const u8{ ".tmp_update/runtime.sh", "System/starts/00-argon.sh", "boot/argon-supervisor", next_helper, flip_helper };
+    try writeReleaseArchive(tmp.dir, "1.3.0", both_profiles, &reversed, &release_payloads);
+    published_count = 0;
+    var engine = releaseEngine(card);
+    engine.sync_parent_hook = recordBootstrapPublication;
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    try std.testing.expectEqual(reversed.len, published_count);
+    for (reversed, 0..) |expected, index| try std.testing.expectEqualStrings(expected, published_order[index][0..published_lengths[index]]);
+}
+
+fn stopAfterNewHookPublication(path: []const u8) !void {
+    if (std.mem.eql(u8, path, "System/starts/00-argon.sh")) return error.TestInterruption;
+}
+
+test "interrupted format 4 publication republishes the declared hooks on recovery" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(std.testing.io, &root_buf)];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    try packageFixture(tmp.dir, root, "1.2.3");
+    var engine = releaseEngine(card);
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    try writeReleaseArchive(tmp.dir, "1.3.0", both_profiles, &release_bootstrap, &release_payloads);
+    engine.sync_parent_hook = stopAfterNewHookPublication;
+    try std.testing.expectError(error.TestInterruption, engine.run());
+    try expectCardFile(tmp.dir, ".updates/active-version", "1.2.3\n");
+    try expectCardFile(tmp.dir, ".tmp_update/runtime.sh", "#!/bin/sh\n");
+    engine.sync_parent_hook = null;
+    try std.testing.expectEqual(subject.RunResult.committed, try engine.run());
+    try expectCardFile(tmp.dir, ".updates/active-version", "1.3.0\n");
+    try expectCardFile(tmp.dir, ".tmp_update/runtime.sh", "release blocker");
+    try expectCardFile(tmp.dir, "System/starts/00-argon.sh", "#!/bin/sh\nnext device hook\n");
+}
+
+test "format 4 release must carry the running device's profile" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(std.testing.io, &root_buf)];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    try writeReleaseArchive(tmp.dir, "1.3.0", "[\"" ++ next_profile ++ "\"]", &release_bootstrap, &release_payloads);
+    var engine = releaseEngine(card);
+    try std.testing.expectEqual(subject.RunResult.rejected, try engine.run());
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/System/starts/00-argon.sh", .{}));
+    const quarantined = try tmp.dir.openFile(std.testing.io, "card/.updates/rejected/argon.zip", .{});
+    quarantined.close(std.testing.io);
+}
+
+test "format 4 registry must map the running device's profile" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(std.testing.io, &root_buf)];
+    const card = try std.fmt.allocPrint(std.testing.allocator, "{s}/card", .{root});
+    defer std.testing.allocator.free(card);
+    var payloads = release_payloads;
+    payloads[1].data = "[next]\nprofile = \"" ++ next_profile ++ "\"\n";
+    try writeReleaseArchive(tmp.dir, "1.3.0", both_profiles, &release_bootstrap, &payloads);
+    var engine = releaseEngine(card);
+    try std.testing.expectEqual(subject.RunResult.rejected, try engine.run());
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openFile(std.testing.io, "card/.updates/active-version", .{}));
 }

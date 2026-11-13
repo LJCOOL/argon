@@ -345,7 +345,7 @@ fn validateName(name: []const u8, external_attributes: u32) !void {
     while (components.next()) |component| {
         if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) return error.UnsafePath;
     }
-    if (!std.mem.eql(u8, name, "manifest.toml") and !paths.isAllowedPayloadPath(payload_name)) {
+    if (!std.mem.eql(u8, name, "manifest.toml") and !paths.isSafePayloadPath(payload_name)) {
         return error.UnsafePath;
     }
 }

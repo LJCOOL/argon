@@ -22,7 +22,7 @@ prepare() {
     : > "$EVENTS"
     printf '7 loop\n' > "$CARD/drivers"
     printf '%s\n' "${ACTIVE:-1.2.4}" > "$CARD/.updates/active-version"
-    unset FAKE_MOUNT FAKE_LAUNCH FAKE_POWEROFF FAKE_HELPER ARGON_STABLE_SECONDS || :
+    unset FAKE_MOUNT FAKE_LAUNCH FAKE_POWEROFF FAKE_HELPER FAKE_PUBLISH_SUPERVISOR ARGON_STABLE_SECONDS ARGON_SUPERVISOR_REEXEC || :
     export ARGON_RUNTIME_COMMAND_SECONDS=20 ARGON_BACKOFFS=0 ARGON_SAFE_FAILURES=2 ARGON_STOP_GRACE_SECONDS=0
     for version in 1.2.3 "${ACTIVE:-1.2.4}"; do
         release=$CARD/.argon/releases/$version
@@ -65,6 +65,11 @@ if [ "${1:-}" = --rollback ] || [ -f "$ARGON_ROOT/.updates/rollback" ]; then
     rm -f "$ARGON_ROOT/.updates/rollback"
 else
     rm -f "$ARGON_ROOT/argon.zip"
+    if [ "${FAKE_PUBLISH_SUPERVISOR:-}" = 1 ]; then
+        mkdir -p "$ARGON_ROOT/boot"
+        printf '#!/bin/sh\nprintf "published supervisor reexec=%%s\\n" "${ARGON_SUPERVISOR_REEXEC:-}" >> "$EVENTS"\n' > "$ARGON_ROOT/boot/argon-supervisor"
+        chmod 644 "$ARGON_ROOT/boot/argon-supervisor"
+    fi
 fi
 INNER
     chmod 755 "$BOOTSTRAP_DIR/argon-update"
@@ -253,6 +258,21 @@ fi
 [ "$(grep -c '^launch' "$EVENTS")" = 1 ] || fail 'loop handling duplicated launcher'
 if [ -n "${ARGON_TEST_COORDINATOR:-}" ]; then
     [ -f "$CARD/stock-ui-stopped" ] || fail 'stock update UI was not stopped'
+fi
+
+if [ "$SUPERVISOR" = "$SCRIPT_DIR/argon-supervisor" ]; then
+    prepare reexec; : > "$CARD/argon.zip"; export FAKE_PUBLISH_SUPERVISOR=1; run_case
+    [ "$status" = 0 ] || fail 'restart into published supervisor failed'
+    contains 'published supervisor reexec=1' "$EVENTS"
+    ! grep -q '^launch' "$EVENTS" || fail 'old supervisor launched after publishing a new one'
+    prepare reexec-once; : > "$CARD/argon.zip"; export FAKE_PUBLISH_SUPERVISOR=1 ARGON_SUPERVISOR_REEXEC=1; run_case
+    ! grep -q 'published supervisor' "$EVENTS" || fail 'supervisor restarted twice'
+    contains 'launch 1.2.4' "$EVENTS"
+    prepare reexec-failure; : > "$CARD/argon.zip"; export FAKE_PUBLISH_SUPERVISOR=1 FAKE_HELPER=failure; run_case
+    ! grep -q 'published supervisor' "$EVENTS" || fail 'failed update restarted the supervisor'
+    contains 'launch 1.2.4' "$EVENTS"
+    prepare reexec-missing; : > "$CARD/argon.zip"; run_case
+    contains 'launch 1.2.4' "$EVENTS"
 fi
 
 printf 'updater tests passed\n'

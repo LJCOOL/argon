@@ -257,6 +257,16 @@ if [ -f "$UPDATE_ARCHIVE" ] || [ -f "$ROOT/.updates/profile-journal" ] || [ -f "
             update_failed=1
             ;;
     esac
+    # The release just installed may have replaced this script; let its own supervisor
+    # validate and launch it. The flag stops a second restart.
+    PUBLISHED_SUPERVISOR=$ROOT/boot/argon-supervisor
+    if [ "$update_failed" -eq 0 ] && [ "$stopping" -eq 0 ] && [ -z "${ARGON_SUPERVISOR_REEXEC:-}" ] && [ -f "$PUBLISHED_SUPERVISOR" ]; then
+        log "restarting into published supervisor: $PUBLISHED_SUPERVISOR"
+        trap - EXIT
+        ARGON_SUPERVISOR_REEXEC=1
+        export ARGON_SUPERVISOR_REEXEC
+        exec /bin/sh "$PUBLISHED_SUPERVISOR"
+    fi
 else
     log "no update archive: $UPDATE_ARCHIVE"
 fi

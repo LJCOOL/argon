@@ -80,6 +80,9 @@ fn finishOutcome(outcome: WorkerOutcome, io: std.Io, stdout: std.Io.File) noretu
     }
 }
 
+/// Names this helper's version; releases set `minimum_updater` against it.
+pub const updater_version = transaction.Version{ .major = 1, .minor = 1, .patch = 0 };
+
 /// Runs one native update transaction against the active device layout.
 pub fn main(init: std.process.Init) void {
     const io = init.io;
@@ -92,7 +95,8 @@ pub fn main(init: std.process.Init) void {
         .io = io,
         .layout = paths.Layout.init(init.environ_map.get("ARGON_ROOT") orelse device.sdcard_path),
         .target = "flip",
-        .updater_version = .{ .major = 1, .minor = 0, .patch = 0 },
+        .profile = paths.flip_profile_id,
+        .updater_version = updater_version,
         .log_file = stdout,
     };
 
