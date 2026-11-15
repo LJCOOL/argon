@@ -7,6 +7,7 @@ pub const frame_presenter = [_][]const u8{
     "osdLayerDimensions", "layerBytes",     "layerStrideBytes", "stagingStrideBytes", "stagingPixels",
     "stageFullFrame",     "acquireStaging", "releaseStaging",   "beginFrame",         "cancelFrame",
     "submission",         "present",        "recoverFrame",       "composes_pages",
+    "scales_sharp",
 };
 
 /// Lists the members every `AudioSink` must declare.

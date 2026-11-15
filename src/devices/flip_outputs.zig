@@ -32,6 +32,8 @@ pub const FramePresenter = struct {
     pub const DisplayLayout = flip.DisplayLayout;
     /// Reports whether presented frames land in framebuffer pages.
     pub const composes_pages = true;
+    /// Reports that the scaler smooths, so Nearest frames are scaled on the CPU.
+    pub const scales_sharp = false;
 
     // Lifecycle.
 

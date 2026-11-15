@@ -824,3 +824,13 @@ test "hardware staging accepts cropped frames only when lookups scale them" {
     try std.testing.expect(!video_requests.hardwareHonorsCrop(0, 8, .bilinear, false));
     try std.testing.expect(video_requests.hardwareHonorsCrop(0, 0, .bilinear, true));
 }
+
+test "a presenter that scales sharply takes Nearest frames at native size" {
+    const video_requests = @import("video_requests.zig");
+    try std.testing.expectEqual(.bilinear, video_requests.hardwareFilter(.nearest, false, true));
+    try std.testing.expectEqual(.nearest, video_requests.hardwareFilter(.nearest, false, false));
+    // CRT staging needs Nearest's row lookups.
+    try std.testing.expectEqual(.nearest, video_requests.hardwareFilter(.nearest, true, true));
+    try std.testing.expectEqual(.sharp_bilinear, video_requests.hardwareFilter(.sharp_bilinear, false, true));
+    try std.testing.expectEqual(.bilinear, video_requests.hardwareFilter(.bilinear, false, false));
+}

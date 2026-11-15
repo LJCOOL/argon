@@ -265,6 +265,7 @@ fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
     const drawn_effect = video_state.drawnEffect(video_state.current());
     var input = frame_input;
     input.crt = drawn_effect == .crt and input.filter == .nearest;
+    input.filter = requests.hardwareFilter(input.filter, input.crt, presenter.scales_sharp);
     const framebuffer = &video_state.current().framebuffer;
     const ds = &video_state.current().ds;
     const scale_state = &video_state.current().scale;
