@@ -44,6 +44,11 @@
 
 #include "scale_neon.h"
 
+/* Scaled rows are built here and copied out, so repeated rows never read the
+ * destination back: display staging can be uncached, where reads are slow. */
+#define SCRATCH_ROW_PX 4096u
+static _Thread_local uint32_t scratch_row[SCRATCH_ROW_PX];
+
 
 
 
@@ -304,14 +309,14 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
 {
     if (src == 0 || dst == 0 || col_lut_rev == 0 || row_lut == 0 ||
         src_stride_u16 == 0 || fb_w == 0 || fb_h == 0 || draw_w == 0 || draw_h == 0 ||
-        draw_w > fb_w || draw_h > fb_h || (uint64_t)dst_col0 + draw_w > fb_w ||
+        draw_w > fb_w || draw_w > SCRATCH_ROW_PX || draw_h > fb_h || (uint64_t)dst_col0 + draw_w > fb_w ||
         (uint64_t)y_off + draw_h > fb_h) return;
     clear_outside_rows(dst, fb_w, fb_h, draw_h, y_off, rows_reversed);
 
     const bool effect_active = effect_mode == SCALE_EFFECT_SCANLINES;
     if (!effect_active) {
     const column_run run = detect_column_run(col_lut_rev, draw_w);
-    const uint32_t *prev_span = 0;
+    bool have_prev = false;
     uint32_t prev_row = 0;
     for (uint32_t dr = 0; dr < draw_h; dr++) {
 
@@ -325,13 +330,13 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
         uint32_t *dst_row = dst + (uintptr_t)py * fb_w;
         clear_row_margins(dst_row, fb_w, dst_col0, draw_w);
         const uint32_t gain = beam_gain(beam_rows, dr);
-        if (prev_span != 0 && beam_rows == 0 && sr == prev_row) {
-            memcpy(dst_row + dst_col0, prev_span, (size_t)draw_w * sizeof(uint32_t));
+        if (have_prev && beam_rows == 0 && sr == prev_row) {
+            memcpy(dst_row + dst_col0, scratch_row, (size_t)draw_w * sizeof(uint32_t));
             continue;
         }
-        prev_span = dst_row + dst_col0;
+        have_prev = true;
         prev_row = sr;
-        uint32_t *out = dst_row + dst_col0;
+        uint32_t *out = scratch_row;
         uint32_t done = 0;
         if (gain != 255u) {
             if (run.factor) done = rgb565_run_row(out, src_row, run, draw_w, gain, true);
@@ -340,11 +345,12 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
             if (run.factor) done = rgb565_run_row(out, src_row, run, draw_w, 255u, false);
             rgb565_row(out + done, src_row, col_lut_rev + done, draw_w - done, 255u, false);
         }
+        memcpy(dst_row + dst_col0, scratch_row, (size_t)draw_w * sizeof(uint32_t));
     }
         return;
     }
 
-    const uint32_t *prev_span = 0;
+    bool have_prev = false;
     uint32_t prev_row = 0;
     for (uint32_t dr = 0; dr < draw_h; dr++) {
         uint32_t py = rows_reversed ? (fb_h - 1) - (y_off + dr) : (y_off + dr);
@@ -354,15 +360,17 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
         uint32_t *dst_row = dst + (uintptr_t)py * fb_w;
         clear_row_margins(dst_row, fb_w, dst_col0, draw_w);
         const uint32_t gain = beam_gain(beam_rows, dr);
-        if (prev_span != 0 && beam_rows == 0 && source_row == prev_row) {
-            memcpy(dst_row + dst_col0, prev_span, (size_t)draw_w * sizeof(uint32_t));
+        if (have_prev && beam_rows == 0 && source_row == prev_row) {
+            memcpy(dst_row + dst_col0, scratch_row, (size_t)draw_w * sizeof(uint32_t));
             continue;
         }
-        prev_span = dst_row + dst_col0;
+        have_prev = true;
         prev_row = source_row;
+        uint32_t *out = scratch_row;
         if (!dim_scanline) {
-            if (gain != 255u) rgb565_row(dst_row + dst_col0, src_row, col_lut_rev, draw_w, gain, true);
-            else rgb565_row(dst_row + dst_col0, src_row, col_lut_rev, draw_w, 255u, false);
+            if (gain != 255u) rgb565_row(out, src_row, col_lut_rev, draw_w, gain, true);
+            else rgb565_row(out, src_row, col_lut_rev, draw_w, 255u, false);
+            memcpy(dst_row + dst_col0, scratch_row, (size_t)draw_w * sizeof(uint32_t));
             continue;
         }
         uint32_t dc = 0;
@@ -386,7 +394,7 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
             const uint32x4_t dimmed = vreinterpretq_u32_u8(dimmed_bytes);
             uint32x4_t selected = vbslq_u32(rgb_mask, dimmed, bgra);
             if (gain != 255u) selected = attenuate_channels(selected, gain);
-            vst1q_u32(dst_row + dst_col0 + dc, selected);
+            vst1q_u32(out + dc, selected);
         }
 
         for (; dc < draw_w; dc++) {
@@ -402,8 +410,9 @@ static inline __attribute__((always_inline)) void scale_neon_rgb565_impl(
             g = (g * 3) / 4;
             b = (b * 3) / 4;
             const uint32_t color = b | (g << 8) | (r << 16) | 0xFF000000u;
-            dst_row[dst_col0 + dc] = gain != 255u ? attenuate_pixel(color, gain) : color;
+            out[dc] = gain != 255u ? attenuate_pixel(color, gain) : color;
         }
+        memcpy(dst_row + dst_col0, scratch_row, (size_t)draw_w * sizeof(uint32_t));
     }
 }
 
@@ -444,13 +453,13 @@ static inline __attribute__((always_inline)) void scale_neon_xrgb8888_beam_impl(
 {
     if (src == 0 || dst == 0 || col_lut_rev == 0 || row_lut == 0 ||
         src_stride_u32 == 0 || fb_w == 0 || fb_h == 0 || draw_w == 0 || draw_h == 0 ||
-        draw_w > fb_w || draw_h > fb_h || (uint64_t)dst_col0 + draw_w > fb_w ||
+        draw_w > fb_w || draw_w > SCRATCH_ROW_PX || draw_h > fb_h || (uint64_t)dst_col0 + draw_w > fb_w ||
         (uint64_t)y_off + draw_h > fb_h) return;
 
     clear_outside_rows(dst, fb_w, fb_h, draw_h, y_off, rows_reversed);
 
     const column_run run = detect_column_run(col_lut_rev, draw_w);
-    const uint32_t *prev_span = 0;
+    bool have_prev = false;
     uint32_t prev_row = 0;
     for (uint32_t dr = 0; dr < draw_h; dr++) {
         const uint32_t py = rows_reversed ? (fb_h - 1u) - (y_off + dr) : (y_off + dr);
@@ -459,13 +468,13 @@ static inline __attribute__((always_inline)) void scale_neon_xrgb8888_beam_impl(
         uint32_t *dst_row = dst + (uintptr_t)py * fb_w;
         clear_row_margins(dst_row, fb_w, dst_col0, draw_w);
         const uint32_t gain = beam_gain(beam_rows, dr);
-        if (prev_span != 0 && beam_rows == 0 && source_row == prev_row) {
-            memcpy(dst_row + dst_col0, prev_span, (size_t)draw_w * sizeof(uint32_t));
+        if (have_prev && beam_rows == 0 && source_row == prev_row) {
+            memcpy(dst_row + dst_col0, scratch_row, (size_t)draw_w * sizeof(uint32_t));
             continue;
         }
-        prev_span = dst_row + dst_col0;
+        have_prev = true;
         prev_row = source_row;
-        uint32_t *out = dst_row + dst_col0;
+        uint32_t *out = scratch_row;
         uint32_t done = 0;
         if (gain != 255u) {
             if (run.factor) done = xrgb8888_run_row(out, src_row, run, draw_w, gain, true);
@@ -474,6 +483,7 @@ static inline __attribute__((always_inline)) void scale_neon_xrgb8888_beam_impl(
             if (run.factor) done = xrgb8888_run_row(out, src_row, run, draw_w, 255u, false);
             xrgb8888_row(out + done, src_row, col_lut_rev + done, draw_w - done, 255u, false);
         }
+        memcpy(dst_row + dst_col0, scratch_row, (size_t)draw_w * sizeof(uint32_t));
     }
 }
 
@@ -531,9 +541,11 @@ void prescale_neon_to_bgra32(
     uint32_t *destination, uint32_t destination_stride,
     uint32_t factor_x, uint32_t factor_y)
 {
+    if ((uint64_t)source_width * factor_x > SCRATCH_ROW_PX) return;
     for (uint32_t y = 0; y < source_height; y++) {
         const uint8_t *row = (const uint8_t *)source + (uintptr_t)y * source_stride_bytes;
-        uint32_t *output = destination + (uintptr_t)y * factor_y * destination_stride;
+        uint32_t *const target_row = destination + (uintptr_t)y * factor_y * destination_stride;
+        uint32_t *output = scratch_row;
         uint32_t x = 0;
         for (; x + 4 <= source_width; x += 4) {
             const uint32x4_t colors = bytes_per_pixel == 2
@@ -580,8 +592,8 @@ void prescale_neon_to_bgra32(
             }
             repeat_pixel(output + x * factor_x, color, factor_x);
         }
-        for (uint32_t copy = 1; copy < factor_y; copy++) {
-            memcpy(output + (uintptr_t)copy * destination_stride, output, (size_t)source_width * factor_x * sizeof(uint32_t));
+        for (uint32_t copy = 0; copy < factor_y; copy++) {
+            memcpy(target_row + (uintptr_t)copy * destination_stride, scratch_row, (size_t)source_width * factor_x * sizeof(uint32_t));
         }
     }
 }
