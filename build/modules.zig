@@ -377,6 +377,13 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     updater_exe.root_module.addImport("updater_ui", updater_ui_mod);
 
     const fb_mod = appModule(b, target, optimize, .{ .root = "src/platform/fb.zig" });
+    if (config.device == .brick) {
+        // The Brick frame presenter lives in the device module and reads ARGON_DE_LAYERS.
+        device_mod.link_libc = true;
+        device_mod.addImport("brick_disp", brick_disp_mod);
+        device_mod.addImport("display_effect", display_effect_mod);
+        device_mod.addImport("fb", fb_mod);
+    }
     exe.root_module.addImport("fb", fb_mod);
     // A device without its own outputs selects the inert host outputs, which draw through these.
     device_mod.addImport("fb", fb_mod);

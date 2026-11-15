@@ -1,4 +1,4 @@
-//! Selects the TrimUI Brick output backends: ALSA audio, and inert display until the Brick presenter lands.
+//! Selects the TrimUI Brick output backends: ALSA audio and display-engine runner frames.
 
 const host = @import("host_outputs.zig");
 
@@ -10,8 +10,8 @@ pub const PresenterSubmitInfo = host.PresenterSubmitInfo;
 pub const PresenterLease = host.PresenterLease;
 /// Supplies the presenter frame-completion report.
 pub const PresenterCompletion = host.PresenterCompletion;
-/// Supplies the runner frame presenter; inert, so the runner draws through its software path.
-pub const FramePresenter = host.FramePresenter;
+/// Presents runner frames on display-engine layers.
+pub const FramePresenter = @import("brick/brick_frame_presenter.zig");
 /// Streams runner audio to the Brick codec.
 pub const AudioSink = @import("brick/brick_audio.zig");
 /// Supplies artwork display memory; never open on the Brick yet.

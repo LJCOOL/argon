@@ -254,6 +254,12 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     host_atlas_mod.addImport("z2d", host_z2d_mod);
 
     const host_fb_mod = hostModule(b, optimize, .{ .root = "src/platform/fb.zig" });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_frame_presenter_test.zig", .debug = true, .libc = true, .imports = &.{
+        .{ .name = "log", .module = test_log_mod },
+        .{ .name = "display_effect", .module = host_display_effect_mod },
+        .{ .name = "brick_disp", .module = host_brick_disp_mod },
+        .{ .name = "fb", .module = host_fb_mod },
+    } });
 
     _ = addTest(b, test_step, optimize, .{
         .root = "src/platform/fb_test.zig",

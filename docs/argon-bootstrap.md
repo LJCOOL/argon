@@ -6,6 +6,8 @@ On the TrimUI Brick (TG3040), stock firmware runs `/System/starts/00-argon.sh` b
 
 On the Brick, the launcher merges "TRIMUI Player1", "sunxi-keyboard" and "axp2202-pek" into one uinput device, "Argon Input", published at `/tmp/argon-input`. The d-pad hats and analog triggers become key presses there. The launcher, power daemon and runner read only that device.
 
+On the Brick, the runner shows game frames, settings images, dual screens, the LCD effect, the overlay, the OSD and the fast-forward badge on display-engine layers beneath fbdev's own layer. For those frames fb0 pans to a transparent page reserved past the runner's pages. Frames drawn in software pan fb0 to an opaque page that covers the layers. `ARGON_DE_LAYERS=0` turns the layers off, and every frame is then drawn in software. The launcher always draws in software.
+
 The Brick keeps its own levels on a shared card: brightness in `/.data/brightness-brick`, volume in `/.data/volume-brick`, and the UI scale under the `ui_scale_brick` key of `/.data/settings.toml`. The Flip keeps `/.data/brightness`, `/.data/volume` and `ui_scale`.
 
 A Brick card must not carry `/.tmp_update/updater` from another frontend install; stock firmware would run that launcher instead. Rename it aside before the first Argon boot.

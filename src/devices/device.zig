@@ -24,7 +24,7 @@ pub const frame_request = @import("frame_request.zig");
 
 const _outputs = switch (build_ops.device) {
     .flip => @import("flip_outputs.zig"),
-    // ALSA audio; display stays inert until the Brick presenter lands, so drawing uses the CPU fallback.
+    // ALSA audio and display-engine runner frames; the launcher draws through the CPU fallback.
     .brick => @import("brick_outputs.zig"),
 };
 /// Selects the launcher frame presenter for the build.
