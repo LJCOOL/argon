@@ -31,9 +31,19 @@ const frame_loop = @import("frame_loop");
 const art_mod = @import("art");
 const cover_pool = @import("cover_pool");
 const device_notify = @import("device_notify");
+const crash_report = @import("crash_report");
 
 /// Prints faulting addresses and backtraces to stderr in release builds, which the supervisor logs.
 pub const std_options: std.Options = .{ .enable_segfault_handler = true };
+
+/// Adds the faulting mapping and code words ahead of the default crash trace.
+pub const debug = struct {
+    /// Writes the crash report, then runs the default handler.
+    pub fn handleSegfault(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuContextPtr) noreturn {
+        crash_report.report(addr, opt_ctx);
+        std.debug.defaultHandleSegfault(addr, name, opt_ctx);
+    }
+};
 
 comptime {
     device.output_contract.requireAll(

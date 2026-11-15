@@ -801,6 +801,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .run_name = "run device_notify_tests",
     });
 
+    const host_crash_report_mod = hostModule(b, optimize, .{ .root = "src/shared/crash_report.zig" });
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/shared/crash_report_test.zig",
+        .from = host_crash_report_mod,
+        .step = .{ "crash-report-tests", "Run crash report tests" },
+    });
+
     _ = addTest(b, test_step, optimize, .{
         .root = "src/input/buttons_test.zig",
         .from = host_input_mod,

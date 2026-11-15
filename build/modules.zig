@@ -289,6 +289,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     const device_notify_mod = appModule(b, target, optimize, .{ .root = "src/shared/device_notify.zig" });
     exe.root_module.addImport("device_notify", device_notify_mod);
+    exe.root_module.addImport("crash_report", appModule(b, target, optimize, .{ .root = "src/shared/crash_report.zig" }));
 
     const view_mode_mod = appModule(b, target, optimize, .{ .root = "src/launcher/library/view_mode.zig" });
 
