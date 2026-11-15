@@ -166,8 +166,6 @@ pub const FramePresenter = struct {
     pub const Status = enum { presented, unavailable, failed };
     /// Reports whether presented frames land in framebuffer pages.
     pub const composes_pages = true;
-    /// Reports that the stub has no sharp scaler.
-    pub const scales_sharp = false;
     /// Describes the framebuffer the presenter would write pages into.
     pub const DisplayLayout = struct {
         /// Gives the open framebuffer descriptor.

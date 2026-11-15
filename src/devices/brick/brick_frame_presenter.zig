@@ -44,8 +44,6 @@ pub const DisplayLayout = struct {
 };
 /// Reports that presented frames reach the screen on layers, not in framebuffer pages.
 pub const composes_pages = false;
-/// Reports that the display engine scales sharply enough for Nearest (gate run 4: 3x looked sharp).
-pub const scales_sharp = true;
 
 /// The presenter state over one set of display-engine calls.
 pub fn Core(comptime Ops: type) type {

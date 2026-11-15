@@ -141,11 +141,6 @@ pub fn sourceFormat(frame: SoftwareFrame) request_types.PixelFormat {
     };
 }
 
-/// Returns the filter hardware staging uses: Nearest becomes native-size staging when the presenter scales sharply, except under CRT, which needs Nearest's row lookups.
-pub fn hardwareFilter(filter: osd.ScalingFilter, crt: bool, scales_sharp: bool) osd.ScalingFilter {
-    return if (filter == .nearest and !crt and scales_sharp) .bilinear else filter;
-}
-
 /// Reports whether hardware staging shows a cropped viewport; device-scaled axes would stretch the full source instead.
 pub fn hardwareHonorsCrop(crop_x: u32, crop_y: u32, filter: osd.ScalingFilter, crt: bool) bool {
     if (crop_x == 0 and crop_y == 0) return true;
