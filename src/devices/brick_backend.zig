@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const linux = std.os.linux;
-const disp = @import("brick/disp.zig");
+const disp = @import("brick_disp");
 const alsa_ctl = @import("brick/alsa_ctl.zig");
 
 /// Selects the display-engine device that sets the backlight.

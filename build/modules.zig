@@ -126,6 +126,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .flip => "src/devices/flip_backend.zig",
         .brick => "src/devices/brick_backend.zig",
     } });
+    // One module for disp.zig, shared by the backend and the Brick presenter.
+    const brick_disp_mod = appModule(b, target, optimize, .{ .root = "src/devices/brick/disp.zig" });
+    if (config.device == .brick) backend_mod.addImport("brick_disp", brick_disp_mod);
 
     const theme_mod = appModule(b, target, optimize, .{
         .root = "src/ui/theme.zig",

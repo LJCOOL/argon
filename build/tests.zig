@@ -78,7 +78,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_audio_test.zig", .debug = true });
 
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_backend_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }} });
+    const host_brick_disp_mod = hostModule(b, optimize, .{ .root = "src/devices/brick/disp.zig", .debug = true });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_backend_test.zig", .debug = true, .imports = &.{
+        .{ .name = "log", .module = test_log_mod },
+        .{ .name = "brick_disp", .module = host_brick_disp_mod },
+    } });
+
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_disp_test.zig", .debug = true });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio/audio_periods_test.zig", .debug = true });
 
