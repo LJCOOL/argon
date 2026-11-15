@@ -144,7 +144,8 @@ pub fn tryPresentTransitionFrame() bool {
         return false;
     }
 
-    if (!fb_mod.panToPageChecked(framebuffer.fb_fd, &framebuffer.db_var_info, 0)) {
+    // A presenter that shows frames itself has no page zero to pan to.
+    if (presenter.composes_pages and !fb_mod.panToPageChecked(framebuffer.fb_fd, &framebuffer.db_var_info, 0)) {
         disablePresenter();
         return false;
     }

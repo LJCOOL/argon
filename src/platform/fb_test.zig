@@ -794,6 +794,35 @@ test "BlitThread releases a plan job before panning when requested" {
     try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
 }
 
+test "BlitThread does not pan a plan that presented itself" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 1;
+    var worker = BlitThread{
+        .io = std.testing.io,
+        .fd = -1,
+        .var_info = info,
+    };
+    var state = TestCallbackState{};
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .hw_submit_plan = testPlanSubmit,
+        .hw_presents = true,
+        .hw_dst_padd = 0x2000,
+        .hw_context = @ptrCast(&state),
+        .hw_on_complete_ctx = testContextComplete,
+    }, 1);
+    try std.testing.expect(worker.flipOnce());
+
+    try std.testing.expectEqual(@as(u32, 1), state.completions);
+    // The frame still counts as shown in the pan statistics; only the pan itself is skipped.
+    try std.testing.expectEqual(@as(u32, 1), worker.pan_count);
+    try std.testing.expectEqual(@as(u32, 0), worker.var_info.yoffset);
+    try std.testing.expectEqual(@as(i32, 1), worker.displayed_page.load(.acquire));
+}
+
 test "BlitThread releases a failed plan without fencing or panning" {
     const source = [_]u8{ 1, 2, 3, 4 };
     var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);

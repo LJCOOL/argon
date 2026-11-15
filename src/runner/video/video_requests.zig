@@ -235,4 +235,5 @@ pub fn applySubmission(job: *fb_mod.BlitJob, submission: request_types.Submissio
     job.hw_dst_padd = submission.token;
     job.hw_context = submission.context;
     job.hw_on_complete_ctx = submission.complete;
+    job.hw_presents = submission.presents;
 }

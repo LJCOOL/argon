@@ -1785,6 +1785,44 @@ test "a submission is applied to the worker job unchanged" {
     try std.testing.expect(job.hw_on_complete_ctx == &Hooks.complete);
 }
 
+test "applySubmission carries the self-presenting flag" {
+    var token: u32 = 0;
+    const Hooks = struct {
+        fn run(_: *anyopaque, _: u64) callconv(.c) i32 {
+            return 0;
+        }
+        fn complete(_: *anyopaque) callconv(.c) void {}
+    };
+    var job = fb_mod.BlitJob{ .ptr = &framebuffer.pixel_bufs[0], .len = buf_size };
+    subject.TestAccess.applySubmission(&job, .{ .run = Hooks.run, .token = 0, .context = @ptrCast(&token), .complete = Hooks.complete });
+    try std.testing.expect(!job.hw_presents);
+    subject.TestAccess.applySubmission(&job, .{ .run = Hooks.run, .token = 0, .context = @ptrCast(&token), .complete = Hooks.complete, .presents = true });
+    try std.testing.expect(job.hw_presents);
+}
+
+const RebuiltFrame = struct {
+    fn fill(_: ?*const anyopaque, page: []u8) bool {
+        const pixels = std.mem.bytesAsSlice(u32, page);
+        @memset(pixels, 0xff123456);
+        return true;
+    }
+    fn fail(_: ?*const anyopaque, _: []u8) bool {
+        return false;
+    }
+};
+
+test "screenshot on a presenter without composed pages captures the rebuilt frame" {
+    const surface = subject.TestAccess.capturedFrameSurfaceFor(false, RebuiltFrame.fill, 1, null) orelse return error.TestUnexpectedResult;
+    const image = surface.image_surface_argb;
+    try std.testing.expectEqual(@as(u8, 0x12), image.buf[0].r);
+    try std.testing.expectEqual(@as(u8, 0x34), image.buf[0].g);
+    try std.testing.expectEqual(@as(u8, 0x56), image.buf[0].b);
+}
+
+test "screenshot on a presenter without composed pages fails when the frame cannot be rebuilt" {
+    try std.testing.expect(subject.TestAccess.capturedFrameSurfaceFor(false, RebuiltFrame.fail, 1, null) == null);
+}
+
 test "overlay offsets and settings pixel order follow each orientation" {
     const preview = @import("../video_preview.zig");
     inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {

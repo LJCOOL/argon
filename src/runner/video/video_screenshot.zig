@@ -74,14 +74,40 @@ pub fn hardwareCaptureSurface(page: u32) ?z2d.Surface {
     } };
 }
 
-/// Captures the job's mapped page after hardware presentation; runs on the blit worker.
+/// Returns the capture surface for a hardware frame. A presenter whose frames land in
+/// framebuffer pages is read from the mapped page; any other has `recover` rebuild the frame
+/// into the page's software buffer. Null when neither is possible.
+pub fn capturedFrameSurfaceFor(
+    comptime composes_pages: bool,
+    comptime recover: fn (frame: ?*const anyopaque, page: []u8) bool,
+    page: u32,
+    frame: ?*const anyopaque,
+) ?z2d.Surface {
+    if (composes_pages) return hardwareCaptureSurface(page);
+    if (page >= NUM_PAGES) return null;
+    const framebuffer = video_state.workerFramebuffer();
+    if (!recover(frame, framebuffer.pixel_bufs[page][0..])) return null;
+    const pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, framebuffer.pixel_bufs[page][0..]);
+    return .{ .image_surface_argb = .{
+        .buf = pixels,
+        .width = device.config.screen_width,
+        .height = device.config.screen_height,
+    } };
+}
+
+fn recoverPresenterFrame(frame: ?*const anyopaque, page: []u8) bool {
+    const held: ?*const device.FramePresenter.Frame = if (frame) |f| @ptrCast(@alignCast(f)) else null;
+    return device.FramePresenter.recoverFrame(held, page);
+}
+
+/// Captures the job's frame after hardware presentation; runs on the blit worker.
 pub fn capturePendingHardwareFrame(context: *anyopaque) callconv(.c) void {
     const framebuffer = video_state.workerFramebuffer();
     const job: *fb_mod.BlitJob = @ptrCast(@alignCast(context));
     if (!job.hw_callback_capture_screenshot) return;
     const page = job.hw_callback_page;
 
-    if (hardwareCaptureSurface(page)) |surface| {
+    if (capturedFrameSurfaceFor(device.FramePresenter.composes_pages, recoverPresenterFrame, page, job.hw_context)) |surface| {
         dev_screenshot.capture(framebuffer.g_io, surface, dev_screenshot.CaptureOrientation.forPanel(device.config.panel_orientation)) catch {
             argonrun_log.err("video: development screenshot capture failed");
             restoreScreenshotClaim(job);

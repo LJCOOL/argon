@@ -164,6 +164,8 @@ pub const FramePresenter = struct {
     };
     /// Reports how a presentation attempt ended.
     pub const Status = enum { presented, unavailable, failed };
+    /// Reports whether presented frames land in framebuffer pages.
+    pub const composes_pages = true;
     /// Describes the framebuffer the presenter would write pages into.
     pub const DisplayLayout = struct {
         /// Gives the open framebuffer descriptor.

@@ -132,4 +132,6 @@ pub const Submission = struct {
     context: *anyopaque,
     /// Releases the frame once the worker is done with it.
     complete: *const fn (context: *anyopaque) callconv(.c) void,
+    /// The run put the frame on screen itself; the worker must not flip a page for it.
+    presents: bool = false,
 };

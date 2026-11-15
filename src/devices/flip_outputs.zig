@@ -30,6 +30,8 @@ pub const FramePresenter = struct {
     pub const Status = flip.Status;
     /// Describes the framebuffer the presenter writes pages into.
     pub const DisplayLayout = flip.DisplayLayout;
+    /// Reports whether presented frames land in framebuffer pages.
+    pub const composes_pages = true;
 
     // Lifecycle.
 

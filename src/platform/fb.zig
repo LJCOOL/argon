@@ -319,6 +319,8 @@ pub const BlitJob = struct {
     hw_on_complete_ctx: ?HwContextFn = null,
     /// Release source ownership after the final fence, before the page flip.
     hw_release_before_pan: bool = false,
+    /// The plan put the frame on screen itself; the worker records its page without panning.
+    hw_presents: bool = false,
     /// Releases callback-owned state after completion or discard.
     hw_on_complete_job: ?HwJobFn = null,
     /// Identifies the framebuffer page associated with this job's callbacks.
@@ -754,7 +756,7 @@ pub const BlitThread = struct {
         self.mutex.unlock(self.io);
 
         const pan_start = nowNs();
-        self.panToPageIndex(@intCast(page));
+        if (!job.hw_presents) self.panToPageIndex(@intCast(page));
         const pan_done = nowNs();
         if (job.timing) |timing| timing.pan_done_ns = pan_done;
         self.notePan(start_ns, gpu_done_ns, pan_start, pan_done);
