@@ -181,6 +181,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     modules.addUpdaterFsCompat(b, updater_fs_tests.compile.root_module);
 
     const host_display_effect_mod = hostModule(b, optimize, .{ .root = "src/ui/display_effect.zig" });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_lcd_mask_test.zig", .debug = true, .imports = &.{.{ .name = "display_effect", .module = host_display_effect_mod }} });
 
     _ = addTest(b, test_step, optimize, .{
         .root = "src/ui/display_effect_test.zig",
