@@ -152,53 +152,16 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
     var ctx = z2d.Context.init(io, allocator, &surface);
     defer ctx.deinit();
     const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(storage));
-    if (kind == .hints or kind == .settings) {
-        const is_ds = std.mem.eql(u8, osd_state.settings_system_tag, "DS");
-        const row_count = settingsRowCount(osd_state.settings_system_tag, osd_state.settings_native_effect);
-        const row_step: f64 = if (is_ds) 21 else 26;
-        const row_height: f64 = if (is_ds) 18 else 22;
-        // Bottom-anchored card drops the space of hidden rows from its top.
-        const top: f64 = if (kind == .settings) settingsCardTop(row_count, row_step, 26) * scale else hintsHiddenRows() * 20 * scale;
+    if (kind == .settings) {
+        drawSettingsCard(&ctx, pixels, width, height, scale / 2.0, layout.scale, bg, fg, accent);
+    } else if (kind == .hints) {
+        const top: f64 = hintsHiddenRows() * 20 * scale;
         draw(widgets.drawCard(&ctx, 0, top, @floatFromInt(width), @as(f64, @floatFromInt(height)) - top, 6 * scale, bg, internal.background_alpha));
         const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
-        atlas.drawTextUpright(header, pixels, width, if (kind == .hints) "HOTKEYS" else "DISPLAY", @floatCast(12 * scale), @floatCast(top + 6 * scale), fg);
-        const body = atlas.getAtlas(.regular, @floatCast(14 * scale));
-        if (kind == .hints) {
-            for (visibleHintEntries(), 0..) |entry, index| {
-                const y = top + (41.0 + @as(f64, @floatFromInt(index)) * 20.0) * scale;
-                draw(drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, entry.key, entry.label, if (index == 0) .auxiliary else null, fg, ui.accentTextColour(fg, bg, fg), fg, layout.scale));
-            }
-        } else {
-            const labels = [_][]const u8{ "Screen size", "Overlay", "Effect", "DS layout" };
-            const values = [_][]const u8{ scaleModeLabel(osd_state.settings_scale_mode), settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_available, osd_state.settings_overlay), settingsEffectValue(osd_state.settings_scale_mode, osd_state.settings_display_effect), osd_state.settings_ds_layout.label() };
-            draw(widgets.drawSelectedRow(&ctx, 12 * scale, top + (22.0 + settingsSelectionPosition() * row_step) * scale, 256 * scale, row_height * scale, 3 * scale, accent));
-            for (labels[0..row_count], values[0..row_count], 0..) |label, value, index| {
-                const y = top + (27.0 + @as(f64, @floatFromInt(index)) * row_step) * scale;
-                const selected = switch (osd_state.settings_focus) {
-                    .scaling => index == 0,
-                    .overlay => index == 1,
-                    .effect => index == 2,
-                    .ds_layout => index == 3,
-                };
-                const disabled = (index == 1 and settingsOverlayRowDisabled(osd_state.settings_scale_mode, osd_state.settings_overlay_available)) or (index == 2 and !effectsAvailable(osd_state.settings_scale_mode));
-                const text_color = if (disabled) mutedSettingsTextColour(if (selected) ui.accentTextColour(accent, bg, fg) else fg, if (selected) accent else bg) else if (selected) ui.accentTextColour(accent, bg, fg) else fg;
-                atlas.drawTextUpright(body, pixels, width, label, @floatCast(14 * scale), @floatCast(y), text_color);
-                var buf: [96]u8 = undefined;
-                const fitted = fitSettingsValueText(body, value, 117 * scale, &buf);
-                atlas.drawTextUpright(body, pixels, width, fitted, @floatCast(136 * scale), @floatCast(y), text_color);
-                if (!disabled) {
-                    const arrow_y = top + (32.0 + @as(f64, @floatFromInt(index)) * row_step) * scale;
-                    draw(widgets.drawTriangle(&ctx, 128 * scale, arrow_y, 4 * scale, 6 * scale, .left, .filled, if (selected) text_color else accent, 0));
-                    draw(widgets.drawTriangle(&ctx, 258 * scale, arrow_y, 4 * scale, 6 * scale, .right, .filled, if (selected) text_color else accent, 0));
-                }
-            }
-            if (osd_state.settings_button_layout == .playstation) {
-                draw(widgets.drawPlayStationControllerHintScaled(&ctx, pixels, width, 14 * scale, 142 * scale, playStationGlyph(.auxiliary), "Hide", .circle, .filled, 10, 0, fg, bg, fg, layout.scale));
-            } else {
-                draw(widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 14 * scale, 142 * scale, input_map.label(osd_state.settings_button_layout, .auxiliary), "Hide", .circle, .filled, 10, 0, fg, bg, fg, layout.scale));
-            }
-            draw(widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 140 * scale, 142 * scale, "B", "Cancel", .circle, .filled, 10, 0, fg, bg, fg, layout.scale));
-            draw(widgets.drawControllerHintWithDescriptionColorScaled(&ctx, pixels, width, 222 * scale, 142 * scale, "A", "Apply", .circle, .filled, 10, 0, accent, ui.accentTextColour(accent, bg, fg), fg, layout.scale));
+        atlas.drawTextUpright(header, pixels, width, "HOTKEYS", @floatCast(12 * scale), @floatCast(top + 6 * scale), fg);
+        for (visibleHintEntries(), 0..) |entry, index| {
+            const y = top + (41.0 + @as(f64, @floatFromInt(index)) * 20.0) * scale;
+            draw(drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, entry.key, entry.label, if (index == 0) .auxiliary else null, fg, ui.accentTextColour(fg, bg, fg), fg, layout.scale));
         }
     } else {
         draw(widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 0, bg, internal.background_alpha));
@@ -983,7 +946,6 @@ pub fn renderCardTile(
     } else if (card_type == .settings) {
         @memset(&settings_card_tile, .{ .b = 0x00, .g = 0x00, .r = 0x00, .a = 0x00 });
         const settings_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&settings_card_tile));
-        const settings_card_pixels_width = SETTINGS_CARD_TILE_W;
 
         var settings_sfc = z2d.Surface{ .image_surface_argb = .{
             .buf = &settings_card_tile,
@@ -992,99 +954,103 @@ pub fn renderCardTile(
         } };
         var settings_ctx = z2d.Context.init(io, allocator, &settings_sfc);
         defer settings_ctx.deinit();
-
-        const is_ds = std.mem.eql(u8, osd_state.settings_system_tag, "DS");
-        const row_count = settingsRowCount(osd_state.settings_system_tag, osd_state.settings_native_effect);
-        const row_step: f64 = if (is_ds) 42 else SETTINGS_ROW_H + SETTINGS_ROW_GAP;
-        const row_height: f64 = if (is_ds) 36 else SETTINGS_ROW_H;
-        // Bottom-anchored card drops the space of hidden rows from its top.
-        const top = settingsCardTop(row_count, row_step, SETTINGS_ROW_H + SETTINGS_ROW_GAP);
-        const settings_card_h: f64 = @floatFromInt(SETTINGS_CARD_TILE_H);
-        const settings_card_w: f64 = @floatFromInt(SETTINGS_CARD_TILE_W);
-        draw(widgets.drawCard(&settings_ctx, 0.0, top, settings_card_w, settings_card_h - top, CARD_R, bg, internal.background_alpha));
-
-        const atl = atlas.getAtlas(.regular, 28.0);
-        const row_atl = atlas.getAtlas(.regular, 28.0);
-        const header_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE);
-        const selected_text = ui.accentTextColour(accent, bg, fg);
-        const overlay_disabled = settingsOverlayRowDisabled(osd_state.settings_scale_mode, osd_state.settings_overlay_available);
-
-        const row_labels = [_][]const u8{ "Screen size", "Overlay", "Effect", "DS layout" };
-        const row_selected = [_]bool{ osd_state.settings_focus == .scaling, osd_state.settings_focus == .overlay, osd_state.settings_focus == .effect, osd_state.settings_focus == .ds_layout };
-        const row_disabled = [_]bool{ false, overlay_disabled, !effectsAvailable(osd_state.settings_scale_mode), false };
-        const mode_value = scaleModeLabel(osd_state.settings_scale_mode);
-        const overlay_value = settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_available, osd_state.settings_overlay);
-        const effect_value = settingsEffectValue(osd_state.settings_scale_mode, osd_state.settings_display_effect);
-        const row_values = [_][]const u8{ mode_value, overlay_value, effect_value, osd_state.settings_ds_layout.label() };
-
-        const selection_y = top + SETTINGS_ROW_1_Y + settingsSelectionPosition() * row_step;
-        draw(widgets.drawSelectedRow(&settings_ctx, SETTINGS_ROW_X, selection_y, SETTINGS_ROW_W, row_height, SETTINGS_ROW_R, accent));
-
-        const header_y = centeredSettingsTextY(header_atl, "DISPLAY", top + SETTINGS_TOP_PADDING, SETTINGS_HEADER_H);
-        atlas.drawTextUpright(header_atl, settings_pixels, settings_card_pixels_width, "DISPLAY", @floatCast(SETTINGS_HEADER_X), @floatCast(header_y), fg);
-
-        for (row_labels[0..row_count], row_selected[0..row_count], row_disabled[0..row_count], row_values[0..row_count], 0..) |label, selected, disabled, value, index| {
-            const y = top + SETTINGS_ROW_1_Y + @as(f64, @floatFromInt(index)) * row_step;
-            const text_color = if (disabled)
-                mutedSettingsTextColour(if (selected) selected_text else fg, if (selected) accent else bg)
-            else if (selected)
-                selected_text
-            else
-                fg;
-            const arrow_color = if (selected) selected_text else accent;
-            const text_y = centeredSettingsTextY(row_atl, label, y, row_height);
-            atlas.drawTextUpright(row_atl, settings_pixels, settings_card_pixels_width, label, @floatCast(SETTINGS_LABEL_X), @floatCast(text_y), text_color);
-
-            var value_buf: [96]u8 = undefined;
-            const display_value = fitSettingsValueText(row_atl, value, SETTINGS_VALUE_TEXT_W, &value_buf);
-            const value_width = @as(f64, atlas.measureText(row_atl, display_value));
-            const value_x = SETTINGS_VALUE_TEXT_X + (SETTINGS_VALUE_TEXT_W - value_width) / 2.0;
-            const value_y = centeredSettingsTextY(row_atl, display_value, y, row_height);
-            atlas.drawTextUpright(row_atl, settings_pixels, settings_card_pixels_width, display_value, @floatCast(value_x), @floatCast(value_y), text_color);
-
-            const arrow_cy = y + row_height / 2.0;
-            if (!disabled) {
-                draw(widgets.drawTriangle(&settings_ctx, SETTINGS_LEFT_ARROW_CX, arrow_cy, SETTINGS_ARROW_W, SETTINGS_ARROW_H, .left, .filled, arrow_color, 0.0));
-                draw(widgets.drawTriangle(&settings_ctx, SETTINGS_RIGHT_ARROW_CX, arrow_cy, SETTINGS_ARROW_W, SETTINGS_ARROW_H, .right, .filled, arrow_color, 0.0));
-            }
-        }
-
-        {
-            if (osd_state.settings_button_layout == .playstation) {
-                draw(widgets.drawPlayStationControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, SETTINGS_LABEL_X, SETTINGS_FOOTER_BASELINE + 18.0, playStationGlyph(.auxiliary), "Hide", .circle, .filled, .tile, 14.0, 0.0, fg, bg, fg));
-            } else {
-                draw(widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, SETTINGS_LABEL_X, SETTINGS_FOOTER_BASELINE + 18.0, input_map.label(osd_state.settings_button_layout, .auxiliary), "Hide", .circle, .filled, .tile, 14.0, 0.0, fg, bg));
-            }
-            const circle_r: f64 = 16.0;
-            const circle_d: f64 = 32.0;
-            const circle_gap: f64 = 6.0;
-            const desc_gap: f64 = 18.0;
-            const margin_r: f64 = 12.0;
-            const cancel_w = atlas.measureText(atl, "Cancel");
-            const apply_w = atlas.measureText(atl, "Apply");
-            const group_b_w = circle_d + circle_gap + cancel_w;
-            const group_a_w = circle_d + circle_gap + apply_w;
-            const hints_total_w = group_a_w + desc_gap + group_b_w;
-            const hints_x_start = settings_card_w - margin_r - hints_total_w;
-
-            const b_cx = hints_x_start + circle_r;
-            const b_cy = SETTINGS_FOOTER_BASELINE + 18.0;
-            if (osd_state.settings_button_layout == .playstation) {
-                draw(widgets.drawPlayStationControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, playStationGlyph(.back), "Cancel", .circle, .filled, .tile, 14.0, 0.0, fg, bg, fg));
-            } else {
-                draw(widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - (-1.0), b_cy, input_map.label(osd_state.settings_button_layout, .back), "Cancel", .circle, .filled, .tile, 14.0, 0.0, fg, bg));
-            }
-
-            const a_cx = hints_x_start + group_b_w + desc_gap + circle_r;
-            const a_cy = SETTINGS_FOOTER_BASELINE + 18.0;
-            if (osd_state.settings_button_layout == .playstation) {
-                draw(widgets.drawPlayStationControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, a_cx - circle_r - (-1.0), a_cy, playStationGlyph(.confirm), "Apply", .circle, .filled, .tile, 14.0, 0.0, accent, selected_text, accent));
-            } else {
-                draw(widgets.drawControllerHint(&settings_ctx, settings_pixels, settings_card_pixels_width, a_cx - circle_r - (-1.0), a_cy, input_map.label(osd_state.settings_button_layout, .confirm), "Apply", .circle, .filled, .tile, 14.0, 0.0, accent, selected_text));
-            }
-        }
+        drawSettingsCard(&settings_ctx, settings_pixels, SETTINGS_CARD_TILE_W, SETTINGS_CARD_TILE_H, 1.0, 2, bg, fg, accent);
 
         osd_state.settings_card_tile_ready = true;
+    }
+}
+
+/// Draws the settings card at `k` times the Flip geometry (k = ui_scale / 2); k = 1 is the Flip card.
+fn drawSettingsCard(settings_ctx: *z2d.Context, settings_pixels: []u32, settings_card_pixels_width: u32, card_height: u32, k: f64, ui_scale: u8, bg: u32, fg: u32, accent: u32) void {
+    const is_ds = std.mem.eql(u8, osd_state.settings_system_tag, "DS");
+    const row_count = settingsRowCount(osd_state.settings_system_tag, osd_state.settings_native_effect);
+    const row_step_base: f64 = if (is_ds) 42 else SETTINGS_ROW_H + SETTINGS_ROW_GAP;
+    const row_step = row_step_base * k;
+    const row_height: f64 = (if (is_ds) 36 else SETTINGS_ROW_H) * k;
+    // Bottom-anchored card drops the space of hidden rows from its top.
+    const top = settingsCardTop(row_count, row_step_base, SETTINGS_ROW_H + SETTINGS_ROW_GAP) * k;
+    const settings_card_h: f64 = @floatFromInt(card_height);
+    const settings_card_w: f64 = @floatFromInt(settings_card_pixels_width);
+    draw(widgets.drawCard(settings_ctx, 0.0, top, settings_card_w, settings_card_h - top, CARD_R * k, bg, internal.background_alpha));
+
+    const atl = atlas.getAtlas(.regular, 28.0 * k);
+    const row_atl = atlas.getAtlas(.regular, 28.0 * k);
+    const header_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE * k);
+    const selected_text = ui.accentTextColour(accent, bg, fg);
+    const overlay_disabled = settingsOverlayRowDisabled(osd_state.settings_scale_mode, osd_state.settings_overlay_available);
+
+    const row_labels = [_][]const u8{ "Screen size", "Overlay", "Effect", "DS layout" };
+    const row_selected = [_]bool{ osd_state.settings_focus == .scaling, osd_state.settings_focus == .overlay, osd_state.settings_focus == .effect, osd_state.settings_focus == .ds_layout };
+    const row_disabled = [_]bool{ false, overlay_disabled, !effectsAvailable(osd_state.settings_scale_mode), false };
+    const mode_value = scaleModeLabel(osd_state.settings_scale_mode);
+    const overlay_value = settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_available, osd_state.settings_overlay);
+    const effect_value = settingsEffectValue(osd_state.settings_scale_mode, osd_state.settings_display_effect);
+    const row_values = [_][]const u8{ mode_value, overlay_value, effect_value, osd_state.settings_ds_layout.label() };
+
+    const selection_y = top + SETTINGS_ROW_1_Y * k + settingsSelectionPosition() * row_step;
+    draw(widgets.drawSelectedRow(settings_ctx, SETTINGS_ROW_X * k, selection_y, SETTINGS_ROW_W * k, row_height, SETTINGS_ROW_R * k, accent));
+
+    const header_y = centeredSettingsTextY(header_atl, "DISPLAY", top + SETTINGS_TOP_PADDING * k, SETTINGS_HEADER_H * k);
+    atlas.drawTextUpright(header_atl, settings_pixels, settings_card_pixels_width, "DISPLAY", @floatCast(SETTINGS_HEADER_X * k), @floatCast(header_y), fg);
+
+    for (row_labels[0..row_count], row_selected[0..row_count], row_disabled[0..row_count], row_values[0..row_count], 0..) |label, selected, disabled, value, index| {
+        const y = top + SETTINGS_ROW_1_Y * k + @as(f64, @floatFromInt(index)) * row_step;
+        const text_color = if (disabled)
+            mutedSettingsTextColour(if (selected) selected_text else fg, if (selected) accent else bg)
+        else if (selected)
+            selected_text
+        else
+            fg;
+        const arrow_color = if (selected) selected_text else accent;
+        const text_y = centeredSettingsTextY(row_atl, label, y, row_height);
+        atlas.drawTextUpright(row_atl, settings_pixels, settings_card_pixels_width, label, @floatCast(SETTINGS_LABEL_X * k), @floatCast(text_y), text_color);
+
+        var value_buf: [96]u8 = undefined;
+        const display_value = fitSettingsValueText(row_atl, value, SETTINGS_VALUE_TEXT_W * k, &value_buf);
+        const value_width = @as(f64, atlas.measureText(row_atl, display_value));
+        const value_x = SETTINGS_VALUE_TEXT_X * k + (SETTINGS_VALUE_TEXT_W * k - value_width) / 2.0;
+        const value_y = centeredSettingsTextY(row_atl, display_value, y, row_height);
+        atlas.drawTextUpright(row_atl, settings_pixels, settings_card_pixels_width, display_value, @floatCast(value_x), @floatCast(value_y), text_color);
+
+        const arrow_cy = y + row_height / 2.0;
+        if (!disabled) {
+            draw(widgets.drawTriangle(settings_ctx, SETTINGS_LEFT_ARROW_CX * k, arrow_cy, SETTINGS_ARROW_W * k, SETTINGS_ARROW_H * k, .left, .filled, arrow_color, 0.0));
+            draw(widgets.drawTriangle(settings_ctx, SETTINGS_RIGHT_ARROW_CX * k, arrow_cy, SETTINGS_ARROW_W * k, SETTINGS_ARROW_H * k, .right, .filled, arrow_color, 0.0));
+        }
+    }
+
+    const hint_cy = (SETTINGS_FOOTER_BASELINE + 18.0) * k;
+    if (osd_state.settings_button_layout == .playstation) {
+        draw(widgets.drawPlayStationControllerHintScaled(settings_ctx, settings_pixels, settings_card_pixels_width, SETTINGS_LABEL_X * k, hint_cy, playStationGlyph(.auxiliary), "Hide", .circle, .filled, 14.0, 0.0, fg, bg, fg, ui_scale));
+    } else {
+        draw(widgets.drawControllerHintWithDescriptionColorScaled(settings_ctx, settings_pixels, settings_card_pixels_width, SETTINGS_LABEL_X * k, hint_cy, input_map.label(osd_state.settings_button_layout, .auxiliary), "Hide", .circle, .filled, 14.0, 0.0, fg, bg, fg, ui_scale));
+    }
+    const circle_r: f64 = 16.0 * k;
+    const circle_d: f64 = 32.0 * k;
+    const circle_gap: f64 = 6.0 * k;
+    const desc_gap: f64 = 18.0 * k;
+    const margin_r: f64 = 12.0 * k;
+    // Nudges each right-hand hint one Flip pixel right of its circle's left edge.
+    const nudge: f64 = -1.0 * k;
+    const cancel_w = atlas.measureText(atl, "Cancel");
+    const apply_w = atlas.measureText(atl, "Apply");
+    const group_b_w = circle_d + circle_gap + cancel_w;
+    const group_a_w = circle_d + circle_gap + apply_w;
+    const hints_total_w = group_a_w + desc_gap + group_b_w;
+    const hints_x_start = settings_card_w - margin_r - hints_total_w;
+
+    const b_cx = hints_x_start + circle_r;
+    if (osd_state.settings_button_layout == .playstation) {
+        draw(widgets.drawPlayStationControllerHintScaled(settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - nudge, hint_cy, playStationGlyph(.back), "Cancel", .circle, .filled, 14.0, 0.0, fg, bg, fg, ui_scale));
+    } else {
+        draw(widgets.drawControllerHintWithDescriptionColorScaled(settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - nudge, hint_cy, input_map.label(osd_state.settings_button_layout, .back), "Cancel", .circle, .filled, 14.0, 0.0, fg, bg, fg, ui_scale));
+    }
+
+    const a_cx = hints_x_start + group_b_w + desc_gap + circle_r;
+    if (osd_state.settings_button_layout == .playstation) {
+        draw(widgets.drawPlayStationControllerHintScaled(settings_ctx, settings_pixels, settings_card_pixels_width, a_cx - circle_r - nudge, hint_cy, playStationGlyph(.confirm), "Apply", .circle, .filled, 14.0, 0.0, accent, selected_text, accent, ui_scale));
+    } else {
+        draw(widgets.drawControllerHintWithDescriptionColorScaled(settings_ctx, settings_pixels, settings_card_pixels_width, a_cx - circle_r - nudge, hint_cy, input_map.label(osd_state.settings_button_layout, .confirm), "Apply", .circle, .filled, 14.0, 0.0, accent, selected_text, accent, ui_scale));
     }
 }
 

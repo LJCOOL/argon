@@ -80,6 +80,47 @@ test "1024x768 layout settings tile draws the selected row at native scale" {
     try std.testing.expectEqual(ui.argbFromU32(0xffe94560), tile.pixels[y * tile.width + 38]);
 }
 
+test "scaled settings card at scale 2 draws the Flip card exactly" {
+    defer subject.resetState();
+    subject.get().settings_focus = .scaling;
+    renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    const flip = try std.testing.allocator.dupe(z2d.pixel.ARGB, &subject.settings_card_tile);
+    defer std.testing.allocator.free(flip);
+    const layout = Layout.init(1024, 768, 2, 3);
+    try std.testing.expect(!subject.usesLegacyFlipTiles(layout));
+    const tile = renderLayoutTile(std.testing.io, std.testing.allocator, layout, .settings, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    try std.testing.expectEqual(SETTINGS_CARD_TILE_W, tile.width);
+    try std.testing.expectEqual(SETTINGS_CARD_TILE_H, tile.height);
+    try std.testing.expect(std.mem.eql(u8, std.mem.sliceAsBytes(flip), std.mem.sliceAsBytes(tile.pixels[0 .. tile.width * tile.height])));
+}
+
+test "1024x768 settings card centres the value between its arrows" {
+    defer subject.resetState();
+    subject.get().settings_focus = .scaling;
+    const accent: u32 = 0xffe94560;
+    const tile = renderLayoutTile(std.testing.io, std.testing.allocator, Layout.init(1024, 768, null, 3), .settings, 0, 0xff101010, 0xfff0f0f0, accent);
+    const k = 1.5;
+    // The selected first row spans its standard height below the trimmed top row.
+    const row_top: usize = @intFromFloat((CARD_TOP + SETTINGS_ROW_1_Y) * k);
+    const row_bottom: usize = @intFromFloat((CARD_TOP + SETTINGS_ROW_1_Y + SETTINGS_ROW_H) * k);
+    // Between the arrows: left arrow centre 256 and right arrow centre 516, each 12 wide.
+    const x_start: usize = @intFromFloat((256.0 + 8.0) * k);
+    const x_end: usize = @intFromFloat((516.0 - 8.0) * k);
+    var min_x: usize = x_end;
+    var max_x: usize = x_start;
+    for (row_top..row_bottom) |y| {
+        for (x_start..x_end) |x| {
+            if (!std.meta.eql(tile.pixels[y * tile.width + x], ui.argbFromU32(accent))) {
+                min_x = @min(min_x, x);
+                max_x = @max(max_x, x);
+            }
+        }
+    }
+    try std.testing.expect(max_x > min_x);
+    const centre = @as(f64, @floatFromInt(min_x + max_x)) / 2.0;
+    try std.testing.expectApproxEqAbs((272.0 + 234.0 / 2.0) * k, centre, 3.0);
+}
+
 test "settings card uses the approved expanded geometry" {
     try std.testing.expectEqual(@as(u32, 560), SETTINGS_CARD_TILE_W);
     try std.testing.expectEqual(@as(u32, 312), SETTINGS_CARD_TILE_H);
