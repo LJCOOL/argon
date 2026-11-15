@@ -925,6 +925,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const capturedFrameSurfaceFor = screenshot.capturedFrameSurfaceFor;
     /// Provides the original declaration for regression tests.
+    pub const copyDisplayedFrameToAnimSourceFor = screenshot.copyDisplayedFrameToAnimSourceFor;
+    /// Provides the original declaration for regression tests.
     pub const captureRawCoreFrame = ModuleTestOwner.captureRawCoreFrame;
     /// Provides the original declaration for regression tests.
     pub const claimScreenshotAtFrameBoundary = screenshot.claimScreenshotAtFrameBoundary;

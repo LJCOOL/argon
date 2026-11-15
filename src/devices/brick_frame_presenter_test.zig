@@ -37,6 +37,11 @@ const Fake = struct {
     len: usize = 0,
     sys_text: []const u8 = sys_all_mapped,
     fb0_enabled: bool = true,
+    fb0_zorder: u8 = 16,
+    fb0_alpha_mode: u8 = 0,
+    get_var_ok: bool = true,
+    /// The first pixel of the last fb0 region unmapped, to see what was drawn there.
+    unmapped_first_pixel: ?u32 = null,
     var_info: fb.FbVarScreenInfo = blk: {
         var info = std.mem.zeroes(fb.FbVarScreenInfo);
         info.xres = 1024;
@@ -102,7 +107,12 @@ const Fake = struct {
         var cfg = std.mem.zeroes(disp.LayerConfig2);
         cfg.channel = channel;
         cfg.layer_id = layer_id;
-        cfg.enable = channel == disp.fb0_channel and layer_id == disp.fb0_layer and self.fb0_enabled;
+        const fb0 = channel == disp.fb0_channel and layer_id == disp.fb0_layer;
+        cfg.enable = fb0 and self.fb0_enabled;
+        if (fb0) {
+            cfg.info.zorder = self.fb0_zorder;
+            cfg.info.alpha_mode = self.fb0_alpha_mode;
+        }
         return cfg;
     }
     pub fn readSys(self: *Fake, buf: []u8) []const u8 {
@@ -112,7 +122,7 @@ const Fake = struct {
     }
     pub fn getVar(self: *Fake, _: i32, info: *fb.FbVarScreenInfo) bool {
         info.* = self.var_info;
-        return true;
+        return self.get_var_ok;
     }
     pub fn putVar(self: *Fake, _: i32, info: *fb.FbVarScreenInfo) bool {
         self.record(.{ .put_var = info.yres_virtual });
@@ -133,6 +143,7 @@ const Fake = struct {
         return self.allocator.alloc(u8, len) catch null;
     }
     pub fn unmapFb(self: *Fake, bytes: []u8) void {
+        self.unmapped_first_pixel = std.mem.readInt(u32, bytes[0..4], .little);
         self.allocator.free(bytes);
     }
     pub fn nowNs(self: *Fake) u64 {
@@ -408,4 +419,84 @@ test "recovering a frame rebuilds its staged pixels" {
     try std.testing.expectEqual(@as(u32, 0xff123456), std.mem.readInt(u32, page[0..4], .little));
     try std.testing.expect(!core.recover(null, page));
     core.cancelFrame(frame);
+}
+
+test "open refuses when fbdev's layer is not on top with per-pixel alpha" {
+    inline for (.{ .{ 4, 0 }, .{ 16, 1 } }) |case| {
+        var fake: Fake = .{ .fb0_zorder = case[0], .fb0_alpha_mode = case[1] };
+        var session: Session = .{ .ops = &fake };
+        try std.testing.expect(!session.open(display));
+        try std.testing.expectEqualStrings("fb0 layer", session.failed_step);
+    }
+}
+
+test "a failed open that set no layer sends no layer calls" {
+    var fake: Fake = .{ .get_var_ok = false };
+    var session: Session = .{ .ops = &fake };
+    try std.testing.expect(!session.open(display));
+    try std.testing.expectEqual(@as(usize, 0), fake.sets(true) + fake.sets(false));
+}
+
+test "disabling a position replays its last enabled buffer" {
+    var fake: Fake = .{};
+    var session = try openSession(&fake);
+    var request = cpuRequest();
+    request.osd = .{ .x = 100, .y = 600, .width = 824, .height = 156 };
+    const with_osd = planFor(request);
+    request.osd = null;
+    _ = session.commit(null, 0, with_osd, 0);
+    _ = session.commit(with_osd, 0, planFor(request), 0);
+    fake.len = 0;
+    session.close();
+    for (fake.recorded()) |call| switch (call) {
+        .set => |s| try std.testing.expect(s.fd > 0),
+        else => {},
+    };
+    try std.testing.expectEqual(@as(usize, 5), fake.sets(false));
+}
+
+test "stopping leaves the last frame on an opaque page before the layers go off" {
+    var fake: Fake = .{};
+    var core = try openCore(&fake);
+    const request: fr.FrameRequest = .{ .content = .display_image };
+    const frame = core.beginFrame(&request) orelse return error.NoFrame;
+    @memset(core.stagingPixels(frame).?, 0x00123456);
+    core.submit(frame);
+    try std.testing.expect(core.run(frame));
+    core.complete(frame);
+    fake.len = 0;
+    core.stop();
+    try std.testing.expectEqual(@as(?u32, 0xff123456), fake.unmapped_first_pixel);
+    try std.testing.expectEqual(@as(u32, 0), fake.var_info.yoffset);
+    // fb0 shows page 0 before any layer is switched off, so the screen never shows the black backdrop.
+    const calls = fake.recorded();
+    var pan_at: ?usize = null;
+    var first_off: ?usize = null;
+    for (calls, 0..) |call, i| switch (call) {
+        .pan => if (pan_at == null) {
+            pan_at = i;
+        },
+        .set => |s| if (!s.enable and first_off == null) {
+            first_off = i;
+        },
+        else => {},
+    };
+    try std.testing.expect(pan_at.? < first_off.?);
+}
+
+test "the shown frame can be rebuilt after the worker stops" {
+    var fake: Fake = .{};
+    var core = try openCore(&fake);
+    defer core.stop();
+    const page = try std.testing.allocator.alloc(u8, 1024 * 768 * 4);
+    defer std.testing.allocator.free(page);
+    try std.testing.expect(!core.recoverShown(page));
+    const request: fr.FrameRequest = .{ .content = .display_image };
+    const frame = core.beginFrame(&request) orelse return error.NoFrame;
+    @memset(core.stagingPixels(frame).?, 0x00abcdef);
+    core.submit(frame);
+    try std.testing.expect(core.run(frame));
+    core.complete(frame);
+    try std.testing.expect(core.recoverShown(page));
+    try std.testing.expectEqual(@as(u32, 0xffabcdef), std.mem.readInt(u32, page[0..4], .little));
 }

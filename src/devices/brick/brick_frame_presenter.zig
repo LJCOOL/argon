@@ -86,11 +86,19 @@ pub fn Core(comptime Ops: type) type {
             return true;
         }
 
-        /// Turns every position off and releases the session.
+        /// Leaves the shown frame on an opaque fb0 page, turns every position off and releases the session.
         pub fn stop(self: *Self) void {
             if (!self.active) return;
             self.active = false;
-            self.session.close();
+            const showing: ?de_session.Showing = if (self.shownFrame()) |frame| .{ .plan = frame.plan, .slot = frame.slot } else null;
+            self.session.closeShowing(showing);
+        }
+
+        fn shownFrame(self: *Self) ?*const Frame {
+            self.lock();
+            defer self.unlock();
+            const slot = self.slots.shown() orelse return null;
+            return &self.frames[slot];
         }
 
         fn acquireSlot(self: *Self) ?Slot {
@@ -224,6 +232,12 @@ pub fn Core(comptime Ops: type) type {
             });
         }
 
+        /// Rebuilds the frame the layers currently show into a tight software page.
+        pub fn recoverShown(self: *Self, page: []u8) bool {
+            if (!self.active) return false;
+            return self.recover(self.shownFrame() orelse return false, page);
+        }
+
         /// Holds the most recently submitted frame's buffers against reuse.
         pub fn pin(self: *Self) void {
             self.lock();
@@ -256,6 +270,9 @@ pub fn init(layout: DisplayLayout) bool {
     }
     var buf: [128]u8 = undefined;
     if (!state.start(layout)) {
+        if (state.session.fb0_seen) |fb0| {
+            shared_log.info(std.fmt.bufPrint(&buf, "video: fbdev layer enable={} z={d} alpha_mode={d}; need it above z14 with per-pixel alpha", .{ fb0.enable, fb0.zorder, fb0.alpha_mode }) catch "video: fbdev layer not on top");
+        }
         const step = if (state.session.failed_step.len != 0) state.session.failed_step else "framebuffer layout";
         shared_log.info(std.fmt.bufPrint(&buf, "video: display-engine layers unavailable (step={s} errno={d})", .{ step, disp.last_errno }) catch "video: display-engine layers unavailable");
         return false;
@@ -375,4 +392,9 @@ pub fn present(frame: *Frame) Status {
 /// Rebuilds a frame's final pixels into a software page.
 pub fn recoverFrame(frame: ?*const Frame, page: []u8) bool {
     return state.recover(frame, page);
+}
+
+/// Rebuilds the frame the layers currently show, for a runner that needs it after the worker stopped.
+pub fn recoverShownFrame(page: []u8) bool {
+    return state.recoverShown(page);
 }

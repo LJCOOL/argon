@@ -1823,6 +1823,21 @@ test "screenshot on a presenter without composed pages fails when the frame cann
     try std.testing.expect(subject.TestAccess.capturedFrameSurfaceFor(false, RebuiltFrame.fail, 1, null) == null);
 }
 
+test "the shutdown source on a presenter without composed pages is the rebuilt shown frame" {
+    const Shown = struct {
+        fn fill(page: []u8) bool {
+            @memset(std.mem.bytesAsSlice(u32, page), 0xff654321);
+            return true;
+        }
+        fn none(_: []u8) bool {
+            return false;
+        }
+    };
+    try std.testing.expect(subject.TestAccess.copyDisplayedFrameToAnimSourceFor(false, Shown.fill));
+    try std.testing.expectEqual(@as(u32, 0xff654321), std.mem.readInt(u32, framebuffer.anim_source[0..4], .little));
+    try std.testing.expect(!subject.TestAccess.copyDisplayedFrameToAnimSourceFor(false, Shown.none));
+}
+
 test "overlay offsets and settings pixel order follow each orientation" {
     const preview = @import("../video_preview.zig");
     inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {

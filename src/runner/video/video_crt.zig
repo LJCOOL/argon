@@ -108,7 +108,7 @@ pub fn renderCrtShutdown() void {
     }
     present.settleDeferredPresentFailure();
 
-    if (!screenshot.copyDisplayedMappedPageToAnimSource()) {
+    if (!screenshot.copyDisplayedFrameToAnimSource()) {
         @memcpy(framebuffer.anim_source, &framebuffer.pixel_bufs[framebuffer.db_page]);
     }
 

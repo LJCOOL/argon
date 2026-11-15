@@ -123,6 +123,26 @@ pub fn capturePendingHardwareFrame(context: *anyopaque) callconv(.c) void {
     job.hw_callback_capture_screenshot = false;
 }
 
+/// Copies the displayed frame into animation storage: the mapped page, or the frame
+/// `recover_shown` rebuilds on a presenter whose frames never land in framebuffer pages.
+pub fn copyDisplayedFrameToAnimSourceFor(comptime composes_pages: bool, comptime recover_shown: fn (page: []u8) bool) bool {
+    if (composes_pages) return copyDisplayedMappedPageToAnimSource();
+    const framebuffer = &video_state.current().framebuffer;
+    return recover_shown(framebuffer.anim_source[0..buf_size]);
+}
+
+fn noShownFrame(_: []u8) bool {
+    return false;
+}
+
+/// Copies the displayed frame into animation storage for the build's presenter.
+pub fn copyDisplayedFrameToAnimSource() bool {
+    const frame_presenter = device.FramePresenter;
+    const composes = frame_presenter.composes_pages;
+    // Only a presenter without composed pages has to rebuild the shown frame.
+    return copyDisplayedFrameToAnimSourceFor(composes, if (composes) noShownFrame else frame_presenter.recoverShownFrame);
+}
+
 /// Copies the displayed mapped page into animation storage.
 pub fn copyDisplayedMappedPageToAnimSource() bool {
     const framebuffer = &video_state.current().framebuffer;

@@ -10,6 +10,7 @@ const fb = @import("fb");
 const frame_request = @import("../frame_request.zig");
 const frame_slots = @import("frame_slots.zig");
 const layer_plan = @import("layer_plan.zig");
+const compose = @import("compose.zig");
 
 const Slot = frame_slots.Slot;
 const slot_count = frame_slots.slot_count;
@@ -37,6 +38,12 @@ pub const limits: layer_plan.Limits = .{
 
 /// Describes fb0 as the runner set it up.
 pub const Display = struct { fd: i32, page_count: u32, rows: u32, line_length_bytes: u32 };
+
+/// Names the frame the layers show, so closing can leave it on an opaque page.
+pub const Showing = struct { plan: layer_plan.Plan, slot: Slot };
+
+/// fbdev's layer as read back when `open` refused it.
+pub const Fb0Layer = struct { enable: bool, zorder: u8, alpha_mode: u8 };
 
 /// Reports which plan positions reached the engine.
 pub const Commit = struct {
@@ -207,6 +214,9 @@ pub fn Session(comptime Ops: type) type {
         original_virtual_rows: u32 = 0,
         grew: bool = false,
         reserved_yoffset: u32 = 0,
+        page_bytes: usize = 0,
+        /// fbdev's layer as read when it failed the top-layer check.
+        fb0_seen: ?Fb0Layer = null,
         /// The last enabled config per position, replayed with `enable = false` to disable it.
         last_config: [5]?disp.LayerConfig2 = @splat(null),
         /// Names the step that made `open` fail, for the log.
@@ -214,8 +224,10 @@ pub fn Session(comptime Ops: type) type {
         guard_failed: []const u8 = "",
 
         fn fail(self: *Self, step: []const u8) bool {
+            const seen = self.fb0_seen;
             self.close();
             self.failed_step = step;
+            self.fb0_seen = seen;
             return false;
         }
 
@@ -245,14 +257,22 @@ pub fn Session(comptime Ops: type) type {
                 self.grew = true;
             }
             self.reserved_yoffset = display.page_count * display.rows;
-            const page_bytes = @as(usize, display.rows) * display.line_length_bytes;
-            const page = self.ops.mapFb(display.fd, @as(usize, display.page_count) * page_bytes, page_bytes) orelse
+            self.page_bytes = @as(usize, display.rows) * display.line_length_bytes;
+            const page = self.ops.mapFb(display.fd, @as(usize, display.page_count) * self.page_bytes, self.page_bytes) orelse
                 return self.fail("fb0 map reserved page");
             @memset(page, 0);
             self.ops.unmapFb(page);
 
             if (!self.guardAll()) return self.fail(self.guard_failed);
             self.disableAll();
+            // The reserved page only works while fbdev's layer sits above every position and
+            // blends per pixel; otherwise hardware frames would show as opaque black.
+            const fb0 = self.ops.getLayer(self.disp_fd, disp.fb0_channel, disp.fb0_layer) orelse return self.fail("fb0 layer read");
+            const top = layer_plan.placements[layer_plan.placements.len - 1].zorder;
+            if (!fb0.enable or fb0.info.alpha_mode != 0 or fb0.info.zorder <= top) {
+                self.fb0_seen = .{ .enable = fb0.enable, .zorder = fb0.info.zorder, .alpha_mode = fb0.info.alpha_mode };
+                return self.fail("fb0 layer");
+            }
             return true;
         }
 
@@ -273,21 +293,30 @@ pub fn Session(comptime Ops: type) type {
 
         /// Disables every position, puts fb0 back on its first page and page count, and frees everything.
         pub fn close(self: *Self) void {
-            if (self.disp_fd >= 0 and self.allocated == buffer_count) self.disableAll();
-            if (self.fb_fd >= 0) {
-                var info: fb.FbVarScreenInfo = undefined;
-                if (self.ops.getVar(self.fb_fd, &info)) {
-                    if (info.yoffset == self.reserved_yoffset and self.reserved_yoffset != 0) {
-                        info.yoffset = 0;
-                        info.activate = fb.FB_ACTIVATE_NOW;
-                        _ = self.ops.pan(self.fb_fd, &info);
+            self.closeShowing(null);
+        }
+
+        /// Closes as `close` does. When fb0 shows the reserved page, `showing` (or black) is first
+        /// drawn into page 0 and fb0 pans there, so turning the layers off changes nothing on screen.
+        pub fn closeShowing(self: *Self, showing: ?Showing) void {
+            var info: fb.FbVarScreenInfo = undefined;
+            const have_var = self.fb_fd >= 0 and self.ops.getVar(self.fb_fd, &info);
+            if (have_var and self.reserved_yoffset != 0 and info.yoffset == self.reserved_yoffset) {
+                if (self.ops.mapFb(self.fb_fd, 0, self.page_bytes)) |page| {
+                    if (!self.composeShowing(showing, page)) {
+                        @memset(std.mem.bytesAsSlice(u32, page), 0xff000000);
                     }
-                    if (self.grew) {
-                        info.yres_virtual = self.original_virtual_rows;
-                        info.activate = fb.FB_ACTIVATE_NOW;
-                        _ = self.ops.putVar(self.fb_fd, &info);
-                    }
+                    self.ops.unmapFb(page);
                 }
+                info.yoffset = 0;
+                info.activate = fb.FB_ACTIVATE_NOW;
+                _ = self.ops.pan(self.fb_fd, &info);
+            }
+            if (self.disp_fd >= 0) self.disableAll();
+            if (have_var and self.grew) {
+                info.yres_virtual = self.original_virtual_rows;
+                info.activate = fb.FB_ACTIVATE_NOW;
+                _ = self.ops.putVar(self.fb_fd, &info);
             }
             self.freeAll();
             if (self.ion_fd >= 0) self.ops.close(self.ion_fd);
@@ -330,13 +359,21 @@ pub fn Session(comptime Ops: type) type {
             }) catch null;
         }
 
-        fn disabled(self: *const Self, position: usize) disp.LayerConfig2 {
-            var cfg = self.last_config[position] orelse blk: {
-                var zero = std.mem.zeroes(disp.LayerConfig2);
-                zero.channel = layer_plan.placements[position].channel;
-                zero.layer_id = layer_plan.placements[position].layer_id;
-                break :blk zero;
-            };
+        fn composeShowing(self: *const Self, showing: ?Showing, page: []u8) bool {
+            const frame = showing orelse return false;
+            if (self.allocated != buffer_count) return false;
+            return compose.composePlan(page, screen_width, screen_height, frame.plan, .{
+                .staging = self.bytes(.staging, frame.slot),
+                .osd = self.bytes(.osd, frame.slot),
+                .badge = self.bytes(.badge, frame.slot),
+                .overlay = self.bytes(.overlay, 0),
+                .lcd = self.bytes(.lcd, 0),
+            });
+        }
+
+        /// Returns the position's last enabled config switched off, or null when it was never enabled.
+        fn disabled(self: *const Self, position: usize) ?disp.LayerConfig2 {
+            var cfg = self.last_config[position] orelse return null;
             cfg.enable = false;
             return cfg;
         }
@@ -348,10 +385,14 @@ pub fn Session(comptime Ops: type) type {
         }
 
         fn disableAll(self: *Self) void {
+            for (self.last_config) |cfg| {
+                if (cfg != null) break;
+            } else return; // nothing was ever enabled
             _ = self.ops.shadowProtect(self.disp_fd, true);
-            for (0..layer_plan.placements.len) |position| _ = self.ops.setLayer(self.disp_fd, self.disabled(position));
+            for (0..layer_plan.placements.len) |position| {
+                if (self.disabled(position)) |cfg| _ = self.ops.setLayer(self.disp_fd, cfg);
+            }
             _ = self.ops.shadowProtect(self.disp_fd, false);
-            self.last_config = @splat(null);
             self.reviveFb0();
         }
 
@@ -457,10 +498,10 @@ pub fn Session(comptime Ops: type) type {
                 const cfg = if (layer) |l| (self.config(position, l, next_slot) orelse {
                     result.ok = false;
                     continue;
-                }) else self.disabled(position);
+                }) else self.disabled(position) orelse continue; // never enabled, so already off
                 if (self.ops.setLayer(self.disp_fd, cfg)) {
                     result.any_set = true;
-                    self.last_config[position] = if (cfg.enable) cfg else null;
+                    if (cfg.enable) self.last_config[position] = cfg;
                 } else {
                     result.ok = false;
                 }
