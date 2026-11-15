@@ -86,6 +86,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_disp_test.zig", .debug = true });
 
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_frame_slots_test.zig", .debug = true });
+
     _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio/audio_periods_test.zig", .debug = true });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio/audio_ring_test.zig", .debug = true });
