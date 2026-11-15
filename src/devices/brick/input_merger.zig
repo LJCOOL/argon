@@ -16,6 +16,7 @@ const player_wait_ms = 2000;
 const player_poll_ms = 50;
 const rescan_ms = 1000;
 const logged_key_limit = 32;
+const logged_volume_limit = 16;
 
 /// Mirrors `struct input_event` on the running kernel.
 const RawEvent = extern struct {
@@ -33,6 +34,7 @@ var out_fd: i32 = -1;
 var source_fds: [sources.len]i32 = @splat(-1);
 var translator: translate.Translator = .{};
 var keys_logged: u32 = 0;
+var volume_logged: u32 = 0;
 
 /// Creates the merged device, publishes it at `/tmp/argon-input` and starts merging.
 pub fn start() error{InputUnavailable}!void {
@@ -154,7 +156,10 @@ fn drain(source: translate.Source, fd: i32) void {
     }
     const n: usize = @as(usize, @intCast(rc)) / @sizeOf(RawEvent);
     var out: translate.Output = .{};
-    for (events[0..n]) |e| translator.feed(source, .{ .type = e.type, .code = e.code, .value = e.value }, &out);
+    for (events[0..n]) |e| {
+        logVolumeSource(source, e);
+        translator.feed(source, .{ .type = e.type, .code = e.code, .value = e.value }, &out);
+    }
     send(&out);
     if (translator.needsResync(source)) resyncSource(source);
 }
@@ -172,6 +177,14 @@ fn send(out: *const translate.Output) void {
         }
     }
     _ = linux.write(out_fd, @ptrCast(&raw), events.len * @sizeOf(RawEvent));
+}
+
+// Records which device delivers volume, since trimui_inputd may mirror or take the keyboard.
+fn logVolumeSource(source: translate.Source, e: RawEvent) void {
+    if (e.type != 1 or (e.code != 114 and e.code != 115) or volume_logged >= logged_volume_limit) return;
+    volume_logged += 1;
+    var msg: [80]u8 = undefined;
+    log.info(std.fmt.bufPrint(&msg, "input: volume {d} {d} from {s}", .{ e.code, e.value, source_names[@intFromEnum(source)] }) catch "input: volume");
 }
 
 fn logSource(source: translate.Source, what: []const u8, path: []const u8) void {

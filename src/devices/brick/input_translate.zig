@@ -72,20 +72,26 @@ pub const output_codes = [18]u16{
     c.KEY_LEFT,     c.KEY_RIGHT,
 };
 
-fn owner(code: u16) ?Source {
-    if (code == c.KEY_VOL_UP or code == c.KEY_VOL_DOWN) return .keyboard;
-    if (code == c.KEY_POWER) return .power;
-    for (output_codes) |o| if (o == code) return .player;
-    return null;
+/// Reports whether `source` may deliver `code`. Volume comes from sunxi-keyboard, and
+/// trimui_inputd may mirror it on Player1 or take the keyboard for itself, so both count.
+fn accepts(source: Source, code: u16) bool {
+    if (code == c.KEY_VOL_UP or code == c.KEY_VOL_DOWN) return source != .power;
+    if (code == c.KEY_POWER) return source == .power;
+    for (output_codes) |o| if (o == code) return source == .player;
+    return false;
 }
 
 fn bitSet(keys: []const u8, code: u16) bool {
     return keys[code / 8] & (@as(u8, 1) << @intCast(code % 8)) != 0;
 }
 
+const KeySet = std.StaticBitSet(key_bitmap_bytes * 8);
+
 /// Keeps the merged key state and turns source events into merged events.
 pub const Translator = struct {
-    pressed: std.StaticBitSet(key_bitmap_bytes * 8) = .initEmpty(),
+    /// Holds each code while any source holds it.
+    pressed: KeySet = .initEmpty(),
+    held: [3]KeySet = @splat(.initEmpty()),
     dropped: [3]bool = @splat(false),
     pending: [3]bool = @splat(false),
 
@@ -103,9 +109,9 @@ pub const Translator = struct {
                 else => {},
             },
             EV_KEY => {
-                if (owner(ev.code) != source) return;
+                if (!accepts(source, ev.code)) return;
                 if (ev.value == 2) {
-                    if (self.pressed.isSet(ev.code)) self.emit(source, ev.code, 2, out);
+                    if (self.repeatsFrom(source, ev.code)) self.emit(source, ev.code, 2, out);
                 } else {
                     self.setKey(source, ev.code, ev.value != 0, out);
                 }
@@ -129,11 +135,11 @@ pub const Translator = struct {
         return self.dropped[@intFromEnum(source)];
     }
 
-    /// Makes the merged state of the codes `source` owns equal `state`, and clears its dropped mark.
+    /// Makes `source`'s held state of the codes it delivers equal `state`, and clears its dropped mark.
     pub fn resync(self: *Translator, source: Source, state: SourceState, out: *Output) void {
         const s = @intFromEnum(source);
         for (output_codes) |code| {
-            if (owner(code) != source) continue;
+            if (!accepts(source, code)) continue;
             const want = if (code == c.KEY_UP)
                 state.hat_y < 0
             else if (code == c.KEY_DOWN)
@@ -169,10 +175,21 @@ pub const Translator = struct {
         if (value > 0) self.setKey(source, pos, true, out);
     }
 
+    // Only the first source holding a mirrored key forwards its repeats.
+    fn repeatsFrom(self: *const Translator, source: Source, code: u16) bool {
+        for (self.held, 0..) |held, s| {
+            if (held.isSet(code)) return s == @intFromEnum(source);
+        }
+        return false;
+    }
+
     fn setKey(self: *Translator, source: Source, code: u16, down: bool, out: *Output) void {
-        if (self.pressed.isSet(code) == down) return;
-        self.pressed.setValue(code, down);
-        self.emit(source, code, @intFromBool(down), out);
+        self.held[@intFromEnum(source)].setValue(code, down);
+        var any = false;
+        for (self.held) |held| any = any or held.isSet(code);
+        if (self.pressed.isSet(code) == any) return;
+        self.pressed.setValue(code, any);
+        self.emit(source, code, @intFromBool(any), out);
     }
 
     fn emit(self: *Translator, source: Source, code: u16, value: i32, out: *Output) void {

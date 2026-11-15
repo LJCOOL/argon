@@ -60,18 +60,68 @@ test "trigger presses at 128 and releases below 64" {
     try expectOut(&.{ev(1, 313, 1)}, &out);
 }
 
-test "volume and power come only from their own devices" {
+test "face buttons come only from the gamepad and power only from its key" {
     var tr: t.Translator = .{};
-    var out = run(&tr, .player, &.{ev(EV_KEY, 115, 1)});
-    try expectOut(&.{}, &out);
-    out = run(&tr, .keyboard, &.{ev(EV_KEY, 115, 1)});
-    try expectOut(&.{ev(1, 115, 1)}, &out);
-    out = run(&tr, .keyboard, &.{ev(EV_KEY, 305, 1)});
+    var out = run(&tr, .keyboard, &.{ev(EV_KEY, 305, 1)});
     try expectOut(&.{}, &out);
     out = run(&tr, .player, &.{ev(EV_KEY, 116, 1)});
     try expectOut(&.{}, &out);
     out = run(&tr, .power, &.{ev(EV_KEY, 116, 1)});
     try expectOut(&.{ev(1, 116, 1)}, &out);
+}
+
+test "volume from the keyboard alone presses and releases" {
+    var tr: t.Translator = .{};
+    var out = run(&tr, .keyboard, &.{ ev(EV_KEY, 115, 1), syn });
+    try expectOut(&.{ ev(1, 115, 1), syn }, &out);
+    out = run(&tr, .keyboard, &.{ ev(EV_KEY, 115, 0), syn });
+    try expectOut(&.{ ev(1, 115, 0), syn }, &out);
+}
+
+test "volume from the gamepad alone presses and releases" {
+    var tr: t.Translator = .{};
+    var out = run(&tr, .player, &.{ ev(EV_KEY, 114, 1), syn });
+    try expectOut(&.{ ev(1, 114, 1), syn }, &out);
+    out = run(&tr, .player, &.{ ev(EV_KEY, 114, 0), syn });
+    try expectOut(&.{ ev(1, 114, 0), syn }, &out);
+}
+
+test "volume mirrored on both devices presses once and releases when both let go" {
+    var tr: t.Translator = .{};
+    var out = run(&tr, .keyboard, &.{ ev(EV_KEY, 115, 1), syn });
+    try expectOut(&.{ ev(1, 115, 1), syn }, &out);
+    out = run(&tr, .player, &.{ ev(EV_KEY, 115, 1), syn });
+    try expectOut(&.{}, &out);
+    out = run(&tr, .keyboard, &.{ ev(EV_KEY, 115, 0), syn });
+    try expectOut(&.{}, &out);
+    out = run(&tr, .player, &.{ ev(EV_KEY, 115, 0), syn });
+    try expectOut(&.{ ev(1, 115, 0), syn }, &out);
+}
+
+test "mirrored volume repeats are forwarded once" {
+    var tr: t.Translator = .{};
+    _ = run(&tr, .keyboard, &.{ev(EV_KEY, 115, 1)});
+    _ = run(&tr, .player, &.{ev(EV_KEY, 115, 1)});
+    var out = run(&tr, .keyboard, &.{ev(EV_KEY, 115, 2)});
+    const from_keyboard = out.len;
+    out = run(&tr, .player, &.{ev(EV_KEY, 115, 2)});
+    try std.testing.expectEqual(@as(usize, 1), from_keyboard + out.len);
+}
+
+test "resyncing one device keeps volume the other device holds" {
+    var tr: t.Translator = .{};
+    _ = run(&tr, .keyboard, &.{ ev(EV_KEY, 114, 1), syn });
+    var out: t.Output = .{};
+    tr.resync(.player, .{}, &out);
+    try expectOut(&.{}, &out);
+    var held: t.SourceState = .{};
+    held.keys[114 / 8] |= @as(u8, 1) << @intCast(114 % 8);
+    tr.resync(.player, held, &out);
+    try expectOut(&.{}, &out);
+    tr.resync(.keyboard, .{}, &out);
+    try expectOut(&.{}, &out);
+    tr.resync(.player, .{}, &out);
+    try expectOut(&.{ ev(1, 114, 0), syn }, &out);
 }
 
 test "repeat forwards only while held" {
