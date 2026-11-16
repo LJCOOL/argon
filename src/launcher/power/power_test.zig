@@ -94,3 +94,9 @@ test "the animation source is the page fb0 shows" {
     try std.testing.expectEqual(@as(u64, 0), shownPageOffset(0, 4096));
     try std.testing.expectEqual(@as(u64, 768 * 4096), shownPageOffset(768, 4096));
 }
+
+test "wake frame t runs from 1 to 0 over the duration" {
+    try std.testing.expectEqual(@as(f32, 1.0), subject.wakeFrameT(0, 300));
+    try std.testing.expectEqual(@as(f32, 0.5), subject.wakeFrameT(150, 300));
+    try std.testing.expectEqual(@as(f32, 0.0), subject.wakeFrameT(400, 300));
+}

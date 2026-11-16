@@ -17,6 +17,9 @@ pub var fb_zero_buf: [fb_size]u8 = std.mem.zeroes([fb_size]u8);
 /// Holds the captured pre-shutdown framebuffer.
 pub var fb_anim_src: [fb_size]u8 = undefined;
 
+/// Reports whether `fb_anim_src` holds the frame captured by the last shutdown animation.
+var anim_src_valid = false;
+
 /// Holds the shutdown animation scratch frame.
 pub var fb_anim_scratch: [fb_size]u8 = undefined;
 
@@ -401,6 +404,7 @@ fn handBackDisplay(owner_pid: linux.pid_t) void {
 
 /// Animates shutdown for owner and returns resume ownership to the caller.
 pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
+    anim_src_valid = false;
     handBackDisplay(owner_pid);
     const stop_ret = linux.kill(owner_pid, linux.SIG.STOP);
     const stop_ret_i: isize = @bitCast(stop_ret);
@@ -430,12 +434,10 @@ pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
         }
     }
 
+    anim_src_valid = true;
+
     if (!shutdownAnimationsEnabled()) {
-        rewind(fd);
-        _ = linux.write(fd, &fb_zero_buf, fb_size);
-        vinfo.yoffset = 0;
-        vinfo.activate = fb_mod.FB_ACTIVATE_NOW;
-        _ = linux.ioctl(fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(&vinfo));
+        presentAnimFrame(fd, &vinfo, &fb_zero_buf);
         return hold;
     }
 
@@ -448,11 +450,7 @@ pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
         if (elapsed >= SQUEEZE_NS) break;
         const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(SQUEEZE_NS));
         renderCrtSqueezeFrame(t, &fb_anim_src, &fb_anim_scratch);
-        rewind(fd);
-        _ = linux.write(fd, &fb_anim_scratch, fb_size);
-        vinfo.yoffset = 0;
-        vinfo.activate = fb_mod.FB_ACTIVATE_NOW;
-        _ = linux.ioctl(fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(&vinfo));
+        presentAnimFrame(fd, &vinfo, &fb_anim_scratch);
     }
 
     const fade_t0 = vol_brt.currentMonoNs();
@@ -461,19 +459,64 @@ pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
         if (elapsed >= FADE_NS) break;
         const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(FADE_NS));
         renderCrtFadeFrame(t, &fb_anim_src, &fb_anim_scratch);
-        rewind(fd);
-        _ = linux.write(fd, &fb_anim_scratch, fb_size);
-        vinfo.yoffset = 0;
-        vinfo.activate = fb_mod.FB_ACTIVATE_NOW;
-        _ = linux.ioctl(fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(&vinfo));
+        presentAnimFrame(fd, &vinfo, &fb_anim_scratch);
     }
 
+    presentAnimFrame(fd, &vinfo, &fb_zero_buf);
+    return hold;
+}
+
+/// Returns the wake animation's progress, running from 1 to 0 over `duration_ns`.
+pub fn wakeFrameT(elapsed_ns: i64, duration_ns: i64) f32 {
+    const t = @as(f32, @floatFromInt(elapsed_ns)) / @as(f32, @floatFromInt(duration_ns));
+    return 1.0 - std.math.clamp(t, 0.0, 1.0);
+}
+
+/// Plays the shutdown animation in reverse back to the frame `renderCrtShutdown` captured,
+/// then resumes the launcher.
+pub fn renderCrtWake(hold: *OwnerHold) void {
+    defer hold.release();
+    if (!anim_src_valid) return;
+
+    const fd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
+    if (@as(isize, @bitCast(fd_raw)) < 0) return;
+    const fd: i32 = @intCast(fd_raw);
+    defer _ = linux.close(fd);
+
+    var vinfo: fb_mod.FbVarScreenInfo = undefined;
+    _ = linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo));
+
+    if (shutdownAnimationsEnabled()) {
+        const SQUEEZE_NS: i64 = 300_000_000;
+        const FADE_NS: i64 = 200_000_000;
+
+        const fade_t0 = vol_brt.currentMonoNs();
+        while (true) {
+            const elapsed = vol_brt.currentMonoNs() - fade_t0;
+            if (elapsed >= FADE_NS) break;
+            renderCrtFadeFrame(wakeFrameT(elapsed, FADE_NS), &fb_anim_src, &fb_anim_scratch);
+            presentAnimFrame(fd, &vinfo, &fb_anim_scratch);
+        }
+
+        const t0 = vol_brt.currentMonoNs();
+        while (true) {
+            const elapsed = vol_brt.currentMonoNs() - t0;
+            if (elapsed >= SQUEEZE_NS) break;
+            renderCrtSqueezeFrame(wakeFrameT(elapsed, SQUEEZE_NS), &fb_anim_src, &fb_anim_scratch);
+            presentAnimFrame(fd, &vinfo, &fb_anim_scratch);
+        }
+    }
+
+    presentAnimFrame(fd, &vinfo, &fb_anim_src);
+}
+
+/// Writes one full frame to page 0 and pans to it.
+fn presentAnimFrame(fd: i32, vinfo: *fb_mod.FbVarScreenInfo, buf: *const [fb_size]u8) void {
     rewind(fd);
-    _ = linux.write(fd, &fb_zero_buf, fb_size);
+    _ = linux.write(fd, buf, fb_size);
     vinfo.yoffset = 0;
     vinfo.activate = fb_mod.FB_ACTIVATE_NOW;
-    _ = linux.ioctl(fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(&vinfo));
-    return hold;
+    _ = linux.ioctl(fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(vinfo));
 }
 
 /// Syncs, attempts poweroff, then reboots.
