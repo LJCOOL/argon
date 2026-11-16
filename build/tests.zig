@@ -881,6 +881,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     host_flip_gfx_presenter_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_gles_draw_test.zig", .debug = true, .imports = &.{.{ .name = "art_frame_plan", .module = host_art_frame_plan_mod }}, .step = .{ "run-brick_gles_draw_tests", "Run the Brick GPU draw-list tests" } });
     test_dev_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
     test_dev_mod.addImport("fb", host_fb_mod);
     test_dev_mod.addImport("z2d", host_z2d_mod);
