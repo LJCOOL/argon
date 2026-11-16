@@ -14,5 +14,5 @@ pub const PresenterCompletion = host.PresenterCompletion;
 pub const FramePresenter = @import("brick/brick_frame_presenter.zig");
 /// Streams runner audio to the Brick codec.
 pub const AudioSink = @import("brick/brick_audio.zig");
-/// Supplies artwork display memory; never open on the Brick yet.
-pub const DisplayMemory = host.DisplayMemory;
+/// Supplies artwork display memory in ION dma-bufs the GPU presenter samples directly.
+pub const DisplayMemory = @import("brick/display_memory.zig").DisplayMemory;
