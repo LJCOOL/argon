@@ -18,6 +18,14 @@ const screenshotOrientation = subject.TestAccess.screenshotOrientation;
 const appliesPanelOrder = subject.TestAccess.appliesPanelOrder;
 const shouldRequestRunnerPoweroff = subject.TestAccess.shouldRequestRunnerPoweroff;
 const std = @import("std");
+
+var test_clock_ns: i64 = 0;
+
+/// Advances an animation as one 60 Hz frame of real time would.
+fn stepAnimation(loop: *FrameLoop, ctx: *input_dispatch.Ctx) void {
+    test_clock_ns += 16_666_667;
+    subject.TestAccess.advanceAnimation(loop, ctx, test_clock_ns);
+}
 const vol_brt = subject.TestAccess.vol_brt;
 const layeredCandidate = subject.TestAccess.layeredCandidate;
 
@@ -101,6 +109,7 @@ test "game return restarts launcher idle time and clears a pending warning" {
     var input: input_runtime.InputRuntime = undefined;
     input.idle_last_activity_ns = 1_000_000_000;
     var loop: FrameLoop = undefined;
+        loop.last_anim_ns = null;
     loop.input = &input;
     loop.idle_warning_active = true;
     loop.idle_warning_started_ns = 121_000_000_000;
@@ -122,6 +131,7 @@ test "game return preserves other OSD content" {
     var input: input_runtime.InputRuntime = undefined;
     input.idle_last_activity_ns = 1;
     var loop: FrameLoop = undefined;
+        loop.last_anim_ns = null;
     loop.input = &input;
     loop.idle_warning_active = false;
     loop.idle_warning_started_ns = 0;
@@ -229,10 +239,11 @@ test "list and coverflow animations remain continuous across repeats and reversa
         });
         defer ctx.deinit();
         var loop: FrameLoop = undefined;
+        loop.last_anim_ns = null;
         ctx.screen.rom_browse.selected = 2;
         ctx.screen.rom_browse.scroll = 1;
         ctx.snapTo(2);
-        subject.TestAccess.advanceAnimation(&loop, &ctx);
+        stepAnimation(&loop, &ctx);
         try std.testing.expect(ctx.current_scroll > 0 and ctx.current_scroll < 1);
         if (mode == .vertical_coverflow) {
             try std.testing.expectEqual(@as(usize, 1), ctx.cover_transition.cards[0].?.index);
@@ -250,7 +261,7 @@ test "list and coverflow animations remain continuous across repeats and reversa
         ctx.snapTo(3);
         try std.testing.expectEqual(previous_scroll, ctx.current_scroll);
         try std.testing.expectEqual(previous_position, ctx.current_pos);
-        subject.TestAccess.advanceAnimation(&loop, &ctx);
+        stepAnimation(&loop, &ctx);
         try std.testing.expect(ctx.current_scroll > previous_scroll);
         try std.testing.expectApproxEqAbs(@as(f32, 1), ctx.current_pos - ctx.current_scroll, 0.0001);
 
@@ -259,9 +270,9 @@ test "list and coverflow animations remain continuous across repeats and reversa
         ctx.screen.rom_browse.scroll = 0;
         ctx.snapTo(0);
         try std.testing.expectEqual(reversing_scroll, ctx.current_scroll);
-        subject.TestAccess.advanceAnimation(&loop, &ctx);
+        stepAnimation(&loop, &ctx);
         try std.testing.expect(ctx.current_scroll < reversing_scroll);
-        while (ctx.animating) subject.TestAccess.advanceAnimation(&loop, &ctx);
+        while (ctx.animating) stepAnimation(&loop, &ctx);
         try std.testing.expectEqual(@as(f32, 0), ctx.current_scroll);
         try std.testing.expectEqual(@as(f32, 0), ctx.current_pos);
         if (mode == .vertical_coverflow) {
@@ -302,6 +313,7 @@ test "shoulder navigation renders intermediate animation frames and settles at i
         defer ctx.deinit();
         ctx.settleTo(12);
         var loop: FrameLoop = undefined;
+        loop.last_anim_ns = null;
         for ([_]u16{ device.config.KEY_R, device.config.KEY_L }) |code| {
             const start = ctx.current_pos;
             const start_scroll = ctx.current_scroll;
@@ -316,12 +328,12 @@ test "shoulder navigation renders intermediate animation frames and settles at i
             try std.testing.expect(ctx.animating);
             try std.testing.expectEqual(start, ctx.current_pos);
             try std.testing.expectEqual(start_scroll, ctx.current_scroll);
-            subject.TestAccess.advanceAnimation(&loop, &ctx);
+            stepAnimation(&loop, &ctx);
             try std.testing.expect(ctx.current_pos > @min(start, target));
             try std.testing.expect(ctx.current_pos < @max(start, target));
             var frames: usize = 1;
             while (ctx.animating and frames < 1000) : (frames += 1) {
-                subject.TestAccess.advanceAnimation(&loop, &ctx);
+                stepAnimation(&loop, &ctx);
             }
             try std.testing.expect(!ctx.animating);
             try std.testing.expectEqual(target, ctx.current_pos);
@@ -363,7 +375,8 @@ test "Animations Off settles list and both coverflow modes without intermediate 
         try std.testing.expectEqual(@as(f32, 1), ctx.current_scroll);
         try std.testing.expect(ctx.marquee_start_ns > 0);
         var loop: FrameLoop = undefined;
-        subject.TestAccess.advanceAnimation(&loop, &ctx);
+        loop.last_anim_ns = null;
+        stepAnimation(&loop, &ctx);
         try std.testing.expectEqual(@as(f32, 2), ctx.current_pos);
     }
 }
@@ -407,4 +420,21 @@ test "every launcher screen is a layered candidate so backdrops fade everywhere"
 test "layered candidate still requires lease and no pending screenshot" {
     try std.testing.expect(!layeredCandidate(false, false));
     try std.testing.expect(!layeredCandidate(true, true));
+}
+
+test "animation progress follows elapsed time, not frame count" {
+    const animStep = subject.TestAccess.animStep;
+    // Two 60 ms frames cover the same ground as eight 15 ms frames.
+    var slow: f32 = 0;
+    for (0..2) |_| slow = animStep(slow, 60 * std.time.ns_per_ms);
+    var fast: f32 = 0;
+    for (0..8) |_| fast = animStep(fast, 15 * std.time.ns_per_ms);
+    try std.testing.expectApproxEqAbs(slow, fast, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), animStep(0, 60 * std.time.ns_per_ms), 0.0001);
+}
+
+test "a stalled frame advances an animation by at most 100 ms" {
+    const animStep = subject.TestAccess.animStep;
+    try std.testing.expectApproxEqAbs(animStep(0, 100 * std.time.ns_per_ms), animStep(0, 5 * std.time.ns_per_s), 0.0001);
+    try std.testing.expectEqual(@as(f32, 0.25), animStep(0.25, -1));
 }

@@ -260,6 +260,8 @@ pub const FrameLoop = struct {
     completion_buffer: [COMPLETION_CAPACITY]device.PresenterCompletion = undefined,
     /// Reports whether the current hardware lease was submitted.
     lease_submitted: bool = false,
+    /// Time of the last animation step, so animations advance by real elapsed time.
+    last_anim_ns: ?i64 = null,
     /// Stores the last rendered background color.
     last_rendered_background: u32,
     /// Stores the last rendered foreground color.
@@ -596,7 +598,7 @@ pub const FrameLoop = struct {
             }
 
             _ = self.input.dispatchDueRepeats(screen_mod.getMonotonicNs());
-            self.advanceAnimation(ctx);
+            self.advanceAnimation(ctx, screen_mod.getMonotonicNs());
         }
     }
 
@@ -775,16 +777,18 @@ pub const FrameLoop = struct {
         }
     }
 
-    fn advanceAnimation(self: *FrameLoop, ctx: *input_dispatch.Ctx) void {
-        _ = self;
+    fn advanceAnimation(self: *FrameLoop, ctx: *input_dispatch.Ctx, now_ns: i64) void {
+        if (!ctx.animating) self.last_anim_ns = null;
         if (ctx.animating) {
             if (ctx.anim_t >= 1.0) {
                 ctx.current_pos = ctx.target_pos;
                 ctx.current_scroll = ctx.targetScroll();
                 ctx.animating = false;
             } else {
-                const dt: f32 = @as(f32, @floatFromInt(FRAME_NS)) / 1_000_000_000.0;
-                ctx.anim_t += dt / ANIM_DURATION;
+                // The first step of an animation counts one frame period.
+                const elapsed_ns = if (self.last_anim_ns) |last| now_ns - last else FRAME_NS;
+                self.last_anim_ns = now_ns;
+                ctx.anim_t = animStep(ctx.anim_t, elapsed_ns);
                 if (ctx.anim_t >= 1.0) {
                     ctx.current_pos = ctx.target_pos;
                     ctx.current_scroll = ctx.targetScroll();
@@ -865,6 +869,16 @@ fn ensureRunnerPoweroff(worker: *daemon.PowerWorker) !void {
     try waitForPoweroffWithError(worker);
 }
 
+/// Longest time one frame may advance an animation, so a stall does not skip it to the end.
+const MAX_ANIM_STEP_NS: i64 = 100 * std.time.ns_per_ms;
+
+/// Advances animation progress by `elapsed_ns` of real time, so animations last as long at
+/// any frame rate.
+fn animStep(anim_t: f32, elapsed_ns: i64) f32 {
+    const clamped = std.math.clamp(elapsed_ns, 0, MAX_ANIM_STEP_NS);
+    return anim_t + @as(f32, @floatFromInt(clamped)) / 1_000_000_000.0 / ANIM_DURATION;
+}
+
 fn layeredCandidate(has_lease: bool, screenshot_pending: bool) bool {
     return has_lease and !screenshot_pending;
 }
@@ -873,6 +887,8 @@ const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const animStep = ModuleTestOwner.animStep;
     /// Provides the original declaration for regression tests.
     pub const ControlIteration = ModuleTestOwner.ControlIteration;
     /// Provides the original declaration for regression tests.
