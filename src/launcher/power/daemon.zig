@@ -946,17 +946,50 @@ fn waitSleepReady(timeout_ms: u32) bool {
     return false;
 }
 
+const suspend_attempts: u8 = 3;
+
 fn suspendToRam() bool {
     if (device.suspend_state_path.len == 0) return false;
     _ = linux.syscall0(.sync);
+    var attempt: u8 = 1;
+    while (true) : (attempt += 1) {
+        const err = writeSuspendState();
+        if (err == .SUCCESS) return true;
+        power.daemonLogFmt("sleep: suspend attempt {d} failed: {s}", .{ attempt, @tagName(err) });
+        logSuspendStats();
+        // A key event still in flight makes the kernel refuse with EBUSY; it clears shortly.
+        if (err != .BUSY or attempt >= suspend_attempts) return false;
+        const settle = linux.timespec{ .sec = 0, .nsec = 500_000_000 };
+        _ = linux.nanosleep(&settle, null);
+    }
+}
+
+fn writeSuspendState() linux.E {
     const fd_raw = linux.open(device.suspend_state_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
-    const fd_i: isize = @bitCast(fd_raw);
-    if (fd_i < 0) return false;
-    const fd: i32 = @intCast(fd_i);
+    if (linux.errno(fd_raw) != .SUCCESS) return linux.errno(fd_raw);
+    const fd: i32 = @intCast(fd_raw);
     defer _ = linux.close(fd);
     // The write returns only after the device has resumed.
-    const n: isize = @bitCast(linux.write(fd, "mem", 3));
-    return n == 3;
+    const n = linux.write(fd, "mem", 3);
+    if (linux.errno(n) != .SUCCESS) return linux.errno(n);
+    return if (n == 3) .SUCCESS else .IO;
+}
+
+/// Copies the kernel's record of the failed step and device into the log.
+fn logSuspendStats() void {
+    var buf: [1024]u8 = undefined;
+    const fd_raw = linux.open("/sys/kernel/debug/suspend_stats", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (linux.errno(fd_raw) != .SUCCESS) return;
+    const fd: i32 = @intCast(fd_raw);
+    defer _ = linux.close(fd);
+    const n = linux.read(fd, &buf, buf.len);
+    if (linux.errno(n) != .SUCCESS) return;
+    var lines = std.mem.tokenizeScalar(u8, buf[0..n], '\n');
+    while (lines.next()) |line| {
+        const trimmed = std.mem.trim(u8, line, " \t\r");
+        if (trimmed.len == 0 or std.mem.endsWith(u8, trimmed, ": 0") or std.mem.endsWith(u8, trimmed, ":")) continue;
+        power.daemonLogFmt("sleep: stats {s}", .{trimmed});
+    }
 }
 
 const real_sleep_ops = SleepOps{
