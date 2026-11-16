@@ -7,6 +7,7 @@ const boot = @import("build/boot.zig");
 const package = @import("build/package.zig");
 const device_profiles = @import("build/device_profiles.zig");
 const brick_probe = @import("build/brick_probe.zig");
+const savestate_roundtrip = @import("build/savestate_roundtrip.zig");
 
 /// Registers application builds, host checks, core commands, and release packaging.
 pub fn build(b: *std.Build) void {
@@ -36,6 +37,7 @@ pub fn build(b: *std.Build) void {
     };
     boot.register(b, target, optimize);
     brick_probe.register(b);
+    savestate_roundtrip.register(b);
     const production = modules.createProduction(b, config);
     b.installArtifact(production.launcher);
     b.installArtifact(production.updater);

@@ -569,6 +569,18 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     _ = addTest(b, test_step, optimize, .{ .root = "src/runner/signal_test.zig", .libc = true });
 
     _ = addTest(b, test_step, optimize, .{
+        .root = "tools/savestate_roundtrip/options_test.zig",
+        .step = .{ "run-savestate_options_tests", "Test the savestate harness core option parser" },
+        .run_name = "run savestate_options_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
+        .root = "tools/savestate_roundtrip/compare_test.zig",
+        .step = .{ "run-savestate_compare_tests", "Test the savestate round-trip verdict" },
+        .run_name = "run savestate_compare_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
         .root = "src/runner/savestate/savestate_test.zig",
         .imports = &.{
             .{ .name = "libretro", .module = test_libretro_mod },
