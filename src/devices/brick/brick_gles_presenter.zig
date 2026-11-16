@@ -592,6 +592,8 @@ pub const RealGpu = struct {
     fail_after: ?u64 = null,
     /// Serialises layer and fb0 pan changes between the worker and the hand-back handler.
     display_lock: std.atomic.Mutex = .unlocked,
+    /// Set once the shutdown daemon has taken the screen; every later `show` fails.
+    handed_back: bool = false,
 
     /// Is the signal the shutdown daemon sends to take the screen back.
     pub const hand_back_signal: ?linux.SIG = linux.SIG.USR2;
@@ -972,6 +974,10 @@ pub const RealGpu = struct {
         const cfg = self.layerConfig(out_idx, true) orelse return false;
         self.lockDisplay();
         defer self.display_lock.unlock();
+        if (self.handed_back) {
+            say("display handed back for shutdown; drawing on the CPU", .{});
+            return false;
+        }
         if (!self.setLayer(cfg)) {
             say("layer set failed errno={d}", .{disp.last_errno});
             return false;
@@ -1027,6 +1033,9 @@ pub const RealGpu = struct {
         gpu.lockDisplay();
         defer gpu.display_lock.unlock();
         gpu.handBackLocked();
+        // The launcher keeps running until the daemon stops it; no later frame may take the
+        // screen back.
+        gpu.handed_back = true;
     }
 
     fn installHandBack() void {
