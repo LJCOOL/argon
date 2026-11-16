@@ -475,6 +475,9 @@ pub fn PresenterFor(comptime Gpu: type, comptime Mem: type) type {
             const issued = nowNs();
             if (!self.gpu.fenceWait(FENCE_TIMEOUT_NS)) {
                 rotation.cancel(out);
+                // The GPU may still read the art; leaking it beats freeing it under the GPU or
+                // blocking the launcher on a hung GPU.
+                job.plan = null;
                 return self.fail(job);
             }
             const fenced = nowNs();
@@ -925,7 +928,8 @@ pub const RealGpu = struct {
         return true;
     }
 
-    /// Waits for the frame's GPU work; on a timeout the GPU is drained before reporting failure.
+    /// Waits for the frame's GPU work; false on a timeout, leaving the GPU undrained so a hung
+    /// GPU cannot block the launcher.
     pub fn fenceWait(self: *RealGpu, timeout_ns: u64) bool {
         const a = &self.api;
         self.frames += 1;
@@ -942,12 +946,12 @@ pub const RealGpu = struct {
         };
         if (!done) {
             if (sync == null) say("fence unavailable", .{}) else say("fence timeout", .{});
-            a.glFinish();
+            return false;
         }
         self.cache.unpinAll();
         for (self.spare[0..self.spare_len]) |e| self.destroyTexture(e);
         self.spare_len = 0;
-        return done;
+        return true;
     }
 
     /// Puts output `out_idx` on screen and points fb0 at its transparent page.
@@ -988,8 +992,7 @@ pub const RealGpu = struct {
     pub fn hide(self: *RealGpu) void {
         if (self.disp_fd < 0) return;
         if (self.shown) |idx| {
-            const front: u32 = self.params.db_page.*;
-            if (self.mapPage(front)) |page| {
+            if (self.mapPage(self.params.db_page.*)) |page| {
                 const ion = self.outputs[idx].ion;
                 var sync_flags: u64 = dma_buf_sync_read;
                 _ = linux.ioctl(ion.fd, dma_buf_ioctl_sync, @intFromPtr(&sync_flags));
@@ -1001,11 +1004,14 @@ pub const RealGpu = struct {
                 sync_flags = dma_buf_sync_read | dma_buf_sync_end;
                 _ = linux.ioctl(ion.fd, dma_buf_ioctl_sync, @intFromPtr(&sync_flags));
                 _ = linux.munmap(page.ptr, page.len);
-                self.fb_var.yoffset = front * self.fb_var.yres;
-                self.fb_var.activate = fb.FB_ACTIVATE_VBL;
-                _ = linux.ioctl(self.params.fd, fb.FBIOPAN_DISPLAY, @intFromPtr(&self.fb_var));
             }
             self.shown = null;
+        }
+        // Leave the transparent page even when the copy failed: a stale frame beats black.
+        if (self.reserved_yoffset != 0 and self.fb_var.yoffset == self.reserved_yoffset) {
+            self.fb_var.yoffset = @as(u32, self.params.db_page.*) * self.fb_var.yres;
+            self.fb_var.activate = fb.FB_ACTIVATE_VBL;
+            _ = linux.ioctl(self.params.fd, fb.FBIOPAN_DISPLAY, @intFromPtr(&self.fb_var));
         }
         self.disableLayer();
     }

@@ -1,6 +1,7 @@
 //! Backs the launcher's artwork with ION dma-heap buffers so the GPU presenter samples them
-//! without a copy. `padd` is not a physical address on the Brick: it is the dma-buf's inode
-//! number, a nonzero id unique while the buffer is open, which keys the presenter's textures.
+//! without a copy. `padd` is not a physical address on the Brick: it is a nonzero id, never
+//! reused in the process, that keys the presenter's textures. (Kernel 4.9 gives every dma-buf
+//! the same anonymous inode, so the inode cannot serve.)
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -22,6 +23,8 @@ pub const Backend = struct {
 /// Called with a buffer's `padd` just before it is released, so cached GPU textures are dropped.
 pub var on_free: ?*const fn (padd: u64) void = null;
 
+var next_id: std.atomic.Value(u64) = .init(1);
+
 var backend: Backend = if (builtin.os.tag == .linux) system else none;
 
 /// Replaces the ION backend; for tests.
@@ -33,7 +36,7 @@ pub fn withBackend(b: Backend) void {
 pub const DisplayMemory = struct {
     /// Identifies one display-memory allocation.
     pub const Buffer = struct {
-        /// Gives the dma-buf inode number, the buffer's id while it is open.
+        /// Gives the buffer's id, unique for the life of the process.
         padd: u64,
         /// Points to the mapped bytes.
         vadd: [*]u8,
@@ -54,11 +57,11 @@ pub const DisplayMemory = struct {
     pub fn alloc(size: u32) ?Buffer {
         if (!backend.open()) return null;
         const ion = backend.alloc(size) orelse return null;
-        const id = backend.ino(ion.fd);
-        if (id == 0) {
+        if (backend.ino(ion.fd) == 0) {
             backend.free(ion);
             return null;
         }
+        const id = next_id.fetchAdd(1, .monotonic);
         return .{ .padd = id, .vadd = ion.bytes.ptr, .alloc_bytes = size, .fd = ion.fd, .handle = ion.handle };
     }
 

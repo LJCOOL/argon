@@ -52,10 +52,10 @@ fn reset() void {
     dm.on_free = null;
 }
 
-test "alloc returns a buffer whose padd is the inode and never zero" {
+test "alloc returns a nonzero id, and refuses a dma-buf fstat cannot see" {
     reset();
     var buffer = dm.DisplayMemory.alloc(4096) orelse return error.NoBuffer;
-    try std.testing.expectEqual(@as(u64, 77), buffer.padd);
+    try std.testing.expect(buffer.padd != 0);
     try std.testing.expectEqual(@as(i32, 9), buffer.fd);
     try std.testing.expectEqual(@as(u32, 4096), buffer.alloc_bytes);
     dm.DisplayMemory.free(&buffer);
@@ -70,8 +70,9 @@ test "free calls on_free with padd before closing" {
     reset();
     dm.on_free = fake.onFree;
     var buffer = dm.DisplayMemory.alloc(4096) orelse return error.NoBuffer;
+    const buffer_id = buffer.padd;
     dm.DisplayMemory.free(&buffer);
-    try std.testing.expectEqual(@as(u64, 77), freed_padd);
+    try std.testing.expectEqual(buffer_id, freed_padd);
     try std.testing.expectEqualStrings("on_free", events[1]);
     try std.testing.expectEqualStrings("close", events[2]);
 }
@@ -89,4 +90,14 @@ test "isOpen is false when ION cannot be opened" {
     fake_open = false;
     try std.testing.expect(!dm.DisplayMemory.isOpen());
     try std.testing.expect(dm.DisplayMemory.alloc(4096) == null);
+}
+
+test "buffers sharing one dma-buf inode still get distinct ids" {
+    reset();
+    var a = dm.DisplayMemory.alloc(4096) orelse return error.NoBuffer;
+    var b = dm.DisplayMemory.alloc(4096) orelse return error.NoBuffer;
+    try std.testing.expect(a.padd != b.padd);
+    try std.testing.expect(a.padd != 0 and b.padd != 0);
+    dm.DisplayMemory.free(&a);
+    dm.DisplayMemory.free(&b);
 }

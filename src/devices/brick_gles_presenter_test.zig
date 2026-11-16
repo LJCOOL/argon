@@ -230,3 +230,25 @@ test "submitLayered declines a plan with a heap-only source and keeps the refere
     plan.release();
     source.release();
 }
+
+test "a fence timeout keeps the frame's art references rather than freeing art the GPU may still read" {
+    var p = makePresenter();
+    defer p.deinit();
+    p.start();
+    Recorder.fence_ok = false;
+    const a = std.testing.allocator;
+    const pixels = try a.alloc(u8, 4);
+    const source = try a.create(art.ArtSource);
+    source.* = .{ .allocator = a, .pixels = pixels, .byte_len = 4, .width = 1, .height = 1, .stride_bytes = 4, .mma = .{ .padd = 7, .vadd = pixels.ptr, .alloc_bytes = 4 } };
+    var plan = plan_mod.Plan{};
+    try std.testing.expect(plan.append(.{ .source = source, .logical_rect = .{ .x = 0, .y = 0, .width = 1, .height = 1 }, .source_orientation = .card_local }));
+    const lease = p.acquire() orelse return error.NoLease;
+    try std.testing.expect(p.submitLayered(lease, &plan, info));
+    p.waitForIdle();
+    try std.testing.expect(!p.enabled());
+    try std.testing.expectEqual(@as(u32, 2), source.references.load(.acquire));
+    // Test cleanup only: drop the reference the presenter deliberately leaked.
+    source.release();
+    source.mma = null;
+    source.release();
+}
