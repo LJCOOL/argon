@@ -98,6 +98,7 @@ pub const led_root = "/sys/class/led_anim";
 const led_zones = .{ "lr", "m", "f1", "f2" };
 const led_static_effect: u32 = 4;
 const led_disable_effect: u32 = 0;
+const led_scale_files = .{ "max_scale", "max_scale_lr", "max_scale_f1f2" };
 
 /// Picks the driver effect for a scale; zero disables the lights, since max_scale alone may not blank every zone.
 pub fn effectForScale(scale: u32) u32 {
@@ -116,6 +117,9 @@ pub const lights = struct {
 
     /// Shows one static colour on every zone at the given scale.
     pub fn write(rgb: u24, scale: u32) error{IO}!void {
+        // On card, max_scale alone left the sticks and front at their stock limit of 40, so every limit is set,
+        // and set before the effect starts in case the driver latches it then.
+        inline for (led_scale_files) |file| try writeNumber(led_root ++ "/" ++ file, scale);
         var hex_buf: [7]u8 = undefined;
         const hex = formatRgbHex(rgb, &hex_buf);
         inline for (led_zones) |zone| {
@@ -123,7 +127,6 @@ pub const lights = struct {
             try writeFile(led_root ++ "/effect_cycles_" ++ zone, "-1\n");
             try writeNumber(led_root ++ "/effect_" ++ zone, effectForScale(scale));
         }
-        try writeNumber(led_root ++ "/max_scale", scale);
     }
 };
 
