@@ -100,6 +100,26 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(m
     });
     make_dist.step.dependOn(&preflight.step);
 
+    // Every profile's cores must come from the same committed sources, so a savestate moves between devices.
+    const core_manifest = b.addExecutable(.{
+        .name = "argon-core-manifest",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/core_manifest.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    const devices = std.enums.values(modules.Device);
+    const first_manifest = b.fmt(argon_out ++ "/cores/{s}/cores.manifest", .{device_profiles.profileFor(devices[0]).id});
+    for (devices[1..]) |device| {
+        const check_manifest = b.addRunArtifact(core_manifest);
+        check_manifest.addArgs(&.{ first_manifest, b.fmt(argon_out ++ "/cores/{s}/cores.manifest", .{device_profiles.profileFor(device).id}) });
+        if (allow_unpushed_argon) check_manifest.addArg("--allow-dirty");
+        check_manifest.has_side_effects = true;
+        check_manifest.step.dependOn(&make_dist.step);
+        assembly_step.dependOn(&check_manifest.step);
+    }
+
     // Each device's binaries come from this build graph, never from a possibly stale zig-out/bin.
     for (std.enums.values(modules.Device)) |device| {
         const production = releases.get(device);

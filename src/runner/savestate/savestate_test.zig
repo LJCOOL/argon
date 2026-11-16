@@ -312,3 +312,42 @@ test "sparse states skip zero pages and round-trip exactly" {
     try std.testing.expect(load(&fns, std.testing.allocator, path));
     try std.testing.expectEqualSlices(u8, &Fake.state, &Fake.loaded);
 }
+
+test "savestate: preview sized for 1024x768 loads under 752x560 cap" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var slot_dir_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const slot_dir = try std.fmt.bufPrintZ(&slot_dir_buf, "{s}/slots", .{root_buf[0..root_len]});
+
+    const fns = libretro.CoreFns{
+        .retro_serialize_size = testSerializeSize,
+        .retro_serialize = testSerialize,
+        .retro_unserialize = undefined,
+        .retro_get_memory_data = undefined,
+        .retro_get_memory_size = undefined,
+    };
+    // Previews are native core frames; one as large as the Brick screen must load under
+    // the Flip's cap (4x 752x560), and one from the Flip under the Brick's (4x 1024x768).
+    const sizes = [_][2]u32{ .{ 1024, 768 }, .{ 752, 560 } };
+    const caps = [_][2]u32{ .{ 752 * 4, 560 * 4 }, .{ 1024 * 4, 768 * 4 } };
+    for (sizes, caps, 1..) |size, cap, id| {
+        const pixels = try std.testing.allocator.alloc(u8, size[0] * size[1] * 2);
+        defer std.testing.allocator.free(pixels);
+        @memset(pixels, 0x5a);
+        const frame = core_frame.FrameView{ .width = size[0], .height = size[1], .format = .rgb565, .pixels = pixels };
+        switch (saveNewStateFromCore(&fns, std.testing.allocator, slot_dir, frame)) {
+            .saved => {},
+            .failed, .saved_without_preview => return error.TestUnexpectedResult,
+        }
+        var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+        const path = savedFramePath(&path_buf, slot_dir, @intCast(id)) orelse return error.PathTooLong;
+        var record = try readFrameRecord(std.testing.allocator, path, cap[0], cap[1]);
+        defer record.deinit();
+        try std.testing.expectEqual(size[0], record.frame.width);
+        try std.testing.expectEqual(size[1], record.frame.height);
+    }
+}
