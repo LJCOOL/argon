@@ -35,6 +35,8 @@ pub const Settings = struct {
     button_layout: input_map.ButtonLayout = .nintendo,
     /// Positive preferred UI scale; Layout checks panel fit.
     ui_scale: ?u8 = null,
+    /// Turns the RGB lights on or off.
+    lights_enabled: bool = true,
 };
 
 /// Contains the detected browse mode and launcher lists prepared at boot.
@@ -130,6 +132,7 @@ pub fn loadSettings(io: std.Io, allocator: std.mem.Allocator) Settings {
             result.view_mode = parseViewMode(content);
             result.button_layout = input_map.parseSetting(content);
             result.ui_scale = settings.parseUiScale(content);
+            result.lights_enabled = settings.parseLights(content);
             osd.setAnimationsEnabled(settings.parseAnimations(content));
             atlas.setFont(atlas.fontFromName(settings.parseFont(content)));
         }

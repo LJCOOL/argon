@@ -623,6 +623,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .root = "src/launcher/input_dispatch.zig",
         .imports = &.{
             .{ .name = "device", .module = device_mod },
+            .{ .name = "vol_brt", .module = vol_brt_mod },
             .{ .name = "input", .module = input_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "browse", .module = browse_mod },

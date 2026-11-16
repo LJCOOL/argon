@@ -6,6 +6,7 @@ test {
     _ = @import("testing/input_dispatch/settings_test.zig");
     _ = @import("testing/input_dispatch/shortcuts_test.zig");
     _ = @import("testing/input_dispatch/navigation_test.zig");
+    _ = @import("testing/input_dispatch/theme_lights_test.zig");
 }
 
 test {

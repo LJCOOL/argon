@@ -1032,6 +1032,8 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "recents", .module = host_recents_mod },
             .{ .name = "input_map", .module = host_input_map_mod },
             .{ .name = "view_mode", .module = host_view_mode_mod },
+            .{ .name = "vol_brt", .module = host_vol_brt_mod },
+            .{ .name = "backend", .module = test_backend_mod },
         },
         .step = .{ "dispatch-tests", "Run launcher input dispatch host tests" },
         .run_name = "run dispatch_tests",
@@ -1136,6 +1138,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .libc = true,
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "vol_brt", .module = host_vol_brt_mod },
             .{ .name = "input", .module = host_input_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "browse", .module = host_browse_mod },

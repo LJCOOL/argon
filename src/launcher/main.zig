@@ -199,6 +199,8 @@ pub fn main(init: std.process.Init) !void {
     const button_layout = loaded_settings.button_layout;
     const current_theme_name = loaded_settings.current_theme_name;
     const theme = saved_theme;
+    vol_brt.lights.setEnabled(loaded_settings.lights_enabled);
+    vol_brt.lights.setAccent(theme.accent);
 
     const systems = boot.scanSystems(allocator, io, &sfc, fd_int) catch |e| return e;
     defer argon_mod.freeSystems(allocator, systems);

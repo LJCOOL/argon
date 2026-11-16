@@ -6,6 +6,8 @@ const screen_mod = @import("screen");
 const settings = @import("settings");
 const osd = @import("osd");
 const log = @import("log");
+const device = @import("device");
+const vol_brt = @import("vol_brt");
 const ctx_mod = @import("../../ctx.zig");
 
 const Ctx = ctx_mod.Ctx;
@@ -17,7 +19,20 @@ fn invalidateThemedOsdTiles() void {
     osd.invalidateThemeTiles();
 }
 
-/// Previews themes; A persists; B restores.
+fn previewTheme(ctx: *Ctx, theme: @FieldType(Ctx, "theme")) void {
+    ctx.theme = theme;
+    invalidateThemedOsdTiles();
+    vol_brt.lights.setAccent(theme.accent);
+}
+
+/// Turns the RGB lights on or off and saves the choice.
+pub fn toggleLights(ctx: *Ctx) void {
+    const on = !vol_brt.lights.isEnabled();
+    vol_brt.lights.setEnabled(on);
+    settings.writeSetting(ctx.io, ctx.allocator, "lights", if (on) "on" else "off", log.info);
+}
+
+/// Previews themes; A persists; B restores; Y toggles the lights.
 pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEvent) ?Intent {
     switch (buttons.fromKeycode(event.code)) {
         .up => {
@@ -29,8 +44,7 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
 
                 if (payload.themes.len > 0) {
                     const selected = payload.themes[payload.selected];
-                    ctx.theme = .{ .background = selected.background, .foreground = selected.foreground, .accent = selected.accent };
-                    invalidateThemedOsdTiles();
+                    previewTheme(ctx, .{ .background = selected.background, .foreground = selected.foreground, .accent = selected.accent });
                 }
             }
         },
@@ -43,8 +57,7 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
 
                 if (payload.themes.len > 0) {
                     const selected = payload.themes[payload.selected];
-                    ctx.theme = .{ .background = selected.background, .foreground = selected.foreground, .accent = selected.accent };
-                    invalidateThemedOsdTiles();
+                    previewTheme(ctx, .{ .background = selected.background, .foreground = selected.foreground, .accent = selected.accent });
                 }
             }
         },
@@ -57,19 +70,17 @@ pub fn handle(ctx: *Ctx, payload: *ThemeBrowserState, event: input_mod.InputEven
                     return .{ .pop = {} };
                 };
 
-                ctx.theme = .{ .background = chosen.background, .foreground = chosen.foreground, .accent = chosen.accent };
+                previewTheme(ctx, .{ .background = chosen.background, .foreground = chosen.foreground, .accent = chosen.accent });
 
                 settings.writeSetting(ctx.io, ctx.allocator, "theme", chosen.name, log.info);
-
-                invalidateThemedOsdTiles();
             }
             return .{ .pop = {} };
         },
         .b => {
-            ctx.theme = ctx.saved_theme;
-            invalidateThemedOsdTiles();
+            previewTheme(ctx, ctx.saved_theme);
             return .{ .pop = {} };
         },
+        .y => if (device.config.capabilities.rgb_lights) toggleLights(ctx),
         else => {},
     }
     return null;
