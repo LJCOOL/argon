@@ -7,6 +7,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
 const disp = @import("brick_disp");
+const log = @import("log");
 
 /// One ION allocation, as `disp.ionAlloc` returns it.
 pub const IonBuffer = disp.IonBuffer;
@@ -72,7 +73,7 @@ pub const DisplayMemory = struct {
         buffer.* = undefined;
     }
 
-    /// Ends the CPU's write so the GPU sees the bytes.
+    /// Cleans the CPU cache over the buffer so the GPU sees the bytes.
     pub fn flush(buffer: *const Buffer, used_bytes: u32) void {
         _ = used_bytes;
         backend.sync(buffer.fd);
@@ -141,9 +142,18 @@ fn sysFree(buffer: IonBuffer) void {
     disp.ionFree(ion_fd, .{ .handle = buffer.handle, .fd = buffer.fd, .bytes = buffer.bytes.ptr[0..std.mem.alignForward(usize, buffer.bytes.len, 4096)] });
 }
 
+var sync_failed_logged = false;
+
 fn sysSync(fd: i32) void {
-    var flags: u64 = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
-    _ = linux.ioctl(fd, DMA_BUF_IOCTL_SYNC, @intFromPtr(&flags));
+    disp.ionSync(ion_fd, fd) catch {
+        if (!sync_failed_logged) {
+            sync_failed_logged = true;
+            log.err("display memory: ION_IOC_SYNC failed; launcher art may show stale pixels");
+        }
+        // Fall back to the dma-buf call, which some kernels honour.
+        var flags: u64 = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
+        _ = linux.ioctl(fd, DMA_BUF_IOCTL_SYNC, @intFromPtr(&flags));
+    };
 }
 
 fn sysIno(fd: i32) u64 {

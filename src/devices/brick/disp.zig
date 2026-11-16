@@ -193,6 +193,7 @@ const IonHandleData = extern struct { handle: i32 };
 const ION_IOC_ALLOC = 0xC0204900;
 const ION_IOC_FREE = 0xC0044901;
 const ION_IOC_MAP = 0xC0084902;
+const ION_IOC_SYNC = 0xC0084907;
 
 /// One ION allocation: its handle, its shareable dma-buf fd and its CPU mapping.
 pub const IonBuffer = struct { handle: i32, fd: i32, bytes: []align(4096) u8 };
@@ -231,6 +232,13 @@ pub fn ionAllocFlags(ion_fd: i32, len: usize, heap_mask: u32, flags: u32) error{
     }
     const ptr: [*]align(4096) u8 = @ptrFromInt(m);
     return .{ .handle = alloc.handle, .fd = share.fd, .bytes = ptr[0..len] };
+}
+
+/// Cleans the CPU cache over a whole cached ION buffer so a device reads what the CPU wrote.
+/// The 4.9 legacy ION driver does no cache maintenance for `DMA_BUF_IOCTL_SYNC`; this does.
+pub fn ionSync(ion_fd: i32, buf_fd: i32) error{Ioctl}!void {
+    var data = IonFdData{ .handle = 0, .fd = buf_fd };
+    try ionIoctl(ion_fd, ION_IOC_SYNC, @intFromPtr(&data));
 }
 
 /// Unmaps, closes and frees an ION allocation.
