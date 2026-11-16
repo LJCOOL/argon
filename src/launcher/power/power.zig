@@ -341,6 +341,27 @@ fn shownPageOffset(yoffset: u32, line_length: u32) u64 {
     return @as(u64, yoffset) * line_length;
 }
 
+/// Logs the kernel's enabled display-engine layers, for shutdown diagnostics.
+fn logDisplayLayers(when: []const u8) void {
+    const fd_raw = linux.open("/sys/class/disp/disp/attr/sys", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (@as(isize, @bitCast(fd_raw)) < 0) return;
+    const fd: i32 = @intCast(fd_raw);
+    defer _ = linux.close(fd);
+    var buf: [8192]u8 = undefined;
+    var len: usize = 0;
+    while (len < buf.len) {
+        const n: isize = @bitCast(linux.read(fd, buf[len..].ptr, buf.len - len));
+        if (n <= 0) break;
+        len += @intCast(n);
+    }
+    var lines = std.mem.splitScalar(u8, buf[0..len], '\n');
+    while (lines.next()) |line| {
+        if (std.mem.indexOf(u8, line, " enable ") == null) continue;
+        const text = std.mem.trim(u8, line, " \t");
+        daemonLogFmt("shutdown: layers {s}: {s}", .{ when, text[0..@min(text.len, 160)] });
+    }
+}
+
 /// Asks a launcher drawing through its own display layer to copy its frame into fb0 and switch
 /// the layer off, waiting up to 250 ms for fb0 to leave the transparent page.
 fn handBackDisplay(owner_pid: linux.pid_t) void {
@@ -350,18 +371,32 @@ fn handBackDisplay(owner_pid: linux.pid_t) void {
     const fd: i32 = @intCast(fd_raw);
     defer _ = linux.close(fd);
     var vinfo: fb_mod.FbVarScreenInfo = undefined;
-    if (@as(isize, @bitCast(linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo)))) < 0) return;
-    if (!handBackWanted(true, vinfo.yoffset, vinfo.yres)) return;
+    if (@as(isize, @bitCast(linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo)))) < 0) {
+        daemonLog("shutdown: hand-back skipped, fb0 var unreadable");
+        return;
+    }
+    logDisplayLayers("before");
+    const wanted = handBackWanted(true, vinfo.yoffset, vinfo.yres);
+    daemonLogFmt("shutdown: fb0 yoffset={d} yres={d} yres_virtual={d} hand_back={}", .{ vinfo.yoffset, vinfo.yres, vinfo.yres_virtual, wanted });
+    if (!wanted) return;
     const shown = vinfo.yoffset;
-    if (@as(isize, @bitCast(linux.kill(owner_pid, device.Presenter.hand_back_signal.?))) < 0) return;
+    if (@as(isize, @bitCast(linux.kill(owner_pid, device.Presenter.hand_back_signal.?))) < 0) {
+        daemonLog("shutdown: hand-back signal failed");
+        return;
+    }
     var waited_ms: u32 = 0;
     while (waited_ms < 250) : (waited_ms += 5) {
         const req: linux.timespec = .{ .sec = 0, .nsec = 5 * std.time.ns_per_ms };
         _ = linux.nanosleep(&req, null);
         if (@as(isize, @bitCast(linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo)))) < 0) return;
-        if (vinfo.yoffset != shown) return;
+        if (vinfo.yoffset != shown) {
+            daemonLogFmt("shutdown: launcher handed back after {d} ms, fb0 yoffset={d}", .{ waited_ms + 5, vinfo.yoffset });
+            logDisplayLayers("after");
+            return;
+        }
     }
     daemonLog("shutdown: launcher did not hand back its display layer");
+    logDisplayLayers("after");
 }
 
 /// Animates shutdown for owner and returns resume ownership to the caller.
