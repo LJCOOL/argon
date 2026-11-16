@@ -465,11 +465,15 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     };
 
     while (!signal_mod.isShutdownRequested()) {
-        if (device.config.capabilities.suspend_to_ram and signal_mod.takeSleepSignal()) {
-            sleep_session.run(SleepOps, &sleep_ops);
-            if (signal_mod.isShutdownRequested()) break;
-            deadline_ns = monotonicNs() + frame_target_ns;
-        }
+        if (device.config.capabilities.suspend_to_ram) switch (signal_mod.takeSleepRequest()) {
+            .none => {},
+            .missed => argonrun_log.warn("runner: sleep: device slept before the runner could save"),
+            .sleep => {
+                sleep_session.run(SleepOps, &sleep_ops);
+                if (signal_mod.isShutdownRequested()) break;
+                deadline_ns = monotonicNs() + frame_target_ns;
+            },
+        };
         const frame_start_ns = monotonicNs();
         frame_perf.beginFrame(frame_start_ns);
         var benchmark_elapsed_ns: ?u64 = null;

@@ -71,3 +71,23 @@ pub fn takeSleepSignal() bool {
     }
     return false;
 }
+
+/// Classifies pending sleep signals at a frame boundary.
+pub const SleepRequest = enum {
+    none,
+    /// The daemon asked to sleep and waits for the ready marker.
+    sleep,
+    /// Sleep and wake both arrived before the runner looked: the device already slept without it.
+    missed,
+};
+
+/// Consumes pending sleep signals; a sleep and wake pair is drained together as missed.
+pub fn takeSleepRequest() SleepRequest {
+    var pending = g_sleep_signals.load(.acquire);
+    while (pending > 0) {
+        const taken: u32 = if (pending >= 2) 2 else 1;
+        pending = g_sleep_signals.cmpxchgWeak(pending, pending - taken, .acq_rel, .acquire) orelse
+            return if (taken == 2) .missed else .sleep;
+    }
+    return .none;
+}

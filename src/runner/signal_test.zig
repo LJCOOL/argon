@@ -114,3 +114,21 @@ test "restore returns SIGHUP to its previous disposition" {
     try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.HUP, null, &observed));
     try std.testing.expectEqual(original.handler.handler, observed.handler.handler);
 }
+
+test "a sleep and wake pair taken late is reported as missed" {
+    var original: c.Sigaction = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.HUP, null, &original));
+    defer _ = c.sigaction(c.SIG.HUP, &original, null);
+
+    install();
+    defer subject.restore();
+    while (subject.takeSleepSignal()) {}
+
+    try std.testing.expectEqual(@as(c_int, 0), c.raise(c.SIG.HUP));
+    try std.testing.expectEqual(@as(c_int, 0), c.raise(c.SIG.HUP));
+    try std.testing.expectEqual(subject.SleepRequest.missed, subject.takeSleepRequest());
+    try std.testing.expectEqual(subject.SleepRequest.none, subject.takeSleepRequest());
+
+    try std.testing.expectEqual(@as(c_int, 0), c.raise(c.SIG.HUP));
+    try std.testing.expectEqual(subject.SleepRequest.sleep, subject.takeSleepRequest());
+}
