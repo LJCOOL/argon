@@ -4,6 +4,9 @@ const std = @import("std");
 const clock = @import("clock");
 const log = @import("log");
 
+/// Theme-accent RGB lights, rescaled with every applied brightness.
+pub const lights = @import("lights.zig");
+
 /// Stores the active USB audio handle.
 pub var usb_audio_card: i32 = -1;
 
@@ -203,6 +206,7 @@ pub fn module(comptime Backend: type) type {
                 logAdjustmentFailure("adjustBrightness", e);
                 return .failed;
             };
+            lights.setBrightnessDuty(brLevelToDutyCycle(new));
             br_level = new;
             br_last_change_ns = currentMonoNs();
             br_pending_write = true;
@@ -303,6 +307,7 @@ pub fn module(comptime Backend: type) type {
         /// Applies brightness through the selected backend.
         pub fn applyCurrentBrightness() !void {
             try Backend.brightness.setDutyCycle(brLevelToDutyCycle(br_level));
+            lights.setBrightnessDuty(brLevelToDutyCycle(br_level));
         }
 
         /// Writes active volume to backend tmpfs.

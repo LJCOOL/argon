@@ -148,6 +148,28 @@ pub const audio = struct {
     }
 };
 
+/// Records RGB light writes.
+pub const lights = struct {
+    /// Matches the Brick driver limit.
+    pub const scale_max: u32 = 60;
+    /// Stores the most recent colour.
+    pub var last_rgb: u24 = 0;
+    /// Stores the most recent scale.
+    pub var last_scale: u32 = 0;
+    /// Counts successful writes.
+    pub var write_calls: u32 = 0;
+    /// Forces writes to return `error.IO`.
+    pub var scripted_err: ?anyerror = null;
+
+    /// Records colour and scale or returns scripted `error.IO`.
+    pub fn write(rgb: u24, scale: u32) error{IO}!void {
+        if (scripted_err) |_| return error.IO;
+        last_rgb = rgb;
+        last_scale = scale;
+        write_calls += 1;
+    }
+};
+
 /// Clears scripted state, counters, and bytes.
 pub fn reset() void {
     brightness.duty = 0;
@@ -175,4 +197,9 @@ pub fn reset() void {
     audio.discovery_writes = 0;
     audio.calls = 0;
     audio.scripted_err = null;
+
+    lights.last_rgb = 0;
+    lights.last_scale = 0;
+    lights.write_calls = 0;
+    lights.scripted_err = null;
 }

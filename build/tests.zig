@@ -660,6 +660,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     argonrun_input_tests.compile.root_module.addIncludePath(b.path("vendor/libretro-common/include"));
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/shared/vol_brt_test.zig", .from = host_vol_brt_mod });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/shared/lights_test.zig", .from = host_vol_brt_mod });
 
     _ = addTest(b, test_step, optimize, .{
         .root = "src/shared/easing_test.zig",

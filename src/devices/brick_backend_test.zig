@@ -32,3 +32,9 @@ test "backend persist paths match the device's" {
     try std.testing.expectEqualStrings(brick.brightness_persist_path, backend.brightness_persist_path);
     try std.testing.expectEqualStrings(brick.volume_persist_path, backend.volume_persist_path);
 }
+
+test "formatRgbHex writes the driver colour format" {
+    var buf: [7]u8 = undefined;
+    try std.testing.expectEqualStrings("E94560 ", backend.formatRgbHex(0xe94560, &buf));
+    try std.testing.expectEqualStrings("00000A ", backend.formatRgbHex(0x00000a, &buf));
+}

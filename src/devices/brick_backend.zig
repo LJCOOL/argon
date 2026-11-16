@@ -90,6 +90,37 @@ pub const audio = struct {
     }
 };
 
+/// Stores the LED animation driver directory.
+pub const led_root = "/sys/class/led_anim";
+
+// Verified on card (tools/brick_probe/leds.sh): `lr` drives both sticks, `m` the middle, `f1`/`f2` the front;
+// effect 4 is "static"; driver help gives 60 as the tg5040 brightness limit; colours are "RRGGBB ".
+const led_zones = .{ "lr", "m", "f1", "f2" };
+const led_static_effect: u32 = 4;
+
+/// Formats a colour as the driver's uppercase "RRGGBB " string.
+pub fn formatRgbHex(rgb: u24, buf: *[7]u8) []const u8 {
+    return std.fmt.bufPrint(buf, "{X:0>6} ", .{rgb}) catch unreachable;
+}
+
+/// Drives the RGB lights through the LED animation driver.
+pub const lights = struct {
+    /// Stores the driver brightness limit.
+    pub const scale_max: u32 = 60;
+
+    /// Shows one static colour on every zone at the given scale.
+    pub fn write(rgb: u24, scale: u32) error{IO}!void {
+        var hex_buf: [7]u8 = undefined;
+        const hex = formatRgbHex(rgb, &hex_buf);
+        inline for (led_zones) |zone| {
+            try writeFile(led_root ++ "/effect_rgb_hex_" ++ zone, hex);
+            try writeFile(led_root ++ "/effect_cycles_" ++ zone, "-1\n");
+            try writeNumber(led_root ++ "/effect_" ++ zone, led_static_effect);
+        }
+        try writeNumber(led_root ++ "/max_scale", scale);
+    }
+};
+
 fn writeNumber(path: [*:0]const u8, value: u32) error{IO}!void {
     var buf: [12]u8 = undefined;
     const content = std.fmt.bufPrint(&buf, "{d}\n", .{value}) catch return error.IO;

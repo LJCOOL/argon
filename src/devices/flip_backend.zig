@@ -161,3 +161,11 @@ pub const audio = struct {
         if (failed) return error.IO;
     }
 };
+
+/// The Flip has no RGB lights.
+pub const lights = struct {
+    /// Disables scaling.
+    pub const scale_max: u32 = 0;
+    /// Does nothing.
+    pub fn write(_: u24, _: u32) error{IO}!void {}
+};
