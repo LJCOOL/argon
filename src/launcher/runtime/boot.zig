@@ -189,7 +189,7 @@ pub fn prepareResume(allocator: std.mem.Allocator, io: std.Io, systems: []const 
     var result = ResumePlan{};
     if (game_launch.readValidatedMarker(systems, &buffers.tag_buf, &buffers.rom_buf)) |marker| {
         if (mode == .console_folder) {
-            if (browse.findConsoleIndexByTag(consoles, marker.tag)) |console_index| {
+            if (browse.findConsoleIndexForRom(consoles, marker.tag, marker.rom)) |console_index| {
                 if (browse.buildRomList(allocator, io, consoles[console_index].rom_path, systems, consoles[console_index].system)) |roms| {
                     result.console_roms = roms;
                     result.console_roms_owned = true;

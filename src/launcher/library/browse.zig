@@ -497,12 +497,15 @@ fn findSystemByName(systems: []const argon_mod.System, name: []const u8) ?*const
     return null;
 }
 
-/// Finds a console by case-insensitive system tag.
-pub fn findConsoleIndexByTag(consoles: []const ConsoleEntry, tag: []const u8) ?usize {
+/// Finds the console for a ROM, preferring the folder that holds it when several folders share the system tag.
+pub fn findConsoleIndexForRom(consoles: []const ConsoleEntry, tag: []const u8, rom: []const u8) ?usize {
+    var first: ?usize = null;
     for (consoles, 0..) |console, index| {
-        if (std.ascii.eqlIgnoreCase(console.system.tag, tag)) return index;
+        if (!std.ascii.eqlIgnoreCase(console.system.tag, tag)) continue;
+        if (first == null) first = index;
+        if (rom.len > console.rom_path.len and std.mem.startsWith(u8, rom, console.rom_path) and rom[console.rom_path.len] == '/') return index;
     }
-    return null;
+    return first;
 }
 
 /// Resolves a folder tag or name to system metadata.
@@ -548,7 +551,7 @@ pub fn preflightResume(input: RestoreInput, candidate: ResumeCandidate) RestoreA
             return .clear_marker;
         },
         .console_folder => {
-            const console_index = findConsoleIndexByTag(input.consoles, candidate.tag) orelse return .clear_marker;
+            const console_index = findConsoleIndexForRom(input.consoles, candidate.tag, candidate.rom) orelse return .clear_marker;
             const roms = input.console_roms orelse return .clear_marker;
             for (roms, 0..) |rom, index| {
                 if (std.mem.eql(u8, rom.file_path, candidate.rom) and std.ascii.eqlIgnoreCase(rom.system.tag, candidate.tag)) {

@@ -16,6 +16,7 @@ const detectMode = subject.detectMode;
 const freeConsoleList = subject.freeConsoleList;
 const freeRomList = subject.freeRomList;
 const findConsoleFolderSystem = subject.findConsoleFolderSystem;
+const findConsoleIndexForRom = subject.findConsoleIndexForRom;
 const isConsoleFolderEntry = subject.isConsoleFolderEntry;
 const preflightResume = subject.preflightResume;
 const restoreNavigation = subject.restoreNavigation;
@@ -444,6 +445,33 @@ test "preflightResume permits only one exact compatible launch" {
     try std.testing.expectEqualDeep(RestoreAction.clear_marker, wrong_mode);
     try std.testing.expectEqualDeep(RestoreAction.clear_marker, preflightResume(input, .{ .tag = "MD", .rom = "/Roms/Game.gb" }));
     try std.testing.expectEqualDeep(RestoreAction.clear_marker, preflightResume(input, .{ .tag = "GB", .rom = "/Roms/Missing.gb" }));
+}
+
+test "console resume picks the folder holding the ROM when two folders share a system" {
+    const system = browseTestSystem();
+    const consoles = [_]ConsoleEntry{
+        .{ .display_name = @constCast("Game Boy (ALT)"), .system = &system, .rom_path = @constCast("/Roms/ALT") },
+        .{ .display_name = @constCast("Game Boy (GB)"), .system = &system, .rom_path = @constCast("/Roms/GB") },
+    };
+    var roms = [_]RomEntry{.{
+        .display_name = @constCast("Game"),
+        .file_path = @constCast("/Roms/GB/Game.gb"),
+        .system = &system,
+        .is_bundle = false,
+    }};
+
+    try std.testing.expectEqual(@as(?usize, 1), findConsoleIndexForRom(consoles[0..], "GB", "/Roms/GB/Game.gb"));
+    try std.testing.expectEqual(@as(?usize, 1), findConsoleIndexForRom(consoles[0..], "GB", "/Roms/GB/Bundle/Game.m3u"));
+    try std.testing.expectEqual(@as(?usize, 0), findConsoleIndexForRom(consoles[0..], "GB", "/Elsewhere/Game.gb"));
+    try std.testing.expectEqual(@as(?usize, null), findConsoleIndexForRom(consoles[0..], "MD", "/Roms/GB/Game.gb"));
+    try std.testing.expectEqualDeep(RestoreAction{ .console = .{ .console_index = 1, .rom_index = 0 } }, preflightResume(.{
+        .mode = .console_folder,
+        .consoles = consoles[0..],
+        .flat_roms = &.{},
+        .resume_tag = "GB",
+        .resume_rom = "/Roms/GB/Game.gb",
+        .console_roms = roms[0..],
+    }, .{ .tag = "GB", .rom = "/Roms/GB/Game.gb" }));
 }
 
 test "detected mode remains stable when a matched entry disappears before projection build" {
