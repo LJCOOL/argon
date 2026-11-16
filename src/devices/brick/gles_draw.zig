@@ -103,8 +103,8 @@ pub const Evicted = struct { tex: u32, image: usize };
 /// Maps display-memory ids to GL textures and their EGLImages, least recently used first out.
 /// Pinned entries belong to a frame in flight and are never evicted.
 pub const TextureCache = struct {
-    /// Is the number of textures kept.
-    pub const capacity = 16;
+    /// Is the number of textures kept: more than one frame can pin (`MAX_QUADS`).
+    pub const capacity = 24;
 
     const Entry = struct { key: u64 = 0, tex: u32 = 0, image: usize = 0, used: bool = false, pinned: bool = false, stamp: u64 = 0 };
 
