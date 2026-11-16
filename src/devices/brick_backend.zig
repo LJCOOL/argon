@@ -97,6 +97,12 @@ pub const led_root = "/sys/class/led_anim";
 // effect 4 is "static"; driver help gives 60 as the tg5040 brightness limit; colours are "RRGGBB ".
 const led_zones = .{ "lr", "m", "f1", "f2" };
 const led_static_effect: u32 = 4;
+const led_disable_effect: u32 = 0;
+
+/// Picks the driver effect for a scale; zero disables the lights, since max_scale alone may not blank every zone.
+pub fn effectForScale(scale: u32) u32 {
+    return if (scale == 0) led_disable_effect else led_static_effect;
+}
 
 /// Formats a colour as the driver's uppercase "RRGGBB " string.
 pub fn formatRgbHex(rgb: u24, buf: *[7]u8) []const u8 {
@@ -115,7 +121,7 @@ pub const lights = struct {
         inline for (led_zones) |zone| {
             try writeFile(led_root ++ "/effect_rgb_hex_" ++ zone, hex);
             try writeFile(led_root ++ "/effect_cycles_" ++ zone, "-1\n");
-            try writeNumber(led_root ++ "/effect_" ++ zone, led_static_effect);
+            try writeNumber(led_root ++ "/effect_" ++ zone, effectForScale(scale));
         }
         try writeNumber(led_root ++ "/max_scale", scale);
     }

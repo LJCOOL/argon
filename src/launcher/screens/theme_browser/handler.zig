@@ -29,6 +29,7 @@ fn previewTheme(ctx: *Ctx, theme: @FieldType(Ctx, "theme")) void {
 pub fn toggleLights(ctx: *Ctx) void {
     const on = !vol_brt.lights.isEnabled();
     vol_brt.lights.setEnabled(on);
+    log.info(if (on) "lights: on" else "lights: off");
     settings.writeSetting(ctx.io, ctx.allocator, "lights", if (on) "on" else "off", log.info);
 }
 

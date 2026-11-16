@@ -38,3 +38,9 @@ test "formatRgbHex writes the driver colour format" {
     try std.testing.expectEqualStrings("E94560 ", backend.formatRgbHex(0xe94560, &buf));
     try std.testing.expectEqualStrings("00000A ", backend.formatRgbHex(0x00000a, &buf));
 }
+
+test "zero scale disables the light effect instead of relying on max_scale" {
+    try std.testing.expectEqual(@as(u32, 0), backend.effectForScale(0));
+    try std.testing.expectEqual(@as(u32, 4), backend.effectForScale(1));
+    try std.testing.expectEqual(@as(u32, 4), backend.effectForScale(60));
+}
