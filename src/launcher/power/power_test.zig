@@ -79,3 +79,18 @@ test "capture rejects output when command fails" {
     const n = runCaptureOutput(&.{ "/bin/sh", "-c", "printf ok" }, &buf);
     try std.testing.expectEqualStrings("ok", buf[0..n]);
 }
+
+test "shutdown asks the launcher for its frame only when fb0 shows a page past its two" {
+    const handBackWanted = subject.TestAccess.handBackWanted;
+    try std.testing.expect(handBackWanted(true, 2 * 768, 768));
+    try std.testing.expect(!handBackWanted(true, 768, 768));
+    try std.testing.expect(!handBackWanted(true, 0, 768));
+    // A presenter without a handler must never get the signal: its default action kills.
+    try std.testing.expect(!handBackWanted(false, 2 * 768, 768));
+}
+
+test "the animation source is the page fb0 shows" {
+    const shownPageOffset = subject.TestAccess.shownPageOffset;
+    try std.testing.expectEqual(@as(u64, 0), shownPageOffset(0, 4096));
+    try std.testing.expectEqual(@as(u64, 768 * 4096), shownPageOffset(768, 4096));
+}

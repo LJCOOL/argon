@@ -326,8 +326,47 @@ fn rewind(fd: i32) void {
     }
 }
 
+/// Reports whether a presenter declares it puts its frame back into fb0 on a signal.
+const presenter_hands_back = @hasDecl(device, "Presenter") and @hasDecl(device.Presenter, "hand_back_signal") and
+    device.Presenter.hand_back_signal != null;
+
+/// Reports whether fb0 shows a page past the launcher's two, as a GPU presenter's transparent
+/// page does; only a presenter with a hand-back handler is ever signalled.
+fn handBackWanted(supported: bool, yoffset: u32, yres: u32) bool {
+    return supported and yres != 0 and yoffset >= 2 * yres;
+}
+
+/// Returns the byte offset of the page fb0 shows.
+fn shownPageOffset(yoffset: u32, line_length: u32) u64 {
+    return @as(u64, yoffset) * line_length;
+}
+
+/// Asks a launcher drawing through its own display layer to copy its frame into fb0 and switch
+/// the layer off, waiting up to 250 ms for fb0 to leave the transparent page.
+fn handBackDisplay(owner_pid: linux.pid_t) void {
+    if (comptime !presenter_hands_back) return;
+    const fd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (@as(isize, @bitCast(fd_raw)) < 0) return;
+    const fd: i32 = @intCast(fd_raw);
+    defer _ = linux.close(fd);
+    var vinfo: fb_mod.FbVarScreenInfo = undefined;
+    if (@as(isize, @bitCast(linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo)))) < 0) return;
+    if (!handBackWanted(true, vinfo.yoffset, vinfo.yres)) return;
+    const shown = vinfo.yoffset;
+    if (@as(isize, @bitCast(linux.kill(owner_pid, device.Presenter.hand_back_signal.?))) < 0) return;
+    var waited_ms: u32 = 0;
+    while (waited_ms < 250) : (waited_ms += 5) {
+        const req: linux.timespec = .{ .sec = 0, .nsec = 5 * std.time.ns_per_ms };
+        _ = linux.nanosleep(&req, null);
+        if (@as(isize, @bitCast(linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo)))) < 0) return;
+        if (vinfo.yoffset != shown) return;
+    }
+    daemonLog("shutdown: launcher did not hand back its display layer");
+}
+
 /// Animates shutdown for owner and returns resume ownership to the caller.
 pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
+    handBackDisplay(owner_pid);
     const stop_ret = linux.kill(owner_pid, linux.SIG.STOP);
     const stop_ret_i: isize = @bitCast(stop_ret);
     if (stop_ret_i < 0) return .{ .pid = owner_pid, .active = false };
@@ -341,15 +380,20 @@ pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
     const fd: i32 = @intCast(fd_i);
     defer _ = linux.close(fd);
 
+    var vinfo: fb_mod.FbVarScreenInfo = undefined;
+    _ = linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo));
+    var fix: fb_mod.FbFixScreenInfo = undefined;
+    const line_length: u32 = if (@as(isize, @bitCast(linux.ioctl(fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&fix)))) >= 0)
+        fix.line_length
+    else
+        device.config.screen_width * device.config.bytes_per_pixel;
+
     {
-        const n: isize = @bitCast(linux.read(fd, &fb_anim_src, fb_size));
+        const n: isize = @bitCast(linux.pread(fd, &fb_anim_src, fb_size, @intCast(shownPageOffset(vinfo.yoffset, line_length))));
         if (n != @as(isize, @intCast(fb_size))) {
             return hold;
         }
     }
-
-    var vinfo: fb_mod.FbVarScreenInfo = undefined;
-    _ = linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo));
 
     if (!shutdownAnimationsEnabled()) {
         rewind(fd);
@@ -514,6 +558,10 @@ const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const handBackWanted = ModuleTestOwner.handBackWanted;
+    /// Provides the original declaration for regression tests.
+    pub const shownPageOffset = ModuleTestOwner.shownPageOffset;
     /// Provides the original declaration for regression tests.
     pub const builtin = ModuleTestOwner.builtin;
     /// Provides the original declaration for regression tests.

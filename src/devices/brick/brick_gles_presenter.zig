@@ -122,6 +122,9 @@ pub fn PresenterFor(comptime Gpu: type, comptime Mem: type) type {
         /// Reports bounded presenter jobs that were coalesced or failed.
         pub const Counters = PresenterCounters;
 
+        /// Is the signal that makes the presenter put its frame back into fb0, when it has one.
+        pub const hand_back_signal: ?linux.SIG = if (@hasDecl(Gpu, "hand_back_signal")) Gpu.hand_back_signal else null;
+
         const SlotState = enum { free, rendering, pending, in_flight };
         const Job = struct { slot: u1, plan: ?art_frame_plan.Plan, info: SubmitInfo };
         const OpenResult = enum { waiting, ok, failed };
@@ -547,6 +550,9 @@ const fs_src: [*:0]const u8 =
 ;
 const quad_vertices = [_]f32{ 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 1 };
 
+var active_gpu: std.atomic.Value(?*RealGpu) = .init(null);
+var hand_back_installed = false;
+
 /// Draws with the vendor GLES driver and shows frames on display-engine channel 0, layer 0.
 pub const RealGpu = struct {
     const Output = struct { ion: disp.IonBuffer, image: gles.Handle = null, tex: u32 = 0, fbo: u32 = 0 };
@@ -584,6 +590,11 @@ pub const RealGpu = struct {
     layer_on: bool = false,
     frames: u64 = 0,
     fail_after: ?u64 = null,
+    /// Serialises layer and fb0 pan changes between the worker and the hand-back handler.
+    display_lock: std.atomic.Mutex = .unlocked,
+
+    /// Is the signal the shutdown daemon sends to take the screen back.
+    pub const hand_back_signal: ?linux.SIG = linux.SIG.USR2;
 
     /// Captures the framebuffer the launcher set up; nothing is opened yet.
     pub fn create(params: GpuParams) RealGpu {
@@ -631,6 +642,8 @@ pub const RealGpu = struct {
             a.glFinish();
         }
         if (self.api.glGetError() != gles.GL_NO_ERROR) return self.refuse("warm-up gl error", .{});
+        installHandBack();
+        active_gpu.store(self, .release);
         return true;
     }
 
@@ -957,6 +970,8 @@ pub const RealGpu = struct {
     /// Puts output `out_idx` on screen and points fb0 at its transparent page.
     pub fn show(self: *RealGpu, out_idx: u2) bool {
         const cfg = self.layerConfig(out_idx, true) orelse return false;
+        self.lockDisplay();
+        defer self.display_lock.unlock();
         if (!self.setLayer(cfg)) {
             say("layer set failed errno={d}", .{disp.last_errno});
             return false;
@@ -973,8 +988,11 @@ pub const RealGpu = struct {
 
     /// Blocks until the next vblank by panning fb0 to the page it already shows.
     pub fn waitVblank(self: *RealGpu) void {
-        self.fb_var.activate = fb.FB_ACTIVATE_VBL;
-        _ = linux.ioctl(self.params.fd, fb.FBIOPAN_DISPLAY, @intFromPtr(&self.fb_var));
+        self.lockDisplay();
+        var info = self.fb_var;
+        self.display_lock.unlock();
+        info.activate = fb.FB_ACTIVATE_VBL;
+        _ = linux.ioctl(self.params.fd, fb.FBIOPAN_DISPLAY, @intFromPtr(&info));
     }
 
     fn disableLayer(self: *RealGpu) void {
@@ -991,6 +1009,37 @@ pub const RealGpu = struct {
     /// layer off, so the screen does not change and no output is on screen when its fd closes.
     pub fn hide(self: *RealGpu) void {
         if (self.disp_fd < 0) return;
+        self.lockDisplay();
+        defer self.display_lock.unlock();
+        self.handBackLocked();
+    }
+
+    fn lockDisplay(self: *RealGpu) void {
+        while (!self.display_lock.tryLock()) std.atomic.spinLoopHint();
+    }
+
+    /// Runs when the shutdown daemon asks for the screen (SIGUSR2): the shown frame goes into fb0
+    /// so the animation starts from it, and the layer goes off. Only syscalls and copies run here;
+    /// the worker thread blocks the signal, so the display lock cannot be held by this thread.
+    fn handBackHandler(sig: linux.SIG) callconv(.c) void {
+        _ = sig;
+        const gpu = active_gpu.load(.acquire) orelse return;
+        gpu.lockDisplay();
+        defer gpu.display_lock.unlock();
+        gpu.handBackLocked();
+    }
+
+    fn installHandBack() void {
+        // The worker thread never takes the signal; another thread runs the handler.
+        var blocked = linux.sigemptyset();
+        linux.sigaddset(&blocked, linux.SIG.USR2);
+        _ = linux.sigprocmask(linux.SIG.BLOCK, &blocked, null);
+        if (hand_back_installed) return;
+        const sa: linux.Sigaction = .{ .handler = .{ .handler = handBackHandler }, .mask = linux.sigemptyset(), .flags = linux.SA.RESTART };
+        if (@as(isize, @bitCast(linux.sigaction(linux.SIG.USR2, &sa, null))) >= 0) hand_back_installed = true;
+    }
+
+    fn handBackLocked(self: *RealGpu) void {
         if (self.shown) |idx| {
             if (self.mapPage(self.params.db_page.*)) |page| {
                 const ion = self.outputs[idx].ion;
@@ -1019,6 +1068,10 @@ pub const RealGpu = struct {
     /// Destroys every GL and EGL object, then frees the outputs and closes the devices.
     pub fn destroy(self: *RealGpu) void {
         display_memory.on_free = null;
+        // Wait out a running handler before the outputs it copies from go away.
+        self.lockDisplay();
+        active_gpu.store(null, .release);
+        self.display_lock.unlock();
         if (self.dpy != null and self.ctx != null) {
             self.disableLayer();
             for (&self.cache.entries) |*e| if (e.used) self.destroyTexture(.{ .tex = e.tex, .image = e.image });
