@@ -334,3 +334,9 @@ test "Iosevka preference round trips" {
     const n = try writeSettingBuf("", "font", "iosevka", &buf);
     try testing.expectEqualStrings("iosevka", subject.parseFont(buf[0..n]));
 }
+
+test "parseLights defaults on and reads off" {
+    try testing.expect(subject.parseLights(""));
+    try testing.expect(!subject.parseLights("lights = \"off\"\n"));
+    try testing.expect(subject.parseLights("lights = \"on\"\n"));
+}

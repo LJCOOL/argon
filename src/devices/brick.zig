@@ -22,6 +22,7 @@ pub const config = Config.DeviceConfig{
         .speaker_amp = false,
         .lid_sensor = false,
         .overclock = false,
+        .rgb_lights = true,
     },
 
     // Triggers and the d-pad are BTN_TL2/BTN_TR2 and BTN_DPAD_*; the input adapter emits them from the analog axes and hats.

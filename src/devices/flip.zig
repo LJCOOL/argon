@@ -19,6 +19,7 @@ pub const config = Config.DeviceConfig{
         .speaker_amp = true,
         .lid_sensor = true,
         .overclock = @import("builtin").os.tag == .linux and @import("builtin").cpu.arch == .arm,
+        .rgb_lights = false,
     },
 
     .KEY_L = 18,

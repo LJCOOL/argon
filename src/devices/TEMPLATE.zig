@@ -34,6 +34,7 @@ pub const config = Config.DeviceConfig{
         .speaker_amp = ???,
         .lid_sensor = ???,
         .overclock = ???,
+        .rgb_lights = false,
     },
 
 

@@ -80,6 +80,18 @@ pub fn getFooterHints(screen: ScreenKind, recents_exist: bool) []const ButtonHin
     return getFooterHintsForLayout(screen, recents_exist, .nintendo);
 }
 
+/// Returns theme browser hints, with a Lights toggle on devices that have RGB lights.
+pub fn themeBrowserHints(rgb_lights: bool) []const ButtonHint {
+    return if (rgb_lights) &.{
+        .{ .action = .confirm, .description = "Apply", .shape = .circle, .primary = true },
+        .{ .action = .secondary, .description = "Lights", .shape = .circle },
+        .{ .action = .back, .description = "Back", .shape = .circle },
+    } else &.{
+        .{ .action = .confirm, .description = "Apply", .shape = .circle, .primary = true },
+        .{ .action = .back, .description = "Back", .shape = .circle },
+    };
+}
+
 /// Returns screen hints with labels and glyphs for the active face-button layout.
 pub fn getFooterHintsForLayout(screen: ScreenKind, recents_exist: bool, layout: input_map.ButtonLayout) []const ButtonHint {
     _ = layout;
@@ -108,10 +120,7 @@ pub fn getFooterHintsForLayout(screen: ScreenKind, recents_exist: bool, layout: 
             .{ .action = .confirm, .description = "Select", .shape = .circle, .primary = true },
             .{ .action = .back, .description = "Back", .shape = .circle },
         },
-        .theme_browser => return &.{
-            .{ .action = .confirm, .description = "Apply", .shape = .circle, .primary = true },
-            .{ .action = .back, .description = "Back", .shape = .circle },
-        },
+        .theme_browser => return themeBrowserHints(device.config.capabilities.rgb_lights),
         .button_layout => return &.{
             .{ .action = .confirm, .description = "Select", .shape = .circle, .primary = true },
             .{ .action = .back, .description = "Back", .shape = .circle },

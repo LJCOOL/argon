@@ -10,6 +10,8 @@ pub const Capabilities = struct {
     lid_sensor: bool,
     /// Device supports the experimental CPU PLL overclock path on this build.
     overclock: bool,
+    /// Device has RGB lights driven by the theme accent.
+    rgb_lights: bool,
 };
 
 /// Describes how the panel scans relative to the upright logical screen.

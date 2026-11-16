@@ -51,6 +51,7 @@ pub const config = DeviceConfig{
         .speaker_amp = false,
         .lid_sensor = false,
         .overclock = false,
+        .rgb_lights = false,
     },
     .KEY_L = 18,
     .KEY_L2 = 15,
@@ -200,6 +201,7 @@ test "host device declares no optional hardware" {
     try @import("std").testing.expect(!config.capabilities.headphone_jack);
     try @import("std").testing.expect(!config.capabilities.speaker_amp);
     try @import("std").testing.expect(!config.capabilities.lid_sensor);
+    try @import("std").testing.expect(!config.capabilities.rgb_lights);
     enableSpeakerAmp();
     try @import("std").testing.expectEqual(error{InputUnavailable}!void, @typeInfo(@TypeOf(input.start)).@"fn".return_type.?);
 }

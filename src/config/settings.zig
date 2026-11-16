@@ -376,6 +376,12 @@ pub fn parseAnimations(content: []const u8) bool {
     return !std.mem.eql(u8, value, "off");
 }
 
+/// Reads whether the RGB lights are on; absent or unknown values default to on.
+pub fn parseLights(content: []const u8) bool {
+    const value = platform.parseStringSetting(content, "lights") orelse return true;
+    return !std.mem.eql(u8, value, "off");
+}
+
 const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.

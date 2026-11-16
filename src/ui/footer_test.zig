@@ -308,3 +308,15 @@ test "resume hint sits at the same left margin as the right-hand hints" {
     }
     try std.testing.expect(min_x >= @as(usize, @intFromFloat(MARGIN)) - 1 and min_x <= @as(usize, @intFromFloat(MARGIN)) + 1);
 }
+
+test "theme browser shows Lights only on devices with RGB lights" {
+    const plain = subject.themeBrowserHints(false);
+    try std.testing.expectEqual(@as(usize, 2), plain.len);
+    try std.testing.expectEqualStrings("Apply", plain[0].description);
+    try std.testing.expectEqualStrings("Back", plain[1].description);
+    const lit = subject.themeBrowserHints(true);
+    try std.testing.expectEqual(@as(usize, 3), lit.len);
+    try std.testing.expectEqual(subject.ButtonHint{ .action = .confirm, .description = "Apply", .shape = .circle, .primary = true }, lit[0]);
+    try std.testing.expectEqual(subject.ButtonHint{ .action = .secondary, .description = "Lights", .shape = .circle }, lit[1]);
+    try std.testing.expectEqualStrings("Back", lit[2].description);
+}
