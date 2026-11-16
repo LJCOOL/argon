@@ -110,6 +110,8 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(m
         }),
     });
     const devices = std.enums.values(modules.Device);
+    // Cores are copied into dist/ only after every profile's manifest agrees with the first.
+    const manifests_checked = b.step("core-manifests-checked", "Compare every profile's core manifest");
     const first_manifest = b.fmt(argon_out ++ "/cores/{s}/cores.manifest", .{device_profiles.profileFor(devices[0]).id});
     for (devices[1..]) |device| {
         const check_manifest = b.addRunArtifact(core_manifest);
@@ -117,7 +119,7 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(m
         if (allow_unpushed_argon) check_manifest.addArg("--allow-dirty");
         check_manifest.has_side_effects = true;
         check_manifest.step.dependOn(&make_dist.step);
-        assembly_step.dependOn(&check_manifest.step);
+        manifests_checked.dependOn(&check_manifest.step);
     }
 
     // Each device's binaries come from this build graph, never from a possibly stale zig-out/bin.
@@ -145,6 +147,7 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(m
         });
         cp_cores.step.dependOn(&mk_dirs.step);
         cp_cores.step.dependOn(&make_dist.step);
+        cp_cores.step.dependOn(manifests_checked);
         assembly_step.dependOn(&cp_cores.step);
     }
 
