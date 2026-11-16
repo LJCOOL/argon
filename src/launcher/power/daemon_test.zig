@@ -403,3 +403,101 @@ test "wake guard expires when the wake press never reaches the daemon" {
     try std.testing.expect(powerEventGuarded(&s, 1, t + 1_999_000_000));
     try std.testing.expect(!powerEventGuarded(&s, 1, t + 2_000_000_000));
 }
+
+const SleepOps = subject.TestAccess.SleepOps;
+const runSleepWithOps = subject.TestAccess.runSleepWithOps;
+
+var sleep_trace: struct {
+    buf: [256]u8 = undefined,
+    len: usize = 0,
+    pid: linux.pid_t = 0,
+    ready: bool = true,
+    suspended: bool = true,
+} = .{};
+
+fn sleepRec(comptime fmt: []const u8, args: anytype) void {
+    if (sleep_trace.len != 0) {
+        sleep_trace.buf[sleep_trace.len] = ',';
+        sleep_trace.len += 1;
+    }
+    const out = std.fmt.bufPrint(sleep_trace.buf[sleep_trace.len..], fmt, args) catch unreachable;
+    sleep_trace.len += out.len;
+}
+
+fn fakeRunnerPid() linux.pid_t {
+    return sleep_trace.pid;
+}
+fn fakeSignalRunner(pid: linux.pid_t) void {
+    sleepRec("signal({d})", .{pid});
+}
+fn fakeClearReady() void {
+    sleepRec("clear_ready", .{});
+}
+fn fakeWaitReady(timeout_ms: u32) bool {
+    sleepRec("wait_ready({d})", .{timeout_ms});
+    return sleep_trace.ready;
+}
+fn fakeRenderSleep(owner: linux.pid_t) power.OwnerHold {
+    sleepRec("render_sleep({d})", .{owner});
+    return .{ .pid = owner, .active = false };
+}
+fn fakeRenderWake(_: *power.OwnerHold) void {
+    sleepRec("render_wake", .{});
+}
+fn fakeNotifyOwner(_: linux.pid_t) bool {
+    sleepRec("notify_owner", .{});
+    return true;
+}
+fn fakeSuspend() bool {
+    sleepRec("suspend", .{});
+    return sleep_trace.suspended;
+}
+
+fn fakeNow() i64 {
+    return 1_000_000_000;
+}
+fn fakeLog(_: []const u8) void {}
+
+const fake_sleep_ops = SleepOps{
+    .runner_pid = fakeRunnerPid,
+    .signal_runner = fakeSignalRunner,
+    .clear_ready = fakeClearReady,
+    .wait_ready = fakeWaitReady,
+    .render_sleep = fakeRenderSleep,
+    .render_wake = fakeRenderWake,
+    .notify_owner = fakeNotifyOwner,
+    .suspend_mem = fakeSuspend,
+    .now_ns = fakeNow,
+    .log = fakeLog,
+};
+
+fn runSleepCase(pid: linux.pid_t, ready: bool, suspended: bool) !DaemonState {
+    sleep_trace = .{ .pid = pid, .ready = ready, .suspended = suspended };
+    var s = DaemonState{ .owner_pid = 7, .sleep_pending = true };
+    runSleepWithOps(&s, fake_sleep_ops);
+    try std.testing.expect(!s.sleep_pending);
+    try std.testing.expect(s.wake_guard_awaiting_release);
+    return s;
+}
+
+test "game sleep hands off to the runner and wakes it" {
+    _ = try runSleepCase(42, true, true);
+    try std.testing.expectEqualStrings("clear_ready,signal(42),wait_ready(3000),suspend,signal(42)", sleep_trace.buf[0..sleep_trace.len]);
+}
+
+test "game sleep suspends and wakes even when the runner never acknowledges" {
+    _ = try runSleepCase(42, false, true);
+    try std.testing.expectEqualStrings("clear_ready,signal(42),wait_ready(3000),suspend,signal(42)", sleep_trace.buf[0..sleep_trace.len]);
+}
+
+test "launcher sleep animates, suspends, and animates back" {
+    _ = try runSleepCase(0, true, true);
+    try std.testing.expectEqualStrings("render_sleep(7),suspend,render_wake,notify_owner", sleep_trace.buf[0..sleep_trace.len]);
+}
+
+test "failed suspend still runs the wake half" {
+    _ = try runSleepCase(42, true, false);
+    try std.testing.expectEqualStrings("clear_ready,signal(42),wait_ready(3000),suspend,signal(42)", sleep_trace.buf[0..sleep_trace.len]);
+    _ = try runSleepCase(0, true, false);
+    try std.testing.expectEqualStrings("render_sleep(7),suspend,render_wake,notify_owner", sleep_trace.buf[0..sleep_trace.len]);
+}

@@ -761,6 +761,7 @@ fn daemonLoop(owner_pid: linux.pid_t, input_source: *InputSource, command_fd: i3
 
         if (checkHallSensor(&state, status_fd)) return;
         if (checkPowerTimer(&state, status_fd)) return;
+        if (state.sleep_pending) runSleepWithOps(&state, real_sleep_ops);
         if (checkBatteryLevel(&state, status_fd)) return;
 
         if (power.readShutdownFlagContent()) |content| {
@@ -885,6 +886,91 @@ fn handleButtonEvent(ev: InputEvent, state: *DaemonState) void {
         }
     }
 }
+
+/// Supplies the side effects of one sleep, so the sequence is host-testable.
+const SleepOps = struct {
+    runner_pid: *const fn () linux.pid_t,
+    signal_runner: *const fn (linux.pid_t) void,
+    clear_ready: *const fn () void,
+    wait_ready: *const fn (timeout_ms: u32) bool,
+    render_sleep: *const fn (owner: linux.pid_t) power.OwnerHold,
+    render_wake: *const fn (*power.OwnerHold) void,
+    notify_owner: *const fn (linux.pid_t) bool,
+    suspend_mem: *const fn () bool,
+    now_ns: *const fn () i64,
+    log: *const fn ([]const u8) void,
+};
+
+const runner_ready_timeout_ms: u32 = 3000;
+
+/// Suspends to RAM, letting a running game save first, and always runs the wake half.
+fn runSleepWithOps(state: *DaemonState, ops: SleepOps) void {
+    state.sleep_pending = false;
+    const runner = ops.runner_pid();
+    if (runner != 0) {
+        ops.log("sleep: asking runner to prepare");
+        ops.clear_ready();
+        ops.signal_runner(runner);
+        if (!ops.wait_ready(runner_ready_timeout_ms)) ops.log("sleep: runner not ready, suspending anyway");
+        if (!ops.suspend_mem()) ops.log("sleep: suspend failed");
+        armWakeGuard(state, ops.now_ns());
+        ops.log("sleep: waking runner");
+        ops.signal_runner(runner);
+    } else {
+        ops.log("sleep: launcher");
+        var hold = ops.render_sleep(state.owner_pid);
+        if (!ops.suspend_mem()) ops.log("sleep: suspend failed");
+        armWakeGuard(state, ops.now_ns());
+        ops.render_wake(&hold);
+        _ = ops.notify_owner(state.owner_pid);
+    }
+    ops.log("sleep: awake");
+}
+
+fn signalRunnerSleep(pid: linux.pid_t) void {
+    // A runner that exited meanwhile returns ESRCH; there is nothing left to wake.
+    _ = linux.kill(pid, linux.SIG.HUP);
+}
+
+fn clearSleepReady() void {
+    _ = linux.unlinkat(linux.AT.FDCWD, device.sleep_ready_tmpfs_path, 0);
+}
+
+fn waitSleepReady(timeout_ms: u32) bool {
+    const req: linux.timespec = .{ .sec = 0, .nsec = 20 * std.time.ns_per_ms };
+    var waited: u32 = 0;
+    while (waited < timeout_ms) : (waited += 20) {
+        if (@as(isize, @bitCast(linux.faccessat(linux.AT.FDCWD, device.sleep_ready_tmpfs_path, linux.F_OK, 0))) >= 0) return true;
+        _ = linux.nanosleep(&req, null);
+    }
+    return false;
+}
+
+fn suspendToRam() bool {
+    if (device.suspend_state_path.len == 0) return false;
+    _ = linux.syscall0(.sync);
+    const fd_raw = linux.open(device.suspend_state_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+    const fd_i: isize = @bitCast(fd_raw);
+    if (fd_i < 0) return false;
+    const fd: i32 = @intCast(fd_i);
+    defer _ = linux.close(fd);
+    // The write returns only after the device has resumed.
+    const n: isize = @bitCast(linux.write(fd, "mem", 3));
+    return n == 3;
+}
+
+const real_sleep_ops = SleepOps{
+    .runner_pid = readPidFile,
+    .signal_runner = signalRunnerSleep,
+    .clear_ready = clearSleepReady,
+    .wait_ready = waitSleepReady,
+    .render_sleep = power.renderCrtShutdown,
+    .render_wake = power.renderCrtWake,
+    .notify_owner = signalOwner,
+    .suspend_mem = suspendToRam,
+    .now_ns = vol_brt.currentMonoNs,
+    .log = power.daemonLog,
+};
 
 fn checkPowerTimer(state: *DaemonState, status_fd: i32) bool {
     if (state.shutdown_in_progress) return false;
@@ -1150,6 +1236,10 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const powerEventGuarded = ModuleTestOwner.powerEventGuarded;
     /// Provides the original declaration for regression tests.
     pub const armWakeGuard = ModuleTestOwner.armWakeGuard;
+    /// Provides the original declaration for regression tests.
+    pub const SleepOps = ModuleTestOwner.SleepOps;
+    /// Provides the original declaration for regression tests.
+    pub const runSleepWithOps = ModuleTestOwner.runSleepWithOps;
     /// Provides the original declaration for regression tests.
     pub const checkHeadphone = ModuleTestOwner.checkHeadphone;
     /// Provides the original declaration for regression tests.
