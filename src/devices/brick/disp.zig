@@ -205,9 +205,17 @@ fn ionIoctl(ion_fd: i32, cmd: u32, arg: usize) error{Ioctl}!void {
     }
 }
 
-/// Allocates `len` bytes from the heaps in `heap_mask`, exports a dma-buf fd and maps it.
+/// Asks ION for a CPU-cached mapping; the owner flushes with `DMA_BUF_IOCTL_SYNC` before a device reads.
+pub const ion_flag_cached: u32 = 1 | 2; // ION_FLAG_CACHED | ION_FLAG_CACHED_NEEDS_SYNC
+
+/// Allocates `len` bytes from the heaps in `heap_mask`, exports a dma-buf fd and maps it uncached.
 pub fn ionAlloc(ion_fd: i32, len: usize, heap_mask: u32) error{ Ioctl, Map }!IonBuffer {
-    var alloc = IonAllocationData{ .len = len, .@"align" = 4096, .heap_id_mask = heap_mask, .flags = 0, .handle = 0 };
+    return ionAllocFlags(ion_fd, len, heap_mask, 0);
+}
+
+/// Allocates as `ionAlloc` does, with ION allocation `flags`.
+pub fn ionAllocFlags(ion_fd: i32, len: usize, heap_mask: u32, flags: u32) error{ Ioctl, Map }!IonBuffer {
+    var alloc = IonAllocationData{ .len = len, .@"align" = 4096, .heap_id_mask = heap_mask, .flags = flags, .handle = 0 };
     try ionIoctl(ion_fd, ION_IOC_ALLOC, @intFromPtr(&alloc));
     var handle = IonHandleData{ .handle = alloc.handle };
     errdefer _ = linux.ioctl(ion_fd, ION_IOC_FREE, @intFromPtr(&handle));

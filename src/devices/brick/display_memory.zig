@@ -132,7 +132,9 @@ fn sysOpen() bool {
 }
 
 fn sysAlloc(len: usize) ?IonBuffer {
-    return disp.ionAlloc(ion_fd, std.mem.alignForward(usize, len, 4096), disp.heap_dma) catch null;
+    // Cached, because z2d blends text by reading back what it drew; `flush` cleans the cache
+    // before the GPU samples the buffer.
+    return disp.ionAllocFlags(ion_fd, std.mem.alignForward(usize, len, 4096), disp.heap_dma, disp.ion_flag_cached) catch null;
 }
 
 fn sysFree(buffer: IonBuffer) void {
