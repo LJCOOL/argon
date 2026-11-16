@@ -91,6 +91,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_layer_plan_test.zig", .debug = true });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_compose_test.zig", .debug = true });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_gles_test.zig", .debug = true, .step = .{ "run-brick_gles_tests", "Run the Brick EGL/GLES loader tests" } });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio/audio_periods_test.zig", .debug = true });
 
