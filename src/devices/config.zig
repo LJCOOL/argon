@@ -12,6 +12,8 @@ pub const Capabilities = struct {
     overclock: bool,
     /// Device has RGB lights driven by the theme accent.
     rgb_lights: bool,
+    /// Device can suspend to RAM on a short power press.
+    suspend_to_ram: bool,
 };
 
 /// Describes how the panel scans relative to the upright logical screen.

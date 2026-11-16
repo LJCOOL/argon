@@ -20,6 +20,7 @@ pub const config = Config.DeviceConfig{
         .lid_sensor = true,
         .overclock = @import("builtin").os.tag == .linux and @import("builtin").cpu.arch == .arm,
         .rgb_lights = false,
+        .suspend_to_ram = false,
     },
 
     .KEY_L = 18,
@@ -114,6 +115,8 @@ pub const data_path = _shared.data_path;
 pub const system_path = _shared.system_path;
 /// Re-exports the emulator PID file path.
 pub const emulator_pid_file = _shared.emulator_pid_file;
+/// Re-exports the runner sleep-ready marker path.
+pub const sleep_ready_tmpfs_path = _shared.sleep_ready_tmpfs_path;
 /// Re-exports the launcher singleton lock path.
 pub const launcher_lock_path = _shared.launcher_lock_path;
 /// Re-exports the shutdown-request publication lock path.
@@ -215,6 +218,8 @@ pub const isKeyHeld = _shared.isKeyHeld;
 /// Reads the headphone jack line, returning true when a plug is present.
 /// Is empty: this device reads its battery through `axp_test_path`.
 pub const battery_capacity_path = "";
+/// Is empty: this device does not suspend.
+pub const suspend_state_path = "";
 /// Is empty: this device reads its battery through `axp_test_path`.
 pub const battery_status_path = "";
 

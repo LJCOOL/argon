@@ -52,6 +52,7 @@ pub const config = DeviceConfig{
         .lid_sensor = false,
         .overclock = false,
         .rgb_lights = false,
+        .suspend_to_ram = false,
     },
     .KEY_L = 18,
     .KEY_L2 = 15,
@@ -99,6 +100,7 @@ pub const data_path = sdcard_path ++ "/.data";
 pub const system_path = sdcard_path ++ "/.system";
 /// Identifies the host-test emulator PID file.
 pub const emulator_pid_file = "/tmp/argon-emulator.pid";
+pub const sleep_ready_tmpfs_path = "/tmp/argon-sleep-ready";
 /// Identifies the host-test launcher singleton lock.
 pub const launcher_lock_path = "/tmp/argon-launcher.lock";
 /// Identifies the host-test shutdown-request publication lock.
@@ -175,6 +177,7 @@ pub fn enableSpeakerAmp() void {}
 
 /// Is empty: this device reads its battery through `axp_test_path`.
 pub const battery_capacity_path = "";
+pub const suspend_state_path = "";
 /// Is empty: this device reads its battery through `axp_test_path`.
 pub const battery_status_path = "";
 
@@ -202,6 +205,7 @@ test "host device declares no optional hardware" {
     try @import("std").testing.expect(!config.capabilities.speaker_amp);
     try @import("std").testing.expect(!config.capabilities.lid_sensor);
     try @import("std").testing.expect(!config.capabilities.rgb_lights);
+    try @import("std").testing.expect(!config.capabilities.suspend_to_ram);
     enableSpeakerAmp();
     try @import("std").testing.expectEqual(error{InputUnavailable}!void, @typeInfo(@TypeOf(input.start)).@"fn".return_type.?);
 }

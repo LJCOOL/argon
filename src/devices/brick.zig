@@ -23,6 +23,7 @@ pub const config = Config.DeviceConfig{
         .lid_sensor = false,
         .overclock = false,
         .rgb_lights = true,
+        .suspend_to_ram = true,
     },
 
     // Triggers and the d-pad are BTN_TL2/BTN_TR2 and BTN_DPAD_*; the input adapter emits them from the analog axes and hats.
@@ -75,6 +76,8 @@ pub fn enableSpeakerAmp() void {}
 
 /// Names the battery charge file (percent).
 pub const battery_capacity_path = "/sys/class/power_supply/axp2202-battery/capacity";
+/// Receives "mem" to suspend to RAM.
+pub const suspend_state_path = "/sys/power/state";
 /// Names the battery status file ("Charging", "Discharging", "Full", ...).
 pub const battery_status_path = "/sys/class/power_supply/axp2202-battery/status";
 

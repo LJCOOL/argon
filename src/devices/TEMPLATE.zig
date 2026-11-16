@@ -35,6 +35,7 @@ pub const config = Config.DeviceConfig{
         .lid_sensor = ???,
         .overclock = ???,
         .rgb_lights = false,
+        .suspend_to_ram = false,
     },
 
 
@@ -108,6 +109,8 @@ pub fn enableSpeakerAmp() void {
 
 /// Names the placeholder power-supply capacity file, or "" to read the battery through `axp_test_path`.
 pub const battery_capacity_path = ???;
+/// Names the kernel suspend control file, or "" when `capabilities.suspend_to_ram` is false.
+pub const suspend_state_path = "";
 /// Names the placeholder power-supply status file, or "".
 pub const battery_status_path = ???;
 

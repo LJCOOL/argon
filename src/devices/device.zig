@@ -75,6 +75,8 @@ pub const data_path = _shared.data_path;
 pub const system_path = _shared.system_path;
 /// Re-exports the emulator PID file path.
 pub const emulator_pid_file = _shared.emulator_pid_file;
+/// Re-exports the runner sleep-ready marker path.
+pub const sleep_ready_tmpfs_path = _shared.sleep_ready_tmpfs_path;
 /// Re-exports the launcher singleton lock path.
 pub const launcher_lock_path = _shared.launcher_lock_path;
 /// Re-exports the shutdown-request publication lock path.
@@ -143,6 +145,8 @@ pub const cpu_clock = _hw.cpu_clock;
 pub const enableSpeakerAmp = _hw.enableSpeakerAmp;
 /// Re-exports the battery charge file, empty when the battery is read through `axp_test_path`.
 pub const battery_capacity_path = _hw.battery_capacity_path;
+/// Selects the kernel suspend control file; empty when the device cannot suspend.
+pub const suspend_state_path = _hw.suspend_state_path;
 /// Re-exports the battery status file.
 pub const battery_status_path = _hw.battery_status_path;
 /// Re-exports the headphone jack read operation.

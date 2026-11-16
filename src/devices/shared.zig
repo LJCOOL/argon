@@ -30,6 +30,8 @@ pub const system_path = sdcard_path ++ "/.system";
 
 /// Identifies the transient emulator PID file.
 pub const emulator_pid_file = "/tmp/argon-emulator.pid";
+/// Marks that the runner has saved and is ready for the device to suspend.
+pub const sleep_ready_tmpfs_path = "/tmp/argon-sleep-ready";
 /// Identifies the transient launcher singleton lock.
 pub const launcher_lock_path = "/tmp/argon-launcher.lock";
 /// Identifies the shutdown-request publication lock.
