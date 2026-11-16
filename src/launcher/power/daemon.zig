@@ -637,7 +637,45 @@ const DaemonState = struct {
     scan_counter: u8 = 0,
 
     shutdown_in_progress: bool = false,
+
+    sleep_pending: bool = false,
+    wake_guard_until_ns: i64 = 0,
+    wake_guard_awaiting_release: bool = false,
 };
+
+const short_press_limit_ns: i64 = 2_000_000_000;
+const wake_guard_settle_ns: i64 = 500_000_000;
+// The PMIC may swallow the wake press, so waiting for its release gives up after this long.
+const wake_guard_release_timeout_ns: i64 = 2_000_000_000;
+
+const PowerRelease = enum { ignore, sleep };
+
+fn classifyPowerRelease(elapsed_ns: i64, suspend_capable: bool, shutdown_in_progress: bool, sleep_pending: bool) PowerRelease {
+    if (!suspend_capable or shutdown_in_progress or sleep_pending) return .ignore;
+    return if (elapsed_ns < short_press_limit_ns) .sleep else .ignore;
+}
+
+/// Swallows the power press that woke the device: it must not re-sleep or start the hold timer.
+fn armWakeGuard(state: *DaemonState, now_ns: i64) void {
+    state.wake_guard_awaiting_release = true;
+    state.wake_guard_until_ns = now_ns + wake_guard_release_timeout_ns;
+    state.power_down_mono_ns = 0;
+}
+
+/// Returns true when a power event falls inside the wake guard and must be dropped.
+fn powerEventGuarded(state: *DaemonState, value: i32, now_ns: i64) bool {
+    if (state.wake_guard_awaiting_release) {
+        if (value == 0) {
+            state.wake_guard_awaiting_release = false;
+            state.wake_guard_until_ns = now_ns + wake_guard_settle_ns;
+            return true;
+        }
+        if (now_ns < state.wake_guard_until_ns) return true;
+        state.wake_guard_awaiting_release = false;
+        return false;
+    }
+    return now_ns < state.wake_guard_until_ns;
+}
 
 /// Holds the daemon's input descriptor, opened once the input device exists.
 const InputSource = struct {
@@ -826,6 +864,7 @@ fn handleButtonEvent(ev: InputEvent, state: *DaemonState) void {
     if (ev.type != EV_KEY) return;
 
     if (buttons.fromKeycode(ev.code) == .power) {
+        if (powerEventGuarded(state, ev.value, vol_brt.currentMonoNs())) return;
         if (ev.value == 1) {
             power.daemonLog("KEY_POWER down");
 
@@ -838,8 +877,11 @@ fn handleButtonEvent(ev: InputEvent, state: *DaemonState) void {
             const up_msg = std.fmt.bufPrint(&up_buf, "KEY_POWER up after {d}ms", .{@divTrunc(elapsed, 1_000_000)}) catch "KEY_POWER up";
             power.daemonLog(up_msg);
 
-            if (elapsed >= 2_000_000_000) return;
+            if (elapsed >= short_press_limit_ns) return;
             state.power_down_mono_ns = 0;
+            if (classifyPowerRelease(elapsed, device.config.capabilities.suspend_to_ram, state.shutdown_in_progress, state.sleep_pending) == .sleep) {
+                state.sleep_pending = true;
+            }
         }
     }
 }
@@ -1102,6 +1144,12 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const BatteryMonitor = ModuleTestOwner.BatteryMonitor;
     /// Provides the original declaration for regression tests.
     pub const DaemonState = ModuleTestOwner.DaemonState;
+    /// Provides the original declaration for regression tests.
+    pub const classifyPowerRelease = ModuleTestOwner.classifyPowerRelease;
+    /// Provides the original declaration for regression tests.
+    pub const powerEventGuarded = ModuleTestOwner.powerEventGuarded;
+    /// Provides the original declaration for regression tests.
+    pub const armWakeGuard = ModuleTestOwner.armWakeGuard;
     /// Provides the original declaration for regression tests.
     pub const checkHeadphone = ModuleTestOwner.checkHeadphone;
     /// Provides the original declaration for regression tests.

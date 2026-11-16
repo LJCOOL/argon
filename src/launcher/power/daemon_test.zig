@@ -371,3 +371,35 @@ test "power supply files parse into a battery reading" {
     try std.testing.expect(parse("abc", "Charging") == null);
     try std.testing.expect(parse("101", "Charging") == null);
 }
+
+const classifyPowerRelease = subject.TestAccess.classifyPowerRelease;
+const powerEventGuarded = subject.TestAccess.powerEventGuarded;
+const armWakeGuard = subject.TestAccess.armWakeGuard;
+
+test "short power release sleeps only on a suspend-capable idle device" {
+    try std.testing.expectEqual(.sleep, classifyPowerRelease(1_999_999_999, true, false, false));
+    try std.testing.expectEqual(.ignore, classifyPowerRelease(2_000_000_000, true, false, false));
+    try std.testing.expectEqual(.ignore, classifyPowerRelease(100_000_000, false, false, false));
+    try std.testing.expectEqual(.ignore, classifyPowerRelease(100_000_000, true, true, false));
+    try std.testing.expectEqual(.ignore, classifyPowerRelease(100_000_000, true, false, true));
+}
+
+test "wake guard drops the wake press until release plus 500ms" {
+    var s = DaemonState{ .owner_pid = 1, .power_down_mono_ns = 5 };
+    const t: i64 = 10_000_000_000;
+    armWakeGuard(&s, t);
+    try std.testing.expectEqual(@as(i64, 0), s.power_down_mono_ns);
+    try std.testing.expect(powerEventGuarded(&s, 1, t));
+    try std.testing.expect(powerEventGuarded(&s, 0, t + 10));
+    try std.testing.expect(powerEventGuarded(&s, 1, t + 10 + 499_000_000));
+    try std.testing.expect(!powerEventGuarded(&s, 1, t + 10 + 500_000_000));
+    try std.testing.expectEqual(@as(i64, 0), s.power_down_mono_ns);
+}
+
+test "wake guard expires when the wake press never reaches the daemon" {
+    var s = DaemonState{ .owner_pid = 1 };
+    const t: i64 = 10_000_000_000;
+    armWakeGuard(&s, t);
+    try std.testing.expect(powerEventGuarded(&s, 1, t + 1_999_000_000));
+    try std.testing.expect(!powerEventGuarded(&s, 1, t + 2_000_000_000));
+}
