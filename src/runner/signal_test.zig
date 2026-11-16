@@ -88,3 +88,29 @@ test "restore without install leaves SIGTERM unchanged" {
     try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.TERM, null, &after));
     try std.testing.expectEqual(before.handler.handler, after.handler.handler);
 }
+
+test "SIGHUP after install is taken once as a sleep signal" {
+    var original: c.Sigaction = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.HUP, null, &original));
+    defer _ = c.sigaction(c.SIG.HUP, &original, null);
+
+    install();
+    defer subject.restore();
+    while (subject.takeSleepSignal()) {}
+
+    try std.testing.expectEqual(@as(c_int, 0), c.raise(c.SIG.HUP));
+    try std.testing.expect(subject.takeSleepSignal());
+    try std.testing.expect(!subject.takeSleepSignal());
+}
+
+test "restore returns SIGHUP to its previous disposition" {
+    var original: c.Sigaction = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.HUP, null, &original));
+    defer _ = c.sigaction(c.SIG.HUP, &original, null);
+
+    install();
+    subject.restore();
+    var observed: c.Sigaction = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.HUP, null, &observed));
+    try std.testing.expectEqual(original.handler.handler, observed.handler.handler);
+}

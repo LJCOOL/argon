@@ -569,6 +569,11 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     _ = addTest(b, test_step, optimize, .{ .root = "src/runner/signal_test.zig", .libc = true });
 
     _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/sleep_session_test.zig",
+        .step = .{ "sleep-session-tests", "Run runner sleep sequence host tests" },
+    });
+
+    _ = addTest(b, test_step, optimize, .{
         .root = "tools/savestate_roundtrip/options_test.zig",
         .step = .{ "run-savestate_options_tests", "Test the savestate harness core option parser" },
         .run_name = "run savestate_options_tests",

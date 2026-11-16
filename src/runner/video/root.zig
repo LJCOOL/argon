@@ -91,6 +91,8 @@ pub const renderCorePreviewWithSettings = video.renderCorePreviewWithSettings;
 
 /// Runs the timed CRT shutdown transition.
 pub const renderCrtShutdown = video.renderCrtShutdown;
+/// Runs the timed CRT wake transition.
+pub const renderCrtWake = video.renderCrtWake;
 
 /// Advances the disc overlay animation.
 pub const renderDiscOsdIfActive = video.renderDiscOsdIfActive;

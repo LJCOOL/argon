@@ -1,4 +1,4 @@
-//! Renders CRT shutdown animation frames into page zero of the framebuffer.
+//! Renders CRT shutdown and wake animation frames into page zero of the framebuffer.
 
 const device = @import("device");
 const easing = @import("easing");
@@ -97,11 +97,15 @@ pub fn renderFadeFrame(t: f32) void {
     }
 }
 
+// Remembers whether the shutdown animation stopped double buffering, so a wake can restart it.
+var db_was_enabled = false;
+
 /// Runs the timed CRT shutdown transition.
 pub fn renderCrtShutdown() void {
     const framebuffer = &video_state.current().framebuffer;
     if (framebuffer.fb_fd < 0) return;
 
+    db_was_enabled = framebuffer.db_enabled;
     if (framebuffer.db_enabled) {
         framebuffer.blit_thread.drainAndStop();
         framebuffer.db_enabled = false;
@@ -139,4 +143,40 @@ pub fn renderCrtShutdown() void {
 
     @memset(&framebuffer.pixel_bufs[0], 0);
     present.presentFrame();
+}
+
+/// Plays the shutdown transition in reverse from the frame it captured, then restarts double
+/// buffering if the shutdown animation stopped it.
+pub fn renderCrtWake() void {
+    const framebuffer = &video_state.current().framebuffer;
+    if (framebuffer.fb_fd < 0) return;
+
+    if (osd.get().animations_enabled) {
+        const fade_t0 = clock.nowNs();
+        const FADE_NS: u64 = 200_000_000;
+        while (true) {
+            const elapsed = clock.nowNs() - fade_t0;
+            if (elapsed >= FADE_NS) break;
+            renderFadeFrame(1.0 - @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(FADE_NS)));
+            present.presentFrame();
+        }
+
+        const t0 = clock.nowNs();
+        const SQUEEZE_NS: u64 = 300_000_000;
+        while (true) {
+            const elapsed = clock.nowNs() - t0;
+            if (elapsed >= SQUEEZE_NS) break;
+            renderSqueezeFrame(1.0 - @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(SQUEEZE_NS)));
+            present.presentFrame();
+        }
+    }
+
+    @memcpy(&framebuffer.pixel_bufs[0], framebuffer.anim_source);
+    present.presentFrame();
+
+    if (db_was_enabled and framebuffer.blit_thread.start(framebuffer.fb_fd, framebuffer.db_var_info, framebuffer.g_io)) {
+        framebuffer.db_enabled = true;
+        framebuffer.db_page = 0;
+    }
+    db_was_enabled = false;
 }

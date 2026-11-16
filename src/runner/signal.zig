@@ -1,9 +1,11 @@
-//! Tracks runner shutdown signals atomically.
+//! Tracks runner shutdown and sleep signals atomically.
 const std = @import("std");
 const c = std.c;
 
 var g_shutdown_requested: std.atomic.Value(u32) = .init(0);
+var g_sleep_signals: std.atomic.Value(u32) = .init(0);
 var g_previous_term: c.Sigaction = undefined;
+var g_previous_hup: c.Sigaction = undefined;
 var g_installed: bool = false;
 
 fn sigtermHandler(sig: c.SIG) callconv(.c) void {
@@ -11,7 +13,13 @@ fn sigtermHandler(sig: c.SIG) callconv(.c) void {
     g_shutdown_requested.store(1, .release);
 }
 
-/// Installs the SIGTERM shutdown handler and remembers the previous disposition.
+// The power daemon sends SIGHUP once to request sleep and again to wake.
+fn sighupHandler(sig: c.SIG) callconv(.c) void {
+    _ = sig;
+    _ = g_sleep_signals.fetchAdd(1, .release);
+}
+
+/// Installs the SIGTERM shutdown and SIGHUP sleep handlers and remembers the previous dispositions.
 pub fn install() void {
     var sa: c.Sigaction = undefined;
     sa.handler = .{ .handler = sigtermHandler };
@@ -19,8 +27,15 @@ pub fn install() void {
     sa.flags = 0;
     var previous: c.Sigaction = undefined;
     if (c.sigaction(c.SIG.TERM, &sa, &previous) != 0) return;
+    var hup: c.Sigaction = undefined;
+    hup.handler = .{ .handler = sighupHandler };
+    _ = c.sigemptyset(&hup.mask);
+    hup.flags = 0;
+    var previous_hup: c.Sigaction = undefined;
+    _ = c.sigaction(c.SIG.HUP, &hup, &previous_hup);
     if (!g_installed) {
         g_previous_term = previous;
+        g_previous_hup = previous_hup;
         g_installed = true;
     }
 }
@@ -29,6 +44,7 @@ pub fn install() void {
 pub fn restore() void {
     if (!g_installed) return;
     _ = c.sigaction(c.SIG.TERM, &g_previous_term, null);
+    _ = c.sigaction(c.SIG.HUP, &g_previous_hup, null);
     g_installed = false;
 }
 
@@ -45,4 +61,13 @@ pub fn markShutdownRequested() void {
 /// Clears the shutdown request.
 pub fn resetShutdown() void {
     g_shutdown_requested.store(0, .release);
+}
+
+/// Consumes one pending sleep/wake signal; returns false when none is pending.
+pub fn takeSleepSignal() bool {
+    var pending = g_sleep_signals.load(.acquire);
+    while (pending > 0) {
+        pending = g_sleep_signals.cmpxchgWeak(pending, pending - 1, .acq_rel, .acquire) orelse return true;
+    }
+    return false;
 }

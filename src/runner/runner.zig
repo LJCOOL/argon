@@ -32,6 +32,8 @@ const frame_pacing = @import("frame_pacing.zig");
 const idle_watch = @import("idle_watch.zig");
 const menu = @import("menu/root.zig");
 const shutdown_session = @import("shutdown_session.zig");
+const sleep_session = @import("sleep_session.zig");
+const SleepOps = @import("sleep_ops.zig").SleepOps;
 const ControlIteration = @import("menu/root.zig").ControlIteration;
 const UiLayout = @import("ui_layout");
 
@@ -453,7 +455,21 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     var idle_state = idle_watch.IdleWatch.init();
 
+    var sleep_ops = SleepOps{
+        .fns = &fns,
+        .allocator = allocator,
+        .savestate_path = params.savestate_path,
+        .save_path = params.save_path,
+        .screenshot_path = params.screenshot_path,
+        .audio_state = &audio_state,
+    };
+
     while (!signal_mod.isShutdownRequested()) {
+        if (device.config.capabilities.suspend_to_ram and signal_mod.takeSleepSignal()) {
+            sleep_session.run(SleepOps, &sleep_ops);
+            if (signal_mod.isShutdownRequested()) break;
+            deadline_ns = monotonicNs() + frame_target_ns;
+        }
         const frame_start_ns = monotonicNs();
         frame_perf.beginFrame(frame_start_ns);
         var benchmark_elapsed_ns: ?u64 = null;

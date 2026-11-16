@@ -858,6 +858,8 @@ pub fn compositeAndSubmitSettingsFrame() void {
 
 /// Runs the timed CRT shutdown transition.
 pub const renderCrtShutdown = crt_anim.renderCrtShutdown;
+/// Runs the timed CRT wake transition.
+pub const renderCrtWake = crt_anim.renderCrtWake;
 
 /// Describes a runner-video preview region in destination pixels.
 pub const PreviewRect = preview_ops.PreviewRect;
