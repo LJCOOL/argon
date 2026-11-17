@@ -957,7 +957,7 @@ fn suspendToRam() bool {
     _ = linux.syscall0(.sync);
     var attempt: u8 = 1;
     while (true) : (attempt += 1) {
-        const err = writeSuspendState();
+        const err = if (claimWakeupCount()) writeSuspendState() else .BUSY;
         if (err == .SUCCESS) return true;
         power.daemonLogFmt("sleep: suspend attempt {d} failed: {s}", .{ attempt, @tagName(err) });
         logSuspendStats();
@@ -966,6 +966,27 @@ fn suspendToRam() bool {
         const settle = linux.timespec{ .sec = 0, .nsec = 500_000_000 };
         _ = linux.nanosleep(&settle, null);
     }
+}
+
+const wakeup_count_path = "/sys/power/wakeup_count";
+
+/// Waits out wakeup events in progress (the power key's own IRQ aborts suspend_noirq with EBUSY),
+/// then registers the count so a new event aborts the suspend instead of being lost.
+fn claimWakeupCount() bool {
+    var buf: [32]u8 = undefined;
+    const fd_raw = linux.open(wakeup_count_path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
+    // Without the file the suspend write alone decides.
+    if (linux.errno(fd_raw) != .SUCCESS) return true;
+    const fd: i32 = @intCast(fd_raw);
+    defer _ = linux.close(fd);
+    // The read blocks until no wakeup event is in progress.
+    const n = linux.read(fd, &buf, buf.len);
+    if (linux.errno(n) != .SUCCESS or n == 0) return true;
+    const count = std.mem.trim(u8, buf[0..n], " \n");
+    const w = linux.write(fd, count.ptr, count.len);
+    if (linux.errno(w) == .SUCCESS) return true;
+    power.daemonLogFmt("sleep: wakeup event since count {s}", .{count});
+    return false;
 }
 
 fn writeSuspendState() linux.E {
