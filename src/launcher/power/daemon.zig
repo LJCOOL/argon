@@ -865,7 +865,10 @@ fn handleButtonEvent(ev: InputEvent, state: *DaemonState) void {
     if (ev.type != EV_KEY) return;
 
     if (buttons.fromKeycode(ev.code) == .power) {
-        if (powerEventGuarded(state, ev.value, vol_brt.currentMonoNs())) return;
+        if (powerEventGuarded(state, ev.value, vol_brt.currentMonoNs())) {
+            power.daemonLogFmt("KEY_POWER {d} dropped after wake", .{ev.value});
+            return;
+        }
         if (ev.value == 1) {
             power.daemonLog("KEY_POWER down");
 
@@ -901,7 +904,8 @@ const SleepOps = struct {
     log: *const fn ([]const u8) void,
 };
 
-const runner_ready_timeout_ms: u32 = 3000;
+// The runner saves state, flushes the card and animates before it acknowledges; large states take seconds.
+const runner_ready_timeout_ms: u32 = 10_000;
 
 /// Suspends to RAM, letting a running game save first, and always runs the wake half.
 fn runSleepWithOps(state: *DaemonState, ops: SleepOps) void {
@@ -913,17 +917,17 @@ fn runSleepWithOps(state: *DaemonState, ops: SleepOps) void {
         ops.signal_runner(runner);
         if (!ops.wait_ready(runner_ready_timeout_ms)) ops.log("sleep: runner not ready, suspending anyway");
         if (!ops.suspend_mem()) ops.log("sleep: suspend failed");
-        armWakeGuard(state, ops.now_ns());
         ops.log("sleep: waking runner");
         ops.signal_runner(runner);
     } else {
         ops.log("sleep: launcher");
         var hold = ops.render_sleep(state.owner_pid);
         if (!ops.suspend_mem()) ops.log("sleep: suspend failed");
-        armWakeGuard(state, ops.now_ns());
         ops.render_wake(&hold);
         _ = ops.notify_owner(state.owner_pid);
     }
+    // Timed from here: the wake press may sit queued behind the wake animation.
+    armWakeGuard(state, ops.now_ns());
     ops.log("sleep: awake");
 }
 

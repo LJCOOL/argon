@@ -454,6 +454,7 @@ fn fakeSuspend() bool {
 }
 
 fn fakeNow() i64 {
+    sleepRec("now", .{});
     return 1_000_000_000;
 }
 fn fakeLog(_: []const u8) void {}
@@ -482,22 +483,22 @@ fn runSleepCase(pid: linux.pid_t, ready: bool, suspended: bool) !DaemonState {
 
 test "game sleep hands off to the runner and wakes it" {
     _ = try runSleepCase(42, true, true);
-    try std.testing.expectEqualStrings("clear_ready,signal(42),wait_ready(3000),suspend,signal(42)", sleep_trace.buf[0..sleep_trace.len]);
+    try std.testing.expectEqualStrings("clear_ready,signal(42),wait_ready(10000),suspend,signal(42),now", sleep_trace.buf[0..sleep_trace.len]);
 }
 
 test "game sleep suspends and wakes even when the runner never acknowledges" {
     _ = try runSleepCase(42, false, true);
-    try std.testing.expectEqualStrings("clear_ready,signal(42),wait_ready(3000),suspend,signal(42)", sleep_trace.buf[0..sleep_trace.len]);
+    try std.testing.expectEqualStrings("clear_ready,signal(42),wait_ready(10000),suspend,signal(42),now", sleep_trace.buf[0..sleep_trace.len]);
 }
 
 test "launcher sleep animates, suspends, and animates back" {
     _ = try runSleepCase(0, true, true);
-    try std.testing.expectEqualStrings("render_sleep(7),suspend,render_wake,notify_owner", sleep_trace.buf[0..sleep_trace.len]);
+    try std.testing.expectEqualStrings("render_sleep(7),suspend,render_wake,notify_owner,now", sleep_trace.buf[0..sleep_trace.len]);
 }
 
 test "failed suspend still runs the wake half" {
     _ = try runSleepCase(42, true, false);
-    try std.testing.expectEqualStrings("clear_ready,signal(42),wait_ready(3000),suspend,signal(42)", sleep_trace.buf[0..sleep_trace.len]);
+    try std.testing.expectEqualStrings("clear_ready,signal(42),wait_ready(10000),suspend,signal(42),now", sleep_trace.buf[0..sleep_trace.len]);
     _ = try runSleepCase(0, true, false);
-    try std.testing.expectEqualStrings("render_sleep(7),suspend,render_wake,notify_owner", sleep_trace.buf[0..sleep_trace.len]);
+    try std.testing.expectEqualStrings("render_sleep(7),suspend,render_wake,notify_owner,now", sleep_trace.buf[0..sleep_trace.len]);
 }
