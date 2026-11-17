@@ -19,6 +19,7 @@ prepare() {
     CARD=$TMP/$1
     export ARGON_ROOT=$CARD/sd ARGON_PROC=$CARD/proc ARGON_TRIMUI_BIN=$CARD/trimui/bin
     export ARGON_TRIMUI_LIB=$CARD/trimui/lib ARGON_TMP=$CARD/tmp ARGON_INPUTD_WAIT=2
+    export ARGON_SYS=$CARD/sys ARGON_WIFI_WAIT=2
     export ARGON_HOOK_PATH=$CARD/bin:$PATH EVENTS=$CARD/events FAKE_SUPERVISOR_STATUS=0
     LOG=$ARGON_ROOT/.logs/argon-brick-boot.log
     mkdir -p "$CARD/bin" "$ARGON_ROOT/boot" "$ARGON_PROC/bus/input" "$ARGON_TRIMUI_BIN" "$ARGON_TRIMUI_LIB" "$ARGON_TMP"
@@ -86,6 +87,35 @@ for supervisor_status in 0 1; do
     before 'supervisor ' 'blocked' "$EVENTS"
     contains "supervisor-exit status=$supervisor_status" "$LOG"
 done
+
+# Stock rc.d brings Wi-Fi up beside the hook; an up wlan0 stops the Brick suspending.
+prepare hook-wifi-off
+mkdir -p "$ARGON_SYS/class/net/wlan0"
+printf '0x1003\n' > "$ARGON_SYS/class/net/wlan0/flags"
+: > "$CARD/wpa-running"
+cat > "$CARD/bin/pidof" <<'INNER'
+#!/bin/sh
+[ "$1" = wpa_supplicant ] && [ -f "$CARD/wpa-running" ]
+INNER
+cat > "$CARD/bin/killall" <<'INNER'
+#!/bin/sh
+printf 'killall %s\n' "$*" >> "$EVENTS"
+rm -f "$CARD/wpa-running"
+INNER
+cat > "$CARD/bin/ifconfig" <<'INNER'
+#!/bin/sh
+printf 'ifconfig %s\n' "$*" >> "$EVENTS"
+printf '0x1002\n' > "$ARGON_SYS/class/net/wlan0/flags"
+INNER
+chmod 755 "$CARD/bin/pidof" "$CARD/bin/killall" "$CARD/bin/ifconfig"
+export CARD
+run_hook
+tries=40
+while [ "$tries" -gt 0 ] && ! grep -q '^ifconfig' "$EVENTS"; do /bin/sleep 0.1; tries=$((tries - 1)); done
+contains 'killall wpa_supplicant' "$EVENTS"
+contains 'ifconfig wlan0 down' "$EVENTS"
+[ "$(grep -c '^ifconfig' "$EVENTS")" = 1 ] || fail 'wlan0 taken down more than once'
+contains 'wifi-off wlan0' "$LOG"
 
 prepare hook-inputd-missing
 rm "$ARGON_TRIMUI_BIN/trimui_inputd"

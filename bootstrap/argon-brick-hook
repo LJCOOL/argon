@@ -11,6 +11,8 @@ TMP=${ARGON_TMP:-/tmp}
 TRIMUI_BIN=${ARGON_TRIMUI_BIN:-/usr/trimui/bin}
 TRIMUI_LIB=${ARGON_TRIMUI_LIB:-/usr/trimui/lib}
 INPUTD_WAIT=${ARGON_INPUTD_WAIT:-5}
+SYS=${ARGON_SYS:-/sys}
+WIFI_WAIT=${ARGON_WIFI_WAIT:-60}
 SUPERVISOR=$ROOT/boot/argon-supervisor
 LOG=$ROOT/.logs/argon-brick-boot.log
 
@@ -47,10 +49,30 @@ else
     log "inputd-missing $TRIMUI_BIN/trimui_inputd"
 fi
 
+# Argon has no use for Wi-Fi, and while wlan0 is up its driver refuses suspend (EBUSY on phy0).
+# Stock rc.d starts wpa_supplicant beside this hook, so keep both down through the rest of boot.
+wifi_off() {
+    tries=$WIFI_WAIT
+    while [ "$tries" -gt 0 ]; do
+        if pidof wpa_supplicant > /dev/null 2>&1; then
+            killall wpa_supplicant > /dev/null 2>&1
+            log "wifi-off wpa_supplicant"
+        fi
+        flags=$(cat "$SYS/class/net/wlan0/flags" 2>/dev/null)
+        if [ -n "$flags" ] && [ $((flags & 1)) = 1 ]; then
+            ifconfig wlan0 down > /dev/null 2>&1
+            log "wifi-off wlan0"
+        fi
+        sleep 1
+        tries=$((tries - 1))
+    done
+}
+
 ARGON_PROFILE=aarch64-gnu-glibc217
 ARGON_ROOT=$ROOT
 PATH=${ARGON_HOOK_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}
 export ARGON_PROFILE ARGON_ROOT PATH
+wifi_off &
 /bin/sh "$SUPERVISOR" >> "$LOG" 2>&1
 log "supervisor-exit status=$?"
 
