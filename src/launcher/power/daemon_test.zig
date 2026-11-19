@@ -384,6 +384,19 @@ test "short power release sleeps only on a suspend-capable idle device" {
     try std.testing.expectEqual(.ignore, classifyPowerRelease(100_000_000, true, false, true));
 }
 
+test "wake guard drops the PMIC's repeat presses up to 4.3 s after a wake" {
+    var s = DaemonState{ .owner_pid = 1 };
+    const t: i64 = 10_000_000_000;
+    armWakeGuard(&s, t);
+    try std.testing.expect(powerEventGuarded(&s, 1, t + 12_000_000));
+    try std.testing.expect(powerEventGuarded(&s, 0, t + 64_000_000));
+    try std.testing.expect(powerEventGuarded(&s, 1, t + 2_061_000_000));
+    try std.testing.expect(powerEventGuarded(&s, 0, t + 2_246_000_000));
+    try std.testing.expect(powerEventGuarded(&s, 1, t + 4_288_000_000));
+    try std.testing.expect(powerEventGuarded(&s, 0, t + 4_327_000_000));
+    try std.testing.expect(!powerEventGuarded(&s, 1, t + 5_400_000_000));
+}
+
 test "wake guard drops the swallowed wake press the PMIC reports late" {
     var s = DaemonState{ .owner_pid = 1 };
     const t: i64 = 10_000_000_000;
@@ -391,7 +404,7 @@ test "wake guard drops the swallowed wake press the PMIC reports late" {
     // Nothing at resume, then the wake press arrives as a full pair 2.8 s later.
     try std.testing.expect(powerEventGuarded(&s, 1, t + 2_847_000_000));
     try std.testing.expect(powerEventGuarded(&s, 0, t + 3_050_000_000));
-    try std.testing.expect(!powerEventGuarded(&s, 1, t + 4_100_000_000));
+    try std.testing.expect(!powerEventGuarded(&s, 1, t + 5_000_000_000));
 }
 
 test "wake guard drops a second wake tap while the screen is still coming back" {
@@ -405,7 +418,7 @@ test "wake guard drops a second wake tap while the screen is still coming back" 
     try std.testing.expect(powerEventGuarded(&s, 1, t + 1_861_000_000));
     try std.testing.expect(powerEventGuarded(&s, 0, t + 2_098_000_000));
     // A deliberate press once the game is back sleeps again.
-    try std.testing.expect(!powerEventGuarded(&s, 1, t + 3_200_000_000));
+    try std.testing.expect(!powerEventGuarded(&s, 1, t + 5_000_000_000));
 }
 
 test "wake guard keeps dropping a burst of PMIC presses until 1s of quiet" {
@@ -419,7 +432,7 @@ test "wake guard keeps dropping a burst of PMIC presses until 1s of quiet" {
     try std.testing.expect(powerEventGuarded(&s, 0, t + 900_000_000));
     try std.testing.expect(powerEventGuarded(&s, 1, t + 1_800_000_000));
     try std.testing.expect(powerEventGuarded(&s, 0, t + 1_850_000_000));
-    try std.testing.expect(!powerEventGuarded(&s, 1, t + 3_000_000_000));
+    try std.testing.expect(!powerEventGuarded(&s, 1, t + 5_000_000_000));
 }
 
 test "wake guard drops the wake press until release plus the quiet window" {
@@ -430,7 +443,7 @@ test "wake guard drops the wake press until release plus the quiet window" {
     try std.testing.expect(powerEventGuarded(&s, 1, t));
     try std.testing.expect(powerEventGuarded(&s, 0, t + 10));
     try std.testing.expect(powerEventGuarded(&s, 1, t + 10 + 999_000_000));
-    try std.testing.expect(!powerEventGuarded(&s, 1, t + 3_000_000_000));
+    try std.testing.expect(!powerEventGuarded(&s, 1, t + 5_000_000_000));
     try std.testing.expectEqual(@as(i64, 0), s.power_down_mono_ns);
 }
 

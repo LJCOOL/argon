@@ -652,8 +652,9 @@ const wake_guard_settle_ns: i64 = 1_000_000_000;
 // The PMIC may swallow the wake press, so waiting for its release gives up after this long.
 // It may also report that press late, as a full press/release ~3 s after resume.
 const wake_guard_release_timeout_ns: i64 = 5_000_000_000;
-// The Brick's screen takes 2-3 s to come back, so users tap again; no press within this of a wake sleeps.
-const wake_guard_floor_ns: i64 = 3_000_000_000;
+// After a wake the AXP2202 reports extra press/release pairs for one physical press (seen up to
+// 4.3 s later), and the screen takes 2-3 s to return; no press within this of a wake sleeps.
+const wake_guard_floor_ns: i64 = 5_000_000_000;
 
 const PowerRelease = enum { ignore, sleep };
 
