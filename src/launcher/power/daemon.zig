@@ -1106,20 +1106,39 @@ fn logSuspendStats() void {
     }
 }
 
-const FBIOBLANK: u32 = 0x4611;
-const FB_BLANK_UNBLANK: usize = 0;
-const FB_BLANK_POWERDOWN: usize = 4;
+// TrimUI Brick display engine: backlight off/on through /dev/disp before suspend.
+// FBIOBLANK is not used: unblanking restores only fb0, dropping the runner's display-engine game layer.
+const disp_path = "/dev/disp";
+const DISP_LCD_SET_BRIGHTNESS: u32 = 0x102;
+const DISP_LCD_GET_BRIGHTNESS: u32 = 0x103;
+var backlight_saved: ?usize = null;
 // TrimUI Brick RGB light brightness; absent elsewhere, so writes just fail.
 const led_scale_path = "/sys/class/led_anim/max_scale";
 var led_scale_saved: [16]u8 = undefined;
 var led_scale_saved_len: usize = 0;
 
-fn blankScreen(mode: usize) void {
-    const fd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
-    if (linux.errno(fd_raw) != .SUCCESS) return;
+fn dispCall(cmd: u32, value: usize) ?usize {
+    const fd_raw = linux.open(disp_path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
+    if (linux.errno(fd_raw) != .SUCCESS) return null;
     const fd: i32 = @intCast(fd_raw);
     defer _ = linux.close(fd);
-    _ = linux.ioctl(fd, FBIOBLANK, mode);
+    var args = [4]usize{ 0, value, 0, 0 };
+    const rc = linux.ioctl(fd, cmd, @intFromPtr(&args));
+    if (linux.errno(rc) != .SUCCESS) return null;
+    return rc;
+}
+
+fn backlightOff() void {
+    // A level of 0 can't be restored to a lit screen, so leave such a backlight alone.
+    backlight_saved = dispCall(DISP_LCD_GET_BRIGHTNESS, 0);
+    if (backlight_saved == 0) backlight_saved = null;
+    if (backlight_saved != null) _ = dispCall(DISP_LCD_SET_BRIGHTNESS, 0);
+}
+
+fn backlightRestore() void {
+    const level = backlight_saved orelse return;
+    backlight_saved = null;
+    _ = dispCall(DISP_LCD_SET_BRIGHTNESS, level);
 }
 
 fn writeLedScale(value: []const u8) void {
@@ -1140,11 +1159,11 @@ fn quietForSuspend() void {
         _ = linux.close(fd);
     }
     writeLedScale("0");
-    blankScreen(FB_BLANK_POWERDOWN);
+    backlightOff();
 }
 
 fn unquietAfterSuspend() void {
-    blankScreen(FB_BLANK_UNBLANK);
+    backlightRestore();
     if (led_scale_saved_len > 0) writeLedScale(led_scale_saved[0..led_scale_saved_len]);
 }
 
