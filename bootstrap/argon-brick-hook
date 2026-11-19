@@ -68,6 +68,19 @@ wifi_off() {
     done
 }
 
+# The AXP2202's charger and battery events wake the Brick from suspend by themselves, leaving it
+# awake with the screen dark so the next press reads as a sleep press. Only the power key may wake it.
+for wake in "$SYS"/class/power_supply/*/power/wakeup; do
+    [ -f "$wake" ] || continue
+    supply=${wake%/power/wakeup}
+    supply=${supply##*/}
+    if printf 'disabled\n' > "$wake" 2>/dev/null; then
+        log "wake-off $supply"
+    else
+        log "wake-off-failed $supply"
+    fi
+done
+
 ARGON_PROFILE=aarch64-gnu-glibc217
 ARGON_ROOT=$ROOT
 PATH=${ARGON_HOOK_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}

@@ -117,6 +117,18 @@ contains 'ifconfig wlan0 down' "$EVENTS"
 [ "$(grep -c '^ifconfig' "$EVENTS")" = 1 ] || fail 'wlan0 taken down more than once'
 contains 'wifi-off wlan0' "$LOG"
 
+# The PMIC's charger and battery wake the Brick by themselves; only the power key should.
+prepare hook-pmic-wake-off
+for supply in axp2202-battery axp2202-usb; do
+    mkdir -p "$ARGON_SYS/class/power_supply/$supply/power"
+    printf 'enabled\n' > "$ARGON_SYS/class/power_supply/$supply/power/wakeup"
+done
+run_hook
+for supply in axp2202-battery axp2202-usb; do
+    [ "$(cat "$ARGON_SYS/class/power_supply/$supply/power/wakeup")" = disabled ] || fail "$supply still wakes the device"
+    contains "wake-off $supply" "$LOG"
+done
+
 prepare hook-inputd-missing
 rm "$ARGON_TRIMUI_BIN/trimui_inputd"
 run_hook
