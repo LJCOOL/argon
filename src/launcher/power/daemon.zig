@@ -650,7 +650,8 @@ const short_press_limit_ns: i64 = 2_000_000_000;
 // each dropped event restarts this quiet window.
 const wake_guard_settle_ns: i64 = 1_000_000_000;
 // The PMIC may swallow the wake press, so waiting for its release gives up after this long.
-const wake_guard_release_timeout_ns: i64 = 2_000_000_000;
+// It may also report that press late, as a full press/release ~3 s after resume.
+const wake_guard_release_timeout_ns: i64 = 5_000_000_000;
 // The Brick's screen takes 2-3 s to come back, so users tap again; no press within this of a wake sleeps.
 const wake_guard_floor_ns: i64 = 3_000_000_000;
 

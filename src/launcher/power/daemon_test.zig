@@ -384,6 +384,16 @@ test "short power release sleeps only on a suspend-capable idle device" {
     try std.testing.expectEqual(.ignore, classifyPowerRelease(100_000_000, true, false, true));
 }
 
+test "wake guard drops the swallowed wake press the PMIC reports late" {
+    var s = DaemonState{ .owner_pid = 1 };
+    const t: i64 = 10_000_000_000;
+    armWakeGuard(&s, t);
+    // Nothing at resume, then the wake press arrives as a full pair 2.8 s later.
+    try std.testing.expect(powerEventGuarded(&s, 1, t + 2_847_000_000));
+    try std.testing.expect(powerEventGuarded(&s, 0, t + 3_050_000_000));
+    try std.testing.expect(!powerEventGuarded(&s, 1, t + 4_100_000_000));
+}
+
 test "wake guard drops a second wake tap while the screen is still coming back" {
     var s = DaemonState{ .owner_pid = 1 };
     const t: i64 = 10_000_000_000;
@@ -428,8 +438,8 @@ test "wake guard expires when the wake press never reaches the daemon" {
     var s = DaemonState{ .owner_pid = 1 };
     const t: i64 = 10_000_000_000;
     armWakeGuard(&s, t);
-    try std.testing.expect(powerEventGuarded(&s, 1, t + 2_999_000_000));
-    try std.testing.expect(!powerEventGuarded(&s, 1, t + 3_000_000_000));
+    try std.testing.expect(powerEventGuarded(&s, 1, t + 4_999_000_000));
+    try std.testing.expect(!powerEventGuarded(&s, 1, t + 5_000_000_000));
 }
 
 const SleepOps = subject.TestAccess.SleepOps;
