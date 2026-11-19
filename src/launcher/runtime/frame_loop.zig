@@ -573,7 +573,10 @@ pub const FrameLoop = struct {
             }
             switch (drain_result.status) {
                 .idle, .drained, .stopped_after_dispatch => {},
-                .notified => runner.synchronizeHeadphone(true),
+                .notified => {
+                    log.info("launcher: device notification (wake or headphone)");
+                    runner.synchronizeHeadphone(true);
+                },
                 .read_failure => {
                     log.err("launcher input read failed");
                     return error.ReadFailed;
