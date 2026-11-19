@@ -875,11 +875,11 @@ fn handleButtonEvent(ev: InputEvent, state: *DaemonState) void {
         const now = vol_brt.currentMonoNs();
         const since_wake_ms = if (state.woke_at_ns == 0) -1 else @divTrunc(now - state.woke_at_ns, 1_000_000);
         if (powerEventGuarded(state, ev.value, now)) {
-            power.daemonLogFmt("KEY_POWER {d} dropped {d}ms after wake", .{ ev.value, since_wake_ms });
+            power.daemonLogFmt("KEY_POWER {d} dropped {d}ms after wake (event at {d}.{d:0>3}, boottime {d})", .{ ev.value, since_wake_ms, ev.time_sec, @divTrunc(ev.time_usec, 1000), boottimeMs() });
             return;
         }
         if (ev.value == 1) {
-            power.daemonLogFmt("KEY_POWER down {d}ms after wake", .{since_wake_ms});
+            power.daemonLogFmt("KEY_POWER down {d}ms after wake (event at {d}.{d:0>3}, boottime {d})", .{ since_wake_ms, ev.time_sec, @divTrunc(ev.time_usec, 1000), boottimeMs() });
 
             state.power_down_mono_ns = vol_brt.currentMonoNs();
         } else if (ev.value == 0) {
@@ -985,7 +985,42 @@ fn retrySuspend(ops: SuspendRetryOps) bool {
 }
 
 fn trySuspendOnce() linux.E {
-    return if (claimWakeupCount()) writeSuspendState() else .BUSY;
+    if (!claimWakeupCount()) return .BUSY;
+    const before = boottimeMs();
+    const err = writeSuspendState();
+    // Boot time keeps counting through suspend, so this is how long the kernel held the write.
+    power.daemonLogFmt("sleep: suspend write {s} after {d}ms (boottime {d})", .{ @tagName(err), boottimeMs() - before, boottimeMs() });
+    if (err == .SUCCESS) logWakeupIrq();
+    logKernelSuspendLines();
+    return err;
+}
+
+var kmsg_buf: [128 * 1024]u8 = undefined;
+
+/// Copies the kernel's suspend/resume lines from the last suspend entry onward into the log.
+fn logKernelSuspendLines() void {
+    const syslog_read_all = 3;
+    const rc: isize = @bitCast(linux.syscall3(.syslog, syslog_read_all, @intFromPtr(&kmsg_buf), kmsg_buf.len));
+    if (rc <= 0) return;
+    const text = kmsg_buf[0..@intCast(rc)];
+    const start = std.mem.lastIndexOf(u8, text, "PM: suspend entry") orelse
+        std.mem.lastIndexOf(u8, text, "PM: Syncing") orelse return;
+    var lines = std.mem.tokenizeScalar(u8, text[start..], '\n');
+    var logged: u8 = 0;
+    while (lines.next()) |line| {
+        if (logged >= 60) break;
+        if (std.mem.indexOf(u8, line, "PM:") == null and std.mem.indexOf(u8, line, "wake") == null and
+            std.mem.indexOf(u8, line, "suspend") == null and std.mem.indexOf(u8, line, "resume") == null and
+            std.mem.indexOf(u8, line, "axp") == null and std.mem.indexOf(u8, line, "standby") == null) continue;
+        power.daemonLogFmt("kmsg: {s}", .{line});
+        logged += 1;
+    }
+}
+
+fn boottimeMs() i64 {
+    var ts: linux.timespec = undefined;
+    _ = linux.clock_gettime(.BOOTTIME, &ts);
+    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
 }
 
 fn logSuspendFailure(attempt: u16, err: linux.E) void {
