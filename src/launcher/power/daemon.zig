@@ -642,6 +642,7 @@ const DaemonState = struct {
     wake_guard_until_ns: i64 = 0,
     wake_guard_awaiting_release: bool = false,
     woke_at_ns: i64 = 0,
+    wake_floor_until_ns: i64 = 0,
 };
 
 const short_press_limit_ns: i64 = 2_000_000_000;
@@ -650,6 +651,8 @@ const short_press_limit_ns: i64 = 2_000_000_000;
 const wake_guard_settle_ns: i64 = 1_000_000_000;
 // The PMIC may swallow the wake press, so waiting for its release gives up after this long.
 const wake_guard_release_timeout_ns: i64 = 2_000_000_000;
+// The Brick's screen takes 2-3 s to come back, so users tap again; no press within this of a wake sleeps.
+const wake_guard_floor_ns: i64 = 3_000_000_000;
 
 const PowerRelease = enum { ignore, sleep };
 
@@ -663,11 +666,17 @@ fn armWakeGuard(state: *DaemonState, now_ns: i64) void {
     state.wake_guard_awaiting_release = true;
     state.wake_guard_until_ns = now_ns + wake_guard_release_timeout_ns;
     state.woke_at_ns = now_ns;
+    state.wake_floor_until_ns = now_ns + wake_guard_floor_ns;
     state.power_down_mono_ns = 0;
 }
 
 /// Returns true when a power event falls inside the wake guard and must be dropped.
 fn powerEventGuarded(state: *DaemonState, value: i32, now_ns: i64) bool {
+    const guarded = powerEventInSettle(state, value, now_ns);
+    return guarded or now_ns < state.wake_floor_until_ns;
+}
+
+fn powerEventInSettle(state: *DaemonState, value: i32, now_ns: i64) bool {
     if (state.wake_guard_awaiting_release) {
         if (value == 0) {
             state.wake_guard_awaiting_release = false;
