@@ -52,7 +52,8 @@ pub const SleepOps = struct {
         } else {
             shutdown_session.ShutdownVideoOps.removeScreenshot(self.screenshot_path);
         }
-        video.clearSaveStateFrame();
+        // Unlike shutdown, the game resumes: clearing would stop the frame tracking the
+        // Save States menu reads, which only a game start turns back on ("NO FRAME").
     }
 
     /// Persists cartridge save RAM.
