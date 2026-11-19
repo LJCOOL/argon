@@ -114,6 +114,8 @@ pub fn formatRgbHex(rgb: u24, buf: *[7]u8) []const u8 {
 pub const lights = struct {
     /// Stores the driver brightness limit.
     pub const scale_max: u32 = 60;
+    /// Deepens accents; the LEDs respond linearly and wash colours toward white.
+    pub const gamma: f32 = 2.2;
 
     /// Shows one static colour on every zone at the given scale.
     pub fn write(rgb: u24, scale: u32) error{IO}!void {

@@ -152,6 +152,8 @@ pub const audio = struct {
 pub const lights = struct {
     /// Matches the Brick driver limit.
     pub const scale_max: u32 = 60;
+    /// Leaves accents unchanged.
+    pub const gamma: f32 = 1.0;
     /// Stores the most recent colour.
     pub var last_rgb: u24 = 0;
     /// Stores the most recent scale.

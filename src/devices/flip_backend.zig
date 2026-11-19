@@ -166,6 +166,8 @@ pub const audio = struct {
 pub const lights = struct {
     /// Disables scaling.
     pub const scale_max: u32 = 0;
+    /// Leaves accents unchanged.
+    pub const gamma: f32 = 1.0;
     /// Does nothing.
     pub fn write(_: u24, _: u32) error{IO}!void {}
 };

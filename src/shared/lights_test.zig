@@ -56,3 +56,17 @@ test "write failure is logged" {
     Lights.setAccent(0xffe94560);
     try testing.expectEqual(@as(u32, 0), TestBackend.lights.write_calls);
 }
+
+test "gammaCorrect is identity at 1.0" {
+    try testing.expectEqual(@as(u24, 0xe94560), subject.gammaCorrect(0xe94560, 1.0));
+    try testing.expectEqual(@as(u24, 0x9d7fe8), subject.gammaCorrect(0x9d7fe8, 1.0));
+}
+
+test "gammaCorrect keeps endpoints" {
+    try testing.expectEqual(@as(u24, 0x000000), subject.gammaCorrect(0x000000, 2.2));
+    try testing.expectEqual(@as(u24, 0xffffff), subject.gammaCorrect(0xffffff, 2.2));
+}
+
+test "gammaCorrect deepens a strong accent" {
+    try testing.expectEqual(@as(u24, 0xd10e1e), subject.gammaCorrect(0xe94560, 2.2));
+}

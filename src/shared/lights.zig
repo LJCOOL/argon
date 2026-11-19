@@ -9,6 +9,24 @@ pub fn scaleForDuty(duty: u32, scale_max: u32) u32 {
     return duty * scale_max / 100;
 }
 
+/// Applies a per-channel gamma curve so LEDs show saturated colour; 1.0 is identity.
+pub fn gammaCorrect(rgb: u24, comptime gamma: f32) u24 {
+    if (gamma == 1.0) return rgb;
+    const lut = comptime blk: {
+        @setEvalBranchQuota(100_000);
+        var t: [256]u8 = undefined;
+        for (&t, 0..) |*v, i| {
+            const x = @as(f32, @floatFromInt(i)) / 255.0;
+            v.* = @intFromFloat(@round(255.0 * std.math.pow(f32, x, gamma)));
+        }
+        break :blk t;
+    };
+    const r: u24 = lut[@as(u8, @truncate(rgb >> 16))];
+    const g: u24 = lut[@as(u8, @truncate(rgb >> 8))];
+    const b: u24 = lut[@as(u8, @truncate(rgb))];
+    return (r << 16) | (g << 8) | b;
+}
+
 /// Builds lights state around a backend.
 pub fn module(comptime Backend: type) type {
     return struct {
@@ -49,7 +67,7 @@ pub fn module(comptime Backend: type) type {
         fn apply() void {
             const rgb = accent orelse return;
             const scale = if (enabled) scaleForDuty(duty, Backend.lights.scale_max) else 0;
-            Backend.lights.write(rgb, scale) catch |e| {
+            Backend.lights.write(gammaCorrect(rgb, Backend.lights.gamma), scale) catch |e| {
                 var buf: [64]u8 = undefined;
                 const msg = std.fmt.bufPrint(&buf, "lights: write failed ({s})", .{@errorName(e)}) catch "lights: write failed";
                 log.err(msg);
