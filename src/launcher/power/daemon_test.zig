@@ -502,3 +502,51 @@ test "failed suspend still runs the wake half" {
     _ = try runSleepCase(0, true, false);
     try std.testing.expectEqualStrings("render_sleep(7),suspend,render_wake,notify_owner,now", sleep_trace.buf[0..sleep_trace.len]);
 }
+
+const SuspendRetryOps = subject.TestAccess.SuspendRetryOps;
+const retrySuspend = subject.TestAccess.retrySuspend;
+
+var retry_trace: struct {
+    results: []const linux.E = &.{},
+    tries: usize = 0,
+    press_after: usize = std.math.maxInt(usize),
+    pauses: usize = 0,
+} = .{};
+
+fn fakeTryOnce() linux.E {
+    const r = retry_trace.results[@min(retry_trace.tries, retry_trace.results.len - 1)];
+    retry_trace.tries += 1;
+    return r;
+}
+fn fakePressed() bool {
+    return retry_trace.tries >= retry_trace.press_after;
+}
+fn fakePause() void {
+    retry_trace.pauses += 1;
+}
+const fake_retry_ops = SuspendRetryOps{ .try_once = fakeTryOnce, .wake_pressed = fakePressed, .pause = fakePause, .log_failure = fakeRetryLog };
+fn fakeRetryLog(_: u16, _: linux.E) void {}
+
+test "suspend keeps retrying EBUSY past three attempts until the kernel accepts" {
+    retry_trace = .{ .results = &.{ .BUSY, .BUSY, .BUSY, .BUSY, .BUSY, .SUCCESS } };
+    try std.testing.expect(retrySuspend(fake_retry_ops));
+    try std.testing.expectEqual(@as(usize, 6), retry_trace.tries);
+}
+
+test "a power press during suspend retries gives up and wakes" {
+    retry_trace = .{ .results = &.{.BUSY}, .press_after = 2 };
+    try std.testing.expect(!retrySuspend(fake_retry_ops));
+    try std.testing.expectEqual(@as(usize, 2), retry_trace.tries);
+}
+
+test "a non-EBUSY suspend failure gives up at once" {
+    retry_trace = .{ .results = &.{.IO} };
+    try std.testing.expect(!retrySuspend(fake_retry_ops));
+    try std.testing.expectEqual(@as(usize, 1), retry_trace.tries);
+}
+
+test "endless EBUSY eventually gives up" {
+    retry_trace = .{ .results = &.{.BUSY} };
+    try std.testing.expect(!retrySuspend(fake_retry_ops));
+    try std.testing.expect(retry_trace.tries > 3 and retry_trace.tries < 200);
+}

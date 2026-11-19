@@ -725,6 +725,7 @@ fn daemonLoop(owner_pid: linux.pid_t, input_source: *InputSource, command_fd: i3
     while (true) {
         input_source.ensure(&openInputDevice);
         const event0_fd = input_source.fd;
+        sleep_input_fd = event0_fd;
         var pfds = [_]linux.pollfd{
             .{ .fd = if (event0_fd >= 0) event0_fd else -1, .events = if (event0_fd >= 0) linux.POLL.IN else 0, .revents = 0 },
             .{ .fd = command_fd, .events = linux.POLL.IN, .revents = 0 },
@@ -950,22 +951,91 @@ fn waitSleepReady(timeout_ms: u32) bool {
     return false;
 }
 
-const suspend_attempts: u8 = 3;
+pub const SuspendRetryOps = struct {
+    try_once: *const fn () linux.E,
+    wake_pressed: *const fn () bool,
+    pause: *const fn () void,
+    log_failure: *const fn (attempt: u16, err: linux.E) void,
+};
+
+// About 30 s of 500 ms retries; past that the device is not going to sleep.
+const max_suspend_attempts: u16 = 60;
+
+/// Retries EBUSY until the kernel suspends, the user presses power to wake, or the attempts run out.
+/// Giving up after a few tries woke the screen on its own, and the user's wake press then slept it again.
+fn retrySuspend(ops: SuspendRetryOps) bool {
+    var attempt: u16 = 1;
+    while (true) : (attempt += 1) {
+        const err = ops.try_once();
+        if (err == .SUCCESS) return true;
+        ops.log_failure(attempt, err);
+        if (err != .BUSY or attempt >= max_suspend_attempts) return false;
+        if (ops.wake_pressed()) return false;
+        ops.pause();
+        if (ops.wake_pressed()) return false;
+    }
+}
+
+fn trySuspendOnce() linux.E {
+    return if (claimWakeupCount()) writeSuspendState() else .BUSY;
+}
+
+fn logSuspendFailure(attempt: u16, err: linux.E) void {
+    power.daemonLogFmt("sleep: suspend attempt {d} failed: {s}", .{ attempt, @tagName(err) });
+    // The full stats only for the first failure; a long EBUSY run would flood the log.
+    if (attempt == 1) logSuspendStats();
+    logWakeupIrq();
+}
+
+fn pauseSuspendRetry() void {
+    const settle = linux.timespec{ .sec = 0, .nsec = 500_000_000 };
+    _ = linux.nanosleep(&settle, null);
+}
+
+/// Input fd the daemon polls; suspend retries read it to notice a wake press.
+var sleep_input_fd: i32 = -1;
+
+/// Drains pending input and reports a power key press (a release or repeat is ignored).
+fn powerPressedDuringRetry() bool {
+    if (sleep_input_fd < 0) return false;
+    var pressed = false;
+    while (true) {
+        // The fd blocks; read only what poll says is already queued.
+        var pfd = [_]linux.pollfd{.{ .fd = sleep_input_fd, .events = linux.POLL.IN, .revents = 0 }};
+        const ready: isize = @bitCast(linux.poll(@ptrCast(&pfd), 1, 0));
+        if (ready <= 0 or pfd[0].revents & linux.POLL.IN == 0) break;
+        var ev: InputEvent = undefined;
+        const n: isize = @bitCast(linux.read(sleep_input_fd, @ptrCast(&ev), @sizeOf(InputEvent)));
+        if (n != @as(isize, @intCast(@sizeOf(InputEvent)))) break;
+        if (ev.type == EV_KEY and buttons.fromKeycode(ev.code) == .power and ev.value == 1) pressed = true;
+    }
+    if (pressed) power.daemonLog("sleep: power pressed during suspend retries, staying awake");
+    return pressed;
+}
+
+/// Names the IRQ that aborted the suspend, when the kernel records it.
+fn logWakeupIrq() void {
+    var buf: [32]u8 = undefined;
+    const fd_raw = linux.open("/sys/power/pm_wakeup_irq", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (linux.errno(fd_raw) != .SUCCESS) return;
+    const fd: i32 = @intCast(fd_raw);
+    defer _ = linux.close(fd);
+    const n = linux.read(fd, &buf, buf.len);
+    if (linux.errno(n) != .SUCCESS or n == 0) return;
+    power.daemonLogFmt("sleep: wakeup irq {s}", .{std.mem.trim(u8, buf[0..n], " \n")});
+}
+
+const real_retry_ops = SuspendRetryOps{
+    .try_once = trySuspendOnce,
+    .wake_pressed = powerPressedDuringRetry,
+    .pause = pauseSuspendRetry,
+    .log_failure = logSuspendFailure,
+};
 
 fn suspendToRam() bool {
     if (device.suspend_state_path.len == 0) return false;
     _ = linux.syscall0(.sync);
-    var attempt: u8 = 1;
-    while (true) : (attempt += 1) {
-        const err = if (claimWakeupCount()) writeSuspendState() else .BUSY;
-        if (err == .SUCCESS) return true;
-        power.daemonLogFmt("sleep: suspend attempt {d} failed: {s}", .{ attempt, @tagName(err) });
-        logSuspendStats();
-        // A key event still in flight makes the kernel refuse with EBUSY; it clears shortly.
-        if (err != .BUSY or attempt >= suspend_attempts) return false;
-        const settle = linux.timespec{ .sec = 0, .nsec = 500_000_000 };
-        _ = linux.nanosleep(&settle, null);
-    }
+    return retrySuspend(real_retry_ops);
 }
 
 const wakeup_count_path = "/sys/power/wakeup_count";
@@ -1298,6 +1368,10 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const SleepOps = ModuleTestOwner.SleepOps;
     /// Provides the original declaration for regression tests.
     pub const runSleepWithOps = ModuleTestOwner.runSleepWithOps;
+    /// Provides the original declaration for regression tests.
+    pub const SuspendRetryOps = ModuleTestOwner.SuspendRetryOps;
+    /// Provides the original declaration for regression tests.
+    pub const retrySuspend = ModuleTestOwner.retrySuspend;
     /// Provides the original declaration for regression tests.
     pub const checkHeadphone = ModuleTestOwner.checkHeadphone;
     /// Provides the original declaration for regression tests.
