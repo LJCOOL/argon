@@ -952,7 +952,13 @@ pub const RealGpu = struct {
         a.glFlush();
         var done = false;
         if (sync != null) {
-            done = a.eglClientWaitSyncKHR(self.dpy, sync, gles.EGL_SYNC_FLUSH_COMMANDS_BIT_KHR, timeout_ns) == gles.EGL_CONDITION_SATISFIED_KHR;
+            // A sleep stops the launcher and suspends the GPU with a frame in flight, so the first
+            // wait can time out on a healthy GPU; re-wait before declaring it hung.
+            var waits: u8 = 0;
+            while (!done and waits < 3) : (waits += 1) {
+                done = a.eglClientWaitSyncKHR(self.dpy, sync, gles.EGL_SYNC_FLUSH_COMMANDS_BIT_KHR, timeout_ns) == gles.EGL_CONDITION_SATISFIED_KHR;
+            }
+            if (done and waits > 1) say("fence completed after {d} waits", .{waits});
             _ = a.eglDestroySyncKHR(self.dpy, sync);
         }
         if (self.fail_after) |n| if (self.frames > n) {
