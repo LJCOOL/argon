@@ -641,10 +641,13 @@ const DaemonState = struct {
     sleep_pending: bool = false,
     wake_guard_until_ns: i64 = 0,
     wake_guard_awaiting_release: bool = false,
+    woke_at_ns: i64 = 0,
 };
 
 const short_press_limit_ns: i64 = 2_000_000_000;
-const wake_guard_settle_ns: i64 = 500_000_000;
+// The AXP2202 sends extra power press/release pairs after resume, sometimes 0.5 s+ apart;
+// each dropped event restarts this quiet window.
+const wake_guard_settle_ns: i64 = 1_000_000_000;
 // The PMIC may swallow the wake press, so waiting for its release gives up after this long.
 const wake_guard_release_timeout_ns: i64 = 2_000_000_000;
 
@@ -659,6 +662,7 @@ fn classifyPowerRelease(elapsed_ns: i64, suspend_capable: bool, shutdown_in_prog
 fn armWakeGuard(state: *DaemonState, now_ns: i64) void {
     state.wake_guard_awaiting_release = true;
     state.wake_guard_until_ns = now_ns + wake_guard_release_timeout_ns;
+    state.woke_at_ns = now_ns;
     state.power_down_mono_ns = 0;
 }
 
@@ -674,7 +678,9 @@ fn powerEventGuarded(state: *DaemonState, value: i32, now_ns: i64) bool {
         state.wake_guard_awaiting_release = false;
         return false;
     }
-    return now_ns < state.wake_guard_until_ns;
+    if (now_ns >= state.wake_guard_until_ns) return false;
+    state.wake_guard_until_ns = now_ns + wake_guard_settle_ns;
+    return true;
 }
 
 /// Holds the daemon's input descriptor, opened once the input device exists.
@@ -866,12 +872,14 @@ fn handleButtonEvent(ev: InputEvent, state: *DaemonState) void {
     if (ev.type != EV_KEY) return;
 
     if (buttons.fromKeycode(ev.code) == .power) {
-        if (powerEventGuarded(state, ev.value, vol_brt.currentMonoNs())) {
-            power.daemonLogFmt("KEY_POWER {d} dropped after wake", .{ev.value});
+        const now = vol_brt.currentMonoNs();
+        const since_wake_ms = if (state.woke_at_ns == 0) -1 else @divTrunc(now - state.woke_at_ns, 1_000_000);
+        if (powerEventGuarded(state, ev.value, now)) {
+            power.daemonLogFmt("KEY_POWER {d} dropped {d}ms after wake", .{ ev.value, since_wake_ms });
             return;
         }
         if (ev.value == 1) {
-            power.daemonLog("KEY_POWER down");
+            power.daemonLogFmt("KEY_POWER down {d}ms after wake", .{since_wake_ms});
 
             state.power_down_mono_ns = vol_brt.currentMonoNs();
         } else if (ev.value == 0) {
