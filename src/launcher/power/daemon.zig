@@ -893,6 +893,9 @@ const SleepOps = struct {
     render_wake: *const fn (*power.OwnerHold) void,
     notify_owner: *const fn (linux.pid_t) bool,
     suspend_mem: *const fn () bool,
+    /// Darkens the screen and lights so an aborted suspend attempt, which resumes devices, stays dark.
+    quiet: *const fn () void,
+    unquiet: *const fn () void,
     now_ns: *const fn () i64,
     log: *const fn ([]const u8) void,
 };
@@ -909,13 +912,17 @@ fn runSleepWithOps(state: *DaemonState, ops: SleepOps) void {
         ops.clear_ready();
         ops.signal_runner(runner);
         if (!ops.wait_ready(runner_ready_timeout_ms)) ops.log("sleep: runner not ready, suspending anyway");
+        ops.quiet();
         if (!ops.suspend_mem()) ops.log("sleep: suspend failed");
+        ops.unquiet();
         ops.log("sleep: waking runner");
         ops.signal_runner(runner);
     } else {
         ops.log("sleep: launcher");
         var hold = ops.render_sleep(state.owner_pid);
+        ops.quiet();
         if (!ops.suspend_mem()) ops.log("sleep: suspend failed");
+        ops.unquiet();
         ops.render_wake(&hold);
         _ = ops.notify_owner(state.owner_pid);
     }
@@ -1097,6 +1104,48 @@ fn logSuspendStats() void {
     }
 }
 
+const FBIOBLANK: u32 = 0x4611;
+const FB_BLANK_UNBLANK: usize = 0;
+const FB_BLANK_POWERDOWN: usize = 4;
+// TrimUI Brick RGB light brightness; absent elsewhere, so writes just fail.
+const led_scale_path = "/sys/class/led_anim/max_scale";
+var led_scale_saved: [16]u8 = undefined;
+var led_scale_saved_len: usize = 0;
+
+fn blankScreen(mode: usize) void {
+    const fd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
+    if (linux.errno(fd_raw) != .SUCCESS) return;
+    const fd: i32 = @intCast(fd_raw);
+    defer _ = linux.close(fd);
+    _ = linux.ioctl(fd, FBIOBLANK, mode);
+}
+
+fn writeLedScale(value: []const u8) void {
+    const fd_raw = linux.open(led_scale_path, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+    if (linux.errno(fd_raw) != .SUCCESS) return;
+    const fd: i32 = @intCast(fd_raw);
+    defer _ = linux.close(fd);
+    _ = linux.write(fd, value.ptr, value.len);
+}
+
+fn quietForSuspend() void {
+    led_scale_saved_len = 0;
+    const fd_raw = linux.open(led_scale_path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (linux.errno(fd_raw) == .SUCCESS) {
+        const fd: i32 = @intCast(fd_raw);
+        const n = linux.read(fd, &led_scale_saved, led_scale_saved.len);
+        if (linux.errno(n) == .SUCCESS) led_scale_saved_len = std.mem.trimEnd(u8, led_scale_saved[0..n], " \n").len;
+        _ = linux.close(fd);
+    }
+    writeLedScale("0");
+    blankScreen(FB_BLANK_POWERDOWN);
+}
+
+fn unquietAfterSuspend() void {
+    blankScreen(FB_BLANK_UNBLANK);
+    if (led_scale_saved_len > 0) writeLedScale(led_scale_saved[0..led_scale_saved_len]);
+}
+
 const real_sleep_ops = SleepOps{
     .runner_pid = readPidFile,
     .signal_runner = signalRunnerSleep,
@@ -1106,6 +1155,8 @@ const real_sleep_ops = SleepOps{
     .render_wake = power.renderCrtWake,
     .notify_owner = signalOwner,
     .suspend_mem = suspendToRam,
+    .quiet = quietForSuspend,
+    .unquiet = unquietAfterSuspend,
     .now_ns = vol_brt.currentMonoNs,
     .log = power.daemonLog,
 };
