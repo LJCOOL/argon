@@ -88,6 +88,41 @@ test "writer recovers from an underrun with one prepare" {
     try std.testing.expectEqualSlices(u32, &expected, FakeIoctl.requests[0..FakeIoctl.count]);
 }
 
+const SuspendedIoctl = struct {
+    var requests: [8]u32 = undefined;
+    var count: usize = 0;
+    var writes: u32 = 0;
+    var resume_rc: isize = 0;
+
+    fn call(_: i32, request: u32, _: usize) isize {
+        requests[count] = request;
+        count += 1;
+        if (request == pcm.RESUME) return resume_rc;
+        if (request != pcm.WRITEI_FRAMES) return 0;
+        writes += 1;
+        if (writes == 1) return -@as(isize, @intFromEnum(std.os.linux.E.STRPIPE));
+        return 0;
+    }
+};
+
+test "writer resumes a stream the system suspend left suspended" {
+    const samples = [_]i16{0} ** 8;
+    SuspendedIoctl.count = 0;
+    SuspendedIoctl.writes = 0;
+    SuspendedIoctl.resume_rc = 0;
+    try std.testing.expect(pcm.writeFrames(3, &SuspendedIoctl.call, &samples, 4));
+    try std.testing.expectEqualSlices(u32, &.{ pcm.WRITEI_FRAMES, pcm.RESUME, pcm.WRITEI_FRAMES }, SuspendedIoctl.requests[0..SuspendedIoctl.count]);
+}
+
+test "writer prepares a suspended stream the codec cannot resume" {
+    const samples = [_]i16{0} ** 8;
+    SuspendedIoctl.count = 0;
+    SuspendedIoctl.writes = 0;
+    SuspendedIoctl.resume_rc = -@as(isize, @intFromEnum(std.os.linux.E.NOSYS));
+    try std.testing.expect(pcm.writeFrames(3, &SuspendedIoctl.call, &samples, 4));
+    try std.testing.expectEqualSlices(u32, &.{ pcm.WRITEI_FRAMES, pcm.RESUME, pcm.PREPARE, pcm.WRITEI_FRAMES }, SuspendedIoctl.requests[0..SuspendedIoctl.count]);
+}
+
 test "pcm opens without waiting on a busy device, then writes block" {
     try std.testing.expect(pcm.open_flags.NONBLOCK);
     try std.testing.expect(pcm.open_flags.ACCMODE == .WRONLY);

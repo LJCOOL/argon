@@ -52,6 +52,7 @@ pub const HW_PARAMS: u32 = IOCTL.IOWR('A', 0x11, HwParams);
 pub const SW_PARAMS: u32 = IOCTL.IOWR('A', 0x13, SwParams);
 /// Prepares the stream to start, including after an underrun.
 pub const PREPARE: u32 = IOCTL.IO('A', 0x40);
+pub const RESUME: u32 = IOCTL.IO('A', 0x47);
 /// Stops the stream and discards queued frames.
 pub const DROP: u32 = IOCTL.IO('A', 0x43);
 /// Reads the frames queued ahead of the speaker.
@@ -64,6 +65,7 @@ comptime {
         std.debug.assert(HW_PARAMS == 0xc2604111);
         std.debug.assert(SW_PARAMS == 0xc0884113);
         std.debug.assert(PREPARE == 0x4140);
+        std.debug.assert(RESUME == 0x4147);
         std.debug.assert(DROP == 0x4143);
         std.debug.assert(DELAY == 0x80084121);
         std.debug.assert(WRITEI_FRAMES == 0x40184150);
@@ -167,7 +169,12 @@ fn isUnderrun(rc: isize) bool {
 pub fn writeFrames(fd: i32, ioctl: Ioctl, interleaved: []const i16, frames: u32) bool {
     var xfer: XferI = .{ .result = 0, .buf = interleaved.ptr, .frames = frames };
     var rc = ioctl(fd, WRITEI_FRAMES, @intFromPtr(&xfer));
-    if (isUnderrun(rc)) {
+    if (rc == -@as(isize, @intFromEnum(linux.E.STRPIPE))) {
+        // A system suspend leaves the stream SUSPENDED; resume it, or start over when the codec cannot.
+        if (ioctl(fd, RESUME, 0) < 0) _ = ioctl(fd, PREPARE, 0);
+        xfer.result = 0;
+        rc = ioctl(fd, WRITEI_FRAMES, @intFromPtr(&xfer));
+    } else if (isUnderrun(rc)) {
         _ = ioctl(fd, PREPARE, 0);
         xfer.result = 0;
         rc = ioctl(fd, WRITEI_FRAMES, @intFromPtr(&xfer));
