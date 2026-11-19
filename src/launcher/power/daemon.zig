@@ -640,21 +640,12 @@ const DaemonState = struct {
 
     sleep_pending: bool = false,
     wake_guard_until_ns: i64 = 0,
-    wake_guard_awaiting_release: bool = false,
     woke_at_ns: i64 = 0,
-    wake_floor_until_ns: i64 = 0,
 };
 
 const short_press_limit_ns: i64 = 2_000_000_000;
-// The AXP2202 sends extra power press/release pairs after resume, sometimes 0.5 s+ apart;
-// each dropped event restarts this quiet window.
-const wake_guard_settle_ns: i64 = 1_000_000_000;
-// The PMIC may swallow the wake press, so waiting for its release gives up after this long.
-// It may also report that press late, as a full press/release ~3 s after resume.
-const wake_guard_release_timeout_ns: i64 = 5_000_000_000;
-// After a wake the AXP2202 reports extra press/release pairs for one physical press (seen up to
-// 4.3 s later), and the screen takes 2-3 s to return; no press within this of a wake sleeps.
-const wake_guard_floor_ns: i64 = 5_000_000_000;
+// On the Brick, power presses within 1 s of a resume are spurious.
+const wake_guard_ns: i64 = 1_000_000_000;
 
 const PowerRelease = enum { ignore, sleep };
 
@@ -663,35 +654,17 @@ fn classifyPowerRelease(elapsed_ns: i64, suspend_capable: bool, shutdown_in_prog
     return if (elapsed_ns < short_press_limit_ns) .sleep else .ignore;
 }
 
-/// Swallows the power press that woke the device: it must not re-sleep or start the hold timer.
+/// Resets power key state on wake and ignores the key for `wake_guard_ns`.
 fn armWakeGuard(state: *DaemonState, now_ns: i64) void {
-    state.wake_guard_awaiting_release = true;
-    state.wake_guard_until_ns = now_ns + wake_guard_release_timeout_ns;
+    state.wake_guard_until_ns = now_ns + wake_guard_ns;
     state.woke_at_ns = now_ns;
-    state.wake_floor_until_ns = now_ns + wake_guard_floor_ns;
     state.power_down_mono_ns = 0;
 }
 
 /// Returns true when a power event falls inside the wake guard and must be dropped.
 fn powerEventGuarded(state: *DaemonState, value: i32, now_ns: i64) bool {
-    const guarded = powerEventInSettle(state, value, now_ns);
-    return guarded or now_ns < state.wake_floor_until_ns;
-}
-
-fn powerEventInSettle(state: *DaemonState, value: i32, now_ns: i64) bool {
-    if (state.wake_guard_awaiting_release) {
-        if (value == 0) {
-            state.wake_guard_awaiting_release = false;
-            state.wake_guard_until_ns = now_ns + wake_guard_settle_ns;
-            return true;
-        }
-        if (now_ns < state.wake_guard_until_ns) return true;
-        state.wake_guard_awaiting_release = false;
-        return false;
-    }
-    if (now_ns >= state.wake_guard_until_ns) return false;
-    state.wake_guard_until_ns = now_ns + wake_guard_settle_ns;
-    return true;
+    _ = value;
+    return now_ns < state.wake_guard_until_ns;
 }
 
 /// Holds the daemon's input descriptor, opened once the input device exists.
@@ -970,40 +943,44 @@ fn waitSleepReady(timeout_ms: u32) bool {
     return false;
 }
 
+/// One write of "mem": its result and how long the device was gone (boot time counts suspend).
+pub const SuspendAttempt = struct { err: linux.E, away_ms: i64 };
+
 pub const SuspendRetryOps = struct {
-    try_once: *const fn () linux.E,
+    try_once: *const fn () SuspendAttempt,
     wake_pressed: *const fn () bool,
     pause: *const fn () void,
     log_failure: *const fn (attempt: u16, err: linux.E) void,
 };
 
-// About 30 s of 500 ms retries; past that the device is not going to sleep.
-const max_suspend_attempts: u16 = 60;
+// tg5040 deep sleep: 5 attempts, 2 s apart, a power press in between cancels.
+const max_suspend_attempts: u16 = 5;
+// The kernel can report failure after a real sleep; retrying then re-sleeps the device
+// right after the user woke it, so a failure after this long away counts as slept.
+const false_failure_away_ms: i64 = 5_000;
 
-/// Retries EBUSY until the kernel suspends, the user presses power to wake, or the attempts run out.
-/// Giving up after a few tries woke the screen on its own, and the user's wake press then slept it again.
 fn retrySuspend(ops: SuspendRetryOps) bool {
     var attempt: u16 = 1;
     while (true) : (attempt += 1) {
-        const err = ops.try_once();
-        if (err == .SUCCESS) return true;
-        ops.log_failure(attempt, err);
-        if (err != .BUSY or attempt >= max_suspend_attempts) return false;
+        const result = ops.try_once();
+        if (result.err == .SUCCESS) return true;
+        ops.log_failure(attempt, result.err);
+        if (result.away_ms > false_failure_away_ms) return true;
+        if (attempt >= max_suspend_attempts) return false;
         if (ops.wake_pressed()) return false;
         ops.pause();
         if (ops.wake_pressed()) return false;
     }
 }
 
-fn trySuspendOnce() linux.E {
-    if (!claimWakeupCount()) return .BUSY;
+fn trySuspendOnce() SuspendAttempt {
     const before = boottimeMs();
     const err = writeSuspendState();
-    // Boot time keeps counting through suspend, so this is how long the kernel held the write.
-    power.daemonLogFmt("sleep: suspend write {s} after {d}ms (boottime {d})", .{ @tagName(err), boottimeMs() - before, boottimeMs() });
+    const away = boottimeMs() - before;
+    power.daemonLogFmt("sleep: suspend write {s} after {d}ms", .{ @tagName(err), away });
     if (err == .SUCCESS) logWakeupIrq();
     logKernelSuspendLines();
-    return err;
+    return .{ .err = err, .away_ms = away };
 }
 
 var kmsg_buf: [128 * 1024]u8 = undefined;
@@ -1042,7 +1019,7 @@ fn logSuspendFailure(attempt: u16, err: linux.E) void {
 }
 
 fn pauseSuspendRetry() void {
-    const settle = linux.timespec{ .sec = 0, .nsec = 500_000_000 };
+    const settle = linux.timespec{ .sec = 2, .nsec = 0 };
     _ = linux.nanosleep(&settle, null);
 }
 
@@ -1090,27 +1067,6 @@ fn suspendToRam() bool {
     if (device.suspend_state_path.len == 0) return false;
     _ = linux.syscall0(.sync);
     return retrySuspend(real_retry_ops);
-}
-
-const wakeup_count_path = "/sys/power/wakeup_count";
-
-/// Waits out wakeup events in progress (the power key's own IRQ aborts suspend_noirq with EBUSY),
-/// then registers the count so a new event aborts the suspend instead of being lost.
-fn claimWakeupCount() bool {
-    var buf: [32]u8 = undefined;
-    const fd_raw = linux.open(wakeup_count_path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
-    // Without the file the suspend write alone decides.
-    if (linux.errno(fd_raw) != .SUCCESS) return true;
-    const fd: i32 = @intCast(fd_raw);
-    defer _ = linux.close(fd);
-    // The read blocks until no wakeup event is in progress.
-    const n = linux.read(fd, &buf, buf.len);
-    if (linux.errno(n) != .SUCCESS or n == 0) return true;
-    const count = std.mem.trim(u8, buf[0..n], " \n");
-    const w = linux.write(fd, count.ptr, count.len);
-    if (linux.errno(w) == .SUCCESS) return true;
-    power.daemonLogFmt("sleep: wakeup event since count {s}", .{count});
-    return false;
 }
 
 fn writeSuspendState() linux.E {
@@ -1426,6 +1382,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const SuspendRetryOps = ModuleTestOwner.SuspendRetryOps;
     /// Provides the original declaration for regression tests.
     pub const retrySuspend = ModuleTestOwner.retrySuspend;
+    /// Provides the original declaration for regression tests.
+    pub const SuspendAttempt = ModuleTestOwner.SuspendAttempt;
     /// Provides the original declaration for regression tests.
     pub const checkHeadphone = ModuleTestOwner.checkHeadphone;
     /// Provides the original declaration for regression tests.

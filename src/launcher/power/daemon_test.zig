@@ -384,75 +384,30 @@ test "short power release sleeps only on a suspend-capable idle device" {
     try std.testing.expectEqual(.ignore, classifyPowerRelease(100_000_000, true, false, true));
 }
 
-test "wake guard drops the PMIC's repeat presses up to 4.3 s after a wake" {
-    var s = DaemonState{ .owner_pid = 1 };
-    const t: i64 = 10_000_000_000;
-    armWakeGuard(&s, t);
-    try std.testing.expect(powerEventGuarded(&s, 1, t + 12_000_000));
-    try std.testing.expect(powerEventGuarded(&s, 0, t + 64_000_000));
-    try std.testing.expect(powerEventGuarded(&s, 1, t + 2_061_000_000));
-    try std.testing.expect(powerEventGuarded(&s, 0, t + 2_246_000_000));
-    try std.testing.expect(powerEventGuarded(&s, 1, t + 4_288_000_000));
-    try std.testing.expect(powerEventGuarded(&s, 0, t + 4_327_000_000));
-    try std.testing.expect(!powerEventGuarded(&s, 1, t + 5_400_000_000));
-}
 
-test "wake guard drops the swallowed wake press the PMIC reports late" {
-    var s = DaemonState{ .owner_pid = 1 };
-    const t: i64 = 10_000_000_000;
-    armWakeGuard(&s, t);
-    // Nothing at resume, then the wake press arrives as a full pair 2.8 s later.
-    try std.testing.expect(powerEventGuarded(&s, 1, t + 2_847_000_000));
-    try std.testing.expect(powerEventGuarded(&s, 0, t + 3_050_000_000));
-    try std.testing.expect(!powerEventGuarded(&s, 1, t + 5_000_000_000));
-}
 
-test "wake guard drops a second wake tap while the screen is still coming back" {
-    var s = DaemonState{ .owner_pid = 1 };
-    const t: i64 = 10_000_000_000;
-    armWakeGuard(&s, t);
-    // The PMIC's own press/release pair at resume.
-    try std.testing.expect(powerEventGuarded(&s, 1, t + 8_000_000));
-    try std.testing.expect(powerEventGuarded(&s, 0, t + 52_000_000));
-    // The user taps again 1.9 s later because the screen is still dark.
-    try std.testing.expect(powerEventGuarded(&s, 1, t + 1_861_000_000));
-    try std.testing.expect(powerEventGuarded(&s, 0, t + 2_098_000_000));
-    // A deliberate press once the game is back sleeps again.
-    try std.testing.expect(!powerEventGuarded(&s, 1, t + 5_000_000_000));
-}
 
-test "wake guard keeps dropping a burst of PMIC presses until 1s of quiet" {
-    var s = DaemonState{ .owner_pid = 1 };
-    const t: i64 = 10_000_000_000;
-    armWakeGuard(&s, t);
-    try std.testing.expect(powerEventGuarded(&s, 1, t));
-    try std.testing.expect(powerEventGuarded(&s, 0, t + 10));
-    // A second pair 800 ms later restarts the quiet window.
-    try std.testing.expect(powerEventGuarded(&s, 1, t + 800_000_000));
-    try std.testing.expect(powerEventGuarded(&s, 0, t + 900_000_000));
-    try std.testing.expect(powerEventGuarded(&s, 1, t + 1_800_000_000));
-    try std.testing.expect(powerEventGuarded(&s, 0, t + 1_850_000_000));
-    try std.testing.expect(!powerEventGuarded(&s, 1, t + 5_000_000_000));
-}
 
-test "wake guard drops the wake press until release plus the quiet window" {
+
+
+test "wake guard drops power presses for 1 s after a wake" {
     var s = DaemonState{ .owner_pid = 1, .power_down_mono_ns = 5 };
     const t: i64 = 10_000_000_000;
     armWakeGuard(&s, t);
     try std.testing.expectEqual(@as(i64, 0), s.power_down_mono_ns);
-    try std.testing.expect(powerEventGuarded(&s, 1, t));
-    try std.testing.expect(powerEventGuarded(&s, 0, t + 10));
-    try std.testing.expect(powerEventGuarded(&s, 1, t + 10 + 999_000_000));
-    try std.testing.expect(!powerEventGuarded(&s, 1, t + 5_000_000_000));
-    try std.testing.expectEqual(@as(i64, 0), s.power_down_mono_ns);
+    try std.testing.expect(powerEventGuarded(&s, 1, t + 12_000_000));
+    try std.testing.expect(powerEventGuarded(&s, 0, t + 999_000_000));
+    try std.testing.expect(!powerEventGuarded(&s, 1, t + 1_000_000_000));
 }
 
-test "wake guard expires when the wake press never reaches the daemon" {
+test "a release whose press was dropped by the wake guard never sleeps" {
     var s = DaemonState{ .owner_pid = 1 };
     const t: i64 = 10_000_000_000;
     armWakeGuard(&s, t);
-    try std.testing.expect(powerEventGuarded(&s, 1, t + 4_999_000_000));
-    try std.testing.expect(!powerEventGuarded(&s, 1, t + 5_000_000_000));
+    try std.testing.expect(powerEventGuarded(&s, 1, t + 900_000_000));
+    // The release lands after the guard, but no press was recorded.
+    try std.testing.expect(!powerEventGuarded(&s, 0, t + 1_100_000_000));
+    try std.testing.expectEqual(@as(i64, 0), s.power_down_mono_ns);
 }
 
 const SleepOps = subject.TestAccess.SleepOps;
@@ -528,7 +483,7 @@ fn runSleepCase(pid: linux.pid_t, ready: bool, suspended: bool) !DaemonState {
     var s = DaemonState{ .owner_pid = 7, .sleep_pending = true };
     runSleepWithOps(&s, fake_sleep_ops);
     try std.testing.expect(!s.sleep_pending);
-    try std.testing.expect(s.wake_guard_awaiting_release);
+    try std.testing.expectEqual(@as(i64, 1_000_000_000 + 1_000_000_000), s.wake_guard_until_ns);
     return s;
 }
 
@@ -559,15 +514,16 @@ const retrySuspend = subject.TestAccess.retrySuspend;
 
 var retry_trace: struct {
     results: []const linux.E = &.{},
+    away_ms: i64 = 0,
     tries: usize = 0,
     press_after: usize = std.math.maxInt(usize),
     pauses: usize = 0,
 } = .{};
 
-fn fakeTryOnce() linux.E {
+fn fakeTryOnce() subject.TestAccess.SuspendAttempt {
     const r = retry_trace.results[@min(retry_trace.tries, retry_trace.results.len - 1)];
     retry_trace.tries += 1;
-    return r;
+    return .{ .err = r, .away_ms = retry_trace.away_ms };
 }
 fn fakePressed() bool {
     return retry_trace.tries >= retry_trace.press_after;
@@ -578,10 +534,17 @@ fn fakePause() void {
 const fake_retry_ops = SuspendRetryOps{ .try_once = fakeTryOnce, .wake_pressed = fakePressed, .pause = fakePause, .log_failure = fakeRetryLog };
 fn fakeRetryLog(_: u16, _: linux.E) void {}
 
-test "suspend keeps retrying EBUSY past three attempts until the kernel accepts" {
-    retry_trace = .{ .results = &.{ .BUSY, .BUSY, .BUSY, .BUSY, .BUSY, .SUCCESS } };
+test "suspend retries EBUSY until the kernel accepts" {
+    retry_trace = .{ .results = &.{ .BUSY, .BUSY, .BUSY, .BUSY, .SUCCESS } };
     try std.testing.expect(retrySuspend(fake_retry_ops));
-    try std.testing.expectEqual(@as(usize, 6), retry_trace.tries);
+    try std.testing.expectEqual(@as(usize, 5), retry_trace.tries);
+    try std.testing.expectEqual(@as(usize, 4), retry_trace.pauses);
+}
+
+test "a failed suspend write after more than 5 s away counts as slept" {
+    retry_trace = .{ .results = &.{.BUSY}, .away_ms = 5_001 };
+    try std.testing.expect(retrySuspend(fake_retry_ops));
+    try std.testing.expectEqual(@as(usize, 1), retry_trace.tries);
 }
 
 test "a power press during suspend retries gives up and wakes" {
@@ -590,14 +553,14 @@ test "a power press during suspend retries gives up and wakes" {
     try std.testing.expectEqual(@as(usize, 2), retry_trace.tries);
 }
 
-test "a non-EBUSY suspend failure gives up at once" {
-    retry_trace = .{ .results = &.{.IO} };
-    try std.testing.expect(!retrySuspend(fake_retry_ops));
-    try std.testing.expectEqual(@as(usize, 1), retry_trace.tries);
+test "any suspend failure is retried" {
+    retry_trace = .{ .results = &.{ .IO, .SUCCESS } };
+    try std.testing.expect(retrySuspend(fake_retry_ops));
+    try std.testing.expectEqual(@as(usize, 2), retry_trace.tries);
 }
 
-test "endless EBUSY eventually gives up" {
+test "endless EBUSY gives up after 5 attempts" {
     retry_trace = .{ .results = &.{.BUSY} };
     try std.testing.expect(!retrySuspend(fake_retry_ops));
-    try std.testing.expect(retry_trace.tries > 3 and retry_trace.tries < 200);
+    try std.testing.expectEqual(@as(usize, 5), retry_trace.tries);
 }
