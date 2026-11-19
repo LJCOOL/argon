@@ -211,6 +211,24 @@ test "resume after stop presents again" {
     p.waitForIdle();
 }
 
+test "a GPU failed or handed back during a sleep presents again after wake recovery" {
+    var p = makePresenter();
+    defer p.deinit();
+    p.start();
+    Recorder.fence_ok = false;
+    const lease = p.acquire() orelse return error.NoLease;
+    try std.testing.expect(p.submit(lease, info));
+    p.waitForIdle();
+    try std.testing.expect(!p.enabled());
+    try std.testing.expect(p.needsWakeRecovery());
+    Recorder.fence_ok = true;
+    p.stop();
+    p.clearForWake();
+    p.@"resume"();
+    try std.testing.expect(p.enabled());
+    try std.testing.expect(!p.needsWakeRecovery());
+}
+
 test "submitLayered declines a plan with a heap-only source and keeps the references" {
     var p = makePresenter();
     defer p.deinit();

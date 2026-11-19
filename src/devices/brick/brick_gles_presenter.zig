@@ -380,6 +380,23 @@ pub fn PresenterFor(comptime Gpu: type, comptime Mem: type) type {
             self.freeSurfaces();
         }
 
+        /// Reports whether a sleep left the GPU failed (fence timed out while stopped) or handed
+        /// back to the daemon's animation; either keeps the launcher on the CPU until recovered.
+        pub fn needsWakeRecovery(self: *Self) bool {
+            self.lock();
+            defer self.unlock();
+            const handed_back = if (@hasField(Gpu, "handed_back")) self.gpu.handed_back else false;
+            return self.runtime_failed or handed_back;
+        }
+
+        /// Clears sleep-caused failure state after `stop`, so `resume` can open the GPU again.
+        pub fn clearForWake(self: *Self) void {
+            self.lock();
+            defer self.unlock();
+            self.runtime_failed = false;
+            if (@hasField(Gpu, "handed_back")) self.gpu.handed_back = false;
+        }
+
         /// Starts again after a stop; a runtime failure keeps the presenter off.
         pub fn @"resume"(self: *Self) void {
             self.start();

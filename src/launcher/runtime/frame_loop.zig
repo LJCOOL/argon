@@ -575,6 +575,7 @@ pub const FrameLoop = struct {
                 .idle, .drained, .stopped_after_dispatch => {},
                 .notified => {
                     log.info("launcher: device notification (wake or headphone)");
+                    self.recoverPresenterAfterWake();
                     runner.synchronizeHeadphone(true);
                 },
                 .read_failure => {
@@ -710,6 +711,25 @@ pub const FrameLoop = struct {
             .pan_ns = 0,
             .frame_end_ns = screen_mod.getMonotonicNs(),
         };
+    }
+
+    /// A sleep hands the display to the daemon's animation and can time out the GPU fence while
+    /// the launcher is stopped; restart the presenter so the launcher leaves the CPU path.
+    fn recoverPresenterAfterWake(self: *FrameLoop) void {
+        const presenter = self.deps.presenter orelse return;
+        if (!@hasDecl(device.Presenter, "needsWakeRecovery")) return;
+        if (!presenter.needsWakeRecovery()) return;
+        presenter.waitForIdle();
+        self.drainPresenterCompletions();
+        presenter.stop();
+        if (self.deps.cover_pool.*) |*pool| {
+            pool.deinit();
+            self.deps.cover_pool.* = null;
+        }
+        presenter.clearForWake();
+        presenter.@"resume"();
+        if (presenter.enabled()) self.deps.cover_pool.* = openCoverPool(self.deps.cover_pool_slot_bytes);
+        log.info(if (presenter.enabled()) "launcher gles: GPU presenter restored after wake" else "launcher gles: GPU presenter not restored after wake");
     }
 
     fn drainPresenterCompletions(self: *FrameLoop) void {
