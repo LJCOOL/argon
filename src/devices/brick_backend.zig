@@ -93,7 +93,7 @@ pub const audio = struct {
 /// Stores the LED animation driver directory.
 pub const led_root = "/sys/class/led_anim";
 
-// Verified on card (tools/brick_probe/leds.sh): `lr` drives both sticks, `m` the middle, `f1`/`f2` the front;
+// Verified on card: `lr` drives both sticks, `m` the middle, `f1`/`f2` the front;
 // effect 4 is "static"; driver help gives 60 as the tg5040 brightness limit; colours are "RRGGBB ".
 const led_zones = .{ "lr", "m", "f1", "f2" };
 const led_static_effect: u32 = 4;
