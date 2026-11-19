@@ -960,8 +960,10 @@ pub const SuspendRetryOps = struct {
     log_failure: *const fn (attempt: u16, err: linux.E) void,
 };
 
-// tg5040 deep sleep: 5 attempts, 2 s apart, a power press in between cancels.
-const max_suspend_attempts: u16 = 5;
+// tg5040 deep sleep retries 2 s apart and a power press in between cancels. Five
+// attempts can all hit the PMIC IRQ (seen 4 in a row); refused attempts stay dark now, so retry
+// for about a minute before giving up.
+const max_suspend_attempts: u16 = 10;
 // The kernel can report failure after a real sleep; retrying then re-sleeps the device
 // right after the user woke it, so a failure after this long away counts as slept.
 const false_failure_away_ms: i64 = 5_000;

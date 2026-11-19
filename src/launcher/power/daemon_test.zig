@@ -567,8 +567,8 @@ test "any suspend failure is retried" {
     try std.testing.expectEqual(@as(usize, 2), retry_trace.tries);
 }
 
-test "endless EBUSY gives up after 5 attempts" {
+test "endless EBUSY gives up after 10 attempts" {
     retry_trace = .{ .results = &.{.BUSY} };
     try std.testing.expect(!retrySuspend(fake_retry_ops));
-    try std.testing.expectEqual(@as(usize, 5), retry_trace.tries);
+    try std.testing.expectEqual(@as(usize, 10), retry_trace.tries);
 }
