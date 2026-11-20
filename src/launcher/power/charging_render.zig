@@ -38,8 +38,8 @@ fn drawFrameFor(comptime panel: device.PanelOrientation, allocator: std.mem.Allo
     drawCentred(supporting_atlas, pixels, layout.screen_width, if (pct >= 100) "Fully charged" else "Charging", geometry.label_y, theme_fg, geometry);
     if (warning_active) drawCentred(supporting_atlas, pixels, layout.screen_width, "Powering off soon", geometry.warning_y, theme_fg, geometry);
 
-    const hint_width = atlas.measureText(supporting_atlas, "POWER") + atlas.measureText(supporting_atlas, "Continue") + @as(f32, @floatCast(10 * scale));
-    try widgets.drawLauncherHintScaled(&ctx, pixels, layout.screen_width, geometry.center_x - hint_width / 2, geometry.hint_y, "POWER", null, "Continue", .rounded_rect, 14, 7, theme_fg, theme_bg, theme_fg, layout.scale);
+    const hint_width = atlas.measureText(supporting_atlas, "START") + atlas.measureText(supporting_atlas, "Continue") + @as(f32, @floatCast(10 * scale));
+    try widgets.drawLauncherHintScaled(&ctx, pixels, layout.screen_width, geometry.center_x - hint_width / 2, geometry.hint_y, "START", null, "Continue", .rounded_rect, 14, 7, theme_fg, theme_bg, theme_fg, layout.scale);
 }
 
 fn drawCentred(font: *const atlas.Atlas, pixels: []u32, width: u32, text: []const u8, y: f64, colour: u32, geometry: charging_layout.Geometry) void {

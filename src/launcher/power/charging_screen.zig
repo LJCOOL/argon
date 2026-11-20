@@ -107,7 +107,7 @@ pub fn run(
                 if (ch_ev.type == input.EV_KEY) {
                     idle_timer.noteActivity(now);
                 }
-                if (ch_ev.type == input.EV_KEY and ch_ev.value == input.EV_KEY_DOWN and buttons.fromKeycode(ch_ev.code) == .power) {
+                if (ch_ev.type == input.EV_KEY and ch_ev.value == input.EV_KEY_DOWN and buttons.fromKeycode(ch_ev.code) == .start) {
                     input.drainInput(in_fd_int);
                     break;
                 }
