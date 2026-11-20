@@ -85,6 +85,15 @@ ARGON_PROFILE=aarch64-gnu-glibc217
 ARGON_ROOT=$ROOT
 PATH=${ARGON_HOOK_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}
 export ARGON_PROFILE ARGON_ROOT PATH
+
+# Stock mounts the card `sync`, so every write waits on the card: about 2 MB/s at best and far
+# slower in small writes. Argon fsyncs updates and save states itself, so cached writes are safe.
+if mount -o remount,async "$ROOT" > /dev/null 2>&1; then
+    log "sd-async"
+else
+    log "sd-async-failed"
+fi
+
 wifi_off &
 /bin/sh "$SUPERVISOR" >> "$LOG" 2>&1
 log "supervisor-exit status=$?"

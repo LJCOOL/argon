@@ -48,6 +48,12 @@ fi
 exec /bin/sleep "$@"
 INNER
     chmod 755 "$CARD/bin/sleep"
+    cat > "$CARD/bin/mount" <<'INNER'
+#!/bin/sh
+printf 'mount %s\n' "$*" >> "$EVENTS"
+exit "${FAKE_MOUNT_STATUS:-0}"
+INNER
+    chmod 755 "$CARD/bin/mount"
 }
 
 # Runs the hook with a 30-second watchdog and records its exit status.
@@ -78,6 +84,17 @@ contains "supervisor ARGON_PROFILE=aarch64-gnu-glibc217 ARGON_ROOT=$ARGON_ROOT P
 contains 'hook-entry uptime=6.57' "$LOG"
 contains 'inputd-ready' "$LOG"
 contains 'blocked' "$EVENTS"
+# Stock mounts the card `sync`, which makes every write wait on the card; Argon fsyncs what must persist.
+contains "mount -o remount,async $ARGON_ROOT" "$EVENTS"
+before 'mount -o remount,async' 'supervisor ' "$EVENTS"
+contains 'sd-async' "$LOG"
+
+prepare hook-remount-fails
+export FAKE_MOUNT_STATUS=1
+run_hook
+contains 'sd-async-failed' "$LOG"
+contains 'supervisor ARGON_PROFILE=aarch64-gnu-glibc217' "$EVENTS"
+unset FAKE_MOUNT_STATUS
 
 for supervisor_status in 0 1; do
     prepare "hook-blocks-after-supervisor-exit-$supervisor_status"
