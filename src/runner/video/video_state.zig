@@ -254,6 +254,8 @@ pub const Session = struct {
     raw_capture_lifetime: RawCaptureStats = .{ .count = 0, .total_ns = 0 },
     settings_background_ready: bool = false,
     idle_warning_active: bool = false,
+    /// Core frame rate reported by the loaded core; tags recorded runner segments.
+    core_fps: f64 = 60.0,
 };
 
 /// Holds per-frame control flags.
@@ -361,6 +363,12 @@ pub fn unbind() void {
 }
 
 /// Returns the bound state, or null for context-free callbacks that must then do nothing.
+/// Stores the core frame rate used for recorded runner segments.
+pub fn setCoreFps(fps: f64) void {
+    const state = tryCurrent() orelse return;
+    state.session.core_fps = fps;
+}
+
 pub fn tryCurrent() ?*State {
     return bound;
 }

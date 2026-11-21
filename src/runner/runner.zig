@@ -353,6 +353,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     core_subsystem.logAvInfo(av_info);
 
     video.setScaleParams(params.console.scale_mode, params.aspect_ratio_override, av_info.geometry);
+    video.setCoreFps(if (av_info.timing.fps > 0.0) av_info.timing.fps else 60.0);
     video.setDisplayEffect(params.console.display_effect);
     settings_card.applyDsLayout(params.console.ds_layout);
     libretro.ds_native_present = if (std.mem.eql(u8, params.core_name, "dsperate")) video.presentNativeDs else null;

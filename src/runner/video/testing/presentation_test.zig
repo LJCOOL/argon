@@ -1876,3 +1876,117 @@ test "volume notification outside a game session shows the shared osd" {
     fixtures.subject.notifyVolumeChange(40);
     try fixtures.std.testing.expectEqual(osd.OsdType.volume, osd.get().active_osd);
 }
+
+const dev_recording = @import("dev_recording");
+const dev_screenshot_mod = @import("dev_screenshot");
+const video_record = subject.TestAccess.video_record;
+
+const RecordingFixture = struct {
+    tmp: std.testing.TmpDir,
+    root_buf: [std.fs.max_path_bytes]u8 = undefined,
+    root: []const u8 = "",
+
+    fn init(self: *RecordingFixture) !void {
+        self.tmp = std.testing.tmpDir(.{});
+        const n = try self.tmp.dir.realPath(std.testing.io, &self.root_buf);
+        const suffix = try std.fmt.bufPrint(self.root_buf[n..], "/recordings", .{});
+        self.root = self.root_buf[0 .. n + suffix.len];
+        dev_recording.TestAccess.reset();
+        dev_recording.TestAccess.setRoot(self.root);
+        dev_recording.TestAccess.setBootIdPath("/nonexistent/boot_id");
+        resetState();
+        framebuffer.g_io = std.testing.io;
+        framebuffer.fb_fd = -1;
+        libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+        dev_recording.toggle(std.testing.io);
+        try std.testing.expect(dev_recording.active());
+    }
+
+    fn deinit(self: *RecordingFixture) void {
+        dev_recording.TestAccess.reset();
+        resetState();
+        self.tmp.cleanup();
+    }
+
+    fn frameCount(self: *RecordingFixture) !usize {
+        var dir = try self.tmp.dir.openDir(std.testing.io, "recordings/take-0001", .{ .iterate = true });
+        defer dir.close(std.testing.io);
+        var it = dir.iterate();
+        var count: usize = 0;
+        while (try it.next(std.testing.io)) |entry| {
+            if (std.mem.startsWith(u8, entry.name, "frame-")) count += 1;
+        }
+        return count;
+    }
+
+    fn readFrame(self: *RecordingFixture, comptime index: []const u8, allocator: std.mem.Allocator) ![]u8 {
+        return self.tmp.dir.readFileAlloc(std.testing.io, "recordings/take-0001/frame-" ++ index ++ ".raw", allocator, .limited(4 << 20));
+    }
+};
+
+test "recording writes one full frame per core frame" {
+    var f: RecordingFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const source: u32 = 0x00FF0000;
+
+    videoRefreshCallback(&source, 1, 1, 4);
+    videoRefreshCallback(&source, 1, 1, 4);
+    videoRefreshCallback(&source, 1, 1, 4);
+
+    try std.testing.expectEqual(@as(usize, 3), try f.frameCount());
+    const bytes = try f.readFrame("000000", std.testing.allocator);
+    defer std.testing.allocator.free(bytes);
+    try std.testing.expectEqual(@as(usize, device.config.screen_width * device.config.screen_height * 2), bytes.len);
+}
+
+test "recording repeats the previous frame for a duplicate core frame" {
+    var f: RecordingFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const source: u32 = 0x0000FF00;
+
+    videoRefreshCallback(&source, 1, 1, 4);
+    videoRefreshCallback(null, 1, 1, 4);
+
+    try std.testing.expectEqual(@as(usize, 2), try f.frameCount());
+    const first = try f.readFrame("000000", std.testing.allocator);
+    defer std.testing.allocator.free(first);
+    const second = try f.readFrame("000001", std.testing.allocator);
+    defer std.testing.allocator.free(second);
+    try std.testing.expectEqualSlices(u8, first, second);
+}
+
+test "recording still writes skipped and fast-forward suppressed frames" {
+    var f: RecordingFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const source: u32 = 0x000000FF;
+
+    (&subject.TestAccess.flags.skip_frame).* = true;
+    videoRefreshCallback(&source, 1, 1, 4);
+    (&subject.TestAccess.flags.skip_frame).* = false;
+    (&subject.TestAccess.flags.ff_suppress_present).* = true;
+    videoRefreshCallback(&source, 1, 1, 4);
+
+    try std.testing.expectEqual(@as(usize, 2), try f.frameCount());
+}
+
+test "recording segment carries the core frame rate and panel orientation" {
+    var f: RecordingFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const source: u32 = 0x00123456;
+
+    video_state.setCoreFps(50.0);
+    videoRefreshCallback(&source, 1, 1, 4);
+
+    var buf: [4096]u8 = undefined;
+    const json = try f.tmp.dir.readFile(std.testing.io, "recordings/take-0001/take.json", &buf);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"producer\":\"runner_core\",\"fps\":50,") != null);
+    const orientation = dev_screenshot_mod.CaptureOrientation.forPanel(device.config.panel_orientation);
+    var expected_buf: [64]u8 = undefined;
+    const expected = try std.fmt.bufPrint(&expected_buf, "\"orientation\":\"{s}\"", .{@tagName(orientation)});
+    try std.testing.expect(std.mem.indexOf(u8, json, expected) != null);
+    _ = video_record;
+}

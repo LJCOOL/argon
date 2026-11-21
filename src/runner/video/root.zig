@@ -111,6 +111,8 @@ pub const requestRawSnapshot = video.requestRawSnapshot;
 
 /// Starts or continues retaining the latest valid core frame for Save States.
 pub const requestSaveStateFrame = video.requestSaveStateFrame;
+/// Re-exports the recorded core frame rate setter.
+pub const setCoreFps = @import("video_state.zig").setCoreFps;
 
 /// Clears the current performance-log window without changing lifetime totals.
 pub const resetRawCaptureWindow = video.resetRawCaptureWindow;

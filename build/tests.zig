@@ -432,6 +432,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
+            .{ .name = "dev_recording", .module = host_dev_recording_mod },
             .{ .name = "fb", .module = host_fb_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "osd", .module = host_osd_mod },
@@ -449,6 +450,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
+            .{ .name = "dev_recording", .module = host_dev_recording_mod },
             .{ .name = "fb", .module = host_fb_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "osd", .module = host_osd_mod },
@@ -484,6 +486,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "libretro", .module = test_libretro_mod },
             .{ .name = "log", .module = test_log_mod },
             .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
+            .{ .name = "dev_recording", .module = host_dev_recording_mod },
             .{ .name = "fb", .module = host_fb_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "osd", .module = host_osd_mod },
@@ -669,6 +672,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .imports = &.{
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
+            .{ .name = "dev_recording", .module = host_dev_recording_mod },
             .{ .name = "vol_brt", .module = host_vol_brt_mod },
             .{ .name = "libretro", .module = host_libretro_mod },
         },
@@ -787,6 +791,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "browse", .module = host_browse_mod },
             .{ .name = "toml", .module = platform_mod },
             .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
+            .{ .name = "dev_recording", .module = host_dev_recording_mod },
         },
     });
 
@@ -804,6 +809,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "libretro", .module = host_libretro_mod },
             .{ .name = "vol_brt", .module = host_vol_brt_mod },
             .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
+            .{ .name = "dev_recording", .module = host_dev_recording_mod },
         },
     });
     const host_runner_input_stub_mod = hostModule(b, optimize, .{
@@ -816,6 +822,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "libretro", .module = test_libretro_mod },
             .{ .name = "vol_brt", .module = host_vol_brt_mod },
             .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
+            .{ .name = "dev_recording", .module = host_dev_recording_mod },
         },
     });
     host_runner_input_mod.addIncludePath(b.path("vendor/libretro-common/include"));
@@ -1417,6 +1424,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "z2d", .module = host_z2d_mod },
             .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
             .{ .name = "dev_recording", .module = host_dev_recording_mod },
+            .{ .name = "dev_recording", .module = host_dev_recording_mod },
             .{ .name = "input", .module = host_input_mod },
             .{ .name = "screen", .module = host_screen_mod },
             .{ .name = "browse", .module = host_browse_mod },
@@ -1525,6 +1533,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "easing", .module = host_easing_mod },
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "dev_screenshot", .module = host_dev_screenshot_mod },
+            .{ .name = "dev_recording", .module = host_dev_recording_mod },
             .{ .name = "dev_recording", .module = host_dev_recording_mod },
             .{ .name = "fb", .module = host_fb_mod },
             .{ .name = "z2d", .module = host_z2d_mod },

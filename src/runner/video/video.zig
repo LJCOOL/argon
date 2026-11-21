@@ -27,6 +27,7 @@ const perf_log = @import("video_perf_log.zig");
 const clock = @import("video_clock.zig");
 const osd_events = @import("video_osd_events.zig");
 const screenshot = @import("video_screenshot.zig");
+const video_record = @import("video_record.zig");
 const preview_ops = @import("video_preview.zig");
 
 const frame_ops = @import("video_frame.zig");
@@ -39,6 +40,7 @@ const builtin = @import("builtin");
 const linux = std.os.linux;
 const device = @import("device");
 const dev_screenshot = @import("dev_screenshot");
+const dev_recording = @import("dev_recording");
 const libretro = @import("libretro");
 const fb_mod = @import("fb");
 const z2d = @import("z2d");
@@ -701,6 +703,11 @@ pub fn videoRefreshCallback(
     settleDeferredPresentFailure();
     // This snapshot controls validation and early skips. Recheck hardware screenshot ownership after beginning the hardware frame.
     const screenshot_requested = dev_screenshot.pending();
+    const recording = dev_recording.active();
+    if (recording and data == null) {
+        video_record.recordRepeat();
+        return;
+    }
     const raw_snapshot_pending = osd_state.raw_snapshot_state == .requested;
     const save_state_capture_pending = video_state.current().save_state_frame.tracking;
     const benchmark_hash_slot = bench_hash.pendingSlot(bench);
@@ -726,11 +733,13 @@ pub fn videoRefreshCallback(
 
     if (benchmark_hash_slot) |slot| bench_hash.completeRequest(bench, slot, preflight_frame);
 
-    if (framebuffer.fb_fd < 0 and !screenshot_requested) return;
+    const forced_composition = screenshot_requested or recording;
 
-    if (flags.skip_frame and !screenshot_requested) return;
+    if (framebuffer.fb_fd < 0 and !forced_composition) return;
 
-    if (flags.ff_suppress_present and !screenshot_requested) return;
+    if (flags.skip_frame and !forced_composition) return;
+
+    if (flags.ff_suppress_present and !forced_composition) return;
 
     const t0 = clock.nowNs();
     defer {
@@ -805,9 +814,13 @@ pub fn videoRefreshCallback(
         .hardware => |hardware_frame| {
             queueHardwareFrame(hardware_frame, back, screenshot_requested);
             framebuffer.db_page = back;
+            if (recording) video_record.recordDisplayedMappedPage();
             return;
         },
-        .software => submitVideoBuffer(back, screenshot_requested),
+        .software => {
+            if (recording) video_record.recordPresentedSoftwarePage(back);
+            submitVideoBuffer(back, screenshot_requested);
+        },
         .failed => return,
     }
 }
@@ -940,6 +953,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const core_frame = ModuleTestOwner.core_frame;
     /// Provides the original declaration for regression tests.
     pub const dev_screenshot = ModuleTestOwner.dev_screenshot;
+
+    pub const video_record = ModuleTestOwner.video_record;
     /// Provides the original declaration for regression tests.
     pub const device = ModuleTestOwner.device;
     /// Provides the original declaration for regression tests.
