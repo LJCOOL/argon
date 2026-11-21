@@ -51,6 +51,12 @@ pub const IdleTimer = struct {
         self.last_activity_ns = now_ns;
     }
 
+    /// Steps the timer, first counting this call as activity when `keep_awake` is set.
+    pub fn stepKeepAwake(self: *IdleTimer, now_ns: i64, keep_awake: bool) IdleAction {
+        if (keep_awake) self.noteActivity(now_ns);
+        return self.step(now_ns);
+    }
+
     /// Evaluates the timer, applies warning state changes, and returns the action for the caller.
     pub fn step(self: *IdleTimer, now_ns: i64) IdleAction {
         const action = checkIdleTimerState(self.last_activity_ns, self.warning_active, self.warning_started_ns, now_ns);

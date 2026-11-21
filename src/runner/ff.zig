@@ -1,5 +1,6 @@
 //! Tracks sticky and momentary fast-forward state.
 const std = @import("std");
+const dev_recording = @import("dev_recording");
 
 /// Caps fast-forward pacing at four times.
 pub const FF_FRAME_CAP: u32 = 4;
@@ -26,14 +27,16 @@ pub fn resetState() void {
     ff_mode = .sticky;
 }
 
-/// Toggles persistent fast-forward activation.
+/// Toggles persistent fast-forward activation; no-op while recording.
 pub fn tapToggle() void {
+    if (dev_recording.active()) return;
     ff_sticky = !ff_sticky;
     sync();
 }
 
-/// Activates momentary fast-forward mode.
+/// Activates momentary fast-forward mode; no-op while recording.
 pub fn engageHold() void {
+    if (dev_recording.active()) return;
     ff_momentary = true;
     sync();
 }

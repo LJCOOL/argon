@@ -66,3 +66,28 @@ test "ffBadgeGlyph distinguishes sticky from momentary" {
     try testing.expectEqualStrings("FF", ffBadgeGlyph(.sticky));
     try testing.expectEqualStrings("FF »", ffBadgeGlyph(.momentary));
 }
+
+const dev_recording = @import("dev_recording");
+
+fn startRecording(root: []const u8) void {
+    dev_recording.TestAccess.reset();
+    dev_recording.TestAccess.setRoot(root);
+    dev_recording.TestAccess.setBootIdPath("/nonexistent/boot_id");
+    dev_recording.toggle(testing.io);
+}
+
+test "fast-forward cannot engage while recording" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [@import("std").fs.max_path_bytes]u8 = undefined;
+    const n = try tmp.dir.realPath(testing.io, &buf);
+    startRecording(buf[0..n]);
+    defer dev_recording.TestAccess.reset();
+    try testing.expect(dev_recording.active());
+
+    resetState();
+    tapToggle();
+    try testing.expect(!subject.ff_active);
+    engageHold();
+    try testing.expect(!subject.ff_active);
+}

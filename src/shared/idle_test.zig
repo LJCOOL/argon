@@ -74,3 +74,10 @@ test "warning expiry powers off" {
     _ = timer.step(start);
     try testing.expectEqual(IdleAction.power_off, timer.step(start + ten_sec_ns));
 }
+
+test "keep-awake step never warns or powers off" {
+    var timer = IdleTimer.init(1);
+    try testing.expectEqual(IdleAction.noop, timer.stepKeepAwake(1 + two_min_ns, true));
+    try testing.expectEqual(IdleAction.noop, timer.stepKeepAwake(1 + 2 * two_min_ns + ten_sec_ns, true));
+    try testing.expect(!timer.warning_active);
+}

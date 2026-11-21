@@ -518,6 +518,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("runner_log", runner_log_mod);
     runner_mod.addImport("libretro", libretro_mod);
     const runner_ff_mod = appModule(b, target, optimize, .{ .root = "src/runner/ff.zig" });
+    runner_ff_mod.addImport("dev_recording", dev_recording_mod);
     const runner_shutdown_lifecycle_mod = appModule(b, target, optimize, .{ .root = "src/runner/shutdown_lifecycle.zig" });
     const runner_input_mod = appModule(b, target, optimize, .{ .root = "src/runner/input.zig", .libc = true });
     runner_input_mod.addImport("clock", clock_mod);

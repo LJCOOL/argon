@@ -8,7 +8,6 @@ const libretro = @import("libretro");
 const save_state_menu = @import("save_state_menu.zig");
 const video = @import("../video/root.zig");
 const argonrun_log = @import("runner_log");
-const monotonicNs = @import("clock").monotonicNs;
 
 /// Carries the session values the menu needs.
 pub const Config = struct {
@@ -83,7 +82,7 @@ pub const Overlay = struct {
                 _ = menu.handle(save_state_menu.eventForButtonLayout(event, menu_button_layout), fns, allocator);
             }
 
-            const now_i: i64 = @intCast(monotonicNs());
+            const now_i: i64 = @intCast(video.uiNowNs());
             menu.renderWithLayout(allocator, self.canvas.?, now_i, .{
                 .background = config.background,
                 .foreground = config.foreground,

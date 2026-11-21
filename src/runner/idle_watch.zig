@@ -2,6 +2,7 @@
 const std = @import("std");
 const idle = @import("idle");
 const osd = @import("osd");
+const dev_recording = @import("dev_recording");
 const input = @import("runner_input");
 const video = @import("video/root.zig");
 const signal_mod = @import("signal.zig");
@@ -19,8 +20,10 @@ pub const IdleWatch = struct {
 
     /// Refreshes activity from input and advances warning or power-off transitions.
     pub fn update(self: *IdleWatch, input_state: *input.State) void {
-        if (input.consumeAnyEventSeen(input_state)) self.timer.noteActivity(monotonicNsSigned());
-        switch (self.timer.step(monotonicNsSigned())) {
+        const now = monotonicNsSigned();
+        if (input.consumeAnyEventSeen(input_state)) self.timer.noteActivity(now);
+        // A recording take keeps the device awake.
+        switch (self.timer.stepKeepAwake(now, dev_recording.active())) {
             .noop => {},
             .enter_warning => {
                 if (osd.get().active_osd == .settings) {} else {

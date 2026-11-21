@@ -641,7 +641,10 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/shared/idle_test.zig" });
 
-    _ = addTest(b, test_step, optimize, .{ .root = "src/runner/ff_test.zig" });
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/ff_test.zig",
+        .imports = &.{.{ .name = "dev_recording", .module = host_dev_recording_mod }},
+    });
 
     _ = addTest(b, test_step, optimize, .{
         .root = "src/launcher/power/daemon_test.zig",
@@ -797,7 +800,10 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const host_input_mod = hostModule(b, optimize, .{ .root = "src/input/input.zig", .imports = &.{.{ .name = "device", .module = test_dev_mod }} });
 
-    const host_runner_ff_mod = hostModule(b, optimize, .{ .root = "src/runner/ff.zig" });
+    const host_runner_ff_mod = hostModule(b, optimize, .{
+        .root = "src/runner/ff.zig",
+        .imports = &.{.{ .name = "dev_recording", .module = host_dev_recording_mod }},
+    });
     const host_runner_shutdown_lifecycle_mod = hostModule(b, optimize, .{ .root = "src/runner/shutdown_lifecycle.zig" });
     const host_runner_input_mod = hostModule(b, optimize, .{
         .root = "src/runner/input.zig",

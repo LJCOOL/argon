@@ -189,6 +189,9 @@ pub fn writeSaveStateFrame(path: [:0]const u8) bool {
 /// Presents a runner-owned UI canvas through the normal framebuffer/page path.
 pub fn presentUiFrame(pixels: []const u32) void {
     const framebuffer = &video_state.current().framebuffer;
+    const recording = dev_recording.active();
+    var recorded = false;
+    defer if (recording and !recorded) video_record.recordMenuRepeat();
     const pixel_count = buf_size / @sizeOf(u32);
     if (pixels.len < pixel_count) return;
     settleDeferredPresentFailure();
@@ -197,6 +200,7 @@ pub fn presentUiFrame(pixels: []const u32) void {
     if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
     const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
     @memcpy(destination[0..pixel_count], pixels[0..pixel_count]);
+    if (recording) recorded = video_record.recordMenuPage(back);
     submitVideoBuffer(back, dev_screenshot.pending());
 }
 
@@ -853,19 +857,24 @@ pub const renderDiscOsdIfActive = osd_events.renderDiscOsdIfActive;
 /// Submits the cached settings background with the current animated card.
 pub fn compositeAndSubmitSettingsFrame() void {
     const framebuffer = &video_state.current().framebuffer;
+    // While recording, compose in software so the page holds the card, and record every submit.
+    const recording = dev_recording.active();
+    var recorded = false;
+    defer if (recording and !recorded) video_record.recordMenuRepeat();
     settleDeferredPresentFailure();
     if (!prepareSettingsBackground()) return;
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     if (back >= NUM_PAGES) return;
     if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
     const screenshot_pending = dev_screenshot.pending();
-    if (tryBeginSettingsFrame(back)) |frame| {
+    if (!recording) if (tryBeginSettingsFrame(back)) |frame| {
         queueHardwareFrame(frame, back, screenshot_pending);
         framebuffer.db_page = back;
         return;
-    }
+    };
     @memcpy(framebuffer.pixel_bufs[back][0..], settings_view.backgroundBytes());
     if (osd_plan.visibleOsdTile(activeOsdState())) |tile| settings_view.blendSettingsCard(back, tile);
+    if (recording) recorded = video_record.recordMenuPage(back);
     submitVideoBuffer(back, screenshot_pending);
 }
 
@@ -911,6 +920,8 @@ const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the video clock for regression tests.
+    pub const video_clock = clock;
     /// Provides the original declaration for regression tests.
     pub const FF_BADGE_X = osd_plan.FF_BADGE_X;
     /// Provides the original declaration for regression tests.

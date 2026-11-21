@@ -44,13 +44,14 @@ pub const MenuButton = struct {
         if (!input.consumeMenuReleased(input_state)) return false;
         const hold_us = (@as(i64, input_state.menu_up_ts_sec) - @as(i64, input_state.menu_down_ts_sec)) * 1_000_000 +
             (@as(i64, input_state.menu_up_ts_usec) - @as(i64, input_state.menu_down_ts_usec));
-        const exit_ok = !input.saveStateMenuIsActive(input_state) and !input_state.menu_screen_swap_used and input.menuExitHolds(hold_us, input_state.menu_down_seen, input_state.menu_vol_used, input_state.menu_disc_used, input_state.menu_ff_used, input_state.menu_screenshot_used, input_state.menu_save_state_used) and
+        const exit_ok = !input.saveStateMenuIsActive(input_state) and !input_state.menu_screen_swap_used and !input_state.menu_record_used and input.menuExitHolds(hold_us, input_state.menu_down_seen, input_state.menu_vol_used, input_state.menu_disc_used, input_state.menu_ff_used, input_state.menu_screenshot_used, input_state.menu_save_state_used) and
             osd.get().active_osd != .settings;
         input_state.menu_down_seen = false;
         input_state.menu_vol_used = false;
         input_state.menu_disc_used = false;
         input_state.menu_ff_used = false;
         input_state.menu_screenshot_used = false;
+        input_state.menu_record_used = false;
         input_state.menu_save_state_used = false;
         input_state.menu_screen_swap_used = false;
         return exit_ok;

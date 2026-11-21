@@ -2,7 +2,6 @@
 const std = @import("std");
 
 const libretro = @import("libretro");
-const monotonicNs = @import("clock").monotonicNs;
 const video = @import("../video/root.zig");
 const osd = @import("osd");
 const display_effect_mod = @import("display_effect");
@@ -148,7 +147,7 @@ fn applySaved(params: anytype, allocator: std.mem.Allocator, saved: console_sett
 
 /// Handles settings input, preview, and persistence.
 pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const input.State) void {
-    const now = @as(i64, @intCast(monotonicNs()));
+    const now = @as(i64, @intCast(video.uiNowNs()));
     video.renderOsdAnimState();
     if (osd.get().anim_state == .idle) {
         video.clearRawSnapshot();

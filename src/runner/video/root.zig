@@ -111,6 +111,10 @@ pub const requestRawSnapshot = video.requestRawSnapshot;
 
 /// Starts or continues retaining the latest valid core frame for Save States.
 pub const requestSaveStateFrame = video.requestSaveStateFrame;
+/// Returns UI time: simulated while a recording captures a menu, monotonic otherwise.
+pub const uiNowNs = @import("video_clock.zig").nowNs;
+/// Steps the fixed-rate menu recording clock once per runner loop.
+pub const stepMenuRecordClock = @import("video_clock.zig").stepMenuRecordClock;
 /// Re-exports the recorded core frame rate setter.
 pub const setCoreFps = @import("video_state.zig").setCoreFps;
 

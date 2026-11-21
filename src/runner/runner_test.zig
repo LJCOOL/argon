@@ -75,3 +75,11 @@ test "input init failure refuses launch with a launcher message" {
     try std.testing.expect(message != null);
     try std.testing.expect(subject.TestAccess.startInput(Working, &state, .{}) == null);
 }
+
+test "dsperate frame skipping keeps video on while recording" {
+    const intent = subject.TestAccess.steadyCoreAvIntent;
+    try std.testing.expectEqual(subject.TestAccess.AvIntent.suppress_video, intent(true, true, false));
+    try std.testing.expectEqual(subject.TestAccess.AvIntent.normal, intent(true, true, true));
+    try std.testing.expectEqual(subject.TestAccess.AvIntent.normal, intent(false, true, false));
+    try std.testing.expectEqual(subject.TestAccess.AvIntent.normal, intent(true, false, false));
+}

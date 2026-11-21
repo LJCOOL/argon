@@ -80,6 +80,10 @@ pub const State = struct {
     menu_ff_used: bool = false,
     /// Whether Menu+Y consumed this Menu cycle.
     menu_screenshot_used: bool = false,
+    /// Marks a Menu+L1 recording chord in this Menu cycle so release does not exit.
+    menu_record_used: bool = false,
+    /// Queues one development recording toggle for the runner loop.
+    pending_record_toggle: bool = false,
     /// Whether Menu+X consumed this Menu cycle.
     menu_save_state_used: bool = false,
     /// Whether Menu+R2 consumed this Menu cycle.
@@ -552,6 +556,23 @@ fn handleDevScreenshotEvent(
     return true;
 }
 
+/// Consumes Menu+L1 in dev mode: one toggle per Menu cycle, L1 held from the core until released.
+fn handleDevRecordEvent(s: *State, code: u16, value: i32, enabled: bool) bool {
+    if (!enabled or !s.menu_held or buttons.fromKeycode(code) != .l1) return false;
+    if (value == EV_KEY_DOWN and !s.menu_record_used) s.pending_record_toggle = true;
+    s.menu_record_used = true;
+    s.button_state &= ~joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L);
+    s.suppressed_keys[buttons.keycode(.l1)] = value != EV_KEY_UP;
+    return true;
+}
+
+/// Returns and clears the pending recording toggle.
+pub fn consumePendingRecordToggle(s: *State) bool {
+    const p = s.pending_record_toggle;
+    s.pending_record_toggle = false;
+    return p;
+}
+
 /// Consumes Menu+X without feature gating and queues one menu-open edge per Menu cycle.
 pub fn handleSaveStateOpenEvent(
     s: *State,
@@ -591,6 +612,7 @@ pub fn inputPollCallback() callconv(.c) void {
                 s.menu_disc_used = false;
                 s.menu_ff_used = false;
                 s.menu_screenshot_used = false;
+                s.menu_record_used = false;
                 s.menu_save_state_used = false;
                 s.menu_screen_swap_used = false;
             }
@@ -616,6 +638,7 @@ pub fn inputPollCallback() callconv(.c) void {
                     s.menu_disc_used = false;
                     s.menu_ff_used = false;
                     s.menu_screenshot_used = false;
+                    s.menu_record_used = false;
                     s.menu_save_state_used = false;
                     s.menu_screen_swap_used = false;
                 }
@@ -625,6 +648,7 @@ pub fn inputPollCallback() callconv(.c) void {
             if (ev.value == EV_KEY_DOWN) {
                 s.menu_held = true;
                 s.menu_screenshot_used = false;
+                s.menu_record_used = false;
                 s.menu_down_seen = true;
                 s.menu_down_ts_sec = ev.time_sec;
                 s.menu_down_ts_usec = ev.time_usec;
@@ -659,6 +683,8 @@ pub fn inputPollCallback() callconv(.c) void {
         }
 
         if (s.save_state_menu_active) {
+            if (buttons.fromKeycode(ev.code) == .l1 and isSuppressedKey(s, ev.code, ev.value)) continue;
+            if (handleDevRecordEvent(s, ev.code, ev.value, dev_screenshot.devModeEnabled())) continue;
             if (handleDevScreenshotEvent(
                 s.menu_held,
                 ev.code,
@@ -680,6 +706,8 @@ pub fn inputPollCallback() callconv(.c) void {
             dev_screenshot.devModeEnabled(),
             &s.menu_screenshot_used,
         )) continue;
+
+        if (handleDevRecordEvent(s, ev.code, ev.value, dev_screenshot.devModeEnabled())) continue;
 
         if (handleSaveStateOpenEvent(s, s.menu_held, ev.code, ev.value, &s.menu_save_state_used)) continue;
 

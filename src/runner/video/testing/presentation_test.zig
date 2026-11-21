@@ -2008,3 +2008,56 @@ test "recording repeats the previous frame when a core frame cannot be composed"
     defer std.testing.allocator.free(second);
     try std.testing.expectEqualSlices(u8, first, second);
 }
+
+test "recording a menu frame opens a 60 fps runner_menu segment and the core reopens runner_core" {
+    var f: RecordingFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const source: u32 = 0x00112233;
+    video_state.setCoreFps(50.0);
+
+    videoRefreshCallback(&source, 1, 1, 4);
+    const ui = try std.testing.allocator.alloc(u32, device.config.screen_width * device.config.screen_height);
+    defer std.testing.allocator.free(ui);
+    @memset(ui, 0x00445566);
+    subject.presentUiFrame(ui);
+    subject.presentUiFrame(ui);
+    videoRefreshCallback(&source, 1, 1, 4);
+
+    try std.testing.expectEqual(@as(usize, 4), try f.frameCount());
+    var buf: [4096]u8 = undefined;
+    const json = try f.tmp.dir.readFile(std.testing.io, "recordings/take-0001/take.json", &buf);
+    try std.testing.expect(std.mem.indexOf(u8, json, "{\"start\":0,\"producer\":\"runner_core\",\"fps\":50,") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "{\"start\":1,\"producer\":\"runner_menu\",\"fps\":60,") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "{\"start\":3,\"producer\":\"runner_core\",\"fps\":50,") != null);
+}
+
+test "recording the settings card writes a runner_menu frame on every submit" {
+    var f: RecordingFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const source: u32 = 0x00778899;
+
+    videoRefreshCallback(&source, 1, 1, 4);
+    subject.compositeAndSubmitSettingsFrame();
+
+    try std.testing.expectEqual(@as(usize, 2), try f.frameCount());
+    var buf: [4096]u8 = undefined;
+    const json = try f.tmp.dir.readFile(std.testing.io, "recordings/take-0001/take.json", &buf);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"producer\":\"runner_menu\",\"fps\":60,") != null);
+}
+
+test "menu record clock steps one fixed frame per menu frame" {
+    const clock = subject.TestAccess.video_clock;
+    const saved = clock.test_clock;
+    clock.test_clock = .{};
+    defer clock.test_clock = saved;
+    defer clock.stepMenuRecordClock(false);
+    clock.stepMenuRecordClock(true);
+    const first = clock.nowNs();
+    clock.stepMenuRecordClock(true);
+    clock.stepMenuRecordClock(true);
+    try std.testing.expectEqual(first + 2 * clock.FRAME_NS, clock.nowNs());
+    clock.stepMenuRecordClock(false);
+    try std.testing.expect(clock.nowNs() >= first);
+}

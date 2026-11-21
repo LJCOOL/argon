@@ -15,6 +15,7 @@ const signal_mod = @import("signal.zig");
 const audio = @import("audio/root.zig");
 const input = @import("runner_input");
 const ff = @import("runner_ff");
+const dev_recording = @import("dev_recording");
 const argonrun_log = @import("runner_log");
 const device = @import("device");
 const toml = @import("toml");
@@ -467,6 +468,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         .audio_state = &audio_state,
     };
 
+    const is_dsperate = std.mem.eql(u8, params.core_name, "dsperate");
     while (!signal_mod.isShutdownRequested()) {
         if (device.config.capabilities.suspend_to_ram) switch (signal_mod.takeSleepRequest()) {
             .none => {},
@@ -482,9 +484,13 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         var benchmark_elapsed_ns: ?u64 = null;
 
         input.inputPollCallback();
+        if (input.consumePendingRecordToggle(&input_state)) toggleRecording(params.io);
         if (input.consumePendingScreenSwap(&input_state)) video.toggleDsScreens();
 
         save_overlay.openIfRequested(allocator, &input_state, overlay_config);
+        // Recorded menu frames advance UI time by one fixed 60 Hz step each.
+        video.stepMenuRecordClock(dev_recording.active() and
+            (input.saveStateMenuIsActive(&input_state) or osd.get().active_osd == .settings));
         if (save_overlay.runFrame(allocator, &input_state, &fns, overlay_config)) {
             frame_pacing.pace(&deadline_ns, frame_target_ns);
             continue;
@@ -504,7 +510,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 osd.startDismissal(@as(i64, @intCast(monotonicNs())));
             }
             settings_card.initialize(&params, allocator);
-            osd.triggerOsd(.settings, 0, 0, 0, @as(i64, @intCast(monotonicNs())));
+            osd.triggerOsd(.settings, 0, 0, 0, @as(i64, @intCast(video.uiNowNs())));
         } else if (capture_outcome == .failed) {
             argonrun_log.warn("runner: settings snapshot failed; card remains closed");
         }
@@ -516,8 +522,11 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
                 if (bench.enabled) {
                     benchmark_elapsed_ns = bench.runFrame(fns.retro_run, control_ops);
                 } else {
-                    invokeCore(fns.retro_run, if (std.mem.eql(u8, params.core_name, "dsperate") and
-                        (video_state.flags.skip_frame or video_state.flags.ff_suppress_present)) .suppress_video else .normal);
+                    invokeCore(fns.retro_run, steadyCoreAvIntent(
+                        is_dsperate,
+                        video_state.flags.skip_frame or video_state.flags.ff_suppress_present,
+                        dev_recording.active(),
+                    ));
                     control_iteration.runSteadyStateControls(control_ops, false);
                 }
             }
@@ -566,6 +575,18 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     return .{ .autosave_saved = save_ok };
 }
 
+/// Chooses the core's AV intent for a steady-state frame. dsperate may skip video on a
+/// skipped or fast-forwarded frame, except while recording, when every tick must present.
+fn steadyCoreAvIntent(is_dsperate: bool, skip_video: bool, recording: bool) libretro.AvIntent {
+    return if (is_dsperate and skip_video and !recording) .suppress_video else .normal;
+}
+
+/// Starts or stops a recording take; starting drops any fast-forward.
+fn toggleRecording(io: std.Io) void {
+    dev_recording.toggle(io);
+    if (dev_recording.active()) ff.resetState();
+}
+
 const ModuleTestOwner = @This();
 
 const runner_startInput = startInput;
@@ -580,4 +601,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const InputState = input.State;
     /// Provides the original declaration for regression tests.
     pub const InputMode = input.Mode;
+    /// Provides the steady-state AV intent choice for regression tests.
+    pub const steadyCoreAvIntent = ModuleTestOwner.steadyCoreAvIntent;
+    /// Provides the AV intent type for regression tests.
+    pub const AvIntent = libretro.AvIntent;
 } else struct {};

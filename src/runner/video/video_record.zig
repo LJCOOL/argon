@@ -20,6 +20,10 @@ fn beginSegment(io: std.Io) void {
     dev_recording.beginSegment(io, .runner_core, video_state.current().session.core_fps, orientation);
 }
 
+fn beginMenuSegment(io: std.Io) void {
+    dev_recording.beginSegment(io, .runner_menu, 60, orientation);
+}
+
 fn writePage(io: std.Io, bytes: []const u8) void {
     const aligned: []align(@alignOf(u32)) const u8 = @alignCast(bytes[0..buf_size]);
     dev_recording.writeFrame(io, std.mem.bytesAsSlice(u32, aligned), width, height, width);
@@ -51,5 +55,22 @@ pub fn recordRepeat() void {
     if (!dev_recording.active()) return;
     const framebuffer = &video_state.current().framebuffer;
     beginSegment(framebuffer.g_io);
+    dev_recording.writeRepeat(framebuffer.g_io);
+}
+
+/// Records a composed in-game menu page before it is presented; false when nothing was written.
+pub fn recordMenuPage(back: u32) bool {
+    if (!dev_recording.active() or back >= NUM_PAGES) return false;
+    const framebuffer = &video_state.current().framebuffer;
+    beginMenuSegment(framebuffer.g_io);
+    writePage(framebuffer.g_io, framebuffer.pixel_bufs[back][0..]);
+    return true;
+}
+
+/// Repeats the previous recorded frame for a menu frame that wrote nothing.
+pub fn recordMenuRepeat() void {
+    if (!dev_recording.active()) return;
+    const framebuffer = &video_state.current().framebuffer;
+    beginMenuSegment(framebuffer.g_io);
     dev_recording.writeRepeat(framebuffer.g_io);
 }

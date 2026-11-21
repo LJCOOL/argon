@@ -1147,3 +1147,89 @@ test "runner tracks Brick d-pad key codes" {
     subject.TestAccess.trackPhysicalKey(&state, 0x2ff, 1);
     try std.testing.expect(state.physical_keys[767]);
 }
+
+test "menu+L1 with dev mode queues one recording toggle and consumes the chord" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    dev_screenshot.TestAccess.setDevMode(true);
+    defer dev_screenshot.TestAccess.setDevMode(null);
+
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_L, EV_KEY_DOWN),
+        chordKey(device.config.KEY_L, 2),
+        chordKey(device.config.KEY_L, EV_KEY_UP),
+        chordKey(device.config.KEY_MENU, EV_KEY_UP),
+    });
+    try std.testing.expect(subject.consumePendingRecordToggle(&h.st));
+    try std.testing.expect(!subject.consumePendingRecordToggle(&h.st));
+    try std.testing.expect(!h.st.pending_settings_open);
+    try std.testing.expect(h.st.menu_record_used);
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L));
+}
+
+test "menu+L1 keeps L1 from the core until released after Menu" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    dev_screenshot.TestAccess.setDevMode(true);
+    defer dev_screenshot.TestAccess.setDevMode(null);
+
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_L, EV_KEY_DOWN),
+        chordKey(device.config.KEY_MENU, EV_KEY_UP),
+        chordKey(device.config.KEY_L, 2),
+    });
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L));
+    try h.feed(&.{
+        chordKey(device.config.KEY_L, EV_KEY_UP),
+        chordKey(device.config.KEY_L, EV_KEY_DOWN),
+    });
+    try std.testing.expect(h.st.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L) != 0);
+    try std.testing.expect(subject.consumePendingRecordToggle(&h.st));
+    try std.testing.expect(!subject.consumePendingRecordToggle(&h.st));
+}
+
+test "menu+L1 without dev mode passes L1 through" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    dev_screenshot.TestAccess.setDevMode(false);
+    defer dev_screenshot.TestAccess.setDevMode(null);
+
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_L, EV_KEY_DOWN),
+    });
+    try std.testing.expect(!subject.consumePendingRecordToggle(&h.st));
+    try std.testing.expect(h.st.button_state & joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_L) != 0);
+}
+
+test "menu+L1 toggles recording while the save state menu is open" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    dev_screenshot.TestAccess.setDevMode(true);
+    defer dev_screenshot.TestAccess.setDevMode(null);
+
+    h.st.save_state_menu_active = true;
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_L, EV_KEY_DOWN),
+        chordKey(device.config.KEY_L, EV_KEY_UP),
+        chordKey(device.config.KEY_MENU, EV_KEY_UP),
+    });
+    try std.testing.expect(subject.consumePendingRecordToggle(&h.st));
+    try std.testing.expect(h.st.save_state_menu_active);
+    try std.testing.expectEqual(@as(usize, 0), h.st.save_state_menu_event_count);
+}
