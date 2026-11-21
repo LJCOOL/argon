@@ -504,3 +504,18 @@ test "recording forces flat frames so every frame is captured" {
     try std.testing.expect(!layeredCandidate(true, subject.TestAccess.captureBlocksLayers(false, true)));
     try std.testing.expect(layeredCandidate(true, subject.TestAccess.captureBlocksLayers(false, false)));
 }
+
+test "recording clock re-anchors to wall time after a game returns" {
+    const f = subject.TestAccess.FRAME_NS;
+    var clock: subject.TestAccess.RecordClock = .{};
+    clock.sync(true, 1_000_000_000);
+    clock.completeTick();
+    const sim_before = clock.uiNowNs();
+    // A game ran in-process for a minute.
+    clock.reanchor(61_000_000_000);
+    try std.testing.expect(clock.due(61_000_000_000));
+    clock.completeTick();
+    try std.testing.expect(!clock.due(61_000_000_000 + f - 1));
+    // Simulated UI time continues from where the take left the launcher.
+    try std.testing.expectEqual(sim_before + f, clock.uiNowNs());
+}

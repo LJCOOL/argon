@@ -567,6 +567,12 @@ pub const FrameLoop = struct {
                 }
                 runner.synchronizeHeadphone(true);
                 const outcome = try self.launch.executePending(screen_mod.getMonotonicNs());
+                // The game blocked this loop; resume the take's schedule from now and keep UI time
+                // in the simulated domain the returning transition was stamped in.
+                const return_wall_ns = screen_mod.getMonotonicNs();
+                self.record_clock.reanchor(return_wall_ns);
+                ctx.frame_deadline = return_wall_ns;
+                screen_mod.setUiClock(if (dev_recording.active() and self.record_clock.running) self.record_clock.uiNowNs() else null);
                 if (outcome == .poweroff_requested) {
                     try ensureRunnerPoweroff(self.deps.power_worker);
                     self.deps.poweroff_waited.* = true;
@@ -965,6 +971,12 @@ const RecordClock = struct {
     /// Simulated UI time of the frame being produced.
     pub fn uiNowNs(self: *const RecordClock) i64 {
         return self.base_ns + self.frames * FRAME_NS;
+    }
+
+    /// Restarts the tick schedule at `wall_ns` after the loop was blocked (an in-process game),
+    /// so no backlog is written; simulated UI time continues unchanged.
+    pub fn reanchor(self: *RecordClock, wall_ns: i64) void {
+        if (self.running) self.next_tick_ns = wall_ns;
     }
 
     /// Marks the due frame as written.
