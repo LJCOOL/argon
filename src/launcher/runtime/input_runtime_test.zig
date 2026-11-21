@@ -141,8 +141,11 @@ test "launcher record callback toggles a take in dev mode" {
     const ops = runtime.drainOps();
     try std.testing.expect(ops.screenshot_enabled);
 
+    ctx.frame_deadline = 1;
     ops.on_record(ops.context);
     try std.testing.expect(dev_recording.active());
+    // Starting a take restarts a stale frame schedule from now.
+    try std.testing.expect(ctx.frame_deadline > 1);
     ops.on_record(ops.context);
     try std.testing.expect(!dev_recording.active());
 }

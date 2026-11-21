@@ -203,7 +203,7 @@ pub const OsdStripFrame = struct {
 
 /// Updates OSD animation, renders a stale tile, and returns a visible strip.
 pub fn prepareOsdStrip(ctx: *Ctx, layout: Layout) ?OsdStripFrame {
-    osd.updateAnimState(screen_mod.getMonotonicNs());
+    osd.updateAnimState(screen_mod.uiNowNs());
     if (!osd.osdShouldRender() or !osd.activeOsdIsStrip()) return null;
     const position = osd.layoutTilePosition(layout, osd.getActiveCardType(), osd.get().anim_t, osd.get().anim_state != .dismissing);
     const animated_y = position.y;

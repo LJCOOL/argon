@@ -37,7 +37,7 @@ fn renderHorizontalMetadata(ctx: *const Ctx, state: *const RomBrowseState, zctx:
     // Same shape as widgets.drawSelectedRow, premultiplied so the faded fill blends.
     const fill_alpha: u8 = @intCast(@as(u32, @as(u8, @truncate(fill >> 24))) * opacity / 255);
     try ui.roundedRectClipped(zctx, pill.x + transition_x, pill.y + transition_y, pill.width, pill.height, radius, ui.withAlpha(ui.argbFromU32(fill), fill_alpha), .fill, 0.0);
-    const title_offset = marquee.computeMarqueeOffsetScaled(title_width, pill.width - 2.0 * radius, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
+    const title_offset = marquee.computeMarqueeOffsetScaled(title_width, pill.width - 2.0 * radius, ctx.marquee_start_ns, screen_mod.uiNowNs(), f.layout.scale);
     atlas.drawTextClippedOpacity(
         title_atlas,
         pixels,
@@ -180,7 +180,7 @@ pub fn render(ctx: *Ctx, payload: *RomBrowseState) !void {
         const atl = atlas.getAtlas(.regular, @as(f64, @floatFromInt(f.metrics.body_font)));
         const marquee_offset: f64 = if (is_sel) blk: {
             const tw = atlas.measureText(atl, entry.display_name);
-            break :blk marquee.computeMarqueeOffsetScaled(tw, panel_width - f.metrics.bar_margin_x - bar_right_margin - 2.0 * f.metrics.bar_radius, ctx.marquee_start_ns, screen_mod.getMonotonicNs(), f.layout.scale);
+            break :blk marquee.computeMarqueeOffsetScaled(tw, panel_width - f.metrics.bar_margin_x - bar_right_margin - 2.0 * f.metrics.bar_radius, ctx.marquee_start_ns, screen_mod.uiNowNs(), f.layout.scale);
         } else 0.0;
 
         const text_inset = if (is_sel) f.metrics.bar_margin_x + f.metrics.bar_radius else 0.0;

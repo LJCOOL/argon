@@ -46,6 +46,8 @@ pub const LauncherEventState = struct {
     menu_dispatch_pending: bool = false,
     /// Whether input is quarantined until synchronization.
     input_recovery_pending: bool = false,
+    /// Whether the record chord owns the record key until it is released.
+    record_latched: bool = false,
 };
 
 /// Side effects and dispatch eligibility for one launcher event.
@@ -134,7 +136,7 @@ pub const LauncherDrainOps = struct {
     /// Receives one development screenshot request.
     on_screenshot: *const fn (?*anyopaque) void = noScreenshot,
     /// Receives one development recording toggle (Menu+L1, gated by `screenshot_enabled`).
-    on_record: *const fn (?*anyopaque) void = noScreenshot,
+    on_record: *const fn (?*anyopaque) void = noRecord,
     /// Resets state after dropped input and returns the quarantine state.
     on_input_lost: *const fn (?*anyopaque, LauncherEventState) LauncherEventState,
     /// Rebuilds tracked state after SYN_REPORT ends quarantine.
@@ -149,6 +151,10 @@ fn noNotification(context: ?*anyopaque) bool {
 }
 
 fn noScreenshot(context: ?*anyopaque) void {
+    _ = context;
+}
+
+fn noRecord(context: ?*anyopaque) void {
     _ = context;
 }
 
@@ -270,6 +276,12 @@ pub fn processLauncherEvent(
         return .{ .state = next_state, .decision = decision };
     }
 
+    if (next_state.record_latched and event.code == record_code) {
+        if (event.value == 0) next_state.record_latched = false;
+        decision.consumed = true;
+        return .{ .state = next_state, .decision = decision };
+    }
+
     const codes = ChordCodes{ .vol_up = vol_up_code, .vol_down = vol_down_code, .screenshot = screenshot_code, .record = record_code };
     switch (classifySystemChord(event, next_state.menu_held, codes, screenshot_enabled)) {
         .screenshot => |pressed| {
@@ -281,6 +293,7 @@ pub fn processLauncherEvent(
             next_state.menu_dispatch_pending = false;
             decision.consumed = true;
             decision.record = pressed;
+            next_state.record_latched = event.value != 0;
         },
         .brightness => |delta| {
             next_state.menu_vol_used = true;

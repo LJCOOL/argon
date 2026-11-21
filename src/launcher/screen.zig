@@ -146,5 +146,18 @@ pub fn getMonotonicNs() i64 {
     return clock.monotonicNsSigned();
 }
 
+var ui_clock_override: ?i64 = null;
+
+/// Returns the time UI animations read: the recording clock while a take is recording, otherwise
+/// monotonic time. Frame-loop thread only.
+pub fn uiNowNs() i64 {
+    return ui_clock_override orelse getMonotonicNs();
+}
+
+/// Pins `uiNowNs` to a simulated time, or restores monotonic time with null. Frame-loop thread only.
+pub fn setUiClock(now_ns: ?i64) void {
+    ui_clock_override = now_ns;
+}
+
 /// Names displayed by the font selector.
 pub const font_options = [_][]const u8{ "Exo 2", "Roboto", "Iosevka" };

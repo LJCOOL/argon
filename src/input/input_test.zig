@@ -855,3 +855,22 @@ test "drainLauncherEvents emits one record toggle for Menu+L1 and dispatches not
     try std.testing.expectEqual(@as(usize, 0), spy.screenshot_len);
     try std.testing.expectEqual(LauncherDrainStatus.drained, result.status);
 }
+
+test "record chord keeps L1 consumed until release even after Menu goes up" {
+    const K = device.config;
+    var state: LauncherEventState = .{};
+    state = processLauncherEvent(testEvent(K.KEY_MENU, EV_KEY_DOWN), state, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, true).state;
+    const down = processLauncherEvent(testEvent(K.KEY_L, EV_KEY_DOWN), state, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, true);
+    try std.testing.expect(down.decision.record);
+    const menu_up = processLauncherEvent(testEvent(K.KEY_MENU, 0), down.state, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, true);
+    try std.testing.expect(!menu_up.decision.dispatch);
+    const repeat = processLauncherEvent(testEvent(K.KEY_L, 2), menu_up.state, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, true);
+    try std.testing.expect(repeat.decision.consumed);
+    try std.testing.expect(!repeat.decision.dispatch);
+    const up = processLauncherEvent(testEvent(K.KEY_L, 0), repeat.state, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, true);
+    try std.testing.expect(up.decision.consumed);
+    try std.testing.expect(!up.decision.dispatch);
+    try std.testing.expect(!up.state.record_latched);
+    const again = processLauncherEvent(testEvent(K.KEY_L, EV_KEY_DOWN), up.state, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, true);
+    try std.testing.expect(again.decision.dispatch);
+}

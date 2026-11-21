@@ -248,7 +248,7 @@ pub const InputRuntime = struct {
                 const level = if (adjustment == .changed) adjustment.changed else vol_brt.currentBrightnessPercent();
                 self.ctx.brt_osd_last_read = level;
                 const now = screen_mod.getMonotonicNs();
-                osd.triggerOsd(.brightness, level, 0, 1_000_000_000, now);
+                osd.triggerOsd(.brightness, level, 0, 1_000_000_000, screen_mod.uiNowNs());
                 self.ctx.frame_deadline = now;
             },
             .failed => {},
@@ -269,6 +269,8 @@ pub const InputRuntime = struct {
         const self: *InputRuntime = @ptrCast(@alignCast(context_ptr.?));
         if (!dev_screenshot.devModeEnabled()) return;
         dev_recording.toggle(self.ctx.io);
+        // A static screen leaves the deadline stale; restart the frame schedule from now.
+        if (dev_recording.active()) self.ctx.frame_deadline = screen_mod.getMonotonicNs();
     }
 
     fn publishVolume(self: *InputRuntime, adjustment: vol_brt.Adjustment) void {
@@ -277,7 +279,7 @@ pub const InputRuntime = struct {
                 const level = if (adjustment == .changed) adjustment.changed else vol_brt.currentVolumePercent();
                 self.ctx.osd_last_read = level;
                 const now = screen_mod.getMonotonicNs();
-                osd.triggerOsd(.volume, level, 0, 1_000_000_000, now);
+                osd.triggerOsd(.volume, level, 0, 1_000_000_000, screen_mod.uiNowNs());
                 self.ctx.frame_deadline = now;
             },
             .failed => {},

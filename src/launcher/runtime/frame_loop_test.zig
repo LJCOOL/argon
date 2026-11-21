@@ -455,12 +455,41 @@ test "recording orientation follows the screenshot rule" {
     }
 }
 
-test "recording keeps late frame deadlines instead of skipping frames" {
-    const next = subject.TestAccess.nextFrameDeadline;
+test "recording clock advances UI time one frame per tick regardless of wall time" {
     const f = subject.TestAccess.FRAME_NS;
-    try std.testing.expectEqual(@as(i64, 1_000), next(1_000 - f, 1_000, false));
-    try std.testing.expectEqual(@as(i64, 5_000_000_000), next(0, 5_000_000_000, false));
-    try std.testing.expectEqual(f, next(0, 5_000_000_000, true));
+    var clock: subject.TestAccess.RecordClock = .{};
+    clock.sync(true, 1_000_000_000);
+    try std.testing.expect(clock.due(1_000_000_000));
+    try std.testing.expectEqual(@as(i64, 1_000_000_000), clock.uiNowNs());
+    clock.completeTick();
+    // Input wakes the loop between ticks: not due, UI time unchanged.
+    try std.testing.expect(!clock.due(1_000_000_000 + f - 1));
+    try std.testing.expectEqual(1_000_000_000 + f, clock.uiNowNs());
+    // A slow write leaves wall time far ahead; each tick still advances exactly one frame.
+    try std.testing.expect(clock.due(9_000_000_000));
+    clock.completeTick();
+    try std.testing.expectEqual(1_000_000_000 + 2 * f, clock.uiNowNs());
+    clock.sync(true, 9_000_000_000);
+    try std.testing.expectEqual(1_000_000_000 + 2 * f, clock.uiNowNs());
+    // Stop then restart: the schedule restarts from the new wall time, no stale backlog.
+    clock.sync(false, 9_000_000_000);
+    try std.testing.expect(!clock.due(9_000_000_000));
+    clock.sync(true, 20_000_000_000);
+    try std.testing.expectEqual(@as(i64, 20_000_000_000), clock.uiNowNs());
+    clock.completeTick();
+    try std.testing.expect(!clock.due(20_000_000_000 + f - 1));
+}
+
+test "UI clock override drives OSD and launch transition by one frame step" {
+    const screen_mod = @import("screen");
+    const f = subject.TestAccess.FRAME_NS;
+    defer screen_mod.setUiClock(null);
+    screen_mod.setUiClock(5_000_000_000);
+    try std.testing.expectEqual(@as(i64, 5_000_000_000), screen_mod.uiNowNs());
+    screen_mod.setUiClock(5_000_000_000 + f);
+    try std.testing.expectEqual(5_000_000_000 + f, screen_mod.uiNowNs());
+    screen_mod.setUiClock(null);
+    try std.testing.expect(screen_mod.uiNowNs() != 5_000_000_000 + f);
 }
 
 test "recording holds the idle timer awake" {

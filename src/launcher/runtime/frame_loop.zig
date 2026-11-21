@@ -264,6 +264,8 @@ pub const FrameLoop = struct {
     perf_pan_ns: u64 = 0,
     /// Counts presenter jobs coalesced during the active window.
     perf_coalesced: u32 = 0,
+    /// Owns the fixed-step schedule and simulated UI time of a recording take.
+    record_clock: RecordClock = .{},
     /// Counts presenter jobs failed during the active window.
     perf_failed: u32 = 0,
     /// Identifies the screen represented by performance samples.
@@ -308,6 +310,10 @@ pub const FrameLoop = struct {
                 return;
             }
             const frame_start_ns = screen_mod.getMonotonicNs();
+            const recording = dev_recording.active();
+            self.record_clock.sync(recording, frame_start_ns);
+            const record_tick = recording and self.record_clock.due(frame_start_ns);
+            screen_mod.setUiClock(if (recording) self.record_clock.uiNowNs() else null);
             const software_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(self.deps.surface.image_surface_argb.buf));
             var target = RenderTarget{
                 .surface = self.deps.surface,
@@ -353,7 +359,7 @@ pub const FrameLoop = struct {
                 return;
             }
 
-            const now_ns = screen_mod.getMonotonicNs();
+            const now_ns = screen_mod.uiNowNs();
             const transition_offsets = self.launch.transitionState().offsets(if (osd.get().animations_enabled) now_ns else self.launch.transitionState().deadlineNs(), render_mod.transitionLayout(ctx, layout));
             const transition_frame_complete = !osd.get().animations_enabled or self.launch.transitionState().isComplete(now_ns);
             var returning_frame_complete = false;
@@ -529,10 +535,15 @@ pub const FrameLoop = struct {
                     dev_screenshot.completeClaim();
                 }
             }
-            if (!layered_frame and dev_recording.active()) {
-                dev_recording.beginSegment(ctx.io, .launcher, 60, recordingOrientation(target.lease != null));
-                const width: u32 = device.config.screen_width;
-                dev_recording.writeFrame(ctx.io, target.pixels, width, device.config.screen_height, width);
+            // Only scheduled ticks are written, so every recorded frame is one simulated FRAME_NS step;
+            // input-woken renders in between show their state on the next tick.
+            if (record_tick) {
+                if (!layered_frame) {
+                    dev_recording.beginSegment(ctx.io, .launcher, 60, recordingOrientation(target.lease != null));
+                    const width: u32 = device.config.screen_width;
+                    dev_recording.writeFrame(ctx.io, target.pixels, width, device.config.screen_height, width);
+                }
+                self.record_clock.completeTick();
             }
 
             if (try self.processIdle(ctx)) return;
@@ -576,7 +587,7 @@ pub const FrameLoop = struct {
 
             const poll_timeout_ms = pollTimeoutMs(.{
                 .now_ns = screen_mod.getMonotonicNs(),
-                .frame_deadline_ns = if (ctx.animating or osd.osdShouldRender() or ctx.marquee_start_ns != 0 or dev_recording.active()) ctx.frame_deadline else null,
+                .frame_deadline_ns = if (recording) self.record_clock.next_tick_ns else if (ctx.animating or osd.osdShouldRender() or ctx.marquee_start_ns != 0) ctx.frame_deadline else null,
                 .repeat_deadline_ns = if (self.input.repeatActive()) self.input.repeatDeadlineNs() else null,
                 .fast_deadline_ns = if (fast.active) fast.quiet_deadline_ns else null,
                 .transition_deadline_ns = if (self.launch.transitionState().phase != .idle) self.launch.transitionState().deadlineNs() else null,
@@ -619,7 +630,7 @@ pub const FrameLoop = struct {
             }
 
             _ = self.input.dispatchDueRepeats(screen_mod.getMonotonicNs());
-            self.advanceAnimation(ctx, screen_mod.getMonotonicNs());
+            if (!recording or record_tick) self.advanceAnimation(ctx, screen_mod.getMonotonicNs());
         }
     }
 
@@ -650,11 +661,11 @@ pub const FrameLoop = struct {
         switch (idle_action) {
             .noop => {},
             .enter_warning => {
-                osd.triggerOsd(.warning, 10, 0, 10_000_000_000, idle_now);
+                osd.triggerOsd(.warning, 10, 0, 10_000_000_000, screen_mod.uiNowNs());
                 ctx.frame_deadline = idle_now;
             },
             .cancel_warning => {
-                osd.startDismissal(idle_now);
+                osd.startDismissal(screen_mod.uiNowNs());
             },
             .power_off => {
                 try daemon.requestPowerOff();
@@ -844,9 +855,13 @@ pub const FrameLoop = struct {
             if (ctx.view_mode == .vertical_coverflow and ctx.screen == .rom_browse) {
                 ctx.cover_transition.sample(easing.easeOutCubic(@min(ctx.anim_t, 1.0)));
             }
-            ctx.frame_deadline = nextFrameDeadline(ctx.frame_deadline, screen_mod.getMonotonicNs(), recording);
-        } else if (osd.osdShouldRender() or recording) {
-            ctx.frame_deadline = nextFrameDeadline(ctx.frame_deadline, screen_mod.getMonotonicNs(), recording);
+            ctx.frame_deadline += FRAME_NS;
+            const now = screen_mod.getMonotonicNs();
+            if (ctx.frame_deadline < now) ctx.frame_deadline = now;
+        } else if (osd.osdShouldRender()) {
+            ctx.frame_deadline += FRAME_NS;
+            const deadline_now = screen_mod.getMonotonicNs();
+            if (ctx.frame_deadline < deadline_now) ctx.frame_deadline = deadline_now;
         }
     }
 };
@@ -925,13 +940,39 @@ pub fn animElapsedNs(recording: bool, last_ns: ?i64, now_ns: i64) i64 {
     return if (last_ns) |last| now_ns - last else FRAME_NS;
 }
 
-/// Advances a frame deadline by one period; late deadlines snap to now unless recording, where
-/// every scheduled frame is rendered.
-fn nextFrameDeadline(deadline_ns: i64, now_ns: i64, recording: bool) i64 {
-    const next = deadline_ns + FRAME_NS;
-    if (!recording and next < now_ns) return now_ns;
-    return next;
-}
+/// Fixed 60 Hz schedule for a recording take. Each tick is one written frame and advances
+/// simulated UI time by exactly FRAME_NS, independent of wall time. Late ticks are not skipped.
+const RecordClock = struct {
+    running: bool = false,
+    base_ns: i64 = 0,
+    frames: i64 = 0,
+    next_tick_ns: i64 = 0,
+
+    /// Starts the schedule at `wall_ns` when recording begins and stops it when recording ends.
+    pub fn sync(self: *RecordClock, recording: bool, wall_ns: i64) void {
+        if (recording and !self.running) {
+            self.* = .{ .running = true, .base_ns = wall_ns, .next_tick_ns = wall_ns };
+        } else if (!recording) {
+            self.running = false;
+        }
+    }
+
+    /// Whether the next scheduled frame is due.
+    pub fn due(self: *const RecordClock, wall_ns: i64) bool {
+        return self.running and wall_ns >= self.next_tick_ns;
+    }
+
+    /// Simulated UI time of the frame being produced.
+    pub fn uiNowNs(self: *const RecordClock) i64 {
+        return self.base_ns + self.frames * FRAME_NS;
+    }
+
+    /// Marks the due frame as written.
+    pub fn completeTick(self: *RecordClock) void {
+        self.frames += 1;
+        self.next_tick_ns += FRAME_NS;
+    }
+};
 
 /// Steps the idle timer, treating every frame as activity while recording.
 fn stepIdle(timer: *idle.IdleTimer, recording: bool, now_ns: i64) idle.IdleAction {
@@ -983,7 +1024,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const FRAME_NS = ModuleTestOwner.FRAME_NS;
     /// Provides the original declaration for regression tests.
-    pub const nextFrameDeadline = ModuleTestOwner.nextFrameDeadline;
+    pub const RecordClock = ModuleTestOwner.RecordClock;
     /// Provides the original declaration for regression tests.
     pub const stepIdle = ModuleTestOwner.stepIdle;
     /// Provides the original declaration for regression tests.

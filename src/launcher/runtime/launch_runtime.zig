@@ -74,7 +74,7 @@ pub const LaunchRuntime = struct {
         self.ctx.beginLaunch();
         // A launch that skips the autosave must not preview the moment it discards.
         if (pending.autoload) boot.reloadBackground(self.ctx, pending.identity(), self.bg_pixels_buf) else boot.clearBackground(self.ctx);
-        self.transition_state.begin(.leaving, screen_mod.getMonotonicNs());
+        self.transition_state.begin(.leaving, screen_mod.uiNowNs());
     }
 
     /// Executes the pending launch at the completed leaving-frame boundary.
@@ -105,7 +105,7 @@ pub const LaunchRuntime = struct {
         self.ctx.selectGame(pending.identity());
         self.ctx.finishLaunch();
         boot.reloadBackground(self.ctx, pending.identity(), self.bg_pixels_buf);
-        self.transition_state.begin(.returning, screen_mod.getMonotonicNs());
+        self.transition_state.begin(.returning, screen_mod.uiNowNs());
         return .returning;
     }
 
@@ -114,7 +114,7 @@ pub const LaunchRuntime = struct {
         self.ctx.finishLaunch();
         boot.reloadBackground(self.ctx, identity, self.bg_pixels_buf);
         if (!runner.wasShutdownRequested()) {
-            self.transition_state.begin(.returning, screen_mod.getMonotonicNs());
+            self.transition_state.begin(.returning, screen_mod.uiNowNs());
         }
     }
 

@@ -298,7 +298,7 @@ pub const Ctx = struct {
 
     /// Resets marquee timing using the monotonic clock.
     pub fn noteMarquee(ctx: *Ctx) void {
-        ctx.marquee_start_ns = screen_mod.getMonotonicNs();
+        ctx.marquee_start_ns = screen_mod.uiNowNs();
     }
 
     /// Pushes the active screen and transfers ownership of the replacement payload.
