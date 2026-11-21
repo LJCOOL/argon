@@ -5,6 +5,10 @@ if ! command -v ffmpeg > /dev/null 2>&1 || ! command -v ffprobe > /dev/null 2>&1
     printf 'SKIP: ffmpeg/ffprobe not available\n'
     exit 0
 fi
+if ! ffmpeg -hide_banner -encoders 2> /dev/null | grep libwebp_anim > /dev/null; then
+    printf 'SKIP: ffmpeg lacks libwebp_anim\n'
+    exit 0
+fi
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/argon-webp-test.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 TAKE="$TMP/take"
@@ -41,6 +45,63 @@ for tool in sh sed awk cat ls head tail tr cmp mktemp rm sort wc grep ffmpeg dir
 done
 PATH="$TMP/nojq" sh "$HERE/make_webp.sh" "$TAKE" "$TMP/nojq.webp" --scale 1 || fail "no-jq run failed"
 [ "$(frames "$TMP/nojq.webp")" -eq "$n" ] || fail "no-jq frame count differs"
+
+# Failure handling: gaps, truncated frames, bad take.json and bad options must fail without output.
+expect_fail() {
+    label=$1; shift
+    rm -f "$TMP/bad.webp"
+    if sh "$HERE/make_webp.sh" "$@" "$TMP/bad.webp" > /dev/null 2>&1; then fail "$label accepted"; fi
+    [ ! -e "$TMP/bad.webp" ] || fail "$label left output"
+}
+cp -R "$TAKE" "$TMP/gap"
+rm "$TMP/gap/frame-000001.raw"
+rm -f "$TMP/bad.webp"
+if sh "$HERE/make_webp.sh" "$TMP/gap" "$TMP/bad.webp" 2> /dev/null; then fail "missing frame accepted"; fi
+[ ! -e "$TMP/bad.webp" ] || fail "missing frame left output"
+cp -R "$TAKE" "$TMP/trunc"
+head -c 30 /dev/zero > "$TMP/trunc/frame-000002.raw"
+if sh "$HERE/make_webp.sh" "$TMP/trunc" "$TMP/bad.webp" 2> /dev/null; then fail "truncated frame accepted"; fi
+mkdir "$TMP/empty"
+: > "$TMP/empty/take.json"
+head -c 64 /dev/zero > "$TMP/empty/frame-000000.raw"
+msg=$(sh "$HERE/make_webp.sh" "$TMP/empty" "$TMP/bad.webp" 2>&1) && fail "empty take.json accepted"
+case $msg in *make_webp:*) ;; *) fail "empty take.json gave no clean message: $msg" ;; esac
+for opt in "--fps abc" "--scale 0" "--quality 101" "--trim-start -1" "--trim-end x"; do
+    # shellcheck disable=SC2086
+    if sh "$HERE/make_webp.sh" "$TAKE" "$TMP/bad.webp" $opt 2> /dev/null; then fail "option '$opt' accepted"; fi
+done
+
+# Frame timing: 6 frames at 60 fps (100 ms) then 4 frames at 30 fps (133 ms).
+TIM="$TMP/timing"
+mkdir "$TIM"
+i=0
+while [ "$i" -lt 10 ]; do
+    head -c 64 /dev/urandom > "$(printf '%s/frame-%06d.raw' "$TIM" "$i")"
+    i=$((i + 1))
+done
+printf '{"width":8,"height":4,"format":"rgb565le","segments":[{"start":0,"producer":"launcher","fps":60,"orientation":"upright"},{"start":6,"producer":"runner_core","fps":30,"orientation":"upright"}]}' > "$TIM/take.json"
+sh "$HERE/make_webp.sh" "$TIM" "$TMP/timing.webp" --scale 1
+total=0
+for off in $(grep -a -b -o ANMF "$TMP/timing.webp" | cut -d: -f1); do
+    d=$(dd if="$TMP/timing.webp" bs=1 skip=$((off + 20)) count=3 2> /dev/null | od -An -tu1 | awk 'NF { print $1 + $2 * 256 + $3 * 65536 }')
+    total=$((total + d))
+done
+{ [ "$total" -ge 215 ] && [ "$total" -le 250 ]; } || fail "expected ~233 ms total duration, got $total"
+
+# Orientation: a red pixel at (0,0) lands at (7,3) for panel_reversed. Raw rgb24 via --raw-out.
+for orient in upright panel_reversed; do
+    mkdir "$TMP/$orient"
+    { printf '\000\370'; head -c 62 /dev/zero; } > "$TMP/$orient/frame-000000.raw"
+    printf '{"width":8,"height":4,"format":"rgb565le","segments":[{"start":0,"producer":"launcher","fps":60,"orientation":"%s"}]}' "$orient" > "$TMP/$orient/take.json"
+    sh "$HERE/make_webp.sh" "$TMP/$orient" "$TMP/unused.webp" --scale 1 --raw-out "$TMP/$orient.rgb"
+    [ "$(wc -c < "$TMP/$orient.rgb" | tr -d ' ')" -eq 96 ] || fail "$orient raw size"
+done
+red=$(od -An -tu1 -j0 -N3 "$TMP/upright.rgb" | awk 'NF { print ($1 >= 248 && $2 == 0 && $3 == 0) }')
+[ "$red" = 1 ] || fail "upright red pixel not at (0,0)"
+red=$(od -An -tu1 -j93 -N3 "$TMP/panel_reversed.rgb" | awk 'NF { print ($1 >= 248 && $2 == 0 && $3 == 0) }')
+[ "$red" = 1 ] || fail "panel_reversed red pixel not at (7,3)"
+first=$(od -An -tu1 -j0 -N3 "$TMP/panel_reversed.rgb" | awk 'NF { print $1 + $2 + $3 }')
+[ "$first" -eq 0 ] || fail "panel_reversed pixel (0,0) should be black"
 
 if sh "$HERE/make_webp.sh" "$TMP/nonexistent" "$TMP/x.webp" 2> /dev/null; then fail "missing take accepted"; fi
 printf 'make_webp_test: ok\n'
