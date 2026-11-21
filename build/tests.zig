@@ -45,6 +45,11 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         },
     });
 
+    const host_dev_recording_mod = hostModule(b, optimize, .{
+        .root = "src/shared/dev_recording.zig",
+        .imports = &.{.{ .name = "device", .module = test_dev_mod }},
+    });
+
     const host_updater_exe = b.addExecutable(.{
         .name = "argon-update-host",
         .root_module = hostModule(b, optimize, .{ .root = "src/updater/main.zig", .libc = true, .imports = &.{.{ .name = "device", .module = test_dev_mod }} }),
@@ -116,6 +121,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .from = host_dev_screenshot_mod,
         .step = .{ "dev-screenshot-tests", "Run development screenshot service tests" },
         .run_name = "run dev_screenshot_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/shared/dev_recording_test.zig",
+        .from = host_dev_recording_mod,
+        .step = .{ "dev-recording-tests", "Run development recording take tests" },
+        .run_name = "run dev_recording_tests",
     });
 
     _ = addTest(b, test_step, optimize, .{

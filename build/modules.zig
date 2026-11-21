@@ -160,6 +160,12 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addImport("dev_screenshot", dev_screenshot_mod);
 
+    const dev_recording_mod = appModule(b, target, optimize, .{
+        .root = "src/shared/dev_recording.zig",
+        .imports = &.{.{ .name = "device", .module = device_mod }},
+    });
+    exe.root_module.addImport("dev_recording", dev_recording_mod);
+
     const ui_mod = appModule(b, target, optimize, .{ .root = "src/ui/ui.zig", .imports = &.{.{ .name = "z2d", .module = z2d_mod }} });
     exe.root_module.addImport("ui", ui_mod);
 
@@ -420,6 +426,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("device", device_mod);
     runner_mod.addImport("input", input_mod);
     runner_mod.addImport("dev_screenshot", dev_screenshot_mod);
+    runner_mod.addImport("dev_recording", dev_recording_mod);
     runner_mod.addImport("fb", fb_mod);
     runner_mod.addImport("z2d", z2d_mod);
     runner_mod.addImport("ui", ui_mod);
