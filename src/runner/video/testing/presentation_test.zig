@@ -1879,7 +1879,6 @@ test "volume notification outside a game session shows the shared osd" {
 
 const dev_recording = @import("dev_recording");
 const dev_screenshot_mod = @import("dev_screenshot");
-const video_record = subject.TestAccess.video_record;
 
 const RecordingFixture = struct {
     tmp: std.testing.TmpDir,
@@ -1988,5 +1987,24 @@ test "recording segment carries the core frame rate and panel orientation" {
     var expected_buf: [64]u8 = undefined;
     const expected = try std.fmt.bufPrint(&expected_buf, "\"orientation\":\"{s}\"", .{@tagName(orientation)});
     try std.testing.expect(std.mem.indexOf(u8, json, expected) != null);
-    _ = video_record;
+}
+
+test "recording repeats the previous frame when a core frame cannot be composed" {
+    var f: RecordingFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const source: u32 = 0x00ABCDEF;
+
+    videoRefreshCallback(&source, 1, 1, 4);
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_RGB565;
+    const pixel: u16 = 0;
+    const oversized_stride = @as(usize, std.math.maxInt(u32)) + 1;
+    videoRefreshCallback(&pixel, 1, 1, oversized_stride * 2);
+
+    try std.testing.expectEqual(@as(usize, 2), try f.frameCount());
+    const first = try f.readFrame("000000", std.testing.allocator);
+    defer std.testing.allocator.free(first);
+    const second = try f.readFrame("000001", std.testing.allocator);
+    defer std.testing.allocator.free(second);
+    try std.testing.expectEqualSlices(u8, first, second);
 }

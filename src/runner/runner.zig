@@ -365,6 +365,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     core_subsystem.startAudio(&audio_state, av_info.timing.sample_rate, run_start_ns);
     libretro.sample_rate_changed = applyCoreSampleRate;
     defer libretro.sample_rate_changed = null;
+    libretro.fps_changed = video.setCoreFps;
+    defer libretro.fps_changed = null;
 
     audio.synchronizeHeadphone(true);
     audio.setVolumeLevel(vol_brt.currentVolumePercent());

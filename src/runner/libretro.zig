@@ -229,6 +229,8 @@ pub var ds_native_present: ?*const fn (*const DsNativeFrame) bool = null;
 
 /// Receives the core's new audio sample rate when it changes mid-run.
 pub var sample_rate_changed: ?*const fn (f64) void = null;
+/// Receives the frame rate from a core's system AV info change.
+pub var fps_changed: ?*const fn (f64) void = null;
 
 /// Handles environment commands through C ABI.
 pub fn environmentCallback(cmd: c_uint, data: ?*anyopaque) callconv(.c) bool {
@@ -261,6 +263,7 @@ pub fn environmentCallback(cmd: c_uint, data: ?*anyopaque) callconv(.c) bool {
             const d = data orelse break :blk false;
             const info: *const c.retro_system_av_info = @ptrCast(@alignCast(d));
             if (sample_rate_changed) |hook| hook(info.timing.sample_rate);
+            if (fps_changed) |hook| if (info.timing.fps > 0.0) hook(info.timing.fps);
             break :blk true;
         },
         RETRO_ENVIRONMENT_GET_VARIABLE => blk: {
@@ -376,6 +379,21 @@ test "system av info change forwards the new sample rate" {
     info.timing.sample_rate = 22050;
     try std.testing.expect(environmentCallback(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info));
     try std.testing.expectEqual(@as(f64, 22050), Hook.seen);
+}
+
+test "system av info change forwards the new frame rate" {
+    const Hook = struct {
+        var seen: f64 = 0;
+        fn changed(fps: f64) void {
+            seen = fps;
+        }
+    };
+    fps_changed = Hook.changed;
+    defer fps_changed = null;
+    var info = std.mem.zeroes(c.retro_system_av_info);
+    info.timing.fps = 50.0;
+    try std.testing.expect(environmentCallback(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info));
+    try std.testing.expectEqual(@as(f64, 50.0), Hook.seen);
 }
 
 test "serialization quirks record that loads must wait for the first frame" {

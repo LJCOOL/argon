@@ -704,10 +704,10 @@ pub fn videoRefreshCallback(
     // This snapshot controls validation and early skips. Recheck hardware screenshot ownership after beginning the hardware frame.
     const screenshot_requested = dev_screenshot.pending();
     const recording = dev_recording.active();
-    if (recording and data == null) {
-        video_record.recordRepeat();
-        return;
-    }
+    // Every tick while recording writes a frame; any path that writes none repeats the last.
+    var recorded = false;
+    defer if (recording and !recorded) video_record.recordRepeat();
+    if (recording and data == null) return;
     const raw_snapshot_pending = osd_state.raw_snapshot_state == .requested;
     const save_state_capture_pending = video_state.current().save_state_frame.tracking;
     const benchmark_hash_slot = bench_hash.pendingSlot(bench);
@@ -814,11 +814,11 @@ pub fn videoRefreshCallback(
         .hardware => |hardware_frame| {
             queueHardwareFrame(hardware_frame, back, screenshot_requested);
             framebuffer.db_page = back;
-            if (recording) video_record.recordDisplayedMappedPage();
+            if (recording) recorded = video_record.recordDisplayedMappedPage();
             return;
         },
         .software => {
-            if (recording) video_record.recordPresentedSoftwarePage(back);
+            if (recording) recorded = video_record.recordPresentedSoftwarePage(back);
             submitVideoBuffer(back, screenshot_requested);
         },
         .failed => return,
@@ -953,8 +953,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const core_frame = ModuleTestOwner.core_frame;
     /// Provides the original declaration for regression tests.
     pub const dev_screenshot = ModuleTestOwner.dev_screenshot;
-
-    pub const video_record = ModuleTestOwner.video_record;
     /// Provides the original declaration for regression tests.
     pub const device = ModuleTestOwner.device;
     /// Provides the original declaration for regression tests.

@@ -25,22 +25,25 @@ fn writePage(io: std.Io, bytes: []const u8) void {
     dev_recording.writeFrame(io, std.mem.bytesAsSlice(u32, aligned), width, height, width);
 }
 
-/// Records a composed software page before it is presented.
-pub fn recordPresentedSoftwarePage(back: u32) void {
-    if (!dev_recording.active() or back >= NUM_PAGES) return;
+/// Records a composed software page before it is presented; false when nothing was written.
+pub fn recordPresentedSoftwarePage(back: u32) bool {
+    if (!dev_recording.active() or back >= NUM_PAGES) return false;
     const framebuffer = &video_state.current().framebuffer;
     beginSegment(framebuffer.g_io);
     writePage(framebuffer.g_io, framebuffer.pixel_bufs[back][0..]);
+    return true;
 }
 
-/// Records the displayed hardware page once the blit worker has finished with it.
-pub fn recordDisplayedMappedPage() void {
-    if (!dev_recording.active()) return;
+/// Records the displayed hardware page once the blit worker has finished with it;
+/// false when nothing was written.
+pub fn recordDisplayedMappedPage() bool {
+    if (!dev_recording.active()) return false;
     const framebuffer = &video_state.current().framebuffer;
-    if (!framebuffer.blit_thread.waitUntilIdle()) return;
-    if (!screenshot.copyDisplayedFrameToAnimSource()) return;
+    if (!framebuffer.blit_thread.waitUntilIdle()) return false;
+    if (!screenshot.copyDisplayedFrameToAnimSource()) return false;
     beginSegment(framebuffer.g_io);
     writePage(framebuffer.g_io, framebuffer.anim_source[0..]);
+    return true;
 }
 
 /// Repeats the previous recorded frame for a duplicate core frame.
