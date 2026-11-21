@@ -17,6 +17,7 @@ const chord_codes = input.ChordCodes{
     .vol_up = buttons.keycode(.volume_up),
     .vol_down = buttons.keycode(.volume_down),
     .screenshot = buttons.keycode(.y),
+    .record = buttons.keycode(.l1),
 };
 const TRACKED_KEY_COUNT: usize = input.EVIOCGKEY_BITMAP_BYTES * 8;
 
@@ -741,7 +742,7 @@ pub fn inputPollCallback() callconv(.c) void {
                 .unchanged => s.pending_volume = vol_brt.currentVolumePercent(),
                 .failed => {},
             },
-            .none, .screenshot => {},
+            .none, .screenshot, .record => {},
         }
 
         if (ev.value == EV_KEY_DOWN) {

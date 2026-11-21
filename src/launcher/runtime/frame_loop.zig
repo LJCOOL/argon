@@ -5,6 +5,7 @@ const easing = @import("easing");
 const linux = std.os.linux;
 const device = @import("device");
 const dev_screenshot = @import("dev_screenshot");
+const dev_recording = @import("dev_recording");
 const fb_mod = @import("fb");
 const z2d = @import("z2d");
 const input_mod = @import("input");
@@ -75,6 +76,17 @@ fn screenshotOrientation(has_hardware_lease: bool) dev_screenshot.CaptureOrienta
 
 fn screenshotOrientationFor(comptime panel: device.PanelOrientation, has_hardware_lease: bool) dev_screenshot.CaptureOrientation {
     return if (has_hardware_lease) .logical else dev_screenshot.CaptureOrientation.forPanel(panel);
+}
+
+fn recordingOrientation(has_hardware_lease: bool) dev_recording.Orientation {
+    return recordingOrientationFor(device.config.panel_orientation, has_hardware_lease);
+}
+
+fn recordingOrientationFor(comptime panel: device.PanelOrientation, has_hardware_lease: bool) dev_recording.Orientation {
+    return switch (screenshotOrientationFor(panel, has_hardware_lease)) {
+        .logical => .logical,
+        .panel_reversed => .panel_reversed,
+    };
 }
 
 fn copyBackgroundForTarget(
@@ -345,7 +357,7 @@ pub const FrameLoop = struct {
             const transition_offsets = self.launch.transitionState().offsets(if (osd.get().animations_enabled) now_ns else self.launch.transitionState().deadlineNs(), render_mod.transitionLayout(ctx, layout));
             const transition_frame_complete = !osd.get().animations_enabled or self.launch.transitionState().isComplete(now_ns);
             var returning_frame_complete = false;
-            const layered_candidate = layeredCandidate(target.lease != null, dev_screenshot.pending());
+            const layered_candidate = layeredCandidate(target.lease != null, captureBlocksLayers(dev_screenshot.pending(), dev_recording.active()));
 
             var zctx = z2d.Context.init(ctx.io, ctx.allocator, target.surface);
             defer zctx.deinit();
@@ -517,6 +529,11 @@ pub const FrameLoop = struct {
                     dev_screenshot.completeClaim();
                 }
             }
+            if (!layered_frame and dev_recording.active()) {
+                dev_recording.beginSegment(ctx.io, .launcher, 60, recordingOrientation(target.lease != null));
+                const width: u32 = device.config.screen_width;
+                dev_recording.writeFrame(ctx.io, target.pixels, width, device.config.screen_height, width);
+            }
 
             if (try self.processIdle(ctx)) return;
 
@@ -559,7 +576,7 @@ pub const FrameLoop = struct {
 
             const poll_timeout_ms = pollTimeoutMs(.{
                 .now_ns = screen_mod.getMonotonicNs(),
-                .frame_deadline_ns = if (ctx.animating or osd.osdShouldRender() or ctx.marquee_start_ns != 0) ctx.frame_deadline else null,
+                .frame_deadline_ns = if (ctx.animating or osd.osdShouldRender() or ctx.marquee_start_ns != 0 or dev_recording.active()) ctx.frame_deadline else null,
                 .repeat_deadline_ns = if (self.input.repeatActive()) self.input.repeatDeadlineNs() else null,
                 .fast_deadline_ns = if (fast.active) fast.quiet_deadline_ns else null,
                 .transition_deadline_ns = if (self.launch.transitionState().phase != .idle) self.launch.transitionState().deadlineNs() else null,
@@ -626,7 +643,8 @@ pub const FrameLoop = struct {
             .warning_active = self.idle_warning_active,
             .warning_started_ns = self.idle_warning_started_ns,
         };
-        const idle_action = timer.step(idle_now);
+        const idle_action = stepIdle(&timer, dev_recording.active(), idle_now);
+        self.input.idle_last_activity_ns = timer.last_activity_ns;
         self.idle_warning_active = timer.warning_active;
         self.idle_warning_started_ns = timer.warning_started_ns;
         switch (idle_action) {
@@ -802,6 +820,7 @@ pub const FrameLoop = struct {
 
     fn advanceAnimation(self: *FrameLoop, ctx: *input_dispatch.Ctx, now_ns: i64) void {
         if (!ctx.animating) self.last_anim_ns = null;
+        const recording = dev_recording.active();
         if (ctx.animating) {
             if (ctx.anim_t >= 1.0) {
                 ctx.current_pos = ctx.target_pos;
@@ -809,7 +828,7 @@ pub const FrameLoop = struct {
                 ctx.animating = false;
             } else {
                 // The first step of an animation counts one frame period.
-                const elapsed_ns = if (self.last_anim_ns) |last| now_ns - last else FRAME_NS;
+                const elapsed_ns = animElapsedNs(recording, self.last_anim_ns, now_ns);
                 self.last_anim_ns = now_ns;
                 ctx.anim_t = animStep(ctx.anim_t, elapsed_ns);
                 if (ctx.anim_t >= 1.0) {
@@ -825,13 +844,9 @@ pub const FrameLoop = struct {
             if (ctx.view_mode == .vertical_coverflow and ctx.screen == .rom_browse) {
                 ctx.cover_transition.sample(easing.easeOutCubic(@min(ctx.anim_t, 1.0)));
             }
-            ctx.frame_deadline += FRAME_NS;
-            const now = screen_mod.getMonotonicNs();
-            if (ctx.frame_deadline < now) ctx.frame_deadline = now;
-        } else if (osd.osdShouldRender()) {
-            ctx.frame_deadline += FRAME_NS;
-            const deadline_now = screen_mod.getMonotonicNs();
-            if (ctx.frame_deadline < deadline_now) ctx.frame_deadline = deadline_now;
+            ctx.frame_deadline = nextFrameDeadline(ctx.frame_deadline, screen_mod.getMonotonicNs(), recording);
+        } else if (osd.osdShouldRender() or recording) {
+            ctx.frame_deadline = nextFrameDeadline(ctx.frame_deadline, screen_mod.getMonotonicNs(), recording);
         }
     }
 };
@@ -902,6 +917,33 @@ fn animStep(anim_t: f32, elapsed_ns: i64) f32 {
     return anim_t + @as(f32, @floatFromInt(clamped)) / 1_000_000_000.0 / ANIM_DURATION;
 }
 
+/// Returns the animation step for this frame: one fixed frame period while recording, so a
+/// recorded take plays back at true speed however slowly frames were written.
+pub fn animElapsedNs(recording: bool, last_ns: ?i64, now_ns: i64) i64 {
+    if (recording) return FRAME_NS;
+    // The first step of an animation counts one frame period.
+    return if (last_ns) |last| now_ns - last else FRAME_NS;
+}
+
+/// Advances a frame deadline by one period; late deadlines snap to now unless recording, where
+/// every scheduled frame is rendered.
+fn nextFrameDeadline(deadline_ns: i64, now_ns: i64, recording: bool) i64 {
+    const next = deadline_ns + FRAME_NS;
+    if (!recording and next < now_ns) return now_ns;
+    return next;
+}
+
+/// Steps the idle timer, treating every frame as activity while recording.
+fn stepIdle(timer: *idle.IdleTimer, recording: bool, now_ns: i64) idle.IdleAction {
+    if (recording) timer.noteActivity(now_ns);
+    return timer.step(now_ns);
+}
+
+/// Whether a pending capture needs a flat software-composited frame.
+fn captureBlocksLayers(screenshot_pending: bool, recording: bool) bool {
+    return screenshot_pending or recording;
+}
+
 fn layeredCandidate(has_lease: bool, screenshot_pending: bool) bool {
     return has_lease and !screenshot_pending;
 }
@@ -934,6 +976,18 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const copyBackgroundForTargetFor = ModuleTestOwner.copyBackgroundForTargetFor;
     /// Provides the original declaration for regression tests.
     pub const screenshotOrientationFor = ModuleTestOwner.screenshotOrientationFor;
+    /// Provides the original declaration for regression tests.
+    pub const recordingOrientationFor = ModuleTestOwner.recordingOrientationFor;
+    /// Provides the original declaration for regression tests.
+    pub const dev_recording = ModuleTestOwner.dev_recording;
+    /// Provides the original declaration for regression tests.
+    pub const FRAME_NS = ModuleTestOwner.FRAME_NS;
+    /// Provides the original declaration for regression tests.
+    pub const nextFrameDeadline = ModuleTestOwner.nextFrameDeadline;
+    /// Provides the original declaration for regression tests.
+    pub const stepIdle = ModuleTestOwner.stepIdle;
+    /// Provides the original declaration for regression tests.
+    pub const captureBlocksLayers = ModuleTestOwner.captureBlocksLayers;
     /// Provides the original declaration for regression tests.
     pub const appliesPanelOrderFor = ModuleTestOwner.appliesPanelOrderFor;
     /// Provides the original declaration for regression tests.

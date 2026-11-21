@@ -9,6 +9,7 @@ const InputRuntime = subject.InputRuntime;
 const art_worker_mod = subject.TestAccess.art_worker_mod;
 const dar = subject.TestAccess.dar;
 const dev_screenshot = subject.TestAccess.dev_screenshot;
+const dev_recording = subject.TestAccess.dev_recording;
 const device = subject.TestAccess.device;
 const device_notify = subject.TestAccess.device_notify;
 const fast_scroll = subject.TestAccess.fast_scroll;
@@ -104,6 +105,46 @@ test "launcher screenshot callback queues the shared request" {
     ops.on_screenshot(ops.context);
 
     try std.testing.expect(dev_screenshot.pending());
+}
+
+test "launcher record callback ignores the chord outside dev mode" {
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
+    var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
+    var runtime = testInputRuntime(&ctx, &launch);
+    const ops = runtime.drainOps();
+    dev_recording.TestAccess.reset();
+    defer dev_recording.TestAccess.reset();
+    dev_screenshot.TestAccess.setDevMode(false);
+    defer dev_screenshot.TestAccess.setDevMode(null);
+
+    ops.on_record(ops.context);
+
+    try std.testing.expect(!dev_recording.active());
+}
+
+test "launcher record callback toggles a take in dev mode" {
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
+    var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
+    var runtime = testInputRuntime(&ctx, &launch);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const n = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const root = root_buf[0 .. n + (try std.fmt.bufPrint(root_buf[n..], "/recordings", .{})).len];
+    dev_recording.TestAccess.reset();
+    defer dev_recording.TestAccess.reset();
+    dev_recording.TestAccess.setRoot(root);
+    dev_screenshot.TestAccess.setDevMode(true);
+    defer dev_screenshot.TestAccess.setDevMode(null);
+    const ops = runtime.drainOps();
+    try std.testing.expect(ops.screenshot_enabled);
+
+    ops.on_record(ops.context);
+    try std.testing.expect(dev_recording.active());
+    ops.on_record(ops.context);
+    try std.testing.expect(!dev_recording.active());
 }
 
 test "navigation callback clears transient repeat state" {

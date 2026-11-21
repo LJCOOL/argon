@@ -18,6 +18,7 @@ const vol_brt = @import("vol_brt");
 const osd = @import("osd");
 const device_notify = @import("device_notify");
 const dev_screenshot = @import("dev_screenshot");
+const dev_recording = @import("dev_recording");
 
 const ScreenTag = @typeInfo(screen_mod.Screen).@"union".tag_type.?;
 
@@ -90,6 +91,7 @@ pub const InputRuntime = struct {
             .on_volume = onVolume,
             .screenshot_enabled = dev_screenshot.devModeEnabled(),
             .on_screenshot = onScreenshot,
+            .on_record = onRecord,
             .on_input_lost = onInputLost,
             .on_input_resync = onInputResync,
             .on_dispatch = onDispatch,
@@ -263,6 +265,12 @@ pub const InputRuntime = struct {
         dev_screenshot.request();
     }
 
+    fn onRecord(context_ptr: ?*anyopaque) void {
+        const self: *InputRuntime = @ptrCast(@alignCast(context_ptr.?));
+        if (!dev_screenshot.devModeEnabled()) return;
+        dev_recording.toggle(self.ctx.io);
+    }
+
     fn publishVolume(self: *InputRuntime, adjustment: vol_brt.Adjustment) void {
         switch (adjustment) {
             .changed, .unchanged => {
@@ -366,6 +374,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const dar = ModuleTestOwner.dar;
     /// Provides the original declaration for regression tests.
     pub const dev_screenshot = ModuleTestOwner.dev_screenshot;
+    /// Provides the original declaration for regression tests.
+    pub const dev_recording = ModuleTestOwner.dev_recording;
     /// Provides the original declaration for regression tests.
     pub const device = ModuleTestOwner.device;
     /// Provides the original declaration for regression tests.

@@ -86,47 +86,47 @@ fn testEvent(code: u16, value: i32) InputEvent {
 
 test "processLauncherEvent preserves consumed then unrelated dispatch" {
     var state: LauncherEventState = .{};
-    const menu = processLauncherEvent(testEvent(139, 1), state, 115, 114, 139, device.config.KEY_Y, false);
+    const menu = processLauncherEvent(testEvent(139, 1), state, 115, 114, 139, device.config.KEY_Y, device.config.KEY_L, false);
     state = menu.state;
-    const brightness = processLauncherEvent(testEvent(115, 1), state, 115, 114, 139, device.config.KEY_Y, false);
+    const brightness = processLauncherEvent(testEvent(115, 1), state, 115, 114, 139, device.config.KEY_Y, device.config.KEY_L, false);
     state = brightness.state;
     try std.testing.expect(brightness.decision.consumed);
     try std.testing.expectEqual(@as(?i32, 1), brightness.decision.brightness_delta);
     try std.testing.expect(state.menu_vol_used);
 
-    const unrelated = processLauncherEvent(testEvent(57, 1), state, 115, 114, 139, device.config.KEY_Y, false);
+    const unrelated = processLauncherEvent(testEvent(57, 1), state, 115, 114, 139, device.config.KEY_Y, device.config.KEY_L, false);
     try std.testing.expect(unrelated.decision.dispatch);
 }
 
 test "processLauncherEvent routes both repeat signs and preserves paths" {
     var state: LauncherEventState = .{};
-    state = processLauncherEvent(testEvent(139, 1), state, 115, 114, 139, device.config.KEY_Y, false).state;
+    state = processLauncherEvent(testEvent(139, 1), state, 115, 114, 139, device.config.KEY_Y, device.config.KEY_L, false).state;
     for ([_]struct { code: u16, value: i32, delta: i32 }{
         .{ .code = 115, .value = 1, .delta = 1 },
         .{ .code = 115, .value = 2, .delta = 1 },
         .{ .code = 114, .value = 1, .delta = -1 },
         .{ .code = 114, .value = 2, .delta = -1 },
     }) |case| {
-        const result = processLauncherEvent(testEvent(case.code, case.value), state, 115, 114, 139, device.config.KEY_Y, false);
+        const result = processLauncherEvent(testEvent(case.code, case.value), state, 115, 114, 139, device.config.KEY_Y, device.config.KEY_L, false);
         state = result.state;
         try std.testing.expect(result.decision.consumed);
         try std.testing.expectEqual(@as(?i32, case.delta), result.decision.brightness_delta);
         try std.testing.expect(state.menu_vol_used);
-        const next = processLauncherEvent(testEvent(57, 1), state, 115, 114, 139, device.config.KEY_Y, false);
+        const next = processLauncherEvent(testEvent(57, 1), state, 115, 114, 139, device.config.KEY_Y, device.config.KEY_L, false);
         try std.testing.expect(next.decision.dispatch);
     }
 
-    const release = processLauncherEvent(testEvent(139, 0), state, 115, 114, 139, device.config.KEY_Y, false);
+    const release = processLauncherEvent(testEvent(139, 0), state, 115, 114, 139, device.config.KEY_Y, device.config.KEY_L, false);
     try std.testing.expect(!release.state.menu_held);
-    const bare_volume = processLauncherEvent(testEvent(115, 2), release.state, 115, 114, 139, device.config.KEY_Y, false);
+    const bare_volume = processLauncherEvent(testEvent(115, 2), release.state, 115, 114, 139, device.config.KEY_Y, device.config.KEY_L, false);
     try std.testing.expectEqual(@as(?i32, 1), bare_volume.decision.volume_delta);
     try std.testing.expect(!bare_volume.decision.consumed);
-    try std.testing.expect(!processLauncherEvent(testEvent(44, 2), bare_volume.state, 115, 114, 139, device.config.KEY_Y, false).decision.dispatch);
+    try std.testing.expect(!processLauncherEvent(testEvent(44, 2), bare_volume.state, 115, 114, 139, device.config.KEY_Y, device.config.KEY_L, false).decision.dispatch);
 }
 
 test "processLauncherEvent consumes enabled Menu plus Y" {
     var state: LauncherEventState = .{};
-    state = processLauncherEvent(testEvent(device.config.KEY_MENU, EV_KEY_DOWN), state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, true).state;
+    state = processLauncherEvent(testEvent(device.config.KEY_MENU, EV_KEY_DOWN), state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, device.config.KEY_L, true).state;
 
     const screenshot_down = processLauncherEvent(
         testEvent(device.config.KEY_Y, EV_KEY_DOWN),
@@ -135,6 +135,7 @@ test "processLauncherEvent consumes enabled Menu plus Y" {
         114,
         device.config.KEY_MENU,
         device.config.KEY_Y,
+        device.config.KEY_L,
         true,
     );
     try std.testing.expect(screenshot_down.decision.screenshot);
@@ -149,6 +150,7 @@ test "processLauncherEvent consumes enabled Menu plus Y" {
         114,
         device.config.KEY_MENU,
         device.config.KEY_Y,
+        device.config.KEY_L,
         true,
     );
     try std.testing.expect(screenshot_repeat.decision.consumed);
@@ -162,6 +164,7 @@ test "processLauncherEvent consumes enabled Menu plus Y" {
         114,
         device.config.KEY_MENU,
         device.config.KEY_Y,
+        device.config.KEY_L,
         true,
     );
     try std.testing.expect(screenshot_up.decision.consumed);
@@ -174,13 +177,14 @@ test "processLauncherEvent consumes enabled Menu plus Y" {
         114,
         device.config.KEY_MENU,
         device.config.KEY_Y,
+        device.config.KEY_L,
         true,
     );
     try std.testing.expect(!menu_release.decision.dispatch);
 
     var disabled_state: LauncherEventState = .{};
-    disabled_state = processLauncherEvent(testEvent(device.config.KEY_MENU, EV_KEY_DOWN), disabled_state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, false).state;
-    const disabled_y = processLauncherEvent(testEvent(device.config.KEY_Y, EV_KEY_DOWN), disabled_state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, false);
+    disabled_state = processLauncherEvent(testEvent(device.config.KEY_MENU, EV_KEY_DOWN), disabled_state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, device.config.KEY_L, false).state;
+    const disabled_y = processLauncherEvent(testEvent(device.config.KEY_Y, EV_KEY_DOWN), disabled_state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, device.config.KEY_L, false);
     try std.testing.expect(disabled_y.decision.dispatch);
     try std.testing.expect(!disabled_y.decision.consumed);
 }
@@ -739,7 +743,7 @@ test "drainLauncherEvents traces recovery before the next routable key" {
     try std.testing.expectEqual(@as(u16, 44), spy.trace[4].code);
 }
 
-const chord_codes = ChordCodes{ .vol_up = 115, .vol_down = 114, .screenshot = 21 };
+const chord_codes = ChordCodes{ .vol_up = 115, .vol_down = 114, .screenshot = 21, .record = 38 };
 const chord_menu: u16 = subject.buttons.keycode(.menu);
 
 fn chordKey(code: u16, value: i32) InputEvent {
@@ -782,4 +786,72 @@ test "classifySystemChord ignores Menu key and non-key events" {
     var syn = chordKey(115, 1);
     syn.type = EV_SYN;
     try std.testing.expect(classifySystemChord(syn, true, chord_codes, true) == .none);
+}
+
+test "classifySystemChord reports record press with Menu+L1 when enabled" {
+    const press = classifySystemChord(chordKey(38, 1), true, chord_codes, true);
+    const release = classifySystemChord(chordKey(38, 0), true, chord_codes, true);
+    try std.testing.expectEqual(true, press.record);
+    try std.testing.expectEqual(false, release.record);
+    try std.testing.expect(classifySystemChord(chordKey(38, 1), false, chord_codes, true) == .none);
+    try std.testing.expect(classifySystemChord(chordKey(38, 1), true, chord_codes, false) == .none);
+}
+
+test "processLauncherEvent consumes enabled Menu plus L1 including Menu release" {
+    var state: LauncherEventState = .{};
+    state = processLauncherEvent(testEvent(device.config.KEY_MENU, EV_KEY_DOWN), state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, device.config.KEY_L, true).state;
+    const down = processLauncherEvent(testEvent(device.config.KEY_L, EV_KEY_DOWN), state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, device.config.KEY_L, true);
+    try std.testing.expect(down.decision.record);
+    try std.testing.expect(down.decision.consumed);
+    try std.testing.expect(!down.decision.dispatch);
+    const repeat = processLauncherEvent(testEvent(device.config.KEY_L, 2), down.state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, device.config.KEY_L, true);
+    try std.testing.expect(!repeat.decision.record);
+    try std.testing.expect(!repeat.decision.dispatch);
+    const up = processLauncherEvent(testEvent(device.config.KEY_L, 0), repeat.state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, device.config.KEY_L, true);
+    try std.testing.expect(!up.decision.dispatch);
+    const menu_release = processLauncherEvent(testEvent(device.config.KEY_MENU, 0), up.state, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, device.config.KEY_L, true);
+    try std.testing.expect(!menu_release.decision.dispatch);
+
+    var disabled: LauncherEventState = .{};
+    disabled = processLauncherEvent(testEvent(device.config.KEY_MENU, EV_KEY_DOWN), disabled, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, device.config.KEY_L, false).state;
+    const l1 = processLauncherEvent(testEvent(device.config.KEY_L, EV_KEY_DOWN), disabled, 115, 114, device.config.KEY_MENU, device.config.KEY_Y, device.config.KEY_L, false);
+    try std.testing.expect(!l1.decision.record);
+    try std.testing.expect(l1.decision.dispatch);
+}
+
+var drain_record_len: usize = 0;
+
+fn drainSpyRecordChord(context: ?*anyopaque) void {
+    _ = context;
+    drain_record_len += 1;
+}
+
+test "drainLauncherEvents emits one record toggle for Menu+L1 and dispatches nothing" {
+    const events = [_]InputEvent{
+        testEvent(device.config.KEY_MENU, EV_KEY_DOWN),
+        testEvent(device.config.KEY_L, EV_KEY_DOWN),
+        testEvent(device.config.KEY_L, 2),
+        testEvent(device.config.KEY_L, 0),
+        testEvent(device.config.KEY_MENU, 0),
+    };
+    drain_record_len = 0;
+    var spy = DrainSpy{ .events = &events };
+    const ops = LauncherDrainOps{
+        .context = &spy,
+        .poll = drainSpyPoll,
+        .read = drainSpyRead,
+        .on_key_event = drainSpyKey,
+        .on_brightness = drainSpyBrightness,
+        .on_volume = drainSpyVolume,
+        .screenshot_enabled = true,
+        .on_record = drainSpyRecordChord,
+        .on_input_lost = drainSpyInputLost,
+        .on_input_resync = drainSpyInputResync,
+        .on_dispatch = drainSpyDispatch,
+    };
+    const result = drainLauncherEvents(&ops, .{}, 2000);
+    try std.testing.expectEqual(@as(usize, 1), drain_record_len);
+    try std.testing.expectEqual(@as(usize, 0), spy.dispatched_len);
+    try std.testing.expectEqual(@as(usize, 0), spy.screenshot_len);
+    try std.testing.expectEqual(LauncherDrainStatus.drained, result.status);
 }

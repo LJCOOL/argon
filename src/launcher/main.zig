@@ -6,6 +6,8 @@ const device = @import("device");
 
 const fb_mod = @import("fb");
 const z2d = @import("z2d");
+const dev_screenshot = @import("dev_screenshot");
+const dev_recording = @import("dev_recording");
 const argon_mod = @import("systems");
 const browse = @import("browse");
 const log = @import("log");
@@ -191,6 +193,7 @@ pub fn main(init: std.process.Init) !void {
         log.info(msg);
     }
 
+    if (dev_screenshot.devModeEnabled()) dev_recording.resumeAtStartup(io);
     const loaded_settings = boot.loadSettings(io, allocator);
     const launcher_layout = render_frame.Layout.init(device.config.screen_width, device.config.screen_height, loaded_settings.ui_scale, device.config.default_ui_scale);
     const launcher_metrics = render_frame.LauncherMetrics.init(launcher_layout);

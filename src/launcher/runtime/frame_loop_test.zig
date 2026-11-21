@@ -438,3 +438,40 @@ test "a stalled frame advances an animation by at most 100 ms" {
     try std.testing.expectApproxEqAbs(animStep(0, 100 * std.time.ns_per_ms), animStep(0, 5 * std.time.ns_per_s), 0.0001);
     try std.testing.expectEqual(@as(f32, 0.25), animStep(0.25, -1));
 }
+
+test "recording animation clock advances one frame per rendered frame" {
+    const animElapsedNs = subject.animElapsedNs;
+    try std.testing.expectEqual(subject.TestAccess.FRAME_NS, animElapsedNs(true, 0, 5_000_000_000));
+    try std.testing.expectEqual(subject.TestAccess.FRAME_NS, animElapsedNs(true, null, 5_000_000_000));
+    try std.testing.expectEqual(@as(i64, 40_000_000), animElapsedNs(false, 0, 40_000_000));
+    try std.testing.expectEqual(subject.TestAccess.FRAME_NS, animElapsedNs(false, null, 40_000_000));
+}
+
+test "recording orientation follows the screenshot rule" {
+    inline for ([_]device.PanelOrientation{ .rotated_180, .upright }) |panel| {
+        const rotated = panel == .rotated_180;
+        try std.testing.expectEqual(if (rotated) subject.TestAccess.dev_recording.Orientation.panel_reversed else .logical, subject.TestAccess.recordingOrientationFor(panel, false));
+        try std.testing.expectEqual(subject.TestAccess.dev_recording.Orientation.logical, subject.TestAccess.recordingOrientationFor(panel, true));
+    }
+}
+
+test "recording keeps late frame deadlines instead of skipping frames" {
+    const next = subject.TestAccess.nextFrameDeadline;
+    const f = subject.TestAccess.FRAME_NS;
+    try std.testing.expectEqual(@as(i64, 1_000), next(1_000 - f, 1_000, false));
+    try std.testing.expectEqual(@as(i64, 5_000_000_000), next(0, 5_000_000_000, false));
+    try std.testing.expectEqual(f, next(0, 5_000_000_000, true));
+}
+
+test "recording holds the idle timer awake" {
+    const stepIdle = subject.TestAccess.stepIdle;
+    var recording: idle.IdleTimer = .{ .last_activity_ns = 1 };
+    try std.testing.expectEqual(idle.IdleAction.noop, stepIdle(&recording, true, 500_000_000_000));
+    var normal: idle.IdleTimer = .{ .last_activity_ns = 1 };
+    try std.testing.expect(stepIdle(&normal, false, 500_000_000_000) != .noop);
+}
+
+test "recording forces flat frames so every frame is captured" {
+    try std.testing.expect(!layeredCandidate(true, subject.TestAccess.captureBlocksLayers(false, true)));
+    try std.testing.expect(layeredCandidate(true, subject.TestAccess.captureBlocksLayers(false, false)));
+}

@@ -763,6 +763,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "device", .module = device_mod },
             .{ .name = "z2d", .module = z2d_mod },
             .{ .name = "dev_screenshot", .module = dev_screenshot_mod },
+            .{ .name = "dev_recording", .module = dev_recording_mod },
             .{ .name = "input", .module = input_mod },
             .{ .name = "screen", .module = screen_mod },
             .{ .name = "browse", .module = browse_mod },
@@ -903,6 +904,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .imports = &.{
             .{ .name = "easing", .module = easing_mod },
             .{ .name = "device", .module = device_mod },
+            .{ .name = "dev_recording", .module = dev_recording_mod },
             .{ .name = "dev_screenshot", .module = dev_screenshot_mod },
             .{ .name = "fb", .module = fb_mod },
             .{ .name = "z2d", .module = z2d_mod },

@@ -54,6 +54,8 @@ pub const LauncherEventDecision = struct {
     consumed: bool = false,
     /// Whether the event requests one development screenshot.
     screenshot: bool = false,
+    /// Whether the event toggles development screen recording.
+    record: bool = false,
     /// Whether an initial key press reaches launcher dispatch.
     dispatch: bool = false,
     /// Signed brightness step, when requested.
@@ -131,6 +133,8 @@ pub const LauncherDrainOps = struct {
     screenshot_enabled: bool = false,
     /// Receives one development screenshot request.
     on_screenshot: *const fn (?*anyopaque) void = noScreenshot,
+    /// Receives one development recording toggle (Menu+L1, gated by `screenshot_enabled`).
+    on_record: *const fn (?*anyopaque) void = noScreenshot,
     /// Resets state after dropped input and returns the quarantine state.
     on_input_lost: *const fn (?*anyopaque, LauncherEventState) LauncherEventState,
     /// Rebuilds tracked state after SYN_REPORT ends quarantine.
@@ -197,6 +201,8 @@ pub const ChordCodes = struct {
     vol_down: u16,
     /// Key code that triggers a screenshot while Menu is held.
     screenshot: u16,
+    /// Key code that toggles development recording while Menu is held.
+    record: u16,
 };
 
 /// System-level action implied by one key event.
@@ -209,6 +215,8 @@ pub const SystemChord = union(enum) {
     volume: i32,
     /// Screenshot chord event; true on press, false otherwise.
     screenshot: bool,
+    /// Recording toggle chord event; true on press, false otherwise.
+    record: bool,
 };
 
 /// Classifies a key event as brightness, volume, or screenshot; ignores the Menu key and non-key events.
@@ -221,6 +229,9 @@ pub fn classifySystemChord(
     if (event.type != EV_KEY or event.code == buttons.keycode(.menu)) return .none;
     if (menu_held and screenshot_enabled and event.code == codes.screenshot) {
         return .{ .screenshot = event.value == EV_KEY_DOWN };
+    }
+    if (menu_held and screenshot_enabled and event.code == codes.record) {
+        return .{ .record = event.value == EV_KEY_DOWN };
     }
     const is_up = event.code == codes.vol_up;
     if (!is_up and event.code != codes.vol_down) return .none;
@@ -237,6 +248,7 @@ pub fn processLauncherEvent(
     vol_down_code: u16,
     menu_code: u16,
     screenshot_code: u16,
+    record_code: u16,
     screenshot_enabled: bool,
 ) LauncherEventResult {
     var next_state = state;
@@ -258,12 +270,17 @@ pub fn processLauncherEvent(
         return .{ .state = next_state, .decision = decision };
     }
 
-    const codes = ChordCodes{ .vol_up = vol_up_code, .vol_down = vol_down_code, .screenshot = screenshot_code };
+    const codes = ChordCodes{ .vol_up = vol_up_code, .vol_down = vol_down_code, .screenshot = screenshot_code, .record = record_code };
     switch (classifySystemChord(event, next_state.menu_held, codes, screenshot_enabled)) {
         .screenshot => |pressed| {
             next_state.menu_dispatch_pending = false;
             decision.consumed = true;
             decision.screenshot = pressed;
+        },
+        .record => |pressed| {
+            next_state.menu_dispatch_pending = false;
+            decision.consumed = true;
+            decision.record = pressed;
         },
         .brightness => |delta| {
             next_state.menu_vol_used = true;
@@ -351,6 +368,7 @@ pub fn drainLauncherEvents(
                         buttons.keycode(.volume_down),
                         buttons.keycode(.menu),
                         buttons.keycode(.y),
+                        buttons.keycode(.l1),
                         ops.screenshot_enabled,
                     );
                     result.state = event_result.state;
@@ -361,6 +379,9 @@ pub fn drainLauncherEvents(
                     }
                     if (event_result.decision.screenshot) {
                         ops.on_screenshot(ops.context);
+                    }
+                    if (event_result.decision.record) {
+                        ops.on_record(ops.context);
                     }
                     if (event_result.decision.dispatch) {
                         ops.on_dispatch(ops.context, event);
