@@ -166,3 +166,20 @@ test "write failure stops and clears state" {
     try std.testing.expect(!subject.active());
     try std.testing.expect(!f.exists("active"));
 }
+
+test "take ends at the segment cap" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+
+    subject.toggle(io);
+    var i: u32 = 0;
+    while (i < 256) : (i += 1) {
+        subject.beginSegment(io, .launcher, @floatFromInt(30 + i), .logical);
+    }
+    try std.testing.expect(subject.active());
+    subject.beginSegment(io, .launcher, 999, .logical);
+    try std.testing.expect(!subject.active());
+    try std.testing.expect(!f.exists("active"));
+    try std.testing.expect(f.exists("take-0001/take.json"));
+}

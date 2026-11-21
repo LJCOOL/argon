@@ -542,6 +542,8 @@ pub const FrameLoop = struct {
                     dev_recording.beginSegment(ctx.io, .launcher, 60, recordingOrientation(target.lease != null));
                     const width: u32 = device.config.screen_width;
                     dev_recording.writeFrame(ctx.io, target.pixels, width, device.config.screen_height, width);
+                } else {
+                    dev_recording.writeRepeat(ctx.io);
                 }
                 self.record_clock.completeTick();
             }

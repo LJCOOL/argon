@@ -126,4 +126,4 @@ Copy the take folder to a host and convert it:
 tools/record/make_webp.sh <take-dir> <out.webp> [--fps 60] [--scale 0.5] [--quality 80] [--trim-start N] [--trim-end N] [--drop-black]
 ```
 
-`--trim-start` and `--trim-end` cut that many frames from either end. `--drop-black` removes only frames whose every byte is zero. The script needs `ffmpeg` built with the `libwebp_anim` encoder.
+`--trim-start` and `--trim-end` cut that many frames from either end. `--drop-black` removes only frames whose every byte is zero, which shortens playback time. The script needs `ffmpeg` built with the `libwebp_anim` encoder.

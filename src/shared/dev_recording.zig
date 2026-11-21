@@ -149,12 +149,14 @@ pub fn beginSegment(io: std.Io, producer: Producer, fps: f64, orientation: Orien
     if (current) |c| {
         if (c.producer == producer and c.fps == fps and c.orientation == orientation) return;
     }
+    if (segment_count == max_segments) {
+        stop(io);
+        return;
+    }
     const seg: Segment = .{ .start = next_index, .producer = producer, .fps = fps, .orientation = orientation };
     current = seg;
-    if (segment_count < max_segments) {
-        segments[segment_count] = seg;
-        segment_count += 1;
-    }
+    segments[segment_count] = seg;
+    segment_count += 1;
     writeTakeJson(io) catch abort(io);
 }
 
