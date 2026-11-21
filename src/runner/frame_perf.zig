@@ -6,6 +6,11 @@ const monotonicNs = @import("clock").monotonicNs;
 
 const SKIP_CAP: u32 = 1;
 
+/// Returns whether an over-budget frame starts a skip; never while fast-forward paces or recording.
+pub fn startsSkip(elapsed_ns: u64, frame_target_ns: u64, ff_pace_active: bool, recording: bool) bool {
+    return !ff_pace_active and !recording and elapsed_ns > frame_target_ns;
+}
+
 /// Holds counters for the current 600-frame window and the skip streak.
 pub const FramePerf = struct {
     /// Enables periodic performance log lines.
@@ -37,7 +42,8 @@ pub const FramePerf = struct {
     }
 
     /// Records frame work time, updates frame skipping, and returns the work end time.
-    pub fn endFrame(self: *FramePerf, vs: *video.State, frame_start_ns: u64, frame_target_ns: u64, deadline_ns: u64, ff_pace_active: bool) u64 {
+    /// No skip starts while recording, since every core tick must be presented.
+    pub fn endFrame(self: *FramePerf, vs: *video.State, frame_start_ns: u64, frame_target_ns: u64, deadline_ns: u64, ff_pace_active: bool, recording: bool) u64 {
         const work_end_ns = monotonicNs();
         const elapsed_ns = work_end_ns -| frame_start_ns;
         self.work_ns += elapsed_ns;
@@ -54,11 +60,9 @@ pub const FramePerf = struct {
                 self.skip_count += 1;
             }
         } else {
-            if (!ff_pace_active) {
-                if (elapsed_ns > frame_target_ns) {
-                    vs.flags.skip_frame = true;
-                    self.skip_count = 1;
-                }
+            if (startsSkip(elapsed_ns, frame_target_ns, ff_pace_active, recording)) {
+                vs.flags.skip_frame = true;
+                self.skip_count = 1;
             }
         }
         return work_end_ns;

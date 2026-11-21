@@ -2061,3 +2061,25 @@ test "menu record clock steps one fixed frame per menu frame" {
     clock.stepMenuRecordClock(false);
     try std.testing.expect(clock.nowNs() >= first);
 }
+
+test "recording writes a native DS frame even when it would be skipped" {
+    var f: RecordingFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const top = try std.testing.allocator.alloc(u32, 256 * 192);
+    defer std.testing.allocator.free(top);
+    const bottom = try std.testing.allocator.alloc(u32, 256 * 192);
+    defer std.testing.allocator.free(bottom);
+    @memset(top, 0x00FF0000);
+    @memset(bottom, 0x0000FF00);
+    const native: libretro.DsNativeFrame = .{ .version = 1, .top = top.ptr, .bottom = bottom.ptr };
+
+    (&subject.TestAccess.flags.skip_frame).* = true;
+    _ = subject.presentNativeDs(&native);
+    (&subject.TestAccess.flags.skip_frame).* = false;
+    (&subject.TestAccess.flags.ff_suppress_present).* = true;
+    _ = subject.presentNativeDs(&native);
+    (&subject.TestAccess.flags.ff_suppress_present).* = false;
+
+    try std.testing.expectEqual(@as(usize, 2), try f.frameCount());
+}

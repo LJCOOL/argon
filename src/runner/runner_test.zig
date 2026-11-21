@@ -83,3 +83,11 @@ test "dsperate frame skipping keeps video on while recording" {
     try std.testing.expectEqual(subject.TestAccess.AvIntent.normal, intent(false, true, false));
     try std.testing.expectEqual(subject.TestAccess.AvIntent.normal, intent(true, false, false));
 }
+
+test "frame skipping never starts while recording" {
+    const startsSkip = subject.TestAccess.startsSkip;
+    try std.testing.expect(startsSkip(20, 16, false, false));
+    try std.testing.expect(!startsSkip(20, 16, false, true));
+    try std.testing.expect(!startsSkip(20, 16, true, false));
+    try std.testing.expect(!startsSkip(10, 16, false, false));
+}

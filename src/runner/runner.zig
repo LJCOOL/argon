@@ -484,7 +484,10 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         var benchmark_elapsed_ns: ?u64 = null;
 
         input.inputPollCallback();
-        if (input.consumePendingRecordToggle(&input_state)) toggleRecording(params.io);
+        if (input.consumePendingRecordToggle(&input_state)) {
+            toggleRecording(params.io);
+            if (dev_recording.active()) frame_perf.clearSkip(&video_state);
+        }
         if (input.consumePendingScreenSwap(&input_state)) video.toggleDsScreens();
 
         save_overlay.openIfRequested(allocator, &input_state, overlay_config);
@@ -549,7 +552,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
         idle_state.update(&input_state);
 
-        const work_end_ns = frame_perf.endFrame(&video_state, frame_start_ns, frame_target_ns, deadline_ns, ff_pace_active);
+        const work_end_ns = frame_perf.endFrame(&video_state, frame_start_ns, frame_target_ns, deadline_ns, ff_pace_active, dev_recording.active());
 
         bench.record(benchmark_elapsed_ns, frame_target_ns);
 
@@ -605,4 +608,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const steadyCoreAvIntent = ModuleTestOwner.steadyCoreAvIntent;
     /// Provides the AV intent type for regression tests.
     pub const AvIntent = libretro.AvIntent;
+    /// Provides the frame-skip start rule for regression tests.
+    pub const startsSkip = frame_perf_mod.startsSkip;
 } else struct {};

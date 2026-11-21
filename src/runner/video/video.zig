@@ -623,6 +623,8 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     const bottom = native.bottom orelse return false;
     if (dev_screenshot.pending() or osd_state.raw_snapshot_state == .requested or
         bench_hash.pendingSlot(bench) != null or video_state.drawnEffect(video_state.current()) != .off) return false;
+    // While recording, compose in software so the tick is recorded.
+    if (dev_recording.active()) return false;
     if (flags.skip_frame or flags.ff_suppress_present) return true;
     if (!shared.presenter_active.load(.acquire) or !presentReady() or !scale_state.scale_ready or
         framebuffer.fb_fd < 0 or device.config.screen_width < 256 or device.config.screen_height < 384) return false;
