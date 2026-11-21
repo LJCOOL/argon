@@ -111,3 +111,19 @@ printf 'argon-squashfs-probe-v1\n' > /tmp/argon-probe-source/probe.txt
 mksquashfs /tmp/argon-probe-source bootstrap/argon-filesystem-probe.sqfs \
   -noappend -comp gzip -all-root -mkfs-time 0 -all-time 0 -no-xattrs -no-progress
 ```
+
+## Developer recording
+
+Developer mode records the screen as numbered raw frames. It is enabled by an empty `dev_mode` file in the card's `.data` directory (`/mnt/SDCARD/.data/dev_mode` on the device). The marker is read once per process, so it takes effect on the next launcher or runner start.
+
+Menu+L1 starts a take and stops the running one, in the launcher and in a game. A take follows the screen across launcher, core, and in-game menu. Recording makes the device run slowly because every presented frame is written to the card. Fast-forward and frameskip are off while a take runs, and idle sleep is held off.
+
+Each take is written to `/mnt/SDCARD/.data/recordings/take-NNNN/` as `frame-NNNNNN.raw` (RGB565, little-endian) plus `take.json`, which lists the segments with start frame, frame rate, and orientation. A take does not resume after a reboot.
+
+Copy the take folder to a host and convert it:
+
+```sh
+tools/record/make_webp.sh <take-dir> <out.webp> [--fps 60] [--scale 0.5] [--quality 80] [--trim-start N] [--trim-end N] [--drop-black]
+```
+
+`--trim-start` and `--trim-end` cut that many frames from either end. `--drop-black` removes only frames whose every byte is zero. The script needs `ffmpeg` built with the `libwebp_anim` encoder.
