@@ -156,7 +156,7 @@ test "write failure stops and clears state" {
 
     subject.toggle(io);
     subject.beginSegment(io, .launcher, 60, .logical);
-    var take = try f.tmp.dir.openDir(io, "recordings/take-0001", .{});
+    var take = try f.tmp.dir.openDir(io, "recordings/take-0001", .{ .iterate = true });
     defer take.close(io);
     try take.setPermissions(io, .fromMode(0o500));
     defer take.setPermissions(io, .fromMode(0o755)) catch {};
