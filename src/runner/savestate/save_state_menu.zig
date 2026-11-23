@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const easing = @import("easing");
-const clock = @import("clock");
 
 const linux = std.os.linux;
 const z2d = @import("z2d");
@@ -790,7 +789,8 @@ fn drawCenteredTextWithAtlas(font_atlas: anytype, pixels: []u32, width: u32, tex
     atlas.drawText(font_atlas, pixels, width, text, start_x, @floatFromInt(y), color);
 }
 
-const monotonicNs = clock.monotonicNs;
+/// UI time: the recording clock while a take captures this menu, monotonic otherwise.
+const monotonicNs = video.uiNowNs;
 
 /// Builds display-order entries: Restore if present, Pending if uncommitted, then history.
 fn buildEntries(
@@ -852,6 +852,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const interpolatedSelectionPosition = ModuleTestOwner.interpolatedSelectionPosition;
     /// Provides the original declaration for regression tests.
     pub const monotonicNs = ModuleTestOwner.monotonicNs;
+    /// Exposes the UI clock override for regression tests.
+    pub const video_clock = @import("../video/video_clock.zig");
     /// Provides the original declaration for regression tests.
     pub const physicalIndex = ModuleTestOwner.physicalIndex;
     /// Provides the original declaration for regression tests.

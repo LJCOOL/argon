@@ -482,6 +482,21 @@ test "Save States menu close action completes its runner animation" {
     try std.testing.expect(menu.transitionComplete(@intCast(closes_at)));
 }
 
+test "Save States stamps animations with the UI clock that renders them" {
+    const video_clock = subject.TestAccess.video_clock;
+    var menu = try testMenu();
+    defer menu.deinit(std.testing.allocator);
+    var fns: savestate.CoreFns = undefined;
+    menu.transition = .none;
+    video_clock.test_clock = .{ .now_ns = 5_000 };
+    defer video_clock.test_clock = .{};
+
+    _ = menu.handle(.right, &fns, std.testing.allocator);
+    try std.testing.expectEqual(@as(u64, 5_000), menu.selection_animation.?.started_ns);
+    try std.testing.expectEqual(Action.close, menu.handle(.close, &fns, std.testing.allocator));
+    try std.testing.expectEqual(@as(u64, 5_000), menu.transition_started_ns);
+}
+
 test "Save States Off snaps selection and completes close without delay" {
     const osd = @import("osd");
     osd.get().animations_enabled = false;
