@@ -50,7 +50,7 @@ cat > "$fixture/bin/zig" <<'STUB'
 [ "$1" = build ] || exit 99
 case "$2" in
     test)
-        [ "$*" = 'build test package-tests runtime-image-tests early-only-tests early-helper-tests early-overlay-tests' ] || exit 99
+        [ "$*" = 'build test package-tests runtime-image-tests early-only-tests early-helper-tests early-overlay-tests brick-probe-tests' ] || exit 99
         exit "${CHECK_STATUS:-0}" ;;
     clean)
         touch "$CLEAN_MARKER"
@@ -59,6 +59,10 @@ case "$2" in
 esac
 STUB
 chmod +x "$fixture/bin/zig"
+mkdir -p "$fixture/tools/brick_probe" "$fixture/tools/record"
+for script in bootstrap/brick_hook_test.sh tools/brick_probe/gates_test.sh tools/record/make_webp_test.sh; do
+    printf '#!/bin/sh\nexit 0\n' > "$fixture/$script"
+done
 cat > "$fixture/bootstrap/updater_test.sh" <<'STUB'
 #!/bin/sh
 touch "$BOOTSTRAP_MARKER"
