@@ -123,7 +123,7 @@ Each take is written to `/mnt/SDCARD/.data/recordings/take-NNNN/` as `frame-NNNN
 Copy the take folder to a host and convert it:
 
 ```sh
-tools/record/make_webp.sh <take-dir> <out.webp> [--fps 60] [--scale 0.5] [--quality 80] [--trim-start N] [--trim-end N] [--drop-black]
+tools/record/make_webp.sh <take-dir> <out.webp> [--fps 60] [--scale 1] [--quality 95] [--trim-start N] [--trim-end N] [--drop-black]
 ```
 
-`--trim-start` and `--trim-end` cut that many frames from either end. `--drop-black` removes only frames whose every byte is zero, which shortens playback time. The script needs `ffmpeg` built with the `libwebp_anim` encoder.
+Output is full size at quality 95, about 4 MB per second; `--scale 0.5 --quality 80` gives about a fifth of that. `--trim-start` and `--trim-end` cut that many frames from either end. `--drop-black` removes only frames whose every byte is zero, which shortens playback time. The script needs `ffmpeg` built with the `libwebp_anim` encoder.

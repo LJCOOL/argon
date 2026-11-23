@@ -3,7 +3,7 @@
 set -eu
 
 usage() {
-    printf 'usage: %s <take-dir> <out.webp> [--fps 60] [--scale 0.5] [--quality 80] [--trim-start N] [--trim-end N] [--drop-black]\n  --drop-black drops only exact all-black frames (every byte zero).\n' "$0" >&2
+    printf 'usage: %s <take-dir> <out.webp> [--fps 60] [--scale 1] [--quality 95] [--trim-start N] [--trim-end N] [--drop-black]\n  --drop-black drops only exact all-black frames (every byte zero).\n' "$0" >&2
     exit 2
 }
 
@@ -12,8 +12,8 @@ TAKE=$1
 OUT=$2
 shift 2
 FPS=60
-SCALE=0.5
-QUALITY=80
+SCALE=1
+QUALITY=95
 TRIM_START=0
 TRIM_END=0
 DROP_BLACK=0
@@ -89,12 +89,12 @@ head -c $((W * H * 2)) /dev/zero > "$TMP/black.raw"
 
 # Streams one segment's kept frames through ffmpeg as rgb24 at the output size and rate.
 emit_segment() {
-    seg_start=$1; seg_end=$2; seg_fps=$3; orient=$4
+    seg_start=$1; seg_end=$2; seg_fps=$3; seg_orient=$4
     [ "$seg_start" -lt "$FIRST" ] && seg_start=$FIRST
     [ "$seg_end" -gt "$LAST" ] && seg_end=$LAST
     [ "$seg_start" -le "$seg_end" ] || return 0
     vf=
-    [ "$orient" = panel_reversed ] && vf="hflip,vflip,"
+    [ "$seg_orient" = panel_reversed ] && vf="hflip,vflip,"
     vf="${vf}fps=$FPS,scale=$OW:$OH:flags=neighbor"
     n=$seg_start
     while [ "$n" -le "$seg_end" ]; do

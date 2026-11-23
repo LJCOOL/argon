@@ -103,5 +103,19 @@ red=$(od -An -tu1 -j93 -N3 "$TMP/panel_reversed.rgb" | awk 'NF { print ($1 >= 24
 first=$(od -An -tu1 -j0 -N3 "$TMP/panel_reversed.rgb" | awk 'NF { print $1 + $2 + $3 }')
 [ "$first" -eq 0 ] || fail "panel_reversed pixel (0,0) should be black"
 
+# A panel_reversed segment after a logical one (launcher into game) is still flipped.
+MIX="$TMP/mixed"
+mkdir "$MIX"
+for i in 0 1; do
+    { printf '\000\370'; head -c 62 /dev/zero; } > "$(printf '%s/frame-%06d.raw' "$MIX" "$i")"
+done
+printf '{"width":8,"height":4,"format":"rgb565le","segments":[{"start":0,"producer":"launcher","fps":60,"orientation":"logical"},{"start":1,"producer":"runner_core","fps":60,"orientation":"panel_reversed"}]}' > "$MIX/take.json"
+sh "$HERE/make_webp.sh" "$MIX" "$TMP/unused.webp" --scale 1 --raw-out "$TMP/mixed.rgb"
+[ "$(wc -c < "$TMP/mixed.rgb" | tr -d ' ')" -eq 192 ] || fail "mixed raw size"
+red=$(od -An -tu1 -j0 -N3 "$TMP/mixed.rgb" | awk 'NF { print ($1 >= 248 && $2 == 0 && $3 == 0) }')
+[ "$red" = 1 ] || fail "mixed logical frame red pixel not at (0,0)"
+red=$(od -An -tu1 -j189 -N3 "$TMP/mixed.rgb" | awk 'NF { print ($1 >= 248 && $2 == 0 && $3 == 0) }')
+[ "$red" = 1 ] || fail "mixed panel_reversed frame red pixel not at (7,3)"
+
 if sh "$HERE/make_webp.sh" "$TMP/nonexistent" "$TMP/x.webp" 2> /dev/null; then fail "missing take accepted"; fi
 printf 'make_webp_test: ok\n'
