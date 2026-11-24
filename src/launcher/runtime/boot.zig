@@ -271,13 +271,14 @@ pub fn reloadBackground(ctx: *input_dispatch.Ctx, identity: autosave.Identity, b
             if (osd.isKnownScaleModeString(mode)) osd.scaleModeFromString(mode) else null
         else
             null;
-        const overrides = console_settings.readConsoleOverrides(
+        var overrides = console_settings.readConsoleOverrides(
             ctx.io,
             ctx.allocator,
             game_system.tag,
             default_scale_mode,
             console_settings.nativeEffect(game_system.display_effect),
         );
+        overrides.scale_mode = osd.resolveScaleMode(overrides.scale_mode, game_system.overscale, game_system.integer);
         preview_settings = .{
             .scale_mode = overrides.scale_mode,
             .aspect_ratio_override = game_system.aspect_ratio,
@@ -374,6 +375,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const runner = ModuleTestOwner.runner;
     /// Provides the original declaration for regression tests.
     pub const screen_mod = ModuleTestOwner.screen_mod;
+    /// Provides the system metadata type for regression tests.
+    pub const systems = ModuleTestOwner.argon_mod;
     /// Provides the original declaration for regression tests.
     pub const view_mode = ModuleTestOwner.view_mode;
     /// Provides the original declaration for regression tests.

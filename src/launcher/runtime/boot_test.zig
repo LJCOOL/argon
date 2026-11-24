@@ -1,6 +1,7 @@
 //! Exercises boot behavior and regression cases.
 
 const subject = @import("boot.zig");
+const systems_mod = subject.TestAccess.systems;
 const consoleResumeScreen = subject.consoleResumeScreen;
 const device = subject.TestAccess.device;
 const initialScreen = subject.initialScreen;
@@ -126,6 +127,56 @@ test "reloadBackground composes a saved native frame in memory" {
     const stored_len = try stored.readPositionalAll(std.testing.io, &stored_record, 0);
     try std.testing.expectEqual(raw_record.len, stored_len);
     try std.testing.expectEqualSlices(u8, &raw_record, &stored_record);
+}
+
+test "reloadBackground falls back from overscale when the device does not offer it" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "GB");
+
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+
+    var raw_record: [26]u8 = undefined;
+    @memcpy(raw_record[0..4], "ARFR");
+    std.mem.writeInt(u16, raw_record[4..6], 1, .little);
+    raw_record[6] = 1;
+    raw_record[7] = 0;
+    std.mem.writeInt(u32, raw_record[8..12], 1, .little);
+    std.mem.writeInt(u32, raw_record[12..16], 1, .little);
+    std.mem.writeInt(u64, raw_record[16..24], 2, .little);
+    raw_record[24] = 0x34;
+    raw_record[25] = 0x12;
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "GB/Game.screenshot.raw", .data = &raw_record });
+
+    var ext_backing = [_][]u8{@constCast(".gb")};
+    var systems = [_]systems_mod.System{.{
+        .tag = @constCast("GB"),
+        .name = @constCast("Game Boy"),
+        .core = @constCast("gambatte"),
+        .extensions = ext_backing[0..],
+        .aspect_ratio = null,
+        .scale_mode = @constCast("overscale"),
+        .core_options = &.{},
+        .requires_bios = false,
+        .overscale = false,
+        .integer = true,
+    }};
+
+    var ctx = testLauncherContext(initialScreen());
+    defer ctx.deinit();
+    ctx.systems = systems[0..];
+    ctx.autosave_state_path = root_buf[0..root_len];
+    runner.resetPreviewTracking();
+
+    const pixel_count = device.config.screen_width * device.config.screen_height;
+    const bg_pixels = try std.testing.allocator.alloc(z2d.pixel.ARGB, pixel_count);
+    defer std.testing.allocator.free(bg_pixels);
+
+    reloadBackground(&ctx, .{ .system_tag = "GB", .rom_path = "/roms/Game.rom" }, bg_pixels);
+
+    const call = runner.last_preview_call orelse return error.ExpectedCorePreviewCall;
+    try std.testing.expect(call.settings.scale_mode == .integer);
 }
 
 test "reloadBackground clears a stale raw backdrop when no image loads" {
