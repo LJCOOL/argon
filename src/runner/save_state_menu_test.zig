@@ -876,3 +876,46 @@ test "loading Restore adopts Restore's set and keeps the live set as Restore" {
     defer std.testing.allocator.free(restore_cheats);
     try std.testing.expectEqualStrings("A\n", restore_cheats);
 }
+
+test "entries flag states with cheats" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "state_00000000000000000001.state", .data = "S" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "state_00000000000000000001.cheats", .data = "A\n" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "state_00000000000000000002.state", .data = "S" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "state_00000000000000000002.cheats", .data = "" });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const slot = try std.testing.allocator.dupeZ(u8, root_buf[0..root_len]);
+    defer std.testing.allocator.free(slot);
+
+    var menu = try Menu.open(std.testing.allocator, std.testing.io, slot, null);
+    defer menu.deinit(std.testing.allocator);
+    // Pending first, then ids newest first: 2 (empty sidecar), 1 (one cheat).
+    try std.testing.expectEqual(@as(usize, 3), menu.entries.len);
+    try std.testing.expectEqualSlices(bool, &.{ false, false, true }, menu.has_cheats);
+}
+
+test "Save States draws a CHEATS pill on flagged cards including dimmed neighbours" {
+    var plain = try testMenu();
+    defer plain.deinit(std.testing.allocator);
+    var flagged = try testMenu();
+    defer flagged.deinit(std.testing.allocator);
+    flagged.has_cheats = try std.testing.allocator.alloc(bool, flagged.entries.len);
+    @memset(flagged.has_cheats, true);
+    plain.transition = .none;
+    flagged.transition = .none;
+    flagged.selected = 2;
+    plain.selected = 2;
+    const theme = Menu.Theme{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
+    const count = @as(usize, device.config.screen_width) * device.config.screen_height;
+    const a = try std.testing.allocator.alloc(u32, count);
+    defer std.testing.allocator.free(a);
+    const b = try std.testing.allocator.alloc(u32, count);
+    defer std.testing.allocator.free(b);
+    plain.renderWithLayout(std.testing.allocator, a, 0, theme, .nintendo);
+    flagged.renderWithLayout(std.testing.allocator, b, 0, theme, .nintendo);
+    try std.testing.expect(std.mem.indexOfScalar(u32, a, 0xfff0b429) == null);
+    try std.testing.expect(std.mem.indexOfScalar(u32, b, 0xfff0b429) != null);
+}

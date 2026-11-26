@@ -100,3 +100,19 @@ test "sidecarHasCheats and file round trip" {
     defer std.testing.allocator.free(got);
     try std.testing.expectEqualStrings("A\n", got);
 }
+
+test "sidecarHasCheats sees a cheat after a long blank prefix" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var pb: [std.fs.max_path_bytes]u8 = undefined;
+    const path = try std.fmt.bufPrintZ(&pb, "{s}/big.cheats", .{root_buf[0..root_len]});
+    const data = try std.testing.allocator.alloc(u8, 200 * 1024);
+    defer std.testing.allocator.free(data);
+    @memset(data, '\n');
+    data[data.len - 2] = 'A';
+    try std.testing.expect(subject.writeFile(path, data));
+    try std.testing.expect(subject.sidecarHasCheats(path));
+}

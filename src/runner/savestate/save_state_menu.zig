@@ -105,6 +105,8 @@ pub const Menu = struct {
     transition: Transition = .entry,
     /// Gives the transition start in monotonic nanoseconds.
     transition_started_ns: u64,
+    /// Flags each entry whose cheat sidecar lists at least one cheat; parallel to `entries`.
+    has_cheats: []bool = &.{},
     /// Borrows the game's cheat session so states keep and restore their cheat sets.
     cheats: ?*cheats.Session = null,
 
@@ -123,11 +125,14 @@ pub const Menu = struct {
         const entries = try buildEntries(allocator, saved_states.restore_exists, true, saved_states.ids);
         errdefer allocator.free(entries);
         const pending = firstNonRestoreIndex(saved_states.restore_exists);
+        const flags = try cheatFlags(allocator, slot_dir, entries);
+        errdefer allocator.free(flags);
 
         var menu: Menu = .{
             .slot_dir = owned_dir,
             .io = io,
             .entries = entries,
+            .has_cheats = flags,
             .has_restore = saved_states.restore_exists,
             .pending_index = pending,
             .pending_frame = pending_frame,
@@ -362,10 +367,14 @@ pub const Menu = struct {
 
         const entries = try buildEntries(allocator, self.has_restore, self.pending_index != null, saved_states.ids);
         errdefer allocator.free(entries);
+        const flags = try cheatFlags(allocator, self.slot_dir, entries);
+        errdefer allocator.free(flags);
 
         self.clearPreviewCards(allocator);
         allocator.free(self.entries);
+        allocator.free(self.has_cheats);
         self.entries = entries;
+        self.has_cheats = flags;
         self.selected = @min(self.selected, entries.len -| 1);
         self.selection_animation = null;
         self.refreshVisiblePreviews(allocator, self.io);
@@ -384,6 +393,7 @@ pub const Menu = struct {
         self.clearPreviewCards(allocator);
         if (self.closing_preview) |preview| allocator.free(preview);
         allocator.free(self.entries);
+        allocator.free(self.has_cheats);
         allocator.free(self.slot_dir);
     }
 
@@ -452,6 +462,20 @@ pub const Menu = struct {
             }
         }
 
+        var pill_surface = z2d.Surface{ .image_surface_argb = .{
+            .buf = std.mem.bytesAsSlice(z2d.pixel.ARGB, std.mem.sliceAsBytes(pixels[0..required])),
+            .width = @intCast(width),
+            .height = @intCast(height),
+        } };
+        var pill_ctx = z2d.Context.init(self.io, allocator, &pill_surface);
+        defer pill_ctx.deinit();
+        atlas.applyPanelTransform(&pill_ctx, @intCast(width), @intCast(height));
+        const pill_atlas = switch (self.ui_layout.scale) {
+            1 => &atlas.bold_15,
+            2 => &atlas.bold_18,
+            else => &atlas.bold_30,
+        };
+
         for (draw_order[0..draw_count]) |entry_index| {
             const card_position = @as(f32, @floatFromInt(entry_index)) - selection_position;
             const geometry = selectionCardGeometry(layout, width, card_position);
@@ -476,6 +500,7 @@ pub const Menu = struct {
                     shown.width,
                     shown.height,
                 );
+                if (self.entryHasCheats(entry_index)) drawCheatsPill(&pill_ctx, pill_atlas, pixels, width, card_x + @as(i32, @intCast(shown.x + shown.width)), card_y + @as(i32, @intCast(shown.y)), self.ui_layout);
             } else {
                 const unavailable: []const u8 = switch (self.entries[entry_index]) {
                     .restore => "NO PREVIEW",
@@ -486,6 +511,7 @@ pub const Menu = struct {
                 if (geometry.x >= 0.0 and card_right <= @as(f32, @floatFromInt(width))) {
                     drawCenteredTextWithAtlas(body_atlas, pixels, width, unavailable, theme.foreground, @intCast(card_x), @intCast(card_y + @as(i32, @intCast(card_height / 2)) - @as(i32, @intFromFloat(10.0 * scale))), card_width);
                 }
+                if (self.entryHasCheats(entry_index)) drawCheatsPill(&pill_ctx, pill_atlas, pixels, width, card_x + @as(i32, @intCast(card_width)), card_y, self.ui_layout);
             }
         }
 
@@ -556,6 +582,10 @@ pub const Menu = struct {
             if (card.pixels) |pixels| allocator.free(pixels);
             card.* = .{};
         }
+    }
+
+    fn entryHasCheats(self: *const Menu, index: usize) bool {
+        return index < self.has_cheats.len and self.has_cheats[index];
     }
 
     fn statePath(self: *const Menu, buf: []u8, entry: Entry) ?[:0]const u8 {
@@ -843,6 +873,46 @@ fn buildEntries(
     return entries;
 }
 
+/// Reads each entry's cheat sidecar; Pending has none. Caller owns the slice.
+fn cheatFlags(allocator: std.mem.Allocator, slot_dir: []const u8, entries: []const Entry) ![]bool {
+    const flags = try allocator.alloc(bool, entries.len);
+    for (entries, flags) |entry, *flag| {
+        var state_buf: [1024]u8 = undefined;
+        var side_buf: [1056]u8 = undefined;
+        const state_path = switch (entry) {
+            .restore => savestate.restoreStatePath(&state_buf, slot_dir),
+            .pending => null,
+            .saved => |id| savestate.savedStatePath(&state_buf, slot_dir, id),
+        } orelse {
+            flag.* = false;
+            continue;
+        };
+        const side = cheats.cheat_set.sidecarPath(&side_buf, state_path) orelse {
+            flag.* = false;
+            continue;
+        };
+        flag.* = cheats.cheat_set.sidecarHasCheats(side);
+    }
+    return flags;
+}
+
+const cheats_pill_fill: u32 = 0xfff0b429;
+const cheats_pill_text: u32 = 0xff111111;
+
+/// Draws the amber CHEATS pill with its right edge inset from `right` and its top inset from `top`.
+fn drawCheatsPill(ctx: *z2d.Context, font: *const atlas.Atlas, pixels: []u32, width: u32, right: i32, top: i32, ui_layout: UiLayout) void {
+    const inset: f32 = @floatFromInt(ui_layout.px(6));
+    const pad_x: f32 = @floatFromInt(ui_layout.px(6));
+    const text_w = atlas.measureText(font, "CHEATS");
+    const pill_h: f32 = @floatFromInt(ui_layout.px(18));
+    const pill_w = text_w + pad_x * 2.0;
+    const x = @as(f32, @floatFromInt(right)) - inset - pill_w;
+    const y = @as(f32, @floatFromInt(top)) + inset;
+    if (x < 0.0 or y < 0.0) return;
+    widgets.drawCard(ctx, x, y, pill_w, pill_h, pill_h / 2.0, cheats_pill_fill, 255) catch return; // best-effort: a failed pill must not drop the menu frame
+    atlas.drawText(font, pixels, width, "CHEATS", x + pad_x, y + (pill_h - @as(f32, @floatFromInt(font.header.font_size))) / 2.0, cheats_pill_text);
+}
+
 /// Gives the index of the first entry after Restore.
 fn firstNonRestoreIndex(has_restore: bool) usize {
     return @intFromBool(has_restore);
@@ -856,6 +926,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const Entry = ModuleTestOwner.Entry;
     /// Supplies display-order entry construction for layout regression tests.
     pub const buildEntries = ModuleTestOwner.buildEntries;
+    /// Supplies the sidecar scan for entry cheat flags.
+    pub const cheatFlags = ModuleTestOwner.cheatFlags;
     /// Supplies the Pending index after an optional Restore entry.
     pub const firstNonRestoreIndex = ModuleTestOwner.firstNonRestoreIndex;
     /// Supplies timed selection changes for navigation regression tests.

@@ -80,6 +80,7 @@ pub const OsdState = struct {
     disc_num_cache: u8 = 0,
     /// Shows the change-disc hotkey row on the hints card.
     hints_show_disc: bool = false,
+    hints_show_cheats: bool = false,
     /// Names headphone output on the volume strip.
     headphone_volume: bool = false,
 };
@@ -145,7 +146,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
 
     const scale: f64 = @floatFromInt(layout.scale);
     const width: u32 = if (kind == .settings) layout.px(280) else if (kind == .hints) layout.px(200) else layout.px(layout.viewport_width);
-    const height: u32 = if (kind == .hints) layout.px(136) else if (kind == .settings) layout.px(156) else layout.px(28);
+    const height: u32 = if (kind == .hints) layout.px(156) else if (kind == .settings) layout.px(156) else layout.px(28);
     const storage = if (kind == .hints or kind == .settings) layout_card_pixels[0 .. @as(usize, width) * height] else layout_strip_pixels[0 .. @as(usize, width) * height];
     @memset(storage, .{ .a = 0, .r = 0, .g = 0, .b = 0 });
     var surface = z2d.Surface{ .image_surface_argb = .{ .buf = storage, .width = @intCast(width), .height = @intCast(height) } };
@@ -161,7 +162,7 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
         atlas.drawTextUpright(header, pixels, width, "HOTKEYS", @floatCast(12 * scale), @floatCast(top + 6 * scale), fg);
         for (visibleHintEntries(), 0..) |entry, index| {
             const y = top + (41.0 + @as(f64, @floatFromInt(index)) * 20.0) * scale;
-            draw(drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, entry.key, entry.label, if (index == 0) .auxiliary else null, fg, ui.accentTextColour(fg, bg, fg), fg, layout.scale));
+            draw(drawHotkeyRow(&ctx, pixels, width, 12 * scale, y, entry.key, entry.label, entry.face, fg, ui.accentTextColour(fg, bg, fg), fg, layout.scale));
         }
     } else {
         draw(widgets.drawCard(&ctx, 0, 0, @floatFromInt(width), @floatFromInt(height), 0, bg, internal.background_alpha));
@@ -439,18 +440,32 @@ const SettingsSelection = struct {
     moving: bool = false,
 };
 
-const HintEntry = struct { key: []const u8, label: []const u8 };
+const HintEntry = struct { key: []const u8, label: []const u8, face: ?input_map.Action = null, needs: Need = .always };
+const Need = enum { always, disc, cheats };
 const all_hint_entries = [_]HintEntry{
-    .{ .key = "X", .label = "Save states" },
+    .{ .key = "X", .label = "Save states", .face = .auxiliary },
+    .{ .key = "B", .label = "Cheats", .face = .back, .needs = .cheats },
     .{ .key = "VOL", .label = "Brightness" },
-    .{ .key = "SEL", .label = "Change disc" },
+    .{ .key = "SEL", .label = "Change disc", .needs = .disc },
     .{ .key = "START", .label = "Settings" },
     .{ .key = "R", .label = "Fast-forward" },
 };
-const no_disc_hint_entries = [_]HintEntry{ all_hint_entries[0], all_hint_entries[1], all_hint_entries[3], all_hint_entries[4] };
+
+var visible_hint_buf: [all_hint_entries.len]HintEntry = undefined;
 
 fn visibleHintEntries() []const HintEntry {
-    return if (osd_state.hints_show_disc) &all_hint_entries else &no_disc_hint_entries;
+    var n: usize = 0;
+    for (all_hint_entries) |entry| {
+        const shown = switch (entry.needs) {
+            .always => true,
+            .disc => osd_state.hints_show_disc,
+            .cheats => osd_state.hints_show_cheats,
+        };
+        if (!shown) continue;
+        visible_hint_buf[n] = entry;
+        n += 1;
+    }
+    return visible_hint_buf[0..n];
 }
 
 fn hintsHiddenRows() f64 {
@@ -461,6 +476,13 @@ fn hintsHiddenRows() f64 {
 pub fn setDiscHintVisible(visible: bool) void {
     if (osd_state.hints_show_disc == visible) return;
     osd_state.hints_show_disc = visible;
+    osd_state.hints_card_tile_ready = false;
+}
+
+/// Shows or hides the cheats hint row; redraws the hints card only when visibility changes.
+pub fn setHintsShowCheats(show: bool) void {
+    if (osd_state.hints_show_cheats == show) return;
+    osd_state.hints_show_cheats = show;
     osd_state.hints_card_tile_ready = false;
 }
 
@@ -936,7 +958,7 @@ pub fn renderCardTile(
             const badge_x = HINTS_ROW_X;
             if (row_y + HINTS_ROW_H > hints_card_h) drew_ok = false;
             if (HINTS_ROW_W <= 0.0) drew_ok = false;
-            drawHotkeyRow(&hints_ctx, hints_pixels, hints_card_pixels_width, badge_x, y_center, entry.key, entry.label, if (i == 0) .auxiliary else null, fg, badge_label_color, fg, 2) catch {
+            drawHotkeyRow(&hints_ctx, hints_pixels, hints_card_pixels_width, badge_x, y_center, entry.key, entry.label, entry.face, fg, badge_label_color, fg, 2) catch {
                 drew_ok = false;
             };
         }
@@ -1295,6 +1317,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const settingsSelectionPosition = ModuleTestOwner.settingsSelectionPosition;
     /// Provides the original declaration for regression tests.
     pub const HINTS_ROW_H = ModuleTestOwner.HINTS_ROW_H;
+    /// Lists the hint rows currently shown, for regression tests.
+    pub const visibleHintEntries = ModuleTestOwner.visibleHintEntries;
     /// Provides the original declaration for regression tests.
     pub const SETTINGS_FOOTER_BASELINE = ModuleTestOwner.SETTINGS_FOOTER_BASELINE;
     /// Provides the original declaration for regression tests.

@@ -114,14 +114,20 @@ pub fn writeFile(path: [:0]const u8, bytes: []const u8) bool {
     return savestate.writeBytesAtomically(path, bytes);
 }
 
-/// True when the file exists and holds at least one non-empty line.
+/// True when the file exists and holds at least one non-blank line; any file size.
 pub fn sidecarHasCheats(path: [:0]const u8) bool {
-    var buf: [4096]u8 = undefined;
-    var fba = std.heap.FixedBufferAllocator.init(&buf);
-    const bytes = readFile(fba.allocator(), path) orelse return false;
-    var it = std.mem.splitScalar(u8, bytes, '\n');
-    while (it.next()) |l| {
-        if (std.mem.trimEnd(u8, l, "\r").len > 0) return true;
+    const fd_raw: isize = @bitCast(linux.open(path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
+    if (fd_raw < 0) return false;
+    const fd: i32 = @intCast(fd_raw);
+    defer _ = linux.close(fd);
+    var chunk: [4096]u8 = undefined;
+    var offset: usize = 0;
+    while (true) {
+        const n: isize = @bitCast(linux.pread(fd, &chunk, chunk.len, @intCast(offset)));
+        if (n <= 0) return false;
+        for (chunk[0..@intCast(n)]) |c| {
+            if (c != '\n' and c != '\r') return true;
+        }
+        offset += @intCast(n);
     }
-    return false;
 }

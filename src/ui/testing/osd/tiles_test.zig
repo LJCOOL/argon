@@ -37,7 +37,7 @@ test "layout tiles render each overlay class at native Flip and 1024x768 layout 
         .{ .kind = .disc, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
         .{ .kind = .warning, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
         .{ .kind = .control_layout, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
-        .{ .kind = .hints, .flip_w = 400, .flip_h = 272, .large_w = 600, .large_h = 408 },
+        .{ .kind = .hints, .flip_w = 400, .flip_h = 316, .large_w = 600, .large_h = 468 },
         .{ .kind = .settings, .flip_w = 560, .flip_h = 312, .large_w = 840, .large_h = 468 },
     };
     for (cases) |case| {
@@ -105,6 +105,7 @@ test "layout overlay positions preserve Flip and fit centered 1024x768 layout vi
 
 test "1024x768 layout hotkey tile fills scaled badges with the foreground colour" {
     subject.setDiscHintVisible(true);
+    subject.setHintsShowCheats(true);
     const large = Layout.init(1024, 768, null, 3);
     const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
     const pixel = tile.pixels[123 * tile.width + 39];
@@ -168,11 +169,12 @@ fn hasHintsPixelColor(color: z2d.pixel.ARGB, x_start: u32, x_end: u32, y_start: 
 
 test "hints card uses the approved tile dimensions" {
     try std.testing.expectEqual(@as(u32, 400), HINTS_CARD_TILE_W);
-    try std.testing.expectEqual(@as(u32, 272), HINTS_CARD_TILE_H);
+    try std.testing.expectEqual(@as(u32, 316), HINTS_CARD_TILE_H);
 }
 
-test "hints card renders heading and five separated static rows" {
+test "hints card renders heading and six separated static rows" {
     subject.setDiscHintVisible(true);
+    subject.setHintsShowCheats(true);
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     const row_y: u32 = 44;
@@ -181,7 +183,7 @@ test "hints card renders heading and five separated static rows" {
     try std.testing.expectEqual(@as(f64, 40.0), HINTS_ROW_H);
     try std.testing.expect(hasOpaqueHintsPixel(20, 220, 8, 38));
     var row: u32 = 0;
-    while (row < 5) : (row += 1) {
+    while (row < 6) : (row += 1) {
         const y = row_y + row * (row_h + row_gap);
         try std.testing.expect(hasOpaqueHintsPixel(0, HINTS_CARD_TILE_W, y, y + row_h));
         if (row > 0) {
@@ -191,12 +193,13 @@ test "hints card renders heading and five separated static rows" {
     }
     try expectNoOpaqueHintsPixel(0, HINTS_CARD_TILE_W, 38, row_y);
 
-    const last_row_bottom = row_y + 4 * (row_h + row_gap) + row_h;
+    const last_row_bottom = row_y + 5 * (row_h + row_gap) + row_h;
     try std.testing.expectEqual(@as(u32, 12), HINTS_CARD_TILE_H - last_row_bottom);
 }
 
 test "hints card fills controller badges with the foreground colour" {
     subject.setDiscHintVisible(true);
+    subject.setHintsShowCheats(true);
     const accent = 0xffe94560;
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, accent);
 
@@ -205,6 +208,7 @@ test "hints card fills controller badges with the foreground colour" {
 
 test "save state hotkey renders two separate badges" {
     subject.setDiscHintVisible(true);
+    subject.setHintsShowCheats(true);
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
     const foreground_pixel = ui.argbFromU32(0xfff0f0f0);
     try std.testing.expect(std.meta.eql((&subject.hints_card_tile).*[60 * HINTS_CARD_TILE_W + 16], foreground_pixel));
@@ -214,6 +218,7 @@ test "save state hotkey renders two separate badges" {
 
 test "hotkey face hint follows button layout" {
     subject.setDiscHintVisible(true);
+    subject.setHintsShowCheats(true);
     const old_layout = subject.get().settings_button_layout;
     defer setSettingsButtonLayout(old_layout);
     setSettingsButtonLayout(.nintendo);
@@ -229,6 +234,7 @@ test "hotkey face hint follows button layout" {
 
 test "PlayStation save state hotkey draws square" {
     subject.setDiscHintVisible(true);
+    subject.setHintsShowCheats(true);
     const old_layout = subject.get().settings_button_layout;
     defer setSettingsButtonLayout(old_layout);
     setSettingsButtonLayout(.playstation);
@@ -241,6 +247,7 @@ test "PlayStation save state hotkey draws square" {
 
 test "hints card renders descriptions with the supplied foreground colour" {
     subject.setDiscHintVisible(true);
+    subject.setHintsShowCheats(true);
     const foreground = 0xfff0f0f0;
     const accent = 0xffe94560;
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, foreground, accent);
@@ -292,13 +299,14 @@ test "runner light backgrounds increase card and strip tint at the threshold" {
 
 test "hints card without disc hint renders four bottom-anchored rows" {
     subject.setDiscHintVisible(false);
+    subject.setHintsShowCheats(false);
     defer subject.setDiscHintVisible(true);
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
 
     const step: u32 = 44;
-    try expectNoOpaqueHintsPixel(0, HINTS_CARD_TILE_W, 0, step);
-    try std.testing.expect(hasOpaqueHintsPixel(20, 220, step + 8, step + 38));
-    const row_y: u32 = 44 + step;
+    try expectNoOpaqueHintsPixel(0, HINTS_CARD_TILE_W, 0, 2 * step);
+    try std.testing.expect(hasOpaqueHintsPixel(20, 220, 2 * step + 8, 2 * step + 38));
+    const row_y: u32 = 44 + 2 * step;
     var row: u32 = 0;
     while (row < 4) : (row += 1) {
         const y = row_y + row * step;
@@ -318,12 +326,13 @@ test "setDiscHintVisible invalidates the hints tile only on change" {
     try std.testing.expect(!subject.get().hints_card_tile_ready);
 }
 
-test "adaptive hints tile without disc hint leaves one row step transparent at the top" {
+test "adaptive hints tile without disc hint leaves two row steps transparent at the top" {
     subject.setDiscHintVisible(false);
+    subject.setHintsShowCheats(false);
     defer subject.setDiscHintVisible(true);
     const large = Layout.init(1024, 768, null, 3);
     const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
-    const top: usize = 20 * 3;
+    const top: usize = 2 * 20 * 3;
     for (tile.pixels[0 .. top * tile.width]) |pixel| try std.testing.expectEqual(@as(u8, 0), pixel.a);
     try std.testing.expect(tile.pixels[(top + 2) * tile.width + tile.width / 2].a != 0);
 }
@@ -340,4 +349,58 @@ test "volume strip names headphone output and redraws when it changes" {
     subject.setHeadphoneVolume(true);
     try std.testing.expectEqualStrings("HEADPHONE VOLUME", subject.volumeLabel());
     try std.testing.expect(!subject.get().strip_tile_ready);
+}
+
+fn hintLabels(buf: *[8][]const u8) [][]const u8 {
+    const entries = subject.TestAccess.visibleHintEntries();
+    for (entries, 0..) |e, i| buf[i] = e.label;
+    return buf[0..entries.len];
+}
+
+test "cheats hint hidden when unavailable" {
+    subject.setHintsShowCheats(false);
+    var buf: [8][]const u8 = undefined;
+    for (hintLabels(&buf)) |l| try std.testing.expect(!std.mem.eql(u8, l, "Cheats"));
+}
+
+test "cheats hint shown after save states" {
+    defer subject.setHintsShowCheats(false);
+    defer subject.setDiscHintVisible(false);
+    for ([_]bool{ false, true }) |disc| {
+        subject.setDiscHintVisible(disc);
+        subject.setHintsShowCheats(true);
+        var buf: [8][]const u8 = undefined;
+        const labels = hintLabels(&buf);
+        try std.testing.expectEqual(@as(usize, if (disc) 6 else 5), labels.len);
+        try std.testing.expectEqualStrings("Save states", labels[0]);
+        try std.testing.expectEqualStrings("Cheats", labels[1]);
+        try std.testing.expectEqualStrings("B", subject.TestAccess.visibleHintEntries()[1].key);
+    }
+}
+
+test "setHintsShowCheats invalidates the hints tile only on change" {
+    defer subject.setHintsShowCheats(false);
+    subject.setHintsShowCheats(false);
+    subject.get().hints_card_tile_ready = true;
+    subject.setHintsShowCheats(false);
+    try std.testing.expect(subject.get().hints_card_tile_ready);
+    subject.setHintsShowCheats(true);
+    try std.testing.expect(!subject.get().hints_card_tile_ready);
+}
+
+test "cheats hint uses back glyph on playstation" {
+    subject.setDiscHintVisible(true);
+    subject.setHintsShowCheats(true);
+    defer subject.setHintsShowCheats(false);
+    const old_layout = subject.get().settings_button_layout;
+    defer setSettingsButtonLayout(old_layout);
+    const row_start: usize = 88 * HINTS_CARD_TILE_W;
+    const row_end: usize = 128 * HINTS_CARD_TILE_W;
+    setSettingsButtonLayout(.nintendo);
+    renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    var nintendo: [HINTS_CARD_TILE_W * 40]z2d.pixel.ARGB = undefined;
+    @memcpy(&nintendo, (&subject.hints_card_tile).*[row_start..row_end]);
+    setSettingsButtonLayout(.playstation);
+    renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
+    try std.testing.expect(!std.mem.eql(u8, std.mem.sliceAsBytes(&nintendo), std.mem.sliceAsBytes((&subject.hints_card_tile).*[row_start..row_end])));
 }

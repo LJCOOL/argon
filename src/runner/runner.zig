@@ -355,6 +355,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     var cheat_session = cheats.Session.init(allocator, params.io, &fns, params.core_name, params.rom_path, params.savestate_slot_dir);
     defer cheat_session.deinit();
     input.setCheatsAvailable(&input_state, cheat_session.available());
+    osd.setHintsShowCheats(cheat_session.available());
 
     var av_info: libretro.c.retro_system_av_info = undefined;
     fns.retro_get_system_av_info(&av_info);

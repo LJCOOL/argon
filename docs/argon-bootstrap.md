@@ -52,6 +52,12 @@ If the active release cannot mount, validate, or launch successfully, bootstrap 
 
 ROMs, BIOS, saves, save states, settings, and logs stay at `/Roms`, `/Bios`, `/Saves`, `/.data`, and `/.logs`. The updater never owns these paths.
 
+Cheats live beside the ROMs and save states and are likewise never touched by the updater:
+
+- `Roms/<System>/Cheats/<stem>.cht`: libretro cheat file for the ROM `<stem>`.
+- `<slot-dir>/cheats.enabled`: the cheats switched on for the game; absent means all off.
+- `<slot-dir>/*.cheats`: sidecar beside each save state (and `restore`) listing the cheats on when it was saved.
+
 ## Supervisor statuses
 
 - Launcher exit `0` ends the supervisor successfully.
