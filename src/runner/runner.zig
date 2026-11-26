@@ -36,6 +36,7 @@ const shutdown_session = @import("shutdown_session.zig");
 const sleep_session = @import("sleep_session.zig");
 const SleepOps = @import("sleep_ops.zig").SleepOps;
 const cheats = @import("cheats/root.zig");
+const cheat_overlay = @import("cheats/cheat_overlay.zig");
 const ControlIteration = @import("menu/root.zig").ControlIteration;
 const UiLayout = @import("ui_layout");
 
@@ -468,6 +469,22 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         video.clearSaveStateFrame();
     }
 
+    var cheats_card: cheat_overlay.Overlay = .{};
+    const cheats_config: cheat_overlay.Config = .{
+        .io = params.io,
+        .slot_dir = params.savestate_slot_dir,
+        .ui_layout = runner_ui_layout,
+        .button_layout = params.button_layout,
+        .background = params.theme_background,
+        .foreground = params.theme_foreground,
+        .accent = params.theme_accent,
+        .session = &cheat_session,
+    };
+    defer {
+        cheats_card.deinit(allocator);
+        input.setCheatMenuActive(&input_state, false);
+    }
+
     var idle_state = idle_watch.IdleWatch.init();
 
     var sleep_ops = SleepOps{
@@ -503,6 +520,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         if (input.consumePendingScreenSwap(&input_state)) video.toggleDsScreens();
 
         save_overlay.openIfRequested(allocator, &input_state, overlay_config);
+        // Consumed every frame; dropped while Save States is showing.
+        cheats_card.openIfRequested(allocator, &input_state, cheats_config, save_overlay.menu != null);
+        if (cheats_card.runFrame(allocator, &input_state, &fns, cheats_config)) {
+            frame_pacing.pace(&deadline_ns, frame_target_ns);
+            continue;
+        }
         // Recorded menu frames advance UI time by one fixed 60 Hz step each.
         video.stepMenuRecordClock(dev_recording.active() and
             (input.saveStateMenuIsActive(&input_state) or osd.get().active_osd == .settings));

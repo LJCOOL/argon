@@ -643,6 +643,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/cheats/cheat_menu_test.zig",
+        .imports = &.{},
+        .step = .{ "run-cheats_menu_tests", "Test the Cheats card navigation and reset" },
+        .run_name = "run cheats_menu_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
         .root = "src/runner/cheats/cht_test.zig",
         .imports = &.{
             .{ .name = "log", .module = test_log_mod },
