@@ -10,6 +10,7 @@ const argonrun_log = @import("runner_log");
 const video = @import("../video/root.zig");
 const savestate = @import("../savestate/root.zig");
 const cheat_menu = @import("cheat_menu.zig");
+const cheat_backdrop = @import("cheat_backdrop.zig");
 const Session = @import("session.zig").Session;
 
 comptime {
@@ -67,6 +68,8 @@ const Ctx = struct {
 pub const Overlay = struct {
     menu: ?cheat_menu.CheatMenu = null,
     canvas: ?[]u32 = null,
+    /// The paused game frame, dimmed, painted once at open.
+    backdrop: ?[]u32 = null,
     tile: ?[]u32 = null,
     marquee_start_ns: i64 = 0,
 
@@ -74,6 +77,7 @@ pub const Overlay = struct {
     pub fn deinit(self: *Overlay, allocator: std.mem.Allocator) void {
         if (self.canvas) |pixels| allocator.free(pixels);
         if (self.tile) |pixels| allocator.free(pixels);
+        if (self.backdrop) |pixels| allocator.free(pixels);
         self.* = .{};
     }
 
@@ -93,7 +97,15 @@ pub const Overlay = struct {
             argonrun_log.err("runner: cheats card tile allocation failed");
             return;
         };
-        self.* = .{ .menu = .{ .visible_rows = osd.CHEATS_VISIBLE_ROWS }, .canvas = canvas, .tile = tile, .marquee_start_ns = @intCast(video.uiNowNs()) };
+        const backdrop = allocator.alloc(u32, screen) catch {
+            allocator.free(canvas);
+            allocator.free(tile);
+            argonrun_log.err("runner: cheats card backdrop allocation failed");
+            return;
+        };
+        // Same retained frame the Save States menu captures at open.
+        cheat_backdrop.paint(backdrop, device.config.screen_width, device.config.screen_height, device.config.panel_orientation == .rotated_180, video.saveStateFrameView(), config.background);
+        self.* = .{ .menu = .{ .visible_rows = osd.CHEATS_VISIBLE_ROWS }, .canvas = canvas, .backdrop = backdrop, .tile = tile, .marquee_start_ns = @intCast(video.uiNowNs()) };
         input.setCheatMenuActive(input_state, true);
     }
 
@@ -114,7 +126,7 @@ pub const Overlay = struct {
         if (menu.takeSelectionMoved()) self.marquee_start_ns = now;
         const canvas = self.canvas.?;
         const tile = self.tile.?;
-        @memset(canvas, dim(config.background));
+        @memcpy(canvas, self.backdrop.?);
         const scale = config.ui_layout.scale;
         osd.renderCheatsCard(config.io, allocator, tile, scale, config.session, .{
             .selected = menu.selected,
@@ -127,10 +139,6 @@ pub const Overlay = struct {
         return true;
     }
 };
-
-fn dim(color: u32) u32 {
-    return 0xff000000 | ((color >> 1) & 0x007f7f7f);
-}
 
 /// Blends the premultiplied card tile onto the centre of the screen canvas in panel scan order.
 fn blitCentered(canvas: []u32, tile: []const u32, tw: u32, th: u32) void {

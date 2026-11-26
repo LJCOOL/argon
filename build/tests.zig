@@ -650,6 +650,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/cheats/cheat_backdrop_test.zig",
+        .imports = &.{.{ .name = "core_frame", .module = host_core_frame_mod }},
+        .step = .{ "run-cheats_backdrop_tests", "Test the Cheats card backdrop" },
+        .run_name = "run cheats_backdrop_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
         .root = "src/runner/cheats/cht_test.zig",
         .imports = &.{
             .{ .name = "log", .module = test_log_mod },
