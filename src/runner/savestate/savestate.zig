@@ -105,7 +105,8 @@ fn writeAll(fd: i32, buf: []const u8) bool {
     return true;
 }
 
-fn writeBytesAtomically(path: [:0]const u8, bytes: []const u8) bool {
+/// Writes `bytes` to `path` through a synced temp file and rename.
+pub fn writeBytesAtomically(path: [:0]const u8, bytes: []const u8) bool {
     var temp_buf: [1024]u8 = undefined;
     const temp_path = std.fmt.bufPrintZ(&temp_buf, "{s}.tmp", .{path}) catch return false;
     _ = linux.unlinkat(linux.AT.FDCWD, temp_path.ptr, 0);

@@ -21,5 +21,8 @@ pub const Overlay = save_state_overlay.Overlay;
 /// Serializes state and optionally writes.
 pub const saveAndDiscard = savestate.saveAndDiscard;
 
+/// Writes bytes to a path atomically (temp file, fsync, rename).
+pub const writeBytesAtomically = savestate.writeBytesAtomically;
+
 /// Writes SRAM bytes to storage.
 pub const writeSram = savestate.writeSram;
