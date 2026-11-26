@@ -1,5 +1,4 @@
 #!/bin/sh
-export ARGON_PERF_LOG=0
 export ARGON_DS_CPU_MHZ=1800
 export DS_R3D_BINS=2
 export DS_PIN=emu=0,band=1,line=1,enginea=1,aux=1

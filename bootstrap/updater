@@ -1,5 +1,4 @@
 #!/bin/sh
-export ARGON_PERF_LOG=0
 export ARGON_DS_CPU_MHZ=1800
 
 ROOT=${ARGON_ROOT:-/mnt/SDCARD}
