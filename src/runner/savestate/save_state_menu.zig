@@ -292,11 +292,14 @@ pub const Menu = struct {
                 };
                 const sidecar = self.cheatSidecar(allocator);
                 defer if (sidecar) |bytes| allocator.free(bytes);
+                // Read the target's set first: loading Restore rewrites restore.cheats with the live set.
+                const target_set = self.targetCheatSet(allocator, path);
+                defer if (target_set) |bytes| allocator.free(bytes);
                 if (!savestate.loadWithRestore(fns, allocator, path, self.slot_dir, self.pending_frame, sidecar)) {
                     self.setMessage("Load failed");
                     return .stay;
                 }
-                if (self.cheats) |session| session.adoptFromSidecar(path);
+                if (self.cheats) |session| session.adoptBytes(target_set);
                 self.transition = .loading;
                 self.transition_started_ns = monotonicNs();
                 return .loaded;
@@ -567,6 +570,15 @@ pub const Menu = struct {
     fn cheatSidecar(self: *const Menu, allocator: std.mem.Allocator) ?[]u8 {
         const session = self.cheats orelse return null;
         return session.sidecarBytes(allocator);
+    }
+
+    /// Reads the cheat sidecar beside `state_path`; null when absent or cheats are unavailable.
+    fn targetCheatSet(self: *const Menu, allocator: std.mem.Allocator, state_path: [:0]const u8) ?[]u8 {
+        const session = self.cheats orelse return null;
+        if (!session.available()) return null;
+        var buf: [1056]u8 = undefined;
+        const sidecar_path = cheats.cheat_set.sidecarPath(&buf, state_path) orelse return null;
+        return cheats.cheat_set.readFile(allocator, sidecar_path);
     }
 
     fn setMessage(self: *Menu, message: []const u8) void {

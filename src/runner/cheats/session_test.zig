@@ -224,3 +224,22 @@ test "adopt from sidecar replaces current set" {
     defer std.testing.allocator.free(got);
     try std.testing.expectEqualStrings("B\n", got);
 }
+
+test "adopt bytes replaces the set and null turns all off" {
+    if (!linux) return error.SkipZigTest;
+    const f = try Fixture.make(true);
+    defer f.destroy();
+    const c = fns();
+    var s = subject.Session.init(std.testing.allocator, std.testing.io, &c, "gambatte", f.romPath(), f.slotZ());
+    defer s.deinit();
+    s.toggle(0);
+    s.adoptBytes("B\n");
+    try std.testing.expect(!s.isOn(0));
+    try std.testing.expect(s.isOn(1));
+    const got = f.enabled().?;
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("B\n", got);
+    s.adoptBytes(null);
+    try std.testing.expect(!s.isOn(1));
+    try std.testing.expect(f.enabled() == null);
+}

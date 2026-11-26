@@ -106,11 +106,17 @@ pub const Session = struct {
 
     /// Replaces the set with the one saved beside `state_path` (none means all off), applies and persists it.
     pub fn adoptFromSidecar(self: *Session, state_path: [:0]const u8) void {
-        const c = self.cht orelse return;
+        if (self.cht == null) return;
         var buf: [std.fs.max_path_bytes]u8 = undefined;
         const bytes = if (cheat_set.sidecarPath(&buf, state_path)) |p| cheat_set.readFile(self.allocator, p) else null;
+        defer if (bytes) |b| self.allocator.free(b);
+        self.adoptBytes(bytes);
+    }
+
+    /// Replaces the set with encoded sidecar bytes (null means all off), applies and persists it.
+    pub fn adoptBytes(self: *Session, bytes: ?[]const u8) void {
+        const c = self.cht orelse return;
         if (bytes) |b| {
-            defer self.allocator.free(b);
             cheat_set.decodeInto(&c, &self.set, b);
         } else {
             self.set.clear();

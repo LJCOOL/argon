@@ -829,3 +829,50 @@ test "saving a state from the menu writes the live cheat set" {
     defer std.testing.allocator.free(sidecar);
     try std.testing.expectEqualStrings("A\n", sidecar);
 }
+
+test "loading Restore adopts Restore's set and keeps the live set as Restore" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    CheatCore.state = .{ 'L', 'I', 'V', 'E' };
+    CheatCore.enabled = .{ false, false };
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "Cheats");
+    try tmp.dir.createDirPath(std.testing.io, "slot");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "Cheats/g.cht", .data = "cheats = 2\ncheat0_desc = \"A\"\ncheat0_code = \"11\"\ncheat1_desc = \"B\"\ncheat1_code = \"22\"\n" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "slot/restore.state", .data = "REST" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "slot/restore.cheats", .data = "B\n" });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var rom_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const rom = try std.fmt.bufPrint(&rom_buf, "{s}/g.gb", .{root_buf[0..root_len]});
+    var slot_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const slot = try std.fmt.bufPrintZ(&slot_buf, "{s}/slot", .{root_buf[0..root_len]});
+
+    const fns = savestate.CoreFns{
+        .retro_serialize_size = CheatCore.size,
+        .retro_serialize = CheatCore.save,
+        .retro_unserialize = CheatCore.loadState,
+        .retro_cheat_reset = CheatCore.reset,
+        .retro_cheat_set = CheatCore.set,
+    };
+    var session = cheats.Session.init(std.testing.allocator, std.testing.io, &fns, "gambatte", rom, slot);
+    defer session.deinit();
+    session.toggle(0);
+
+    var menu = try Menu.open(std.testing.allocator, std.testing.io, slot, null);
+    defer menu.deinit(std.testing.allocator);
+    menu.cheats = &session;
+    menu.transition = .none;
+    try std.testing.expect(menu.entries[0] == .restore);
+    menu.selected = 0;
+
+    try std.testing.expectEqual(Action.loaded, menu.handle(.load, &fns, std.testing.allocator));
+    try std.testing.expectEqualStrings("REST", &CheatCore.state);
+    try std.testing.expect(!session.isOn(0));
+    try std.testing.expect(session.isOn(1));
+    try std.testing.expectEqual([2]bool{ false, true }, CheatCore.enabled);
+    const restore_cheats = try tmp.dir.readFileAlloc(std.testing.io, "slot/restore.cheats", std.testing.allocator, .limited(64));
+    defer std.testing.allocator.free(restore_cheats);
+    try std.testing.expectEqualStrings("A\n", restore_cheats);
+}
