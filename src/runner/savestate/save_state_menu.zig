@@ -9,6 +9,7 @@ const device = @import("device");
 const core_frame = @import("core_frame");
 const input = @import("runner_input");
 const savestate = @import("savestate.zig");
+const cheats = @import("../cheats/root.zig");
 const video = @import("../video/root.zig");
 const atlas = @import("atlas");
 const footer = @import("footer");
@@ -104,6 +105,8 @@ pub const Menu = struct {
     transition: Transition = .entry,
     /// Gives the transition start in monotonic nanoseconds.
     transition_started_ns: u64,
+    /// Borrows the game's cheat session so states keep and restore their cheat sets.
+    cheats: ?*cheats.Session = null,
 
     /// Opens the modal menu, reads committed history, and prepares nearby previews.
     pub fn open(
@@ -275,7 +278,9 @@ pub const Menu = struct {
             .save => {
                 if (!selected_pending) return .stay;
                 if (self.pending_index == null) return .stay;
-                return self.finishSave(allocator, savestate.saveNewStateFromCore(fns, allocator, self.slot_dir, self.pending_frame));
+                const sidecar = self.cheatSidecar(allocator);
+                defer if (sidecar) |bytes| allocator.free(bytes);
+                return self.finishSave(allocator, savestate.saveNewStateFromCore(fns, allocator, self.slot_dir, self.pending_frame, sidecar));
             },
             .load => {
                 const entry = self.entries[self.selected];
@@ -285,10 +290,13 @@ pub const Menu = struct {
                     self.setMessage("Load failed");
                     return .stay;
                 };
-                if (!savestate.loadWithRestore(fns, allocator, path, self.slot_dir, self.pending_frame)) {
+                const sidecar = self.cheatSidecar(allocator);
+                defer if (sidecar) |bytes| allocator.free(bytes);
+                if (!savestate.loadWithRestore(fns, allocator, path, self.slot_dir, self.pending_frame, sidecar)) {
                     self.setMessage("Load failed");
                     return .stay;
                 }
+                if (self.cheats) |session| session.adoptFromSidecar(path);
                 self.transition = .loading;
                 self.transition_started_ns = monotonicNs();
                 return .loaded;
@@ -553,6 +561,12 @@ pub const Menu = struct {
             .pending => null,
             .saved => |id| savestate.savedStatePath(buf, self.slot_dir, id),
         };
+    }
+
+    /// Encodes the live cheat set for a sidecar; null when cheats are unavailable.
+    fn cheatSidecar(self: *const Menu, allocator: std.mem.Allocator) ?[]u8 {
+        const session = self.cheats orelse return null;
+        return session.sidecarBytes(allocator);
     }
 
     fn setMessage(self: *Menu, message: []const u8) void {

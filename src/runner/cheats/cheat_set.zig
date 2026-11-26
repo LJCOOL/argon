@@ -79,10 +79,7 @@ pub fn decodeInto(c: *const cht.Cht, set: *Set, bytes: []const u8) void {
 }
 
 /// Maps `x.state` to `x.cheats`, otherwise appends `.cheats`.
-pub fn sidecarPath(buf: []u8, state_path: []const u8) ?[:0]const u8 {
-    const stem = if (std.mem.endsWith(u8, state_path, ".state")) state_path[0 .. state_path.len - ".state".len] else state_path;
-    return std.fmt.bufPrintZ(buf, "{s}.cheats", .{stem}) catch null;
-}
+pub const sidecarPath = savestate.sidecarPath;
 
 /// Builds `<slot_dir>/cheats.enabled`.
 pub fn enabledPath(buf: []u8, slot_dir: []const u8) ?[:0]const u8 {

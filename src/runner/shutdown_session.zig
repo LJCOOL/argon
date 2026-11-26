@@ -60,6 +60,8 @@ pub const ShutdownMiddle = struct {
     save_ok: *bool,
     /// Borrows the game's audio state for teardown.
     audio_state: *audio.State,
+    /// Encoded cheat set written beside the autosave; null when cheats are unavailable.
+    cheat_sidecar: ?[]const u8 = null,
 
     /// Stops audio, persists state and SRAM, tears down the core, and synchronizes storage.
     pub fn run(self: *@This()) void {
@@ -68,7 +70,7 @@ pub const ShutdownMiddle = struct {
 
         argonrun_log.info("runner: saving state");
         argonrun_log.info(self.savestate_path);
-        self.save_ok.* = savestate.saveAndDiscard(self.fns, self.allocator, self.savestate_path);
+        self.save_ok.* = savestate.saveWithSidecar(self.fns, self.allocator, self.savestate_path, self.cheat_sidecar);
         if (!self.save_ok.*) argonrun_log.err("runner: savestate alloc or serialize failed");
         savestate.writeSram(self.fns, self.save_path);
 
@@ -96,6 +98,8 @@ pub const ShutdownPaths = struct {
     save_path: [:0]const u8,
     /// Names the shutdown screenshot or preview file.
     screenshot_path: [:0]const u8,
+    /// Encoded cheat set for the autosave's sidecar; null when cheats are unavailable.
+    cheat_sidecar: ?[]const u8 = null,
 };
 
 /// Captures the final frame, saves state, tears down the core, and returns whether the savestate was written.
@@ -133,6 +137,7 @@ pub fn run(
         .swap_after_one_frame = swap_after_one_frame,
         .save_ok = &save_ok,
         .audio_state = audio_state,
+        .cheat_sidecar = paths.cheat_sidecar,
     };
     shutdown_lifecycle.runShutdownVideoLifecycle(
         ShutdownVideoOps,

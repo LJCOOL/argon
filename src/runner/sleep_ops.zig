@@ -5,6 +5,7 @@ const libretro = @import("libretro");
 const video = @import("video/root.zig");
 const audio = @import("audio/root.zig");
 const savestate = @import("savestate/root.zig");
+const cheats = @import("cheats/root.zig");
 const signal_mod = @import("signal.zig");
 const shutdown_session = @import("shutdown_session.zig");
 const device = @import("device");
@@ -25,6 +26,8 @@ pub const SleepOps = struct {
     screenshot_path: [:0]const u8,
     /// Borrows the game's audio state.
     audio_state: *audio.State,
+    /// Borrows the game's cheat session so the insurance state keeps its cheat set.
+    cheats: ?*cheats.Session = null,
 
     /// Stops audio output before the device suspends.
     pub fn stopAudio(self: *SleepOps) void {
@@ -40,7 +43,9 @@ pub const SleepOps = struct {
             if (video.saveStateFrameView() != null) break;
         }
         argonrun_log.info("runner: sleep: saving state");
-        const ok = savestate.saveAndDiscard(self.fns, self.allocator, self.savestate_path);
+        const sidecar = if (self.cheats) |session| session.sidecarBytes(self.allocator) else null;
+        defer if (sidecar) |bytes| self.allocator.free(bytes);
+        const ok = savestate.saveWithSidecar(self.fns, self.allocator, self.savestate_path, sidecar);
         if (!ok) argonrun_log.err("runner: sleep: savestate failed");
         return ok;
     }

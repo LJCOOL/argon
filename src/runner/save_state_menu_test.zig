@@ -712,3 +712,120 @@ test "Save States scaled blit matches the per-pixel reference" {
         }
     }
 }
+
+const cheats = @import("cheats/root.zig");
+
+const CheatCore = struct {
+    var state: [4]u8 = .{ 'L', 'I', 'V', 'E' };
+    var enabled: [2]bool = .{ false, false };
+
+    fn size() usize {
+        return state.len;
+    }
+    fn save(data: [*]u8, len: usize) bool {
+        if (len != state.len) return false;
+        @memcpy(data[0..len], &state);
+        return true;
+    }
+    fn loadState(data: [*]const u8, len: usize) bool {
+        if (len != state.len) return false;
+        @memcpy(&state, data[0..len]);
+        return true;
+    }
+    fn reset() callconv(.c) void {
+        enabled = .{ false, false };
+    }
+    fn set(idx: c_uint, enable: bool, _: [*c]const u8) callconv(.c) void {
+        if (idx < enabled.len) enabled[idx] = enable;
+    }
+};
+
+test "loading a state adopts its sidecar" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    CheatCore.state = .{ 'L', 'I', 'V', 'E' };
+    CheatCore.enabled = .{ false, false };
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "Cheats");
+    try tmp.dir.createDirPath(std.testing.io, "slot");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "Cheats/g.cht", .data = "cheats = 2\ncheat0_desc = \"A\"\ncheat0_code = \"11\"\ncheat1_desc = \"B\"\ncheat1_code = \"22\"\n" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "slot/state_00000000000000000001.state", .data = "NEW!" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "slot/state_00000000000000000001.cheats", .data = "B\n" });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var rom_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const rom = try std.fmt.bufPrint(&rom_buf, "{s}/g.gb", .{root_buf[0..root_len]});
+    var slot_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const slot = try std.fmt.bufPrintZ(&slot_buf, "{s}/slot", .{root_buf[0..root_len]});
+
+    const fns = savestate.CoreFns{
+        .retro_serialize_size = CheatCore.size,
+        .retro_serialize = CheatCore.save,
+        .retro_unserialize = CheatCore.loadState,
+        .retro_cheat_reset = CheatCore.reset,
+        .retro_cheat_set = CheatCore.set,
+    };
+    var session = cheats.Session.init(std.testing.allocator, std.testing.io, &fns, "gambatte", rom, slot);
+    defer session.deinit();
+    try std.testing.expect(session.available());
+    session.toggle(0);
+
+    var menu = try Menu.open(std.testing.allocator, std.testing.io, slot, null);
+    defer menu.deinit(std.testing.allocator);
+    menu.cheats = &session;
+    menu.transition = .none;
+    const saved_index = for (menu.entries, 0..) |entry, i| {
+        if (entry == .saved) break i;
+    } else return error.TestUnexpectedResult;
+    menu.selected = saved_index;
+
+    try std.testing.expectEqual(Action.loaded, menu.handle(.load, &fns, std.testing.allocator));
+    try std.testing.expectEqualStrings("NEW!", &CheatCore.state);
+    try std.testing.expect(!session.isOn(0));
+    try std.testing.expect(session.isOn(1));
+    try std.testing.expectEqual([2]bool{ false, true }, CheatCore.enabled);
+
+    const restore_cheats = try tmp.dir.readFileAlloc(std.testing.io, "slot/restore.cheats", std.testing.allocator, .limited(64));
+    defer std.testing.allocator.free(restore_cheats);
+    try std.testing.expectEqualStrings("A\n", restore_cheats);
+}
+
+test "saving a state from the menu writes the live cheat set" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    CheatCore.state = .{ 'L', 'I', 'V', 'E' };
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "Cheats");
+    try tmp.dir.createDirPath(std.testing.io, "slot");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "Cheats/g.cht", .data = "cheats = 1\ncheat0_desc = \"A\"\ncheat0_code = \"11\"\n" });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var rom_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const rom = try std.fmt.bufPrint(&rom_buf, "{s}/g.gb", .{root_buf[0..root_len]});
+    var slot_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const slot = try std.fmt.bufPrintZ(&slot_buf, "{s}/slot", .{root_buf[0..root_len]});
+
+    const fns = savestate.CoreFns{
+        .retro_serialize_size = CheatCore.size,
+        .retro_serialize = CheatCore.save,
+        .retro_unserialize = CheatCore.loadState,
+        .retro_cheat_reset = CheatCore.reset,
+        .retro_cheat_set = CheatCore.set,
+    };
+    var session = cheats.Session.init(std.testing.allocator, std.testing.io, &fns, "gambatte", rom, slot);
+    defer session.deinit();
+    session.toggle(0);
+
+    var menu = try Menu.open(std.testing.allocator, std.testing.io, slot, null);
+    defer menu.deinit(std.testing.allocator);
+    menu.cheats = &session;
+    menu.transition = .none;
+    menu.selected = menu.pending_index.?;
+
+    try std.testing.expectEqual(Action.close, menu.handle(.save, &fns, std.testing.allocator));
+    const sidecar = try tmp.dir.readFileAlloc(std.testing.io, "slot/state_00000000000000000001.cheats", std.testing.allocator, .limited(64));
+    defer std.testing.allocator.free(sidecar);
+    try std.testing.expectEqualStrings("A\n", sidecar);
+}
