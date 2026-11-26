@@ -7,6 +7,7 @@ const buttons = @import("input").buttons;
 const libretro = @import("libretro");
 const vol_brt = @import("vol_brt");
 const dev_screenshot = @import("dev_screenshot");
+const input_map = @import("input_map");
 
 const input = @import("input");
 const InputEvent = input.InputEvent;
@@ -23,6 +24,9 @@ const TRACKED_KEY_COUNT: usize = input.EVIOCGKEY_BITMAP_BYTES * 8;
 
 /// Actions produced by the modal Save States menu.
 pub const SaveStateMenuEvent = enum { left, right, save, load, delete, close };
+
+/// Actions produced by the modal Cheats menu.
+pub const CheatMenuEvent = enum { up, down, toggle, all_off, reset_game, close };
 
 /// Runner-owned input state passed by reference; only the runner thread, including libretro callbacks, touches it.
 pub const State = struct {
@@ -58,6 +62,22 @@ pub const State = struct {
     save_state_menu_event_head: usize = 0,
     /// Number of queued modal menu actions.
     save_state_menu_event_count: usize = 0,
+    /// Whether the Cheats menu owns input routing.
+    cheat_menu_active: bool = false,
+    /// Ring buffer of queued Cheats menu actions.
+    cheat_menu_events: [16]CheatMenuEvent = [_]CheatMenuEvent{.close} ** 16,
+    /// Index of the oldest queued Cheats menu action.
+    cheat_menu_event_head: usize = 0,
+    /// Number of queued Cheats menu actions.
+    cheat_menu_event_count: usize = 0,
+    /// Whether the loaded game has cheats to show.
+    cheats_available: bool = false,
+    /// Pending Cheats menu-open edge.
+    pending_cheats_open: bool = false,
+    /// Whether Menu+Back consumed this Menu cycle.
+    menu_cheats_used: bool = false,
+    /// Face-button convention for modal menu actions.
+    button_layout: input_map.ButtonLayout = .nintendo,
     /// Whether the last poll observed a complete key event.
     any_event_seen: bool = false,
     /// Current physical Menu hold state.
@@ -133,6 +153,15 @@ pub fn unbind() void {
 
 fn joypadBit(id: c_uint) u32 {
     return @as(u32, 1) << @as(u5, @intCast(id));
+}
+
+fn faceJoypadBit(face: input_map.FaceButton) u32 {
+    return joypadBit(switch (face) {
+        .a => libretro.RETRO_DEVICE_ID_JOYPAD_A,
+        .b => libretro.RETRO_DEVICE_ID_JOYPAD_B,
+        .x => libretro.RETRO_DEVICE_ID_JOYPAD_X,
+        .y => libretro.RETRO_DEVICE_ID_JOYPAD_Y,
+    });
 }
 
 fn stylusMode(s: *State) bool {
@@ -223,6 +252,9 @@ pub fn deinit(s: *State) void {
     s.pending_brightness = null;
     s.save_state_menu_active = false;
     clearSaveStateMenuEvents(s);
+    s.cheat_menu_active = false;
+    clearCheatMenuEvents(s);
+    s.pending_cheats_open = false;
     @memset(&s.physical_keys, false);
     @memset(&s.suppressed_keys, false);
     if (s.event_fd >= 0) {
@@ -386,12 +418,30 @@ pub fn setSaveStateMenuActive(s: *State, active: bool) void {
 
     clearSaveStateMenuEvents(s);
     s.save_state_menu_active = active;
+    modalTransition(s, active);
+}
+
+/// Activates or deactivates Cheats menu routing and suppresses currently held keys across the transition.
+pub fn setCheatMenuActive(s: *State, active: bool) void {
+    if (s.cheat_menu_active == active) return;
+
+    clearCheatMenuEvents(s);
+    s.cheat_menu_active = active;
+    modalTransition(s, active);
+}
+
+fn modalActive(s: *const State) bool {
+    return s.save_state_menu_active or s.cheat_menu_active;
+}
+
+fn modalTransition(s: *State, active: bool) void {
     s.button_state = 0;
 
     for (&s.suppressed_keys, 0..) |*suppressed, index| {
         suppressed.* = s.physical_keys[index];
     }
 
+    s.pending_cheats_open = false;
     if (active) {
         s.pending_save_state_open = false;
         s.pending_disc_swap = false;
@@ -405,6 +455,7 @@ pub fn setSaveStateMenuActive(s: *State, active: bool) void {
         s.r_chord_release_pending = false;
         s.menu_up_pending = false;
         s.menu_save_state_used = s.menu_held or s.menu_save_state_used;
+        s.menu_cheats_used = s.menu_held or s.menu_cheats_used;
     } else {
         s.pending_save_state_open = false;
         s.pending_disc_swap = false;
@@ -430,6 +481,99 @@ fn queueSaveStateMenuEvent(s: *State, event: SaveStateMenuEvent) void {
     const index = (s.save_state_menu_event_head + s.save_state_menu_event_count) % s.save_state_menu_events.len;
     s.save_state_menu_events[index] = event;
     s.save_state_menu_event_count += 1;
+}
+
+/// Records whether the loaded game has cheats; the Cheats chord is ignored without them.
+pub fn setCheatsAvailable(s: *State, available: bool) void {
+    s.cheats_available = available;
+    if (!available) s.pending_cheats_open = false;
+}
+
+/// Sets the face-button convention used for Menu+Back and Cheats menu actions.
+pub fn setButtonLayout(s: *State, layout: input_map.ButtonLayout) void {
+    s.button_layout = layout;
+}
+
+/// Returns and clears the pending Cheats menu-open edge.
+pub fn consumePendingCheatsOpen(s: *State) bool {
+    const p = s.pending_cheats_open;
+    s.pending_cheats_open = false;
+    return p;
+}
+
+/// Returns whether the Cheats menu owns input routing.
+pub fn cheatMenuIsActive(s: *const State) bool {
+    return s.cheat_menu_active;
+}
+
+fn clearCheatMenuEvents(s: *State) void {
+    s.cheat_menu_event_head = 0;
+    s.cheat_menu_event_count = 0;
+}
+
+/// Returns and clears the oldest queued Cheats menu action.
+pub fn consumeCheatMenuEvent(s: *State) ?CheatMenuEvent {
+    if (s.cheat_menu_event_count == 0) return null;
+    const event = s.cheat_menu_events[s.cheat_menu_event_head];
+    s.cheat_menu_event_head = (s.cheat_menu_event_head + 1) % s.cheat_menu_events.len;
+    s.cheat_menu_event_count -= 1;
+    return event;
+}
+
+fn queueCheatMenuEvent(s: *State, event: CheatMenuEvent) void {
+    if (s.cheat_menu_event_count == s.cheat_menu_events.len) return;
+    const index = (s.cheat_menu_event_head + s.cheat_menu_event_count) % s.cheat_menu_events.len;
+    s.cheat_menu_events[index] = event;
+    s.cheat_menu_event_count += 1;
+}
+
+fn faceButton(code: u16) ?input_map.FaceButton {
+    return switch (buttons.fromKeycode(code)) {
+        .a => .a,
+        .b => .b,
+        .x => .x,
+        .y => .y,
+        else => null,
+    };
+}
+
+fn isActionKey(layout: input_map.ButtonLayout, action: input_map.Action, code: u16) bool {
+    const face = faceButton(code) orelse return false;
+    return face == input_map.buttonForAction(layout, action);
+}
+
+fn cheatMenuEventForKey(layout: input_map.ButtonLayout, code: u16) ?CheatMenuEvent {
+    switch (buttons.fromKeycode(code)) {
+        .up => return .up,
+        .down => return .down,
+        else => {},
+    }
+    if (isActionKey(layout, .confirm, code)) return .toggle;
+    if (isActionKey(layout, .back, code)) return .close;
+    if (isActionKey(layout, .auxiliary, code)) return .all_off;
+    if (isActionKey(layout, .secondary, code)) return .reset_game;
+    return null;
+}
+
+/// Consumes Menu+Back when cheats are available and queues one Cheats open per Menu cycle.
+pub fn handleCheatsOpenEvent(
+    s: *State,
+    menu_is_held: bool,
+    code: u16,
+    value: i32,
+    used: *bool,
+    layout: input_map.ButtonLayout,
+) bool {
+    if (!s.cheats_available or !menu_is_held or !isActionKey(layout, .back, code)) return false;
+    if (!used.* and value == EV_KEY_DOWN) s.pending_cheats_open = true;
+    used.* = true;
+    return true;
+}
+
+/// Reports whether a Menu release after `hold_us` microseconds should exit the game.
+pub fn menuCycleExits(s: *const State, hold_us: i64) bool {
+    return !modalActive(s) and !s.menu_screen_swap_used and !s.menu_record_used and !s.menu_cheats_used and
+        menuExitHolds(hold_us, s.menu_down_seen, s.menu_vol_used, s.menu_disc_used, s.menu_ff_used, s.menu_screenshot_used, s.menu_save_state_used);
 }
 
 fn trackPhysicalKey(s: *State, code: u16, value: i32) void {
@@ -603,7 +747,7 @@ pub fn inputPollCallback() callconv(.c) void {
         s.any_event_seen = true;
         trackPhysicalKey(s, ev.code, ev.value);
 
-        if (!s.save_state_menu_active and isSuppressedKey(s, ev.code, ev.value)) {
+        if (!modalActive(s) and isSuppressedKey(s, ev.code, ev.value)) {
             if (buttons.fromKeycode(ev.code) == .menu and ev.value == EV_KEY_UP) {
                 s.menu_held = false;
                 s.menu_up_pending = false;
@@ -614,16 +758,18 @@ pub fn inputPollCallback() callconv(.c) void {
                 s.menu_screenshot_used = false;
                 s.menu_record_used = false;
                 s.menu_save_state_used = false;
+                s.menu_cheats_used = false;
                 s.menu_screen_swap_used = false;
             }
             continue;
         }
 
         if (buttons.fromKeycode(ev.code) == .menu) {
-            if (s.save_state_menu_active) {
+            if (modalActive(s)) {
                 if (ev.value == EV_KEY_DOWN) {
                     s.menu_held = true;
                     s.menu_save_state_used = true;
+                    s.menu_cheats_used = true;
                     s.menu_down_seen = true;
                     s.menu_down_ts_sec = ev.time_sec;
                     s.menu_down_ts_usec = ev.time_usec;
@@ -640,6 +786,7 @@ pub fn inputPollCallback() callconv(.c) void {
                     s.menu_screenshot_used = false;
                     s.menu_record_used = false;
                     s.menu_save_state_used = false;
+                    s.menu_cheats_used = false;
                     s.menu_screen_swap_used = false;
                 }
                 continue;
@@ -682,7 +829,7 @@ pub fn inputPollCallback() callconv(.c) void {
             continue;
         }
 
-        if (s.save_state_menu_active) {
+        if (modalActive(s)) {
             if (buttons.fromKeycode(ev.code) == .l1 and isSuppressedKey(s, ev.code, ev.value)) continue;
             if (handleDevRecordEvent(s, ev.code, ev.value, dev_screenshot.devModeEnabled())) continue;
             if (handleDevScreenshotEvent(
@@ -693,8 +840,11 @@ pub fn inputPollCallback() callconv(.c) void {
                 &s.menu_screenshot_used,
             )) continue;
             if (s.menu_held and buttons.fromKeycode(ev.code) == .x) s.menu_save_state_used = true;
+            if (s.menu_held and isActionKey(s.button_layout, .back, ev.code)) s.menu_cheats_used = true;
             if (!s.menu_held and ev.value == EV_KEY_DOWN) {
-                if (saveStateMenuEventForKey(ev.code)) |event| queueSaveStateMenuEvent(s, event);
+                if (s.cheat_menu_active) {
+                    if (cheatMenuEventForKey(s.button_layout, ev.code)) |event| queueCheatMenuEvent(s, event);
+                } else if (saveStateMenuEventForKey(ev.code)) |event| queueSaveStateMenuEvent(s, event);
             }
             continue;
         }
@@ -710,6 +860,12 @@ pub fn inputPollCallback() callconv(.c) void {
         if (handleDevRecordEvent(s, ev.code, ev.value, dev_screenshot.devModeEnabled())) continue;
 
         if (handleSaveStateOpenEvent(s, s.menu_held, ev.code, ev.value, &s.menu_save_state_used)) continue;
+
+        if (handleCheatsOpenEvent(s, s.menu_held, ev.code, ev.value, &s.menu_cheats_used, s.button_layout)) {
+            if (faceButton(ev.code)) |face| s.button_state &= ~faceJoypadBit(face);
+            if (ev.value == EV_KEY_DOWN) s.suppressed_keys[ev.code] = true;
+            continue;
+        }
 
         if (handleScreenSwapEvent(s, s.menu_held, ev.code, ev.value)) {
             s.button_state &= ~joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_R2);

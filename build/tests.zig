@@ -923,6 +923,9 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     host_osd_mod.addImport("input_map", host_input_map_mod);
+    host_runner_input_mod.addImport("input_map", host_input_map_mod);
+    host_runner_input_stub_mod.addImport("input_map", host_input_map_mod);
+    argonrun_input_tests.compile.root_module.addImport("input_map", host_input_map_mod);
     osd_tests.compile.root_module.addImport("input_map", host_input_map_mod);
 
     const host_art_mod = hostModule(b, optimize, .{
