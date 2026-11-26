@@ -87,3 +87,17 @@ test "rotate keeps the previous log beside the new one" {
     const prev = try tmp.dir.readFile(std.testing.io, "logs/argon.log.prev", &buf);
     try std.testing.expectEqualStrings("[INFO] old\n", prev);
 }
+
+test "appendLine keeps every line across calls, independent of the open log, and writes long lines whole" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var pbuf: [std.fs.max_path_bytes + 32]u8 = undefined;
+    const path = try pathZ(&pbuf, &tmp);
+
+    const long = "x" ** 700;
+    try std.testing.expect(log.appendLine(path.ptr, "first"));
+    try std.testing.expect(log.appendLine(path.ptr, long));
+
+    var buf: [1024]u8 = undefined;
+    try std.testing.expectEqualStrings("first\n" ++ long ++ "\n", try readLog(&tmp, &buf));
+}

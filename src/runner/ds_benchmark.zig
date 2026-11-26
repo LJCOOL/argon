@@ -3,6 +3,8 @@ const std = @import("std");
 const audio = @import("audio/root.zig");
 const video = @import("video/root.zig");
 const argonrun_log = @import("runner_log");
+const device = @import("device");
+const shared_log = @import("log");
 const frame_benchmark = @import("frame_benchmark.zig");
 const control_iteration = @import("menu/root.zig").control_iteration;
 const libretro = @import("libretro");
@@ -77,6 +79,8 @@ pub const Benchmark = struct {
                             .peak_rss_kb = frame_benchmark.parseVmHwmKb(status),
                         });
                         argonrun_log.info(bench_line);
+                        // The session log rotates per launch; results accumulate here across runs.
+                        if (!shared_log.appendLine(results_path, bench_line)) argonrun_log.warn("ds_bench: cannot append to " ++ results_path);
                         self.complete = true;
                     },
                 }
@@ -84,6 +88,9 @@ pub const Benchmark = struct {
         }
     }
 };
+
+/// Collects every completed benchmark line; never rotated.
+const results_path = device.logs_path ++ "/ds_bench.log";
 
 fn benchmarkCore(core: []const u8) bool {
     return std.mem.eql(u8, core, "dsperate") or std.mem.eql(u8, core, "parallel_n64");
