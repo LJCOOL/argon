@@ -631,6 +631,18 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/cheat_session_test_root.zig",
+        .imports = &.{
+            .{ .name = "libretro", .module = test_libretro_mod },
+            .{ .name = "log", .module = test_log_mod },
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "core_frame", .module = host_core_frame_mod },
+        },
+        .step = .{ "run-cheats_session_tests", "Test applying cheats through the core" },
+        .run_name = "run cheats_session_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
         .root = "src/runner/cheats/cht_test.zig",
         .imports = &.{
             .{ .name = "log", .module = test_log_mod },
