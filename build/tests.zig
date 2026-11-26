@@ -619,6 +619,15 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/cheats/cht_test.zig",
+        .imports = &.{
+            .{ .name = "log", .module = test_log_mod },
+        },
+        .step = .{ "run-cheats_cht_tests", "Test the libretro cheat file parser" },
+        .run_name = "run cheats_cht_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
         .root = "src/runner/audio/audio_ctl_test.zig",
         .imports = &.{
             .{ .name = "backend", .module = test_backend_mod },
