@@ -420,7 +420,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     else
         16_666_666;
 
-    var bench = ds_benchmark.Benchmark.init(params.core_name);
+    var bench: ds_benchmark.Benchmark = undefined;
+    bench.init(params.io, params.core_name, device.data_path ++ "/ds_benchmark");
 
     const CaptureOps = struct {
         fns: *const @TypeOf(fns),

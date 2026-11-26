@@ -38,6 +38,8 @@ pub const Diagnostics = struct {
     raw_captures: u64,
     /// Accumulates raw snapshot copy time during measurement.
     raw_capture_ns: u64,
+    /// Gives peak resident memory (VmHWM) in KiB, or 0 when unavailable.
+    peak_rss_kb: u64,
 };
 
 /// Reports a boundary reached by the fixed benchmark window.
@@ -144,7 +146,7 @@ pub fn formatLog(
     return std.fmt.bufPrint(
         buffer,
         "ds_bench: label={s} valid={d} frames={d} mean_us={d} p95_us={d} p99_us={d} max_us={d} budget_us={d} over_budget={d}/{d} " ++
-            "hash_600={s} hash_1200={s} hash_1800={s} audio_dropped_frames={d} audio_underrun_periods={d} audio_send_failures={d} raw_captures={d} raw_capture_ns={d}",
+            "hash_600={s} hash_1200={s} hash_1800={s} audio_dropped_frames={d} audio_underrun_periods={d} audio_send_failures={d} raw_captures={d} raw_capture_ns={d} peak_rss_kb={d}",
         .{
             label,
             @intFromBool(valid),
@@ -164,8 +166,39 @@ pub fn formatLog(
             diagnostics.audio_send_failures,
             diagnostics.raw_captures,
             diagnostics.raw_capture_ns,
+            diagnostics.peak_rss_kb,
         },
     ) catch buffer[0..0];
+}
+
+/// Bounds the benchmark label length.
+pub const label_capacity: usize = 64;
+
+/// Returns the VmHWM value in KiB from /proc/self/status text, or 0 when absent.
+pub fn parseVmHwmKb(status: []const u8) u64 {
+    var lines = std.mem.splitScalar(u8, status, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "VmHWM:")) continue;
+        var fields = std.mem.tokenizeAny(u8, line["VmHWM:".len..], " \t");
+        const value = fields.next() orelse return 0;
+        return std.fmt.parseInt(u64, value, 10) catch 0;
+    }
+    return 0;
+}
+
+/// Resolves benchmark enablement and label; null means benchmark mode is off.
+/// A present switch file enables it and its trimmed contents override the env label.
+pub fn resolveLabel(buf: *[label_capacity]u8, switch_contents: ?[]const u8, env_enabled: bool, env_label: ?[]const u8) ?[]const u8 {
+    const raw = if (switch_contents) |contents|
+        std.mem.trim(u8, contents, " \t\r\n")
+    else if (env_enabled)
+        env_label orelse ""
+    else
+        return null;
+    if (raw.len == 0) return "unlabelled";
+    const len = @min(raw.len, label_capacity);
+    for (raw[0..len], buf[0..len]) |c, *out| out.* = if (std.ascii.isWhitespace(c)) '_' else c;
+    return buf[0..len];
 }
 
 fn formatHash(buffer: *[16]u8, hash: ?u64) []const u8 {
