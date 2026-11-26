@@ -137,7 +137,9 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(d
         }
         const cp_cores = b.addSystemCommand(&.{
             "sh", "-c",
+            // The profile's manifest lists every core; a core the profile cannot build is listed as skipped.
             b.fmt("rm -f {0s}/cores/*_libretro.so && for core in $(sed -n 's/^CORES := //p' cores/Makefile); do" ++
+                " grep -q \"^${{core}} skipped \" " ++ argon_out ++ "/cores/{1s}/cores.manifest && continue;" ++
                 " cp -p " ++ argon_out ++ "/cores/{1s}/${{core}}_libretro.so {0s}/cores/ || exit 1; done", .{ profile_dir, id }),
         });
         cp_cores.step.dependOn(&mk_dirs.step);

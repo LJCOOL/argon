@@ -45,3 +45,20 @@ test "package: an empty manifest fails" {
     var problem: manifest.Problem = undefined;
     try std.testing.expectError(error.CoreManifestEmpty, manifest.check("", "", false, &problem));
 }
+
+test "package: a core the profile declares skipped passes" {
+    const brick =
+        \\fceumm 1111111111111111111111111111111111111111 0
+        \\gambatte skipped 0
+        \\
+    ;
+    var problem: manifest.Problem = undefined;
+    try manifest.check(flip, brick, false, &problem);
+    try manifest.check(brick, flip, false, &problem);
+}
+
+test "package: a skipped core still has to be listed" {
+    var problem: manifest.Problem = undefined;
+    try std.testing.expectError(error.CoreManifestMismatch, manifest.check(flip, "fceumm skipped 0\n", false, &problem));
+    try std.testing.expectEqualStrings("gambatte", problem.core);
+}

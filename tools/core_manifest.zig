@@ -25,12 +25,22 @@ fn covered(from: []const u8, to: []const u8, allow_dirty: bool, problem: *Proble
         const entry = parseLine(line) orelse continue;
         problem.core = entry.core;
         const other = find(to, entry.core) orelse return error.CoreManifestMismatch;
+        // A profile that cannot build a core lists it as skipped; the core still has to be listed.
+        if (entry.skipped() or other.skipped()) continue;
         if (!std.mem.eql(u8, entry.rev, other.rev)) return error.CoreManifestMismatch;
         if (!allow_dirty and (entry.dirty or other.dirty)) return error.CoreSourceDirty;
     }
 }
 
-const Entry = struct { core: []const u8, rev: []const u8, dirty: bool };
+const Entry = struct {
+    core: []const u8,
+    rev: []const u8,
+    dirty: bool,
+
+    fn skipped(self: Entry) bool {
+        return std.mem.eql(u8, self.rev, "skipped");
+    }
+};
 
 fn parseLine(line: []const u8) ?Entry {
     var fields = std.mem.tokenizeAny(u8, line, " \t\r");
