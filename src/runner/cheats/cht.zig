@@ -109,15 +109,31 @@ pub fn chtPath(buf: []u8, rom_path: []const u8) ?[:0]const u8 {
 /// Reads and parses the cheat file for a ROM; null when absent, malformed, or empty.
 pub fn load(allocator: std.mem.Allocator, io: std.Io, rom_path: []const u8) ?Cht {
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = chtPath(&path_buf, rom_path) orelse return null;
-    const file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch return null;
+    const path = chtPath(&path_buf, rom_path) orelse {
+        argonrun_log.warn("cheats: cheat file path too long");
+        return null;
+    };
+    const file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch |e| {
+        logFailure("cheats: open failed", path, e);
+        return null;
+    };
     defer file.close(io);
-    const size = file.length(io) catch return null;
-    if (size == 0 or size > max_file_bytes) return null;
+    const size = file.length(io) catch |e| {
+        logFailure("cheats: size failed", path, e);
+        return null;
+    };
+    if (size == 0 or size > max_file_bytes) {
+        argonrun_log.warn("cheats: cheat file empty or too large");
+        return null;
+    }
     const bytes = allocator.alloc(u8, @intCast(size)) catch return null;
-    const n = file.readPositionalAll(io, bytes, 0) catch 0;
+    const n = file.readPositionalAll(io, bytes, 0) catch |e| blk: {
+        logFailure("cheats: read failed", path, e);
+        break :blk 0;
+    };
     if (n != bytes.len) {
         allocator.free(bytes);
+        argonrun_log.warn("cheats: short read");
         return null;
     }
     var cht = parse(allocator, bytes) catch |e| {
@@ -126,8 +142,14 @@ pub fn load(allocator: std.mem.Allocator, io: std.Io, rom_path: []const u8) ?Cht
         return null;
     };
     if (cht.cheats.len == 0) {
+        argonrun_log.warn("cheats: cheat file has no cheats with codes");
         cht.deinit(allocator);
         return null;
     }
     return cht;
+}
+
+fn logFailure(what: []const u8, path: []const u8, e: anyerror) void {
+    var buf: [std.fs.max_path_bytes + 96]u8 = undefined;
+    argonrun_log.warn(std.fmt.bufPrint(&buf, "{s}: {s} ({s})", .{ what, @errorName(e), path }) catch what);
 }

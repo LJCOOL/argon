@@ -359,8 +359,10 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         var cheats_buf: [64]u8 = undefined;
         argonrun_log.info(if (cheat_session.available())
             std.fmt.bufPrint(&cheats_buf, "runner: cheats loaded: {d}", .{cheat_session.count()}) catch "runner: cheats loaded"
+        else if (fns.retro_cheat_reset == null or fns.retro_cheat_set == null)
+            "runner: cheats unavailable: core has no cheat entry points"
         else
-            "runner: cheats unavailable");
+            "runner: cheats unavailable: no usable cheat file");
     }
     osd.setHintsShowCheats(cheat_session.available());
 
