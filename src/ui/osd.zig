@@ -1099,7 +1099,19 @@ pub const CheatsCardView = struct {
     message: ?[]const u8 = null,
     /// Visible row of the selection bar, fractional while it slides; null draws it on `selected`.
     bar_row: ?f64 = null,
+    /// Showing only the snapshot of cheats that were on.
+    filtered: bool = false,
+    /// Whether X does anything; false hides its hint.
+    show_filter_hint: bool = true,
 };
+
+/// Card title while the list is filtered to the cheats that were on.
+pub const cheats_filtered_title = "CHEATS \u{00B7} ON";
+
+/// Whether the card title atlas at `scale` draws U+00B7, which `cheats_filtered_title` uses.
+pub fn cheatsTitleHasDot(scale: u8) bool {
+    return atlas.getGlyph(atlas.getAtlas(.bold, BADGE_FONT_SIZE * cheatsK(scale)), 0x00B7) != null;
+}
 
 /// Reports whether UI motion is enabled.
 pub fn animationsEnabled() bool {
@@ -1178,8 +1190,9 @@ pub fn renderCheatsCard(
     const note_atl = atlas.getAtlas(.regular, CHEATS_NOTE_FONT * k);
     const selected_text = ui.accentTextColour(accent, bg, fg);
 
-    const title_y = text_ops.centeredSettingsTextY(title_atl, "CHEATS", CHEATS_PAD_TOP * k, CHEATS_TITLE_H * k);
-    atlas.drawTextUpright(title_atl, tile, width, "CHEATS", @floatCast(SETTINGS_LABEL_X * k), @floatCast(title_y), fg);
+    const title: []const u8 = if (view.filtered) cheats_filtered_title else "CHEATS";
+    const title_y = text_ops.centeredSettingsTextY(title_atl, title, CHEATS_PAD_TOP * k, CHEATS_TITLE_H * k);
+    atlas.drawTextUpright(title_atl, tile, width, title, @floatCast(SETTINGS_LABEL_X * k), @floatCast(title_y), fg);
 
     const rows_top = (CHEATS_PAD_TOP + CHEATS_TITLE_H) * k;
     const row_h = SETTINGS_ROW_H * k;
@@ -1232,12 +1245,15 @@ pub fn renderCheatsCard(
     }
 
     const hint_cy = note_top + (CHEATS_NOTE_H + CHEATS_HINTS_H / 2.0) * k;
-    const hints = [_]struct { action: input_map.Action, text: []const u8 }{
+    const Hint = struct { action: input_map.Action, text: []const u8 };
+    const all_hints = [_]Hint{
         .{ .action = .secondary, .text = "Reset game" },
-        .{ .action = .auxiliary, .text = "All off" },
+        .{ .action = .auxiliary, .text = if (view.filtered) "Show all" else "Show on" },
         .{ .action = .back, .text = "Back" },
         .{ .action = .confirm, .text = "Toggle" },
     };
+    const no_filter_hints = [_]Hint{ all_hints[0], all_hints[2], all_hints[3] };
+    const hints: []const Hint = if (view.show_filter_hint) &all_hints else &no_filter_hints;
     const circle_d: f64 = 32.0 * k;
     const circle_gap: f64 = 6.0 * k;
     const desc_gap: f64 = 18.0 * k;

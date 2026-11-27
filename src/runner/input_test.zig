@@ -1294,7 +1294,7 @@ test "cheat menu maps actions per layout" {
     });
     const CheatMenuEvent = subject.CheatMenuEvent;
     try std.testing.expectEqual(@as(?CheatMenuEvent, .reset_game), subject.consumeCheatMenuEvent(&h.st));
-    try std.testing.expectEqual(@as(?CheatMenuEvent, .all_off), subject.consumeCheatMenuEvent(&h.st));
+    try std.testing.expectEqual(@as(?CheatMenuEvent, .filter), subject.consumeCheatMenuEvent(&h.st));
     try std.testing.expectEqual(@as(?CheatMenuEvent, .toggle), subject.consumeCheatMenuEvent(&h.st));
     try std.testing.expectEqual(@as(?CheatMenuEvent, .close), subject.consumeCheatMenuEvent(&h.st));
     try std.testing.expectEqual(@as(?CheatMenuEvent, .up), subject.consumeCheatMenuEvent(&h.st));

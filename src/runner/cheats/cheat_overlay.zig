@@ -33,6 +33,22 @@ pub const Config = struct {
     session: *Session,
 };
 
+/// Presents the filter snapshot to the renderer as rows, mapping each back to its `.cht` index.
+const FilteredSource = struct {
+    session: *Session,
+    menu: *const cheat_menu.CheatMenu,
+
+    pub fn count(self: *const FilteredSource) usize {
+        return self.menu.rowCount(self.session.count());
+    }
+    pub fn desc(self: *const FilteredSource, row: usize) []const u8 {
+        return self.session.desc(self.menu.cheatIndex(row));
+    }
+    pub fn isOn(self: *const FilteredSource, row: usize) bool {
+        return self.session.isOn(self.menu.cheatIndex(row));
+    }
+};
+
 /// Adapts the live session and core to `cheat_menu.CheatMenu.handle`.
 const Ctx = struct {
     session: *Session,
@@ -46,8 +62,8 @@ const Ctx = struct {
     pub fn toggle(self: *Ctx, i: usize) void {
         self.session.toggle(i);
     }
-    pub fn allOff(self: *Ctx) void {
-        self.session.allOff();
+    pub fn isOn(self: *Ctx, i: usize) bool {
+        return self.session.isOn(i);
     }
     /// Fails without writing when the core has no `retro_reset`, so Reset game shows `Reset failed`.
     pub fn writeRestore(self: *Ctx) bool {
@@ -137,13 +153,21 @@ pub const Overlay = struct {
         const tile = self.tile.?;
         @memcpy(canvas, self.backdrop.?);
         const scale = config.ui_layout.scale;
-        osd.renderCheatsCard(config.io, allocator, tile, scale, config.session, .{
+        const view: osd.CheatsCardView = .{
             .selected = menu.selected,
             .scroll_top = menu.scroll_top,
             .marquee_elapsed_ns = now - self.marquee_start_ns,
             .message = menu.message,
             .bar_row = osd.cheatsBarRow(self.bar_from, self.bar_to, self.bar_start_ns, now),
-        }, config.background, config.foreground, config.accent, config.button_layout);
+            .filtered = menu.filtered(),
+            .show_filter_hint = menu.canFilter(&ctx),
+        };
+        if (menu.filtered()) {
+            const filtered: FilteredSource = .{ .session = config.session, .menu = menu };
+            osd.renderCheatsCard(config.io, allocator, tile, scale, &filtered, view, config.background, config.foreground, config.accent, config.button_layout);
+        } else {
+            osd.renderCheatsCard(config.io, allocator, tile, scale, config.session, view, config.background, config.foreground, config.accent, config.button_layout);
+        }
         blitCentered(canvas, tile, osd.cheatsCardWidth(scale), osd.cheatsCardHeight(scale));
         video.presentUiFrame(canvas);
         return true;

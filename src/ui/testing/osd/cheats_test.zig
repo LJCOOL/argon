@@ -86,3 +86,67 @@ test "cheats bar draws at its row, not the selected row" {
     const row0_mid: usize = 12 + 48 + 22;
     try std.testing.expect(pixels[row0_mid * w + x] != accent);
 }
+
+fn bandDiffers(a: []const u32, b: []const u32, w: usize, y0: usize, y1: usize) bool {
+    return !std.mem.eql(u32, a[y0 * w .. y1 * w], b[y0 * w .. y1 * w]);
+}
+
+/// Leftmost column in [y0, y1) whose pixel differs from the card fill at x = w / 2 of the same row's top line.
+fn leftmostInk(p: []const u32, w: usize, y0: usize, y1: usize) usize {
+    const fill = p[y0 * w + w / 2];
+    var best: usize = w;
+    for (y0..y1) |y| {
+        for (24..w) |x| {
+            if (p[y * w + x] != fill) {
+                best = @min(best, x);
+                break;
+            }
+        }
+    }
+    return best;
+}
+
+const CardPair = struct {
+    a: []u32,
+    b: []u32,
+    w: usize,
+    h: usize,
+    fn init(va: subject.CheatsCardView, vb: subject.CheatsCardView) !CardPair {
+        const w: usize = subject.cheatsCardWidth(2);
+        const h: usize = subject.cheatsCardHeight(2);
+        const a = try std.testing.allocator.alloc(u32, w * h);
+        const b = try std.testing.allocator.alloc(u32, w * h);
+        render(a, va);
+        render(b, vb);
+        return .{ .a = a, .b = b, .w = w, .h = h };
+    }
+    fn deinit(self: CardPair) void {
+        std.testing.allocator.free(self.a);
+        std.testing.allocator.free(self.b);
+    }
+};
+
+test "filtered title differs from full title" {
+    const pair = try CardPair.init(.{ .selected = 0, .scroll_top = 0, .filtered = true }, .{ .selected = 0, .scroll_top = 0 });
+    defer pair.deinit();
+    try std.testing.expect(bandDiffers(pair.a, pair.b, pair.w, 0, pair.h / 8));
+}
+
+test "filter hint hidden when nothing is on" {
+    const pair = try CardPair.init(.{ .selected = 0, .scroll_top = 0, .show_filter_hint = false }, .{ .selected = 0, .scroll_top = 0 });
+    defer pair.deinit();
+    const y0 = pair.h - pair.h / 10;
+    const y1 = pair.h - 8;
+    try std.testing.expect(bandDiffers(pair.a, pair.b, pair.w, y0, y1));
+    try std.testing.expect(leftmostInk(pair.a, pair.w, y0, y1) > leftmostInk(pair.b, pair.w, y0, y1));
+}
+
+test "filter hint label follows the view" {
+    const pair = try CardPair.init(.{ .selected = 0, .scroll_top = 0, .filtered = true }, .{ .selected = 0, .scroll_top = 0 });
+    defer pair.deinit();
+    try std.testing.expect(bandDiffers(pair.a, pair.b, pair.w, pair.h - pair.h / 10, pair.h - 8));
+}
+
+test "bold title atlas has the middle dot" {
+    try std.testing.expect(subject.cheatsTitleHasDot(2));
+}
