@@ -12,6 +12,7 @@ pub const PieceId = enum(u8) { chrome, bar, _ };
 const first_row: u8 = 2;
 
 pub fn rowId(slot: u8) PieceId {
+    std.debug.assert(@as(u16, first_row) + slot <= std.math.maxInt(u8));
     return @enumFromInt(first_row + slot);
 }
 
@@ -43,11 +44,20 @@ pub fn RetainedCard(comptime max_rows: u8) type {
             return .{ .allocator = allocator, .width = width, .height = height };
         }
 
+        /// Frees with the allocator given to `init`; the parameter is kept for
+        /// interface stability and must match it.
         pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
+            std.debug.assert(allocator.ptr == self.allocator.ptr and allocator.vtable == self.allocator.vtable);
             for (&self.pieces) |*p| {
-                if (p.buf.len != 0) allocator.free(p.buf);
+                if (p.buf.len != 0) self.allocator.free(p.buf);
                 p.* = .{};
             }
+        }
+
+        fn at(self: *Self, id: PieceId) *Piece {
+            const i = @intFromEnum(id);
+            std.debug.assert(i < piece_count);
+            return &self.pieces[i];
         }
 
         pub fn resetCounters(self: *Self) void {
@@ -64,7 +74,7 @@ pub fn RetainedCard(comptime max_rows: u8) type {
         /// still valid (or, on allocation failure, when none could be made;
         /// the piece stays invalid and is retried on the next call).
         pub fn piece(self: *Self, id: PieceId, rect: Rect, key: u64) ?[]u32 {
-            const p = &self.pieces[@intFromEnum(id)];
+            const p = self.at(id);
             if (p.x != rect.x or p.y != rect.y or !p.shown) self.dirty = true;
             p.x = rect.x;
             p.y = rect.y;
@@ -77,7 +87,11 @@ pub fn RetainedCard(comptime max_rows: u8) type {
                 p.buf = &.{};
                 p.valid = false;
                 if (n != 0) {
-                    p.buf = self.allocator.alloc(u32, n) catch return null;
+                    p.buf = self.allocator.alloc(u32, n) catch {
+                        // Drop the stale bitmap from the tile; retried next call.
+                        self.dirty = true;
+                        return null;
+                    };
                 }
             }
             @memset(p.buf, 0);
@@ -91,7 +105,7 @@ pub fn RetainedCard(comptime max_rows: u8) type {
         }
 
         pub fn place(self: *Self, id: PieceId, x: u32, y: u32) void {
-            const p = &self.pieces[@intFromEnum(id)];
+            const p = self.at(id);
             if (p.x == x and p.y == y) return;
             p.x = x;
             p.y = y;
@@ -99,7 +113,7 @@ pub fn RetainedCard(comptime max_rows: u8) type {
         }
 
         pub fn hide(self: *Self, id: PieceId) void {
-            const p = &self.pieces[@intFromEnum(id)];
+            const p = self.at(id);
             if (!p.shown) return;
             p.shown = false;
             self.dirty = true;
@@ -176,7 +190,13 @@ fn hashPart(h: *std.hash.Wyhash, part: anytype) void {
     const T = @TypeOf(part);
     switch (@typeInfo(T)) {
         .int, .comptime_int => {
-            const v: u64 = @bitCast(@as(i64, @intCast(part)));
+            const info = @typeInfo(T);
+            const v: u64 = if (T == comptime_int)
+                @as(u64, @bitCast(@as(i64, part)))
+            else if (info.int.signedness == .signed)
+                @bitCast(@as(i64, part))
+            else
+                @as(u64, part);
             h.update(std.mem.asBytes(&v));
         },
         .bool => h.update(&.{@intFromBool(part)}),

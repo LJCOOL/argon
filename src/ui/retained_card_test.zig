@@ -140,3 +140,57 @@ test "keyOf distinguishes inputs" {
     try testing.expect(a != rc.keyOf(.{ @as(u32, 1), "abd", true }));
     try testing.expect(a != rc.keyOf(.{ @as(u32, 1), "abc", false }));
 }
+
+test "keyOf accepts large unsigned and negative ints" {
+    const max = std.math.maxInt(u64);
+    try testing.expectEqual(rc.keyOf(.{@as(u64, max)}), rc.keyOf(.{@as(u64, max)}));
+    try testing.expect(rc.keyOf(.{@as(u64, max)}) != rc.keyOf(.{@as(u64, max - 1)}));
+    try testing.expect(rc.keyOf(.{@as(i32, -1)}) != rc.keyOf(.{@as(i32, 1)}));
+}
+
+test "steady state reassembles nothing" {
+    var c = try newCard();
+    defer c.deinit(testing.allocator);
+    var tile: [W * H]u32 = undefined;
+    const rects = [_]Rect{
+        .{ .x = 0, .y = 0, .w = W, .h = H },
+        .{ .x = 0, .y = 8, .w = W, .h = 8 },
+        .{ .x = 0, .y = 0, .w = W, .h = 8 },
+        .{ .x = 0, .y = 16, .w = W, .h = 8 },
+    };
+    const ids = [_]rc.PieceId{ .chrome, .bar, rc.rowId(0), rc.rowId(1) };
+    for (ids, rects, 0..) |id, r, i| _ = c.piece(id, r, i + 1);
+    try testing.expect(c.assemble(&tile));
+    const redraws = c.redraws;
+    for (ids, rects, 0..) |id, r, i| try testing.expect(c.piece(id, r, i + 1) == null);
+    try testing.expect(!c.assemble(&tile));
+    try testing.expectEqual(redraws, c.redraws);
+}
+
+test "toggled row key changes the tile" {
+    var c = try newCard();
+    defer c.deinit(testing.allocator);
+    var tile: [W * H]u32 = undefined;
+    const r = Rect{ .x = 0, .y = 8, .w = W, .h = 8 };
+    fill(c.piece(.chrome, .{ .x = 0, .y = 0, .w = W, .h = H }, 1).?, black);
+    fill(c.piece(rc.rowId(1), r, 1).?, 0xFF0000FF);
+    _ = c.assemble(&tile);
+    try testing.expectEqual(@as(u32, 0xFF0000FF), tile[8 * W + 2]);
+    fill(c.piece(rc.rowId(1), r, 2).?, 0xFF00FF00);
+    try testing.expect(c.assemble(&tile));
+    try testing.expectEqual(@as(u32, 0xFF00FF00), tile[8 * W + 2]);
+}
+
+test "failed resize never leaves stale pixels" {
+    var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 2 });
+    var c = try Card.init(failing.allocator(), W, H);
+    defer c.deinit(failing.allocator());
+    var tile: [W * H]u32 = undefined;
+    fill(c.piece(.chrome, .{ .x = 0, .y = 0, .w = W, .h = H }, 1).?, black);
+    fill(c.piece(rc.rowId(0), .{ .x = 0, .y = 0, .w = W, .h = 8 }, 2).?, 0xFFFFFFFF);
+    _ = c.assemble(&tile);
+    try testing.expectEqual(@as(u32, 0xFFFFFFFF), tile[0]);
+    try testing.expect(c.piece(rc.rowId(0), .{ .x = 0, .y = 0, .w = W, .h = 12 }, 2) == null);
+    try testing.expect(c.assemble(&tile));
+    try testing.expectEqual(black, tile[0]);
+}
