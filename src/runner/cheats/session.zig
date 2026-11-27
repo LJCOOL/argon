@@ -125,18 +125,21 @@ pub const Session = struct {
         self.persist();
     }
 
-    /// Clears the core's cheats and installs each enabled code.
+    /// Clears the core's cheats and installs each enabled code in core slots 0, 1, 2…
+    /// Slots carry no meaning to cores; some (Supafaust) fail on the empty slots a gap leaves.
     pub fn reapply(self: *Session) void {
         const c = self.cht orelse return;
         const reset = self.fns.retro_cheat_reset orelse return;
         const set_fn = self.fns.retro_cheat_set orelse return;
         reset();
         var scratch: [max_code_bytes]u8 = undefined;
+        var slot: c_uint = 0;
         for (c.cheats, 0..) |cheat, i| {
             if (!self.set.on[i] or cheat.code.len >= scratch.len) continue;
             @memcpy(scratch[0..cheat.code.len], cheat.code);
             scratch[cheat.code.len] = 0;
-            set_fn(@intCast(i), true, &scratch);
+            set_fn(slot, true, &scratch);
+            slot += 1;
         }
     }
 

@@ -127,7 +127,7 @@ test "unavailable without cht" {
     try std.testing.expect(s.sidecarBytes(std.testing.allocator) == null);
 }
 
-test "toggle applies reset then each enabled code" {
+test "toggle applies reset then each enabled code with gap-free indices" {
     const f = try Fixture.make(true);
     defer f.destroy();
     const c = fns();
@@ -141,7 +141,8 @@ test "toggle applies reset then each enabled code" {
     try std.testing.expect(!s.isOn(0));
     try std.testing.expectEqual(@as(usize, 2), n_calls);
     try std.testing.expectEqual(.reset, calls[0].kind);
-    try expectSet(1, 1, "22");
+    // Only B is on: it goes in core slot 0 so no core sees an empty slot.
+    try expectSet(1, 0, "22");
     const sc = s.sidecarBytes(std.testing.allocator).?;
     defer std.testing.allocator.free(sc);
     try std.testing.expectEqualStrings("B\n", sc);
@@ -219,7 +220,7 @@ test "adopt from sidecar replaces current set" {
     try std.testing.expect(!s.isOn(0));
     try std.testing.expect(s.isOn(1));
     try std.testing.expectEqual(@as(usize, 2), n_calls);
-    try expectSet(1, 1, "22");
+    try expectSet(1, 0, "22");
     const got = f.enabled().?;
     defer std.testing.allocator.free(got);
     try std.testing.expectEqualStrings("B\n", got);
