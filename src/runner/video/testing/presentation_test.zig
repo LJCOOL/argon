@@ -2020,8 +2020,8 @@ test "recording a menu frame opens a 60 fps runner_menu segment and the core reo
     const ui = try std.testing.allocator.alloc(u32, device.config.screen_width * device.config.screen_height);
     defer std.testing.allocator.free(ui);
     @memset(ui, 0x00445566);
-    subject.presentUiFrame(ui);
-    subject.presentUiFrame(ui);
+    _ = subject.presentUiFrame(ui);
+    _ = subject.presentUiFrame(ui);
     videoRefreshCallback(&source, 1, 1, 4);
 
     try std.testing.expectEqual(@as(usize, 4), try f.frameCount());

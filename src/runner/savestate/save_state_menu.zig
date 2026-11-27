@@ -409,6 +409,16 @@ pub const Menu = struct {
         return false;
     }
 
+    /// Decides whether this frame draws; `forced` covers overdraw sources outside the menu.
+    pub fn shouldRender(self: *const Menu, now_ns: i64, forced: bool) bool {
+        return forced or self.needsFrame(now_ns);
+    }
+
+    /// Marks the frame drawn only when it reached the screen, so a failed present retries.
+    pub fn finishFrame(self: *Menu, now_ns: i64, presented: bool) void {
+        if (presented) self.markRendered(now_ns);
+    }
+
     /// Records that the current state was drawn and presented at `now_ns`.
     pub fn markRendered(self: *Menu, now_ns: i64) void {
         self.rendered_now_ns = if (now_ns < 0) 0 else @intCast(now_ns);

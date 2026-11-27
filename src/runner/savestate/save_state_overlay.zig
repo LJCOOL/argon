@@ -90,16 +90,16 @@ pub const Overlay = struct {
 
             video.menu_perf.end(.input);
             const now_i: i64 = @intCast(video.uiNowNs());
-            // Recording and screenshots capture presented frames, so they never skip.
-            if (menu.needsFrame(now_i) or video.uiPresentRequired()) {
+            // A settled deferred failure shows a stale game frame; recording and screenshots capture presented frames.
+            const settled = video.settleUiDeferredFailure();
+            if (menu.shouldRender(now_i, settled or video.uiPresentRequired())) {
                 menu.renderWithLayout(allocator, self.canvas.?, now_i, .{
                     .background = config.background,
                     .foreground = config.foreground,
                     .accent = config.accent,
                 }, menu_button_layout);
                 video.menu_perf.end(.render);
-                video.presentUiFrame(self.canvas.?);
-                menu.markRendered(now_i);
+                menu.finishFrame(now_i, video.presentUiFrame(self.canvas.?));
             }
 
             if (menu.transitionComplete(now_i)) {

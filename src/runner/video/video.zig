@@ -192,19 +192,26 @@ pub fn uiPresentRequired() bool {
     return dev_recording.active() or dev_screenshot.pending() or osd.osdShouldRender();
 }
 
-/// Presents a runner-owned UI canvas through the normal framebuffer/page path.
-pub fn presentUiFrame(pixels: []const u32) void {
+/// Settles a recorded hardware present failure; true when one was pending, so the UI frame must be redrawn.
+pub fn settleUiDeferredFailure() bool {
+    if (shared.deferred_failure.load(.acquire) == 0) return false;
+    present.settleDeferredPresentFailure();
+    return true;
+}
+
+/// Presents a runner-owned UI canvas through the normal framebuffer/page path; false when nothing was presented.
+pub fn presentUiFrame(pixels: []const u32) bool {
     const framebuffer = &video_state.current().framebuffer;
     const recording = dev_recording.active();
     var recorded = false;
     defer if (recording and !recorded) video_record.recordMenuRepeat();
     const pixel_count = buf_size / @sizeOf(u32);
-    if (pixels.len < pixel_count) return;
+    if (pixels.len < pixel_count) return false;
     settleDeferredPresentFailure();
     const page_count = @max(framebuffer.active_pages, 1);
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % page_count else 0;
     menu_perf.end(.render);
-    if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
+    if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return false;
     menu_perf.end(.wait);
     const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
     @memcpy(destination[0..pixel_count], pixels[0..pixel_count]);
@@ -212,6 +219,7 @@ pub fn presentUiFrame(pixels: []const u32) void {
     if (recording) recorded = video_record.recordMenuPage(back);
     submitVideoBuffer(back, dev_screenshot.pending());
     menu_perf.end(.submit);
+    return true;
 }
 
 /// Reports whether a retained settings preview frame is ready.

@@ -1014,3 +1014,16 @@ test "Save States pending frame change and message expiry need a frame" {
     try std.testing.expect(!menu.needsFrame(now + 50));
     try std.testing.expect(menu.needsFrame(now + 200));
 }
+
+test "Save States shouldRender honours forcing and a failed present retries" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const now: i64 = @intCast(1_000 + transition_duration_ns + 1_000);
+    try std.testing.expect(menu.shouldRender(now, false));
+    // A failed present must not mark the frame as drawn.
+    menu.finishFrame(now, false);
+    try std.testing.expect(menu.shouldRender(now + 16_000_000, false));
+    menu.finishFrame(now + 16_000_000, true);
+    try std.testing.expect(!menu.shouldRender(now + 32_000_000, false));
+    try std.testing.expect(menu.shouldRender(now + 32_000_000, true));
+}
