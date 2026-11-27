@@ -31,6 +31,7 @@ const renderStripTile = subject.renderStripTile;
 const usesLegacyFlipTiles = subject.usesLegacyFlipTiles;
 
 test "layout tiles render each overlay class at native Flip and 1024x768 layout sizes" {
+    defer subject.releaseSettingsRetained();
     const cases = [_]struct { kind: CardType, flip_w: u32, flip_h: u32, large_w: u32, large_h: u32 }{
         .{ .kind = .volume, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
         .{ .kind = .brightness, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
@@ -52,6 +53,7 @@ test "layout tiles render each overlay class at native Flip and 1024x768 layout 
 }
 
 test "1024x768 layout at two times uses viewport-width strip and returning to Flip redraws legacy tile" {
+    defer subject.releaseSettingsRetained();
     const large = Layout.init(1024, 768, 2, 3);
     const flip = Layout.init(752, 560, null, 2);
     try std.testing.expect(!usesLegacyFlipTiles(large));
@@ -64,6 +66,7 @@ test "1024x768 layout at two times uses viewport-width strip and returning to Fl
 }
 
 test "switching selected UI scale invalidates legacy OSD caches" {
+    defer subject.releaseSettingsRetained();
     const flip = Layout.init(752, 560, null, 2);
     const smaller = Layout.init(752, 560, 1, 2);
     ensureLayout(flip);
@@ -78,6 +81,7 @@ test "switching selected UI scale invalidates legacy OSD caches" {
 }
 
 test "missing and invalid OSD preferences use device default scale" {
+    defer subject.releaseSettingsRetained();
     for ([_]?u8{ null, 0, 4 }) |requested| {
         const large = Layout.init(1024, 768, requested, 3);
         const tile = renderLayoutTile(std.testing.io, std.testing.allocator, large, .volume, 50, 0xff101010, 0xfff0f0f0, 0xffe94560);
@@ -88,6 +92,7 @@ test "missing and invalid OSD preferences use device default scale" {
 }
 
 test "layout overlay positions preserve Flip and fit centered 1024x768 layout viewport" {
+    defer subject.releaseSettingsRetained();
     const flip = Layout.init(752, 560, null, 2);
     const large = Layout.init(1025, 769, null, 3);
     const flip_strip = layoutTilePosition(flip, .volume, 1, true);
@@ -104,6 +109,7 @@ test "layout overlay positions preserve Flip and fit centered 1024x768 layout vi
 }
 
 test "1024x768 layout hotkey tile fills scaled badges with the foreground colour" {
+    defer subject.releaseSettingsRetained();
     subject.setDiscHintVisible(true);
     subject.setHintsShowCheats(true);
     const large = Layout.init(1024, 768, null, 3);
@@ -113,6 +119,7 @@ test "1024x768 layout hotkey tile fills scaled badges with the foreground colour
 }
 
 test "theme invalidation clears every themed tile cache" {
+    defer subject.releaseSettingsRetained();
     subject.get().card_tile_ready = true;
     subject.get().ff_badge_tile_ready = true;
     subject.get().hints_card_tile_ready = true;
@@ -173,6 +180,7 @@ test "hints card uses the approved tile dimensions" {
 }
 
 test "hints card renders heading and six separated static rows" {
+    defer subject.releaseSettingsRetained();
     subject.setDiscHintVisible(true);
     subject.setHintsShowCheats(true);
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
@@ -198,6 +206,7 @@ test "hints card renders heading and six separated static rows" {
 }
 
 test "hints card fills controller badges with the foreground colour" {
+    defer subject.releaseSettingsRetained();
     subject.setDiscHintVisible(true);
     subject.setHintsShowCheats(true);
     const accent = 0xffe94560;
@@ -207,6 +216,7 @@ test "hints card fills controller badges with the foreground colour" {
 }
 
 test "save state hotkey renders two separate badges" {
+    defer subject.releaseSettingsRetained();
     subject.setDiscHintVisible(true);
     subject.setHintsShowCheats(true);
     renderCardTile(std.testing.io, std.testing.allocator, .hints, 0, 0xff101010, 0xfff0f0f0, 0xffe94560);
@@ -217,6 +227,7 @@ test "save state hotkey renders two separate badges" {
 }
 
 test "hotkey face hint follows button layout" {
+    defer subject.releaseSettingsRetained();
     subject.setDiscHintVisible(true);
     subject.setHintsShowCheats(true);
     const old_layout = subject.get().settings_button_layout;
@@ -233,6 +244,7 @@ test "hotkey face hint follows button layout" {
 }
 
 test "PlayStation save state hotkey draws square" {
+    defer subject.releaseSettingsRetained();
     subject.setDiscHintVisible(true);
     subject.setHintsShowCheats(true);
     const old_layout = subject.get().settings_button_layout;
@@ -246,6 +258,7 @@ test "PlayStation save state hotkey draws square" {
 }
 
 test "hints card renders descriptions with the supplied foreground colour" {
+    defer subject.releaseSettingsRetained();
     subject.setDiscHintVisible(true);
     subject.setHintsShowCheats(true);
     const foreground = 0xfff0f0f0;
@@ -257,6 +270,7 @@ test "hints card renders descriptions with the supplied foreground colour" {
 }
 
 test "runner OSD tiles render supplied theme colours" {
+    defer subject.releaseSettingsRetained();
     const bg = 0xff101010;
     const fg = 0xfff0f0f0;
     const accent = 0xffe94560;
@@ -279,6 +293,7 @@ test "runner OSD tiles render supplied theme colours" {
 }
 
 test "runner light backgrounds increase card and strip tint at the threshold" {
+    defer subject.releaseSettingsRetained();
     defer subject.setRunnerBackgroundTint(0xff101010);
     const cases = [_]struct { bg: u32, alpha: u8 }{
         .{ .bg = 0xff7f7f7f, .alpha = 204 },
@@ -298,6 +313,7 @@ test "runner light backgrounds increase card and strip tint at the threshold" {
 }
 
 test "hints card without disc hint renders four bottom-anchored rows" {
+    defer subject.releaseSettingsRetained();
     subject.setDiscHintVisible(false);
     subject.setHintsShowCheats(false);
     defer subject.setDiscHintVisible(true);
@@ -327,6 +343,7 @@ test "setDiscHintVisible invalidates the hints tile only on change" {
 }
 
 test "adaptive hints tile without disc hint leaves two row steps transparent at the top" {
+    defer subject.releaseSettingsRetained();
     subject.setDiscHintVisible(false);
     subject.setHintsShowCheats(false);
     defer subject.setDiscHintVisible(true);
@@ -389,6 +406,7 @@ test "setHintsShowCheats invalidates the hints tile only on change" {
 }
 
 test "cheats hint uses back glyph on playstation" {
+    defer subject.releaseSettingsRetained();
     subject.setDiscHintVisible(true);
     subject.setHintsShowCheats(true);
     defer subject.setHintsShowCheats(false);

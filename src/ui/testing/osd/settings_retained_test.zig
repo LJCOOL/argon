@@ -161,3 +161,40 @@ test "layout tile keeps settings pixels on a steady frame" {
     const again = fixtures.renderLayoutTile(std.testing.io, std.testing.allocator, layout, .settings, 0, bg, fg, accent);
     try std.testing.expect(std.mem.eql(u32, copy, std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(again.pixels))));
 }
+
+fn openSettings() void {
+    subject.beginSettingsCard();
+    subject.triggerOsd(.settings, 0, 0, std.math.maxInt(i32), 0);
+}
+
+test "closing settings with animations off releases its pieces" {
+    defer subject.resetState();
+    subject.get().animations_enabled = false;
+    const layout = fixtures.Layout.init(1024, 768, null, 3);
+    openSettings();
+    _ = fixtures.renderLayoutTile(std.testing.io, std.testing.allocator, layout, .settings, 0, bg, fg, accent);
+    try std.testing.expect(subject.TestAccess.settingsRetained() != null);
+    subject.startDismissal(1);
+    try std.testing.expectEqual(subject.OsdType.none, subject.get().active_osd);
+    try std.testing.expect(subject.TestAccess.settingsRetained() == null);
+
+    openSettings();
+    _ = fixtures.renderLayoutTile(std.testing.io, std.testing.allocator, layout, .settings, 0, bg, fg, accent);
+    const retained = subject.TestAccess.settingsRetained() orelse return error.TestExpectedEqual;
+    // Chrome, bar, both text rows and the Screen size arrows (Overlay is disabled): a full first draw.
+    try std.testing.expectEqual(@as(u32, 5), retained.card.redraws);
+}
+
+test "legacy settings tile matches the full redraw" {
+    defer subject.resetState();
+    openSettings();
+    subject.get().settings_focus = .overlay;
+    subject.get().settings_overlay_available = true;
+    fixtures.renderCardTile(std.testing.io, std.testing.allocator, .settings, 0, bg, fg, accent);
+    const w = subject.SETTINGS_CARD_TILE_W;
+    const h = subject.SETTINGS_CARD_TILE_H;
+    const want = try std.testing.allocator.alloc(u32, @as(usize, w) * h);
+    defer std.testing.allocator.free(want);
+    subject.TestAccess.renderSettingsReference(std.testing.io, std.testing.allocator, want, w, h, 1.0, 2, bg, fg, accent);
+    try expectNear(want, std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&subject.settings_card_tile)));
+}

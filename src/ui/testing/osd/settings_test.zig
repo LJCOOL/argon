@@ -122,6 +122,7 @@ test "1024x768 settings card centres the value between its arrows" {
 }
 
 test "settings card uses the approved expanded geometry" {
+    defer subject.releaseSettingsRetained();
     try std.testing.expectEqual(@as(u32, 560), SETTINGS_CARD_TILE_W);
     try std.testing.expectEqual(@as(u32, 312), SETTINGS_CARD_TILE_H);
     try std.testing.expectEqual(@as(f64, 44.0), SETTINGS_ROW_H);
@@ -202,6 +203,7 @@ test "changing settings button layout invalidates its cached tile" {
 }
 
 test "changing settings focus invalidates only the settings tile" {
+    defer subject.releaseSettingsRetained();
     defer beginSettingsCard();
     beginSettingsCard();
     defer subject.resetState();
@@ -238,6 +240,7 @@ test "settings card highlights exactly the focused row" {
 }
 
 test "settings card layout leaves room for footer controls" {
+    defer subject.releaseSettingsRetained();
     try std.testing.expect(SETTINGS_ROW_3_Y + SETTINGS_ROW_H < SETTINGS_FOOTER_BASELINE);
     try std.testing.expect(SETTINGS_FOOTER_BASELINE + 34.0 <= @as(f64, @floatFromInt(SETTINGS_CARD_H)));
 }
@@ -413,6 +416,7 @@ test "settings card opens focused on scaling" {
 }
 
 test "settings highlight begins navigation at its previous row" {
+    defer subject.releaseSettingsRetained();
     defer beginSettingsCard();
     beginSettingsCard();
     try std.testing.expect(setSettingsFocus(.overlay));
@@ -422,6 +426,7 @@ test "settings highlight begins navigation at its previous row" {
 }
 
 test "settings highlight eases for 120 milliseconds and retargets continuously" {
+    defer subject.releaseSettingsRetained();
     defer beginSettingsCard();
     beginSettingsCard();
     _ = subject.TestAccess.setSettingsFocusAt(.overlay, 1_000_000_000);
@@ -441,6 +446,7 @@ test "settings highlight eases for 120 milliseconds and retargets continuously" 
 }
 
 test "settings layouts render the highlight between rows during navigation" {
+    defer subject.releaseSettingsRetained();
     defer beginSettingsCard();
     beginSettingsCard();
     _ = subject.TestAccess.setSettingsFocusAt(.overlay, 1_000_000_000);
@@ -456,6 +462,7 @@ test "settings layouts render the highlight between rows during navigation" {
 }
 
 test "settings highlight snaps to its selected row with animations Off" {
+    defer subject.releaseSettingsRetained();
     subject.get().animations_enabled = false;
     defer subject.resetState();
     beginSettingsCard();

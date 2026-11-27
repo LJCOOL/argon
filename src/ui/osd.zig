@@ -419,6 +419,8 @@ pub fn beginSettingsCard() void {
     osd_state.settings_focus = .scaling;
     internal.settings_selection = .{};
     osd_state.settings_card_tile_ready = false;
+    // Each open builds fresh pieces with the renderer's allocator.
+    releaseSettingsRetained();
 }
 
 /// Selects the currently focused row in the settings card.
@@ -595,6 +597,12 @@ pub fn nowNs() i64 {
     return clock.monotonicNsSigned();
 }
 
+/// Changes the active OSD; leaving the Settings card frees its retained pieces.
+fn setActiveOsd(next: OsdType) void {
+    if (osd_state.active_osd == .settings and next != .settings) releaseSettingsRetained();
+    osd_state.active_osd = next;
+}
+
 /// Starts or refreshes OSD state, updates caches, invalidates card and strip readiness, and re-anchors interrupted dismissal.
 pub fn triggerOsd(osd_type: OsdType, level: u8, disc_num: u8, duration_ns: i64, now_ns: i64) void {
     const now = now_ns;
@@ -616,7 +624,7 @@ pub fn triggerOsd(osd_type: OsdType, level: u8, disc_num: u8, duration_ns: i64, 
         return;
     }
 
-    osd_state.active_osd = osd_type;
+    setActiveOsd(osd_type);
     osd_state.osd_level_cache = level;
     osd_state.disc_num_cache = disc_num;
     osd_state.anim_state = if (osd_state.animations_enabled) .appearing else .visible;
@@ -640,7 +648,7 @@ pub fn updateAnimState(now_ns: i64) void {
         }
         if (osd_state.anim_state == .dismissing) {
             osd_state.anim_state = .idle;
-            osd_state.active_osd = .none;
+            setActiveOsd(.none);
             osd_state.hide_at_ns = 0;
         }
     }
@@ -687,7 +695,7 @@ pub fn updateAnimState(now_ns: i64) void {
             osd_state.anim_t = @min(1.0, @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(ANIM_DURATION_NS)));
             if (osd_state.anim_t >= 1.0) {
                 osd_state.anim_state = .idle;
-                osd_state.active_osd = .none;
+                setActiveOsd(.none);
                 osd_state.hide_at_ns = 0;
             }
         },
@@ -894,7 +902,7 @@ pub fn startDismissal(now_ns: i64) void {
     if (osd_state.anim_state == .idle) return;
     if (!osd_state.animations_enabled) {
         osd_state.anim_state = .idle;
-        osd_state.active_osd = .none;
+        setActiveOsd(.none);
         osd_state.hide_at_ns = 0;
         osd_state.anim_t = 1;
         return;
@@ -908,7 +916,7 @@ pub fn startDismissal(now_ns: i64) void {
 pub fn resetAnimState() void {
     internal.settings_selection = .{};
     internal.settings_frame_ns = 0;
-    osd_state.active_osd = .none;
+    setActiveOsd(.none);
     osd_state.anim_state = .idle;
     osd_state.anim_t = 0.0;
     osd_state.anim_start_ns = 0;
@@ -1161,7 +1169,7 @@ pub const SettingsRetained = struct {
     /// Updates changed pieces and assembles them into `tile`. Returns true when `tile` changed.
     /// Reads the same state as `drawSettingsCard` and matches its output.
     pub fn render(self: *SettingsRetained, io: std.Io, allocator: std.mem.Allocator, tile: []u32, width: u32, height: u32, k: f64, ui_scale: u8, bg: u32, fg: u32, accent: u32) bool {
-        if (tile.len < @as(usize, width) * height) return false;
+        std.debug.assert(tile.len >= @as(usize, width) * height);
         if (width != self.card.width or height != self.card.height) {
             const piece_allocator = self.card.allocator;
             const fresh = SettingsRetained.init(piece_allocator, width, height) catch {
@@ -1282,10 +1290,9 @@ fn drawSettingsArrows(io: std.Io, allocator: std.mem.Allocator, buf: []u32, widt
     draw(widgets.drawTriangle(&ctx, SETTINGS_RIGHT_ARROW_CX * k, arrow_cy, SETTINGS_ARROW_W * k, SETTINGS_ARROW_H * k, .right, .filled, arrow_color, 0.0));
 }
 
-/// Retained Settings pieces shared by the layout and legacy tiles; lives until the settings OSD closes.
+/// Retained Settings pieces for the open card, built on its first render with the caller's
+/// allocator (kept in the card) and freed when `active_osd` leaves `.settings`.
 var settings_retained: ?SettingsRetained = null;
-/// Holds only a handful of long-lived piece bitmaps, so it is independent of each caller's allocator.
-const settings_piece_allocator = std.heap.page_allocator;
 /// Whether `layout_card_pixels` last held the Settings card; hints share that storage.
 var layout_card_holds_settings = false;
 
@@ -1293,7 +1300,7 @@ var layout_card_holds_settings = false;
 /// Returns true when `tile` changed.
 fn renderSettingsInto(io: std.Io, allocator: std.mem.Allocator, tile: []u32, width: u32, height: u32, k: f64, ui_scale: u8, bg: u32, fg: u32, accent: u32) bool {
     if (settings_retained == null) {
-        settings_retained = SettingsRetained.init(settings_piece_allocator, width, height) catch null;
+        settings_retained = SettingsRetained.init(allocator, width, height) catch null;
     }
     if (settings_retained) |*retained| {
         if (retained.render(io, allocator, tile, width, height, k, ui_scale, bg, fg, accent)) return true;
@@ -1316,7 +1323,7 @@ fn drawSettingsFull(io: std.Io, allocator: std.mem.Allocator, tile: []u32, width
 
 /// Frees the retained Settings pieces; call when the settings OSD closes.
 pub fn releaseSettingsRetained() void {
-    if (settings_retained) |*retained| retained.deinit(settings_piece_allocator);
+    if (settings_retained) |*retained| retained.deinit(retained.card.allocator);
     settings_retained = null;
 }
 
@@ -1799,6 +1806,10 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     }
     /// Draws the full-redraw Settings card the retained pieces must match.
     pub const renderSettingsReference = ModuleTestOwner.drawSettingsFull;
+    /// The retained Settings pieces for the open card, if any have been built.
+    pub fn settingsRetained() ?*SettingsRetained {
+        return if (ModuleTestOwner.settings_retained) |*retained| retained else null;
+    }
     /// Provides the original declaration for regression tests.
     pub const HINTS_ROW_H = ModuleTestOwner.HINTS_ROW_H;
     /// Lists the hint rows currently shown, for regression tests.
