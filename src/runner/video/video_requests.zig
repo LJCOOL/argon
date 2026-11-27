@@ -197,7 +197,12 @@ pub fn coreFrameRequest(
 
 /// Builds a settings-image presenter request.
 pub fn settingsFrameRequest(back: u32, tile: ?osd_plan.OsdTile) FrameRequest {
-    return .{ .content = .display_image, .page = back, .osd = osd_plan.tileRect(tile) };
+    return cardFrameRequest(back, osd_plan.tileRect(tile));
+}
+
+/// Builds a full-screen backdrop request with an optional card on the OSD layer.
+pub fn cardFrameRequest(back: u32, card: ?request_types.Rect) FrameRequest {
+    return .{ .content = .display_image, .page = back, .osd = card };
 }
 
 /// Builds a full-image transition presenter request.

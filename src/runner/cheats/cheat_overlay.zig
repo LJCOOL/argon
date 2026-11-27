@@ -80,13 +80,15 @@ const Ctx = struct {
     }
 };
 
-/// Owns the open card, its screen canvas and card tile while visible.
+/// Owns the open card, its backdrop and card tiles while visible.
 pub const Overlay = struct {
     menu: ?cheat_menu.CheatMenu = null,
-    canvas: ?[]u32 = null,
-    /// The paused game frame, dimmed, painted once at open.
+    /// The paused game frame, dimmed, painted once at open in panel order.
     backdrop: ?[]u32 = null,
+    /// Premultiplied card, blended on the CPU when the hardware path is unavailable.
     tile: ?[]u32 = null,
+    /// Straight-alpha copy of `tile` for the hardware OSD layer, refreshed when `tile` changes.
+    layer: ?[]u32 = null,
     /// Retained card pieces; the tile is only rewritten when a piece changes.
     retained: ?osd.CheatsRetained = null,
     marquee_start_ns: i64 = 0,
@@ -97,7 +99,7 @@ pub const Overlay = struct {
 
     /// Releases the buffers if open.
     pub fn deinit(self: *Overlay, allocator: std.mem.Allocator) void {
-        if (self.canvas) |pixels| allocator.free(pixels);
+        if (self.layer) |pixels| allocator.free(pixels);
         if (self.tile) |pixels| allocator.free(pixels);
         if (self.backdrop) |pixels| allocator.free(pixels);
         if (self.retained) |*retained| retained.deinit(allocator);
@@ -111,23 +113,26 @@ pub const Overlay = struct {
         const screen = @as(usize, device.config.screen_width) * device.config.screen_height;
         const scale = config.ui_layout.scale;
         const tile_len = @as(usize, osd.cheatsCardWidth(scale)) * osd.cheatsCardHeight(scale);
-        const canvas = allocator.alloc(u32, screen) catch {
-            argonrun_log.err("runner: cheats card canvas allocation failed");
+        // The runner's UI scale is fixed for the session, so the tiles sized here stay valid while open.
+        const layer = allocator.alloc(u32, tile_len) catch {
+            argonrun_log.err("runner: cheats card layer allocation failed");
             return;
         };
+        @memset(layer, 0);
         const tile = allocator.alloc(u32, tile_len) catch {
-            allocator.free(canvas);
+            allocator.free(layer);
             argonrun_log.err("runner: cheats card tile allocation failed");
             return;
         };
+        @memset(tile, 0);
         const backdrop = allocator.alloc(u32, screen) catch {
-            allocator.free(canvas);
+            allocator.free(layer);
             allocator.free(tile);
             argonrun_log.err("runner: cheats card backdrop allocation failed");
             return;
         };
         const retained = osd.CheatsRetained.init(allocator, scale) catch {
-            allocator.free(canvas);
+            allocator.free(layer);
             allocator.free(tile);
             allocator.free(backdrop);
             argonrun_log.err("runner: cheats card retained pieces allocation failed");
@@ -135,7 +140,7 @@ pub const Overlay = struct {
         };
         // Same retained frame the Save States menu captures at open.
         cheat_backdrop.paint(backdrop, device.config.screen_width, device.config.screen_height, device.config.panel_orientation == .rotated_180, video.saveStateFrameView(), config.background);
-        self.* = .{ .menu = .{ .visible_rows = osd.CHEATS_VISIBLE_ROWS }, .canvas = canvas, .backdrop = backdrop, .tile = tile, .retained = retained, .marquee_start_ns = @intCast(video.uiNowNs()) };
+        self.* = .{ .menu = .{ .visible_rows = osd.CHEATS_VISIBLE_ROWS }, .layer = layer, .backdrop = backdrop, .tile = tile, .retained = retained, .marquee_start_ns = @intCast(video.uiNowNs()) };
         input.setCheatMenuActive(input_state, true);
     }
 
@@ -160,9 +165,7 @@ pub const Overlay = struct {
             self.bar_to = @floatFromInt(menu.selected - menu.scroll_top);
             self.bar_start_ns = now;
         }
-        const canvas = self.canvas.?;
         const tile = self.tile.?;
-        @memcpy(canvas, self.backdrop.?);
         const scale = config.ui_layout.scale;
         const view: osd.CheatsCardView = .{
             .selected = menu.selected,
@@ -173,45 +176,34 @@ pub const Overlay = struct {
             .filtered = menu.filtered(),
             .show_filter_hint = menu.canFilter(&ctx),
         };
-        if (menu.filtered()) {
+        const changed = if (menu.filtered()) blk: {
             const filtered: FilteredSource = .{ .session = config.session, .menu = menu };
-            _ = self.retained.?.render(config.io, allocator, tile, scale, &filtered, view, config.background, config.foreground, config.accent, config.button_layout);
-        } else {
-            _ = self.retained.?.render(config.io, allocator, tile, scale, config.session, view, config.background, config.foreground, config.accent, config.button_layout);
-        }
-        blitCentered(canvas, tile, osd.cheatsCardWidth(scale), osd.cheatsCardHeight(scale));
+            break :blk self.retained.?.render(config.io, allocator, tile, scale, &filtered, view, config.background, config.foreground, config.accent, config.button_layout);
+        } else self.retained.?.render(config.io, allocator, tile, scale, config.session, view, config.background, config.foreground, config.accent, config.button_layout);
+        const layer = self.layer.?;
+        if (changed) video.unpremultiplyCard(layer, tile);
         video.menu_perf.end(.render);
-        video.presentUiFrame(canvas);
+        video.presentCardFrame(std.mem.sliceAsBytes(self.backdrop.?), centredCard(layer, tile, osd.cheatsCardWidth(scale), osd.cheatsCardHeight(scale)));
         return true;
     }
 };
 
-/// Blends the premultiplied card tile onto the centre of the screen canvas in panel scan order.
-fn blitCentered(canvas: []u32, tile: []const u32, tw: u32, th: u32) void {
-    const sw: usize = device.config.screen_width;
-    const sh: usize = device.config.screen_height;
-    if (tw > sw or th > sh) return;
-    const ox = (sw - tw) / 2;
-    const oy = (sh - th) / 2;
-    const rotated = device.config.panel_orientation == .rotated_180;
-    for (0..th) |y| for (0..tw) |x| {
-        const src = tile[y * tw + x];
-        const a = src >> 24;
-        if (a == 0) continue;
-        const lx = ox + x;
-        const ly = oy + y;
-        const index = if (rotated) (sh - 1 - ly) * sw + (sw - 1 - lx) else ly * sw + lx;
-        canvas[index] = if (a == 255) src else over(src, canvas[index], a);
-    };
-}
+const TilePixel = std.meta.Child(@FieldType(video.OsdTile, "pixels"));
 
-fn over(src: u32, dst: u32, a: u32) u32 {
-    var out: u32 = 0xff000000;
-    inline for ([_]u5{ 0, 8, 16 }) |shift| {
-        const s = (src >> shift) & 0xff;
-        const d = (dst >> shift) & 0xff;
-        const c: u32 = @min(255, s + d * (255 - a) / 255);
-        out |= c << shift;
-    }
-    return out;
+/// Places the card at the centre of the screen; a card larger than the screen shows only the backdrop.
+fn centredCard(layer: []const u32, tile: []const u32, tw: u32, th: u32) ?video.CardTile {
+    const sw = device.config.screen_width;
+    const sh = device.config.screen_height;
+    if (tw > sw or th > sh) return null;
+    const len = @as(usize, tw) * th;
+    return .{
+        .tile = .{
+            .pixels = std.mem.bytesAsSlice(TilePixel, std.mem.sliceAsBytes(layer[0..len])),
+            .width = tw,
+            .height = th,
+            .logical_x = (sw - tw) / 2,
+            .logical_y = (sh - th) / 2,
+        },
+        .premultiplied = tile[0..len],
+    };
 }

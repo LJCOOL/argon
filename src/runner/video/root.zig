@@ -61,6 +61,14 @@ pub const presentNativeDs = video.presentNativeDs;
 
 /// Presents a runner-owned UI canvas through the normal framebuffer/page path.
 pub const presentUiFrame = video.presentUiFrame;
+/// Presents a backdrop with a menu card blended over it, in hardware when possible.
+pub const presentCardFrame = video.presentCardFrame;
+/// Describes a menu card for `presentCardFrame`.
+pub const CardTile = video.CardTile;
+/// Converts a premultiplied card into the straight alpha the hardware layer blends.
+pub const unpremultiplyCard = @import("video_settings.zig").unpremultiplyCard;
+/// Describes an OSD tile and its logical position.
+pub const OsdTile = @import("video_osd_plan.zig").OsdTile;
 
 /// Describes a runner-video preview region in destination pixels.
 pub const PreviewRect = video.PreviewRect;

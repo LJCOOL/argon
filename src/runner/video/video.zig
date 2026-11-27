@@ -330,19 +330,17 @@ fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
     return frame;
 }
 
-fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
+fn tryBeginCardFrame(back: u32, background: []const u8, tile: ?osd_plan.OsdTile) ?*presenter.Frame {
     const ds = &video_state.current().ds;
     if (!shared.presenter_active.load(.acquire) or !presentReady()) return null;
-    const osd_plan_state = activeOsdState();
-    if (osd_plan_state == .unavailable) return null;
-    const tile = osd_plan.visibleOsdTile(osd_plan_state);
-    const request = requests.settingsFrameRequest(back, tile);
+    const request = requests.cardFrameRequest(back, osd_plan.tileRect(tile));
     const frame = presenter.beginFrame(&request) orelse return null;
     var keep_frame = false;
     defer if (!keep_frame) presenter.cancelFrame(frame);
     if (!presenterStillActive()) return null;
     ds.staged_preview.clear();
-    if (!presenter.stageFullFrame(frame, settings_view.backgroundBytes())) return null;
+    if (!presenter.stageFullFrame(frame, background)) return null;
+    // The layer is refilled every frame, so an unchanged tile never shows a stale slot.
     if (tile) |visible| {
         if (!layers.prepareTileLayer(visible.pixels, visible.width, visible.height)) return null;
     }
@@ -863,29 +861,62 @@ pub const renderDiscOsdIfActive = osd_events.renderDiscOsdIfActive;
 
 /// Submits the cached settings background with the current animated card.
 pub fn compositeAndSubmitSettingsFrame() void {
+    settleDeferredPresentFailure();
+    if (!prepareSettingsBackground()) {
+        // Keep the recording's frame cadence while the backdrop is not ready.
+        if (dev_recording.active()) video_record.recordMenuRepeat();
+        return;
+    }
+    const osd_plan_state = activeOsdState();
+    const card: ?CardTile = if (osd_plan.visibleOsdTile(osd_plan_state)) |tile| .{ .tile = tile } else null;
+    presentCard(settings_view.backgroundBytes(), card, osd_plan_state != .unavailable);
+}
+
+/// A menu card laid over a full-screen backdrop.
+pub const CardTile = struct {
+    /// Straight-alpha pixels and logical rect, as the hardware OSD layer blends them.
+    tile: osd_plan.OsdTile,
+    /// Premultiplied twin of `tile.pixels` for the CPU blend; null blends `tile` as straight alpha.
+    premultiplied: ?[]const u32 = null,
+};
+
+/// Presents a panel-ordered backdrop with a card blended over it, in hardware when the presenter
+/// takes the card's rect and on the CPU otherwise. Recording always composes on the CPU.
+pub fn presentCardFrame(background: []const u8, card: ?CardTile) void {
+    settleDeferredPresentFailure();
+    presentCard(background, card, true);
+}
+
+fn presentCard(background: []const u8, card: ?CardTile, hardware_allowed: bool) void {
     const framebuffer = &video_state.current().framebuffer;
     // While recording, compose in software so the page holds the card, and record every submit.
     const recording = dev_recording.active();
     var recorded = false;
     defer if (recording and !recorded) video_record.recordMenuRepeat();
-    settleDeferredPresentFailure();
-    if (!prepareSettingsBackground()) return;
-    const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
+    if (background.len < buf_size) return;
+    const page_count = @max(framebuffer.active_pages, 1);
+    const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % page_count else 0;
     if (back >= NUM_PAGES) return;
     menu_perf.end(.render);
     if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
     menu_perf.end(.wait);
     const screenshot_pending = dev_screenshot.pending();
-    if (!recording) if (tryBeginSettingsFrame(back)) |frame| {
+    const tile: ?osd_plan.OsdTile = if (card) |c| c.tile else null;
+    if (!recording and hardware_allowed) if (tryBeginCardFrame(back, background[0..buf_size], tile)) |frame| {
         menu_perf.end(.render);
         queueHardwareFrame(frame, back, screenshot_pending);
         framebuffer.db_page = back;
         menu_perf.end(.submit);
         return;
     };
-    @memcpy(framebuffer.pixel_bufs[back][0..], settings_view.backgroundBytes());
+    @memcpy(framebuffer.pixel_bufs[back][0..], background[0..buf_size]);
     menu_perf.end(.copy);
-    if (osd_plan.visibleOsdTile(activeOsdState())) |tile| settings_view.blendSettingsCard(back, tile);
+    if (card) |c| {
+        if (c.premultiplied) |pixels| {
+            const page = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
+            settings_view.blendPremultipliedCard(device.config.panel_orientation, page, c.tile, pixels);
+        } else settings_view.blendSettingsCard(back, c.tile);
+    }
     menu_perf.end(.render);
     if (recording) recorded = video_record.recordMenuPage(back);
     submitVideoBuffer(back, screenshot_pending);
@@ -1032,6 +1063,10 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const coreDimensions = requests.coreDimensions;
     /// Provides the original declaration for regression tests.
     pub const settingsFrameRequest = requests.settingsFrameRequest;
+    /// Exposes the shared CPU card blend for panel-order tests.
+    pub const blendPremultipliedCard = settings_view.blendPremultipliedCard;
+    /// Exposes the straight-alpha layer conversion.
+    pub const unpremultiplyCard = settings_view.unpremultiplyCard;
     /// Provides the original declaration for regression tests.
     pub const transitionFrameRequest = requests.transitionFrameRequest;
     /// Provides the original declaration for regression tests.

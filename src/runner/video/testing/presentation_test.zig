@@ -2083,3 +2083,141 @@ test "recording writes a native DS frame even when it would be skipped" {
 
     try std.testing.expectEqual(@as(usize, 2), try f.frameCount());
 }
+
+/// The Cheats composite before the shared card present: copy the backdrop, then blend the
+/// premultiplied tile onto the centre in panel scan order.
+fn oldCheatsComposite(rotated: bool, canvas: []u32, backdrop: []const u32, tile: []const u32, tw: u32, th: u32) void {
+    @memcpy(canvas, backdrop);
+    const sw: usize = device.config.screen_width;
+    const sh: usize = device.config.screen_height;
+    if (tw > sw or th > sh) return;
+    const ox = (sw - tw) / 2;
+    const oy = (sh - th) / 2;
+    for (0..th) |y| for (0..tw) |x| {
+        const src = tile[y * tw + x];
+        const a = src >> 24;
+        if (a == 0) continue;
+        const lx = ox + x;
+        const ly = oy + y;
+        const index = if (rotated) (sh - 1 - ly) * sw + (sw - 1 - lx) else ly * sw + lx;
+        canvas[index] = if (a == 255) src else blk: {
+            var out: u32 = 0xff000000;
+            inline for ([_]u5{ 0, 8, 16 }) |shift| {
+                const s = (src >> shift) & 0xff;
+                const d = (canvas[index] >> shift) & 0xff;
+                out |= @as(u32, @min(255, s + d * (255 - a) / 255)) << shift;
+            }
+            break :blk out;
+        };
+    };
+}
+
+fn fillCardFixture(backdrop: []u32, tile: []u32) void {
+    for (backdrop, 0..) |*p, i| p.* = 0xff000000 | @as(u32, @truncate(i *% 2654435761));
+    for (tile, 0..) |*p, i| {
+        const a: u32 = switch (i % 4) {
+            0 => 0,
+            1 => 255,
+            2 => 0x80,
+            else => @as(u32, @truncate(i % 251)),
+        };
+        // Premultiplied: every channel at most alpha.
+        const c: u32 = if (a == 0) 0 else @as(u32, @truncate(i)) % (a + 1);
+        p.* = (a << 24) | (c << 16) | ((a - c) << 8) | (c / 2);
+    }
+}
+
+fn centredCard(pixels: []const u32, tw: u32, th: u32) OsdTile {
+    return .{
+        .pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, std.mem.sliceAsBytes(pixels)),
+        .width = tw,
+        .height = th,
+        .logical_x = (device.config.screen_width - tw) / 2,
+        .logical_y = (device.config.screen_height - th) / 2,
+    };
+}
+
+test "card frame CPU fallback matches the old cheats composite" {
+    const allocator = std.testing.allocator;
+    const screen = @as(usize, device.config.screen_width) * device.config.screen_height;
+    const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
+    const old_db_enabled = framebuffer.db_enabled;
+    defer {
+        subject.TestAccess.presenter_active.*.store(old_active, .release);
+        framebuffer.db_enabled = old_db_enabled;
+    }
+    subject.TestAccess.presenter_active.*.store(false, .release);
+    framebuffer.db_enabled = false;
+
+    const tw: u32 = 301;
+    const th: u32 = 207;
+    const backdrop = try allocator.alloc(u32, screen);
+    defer allocator.free(backdrop);
+    const tile = try allocator.alloc(u32, @as(usize, tw) * th);
+    defer allocator.free(tile);
+    const expected = try allocator.alloc(u32, screen);
+    defer allocator.free(expected);
+    fillCardFixture(backdrop, tile);
+
+    // Device panel order (the test device is rotated_180).
+    oldCheatsComposite(device.config.panel_orientation == .rotated_180, expected, backdrop, tile, tw, th);
+    subject.presentCardFrame(std.mem.sliceAsBytes(backdrop), .{ .tile = centredCard(tile, tw, th), .premultiplied = tile });
+    const page = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
+    try std.testing.expectEqualSlices(u32, expected, page[0..screen]);
+
+    // Both panel orders through the shared blend.
+    inline for (.{ device.PanelOrientation.upright, device.PanelOrientation.rotated_180 }) |orientation| {
+        const canvas = try allocator.alloc(u32, screen);
+        defer allocator.free(canvas);
+        @memcpy(canvas, backdrop);
+        subject.TestAccess.blendPremultipliedCard(orientation, canvas, centredCard(tile, tw, th), tile);
+        oldCheatsComposite(orientation == .rotated_180, expected, backdrop, tile, tw, th);
+        try std.testing.expectEqualSlices(u32, expected, canvas);
+    }
+}
+
+test "card taller than the OSD layer falls back" {
+    const allocator = std.testing.allocator;
+    const screen = @as(usize, device.config.screen_width) * device.config.screen_height;
+    const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
+    const old_db_enabled = framebuffer.db_enabled;
+    defer {
+        subject.TestAccess.presenter_active.*.store(old_active, .release);
+        framebuffer.db_enabled = old_db_enabled;
+    }
+    // The presenter is live, but its beginFrame declines the 469-row OSD rect (Brick holds 468).
+    subject.TestAccess.presenter_active.*.store(true, .release);
+    framebuffer.db_enabled = false;
+
+    const tw: u32 = 400;
+    const th: u32 = 469;
+    const backdrop = try allocator.alloc(u32, screen);
+    defer allocator.free(backdrop);
+    const tile = try allocator.alloc(u32, @as(usize, tw) * th);
+    defer allocator.free(tile);
+    const expected = try allocator.alloc(u32, screen);
+    defer allocator.free(expected);
+    fillCardFixture(backdrop, tile);
+    oldCheatsComposite(device.config.panel_orientation == .rotated_180, expected, backdrop, tile, tw, th);
+
+    subject.presentCardFrame(std.mem.sliceAsBytes(backdrop), .{ .tile = centredCard(tile, tw, th), .premultiplied = tile });
+    const page = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
+    try std.testing.expectEqualSlices(u32, expected, page[0..screen]);
+}
+
+test "straight-alpha layer copy matches the premultiplied card over an opaque backdrop" {
+    var premultiplied = [_]u32{ 0x00000000, 0xff123456, 0x80402010, 0x40404040, 0x01010000, 0xc0806040 };
+    var straight: [premultiplied.len]u32 = undefined;
+    subject.TestAccess.unpremultiplyCard(&straight, &premultiplied);
+    const backdrop: u32 = 0xff9a7b5c;
+    for (premultiplied, straight) |p, s| {
+        const a = p >> 24;
+        try std.testing.expectEqual(a, s >> 24);
+        inline for ([_]u5{ 0, 8, 16 }) |shift| {
+            const d = (backdrop >> shift) & 0xff;
+            const old: u32 = @min(255, ((p >> shift) & 0xff) + d * (255 - a) / 255);
+            const hardware = (((s >> shift) & 0xff) * a + d * (255 - a)) / 255;
+            try std.testing.expect(@abs(@as(i32, @intCast(old)) - @as(i32, @intCast(hardware))) <= 1);
+        }
+    }
+}

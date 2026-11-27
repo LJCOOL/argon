@@ -89,3 +89,56 @@ pub fn blendSettingsCard(back: u32, tile: osd_plan.OsdTile) void {
         }
     }
 }
+
+/// Blends a premultiplied card over a panel-ordered canvas, skipping clear pixels and copying opaque ones.
+/// `tile` gives the logical rect; `premultiplied` holds its pixels row by row.
+pub fn blendPremultipliedCard(comptime orientation: device.PanelOrientation, pixels: []u32, tile: osd_plan.OsdTile, premultiplied: []const u32) void {
+    const sw = device.config.screen_width;
+    const sh = device.config.screen_height;
+    if (tile.width > sw or tile.height > sh or tile.logical_x > sw - tile.width or tile.logical_y > sh - tile.height) return;
+    if (premultiplied.len < @as(usize, tile.width) * tile.height) return;
+    for (0..tile.height) |y| for (0..tile.width) |x| {
+        const src = premultiplied[y * tile.width + x];
+        const a = src >> 24;
+        if (a == 0) continue;
+        const index = panelPixelIndex(orientation, @intCast(tile.logical_x + x), @intCast(tile.logical_y + y));
+        pixels[index] = if (a == 255) src else premultipliedOver(src, pixels[index], a);
+    };
+}
+
+fn premultipliedOver(src: u32, dst: u32, a: u32) u32 {
+    var out: u32 = 0xff000000;
+    inline for ([_]u5{ 0, 8, 16 }) |shift| {
+        const s = (src >> shift) & 0xff;
+        const d = (dst >> shift) & 0xff;
+        out |= @as(u32, @min(255, s + d * (255 - a) / 255)) << shift;
+    }
+    return out;
+}
+
+/// 16.16 reciprocals of 255/alpha, for un-premultiplying without a division per channel.
+const unpremultiply_lut: [256]u32 = blk: {
+    var lut: [256]u32 = undefined;
+    lut[0] = 0;
+    for (1..256) |a| lut[a] = (255 << 16) / a;
+    break :blk lut;
+};
+
+/// Converts a premultiplied tile into straight alpha, the form both hardware OSD layers blend.
+pub fn unpremultiplyCard(destination: []u32, source: []const u32) void {
+    std.debug.assert(destination.len >= source.len);
+    for (destination[0..source.len], source) |*d, s| {
+        const a = s >> 24;
+        if (a == 255 or a == 0) {
+            d.* = s;
+            continue;
+        }
+        const r = unpremultiply_lut[a];
+        var out: u32 = a << 24;
+        inline for ([_]u5{ 0, 8, 16 }) |shift| {
+            const c = (s >> shift) & 0xff;
+            out |= @as(u32, @min(255, (c * r + 0x8000) >> 16)) << shift;
+        }
+        d.* = out;
+    }
+}
