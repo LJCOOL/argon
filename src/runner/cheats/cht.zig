@@ -118,24 +118,22 @@ pub fn load(allocator: std.mem.Allocator, io: std.Io, rom_path: []const u8) ?Cht
         return null;
     };
     defer file.close(io);
-    const size = file.length(io) catch |e| {
-        logFailure("cheats: size failed", path, e);
+    // No file.length: its statx call fails on the Flip's kernel.
+    const buf = allocator.alloc(u8, max_file_bytes + 1) catch return null;
+    const n = file.readPositionalAll(io, buf, 0) catch |e| {
+        allocator.free(buf);
+        logFailure("cheats: read failed", path, e);
         return null;
     };
-    if (size == 0 or size > max_file_bytes) {
+    if (n == 0 or n > max_file_bytes) {
+        allocator.free(buf);
         argonrun_log.warn("cheats: cheat file empty or too large");
         return null;
     }
-    const bytes = allocator.alloc(u8, @intCast(size)) catch return null;
-    const n = file.readPositionalAll(io, bytes, 0) catch |e| blk: {
-        logFailure("cheats: read failed", path, e);
-        break :blk 0;
-    };
-    if (n != bytes.len) {
-        allocator.free(bytes);
-        argonrun_log.warn("cheats: short read");
+    const bytes = allocator.realloc(buf, n) catch {
+        allocator.free(buf);
         return null;
-    }
+    };
     var cht = parse(allocator, bytes) catch |e| {
         allocator.free(bytes);
         if (e == error.Malformed) argonrun_log.warn("cheats: malformed .cht file");
