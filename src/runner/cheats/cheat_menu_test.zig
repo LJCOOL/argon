@@ -21,8 +21,8 @@ const FakeCtx = struct {
     pub fn toggle(self: *FakeCtx, i: usize) void {
         self.on[i] = !self.on[i];
     }
-    pub fn allOff(self: *FakeCtx) void {
-        @memset(&self.on, false);
+    pub fn isOn(self: *FakeCtx, i: usize) bool {
+        return self.on[i];
     }
     pub fn writeRestore(self: *FakeCtx) bool {
         self.record(.write_restore);
@@ -45,15 +45,6 @@ test "toggle flips selected cheat" {
     try std.testing.expect(!ctx.on[0]);
     _ = menu.handle(.toggle, &ctx);
     try std.testing.expect(!ctx.on[1]);
-}
-
-test "all off clears every cheat" {
-    var ctx: FakeCtx = .{};
-    ctx.on[0] = true;
-    ctx.on[2] = true;
-    var menu: CheatMenu = .{};
-    try std.testing.expectEqual(cheat_menu.Action.stay, menu.handle(.all_off, &ctx));
-    for (ctx.on) |on| try std.testing.expect(!on);
 }
 
 test "selection stays visible when scrolling" {
@@ -137,4 +128,118 @@ test "paging a list shorter than a page clamps to the ends" {
     try std.testing.expectEqual(@as(usize, 0), menu.scroll_top);
     _ = menu.handle(.page_up, &ctx);
     try std.testing.expectEqual(@as(usize, 0), menu.selected);
+}
+
+fn filterCtx() FakeCtx {
+    var ctx: FakeCtx = .{ .n = 20 };
+    ctx.on[3] = true;
+    ctx.on[9] = true;
+    ctx.on[15] = true;
+    return ctx;
+}
+
+fn selectCheat(menu: *CheatMenu, ctx: *FakeCtx, i: usize) void {
+    for (0..i) |_| _ = menu.handle(.down, ctx);
+}
+
+test "filter snapshots enabled cheats" {
+    var ctx = filterCtx();
+    var menu: CheatMenu = .{};
+    selectCheat(&menu, &ctx, 9);
+    try std.testing.expectEqual(cheat_menu.Action.stay, menu.handle(.filter, &ctx));
+    try std.testing.expect(menu.filtered());
+    try std.testing.expectEqual(@as(usize, 3), menu.rowCount(ctx.count()));
+    try std.testing.expectEqual(@as(usize, 1), menu.selected);
+    try std.testing.expectEqual(@as(usize, 3), menu.cheatIndex(0));
+    try std.testing.expectEqual(@as(usize, 9), menu.cheatIndex(1));
+    try std.testing.expectEqual(@as(usize, 15), menu.cheatIndex(2));
+}
+
+test "filter starts at row 0 when selection is off" {
+    var ctx = filterCtx();
+    var menu: CheatMenu = .{};
+    selectCheat(&menu, &ctx, 4);
+    _ = menu.handle(.filter, &ctx);
+    try std.testing.expectEqual(@as(usize, 0), menu.selected);
+    try std.testing.expectEqual(@as(usize, 0), menu.scroll_top);
+}
+
+test "toggle in filter flips the mapped cheat and keeps the row" {
+    var ctx = filterCtx();
+    var menu: CheatMenu = .{};
+    _ = menu.handle(.filter, &ctx);
+    _ = menu.handle(.down, &ctx);
+    _ = menu.handle(.toggle, &ctx);
+    try std.testing.expect(!ctx.on[9]);
+    try std.testing.expect(!ctx.on[1]);
+    try std.testing.expectEqual(@as(usize, 3), menu.rowCount(ctx.count()));
+    try std.testing.expectEqual(@as(usize, 9), menu.cheatIndex(1));
+}
+
+test "leaving filter returns to the same cheat" {
+    var ctx = filterCtx();
+    var menu: CheatMenu = .{};
+    _ = menu.handle(.filter, &ctx);
+    _ = menu.handle(.down, &ctx);
+    _ = menu.handle(.down, &ctx);
+    _ = menu.takeSelectionMoved();
+    _ = menu.handle(.filter, &ctx);
+    try std.testing.expect(!menu.filtered());
+    try std.testing.expectEqual(@as(usize, 15), menu.selected);
+    try std.testing.expect(menu.scroll_top <= 15 and 15 < menu.scroll_top + 6);
+    try std.testing.expect(menu.takeSelectionMoved());
+}
+
+test "leaving filter after turning the selected cheat off" {
+    var ctx = filterCtx();
+    var menu: CheatMenu = .{};
+    _ = menu.handle(.filter, &ctx);
+    _ = menu.handle(.down, &ctx);
+    _ = menu.handle(.down, &ctx);
+    _ = menu.handle(.toggle, &ctx);
+    try std.testing.expect(!ctx.on[15]);
+    _ = menu.handle(.filter, &ctx);
+    try std.testing.expectEqual(@as(usize, 15), menu.selected);
+}
+
+test "paging a filtered list clamps to its rows" {
+    var ctx = filterCtx();
+    var menu: CheatMenu = .{};
+    _ = menu.handle(.filter, &ctx);
+    _ = menu.handle(.page_down, &ctx);
+    try std.testing.expectEqual(@as(usize, 2), menu.selected);
+    try std.testing.expectEqual(@as(usize, 0), menu.scroll_top);
+    _ = menu.handle(.down, &ctx);
+    try std.testing.expectEqual(@as(usize, 2), menu.selected);
+    _ = menu.handle(.page_up, &ctx);
+    try std.testing.expectEqual(@as(usize, 0), menu.selected);
+}
+
+test "filter with nothing on does nothing" {
+    var ctx: FakeCtx = .{ .n = 20 };
+    var menu: CheatMenu = .{};
+    try std.testing.expect(!menu.canFilter(&ctx));
+    _ = menu.handle(.filter, &ctx);
+    try std.testing.expect(!menu.filtered());
+    try std.testing.expect(!menu.takeSelectionMoved());
+}
+
+test "filter still exits after every snapshot cheat is turned off" {
+    var ctx = filterCtx();
+    var menu: CheatMenu = .{};
+    _ = menu.handle(.filter, &ctx);
+    for (0..3) |_| {
+        _ = menu.handle(.toggle, &ctx);
+        _ = menu.handle(.down, &ctx);
+    }
+    for (ctx.on) |on| try std.testing.expect(!on);
+    try std.testing.expect(menu.canFilter(&ctx));
+    _ = menu.handle(.filter, &ctx);
+    try std.testing.expect(!menu.filtered());
+    try std.testing.expect(!menu.canFilter(&ctx));
+}
+
+test "a fresh menu is unfiltered" {
+    const menu: CheatMenu = .{};
+    try std.testing.expect(!menu.filtered());
 }
