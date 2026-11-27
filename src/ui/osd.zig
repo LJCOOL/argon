@@ -1095,9 +1095,23 @@ pub const CheatsCardView = struct {
     scroll_top: usize,
     /// Marquee clock: nanoseconds since the selection last moved.
     marquee_elapsed_ns: i64 = 0,
-    /// Replaces the footer note when set (for example `Reset failed`).
+    /// Shown under the list when set (for example `Reset failed`).
     message: ?[]const u8 = null,
+    /// Visible row of the selection bar, fractional while it slides; null draws it on `selected`.
+    bar_row: ?f64 = null,
 };
+
+/// Reports whether UI motion is enabled.
+pub fn animationsEnabled() bool {
+    return osd_state.animations_enabled;
+}
+
+/// Selection bar row `now_ns` into a slide from `from` to `to` that began at `start_ns`; jumps to `to` when motion is off.
+pub fn cheatsBarRow(from: f64, to: f64, start_ns: i64, now_ns: i64) f64 {
+    if (!osd_state.animations_enabled) return to;
+    const progress = std.math.clamp(@as(f64, @floatFromInt(now_ns - start_ns)) / 120_000_000.0, 0, 1);
+    return from + (to - from) * easing.easeOutCubic(progress);
+}
 
 /// Cheats card tile width in pixels for a UI scale.
 pub fn cheatsCardWidth(ui_scale: u8) u32 {
@@ -1164,8 +1178,8 @@ pub fn renderCheatsCard(
     const note_atl = atlas.getAtlas(.regular, CHEATS_NOTE_FONT * k);
     const selected_text = ui.accentTextColour(accent, bg, fg);
 
-    const title_y = text_ops.centeredSettingsTextY(title_atl, "Cheats", CHEATS_PAD_TOP * k, CHEATS_TITLE_H * k);
-    atlas.drawTextUpright(title_atl, tile, width, "Cheats", @floatCast(SETTINGS_LABEL_X * k), @floatCast(title_y), fg);
+    const title_y = text_ops.centeredSettingsTextY(title_atl, "CHEATS", CHEATS_PAD_TOP * k, CHEATS_TITLE_H * k);
+    atlas.drawTextUpright(title_atl, tile, width, "CHEATS", @floatCast(SETTINGS_LABEL_X * k), @floatCast(title_y), fg);
 
     const rows_top = (CHEATS_PAD_TOP + CHEATS_TITLE_H) * k;
     const row_h = SETTINGS_ROW_H * k;
@@ -1174,12 +1188,16 @@ pub fn renderCheatsCard(
     const value_left = value_right - CHEATS_VALUE_W * k;
     const text_max_x = value_left - CHEATS_TEXT_GAP * k;
     const n = source.count();
+    if (view.selected < n) {
+        const bar_row = view.bar_row orelse @as(f64, @floatFromInt(view.selected -| view.scroll_top));
+        const bar_y = rows_top + bar_row * CHEATS_ROW_STEP * k;
+        draw(widgets.drawSelectedRow(&ctx, SETTINGS_ROW_X * k, bar_y, card_w - 2 * SETTINGS_ROW_X * k, row_h, SETTINGS_ROW_R * k, accent));
+    }
     var row: usize = 0;
     while (row < CHEATS_VISIBLE_ROWS and view.scroll_top + row < n) : (row += 1) {
         const index = view.scroll_top + row;
         const y = rows_top + @as(f64, @floatFromInt(row)) * CHEATS_ROW_STEP * k;
         const selected = index == view.selected;
-        if (selected) draw(widgets.drawSelectedRow(&ctx, SETTINGS_ROW_X * k, y, card_w - 2 * SETTINGS_ROW_X * k, row_h, SETTINGS_ROW_R * k, accent));
         const text_color = if (selected) selected_text else fg;
         const row_bg = if (selected) accent else bg;
 
@@ -1208,10 +1226,10 @@ pub fn renderCheatsCard(
     }
 
     const note_top = rows_top + @as(f64, @floatFromInt(CHEATS_VISIBLE_ROWS)) * CHEATS_ROW_STEP * k;
-    const note = view.message orelse "Some cheats need a game reset to fully turn off.";
-    const note_color = if (view.message != null) accent else text_ops.mutedSettingsTextColour(fg, bg);
-    const note_y = text_ops.centeredSettingsTextY(note_atl, note, note_top, CHEATS_NOTE_H * k);
-    atlas.drawTextUpright(note_atl, tile, width, note, @floatCast(label_x), @floatCast(note_y), note_color);
+    if (view.message) |note| {
+        const note_y = text_ops.centeredSettingsTextY(note_atl, note, note_top, CHEATS_NOTE_H * k);
+        atlas.drawTextUpright(note_atl, tile, width, note, @floatCast(label_x), @floatCast(note_y), accent);
+    }
 
     const hint_cy = note_top + (CHEATS_NOTE_H + CHEATS_HINTS_H / 2.0) * k;
     const hints = [_]struct { action: input_map.Action, text: []const u8 }{

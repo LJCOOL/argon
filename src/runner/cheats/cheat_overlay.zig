@@ -72,6 +72,10 @@ pub const Overlay = struct {
     backdrop: ?[]u32 = null,
     tile: ?[]u32 = null,
     marquee_start_ns: i64 = 0,
+    /// Selection bar slide, in visible rows.
+    bar_from: f64 = 0,
+    bar_to: f64 = 0,
+    bar_start_ns: i64 = 0,
 
     /// Releases the buffers if open.
     pub fn deinit(self: *Overlay, allocator: std.mem.Allocator) void {
@@ -123,7 +127,12 @@ pub const Overlay = struct {
         }
 
         const now: i64 = @intCast(video.uiNowNs());
-        if (menu.takeSelectionMoved()) self.marquee_start_ns = now;
+        if (menu.takeSelectionMoved()) {
+            self.marquee_start_ns = now;
+            self.bar_from = osd.cheatsBarRow(self.bar_from, self.bar_to, self.bar_start_ns, now);
+            self.bar_to = @floatFromInt(menu.selected - menu.scroll_top);
+            self.bar_start_ns = now;
+        }
         const canvas = self.canvas.?;
         const tile = self.tile.?;
         @memcpy(canvas, self.backdrop.?);
@@ -133,6 +142,7 @@ pub const Overlay = struct {
             .scroll_top = menu.scroll_top,
             .marquee_elapsed_ns = now - self.marquee_start_ns,
             .message = menu.message,
+            .bar_row = osd.cheatsBarRow(self.bar_from, self.bar_to, self.bar_start_ns, now),
         }, config.background, config.foreground, config.accent, config.button_layout);
         blitCentered(canvas, tile, osd.cheatsCardWidth(scale), osd.cheatsCardHeight(scale));
         video.presentUiFrame(canvas);
