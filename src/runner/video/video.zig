@@ -187,6 +187,11 @@ pub fn writeSaveStateFrame(path: [:0]const u8) bool {
     return capture.writeFileAtomically(path, encoded);
 }
 
+/// Reports whether a UI frame must be presented even when nothing changed.
+pub fn uiPresentRequired() bool {
+    return dev_recording.active() or dev_screenshot.pending() or osd.osdShouldRender();
+}
+
 /// Presents a runner-owned UI canvas through the normal framebuffer/page path.
 pub fn presentUiFrame(pixels: []const u32) void {
     const framebuffer = &video_state.current().framebuffer;

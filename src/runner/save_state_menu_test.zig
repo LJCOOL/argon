@@ -919,3 +919,98 @@ test "Save States draws a CHEATS pill on flagged cards including dimmed neighbou
     try std.testing.expect(std.mem.indexOfScalar(u32, a, 0xfff0b429) == null);
     try std.testing.expect(std.mem.indexOfScalar(u32, b, 0xfff0b429) != null);
 }
+
+fn settledMenu() !Menu {
+    var menu = try testMenu();
+    menu.transition = .entry;
+    menu.transition_started_ns = 1_000;
+    return menu;
+}
+
+test "Save States idle menu needs no frame" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const settled: i64 = @intCast(1_000 + transition_duration_ns + 1_000);
+    try std.testing.expect(menu.needsFrame(settled));
+    menu.markRendered(settled);
+    try std.testing.expect(!menu.needsFrame(settled + 16_000_000));
+}
+
+test "Save States selection animation needs frames until settled" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const t0: u64 = 1_000 + transition_duration_ns + 1_000;
+    menu.selection_animation = .{ .from_position = 0.0, .started_ns = t0 };
+    menu.markRendered(@intCast(t0 + 1_000));
+    try std.testing.expect(menu.needsFrame(@intCast(t0 + 17_000_000)));
+    menu.markRendered(@intCast(t0 + selection_animation_duration_ns - 1));
+    try std.testing.expect(menu.needsFrame(@intCast(t0 + selection_animation_duration_ns + 1)));
+    // The settled frame is drawn once, then the menu goes idle.
+    menu.markRendered(@intCast(t0 + selection_animation_duration_ns + 1));
+    try std.testing.expect(!menu.needsFrame(@intCast(t0 + selection_animation_duration_ns + 17_000_000)));
+}
+
+test "Save States entry and loading transitions need every frame" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    menu.markRendered(2_000);
+    try std.testing.expect(menu.needsFrame(3_000));
+    menu.markRendered(@intCast(1_000 + transition_duration_ns - 1));
+    try std.testing.expect(menu.needsFrame(@intCast(1_000 + transition_duration_ns + 1)));
+    menu.markRendered(@intCast(1_000 + transition_duration_ns + 1));
+    try std.testing.expect(!menu.needsFrame(@intCast(1_000 + transition_duration_ns + 2)));
+
+    menu.transition = .loading;
+    menu.transition_started_ns = 50_000_000;
+    menu.event_dirty = false;
+    menu.markRendered(50_000_001);
+    try std.testing.expect(menu.needsFrame(60_000_000));
+}
+
+test "Save States preview load needs one frame" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const now: i64 = @intCast(1_000 + transition_duration_ns + 1_000);
+    menu.preview_cards[4] = .{};
+    menu.markRendered(now);
+    try std.testing.expect(!menu.needsFrame(now + 16_000_000));
+    const pixels = try std.testing.allocator.alloc(u32, @as(usize, preview_width) * preview_height);
+    menu.preview_cards[4] = .{ .entry_index = 4, .pixels = pixels };
+    try std.testing.expect(menu.needsFrame(now + 16_000_000));
+    menu.markRendered(now + 16_000_000);
+    try std.testing.expect(!menu.needsFrame(now + 32_000_000));
+}
+
+test "Save States event needs a frame" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const now: i64 = @intCast(1_000 + transition_duration_ns + 1_000);
+    menu.markRendered(now);
+    try std.testing.expect(!menu.needsFrame(now));
+    var fns: savestate.CoreFns = undefined;
+    _ = menu.handle(.delete, &fns, std.testing.allocator);
+    try std.testing.expect(menu.needsFrame(now));
+    menu.markRendered(now);
+    try std.testing.expect(!menu.needsFrame(now));
+}
+
+test "Save States pending frame change and message expiry need a frame" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const now: i64 = @intCast(1_000 + transition_duration_ns + 1_000);
+    var pixels_a = [_]u8{0} ** 8;
+    var pixels_b = [_]u8{0} ** 8;
+    menu.pending_frame = .{ .width = 2, .height = 2, .format = .rgb565, .pixels = &pixels_a };
+    menu.markRendered(now);
+    try std.testing.expect(!menu.needsFrame(now + 1));
+    menu.pending_frame = .{ .width = 2, .height = 2, .format = .rgb565, .pixels = &pixels_b };
+    try std.testing.expect(menu.needsFrame(now + 1));
+    menu.markRendered(now + 1);
+
+    subject.TestAccess.setMessage(&menu, "Deleted");
+    menu.message_expiry_ns = @intCast(now + 100);
+    try std.testing.expect(menu.needsFrame(now + 2));
+    menu.markRendered(now + 2);
+    try std.testing.expect(!menu.needsFrame(now + 50));
+    try std.testing.expect(menu.needsFrame(now + 200));
+}

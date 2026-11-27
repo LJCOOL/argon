@@ -61,6 +61,8 @@ pub const presentNativeDs = video.presentNativeDs;
 
 /// Presents a runner-owned UI canvas through the normal framebuffer/page path.
 pub const presentUiFrame = video.presentUiFrame;
+/// Reports whether a UI frame must be presented even when nothing changed.
+pub const uiPresentRequired = video.uiPresentRequired;
 /// Presents a backdrop with a menu card blended over it, in hardware when possible.
 pub const presentCardFrame = video.presentCardFrame;
 /// Describes a menu card for `presentCardFrame`.

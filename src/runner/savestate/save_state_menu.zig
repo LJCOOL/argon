@@ -109,6 +109,16 @@ pub const Menu = struct {
     has_cheats: []bool = &.{},
     /// Borrows the game's cheat session so states keep and restore their cheat sets.
     cheats: ?*cheats.Session = null,
+    /// Records the clock of the last presented frame; null until the first `markRendered`.
+    rendered_now_ns: ?u64 = null,
+    /// Records the preview cache state the last presented frame drew from.
+    rendered_cache_sig: u64 = 0,
+    /// Records the pending frame the last presented frame drew from.
+    rendered_pending_sig: u64 = 0,
+    /// Records whether the last presented frame showed the outcome message.
+    rendered_message_visible: bool = false,
+    /// Flags an input event handled since the last presented frame.
+    event_dirty: bool = false,
 
     /// Opens the modal menu, reads committed history, and prepares nearby previews.
     pub fn open(
@@ -264,6 +274,7 @@ pub const Menu = struct {
         fns: *const savestate.CoreFns,
         allocator: std.mem.Allocator,
     ) Action {
+        self.event_dirty = true;
         if (self.transition == .closing or self.transition == .loading) return .stay;
         const selected_pending = self.entries[self.selected] == .pending;
         const selected_event: input.SaveStateMenuEvent = if (selected_pending and event == .load) .save else event;
@@ -378,6 +389,61 @@ pub const Menu = struct {
         self.selected = @min(self.selected, entries.len -| 1);
         self.selection_animation = null;
         self.refreshVisiblePreviews(allocator, self.io);
+    }
+
+    /// Reports whether drawing now would differ from the last presented frame.
+    pub fn needsFrame(self: *const Menu, now_ns: i64) bool {
+        const rendered = self.rendered_now_ns orelse return true;
+        if (self.event_dirty) return true;
+        if (self.cacheSignature() != self.rendered_cache_sig) return true;
+        if (self.pendingSignature() != self.rendered_pending_sig) return true;
+        if (self.messageVisibleAt(now_ns) != self.rendered_message_visible) return true;
+        if (!osd.get().animations_enabled) return false;
+        // The last drawn frame was mid-animation, so the settled frame is still owed.
+        if (self.transition != .none) {
+            if (rendered -| self.transition_started_ns < transition_duration_ns) return true;
+        }
+        if (self.selection_animation) |animation| {
+            if (rendered < animation.started_ns +| selection_animation_duration_ns) return true;
+        }
+        return false;
+    }
+
+    /// Records that the current state was drawn and presented at `now_ns`.
+    pub fn markRendered(self: *Menu, now_ns: i64) void {
+        self.rendered_now_ns = if (now_ns < 0) 0 else @intCast(now_ns);
+        self.rendered_cache_sig = self.cacheSignature();
+        self.rendered_pending_sig = self.pendingSignature();
+        self.rendered_message_visible = self.messageVisibleAt(now_ns);
+        self.event_dirty = false;
+    }
+
+    fn messageVisibleAt(self: *const Menu, now_ns: i64) bool {
+        const now: u64 = if (now_ns < 0) 0 else @intCast(now_ns);
+        return self.message != null and now <= self.message_expiry_ns;
+    }
+
+    fn cacheSignature(self: *const Menu) u64 {
+        var hasher = std.hash.Wyhash.init(0);
+        for (self.preview_cards) |card| {
+            const index: usize = if (card.entry_index) |i| i + 1 else 0;
+            const pixels_addr: usize = if (card.pixels) |p| @intFromPtr(p.ptr) else 0;
+            hasher.update(std.mem.asBytes(&index));
+            hasher.update(std.mem.asBytes(&pixels_addr));
+        }
+        return hasher.final();
+    }
+
+    fn pendingSignature(self: *const Menu) u64 {
+        const frame = self.pending_frame orelse return 0;
+        var hasher = std.hash.Wyhash.init(1);
+        const addr: usize = @intFromPtr(frame.pixels.ptr);
+        hasher.update(std.mem.asBytes(&addr));
+        hasher.update(std.mem.asBytes(&frame.pixels.len));
+        hasher.update(std.mem.asBytes(&frame.width));
+        hasher.update(std.mem.asBytes(&frame.height));
+        hasher.update(std.mem.asBytes(&frame.format));
+        return hasher.final();
     }
 
     /// Reports when a close or successful-load transition is complete.
@@ -978,4 +1044,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const selection_animation_duration_ns = ModuleTestOwner.selection_animation_duration_ns;
     /// Provides the original declaration for regression tests.
     pub const transition_duration_ns = ModuleTestOwner.transition_duration_ns;
+    /// Supplies the message setter for frame-skip regression tests.
+    pub const setMessage = Menu.setMessage;
 } else struct {};
