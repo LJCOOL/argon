@@ -1725,6 +1725,11 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const run_charging_screen_suite = b.addRunArtifact(charging_screen_suite);
     test_step.dependOn(&run_charging_screen_suite.step);
 
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/ui/retained_card_test.zig",
+        .step = .{ "run-retained_card_tests", "Run the retained-piece card compositor tests" },
+    });
+
     _ = addTest(b, test_step, optimize, .{ .root = "src/ui/atlas_test.zig", .from = host_atlas_mod });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/ui/widgets_test.zig", .from = host_widgets_mod });
