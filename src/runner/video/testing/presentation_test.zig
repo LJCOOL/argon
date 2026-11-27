@@ -2176,7 +2176,7 @@ test "card frame CPU fallback matches the old cheats composite" {
     }
 }
 
-test "card taller than the OSD layer falls back" {
+test "card frame falls back to the CPU without a presenter at any card height" {
     const allocator = std.testing.allocator;
     const screen = @as(usize, device.config.screen_width) * device.config.screen_height;
     const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
@@ -2185,7 +2185,7 @@ test "card taller than the OSD layer falls back" {
         subject.TestAccess.presenter_active.*.store(old_active, .release);
         framebuffer.db_enabled = old_db_enabled;
     }
-    // The presenter is live, but its beginFrame declines the 469-row OSD rect (Brick holds 468).
+    // The host presenter never begins a frame, so even a 469-row card (taller than Brick's layer) composes on the CPU.
     subject.TestAccess.presenter_active.*.store(true, .release);
     framebuffer.db_enabled = false;
 

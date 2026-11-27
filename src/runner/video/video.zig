@@ -903,7 +903,8 @@ fn presentCard(background: []const u8, card: ?CardTile, hardware_allowed: bool) 
     const screenshot_pending = dev_screenshot.pending();
     const tile: ?osd_plan.OsdTile = if (card) |c| c.tile else null;
     if (!recording and hardware_allowed) if (tryBeginCardFrame(back, background[0..buf_size], tile)) |frame| {
-        menu_perf.end(.render);
+        // Staging the backdrop and tile layer is copy time, so render shows card drawing only.
+        menu_perf.end(.copy);
         queueHardwareFrame(frame, back, screenshot_pending);
         framebuffer.db_page = back;
         menu_perf.end(.submit);
