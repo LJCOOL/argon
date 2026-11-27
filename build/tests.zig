@@ -545,6 +545,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "widgets", .module = host_widgets_mod },
             .{ .name = "display_effect", .module = host_display_effect_mod },
             .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "clock", .module = host_clock_mod },
         },
         .step = .{ "osd-tests", "Run shared OSD tests" },
     });
