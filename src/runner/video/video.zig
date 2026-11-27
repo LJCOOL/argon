@@ -28,6 +28,7 @@ const clock = @import("video_clock.zig");
 const osd_events = @import("video_osd_events.zig");
 const screenshot = @import("video_screenshot.zig");
 const video_record = @import("video_record.zig");
+const menu_perf = @import("video_menu_perf.zig");
 const preview_ops = @import("video_preview.zig");
 
 const frame_ops = @import("video_frame.zig");
@@ -197,11 +198,15 @@ pub fn presentUiFrame(pixels: []const u32) void {
     settleDeferredPresentFailure();
     const page_count = @max(framebuffer.active_pages, 1);
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % page_count else 0;
+    menu_perf.end(.render);
     if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
+    menu_perf.end(.wait);
     const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
     @memcpy(destination[0..pixel_count], pixels[0..pixel_count]);
+    menu_perf.end(.copy);
     if (recording) recorded = video_record.recordMenuPage(back);
     submitVideoBuffer(back, dev_screenshot.pending());
+    menu_perf.end(.submit);
 }
 
 /// Reports whether a retained settings preview frame is ready.
@@ -867,17 +872,24 @@ pub fn compositeAndSubmitSettingsFrame() void {
     if (!prepareSettingsBackground()) return;
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
     if (back >= NUM_PAGES) return;
+    menu_perf.end(.render);
     if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
+    menu_perf.end(.wait);
     const screenshot_pending = dev_screenshot.pending();
     if (!recording) if (tryBeginSettingsFrame(back)) |frame| {
+        menu_perf.end(.render);
         queueHardwareFrame(frame, back, screenshot_pending);
         framebuffer.db_page = back;
+        menu_perf.end(.submit);
         return;
     };
     @memcpy(framebuffer.pixel_bufs[back][0..], settings_view.backgroundBytes());
+    menu_perf.end(.copy);
     if (osd_plan.visibleOsdTile(activeOsdState())) |tile| settings_view.blendSettingsCard(back, tile);
+    menu_perf.end(.render);
     if (recording) recorded = video_record.recordMenuPage(back);
     submitVideoBuffer(back, screenshot_pending);
+    menu_perf.end(.submit);
 }
 
 /// Runs the timed CRT shutdown transition.

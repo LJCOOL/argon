@@ -142,6 +142,7 @@ pub const Overlay = struct {
             }
         }
 
+        video.menu_perf.end(.input);
         const now: i64 = @intCast(video.uiNowNs());
         if (menu.takeSelectionMoved()) {
             self.marquee_start_ns = now;
@@ -169,6 +170,7 @@ pub const Overlay = struct {
             osd.renderCheatsCard(config.io, allocator, tile, scale, config.session, view, config.background, config.foreground, config.accent, config.button_layout);
         }
         blitCentered(canvas, tile, osd.cheatsCardWidth(scale), osd.cheatsCardHeight(scale));
+        video.menu_perf.end(.render);
         video.presentUiFrame(canvas);
         return true;
     }

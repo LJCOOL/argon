@@ -88,12 +88,14 @@ pub const Overlay = struct {
                 _ = menu.handle(save_state_menu.eventForButtonLayout(event, menu_button_layout), fns, allocator);
             }
 
+            video.menu_perf.end(.input);
             const now_i: i64 = @intCast(video.uiNowNs());
             menu.renderWithLayout(allocator, self.canvas.?, now_i, .{
                 .background = config.background,
                 .foreground = config.foreground,
                 .accent = config.accent,
             }, menu_button_layout);
+            video.menu_perf.end(.render);
             video.presentUiFrame(self.canvas.?);
 
             if (menu.transitionComplete(now_i)) {

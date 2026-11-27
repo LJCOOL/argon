@@ -165,3 +165,6 @@ pub const videoRefreshCallback = video.videoRefreshCallback;
 
 /// Encodes the retained native frame to its existing `.screenshot.raw` path.
 pub const writeSaveStateFrame = video.writeSaveStateFrame;
+
+/// SPIKE: menu frame timing.
+pub const menu_perf = @import("video_menu_perf.zig");
