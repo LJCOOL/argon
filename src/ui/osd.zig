@@ -1283,7 +1283,10 @@ pub const CheatsRetained = struct {
         button_layout: input_map.ButtonLayout,
     ) bool {
         if (ui_scale != self.scale) {
-            const card = retained_card.RetainedCard(CHEATS_VISIBLE_ROWS).init(allocator, cheatsCardWidth(ui_scale), cheatsCardHeight(ui_scale)) catch return false;
+            const card = retained_card.RetainedCard(CHEATS_VISIBLE_ROWS).init(allocator, cheatsCardWidth(ui_scale), cheatsCardHeight(ui_scale)) catch {
+                std.log.err("osd: cheats card rebuild for scale {d} failed", .{ui_scale});
+                return false;
+            };
             self.card.deinit(allocator);
             self.* = .{ .card = card, .scale = ui_scale };
             for (0..CHEATS_VISIBLE_ROWS) |slot| self.card.setInk(retained_card.rowId(@intCast(slot)), true);
@@ -1307,10 +1310,14 @@ pub const CheatsRetained = struct {
         const n = source.count();
         if (view.selected < n) {
             const bar_row = view.bar_row orelse @as(f64, @floatFromInt(view.selected -| view.scroll_top));
-            const bar_y: u32 = @intFromFloat(@max(0, @round(rows_top + bar_row * step)));
-            const bar_h: u32 = @intFromFloat(@ceil(row_h));
-            if (self.card.piece(.bar, .{ .x = 0, .y = bar_y, .w = width, .h = bar_h }, retained_card.keyOf(.{ ui_scale, accent }))) |buf| {
-                drawCheatsBar(io, allocator, buf, width, bar_h, ui_scale, accent);
+            const bar_y = @max(0, rows_top + bar_row * step);
+            const bar_top = @floor(bar_y);
+            // Keyed on the exact sub-pixel offset: z2d coverage shifts by several levels for
+            // offsets well under 1/64 px, so quantising would break parity with the reference.
+            const frac = bar_y - bar_top;
+            const bar_h: u32 = @as(u32, @intFromFloat(@ceil(row_h))) + 1;
+            if (self.card.piece(.bar, .{ .x = 0, .y = @intFromFloat(bar_top), .w = width, .h = bar_h }, retained_card.keyOf(.{ ui_scale, accent, frac }))) |buf| {
+                drawCheatsBar(io, allocator, buf, width, bar_h, ui_scale, accent, frac);
             }
         } else self.card.hide(.bar);
 
@@ -1333,18 +1340,18 @@ pub const CheatsRetained = struct {
             const desc = source.desc(index);
             const on = source.isOn(index);
             const selected = index == view.selected;
-            var marquee_px: i64 = -1;
+            var scrolling = false;
             var offset: f64 = 0;
             if (selected) {
                 const desc_w: f64 = atlas.measureText(row_atl, desc);
                 if (desc_w > viewport) {
                     offset = cheatsMarqueeOffset(desc_w, viewport, 0, view.marquee_elapsed_ns, ui_scale);
-                    marquee_px = @intFromFloat(@floor(offset));
+                    scrolling = true;
                 }
             }
-            const key = retained_card.keyOf(.{ ui_scale, bg, fg, accent, desc, on, selected, marquee_px });
+            const key = retained_card.keyOf(.{ ui_scale, bg, fg, accent, desc, on, selected, scrolling, offset });
             if (self.card.piece(id, .{ .x = 0, .y = piece_y, .w = width, .h = piece_h }, key)) |buf| {
-                drawCheatsRow(allocator, buf, width, ui_scale, y - @as(f64, @floatFromInt(piece_y)), desc, on, selected, if (marquee_px >= 0) offset else null, bg, fg, accent);
+                drawCheatsRow(allocator, buf, width, ui_scale, y - @as(f64, @floatFromInt(piece_y)), desc, on, selected, if (scrolling) offset else null, bg, fg, accent);
             }
         }
         return self.card.assemble(tile);
@@ -1386,8 +1393,8 @@ fn drawCheatsChrome(io: std.Io, allocator: std.mem.Allocator, buf: []u32, ui_sca
     drawCheatsHints(&ctx, buf, width, ui_scale, row_atl, note_top, view, bg, fg, accent, button_layout);
 }
 
-/// Draws the selection bar at the top of a `width` x `h` piece.
-fn drawCheatsBar(io: std.Io, allocator: std.mem.Allocator, buf: []u32, width: u32, h: u32, ui_scale: u8, accent: u32) void {
+/// Draws the selection bar `y` pixels below the top of a `width` x `h` piece.
+fn drawCheatsBar(io: std.Io, allocator: std.mem.Allocator, buf: []u32, width: u32, h: u32, ui_scale: u8, accent: u32, y: f64) void {
     const k = cheatsK(ui_scale);
     var surface = z2d.Surface{ .image_surface_argb = .{
         .buf = std.mem.bytesAsSlice(z2d.pixel.ARGB, std.mem.sliceAsBytes(buf)),
@@ -1397,7 +1404,7 @@ fn drawCheatsBar(io: std.Io, allocator: std.mem.Allocator, buf: []u32, width: u3
     var ctx = z2d.Context.init(io, allocator, &surface);
     defer ctx.deinit();
     const card_w: f64 = @floatFromInt(width);
-    draw(widgets.drawSelectedRow(&ctx, SETTINGS_ROW_X * k, 0, card_w - 2 * SETTINGS_ROW_X * k, SETTINGS_ROW_H * k, SETTINGS_ROW_R * k, accent));
+    draw(widgets.drawSelectedRow(&ctx, SETTINGS_ROW_X * k, y, card_w - 2 * SETTINGS_ROW_X * k, SETTINGS_ROW_H * k, SETTINGS_ROW_R * k, accent));
 }
 
 /// Draws one row's description and ON/OFF value as premultiplied ink; `y` is the row top within the piece.

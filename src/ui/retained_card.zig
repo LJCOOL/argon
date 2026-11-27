@@ -197,6 +197,7 @@ inline fn over(s: u32, d: u32) u32 {
 }
 
 /// Ink: premultiplied source-over on rgb, alpha opaque wherever the source has coverage.
+/// Valid only for ink drawn in opaque colours, as straight-alpha text onto the card would be.
 inline fn ink(s: u32, d: u32) u32 {
     if (s >> 24 == 0) return d;
     return over(s, d) | 0xFF000000;
