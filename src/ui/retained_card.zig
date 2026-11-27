@@ -31,6 +31,8 @@ pub fn RetainedCard(comptime max_rows: u8) type {
             /// The bitmap holds content for `key`.
             valid: bool = false,
             shown: bool = false,
+            /// Blend as text ink: rgb source-over, alpha forced opaque where the piece has coverage.
+            ink: bool = false,
         };
 
         allocator: std.mem.Allocator,
@@ -112,6 +114,15 @@ pub fn RetainedCard(comptime max_rows: u8) type {
             if (p.shown) self.dirty = true;
         }
 
+        /// Selects ink blending for a piece: matches straight-alpha text drawn
+        /// directly onto the card, which leaves touched pixels opaque.
+        pub fn setInk(self: *Self, id: PieceId, on: bool) void {
+            const p = self.at(id);
+            if (p.ink == on) return;
+            p.ink = on;
+            if (p.shown) self.dirty = true;
+        }
+
         pub fn hide(self: *Self, id: PieceId) void {
             const p = self.at(id);
             if (!p.shown) return;
@@ -131,16 +142,16 @@ pub fn RetainedCard(comptime max_rows: u8) type {
                 chrome.w >= self.width and chrome.h >= self.height;
             if (!covers) @memset(tile[0 .. @as(usize, self.width) * self.height], 0);
 
-            if (chrome.shown and chrome.valid) self.blit(tile, chrome, true);
+            if (chrome.shown and chrome.valid) self.blit(tile, chrome, .copy);
             const bar = &self.pieces[@intFromEnum(PieceId.bar)];
-            if (bar.shown and bar.valid) self.blit(tile, bar, false);
+            if (bar.shown and bar.valid) self.blit(tile, bar, if (bar.ink) .ink else .over);
             for (self.pieces[first_row..]) |*p| {
-                if (p.shown and p.valid) self.blit(tile, p, false);
+                if (p.shown and p.valid) self.blit(tile, p, if (p.ink) .ink else .over);
             }
             return true;
         }
 
-        fn blit(self: *Self, tile: []u32, p: *const Piece, copy: bool) void {
+        fn blit(self: *Self, tile: []u32, p: *const Piece, mode: Blend) void {
             if (p.x >= self.width or p.y >= self.height) return;
             const w = @min(p.w, self.width - p.x);
             const h = @min(p.h, self.height - p.y);
@@ -148,15 +159,21 @@ pub fn RetainedCard(comptime max_rows: u8) type {
             while (row < h) : (row += 1) {
                 const src = p.buf[@as(usize, row) * p.w ..][0..w];
                 const dst = tile[@as(usize, p.y + row) * self.width + p.x ..][0..w];
-                if (copy) {
-                    @memcpy(dst, src);
-                } else {
-                    for (dst, src) |*d, s| d.* = over(s, d.*);
+                switch (mode) {
+                    .copy => @memcpy(dst, src),
+                    .over => for (dst, src) |*d, s| {
+                        d.* = over(s, d.*);
+                    },
+                    .ink => for (dst, src) |*d, s| {
+                        d.* = ink(s, d.*);
+                    },
                 }
             }
         }
     };
 }
+
+const Blend = enum { copy, over, ink };
 
 inline fn div255(x: u32) u32 {
     const t = x + 128;
@@ -177,6 +194,12 @@ inline fn over(s: u32, d: u32) u32 {
         out |= @as(u32, v) << sh;
     }
     return out;
+}
+
+/// Ink: premultiplied source-over on rgb, alpha opaque wherever the source has coverage.
+inline fn ink(s: u32, d: u32) u32 {
+    if (s >> 24 == 0) return d;
+    return over(s, d) | 0xFF000000;
 }
 
 /// Wyhash over a tuple of ints, bools, enums, floats and slices of them.

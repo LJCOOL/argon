@@ -3,6 +3,7 @@
 const geometry_ops = @import("osd_geometry.zig");
 const settings_ops = @import("osd_settings.zig");
 const text_ops = @import("osd_settings_text.zig");
+const retained_card = @import("retained_card.zig");
 const std = @import("std");
 const clock = @import("clock");
 const easing = @import("easing");
@@ -1220,7 +1221,7 @@ pub fn renderCheatsCard(
         const desc_w: f64 = atlas.measureText(row_atl, desc);
         if (selected and desc_w > viewport) {
             const offset = cheatsMarqueeOffset(desc_w, viewport, 0, view.marquee_elapsed_ns, ui_scale);
-            drawCheatsClipped(allocator, row_atl, tile, width, desc, label_x - offset, desc_y, y, row_h, text_color, label_x, text_max_x);
+            drawCheatsClipped(false, allocator, row_atl, tile, width, desc, label_x - offset, desc_y, y, row_h, text_color, label_x, text_max_x);
         } else {
             var fit_buf: [256]u8 = undefined;
             const shown = text_ops.fitSettingsValueText(row_atl, desc, viewport, &fit_buf);
@@ -1244,6 +1245,198 @@ pub fn renderCheatsCard(
         atlas.drawTextUpright(note_atl, tile, width, note, @floatCast(label_x), @floatCast(note_y), accent);
     }
 
+    drawCheatsHints(&ctx, tile, width, ui_scale, row_atl, note_top, view, bg, fg, accent, button_layout);
+}
+
+/// Cheats card drawn from retained chrome, row and bar pieces; only pieces whose content changed are redrawn.
+pub const CheatsRetained = struct {
+    card: retained_card.RetainedCard(CHEATS_VISIBLE_ROWS),
+    scale: u8,
+
+    pub fn init(allocator: std.mem.Allocator, ui_scale: u8) !CheatsRetained {
+        var self: CheatsRetained = .{
+            .card = try retained_card.RetainedCard(CHEATS_VISIBLE_ROWS).init(allocator, cheatsCardWidth(ui_scale), cheatsCardHeight(ui_scale)),
+            .scale = ui_scale,
+        };
+        for (0..CHEATS_VISIBLE_ROWS) |slot| self.card.setInk(retained_card.rowId(@intCast(slot)), true);
+        return self;
+    }
+
+    /// Frees with the allocator given to `init`.
+    pub fn deinit(self: *CheatsRetained, allocator: std.mem.Allocator) void {
+        self.card.deinit(allocator);
+    }
+
+    /// Updates changed pieces and assembles them into `tile`, which must be the same buffer every frame.
+    /// Returns true when `tile` changed. Output matches `renderCheatsCard`.
+    pub fn render(
+        self: *CheatsRetained,
+        io: std.Io,
+        allocator: std.mem.Allocator,
+        tile: []u32,
+        ui_scale: u8,
+        source: anytype,
+        view: CheatsCardView,
+        bg: u32,
+        fg: u32,
+        accent: u32,
+        button_layout: input_map.ButtonLayout,
+    ) bool {
+        if (ui_scale != self.scale) {
+            const card = retained_card.RetainedCard(CHEATS_VISIBLE_ROWS).init(allocator, cheatsCardWidth(ui_scale), cheatsCardHeight(ui_scale)) catch return false;
+            self.card.deinit(allocator);
+            self.* = .{ .card = card, .scale = ui_scale };
+            for (0..CHEATS_VISIBLE_ROWS) |slot| self.card.setInk(retained_card.rowId(@intCast(slot)), true);
+        }
+        const k = cheatsK(ui_scale);
+        const width = cheatsCardWidth(ui_scale);
+        const height = cheatsCardHeight(ui_scale);
+        if (tile.len < @as(usize, width) * height) return false;
+        const alpha = internal.background_alpha;
+
+        const has_message = view.message != null;
+        const message: []const u8 = view.message orelse "";
+        const chrome_key = retained_card.keyOf(.{ ui_scale, bg, fg, accent, alpha, button_layout, view.filtered, view.show_filter_hint, has_message, message });
+        if (self.card.piece(.chrome, .{ .x = 0, .y = 0, .w = width, .h = height }, chrome_key)) |buf| {
+            drawCheatsChrome(io, allocator, buf, ui_scale, view, bg, fg, accent, button_layout);
+        }
+
+        const rows_top = (CHEATS_PAD_TOP + CHEATS_TITLE_H) * k;
+        const step = CHEATS_ROW_STEP * k;
+        const row_h = SETTINGS_ROW_H * k;
+        const n = source.count();
+        if (view.selected < n) {
+            const bar_row = view.bar_row orelse @as(f64, @floatFromInt(view.selected -| view.scroll_top));
+            const bar_y: u32 = @intFromFloat(@max(0, @round(rows_top + bar_row * step)));
+            const bar_h: u32 = @intFromFloat(@ceil(row_h));
+            if (self.card.piece(.bar, .{ .x = 0, .y = bar_y, .w = width, .h = bar_h }, retained_card.keyOf(.{ ui_scale, accent }))) |buf| {
+                drawCheatsBar(io, allocator, buf, width, bar_h, ui_scale, accent);
+            }
+        } else self.card.hide(.bar);
+
+        const row_atl = atlas.getAtlas(.regular, CHEATS_FONT * k);
+        const viewport = cheatsTextMaxX(width, k) - SETTINGS_LABEL_X * k;
+        const piece_h: u32 = @intFromFloat(@ceil(step));
+        // Each list index keeps the slot `index % CHEATS_VISIBLE_ROWS`, so scrolling moves
+        // retained bitmaps instead of redrawing rows whose content did not change.
+        var slot: usize = 0;
+        while (slot < CHEATS_VISIBLE_ROWS) : (slot += 1) {
+            const index = view.scroll_top + (slot + CHEATS_VISIBLE_ROWS - view.scroll_top % CHEATS_VISIBLE_ROWS) % CHEATS_VISIBLE_ROWS;
+            const id = retained_card.rowId(@intCast(slot));
+            if (index >= n) {
+                self.card.hide(id);
+                continue;
+            }
+            const row = index - view.scroll_top;
+            const y = rows_top + @as(f64, @floatFromInt(row)) * step;
+            const piece_y: u32 = @intFromFloat(@floor(y));
+            const desc = source.desc(index);
+            const on = source.isOn(index);
+            const selected = index == view.selected;
+            var marquee_px: i64 = -1;
+            var offset: f64 = 0;
+            if (selected) {
+                const desc_w: f64 = atlas.measureText(row_atl, desc);
+                if (desc_w > viewport) {
+                    offset = cheatsMarqueeOffset(desc_w, viewport, 0, view.marquee_elapsed_ns, ui_scale);
+                    marquee_px = @intFromFloat(@floor(offset));
+                }
+            }
+            const key = retained_card.keyOf(.{ ui_scale, bg, fg, accent, desc, on, selected, marquee_px });
+            if (self.card.piece(id, .{ .x = 0, .y = piece_y, .w = width, .h = piece_h }, key)) |buf| {
+                drawCheatsRow(allocator, buf, width, ui_scale, y - @as(f64, @floatFromInt(piece_y)), desc, on, selected, if (marquee_px >= 0) offset else null, bg, fg, accent);
+            }
+        }
+        return self.card.assemble(tile);
+    }
+};
+
+fn cheatsTextMaxX(width: u32, k: f64) f64 {
+    const value_right = @as(f64, @floatFromInt(width)) - SETTINGS_LABEL_X * k;
+    return value_right - CHEATS_VALUE_W * k - CHEATS_TEXT_GAP * k;
+}
+
+/// Draws the card background, title, note and hints: everything but the rows and the selection bar.
+fn drawCheatsChrome(io: std.Io, allocator: std.mem.Allocator, buf: []u32, ui_scale: u8, view: CheatsCardView, bg: u32, fg: u32, accent: u32, button_layout: input_map.ButtonLayout) void {
+    const k = cheatsK(ui_scale);
+    const width = cheatsCardWidth(ui_scale);
+    const height = cheatsCardHeight(ui_scale);
+    var surface = z2d.Surface{ .image_surface_argb = .{
+        .buf = std.mem.bytesAsSlice(z2d.pixel.ARGB, std.mem.sliceAsBytes(buf)),
+        .width = @intCast(width),
+        .height = @intCast(height),
+    } };
+    var ctx = z2d.Context.init(io, allocator, &surface);
+    defer ctx.deinit();
+    draw(widgets.drawCard(&ctx, 0.0, 0.0, @floatFromInt(width), @floatFromInt(height), CARD_R * k, bg, internal.background_alpha));
+
+    const row_atl = atlas.getAtlas(.regular, CHEATS_FONT * k);
+    const title_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE * k);
+    const note_atl = atlas.getAtlas(.regular, CHEATS_NOTE_FONT * k);
+    const title: []const u8 = if (view.filtered) cheats_filtered_title else "CHEATS";
+    const title_y = text_ops.centeredSettingsTextY(title_atl, title, CHEATS_PAD_TOP * k, CHEATS_TITLE_H * k);
+    atlas.drawTextUpright(title_atl, buf, width, title, @floatCast(SETTINGS_LABEL_X * k), @floatCast(title_y), fg);
+
+    const rows_top = (CHEATS_PAD_TOP + CHEATS_TITLE_H) * k;
+    const note_top = rows_top + @as(f64, @floatFromInt(CHEATS_VISIBLE_ROWS)) * CHEATS_ROW_STEP * k;
+    if (view.message) |note| {
+        const note_y = text_ops.centeredSettingsTextY(note_atl, note, note_top, CHEATS_NOTE_H * k);
+        atlas.drawTextUpright(note_atl, buf, width, note, @floatCast(SETTINGS_LABEL_X * k), @floatCast(note_y), accent);
+    }
+    drawCheatsHints(&ctx, buf, width, ui_scale, row_atl, note_top, view, bg, fg, accent, button_layout);
+}
+
+/// Draws the selection bar at the top of a `width` x `h` piece.
+fn drawCheatsBar(io: std.Io, allocator: std.mem.Allocator, buf: []u32, width: u32, h: u32, ui_scale: u8, accent: u32) void {
+    const k = cheatsK(ui_scale);
+    var surface = z2d.Surface{ .image_surface_argb = .{
+        .buf = std.mem.bytesAsSlice(z2d.pixel.ARGB, std.mem.sliceAsBytes(buf)),
+        .width = @intCast(width),
+        .height = @intCast(h),
+    } };
+    var ctx = z2d.Context.init(io, allocator, &surface);
+    defer ctx.deinit();
+    const card_w: f64 = @floatFromInt(width);
+    draw(widgets.drawSelectedRow(&ctx, SETTINGS_ROW_X * k, 0, card_w - 2 * SETTINGS_ROW_X * k, SETTINGS_ROW_H * k, SETTINGS_ROW_R * k, accent));
+}
+
+/// Draws one row's description and ON/OFF value as premultiplied ink; `y` is the row top within the piece.
+/// `marquee` is the scroll offset for a selected row whose description overflows.
+fn drawCheatsRow(allocator: std.mem.Allocator, buf: []u32, width: u32, ui_scale: u8, y: f64, desc: []const u8, on: bool, selected: bool, marquee: ?f64, bg: u32, fg: u32, accent: u32) void {
+    const k = cheatsK(ui_scale);
+    const row_atl = atlas.getAtlas(.regular, CHEATS_FONT * k);
+    const selected_text = ui.accentTextColour(accent, bg, fg);
+    const row_h = SETTINGS_ROW_H * k;
+    const label_x = SETTINGS_LABEL_X * k;
+    const value_right = @as(f64, @floatFromInt(width)) - SETTINGS_LABEL_X * k;
+    const text_max_x = cheatsTextMaxX(width, k);
+    const text_color = if (selected) selected_text else fg;
+    const row_bg = if (selected) accent else bg;
+
+    const desc_y = text_ops.centeredSettingsTextY(row_atl, desc, y, row_h);
+    if (marquee) |offset| {
+        drawCheatsClipped(true, allocator, row_atl, buf, width, desc, label_x - offset, desc_y, y, row_h, text_color, label_x, text_max_x);
+    } else {
+        var fit_buf: [256]u8 = undefined;
+        const shown = text_ops.fitSettingsValueText(row_atl, desc, text_max_x - label_x, &fit_buf);
+        atlas.drawTextUprightPremultiplied(row_atl, buf, width, shown, @floatCast(label_x), @floatCast(desc_y), text_color);
+    }
+
+    const value = if (on) "ON" else "OFF";
+    const value_color = if (on)
+        (if (selected) selected_text else accent)
+    else
+        text_ops.mutedSettingsTextColour(text_color, row_bg);
+    const value_w: f64 = atlas.measureText(row_atl, value);
+    const value_y = text_ops.centeredSettingsTextY(row_atl, value, y, row_h);
+    atlas.drawTextUprightPremultiplied(row_atl, buf, width, value, @floatCast(value_right - value_w), @floatCast(value_y), value_color);
+}
+
+/// Draws the Cheats hint row under the note band.
+fn drawCheatsHints(ctx: *z2d.Context, tile: []u32, width: u32, ui_scale: u8, row_atl: *const atlas.Atlas, note_top: f64, view: CheatsCardView, bg: u32, fg: u32, accent: u32, button_layout: input_map.ButtonLayout) void {
+    const k = cheatsK(ui_scale);
+    const card_w: f64 = @floatFromInt(width);
+    const selected_text = ui.accentTextColour(accent, bg, fg);
     const hint_cy = note_top + (CHEATS_NOTE_H + CHEATS_HINTS_H / 2.0) * k;
     const Hint = struct { action: input_map.Action, text: []const u8 };
     const all_hints = [_]Hint{
@@ -1270,16 +1463,16 @@ pub fn renderCheatsCard(
         const label_color = if (primary) selected_text else bg;
         const desc_color = if (primary) accent else fg;
         if (button_layout == .playstation) {
-            draw(widgets.drawPlayStationControllerHintScaled(&ctx, tile, width, x - nudge, hint_cy, playStationGlyph(hint.action), hint.text, .circle, .filled, 14.0, 0.0, badge, label_color, desc_color, ui_scale));
+            draw(widgets.drawPlayStationControllerHintScaled(ctx, tile, width, x - nudge, hint_cy, playStationGlyph(hint.action), hint.text, .circle, .filled, 14.0, 0.0, badge, label_color, desc_color, ui_scale));
         } else {
-            draw(widgets.drawControllerHintWithDescriptionColorScaled(&ctx, tile, width, x - nudge, hint_cy, input_map.label(button_layout, hint.action), hint.text, .circle, .filled, 14.0, 0.0, badge, label_color, desc_color, ui_scale));
+            draw(widgets.drawControllerHintWithDescriptionColorScaled(ctx, tile, width, x - nudge, hint_cy, input_map.label(button_layout, hint.action), hint.text, .circle, .filled, 14.0, 0.0, badge, label_color, desc_color, ui_scale));
         }
         x += circle_d + circle_gap + atlas.measureText(row_atl, hint.text) + desc_gap;
     }
 }
 
 /// Draws upright text into the band [band_y, band_y + band_h), keeping only glyph pixels inside [min_x, max_x).
-fn drawCheatsClipped(allocator: std.mem.Allocator, atl: *const atlas.Atlas, tile: []u32, width: u32, text: []const u8, x: f64, y: f64, band_y: f64, band_h: f64, color: u32, min_x: f64, max_x: f64) void {
+fn drawCheatsClipped(comptime premultiplied: bool, allocator: std.mem.Allocator, atl: *const atlas.Atlas, tile: []u32, width: u32, text: []const u8, x: f64, y: f64, band_y: f64, band_h: f64, color: u32, min_x: f64, max_x: f64) void {
     const height: usize = tile.len / width;
     const by: usize = @intFromFloat(@max(0, @floor(band_y)));
     const bh: usize = @min(height -| by, @as(usize, @intFromFloat(@ceil(band_h))));
@@ -1295,7 +1488,8 @@ fn drawCheatsClipped(allocator: std.mem.Allocator, atl: *const atlas.Atlas, tile
         const tx = bx + @as(i64, @intCast(col));
         scratch[row * bw + col] = if (tx >= 0 and tx < width) tile[(by + row) * width + @as(usize, @intCast(tx))] else 0;
     };
-    atlas.drawTextUpright(atl, scratch, @intCast(bw), text, @floatCast(x - @as(f64, @floatFromInt(bx))), @floatCast(y - @as(f64, @floatFromInt(by))), color);
+    const draw_text = if (premultiplied) atlas.drawTextUprightPremultiplied else atlas.drawTextUpright;
+    draw_text(atl, scratch, @intCast(bw), text, @floatCast(x - @as(f64, @floatFromInt(bx))), @floatCast(y - @as(f64, @floatFromInt(by))), color);
     for (0..bh) |row| for (0..bw) |col| {
         const tx = bx + @as(i64, @intCast(col));
         if (tx >= x0 and tx < x1) tile[(by + row) * width + @as(usize, @intCast(tx))] = scratch[row * bw + col];

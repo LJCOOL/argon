@@ -87,6 +87,8 @@ pub const Overlay = struct {
     /// The paused game frame, dimmed, painted once at open.
     backdrop: ?[]u32 = null,
     tile: ?[]u32 = null,
+    /// Retained card pieces; the tile is only rewritten when a piece changes.
+    retained: ?osd.CheatsRetained = null,
     marquee_start_ns: i64 = 0,
     /// Selection bar slide, in visible rows.
     bar_from: f64 = 0,
@@ -98,6 +100,7 @@ pub const Overlay = struct {
         if (self.canvas) |pixels| allocator.free(pixels);
         if (self.tile) |pixels| allocator.free(pixels);
         if (self.backdrop) |pixels| allocator.free(pixels);
+        if (self.retained) |*retained| retained.deinit(allocator);
         self.* = .{};
     }
 
@@ -123,9 +126,16 @@ pub const Overlay = struct {
             argonrun_log.err("runner: cheats card backdrop allocation failed");
             return;
         };
+        const retained = osd.CheatsRetained.init(allocator, scale) catch {
+            allocator.free(canvas);
+            allocator.free(tile);
+            allocator.free(backdrop);
+            argonrun_log.err("runner: cheats card retained pieces allocation failed");
+            return;
+        };
         // Same retained frame the Save States menu captures at open.
         cheat_backdrop.paint(backdrop, device.config.screen_width, device.config.screen_height, device.config.panel_orientation == .rotated_180, video.saveStateFrameView(), config.background);
-        self.* = .{ .menu = .{ .visible_rows = osd.CHEATS_VISIBLE_ROWS }, .canvas = canvas, .backdrop = backdrop, .tile = tile, .marquee_start_ns = @intCast(video.uiNowNs()) };
+        self.* = .{ .menu = .{ .visible_rows = osd.CHEATS_VISIBLE_ROWS }, .canvas = canvas, .backdrop = backdrop, .tile = tile, .retained = retained, .marquee_start_ns = @intCast(video.uiNowNs()) };
         input.setCheatMenuActive(input_state, true);
     }
 
@@ -165,9 +175,9 @@ pub const Overlay = struct {
         };
         if (menu.filtered()) {
             const filtered: FilteredSource = .{ .session = config.session, .menu = menu };
-            osd.renderCheatsCard(config.io, allocator, tile, scale, &filtered, view, config.background, config.foreground, config.accent, config.button_layout);
+            _ = self.retained.?.render(config.io, allocator, tile, scale, &filtered, view, config.background, config.foreground, config.accent, config.button_layout);
         } else {
-            osd.renderCheatsCard(config.io, allocator, tile, scale, config.session, view, config.background, config.foreground, config.accent, config.button_layout);
+            _ = self.retained.?.render(config.io, allocator, tile, scale, config.session, view, config.background, config.foreground, config.accent, config.button_layout);
         }
         blitCentered(canvas, tile, osd.cheatsCardWidth(scale), osd.cheatsCardHeight(scale));
         video.menu_perf.end(.render);

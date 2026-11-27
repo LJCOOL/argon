@@ -194,3 +194,18 @@ test "failed resize never leaves stale pixels" {
     try testing.expect(c.assemble(&tile));
     try testing.expectEqual(black, tile[0]);
 }
+
+test "ink blend makes touched pixels opaque over translucent chrome" {
+    var c = try newCard();
+    defer c.deinit(testing.allocator);
+    const full = Rect{ .x = 0, .y = 0, .w = W, .h = H };
+    if (c.piece(.chrome, full, 1)) |buf| fill(buf, 0x80404040);
+    const r = Rect{ .x = 0, .y = 0, .w = W, .h = 1 };
+    c.setInk(rc.rowId(0), true);
+    if (c.piece(rc.rowId(0), r, 2)) |buf| buf[0] = 0x80808080;
+    var tile: [W * H]u32 = undefined;
+    try testing.expect(c.assemble(&tile));
+    // rgb = s + d * (255 - sa) / 255; alpha forced to 255 where the row has ink.
+    try testing.expectEqual(@as(u32, 0xFFA0A0A0), tile[0]);
+    try testing.expectEqual(@as(u32, 0x80404040), tile[1]);
+}

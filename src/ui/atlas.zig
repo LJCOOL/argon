@@ -643,6 +643,21 @@ pub fn drawTextUpright(
     drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, false, false, 255);
 }
 
+/// Draws text upright with premultiplied source-over, for layers composited later.
+pub fn drawTextUprightPremultiplied(
+    atlas: *const Atlas,
+    pixels: []u32,
+    screen_width: u32,
+    text: []const u8,
+    x: f32,
+    y: f32,
+    color: u32,
+) void {
+    if (screen_width == 0 or pixels.len == 0) return;
+    const screen_height = @as(u32, @intCast(pixels.len / screen_width));
+    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, false, true, 255);
+}
+
 /// Measures glyph advances and kerning.
 pub fn measureText(atlas: *const Atlas, text: []const u8) f32 {
     var total: f32 = 0.0;

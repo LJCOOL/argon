@@ -150,3 +150,127 @@ test "filter hint label follows the view" {
 test "bold title atlas has the middle dot" {
     try std.testing.expect(subject.cheatsTitleHasDot(2));
 }
+
+const long_source: Source = .{
+    .descs = &.{ "Infinite lives", "Max money and a very long description that cannot fit on one row", "Moon jump", "All items", "Debug menu", "Invincible", "Level select", "Walk through walls" },
+    .on = &.{ true, false, true, false, false, false, false, false },
+};
+
+fn expectNear(want: []const u32, got: []const u32) !void {
+    for (want, got, 0..) |a, b, i| {
+        inline for ([_]u5{ 0, 8, 16, 24 }) |sh| {
+            const ca: i32 = @intCast((a >> sh) & 0xFF);
+            const cb: i32 = @intCast((b >> sh) & 0xFF);
+            if (@abs(ca - cb) > 2) {
+                std.debug.print("pixel {d}: want {x:0>8} got {x:0>8}\n", .{ i, a, b });
+                return error.TestExpectedEqual;
+            }
+        }
+    }
+}
+
+const Rig = struct {
+    retained: subject.CheatsRetained,
+    tile: []u32,
+    want: []u32,
+    scale: u8,
+    fn init(scale: u8) !Rig {
+        const n = @as(usize, subject.cheatsCardWidth(scale)) * subject.cheatsCardHeight(scale);
+        const tile = try std.testing.allocator.alloc(u32, n);
+        errdefer std.testing.allocator.free(tile);
+        const want = try std.testing.allocator.alloc(u32, n);
+        errdefer std.testing.allocator.free(want);
+        return .{ .retained = try subject.CheatsRetained.init(std.testing.allocator, scale), .tile = tile, .want = want, .scale = scale };
+    }
+    fn deinit(self: *Rig) void {
+        self.retained.deinit(std.testing.allocator);
+        std.testing.allocator.free(self.tile);
+        std.testing.allocator.free(self.want);
+    }
+    fn draw(self: *Rig, source: *const Source, view: subject.CheatsCardView) bool {
+        return self.retained.render(std.testing.io, std.testing.allocator, self.tile, self.scale, source, view, bg, fg, accent, .nintendo);
+    }
+    fn check(self: *Rig, source: *const Source, view: subject.CheatsCardView) !void {
+        subject.renderCheatsCard(std.testing.io, std.testing.allocator, self.want, self.scale, source, view, bg, fg, accent, .nintendo);
+        try expectNear(self.want, self.tile);
+    }
+};
+
+test "retained matches reference" {
+    const views = [_]subject.CheatsCardView{
+        .{ .selected = 99, .scroll_top = 0 },
+        .{ .selected = 0, .scroll_top = 0 },
+        .{ .selected = 4, .scroll_top = 2 },
+        .{ .selected = 1, .scroll_top = 0, .marquee_elapsed_ns = 1_700_000_000 },
+        .{ .selected = 0, .scroll_top = 0, .filtered = true },
+        .{ .selected = 0, .scroll_top = 0, .show_filter_hint = false },
+        .{ .selected = 0, .scroll_top = 0, .message = "Reset failed" },
+        .{ .selected = 2, .scroll_top = 0, .bar_row = 2.5 },
+    };
+    for ([_]u8{ 1, 2, 3 }) |scale| {
+        var rig = try Rig.init(scale);
+        defer rig.deinit();
+        for (views) |view| {
+            _ = rig.draw(&long_source, view);
+            try rig.check(&long_source, view);
+        }
+    }
+}
+
+test "steady frame redraws nothing" {
+    var rig = try Rig.init(2);
+    defer rig.deinit();
+    const view: subject.CheatsCardView = .{ .selected = 2, .scroll_top = 0 };
+    try std.testing.expect(rig.draw(&long_source, view));
+    rig.retained.card.resetCounters();
+    try std.testing.expect(!rig.draw(&long_source, view));
+    try std.testing.expectEqual(@as(u32, 0), rig.retained.card.redraws);
+}
+
+test "toggle redraws only that row" {
+    var rig = try Rig.init(2);
+    defer rig.deinit();
+    var on = [_]bool{ true, false, true, false, false, false, false, false };
+    var source: Source = .{ .descs = long_source.descs, .on = &on };
+    const view: subject.CheatsCardView = .{ .selected = 0, .scroll_top = 0 };
+    _ = rig.draw(&source, view);
+    rig.retained.card.resetCounters();
+    on[3] = true;
+    source.on = &on;
+    try std.testing.expect(rig.draw(&source, view));
+    try std.testing.expectEqual(@as(u32, 1), rig.retained.card.redraws);
+    try rig.check(&source, view);
+}
+
+test "scroll remaps rows by content" {
+    var rig = try Rig.init(2);
+    defer rig.deinit();
+    _ = rig.draw(&long_source, .{ .selected = 5, .scroll_top = 0 });
+    rig.retained.card.resetCounters();
+    const next: subject.CheatsCardView = .{ .selected = 6, .scroll_top = 1 };
+    try std.testing.expect(rig.draw(&long_source, next));
+    try std.testing.expect(rig.retained.card.redraws <= 3);
+    try rig.check(&long_source, next);
+}
+
+test "marquee redraws only the selected row" {
+    var rig = try Rig.init(2);
+    defer rig.deinit();
+    _ = rig.draw(&long_source, .{ .selected = 1, .scroll_top = 0, .marquee_elapsed_ns = 1_200_000_000 });
+    rig.retained.card.resetCounters();
+    const next: subject.CheatsCardView = .{ .selected = 1, .scroll_top = 0, .marquee_elapsed_ns = 1_600_000_000 };
+    try std.testing.expect(rig.draw(&long_source, next));
+    try std.testing.expectEqual(@as(u32, 1), rig.retained.card.redraws);
+    try rig.check(&long_source, next);
+}
+
+test "bar slide redraws nothing" {
+    var rig = try Rig.init(2);
+    defer rig.deinit();
+    _ = rig.draw(&long_source, .{ .selected = 3, .scroll_top = 0, .bar_row = 2 });
+    rig.retained.card.resetCounters();
+    const next: subject.CheatsCardView = .{ .selected = 3, .scroll_top = 0, .bar_row = 2.5 };
+    try std.testing.expect(rig.draw(&long_source, next));
+    try std.testing.expectEqual(@as(u32, 0), rig.retained.card.redraws);
+    try rig.check(&long_source, next);
+}
