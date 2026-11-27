@@ -37,7 +37,7 @@ test "layout tiles render each overlay class at native Flip and 1024x768 layout 
         .{ .kind = .disc, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
         .{ .kind = .warning, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
         .{ .kind = .control_layout, .flip_w = 752, .flip_h = 56, .large_w = 1023, .large_h = 84 },
-        .{ .kind = .hints, .flip_w = 400, .flip_h = 316, .large_w = 600, .large_h = 468 },
+        .{ .kind = .hints, .flip_w = 400, .flip_h = 312, .large_w = 600, .large_h = 468 },
         .{ .kind = .settings, .flip_w = 560, .flip_h = 312, .large_w = 840, .large_h = 468 },
     };
     for (cases) |case| {
@@ -169,7 +169,7 @@ fn hasHintsPixelColor(color: z2d.pixel.ARGB, x_start: u32, x_end: u32, y_start: 
 
 test "hints card uses the approved tile dimensions" {
     try std.testing.expectEqual(@as(u32, 400), HINTS_CARD_TILE_W);
-    try std.testing.expectEqual(@as(u32, 316), HINTS_CARD_TILE_H);
+    try std.testing.expectEqual(@as(u32, 312), HINTS_CARD_TILE_H);
 }
 
 test "hints card renders heading and six separated static rows" {
@@ -194,7 +194,7 @@ test "hints card renders heading and six separated static rows" {
     try expectNoOpaqueHintsPixel(0, HINTS_CARD_TILE_W, 38, row_y);
 
     const last_row_bottom = row_y + 5 * (row_h + row_gap) + row_h;
-    try std.testing.expectEqual(@as(u32, 12), HINTS_CARD_TILE_H - last_row_bottom);
+    try std.testing.expectEqual(@as(u32, 8), HINTS_CARD_TILE_H - last_row_bottom);
 }
 
 test "hints card fills controller badges with the foreground colour" {
@@ -313,7 +313,7 @@ test "hints card without disc hint renders four bottom-anchored rows" {
         try std.testing.expect(hasOpaqueHintsPixel(0, HINTS_CARD_TILE_W, y, y + 40));
     }
     const last_row_bottom = row_y + 3 * step + 40;
-    try std.testing.expectEqual(@as(u32, 12), HINTS_CARD_TILE_H - last_row_bottom);
+    try std.testing.expectEqual(@as(u32, 8), HINTS_CARD_TILE_H - last_row_bottom);
 }
 
 test "setDiscHintVisible invalidates the hints tile only on change" {

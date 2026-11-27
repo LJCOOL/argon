@@ -99,3 +99,8 @@ test "adaptive OSD positions clamp progress in both directions" {
         }
     }
 }
+
+test "HINTS_CARD geometry: tile fits the Flip OSD layer" {
+    // flip_gfx.osdLayerDimensions: at least 312 rows; the presenter rejects taller tiles.
+    try std.testing.expect(HINTS_CARD_H <= 312);
+}

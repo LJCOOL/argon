@@ -45,7 +45,7 @@ pub const CARD_TILE_H: u32 = CARD_H;
 /// Hints card width (pixels).
 pub const HINTS_CARD_W: u32 = 400;
 /// Hints card height (pixels).
-pub const HINTS_CARD_H: u32 = 316;
+pub const HINTS_CARD_H: u32 = 312;
 /// Hints card tile width (pixels).
 pub const HINTS_CARD_TILE_W: u32 = HINTS_CARD_W;
 /// Hints card tile height (pixels).

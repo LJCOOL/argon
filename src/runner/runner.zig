@@ -355,6 +355,13 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     var cheat_session = cheats.Session.init(allocator, params.io, &fns, params.core_name, params.rom_path, params.savestate_slot_dir);
     defer cheat_session.deinit();
     input.setCheatsAvailable(&input_state, cheat_session.available());
+    {
+        var cheats_buf: [64]u8 = undefined;
+        argonrun_log.info(if (cheat_session.available())
+            std.fmt.bufPrint(&cheats_buf, "runner: cheats loaded: {d}", .{cheat_session.count()}) catch "runner: cheats loaded"
+        else
+            "runner: cheats unavailable");
+    }
     osd.setHintsShowCheats(cheat_session.available());
 
     var av_info: libretro.c.retro_system_av_info = undefined;
