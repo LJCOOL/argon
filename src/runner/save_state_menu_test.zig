@@ -1027,3 +1027,13 @@ test "Save States shouldRender honours forcing and a failed present retries" {
     try std.testing.expect(!menu.shouldRender(now + 32_000_000, false));
     try std.testing.expect(menu.shouldRender(now + 32_000_000, true));
 }
+
+test "Save States failed present keeps a forced redraw owed" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const now: i64 = @intCast(1_000 + transition_duration_ns + 1_000);
+    menu.markRendered(now);
+    try std.testing.expect(!menu.shouldRender(now + 1, false));
+    menu.finishFrame(now + 1, false);
+    try std.testing.expect(menu.shouldRender(now + 2, false));
+}

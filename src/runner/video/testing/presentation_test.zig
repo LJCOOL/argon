@@ -2221,3 +2221,10 @@ test "straight-alpha layer copy matches the premultiplied card over an opaque ba
         }
     }
 }
+
+test "an active volume OSD does not force a UI frame" {
+    osd.triggerOsd(.volume, 5, 0, 1_000_000_000, 0);
+    defer osd.resetState();
+    try std.testing.expect(osd.osdShouldRender());
+    try std.testing.expect(!subject.uiPresentRequired());
+}

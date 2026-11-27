@@ -189,7 +189,7 @@ pub fn writeSaveStateFrame(path: [:0]const u8) bool {
 
 /// Reports whether a UI frame must be presented even when nothing changed.
 pub fn uiPresentRequired() bool {
-    return dev_recording.active() or dev_screenshot.pending() or osd.osdShouldRender();
+    return dev_recording.active() or dev_screenshot.pending();
 }
 
 /// Settles a recorded hardware present failure; true when one was pending, so the UI frame must be redrawn.

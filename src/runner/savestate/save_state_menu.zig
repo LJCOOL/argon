@@ -416,7 +416,7 @@ pub const Menu = struct {
 
     /// Marks the frame drawn only when it reached the screen, so a failed present retries.
     pub fn finishFrame(self: *Menu, now_ns: i64, presented: bool) void {
-        if (presented) self.markRendered(now_ns);
+        if (presented) self.markRendered(now_ns) else self.event_dirty = true;
     }
 
     /// Records that the current state was drawn and presented at `now_ns`.
