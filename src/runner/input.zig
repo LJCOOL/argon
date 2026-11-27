@@ -26,7 +26,7 @@ const TRACKED_KEY_COUNT: usize = input.EVIOCGKEY_BITMAP_BYTES * 8;
 pub const SaveStateMenuEvent = enum { left, right, save, load, delete, close };
 
 /// Actions produced by the modal Cheats menu.
-pub const CheatMenuEvent = enum { up, down, toggle, all_off, reset_game, close };
+pub const CheatMenuEvent = enum { up, down, page_up, page_down, toggle, all_off, reset_game, close };
 
 /// Runner-owned input state passed by reference; only the runner thread, including libretro callbacks, touches it.
 pub const State = struct {
@@ -546,6 +546,8 @@ fn cheatMenuEventForKey(layout: input_map.ButtonLayout, code: u16) ?CheatMenuEve
     switch (buttons.fromKeycode(code)) {
         .up => return .up,
         .down => return .down,
+        .l1 => return .page_up,
+        .r1 => return .page_down,
         else => {},
     }
     if (isActionKey(layout, .confirm, code)) return .toggle;

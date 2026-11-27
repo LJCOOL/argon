@@ -1289,6 +1289,8 @@ test "cheat menu maps actions per layout" {
         chordKey(device.config.KEY_A, EV_KEY_DOWN),
         chordKey(device.config.KEY_UP, EV_KEY_DOWN),
         chordKey(device.config.KEY_DOWN, EV_KEY_DOWN),
+        chordKey(device.config.KEY_L, EV_KEY_DOWN),
+        chordKey(device.config.KEY_R, EV_KEY_DOWN),
     });
     const CheatMenuEvent = subject.CheatMenuEvent;
     try std.testing.expectEqual(@as(?CheatMenuEvent, .reset_game), subject.consumeCheatMenuEvent(&h.st));
@@ -1297,6 +1299,8 @@ test "cheat menu maps actions per layout" {
     try std.testing.expectEqual(@as(?CheatMenuEvent, .close), subject.consumeCheatMenuEvent(&h.st));
     try std.testing.expectEqual(@as(?CheatMenuEvent, .up), subject.consumeCheatMenuEvent(&h.st));
     try std.testing.expectEqual(@as(?CheatMenuEvent, .down), subject.consumeCheatMenuEvent(&h.st));
+    try std.testing.expectEqual(@as(?CheatMenuEvent, .page_up), subject.consumeCheatMenuEvent(&h.st));
+    try std.testing.expectEqual(@as(?CheatMenuEvent, .page_down), subject.consumeCheatMenuEvent(&h.st));
     try std.testing.expectEqual(@as(?CheatMenuEvent, null), subject.consumeCheatMenuEvent(&h.st));
     try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
     try std.testing.expectEqual(@as(usize, 0), h.st.save_state_menu_event_count);

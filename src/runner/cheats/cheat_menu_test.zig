@@ -102,3 +102,39 @@ test "selection moves mark the marquee restart" {
     try std.testing.expect(menu.takeSelectionMoved());
     try std.testing.expect(!menu.takeSelectionMoved());
 }
+
+test "L1 and R1 page by the visible rows, keeping the bar's row" {
+    var ctx: FakeCtx = .{ .n = 20 };
+    var menu: CheatMenu = .{ .visible_rows = 6 };
+    _ = menu.handle(.down, &ctx);
+    _ = menu.handle(.down, &ctx);
+    _ = menu.takeSelectionMoved();
+    _ = menu.handle(.page_down, &ctx);
+    try std.testing.expectEqual(@as(usize, 8), menu.selected);
+    try std.testing.expectEqual(@as(usize, 6), menu.scroll_top);
+    try std.testing.expect(menu.takeSelectionMoved());
+    _ = menu.handle(.page_down, &ctx);
+    _ = menu.handle(.page_down, &ctx);
+    try std.testing.expectEqual(@as(usize, 19), menu.selected);
+    try std.testing.expectEqual(@as(usize, 14), menu.scroll_top);
+    _ = menu.handle(.page_down, &ctx);
+    try std.testing.expect(!menu.takeSelectionMoved() or menu.selected == 19);
+    _ = menu.handle(.page_up, &ctx);
+    try std.testing.expectEqual(@as(usize, 13), menu.selected);
+    try std.testing.expectEqual(@as(usize, 8), menu.scroll_top);
+    _ = menu.handle(.page_up, &ctx);
+    _ = menu.handle(.page_up, &ctx);
+    _ = menu.handle(.page_up, &ctx);
+    try std.testing.expectEqual(@as(usize, 0), menu.selected);
+    try std.testing.expectEqual(@as(usize, 0), menu.scroll_top);
+}
+
+test "paging a list shorter than a page clamps to the ends" {
+    var ctx: FakeCtx = .{ .n = 3 };
+    var menu: CheatMenu = .{ .visible_rows = 6 };
+    _ = menu.handle(.page_down, &ctx);
+    try std.testing.expectEqual(@as(usize, 2), menu.selected);
+    try std.testing.expectEqual(@as(usize, 0), menu.scroll_top);
+    _ = menu.handle(.page_up, &ctx);
+    try std.testing.expectEqual(@as(usize, 0), menu.selected);
+}
