@@ -150,6 +150,7 @@ pub fn handle(params: anytype, allocator: std.mem.Allocator, input_state: *const
     const now = @as(i64, @intCast(video.uiNowNs()));
     video.renderOsdAnimState();
     if (osd.get().anim_state == .idle) {
+        osd.releaseSettingsRetained();
         video.clearRawSnapshot();
         return;
     }

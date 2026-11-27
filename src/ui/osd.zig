@@ -110,6 +110,7 @@ pub fn get() *OsdState {
 pub fn resetState() void {
     osd_state = .{};
     internal = .{};
+    releaseSettingsRetained();
 }
 
 /// Applies layout changes and invalidates cached OSD tiles.
@@ -149,14 +150,20 @@ pub fn renderLayoutTile(io: std.Io, allocator: std.mem.Allocator, layout: Layout
     const width: u32 = if (kind == .settings) layout.px(280) else if (kind == .hints) layout.px(200) else layout.px(layout.viewport_width);
     const height: u32 = if (kind == .hints) layout.px(156) else if (kind == .settings) layout.px(156) else layout.px(28);
     const storage = if (kind == .hints or kind == .settings) layout_card_pixels[0 .. @as(usize, width) * height] else layout_strip_pixels[0 .. @as(usize, width) * height];
+    if (kind == .settings) {
+        // A steady frame leaves the tile untouched; hints share this storage, so repaint fully after them.
+        if (!layout_card_holds_settings) if (settings_retained) |*retained| retained.forgetTile();
+        layout_card_holds_settings = true;
+        _ = renderSettingsInto(io, allocator, std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(storage)), width, height, scale / 2.0, layout.scale, bg, fg, accent);
+        return .{ .pixels = storage, .width = width, .height = height };
+    }
+    if (kind == .hints) layout_card_holds_settings = false;
     @memset(storage, .{ .a = 0, .r = 0, .g = 0, .b = 0 });
     var surface = z2d.Surface{ .image_surface_argb = .{ .buf = storage, .width = @intCast(width), .height = @intCast(height) } };
     var ctx = z2d.Context.init(io, allocator, &surface);
     defer ctx.deinit();
     const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(storage));
-    if (kind == .settings) {
-        drawSettingsCard(&ctx, pixels, width, height, scale / 2.0, layout.scale, bg, fg, accent);
-    } else if (kind == .hints) {
+    if (kind == .hints) {
         const top: f64 = hintsHiddenRows() * 20 * scale;
         draw(widgets.drawCard(&ctx, 0, top, @floatFromInt(width), @as(f64, @floatFromInt(height)) - top, 6 * scale, bg, internal.background_alpha));
         const header = atlas.getAtlas(.bold, @floatCast(15 * scale));
@@ -967,17 +974,8 @@ pub fn renderCardTile(
         // Publish readiness only after drawing completes.
         osd_state.hints_card_tile_ready = drew_ok;
     } else if (card_type == .settings) {
-        @memset(&settings_card_tile, .{ .b = 0x00, .g = 0x00, .r = 0x00, .a = 0x00 });
         const settings_pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(&settings_card_tile));
-
-        var settings_sfc = z2d.Surface{ .image_surface_argb = .{
-            .buf = &settings_card_tile,
-            .width = @intCast(SETTINGS_CARD_TILE_W),
-            .height = @intCast(SETTINGS_CARD_TILE_H),
-        } };
-        var settings_ctx = z2d.Context.init(io, allocator, &settings_sfc);
-        defer settings_ctx.deinit();
-        drawSettingsCard(&settings_ctx, settings_pixels, SETTINGS_CARD_TILE_W, SETTINGS_CARD_TILE_H, 1.0, 2, bg, fg, accent);
+        _ = renderSettingsInto(io, allocator, settings_pixels, SETTINGS_CARD_TILE_W, SETTINGS_CARD_TILE_H, 1.0, 2, bg, fg, accent);
 
         osd_state.settings_card_tile_ready = true;
     }
@@ -996,7 +994,6 @@ fn drawSettingsCard(settings_ctx: *z2d.Context, settings_pixels: []u32, settings
     const settings_card_w: f64 = @floatFromInt(settings_card_pixels_width);
     draw(widgets.drawCard(settings_ctx, 0.0, top, settings_card_w, settings_card_h - top, CARD_R * k, bg, internal.background_alpha));
 
-    const atl = atlas.getAtlas(.regular, 28.0 * k);
     const row_atl = atlas.getAtlas(.regular, 28.0 * k);
     const header_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE * k);
     const selected_text = ui.accentTextColour(accent, bg, fg);
@@ -1042,11 +1039,16 @@ fn drawSettingsCard(settings_ctx: *z2d.Context, settings_pixels: []u32, settings
         }
     }
 
+    drawSettingsFooter(settings_ctx, settings_pixels, settings_card_pixels_width, k, ui_scale, bg, fg, accent, osd_state.settings_button_layout);
+}
+
+/// Draws the Hide, Cancel and Apply hints along the bottom of the settings card.
+fn drawSettingsFooter(ctx: *z2d.Context, pixels: []u32, width: u32, k: f64, ui_scale: u8, bg: u32, fg: u32, accent: u32, button_layout: input_map.ButtonLayout) void {
     const hint_cy = (SETTINGS_FOOTER_BASELINE + 18.0) * k;
-    if (osd_state.settings_button_layout == .playstation) {
-        draw(widgets.drawPlayStationControllerHintScaled(settings_ctx, settings_pixels, settings_card_pixels_width, SETTINGS_LABEL_X * k, hint_cy, playStationGlyph(.auxiliary), "Hide", .circle, .filled, 14.0, 0.0, fg, bg, fg, ui_scale));
+    if (button_layout == .playstation) {
+        draw(widgets.drawPlayStationControllerHintScaled(ctx, pixels, width, SETTINGS_LABEL_X * k, hint_cy, playStationGlyph(.auxiliary), "Hide", .circle, .filled, 14.0, 0.0, fg, bg, fg, ui_scale));
     } else {
-        draw(widgets.drawControllerHintWithDescriptionColorScaled(settings_ctx, settings_pixels, settings_card_pixels_width, SETTINGS_LABEL_X * k, hint_cy, input_map.label(osd_state.settings_button_layout, .auxiliary), "Hide", .circle, .filled, 14.0, 0.0, fg, bg, fg, ui_scale));
+        draw(widgets.drawControllerHintWithDescriptionColorScaled(ctx, pixels, width, SETTINGS_LABEL_X * k, hint_cy, input_map.label(button_layout, .auxiliary), "Hide", .circle, .filled, 14.0, 0.0, fg, bg, fg, ui_scale));
     }
     const circle_r: f64 = 16.0 * k;
     const circle_d: f64 = 32.0 * k;
@@ -1055,6 +1057,9 @@ fn drawSettingsCard(settings_ctx: *z2d.Context, settings_pixels: []u32, settings
     const margin_r: f64 = 12.0 * k;
     // Nudges each right-hand hint one Flip pixel right of its circle's left edge.
     const nudge: f64 = -1.0 * k;
+    const atl = atlas.getAtlas(.regular, 28.0 * k);
+    const selected_text = ui.accentTextColour(accent, bg, fg);
+    const settings_card_w: f64 = @floatFromInt(width);
     const cancel_w = atlas.measureText(atl, "Cancel");
     const apply_w = atlas.measureText(atl, "Apply");
     const group_b_w = circle_d + circle_gap + cancel_w;
@@ -1063,18 +1068,256 @@ fn drawSettingsCard(settings_ctx: *z2d.Context, settings_pixels: []u32, settings
     const hints_x_start = settings_card_w - margin_r - hints_total_w;
 
     const b_cx = hints_x_start + circle_r;
-    if (osd_state.settings_button_layout == .playstation) {
-        draw(widgets.drawPlayStationControllerHintScaled(settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - nudge, hint_cy, playStationGlyph(.back), "Cancel", .circle, .filled, 14.0, 0.0, fg, bg, fg, ui_scale));
+    if (button_layout == .playstation) {
+        draw(widgets.drawPlayStationControllerHintScaled(ctx, pixels, width, b_cx - circle_r - nudge, hint_cy, playStationGlyph(.back), "Cancel", .circle, .filled, 14.0, 0.0, fg, bg, fg, ui_scale));
     } else {
-        draw(widgets.drawControllerHintWithDescriptionColorScaled(settings_ctx, settings_pixels, settings_card_pixels_width, b_cx - circle_r - nudge, hint_cy, input_map.label(osd_state.settings_button_layout, .back), "Cancel", .circle, .filled, 14.0, 0.0, fg, bg, fg, ui_scale));
+        draw(widgets.drawControllerHintWithDescriptionColorScaled(ctx, pixels, width, b_cx - circle_r - nudge, hint_cy, input_map.label(button_layout, .back), "Cancel", .circle, .filled, 14.0, 0.0, fg, bg, fg, ui_scale));
     }
 
     const a_cx = hints_x_start + group_b_w + desc_gap + circle_r;
-    if (osd_state.settings_button_layout == .playstation) {
-        draw(widgets.drawPlayStationControllerHintScaled(settings_ctx, settings_pixels, settings_card_pixels_width, a_cx - circle_r - nudge, hint_cy, playStationGlyph(.confirm), "Apply", .circle, .filled, 14.0, 0.0, accent, selected_text, accent, ui_scale));
+    if (button_layout == .playstation) {
+        draw(widgets.drawPlayStationControllerHintScaled(ctx, pixels, width, a_cx - circle_r - nudge, hint_cy, playStationGlyph(.confirm), "Apply", .circle, .filled, 14.0, 0.0, accent, selected_text, accent, ui_scale));
     } else {
-        draw(widgets.drawControllerHintWithDescriptionColorScaled(settings_ctx, settings_pixels, settings_card_pixels_width, a_cx - circle_r - nudge, hint_cy, input_map.label(osd_state.settings_button_layout, .confirm), "Apply", .circle, .filled, 14.0, 0.0, accent, selected_text, accent, ui_scale));
+        draw(widgets.drawControllerHintWithDescriptionColorScaled(ctx, pixels, width, a_cx - circle_r - nudge, hint_cy, input_map.label(button_layout, .confirm), "Apply", .circle, .filled, 14.0, 0.0, accent, selected_text, accent, ui_scale));
     }
+}
+
+const SETTINGS_MAX_ROWS: u8 = 4;
+/// Row slots hold text as ink; arrow slots, offset by this, hold the antialiased triangles.
+const SETTINGS_ARROW_SLOT: u8 = SETTINGS_MAX_ROWS;
+
+/// Per-frame geometry and state the Settings card draws; mirrors `drawSettingsCard`.
+const SettingsLayout = struct {
+    is_ds: bool,
+    row_count: usize,
+    row_step: f64,
+    row_height: f64,
+    top: f64,
+    labels: [4][]const u8,
+    selected: [4]bool,
+    disabled: [4]bool,
+    values: [4][]const u8,
+
+    fn current(k: f64) SettingsLayout {
+        const is_ds = std.mem.eql(u8, osd_state.settings_system_tag, "DS");
+        const row_count = settingsRowCount(osd_state.settings_system_tag, osd_state.settings_native_effect);
+        const row_step_base: f64 = if (is_ds) 42 else SETTINGS_ROW_H + SETTINGS_ROW_GAP;
+        return .{
+            .is_ds = is_ds,
+            .row_count = row_count,
+            .row_step = row_step_base * k,
+            .row_height = (if (is_ds) 36 else SETTINGS_ROW_H) * k,
+            .top = settingsCardTop(row_count, row_step_base, SETTINGS_ROW_H + SETTINGS_ROW_GAP) * k,
+            .labels = .{ "Screen size", "Overlay", "Effect", "DS layout" },
+            .selected = .{ osd_state.settings_focus == .scaling, osd_state.settings_focus == .overlay, osd_state.settings_focus == .effect, osd_state.settings_focus == .ds_layout },
+            .disabled = .{ false, settingsOverlayRowDisabled(osd_state.settings_scale_mode, osd_state.settings_overlay_available), !effectsAvailable(osd_state.settings_scale_mode), false },
+            .values = .{
+                scaleModeLabel(osd_state.settings_scale_mode),
+                settingsOverlayValue(osd_state.settings_scale_mode, osd_state.settings_overlay_available, osd_state.settings_overlay),
+                settingsEffectValue(osd_state.settings_scale_mode, osd_state.settings_display_effect),
+                osd_state.settings_ds_layout.label(),
+            },
+        };
+    }
+
+    fn rowY(self: SettingsLayout, k: f64, index: usize) f64 {
+        return self.top + SETTINGS_ROW_1_Y * k + @as(f64, @floatFromInt(index)) * self.row_step;
+    }
+};
+
+fn settingsRowColours(selected: bool, disabled: bool, bg: u32, fg: u32, accent: u32) struct { text: u32, arrow: u32 } {
+    const selected_text = ui.accentTextColour(accent, bg, fg);
+    const text = if (disabled)
+        mutedSettingsTextColour(if (selected) selected_text else fg, if (selected) accent else bg)
+    else if (selected)
+        selected_text
+    else
+        fg;
+    return .{ .text = text, .arrow = if (selected) selected_text else accent };
+}
+
+/// Settings card drawn from retained chrome, row, arrow and bar pieces; only pieces whose content changed are redrawn.
+pub const SettingsRetained = struct {
+    card: retained_card.RetainedCard(2 * SETTINGS_MAX_ROWS),
+    /// Address of the tile last assembled into; any other buffer gets a full assemble.
+    last_tile: usize = 0,
+
+    pub fn init(allocator: std.mem.Allocator, width: u32, height: u32) !SettingsRetained {
+        var self: SettingsRetained = .{ .card = try retained_card.RetainedCard(2 * SETTINGS_MAX_ROWS).init(allocator, width, height) };
+        for (0..SETTINGS_MAX_ROWS) |slot| self.card.setInk(retained_card.rowId(@intCast(slot)), true);
+        return self;
+    }
+
+    /// Frees with the allocator given to `init`.
+    pub fn deinit(self: *SettingsRetained, allocator: std.mem.Allocator) void {
+        self.card.deinit(allocator);
+    }
+
+    /// Forces the next `render` to rewrite the whole tile, for when something else drew into it.
+    pub fn forgetTile(self: *SettingsRetained) void {
+        self.last_tile = 0;
+    }
+
+    /// Updates changed pieces and assembles them into `tile`. Returns true when `tile` changed.
+    /// Reads the same state as `drawSettingsCard` and matches its output.
+    pub fn render(self: *SettingsRetained, io: std.Io, allocator: std.mem.Allocator, tile: []u32, width: u32, height: u32, k: f64, ui_scale: u8, bg: u32, fg: u32, accent: u32) bool {
+        if (tile.len < @as(usize, width) * height) return false;
+        if (width != self.card.width or height != self.card.height) {
+            const piece_allocator = self.card.allocator;
+            const fresh = SettingsRetained.init(piece_allocator, width, height) catch {
+                std.log.err("osd: settings card rebuild for {d}x{d} failed", .{ width, height });
+                return false;
+            };
+            self.deinit(piece_allocator);
+            self.* = fresh;
+        }
+        if (self.last_tile != @intFromPtr(tile.ptr)) {
+            self.last_tile = @intFromPtr(tile.ptr);
+            self.card.dirty = true;
+        }
+
+        const layout = SettingsLayout.current(k);
+        const alpha = internal.background_alpha;
+        const button_layout = osd_state.settings_button_layout;
+        const chrome_key = retained_card.keyOf(.{ ui_scale, k, width, height, bg, fg, accent, alpha, button_layout, layout.row_count, layout.is_ds });
+        if (self.card.piece(.chrome, .{ .x = 0, .y = 0, .w = width, .h = height }, chrome_key)) |buf| {
+            drawSettingsChrome(io, allocator, buf, width, height, k, ui_scale, layout.top, bg, fg, accent, button_layout);
+        }
+
+        // Keyed on the exact sub-pixel offset, as for the Cheats bar: quantising breaks parity.
+        const bar_y = @max(0, layout.top + SETTINGS_ROW_1_Y * k + settingsSelectionPosition() * layout.row_step);
+        const bar_top = @floor(bar_y);
+        const bar_frac = bar_y - bar_top;
+        const bar_h: u32 = @as(u32, @intFromFloat(@ceil(layout.row_height))) + 1;
+        if (self.card.piece(.bar, .{ .x = 0, .y = @intFromFloat(bar_top), .w = width, .h = bar_h }, retained_card.keyOf(.{ k, width, accent, layout.row_height, bar_frac }))) |buf| {
+            drawSettingsBar(io, allocator, buf, width, bar_h, k, layout.row_height, accent, bar_frac);
+        }
+
+        const piece_h: u32 = @intFromFloat(@ceil(layout.row_step));
+        for (0..SETTINGS_MAX_ROWS) |index| {
+            const text_id = retained_card.rowId(@intCast(index));
+            const arrow_id = retained_card.rowId(@intCast(SETTINGS_ARROW_SLOT + index));
+            if (index >= layout.row_count) {
+                self.card.hide(text_id);
+                self.card.hide(arrow_id);
+                continue;
+            }
+            const y = layout.rowY(k, index);
+            const piece_y: u32 = @intFromFloat(@floor(@max(0, y)));
+            const dy = y - @as(f64, @floatFromInt(piece_y));
+            const selected = layout.selected[index];
+            const disabled = layout.disabled[index];
+            const rect: retained_card.Rect = .{ .x = 0, .y = piece_y, .w = width, .h = piece_h };
+            const label = layout.labels[index];
+            const value = layout.values[index];
+            const text_key = retained_card.keyOf(.{ ui_scale, k, width, bg, fg, accent, label, value, selected, disabled, layout.is_ds, layout.row_height, dy });
+            if (self.card.piece(text_id, rect, text_key)) |buf| {
+                drawSettingsRow(buf, width, k, dy, layout.row_height, label, value, selected, disabled, bg, fg, accent);
+            }
+            if (disabled) {
+                self.card.hide(arrow_id);
+            } else {
+                const arrow_key = retained_card.keyOf(.{ k, width, bg, fg, accent, selected, layout.is_ds, layout.row_height, dy });
+                if (self.card.piece(arrow_id, rect, arrow_key)) |buf| {
+                    drawSettingsArrows(io, allocator, buf, width, piece_h, k, dy, layout.row_height, selected, bg, fg, accent);
+                }
+            }
+        }
+        return self.card.assemble(tile);
+    }
+};
+
+fn settingsSurface(buf: []u32, width: u32, height: u32) z2d.Surface {
+    return .{ .image_surface_argb = .{
+        .buf = std.mem.bytesAsSlice(z2d.pixel.ARGB, std.mem.sliceAsBytes(buf)),
+        .width = @intCast(width),
+        .height = @intCast(height),
+    } };
+}
+
+/// Draws the card background, DISPLAY header and footer hints: everything but the rows and the selection bar.
+fn drawSettingsChrome(io: std.Io, allocator: std.mem.Allocator, buf: []u32, width: u32, height: u32, k: f64, ui_scale: u8, top: f64, bg: u32, fg: u32, accent: u32, button_layout: input_map.ButtonLayout) void {
+    var surface = settingsSurface(buf, width, height);
+    var ctx = z2d.Context.init(io, allocator, &surface);
+    defer ctx.deinit();
+    const card_w: f64 = @floatFromInt(width);
+    draw(widgets.drawCard(&ctx, 0.0, top, card_w, @as(f64, @floatFromInt(height)) - top, CARD_R * k, bg, internal.background_alpha));
+    const header_atl = atlas.getAtlas(.bold, BADGE_FONT_SIZE * k);
+    const header_y = centeredSettingsTextY(header_atl, "DISPLAY", top + SETTINGS_TOP_PADDING * k, SETTINGS_HEADER_H * k);
+    atlas.drawTextUpright(header_atl, buf, width, "DISPLAY", @floatCast(SETTINGS_HEADER_X * k), @floatCast(header_y), fg);
+    drawSettingsFooter(&ctx, buf, width, k, ui_scale, bg, fg, accent, button_layout);
+}
+
+/// Draws the selection bar `y` pixels below the top of a `width` x `h` piece.
+fn drawSettingsBar(io: std.Io, allocator: std.mem.Allocator, buf: []u32, width: u32, h: u32, k: f64, row_height: f64, accent: u32, y: f64) void {
+    var surface = settingsSurface(buf, width, h);
+    var ctx = z2d.Context.init(io, allocator, &surface);
+    defer ctx.deinit();
+    draw(widgets.drawSelectedRow(&ctx, SETTINGS_ROW_X * k, y, SETTINGS_ROW_W * k, row_height, SETTINGS_ROW_R * k, accent));
+}
+
+/// Draws one row's label and value as premultiplied ink; `y` is the row top within the piece.
+fn drawSettingsRow(buf: []u32, width: u32, k: f64, y: f64, row_height: f64, label: []const u8, value: []const u8, selected: bool, disabled: bool, bg: u32, fg: u32, accent: u32) void {
+    const row_atl = atlas.getAtlas(.regular, 28.0 * k);
+    const colours = settingsRowColours(selected, disabled, bg, fg, accent);
+    const text_y = centeredSettingsTextY(row_atl, label, y, row_height);
+    atlas.drawTextUprightPremultiplied(row_atl, buf, width, label, @floatCast(SETTINGS_LABEL_X * k), @floatCast(text_y), colours.text);
+
+    var value_buf: [96]u8 = undefined;
+    const display_value = fitSettingsValueText(row_atl, value, SETTINGS_VALUE_TEXT_W * k, &value_buf);
+    const value_width = @as(f64, atlas.measureText(row_atl, display_value));
+    const value_x = SETTINGS_VALUE_TEXT_X * k + (SETTINGS_VALUE_TEXT_W * k - value_width) / 2.0;
+    const value_y = centeredSettingsTextY(row_atl, display_value, y, row_height);
+    atlas.drawTextUprightPremultiplied(row_atl, buf, width, display_value, @floatCast(value_x), @floatCast(value_y), colours.text);
+}
+
+/// Draws a row's value-picker arrows; `y` is the row top within the piece.
+fn drawSettingsArrows(io: std.Io, allocator: std.mem.Allocator, buf: []u32, width: u32, h: u32, k: f64, y: f64, row_height: f64, selected: bool, bg: u32, fg: u32, accent: u32) void {
+    var surface = settingsSurface(buf, width, h);
+    var ctx = z2d.Context.init(io, allocator, &surface);
+    defer ctx.deinit();
+    const arrow_color = settingsRowColours(selected, false, bg, fg, accent).arrow;
+    const arrow_cy = y + row_height / 2.0;
+    draw(widgets.drawTriangle(&ctx, SETTINGS_LEFT_ARROW_CX * k, arrow_cy, SETTINGS_ARROW_W * k, SETTINGS_ARROW_H * k, .left, .filled, arrow_color, 0.0));
+    draw(widgets.drawTriangle(&ctx, SETTINGS_RIGHT_ARROW_CX * k, arrow_cy, SETTINGS_ARROW_W * k, SETTINGS_ARROW_H * k, .right, .filled, arrow_color, 0.0));
+}
+
+/// Retained Settings pieces shared by the layout and legacy tiles; lives until the settings OSD closes.
+var settings_retained: ?SettingsRetained = null;
+/// Holds only a handful of long-lived piece bitmaps, so it is independent of each caller's allocator.
+const settings_piece_allocator = std.heap.page_allocator;
+/// Whether `layout_card_pixels` last held the Settings card; hints share that storage.
+var layout_card_holds_settings = false;
+
+/// Draws the Settings card into `tile` from retained pieces, falling back to a full redraw when pieces cannot be allocated.
+/// Returns true when `tile` changed.
+fn renderSettingsInto(io: std.Io, allocator: std.mem.Allocator, tile: []u32, width: u32, height: u32, k: f64, ui_scale: u8, bg: u32, fg: u32, accent: u32) bool {
+    if (settings_retained == null) {
+        settings_retained = SettingsRetained.init(settings_piece_allocator, width, height) catch null;
+    }
+    if (settings_retained) |*retained| {
+        if (retained.render(io, allocator, tile, width, height, k, ui_scale, bg, fg, accent)) return true;
+        // An unchanged card leaves the tile alone; a failed rebuild falls through to a full redraw.
+        if (retained.card.width == width and retained.card.height == height) return false;
+    }
+    drawSettingsFull(io, allocator, tile, width, height, k, ui_scale, bg, fg, accent);
+    if (settings_retained) |*retained| retained.forgetTile();
+    return true;
+}
+
+fn drawSettingsFull(io: std.Io, allocator: std.mem.Allocator, tile: []u32, width: u32, height: u32, k: f64, ui_scale: u8, bg: u32, fg: u32, accent: u32) void {
+    const pixels = tile[0 .. @as(usize, width) * height];
+    @memset(pixels, 0);
+    var surface = settingsSurface(pixels, width, height);
+    var ctx = z2d.Context.init(io, allocator, &surface);
+    defer ctx.deinit();
+    drawSettingsCard(&ctx, pixels, width, height, k, ui_scale, bg, fg, accent);
+}
+
+/// Frees the retained Settings pieces; call when the settings OSD closes.
+pub fn releaseSettingsRetained() void {
+    if (settings_retained) |*retained| retained.deinit(settings_piece_allocator);
+    settings_retained = null;
 }
 
 /// Rows the Cheats card shows at once.
@@ -1550,6 +1793,12 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const setSettingsFocusAt = ModuleTestOwner.setSettingsFocusAt;
     /// Returns the rendered highlight position for regression tests.
     pub const settingsSelectionPosition = ModuleTestOwner.settingsSelectionPosition;
+    /// Holds the highlight mid-slide at `position`, or rests it on the focus when null.
+    pub fn setSettingsSelectionSlide(position: ?f64) void {
+        internal.settings_selection = if (position) |p| .{ .position = p, .start_position = p, .moving = true } else .{};
+    }
+    /// Draws the full-redraw Settings card the retained pieces must match.
+    pub const renderSettingsReference = ModuleTestOwner.drawSettingsFull;
     /// Provides the original declaration for regression tests.
     pub const HINTS_ROW_H = ModuleTestOwner.HINTS_ROW_H;
     /// Lists the hint rows currently shown, for regression tests.
