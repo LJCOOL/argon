@@ -157,7 +157,6 @@ pub const Overlay = struct {
             }
         }
 
-        video.menu_perf.end(.input);
         const now: i64 = @intCast(video.uiNowNs());
         if (menu.takeSelectionMoved()) {
             self.marquee_start_ns = now;
@@ -182,7 +181,6 @@ pub const Overlay = struct {
         } else self.retained.?.render(config.io, allocator, tile, scale, config.session, view, config.background, config.foreground, config.accent, config.button_layout);
         const layer = self.layer.?;
         if (changed) video.unpremultiplyCard(layer, tile);
-        video.menu_perf.end(.render);
         video.presentCardFrame(std.mem.sliceAsBytes(self.backdrop.?), centredCard(layer, tile, osd.cheatsCardWidth(scale), osd.cheatsCardHeight(scale)));
         return true;
     }

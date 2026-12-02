@@ -88,7 +88,6 @@ pub const Overlay = struct {
                 _ = menu.handle(save_state_menu.eventForButtonLayout(event, menu_button_layout), fns, allocator);
             }
 
-            video.menu_perf.end(.input);
             const now_i: i64 = @intCast(video.uiNowNs());
             // A settled deferred failure shows a stale game frame; recording and screenshots capture presented frames.
             const settled = video.settleUiDeferredFailure();
@@ -98,7 +97,6 @@ pub const Overlay = struct {
                     .foreground = config.foreground,
                     .accent = config.accent,
                 }, menu_button_layout);
-                video.menu_perf.end(.render);
                 menu.finishFrame(now_i, video.presentUiFrame(self.canvas.?));
             }
 

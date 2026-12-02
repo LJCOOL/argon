@@ -28,7 +28,6 @@ const clock = @import("video_clock.zig");
 const osd_events = @import("video_osd_events.zig");
 const screenshot = @import("video_screenshot.zig");
 const video_record = @import("video_record.zig");
-const menu_perf = @import("video_menu_perf.zig");
 const preview_ops = @import("video_preview.zig");
 
 const frame_ops = @import("video_frame.zig");
@@ -210,15 +209,11 @@ pub fn presentUiFrame(pixels: []const u32) bool {
     settleDeferredPresentFailure();
     const page_count = @max(framebuffer.active_pages, 1);
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % page_count else 0;
-    menu_perf.end(.render);
     if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return false;
-    menu_perf.end(.wait);
     const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
     @memcpy(destination[0..pixel_count], pixels[0..pixel_count]);
-    menu_perf.end(.copy);
     if (recording) recorded = video_record.recordMenuPage(back);
     submitVideoBuffer(back, dev_screenshot.pending());
-    menu_perf.end(.submit);
     return true;
 }
 
@@ -910,31 +905,23 @@ fn presentCard(background: []const u8, card: ?CardTile, hardware_allowed: bool) 
     const page_count = @max(framebuffer.active_pages, 1);
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % page_count else 0;
     if (back >= NUM_PAGES) return;
-    menu_perf.end(.render);
     if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
-    menu_perf.end(.wait);
     const screenshot_pending = dev_screenshot.pending();
     const tile: ?osd_plan.OsdTile = if (card) |c| c.tile else null;
     if (!recording and hardware_allowed) if (tryBeginCardFrame(back, background[0..buf_size], tile)) |frame| {
-        // Staging the backdrop and tile layer is copy time, so render shows card drawing only.
-        menu_perf.end(.copy);
         queueHardwareFrame(frame, back, screenshot_pending);
         framebuffer.db_page = back;
-        menu_perf.end(.submit);
         return;
     };
     @memcpy(framebuffer.pixel_bufs[back][0..], background[0..buf_size]);
-    menu_perf.end(.copy);
     if (card) |c| {
         if (c.premultiplied) |pixels| {
             const page = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
             settings_view.blendPremultipliedCard(device.config.panel_orientation, page, c.tile, pixels);
         } else settings_view.blendSettingsCard(back, c.tile);
     }
-    menu_perf.end(.render);
     if (recording) recorded = video_record.recordMenuPage(back);
     submitVideoBuffer(back, screenshot_pending);
-    menu_perf.end(.submit);
 }
 
 /// Runs the timed CRT shutdown transition.

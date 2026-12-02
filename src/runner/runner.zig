@@ -532,26 +532,17 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         save_overlay.openIfRequested(allocator, &input_state, overlay_config);
         // Consumed every frame; dropped while Save States is showing.
         cheats_card.openIfRequested(allocator, &input_state, cheats_config, save_overlay.menu != null);
-        video.menu_perf.frameStart("cheats");
         if (cheats_card.runFrame(allocator, &input_state, &fns, cheats_config)) {
-            video.menu_perf.begin();
             frame_pacing.pace(&deadline_ns, frame_target_ns);
-            video.menu_perf.end(.pace);
-            video.menu_perf.frameEnd(argonrun_log, frame_target_ns);
             continue;
         }
         // Recorded menu frames advance UI time by one fixed 60 Hz step each.
         video.stepMenuRecordClock(dev_recording.active() and
             (input.saveStateMenuIsActive(&input_state) or osd.get().active_osd == .settings));
-        video.menu_perf.frameStart("savestates");
         if (save_overlay.runFrame(allocator, &input_state, &fns, overlay_config)) {
-            video.menu_perf.begin();
             frame_pacing.pace(&deadline_ns, frame_target_ns);
-            video.menu_perf.end(.pace);
-            video.menu_perf.frameEnd(argonrun_log, frame_target_ns);
             continue;
         }
-        video.menu_perf.frameStart("settings");
 
         const settings_open_edge = input.consumePendingSettingsOpen(&input_state);
         if (settings_open_edge) menu_button_state.hold_start_ns = 0;
@@ -576,7 +567,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         if (settings_frame) {
             settings_card.handle(&params, allocator, &input_state);
         } else {
-            video.menu_perf.reset();
             if (!core_ran_this_loop) {
                 if (bench.enabled) {
                     benchmark_elapsed_ns = bench.runFrame(fns.retro_run, control_ops);
@@ -616,12 +606,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
         if (bench.complete) break;
 
-        video.menu_perf.begin();
         ff_pacing_state.pace(&deadline_ns, ff_pace_active, frame_target_ns);
-        if (settings_frame) {
-            video.menu_perf.end(.pace);
-            video.menu_perf.frameEnd(argonrun_log, frame_target_ns);
-        }
 
         if (menu.MenuButton.consumeExit(&input_state)) {
             should_exit = true;
