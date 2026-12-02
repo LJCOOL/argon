@@ -1499,18 +1499,7 @@ pub fn renderCheatsCard(
 }
 
 /// Cheats card drawn from retained chrome, row and bar pieces; only pieces whose content changed are redrawn.
-/// SPIKE: per-part timing of one `CheatsRetained.render`.
-pub const CheatsPerf = struct { chrome_ns: u64 = 0, bar_ns: u64 = 0, rows_ns: u64 = 0, rows_drawn: u32 = 0, assemble_ns: u64 = 0 };
-
-fn lap(mark: *u64) u64 {
-    const now = clock.monotonicNs();
-    defer mark.* = now;
-    return now -| mark.*;
-}
-
 pub const CheatsRetained = struct {
-    /// SPIKE: per-part timing of the last render, read by the runner's menuperf log.
-    perf: CheatsPerf = .{},
     card: retained_card.RetainedCard(CHEATS_VISIBLE_ROWS),
     scale: u8,
 
@@ -1560,13 +1549,10 @@ pub const CheatsRetained = struct {
 
         const has_message = view.message != null;
         const message: []const u8 = view.message orelse "";
-        self.perf = .{};
-        var mark = clock.monotonicNs();
         const chrome_key = retained_card.keyOf(.{ ui_scale, bg, fg, accent, alpha, button_layout, view.filtered, view.show_filter_hint, has_message, message });
         if (self.card.piece(.chrome, .{ .x = 0, .y = 0, .w = width, .h = height }, chrome_key)) |buf| {
             drawCheatsChrome(io, allocator, buf, ui_scale, view, bg, fg, accent, button_layout);
         }
-        self.perf.chrome_ns = lap(&mark);
 
         const rows_top = (CHEATS_PAD_TOP + CHEATS_TITLE_H) * k;
         const step = CHEATS_ROW_STEP * k;
@@ -1584,7 +1570,6 @@ pub const CheatsRetained = struct {
                 drawCheatsBar(io, allocator, buf, width, bar_h, ui_scale, accent, frac);
             }
         } else self.card.hide(.bar);
-        self.perf.bar_ns = lap(&mark);
 
         const row_atl = atlas.getAtlas(.regular, CHEATS_FONT * k);
         const viewport = cheatsTextMaxX(width, k) - SETTINGS_LABEL_X * k;
@@ -1617,13 +1602,9 @@ pub const CheatsRetained = struct {
             const key = retained_card.keyOf(.{ ui_scale, bg, fg, accent, desc, on, selected, scrolling, offset });
             if (self.card.piece(id, .{ .x = 0, .y = piece_y, .w = width, .h = piece_h }, key)) |buf| {
                 drawCheatsRow(allocator, buf, width, ui_scale, y - @as(f64, @floatFromInt(piece_y)), desc, on, selected, if (scrolling) offset else null, bg, fg, accent);
-                self.perf.rows_drawn += 1;
             }
         }
-        self.perf.rows_ns = lap(&mark);
-        const changed = self.card.assemble(tile);
-        self.perf.assemble_ns = lap(&mark);
-        return changed;
+        return self.card.assemble(tile);
     }
 };
 

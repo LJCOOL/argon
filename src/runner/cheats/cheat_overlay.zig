@@ -1,6 +1,5 @@
 //! Hosts the in-runner Cheats card: opening, event handling, rendering and teardown.
 const std = @import("std");
-const clock = @import("clock");
 const device = @import("device");
 const input_map = @import("input_map");
 const UiLayout = @import("ui_layout");
@@ -182,15 +181,7 @@ pub const Overlay = struct {
             break :blk self.retained.?.render(config.io, allocator, tile, scale, &filtered, view, config.background, config.foreground, config.accent, config.button_layout);
         } else self.retained.?.render(config.io, allocator, tile, scale, config.session, view, config.background, config.foreground, config.accent, config.button_layout);
         const layer = self.layer.?;
-        const perf = self.retained.?.perf;
-        video.menu_perf.part(.chrome, perf.chrome_ns);
-        video.menu_perf.part(.bar, perf.bar_ns);
-        video.menu_perf.part(.rows, perf.rows_ns);
-        video.menu_perf.part(.rows_drawn, perf.rows_drawn);
-        video.menu_perf.part(.assemble, perf.assemble_ns);
-        const unpremultiply_start = clock.monotonicNs();
         if (changed) video.unpremultiplyCard(layer, tile);
-        video.menu_perf.part(.unpremultiply, clock.monotonicNs() -| unpremultiply_start);
         video.menu_perf.end(.render);
         video.presentCardFrame(std.mem.sliceAsBytes(self.backdrop.?), centredCard(layer, tile, osd.cheatsCardWidth(scale), osd.cheatsCardHeight(scale)));
         return true;
