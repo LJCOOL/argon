@@ -245,6 +245,28 @@ pub const FramePresenter = struct {
         return false;
     }
 
+    /// Returns false: nothing is retained between frames.
+    pub fn stagingHolds(key: u64) bool {
+        _ = key;
+        return false;
+    }
+
+    /// Does nothing: nothing is retained between frames.
+    pub fn markStaging(key: u64) void {
+        _ = key;
+    }
+
+    /// Returns false: nothing is retained between frames.
+    pub fn layerHolds(layer: Layer, key: u64) bool {
+        _ = .{ layer, key };
+        return false;
+    }
+
+    /// Does nothing: nothing is retained between frames.
+    pub fn markLayer(layer: Layer, key: u64) void {
+        _ = .{ layer, key };
+    }
+
     /// Does nothing because the stub has no staging buffer.
     pub fn acquireStaging() void {}
 

@@ -553,6 +553,12 @@ pub fn stagingPixels(frame: *Frame) ?[]u32 {
     return @as([*]u32, @ptrCast(@alignCast(pointer)))[0 .. flip_gfx.stagingAllocationBytes() / @sizeOf(u32)];
 }
 
+/// Content keys for skipping rewrites of persistent staging and layers; see flip_gfx.
+pub const stagingHolds = flip_gfx.stagingHolds;
+pub const markStaging = flip_gfx.markStaging;
+pub const layerHolds = flip_gfx.layerHolds;
+pub const markLayer = flip_gfx.markLayer;
+
 /// Copies one complete display-native image into staging and returns success.
 pub fn stageFullFrame(frame: *Frame, pixels: []const u8) bool {
     _ = frame;

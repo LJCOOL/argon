@@ -199,6 +199,7 @@ pub fn loadLibs() bool {
 
 /// Opens MI_GFX and allocates the runner's reusable source pool.
 pub fn initMma() bool {
+    forgetContent();
     if (isInitialized()) return true;
     if (!flip_gfx_backend.open()) return false;
 
@@ -227,10 +228,42 @@ pub fn isInitialized() bool {
     return flip_gfx_backend.isOpen() and staging != null;
 }
 
-/// Returns the mapped runner staging allocation.
+/// Returns the mapped runner staging allocation. Callers may write it, so its content key is dropped.
 pub fn stagingPtr() ?[*]u8 {
+    staging_key.store(0, .release);
     if (staging) |buffer| return buffer.vadd;
     return null;
+}
+
+// Content keys let a caller skip rewriting a persistent buffer that still holds what it wrote last.
+// Zero means unknown. Any hand-out of writable bytes drops the key; the blit worker may do so too.
+var staging_key = std.atomic.Value(u64).init(0);
+var layer_keys = [_]std.atomic.Value(u64){std.atomic.Value(u64).init(0)} ** @typeInfo(Layer).@"enum".fields.len;
+
+/// Reports whether staging still holds the content last marked with nonzero `key`.
+pub fn stagingHolds(key: u64) bool {
+    return key != 0 and staging_key.load(.acquire) == key;
+}
+
+/// Records that staging now holds the content named by `key`.
+pub fn markStaging(key: u64) void {
+    staging_key.store(key, .release);
+}
+
+/// Reports whether `layer` still holds the content last marked with nonzero `key`.
+pub fn layerHolds(layer: Layer, key: u64) bool {
+    return key != 0 and layer_keys[@intFromEnum(layer)].load(.acquire) == key;
+}
+
+/// Records that `layer` now holds the content named by `key`.
+pub fn markLayer(layer: Layer, key: u64) void {
+    layer_keys[@intFromEnum(layer)].store(key, .release);
+}
+
+/// Drops every content key.
+pub fn forgetContent() void {
+    staging_key.store(0, .release);
+    for (&layer_keys) |*k| k.store(0, .release);
 }
 
 /// Returns the full ARGB8888 staging allocation, including cache-page padding.
@@ -250,6 +283,7 @@ pub fn overlayLayerUsedBytes() u32 {
 
 /// Returns writable bytes for an available composition layer.
 pub fn layerBytes(layer: Layer) ?[]u8 {
+    markLayer(layer, 0);
     const buffer = layerBuffer(layer) orelse return null;
     return buffer.vadd[0..layerCapacityFor(layer)];
 }
@@ -875,6 +909,7 @@ fn submitLcdOverlay(dst_padd: u64, rotation: flip_gfx_backend.Rotation) i32 {
 pub fn deinitMma() void {
     source_pool_lease.acquire(source_pool_io);
     defer source_pool_lease.release(source_pool_io);
+    forgetContent();
 
     if (badge_layer) |*buffer| flip_gfx_backend.freeMma(buffer);
     badge_layer = null;

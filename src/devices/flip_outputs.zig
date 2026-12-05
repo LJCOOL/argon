@@ -63,6 +63,14 @@ pub const FramePresenter = struct {
     pub const stagingPixels = flip.stagingPixels;
     /// Copies one complete display-native image into staging and returns success.
     pub const stageFullFrame = flip.stageFullFrame;
+    /// Reports whether staging still holds the content marked with nonzero `key`.
+    pub const stagingHolds = flip.stagingHolds;
+    /// Records the key of the content just written to staging.
+    pub const markStaging = flip.markStaging;
+    /// Reports whether a layer still holds the content marked with nonzero `key`.
+    pub const layerHolds = flip.layerHolds;
+    /// Records the key of the content just written to a layer.
+    pub const markLayer = flip.markLayer;
     /// Takes the staging allocation for a caller that reads it outside a frame.
     pub const acquireStaging = flip.acquireStaging;
     /// Releases staging; callable from the hardware completion callback.

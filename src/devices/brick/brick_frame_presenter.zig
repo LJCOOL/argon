@@ -341,6 +341,28 @@ pub fn stageFullFrame(frame: *Frame, pixels: []const u8) bool {
     return true;
 }
 
+/// Returns false: each frame gets fresh buffers.
+pub fn stagingHolds(key: u64) bool {
+    _ = key;
+    return false;
+}
+
+/// Does nothing: each frame gets fresh buffers.
+pub fn markStaging(key: u64) void {
+    _ = key;
+}
+
+/// Returns false: each frame gets fresh buffers.
+pub fn layerHolds(layer: Layer, key: u64) bool {
+    _ = .{ layer, key };
+    return false;
+}
+
+/// Does nothing: each frame gets fresh buffers.
+pub fn markLayer(layer: Layer, key: u64) void {
+    _ = .{ layer, key };
+}
+
 /// Holds the most recently submitted frame's staging against reuse.
 pub fn acquireStaging() void {
     state.pin();

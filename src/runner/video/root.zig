@@ -67,6 +67,8 @@ pub const uiPresentRequired = video.uiPresentRequired;
 pub const settleUiDeferredFailure = video.settleUiDeferredFailure;
 /// Presents a backdrop with a menu card blended over it, in hardware when possible.
 pub const presentCardFrame = video.presentCardFrame;
+/// Returns a fresh key naming content passed to `presentCardFrame`.
+pub const newContentKey = video.newContentKey;
 /// Describes a menu card for `presentCardFrame`.
 pub const CardTile = video.CardTile;
 /// Converts a premultiplied card into the straight alpha the hardware layer blends.

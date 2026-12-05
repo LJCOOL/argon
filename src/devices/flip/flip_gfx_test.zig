@@ -410,3 +410,33 @@ test "plan failure description names stage op and rects" {
     const text = flip_gfx.describePlanFailure(&buffer, .flush, 3, op, -1);
     try std.testing.expectEqualStrings("video: plan flush failed op=3 blend src=overlay 640x560 dst=(56,0 640x560) rc=-1", text);
 }
+
+test "staging keeps a content key until something writes it" {
+    flip_gfx.forgetContent();
+    try std.testing.expect(!flip_gfx.stagingHolds(7));
+    flip_gfx.markStaging(7);
+    try std.testing.expect(flip_gfx.stagingHolds(7));
+    try std.testing.expect(!flip_gfx.stagingHolds(8));
+    try std.testing.expect(!flip_gfx.stagingHolds(0));
+    _ = flip_gfx.stagingPtr();
+    try std.testing.expect(!flip_gfx.stagingHolds(7));
+}
+
+test "a layer keeps a content key until its bytes are handed out" {
+    flip_gfx.forgetContent();
+    flip_gfx.markLayer(.osd, 3);
+    try std.testing.expect(flip_gfx.layerHolds(.osd, 3));
+    try std.testing.expect(!flip_gfx.layerHolds(.badge, 3));
+    _ = flip_gfx.layerBytes(.osd);
+    try std.testing.expect(!flip_gfx.layerHolds(.osd, 3));
+    flip_gfx.markLayer(.osd, 0);
+    try std.testing.expect(!flip_gfx.layerHolds(.osd, 0));
+}
+
+test "releasing MMA forgets every content key" {
+    flip_gfx.markStaging(5);
+    flip_gfx.markLayer(.osd, 5);
+    flip_gfx.deinitMma();
+    try std.testing.expect(!flip_gfx.stagingHolds(5));
+    try std.testing.expect(!flip_gfx.layerHolds(.osd, 5));
+}

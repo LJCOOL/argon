@@ -338,7 +338,7 @@ fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
     return frame;
 }
 
-fn tryBeginCardFrame(back: u32, background: []const u8, tile: ?osd_plan.OsdTile) ?*presenter.Frame {
+fn tryBeginCardFrame(back: u32, background: []const u8, background_key: u64, tile: ?osd_plan.OsdTile, tile_key: u64) ?*presenter.Frame {
     const ds = &video_state.current().ds;
     if (!shared.presenter_active.load(.acquire) or !presentReady()) return null;
     const request = requests.cardFrameRequest(back, osd_plan.tileRect(tile));
@@ -347,10 +347,17 @@ fn tryBeginCardFrame(back: u32, background: []const u8, tile: ?osd_plan.OsdTile)
     defer if (!keep_frame) presenter.cancelFrame(frame);
     if (!presenterStillActive()) return null;
     ds.staged_preview.clear();
-    if (!presenter.stageFullFrame(frame, background)) return null;
-    // The layer is refilled every frame, so an unchanged tile never shows a stale slot.
+    // Staging and the OSD layer persist between frames; a keyed copy is skipped while the
+    // buffer still holds it. Any other writer drops the key, so zero or a miss copies again.
+    if (!presenter.stagingHolds(background_key)) {
+        if (!presenter.stageFullFrame(frame, background)) return null;
+        presenter.markStaging(background_key);
+    }
     if (tile) |visible| {
-        if (!layers.prepareTileLayer(visible.pixels, visible.width, visible.height)) return null;
+        if (!presenter.layerHolds(.osd, tile_key)) {
+            if (!layers.prepareTileLayer(visible.pixels, visible.width, visible.height)) return null;
+            presenter.markLayer(.osd, tile_key);
+        }
     }
     keep_frame = true;
     return frame;
@@ -877,7 +884,7 @@ pub fn compositeAndSubmitSettingsFrame() void {
     }
     const osd_plan_state = activeOsdState();
     const card: ?CardTile = if (osd_plan.visibleOsdTile(osd_plan_state)) |tile| .{ .tile = tile } else null;
-    presentCard(settings_view.backgroundBytes(), card, osd_plan_state != .unavailable);
+    presentCard(settings_view.backgroundBytes(), 0, card, osd_plan_state != .unavailable);
 }
 
 /// A menu card laid over a full-screen backdrop.
@@ -886,16 +893,28 @@ pub const CardTile = struct {
     tile: osd_plan.OsdTile,
     /// Premultiplied twin of `tile.pixels` for the CPU blend; null blends `tile` as straight alpha.
     premultiplied: ?[]const u32 = null,
+    /// Names the tile's current pixels (see `newContentKey`); zero copies them every frame.
+    key: u64 = 0,
 };
+
+var last_content_key: u64 = 0;
+
+/// Returns a fresh nonzero key naming content passed to `presentCardFrame`. Main thread only.
+pub fn newContentKey() u64 {
+    last_content_key +%= 1;
+    if (last_content_key == 0) last_content_key = 1;
+    return last_content_key;
+}
 
 /// Presents a panel-ordered backdrop with a card blended over it, in hardware when the presenter
 /// takes the card's rect and on the CPU otherwise. Recording always composes on the CPU.
-pub fn presentCardFrame(background: []const u8, card: ?CardTile) void {
+/// `background_key` names the backdrop's pixels (see `newContentKey`); zero copies them every frame.
+pub fn presentCardFrame(background: []const u8, background_key: u64, card: ?CardTile) void {
     settleDeferredPresentFailure();
-    presentCard(background, card, true);
+    presentCard(background, background_key, card, true);
 }
 
-fn presentCard(background: []const u8, card: ?CardTile, hardware_allowed: bool) void {
+fn presentCard(background: []const u8, background_key: u64, card: ?CardTile, hardware_allowed: bool) void {
     const framebuffer = &video_state.current().framebuffer;
     // While recording, compose in software so the page holds the card, and record every submit.
     const recording = dev_recording.active();
@@ -908,7 +927,7 @@ fn presentCard(background: []const u8, card: ?CardTile, hardware_allowed: bool) 
     if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
     const screenshot_pending = dev_screenshot.pending();
     const tile: ?osd_plan.OsdTile = if (card) |c| c.tile else null;
-    if (!recording and hardware_allowed) if (tryBeginCardFrame(back, background[0..buf_size], tile)) |frame| {
+    if (!recording and hardware_allowed) if (tryBeginCardFrame(back, background[0..buf_size], background_key, tile, if (card) |c| c.key else 0)) |frame| {
         queueHardwareFrame(frame, back, screenshot_pending);
         framebuffer.db_page = back;
         return;

@@ -91,6 +91,9 @@ pub const Overlay = struct {
     layer: ?[]u32 = null,
     /// Retained card pieces; the tile is only rewritten when a piece changes.
     retained: ?osd.CheatsRetained = null,
+    /// Content keys for `backdrop` and `layer`, so unchanged pixels are not recopied to hardware.
+    backdrop_key: u64 = 0,
+    layer_key: u64 = 0,
     marquee_start_ns: i64 = 0,
     /// Selection bar slide, in visible rows.
     bar_from: f64 = 0,
@@ -140,7 +143,7 @@ pub const Overlay = struct {
         };
         // Same retained frame the Save States menu captures at open.
         cheat_backdrop.paint(backdrop, device.config.screen_width, device.config.screen_height, device.config.panel_orientation == .rotated_180, video.saveStateFrameView(), config.background);
-        self.* = .{ .menu = .{ .visible_rows = osd.CHEATS_VISIBLE_ROWS }, .layer = layer, .backdrop = backdrop, .tile = tile, .retained = retained, .marquee_start_ns = @intCast(video.uiNowNs()) };
+        self.* = .{ .menu = .{ .visible_rows = osd.CHEATS_VISIBLE_ROWS }, .layer = layer, .backdrop = backdrop, .tile = tile, .retained = retained, .backdrop_key = video.newContentKey(), .marquee_start_ns = @intCast(video.uiNowNs()) };
         input.setCheatMenuActive(input_state, true);
     }
 
@@ -180,8 +183,13 @@ pub const Overlay = struct {
             break :blk self.retained.?.render(config.io, allocator, tile, scale, &filtered, view, config.background, config.foreground, config.accent, config.button_layout);
         } else self.retained.?.render(config.io, allocator, tile, scale, config.session, view, config.background, config.foreground, config.accent, config.button_layout);
         const layer = self.layer.?;
-        if (changed) video.unpremultiplyCard(layer, tile);
-        video.presentCardFrame(std.mem.sliceAsBytes(self.backdrop.?), centredCard(layer, tile, osd.cheatsCardWidth(scale), osd.cheatsCardHeight(scale)));
+        if (changed or self.layer_key == 0) {
+            video.unpremultiplyCard(layer, tile);
+            self.layer_key = video.newContentKey();
+        }
+        var card = centredCard(layer, tile, osd.cheatsCardWidth(scale), osd.cheatsCardHeight(scale));
+        if (card) |*c| c.key = self.layer_key;
+        video.presentCardFrame(std.mem.sliceAsBytes(self.backdrop.?), self.backdrop_key, card);
         return true;
     }
 };

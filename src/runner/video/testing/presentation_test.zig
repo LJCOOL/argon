@@ -2161,7 +2161,7 @@ test "card frame CPU fallback matches the old cheats composite" {
 
     // Device panel order (the test device is rotated_180).
     oldCheatsComposite(device.config.panel_orientation == .rotated_180, expected, backdrop, tile, tw, th);
-    subject.presentCardFrame(std.mem.sliceAsBytes(backdrop), .{ .tile = centredCard(tile, tw, th), .premultiplied = tile });
+    subject.presentCardFrame(std.mem.sliceAsBytes(backdrop), 0, .{ .tile = centredCard(tile, tw, th), .premultiplied = tile });
     const page = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
     try std.testing.expectEqualSlices(u32, expected, page[0..screen]);
 
@@ -2200,7 +2200,7 @@ test "card frame falls back to the CPU without a presenter at any card height" {
     fillCardFixture(backdrop, tile);
     oldCheatsComposite(device.config.panel_orientation == .rotated_180, expected, backdrop, tile, tw, th);
 
-    subject.presentCardFrame(std.mem.sliceAsBytes(backdrop), .{ .tile = centredCard(tile, tw, th), .premultiplied = tile });
+    subject.presentCardFrame(std.mem.sliceAsBytes(backdrop), 0, .{ .tile = centredCard(tile, tw, th), .premultiplied = tile });
     const page = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
     try std.testing.expectEqualSlices(u32, expected, page[0..screen]);
 }
