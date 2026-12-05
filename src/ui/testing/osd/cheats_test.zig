@@ -56,6 +56,11 @@ test "cheats card fits six rows on the Flip" {
     try std.testing.expect(subject.cheatsCardWidth(2) <= 752);
 }
 
+test "cheats card fits the Flip hardware OSD layer" {
+    // flip_gfx.osdLayerDimensions(752, 2).height; a taller card falls back to the CPU blend.
+    try std.testing.expect(subject.cheatsCardHeight(2) <= 444);
+}
+
 test "cheats marquee holds, scrolls, then holds at the end" {
     try std.testing.expectEqual(@as(f64, 0), subject.cheatsMarqueeOffset(100, 200, 0, 5_000_000_000, 2));
     try std.testing.expectEqual(@as(f64, 0), subject.cheatsMarqueeOffset(300, 200, 0, 500_000_000, 2));

@@ -9,9 +9,10 @@ const device = @import("device");
 pub const OsdLayerDimensions = struct { stride_bytes: u32, height: u32, bytes: u32 };
 
 /// Computes ARGB OSD storage dimensions for the configured screen and scale.
+/// Tall enough for the cheats card (444 rows at scale 2), the tallest hardware-blended card.
 pub fn osdLayerDimensions(screen_width: u32, ui_scale: u8) OsdLayerDimensions {
     const stride_bytes = screen_width * 4;
-    const height = @max(@as(u32, 312), @as(u32, ui_scale) * 156);
+    const height = @max(@as(u32, 444), @as(u32, ui_scale) * 222);
     return .{ .stride_bytes = stride_bytes, .height = height, .bytes = stride_bytes * height };
 }
 

@@ -3,11 +3,15 @@
 const std = @import("std");
 const flip_gfx = @import("flip_gfx");
 
-test "OSD layer allocation fits native 1024x768 layout hints tile" {
+test "OSD layer allocation fits native 1024x768 layout cheats card" {
     const dimensions = flip_gfx.osdLayerDimensions(1024, 3);
     try std.testing.expectEqual(@as(u32, 4096), dimensions.stride_bytes);
-    try std.testing.expectEqual(@as(u32, 468), dimensions.height);
-    try std.testing.expectEqual(@as(u32, 4096 * 468), dimensions.bytes);
+    try std.testing.expectEqual(@as(u32, 666), dimensions.height);
+    try std.testing.expectEqual(@as(u32, 4096 * 666), dimensions.bytes);
+}
+
+test "OSD layer on the Flip is tall enough for the cheats card" {
+    try std.testing.expectEqual(@as(u32, 444), flip_gfx.osdLayerDimensions(752, 2).height);
 }
 
 const DeinitMmaTestState = struct {
@@ -31,7 +35,7 @@ test "MI_GFX staging stride is aligned and padded" {
 test "MI_GFX source pool has full-frame ARGB staging and layer capacity" {
     try std.testing.expectEqual(@as(?u32, 3008), flip_gfx.stagingArgb8888StrideBytes(752));
     try std.testing.expectEqual(@as(u32, 1_687_552), flip_gfx.stagingAllocationBytes());
-    try std.testing.expectEqual(@as(u32, 3008 * 312), flip_gfx.osdLayerStorageBytes());
+    try std.testing.expectEqual(@as(u32, 3008 * 444), flip_gfx.osdLayerStorageBytes());
     try std.testing.expectEqual(@as(u32, 752 * 560 * 4), flip_gfx.overlayLayerUsedBytes());
 }
 
