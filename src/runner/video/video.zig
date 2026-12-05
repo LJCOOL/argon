@@ -1098,6 +1098,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const blendPremultipliedCard = settings_view.blendPremultipliedCard;
     /// Exposes the straight-alpha layer conversion.
     pub const unpremultiplyCard = settings_view.unpremultiplyCard;
+    pub const unpremultiplyCardScalar = settings_view.unpremultiplyCardScalar;
     /// Provides the original declaration for regression tests.
     pub const transitionFrameRequest = requests.transitionFrameRequest;
     /// Provides the original declaration for regression tests.

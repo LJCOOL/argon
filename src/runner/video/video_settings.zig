@@ -124,8 +124,37 @@ const unpremultiply_lut: [256]u32 = blk: {
     break :blk lut;
 };
 
+const unpremultiply_lanes = 8;
+const UV = @Vector(unpremultiply_lanes, u32);
+
 /// Converts a premultiplied tile into straight alpha, the form both hardware OSD layers blend.
+/// Eight pixels per step; matches `unpremultiplyCardScalar` exactly.
 pub fn unpremultiplyCard(destination: []u32, source: []const u32) void {
+    std.debug.assert(destination.len >= source.len);
+    const ff: UV = @splat(0xff);
+    const sh16: @Vector(unpremultiply_lanes, u5) = @splat(16);
+    const sh24: @Vector(unpremultiply_lanes, u5) = @splat(24);
+    var i: usize = 0;
+    while (i + unpremultiply_lanes <= source.len) : (i += unpremultiply_lanes) {
+        const s: UV = source[i..][0..unpremultiply_lanes].*;
+        const a = s >> sh24;
+        var r: UV = undefined;
+        inline for (0..unpremultiply_lanes) |lane| r[lane] = unpremultiply_lut[a[lane]];
+        var out = a << sh24;
+        inline for ([_]u5{ 0, 8, 16 }) |shift| {
+            const sh: @Vector(unpremultiply_lanes, u5) = @splat(shift);
+            const c = (s >> sh) & ff;
+            const v: UV = @min(ff, (c * r + @as(UV, @splat(0x8000))) >> sh16);
+            out |= v << sh;
+        }
+        const keep = (a == ff) | (a == @as(UV, @splat(0)));
+        destination[i..][0..unpremultiply_lanes].* = @select(u32, keep, s, out);
+    }
+    unpremultiplyCardScalar(destination[i..source.len], source[i..]);
+}
+
+/// Per-pixel reference for `unpremultiplyCard`.
+pub fn unpremultiplyCardScalar(destination: []u32, source: []const u32) void {
     std.debug.assert(destination.len >= source.len);
     for (destination[0..source.len], source) |*d, s| {
         const a = s >> 24;

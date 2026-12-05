@@ -2205,6 +2205,31 @@ test "card frame falls back to the CPU without a presenter at any card height" {
     try std.testing.expectEqualSlices(u32, expected, page[0..screen]);
 }
 
+test "vector unpremultiply matches the per-pixel version for every alpha and channel" {
+    const allocator = std.testing.allocator;
+    // Every (alpha, channel <= alpha) pair, in each channel position, plus an odd tail.
+    const count: usize = 256 * 256 + 3;
+    const source = try allocator.alloc(u32, count);
+    defer allocator.free(source);
+    for (source, 0..) |*p, i| {
+        const a: u32 = @intCast((i / 256) % 256);
+        const c: u32 = @min(@as(u32, @intCast(i % 256)), a);
+        p.* = (a << 24) | (c << 16) | ((a - c) << 8) | (c / 2);
+    }
+    const expected = try allocator.alloc(u32, count);
+    defer allocator.free(expected);
+    const actual = try allocator.alloc(u32, count);
+    defer allocator.free(actual);
+    subject.TestAccess.unpremultiplyCardScalar(expected, source);
+    var len: usize = 0;
+    while (len < 12) : (len += 1) {
+        subject.TestAccess.unpremultiplyCard(actual[0..len], source[0..len]);
+        try std.testing.expectEqualSlices(u32, expected[0..len], actual[0..len]);
+    }
+    subject.TestAccess.unpremultiplyCard(actual, source);
+    try std.testing.expectEqualSlices(u32, expected, actual);
+}
+
 test "straight-alpha layer copy matches the premultiplied card over an opaque backdrop" {
     var premultiplied = [_]u32{ 0x00000000, 0xff123456, 0x80402010, 0x40404040, 0x01010000, 0xc0806040 };
     var straight: [premultiplied.len]u32 = undefined;

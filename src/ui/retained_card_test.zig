@@ -273,3 +273,31 @@ test "partial reassembly matches a full assembly" {
         try testing.expectEqualSlices(u32, &fresh_tile, &tile);
     }
 }
+
+test "vector blends match the per-pixel blends at every length" {
+    var prng = std.Random.DefaultPrng.init(7);
+    const rand = prng.random();
+    var src: [37]u32 = undefined;
+    var dst: [37]u32 = undefined;
+    var round: u32 = 0;
+    while (round < 2000) : (round += 1) {
+        const n = rand.uintLessThan(usize, src.len + 1);
+        for (src[0..n], dst[0..n]) |*s, *d| {
+            const a: u32 = switch (rand.uintLessThan(u8, 4)) {
+                0 => 0,
+                1 => 255,
+                else => rand.int(u8),
+            };
+            const c = rand.uintAtMost(u32, a);
+            s.* = (a << 24) | (c << 16) | (rand.uintAtMost(u32, a) << 8) | rand.uintAtMost(u32, a);
+            d.* = rand.int(u32);
+        }
+        inline for (.{ false, true }) |is_ink| {
+            var expected: [37]u32 = dst;
+            for (expected[0..n], src[0..n]) |*e, s| e.* = if (is_ink) rc.TestAccess.ink(s, e.*) else rc.TestAccess.over(s, e.*);
+            var actual: [37]u32 = dst;
+            rc.TestAccess.blendRow(actual[0..n], src[0..n], is_ink);
+            try testing.expectEqualSlices(u32, expected[0..n], actual[0..n]);
+        }
+    }
+}

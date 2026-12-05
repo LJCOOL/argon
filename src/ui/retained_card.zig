@@ -207,12 +207,8 @@ pub fn RetainedCard(comptime max_rows: u8) type {
                 const dst = tile[@as(usize, y) * self.width + p.x ..][0..w];
                 switch (mode) {
                     .copy => @memcpy(dst, src),
-                    .over => for (dst, src) |*d, sp| {
-                        d.* = over(sp, d.*);
-                    },
-                    .ink => for (dst, src) |*d, sp| {
-                        d.* = ink(sp, d.*);
-                    },
+                    .over => blendRow(dst, src, false),
+                    .ink => blendRow(dst, src, true),
                 }
             }
         }
@@ -241,6 +237,46 @@ inline fn over(s: u32, d: u32) u32 {
     }
     return out;
 }
+
+const lanes = 8;
+const V = @Vector(lanes, u32);
+
+/// `over` (or `ink`) across a row, eight pixels per step; matches the per-pixel blend exactly.
+fn blendRow(dst: []u32, src: []const u32, is_ink: bool) void {
+    var i: usize = 0;
+    while (i + lanes <= dst.len) : (i += lanes) {
+        const s: V = src[i..][0..lanes].*;
+        const d: V = dst[i..][0..lanes].*;
+        dst[i..][0..lanes].* = overVec(s, d, is_ink);
+    }
+    while (i < dst.len) : (i += 1) dst[i] = if (is_ink) ink(src[i], dst[i]) else over(src[i], dst[i]);
+}
+
+inline fn overVec(s: V, d: V, is_ink: bool) V {
+    const ff: V = @splat(0xFF);
+    const sh8: @Vector(lanes, u5) = @splat(8);
+    const sh24: @Vector(lanes, u5) = @splat(24);
+    const sa = s >> sh24;
+    const inv = ff - sa;
+    var out: V = @splat(0);
+    inline for ([_]u5{ 0, 8, 16, 24 }) |sh| {
+        const shift: @Vector(lanes, u5) = @splat(sh);
+        const sc = (s >> shift) & ff;
+        const t = ((d >> shift) & ff) * inv + @as(V, @splat(128));
+        const v: V = @min(sc + ((t + (t >> sh8)) >> sh8), ff);
+        out |= v << shift;
+    }
+    const zero: V = @splat(0);
+    if (is_ink) out |= @as(V, @splat(0xFF000000));
+    out = @select(u32, sa == ff, if (is_ink) s | @as(V, @splat(0xFF000000)) else s, out);
+    return @select(u32, sa == zero, d, out);
+}
+
+pub const TestAccess = struct {
+    pub const over = @import("retained_card.zig").over;
+    pub const ink = @import("retained_card.zig").ink;
+    pub const blendRow = @import("retained_card.zig").blendRow;
+};
 
 /// Ink: premultiplied source-over on rgb, alpha opaque wherever the source has coverage.
 /// Valid only for ink drawn in opaque colours, as straight-alpha text onto the card would be.
