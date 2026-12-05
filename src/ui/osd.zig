@@ -1181,7 +1181,7 @@ pub const SettingsRetained = struct {
         }
         if (self.last_tile != @intFromPtr(tile.ptr)) {
             self.last_tile = @intFromPtr(tile.ptr);
-            self.card.dirty = true;
+            self.card.markAll();
         }
 
         const layout = SettingsLayout.current(k);
@@ -1502,6 +1502,11 @@ pub fn renderCheatsCard(
 pub const CheatsRetained = struct {
     card: retained_card.RetainedCard(CHEATS_VISIBLE_ROWS),
     scale: u8,
+
+    /// Tile rows the last `render` rewrote; empty when it returned false.
+    pub fn dirtyRows(self: *const CheatsRetained) retained_card.RowSpan {
+        return self.card.dirtyRows();
+    }
 
     pub fn init(allocator: std.mem.Allocator, ui_scale: u8) !CheatsRetained {
         var self: CheatsRetained = .{

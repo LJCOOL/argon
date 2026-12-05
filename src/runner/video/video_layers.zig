@@ -41,6 +41,35 @@ pub fn copyTileLayer(
     return true;
 }
 
+/// Rewrites tile rows `top..bottom` in a layer that already holds the rest of the tile.
+pub fn copyTileRows(
+    destination: []u8,
+    destination_stride_bytes: u32,
+    tile: []const z2d.pixel.ARGB,
+    width: u32,
+    height: u32,
+    top: u32,
+    bottom: u32,
+) bool {
+    if (top >= bottom or bottom > height) return false;
+    if (destination_stride_bytes == 0 or @as(u64, width) * @sizeOf(z2d.pixel.ARGB) > destination_stride_bytes) return false;
+    const row_bytes = @as(usize, width) * @sizeOf(z2d.pixel.ARGB);
+    if (destination.len < @as(usize, bottom) * destination_stride_bytes or tile.len < @as(usize, width) * height) return false;
+    const source_bytes = std.mem.sliceAsBytes(tile[0 .. @as(usize, width) * height]);
+    var row = top;
+    while (row < bottom) : (row += 1) {
+        @memcpy(destination[@as(usize, row) * destination_stride_bytes ..][0..row_bytes], source_bytes[@as(usize, row) * row_bytes ..][0..row_bytes]);
+    }
+    return true;
+}
+
+/// Rewrites tile rows `top..bottom` in the OSD layer.
+pub fn updateTileLayerRows(tile: []const z2d.pixel.ARGB, width: u32, height: u32, top: u32, bottom: u32) bool {
+    const destination = presenter.layerBytes(.osd) orelse return false;
+    const stride_bytes = presenter.layerStrideBytes(.osd) orelse return false;
+    return copyTileRows(destination, stride_bytes, tile, width, height, top, bottom);
+}
+
 /// Expands overlay spans into a zeroed layer; returns false when spans exceed either buffer.
 pub fn copyOverlayLayer(destination: []u8, spans: []const OverlaySpan, pixels: []const u32) bool {
     if (destination.len == 0 or destination.len % @sizeOf(u32) != 0) return false;

@@ -183,12 +183,26 @@ pub const Overlay = struct {
             break :blk self.retained.?.render(config.io, allocator, tile, scale, &filtered, view, config.background, config.foreground, config.accent, config.button_layout);
         } else self.retained.?.render(config.io, allocator, tile, scale, config.session, view, config.background, config.foreground, config.accent, config.button_layout);
         const layer = self.layer.?;
+        const width = osd.cheatsCardWidth(scale);
+        const height = osd.cheatsCardHeight(scale);
+        var rows: video.RowSpan = .{ .top = 0, .bottom = height };
+        if (changed and self.layer_key != 0) {
+            const dirty = self.retained.?.dirtyRows();
+            rows = .{ .top = dirty.top, .bottom = @min(dirty.bottom, height) };
+        }
+        const base_key = self.layer_key;
         if (changed or self.layer_key == 0) {
-            video.unpremultiplyCard(layer, tile);
+            const first = @as(usize, rows.top) * width;
+            const last = @as(usize, rows.bottom) * width;
+            video.unpremultiplyCard(layer[first..last], tile[first..last]);
             self.layer_key = video.newContentKey();
         }
-        var card = centredCard(layer, tile, osd.cheatsCardWidth(scale), osd.cheatsCardHeight(scale));
-        if (card) |*c| c.key = self.layer_key;
+        var card = centredCard(layer, tile, width, height);
+        if (card) |*c| {
+            c.key = self.layer_key;
+            // The layer can be patched from `base_key` by rewriting only the changed rows.
+            if (base_key != self.layer_key and base_key != 0) c.patch = .{ .base_key = base_key, .rows = rows };
+        }
         video.presentCardFrame(std.mem.sliceAsBytes(self.backdrop.?), self.backdrop_key, card);
         return true;
     }

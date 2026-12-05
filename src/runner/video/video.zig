@@ -338,7 +338,7 @@ fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
     return frame;
 }
 
-fn tryBeginCardFrame(back: u32, background: []const u8, background_key: u32, tile: ?osd_plan.OsdTile, tile_key: u32) ?*presenter.Frame {
+fn tryBeginCardFrame(back: u32, background: []const u8, background_key: u32, tile: ?osd_plan.OsdTile, tile_key: u32, patch: ?CardPatch) ?*presenter.Frame {
     const ds = &video_state.current().ds;
     if (!shared.presenter_active.load(.acquire) or !presentReady()) return null;
     const request = requests.cardFrameRequest(back, osd_plan.tileRect(tile));
@@ -355,7 +355,9 @@ fn tryBeginCardFrame(back: u32, background: []const u8, background_key: u32, til
     }
     if (tile) |visible| {
         if (!presenter.layerHolds(.osd, tile_key)) {
-            if (!layers.prepareTileLayer(visible.pixels, visible.width, visible.height)) return null;
+            const patched = if (patch) |p| presenter.layerHolds(.osd, p.base_key) and
+                layers.updateTileLayerRows(visible.pixels, visible.width, visible.height, p.rows.top, p.rows.bottom) else false;
+            if (!patched and !layers.prepareTileLayer(visible.pixels, visible.width, visible.height)) return null;
             presenter.markLayer(.osd, tile_key);
         }
     }
@@ -895,7 +897,15 @@ pub const CardTile = struct {
     premultiplied: ?[]const u32 = null,
     /// Names the tile's current pixels (see `newContentKey`); zero copies them every frame.
     key: u32 = 0,
+    /// How the content named `base_key` differs from `key`: only `rows` changed.
+    patch: ?CardPatch = null,
 };
+
+/// Tile rows `top..bottom`, bottom exclusive.
+pub const RowSpan = struct { top: u32, bottom: u32 };
+
+/// Lets a layer that still holds `base_key` be brought up to date by rewriting only `rows`.
+pub const CardPatch = struct { base_key: u32, rows: RowSpan };
 
 var last_content_key: u32 = 0;
 
@@ -927,7 +937,7 @@ fn presentCard(background: []const u8, background_key: u32, card: ?CardTile, har
     if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
     const screenshot_pending = dev_screenshot.pending();
     const tile: ?osd_plan.OsdTile = if (card) |c| c.tile else null;
-    if (!recording and hardware_allowed) if (tryBeginCardFrame(back, background[0..buf_size], background_key, tile, if (card) |c| c.key else 0)) |frame| {
+    if (!recording and hardware_allowed) if (tryBeginCardFrame(back, background[0..buf_size], background_key, tile, if (card) |c| c.key else 0, if (card) |c| c.patch else null)) |frame| {
         queueHardwareFrame(frame, back, screenshot_pending);
         framebuffer.db_page = back;
         return;
@@ -1025,6 +1035,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const copyOverlayLayer = layers.copyOverlayLayer;
     /// Provides the original declaration for regression tests.
     pub const copyTileLayer = layers.copyTileLayer;
+    pub const copyTileRows = layers.copyTileRows;
     /// Provides the original declaration for regression tests.
     pub const core_frame = ModuleTestOwner.core_frame;
     /// Provides the original declaration for regression tests.

@@ -69,6 +69,8 @@ pub const settleUiDeferredFailure = video.settleUiDeferredFailure;
 pub const presentCardFrame = video.presentCardFrame;
 /// Returns a fresh key naming content passed to `presentCardFrame`.
 pub const newContentKey = video.newContentKey;
+/// Tile rows for `CardPatch`.
+pub const RowSpan = video.RowSpan;
 /// Describes a menu card for `presentCardFrame`.
 pub const CardTile = video.CardTile;
 /// Converts a premultiplied card into the straight alpha the hardware layer blends.

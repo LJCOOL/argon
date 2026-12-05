@@ -7,6 +7,18 @@ const std = @import("std");
 
 pub const Rect = struct { x: u32, y: u32, w: u32, h: u32 };
 
+/// Tile rows `top..bottom` (bottom exclusive); empty when `top >= bottom`.
+pub const RowSpan = struct {
+    top: u32,
+    bottom: u32,
+
+    pub const empty: RowSpan = .{ .top = std.math.maxInt(u32), .bottom = 0 };
+
+    pub fn isEmpty(self: RowSpan) bool {
+        return self.top >= self.bottom;
+    }
+};
+
 pub const PieceId = enum(u8) { chrome, bar, _ };
 
 const first_row: u8 = 2;
@@ -39,7 +51,10 @@ pub fn RetainedCard(comptime max_rows: u8) type {
         width: u32,
         height: u32,
         pieces: [piece_count]Piece = [_]Piece{.{}} ** piece_count,
-        dirty: bool = true,
+        /// Rows to reassemble on the next `assemble`; starts as the whole tile.
+        pending: RowSpan = .{ .top = 0, .bottom = std.math.maxInt(u32) },
+        /// Rows the last `assemble` wrote.
+        written: RowSpan = RowSpan.empty,
         redraws: u32 = 0,
 
         pub fn init(allocator: std.mem.Allocator, width: u32, height: u32) !Self {
@@ -68,7 +83,27 @@ pub fn RetainedCard(comptime max_rows: u8) type {
 
         pub fn invalidateAll(self: *Self) void {
             for (&self.pieces) |*p| p.valid = false;
-            self.dirty = true;
+            self.markAll();
+        }
+
+        /// Reassembles the whole tile next time, e.g. when the caller's tile buffer changed.
+        pub fn markAll(self: *Self) void {
+            self.pending = .{ .top = 0, .bottom = std.math.maxInt(u32) };
+        }
+
+        /// Rows the last `assemble` wrote; empty when it wrote nothing.
+        pub fn dirtyRows(self: *const Self) RowSpan {
+            return self.written;
+        }
+
+        fn markRows(self: *Self, y: u32, h: u32) void {
+            if (h == 0) return;
+            self.pending.top = @min(self.pending.top, y);
+            self.pending.bottom = @max(self.pending.bottom, y +| h);
+        }
+
+        fn markPiece(self: *Self, p: *const Piece) void {
+            if (p.shown) self.markRows(p.y, p.h);
         }
 
         /// Returns a zeroed buffer to redraw into when `key` or the size of
@@ -77,11 +112,16 @@ pub fn RetainedCard(comptime max_rows: u8) type {
         /// the piece stays invalid and is retried on the next call).
         pub fn piece(self: *Self, id: PieceId, rect: Rect, key: u64) ?[]u32 {
             const p = self.at(id);
-            if (p.x != rect.x or p.y != rect.y or !p.shown) self.dirty = true;
+            if (p.x != rect.x or p.y != rect.y or !p.shown) {
+                self.markPiece(p);
+                self.markRows(rect.y, rect.h);
+            }
             p.x = rect.x;
             p.y = rect.y;
             p.shown = true;
             if (p.valid and p.key == key and p.w == rect.w and p.h == rect.h) return null;
+            self.markRows(p.y, p.h);
+            self.markRows(rect.y, rect.h);
 
             const n = @as(usize, rect.w) * rect.h;
             if (p.buf.len != n) {
@@ -91,7 +131,6 @@ pub fn RetainedCard(comptime max_rows: u8) type {
                 if (n != 0) {
                     p.buf = self.allocator.alloc(u32, n) catch {
                         // Drop the stale bitmap from the tile; retried next call.
-                        self.dirty = true;
                         return null;
                     };
                 }
@@ -101,7 +140,6 @@ pub fn RetainedCard(comptime max_rows: u8) type {
             p.h = rect.h;
             p.key = key;
             p.valid = true;
-            self.dirty = true;
             self.redraws += 1;
             return p.buf;
         }
@@ -109,9 +147,10 @@ pub fn RetainedCard(comptime max_rows: u8) type {
         pub fn place(self: *Self, id: PieceId, x: u32, y: u32) void {
             const p = self.at(id);
             if (p.x == x and p.y == y) return;
+            self.markPiece(p);
             p.x = x;
             p.y = y;
-            if (p.shown) self.dirty = true;
+            self.markPiece(p);
         }
 
         /// Selects ink blending for a piece: matches straight-alpha text drawn
@@ -120,52 +159,59 @@ pub fn RetainedCard(comptime max_rows: u8) type {
             const p = self.at(id);
             if (p.ink == on) return;
             p.ink = on;
-            if (p.shown) self.dirty = true;
+            self.markPiece(p);
         }
 
         pub fn hide(self: *Self, id: PieceId) void {
             const p = self.at(id);
             if (!p.shown) return;
+            self.markPiece(p);
             p.shown = false;
-            self.dirty = true;
         }
 
         /// Assembles chrome, bar, then rows into `tile` when anything changed.
         /// Returns true if `tile` was written.
         pub fn assemble(self: *Self, tile: []u32) bool {
-            if (!self.dirty) return false;
-            self.dirty = false;
+            const span: RowSpan = .{ .top = self.pending.top, .bottom = @min(self.pending.bottom, self.height) };
+            self.pending = RowSpan.empty;
+            if (span.isEmpty()) {
+                self.written = RowSpan.empty;
+                return false;
+            }
+            self.written = span;
             std.debug.assert(tile.len >= @as(usize, self.width) * self.height);
 
             const chrome = &self.pieces[@intFromEnum(PieceId.chrome)];
             const covers = chrome.shown and chrome.valid and chrome.x == 0 and chrome.y == 0 and
                 chrome.w >= self.width and chrome.h >= self.height;
-            if (!covers) @memset(tile[0 .. @as(usize, self.width) * self.height], 0);
+            if (!covers) @memset(tile[@as(usize, span.top) * self.width .. @as(usize, span.bottom) * self.width], 0);
 
-            if (chrome.shown and chrome.valid) self.blit(tile, chrome, .copy);
+            if (chrome.shown and chrome.valid) self.blit(tile, chrome, .copy, span);
             const bar = &self.pieces[@intFromEnum(PieceId.bar)];
-            if (bar.shown and bar.valid) self.blit(tile, bar, if (bar.ink) .ink else .over);
+            if (bar.shown and bar.valid) self.blit(tile, bar, if (bar.ink) .ink else .over, span);
             for (self.pieces[first_row..]) |*p| {
-                if (p.shown and p.valid) self.blit(tile, p, if (p.ink) .ink else .over);
+                if (p.shown and p.valid) self.blit(tile, p, if (p.ink) .ink else .over, span);
             }
             return true;
         }
 
-        fn blit(self: *Self, tile: []u32, p: *const Piece, mode: Blend) void {
+        fn blit(self: *Self, tile: []u32, p: *const Piece, mode: Blend, span: RowSpan) void {
             if (p.x >= self.width or p.y >= self.height) return;
             const w = @min(p.w, self.width - p.x);
-            const h = @min(p.h, self.height - p.y);
-            var row: u32 = 0;
-            while (row < h) : (row += 1) {
+            const top = @max(p.y, span.top);
+            const bottom = @min(p.y + @min(p.h, self.height - p.y), span.bottom);
+            var y = top;
+            while (y < bottom) : (y += 1) {
+                const row = y - p.y;
                 const src = p.buf[@as(usize, row) * p.w ..][0..w];
-                const dst = tile[@as(usize, p.y + row) * self.width + p.x ..][0..w];
+                const dst = tile[@as(usize, y) * self.width + p.x ..][0..w];
                 switch (mode) {
                     .copy => @memcpy(dst, src),
-                    .over => for (dst, src) |*d, s| {
-                        d.* = over(s, d.*);
+                    .over => for (dst, src) |*d, sp| {
+                        d.* = over(sp, d.*);
                     },
-                    .ink => for (dst, src) |*d, s| {
-                        d.* = ink(s, d.*);
+                    .ink => for (dst, src) |*d, sp| {
+                        d.* = ink(sp, d.*);
                     },
                 }
             }

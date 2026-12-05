@@ -209,3 +209,67 @@ test "ink blend makes touched pixels opaque over translucent chrome" {
     try testing.expectEqual(@as(u32, 0xFFA0A0A0), tile[0]);
     try testing.expectEqual(@as(u32, 0x80404040), tile[1]);
 }
+
+test "a changed row reassembles only its own rows" {
+    var c = try newCard();
+    defer c.deinit(testing.allocator);
+    var tile: [W * H]u32 = undefined;
+    fill(c.piece(.chrome, .{ .x = 0, .y = 0, .w = W, .h = H }, 1).?, black);
+    fill(c.piece(rc.rowId(0), .{ .x = 0, .y = 8, .w = W, .h = 8 }, 10).?, 0xFF0000FF);
+    try testing.expect(c.assemble(&tile));
+    try testing.expectEqual(rc.RowSpan{ .top = 0, .bottom = H }, c.dirtyRows());
+    // Sentinels outside the changed row prove those rows are not rewritten.
+    tile[0] = 0x12345678;
+    tile[20 * W] = 0x12345678;
+    fill(c.piece(rc.rowId(0), .{ .x = 0, .y = 8, .w = W, .h = 8 }, 11).?, 0xFF00FF00);
+    try testing.expect(c.assemble(&tile));
+    try testing.expectEqual(rc.RowSpan{ .top = 8, .bottom = 16 }, c.dirtyRows());
+    try testing.expectEqual(@as(u32, 0x12345678), tile[0]);
+    try testing.expectEqual(@as(u32, 0x12345678), tile[20 * W]);
+    try testing.expectEqual(@as(u32, 0xFF00FF00), tile[8 * W]);
+}
+
+test "moving a piece dirties its old and new rows" {
+    var c = try newCard();
+    defer c.deinit(testing.allocator);
+    var tile: [W * H]u32 = undefined;
+    fill(c.piece(.chrome, .{ .x = 0, .y = 0, .w = W, .h = H }, 1).?, black);
+    fill(c.piece(.bar, .{ .x = 0, .y = 4, .w = W, .h = 8 }, 2).?, 0xFFFFFFFF);
+    _ = c.assemble(&tile);
+    c.place(.bar, 0, 30);
+    try testing.expect(c.assemble(&tile));
+    try testing.expectEqual(rc.RowSpan{ .top = 4, .bottom = 38 }, c.dirtyRows());
+    try testing.expectEqual(black, tile[4 * W]);
+    try testing.expectEqual(@as(u32, 0xFFFFFFFF), tile[30 * W]);
+}
+
+test "partial reassembly matches a full assembly" {
+    var prng = std.Random.DefaultPrng.init(42);
+    const rand = prng.random();
+    var c = try newCard();
+    defer c.deinit(testing.allocator);
+    c.setInk(rc.rowId(1), true);
+    var tile: [W * H]u32 = undefined;
+    fill(c.piece(.chrome, .{ .x = 0, .y = 0, .w = W, .h = H }, 1).?, 0xC0302010);
+    var step: u32 = 0;
+    while (step < 40) : (step += 1) {
+        const which = rand.uintLessThan(u8, 3);
+        const y = rand.uintLessThan(u32, H - 8);
+        const key = rand.int(u64);
+        const id: rc.PieceId = if (which == 0) .bar else rc.rowId(which - 1);
+        if (rand.boolean()) {
+            if (c.piece(id, .{ .x = 0, .y = y, .w = W, .h = 8 }, key)) |buf| {
+                for (buf) |*p| {
+                    const a = rand.int(u8);
+                    const v = rand.int(u8) & a;
+                    p.* = (@as(u32, a) << 24) | (@as(u32, v) << 16) | (@as(u32, v) << 8) | v;
+                }
+            }
+        } else c.place(id, 0, y);
+        _ = c.assemble(&tile);
+        var fresh_tile: [W * H]u32 = undefined;
+        c.markAll();
+        _ = c.assemble(&fresh_tile);
+        try testing.expectEqualSlices(u32, &fresh_tile, &tile);
+    }
+}

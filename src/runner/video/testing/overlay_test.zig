@@ -22,6 +22,8 @@ const copyOverlayLayer = subject.TestAccess.copyOverlayLayer;
 
 const copyTileLayer = subject.TestAccess.copyTileLayer;
 
+const copyTileRows = subject.TestAccess.copyTileRows;
+
 const prepareCachedOverlayLayer = subject.TestAccess.prepareCachedOverlayLayer;
 
 const setOsdThemeColours = subject.setOsdThemeColours;
@@ -41,6 +43,23 @@ test "tile-layer copy preserves alpha and padded rows" {
     try std.testing.expectEqualSlices(u8, std.mem.asBytes(&tile[2]), layer[16..20]);
     try std.testing.expectEqualSlices(u8, std.mem.asBytes(&tile[3]), layer[20..24]);
     try std.testing.expectEqualSlices(u8, &([_]u8{0} ** 8), layer[8..16]);
+}
+
+test "tile-row copy rewrites only the given rows" {
+    const tile = [_]z2d.pixel.ARGB{
+        .{ .b = 0x11, .g = 0x22, .r = 0x33, .a = 0x7f },
+        .{ .b = 0x44, .g = 0x55, .r = 0x66, .a = 0xee },
+        .{ .b = 0x77, .g = 0x88, .r = 0x99, .a = 0x01 },
+        .{ .b = 0xaa, .g = 0xbb, .r = 0xcc, .a = 0xff },
+    };
+    var layer = [_]u8{0xaa} ** (16 * 2);
+
+    try std.testing.expect(copyTileRows(layer[0..], 16, tile[0..], 2, 2, 1, 2));
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** 16), layer[0..16]);
+    try std.testing.expectEqualSlices(u8, std.mem.asBytes(&tile[2]), layer[16..20]);
+    try std.testing.expectEqualSlices(u8, std.mem.asBytes(&tile[3]), layer[20..24]);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xaa} ** 8), layer[24..32]);
+    try std.testing.expect(!copyTileRows(layer[0..], 16, tile[0..], 2, 2, 1, 3));
 }
 
 test "overlay-layer copy clears and packs every span" {
