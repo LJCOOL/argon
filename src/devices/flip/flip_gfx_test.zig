@@ -440,3 +440,10 @@ test "releasing MMA forgets every content key" {
     try std.testing.expect(!flip_gfx.stagingHolds(5));
     try std.testing.expect(!flip_gfx.layerHolds(.osd, 5));
 }
+
+test "checking that a layer exists keeps its content key" {
+    flip_gfx.forgetContent();
+    flip_gfx.markLayer(.osd, 9);
+    _ = flip_gfx.layerAvailable(.osd);
+    try std.testing.expect(flip_gfx.layerHolds(.osd, 9));
+}

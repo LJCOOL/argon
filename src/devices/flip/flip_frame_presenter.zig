@@ -195,9 +195,9 @@ fn currentAvailability() Availability {
     const clear = flip_gfx.clearSource();
     return .{
         .clear_source = if (clear) |source| flip_gfx.isValidPlanSource(source) else false,
-        .overlay_layer = flip_gfx.layerBytes(.overlay) != null,
-        .osd_layer = flip_gfx.layerBytes(.osd) != null,
-        .badge_layer = flip_gfx.layerBytes(.badge) != null,
+        .overlay_layer = flip_gfx.layerAvailable(.overlay),
+        .osd_layer = flip_gfx.layerAvailable(.osd),
+        .badge_layer = flip_gfx.layerAvailable(.badge),
         .lcd_mask = flip_gfx.lcdMaskAvailable(),
     };
 }

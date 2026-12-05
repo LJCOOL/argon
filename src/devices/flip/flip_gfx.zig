@@ -288,6 +288,11 @@ pub fn layerBytes(layer: Layer) ?[]u8 {
     return buffer.vadd[0..layerCapacityFor(layer)];
 }
 
+/// Reports whether a composition layer is allocated, without handing out its bytes or dropping its key.
+pub fn layerAvailable(layer: Layer) bool {
+    return layerBuffer(layer) != null;
+}
+
 /// Returns the configured ARGB8888 stride for an available composition layer.
 pub fn layerStrideBytes(layer: Layer) ?u32 {
     _ = layerBuffer(layer) orelse return null;
