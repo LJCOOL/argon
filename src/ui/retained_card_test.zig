@@ -301,3 +301,35 @@ test "vector blends match the per-pixel blends at every length" {
         }
     }
 }
+
+test "vector blends match on empty, solid and mixed runs" {
+    var prng = std.Random.DefaultPrng.init(11);
+    const rand = prng.random();
+    var src: [64]u32 = undefined;
+    var dst: [64]u32 = undefined;
+    var round: u32 = 0;
+    while (round < 500) : (round += 1) {
+        var chunk: usize = 0;
+        while (chunk < 8) : (chunk += 1) {
+            const kind = rand.uintLessThan(u8, 3);
+            for (src[chunk * 8 ..][0..8], dst[chunk * 8 ..][0..8]) |*s, *d| {
+                const a: u32 = switch (kind) {
+                    0 => 0,
+                    1 => 255,
+                    else => rand.int(u8),
+                };
+                // Empty runs keep stray colour bits, which the blend must still ignore.
+                const c: u32 = if (a == 0) rand.int(u8) else rand.uintAtMost(u32, a);
+                s.* = (a << 24) | (c << 16) | (c << 8) | rand.uintAtMost(u32, @max(a, c));
+                d.* = rand.int(u32);
+            }
+        }
+        inline for (.{ false, true }) |is_ink| {
+            var expected = dst;
+            for (&expected, src) |*e, s| e.* = if (is_ink) rc.TestAccess.ink(s, e.*) else rc.TestAccess.over(s, e.*);
+            var actual = dst;
+            rc.TestAccess.blendRow(&actual, &src, is_ink);
+            try testing.expectEqualSlices(u32, &expected, &actual);
+        }
+    }
+}

@@ -2228,6 +2228,17 @@ test "vector unpremultiply matches the per-pixel version for every alpha and cha
     }
     subject.TestAccess.unpremultiplyCard(actual, source);
     try std.testing.expectEqualSlices(u32, expected, actual);
+
+    // Mixed alphas within each group of eight take the per-pixel path.
+    var prng = std.Random.DefaultPrng.init(3);
+    for (source) |*p| {
+        const a = prng.random().int(u8);
+        const c = prng.random().uintAtMost(u8, a);
+        p.* = (@as(u32, a) << 24) | (@as(u32, c) << 8) | c;
+    }
+    subject.TestAccess.unpremultiplyCardScalar(expected, source);
+    subject.TestAccess.unpremultiplyCard(actual, source);
+    try std.testing.expectEqualSlices(u32, expected, actual);
 }
 
 test "straight-alpha layer copy matches the premultiplied card over an opaque backdrop" {

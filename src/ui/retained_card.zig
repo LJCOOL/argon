@@ -244,8 +244,16 @@ const V = @Vector(lanes, u32);
 /// `over` (or `ink`) across a row, eight pixels per step; matches the per-pixel blend exactly.
 fn blendRow(dst: []u32, src: []const u32, is_ink: bool) void {
     var i: usize = 0;
+    const sh24: @Vector(lanes, u5) = @splat(24);
     while (i + lanes <= dst.len) : (i += lanes) {
         const s: V = src[i..][0..lanes].*;
+        const sa = s >> sh24;
+        // Most of a row or bar piece is empty or solid; skip the arithmetic for those runs.
+        if (@reduce(.Or, sa) == 0) continue;
+        if (@reduce(.And, sa) == 0xFF) {
+            dst[i..][0..lanes].* = s;
+            continue;
+        }
         const d: V = dst[i..][0..lanes].*;
         dst[i..][0..lanes].* = overVec(s, d, is_ink);
     }

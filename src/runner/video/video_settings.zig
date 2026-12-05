@@ -138,8 +138,17 @@ pub fn unpremultiplyCard(destination: []u32, source: []const u32) void {
     while (i + unpremultiply_lanes <= source.len) : (i += unpremultiply_lanes) {
         const s: UV = source[i..][0..unpremultiply_lanes].*;
         const a = s >> sh24;
-        var r: UV = undefined;
-        inline for (0..unpremultiply_lanes) |lane| r[lane] = unpremultiply_lut[a[lane]];
+        const a0 = a[0];
+        // Mixed alphas would need a per-lane table lookup, which is slow on NEON; do them per pixel.
+        if (@reduce(.Or, a ^ @as(UV, @splat(a0))) != 0) {
+            unpremultiplyCardScalar(destination[i..][0..unpremultiply_lanes], source[i..][0..unpremultiply_lanes]);
+            continue;
+        }
+        if (a0 == 0 or a0 == 0xff) {
+            destination[i..][0..unpremultiply_lanes].* = s;
+            continue;
+        }
+        const r: UV = @splat(unpremultiply_lut[a0]);
         var out = a << sh24;
         inline for ([_]u5{ 0, 8, 16 }) |shift| {
             const sh: @Vector(unpremultiply_lanes, u5) = @splat(shift);
@@ -147,8 +156,7 @@ pub fn unpremultiplyCard(destination: []u32, source: []const u32) void {
             const v: UV = @min(ff, (c * r + @as(UV, @splat(0x8000))) >> sh16);
             out |= v << sh;
         }
-        const keep = (a == ff) | (a == @as(UV, @splat(0)));
-        destination[i..][0..unpremultiply_lanes].* = @select(u32, keep, s, out);
+        destination[i..][0..unpremultiply_lanes].* = out;
     }
     unpremultiplyCardScalar(destination[i..source.len], source[i..]);
 }
