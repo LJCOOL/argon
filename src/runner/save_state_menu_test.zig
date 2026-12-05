@@ -916,8 +916,9 @@ test "Save States draws a CHEATS pill on flagged cards including dimmed neighbou
     defer std.testing.allocator.free(b);
     plain.renderWithLayout(std.testing.allocator, a, 0, theme, .nintendo);
     flagged.renderWithLayout(std.testing.allocator, b, 0, theme, .nintendo);
-    try std.testing.expect(std.mem.indexOfScalar(u32, a, 0xfff0b429) == null);
-    try std.testing.expect(std.mem.indexOfScalar(u32, b, 0xfff0b429) != null);
+    // The pill fills with the theme accent, so flagged cards add accent pixels.
+    try std.testing.expect(std.mem.count(u32, b, &.{theme.accent}) > std.mem.count(u32, a, &.{theme.accent}));
+    try std.testing.expect(std.mem.indexOfScalar(u32, b, 0xfff0b429) == null);
 }
 
 fn settledMenu() !Menu {
@@ -1037,3 +1038,4 @@ test "Save States failed present keeps a forced redraw owed" {
     menu.finishFrame(now + 1, false);
     try std.testing.expect(menu.shouldRender(now + 2, false));
 }
+

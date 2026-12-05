@@ -14,6 +14,7 @@ const video = @import("../video/root.zig");
 const atlas = @import("atlas");
 const footer = @import("footer");
 const widgets = @import("widgets");
+const ui = @import("ui");
 const theme_mod = @import("theme");
 const UiLayout = @import("ui_layout");
 const osd = @import("osd");
@@ -576,7 +577,7 @@ pub const Menu = struct {
                     shown.width,
                     shown.height,
                 );
-                if (self.entryHasCheats(entry_index)) drawCheatsPill(&pill_ctx, pill_atlas, pixels, width, card_x + @as(i32, @intCast(shown.x + shown.width)), card_y + @as(i32, @intCast(shown.y)), self.ui_layout);
+                if (self.entryHasCheats(entry_index)) drawCheatsPill(&pill_ctx, pill_atlas, pixels, width, card_x + @as(i32, @intCast(shown.x + shown.width)), card_y + @as(i32, @intCast(shown.y)), self.ui_layout, theme);
             } else {
                 const unavailable: []const u8 = switch (self.entries[entry_index]) {
                     .restore => "NO PREVIEW",
@@ -587,7 +588,7 @@ pub const Menu = struct {
                 if (geometry.x >= 0.0 and card_right <= @as(f32, @floatFromInt(width))) {
                     drawCenteredTextWithAtlas(body_atlas, pixels, width, unavailable, theme.foreground, @intCast(card_x), @intCast(card_y + @as(i32, @intCast(card_height / 2)) - @as(i32, @intFromFloat(10.0 * scale))), card_width);
                 }
-                if (self.entryHasCheats(entry_index)) drawCheatsPill(&pill_ctx, pill_atlas, pixels, width, card_x + @as(i32, @intCast(card_width)), card_y, self.ui_layout);
+                if (self.entryHasCheats(entry_index)) drawCheatsPill(&pill_ctx, pill_atlas, pixels, width, card_x + @as(i32, @intCast(card_width)), card_y, self.ui_layout, theme);
             }
         }
 
@@ -972,11 +973,10 @@ fn cheatFlags(allocator: std.mem.Allocator, slot_dir: []const u8, entries: []con
     return flags;
 }
 
-const cheats_pill_fill: u32 = 0xfff0b429;
-const cheats_pill_text: u32 = 0xff111111;
-
-/// Draws the amber CHEATS pill with its right edge inset from `right` and its top inset from `top`.
-fn drawCheatsPill(ctx: *z2d.Context, font: *const atlas.Atlas, pixels: []u32, width: u32, right: i32, top: i32, ui_layout: UiLayout) void {
+/// Draws the theme-accent CHEATS pill with its right edge inset from `right` and its top inset from `top`.
+fn drawCheatsPill(ctx: *z2d.Context, font: *const atlas.Atlas, pixels: []u32, width: u32, right: i32, top: i32, ui_layout: UiLayout, theme: Menu.Theme) void {
+    const fill = theme.accent | 0xff00_0000;
+    const text = ui.accentTextColour(fill, theme.background, theme.foreground);
     const inset: f32 = @floatFromInt(ui_layout.px(6));
     const pad_x: f32 = @floatFromInt(ui_layout.px(6));
     const text_w = atlas.measureText(font, "CHEATS");
@@ -985,8 +985,22 @@ fn drawCheatsPill(ctx: *z2d.Context, font: *const atlas.Atlas, pixels: []u32, wi
     const x = @as(f32, @floatFromInt(right)) - inset - pill_w;
     const y = @as(f32, @floatFromInt(top)) + inset;
     if (x < 0.0 or y < 0.0) return;
-    widgets.drawCard(ctx, x, y, pill_w, pill_h, pill_h / 2.0, cheats_pill_fill, 255) catch return; // best-effort: a failed pill must not drop the menu frame
-    atlas.drawText(font, pixels, width, "CHEATS", x + pad_x, y + (pill_h - @as(f32, @floatFromInt(font.header.font_size))) / 2.0, cheats_pill_text);
+    widgets.drawCard(ctx, x, y, pill_w, pill_h, pill_h / 2.0, fill, 255) catch return; // best-effort: a failed pill must not drop the menu frame
+    atlas.drawText(font, pixels, width, "CHEATS", x + pad_x, y + inkCentredOffset(font, "CHEATS", pill_h), text);
+}
+
+/// Gives the text origin offset that centres the drawn glyph ink of `label` in a band `band_h` tall.
+fn inkCentredOffset(font: *const atlas.Atlas, label: []const u8, band_h: f32) f32 {
+    var top: f32 = std.math.floatMax(f32);
+    var bottom: f32 = -std.math.floatMax(f32);
+    for (label) |c| {
+        const glyph = atlas.getGlyph(font, c) orelse continue;
+        if (glyph.bitmap_h == 0) continue;
+        top = @min(top, -glyph.bearing_y);
+        bottom = @max(bottom, -glyph.bearing_y + @as(f32, @floatFromInt(glyph.bitmap_h)));
+    }
+    if (top > bottom) return (band_h - @as(f32, @floatFromInt(font.header.font_size))) / 2.0;
+    return @round((band_h - (bottom - top)) / 2.0 - top);
 }
 
 /// Gives the index of the first entry after Restore.
