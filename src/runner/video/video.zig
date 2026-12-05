@@ -338,7 +338,7 @@ fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
     return frame;
 }
 
-fn tryBeginCardFrame(back: u32, background: []const u8, background_key: u64, tile: ?osd_plan.OsdTile, tile_key: u64) ?*presenter.Frame {
+fn tryBeginCardFrame(back: u32, background: []const u8, background_key: u32, tile: ?osd_plan.OsdTile, tile_key: u32) ?*presenter.Frame {
     const ds = &video_state.current().ds;
     if (!shared.presenter_active.load(.acquire) or !presentReady()) return null;
     const request = requests.cardFrameRequest(back, osd_plan.tileRect(tile));
@@ -894,13 +894,13 @@ pub const CardTile = struct {
     /// Premultiplied twin of `tile.pixels` for the CPU blend; null blends `tile` as straight alpha.
     premultiplied: ?[]const u32 = null,
     /// Names the tile's current pixels (see `newContentKey`); zero copies them every frame.
-    key: u64 = 0,
+    key: u32 = 0,
 };
 
-var last_content_key: u64 = 0;
+var last_content_key: u32 = 0;
 
 /// Returns a fresh nonzero key naming content passed to `presentCardFrame`. Main thread only.
-pub fn newContentKey() u64 {
+pub fn newContentKey() u32 {
     last_content_key +%= 1;
     if (last_content_key == 0) last_content_key = 1;
     return last_content_key;
@@ -909,12 +909,12 @@ pub fn newContentKey() u64 {
 /// Presents a panel-ordered backdrop with a card blended over it, in hardware when the presenter
 /// takes the card's rect and on the CPU otherwise. Recording always composes on the CPU.
 /// `background_key` names the backdrop's pixels (see `newContentKey`); zero copies them every frame.
-pub fn presentCardFrame(background: []const u8, background_key: u64, card: ?CardTile) void {
+pub fn presentCardFrame(background: []const u8, background_key: u32, card: ?CardTile) void {
     settleDeferredPresentFailure();
     presentCard(background, background_key, card, true);
 }
 
-fn presentCard(background: []const u8, background_key: u64, card: ?CardTile, hardware_allowed: bool) void {
+fn presentCard(background: []const u8, background_key: u32, card: ?CardTile, hardware_allowed: bool) void {
     const framebuffer = &video_state.current().framebuffer;
     // While recording, compose in software so the page holds the card, and record every submit.
     const recording = dev_recording.active();

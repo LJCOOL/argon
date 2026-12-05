@@ -237,26 +237,26 @@ pub fn stagingPtr() ?[*]u8 {
 
 // Content keys let a caller skip rewriting a persistent buffer that still holds what it wrote last.
 // Zero means unknown. Any hand-out of writable bytes drops the key; the blit worker may do so too.
-var staging_key = std.atomic.Value(u64).init(0);
-var layer_keys = [_]std.atomic.Value(u64){std.atomic.Value(u64).init(0)} ** @typeInfo(Layer).@"enum".fields.len;
+var staging_key = std.atomic.Value(u32).init(0);
+var layer_keys = [_]std.atomic.Value(u32){std.atomic.Value(u32).init(0)} ** @typeInfo(Layer).@"enum".fields.len;
 
 /// Reports whether staging still holds the content last marked with nonzero `key`.
-pub fn stagingHolds(key: u64) bool {
+pub fn stagingHolds(key: u32) bool {
     return key != 0 and staging_key.load(.acquire) == key;
 }
 
 /// Records that staging now holds the content named by `key`.
-pub fn markStaging(key: u64) void {
+pub fn markStaging(key: u32) void {
     staging_key.store(key, .release);
 }
 
 /// Reports whether `layer` still holds the content last marked with nonzero `key`.
-pub fn layerHolds(layer: Layer, key: u64) bool {
+pub fn layerHolds(layer: Layer, key: u32) bool {
     return key != 0 and layer_keys[@intFromEnum(layer)].load(.acquire) == key;
 }
 
 /// Records that `layer` now holds the content named by `key`.
-pub fn markLayer(layer: Layer, key: u64) void {
+pub fn markLayer(layer: Layer, key: u32) void {
     layer_keys[@intFromEnum(layer)].store(key, .release);
 }
 

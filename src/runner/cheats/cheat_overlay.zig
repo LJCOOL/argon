@@ -92,8 +92,8 @@ pub const Overlay = struct {
     /// Retained card pieces; the tile is only rewritten when a piece changes.
     retained: ?osd.CheatsRetained = null,
     /// Content keys for `backdrop` and `layer`, so unchanged pixels are not recopied to hardware.
-    backdrop_key: u64 = 0,
-    layer_key: u64 = 0,
+    backdrop_key: u32 = 0,
+    layer_key: u32 = 0,
     marquee_start_ns: i64 = 0,
     /// Selection bar slide, in visible rows.
     bar_from: f64 = 0,
