@@ -94,6 +94,8 @@ pub const Overlay = struct {
     /// Content keys for `backdrop` and `layer`, so unchanged pixels are not recopied to hardware.
     backdrop_key: u32 = 0,
     layer_key: u32 = 0,
+    /// Skips re-presenting an unchanged card; the backdrop is fixed while open, so the card key names the frame.
+    present_gate: cheat_menu.PresentGate = .{},
     marquee_start_ns: i64 = 0,
     /// Selection bar slide, in visible rows.
     bar_from: f64 = 0,
@@ -197,6 +199,8 @@ pub const Overlay = struct {
             video.unpremultiplyCard(layer[first..last], tile[first..last]);
             self.layer_key = video.newContentKey();
         }
+        const forced = video.settleUiDeferredFailure() or video.uiPresentRequired();
+        if (!self.present_gate.take(self.layer_key, forced)) return true;
         var card = centredCard(layer, tile, width, height);
         if (card) |*c| {
             c.key = self.layer_key;

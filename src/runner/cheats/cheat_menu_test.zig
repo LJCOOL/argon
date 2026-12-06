@@ -243,3 +243,14 @@ test "a fresh menu is unfiltered" {
     const menu: CheatMenu = .{};
     try std.testing.expect(!menu.filtered());
 }
+
+test "an unchanged card is presented once, then skipped until it changes or a present is forced" {
+    var gate: cheat_menu.PresentGate = .{};
+    try std.testing.expect(gate.take(5, false));
+    try std.testing.expect(!gate.take(5, false));
+    try std.testing.expect(gate.take(5, true));
+    try std.testing.expect(gate.take(6, false));
+    try std.testing.expect(!gate.take(6, false));
+    gate.forget();
+    try std.testing.expect(gate.take(6, false));
+}

@@ -125,3 +125,22 @@ pub fn resetGame(ctx: anytype) bool {
     ctx.reapply();
     return true;
 }
+
+/// Skips presenting a card frame identical to the last one, so the display engine is not
+/// re-committed mid-scan for nothing.
+pub const PresentGate = struct {
+    /// Content key of the last presented frame; zero means none.
+    last: u32 = 0,
+
+    /// Returns whether to present the frame named by nonzero `key`, and records it if so.
+    pub fn take(self: *PresentGate, key: u32, forced: bool) bool {
+        if (!forced and key != 0 and key == self.last) return false;
+        self.last = key;
+        return true;
+    }
+
+    /// Forgets the last frame, so the next one is presented.
+    pub fn forget(self: *PresentGate) void {
+        self.last = 0;
+    }
+};
