@@ -129,6 +129,38 @@ Argon looks in two places, per file:
 
 The in-game Overlay setting turns them on or off.
 
+## Cover art
+
+Argon shows a PNG named after the ROM, from an `Imgs` folder beside it:
+
+```
+Roms/GBA/Game.gba
+Roms/GBA/Imgs/Game.png
+```
+
+A PNG beside the ROM itself also works. For a multi-disc game kept in its own
+folder with an `.m3u` playlist, the cover is named after the folder:
+
+```
+Roms/PS/Game/Game.m3u
+Roms/PS/Imgs/Game.png
+```
+
+## Cheats
+
+Argon reads standard libretro `.cht` files from a `Cheats` folder beside the
+ROM, named after the ROM:
+
+```
+Roms/GBA/Game.gba
+Roms/GBA/Cheats/Game.cht
+```
+
+In game, hold MENU and press B to open Cheats. A toggles the selected cheat,
+X shows only the cheats that are on, and Y resets the game. Enabled cheats are
+remembered per game, and each save state keeps the cheats that were on when it
+was saved.
+
 ## Libretro extensions
 
 Argon loads standard libretro cores. Its one extension is documented in
