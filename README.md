@@ -33,6 +33,7 @@ with almost nothing to react with, so it stays stable by nature. Stability is th
 - Auto shutdown after two minutes of inactivity.
 - Fast boot.
 - In-game save state list with previews and a special "restore" state that protects against accidental state loads and game resets.
+- Supports `.cht` cheat files.
 - Alternate PlayStation button layout and glyph support.
 - Built in LCD effect for supported systems.
 - Overlay support, with overrides on the SD card.
