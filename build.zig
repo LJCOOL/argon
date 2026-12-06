@@ -7,6 +7,7 @@ const boot = @import("build/boot.zig");
 const package = @import("build/package.zig");
 const device_profiles = @import("build/device_profiles.zig");
 const brick_probe = @import("build/brick_probe.zig");
+const xu_boot = @import("build/xu_boot.zig");
 const savestate_roundtrip = @import("build/savestate_roundtrip.zig");
 
 /// Registers application builds, host checks, core commands, and release packaging.
@@ -42,6 +43,7 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(production.launcher);
     b.installArtifact(production.updater);
     const host = tests.register(b, config);
+    xu_boot.register(b);
     const tools = package.createTools(b, config);
 
     // A release carries every device, whichever one -Ddevice installs.
