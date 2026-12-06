@@ -398,7 +398,7 @@ test "a declined plan cancels its slot" {
     var core = try openCore(&fake);
     defer core.stop();
     var request = cpuRequest();
-    request.osd = .{ .x = 0, .y = 0, .width = 1024, .height = 469 };
+    request.osd = .{ .x = 0, .y = 0, .width = 1024, .height = de_session.osd_rows + 1 };
     try std.testing.expectEqual(@as(?*presenter.Frame, null), core.beginFrame(&request));
     var free: usize = 0;
     while (core.slots.acquire(fake.now)) |_| free += 1;
@@ -499,4 +499,14 @@ test "the shown frame can be rebuilt after the worker stops" {
     core.complete(frame);
     try std.testing.expect(core.recoverShown(page));
     try std.testing.expectEqual(@as(u32, 0xffabcdef), std.mem.readInt(u32, page[0..4], .little));
+}
+
+test "Brick OSD layer holds the 666-row Cheats card at scale 3" {
+    const dims = presenter.osdLayerDimensions(de_session.screen_width, 3);
+    try std.testing.expectEqual(@as(u32, 666), dims.height);
+    try std.testing.expectEqual(dims.height, de_session.osd_rows);
+    try std.testing.expectEqual(@as(u32, 444), presenter.osdLayerDimensions(de_session.screen_width, 2).height);
+    var request = cpuRequest();
+    request.osd = .{ .x = 166, .y = 51, .width = 692, .height = 666 };
+    try std.testing.expect(layer_plan.plan(&request, de_session.limits) != null);
 }
