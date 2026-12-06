@@ -299,16 +299,13 @@ pub fn renderFrameWithLayout(ctx: *z2d.Context, surface: *z2d.Surface, state: Fr
 
     if (surface.* != .image_surface_argb) return;
     const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(surface.image_surface_argb.buf));
-    const width_f: f64 = @floatFromInt(width);
-    const height_f: f64 = @floatFromInt(height);
     const scale: f64 = @floatFromInt(layout.scale);
     const center_x = @as(f64, @floatFromInt(layout.origin_x)) + @as(f64, @floatFromInt(layout.viewport_width)) * scale / 2.0;
     const center_y = @as(f64, @floatFromInt(layout.origin_y)) + @as(f64, @floatFromInt(layout.viewport_height)) * scale / 2.0;
 
     const saved_transform = ctx.getTransformation();
     defer ctx.setTransformation(saved_transform);
-    ctx.translate(width_f, height_f);
-    ctx.rotate(std.math.pi);
+    atlas.applyPanelTransform(ctx, width, height);
 
     const spinner_screen_y = center_y + 60.0 * scale;
     const title_screen_y = center_y - 27.5 * scale;
