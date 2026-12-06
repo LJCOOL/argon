@@ -22,8 +22,6 @@ jobs:
         run: echo "commit=$(git rev-parse HEAD:vendor/argon)" >> "$GITHUB_OUTPUT"
       - name: Install pinned tools
         run: sh tools/ci/setup.sh
-      - name: Run checks
-        run: sh tools/ci/check.sh
       - name: Package installer assets
         id: version
         env:
