@@ -784,7 +784,8 @@ test "loading a state adopts its sidecar" {
     try std.testing.expectEqualStrings("NEW!", &CheatCore.state);
     try std.testing.expect(!session.isOn(0));
     try std.testing.expect(session.isOn(1));
-    try std.testing.expectEqual([2]bool{ false, true }, CheatCore.enabled);
+    // Cheat B is the only one on, so it is packed into core slot 0.
+    try std.testing.expectEqual([2]bool{ true, false }, CheatCore.enabled);
 
     const restore_cheats = try tmp.dir.readFileAlloc(std.testing.io, "slot/restore.cheats", std.testing.allocator, .limited(64));
     defer std.testing.allocator.free(restore_cheats);
@@ -871,7 +872,8 @@ test "loading Restore adopts Restore's set and keeps the live set as Restore" {
     try std.testing.expectEqualStrings("REST", &CheatCore.state);
     try std.testing.expect(!session.isOn(0));
     try std.testing.expect(session.isOn(1));
-    try std.testing.expectEqual([2]bool{ false, true }, CheatCore.enabled);
+    // Cheat B is the only one on, so it is packed into core slot 0.
+    try std.testing.expectEqual([2]bool{ true, false }, CheatCore.enabled);
     const restore_cheats = try tmp.dir.readFileAlloc(std.testing.io, "slot/restore.cheats", std.testing.allocator, .limited(64));
     defer std.testing.allocator.free(restore_cheats);
     try std.testing.expectEqualStrings("A\n", restore_cheats);
