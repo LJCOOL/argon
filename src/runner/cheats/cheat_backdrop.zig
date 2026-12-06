@@ -1,10 +1,15 @@
-//! Builds the Cheats card backdrop: the paused game frame, fitted and dimmed, in panel scan order.
+//! Builds the Cheats card backdrop: the paused game frame, dimmed, in panel scan order.
 const std = @import("std");
 const core_frame = @import("core_frame");
 
 /// Halves each channel of an opaque colour.
 pub fn dim(color: u32) u32 {
     return 0xff000000 | ((color >> 1) & 0x007f7f7f);
+}
+
+/// Dims a frame already composed with the display settings, in place.
+pub fn dimInPlace(pixels: []u32) void {
+    for (pixels) |*p| p.* = dim(p.*);
 }
 
 /// Paints `out` (sw x sh, panel order) with the frame aspect-fitted and dimmed, letterboxed in black;

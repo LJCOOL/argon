@@ -29,3 +29,11 @@ test "backdrop falls back to the dimmed theme background without a frame" {
     backdrop.paint(&out, 2, 2, false, null, 0xff204060);
     for (out) |p| try std.testing.expectEqual(@as(u32, 0xff102030), p);
 }
+
+test "backdrop dims an already composed frame in place" {
+    var px = [_]u32{ 0xffffffff, 0xff204060, 0x00000000 };
+    backdrop.dimInPlace(&px);
+    try std.testing.expectEqual(@as(u32, 0xff7f7f7f), px[0]);
+    try std.testing.expectEqual(@as(u32, 0xff102030), px[1]);
+    try std.testing.expectEqual(@as(u32, 0xff000000), px[2]);
+}

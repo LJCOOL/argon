@@ -5,6 +5,7 @@ const input_map = @import("input_map");
 const UiLayout = @import("ui_layout");
 const input = @import("runner_input");
 const libretro = @import("libretro");
+const core_frame = @import("core_frame");
 const osd = @import("osd");
 const argonrun_log = @import("runner_log");
 const video = @import("../video/root.zig");
@@ -143,8 +144,8 @@ pub const Overlay = struct {
             argonrun_log.err("runner: cheats card retained pieces allocation failed");
             return;
         };
-        // Same retained frame the Save States menu captures at open.
-        cheat_backdrop.paint(backdrop, device.config.screen_width, device.config.screen_height, device.config.panel_orientation == .rotated_180, video.saveStateFrameView(), config.background);
+        // Same retained frame the Save States menu captures at open, composed with the current display settings.
+        paintBackdrop(backdrop, video.saveStateFrameView(), config.background);
         self.* = .{ .menu = .{ .visible_rows = osd.CHEATS_VISIBLE_ROWS }, .layer = layer, .backdrop = backdrop, .tile = tile, .retained = retained, .backdrop_key = video.newContentKey(), .marquee_start_ns = @intCast(video.uiNowNs()) };
         input.setCheatMenuActive(input_state, true);
     }
@@ -213,6 +214,18 @@ pub const Overlay = struct {
 };
 
 const TilePixel = std.meta.Child(@FieldType(video.OsdTile, "pixels"));
+
+/// Composes `frame` as the game shows it (scale, filter, effect, overlay), falling back to a plain fit.
+fn paintBackdrop(backdrop: []u32, frame: ?core_frame.FrameView, fallback: u32) void {
+    const sw = device.config.screen_width;
+    const sh = device.config.screen_height;
+    if (frame) |f| if (video.renderCorePreview(backdrop, .{ .x = 0, .y = 0, .width = sw, .height = sh }, f)) {
+        video.toPanelOrder(device.config.panel_orientation, backdrop, sw);
+        cheat_backdrop.dimInPlace(backdrop);
+        return;
+    };
+    cheat_backdrop.paint(backdrop, sw, sh, device.config.panel_orientation == .rotated_180, frame, fallback);
+}
 
 /// Places the card at the centre of the screen; a card larger than the screen shows only the backdrop.
 fn centredCard(layer: []const u32, tile: []const u32, tw: u32, th: u32) ?video.CardTile {

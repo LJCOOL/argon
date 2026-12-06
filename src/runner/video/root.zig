@@ -101,6 +101,8 @@ pub const renderBrightnessOsdIfActive = video.renderBrightnessOsdIfActive;
 
 /// Draws a native frame using the current viewport, overlay, and display-effect settings.
 pub const renderCorePreview = video.renderCorePreview;
+/// Reorders logical pixels into panel order in place.
+pub const toPanelOrder = @import("video_settings.zig").toPanelOrder;
 
 /// Composes a retained frame with temporary launcher settings and restores active game settings afterward.
 pub const renderCorePreviewWithSettings = video.renderCorePreviewWithSettings;
