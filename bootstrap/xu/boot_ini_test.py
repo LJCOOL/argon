@@ -29,22 +29,30 @@ class BootIniTest(unittest.TestCase):
         for line in stripped:
             for word in ("reset", "poweroff", "bootm"):
                 self.assertNotIn(word, line)
-        depth = 0
+        conditions = []  # the enclosing if lines, outermost first
         inside_card_test = False
+        boots = 0
         for line in stripped:
             if line.startswith("if "):
-                if depth == 0:
+                if not conditions:
                     inside_card_test = line.startswith("if test -e mmc 0:1 ")
-                depth += 1
+                conditions.append(line)
             elif line == "fi":
-                depth -= 1
+                conditions.pop()
             command = line.split(" ", 1)[0]
             if "fatload" in line or command == "booti":
-                self.assertTrue(depth > 0 and inside_card_test, line)
-        self.assertEqual(depth, 0)
+                self.assertTrue(conditions and inside_card_test, line)
+            if command == "booti":
+                boots += 1
+                # A failed KERNEL or dtb load must skip booti and fall through to stock.
+                self.assertIn("fatload mmc 1:1 ${kernel_addr_r} KERNEL", conditions[-1])
+                self.assertIn("fatload mmc 1:1 ${fdt_addr_r} ${dtb_name}", conditions[-1])
+        self.assertEqual(conditions, [])
+        self.assertEqual(boots, 1)
+        self.assertIn('setenv argon_initrd_addr "0x0a000000"', stripped)
         bootargs = [line for line in stripped if line.startswith("setenv bootargs ")]
         self.assertEqual(len(bootargs), 1)
-        self.assertIn("panic=20", bootargs[0])
+        self.assertTrue(bootargs[0].rstrip('"').endswith(" panic=0"), bootargs[0])
         self.assertIn("fbcon=rotate:1", bootargs[0])
         return stripped
 
