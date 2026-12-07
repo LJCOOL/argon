@@ -6,7 +6,7 @@ const std = @import("std");
 /// `xu-initrd` and `xu-probe-dist` steps that pack it into initrd images.
 pub fn register(b: *std.Build) void {
     const step = b.step("xu-boot-tests", "Run XU Mini M boot chain host tests");
-    for ([_][]const u8{ "src/boot/xu/cards_test.zig", "src/boot/xu/init_test.zig", "src/boot/xu/probe_test.zig", "tools/mkcpio_test.zig" }) |path| {
+    for ([_][]const u8{ "src/boot/xu/init_test.zig", "tools/mkcpio_test.zig" }) |path| {
         const unit = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(path),
             .target = b.graph.host,

@@ -1,13 +1,9 @@
-//! The XU Mini M initramfs /init. It never returns: it execs the Argon start
+//! `argon-xu-init --hook`, run by the stock post-sysroot hook. It never returns: it execs the Argon start
 //! script, or logs, syncs and powers off.
 const std = @import("std");
 const linux = std.os.linux;
 const init = @import("init.zig");
-const probe = @import("probe.zig");
 const LinuxOps = @import("linux_ops.zig").LinuxOps;
-
-/// Present in the probe kit's initramfs only.
-const probe_marker = "/argon-probe-mode";
 
 var ops: LinuxOps = .{};
 
@@ -19,19 +15,17 @@ fn panicPowerOff(msg: []const u8, _: ?usize) noreturn {
     powerOff(msg);
 }
 
-pub fn main() noreturn {
-    const mode: @import("cards.zig").Mode = if (ops.exists(probe_marker)) .probe else .argon;
-    switch (init.run(&ops, mode)) {
+pub fn main(args: std.process.Init.Minimal) noreturn {
+    const argv = args.args.vector;
+    const hook = argv.len > 1 and std.mem.eql(u8, std.mem.span(argv[1]), "--hook");
+    if (!hook) powerOff("not-hook");
+    switch (init.run(&ops)) {
         .exec_start => {
-            const argv = [_:null]?[*:0]const u8{ "/bin/sh", init.start_script };
+            const sh_argv = [_:null]?[*:0]const u8{ "/bin/sh", init.start_script };
             const envp = [_:null]?[*:0]const u8{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"};
-            const rc = linux.execve("/bin/sh", &argv, &envp);
+            const rc = linux.execve("/bin/sh", &sh_argv, &envp);
             var buf: [64]u8 = undefined;
             powerOff(std.fmt.bufPrint(&buf, "exec-failed errno={d}", .{@intFromEnum(linux.errno(rc))}) catch "exec-failed");
-        },
-        .probe_ready => |found| {
-            probe.report(&ops, found);
-            powerOff("probe-done");
         },
         .poweroff => |reason| powerOff(reason),
     }
