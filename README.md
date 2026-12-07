@@ -7,9 +7,11 @@
 
 # Argon
 
+Argon is a frontend for handheld retro gaming devices.
+
 ![Argon](docs/videos/hero.webp)
 
-Argon is a frontend for handheld retro gaming devices. This repository holds
+This repository holds
 Argon's system packages, their libretro cores and build scripts, and the
 theme list.
 
