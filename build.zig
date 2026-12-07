@@ -43,7 +43,7 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(production.launcher);
     b.installArtifact(production.updater);
     const host = tests.register(b, config);
-    xu_boot.register(b);
+    const xu_init = xu_boot.register(b);
     const tools = package.createTools(b, config);
 
     // A release carries every device, whichever one -Ddevice installs.
@@ -63,7 +63,7 @@ pub fn build(b: *std.Build) void {
         release_config.z2d = b.dependency("z2d", .{ .target = release_target, .optimize = optimize }).module("z2d");
         releases.set(release_device, modules.createProduction(b, release_config));
     }
-    package.register(b, config, releases, tools, host);
+    package.register(b, config, releases, tools, host, xu_init);
 
     const atlas_gen = b.addExecutable(.{
         .name = "gen_atlas",

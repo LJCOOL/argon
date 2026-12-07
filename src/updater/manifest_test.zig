@@ -368,6 +368,36 @@ test "release coverage accepts hooks for devices the helper does not know" {
     try subject.validateReleaseCoverage(candidate, flip_profile);
 }
 
+const brick_profile = "aarch64-gnu-glibc217";
+
+/// Mirrors the shipped format 4 bootstrap list, XU files included.
+const xu_release_files = [_]ReleaseFile{
+    .{ .path = "boot/bootstrap/" ++ flip_profile ++ "/argon-update", .mode = 0o755 },
+    .{ .path = "boot/bootstrap/" ++ brick_profile ++ "/argon-update", .mode = 0o755 },
+    .{ .path = "boot/argon-supervisor", .mode = 0o755 },
+    .{ .path = "boot/argon-early-start", .mode = 0o755 },
+    .{ .path = "boot/argon-xu-init", .mode = 0o755 },
+    .{ .path = "boot/argon-xu-start", .mode = 0o755 },
+    .{ .path = "boot/xu/post-sysroot.sh", .mode = 0o644 },
+    .{ .path = "ports/Install Argon.sh", .mode = 0o755 },
+    .{ .path = "boot/00-argon-miyoo-loop.ko", .mode = 0o644 },
+    .{ .path = ".tmp_update/runtime.sh", .mode = 0o755 },
+    .{ .path = "System/starts/00-argon.sh", .mode = 0o755 },
+    .{ .path = "boot/10-argon-early.ko", .mode = 0o644 },
+};
+
+test "format 4 release with XU bootstrap files passes validateReleaseCoverage for the brick profile" {
+    var bootstrap: [xu_release_files.len][]const u8 = undefined;
+    for (xu_release_files, &bootstrap) |file, *path| path.* = file.path;
+    const files = [_]ReleaseFile{
+        .{ .path = "runtime.sqfs", .mode = 0o644 },
+        .{ .path = "devices.toml", .mode = 0o644 },
+    } ++ xu_release_files;
+    var candidate = try parseRelease("[\"" ++ flip_profile ++ "\", \"" ++ brick_profile ++ "\"]", &bootstrap, &files);
+    defer candidate.deinit(std.testing.allocator);
+    try subject.validateReleaseCoverage(candidate, brick_profile);
+}
+
 test "release coverage requires the running device's profile and helper" {
     var other_only = try parseRelease("[\"" ++ next_profile ++ "\"]", &next_device_bootstrap, &next_device_files);
     defer other_only.deinit(std.testing.allocator);

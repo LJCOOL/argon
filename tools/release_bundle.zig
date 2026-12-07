@@ -3,7 +3,7 @@
 const std = @import("std");
 const zip = @import("zip_writer");
 const manifest = @import("manifest");
-const release_layout = @import("release_layout.zig");
+const release_layout = @import("release_layout");
 
 /// Writes regular bootstrap files with fixed metadata, rejecting unsafe inputs and oversized decoded content,
 /// then empty `Bios/`, `Roms/` and one sorted `Roms/<system>/` per real subdirectory of `roms`.

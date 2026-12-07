@@ -32,6 +32,10 @@ pub const bootstrap = [_]BootstrapFile{
     .{ .path = "boot/bootstrap/aarch64-gnu-glibc217/argon-update", .mode = 0o755 },
     .{ .path = "boot/argon-supervisor", .mode = 0o755 },
     .{ .path = "boot/argon-early-start", .mode = 0o755 },
+    .{ .path = "boot/argon-xu-init", .mode = 0o755 },
+    .{ .path = "boot/argon-xu-start", .mode = 0o755 },
+    .{ .path = "boot/xu/post-sysroot.sh", .mode = 0o644 },
+    .{ .path = "ports/Install Argon.sh", .mode = 0o755 },
     .{ .path = "boot/00-argon-miyoo-loop.ko", .mode = 0o644 },
     .{ .path = ".tmp_update/runtime.sh", .mode = 0o755 },
     .{ .path = "System/starts/00-argon.sh", .mode = 0o755 },
@@ -42,4 +46,4 @@ pub const bootstrap = [_]BootstrapFile{
 pub const minimum_updater = "1.1.0";
 
 /// Lists the card roots the browser installer may write when it unpacks the seed.
-pub const seed_write_roots = [_][]const u8{ ".tmp_update", "boot", "System", "Roms", "Bios" };
+pub const seed_write_roots = [_][]const u8{ ".tmp_update", "boot", "System", "Roms", "Bios", "ports" };

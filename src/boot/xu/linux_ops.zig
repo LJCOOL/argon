@@ -100,23 +100,6 @@ pub const LinuxOps = struct {
     }
 };
 
-fn createFile(path: []const u8) Error!linux.fd_t {
-    var z: Z = undefined;
-    const rc = linux.open(try z.set(path), .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
-    try check(rc);
-    return @intCast(rc);
-}
-
-fn writeAllChecked(fd: linux.fd_t, bytes: []const u8) Error!void {
-    var rest = bytes;
-    while (rest.len > 0) {
-        const rc = linux.write(fd, rest.ptr, rest.len);
-        try check(rc);
-        if (rc == 0) return error.Io;
-        rest = rest[rc..];
-    }
-}
-
 fn writeAll(fd: linux.fd_t, bytes: []const u8) void {
     var rest = bytes;
     while (rest.len > 0) {

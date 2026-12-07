@@ -1,6 +1,7 @@
 //! Writes deterministic ZIP32 archives for release payloads.
 
 const std = @import("std");
+const release_layout = @import("release_layout");
 
 const local_header_size = 30;
 const central_header_size = 46;
@@ -246,8 +247,8 @@ fn validateName(name: []const u8) !void {
 /// Reports whether `path` is a card bootstrap file: a fixed boot file or one profile's update helper.
 /// `.tmp_update/updater` is never one, so no seed or archive can carry a MinUI-style launcher.
 fn isBootstrapPath(path: []const u8) bool {
-    for ([_][]const u8{ "boot/00-argon-miyoo-loop.ko", "boot/10-argon-early.ko", "boot/argon-early-start", "boot/argon-supervisor", ".tmp_update/runtime.sh", "System/starts/00-argon.sh" }) |allowed| {
-        if (std.mem.eql(u8, path, allowed)) return true;
+    for (release_layout.bootstrap) |file| {
+        if (std.mem.eql(u8, path, file.path)) return true;
     }
     if (!std.mem.startsWith(u8, path, "boot/bootstrap/")) return false;
     var parts = std.mem.splitScalar(u8, path["boot/bootstrap/".len..], '/');

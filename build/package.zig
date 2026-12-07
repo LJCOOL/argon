@@ -28,10 +28,16 @@ pub fn createTools(b: *std.Build, config: modules.Config) Tools {
         .link_libc = true,
     });
     modules.addUpdaterFsCompat(b, package_manifest_mod);
+    const release_layout_mod = b.createModule(.{
+        .root_source_file = b.path("tools/release_layout.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+    });
     const package_writer_mod = b.createModule(.{
         .root_source_file = b.path("tools/zip_writer.zig"),
         .target = b.graph.host,
         .optimize = optimize,
+        .imports = &.{.{ .name = "release_layout", .module = release_layout_mod }},
     });
     const package_module = b.createModule(.{
         .root_source_file = b.path("tools/make_update_package.zig"),
@@ -40,6 +46,7 @@ pub fn createTools(b: *std.Build, config: modules.Config) Tools {
         .imports = &.{
             .{ .name = "manifest", .module = package_manifest_mod },
             .{ .name = "zip_writer", .module = package_writer_mod },
+            .{ .name = "release_layout", .module = release_layout_mod },
         },
     });
     const package_tests = b.addTest(.{
@@ -59,7 +66,7 @@ pub fn createTools(b: *std.Build, config: modules.Config) Tools {
 }
 
 /// Registers deployment, deterministic archives, and updater integration dependencies.
-pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(modules.Device, modules.Production), tools: Tools, host: tests.HostTests) void {
+pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(modules.Device, modules.Production), tools: Tools, host: tests.HostTests, xu_init: *std.Build.Step.Compile) void {
     const optimize = config.optimize;
     const version = config.version;
     const test_step = host.aggregate;
@@ -87,7 +94,7 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(m
     const argon_pushed = " && test -n \"$(git -C vendor/argon branch -r --contains HEAD)\"" ++
         " || { echo 'vendor/argon HEAD is not pushed; push it or pass -Dallow-unpushed-argon' >&2; exit 1; }";
     const preflight = b.addSystemCommand(&.{
-        "sh", "-c",
+        "sh",                                                                              "-c",
         b.fmt("{s}{s}", .{ argon_clean, if (allow_unpushed_argon) "" else argon_pushed }),
     });
     assembly_step.dependOn(&preflight.step);
@@ -154,6 +161,18 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(m
     const cp_hook = b.addSystemCommand(&.{ "sh", "-c", "mkdir -p dist/System/starts && install -m 0755 bootstrap/argon-brick-hook dist/System/starts/00-argon.sh" });
     cp_hook.step.dependOn(&preflight.step);
     assembly_step.dependOn(&cp_hook.step);
+
+    // XU Mini M boot files and the stock Ports installer; inert on Flip and Brick cards.
+    const cp_xu = b.addSystemCommand(&.{
+        "sh", "-c",
+        "mkdir -p dist/boot/xu dist/ports && install -m 0755 \"$0\" dist/boot/argon-xu-init" ++
+            " && install -m 0755 bootstrap/argon-xu-start dist/boot/argon-xu-start" ++
+            " && install -m 0644 bootstrap/xu/post-sysroot.sh dist/boot/xu/post-sysroot.sh" ++
+            " && install -m 0755 'bootstrap/xu/Install Argon.sh' 'dist/ports/Install Argon.sh'",
+    });
+    cp_xu.addFileArg(xu_init.getEmittedBin());
+    cp_xu.step.dependOn(&preflight.step);
+    assembly_step.dependOn(&cp_xu.step);
 
     const mk_themes_dir = b.addSystemCommand(&.{
         "sh", "-c", "mkdir -p " ++ common_dir ++ "/system",

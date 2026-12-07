@@ -46,6 +46,10 @@ const expected_bootstrap = [_][]const u8{
     "boot/bootstrap/" ++ brick_profile ++ "/argon-update",
     "boot/argon-supervisor",
     "boot/argon-early-start",
+    "boot/argon-xu-init",
+    "boot/argon-xu-start",
+    "boot/xu/post-sysroot.sh",
+    "ports/Install Argon.sh",
     "boot/00-argon-miyoo-loop.ko",
     ".tmp_update/runtime.sh",
     "System/starts/00-argon.sh",
@@ -74,6 +78,10 @@ const PackageFixture = struct {
         try fixture.write("boot/10-argon-early.ko", "early module", 0o644);
         try fixture.write("boot/argon-early-start", "early helper", 0o755);
         try fixture.write("boot/argon-supervisor", "supervisor", 0o755);
+        try fixture.write("boot/argon-xu-init", "xu init", 0o755);
+        try fixture.write("boot/argon-xu-start", "xu start", 0o755);
+        try fixture.write("boot/xu/post-sysroot.sh", "# argon-xu-hook v1\n", 0o644);
+        try fixture.write("ports/Install Argon.sh", "#!/bin/sh\ninstall\n", 0o755);
         try fixture.write("boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
         try fixture.write("boot/bootstrap/" ++ brick_profile ++ "/argon-update", &a64_elf, 0o755);
         return fixture;
@@ -153,9 +161,13 @@ const PackageFixture = struct {
             "boot/10-argon-early.ko",
             "boot/argon-early-start",
             "boot/argon-supervisor",
+            "boot/argon-xu-init",
+            "boot/argon-xu-start",
             "boot/bootstrap/" ++ brick_profile ++ "/argon-update",
             "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
+            "boot/xu/post-sysroot.sh",
             "devices.toml",
+            "ports/Install Argon.sh",
             "runtime.sqfs",
         };
     }
@@ -273,7 +285,7 @@ test "two-profile release manifest is format 4 in publication order" {
     try std.testing.expectEqual(expected_bootstrap.len, parsed.bootstrap.len);
     for (expected_bootstrap, parsed.bootstrap) |expected, actual| try std.testing.expectEqualStrings(expected, actual);
     for (parsed.files) |record| {
-        const expected_mode: u32 = if (std.mem.endsWith(u8, record.path, ".ko") or std.mem.indexOfScalar(u8, record.path, '/') == null) 0o644 else 0o755;
+        const expected_mode: u32 = if (std.mem.endsWith(u8, record.path, ".ko") or std.mem.eql(u8, record.path, "boot/xu/post-sysroot.sh") or std.mem.indexOfScalar(u8, record.path, '/') == null) 0o644 else 0o755;
         try std.testing.expectEqual(expected_mode, record.mode);
     }
 }

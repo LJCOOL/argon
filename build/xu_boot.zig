@@ -4,8 +4,9 @@ const std = @import("std");
 
 /// Adds the `xu-boot-tests` step (attached to the aggregate `test` step), the
 /// `argon-xu-init` step installing the static aarch64 init, and the `xu-kit` step
-/// that writes the card-root device test kit to `dist/xu`.
-pub fn register(b: *std.Build) void {
+/// that writes the card-root device test kit to `dist/xu`. Returns the init so
+/// packaging can stage it.
+pub fn register(b: *std.Build) *std.Build.Step.Compile {
     const step = b.step("xu-boot-tests", "Run XU Mini M boot chain host tests");
     const unit = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/boot/xu/init_test.zig"),
@@ -39,4 +40,5 @@ pub fn register(b: *std.Build) void {
     kit.addCopyFileToSource(b.path("bootstrap/xu/post-sysroot.sh"), "dist/xu/boot/xu/post-sysroot.sh");
     kit.addCopyFileToSource(b.path("bootstrap/xu/Install Argon.sh"), "dist/xu/ports/Install Argon.sh");
     b.step("xu-kit", "Write the XU Mini M device test kit to dist/xu").dependOn(&kit.step);
+    return exe;
 }

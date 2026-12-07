@@ -4,7 +4,7 @@ const std = @import("std");
 const manifest = @import("manifest");
 const zip_writer = @import("zip_writer");
 const release_bundle = @import("release_bundle.zig");
-const release_layout = @import("release_layout.zig");
+const release_layout = @import("release_layout");
 
 const PackageVersion = manifest.Version;
 
