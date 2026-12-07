@@ -75,6 +75,18 @@ const FakeOps = struct {
         _ = line;
     }
 
+    pub fn setLogFile(self: *FakeOps, path: []const u8) void {
+        self.record("logfile {s}", .{path});
+    }
+
+    pub fn copyFile(self: *FakeOps, src: []const u8, dst: []const u8) !void {
+        self.record("copy {s} {s}", .{ src, dst });
+    }
+
+    pub fn writeFile(self: *FakeOps, path: []const u8, bytes: []const u8) !void {
+        self.record("write {s}\n{s}", .{ path, bytes });
+    }
+
     pub fn switchRoot(self: *FakeOps, new_root: []const u8) !void {
         self.record("switchRoot {s}", .{new_root});
     }
@@ -180,6 +192,53 @@ test "probe mode stops before system" {
     try std.testing.expectEqualStrings("mmcblk0p1", out.probe_ready.argon);
     try std.testing.expectEqual(@as(usize, 0), ops.count("loop"));
     try ops.expectInOrder(&.{"mount vfat /dev/mmcblk0p1 /cards/mmcblk0p1 remount -"});
+}
+
+test "argon boot logs to the argon card" {
+    var ops: FakeOps = .{ .files = &all_files, .partitions = &both };
+    defer ops.deinit();
+    _ = init.run(&ops, .argon);
+    try ops.expectInOrder(&.{
+        "mount vfat /dev/mmcblk0p1 /cards/mmcblk0p1 remount -",
+        "mkdir /cards/mmcblk0p1/.logs",
+        "logfile /cards/mmcblk0p1/.logs/argon-xu-init.log",
+    });
+}
+
+test "probe mode without stock boot writes a rescue report to the probe card" {
+    var ops: FakeOps = .{ .files = &probe_files, .partitions = &.{"mmcblk0p1"} };
+    defer ops.deinit();
+    const out = init.run(&ops, .probe);
+    try std.testing.expectEqualStrings("no-stock-boot", out.poweroff);
+    try ops.expectInOrder(&.{
+        "mount vfat /dev/mmcblk0p1 /cards/mmcblk0p1 ro -",
+        "mount vfat /dev/mmcblk0p1 /cards/mmcblk0p1 remount -",
+        "mkdir /cards/mmcblk0p1/argon-probe/report",
+        "logfile /cards/mmcblk0p1/argon-probe/report/argon-xu-init.log",
+        "copy /proc/partitions /cards/mmcblk0p1/argon-probe/report/proc-partitions.txt",
+        "write /cards/mmcblk0p1/argon-probe/report/partitions.txt\n" ++
+            "mmcblk0p1 kernel=no system=no supervisor=no probe_dir=yes\n",
+    });
+}
+
+test "probe rescue never remounts a partition with KERNEL or SYSTEM" {
+    const files = [_][]const u8{ "/cards/mmcblk1p1/KERNEL", "/cards/mmcblk1p1/argon-probe" };
+    var ops: FakeOps = .{ .files = &files, .partitions = &.{"mmcblk1p1"} };
+    defer ops.deinit();
+    const out = init.run(&ops, .probe);
+    try std.testing.expectEqualStrings("no-stock-boot", out.poweroff);
+    for (ops.calls.items) |c| try std.testing.expect(std.mem.indexOf(u8, c, "remount") == null);
+    try std.testing.expectEqual(@as(usize, 0), ops.count("write"));
+    try std.testing.expectEqual(@as(usize, 0), ops.count("copy"));
+}
+
+test "argon mode without stock boot writes no rescue report" {
+    const files = argon_files ++ probe_files;
+    var ops: FakeOps = .{ .files = &files, .partitions = &.{"mmcblk0p1"} };
+    defer ops.deinit();
+    _ = init.run(&ops, .argon);
+    try std.testing.expectEqual(@as(usize, 0), ops.count("write"));
+    for (ops.calls.items) |c| try std.testing.expect(std.mem.indexOf(u8, c, "remount") == null);
 }
 
 test "only mmcblk partitions are listed" {

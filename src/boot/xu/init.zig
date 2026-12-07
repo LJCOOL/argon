@@ -31,6 +31,9 @@ const max_parts = 16;
 /// `.probe_ready` outlive `run`; /init is single-threaded.
 var part_names: [max_parts][32]u8 = undefined;
 var part_lens: [max_parts]usize = undefined;
+/// What each partition in `part_names[0..part_count]` held; null when it did not mount.
+var part_info: [max_parts]?cards.Partition = undefined;
+var part_count: usize = 0;
 
 pub fn run(ops: anytype, mode: cards.Mode) Outcome {
     return runSteps(ops, mode) catch |err| switch (err) {
@@ -69,6 +72,7 @@ fn runSteps(ops: anytype, mode: cards.Mode) error{Step}!Outcome {
             error.NoStockBoot => "no-stock-boot",
             error.NoArgonCard => "no-argon-card",
         };
+        if (mode == .probe) writeRescue(ops);
         return .{ .poweroff = reason };
     };
 
@@ -78,6 +82,12 @@ fn runSteps(ops: anytype, mode: cards.Mode) error{Step}!Outcome {
     const argon_dev = pathPrint(&path_b, "/dev/{s}", .{found.argon});
     ops.mountFs(argon_dev, argon_dir, "vfat", ms_remount, null) catch |err|
         return fail(ops, "remount-argon", err);
+    {
+        var log_dir: [96]u8 = undefined;
+        var log_file: [128]u8 = undefined;
+        ops.mkdirP(pathPrint(&log_dir, "/cards/{s}/.logs", .{found.argon})) catch {};
+        ops.setLogFile(pathPrint(&log_file, "/cards/{s}/" ++ log_rel, .{found.argon}));
+    }
     {
         var buf: [96]u8 = undefined;
         ops.log(std.fmt.bufPrint(&buf, "boot={s} argon={s}", .{ found.boot, found.argon }) catch "cards");
@@ -116,19 +126,20 @@ fn runSteps(ops: anytype, mode: cards.Mode) error{Step}!Outcome {
 fn findCards(ops: anytype, mode: cards.Mode) cards.SelectError!Cards {
     var parts: [max_parts]cards.Partition = undefined;
     var count: usize = 0;
-    var attempted: usize = 0; // names in `part_names[0..attempted]` were tried
+    part_count = 0; // names in `part_names[0..part_count]` were tried
     var last_err: cards.SelectError = error.NoStockBoot;
     var poll: usize = 0;
     while (poll < poll_limit) : (poll += 1) {
         if (poll > 0) ops.sleepMs(poll_interval_ms);
         var list_buf: [16][32]u8 = undefined;
         for (ops.listPartitions(&list_buf)) |name| {
-            if (attempted == max_parts or name.len > 32 or seen(name, attempted)) continue;
-            @memcpy(part_names[attempted][0..name.len], name);
-            part_lens[attempted] = name.len;
-            const stored = part_names[attempted][0..name.len];
-            attempted += 1;
-            if (probePartition(ops, stored)) |p| {
+            if (part_count == max_parts or name.len > 32 or seen(name)) continue;
+            @memcpy(part_names[part_count][0..name.len], name);
+            part_lens[part_count] = name.len;
+            const stored = part_names[part_count][0..name.len];
+            part_info[part_count] = probePartition(ops, stored);
+            part_count += 1;
+            if (part_info[part_count - 1]) |p| {
                 parts[count] = p;
                 count += 1;
             }
@@ -138,11 +149,57 @@ fn findCards(ops: anytype, mode: cards.Mode) cards.SelectError!Cards {
     return last_err;
 }
 
-fn seen(name: []const u8, attempted: usize) bool {
-    for (part_names[0..attempted], part_lens[0..attempted]) |*n, len| {
+fn seen(name: []const u8) bool {
+    for (part_names[0..part_count], part_lens[0..part_count]) |*n, len| {
         if (std.mem.eql(u8, n[0..len], name)) return true;
     }
     return false;
+}
+
+/// Probe mode found no usable card pair: write what it saw to the first
+/// partition with `argon-probe/`, never one holding KERNEL or SYSTEM.
+fn writeRescue(ops: anytype) void {
+    const rescue = for (part_info[0..part_count]) |info| {
+        const p = info orelse continue;
+        if (p.has_probe_dir and !p.has_kernel and !p.has_system) break p;
+    } else {
+        ops.log("rescue: no probe card");
+        return;
+    };
+    var dir_buf: [64]u8 = undefined;
+    var dev_buf: [64]u8 = undefined;
+    const dir = pathPrint(&dir_buf, "/cards/{s}", .{rescue.name});
+    ops.mountFs(pathPrint(&dev_buf, "/dev/{s}", .{rescue.name}), dir, "vfat", ms_remount, null) catch |err| {
+        var buf: [96]u8 = undefined;
+        ops.log(std.fmt.bufPrint(&buf, "rescue remount failed: {t}", .{err}) catch "rescue remount failed");
+        return;
+    };
+    var report_buf: [96]u8 = undefined;
+    const report = pathPrint(&report_buf, "/cards/{s}/argon-probe/report", .{rescue.name});
+    ops.mkdirP(report) catch |err| {
+        var buf: [96]u8 = undefined;
+        ops.log(std.fmt.bufPrint(&buf, "rescue mkdir failed: {t}", .{err}) catch "rescue mkdir failed");
+        return;
+    };
+    var path_buf: [160]u8 = undefined;
+    ops.setLogFile(pathPrint(&path_buf, "{s}/argon-xu-init.log", .{report}));
+    ops.copyFile("/proc/partitions", pathPrint(&path_buf, "{s}/proc-partitions.txt", .{report})) catch
+        ops.log("rescue: proc-partitions.txt failed");
+
+    var body: [max_parts * 96]u8 = undefined;
+    var len: usize = 0;
+    for (part_names[0..part_count], part_lens[0..part_count], part_info[0..part_count]) |*n, name_len, info| {
+        const line = if (info) |p| std.fmt.bufPrint(body[len..], "{s} kernel={s} system={s} supervisor={s} probe_dir={s}\n", .{
+            n[0..name_len], yesNo(p.has_kernel), yesNo(p.has_system), yesNo(p.has_supervisor), yesNo(p.has_probe_dir),
+        }) else std.fmt.bufPrint(body[len..], "{s} unmountable\n", .{n[0..name_len]});
+        len += (line catch break).len;
+    }
+    ops.writeFile(pathPrint(&path_buf, "{s}/partitions.txt", .{report}), body[0..len]) catch
+        ops.log("rescue: partitions.txt failed");
+}
+
+fn yesNo(b: bool) []const u8 {
+    return if (b) "yes" else "no";
 }
 
 /// Mounts `/dev/<name>` read-only at `/cards/<name>`; null when it does not mount.

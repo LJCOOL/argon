@@ -40,20 +40,13 @@ pub const LinuxOps = struct {
     log_file: [96]u8 = undefined,
     log_file_len: usize = 0,
 
-    pub fn mountFs(self: *LinuxOps, src: []const u8, dst: []const u8, fstype: []const u8, flags: u32, data: ?[]const u8) Error!void {
+    pub fn mountFs(_: *LinuxOps, src: []const u8, dst: []const u8, fstype: []const u8, flags: u32, data: ?[]const u8) Error!void {
         var s: Z = undefined;
         var d: Z = undefined;
         var t: Z = undefined;
         var o: Z = undefined;
         const data_ptr: usize = if (data) |v| @intFromPtr((try o.set(v)).ptr) else 0;
         try check(linux.mount(try s.set(src), try d.set(dst), try t.set(fstype), flags, data_ptr));
-        // A read-write remount under /cards is the Argon card: start its log.
-        if (flags & init.ms_remount != 0 and flags & init.ms_rdonly == 0 and std.mem.startsWith(u8, dst, "/cards/")) {
-            const dir = std.fmt.bufPrint(&self.log_file, "{s}/.logs", .{dst}) catch return;
-            self.mkdirP(dir) catch {};
-            const path = std.fmt.bufPrint(&self.log_file, "{s}/" ++ init.log_rel, .{dst}) catch return;
-            self.setLogFile(path);
-        }
     }
 
     pub fn moveMount(self: *LinuxOps, src: []const u8, dst: []const u8) Error!void {
@@ -225,7 +218,8 @@ pub const LinuxOps = struct {
         self.setLogFile(init.log_path);
     }
 
-    fn setLogFile(self: *LinuxOps, path: []const u8) void {
+    /// Sends the log to `path` from now on, flushing lines held so far.
+    pub fn setLogFile(self: *LinuxOps, path: []const u8) void {
         if (path.len > self.log_file.len) return;
         std.mem.copyForwards(u8, self.log_file[0..path.len], path);
         self.log_file_len = path.len;
