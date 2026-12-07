@@ -18,6 +18,7 @@ PROFILE=${ARGON_PROFILE:-armv7-neon-gnueabihf-glibc217}
 case "$PROFILE" in
     armv7-neon-gnueabihf-glibc217) SYSTEM_LIBS=/lib:/config/lib:/customer/lib ;;
     aarch64-gnu-glibc217) SYSTEM_LIBS=/lib:/usr/lib ;;
+    aarch64-a35-gnu-glibc217) SYSTEM_LIBS=/lib:/usr/lib ;;
     *) SYSTEM_LIBS= ;;
 esac
 ARGON_PROFILE=$PROFILE
