@@ -6,4 +6,5 @@ ARGON_TEST_SUPERVISOR="$PWD/bootstrap/argon-supervisor" sh bootstrap/updater_tes
 sh bootstrap/brick_hook_test.sh
 sh bootstrap/xu_start_test.sh
 sh bootstrap/xu_hook_test.sh
+sh bootstrap/xu_install_test.sh
 sh tools/record/make_webp_test.sh
