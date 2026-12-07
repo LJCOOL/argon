@@ -6,6 +6,7 @@ const FakeOps = struct {
     calls: std.ArrayList([]const u8) = .empty,
     fail_remount: bool = false,
     fail_overlay: bool = false,
+    missing_start: bool = false,
 
     fn deinit(self: *FakeOps) void {
         for (self.calls.items) |c| std.testing.allocator.free(c);
@@ -27,6 +28,11 @@ const FakeOps = struct {
 
     pub fn moveMount(self: *FakeOps, src: []const u8, dst: []const u8) !void {
         self.record("move {s} {s}", .{ src, dst });
+    }
+
+    pub fn exists(self: *FakeOps, path: []const u8) bool {
+        self.record("exists {s}", .{path});
+        return !self.missing_start;
     }
 
     pub fn mkdirP(self: *FakeOps, path: []const u8) !void {
@@ -117,4 +123,13 @@ test "overlay failure powers off" {
     try std.testing.expectEqualStrings("mount-overlay", out.poweroff);
     try std.testing.expectEqual(@as(usize, 0), ops.count("switch_root"));
     try std.testing.expectEqual(@as(usize, 0), ops.count("move"));
+}
+
+test "missing start script powers off before switch_root" {
+    var ops: FakeOps = .{ .missing_start = true };
+    defer ops.deinit();
+    const out = init.run(&ops);
+    try std.testing.expectEqualStrings("missing-start", out.poweroff);
+    try ops.expectInOrder(&.{"exists /newroot/mnt/SDCARD/boot/argon-xu-start"});
+    try std.testing.expectEqual(@as(usize, 0), ops.count("switch_root"));
 }

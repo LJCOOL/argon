@@ -82,6 +82,9 @@ prepare cpfail 1 none cp
 run_install
 [ "$RC" != 0 ] || fail "cp failure exit 0"
 contains remount,ro "$EVENTS"; absent reboot "$EVENTS"
+ro_line=$(grep -n 'remount,ro' "$EVENTS" | head -n 1 | cut -d: -f1)
+sleep_line=$(grep -n 'sleep 5' "$EVENTS" | head -n 1 | cut -d: -f1)
+[ -n "$ro_line" ] && [ -n "$sleep_line" ] && [ "$ro_line" -lt "$sleep_line" ] || fail "ro not restored before sleep"
 [ ! -e "$P/flash/post-sysroot.sh.new" ] || fail ".new left after failure"
 [ ! -e "$P/flash/post-sysroot.sh" ] || fail "hook written despite failure"
 contains "writing TF1 failed" "$CARD/out"

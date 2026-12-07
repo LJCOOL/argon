@@ -67,6 +67,7 @@ fn runSteps(ops: anytype) error{Step}!Outcome {
     try move(ops, "move-sys", "/sys", "/newroot/sys");
     try mount(ops, "mount-tmp", "tmpfs", "/newroot/tmp", "tmpfs", 0, null);
 
+    if (!ops.exists("/newroot" ++ start_script)) return fail(ops, "missing-start", error.NoEntry);
     ops.switchRoot("/newroot") catch |err| return fail(ops, "switch-root", err);
     ops.log("switched root");
     return .exec_start;

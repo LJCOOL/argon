@@ -8,9 +8,17 @@ DST=$P/flash/post-sysroot.sh
 
 mkdir -p "$P/storage/TF2/.logs" 2>/dev/null
 
+RW=0
+restore_ro() {
+    [ "$RW" = 1 ] || return 0
+    RW=0
+    mount -o remount,ro "$P/flash" >> "$LOG" 2>&1
+}
+
 die() {
     echo "Install Argon: $*"
     echo "Install Argon: $*" >> "$LOG" 2>/dev/null
+    restore_ro
     sleep 5
     exit 1
 }
@@ -27,7 +35,8 @@ if [ -f "$DST" ]; then
 fi
 
 mount -o remount,rw "$P/flash" >> "$LOG" 2>&1 || die "cannot write TF1"
-trap 'mount -o remount,ro "$P/flash"' EXIT
+RW=1
+trap restore_ro EXIT
 
 if ! { cp "$SRC" "$DST.new" && sync && mv "$DST.new" "$DST" && sync; } >> "$LOG" 2>&1; then
     rm -f "$DST.new"
@@ -35,7 +44,7 @@ if ! { cp "$SRC" "$DST.new" && sync && mv "$DST.new" "$DST" && sync; } >> "$LOG"
 fi
 
 echo "installed hook" >> "$LOG" 2>/dev/null
-mount -o remount,ro "$P/flash" >> "$LOG" 2>&1
+restore_ro
 trap - EXIT
 sync
 reboot

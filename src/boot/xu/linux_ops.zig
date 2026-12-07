@@ -38,6 +38,12 @@ pub const LinuxOps = struct {
         }
     }
 
+    pub fn exists(_: *LinuxOps, path: []const u8) bool {
+        var z: Z = undefined;
+        const p = z.set(path) catch return false;
+        return linux.errno(linux.access(p, linux.F_OK)) == .SUCCESS;
+    }
+
     pub fn mkdirP(_: *LinuxOps, path: []const u8) Error!void {
         var z: Z = undefined;
         const full = try z.set(path);
