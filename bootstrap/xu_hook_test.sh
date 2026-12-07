@@ -12,6 +12,7 @@ absent() { ! grep -F -- "$1" "$2" > /dev/null || fail "$1 unexpectedly in $2"; }
 
 # $1 name, $2 1 when the device node exists, $3 mount stub mode: card, plain, fail
 prepare() {
+    unset NOINIT NOEXEC NOSTART UMOUNTFAIL APPEAR CHECKRC
     CARD=$TMP/$1
     EVENTS=$CARD/events
     mkdir -p "$CARD/bin" "$CARD/root/dev"
@@ -26,19 +27,40 @@ case "$3" in
         mkdir -p "$CARD/root/argon-tf2/boot"
         : > "$CARD/root/argon-tf2/boot/argon-supervisor"
         [ -n "\$NOSTART" ] || : > "$CARD/root/argon-tf2/boot/argon-xu-start"
-        printf '#!/bin/sh\n[ "\$1" = --check ] && exit \$CHECKRC\necho "init \$1" >> "$EVENTS"\n' > "$CARD/root/argon-tf2/boot/argon-xu-init"
-        chmod +x "$CARD/root/argon-tf2/boot/argon-xu-init" ;;
+        if [ -z "\$NOINIT" ]; then
+            printf '#!/bin/sh\n[ "\$1" = --check ] && exit \$CHECKRC\necho "init \$1" >> "$EVENTS"\n' > "$CARD/root/argon-tf2/boot/argon-xu-init"
+            [ -n "\$NOEXEC" ] || chmod +x "$CARD/root/argon-tf2/boot/argon-xu-init"
+        fi ;;
     plain) mkdir -p "$CARD/root/argon-tf2/boot" ;;
 esac
 STUB
-    printf '#!/bin/sh\necho umount >> "%s"\n' "$EVENTS" > "$CARD/bin/umount"
-    printf '#!/bin/sh\necho x >> "%s"\n' "$CARD/sleeps" > "$CARD/bin/sleep"
+    cat > "$CARD/bin/umount" <<STUB
+#!/bin/sh
+echo "umount \$*" >> "$EVENTS"
+if [ -n "\$UMOUNTFAIL" ] && [ "\$1" != -l ]; then exit 1; fi
+rm -rf "$CARD/root/argon-tf2/boot"
+exit 0
+STUB
+    cat > "$CARD/bin/sleep" <<STUB
+#!/bin/sh
+echo x >> "$CARD/sleeps"
+n=\$(wc -l < "$CARD/sleeps" | tr -d ' ')
+[ -n "\$APPEAR" ] && [ "\$n" -ge "\$APPEAR" ] && : > "$CARD/root/dev/mmcblk1p1"
+exit 0
+STUB
     chmod +x "$CARD/bin/mount" "$CARD/bin/umount" "$CARD/bin/sleep"
 }
 
 run_hook() {
     PATH=$CARD/bin:$PATH ARGON_HOOK_PREFIX=$CARD/root ARGON_HOOK_DEVTEST=-e \
-        sh -c ". '$HOOK'; echo stock-continues" > "$CARD/out" 2>&1 || fail "shell failed: $(cat "$CARD/out")"
+        sh -c ". '$HOOK'; echo stock-continues; echo leak=\$(set | grep -c '^argon_')" > "$CARD/out" 2>&1 || fail "shell failed: $(cat "$CARD/out")"
+}
+
+# Return paths: stock continues, no argon_* variable leaks, /argon-tf2 is gone.
+returned() {
+    contains stock-continues "$CARD/out"
+    contains "leak=0" "$CARD/out"
+    [ ! -e "$CARD/root/argon-tf2" ] || fail "/argon-tf2 left behind"
 }
 
 prepare card 1 card
@@ -49,29 +71,57 @@ absent umount "$EVENTS"
 
 prepare badinit 1 card
 CHECKRC=1 run_hook
-contains umount "$EVENTS"; absent init "$EVENTS"
-contains stock-continues "$CARD/out"
+contains umount "$EVENTS"; absent "init --hook" "$EVENTS"
+returned
 
 prepare nostart 1 card
 NOSTART=1 CHECKRC=0 run_hook
-contains umount "$EVENTS"; absent init "$EVENTS"
-contains stock-continues "$CARD/out"
+contains umount "$EVENTS"; absent "init --hook" "$EVENTS"
+returned
 
 prepare plain 1 plain
 run_hook
-contains mount "$EVENTS"; contains umount "$EVENTS"; absent init "$EVENTS"
-contains stock-continues "$CARD/out"
+contains mount "$EVENTS"; contains umount "$EVENTS"; absent "init --hook" "$EVENTS"
+returned
 
 prepare nocard 0 card
 run_hook
 [ "$(wc -l < "$CARD/sleeps" | tr -d ' ')" = 40 ] || fail "expected 40 polls"
-absent mount "$EVENTS"; contains stock-continues "$CARD/out"
+absent mount "$EVENTS"; returned
 
 prepare mountfail 1 fail
 run_hook
-contains mount "$EVENTS"; absent umount "$EVENTS"; absent init "$EVENTS"
-contains stock-continues "$CARD/out"
+contains mount "$EVENTS"; absent umount "$EVENTS"; absent "init --hook" "$EVENTS"
+returned
+
+prepare noinit 1 card
+NOINIT=1 CHECKRC=0 run_hook
+contains umount "$EVENTS"; absent "init --hook" "$EVENTS"
+returned
+
+prepare noexec 1 card
+NOEXEC=1 CHECKRC=0 run_hook
+contains umount "$EVENTS"; absent "init --hook" "$EVENTS"
+returned
+
+# umount failure falls back to a lazy unmount and never exits
+prepare umountfail 1 card
+UMOUNTFAIL=1 CHECKRC=1 run_hook
+contains "umount -l" "$EVENTS"
+returned
+
+# device appears after a few polls
+prepare late 0 card
+APPEAR=5 CHECKRC=0 run_hook
+contains "init --hook" "$EVENTS"
+absent stock-continues "$CARD/out"
+[ "$(wc -l < "$CARD/sleeps" | tr -d ' ')" = 5 ] || fail "expected 5 polls"
+
+# the test seam is ignored without a prefix: production tests with -b
+prepare noprefix 1 card
+PATH=$CARD/bin:$PATH ARGON_HOOK_DEVTEST=-e sh -c ". '$HOOK'; echo \"t=\$argon_t\"" > "$CARD/out" 2>&1 || :
+absent "t=-e" "$CARD/out"
 
 [ "$(head -1 "$HOOK")" = "# argon-xu-hook v1" ] || fail "first line is not the marker"
-! grep -E '^[[:space:]]*(exit|set -e)' "$HOOK" > /dev/null || fail "hook uses exit or set -e"
+! grep -v '^[[:space:]]*#' "$HOOK" | grep -wE 'exit|set -e' > /dev/null || fail "hook uses exit or set -e"
 echo "xu hook tests passed"
