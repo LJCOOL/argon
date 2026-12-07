@@ -17,6 +17,14 @@ test "inactive owner hold release is idempotent" {
     try std.testing.expect(!hold.active);
 }
 
+/// Returns one row of opaque black BGRA pixels.
+fn opaqueBlackRow() [device.config.screen_width * 4]u8 {
+    var row: [device.config.screen_width * 4]u8 = [_]u8{0} ** (device.config.screen_width * 4);
+    var i: usize = 3;
+    while (i < row.len) : (i += 4) row[i] = 0xFF;
+    return row;
+}
+
 fn fillGradient(buf: *[fb_size]u8, v: u8) void {
     @memset(buf, v);
 
@@ -44,8 +52,25 @@ test "squeeze t=1 renders top and bottom rows black" {
     const row_stride = device.config.screen_width * 4;
     const top = dest[0..row_stride];
     const bottom = dest[(device.config.screen_height - 1) * row_stride .. device.config.screen_height * row_stride];
-    try std.testing.expectEqualSlices(u8, &[_]u8{0} ** row_stride, top);
-    try std.testing.expectEqualSlices(u8, &[_]u8{0} ** row_stride, bottom);
+    const black = opaqueBlackRow();
+    try std.testing.expectEqualSlices(u8, &black, top);
+    try std.testing.expectEqualSlices(u8, &black, bottom);
+}
+
+test "squeeze renders opaque pixels from a transparent source" {
+    var src: [fb_size]u8 = undefined;
+    var dest: [fb_size]u8 = undefined;
+    @memset(&src, 0);
+    renderCrtSqueezeFrame(0.5, &src, &dest);
+    var i: usize = 3;
+    while (i < dest.len) : (i += 4) try std.testing.expectEqual(@as(u8, 0xFF), dest[i]);
+}
+
+test "the final shutdown frame is opaque black" {
+    var i: usize = 0;
+    while (i < fb_size) : (i += 4) {
+        try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0xFF }, subject.fb_black_buf[i..][0..4]);
+    }
 }
 
 test "fade t=0 renders the source center row unchanged (brightness 1.0)" {
@@ -67,8 +92,9 @@ test "fade t=1 renders all rows black (brightness 0)" {
     renderCrtFadeFrame(1.0, &src, &dest);
     var y: u32 = 0;
     const row_stride = device.config.screen_width * 4;
+    const black = opaqueBlackRow();
     while (y < device.config.screen_height) : (y += 1) {
-        try std.testing.expectEqualSlices(u8, &[_]u8{0} ** row_stride, dest[y * row_stride .. (y + 1) * row_stride]);
+        try std.testing.expectEqualSlices(u8, &black, dest[y * row_stride .. (y + 1) * row_stride]);
     }
 }
 
@@ -99,4 +125,10 @@ test "wake frame t runs from 1 to 0 over the duration" {
     try std.testing.expectEqual(@as(f32, 1.0), subject.wakeFrameT(0, 300));
     try std.testing.expectEqual(@as(f32, 0.5), subject.wakeFrameT(150, 300));
     try std.testing.expectEqual(@as(f32, 0.0), subject.wakeFrameT(400, 300));
+}
+
+test "animation pans only when fb0 is off page 0" {
+    try std.testing.expect(!subject.animPanNeeded(0));
+    try std.testing.expect(subject.animPanNeeded(768));
+    try std.testing.expect(subject.animPanNeeded(1536));
 }

@@ -819,7 +819,7 @@ fn checkHallSensor(state: *DaemonState, status_fd: i32) bool {
             const bfd_i: isize = @bitCast(bfd_raw);
             if (bfd_i >= 0) {
                 const bfd: i32 = @intCast(bfd_i);
-                _ = linux.write(bfd, &power.fb_zero_buf, power.fb_size);
+                _ = linux.write(bfd, &power.fb_black_buf, power.fb_size);
                 _ = linux.close(bfd);
             }
             _ = linux.kill(emu_pid, linux.SIG.TERM);
