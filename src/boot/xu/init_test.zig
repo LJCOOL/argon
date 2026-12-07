@@ -60,17 +60,13 @@ const FakeOps = struct {
         return n;
     }
 
-    fn expectInOrder(self: *const FakeOps, expected: []const []const u8) !void {
-        var at: usize = 0;
-        for (expected) |want| {
-            while (at < self.calls.items.len and !std.mem.eql(u8, self.calls.items[at], want)) at += 1;
-            if (at == self.calls.items.len) {
-                std.debug.print("missing in order: {s}\ncalls:\n", .{want});
-                for (self.calls.items) |c| std.debug.print("  {s}\n", .{c});
-                return error.TestExpectedInOrder;
-            }
-            at += 1;
+    fn expectExact(self: *const FakeOps, expected: []const []const u8) !void {
+        if (self.calls.items.len != expected.len) {
+            std.debug.print("expected {d} calls, got {d}\ncalls:\n", .{ expected.len, self.calls.items.len });
+            for (self.calls.items) |c| std.debug.print("  {s}\n", .{c});
+            return error.TestExpectedExact;
         }
+        for (expected, self.calls.items) |want, got| try std.testing.expectEqualStrings(want, got);
     }
 };
 
@@ -79,18 +75,29 @@ test "hook boot reaches exec_start in order" {
     defer ops.deinit();
     const out = init.run(&ops);
     try std.testing.expect(out == .exec_start);
-    try ops.expectInOrder(&.{
+    try ops.expectExact(&.{
         "mount vfat /dev/mmcblk1p1 /argon-tf2 remount -",
+        "mkdir /argon-tf2/.logs",
+        "logfile /argon-tf2/.logs/argon-xu-init.log",
+        "mkdir /rw",
         "mount tmpfs tmpfs /rw -",
         "mkdir /rw/upper",
         "mkdir /rw/work",
+        "mkdir /newroot",
         "mount overlay overlay /newroot lowerdir=/sysroot,upperdir=/rw/upper,workdir=/rw/work",
+        "mkdir /newroot/mnt/SDCARD",
         "move /argon-tf2 /newroot/mnt/SDCARD",
+        "mkdir /newroot/flash",
         "move /flash /newroot/flash",
+        "mkdir /newroot/dev",
         "move /dev /newroot/dev",
+        "mkdir /newroot/proc",
         "move /proc /newroot/proc",
+        "mkdir /newroot/sys",
         "move /sys /newroot/sys",
+        "mkdir /newroot/tmp",
         "mount tmpfs tmpfs /newroot/tmp -",
+        "exists /newroot" ++ init.start_script,
         "switch_root /newroot",
     });
     // Stock already mounted these; the init must not mount or loop anything else.
@@ -102,10 +109,8 @@ test "hook boot logs to the argon card" {
     var ops: FakeOps = .{};
     defer ops.deinit();
     _ = init.run(&ops);
-    try ops.expectInOrder(&.{
-        "mount vfat /dev/mmcblk1p1 /argon-tf2 remount -",
-        "logfile /argon-tf2/.logs/argon-xu-init.log",
-    });
+    try std.testing.expectEqualStrings("mount vfat /dev/mmcblk1p1 /argon-tf2 remount -", ops.calls.items[0]);
+    try std.testing.expectEqualStrings("logfile /argon-tf2/.logs/argon-xu-init.log", ops.calls.items[2]);
 }
 
 test "tf2 remount failure powers off" {
@@ -130,6 +135,6 @@ test "missing start script powers off before switch_root" {
     defer ops.deinit();
     const out = init.run(&ops);
     try std.testing.expectEqualStrings("missing-start", out.poweroff);
-    try ops.expectInOrder(&.{"exists /newroot/mnt/SDCARD/boot/argon-xu-start"});
+    try std.testing.expectEqual(@as(usize, 1), ops.count("exists /newroot/mnt/SDCARD/boot/argon-xu-start"));
     try std.testing.expectEqual(@as(usize, 0), ops.count("switch_root"));
 }
