@@ -2,7 +2,7 @@
 # Argon Magicx XU Mini M start script, run by the initramfs /init as `/bin/sh boot/argon-xu-start`
 # once the Argon card is mounted at /mnt/SDCARD. /init is PID 1, so this script ends the boot:
 # it runs the supervisor, then powers off and never returns (a PID 1 exit panics the kernel,
-# and panic=20 would reboot into a loop). Writes only to the SD card.
+# and with panic=0 the kernel would hang there). Writes only to the SD card.
 
 ROOT=${ARGON_ROOT:-/mnt/SDCARD}
 LOG=$ROOT/.logs/argon-xu-boot.log
@@ -24,7 +24,11 @@ else
     log "supervisor-missing $ROOT/boot/argon-supervisor"
 fi
 
+log poweroff
+printf 'argon-xu-start: poweroff\n'
 sync
+# Keep a field misconfiguration on screen briefly before the power cut.
+sleep 3
 poweroff -f
 
 # poweroff -f does not return; if it does, hold here rather than let PID 1 exit.

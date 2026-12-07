@@ -36,7 +36,12 @@ INNER
 #!/bin/sh
 printf 'sync\n' >> "$EVENTS"
 INNER
-    chmod 755 "$CARD/bin/poweroff" "$CARD/bin/sync"
+    # Records the pause before poweroff instead of waiting.
+    cat > "$CARD/bin/sleep" <<'INNER'
+#!/bin/sh
+printf 'sleep %s\n' "$*" >> "$EVENTS"
+INNER
+    chmod 755 "$CARD/bin/poweroff" "$CARD/bin/sync" "$CARD/bin/sleep"
 }
 
 # Runs the start script with a 30-second watchdog and records its exit status.
@@ -59,6 +64,9 @@ contains 'start uptime=' "$LOG"
 contains 'supervisor-exit status=0' "$LOG"
 before 'supervisor ' 'sync' "$EVENTS"
 before 'sync' 'poweroff -f' "$EVENTS"
+before 'sleep 3' 'poweroff -f' "$EVENTS"
+contains 'poweroff' "$LOG"
+contains 'argon-xu-start: poweroff' "$CARD/output"
 
 prepare start-supervisor-fails
 export FAKE_SUPERVISOR_STATUS=3
