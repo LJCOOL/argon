@@ -143,6 +143,55 @@ pub const LinuxOps = struct {
         return dev;
     }
 
+    /// mkdir -p `dst`, then mount; false on any failure (logged).
+    pub fn tryMount(self: *LinuxOps, src: []const u8, dst: []const u8, fstype: []const u8, flags: u32, data: ?[]const u8) bool {
+        self.mkdirP(dst) catch return false;
+        self.mountFs(src, dst, fstype, flags, data) catch |err| {
+            var buf: [128]u8 = undefined;
+            self.log(std.fmt.bufPrint(&buf, "mount {s} failed: {t}", .{ dst, err }) catch "mount failed");
+            return false;
+        };
+        return true;
+    }
+
+    /// Copies `src` to a new `dst`. Reads until EOF, so /proc and /sys files work.
+    pub fn copyFile(_: *LinuxOps, src: []const u8, dst: []const u8) Error!void {
+        var z: Z = undefined;
+        const in_rc = linux.open(try z.set(src), .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+        try check(in_rc);
+        const in_fd: linux.fd_t = @intCast(in_rc);
+        defer _ = linux.close(in_fd);
+        const out_fd = try createFile(dst);
+        defer _ = linux.close(out_fd);
+        var buf: [4096]u8 = undefined;
+        while (true) {
+            const n = linux.read(in_fd, &buf, buf.len);
+            try check(n);
+            if (n == 0) break;
+            try writeAllChecked(out_fd, buf[0..n]);
+        }
+        _ = linux.fsync(out_fd);
+    }
+
+    /// Writes `bytes` to a new `path`.
+    pub fn writeFile(_: *LinuxOps, path: []const u8, bytes: []const u8) Error!void {
+        const fd = try createFile(path);
+        defer _ = linux.close(fd);
+        try writeAllChecked(fd, bytes);
+        _ = linux.fsync(fd);
+    }
+
+    /// Writes the paths under `path`, one per line, `depth` levels deep.
+    pub fn listDir(_: *LinuxOps, path: []const u8, out_file: []const u8, depth: u8) Error!void {
+        const fd = try createFile(out_file);
+        defer _ = linux.close(fd);
+        var buf: [256]u8 = undefined;
+        if (path.len > buf.len) return error.PathTooLong;
+        @memcpy(buf[0..path.len], path);
+        try listInto(fd, &buf, path.len, depth);
+        _ = linux.fsync(fd);
+    }
+
     pub fn sleepMs(_: *LinuxOps, ms: u32) void {
         const req: linux.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast(@as(u64, ms % 1000) * std.time.ns_per_ms) };
         _ = linux.nanosleep(&req, null);
@@ -208,6 +257,54 @@ pub fn isMmcPartition(name: []const u8) bool {
     const part_start = i;
     while (i < name.len and std.ascii.isDigit(name[i])) i += 1;
     return i > part_start and i == name.len;
+}
+
+fn createFile(path: []const u8) Error!linux.fd_t {
+    var z: Z = undefined;
+    const rc = linux.open(try z.set(path), .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    try check(rc);
+    return @intCast(rc);
+}
+
+fn writeAllChecked(fd: linux.fd_t, bytes: []const u8) Error!void {
+    var rest = bytes;
+    while (rest.len > 0) {
+        const rc = linux.write(fd, rest.ptr, rest.len);
+        try check(rc);
+        if (rc == 0) return error.Io;
+        rest = rest[rc..];
+    }
+}
+
+/// `buf[0..len]` is the directory; children are appended in place.
+fn listInto(out: linux.fd_t, buf: *[256]u8, len: usize, depth: u8) Error!void {
+    if (depth == 0) return;
+    var z: Z = undefined;
+    const rc = linux.open(try z.set(buf[0..len]), .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
+    try check(rc);
+    const fd: linux.fd_t = @intCast(rc);
+    defer _ = linux.close(fd);
+    var dents: [2048]u8 align(8) = undefined;
+    while (true) {
+        const n = linux.getdents64(fd, &dents, dents.len);
+        try check(n);
+        if (n == 0) return;
+        var off: usize = 0;
+        while (off < n) {
+            const ent: *align(1) const linux.dirent64 = @ptrCast(&dents[off]);
+            const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&dents[off + @offsetOf(linux.dirent64, "name")])), 0);
+            off += ent.reclen;
+            if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+            const child_len = len + 1 + name.len;
+            if (child_len >= buf.len) continue;
+            buf[len] = '/';
+            @memcpy(buf[len + 1 .. child_len], name);
+            buf[child_len] = '\n';
+            try writeAllChecked(out, buf[0 .. child_len + 1]);
+            // Symlinks are listed but not followed (/dev and /sys are full of them).
+            if (ent.type == linux.DT.DIR) listInto(out, buf, child_len, depth - 1) catch {};
+        }
+    }
 }
 
 fn writeAll(fd: linux.fd_t, bytes: []const u8) void {

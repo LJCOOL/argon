@@ -5,7 +5,7 @@ const std = @import("std");
 /// the `argon-xu-init` step installing the static aarch64 /init.
 pub fn register(b: *std.Build) void {
     const step = b.step("xu-boot-tests", "Run XU Mini M boot chain host tests");
-    for ([_][]const u8{ "src/boot/xu/cards_test.zig", "src/boot/xu/init_test.zig" }) |path| {
+    for ([_][]const u8{ "src/boot/xu/cards_test.zig", "src/boot/xu/init_test.zig", "src/boot/xu/probe_test.zig" }) |path| {
         const unit = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(path),
             .target = b.graph.host,

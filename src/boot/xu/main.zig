@@ -3,6 +3,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const init = @import("init.zig");
+const probe = @import("probe.zig");
 const LinuxOps = @import("linux_ops.zig").LinuxOps;
 
 /// Present in the probe kit's initramfs only.
@@ -28,8 +29,10 @@ pub fn main() noreturn {
             var buf: [64]u8 = undefined;
             powerOff(std.fmt.bufPrint(&buf, "exec-failed errno={d}", .{@intFromEnum(linux.errno(rc))}) catch "exec-failed");
         },
-        // Task 4 hands this to `probe.report`.
-        .probe_ready => powerOff("probe-ready"),
+        .probe_ready => |found| {
+            probe.report(&ops, found);
+            powerOff("probe-done");
+        },
         .poweroff => |reason| powerOff(reason),
     }
 }
