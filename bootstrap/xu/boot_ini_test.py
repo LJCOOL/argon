@@ -19,7 +19,7 @@ def lines(name):
 
 
 class BootIniTest(unittest.TestCase):
-    def check_common(self, name):
+    def check_common(self, name, card_test="if test -e mmc 0:1 ", expected_boots=1):
         text = lines(name)
         stripped = [line.strip() for line in text]
         self.assertEqual(text[0], "odroidgoa-uboot-config")
@@ -35,7 +35,7 @@ class BootIniTest(unittest.TestCase):
         for line in stripped:
             if line.startswith("if "):
                 if not conditions:
-                    inside_card_test = line.startswith("if test -e mmc 0:1 ")
+                    inside_card_test = line.startswith(card_test) and "mmc 1:" not in line
                 conditions.append(line)
             elif line == "fi":
                 conditions.pop()
@@ -48,22 +48,25 @@ class BootIniTest(unittest.TestCase):
                 self.assertIn("fatload mmc 1:1 ${kernel_addr_r} KERNEL", conditions[-1])
                 self.assertIn("fatload mmc 1:1 ${fdt_addr_r} ${dtb_name}", conditions[-1])
         self.assertEqual(conditions, [])
-        self.assertEqual(boots, 1)
+        self.assertEqual(boots, expected_boots)
         self.assertIn('setenv argon_initrd_addr "0x0a000000"', stripped)
         bootargs = [line for line in stripped if line.startswith("setenv bootargs ")]
-        self.assertEqual(len(bootargs), 1)
-        self.assertTrue(bootargs[0].rstrip('"').endswith(" panic=0"), bootargs[0])
-        self.assertIn("fbcon=rotate:1", bootargs[0])
+        self.assertEqual(len(bootargs), expected_boots)
+        for args in bootargs:
+            self.assertTrue(args.rstrip('"').endswith(" panic=0"), args)
+            self.assertIn("fbcon=rotate:1", args)
         return stripped
 
     def test_boot_ini(self):
         self.check_common("boot.ini")
 
     def test_probe_boot_ini(self):
-        stripped = self.check_common("probe-boot.ini")
-        first_fatwrite = next(i for i, line in enumerate(stripped) if line.startswith("fatwrite "))
-        first_fatload = next(i for i, line in enumerate(stripped) if "fatload " in line)
-        self.assertLess(first_fatwrite, first_fatload)
+        # TF2's U-Boot slot is unverified, so the probe tries 0 then 2, using
+        # fatload rather than test -e as the card check, and never writes to TF1.
+        stripped = self.check_common("probe-boot.ini", card_test="if fatload mmc ", expected_boots=2)
+        for slot in ("0", "2"):
+            self.assertIn(f"fatwrite mmc {slot}:1 ${{loadaddr}} argon-probe/uboot-env-mmc{slot}.txt ${{filesize}}", stripped)
+        self.assertFalse([line for line in stripped if line.startswith("fatwrite mmc 1:")])
 
 
 if __name__ == "__main__":
