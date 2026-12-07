@@ -6,7 +6,8 @@ LOG=$P/storage/TF2/.logs/argon-xu-install.log
 SRC=$P/storage/TF2/boot/xu/post-sysroot.sh
 DST=$P/flash/post-sysroot.sh
 
-mkdir -p "$P/storage/TF2/.logs" 2>/dev/null
+# A log that cannot be created or written must not break the install.
+{ mkdir -p "$P/storage/TF2/.logs" && : >> "$LOG"; } 2>/dev/null || LOG=/dev/null
 
 RW=0
 restore_ro() {
@@ -14,6 +15,10 @@ restore_ro() {
     RW=0
     mount -o remount,ro "$P/flash" >> "$LOG" 2>&1
 }
+
+# Restoring is idempotent, so the EXIT trap may run after a signal handler.
+trap restore_ro EXIT
+trap 'restore_ro; exit 1' HUP INT TERM
 
 die() {
     echo "Install Argon: $*"
@@ -36,7 +41,6 @@ fi
 
 mount -o remount,rw "$P/flash" >> "$LOG" 2>&1 || die "cannot write TF1"
 RW=1
-trap restore_ro EXIT
 
 if ! { cp "$SRC" "$DST.new" && sync && mv "$DST.new" "$DST" && sync; } >> "$LOG" 2>&1; then
     rm -f "$DST.new"

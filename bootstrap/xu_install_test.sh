@@ -12,7 +12,7 @@ absent() { ! grep -F -- "$1" "$2" > /dev/null || fail "$1 unexpectedly in $2"; }
 [ -f "$INSTALL" ] || fail "Install Argon.sh missing"
 
 # $1 name, $2 hook source present (1/0), $3 existing flash hook: none, argon, foreign,
-# $4 failing stub: none, rw, cp
+# $4 failing stub: none, rw, cp, term (cp delivers SIGTERM to the installer)
 prepare() {
     CARD=$TMP/$1
     EVENTS=$CARD/events
@@ -22,6 +22,7 @@ prepare() {
     : > "$P/flash/KERNEL"; : > "$P/flash/SYSTEM"
     [ "$2" = 1 ] && cp "$SRC" "$P/storage/TF2/boot/xu/post-sysroot.sh"
     case "$3" in
+        argonv2) printf '# argon-xu-hook v2\nnewer\n' > "$P/flash/post-sysroot.sh" ;;
         argon) printf '# argon-xu-hook v1\nold\n' > "$P/flash/post-sysroot.sh" ;;
         foreign) printf 'echo other\n' > "$P/flash/post-sysroot.sh" ;;
     esac
@@ -37,6 +38,12 @@ STUB
     if [ "$4" = cp ]; then
         printf '#!/bin/sh\nfor a; do d=$a; done\necho part > "$d"\nexit 1\n' > "$CARD/bin/cp"
     fi
+    if [ "$4" = term ]; then
+        printf '#!/bin/sh\nkill -TERM $PPID\nsleep 1\nexit 0\n' > "$CARD/bin/cp"
+        printf '#!/bin/sh\nexit 0\n' > "$CARD/bin/sleep"
+    fi
+    [ "${5:-}" = nokernel ] && rm -f "$P/flash/KERNEL"
+    [ "${5:-}" = nosystem ] && rm -f "$P/flash/SYSTEM"
     chmod +x "$CARD/bin/"*
 }
 
@@ -88,6 +95,36 @@ sleep_line=$(grep -n 'sleep 5' "$EVENTS" | head -n 1 | cut -d: -f1)
 [ ! -e "$P/flash/post-sysroot.sh.new" ] || fail ".new left after failure"
 [ ! -e "$P/flash/post-sysroot.sh" ] || fail "hook written despite failure"
 contains "writing TF1 failed" "$CARD/out"
+
+# v2 argon hook is replaced
+prepare v2 1 argonv2 none
+run_install
+[ "$RC" = 0 ] || fail "v2 replace exit $RC"
+cmp -s "$SRC" "$P/flash/post-sysroot.sh" || fail "v2 hook not replaced"
+
+# not stock: missing KERNEL, missing SYSTEM
+for m in nokernel nosystem; do
+    prepare $m 1 none none $m
+    run_install
+    [ "$RC" != 0 ] || fail "$m exit 0"
+    absent remount,rw "$EVENTS"; absent reboot "$EVENTS"
+    contains "not running on XU Mini M" "$CARD/out"; contains "sleep 5" "$EVENTS"
+done
+
+# SIGTERM while writable restores ro and exits non-zero without rebooting
+prepare term 1 none term
+run_install
+[ "$RC" != 0 ] || fail "signal exit 0"
+contains remount,ro "$EVENTS"; absent reboot "$EVENTS"
+absent "writing TF1 failed" "$CARD/out"
+
+# an unwritable log directory does not fail the install
+prepare nolog 1 none none
+mkdir -p "$P/storage/TF2" && : > "$P/storage/TF2/.logs"
+run_install
+[ "$RC" = 0 ] || fail "unwritable log exit $RC: $(cat "$CARD/out")"
+contains reboot "$EVENTS"
+[ ! -s "$CARD/out" ] || fail "stdout not empty with bad log"
 
 # missing hook source
 prepare nosrc 0 none none
