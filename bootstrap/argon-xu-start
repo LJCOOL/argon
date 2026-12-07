@@ -1,8 +1,8 @@
 #!/bin/sh
-# Argon Magicx XU Mini M start script, run by the initramfs /init as `/bin/sh boot/argon-xu-start`
-# once the Argon card is mounted at /mnt/SDCARD. /init is PID 1, so this script ends the boot:
-# it runs the supervisor, then powers off and never returns (a PID 1 exit panics the kernel,
-# and with panic=0 the kernel would hang there). Writes only to the SD card.
+# Argon Magicx XU Mini M start script, run by argon-xu-init (`/bin/sh boot/argon-xu-start`) after the
+# stock post-sysroot hook hands off and the Argon card is mounted at /mnt/SDCARD. argon-xu-init is
+# PID 1, so this script ends the boot: it runs the supervisor, then powers off and never returns
+# (a PID 1 exit panics the kernel, and with panic=0 the kernel would hang there). Writes only to the SD card.
 
 ROOT=${ARGON_ROOT:-/mnt/SDCARD}
 LOG=$ROOT/.logs/argon-xu-boot.log

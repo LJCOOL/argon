@@ -51,25 +51,6 @@ pub const LinuxOps = struct {
         }
     }
 
-    pub fn exists(_: *LinuxOps, path: []const u8) bool {
-        var z: Z = undefined;
-        const p = z.set(path) catch return false;
-        return linux.errno(linux.access(p, linux.F_OK)) == .SUCCESS;
-    }
-
-    /// Writes `bytes` to a new `path`.
-    pub fn writeFile(_: *LinuxOps, path: []const u8, bytes: []const u8) Error!void {
-        const fd = try createFile(path);
-        defer _ = linux.close(fd);
-        try writeAllChecked(fd, bytes);
-        _ = linux.fsync(fd);
-    }
-
-    pub fn sleepMs(_: *LinuxOps, ms: u32) void {
-        const req: linux.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast(@as(u64, ms % 1000) * std.time.ns_per_ms) };
-        _ = linux.nanosleep(&req, null);
-    }
-
     /// Writes to the console, and to the Argon card log once it is writable.
     pub fn log(self: *LinuxOps, line: []const u8) void {
         writeAll(2, line);
