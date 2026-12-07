@@ -145,9 +145,12 @@ pub const LinuxOps = struct {
 
     /// mkdir -p `dst`, then mount; false on any failure (logged).
     pub fn tryMount(self: *LinuxOps, src: []const u8, dst: []const u8, fstype: []const u8, flags: u32, data: ?[]const u8) bool {
-        self.mkdirP(dst) catch return false;
+        var buf: [128]u8 = undefined;
+        self.mkdirP(dst) catch |err| {
+            self.log(std.fmt.bufPrint(&buf, "mkdir {s} failed: {t}", .{ dst, err }) catch "mkdir failed");
+            return false;
+        };
         self.mountFs(src, dst, fstype, flags, data) catch |err| {
-            var buf: [128]u8 = undefined;
             self.log(std.fmt.bufPrint(&buf, "mount {s} failed: {t}", .{ dst, err }) catch "mount failed");
             return false;
         };

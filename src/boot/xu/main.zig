@@ -11,7 +11,7 @@ const probe_marker = "/argon-probe-mode";
 
 var ops: LinuxOps = .{};
 
-/// A panic must not end PID 1 (the kernel's `panic=20` would reboot back into Argon).
+/// A panic must not end PID 1 (a PID 1 exit panics the kernel); the handler still logs and powers off.
 pub const panic = std.debug.FullPanic(panicPowerOff);
 
 fn panicPowerOff(msg: []const u8, _: ?usize) noreturn {

@@ -166,7 +166,7 @@ test "overlay failure powers off" {
     var ops: FakeOps = .{ .files = &all_files, .partitions = &both, .fail_overlay = true };
     defer ops.deinit();
     const out = init.run(&ops, .argon);
-    try std.testing.expectEqualStrings("overlay-failed", out.poweroff);
+    try std.testing.expectEqualStrings("mount-overlay", out.poweroff);
     try std.testing.expectEqual(@as(usize, 0), ops.count("switchRoot"));
     try std.testing.expectEqual(@as(usize, 0), ops.count("move"));
 }

@@ -95,7 +95,7 @@ fn runSteps(ops: anytype, mode: cards.Mode) error{Step}!Outcome {
     try mount(ops, "mount-rw", "tmpfs", "/rw", "tmpfs", 0, null);
     ops.mkdirP("/rw/upper") catch |err| return fail(ops, "mkdir-upper", err);
     ops.mkdirP("/rw/work") catch |err| return fail(ops, "mkdir-work", err);
-    try mount(ops, "overlay-failed", "overlay", "/newroot", "overlay", 0, "lowerdir=/lower,upperdir=/rw/upper,workdir=/rw/work");
+    try mount(ops, "mount-overlay", "overlay", "/newroot", "overlay", 0, "lowerdir=/lower,upperdir=/rw/upper,workdir=/rw/work");
 
     const boot_dir = pathPrint(&path_b, "/cards/{s}", .{found.boot});
     ops.mkdirP("/newroot/mnt/SDCARD") catch |err| return fail(ops, "mkdir-sdcard", err);
