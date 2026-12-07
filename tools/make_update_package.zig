@@ -372,4 +372,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const manifest = ModuleTestOwner.manifest;
     /// Provides the original declaration for regression tests.
     pub const zip_writer = ModuleTestOwner.zip_writer;
+    /// Provides the shared release layout table for regression tests.
+    pub const release_layout = ModuleTestOwner.release_layout;
 } else struct {};

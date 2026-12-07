@@ -3,6 +3,7 @@
 const subject = @import("make_update_package.zig");
 const makePackage = subject.makePackage;
 const manifest = subject.TestAccess.manifest;
+const release_layout = subject.TestAccess.release_layout;
 const std = @import("std");
 const zip_writer = subject.TestAccess.zip_writer;
 
@@ -55,6 +56,14 @@ const expected_bootstrap = [_][]const u8{
     "System/starts/00-argon.sh",
     "boot/10-argon-early.ko",
 };
+
+/// Looks up a bootstrap file's required mode in the shared release layout table.
+fn bootstrapMode(path: []const u8) ?u32 {
+    for (release_layout.bootstrap) |file| {
+        if (std.mem.eql(u8, file.path, path)) return file.mode;
+    }
+    return null;
+}
 
 const PackageFixture = struct {
     tmp: std.testing.TmpDir,
@@ -285,7 +294,7 @@ test "two-profile release manifest is format 4 in publication order" {
     try std.testing.expectEqual(expected_bootstrap.len, parsed.bootstrap.len);
     for (expected_bootstrap, parsed.bootstrap) |expected, actual| try std.testing.expectEqualStrings(expected, actual);
     for (parsed.files) |record| {
-        const expected_mode: u32 = if (std.mem.endsWith(u8, record.path, ".ko") or std.mem.eql(u8, record.path, "boot/xu/post-sysroot.sh") or std.mem.indexOfScalar(u8, record.path, '/') == null) 0o644 else 0o755;
+        const expected_mode: u32 = bootstrapMode(record.path) orelse if (std.mem.indexOfScalar(u8, record.path, '/') == null) 0o644 else 0o755;
         try std.testing.expectEqual(expected_mode, record.mode);
     }
 }
