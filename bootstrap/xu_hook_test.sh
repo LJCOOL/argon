@@ -25,7 +25,7 @@ case "$3" in
     card)
         mkdir -p "$CARD/root/argon-tf2/boot"
         : > "$CARD/root/argon-tf2/boot/argon-supervisor"
-        printf '#!/bin/sh\necho "init \$1" >> "$EVENTS"\n' > "$CARD/root/argon-tf2/boot/argon-xu-init"
+        printf '#!/bin/sh\n[ "\$1" = --check ] && exit \$CHECKRC\necho "init \$1" >> "$EVENTS"\n' > "$CARD/root/argon-tf2/boot/argon-xu-init"
         chmod +x "$CARD/root/argon-tf2/boot/argon-xu-init" ;;
     plain) mkdir -p "$CARD/root/argon-tf2/boot" ;;
 esac
@@ -41,10 +41,15 @@ run_hook() {
 }
 
 prepare card 1 card
-run_hook
+CHECKRC=0 run_hook
 contains "init --hook" "$EVENTS"
 absent stock-continues "$CARD/out"
 absent umount "$EVENTS"
+
+prepare badinit 1 card
+CHECKRC=1 run_hook
+contains umount "$EVENTS"; absent init "$EVENTS"
+contains stock-continues "$CARD/out"
 
 prepare plain 1 plain
 run_hook

@@ -17,6 +17,8 @@ fn panicPowerOff(msg: []const u8, _: ?usize) noreturn {
 
 pub fn main(args: std.process.Init.Minimal) noreturn {
     const argv = args.args.vector;
+    // `--check` lets the stock hook prove this binary runs before it execs; it touches nothing.
+    if (argv.len > 1 and std.mem.eql(u8, std.mem.span(argv[1]), "--check")) linux.exit_group(0);
     const hook = argv.len > 1 and std.mem.eql(u8, std.mem.span(argv[1]), "--hook");
     if (!hook) powerOff("not-hook");
     switch (init.run(&ops)) {
