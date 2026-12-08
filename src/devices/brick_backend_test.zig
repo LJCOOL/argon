@@ -1,6 +1,6 @@
 const std = @import("std");
 const backend = @import("brick_backend.zig");
-const alsa_ctl = @import("brick/alsa_ctl.zig");
+const alsa_ctl = @import("alsa/ctl.zig");
 const brick = @import("brick.zig");
 
 test "brightness levels map onto the Brick backlight table" {

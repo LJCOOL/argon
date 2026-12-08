@@ -42,6 +42,8 @@ pub const Layout = struct {
     output_codes: []const u16,
     /// Maps ABS_HAT0X/ABS_HAT0Y to the d-pad keys; when false, hat axes are ignored.
     hat_to_dpad: bool,
+    /// Reads hat axes with up and left positive, as some joypad drivers report them.
+    hat_inverted: bool = false,
 };
 
 /// Maps an evdev device name to the source `layout` feeds from it, or null for any other device.
@@ -135,8 +137,8 @@ pub const Translator = struct {
             EV_ABS => {
                 if (source != .player) return;
                 switch (ev.code) {
-                    ABS_HAT0X => if (self.layout.hat_to_dpad) self.setHat(source, BTN_DPAD_LEFT, BTN_DPAD_RIGHT, ev.value, out),
-                    ABS_HAT0Y => if (self.layout.hat_to_dpad) self.setHat(source, BTN_DPAD_UP, BTN_DPAD_DOWN, ev.value, out),
+                    ABS_HAT0X => if (self.layout.hat_to_dpad) self.setHat(source, BTN_DPAD_LEFT, BTN_DPAD_RIGHT, self.hatSign(ev.value), out),
+                    ABS_HAT0Y => if (self.layout.hat_to_dpad) self.setHat(source, BTN_DPAD_UP, BTN_DPAD_DOWN, self.hatSign(ev.value), out),
                     ABS_Z => self.setKey(source, BTN_TL2, self.triggerDown(BTN_TL2, ev.value), out),
                     ABS_RZ => self.setKey(source, BTN_TR2, self.triggerDown(BTN_TR2, ev.value), out),
                     else => {},
@@ -154,17 +156,19 @@ pub const Translator = struct {
     /// Makes `source`'s held state of the codes it delivers equal `state`, and clears its dropped mark.
     pub fn resync(self: *Translator, source: Source, state: SourceState, out: *Output) void {
         const s = @intFromEnum(source);
+        const hat_x = self.hatSign(state.hat_x);
+        const hat_y = self.hatSign(state.hat_y);
         for (self.layout.output_codes) |code| {
             if (!accepts(self.layout, source, code)) continue;
             const hat = self.layout.hat_to_dpad;
             const want = if (hat and code == BTN_DPAD_UP)
-                state.hat_y < 0
+                hat_y < 0
             else if (hat and code == BTN_DPAD_DOWN)
-                state.hat_y > 0
+                hat_y > 0
             else if (hat and code == BTN_DPAD_LEFT)
-                state.hat_x < 0
+                hat_x < 0
             else if (hat and code == BTN_DPAD_RIGHT)
-                state.hat_x > 0
+                hat_x > 0
             else if (code == BTN_TL2)
                 self.triggerDown(code, state.z)
             else if (code == BTN_TR2)
@@ -178,6 +182,12 @@ pub const Translator = struct {
             self.pending[s] = false;
         }
         self.dropped[s] = false;
+    }
+
+    // Reduces a hat value to -1, 0 or +1 in Linux orientation (up and left negative).
+    fn hatSign(self: *const Translator, value: i32) i32 {
+        const sign: i32 = std.math.sign(value);
+        return if (self.layout.hat_inverted) -sign else sign;
     }
 
     fn triggerDown(self: *const Translator, code: u16, value: i32) bool {

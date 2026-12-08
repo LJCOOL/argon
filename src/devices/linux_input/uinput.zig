@@ -25,6 +25,51 @@ pub const Setup = extern struct {
     ff_effects_max: u32,
 };
 
+/// Mirrors the legacy `struct uinput_user_dev`, written to the device before `UI_DEV_CREATE` on kernels before 4.5.
+pub const UserDev = extern struct {
+    name: [80]u8,
+    bustype: u16,
+    vendor: u16,
+    product: u16,
+    version: u16,
+    ff_effects_max: u32,
+    absmax: [64]i32,
+    absmin: [64]i32,
+    absfuzz: [64]i32,
+    absflat: [64]i32,
+};
+
+/// Builds the `UI_DEV_SETUP` argument for a device named `name`.
+pub fn setupFor(name: []const u8) Setup {
+    var setup: Setup = .{ .bustype = BUS_VIRTUAL, .vendor = 0, .product = 0, .version = 1, .name = @splat(0), .ff_effects_max = 0 };
+    const len = @min(name.len, setup.name.len - 1);
+    @memcpy(setup.name[0..len], name[0..len]);
+    return setup;
+}
+
+/// Builds the legacy `uinput_user_dev` with the same identity as `setupFor`, every axis zero.
+pub fn userDevFor(name: []const u8) UserDev {
+    const setup = setupFor(name);
+    return .{
+        .name = setup.name,
+        .bustype = setup.bustype,
+        .vendor = setup.vendor,
+        .product = setup.product,
+        .version = setup.version,
+        .ff_effects_max = 0,
+        .absmax = @splat(0),
+        .absmin = @splat(0),
+        .absfuzz = @splat(0),
+        .absflat = @splat(0),
+    };
+}
+
+/// Reports whether a failed `UI_DEV_SETUP` means the kernel predates it (4.4 and older).
+pub fn setupUnsupported(rc: usize) bool {
+    const e: linux.E = linux.errno(rc);
+    return e == .INVAL or e == .NOTTY;
+}
+
 const EV_SYN = 0;
 const EV_KEY = 1;
 const BUS_VIRTUAL = 0x06;
@@ -55,10 +100,14 @@ pub fn create(name: []const u8, codes: []const u16) ?i32 {
         for (codes) |code| {
             if (!ok(linux.ioctl(fd, UI_SET_KEYBIT, code))) break :blk false;
         }
-        var setup: Setup = .{ .bustype = BUS_VIRTUAL, .vendor = 0, .product = 0, .version = 1, .name = @splat(0), .ff_effects_max = 0 };
-        const len = @min(name.len, setup.name.len - 1);
-        @memcpy(setup.name[0..len], name[0..len]);
-        if (!ok(linux.ioctl(fd, UI_DEV_SETUP, @intFromPtr(&setup)))) break :blk false;
+        var setup = setupFor(name);
+        const setup_rc = linux.ioctl(fd, UI_DEV_SETUP, @intFromPtr(&setup));
+        if (!ok(setup_rc)) {
+            if (!setupUnsupported(setup_rc)) break :blk false;
+            // Linux before 4.5 takes the identity as a written uinput_user_dev.
+            const dev = userDevFor(name);
+            if (linux.write(fd, @ptrCast(&dev), @sizeOf(UserDev)) != @sizeOf(UserDev)) break :blk false;
+        }
         break :blk ok(linux.ioctl(fd, UI_DEV_CREATE, 0));
     };
     if (!configured) {

@@ -93,7 +93,8 @@ pub fn startWith(comptime layout: translate.Layout, lookup: LookupFn, sleep_ms: 
 
 fn publish() error{InputUnavailable}!void {
     var node_buf: [32]u8 = undefined;
-    const node = uinput.eventPath(out_fd, &node_buf) orelse {
+    // UI_GET_SYSNAME exists from 3.15; fall back to a name lookup if it still fails.
+    const node = uinput.eventPath(out_fd, &node_buf) orelse evdev.findByName(merged_name, &node_buf) orelse {
         log.err("input: merged device has no event node");
         return error.InputUnavailable;
     };

@@ -20,6 +20,7 @@ pub const ElemValue = extern struct {
     value: extern union {
         integer: [128]c_long,
         integer64: [64]i64,
+        enumerated: [128]u32,
         bytes: [512]u8,
     },
     tstamp: linux.timespec,
@@ -43,11 +44,28 @@ pub fn fillBool(value: *ElemValue, name: []const u8, on: bool) void {
 
 /// Sets the mixer switch `name` on the control device `card` to `on`.
 pub fn writeBool(card: [*:0]const u8, name: []const u8, on: bool) error{IO}!void {
+    var value: ElemValue = undefined;
+    fillBool(&value, name, on);
+    try write(card, &value);
+}
+
+/// Fills `value` to set every channel of the mixer integer control `name` to `level`.
+pub fn fillInts(value: *ElemValue, name: []const u8, level: c_long, channels: usize) void {
+    fillBool(value, name, false);
+    for (value.value.integer[0..channels]) |*v| v.* = level;
+}
+
+/// Fills `value` to select item `item` of the mixer enumerated control `name`.
+pub fn fillEnum(value: *ElemValue, name: []const u8, item: u32) void {
+    fillBool(value, name, false);
+    value.value.enumerated[0] = item;
+}
+
+/// Writes a filled value to the control device `card`.
+pub fn write(card: [*:0]const u8, value: *ElemValue) error{IO}!void {
     const rc: isize = @bitCast(linux.open(card, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0));
     if (rc < 0) return error.IO;
     const fd: i32 = @intCast(rc);
     defer _ = linux.close(fd);
-    var value: ElemValue = undefined;
-    fillBool(&value, name, on);
-    if (@as(isize, @bitCast(linux.ioctl(fd, ELEM_WRITE, @intFromPtr(&value)))) < 0) return error.IO;
+    if (@as(isize, @bitCast(linux.ioctl(fd, ELEM_WRITE, @intFromPtr(value)))) < 0) return error.IO;
 }
