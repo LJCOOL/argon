@@ -80,6 +80,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }} });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_input_test.zig", .debug = true });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_rotate_test.zig", .debug = true, .step = .{ "run-xu_mini_m_rotate_tests", "Run XU Mini M rotated blit host tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_input_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }}, .step = .{ "run-xu_mini_m_input_tests", "Run XU Mini M input host tests" } });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_audio_test.zig", .debug = true });
@@ -939,6 +940,13 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .{ .name = "brick_disp", .module = host_brick_disp_mod },
         .{ .name = "log", .module = test_log_mod },
     }, .step = .{ "run-brick_gles_presenter_tests", "Run the Brick GPU launcher presenter tests" } });
+    // The real art_frame_plan pulls in the test device, which shares config.zig with these files.
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_presenter_test.zig", .debug = true, .libc = true, .imports = &.{
+        .{ .name = "art_frame_plan", .module = hostModule(b, optimize, .{ .root = "src/devices/test_art_frame_plan.zig" }) },
+        .{ .name = "fb", .module = host_fb_mod },
+        .{ .name = "z2d", .module = host_z2d_mod },
+        .{ .name = "log", .module = test_log_mod },
+    }, .step = .{ "run-xu_mini_m_presenter_tests", "Run XU Mini M CPU framebuffer presenter host tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_gles_draw_test.zig", .debug = true, .imports = &.{.{ .name = "art_frame_plan", .module = host_art_frame_plan_mod }}, .step = .{ "run-brick_gles_draw_tests", "Run the Brick GPU draw-list tests" } });
     test_dev_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
     test_dev_mod.addImport("fb", host_fb_mod);
