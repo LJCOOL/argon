@@ -38,6 +38,7 @@ pub fn register(b: *std.Build) *std.Build.Step.Compile {
     kit.addCopyFileToSource(b.path("bootstrap/argon-xu-start"), "dist/xu/boot/argon-xu-start");
     kit.addCopyFileToSource(b.path("bootstrap/argon-supervisor"), "dist/xu/boot/argon-supervisor");
     kit.addCopyFileToSource(b.path("bootstrap/xu/post-sysroot.sh"), "dist/xu/boot/xu/post-sysroot.sh");
+    kit.addCopyFileToSource(b.path("bootstrap/xu/argon-xu-probe.sh"), "dist/xu/boot/xu/argon-xu-probe.sh");
     kit.addCopyFileToSource(b.path("bootstrap/xu/Install Argon.sh"), "dist/xu/ports/Install Argon.sh");
     b.step("xu-kit", "Write the XU Mini M device test kit to dist/xu").dependOn(&kit.step);
     return exe;

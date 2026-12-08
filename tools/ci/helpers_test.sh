@@ -62,8 +62,8 @@ case "$2" in
 esac
 STUB
 chmod +x "$fixture/bin/zig"
-mkdir -p "$fixture/tools/record" "$fixture/tools/xu"
-for script in bootstrap/brick_hook_test.sh bootstrap/xu_start_test.sh bootstrap/xu_hook_test.sh bootstrap/xu_install_test.sh tools/record/make_webp_test.sh tools/xu/probe_test.sh; do
+mkdir -p "$fixture/tools/record" "$fixture/bootstrap/xu"
+for script in bootstrap/brick_hook_test.sh bootstrap/xu_start_test.sh bootstrap/xu_hook_test.sh bootstrap/xu_install_test.sh tools/record/make_webp_test.sh bootstrap/xu/probe_test.sh; do
     printf '#!/bin/sh\nexit 0\n' > "$fixture/$script"
 done
 cat > "$fixture/bootstrap/updater_test.sh" <<'STUB'

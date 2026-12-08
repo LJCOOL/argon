@@ -17,6 +17,16 @@ ARGON_ROOT=$ROOT
 PATH=${ARGON_HOOK_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}
 export ARGON_PROFILE ARGON_ROOT PATH
 
+# One-time device probe: runs while its log is absent, so delete .logs/xu-probe.txt to probe again.
+PROBE=$ROOT/boot/xu/argon-xu-probe.sh
+PROBE_LOG=$ROOT/.logs/xu-probe.txt
+if [ -f "$PROBE" ] && [ ! -f "$PROBE_LOG" ]; then
+    log probe-start
+    ARGON_PROBE_LOG=$PROBE_LOG /bin/sh "$PROBE"
+    log "probe-exit status=$?"
+    sync
+fi
+
 if [ -f "$ROOT/boot/argon-supervisor" ]; then
     /bin/sh "$ROOT/boot/argon-supervisor" >> "$LOG" 2>&1
     log "supervisor-exit status=$?"

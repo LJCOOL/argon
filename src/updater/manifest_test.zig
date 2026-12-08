@@ -379,6 +379,7 @@ const xu_release_files = [_]ReleaseFile{
     .{ .path = "boot/argon-xu-init", .mode = 0o755 },
     .{ .path = "boot/argon-xu-start", .mode = 0o755 },
     .{ .path = "boot/xu/post-sysroot.sh", .mode = 0o644 },
+    .{ .path = "boot/xu/argon-xu-probe.sh", .mode = 0o755 },
     .{ .path = "ports/Install Argon.sh", .mode = 0o755 },
     .{ .path = "boot/00-argon-miyoo-loop.ko", .mode = 0o644 },
     .{ .path = ".tmp_update/runtime.sh", .mode = 0o755 },

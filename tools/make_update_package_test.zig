@@ -52,6 +52,7 @@ const expected_bootstrap = [_][]const u8{
     "boot/argon-xu-init",
     "boot/argon-xu-start",
     "boot/xu/post-sysroot.sh",
+    "boot/xu/argon-xu-probe.sh",
     "ports/Install Argon.sh",
     "boot/00-argon-miyoo-loop.ko",
     ".tmp_update/runtime.sh",
@@ -95,6 +96,7 @@ const PackageFixture = struct {
         try fixture.write("boot/argon-xu-init", "xu init", 0o755);
         try fixture.write("boot/argon-xu-start", "xu start", 0o755);
         try fixture.write("boot/xu/post-sysroot.sh", "# argon-xu-hook v1\n", 0o644);
+        try fixture.write("boot/xu/argon-xu-probe.sh", "#!/bin/sh\nprobe\n", 0o755);
         try fixture.write("ports/Install Argon.sh", "#!/bin/sh\ninstall\n", 0o755);
         try fixture.write("boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
         try fixture.write("boot/bootstrap/" ++ brick_profile ++ "/argon-update", &a64_elf, 0o755);
@@ -181,6 +183,7 @@ const PackageFixture = struct {
             "boot/bootstrap/" ++ xu_profile ++ "/argon-update",
             "boot/bootstrap/" ++ brick_profile ++ "/argon-update",
             "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
+            "boot/xu/argon-xu-probe.sh",
             "boot/xu/post-sysroot.sh",
             "devices.toml",
             "ports/Install Argon.sh",
