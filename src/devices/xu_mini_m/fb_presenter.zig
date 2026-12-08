@@ -300,21 +300,10 @@ pub const Presenter = struct {
     fn show(self: *Presenter, logical: []const u32, info: SubmitInfo, start_ns: i64) bool {
         const fb = self.fb.?;
         const pages = &self.pages.?;
-        var target: u1 = if (pages.double) pages.displayed ^ 1 else pages.displayed;
-        pages.blit(fb, target, logical);
-        const blit_done_ns = nowNs();
+        const shown = pages.present(fb, logical);
+        if (shown.fell_back) self.noteSingle("xu presenter: framebuffer pan failed; writing a single buffer");
         if (pages.double) {
-            pages.info.yoffset = @as(u32, target) * pages.info.yres;
-            if (fb.pan(&pages.info)) {
-                pages.displayed = target;
-                if (self.db_page) |db_page| db_page.* = target;
-            } else {
-                // Keep showing the current page and write into it from now on.
-                pages.double = false;
-                self.noteSingle("xu presenter: framebuffer pan failed; writing a single buffer");
-                target = pages.displayed;
-                pages.blit(fb, target, logical);
-            }
+            if (self.db_page) |db_page| db_page.* = shown.page;
         }
         const end_ns = nowNs();
         self.leased = false;
@@ -323,9 +312,9 @@ pub const Presenter = struct {
             .screen_kind = info.screen_kind,
             .acquire_wait_ns = info.acquire_wait_ns,
             .render_ns = since(info.render_done_ns, info.frame_start_ns),
-            .hardware_submit_ns = since(blit_done_ns, start_ns),
+            .hardware_submit_ns = since(end_ns, start_ns),
             .fence_ns = 0,
-            .pan_ns = since(end_ns, blit_done_ns),
+            .pan_ns = 0,
             .frame_end_ns = end_ns,
         });
         return true;

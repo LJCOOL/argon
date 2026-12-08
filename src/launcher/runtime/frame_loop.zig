@@ -717,6 +717,15 @@ pub const FrameLoop = struct {
         // The worker may still publish db_page for an in-flight hardware job after the fallback begins.
         if (self.deps.presenter) |presenter| presenter.waitForIdle();
         const raw_bytes = std.mem.sliceAsBytes(target.pixels);
+        // A device whose panel is turned from the logical screen rotates and pans the frame itself.
+        if (comptime @hasDecl(device, "presentLogicalFrame")) {
+            const shown = device.presentLogicalFrame(self.deps.fd_int, raw_bytes) orelse {
+                log.err("fb write failed");
+                return error.FramebufferWriteFailed;
+            };
+            if (self.deps.db_enabled) self.deps.db_page.* = shown;
+            return null;
+        }
         const back: u1 = if (self.deps.db_enabled) self.deps.db_page.* ^ 1 else 0;
         const page_offset: u64 = @as(u64, back) * @as(u64, buf_size);
         if (!self.deps.db_enabled) input_mod.waitForVsync(self.deps.fd_int);

@@ -60,6 +60,33 @@ pub const Pages = struct {
         return @alignCast(std.mem.bytesAsSlice(u32, bytes));
     }
 
+    /// Reports where `present` put a frame.
+    pub const Presented = struct {
+        /// Gives the page now on screen.
+        page: u1,
+        /// Reports that this call switched to single buffering after a failed pan.
+        fell_back: bool = false,
+    };
+
+    /// Rotates a logical frame into the back page and pans to it, or into the shown page when single-buffered.
+    /// A failed pan switches this layout to single buffering and rewrites the shown page.
+    pub fn present(self: *Pages, fb: Fb, logical: []const u32) Presented {
+        if (!self.double) {
+            self.blit(fb, self.displayed, logical);
+            return .{ .page = self.displayed };
+        }
+        const target = self.displayed ^ 1;
+        self.blit(fb, target, logical);
+        self.info.yoffset = @as(u32, target) * self.info.yres;
+        if (fb.pan(&self.info)) {
+            self.displayed = target;
+            return .{ .page = target };
+        }
+        self.double = false;
+        self.blit(fb, self.displayed, logical);
+        return .{ .page = self.displayed, .fell_back = true };
+    }
+
     /// Rotates a logical frame into one page.
     pub fn blit(self: *const Pages, fb: Fb, index: u32, logical: []const u32) void {
         rotate_blit.copy(rotate_blit.panel_orientation, logical, rotate_blit.logical_width, rotate_blit.logical_height, self.page(fb, index), fb.line_length / 4);

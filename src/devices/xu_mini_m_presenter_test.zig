@@ -283,3 +283,32 @@ test "contract satisfied" {
     );
     try std.testing.expect(fb_frame_presenter.composes_pages);
 }
+
+test "software path frame lands rotated and pans" {
+    const software_present = @import("xu_mini_m/software_present.zig");
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    software_present.withFb(fake.fb());
+    defer software_present.withFb(null);
+
+    const logical = try allocator.alloc(u32, W * H);
+    defer allocator.free(logical);
+    fillPattern(logical, 0);
+    try std.testing.expectEqual(@as(?u1, 1), software_present.presentLogicalFrame(-1, std.mem.sliceAsBytes(logical)));
+    try std.testing.expectEqual(@as(u32, 0xff000000) | (479 * W + 639), fake.pixel(1, 639, 479));
+    try std.testing.expectEqual(PHYS.h, fake.last_yoffset);
+
+    fillPattern(logical, 5);
+    try std.testing.expectEqual(@as(?u1, 0), software_present.presentLogicalFrame(-1, std.mem.sliceAsBytes(logical)));
+    try std.testing.expectEqual(@as(u32, 0xff000000) | (2 * W + 3 + 5), fake.pixel(0, 3, 2));
+
+    // Single-buffered framebuffer: no pan, writes land in the shown page.
+    var flat = try FakeFb.create(allocator, 1);
+    defer flat.destroy(allocator);
+    software_present.withFb(flat.fb());
+    try std.testing.expectEqual(@as(?u1, 0), software_present.presentLogicalFrame(-1, std.mem.sliceAsBytes(logical)));
+    try std.testing.expectEqual(@as(u32, 0xff000000) | (W + 1 + 5), flat.pixel(0, 1, 1));
+    try std.testing.expectEqual(@as(u32, 0), flat.pans);
+    try std.testing.expect(software_present.presentLogicalFrame(-1, std.mem.sliceAsBytes(logical)[0..16]) == null);
+}

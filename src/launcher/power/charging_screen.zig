@@ -8,6 +8,7 @@ const buttons = input.buttons;
 const tmpfs = @import("tmpfs");
 const daemon = @import("daemon");
 const fb_mod = @import("fb");
+const device = @import("device");
 const linux = std.os.linux;
 const idle = @import("idle");
 
@@ -73,22 +74,28 @@ pub fn run(
 
         {
             const ch_raw = std.mem.sliceAsBytes(sfc.image_surface_argb.buf);
-            const ch_offset: u64 = if (db_enabled) @as(u64, db_page.* ^ 1) * @as(u64, buf_size) else 0;
-            if (!db_enabled) input.waitForVsync(fd_int);
-            const ch_w = write_ch: while (true) {
-                const ww = linux.pwrite(fd_int, ch_raw.ptr, @intCast(buf_size), @intCast(ch_offset));
-                const ww_i: isize = @bitCast(ww);
-                if (ww_i < 0) {
-                    const werr: linux.E = @enumFromInt(-ww_i);
-                    if (werr == linux.E.INTR) continue :write_ch;
+            if (comptime @hasDecl(device, "presentLogicalFrame")) {
+                if (device.presentLogicalFrame(fd_int, ch_raw)) |shown| {
+                    if (db_enabled) db_page.* = shown;
                 }
-                break :write_ch ww;
-            };
-            const ch_w_i: isize = @bitCast(ch_w);
-            if (ch_w_i < 0 or @as(usize, @bitCast(ch_w_i)) != buf_size) {}
-            if (db_enabled) {
-                fb_mod.panToPage(fd_int, db_var_info, db_page.* ^ 1);
-                db_page.* = db_page.* ^ 1;
+            } else {
+                const ch_offset: u64 = if (db_enabled) @as(u64, db_page.* ^ 1) * @as(u64, buf_size) else 0;
+                if (!db_enabled) input.waitForVsync(fd_int);
+                const ch_w = write_ch: while (true) {
+                    const ww = linux.pwrite(fd_int, ch_raw.ptr, @intCast(buf_size), @intCast(ch_offset));
+                    const ww_i: isize = @bitCast(ww);
+                    if (ww_i < 0) {
+                        const werr: linux.E = @enumFromInt(-ww_i);
+                        if (werr == linux.E.INTR) continue :write_ch;
+                    }
+                    break :write_ch ww;
+                };
+                const ch_w_i: isize = @bitCast(ch_w);
+                if (ch_w_i < 0 or @as(usize, @bitCast(ch_w_i)) != buf_size) {}
+                if (db_enabled) {
+                    fb_mod.panToPage(fd_int, db_var_info, db_page.* ^ 1);
+                    db_page.* = db_page.* ^ 1;
+                }
             }
         }
 

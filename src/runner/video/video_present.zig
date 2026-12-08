@@ -156,6 +156,12 @@ pub fn tryPresentTransitionFrame() bool {
 pub fn presentSoftwareBuffer(back: u32) void {
     const framebuffer = &video_state.current().framebuffer;
     if (framebuffer.fb_fd < 0 or back >= NUM_PAGES) return;
+    // A device whose panel is turned from the logical screen rotates the page itself.
+    if (comptime @hasDecl(device, "presentLogicalFrame")) {
+        _ = device.presentLogicalFrame(framebuffer.fb_fd, framebuffer.pixel_bufs[back][0..]);
+        framebuffer.db_page = 0;
+        return;
+    }
     const row_bytes = device.config.screen_width * device.config.bytes_per_pixel;
     const line_length = if (framebuffer.fb_line_length >= row_bytes)
         @as(usize, framebuffer.fb_line_length)
@@ -199,6 +205,8 @@ pub fn presentSoftwareBuffer(back: u32) void {
 pub fn submitVideoBuffer(back: u32, capture_screenshot: bool) void {
     const framebuffer = &video_state.current().framebuffer;
     if (capture_screenshot) screenshot.capturePendingSoftwareFrame(back);
+    // The blit worker copies rows unrotated, so a turned panel presents synchronously.
+    if (comptime @hasDecl(device, "presentLogicalFrame")) return presentSoftwareBuffer(back);
     if (framebuffer.db_enabled and framebuffer.mmap_ptr != null) {
         asm volatile ("dsb sy" ::: .{ .memory = true });
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
