@@ -157,7 +157,7 @@ pub fn presentSoftwareBuffer(back: u32) void {
     const framebuffer = &video_state.current().framebuffer;
     if (framebuffer.fb_fd < 0 or back >= NUM_PAGES) return;
     // A device whose panel is turned from the logical screen rotates the page itself.
-    if (comptime @hasDecl(device, "presentLogicalFrame")) {
+    if (comptime @hasDecl(device, "presentLogicalFrame") and @TypeOf(device.presentLogicalFrame) != void) {
         if (device.presentLogicalFrame(framebuffer.fb_fd, framebuffer.pixel_bufs[back][0..])) |shown| framebuffer.db_page = shown;
         return;
     }
@@ -205,7 +205,7 @@ pub fn submitVideoBuffer(back: u32, capture_screenshot: bool) void {
     const framebuffer = &video_state.current().framebuffer;
     if (capture_screenshot) screenshot.capturePendingSoftwareFrame(back);
     // The blit worker copies rows unrotated, so a turned panel presents synchronously.
-    if (comptime @hasDecl(device, "presentLogicalFrame")) return presentSoftwareBuffer(back);
+    if (comptime @hasDecl(device, "presentLogicalFrame") and @TypeOf(device.presentLogicalFrame) != void) return presentSoftwareBuffer(back);
     if (framebuffer.db_enabled and framebuffer.mmap_ptr != null) {
         asm volatile ("dsb sy" ::: .{ .memory = true });
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));

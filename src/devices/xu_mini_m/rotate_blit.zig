@@ -4,13 +4,14 @@ const std = @import("std");
 const PanelOrientation = @import("../config.zig").PanelOrientation;
 const panel_order = @import("../panel_order.zig");
 
-// The shared code sees an upright 640x480 screen (device config `panel_orientation = .upright`);
-// the quarter turn below is private to the XU presenters. Task 7 may point these at the device config.
+// The shared code sees an upright logical screen (device config `panel_orientation = .upright`);
+// the quarter turn below is private to the XU presenters.
+const xu_config = @import("../xu_mini_m.zig").config;
 
 /// Gives the XU Mini M logical screen width in pixels.
-pub const logical_width: u32 = 640;
+pub const logical_width: u32 = xu_config.screen_width;
 /// Gives the XU Mini M logical screen height in pixels.
-pub const logical_height: u32 = 480;
+pub const logical_height: u32 = xu_config.screen_height;
 /// Gives the physical panel turn relative to the logical screen; used only by the XU presenters.
 pub const panel_orientation: PanelOrientation = .rotated_90;
 

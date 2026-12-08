@@ -15,7 +15,7 @@ for key, name in [('application', 'argon.zip'), ('seed', 'argon-seed.zip')]:
 with zipfile.ZipFile(root / 'argon.zip') as application:
     manifest = application.read('manifest.toml').decode()
     assert 'format = 4\n' in manifest
-    assert 'profiles = ["armv7-neon-gnueabihf-glibc217", "aarch64-gnu-glibc217"]\n' in manifest
+    assert 'profiles = ["armv7-neon-gnueabihf-glibc217", "aarch64-gnu-glibc217", "aarch64-a35-gnu-glibc217"]\n' in manifest
     assert 'payload/.tmp_update/updater' not in application.namelist()
 with zipfile.ZipFile(root / 'argon-seed.zip') as seed:
     assert '.tmp_update/updater' not in seed.namelist()

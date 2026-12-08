@@ -38,16 +38,16 @@ fn write(dir: std.Io.Dir, path: []const u8, data: []const u8, mode: u16) !void {
     try file.writeStreamingAll(std.testing.io, data);
 }
 
-/// Builds a two-profile format 4 test archive and copies it to the fixture card.
+/// Builds a three-profile format 4 test archive and copies it to the fixture card.
 pub fn packageFixture(tmp: std.Io.Dir, root: []const u8, version: []const u8) !void {
-    inline for (.{ .{ paths.flip_profile_id, &arm_elf }, .{ "aarch64-gnu-glibc217", &a64_elf } }) |profile| {
+    inline for (.{ .{ paths.flip_profile_id, &arm_elf }, .{ "aarch64-gnu-glibc217", &a64_elf }, .{ "aarch64-a35-gnu-glibc217", &a64_elf } }) |profile| {
         try write(tmp, "dist/profiles/" ++ profile[0] ++ "/argon", profile[1], 0o755);
         try write(tmp, "dist/profiles/" ++ profile[0] ++ "/argon-update", profile[1], 0o755);
         try write(tmp, "dist/profiles/" ++ profile[0] ++ "/cores/core_libretro.so", profile[1], 0o755);
         try write(tmp, "dist/boot/bootstrap/" ++ profile[0] ++ "/argon-update", profile[1], 0o755);
     }
     try write(tmp, "dist/common/systems/GB.system/system.toml", "core = \"core\"\n", 0o644);
-    try write(tmp, "dist/devices.toml", "[flip]\nprofile = \"armv7-neon-gnueabihf-glibc217\"\n\n[brick]\nprofile = \"aarch64-gnu-glibc217\"\n", 0o644);
+    try write(tmp, "dist/devices.toml", "[flip]\nprofile = \"armv7-neon-gnueabihf-glibc217\"\n\n[brick]\nprofile = \"aarch64-gnu-glibc217\"\n\n[xu_mini_m]\nprofile = \"aarch64-a35-gnu-glibc217\"\n", 0o644);
     try write(tmp, "dist/.tmp_update/runtime.sh", "#!/bin/sh\n", 0o755);
     try write(tmp, "dist/System/starts/00-argon.sh", "#!/bin/sh\nbrick hook\n", 0o755);
     try write(tmp, "dist/boot/00-argon-miyoo-loop.ko", "module", 0o644);

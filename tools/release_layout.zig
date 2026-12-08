@@ -12,10 +12,11 @@ pub const Profile = struct {
     armhf: bool,
 };
 
-/// Lists the release profiles in manifest order: Flip first, then Brick.
+/// Lists the release profiles in manifest order: Flip, Brick, then XU Mini M.
 pub const profiles = [_]Profile{
     .{ .id = "armv7-neon-gnueabihf-glibc217", .elf_class = 1, .machine = 40, .armhf = true },
     .{ .id = "aarch64-gnu-glibc217", .elf_class = 2, .machine = 183, .armhf = false },
+    .{ .id = "aarch64-a35-gnu-glibc217", .elf_class = 2, .machine = 183, .armhf = false },
 };
 
 /// Describes one card-root file the device helpers publish, with its required mode.
@@ -30,6 +31,7 @@ pub const BootstrapFile = struct {
 pub const bootstrap = [_]BootstrapFile{
     .{ .path = "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", .mode = 0o755 },
     .{ .path = "boot/bootstrap/aarch64-gnu-glibc217/argon-update", .mode = 0o755 },
+    .{ .path = "boot/bootstrap/aarch64-a35-gnu-glibc217/argon-update", .mode = 0o755 },
     .{ .path = "boot/argon-supervisor", .mode = 0o755 },
     .{ .path = "boot/argon-early-start", .mode = 0o755 },
     .{ .path = "boot/argon-xu-init", .mode = 0o755 },

@@ -74,7 +74,7 @@ pub fn run(
 
         {
             const ch_raw = std.mem.sliceAsBytes(sfc.image_surface_argb.buf);
-            if (comptime @hasDecl(device, "presentLogicalFrame")) {
+            if (comptime @hasDecl(device, "presentLogicalFrame") and @TypeOf(device.presentLogicalFrame) != void) {
                 if (device.presentLogicalFrame(fd_int, ch_raw)) |shown| {
                     if (db_enabled) db_page.* = shown;
                 }

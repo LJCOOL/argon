@@ -5,7 +5,7 @@ set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 dist=$root/dist
 argon=$root/vendor/argon
-profiles="armv7-neon-gnueabihf-glibc217 aarch64-gnu-glibc217"
+profiles="armv7-neon-gnueabihf-glibc217 aarch64-gnu-glibc217 aarch64-a35-gnu-glibc217"
 status=0
 
 fail() { echo "FAIL: $*"; status=1; }
@@ -38,6 +38,7 @@ for profile in $profiles; do
 done
 [ -x "$dist/System/starts/00-argon.sh" ] || fail "missing System/starts/00-argon.sh"
 grep -qx 'profile = "aarch64-gnu-glibc217"' "$dist/devices.toml" 2>/dev/null || fail "devices.toml has no Brick profile"
+grep -qx 'profile = "aarch64-a35-gnu-glibc217"' "$dist/devices.toml" 2>/dev/null || fail "devices.toml has no XU Mini M profile"
 [ ! -e "$dist/.tmp_update/updater" ] || fail "dist carries .tmp_update/updater"
 [ -f "$dist/common/system/themes.toml" ] || fail "missing common/system/themes.toml"
 [ -f "$dist/common/licenses/SOURCE.txt" ] || fail "missing common/licenses/SOURCE.txt"

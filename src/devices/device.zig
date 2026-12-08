@@ -12,6 +12,7 @@ pub const DeviceConfig = ConfigType.DeviceConfig;
 pub const config: DeviceConfig = switch (build_ops.device) {
     .flip => @import("flip.zig").config,
     .brick => @import("brick.zig").config,
+    .xu_mini_m => @import("xu_mini_m.zig").config,
 };
 
 /// Re-exports the panel orientation enumeration.
@@ -26,6 +27,8 @@ const _outputs = switch (build_ops.device) {
     .flip => @import("flip_outputs.zig"),
     // ALSA audio and display-engine runner frames; the launcher draws through the CPU fallback.
     .brick => @import("brick_outputs.zig"),
+    // CPU framebuffer presenters that rotate into the quarter-turned panel, and ALSA audio.
+    .xu_mini_m => @import("xu_mini_m_outputs.zig"),
 };
 /// Selects the launcher frame presenter for the build.
 pub const Presenter = _outputs.Presenter;
@@ -124,6 +127,7 @@ pub const update_status_path = _shared.update_status_path;
 const _hw = switch (build_ops.device) {
     .flip => @import("flip.zig"),
     .brick => @import("brick.zig"),
+    .xu_mini_m => @import("xu_mini_m.zig"),
 };
 /// Re-exports the release profile this build belongs to.
 pub const profile_id = _hw.profile_id;
@@ -161,3 +165,5 @@ pub const brightness_persist_path = _hw.brightness_persist_path;
 pub const volume_persist_path = _hw.volume_persist_path;
 /// Re-exports the input setup run once at launcher start.
 pub const input = _hw.input;
+/// Re-exports the logical-frame software present hook; void on devices whose panel needs none.
+pub const presentLogicalFrame = if (@hasDecl(_hw, "presentLogicalFrame")) _hw.presentLogicalFrame else {};

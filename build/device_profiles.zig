@@ -57,5 +57,15 @@ pub fn profileFor(device: modules.Device) Profile {
             .simd_cflags = &.{},
             .cpu_cflag = "-mcpu=cortex_a53",
         },
+        .xu_mini_m => .{
+            .id = "aarch64-a35-gnu-glibc217",
+            .cpu_arch = .aarch64,
+            .cpu_model = &std.Target.aarch64.cpu.cortex_a35,
+            .abi = .gnu,
+            .glibc_version = .{ .major = 2, .minor = 17, .patch = 0 },
+            .core_target = "aarch64-linux-gnu.2.17.0",
+            .simd_cflags = &.{},
+            .cpu_cflag = "-mcpu=cortex_a35",
+        },
     };
 }

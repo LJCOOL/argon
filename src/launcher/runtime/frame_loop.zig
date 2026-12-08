@@ -718,7 +718,7 @@ pub const FrameLoop = struct {
         if (self.deps.presenter) |presenter| presenter.waitForIdle();
         const raw_bytes = std.mem.sliceAsBytes(target.pixels);
         // A device whose panel is turned from the logical screen rotates and pans the frame itself.
-        if (comptime @hasDecl(device, "presentLogicalFrame")) {
+        if (comptime @hasDecl(device, "presentLogicalFrame") and @TypeOf(device.presentLogicalFrame) != void) {
             const shown = device.presentLogicalFrame(self.deps.fd_int, raw_bytes) orelse {
                 log.err("fb write failed");
                 return error.FramebufferWriteFailed;

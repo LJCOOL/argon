@@ -4,7 +4,7 @@ const std = @import("std");
 const device_profiles = @import("device_profiles.zig");
 
 /// Selects the supported device configuration.
-pub const Device = enum { flip, brick };
+pub const Device = enum { flip, brick, xu_mini_m };
 
 /// Supplies selected targets, options, and rendering dependencies.
 pub const Config = struct {
@@ -125,6 +125,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     const backend_mod = appModule(b, target, optimize, .{ .root = switch (config.device) {
         .flip => "src/devices/flip_backend.zig",
         .brick => "src/devices/brick_backend.zig",
+        .xu_mini_m => "src/devices/xu_mini_m_backend.zig",
     } });
     // One module for disp.zig, shared by the backend and the Brick presenter.
     const brick_disp_mod = appModule(b, target, optimize, .{ .root = "src/devices/brick/disp.zig" });

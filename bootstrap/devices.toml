@@ -3,3 +3,6 @@ profile = "armv7-neon-gnueabihf-glibc217"
 
 [brick]
 profile = "aarch64-gnu-glibc217"
+
+[xu_mini_m]
+profile = "aarch64-a35-gnu-glibc217"

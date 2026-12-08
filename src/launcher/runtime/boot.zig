@@ -356,7 +356,7 @@ pub fn showFatalError(surface: *z2d.Surface, io: std.Io, allocator: std.mem.Allo
     atlas.drawText(atl, pixels, screen_width, "FATAL ERROR:", 20.0, @floatCast(20.0 + render_frame.FONT_ASCENT_OFFSET), 0xFF0000FF);
     atlas.drawText(atl, pixels, screen_width, message, 20.0, @floatCast(44.0 + render_frame.FONT_ASCENT_OFFSET), 0xFFFFFFFF);
     const raw_bytes = std.mem.sliceAsBytes(surface.image_surface_argb.buf);
-    if (comptime @hasDecl(device, "presentLogicalFrame")) {
+    if (comptime @hasDecl(device, "presentLogicalFrame") and @TypeOf(device.presentLogicalFrame) != void) {
         _ = device.presentLogicalFrame(fd_int, raw_bytes);
     } else {
         _ = linux.pwrite(fd_int, raw_bytes.ptr, buf_size, 0);

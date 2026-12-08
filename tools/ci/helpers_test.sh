@@ -52,6 +52,9 @@ case "$2" in
     test)
         [ "$*" = 'build test package-tests runtime-image-tests early-only-tests early-helper-tests early-overlay-tests xu-boot-tests' ] || exit 99
         exit "${CHECK_STATUS:-0}" ;;
+    -Ddevice=xu_mini_m)
+        [ "$*" = 'build -Ddevice=xu_mini_m -Doptimize=ReleaseFast' ] || exit 99
+        exit 0 ;;
     clean)
         touch "$CLEAN_MARKER"
         exit 99 ;;

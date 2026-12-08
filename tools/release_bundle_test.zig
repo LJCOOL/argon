@@ -11,6 +11,7 @@ const allocator = std.testing.allocator;
 const paths = [_][]const u8{
     "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
     "boot/bootstrap/aarch64-gnu-glibc217/argon-update",
+    "boot/bootstrap/aarch64-a35-gnu-glibc217/argon-update",
     "boot/argon-supervisor",
     "boot/argon-early-start",
     "boot/argon-xu-init",
@@ -22,8 +23,8 @@ const paths = [_][]const u8{
     "System/starts/00-argon.sh",
     "boot/10-argon-early.ko",
 };
-const contents = [_][]const u8{ "flip helper", "brick helper", "supervisor", "early helper", "xu init", "xu start", "xu hook", "xu install", "module", "shell helper", "brick hook", "early module" };
-const modes = [_]u32{ 0o755, 0o755, 0o755, 0o755, 0o755, 0o755, 0o644, 0o755, 0o644, 0o755, 0o755, 0o644 };
+const contents = [_][]const u8{ "flip helper", "brick helper", "xu helper", "supervisor", "early helper", "xu init", "xu start", "xu hook", "xu install", "module", "shell helper", "brick hook", "early module" };
+const modes = [_]u32{ 0o755, 0o755, 0o755, 0o755, 0o755, 0o755, 0o755, 0o644, 0o755, 0o644, 0o755, 0o755, 0o644 };
 
 fn write(dir: std.Io.Dir, path: []const u8, bytes: []const u8) !void {
     if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| try dir.createDirPath(io, path[0..i]);
@@ -77,8 +78,8 @@ test "seed lists every bootstrap file and System write root" {
     defer tmp.cleanup();
     var archive = try seed(tmp.dir, "seed.zip");
     defer archive.deinit(allocator);
-    try std.testing.expectEqual(17, archive.entries.len);
-    for (archive.entries[0..12], paths, contents, modes) |entry, path, bytes, mode| {
+    try std.testing.expectEqual(18, archive.entries.len);
+    for (archive.entries[0..13], paths, contents, modes) |entry, path, bytes, mode| {
         try std.testing.expectEqualStrings(path, entry.name);
         try std.testing.expectEqual(mode, entry.mode);
         try std.testing.expectEqual(0, entry.compression);
@@ -95,7 +96,7 @@ test "seed lists every bootstrap file and System write root" {
     try std.testing.expectEqual(roots.len, write_roots.len);
     for (roots, write_roots) |root_name, item| try std.testing.expectEqualStrings(root_name, item.string);
     const directories = [_][]const u8{ "Bios/", "Roms/", "Roms/DS/", "Roms/GB/", "Roms/GBA/" };
-    for (archive.entries[12..], directories) |entry, name| {
+    for (archive.entries[13..], directories) |entry, name| {
         try std.testing.expectEqualStrings(name, entry.name);
         try std.testing.expectEqual(@as(u32, 0o755), entry.mode);
         try std.testing.expectEqual(0, entry.data.len);

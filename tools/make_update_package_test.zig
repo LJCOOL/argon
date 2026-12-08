@@ -40,11 +40,13 @@ const a64_elf = a64_header ++ "GLIBC_2.17\x00".*;
 
 const flip_profile = "armv7-neon-gnueabihf-glibc217";
 const brick_profile = "aarch64-gnu-glibc217";
-const two_registry = "[flip]\nprofile = \"" ++ flip_profile ++ "\"\n\n[brick]\nprofile = \"" ++ brick_profile ++ "\"\n";
+const xu_profile = "aarch64-a35-gnu-glibc217";
+const two_registry = "[flip]\nprofile = \"" ++ flip_profile ++ "\"\n\n[brick]\nprofile = \"" ++ brick_profile ++ "\"\n\n[xu_mini_m]\nprofile = \"" ++ xu_profile ++ "\"\n";
 /// Publication order and modes the device helpers rely on.
 const expected_bootstrap = [_][]const u8{
     "boot/bootstrap/" ++ flip_profile ++ "/argon-update",
     "boot/bootstrap/" ++ brick_profile ++ "/argon-update",
+    "boot/bootstrap/" ++ xu_profile ++ "/argon-update",
     "boot/argon-supervisor",
     "boot/argon-early-start",
     "boot/argon-xu-init",
@@ -81,6 +83,9 @@ const PackageFixture = struct {
         try fixture.write("profiles/" ++ brick_profile ++ "/argon", &a64_elf, 0o755);
         try fixture.write("profiles/" ++ brick_profile ++ "/argon-update", &a64_elf, 0o755);
         try fixture.write("profiles/" ++ brick_profile ++ "/cores/core_libretro.so", &a64_elf, 0o755);
+        try fixture.write("profiles/" ++ xu_profile ++ "/argon", &a64_elf, 0o755);
+        try fixture.write("profiles/" ++ xu_profile ++ "/argon-update", &a64_elf, 0o755);
+        try fixture.write("profiles/" ++ xu_profile ++ "/cores/core_libretro.so", &a64_elf, 0o755);
         try fixture.write(".tmp_update/runtime.sh", "bootstrap", 0o755);
         try fixture.write("System/starts/00-argon.sh", "#!/bin/sh\nhook\n", 0o755);
         try fixture.write("boot/00-argon-miyoo-loop.ko", "module", 0o644);
@@ -93,6 +98,7 @@ const PackageFixture = struct {
         try fixture.write("ports/Install Argon.sh", "#!/bin/sh\ninstall\n", 0o755);
         try fixture.write("boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update", &arm_elf, 0o755);
         try fixture.write("boot/bootstrap/" ++ brick_profile ++ "/argon-update", &a64_elf, 0o755);
+        try fixture.write("boot/bootstrap/" ++ xu_profile ++ "/argon-update", &a64_elf, 0o755);
         return fixture;
     }
 
@@ -172,6 +178,7 @@ const PackageFixture = struct {
             "boot/argon-supervisor",
             "boot/argon-xu-init",
             "boot/argon-xu-start",
+            "boot/bootstrap/" ++ xu_profile ++ "/argon-update",
             "boot/bootstrap/" ++ brick_profile ++ "/argon-update",
             "boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update",
             "boot/xu/post-sysroot.sh",
@@ -288,9 +295,10 @@ test "two-profile release manifest is format 4 in publication order" {
     defer parsed.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(u16, 4), parsed.format);
     try std.testing.expectEqual(try manifest.Version.parse("1.1.0"), parsed.minimum_updater);
-    try std.testing.expectEqual(@as(usize, 2), parsed.profiles.len);
+    try std.testing.expectEqual(@as(usize, 3), parsed.profiles.len);
     try std.testing.expectEqualStrings(flip_profile, parsed.profiles[0]);
     try std.testing.expectEqualStrings(brick_profile, parsed.profiles[1]);
+    try std.testing.expectEqualStrings(xu_profile, parsed.profiles[2]);
     try std.testing.expectEqual(expected_bootstrap.len, parsed.bootstrap.len);
     for (expected_bootstrap, parsed.bootstrap) |expected, actual| try std.testing.expectEqualStrings(expected, actual);
     for (parsed.files) |record| {
@@ -308,7 +316,7 @@ test "two-profile release validates for each device helper" {
     defer parsed.deinit(std.testing.allocator);
     const registry = try archiveRegistry(archive);
     defer std.testing.allocator.free(registry);
-    for ([_][]const u8{ flip_profile, brick_profile }) |profile| {
+    for ([_][]const u8{ flip_profile, brick_profile, xu_profile }) |profile| {
         try manifest.validateReleaseCoverage(parsed, profile);
         try manifest.validateRegistryProfile(registry, profile);
     }
