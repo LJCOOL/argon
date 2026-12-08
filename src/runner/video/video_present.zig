@@ -158,8 +158,7 @@ pub fn presentSoftwareBuffer(back: u32) void {
     if (framebuffer.fb_fd < 0 or back >= NUM_PAGES) return;
     // A device whose panel is turned from the logical screen rotates the page itself.
     if (comptime @hasDecl(device, "presentLogicalFrame")) {
-        _ = device.presentLogicalFrame(framebuffer.fb_fd, framebuffer.pixel_bufs[back][0..]);
-        framebuffer.db_page = 0;
+        if (device.presentLogicalFrame(framebuffer.fb_fd, framebuffer.pixel_bufs[back][0..])) |shown| framebuffer.db_page = shown;
         return;
     }
     const row_bytes = device.config.screen_width * device.config.bytes_per_pixel;
