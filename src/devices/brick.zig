@@ -3,7 +3,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const Config = @import("config.zig");
-const evdev = @import("brick/evdev.zig");
+const evdev = @import("linux_input/evdev.zig");
 const _shared = @import("shared.zig");
 
 /// Supplies the TrimUI Brick hardware configuration.
@@ -122,4 +122,12 @@ pub const ui_scale_setting_key = "ui_scale_brick";
 pub const isKeyHeld = _shared.isKeyHeld;
 
 /// Merges the Brick input devices into one device at `config.input_device`.
-pub const input = @import("brick/input_merger.zig");
+pub const input = struct {
+    const merger = @import("linux_input/input_merger.zig");
+    const brick_layout = @import("brick/input_layout.zig");
+
+    /// Starts the merger with the Brick's sources and key codes.
+    pub fn start() error{InputUnavailable}!void {
+        return merger.start(brick_layout.layout);
+    }
+};

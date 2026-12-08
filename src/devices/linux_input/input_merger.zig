@@ -1,4 +1,4 @@
-//! Merges the Brick gamepad, volume keys and power key into one uinput device, "Argon Input".
+//! Merges a device's gamepad, volume keys and power key into one uinput device, "Argon Input".
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -28,18 +28,20 @@ const RawEvent = extern struct {
 };
 
 const sources = std.enums.values(translate.Source);
-const source_names = [_][]const u8{ "TRIMUI Player1", "sunxi-keyboard", "axp2202-pek" };
+var layout_sources: []const translate.SourceName = &.{};
 
 var out_fd: i32 = -1;
 var source_fds: [sources.len]i32 = @splat(-1);
-var translator: translate.Translator = .{};
+var translator: translate.Translator = undefined;
 var keys_logged: u32 = 0;
 var volume_logged: u32 = 0;
 
 /// Creates the merged device, publishes it at `/tmp/argon-input` and starts merging.
-pub fn start() error{InputUnavailable}!void {
+pub fn start(comptime layout: translate.Layout) error{InputUnavailable}!void {
     if (out_fd >= 0) return;
-    out_fd = uinput.create(merged_name, &translate.output_codes) orelse {
+    translator = translate.Translator.init(layout);
+    layout_sources = layout.sources;
+    out_fd = uinput.create(merged_name, layout.output_codes) orelse {
         log.err("input: uinput device creation failed");
         return error.InputUnavailable;
     };
@@ -86,7 +88,7 @@ fn openSource(source: translate.Source) bool {
     const s = @intFromEnum(source);
     if (source_fds[s] >= 0) return true;
     var path_buf: [32]u8 = undefined;
-    const path = evdev.findByName(source_names[s], &path_buf) orelse return false;
+    const path = evdev.findByName(sourceName(source), &path_buf) orelse return false;
     const rc = linux.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, 0);
     if (!ok(rc)) return false;
     source_fds[s] = @intCast(rc);
@@ -184,12 +186,17 @@ fn logVolumeSource(source: translate.Source, e: RawEvent) void {
     if (e.type != 1 or (e.code != 114 and e.code != 115) or volume_logged >= logged_volume_limit) return;
     volume_logged += 1;
     var msg: [80]u8 = undefined;
-    log.info(std.fmt.bufPrint(&msg, "input: volume {d} {d} from {s}", .{ e.code, e.value, source_names[@intFromEnum(source)] }) catch "input: volume");
+    log.info(std.fmt.bufPrint(&msg, "input: volume {d} {d} from {s}", .{ e.code, e.value, sourceName(source) }) catch "input: volume");
 }
 
 fn logSource(source: translate.Source, what: []const u8, path: []const u8) void {
     var msg: [96]u8 = undefined;
-    log.info(std.fmt.bufPrint(&msg, "input: source {s} {s}{s}", .{ source_names[@intFromEnum(source)], what, path }) catch "input: source");
+    log.info(std.fmt.bufPrint(&msg, "input: source {s} {s}{s}", .{ sourceName(source), what, path }) catch "input: source");
+}
+
+fn sourceName(source: translate.Source) []const u8 {
+    for (layout_sources) |s| if (s.source == source) return s.name;
+    return "unnamed";
 }
 
 fn ok(rc: usize) bool {

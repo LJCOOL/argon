@@ -1,7 +1,6 @@
-//! Translates the Brick's gamepad, keyboard and power-key events into one key stream.
+//! Translates gamepad, keyboard and power-key evdev events into one key stream, driven by a comptime `Layout`.
 
 const std = @import("std");
-const brick = @import("../brick.zig");
 
 const EV_SYN = 0;
 const EV_KEY = 1;
@@ -13,6 +12,17 @@ const ABS_RZ = 5;
 const ABS_HAT0X = 16;
 const ABS_HAT0Y = 17;
 
+// Standard Linux key codes the translator treats specially.
+const KEY_VOL_DOWN = 114;
+const KEY_VOL_UP = 115;
+const KEY_POWER = 116;
+const BTN_TL2 = 312;
+const BTN_TR2 = 313;
+const BTN_DPAD_UP = 544;
+const BTN_DPAD_DOWN = 545;
+const BTN_DPAD_LEFT = 546;
+const BTN_DPAD_RIGHT = 547;
+
 /// Analog trigger value at which an up trigger presses.
 const trigger_press = 128;
 /// Analog trigger value below which a down trigger releases.
@@ -21,11 +31,22 @@ const trigger_release = 64;
 /// Names the input devices the merger reads.
 pub const Source = enum { player, keyboard, power };
 
-/// Maps an evdev device name to the source it feeds, or null for any other device.
-pub fn sourceForName(name: []const u8) ?Source {
-    if (std.mem.eql(u8, name, "TRIMUI Player1")) return .player;
-    if (std.mem.eql(u8, name, "sunxi-keyboard")) return .keyboard;
-    if (std.mem.eql(u8, name, "axp2202-pek")) return .power;
+/// Names one evdev device and the source it feeds.
+pub const SourceName = struct { name: []const u8, source: Source };
+
+/// Describes a device's input sources and merged key codes as comptime data.
+pub const Layout = struct {
+    /// Lists the evdev device names to read and the source each feeds.
+    sources: []const SourceName,
+    /// Lists every key code the merged device emits.
+    output_codes: []const u16,
+    /// Reserved for layouts whose hat axes must be mapped to d-pad keys; Brick leaves it false.
+    hat_to_dpad: bool,
+};
+
+/// Maps an evdev device name to the source `layout` feeds from it, or null for any other device.
+pub fn sourceForName(layout: Layout, name: []const u8) ?Source {
+    for (layout.sources) |s| if (std.mem.eql(u8, s.name, name)) return s.source;
     return null;
 }
 
@@ -61,23 +82,12 @@ pub const SourceState = struct {
     rz: i32 = 0,
 };
 
-const c = brick.config;
-
-/// Lists every key code the merged device emits.
-pub const output_codes = [18]u16{
-    c.KEY_A,        c.KEY_B,     c.KEY_X,    c.KEY_Y,
-    c.KEY_L,        c.KEY_R,     c.KEY_L2,   c.KEY_R2,
-    c.KEY_SELECT,   c.KEY_START, c.KEY_MENU, c.KEY_VOL_UP,
-    c.KEY_VOL_DOWN, c.KEY_POWER, c.KEY_UP,   c.KEY_DOWN,
-    c.KEY_LEFT,     c.KEY_RIGHT,
-};
-
 /// Reports whether `source` may deliver `code`. Volume comes from sunxi-keyboard, and
 /// trimui_inputd may mirror it on Player1 or take the keyboard for itself, so both count.
-fn accepts(source: Source, code: u16) bool {
-    if (code == c.KEY_VOL_UP or code == c.KEY_VOL_DOWN) return source != .power;
-    if (code == c.KEY_POWER) return source == .power;
-    for (output_codes) |o| if (o == code) return source == .player;
+fn accepts(layout: *const Layout, source: Source, code: u16) bool {
+    if (code == KEY_VOL_UP or code == KEY_VOL_DOWN) return source != .power;
+    if (code == KEY_POWER) return source == .power;
+    for (layout.output_codes) |o| if (o == code) return source == .player;
     return false;
 }
 
@@ -89,11 +99,17 @@ const KeySet = std.StaticBitSet(key_bitmap_bytes * 8);
 
 /// Keeps the merged key state and turns source events into merged events.
 pub const Translator = struct {
+    layout: *const Layout,
     /// Holds each code while any source holds it.
     pressed: KeySet = .initEmpty(),
     held: [3]KeySet = @splat(.initEmpty()),
     dropped: [3]bool = @splat(false),
     pending: [3]bool = @splat(false),
+
+    /// Starts with nothing held for `layout`.
+    pub fn init(comptime layout: Layout) Translator {
+        return .{ .layout = &layout };
+    }
 
     /// Translates one event from `source`, appending what it emits to `out`.
     pub fn feed(self: *Translator, source: Source, ev: Event, out: *Output) void {
@@ -109,7 +125,7 @@ pub const Translator = struct {
                 else => {},
             },
             EV_KEY => {
-                if (!accepts(source, ev.code)) return;
+                if (!accepts(self.layout, source, ev.code)) return;
                 if (ev.value == 2) {
                     if (self.repeatsFrom(source, ev.code)) self.emit(source, ev.code, 2, out);
                 } else {
@@ -119,10 +135,10 @@ pub const Translator = struct {
             EV_ABS => {
                 if (source != .player) return;
                 switch (ev.code) {
-                    ABS_HAT0X => self.setHat(source, c.KEY_LEFT, c.KEY_RIGHT, ev.value, out),
-                    ABS_HAT0Y => self.setHat(source, c.KEY_UP, c.KEY_DOWN, ev.value, out),
-                    ABS_Z => self.setKey(source, c.KEY_L2, self.triggerDown(c.KEY_L2, ev.value), out),
-                    ABS_RZ => self.setKey(source, c.KEY_R2, self.triggerDown(c.KEY_R2, ev.value), out),
+                    ABS_HAT0X => self.setHat(source, BTN_DPAD_LEFT, BTN_DPAD_RIGHT, ev.value, out),
+                    ABS_HAT0Y => self.setHat(source, BTN_DPAD_UP, BTN_DPAD_DOWN, ev.value, out),
+                    ABS_Z => self.setKey(source, BTN_TL2, self.triggerDown(BTN_TL2, ev.value), out),
+                    ABS_RZ => self.setKey(source, BTN_TR2, self.triggerDown(BTN_TR2, ev.value), out),
                     else => {},
                 }
             },
@@ -138,19 +154,19 @@ pub const Translator = struct {
     /// Makes `source`'s held state of the codes it delivers equal `state`, and clears its dropped mark.
     pub fn resync(self: *Translator, source: Source, state: SourceState, out: *Output) void {
         const s = @intFromEnum(source);
-        for (output_codes) |code| {
-            if (!accepts(source, code)) continue;
-            const want = if (code == c.KEY_UP)
+        for (self.layout.output_codes) |code| {
+            if (!accepts(self.layout, source, code)) continue;
+            const want = if (code == BTN_DPAD_UP)
                 state.hat_y < 0
-            else if (code == c.KEY_DOWN)
+            else if (code == BTN_DPAD_DOWN)
                 state.hat_y > 0
-            else if (code == c.KEY_LEFT)
+            else if (code == BTN_DPAD_LEFT)
                 state.hat_x < 0
-            else if (code == c.KEY_RIGHT)
+            else if (code == BTN_DPAD_RIGHT)
                 state.hat_x > 0
-            else if (code == c.KEY_L2)
+            else if (code == BTN_TL2)
                 self.triggerDown(code, state.z)
-            else if (code == c.KEY_R2)
+            else if (code == BTN_TR2)
                 self.triggerDown(code, state.rz)
             else
                 bitSet(&state.keys, code);

@@ -1,4 +1,4 @@
-//! Finds Brick input devices by name and reads their current state.
+//! Finds input devices by name and reads their current state.
 
 const std = @import("std");
 const linux = std.os.linux;

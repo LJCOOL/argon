@@ -1,5 +1,6 @@
 const std = @import("std");
-const t = @import("brick/input_translate.zig");
+const t = @import("linux_input/input_translate.zig");
+const layout = @import("brick/input_layout.zig").layout;
 
 const EV_SYN = 0;
 const EV_KEY = 1;
@@ -23,13 +24,13 @@ fn expectOut(expected: []const t.Event, out: *const t.Output) !void {
 const syn = ev(EV_SYN, 0, 0);
 
 test "player face button passes through with its report" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     const out = run(&tr, .player, &.{ ev(EV_KEY, 305, 1), syn });
     try expectOut(&.{ ev(1, 305, 1), syn }, &out);
 }
 
 test "hat X left then right releases left before pressing right" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     var out = run(&tr, .player, &.{ ev(EV_ABS, 16, -1), syn });
     try expectOut(&.{ ev(1, 546, 1), syn }, &out);
     out = run(&tr, .player, &.{ ev(EV_ABS, 16, 1), syn });
@@ -39,7 +40,7 @@ test "hat X left then right releases left before pressing right" {
 }
 
 test "hat Y maps to up and down" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     var out = run(&tr, .player, &.{ev(EV_ABS, 17, -1)});
     try expectOut(&.{ev(1, 544, 1)}, &out);
     out = run(&tr, .player, &.{ev(EV_ABS, 17, 1)});
@@ -47,7 +48,7 @@ test "hat Y maps to up and down" {
 }
 
 test "trigger presses at 128 and releases below 64" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     var out = run(&tr, .player, &.{ev(EV_ABS, 2, 100)});
     try expectOut(&.{}, &out);
     out = run(&tr, .player, &.{ev(EV_ABS, 2, 128)});
@@ -61,7 +62,7 @@ test "trigger presses at 128 and releases below 64" {
 }
 
 test "face buttons come only from the gamepad and power only from its key" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     var out = run(&tr, .keyboard, &.{ev(EV_KEY, 305, 1)});
     try expectOut(&.{}, &out);
     out = run(&tr, .player, &.{ev(EV_KEY, 116, 1)});
@@ -71,7 +72,7 @@ test "face buttons come only from the gamepad and power only from its key" {
 }
 
 test "volume from the keyboard alone presses and releases" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     var out = run(&tr, .keyboard, &.{ ev(EV_KEY, 115, 1), syn });
     try expectOut(&.{ ev(1, 115, 1), syn }, &out);
     out = run(&tr, .keyboard, &.{ ev(EV_KEY, 115, 0), syn });
@@ -79,7 +80,7 @@ test "volume from the keyboard alone presses and releases" {
 }
 
 test "volume from the gamepad alone presses and releases" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     var out = run(&tr, .player, &.{ ev(EV_KEY, 114, 1), syn });
     try expectOut(&.{ ev(1, 114, 1), syn }, &out);
     out = run(&tr, .player, &.{ ev(EV_KEY, 114, 0), syn });
@@ -87,7 +88,7 @@ test "volume from the gamepad alone presses and releases" {
 }
 
 test "volume mirrored on both devices presses once and releases when both let go" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     var out = run(&tr, .keyboard, &.{ ev(EV_KEY, 115, 1), syn });
     try expectOut(&.{ ev(1, 115, 1), syn }, &out);
     out = run(&tr, .player, &.{ ev(EV_KEY, 115, 1), syn });
@@ -99,7 +100,7 @@ test "volume mirrored on both devices presses once and releases when both let go
 }
 
 test "mirrored volume repeats are forwarded once" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     _ = run(&tr, .keyboard, &.{ev(EV_KEY, 115, 1)});
     _ = run(&tr, .player, &.{ev(EV_KEY, 115, 1)});
     var out = run(&tr, .keyboard, &.{ev(EV_KEY, 115, 2)});
@@ -109,7 +110,7 @@ test "mirrored volume repeats are forwarded once" {
 }
 
 test "resyncing one device keeps volume the other device holds" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     _ = run(&tr, .keyboard, &.{ ev(EV_KEY, 114, 1), syn });
     var out: t.Output = .{};
     tr.resync(.player, .{}, &out);
@@ -125,7 +126,7 @@ test "resyncing one device keeps volume the other device holds" {
 }
 
 test "repeat forwards only while held" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     var out = run(&tr, .player, &.{ev(EV_KEY, 305, 2)});
     try expectOut(&.{}, &out);
     out = run(&tr, .player, &.{ ev(EV_KEY, 305, 1), ev(EV_KEY, 305, 2) });
@@ -133,13 +134,13 @@ test "repeat forwards only while held" {
 }
 
 test "a report with nothing translated emits no SYN" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     const out = run(&tr, .player, &.{syn});
     try expectOut(&.{}, &out);
 }
 
 test "dropped source is ignored until resync, which releases keys no longer held" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     var out = run(&tr, .player, &.{ ev(EV_KEY, 305, 1), syn });
     try expectOut(&.{ ev(1, 305, 1), syn }, &out);
     out = run(&tr, .player, &.{ ev(EV_SYN, 3, 0), ev(EV_KEY, 305, 0), syn });
@@ -153,7 +154,7 @@ test "dropped source is ignored until resync, which releases keys no longer held
 }
 
 test "initial resync presses held keys, hats and triggers" {
-    var tr: t.Translator = .{};
+    var tr: t.Translator = t.Translator.init(layout);
     var state: t.SourceState = .{ .hat_y = -1, .z = 255 };
     state.keys[316 / 8] |= @as(u8, 1) << @intCast(316 % 8);
     var out: t.Output = .{};
@@ -162,7 +163,7 @@ test "initial resync presses held keys, hats and triggers" {
     // Expected order follows output_codes.
     var expected: [4]t.Event = undefined;
     var n: usize = 0;
-    for (t.output_codes) |code| {
+    for (layout.output_codes) |code| {
         if (code == 316 or code == 544 or code == 312) {
             expected[n] = ev(1, code, 1);
             n += 1;
@@ -174,14 +175,14 @@ test "initial resync presses held keys, hats and triggers" {
 }
 
 test "sourceForName matches the three Brick devices" {
-    try std.testing.expectEqual(@as(?t.Source, .player), t.sourceForName("TRIMUI Player1"));
-    try std.testing.expectEqual(@as(?t.Source, .keyboard), t.sourceForName("sunxi-keyboard"));
-    try std.testing.expectEqual(@as(?t.Source, .power), t.sourceForName("axp2202-pek"));
-    try std.testing.expectEqual(@as(?t.Source, null), t.sourceForName("audiocodec sunxi Audio Jack"));
+    try std.testing.expectEqual(@as(?t.Source, .player), t.sourceForName(layout, "TRIMUI Player1"));
+    try std.testing.expectEqual(@as(?t.Source, .keyboard), t.sourceForName(layout, "sunxi-keyboard"));
+    try std.testing.expectEqual(@as(?t.Source, .power), t.sourceForName(layout, "axp2202-pek"));
+    try std.testing.expectEqual(@as(?t.Source, null), t.sourceForName(layout, "audiocodec sunxi Audio Jack"));
 }
 
-const evdev = @import("brick/evdev.zig");
-const uinput = @import("brick/uinput.zig");
+const evdev = @import("linux_input/evdev.zig");
+const uinput = @import("linux_input/uinput.zig");
 
 test "evdev and uinput requests match the 64-bit kernel ABI" {
     const IOCTL = std.os.linux.IOCTL;
