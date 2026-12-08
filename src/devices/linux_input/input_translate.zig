@@ -40,7 +40,7 @@ pub const Layout = struct {
     sources: []const SourceName,
     /// Lists every key code the merged device emits.
     output_codes: []const u16,
-    /// Reserved for layouts whose hat axes must be mapped to d-pad keys; Brick leaves it false.
+    /// Maps ABS_HAT0X/ABS_HAT0Y to the d-pad keys; when false, hat axes are ignored.
     hat_to_dpad: bool,
 };
 
@@ -135,8 +135,8 @@ pub const Translator = struct {
             EV_ABS => {
                 if (source != .player) return;
                 switch (ev.code) {
-                    ABS_HAT0X => self.setHat(source, BTN_DPAD_LEFT, BTN_DPAD_RIGHT, ev.value, out),
-                    ABS_HAT0Y => self.setHat(source, BTN_DPAD_UP, BTN_DPAD_DOWN, ev.value, out),
+                    ABS_HAT0X => if (self.layout.hat_to_dpad) self.setHat(source, BTN_DPAD_LEFT, BTN_DPAD_RIGHT, ev.value, out),
+                    ABS_HAT0Y => if (self.layout.hat_to_dpad) self.setHat(source, BTN_DPAD_UP, BTN_DPAD_DOWN, ev.value, out),
                     ABS_Z => self.setKey(source, BTN_TL2, self.triggerDown(BTN_TL2, ev.value), out),
                     ABS_RZ => self.setKey(source, BTN_TR2, self.triggerDown(BTN_TR2, ev.value), out),
                     else => {},
@@ -156,13 +156,14 @@ pub const Translator = struct {
         const s = @intFromEnum(source);
         for (self.layout.output_codes) |code| {
             if (!accepts(self.layout, source, code)) continue;
-            const want = if (code == BTN_DPAD_UP)
+            const hat = self.layout.hat_to_dpad;
+            const want = if (hat and code == BTN_DPAD_UP)
                 state.hat_y < 0
-            else if (code == BTN_DPAD_DOWN)
+            else if (hat and code == BTN_DPAD_DOWN)
                 state.hat_y > 0
-            else if (code == BTN_DPAD_LEFT)
+            else if (hat and code == BTN_DPAD_LEFT)
                 state.hat_x < 0
-            else if (code == BTN_DPAD_RIGHT)
+            else if (hat and code == BTN_DPAD_RIGHT)
                 state.hat_x > 0
             else if (code == BTN_TL2)
                 self.triggerDown(code, state.z)

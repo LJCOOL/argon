@@ -25,5 +25,5 @@ const output_codes = [_]u16{
 pub const layout: translate.Layout = .{
     .sources = &sources,
     .output_codes = &output_codes,
-    .hat_to_dpad = false,
+    .hat_to_dpad = true,
 };

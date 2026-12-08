@@ -12,8 +12,9 @@ pub const merged_path = "/tmp/argon-input";
 const staging_path = "/tmp/argon-input.new";
 const merged_name = "Argon Input";
 
-const player_wait_ms = 2000;
-const player_poll_ms = 50;
+/// Bounds how long `start` waits for a late-attaching source: 20 lookups, 100 ms apart.
+const source_wait_attempts = 20;
+const source_poll_ms = 100;
 const rescan_ms = 1000;
 const logged_key_limit = 32;
 const logged_volume_limit = 16;
@@ -36,8 +37,29 @@ var translator: translate.Translator = undefined;
 var keys_logged: u32 = 0;
 var volume_logged: u32 = 0;
 
+/// Looks up an evdev device path by name.
+pub const LookupFn = *const fn ([]const u8, *[32]u8) ?[:0]const u8;
+/// Sleeps for the given milliseconds.
+pub const SleepFn = *const fn (u32) void;
+
 /// Creates the merged device, publishes it at `/tmp/argon-input` and starts merging.
 pub fn start(comptime layout: translate.Layout) error{InputUnavailable}!void {
+    return startWith(layout, evdev.findByName, sleepMs);
+}
+
+/// Retries `lookup` for `name` every 100 ms, giving up after 20 attempts (2 s).
+pub fn awaitSource(name: []const u8, path_buf: *[32]u8, lookup: LookupFn, sleep_ms: SleepFn) error{InputUnavailable}![:0]const u8 {
+    var attempt: u32 = 0;
+    while (true) {
+        if (lookup(name, path_buf)) |path| return path;
+        attempt += 1;
+        if (attempt >= source_wait_attempts) return error.InputUnavailable;
+        sleep_ms(source_poll_ms);
+    }
+}
+
+/// Runs `start` with injected device lookup and sleep.
+pub fn startWith(comptime layout: translate.Layout, lookup: LookupFn, sleep_ms: SleepFn) error{InputUnavailable}!void {
     if (out_fd >= 0) return;
     translator = translate.Translator.init(layout);
     layout_sources = layout.sources;
@@ -51,10 +73,13 @@ pub fn start(comptime layout: translate.Layout) error{InputUnavailable}!void {
     }
     try publish();
 
-    var waited: u32 = 0;
-    while (!openSource(.player) and waited < player_wait_ms) : (waited += player_poll_ms) sleepMs(player_poll_ms);
-    _ = openSource(.keyboard);
-    _ = openSource(.power);
+    // The gamepad may attach after boot; wait for it, then let the loop rescan for anything still missing.
+    for (layout.sources) |s| {
+        if (s.source != .player) continue;
+        var path_buf: [32]u8 = undefined;
+        _ = awaitSource(s.name, &path_buf, lookup, sleep_ms) catch {};
+    }
+    for (sources) |source| _ = openSource(source);
     for (sources) |source| {
         if (source_fds[@intFromEnum(source)] < 0) logSource(source, "missing", "");
     }
