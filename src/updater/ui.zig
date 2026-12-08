@@ -66,6 +66,9 @@ pub const ProgressStore = struct {
     }
 };
 
+/// True when the device rotates logical frames into its panel through a present hook.
+const rotated_present = @hasDecl(device, "presentLogicalFrame") and @TypeOf(device.presentLogicalFrame) != void;
+
 /// Presents updater frames to a Linux framebuffer.
 pub const Presenter = struct {
     /// Owns the allocator used by the rendering surface.
@@ -108,7 +111,7 @@ pub const Presenter = struct {
 
         if (comptime builtin.os.tag != .linux) return error.OpenFailed;
 
-        const fd_raw = linux.open(fb_path.ptr, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
+        const fd_raw = linux.open(fb_path.ptr, .{ .ACCMODE = if (rotated_present) .RDWR else .WRONLY, .CLOEXEC = true }, 0);
         const fd_i: isize = @bitCast(fd_raw);
         if (fd_i < 0) return error.OpenFailed;
         const fd: i32 = @intCast(fd_i);
@@ -123,7 +126,8 @@ pub const Presenter = struct {
         if (@as(isize, @bitCast(fixed_result)) < 0) return error.FramebufferInfoFailed;
 
         const row_bytes: usize = @as(usize, device.config.screen_width) * @sizeOf(z2d.pixel.ARGB);
-        if (!fb.validateSurfaceLayout(
+        // The rotated hook validates and maps the native panel itself.
+        if (!rotated_present and !fb.validateSurfaceLayout(
             &var_info,
             &fixed_info,
             device.config.screen_width,
@@ -145,7 +149,7 @@ pub const Presenter = struct {
             .palette = .{},
         };
         var setup_info = var_info;
-        if (fb.setupDoubleBuffer(fd, &setup_info)) {
+        if (!rotated_present and fb.setupDoubleBuffer(fd, &setup_info)) {
             var setup_fixed_info: fb.FbFixScreenInfo = undefined;
             const setup_fixed_result = linux.ioctl(fd, fb.FBIOGET_FSCREENINFO, @intFromPtr(&setup_fixed_info));
             if (@as(isize, @bitCast(setup_fixed_result)) < 0) return error.FramebufferInfoFailed;
@@ -172,6 +176,10 @@ pub const Presenter = struct {
 
         if (self.surface != .image_surface_argb) return error.UnsupportedSurface;
         const raw_bytes = std.mem.sliceAsBytes(self.surface.image_surface_argb.buf);
+        if (comptime rotated_present) {
+            _ = device.presentLogicalFrame(self.fd, std.mem.sliceAsBytes(self.surface.image_surface_argb.buf)) orelse return error.FramebufferWriteFailed;
+            return;
+        }
         const page_offset: u64 = if (self.db_enabled)
             @as(u64, self.db_page ^ 1) * @as(u64, self.var_info.yres) * @as(u64, self.line_length)
         else

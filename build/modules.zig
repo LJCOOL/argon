@@ -364,6 +364,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     const updater_atlas_mod = appModule(b, target, optimize, .{ .root = "src/ui/atlas.zig", .imports = &.{ .{ .name = "z2d", .module = z2d_mod }, .{ .name = "device", .module = updater_device_mod } } });
 
     const updater_fb_mod = appModule(b, target, optimize, .{ .root = "src/platform/fb.zig" });
+    updater_device_mod.addImport("fb", updater_fb_mod);
 
     const updater_ui_mod = appModule(b, target, optimize, .{
         .root = "src/updater/ui.zig",
