@@ -350,8 +350,7 @@ test "nearest crt staging dims rows by beam coverage" {
     const stride = device.config.screen_width;
     const columns = [_]u32{0};
     const rows = [_]u32{ 0, 0, 1, 1 };
-    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
-        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+    inline for ([_]device.PanelOrientation{ .upright, .rotated_180 }) |orientation| {
         const destination = try std.testing.allocator.alloc(u32, stride * device.config.screen_height);
         defer std.testing.allocator.free(destination);
         @memset(destination, 0xff000000);
@@ -413,8 +412,7 @@ test "non-nearest staging ignores the crt flag" {
 }
 
 test "NEON fallback lookups and staging follow each orientation" {
-    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
-        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+    inline for ([_]device.PanelOrientation{ .upright, .rotated_180 }) |orientation| {
         var cols: [4]u32 = undefined;
         var rows: [1]u32 = undefined;
         try std.testing.expect(subject.fillNeonFallbackLutsFor(orientation, &cols, &rows, 4, 1, 4, 1));

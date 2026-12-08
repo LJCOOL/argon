@@ -67,8 +67,7 @@ test "reset clears a pending raw snapshot" {
 }
 
 test "physical column lookup follows each orientation" {
-    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
-        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+    inline for ([_]device.PanelOrientation{ .upright, .rotated_180 }) |orientation| {
         const logical = [_]u32{ 10, 20, 30, 40 };
         var physical: [4]u32 = undefined;
         scale.fillPhysicalColumnLut(orientation, &physical, &logical, 4);

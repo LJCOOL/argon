@@ -218,6 +218,7 @@ fn panelRotation(comptime panel: device.PanelOrientation) flip_gfx_backend.Rotat
     return switch (panel) {
         .upright => .none,
         .rotated_180 => .rotate_180,
+        .rotated_90, .rotated_270 => @compileError("quarter-turn panels use the xu_mini_m presenter"),
     };
 }
 

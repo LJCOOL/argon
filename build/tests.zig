@@ -75,7 +75,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/flip_cpu_clock_test.zig", .debug = true });
 
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/panel_order_test.zig", .debug = true });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/panel_order_test.zig", .debug = true, .step = .{ "run-panel_order_tests", "Run the panel orientation mapping tests" } });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }} });
 

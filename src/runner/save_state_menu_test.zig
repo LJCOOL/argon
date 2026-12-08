@@ -514,12 +514,12 @@ test "Save States Off snaps selection and completes close without delay" {
 }
 
 test "physicalIndexFor maps logical pixels per orientation" {
-    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
-        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+    inline for ([_]device.PanelOrientation{ .upright, .rotated_180 }) |orientation| {
         const mapped = subject.TestAccess.physicalIndexFor(orientation, 10, 6, 2, 1);
         const expected: usize = switch (orientation) {
             .rotated_180 => 4 * 10 + 7,
             .upright => 1 * 10 + 2,
+            .rotated_90, .rotated_270 => unreachable,
         };
         try std.testing.expectEqual(expected, mapped);
     }

@@ -58,3 +58,62 @@ test "spanStart mirrors spans that extend past the panel" {
     try std.testing.expectEqual(@as(i32, -10), panel_order.spanStart(.upright, -10, 1, 752));
     try std.testing.expectEqual(@as(i32, 10), panel_order.spanStart(.upright, 10, 240, 752));
 }
+
+test "rotated_90 maps corners" {
+    const o = .rotated_90;
+    const a = panel_order.point(o, 0, 0, 640, 480);
+    try std.testing.expectEqual(@as(u32, 479), a.x);
+    try std.testing.expectEqual(@as(u32, 0), a.y);
+    const b = panel_order.point(o, 639, 0, 640, 480);
+    try std.testing.expectEqual(@as(u32, 479), b.x);
+    try std.testing.expectEqual(@as(u32, 639), b.y);
+    const c = panel_order.point(o, 0, 479, 640, 480);
+    try std.testing.expectEqual(@as(u32, 0), c.x);
+    try std.testing.expectEqual(@as(u32, 0), c.y);
+}
+
+test "rotated_270 maps corners" {
+    const o = .rotated_270;
+    const a = panel_order.point(o, 0, 0, 640, 480);
+    try std.testing.expectEqual(@as(u32, 0), a.x);
+    try std.testing.expectEqual(@as(u32, 639), a.y);
+    const b = panel_order.point(o, 639, 479, 640, 480);
+    try std.testing.expectEqual(@as(u32, 479), b.x);
+    try std.testing.expectEqual(@as(u32, 0), b.y);
+}
+
+test "quarter turns round-trip" {
+    const w: u32 = 7;
+    const h: u32 = 5;
+    var y: u32 = 0;
+    while (y < h) : (y += 1) {
+        var x: u32 = 0;
+        while (x < w) : (x += 1) {
+            const p = panel_order.point(.rotated_90, x, y, w, h);
+            const back = panel_order.point(.rotated_270, p.x, p.y, h, w);
+            try std.testing.expectEqual(x, back.x);
+            try std.testing.expectEqual(y, back.y);
+        }
+    }
+}
+
+test "quarter turn rect maps to the bounding physical rect" {
+    const r = Rect{ .x = 10, .y = 20, .width = 30, .height = 40 };
+    // 90: x' = h-1-y spans [h-y-height, h-y); y' = x.
+    try std.testing.expectEqual(Rect{ .x = 420, .y = 10, .width = 40, .height = 30 }, panel_order.rect(.rotated_90, r, 640, 480));
+    // 270: x' = y; y' = w-1-x spans [w-x-width, w-x).
+    try std.testing.expectEqual(Rect{ .x = 20, .y = 600, .width = 40, .height = 30 }, panel_order.rect(.rotated_270, r, 640, 480));
+}
+
+test "physicalSize transposes" {
+    inline for (.{ .rotated_90, .rotated_270 }) |o| {
+        const s = panel_order.physicalSize(o, 640, 480);
+        try std.testing.expectEqual(@as(u32, 480), s.w);
+        try std.testing.expectEqual(@as(u32, 640), s.h);
+    }
+    inline for (.{ .upright, .rotated_180 }) |o| {
+        const s = panel_order.physicalSize(o, 640, 480);
+        try std.testing.expectEqual(@as(u32, 640), s.w);
+        try std.testing.expectEqual(@as(u32, 480), s.h);
+    }
+}

@@ -22,6 +22,10 @@ pub const PanelOrientation = enum {
     upright,
     /// Panel scan order is rotated 180 degrees from the logical screen.
     rotated_180,
+    /// Panel is a quarter turn from the logical screen; physical size is `h` by `w`.
+    rotated_90,
+    /// Panel is a quarter turn the other way; physical size is `h` by `w`.
+    rotated_270,
 };
 
 /// Groups hardware values for one target.

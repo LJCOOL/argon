@@ -255,8 +255,7 @@ test "scanline rows follow reversed RGB565 staging" {
 }
 
 test "scanline rows follow panel orientation with an offset" {
-    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
-        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+    inline for ([_]device.PanelOrientation{ .upright, .rotated_180 }) |orientation| {
         var rows = [_]u32{9} ** 6;
         const row_lut = [_]u32{ 10, 11, 12, 13 };
 
@@ -1840,8 +1839,7 @@ test "the shutdown source on a presenter without composed pages is the rebuilt s
 
 test "overlay offsets and settings pixel order follow each orientation" {
     const preview = @import("../video_preview.zig");
-    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
-        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+    inline for ([_]device.PanelOrientation{ .upright, .rotated_180 }) |orientation| {
         const rotated = orientation == .rotated_180;
         try std.testing.expectEqual(
             @as(usize, if (rotated) 1 * 10 + 7 else 2 * 10 + 2),

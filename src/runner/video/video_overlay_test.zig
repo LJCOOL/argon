@@ -69,8 +69,7 @@ test "preprocessOverlayFor packs spans in each orientation's panel order" {
         0x00, 0xff, 0x00, 0x00,
         0x00, 0x00, 0xff, 0x7f,
     };
-    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
-        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+    inline for ([_]device.PanelOrientation{ .upright, .rotated_180 }) |orientation| {
         const overlay = try subject.preprocessOverlayFor(orientation, std.testing.allocator, &rgba, 3, 1);
         defer {
             std.testing.allocator.free(overlay.spans);
@@ -97,8 +96,7 @@ test "preprocessOverlayFor stores each staging offset from the oriented source p
         rgba[i * 4 + 2] = @intCast(0x20 + i * 0x13);
         rgba[i * 4 + 3] = if (i == 0 or i == 1 or i == 3) 0 else @intCast(0x90 + i);
     }
-    inline for (@typeInfo(device.PanelOrientation).@"enum".fields) |field| {
-        const orientation: device.PanelOrientation = @enumFromInt(field.value);
+    inline for ([_]device.PanelOrientation{ .upright, .rotated_180 }) |orientation| {
         const overlay = try subject.preprocessOverlayFor(orientation, std.testing.allocator, &rgba, width, height);
         defer {
             std.testing.allocator.free(overlay.spans);

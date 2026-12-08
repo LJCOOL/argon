@@ -212,6 +212,7 @@ fn panelColumn(comptime panel: device.PanelOrientation, x: u32, width: u32) u32 
     return switch (panel) {
         .upright => x,
         .rotated_180 => width - 1 - x,
+        .rotated_90, .rotated_270 => @compileError("quarter-turn panels use the xu_mini_m presenter"),
     };
 }
 

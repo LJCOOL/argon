@@ -765,6 +765,7 @@ fn blitScaledFor(comptime orientation: device.PanelOrientation, destination: []u
             .rotated_180 => for (source_columns, 0..) |column, i| {
                 destination[row_start - i] = source_row[column];
             },
+            .rotated_90, .rotated_270 => @compileError("quarter-turn panels use the xu_mini_m presenter"),
         }
     }
 }

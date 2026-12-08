@@ -22,6 +22,7 @@ pub const CaptureOrientation = enum {
         return switch (panel) {
             .upright => .logical,
             .rotated_180 => .panel_reversed,
+            .rotated_90, .rotated_270 => @compileError("quarter-turn panels use the xu_mini_m presenter"),
         };
     }
 };
