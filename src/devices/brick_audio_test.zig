@@ -1,5 +1,5 @@
 const std = @import("std");
-const pcm = @import("brick/pcm.zig");
+const pcm = @import("alsa/pcm.zig");
 
 test "ALSA structs and requests match the 64-bit kernel ABI" {
     try std.testing.expectEqual(@as(usize, 608), @sizeOf(pcm.HwParams));
