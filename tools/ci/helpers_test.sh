@@ -21,6 +21,21 @@ for tag in 1.2.3 v1.2 v1.2.3extra v1.2.3B v1.2.3B-1 v1.2.3b1 v1.2.3-beta v1.2.3-
         exit 1
     fi
 done
+sh "$ci_dir/display_owner_check.sh"
+owner_root="$fixture/owner"
+mkdir -p "$owner_root/src/launcher" "$owner_root/src/devices/display"
+printf 'const x = config.fb_device;\n' > "$owner_root/src/devices/display/ok.zig"
+printf '// config.fb_device in a comment\n' > "$owner_root/src/launcher/note.zig"
+printf 'const x = config.fb_device;\n' > "$owner_root/src/launcher/x_test.zig"
+sh "$ci_dir/display_owner_check.sh" "$owner_root"
+for token in 'config.fb_device' FBIOPAN_DISPLAY FBIOPUT_VSCREENINFO; do
+    printf 'const x = %s;\n' "$token" > "$owner_root/src/launcher/planted.zig"
+    if sh "$ci_dir/display_owner_check.sh" "$owner_root" >/dev/null 2>&1; then
+        echo "display owner check accepted $token outside the allowlist" >&2
+        exit 1
+    fi
+done
+rm -f "$owner_root/src/launcher/planted.zig"
 mkdir -p "$fixture/tools"
 cat > "$fixture/tools/zig" <<'STUB'
 #!/bin/sh
@@ -62,8 +77,8 @@ case "$2" in
 esac
 STUB
 chmod +x "$fixture/bin/zig"
-mkdir -p "$fixture/tools/record" "$fixture/bootstrap/xu"
-for script in bootstrap/brick_hook_test.sh bootstrap/xu_start_test.sh bootstrap/xu_hook_test.sh bootstrap/xu_install_test.sh tools/record/make_webp_test.sh bootstrap/xu/probe_test.sh; do
+mkdir -p "$fixture/tools/ci" "$fixture/tools/record" "$fixture/bootstrap/xu"
+for script in tools/ci/display_owner_check.sh bootstrap/brick_hook_test.sh bootstrap/xu_start_test.sh bootstrap/xu_hook_test.sh bootstrap/xu_install_test.sh tools/record/make_webp_test.sh bootstrap/xu/probe_test.sh; do
     printf '#!/bin/sh\nexit 0\n' > "$fixture/$script"
 done
 cat > "$fixture/bootstrap/updater_test.sh" <<'STUB'

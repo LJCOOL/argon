@@ -10,3 +10,4 @@ sh bootstrap/xu_hook_test.sh
 sh bootstrap/xu_install_test.sh
 sh tools/record/make_webp_test.sh
 sh bootstrap/xu/probe_test.sh
+sh tools/ci/display_owner_check.sh

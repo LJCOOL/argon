@@ -112,6 +112,15 @@ mksquashfs /tmp/argon-probe-source bootstrap/argon-filesystem-probe.sqfs \
   -noappend -comp gzip -all-root -mkfs-time 0 -all-time 0 -no-xattrs -no-progress
 ```
 
+## Device porting: display
+
+`src/devices/display/` owns the framebuffer, reached through `device.openDisplay()`. Launcher, runner and updater draw upright logical frames; the display applies `config.panel_orientation` (`.upright`, `.rotated_180`, `.rotated_90` or `.rotated_270`) when it writes a page.
+
+- A device sets `panel_orientation` to the panel's scan relative to the upright screen. Quarter turns report a physical fb of `screen_height` by `screen_width`.
+- `displayRotator()` returns a hardware rotator (the Flip MMA/GFX path, the XU RGA) or null. A rotator that declines a copy falls back to the CPU pass in the display.
+- Device GPU presenters may pan the fb they composite into. Everything else goes through the display.
+- `tools/ci/display_owner_check.sh` fails the build when code outside its allowlist opens `config.fb_device` or issues `FBIOPAN_DISPLAY` or `FBIOPUT_VSCREENINFO`. A port adds its presenter files to the allowlist in that script.
+
 ## Developer recording
 
 Developer mode records the screen as numbered raw frames. It is enabled by an empty `dev_mode` file in the card's `.data` directory (`/mnt/SDCARD/.data/dev_mode` on the device). The marker is read once per process, so it takes effect on the next launcher or runner start.
