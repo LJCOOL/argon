@@ -57,7 +57,7 @@ pub const Pages = struct {
 const Rotate = struct {
     logical: []const u32,
 
-    pub fn write(self: Rotate, dst: []u32, stride_px: u32) void {
+    pub fn write(self: Rotate, dst: []u32, stride_px: u32, _: usize) void {
         rotate_blit.copy(rotate_blit.panel_orientation, self.logical, rotate_blit.logical_width, rotate_blit.logical_height, dst, stride_px);
     }
 };

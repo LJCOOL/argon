@@ -351,6 +351,10 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     const updater_device_mod = appModule(b, target, optimize, .{ .root = "src/devices/device.zig" });
     updater_device_mod.addImport("log", log_mod);
+    const updater_flip_gfx_backend_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_gfx_backend.zig", .libc = true });
+    updater_flip_gfx_backend_mod.addImport("device", updater_device_mod);
+    updater_flip_gfx_backend_mod.addImport("log", log_mod);
+    updater_device_mod.addImport("flip_gfx_backend", updater_flip_gfx_backend_mod);
     updater_device_mod.addImport("build_options", build_options.createModule());
     updater_device_mod.addImport("release_paths", appModule(b, target, optimize, .{ .root = "src/shared/release_paths.zig", .libc = true }));
 

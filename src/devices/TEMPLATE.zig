@@ -155,6 +155,12 @@ pub const AudioSink = ???;
 /// Supplies the placeholder artwork display memory; see `output_contract.display_memory`.
 pub const DisplayMemory = ???;
 
+/// Supplies the hardware rotator the display prefers over its CPU copy, or null when the panel needs none
+/// or the device has no rotation hardware; see `display/display.zig` `Rotator`.
+pub fn displayRotator() ?@import("display/display.zig").Rotator {
+    return ???;
+}
+
 comptime {
     _ = @typeInfo(Config.DeviceConfig);
 }

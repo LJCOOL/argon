@@ -87,7 +87,7 @@ pub const Pages = struct {
 
     /// Writes one page through `writer` and orders the stores before any pan.
     pub fn fill(self: *const Pages, fb: Fb, index: u32, writer: anytype) void {
-        writer.write(self.page(fb, index), fb.line_length / 4);
+        writer.write(self.page(fb, index), fb.line_length / 4, @as(usize, index) * self.page_bytes);
         barrier();
     }
 };
@@ -133,7 +133,13 @@ pub const System = struct {
         if (raw >= std.math.maxInt(usize) - 4095) return null;
         const pointer: [*]u8 = @ptrFromInt(raw);
         self.mapped = pointer[0..fixed.smem_len];
-        return .{ .context = self, .getVarFn = getVar, .panFn = pan, .mapped = self.mapped.?, .line_length = fixed.line_length };
+        return self.view(fixed.line_length);
+    }
+
+    /// Returns the seam over the current mapping; null before `open` succeeds.
+    pub fn view(self: *System, line_length: u32) ?Fb {
+        const bytes = self.mapped orelse return null;
+        return .{ .context = self, .getVarFn = getVar, .panFn = pan, .mapped = bytes, .line_length = line_length };
     }
 
     /// Unmaps the framebuffer; leaves the descriptor open because the caller owns it.

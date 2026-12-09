@@ -14,10 +14,28 @@ const pages = @import("pages.zig");
 /// Re-exports the framebuffer seam so tests can supply memory.
 pub const Fb = pages.Fb;
 
+/// Describes one logical-to-panel copy handed to a hardware rotator.
+pub const Copy = struct {
+    /// Gives the panel turn to apply.
+    orientation: PanelOrientation,
+    /// Holds the upright logical frame, `width * height` pixels.
+    src: []const u32,
+    /// Gives the logical frame width in pixels.
+    width: u32,
+    /// Gives the logical frame height in pixels.
+    height: u32,
+    /// Holds the destination fb page.
+    dst: []u32,
+    /// Gives the destination row stride in pixels.
+    dst_stride_px: u32,
+    /// Gives the page's byte offset from the start of the framebuffer, for physical addressing.
+    dst_offset_bytes: usize,
+};
+
 /// Copies a logical frame into a panel-order fb page in hardware; `copyFn` returns false to fall back to CPU.
 pub const Rotator = struct {
     ctx: *anyopaque,
-    copyFn: *const fn (ctx: *anyopaque, o: PanelOrientation, src: []const u32, dst: []u32, dst_stride_px: u32) bool,
+    copyFn: *const fn (ctx: *anyopaque, job: *const Copy) bool,
 };
 
 /// Lists the failures a display reports.
@@ -32,10 +50,11 @@ pub fn Display(comptime o: PanelOrientation) type {
         pub const orientation = o;
 
         source: union(enum) {
-            system: struct { fd: i32, mapped: []u8, line_length: u32 },
+            system: pages.System,
             injected: Fb,
             closed,
         },
+        line_length: u32 = 0,
         layout: pages.Pages,
         rotator: ?Rotator,
         /// Gives the logical frame width in pixels.
@@ -49,21 +68,14 @@ pub fn Display(comptime o: PanelOrientation) type {
             const fd_raw = linux.open(path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
             if (@as(isize, @bitCast(fd_raw)) < 0) return error.OpenFailed;
             const fd: i32 = @intCast(fd_raw);
-            errdefer _ = linux.close(fd);
-            var fixed: fb_mod.FbFixScreenInfo = undefined;
-            const fixed_result = linux.ioctl(fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&fixed));
-            if (@as(isize, @bitCast(fixed_result)) < 0 or fixed.smem_len == 0) return error.OpenFailed;
-            const raw = linux.mmap(null, fixed.smem_len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0);
-            if (raw >= std.math.maxInt(usize) - 4095) return error.OpenFailed;
-            const mapped = @as([*]u8, @ptrFromInt(raw))[0..fixed.smem_len];
-            errdefer _ = linux.munmap(mapped.ptr, mapped.len);
-            var self: Self = .{
-                .source = .{ .system = .{ .fd = fd, .mapped = mapped, .line_length = fixed.line_length } },
-                .layout = undefined,
-                .rotator = rotator,
-                .width = 0,
-                .height = 0,
+            var system: pages.System = .{};
+            const mapped = system.open(fd) orelse {
+                system.close();
+                _ = linux.close(fd);
+                return error.OpenFailed;
             };
+            var self: Self = .{ .source = .{ .system = system }, .line_length = mapped.line_length, .layout = undefined, .rotator = rotator, .width = 0, .height = 0 };
+            errdefer self.close();
             try self.probe();
             return self;
         }
@@ -85,28 +97,13 @@ pub fn Display(comptime o: PanelOrientation) type {
             self.height = logical.h;
         }
 
+        /// Builds the seam on each use so it points at this display wherever it now lives.
         fn seam(self: *Self) ?Fb {
             return switch (self.source) {
                 .injected => |view| view,
-                .system => |s| .{ .context = self, .getVarFn = systemGetVar, .panFn = systemPan, .mapped = s.mapped, .line_length = s.line_length },
+                .system => |*s| s.view(self.line_length),
                 .closed => null,
             };
-        }
-
-        fn systemGetVar(context: *anyopaque, out: *fb_mod.FbVarScreenInfo) bool {
-            if (comptime builtin.os.tag != .linux) return false;
-            const self: *Self = @ptrCast(@alignCast(context));
-            const result = linux.ioctl(self.source.system.fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(out));
-            return @as(isize, @bitCast(result)) >= 0;
-        }
-
-        fn systemPan(context: *anyopaque, info: *const fb_mod.FbVarScreenInfo) bool {
-            if (comptime builtin.os.tag != .linux) return false;
-            const self: *Self = @ptrCast(@alignCast(context));
-            var request = info.*;
-            request.activate = fb_mod.FB_ACTIVATE_VBL;
-            const result = linux.ioctl(self.source.system.fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(&request));
-            return @as(isize, @bitCast(result)) >= 0;
         }
 
         fn pixels(self: *const Self) usize {
@@ -117,9 +114,18 @@ pub fn Display(comptime o: PanelOrientation) type {
             display: *const Self,
             logical: []const u32,
 
-            pub fn write(self: Writer, dst: []u32, stride_px: u32) void {
+            pub fn write(self: Writer, dst: []u32, stride_px: u32, offset_bytes: usize) void {
                 if (self.display.rotator) |r| {
-                    if (r.copyFn(r.ctx, o, self.logical, dst, stride_px)) return;
+                    const job: Copy = .{
+                        .orientation = o,
+                        .src = self.logical,
+                        .width = self.display.width,
+                        .height = self.display.height,
+                        .dst = dst,
+                        .dst_stride_px = stride_px,
+                        .dst_offset_bytes = offset_bytes,
+                    };
+                    if (r.copyFn(r.ctx, &job)) return;
                 }
                 rotate.copy(o, self.logical, self.display.width, self.display.height, dst, stride_px);
             }
@@ -149,9 +155,9 @@ pub fn Display(comptime o: PanelOrientation) type {
         /// Unmaps and closes a framebuffer this display opened; an injected seam is left to its owner.
         pub fn close(self: *Self) void {
             switch (self.source) {
-                .system => |s| if (comptime builtin.os.tag == .linux) {
-                    _ = linux.munmap(s.mapped.ptr, s.mapped.len);
-                    _ = linux.close(s.fd);
+                .system => |*s| {
+                    s.close();
+                    if (comptime builtin.os.tag == .linux) _ = linux.close(s.fd);
                 },
                 else => {},
             }

@@ -131,3 +131,8 @@ pub const input = struct {
         return merger.start(brick_layout.layout);
     }
 };
+
+/// Has no hardware rotator: the Brick panel is upright.
+pub fn displayRotator() ?@import("display/display.zig").Rotator {
+    return null;
+}

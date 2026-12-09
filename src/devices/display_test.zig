@@ -173,15 +173,17 @@ const FakeRotator = struct {
     calls: u32 = 0,
     accept: bool,
     seen: ?PanelOrientation = null,
+    last_offset: usize = 0,
+    last_size: [2]u32 = .{ 0, 0 },
 
-    fn copy(ctx: *anyopaque, o: PanelOrientation, src: []const u32, dst: []u32, dst_stride_px: u32) bool {
+    fn copy(ctx: *anyopaque, job: *const display.Copy) bool {
         const self: *FakeRotator = @ptrCast(@alignCast(ctx));
         self.calls += 1;
-        self.seen = o;
+        self.seen = job.orientation;
+        self.last_offset = job.dst_offset_bytes;
+        self.last_size = .{ job.width, job.height };
         if (!self.accept) return false;
-        _ = src;
-        _ = dst_stride_px;
-        @memset(dst, 0xabcdef01);
+        @memset(job.dst, 0xabcdef01);
         return true;
     }
 
@@ -221,5 +223,23 @@ test "hardware rotator false falls back to CPU" {
         try d.present(src);
         try std.testing.expectEqual(@as(u32, 1), hw.calls);
         try expectRotated(o, &fake, 1, src);
+    }
+}
+
+test "hardware rotator receives the logical size and the back page offset" {
+    const allocator = std.testing.allocator;
+    inline for (orientations) |o| {
+        var fake = try FakeFb.create(allocator, o, 2);
+        defer fake.destroy(allocator);
+        var hw: FakeRotator = .{ .accept = true };
+        var d = try display.Display(o).openFb(fake.fb(), hw.rotator());
+        defer d.close();
+        const src = try allocator.alloc(u32, W * H);
+        defer allocator.free(src);
+        try d.present(src);
+        try std.testing.expectEqual(fake.page_bytes, hw.last_offset);
+        try std.testing.expectEqual([2]u32{ W, H }, hw.last_size);
+        try d.present(src);
+        try std.testing.expectEqual(@as(usize, 0), hw.last_offset);
     }
 }

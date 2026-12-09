@@ -247,3 +247,54 @@ pub fn readHeadphonePlugged() ?bool {
     if (n_i <= 0) return null;
     return buf[0] == '0';
 }
+
+const display = @import("display/display.zig");
+const flip_display_rotator = @import("flip/flip_display_rotator.zig");
+
+/// Binds the display rotator to the MI GFX backend.
+const gfx_ops = struct {
+    const backend = @import("flip_gfx_backend");
+
+    fn isOpen() bool {
+        return backend.isOpen();
+    }
+
+    fn flush(vadd: [*]const u8, bytes: u32) void {
+        const region = backend.MmaBuffer{ .padd = 0, .vadd = @constCast(vadd), .alloc_bytes = bytes };
+        backend.flushMmaRange(&region, 0, bytes);
+    }
+
+    fn blitRotate180(src_padd: u64, dst_padd: u64, w: u32, h: u32, stride_bytes: u32, fence: *u16) i32 {
+        return backend.submitArgb8888PrimaryFromAddr(src_padd, dst_padd, w, h, stride_bytes, 0, 0, w, h, .rotate_180, fence);
+    }
+
+    fn waitFence(fence: u16) i32 {
+        return backend.waitFence(fence);
+    }
+};
+
+/// Holds the process's MI GFX display rotator; frame owners register their MMA buffers with it.
+pub var display_rotator: flip_display_rotator.FlipRotator = .{ .gfx = .{
+    .isOpen = gfx_ops.isOpen,
+    .flush = gfx_ops.flush,
+    .blitRotate180 = gfx_ops.blitRotate180,
+    .waitFence = gfx_ops.waitFence,
+} };
+
+/// Returns the MI GFX `rotate_180` rotator, reading the fb's physical base on first use.
+pub fn displayRotator() ?display.Rotator {
+    if (display_rotator.fb_padd == null) display_rotator.fb_padd = fbPhysicalBase();
+    return display_rotator.rotator();
+}
+
+fn fbPhysicalBase() ?u64 {
+    const fb_mod = @import("fb");
+    const rc = linux.open(config.fb_device, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (@as(isize, @bitCast(rc)) < 0) return null;
+    const fd: i32 = @intCast(rc);
+    defer _ = linux.close(fd);
+    var fixed: fb_mod.FbFixScreenInfo = undefined;
+    if (@as(isize, @bitCast(linux.ioctl(fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&fixed)))) < 0) return null;
+    if (fixed.smem_start == 0) return null;
+    return fixed.smem_start;
+}

@@ -131,3 +131,12 @@ pub const input = struct {
         return merger.start(xu_layout.layout);
     }
 };
+
+const rga_rotator = @import("xu_mini_m/rga_rotator.zig");
+/// Holds the process's RGA rotator; it opens `/dev/rga` on the first quarter-turn present.
+pub var display_rotator: rga_rotator.RgaRotator = .{};
+
+/// Returns the RGA quarter-turn rotator; it falls back to the CPU when `/dev/rga` is unusable.
+pub fn displayRotator() ?@import("display/display.zig").Rotator {
+    return display_rotator.rotator();
+}

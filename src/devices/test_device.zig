@@ -12,6 +12,14 @@ pub const panel_order = @import("panel_order.zig");
 pub const display = @import("display/display.zig");
 /// Selects the display type for this device's panel orientation.
 pub const device_display = display.Display(config.panel_orientation);
+/// Has no hardware rotator: host tests use the display's CPU copy.
+pub fn displayRotator() ?display.Rotator {
+    return null;
+}
+/// Opens the configured framebuffer as this device's display.
+pub fn openDisplay() display.Error!device_display {
+    return device_display.open(config.fb_device, displayRotator());
+}
 
 /// Describes frames in device-neutral terms for the frame presenter.
 pub const frame_request = @import("frame_request.zig");
