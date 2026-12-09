@@ -274,7 +274,11 @@ const gfx_ops = struct {
 };
 
 /// Holds the process's MI GFX display rotator; frame owners register their MMA buffers with it.
-pub var display_rotator: flip_display_rotator.FlipRotator = .{ .gfx = .{
+pub var display_rotator: flip_display_rotator.FlipRotator = .{ .screen = .{
+    .width = config.screen_width,
+    .height = config.screen_height,
+    .stride_px = config.screen_width,
+}, .gfx = .{
     .isOpen = gfx_ops.isOpen,
     .flush = gfx_ops.flush,
     .blitRotate180 = gfx_ops.blitRotate180,
@@ -283,7 +287,10 @@ pub var display_rotator: flip_display_rotator.FlipRotator = .{ .gfx = .{
 
 /// Returns the MI GFX `rotate_180` rotator, reading the fb's physical base on first use.
 pub fn displayRotator() ?display.Rotator {
-    if (display_rotator.fb_padd == null) display_rotator.fb_padd = fbPhysicalBase();
+    if (!display_rotator.fb_probed) {
+        display_rotator.fb_probed = true;
+        display_rotator.fb_padd = fbPhysicalBase();
+    }
     return display_rotator.rotator();
 }
 

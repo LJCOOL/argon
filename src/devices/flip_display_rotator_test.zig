@@ -6,6 +6,7 @@ const subject = @import("flip/flip_display_rotator.zig");
 
 const W: u32 = 752;
 const H: u32 = 560;
+const screen: subject.Screen = .{ .width = W, .height = H, .stride_px = W };
 
 const Fake = struct {
     var open = true;
@@ -14,6 +15,7 @@ const Fake = struct {
     var waits: u32 = 0;
     var last: struct { src: u64 = 0, dst: u64 = 0, w: u32 = 0, h: u32 = 0, stride: u32 = 0 } = .{};
     var blit_rc: i32 = 0;
+    var wait_rc: i32 = 0;
 
     fn reset() void {
         open = true;
@@ -22,6 +24,7 @@ const Fake = struct {
         waits = 0;
         last = .{};
         blit_rc = 0;
+        wait_rc = 0;
     }
     fn isOpen() bool {
         return open;
@@ -37,7 +40,7 @@ const Fake = struct {
     }
     fn wait(fence: u16) i32 {
         waits += 1;
-        return if (fence == 7) 0 else -1;
+        return if (fence == 7) wait_rc else -1;
     }
     const gfx: subject.Gfx = .{ .isOpen = isOpen, .flush = flush, .blitRotate180 = blit, .waitFence = wait };
 };
@@ -53,7 +56,7 @@ test "flip rotator requests rotate_180 once" {
     defer allocator.free(src);
     const dst = try allocator.alloc(u32, W * H);
     defer allocator.free(dst);
-    var rot: subject.FlipRotator = .{ .gfx = Fake.gfx, .fb_padd = 0x2000_0000 };
+    var rot: subject.FlipRotator = .{ .gfx = Fake.gfx, .screen = screen, .fb_padd = 0x2000_0000 };
     try std.testing.expect(rot.register(.{ .padd = 0x1000_0000, .vadd = @ptrCast(src.ptr), .bytes = src.len * 4 }));
     const r = rot.rotator();
     const page_bytes: usize = W * H * 4;
@@ -76,7 +79,7 @@ test "flip rotator falls back without a registered source, fb base, open GFX or 
     defer allocator.free(src);
     const dst = try allocator.alloc(u32, W * H);
     defer allocator.free(dst);
-    var rot: subject.FlipRotator = .{ .gfx = Fake.gfx, .fb_padd = 0x2000_0000 };
+    var rot: subject.FlipRotator = .{ .gfx = Fake.gfx, .screen = screen, .fb_padd = 0x2000_0000 };
     const r = rot.rotator();
     const j = job(src, dst, .rotated_180, 0);
     try std.testing.expect(!r.copyFn(r.ctx, &j)); // heap source has no physical address
@@ -95,4 +98,49 @@ test "flip rotator falls back without a registered source, fb base, open GFX or 
     Fake.blit_rc = -1;
     try std.testing.expect(!r.copyFn(r.ctx, &j));
     try std.testing.expectEqual(@as(u32, 1), Fake.blits);
+}
+
+fn registered(rot: *subject.FlipRotator, src: []u32) !void {
+    try std.testing.expect(rot.register(.{ .padd = 0x1000_0000, .vadd = @ptrCast(src.ptr), .bytes = src.len * 4 }));
+}
+
+test "wait fails after submit, then no CPU fallback" {
+    Fake.reset();
+    const allocator = std.testing.allocator;
+    const src = try allocator.alloc(u32, W * H);
+    defer allocator.free(src);
+    const dst = try allocator.alloc(u32, W * H);
+    defer allocator.free(dst);
+    var rot: subject.FlipRotator = .{ .gfx = Fake.gfx, .screen = screen, .fb_padd = 0x2000_0000 };
+    try registered(&rot, src);
+    const r = rot.rotator();
+    const j = job(src, dst, .rotated_180, 0);
+    Fake.wait_rc = -1;
+    try std.testing.expect(r.copyFn(r.ctx, &j)); // blit in flight: CPU must not touch the page
+    try std.testing.expect(rot.disabled);
+    Fake.wait_rc = 0;
+    try std.testing.expect(!r.copyFn(r.ctx, &j)); // later frames use the CPU
+    try std.testing.expectEqual(@as(u32, 1), Fake.blits);
+}
+
+test "flip rotator refuses geometry other than the backend's fixed screen" {
+    Fake.reset();
+    const allocator = std.testing.allocator;
+    const src = try allocator.alloc(u32, W * H);
+    defer allocator.free(src);
+    const dst = try allocator.alloc(u32, (W + 16) * H);
+    defer allocator.free(dst);
+    var rot: subject.FlipRotator = .{ .gfx = Fake.gfx, .screen = screen, .fb_padd = 0x2000_0000 };
+    try registered(&rot, src);
+    const r = rot.rotator();
+    var j = job(src, dst, .rotated_180, 0);
+    j.dst_stride_px = W + 16;
+    try std.testing.expect(!r.copyFn(r.ctx, &j));
+    j = job(src, dst, .rotated_180, 0);
+    j.width = W - 2;
+    try std.testing.expect(!r.copyFn(r.ctx, &j));
+    j = job(src, dst, .rotated_180, 0);
+    j.height = H - 2;
+    try std.testing.expect(!r.copyFn(r.ctx, &j));
+    try std.testing.expectEqual(@as(u32, 0), Fake.blits);
 }

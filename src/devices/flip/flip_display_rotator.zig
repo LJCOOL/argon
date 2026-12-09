@@ -19,10 +19,19 @@ pub const Gfx = struct {
 /// Describes CPU-mapped memory the blitter can read by physical address.
 pub const Region = struct { padd: u64, vadd: [*]const u8, bytes: usize };
 
+/// Gives the fixed destination geometry the MI GFX submit path assumes.
+pub const Screen = struct { width: u32, height: u32, stride_px: u32 };
+
 /// Holds the fb's physical base and the MMA regions logical frames may come from.
 pub const FlipRotator = struct {
     gfx: Gfx,
+    /// Gives the destination geometry the blit backend assumes; other frames go to the CPU.
+    screen: Screen,
     fb_padd: ?u64 = null,
+    /// Reports that the fb base was read, successfully or not, so a failure is not retried per frame.
+    fb_probed: bool = false,
+    /// Set after a submitted blit could not be waited on; later frames go to the CPU.
+    disabled: bool = false,
     regions: [max_regions]?Region = @splat(null),
 
     const max_regions = 4;
@@ -60,7 +69,8 @@ pub const FlipRotator = struct {
 
     fn copy(ctx: *anyopaque, job: *const display.Copy) bool {
         const self: *FlipRotator = @ptrCast(@alignCast(ctx));
-        if (job.orientation != .rotated_180) return false;
+        if (self.disabled or job.orientation != .rotated_180) return false;
+        if (job.width != self.screen.width or job.height != self.screen.height or job.dst_stride_px != self.screen.stride_px) return false;
         const fb_padd = self.fb_padd orelse return false;
         if (!self.gfx.isOpen()) return false;
         const pixels = @as(usize, job.width) * job.height;
@@ -71,7 +81,9 @@ pub const FlipRotator = struct {
         self.gfx.flush(src_bytes.ptr, byte_count);
         var fence: u16 = 0;
         if (self.gfx.blitRotate180(src_padd, fb_padd + job.dst_offset_bytes, job.width, job.height, job.width * 4, &fence) != 0) return false;
-        return self.gfx.waitFence(fence) == 0;
+        // The blit is in flight: a CPU fallback would race it on the same page, so report it done.
+        if (self.gfx.waitFence(fence) != 0) self.disabled = true;
+        return true;
     }
 
     /// Returns the display rotator over this instance; `self` must outlive the display.
