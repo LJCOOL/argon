@@ -1,4 +1,4 @@
-//! Decodes overlay images and packs alpha-preserving pixel spans in panel order.
+//! Decodes overlay images and packs alpha-preserving pixel spans in upright logical order.
 
 const std = @import("std");
 const device = @import("device");
@@ -11,9 +11,10 @@ pub const OverlayData = struct {
     pixels: []u32,
 };
 
-/// Packs nontransparent RGBA runs in the device's panel order; assume the input exactly matches the supplied dimensions.
+/// Packs nontransparent RGBA runs in upright logical order; assume the input exactly matches the supplied dimensions.
+/// Presenters turn the overlay for the panel when they blend it.
 pub fn preprocessOverlay(allocator: std.mem.Allocator, rgba: []const u8, width: u32, height: u32) !OverlayData {
-    return preprocessOverlayFor(device.config.panel_orientation, allocator, rgba, width, height);
+    return preprocessOverlayFor(.upright, allocator, rgba, width, height);
 }
 
 /// Packs nontransparent RGBA runs in the given orientation's panel order; assume the input exactly matches the supplied dimensions.

@@ -397,7 +397,8 @@ pub const Menu = struct {
         const required = std.math.mul(usize, @as(usize, width), @as(usize, height)) catch return;
         if (pixels.len < required) return;
         const previous_pixel_target = atlas.pixelTarget();
-        atlas.setPixelTarget(.software);
+        // The canvas is an upright logical frame; the runner's display turns it for the panel.
+        atlas.setPixelTarget(.hardware);
         defer atlas.setPixelTarget(previous_pixel_target);
         @memset(pixels[0..required], theme.background);
         // Deleting the last state leaves no card to draw while the menu closes.
@@ -515,7 +516,6 @@ pub const Menu = struct {
         } };
         var footer_ctx = z2d.Context.init(self.io, allocator, &surface);
         defer footer_ctx.deinit();
-        atlas.applyPanelTransform(&footer_ctx, @intCast(width), @intCast(height));
         const footer_theme: theme_mod.Theme = .{
             .background = theme.background,
             .foreground = theme.foreground,
@@ -721,8 +721,9 @@ fn savedStateFileRemains(path: [:0]const u8) bool {
     return -fd_raw != @as(isize, @intFromEnum(linux.E.NOENT));
 }
 
+/// Indexes the upright canvas; the runner display turns the page for the panel.
 fn physicalIndex(width: u32, height: u32, logical_x: u32, logical_y: u32) usize {
-    return physicalIndexFor(device.config.panel_orientation, width, height, logical_x, logical_y);
+    return physicalIndexFor(.upright, width, height, logical_x, logical_y);
 }
 
 fn physicalIndexFor(comptime orientation: device.PanelOrientation, width: u32, height: u32, logical_x: u32, logical_y: u32) usize {
@@ -731,7 +732,7 @@ fn physicalIndexFor(comptime orientation: device.PanelOrientation, width: u32, h
 }
 
 fn blitScaled(destination: []u32, width: u32, height: u32, source: []const u32, source_width: u32, source_height: u32, x: i32, y: i32, draw_width: u32, draw_height: u32) void {
-    blitScaledFor(device.config.panel_orientation, destination, width, height, source, source_width, source_height, x, y, draw_width, draw_height);
+    blitScaledFor(.upright, destination, width, height, source, source_width, source_height, x, y, draw_width, draw_height);
 }
 
 /// Nearest-neighbour scale with source columns resolved once per blit and one division per row, like the launcher coverflow's row blits; ARMv7 has no 64-bit divide, so per-pixel division stalls three-card frames.

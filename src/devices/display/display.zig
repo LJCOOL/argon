@@ -8,7 +8,8 @@ const linux = std.os.linux;
 const fb_mod = @import("fb");
 const PanelOrientation = @import("../config.zig").PanelOrientation;
 const panel_order = @import("../panel_order.zig");
-const rotate = @import("rotate.zig");
+/// Re-exports the one-pass logical-to-panel copies, for frame owners that fill fb pages themselves.
+pub const rotate = @import("rotate.zig");
 const pages = @import("pages.zig");
 
 /// Re-exports the framebuffer seam so tests can supply memory.

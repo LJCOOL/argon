@@ -7,7 +7,7 @@ const decodeOverlay = subject.decodeOverlay;
 const preprocessOverlay = subject.preprocessOverlay;
 const std = @import("std");
 
-test "preprocessOverlay preserves nonzero source alpha in reversed staging order" {
+test "preprocessOverlay packs upright spans and preserves nonzero source alpha on a rotated panel" {
     const rgba = [_]u8{
         0xff, 0x00, 0x00, 0xff,
         0x00, 0xff, 0x00, 0x00,
@@ -22,7 +22,7 @@ test "preprocessOverlay preserves nonzero source alpha in reversed staging order
     try std.testing.expectEqual(@as(usize, 2), overlay.spans.len);
     try std.testing.expectEqual(OverlaySpan{ .dst_offset = 0, .len = 1, .pixels_offset = 0 }, overlay.spans[0]);
     try std.testing.expectEqual(OverlaySpan{ .dst_offset = 2, .len = 1, .pixels_offset = 1 }, overlay.spans[1]);
-    try std.testing.expectEqualSlices(u32, &[_]u32{ 0x7f0000ff, 0xffff0000 }, overlay.pixels);
+    try std.testing.expectEqualSlices(u32, &[_]u32{ 0xffff0000, 0x7f0000ff }, overlay.pixels);
 }
 
 test "overlay decoding preserves outcomes and releases allocations" {
@@ -81,6 +81,7 @@ test "preprocessOverlayFor packs spans in each orientation's panel order" {
         const expected = switch (orientation) {
             .rotated_180 => [_]u32{ 0x7f0000ff, 0xffff0000 },
             .upright => [_]u32{ 0xffff0000, 0x7f0000ff },
+            else => unreachable,
         };
         try std.testing.expectEqualSlices(u32, &expected, overlay.pixels);
     }

@@ -90,7 +90,7 @@ pub const ScaleState = struct {
     col_lut: [device.config.screen_width]u32 = undefined,
     /// Maps destination rows to source rows.
     row_lut: [device.config.screen_height]u32 = undefined,
-    /// Maps reversed destination columns to sources.
+    /// Maps panel-order destination columns to sources, for destination-space effects such as the LCD mask.
     col_lut_rev: [device.config.screen_width]u32 = undefined,
     /// Caches the first destination column.
     dst_col0_cache: u32 = 0,

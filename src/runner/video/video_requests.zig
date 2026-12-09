@@ -66,7 +66,9 @@ pub const FrameInput = struct {
     safe_w: u32,
     /// Gives the on-screen drawn height.
     safe_h: u32,
-    /// Borrows reversed column lookup indices.
+    /// Borrows upright column lookup indices for staging.
+    col_lut: []const u32 = &.{},
+    /// Borrows column lookup indices in panel order, for destination-space effects such as the LCD mask.
     col_lut_rev: []const u32 = &.{},
     /// Borrows row lookup indices.
     row_lut: []const u32 = &.{},
@@ -100,7 +102,7 @@ pub fn stageCoreFrame(
     if (input.filter != .nearest) {
         return neon_ops.stageIntegerCoreFrame(staging_pixels, input.frame, staged.stride_bytes / @sizeOf(u32), staged.width, staged.height);
     }
-    const col_lut_rev = if (input.col_lut_rev.len != 0) input.col_lut_rev else scale_state.col_lut_rev[0..];
+    const col_lut = if (input.col_lut.len != 0) input.col_lut else scale_state.col_lut[0..];
     const row_lut = if (input.row_lut.len != 0) input.row_lut else scale_state.row_lut[0..];
     if (input.crt) {
         return neon_ops.stageCrtNarrowFrame(staging_pixels, input.frame, staged.stride_bytes / @sizeOf(u32), input.draw_h, row_lut);
@@ -113,7 +115,7 @@ pub fn stageCoreFrame(
         .draw_h = input.draw_h,
         .x_offset = input.x_offset,
         .y_offset = input.y_offset,
-        .col_lut_rev = col_lut_rev,
+        .col_lut = col_lut,
         .row_lut = row_lut,
         .filter = input.filter,
         .crt = crt,

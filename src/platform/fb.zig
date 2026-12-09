@@ -291,6 +291,8 @@ pub const BlitJob = struct {
     copy_row_count: usize = 0,
     /// Gives the destination stride for explicitly laid-out rows.
     copy_dst_stride: usize = 0,
+    /// Turns explicitly laid-out 32 bpp rows by 180 degrees while copying: an upright logical page lands on a rotated panel in the same pass.
+    copy_rotate_180: bool = false,
     /// Gives the source physical address for a contextual hardware submission.
     hw_src_padd: u64 = 0,
     /// Optionally executes a complete ordered hardware plan.
@@ -682,10 +684,15 @@ pub const BlitThread = struct {
                 return;
             }
 
+            if (job.copy_rotate_180 and job.copy_row_bytes % 4 != 0) {
+                invokeComplete(&job);
+                return;
+            }
             var row: usize = 0;
             while (row < job.copy_row_count) : (row += 1) {
                 const source_offset = row * job.copy_row_bytes;
-                const destination_offset = std.math.add(usize, page_offset, row * job.copy_dst_stride) catch {
+                const destination_row = if (job.copy_rotate_180) job.copy_row_count - 1 - row else row;
+                const destination_offset = std.math.add(usize, page_offset, destination_row * job.copy_dst_stride) catch {
                     invokeComplete(&job);
                     return;
                 };
@@ -697,10 +704,14 @@ pub const BlitThread = struct {
                     invokeComplete(&job);
                     return;
                 }
-                @memcpy(
-                    mmap_base[destination_offset..destination_end],
-                    job.ptr[source_offset..][0..job.copy_row_bytes],
-                );
+                if (job.copy_rotate_180) {
+                    copyRowReversed(mmap_base[destination_offset..destination_end], job.ptr[source_offset..][0..job.copy_row_bytes]);
+                } else {
+                    @memcpy(
+                        mmap_base[destination_offset..destination_end],
+                        job.ptr[source_offset..][0..job.copy_row_bytes],
+                    );
+                }
             }
         } else {
             const page_offset = std.math.mul(usize, @as(usize, page), stride) catch {
@@ -1083,3 +1094,20 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Queues a drawn page for the flip thread.
     pub const queueFlip = ModuleTestOwner.BlitThread.queueFlip;
 } else struct {};
+
+/// Copies one row of 32 bpp pixels with their order reversed; both slices hold the same whole number of pixels.
+pub fn copyRowReversed(destination: []u8, source: []const u8) void {
+    const count = source.len / 4;
+    std.debug.assert(destination.len == source.len and source.len % 4 == 0);
+    var index: usize = 0;
+    // Four pixels per step: load, reverse lanes, store mirrored (NEON vrev on the target).
+    while (index + 4 <= count) : (index += 4) {
+        const pixels: @Vector(4, u32) = @bitCast(source[index * 4 ..][0..16].*);
+        const reversed = @shuffle(u32, pixels, undefined, [4]i32{ 3, 2, 1, 0 });
+        destination[(count - index - 4) * 4 ..][0..16].* = @bitCast(reversed);
+    }
+    while (index < count) : (index += 1) {
+        const value = std.mem.readInt(u32, source[index * 4 ..][0..4], .little);
+        std.mem.writeInt(u32, destination[(count - 1 - index) * 4 ..][0..4], value, .little);
+    }
+}

@@ -1,4 +1,4 @@
-//! Caches the settings backdrop and blends the animated card onto software pages.
+//! Caches the upright settings backdrop and blends the animated card onto upright software pages.
 
 const std = @import("std");
 const device = @import("device");
@@ -11,36 +11,9 @@ const video_state = @import("video_state.zig");
 /// Main-thread settings backdrop pixels; valid after `prepareSettingsBackground` succeeds.
 var settings_background: [device.config.screen_width * device.config.screen_height]u32 align(64) = undefined;
 
-/// Reorders logical pixels into panel order in place.
-pub fn toPanelOrder(comptime orientation: device.PanelOrientation, pixels: []u32, width: usize) void {
-    std.debug.assert(width != 0 and pixels.len % width == 0);
-    const rows = pixels.len / width;
-    const reverse_rows = comptime device.panel_order.reversesRows(orientation);
-    const reverse_columns = comptime device.panel_order.reversesColumns(orientation);
-    if (comptime reverse_rows and reverse_columns) {
-        std.mem.reverse(u32, pixels);
-        return;
-    }
-    if (comptime reverse_rows) {
-        for (0..rows / 2) |row| {
-            const opposite = rows - 1 - row;
-            for (0..width) |col| std.mem.swap(u32, &pixels[row * width + col], &pixels[opposite * width + col]);
-        }
-    }
-    if (comptime reverse_columns) {
-        for (0..rows) |row| std.mem.reverse(u32, pixels[row * width ..][0..width]);
-    }
-}
-
 /// Returns the cached backdrop as bytes.
 pub fn backgroundBytes() []const u8 {
     return std.mem.sliceAsBytes(&settings_background);
-}
-
-/// Maps a logical coordinate to its panel-ordered pixel index.
-pub fn panelPixelIndex(comptime orientation: device.PanelOrientation, logical_x: u32, logical_y: u32) usize {
-    const physical = device.panel_order.point(orientation, logical_x, logical_y, device.config.screen_width, device.config.screen_height);
-    return @as(usize, physical.y) * device.config.screen_width + physical.x;
 }
 
 /// Renders the retained core frame into the backdrop once; `ready` records success.
@@ -62,12 +35,11 @@ pub fn prepareSettingsBackground(ready: *bool) bool {
         .width = device.config.screen_width,
         .height = device.config.screen_height,
     }, .{ .width = width, .height = height, .format = format, .pixels = osd_state.raw_core_buf[0..size] })) return false;
-    toPanelOrder(device.config.panel_orientation, &settings_background, device.config.screen_width);
     ready.* = true;
     return true;
 }
 
-/// Alpha-blends the OSD tile onto a software page in panel order.
+/// Alpha-blends the OSD tile onto an upright software page.
 pub fn blendSettingsCard(back: u32, tile: osd_plan.OsdTile) void {
     const framebuffer = &video_state.current().framebuffer;
     const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
@@ -76,7 +48,7 @@ pub fn blendSettingsCard(back: u32, tile: osd_plan.OsdTile) void {
             const logical_x = tile.logical_x + x;
             const logical_y = tile.logical_y + y;
             if (logical_x >= device.config.screen_width or logical_y >= device.config.screen_height) continue;
-            const index = panelPixelIndex(device.config.panel_orientation, @intCast(logical_x), @intCast(logical_y));
+            const index = logical_y * device.config.screen_width + logical_x;
             const source: u32 = @bitCast(tile.pixels[y * tile.width + x]);
             const alpha = source >> 24;
             const inverse = 255 - alpha;

@@ -158,7 +158,8 @@ test "xrgb composed primary submits a pre-scaled staging frame 1:1" {
     try std.testing.expectEqual(@as(u32, 0), primary.dst_y);
     try std.testing.expectEqual(@as(u32, screen_width), primary.dst_w);
     try std.testing.expectEqual(@as(u32, screen_height), primary.dst_h);
-    try std.testing.expect(primary.rotation == .none);
+    // Upright staging: the blit applies the panel's half turn.
+    try std.testing.expect(primary.rotation == .rotate_180);
 }
 
 test "core plans use the staged ARGB source for RGB565 input" {
@@ -173,7 +174,8 @@ test "core plans use the staged ARGB source for RGB565 input" {
     try std.testing.expectEqual(@as(u32, 0), primary.dst_y);
     try std.testing.expectEqual(@as(u32, screen_width), primary.dst_w);
     try std.testing.expectEqual(@as(u32, screen_height), primary.dst_h);
-    try std.testing.expect(primary.rotation == .none);
+    // Upright staging: the blit applies the panel's half turn.
+    try std.testing.expect(primary.rotation == .rotate_180);
 }
 
 test "equivalent live and retained requests share one plan shape" {
@@ -345,7 +347,7 @@ test "display image plans skip the clear and keep the OSD tile" {
 
     try std.testing.expect(!frame.plan.clear_required);
     try std.testing.expectEqual(@as(u8, 2), frame.plan.op_count);
-    try std.testing.expect(frame.plan.ops[0].primary.rotation == .none);
+    try std.testing.expect(frame.plan.ops[0].primary.rotation == .rotate_180);
     try std.testing.expectEqual(@as(u32, screen_width), frame.plan.ops[0].primary.dst_w);
     try std.testing.expectEqual(flip_gfx.SourceKind.osd, frame.plan.ops[1].blend.source.kind);
 }
@@ -468,7 +470,7 @@ test "recovery rejects an undersized staged frame" {
     try std.testing.expect(!presenter.recoverFrom(null, page, &undersized, @sizeOf(u32)));
 }
 
-test "native bilinear recovery rescales staged pixels into the page" {
+test "native bilinear recovery rescales staged pixels into an upright page" {
     const page = try recoveryPage();
     defer std.testing.allocator.free(page);
     const pixels = [_]u32{ 0xff000000, 0xffffffff, 0, 0 };
@@ -482,8 +484,9 @@ test "native bilinear recovery rescales staged pixels into the page" {
 
     try std.testing.expect(presenter.recoverFrom(&frame, page, std.mem.sliceAsBytes(&pixels), 16));
 
+    // The recovered page is upright, like every runner page.
     const actual = std.mem.bytesAsSlice(u32, page);
-    for ([_]u32{ 0xffffffff, 0xff808080, 0xff000000 }, actual[actual.len - 3 ..]) |expected, pixel| {
+    for ([_]u32{ 0xff000000, 0xff808080, 0xffffffff }, actual[0..3]) |expected, pixel| {
         try std.testing.expectEqual(expected, pixel);
     }
 }
@@ -622,10 +625,14 @@ test "overlay blends use one op per rect with offset sources" {
     const first = plan.ops[1].blend;
     try std.testing.expectEqual(@as(u64, 0), first.source.padd);
     try std.testing.expectEqual(@as(u32, 40), first.dst_h);
+    try std.testing.expectEqual(@as(u32, screen_height - 40), first.dst_y);
+    try std.testing.expect(first.rotation == .rotate_180);
+    // The upright overlay rect is read in place and turned onto its mirrored panel rect.
     const second = plan.ops[2].blend;
     try std.testing.expectEqual(@as(u64, 100 * screen_width * 4 + 8 * 4), second.source.padd);
-    try std.testing.expectEqual(@as(u32, 8), second.dst_x);
-    try std.testing.expectEqual(@as(u32, 100), second.dst_y);
+    try std.testing.expectEqual(@as(u32, screen_width - 8 - 64), second.dst_x);
+    try std.testing.expectEqual(@as(u32, screen_height - 100 - 20), second.dst_y);
+    try std.testing.expect(second.rotation == .rotate_180);
     try std.testing.expectEqual(@as(u32, 64), second.source.width);
     try std.testing.expectEqual(@as(u32, 20), second.source.height);
 }

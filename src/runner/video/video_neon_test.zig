@@ -23,11 +23,11 @@ test "NEON core staging converts RGB565 with nearest-neighbour geometry" {
         .bytes_per_pixel = 2,
         .format = .rgb565,
     };
-    const col_lut_rev = [_]u32{ 99, 2, 99 };
+    const col_lut = [_]u32{ 99, 2, 99 };
     const row_lut = [_]u32{ 99, 0 };
     const destination_stride = device.config.screen_width + 2;
     var destination = [_]u32{0xff000000} ** (destination_stride * device.config.screen_height);
-    const destination_col = destination_stride - 1 - 3;
+    const destination_col = 1;
 
     try std.testing.expect(stageNeonCoreFrame(destination[0..], .{
         .frame = frame,
@@ -37,18 +37,19 @@ test "NEON core staging converts RGB565 with nearest-neighbour geometry" {
         .draw_h = 2,
         .x_offset = 1,
         .y_offset = 1,
-        .col_lut_rev = &col_lut_rev,
+        .col_lut = &col_lut,
         .row_lut = &row_lut,
     }));
 
-    const physical_row0 = device.config.screen_height - 2;
-    const physical_row1 = device.config.screen_height - 3;
-    try std.testing.expectEqual(@as(u32, 0xffffffff), destination[physical_row0 * destination_stride + destination_col]);
-    try std.testing.expectEqual(@as(u32, 0xffffffff), destination[physical_row0 * destination_stride + destination_col + 1]);
-    try std.testing.expectEqual(@as(u32, 0xffffffff), destination[physical_row0 * destination_stride + destination_col + 2]);
-    try std.testing.expectEqual(@as(u32, 0xff00ff00), destination[physical_row1 * destination_stride + destination_col]);
-    try std.testing.expectEqual(@as(u32, 0xff00ff00), destination[physical_row1 * destination_stride + destination_col + 1]);
-    try std.testing.expectEqual(@as(u32, 0xff00ff00), destination[physical_row1 * destination_stride + destination_col + 2]);
+    // Staging is upright whatever the panel orientation: logical rows 1 and 2, columns 1 to 3.
+    const row0 = 1;
+    const row1 = 2;
+    try std.testing.expectEqual(@as(u32, 0xffffffff), destination[row0 * destination_stride + destination_col]);
+    try std.testing.expectEqual(@as(u32, 0xffffffff), destination[row0 * destination_stride + destination_col + 1]);
+    try std.testing.expectEqual(@as(u32, 0xffffffff), destination[row0 * destination_stride + destination_col + 2]);
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), destination[row1 * destination_stride + destination_col]);
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), destination[row1 * destination_stride + destination_col + 1]);
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), destination[row1 * destination_stride + destination_col + 2]);
     try std.testing.expectEqual(@as(u32, 0xff000000), destination[0]);
     try std.testing.expectEqual(@as(u32, 0xff000000), destination[5 * destination_stride + destination_stride - 1]);
 
@@ -62,7 +63,7 @@ test "NEON core staging converts RGB565 with nearest-neighbour geometry" {
         .draw_h = 2,
         .x_offset = 1,
         .y_offset = 1,
-        .col_lut_rev = &col_lut_rev,
+        .col_lut = &col_lut,
         .row_lut = &row_lut,
     }));
     try std.testing.expect(!stageNeonCoreFrame(destination[0 .. destination.len - 1], .{
@@ -73,7 +74,7 @@ test "NEON core staging converts RGB565 with nearest-neighbour geometry" {
         .draw_h = 2,
         .x_offset = 1,
         .y_offset = 1,
-        .col_lut_rev = &col_lut_rev,
+        .col_lut = &col_lut,
         .row_lut = &row_lut,
     }));
 }
@@ -91,11 +92,11 @@ test "NEON core staging converts XRGB8888 with nearest-neighbour geometry" {
         .bytes_per_pixel = 4,
         .format = .xrgb8888,
     };
-    const col_lut_rev = [_]u32{ 99, 99, 0 };
+    const col_lut = [_]u32{ 0, 99, 99 };
     const row_lut = [_]u32{ 99, 0 };
     const destination_stride = device.config.screen_width + 2;
     var destination = [_]u32{0xff000000} ** (destination_stride * device.config.screen_height);
-    const destination_col = destination_stride - 1 - 3;
+    const destination_col = 1;
 
     try std.testing.expect(stageNeonCoreFrame(destination[0..], .{
         .frame = frame,
@@ -105,18 +106,19 @@ test "NEON core staging converts XRGB8888 with nearest-neighbour geometry" {
         .draw_h = 2,
         .x_offset = 1,
         .y_offset = 1,
-        .col_lut_rev = &col_lut_rev,
+        .col_lut = &col_lut,
         .row_lut = &row_lut,
     }));
 
-    const physical_row0 = device.config.screen_height - 2;
-    const physical_row1 = device.config.screen_height - 3;
-    try std.testing.expectEqual(@as(u32, 0xffaabbcc), destination[physical_row0 * destination_stride + destination_col]);
-    try std.testing.expectEqual(@as(u32, 0xffaabbcc), destination[physical_row0 * destination_stride + destination_col + 1]);
-    try std.testing.expectEqual(@as(u32, 0xff778899), destination[physical_row0 * destination_stride + destination_col + 2]);
-    try std.testing.expectEqual(@as(u32, 0xff445566), destination[physical_row1 * destination_stride + destination_col]);
-    try std.testing.expectEqual(@as(u32, 0xff445566), destination[physical_row1 * destination_stride + destination_col + 1]);
-    try std.testing.expectEqual(@as(u32, 0xff112233), destination[physical_row1 * destination_stride + destination_col + 2]);
+    // Staging is upright whatever the panel orientation: logical rows 1 and 2, columns 1 to 3.
+    const row0 = 1;
+    const row1 = 2;
+    try std.testing.expectEqual(@as(u32, 0xff778899), destination[row0 * destination_stride + destination_col]);
+    try std.testing.expectEqual(@as(u32, 0xffaabbcc), destination[row0 * destination_stride + destination_col + 1]);
+    try std.testing.expectEqual(@as(u32, 0xffaabbcc), destination[row0 * destination_stride + destination_col + 2]);
+    try std.testing.expectEqual(@as(u32, 0xff112233), destination[row1 * destination_stride + destination_col]);
+    try std.testing.expectEqual(@as(u32, 0xff445566), destination[row1 * destination_stride + destination_col + 1]);
+    try std.testing.expectEqual(@as(u32, 0xff445566), destination[row1 * destination_stride + destination_col + 2]);
     try std.testing.expectEqual(@as(u32, 0xff000000), destination[0]);
 
     var oversized_pitch = frame;
@@ -129,7 +131,7 @@ test "NEON core staging converts XRGB8888 with nearest-neighbour geometry" {
         .draw_h = 2,
         .x_offset = 1,
         .y_offset = 1,
-        .col_lut_rev = &col_lut_rev,
+        .col_lut = &col_lut,
         .row_lut = &row_lut,
     }));
 }
@@ -166,8 +168,8 @@ test "NEON core staging rejects draw widths beyond the framebuffer" {
         .bytes_per_pixel = 4,
         .format = .xrgb8888,
     };
-    var col_lut_rev: [device.config.screen_width + 1]u32 = undefined;
-    @memset(&col_lut_rev, 0);
+    var col_lut: [device.config.screen_width + 1]u32 = undefined;
+    @memset(&col_lut, 0);
     const row_lut = [_]u32{0};
     const destination_stride = device.config.screen_width + 1;
     var destination = [_]u32{0xff000000} ** (destination_stride * device.config.screen_height);
@@ -180,7 +182,7 @@ test "NEON core staging rejects draw widths beyond the framebuffer" {
         .draw_h = 1,
         .x_offset = 0,
         .y_offset = 0,
-        .col_lut_rev = &col_lut_rev,
+        .col_lut = &col_lut,
         .row_lut = &row_lut,
     }));
 }
@@ -190,7 +192,7 @@ test "NEON XRGB staging scales into the reversed panel viewport" {
         0x00112233, 0x00445566,
         0x00778899, 0x00aabbcc,
     };
-    const col_lut_rev = [_]u32{ 1, 1, 0 };
+    const col_lut = [_]u32{ 1, 1, 0 };
     const row_lut = [_]u32{ 0, 1 };
     var destination = [_]u32{0xdeadbeef} ** (5 * 3);
 
@@ -202,7 +204,7 @@ test "NEON XRGB staging scales into the reversed panel viewport" {
         3,
         3,
         2,
-        col_lut_rev[0..].ptr,
+        col_lut[0..].ptr,
         row_lut[0..].ptr,
         1,
         0,
@@ -215,46 +217,45 @@ test "NEON XRGB staging scales into the reversed panel viewport" {
     }, &destination);
 }
 
-test "filtered staging blends fractional boundaries and keeps integer pixel blocks sharp" {
+test "filtered staging is upright and blends fractional boundaries and keeps integer pixel blocks sharp" {
     const filter = @import("osd").ScalingFilter;
     const pixels = [_]u32{ 0x00000000, 0x00ffffff };
     const frame = SoftwareFrame{ .bytes = @ptrCast(&pixels), .width = 2, .height = 1, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 };
     var destination: [device.config.screen_width * device.config.screen_height]u32 = undefined;
     for ([_]filter{ .sharp_bilinear, .bilinear }) |method| {
-        try std.testing.expect(stageNeonCoreFrame(&destination, .{ .frame = frame, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .destination_stride = device.config.screen_width, .draw_w = 3, .draw_h = 1, .x_offset = 0, .y_offset = 0, .col_lut_rev = &.{ 1, 0, 0 }, .row_lut = &.{0}, .filter = method }));
-        const start = destination.len - 3;
-        try std.testing.expectEqualSlices(u32, &.{ 0xffffffff, 0xff808080, 0xff000000 }, destination[start..]);
+        try std.testing.expect(stageNeonCoreFrame(&destination, .{ .frame = frame, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .destination_stride = device.config.screen_width, .draw_w = 3, .draw_h = 1, .x_offset = 0, .y_offset = 0, .col_lut = &.{ 1, 0, 0 }, .row_lut = &.{0}, .filter = method }));
+        try std.testing.expectEqualSlices(u32, &.{ 0xff000000, 0xff808080, 0xffffffff }, destination[0..3]);
     }
-    try std.testing.expect(stageNeonCoreFrame(&destination, .{ .frame = frame, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .destination_stride = device.config.screen_width, .draw_w = 4, .draw_h = 1, .x_offset = 0, .y_offset = 0, .col_lut_rev = &.{ 1, 1, 0, 0 }, .row_lut = &.{0}, .filter = .sharp_bilinear }));
-    try std.testing.expectEqualSlices(u32, &.{ 0xffffffff, 0xffffffff, 0xff000000, 0xff000000 }, destination[destination.len - 4 ..]);
+    try std.testing.expect(stageNeonCoreFrame(&destination, .{ .frame = frame, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .destination_stride = device.config.screen_width, .draw_w = 4, .draw_h = 1, .x_offset = 0, .y_offset = 0, .col_lut = &.{ 1, 1, 0, 0 }, .row_lut = &.{0}, .filter = .sharp_bilinear }));
+    try std.testing.expectEqualSlices(u32, &.{ 0xff000000, 0xff000000, 0xffffffff, 0xffffffff }, destination[0..4]);
 }
 
 test "bilinear softens integer enlargement while sharp coverage preserves blocks" {
     const pixels = [_]u32{ 0, 0x00ffffff };
     const frame = SoftwareFrame{ .bytes = @ptrCast(&pixels), .width = 2, .height = 1, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 };
     var destination: [device.config.screen_width * device.config.screen_height]u32 = undefined;
-    try std.testing.expect(stageNeonCoreFrame(&destination, .{ .frame = frame, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .destination_stride = device.config.screen_width, .draw_w = 4, .draw_h = 1, .x_offset = 0, .y_offset = 0, .col_lut_rev = &.{ 1, 1, 0, 0 }, .row_lut = &.{0}, .filter = .bilinear }));
-    try std.testing.expectEqualSlices(u32, &.{ 0xffffffff, 0xffbfbfbf, 0xff404040, 0xff000000 }, destination[destination.len - 4 ..]);
+    try std.testing.expect(stageNeonCoreFrame(&destination, .{ .frame = frame, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .destination_stride = device.config.screen_width, .draw_w = 4, .draw_h = 1, .x_offset = 0, .y_offset = 0, .col_lut = &.{ 1, 1, 0, 0 }, .row_lut = &.{0}, .filter = .bilinear }));
+    try std.testing.expectEqualSlices(u32, &.{ 0xff000000, 0xff404040, 0xffbfbfbf, 0xffffffff }, destination[0..4]);
 }
 
 test "sharp bilinear uses native bilinear when shrinking and converts RGB565 before blending" {
     const pixels = [_]u32{ 0, 0x00ffffff, 0x00ff0000, 0x000000ff };
     const frame = SoftwareFrame{ .bytes = @ptrCast(&pixels), .width = 4, .height = 1, .pitch = 16, .bytes_per_pixel = 4, .format = .xrgb8888 };
     var destination: [device.config.screen_width * device.config.screen_height]u32 = undefined;
-    try std.testing.expect(stageNeonCoreFrame(&destination, .{ .frame = frame, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .destination_stride = device.config.screen_width, .draw_w = 1, .draw_h = 1, .x_offset = 0, .y_offset = 0, .col_lut_rev = &.{0}, .row_lut = &.{0}, .filter = .sharp_bilinear }));
-    try std.testing.expectEqual(@as(u32, 0xffff8080), destination[destination.len - 1]);
+    try std.testing.expect(stageNeonCoreFrame(&destination, .{ .frame = frame, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .destination_stride = device.config.screen_width, .draw_w = 1, .draw_h = 1, .x_offset = 0, .y_offset = 0, .col_lut = &.{0}, .row_lut = &.{0}, .filter = .sharp_bilinear }));
+    try std.testing.expectEqual(@as(u32, 0xffff8080), destination[0]);
     const rgb = [_]u16{ 0xf800, 0x001f };
     const rgb_frame = SoftwareFrame{ .bytes = @ptrCast(&rgb), .width = 2, .height = 1, .pitch = 4, .bytes_per_pixel = 2, .format = .rgb565 };
-    try std.testing.expect(stageNeonCoreFrame(&destination, .{ .frame = rgb_frame, .format = libretro.RETRO_PIXEL_FORMAT_RGB565, .destination_stride = device.config.screen_width, .draw_w = 3, .draw_h = 1, .x_offset = 0, .y_offset = 0, .col_lut_rev = &.{ 1, 0, 0 }, .row_lut = &.{0}, .filter = .sharp_bilinear }));
-    try std.testing.expectEqualSlices(u32, &.{ 0xff0000ff, 0xff800080, 0xffff0000 }, destination[destination.len - 3 ..]);
+    try std.testing.expect(stageNeonCoreFrame(&destination, .{ .frame = rgb_frame, .format = libretro.RETRO_PIXEL_FORMAT_RGB565, .destination_stride = device.config.screen_width, .draw_w = 3, .draw_h = 1, .x_offset = 0, .y_offset = 0, .col_lut = &.{ 1, 0, 0 }, .row_lut = &.{0}, .filter = .sharp_bilinear }));
+    try std.testing.expectEqualSlices(u32, &.{ 0xffff0000, 0xff800080, 0xff0000ff }, destination[0..3]);
 }
 
 test "sharp bilinear blends all four neighbours at a pixel corner" {
     const pixels = [_]u32{ 0, 0x00ffffff, 0x00ff0000, 0x000000ff };
     const frame = SoftwareFrame{ .bytes = @ptrCast(&pixels), .width = 2, .height = 2, .pitch = 8, .bytes_per_pixel = 4, .format = .xrgb8888 };
     var destination: [device.config.screen_width * device.config.screen_height]u32 = undefined;
-    try std.testing.expect(stageNeonCoreFrame(&destination, .{ .frame = frame, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .destination_stride = device.config.screen_width, .draw_w = 3, .draw_h = 3, .x_offset = 0, .y_offset = 0, .col_lut_rev = &.{ 1, 0, 0 }, .row_lut = &.{ 0, 0, 1 }, .filter = .sharp_bilinear }));
-    try std.testing.expectEqual(@as(u32, 0xff804080), destination[(device.config.screen_height - 2) * device.config.screen_width + device.config.screen_width - 2]);
+    try std.testing.expect(stageNeonCoreFrame(&destination, .{ .frame = frame, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .destination_stride = device.config.screen_width, .draw_w = 3, .draw_h = 3, .x_offset = 0, .y_offset = 0, .col_lut = &.{ 1, 0, 0 }, .row_lut = &.{ 0, 0, 1 }, .filter = .sharp_bilinear }));
+    try std.testing.expectEqual(@as(u32, 0xff804080), destination[1 * device.config.screen_width + 1]);
 }
 
 test "integer staging duplicates XRGB rows and columns without reversing or interpolating" {
@@ -317,7 +318,7 @@ test "optimized CRT staging preserves sampling and beam output across formats an
                         .draw_h = height,
                         .x_offset = 1,
                         .y_offset = 2,
-                        .col_lut_rev = &columns,
+                        .col_lut = &columns,
                         .row_lut = &rows,
                         .filter = .nearest,
                         .crt = true,
@@ -331,7 +332,7 @@ test "optimized CRT staging preserves sampling and beam output across formats an
                         const sampled = reference.sample(prefiltered, @intCast(x), @intCast(y));
                         const coverage = if (beam) display_effect.crtBeamCoverage(2, height, @intCast(y)) else 0;
                         const expected = display_effect.attenuatePixelCoverage(sampled, coverage);
-                        const index = (device.config.screen_height - 3 - y) * stride + stride - 2 - x;
+                        const index = (2 + y) * stride + 1 + x;
                         try std.testing.expectEqual(expected, output[index]);
                     };
                     try std.testing.expectEqual(@as(u32, 0xff000000), output[0]);
@@ -354,7 +355,7 @@ test "nearest crt staging dims rows by beam coverage" {
         const destination = try std.testing.allocator.alloc(u32, stride * device.config.screen_height);
         defer std.testing.allocator.free(destination);
         @memset(destination, 0xff000000);
-        const input = video_requests.FrameInput{ .frame = frame, .back = 0, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .draw_w = 1, .draw_h = 4, .safe_w = 1, .safe_h = 4, .x_offset = 0, .y_offset = 0, .filter = .nearest, .col_lut_rev = &columns, .row_lut = &rows };
+        const input = video_requests.FrameInput{ .frame = frame, .back = 0, .format = libretro.RETRO_PIXEL_FORMAT_XRGB8888, .draw_w = 1, .draw_h = 4, .safe_w = 1, .safe_h = 4, .x_offset = 0, .y_offset = 0, .filter = .nearest, .col_lut = &columns, .row_lut = &rows };
         const Stage = struct {
             fn stage(buffer: []u32, core: subject.NeonCoreInput) bool {
                 return subject.stageNeonCoreFrameFor(orientation, buffer, core);
@@ -419,6 +420,7 @@ test "NEON fallback lookups and staging follow each orientation" {
         const expected_cols = switch (orientation) {
             .rotated_180 => [_]u32{ 3, 2, 1, 0 },
             .upright => [_]u32{ 0, 1, 2, 3 },
+            else => unreachable,
         };
         try std.testing.expectEqualSlices(u32, &expected_cols, &cols);
 
@@ -439,12 +441,13 @@ test "NEON fallback lookups and staging follow each orientation" {
             .draw_h = 2,
             .x_offset = 0,
             .y_offset = 0,
-            .col_lut_rev = &col_lut,
+            .col_lut = &col_lut,
             .row_lut = &row_lut,
         }));
         const top_left = switch (orientation) {
             .rotated_180 => destination[(device.config.screen_height - 1) * stride + stride - 2],
             .upright => destination[0],
+            else => unreachable,
         };
         try std.testing.expectEqual(@as(u32, 0xffff0000), top_left);
     }
@@ -503,7 +506,7 @@ fn stageMatrixCase(
         .draw_h = draw_h,
         .x_offset = 5,
         .y_offset = 3,
-        .col_lut_rev = &physical_cols,
+        .col_lut = &physical_cols,
         .row_lut = &rows,
         .filter = filter,
         .crt = crt,
@@ -605,7 +608,7 @@ test "NEON nearest staging writes black borders without prior clear" {
                 .draw_h = draw_h,
                 .x_offset = 3,
                 .y_offset = 3,
-                .col_lut_rev = cols[0..draw_w],
+                .col_lut = cols[0..draw_w],
                 .row_lut = rows[0..draw_h],
             }));
             const physical = device.panel_order.rect(orientation, .{ .x = 3, .y = 3, .width = draw_w, .height = draw_h }, stride, height);

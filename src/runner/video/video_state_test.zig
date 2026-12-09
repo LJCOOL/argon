@@ -74,6 +74,7 @@ test "physical column lookup follows each orientation" {
         const expected = switch (orientation) {
             .rotated_180 => [_]u32{ 40, 30, 20, 10 },
             .upright => [_]u32{ 10, 20, 30, 40 },
+            else => unreachable,
         };
         try std.testing.expectEqualSlices(u32, &expected, &physical);
     }

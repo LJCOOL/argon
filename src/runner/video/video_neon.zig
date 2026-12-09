@@ -15,7 +15,7 @@ const SoftwareFrame = frame_ops.SoftwareFrame;
 const validateSoftwareFrameSpan = frame_ops.validateSoftwareFrameSpan;
 const c_neon = @cImport(@cInclude("scale_neon.h"));
 
-/// Describes borrowed core pixels, destination layout, and panel-order sampling lookups.
+/// Describes borrowed core pixels, destination layout, and sampling lookups in destination column order.
 pub const NeonCoreInput = struct {
     frame: SoftwareFrame,
     format: u32,
@@ -24,7 +24,7 @@ pub const NeonCoreInput = struct {
     draw_h: u32,
     x_offset: u32,
     y_offset: u32,
-    col_lut_rev: []const u32,
+    col_lut: []const u32,
     row_lut: []const u32,
     filter: osd.ScalingFilter = .nearest,
     /// Prefilters Nearest sources with horizontal CRT blending.
@@ -39,16 +39,17 @@ pub const NeonViewportGeometry = struct {
     y_offset: u32,
     draw_w: u32,
     draw_h: u32,
-    col_lut_rev: []const u32,
+    col_lut: []const u32,
     row_lut: []const u32,
     filter: osd.ScalingFilter = .nearest,
     /// Selects CRT blending and beam attenuation.
     crt: bool = false,
 };
 
-/// Converts validated core pixels into panel-order ARGB staging; rejects incompatible formats, alignment, storage, or geometry.
+/// Converts validated core pixels into upright logical ARGB staging; rejects incompatible formats, alignment, storage, or geometry.
+/// The display or the presenter turns the frame for the panel.
 pub fn stageNeonCoreFrame(destination: []u32, input: NeonCoreInput) bool {
-    return stageNeonCoreFrameFor(device.config.panel_orientation, destination, input);
+    return stageNeonCoreFrameFor(.upright, destination, input);
 }
 
 /// Stages core pixels in the given orientation's panel order; the column lookup must already be in that order.
@@ -67,7 +68,7 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
         input.draw_w > device.config.screen_width or input.draw_h > device.config.screen_height or
         input.x_offset > input.destination_stride or input.draw_w > input.destination_stride - input.x_offset or
         input.y_offset > device.config.screen_height or input.draw_h > device.config.screen_height - input.y_offset or
-        input.col_lut_rev.len < @as(usize, input.draw_w) or input.row_lut.len < @as(usize, input.draw_h)) return false;
+        input.col_lut.len < @as(usize, input.draw_w) or input.row_lut.len < @as(usize, input.draw_h)) return false;
 
     const destination_pixels = std.math.mul(usize, @as(usize, input.destination_stride), @as(usize, device.config.screen_height)) catch return false;
     if (destination.len < destination_pixels) return false;
@@ -75,11 +76,11 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
     const source_alignment: usize = if (bytes_per_pixel == 2) @alignOf(u16) else @alignOf(u32);
     if (@intFromPtr(input.frame.bytes) % source_alignment != 0 or @intFromPtr(destination.ptr) % @alignOf(u32) != 0) return false;
 
-    var bounded_col_lut_rev: [device.config.screen_width]u32 = undefined;
+    var bounded_col_lut: [device.config.screen_width]u32 = undefined;
     var bounded_row_lut: [device.config.screen_height]u32 = undefined;
     var col: u32 = 0;
     while (col < input.draw_w) : (col += 1) {
-        bounded_col_lut_rev[col] = @min(input.col_lut_rev[col], input.frame.width - 1);
+        bounded_col_lut[col] = @min(input.col_lut[col], input.frame.width - 1);
     }
     var row: u32 = 0;
     while (row < input.draw_h) : (row += 1) {
@@ -128,7 +129,7 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
             device.config.screen_height,
             input.draw_w,
             input.draw_h,
-            &bounded_col_lut_rev,
+            &bounded_col_lut,
             &bounded_row_lut,
             physical.x,
             input.y_offset,
@@ -143,7 +144,7 @@ pub fn stageNeonCoreFrameFor(comptime orientation: device.PanelOrientation, dest
             device.config.screen_height,
             input.draw_w,
             input.draw_h,
-            &bounded_col_lut_rev,
+            &bounded_col_lut,
             &bounded_row_lut,
             physical.x,
             input.y_offset,
@@ -196,22 +197,22 @@ pub fn stageIntegerCoreFrame(destination: []u32, frame: SoftwareFrame, stride: u
     return true;
 }
 
-/// Fills panel-order column and forward-row nearest-neighbour lookups; rejects invalid dimensions or insufficient storage.
+/// Fills upright column and row nearest-neighbour lookups; rejects invalid dimensions or insufficient storage.
 pub fn fillNeonFallbackLuts(
-    col_lut_rev: []u32,
+    col_lut: []u32,
     row_lut: []u32,
     source_width: u32,
     source_height: u32,
     draw_w: u32,
     draw_h: u32,
 ) bool {
-    return fillNeonFallbackLutsFor(device.config.panel_orientation, col_lut_rev, row_lut, source_width, source_height, draw_w, draw_h);
+    return fillNeonFallbackLutsFor(.upright, col_lut, row_lut, source_width, source_height, draw_w, draw_h);
 }
 
 /// Fills nearest-neighbour lookups with columns in the given orientation's panel order; rejects invalid input.
 pub fn fillNeonFallbackLutsFor(
     comptime orientation: device.PanelOrientation,
-    col_lut_rev: []u32,
+    col_lut: []u32,
     row_lut: []u32,
     source_width: u32,
     source_height: u32,
@@ -220,12 +221,12 @@ pub fn fillNeonFallbackLutsFor(
 ) bool {
     if (source_width == 0 or source_height == 0 or draw_w == 0 or draw_h == 0 or
         draw_w > device.config.screen_width or draw_h > device.config.screen_height or
-        col_lut_rev.len < @as(usize, draw_w) or row_lut.len < @as(usize, draw_h)) return false;
+        col_lut.len < @as(usize, draw_w) or row_lut.len < @as(usize, draw_h)) return false;
 
     var col: u32 = 0;
     while (col < draw_w) : (col += 1) {
         const source_col = (@as(u64, device.panel_order.index(orientation, col, draw_w)) * source_width) / draw_w;
-        col_lut_rev[col] = @intCast(@min(source_col, @as(u64, source_width - 1)));
+        col_lut[col] = @intCast(@min(source_col, @as(u64, source_width - 1)));
     }
     var row: u32 = 0;
     while (row < draw_h) : (row += 1) {
@@ -235,9 +236,9 @@ pub fn fillNeonFallbackLutsFor(
     return true;
 }
 
-/// Renders a core image into supplied destination storage using bounded viewport lookups; rejects invalid frame or geometry.
+/// Renders an upright logical core image into supplied destination storage using bounded viewport lookups; rejects invalid frame or geometry.
 pub fn renderNeonBaseFrame(destination: []u32, frame: SoftwareFrame, geometry: NeonViewportGeometry) bool {
-    return renderNeonBaseFrameFor(device.config.panel_orientation, destination, frame, geometry);
+    return renderNeonBaseFrameFor(.upright, destination, frame, geometry);
 }
 
 /// Renders a core image in the given orientation's panel order; rejects invalid frame or geometry.
@@ -246,7 +247,7 @@ pub fn renderNeonBaseFrameFor(comptime orientation: device.PanelOrientation, des
         geometry.draw_w > device.config.screen_width or geometry.draw_h > device.config.screen_height or
         geometry.x_offset > device.config.screen_width or geometry.draw_w > device.config.screen_width - geometry.x_offset or
         geometry.y_offset > device.config.screen_height or geometry.draw_h > device.config.screen_height - geometry.y_offset or
-        geometry.col_lut_rev.len < @as(usize, geometry.draw_w) or geometry.row_lut.len < @as(usize, geometry.draw_h)) return false;
+        geometry.col_lut.len < @as(usize, geometry.draw_w) or geometry.row_lut.len < @as(usize, geometry.draw_h)) return false;
     if (!validateSoftwareFrameSpan(frame, null)) return false;
 
     const format = switch (frame.format) {
@@ -261,7 +262,7 @@ pub fn renderNeonBaseFrameFor(comptime orientation: device.PanelOrientation, des
         .draw_h = geometry.draw_h,
         .x_offset = geometry.x_offset,
         .y_offset = geometry.y_offset,
-        .col_lut_rev = geometry.col_lut_rev[0..geometry.draw_w],
+        .col_lut = geometry.col_lut[0..geometry.draw_w],
         .row_lut = geometry.row_lut[0..geometry.draw_h],
         .filter = geometry.filter,
         .crt = geometry.crt,

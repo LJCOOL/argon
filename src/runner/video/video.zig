@@ -275,12 +275,14 @@ fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
     const ds = &video_state.current().ds;
     const scale_state = &video_state.current().scale;
     const session = &video_state.current().session;
-    const overlay_rects = layers.overlayRectsFor(&session.overlay_rects_cache, layers.physicalViewport(input.x_offset, input.y_offset, input.safe_w, input.safe_h));
+    const overlay_rects = layers.overlayRectsFor(&session.overlay_rects_cache, .{ .x = input.x_offset, .y = input.y_offset, .width = input.safe_w, .height = input.safe_h });
     const overlay_active = overlay_rects != null;
     const osd_plan_state = activeOsdState();
     const osd_tile = osd_plan.visibleOsdTile(osd_plan_state);
     const badge_active = ff.ff_active;
     if (osd_plan_state == .unavailable) return null;
+    // A screenshot or recording needs a logical source, which a composing presenter does not keep.
+    if (!screenshot.hardwareMayCapture() and (dev_screenshot.pending() or dev_recording.active())) return null;
     if (!requests.hardwareHonorsCrop(scale_state.crop_x, scale_state.crop_y, input.filter, input.crt)) return null;
 
     if (!requests.frameGateOpen(.{
@@ -328,6 +330,7 @@ fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
 fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
     const ds = &video_state.current().ds;
     if (!shared.presenter_active.load(.acquire) or !presentReady()) return null;
+    if (!screenshot.hardwareMayCapture() and dev_screenshot.pending()) return null;
     const osd_plan_state = activeOsdState();
     if (osd_plan_state == .unavailable) return null;
     const tile = osd_plan.visibleOsdTile(osd_plan_state);
@@ -347,7 +350,7 @@ fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
 
 fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bool) void {
     const framebuffer = &video_state.current().framebuffer;
-    const capture_screenshot = screenshot_pending and screenshot.claimScreenshotAtFrameBoundary();
+    const capture_screenshot = screenshot_pending and screenshot.hardwareMayCapture() and screenshot.claimScreenshotAtFrameBoundary();
     var job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[back],
         .len = buf_size,
@@ -637,7 +640,7 @@ fn tryPresentNativeDs(native: *const libretro.DsNativeFrame) bool {
     const state = activeOsdState();
     if (state == .unavailable) return false;
     const tile = osd_plan.visibleOsdTile(state);
-    const overlay_rects = layers.overlayRectsFor(&session.overlay_rects_cache, layers.physicalViewport(x, y, draw_w, draw_h));
+    const overlay_rects = layers.overlayRectsFor(&session.overlay_rects_cache, .{ .x = x, .y = y, .width = draw_w, .height = draw_h });
     const overlay = overlay_rects != null;
     // Fast-forward badge preparation follows the standard path.
     if (ff.ff_active) return false;
@@ -782,15 +785,20 @@ pub fn videoRefreshCallback(
     const safe_h: u32 = @min(draw_h, @as(u32, device.config.screen_height) -| y_offset);
     const safe_w: u32 = @min(draw_w, @as(u32, device.config.screen_width) -| x_offset);
 
+    var fallback_col_lut: [device.config.screen_width]u32 = undefined;
     var fallback_col_lut_rev: [device.config.screen_width]u32 = undefined;
     var fallback_row_lut: [device.config.screen_height]u32 = undefined;
+    var col_lut: []const u32 = undefined;
     var col_lut_rev: []const u32 = undefined;
     var row_lut: []const u32 = undefined;
     if (scale_state.scale_ready) {
+        col_lut = scale_state.col_lut[0..];
         col_lut_rev = scale_state.col_lut_rev[0..];
         row_lut = scale_state.row_lut[0..];
     } else {
-        if (!fillNeonFallbackLuts(&fallback_col_lut_rev, &fallback_row_lut, w, h, safe_w, safe_h)) return;
+        if (!fillNeonFallbackLuts(&fallback_col_lut, &fallback_row_lut, w, h, safe_w, safe_h)) return;
+        scale_mod.fillPhysicalColumnLut(device.config.panel_orientation, &fallback_col_lut_rev, &fallback_col_lut, safe_w);
+        col_lut = fallback_col_lut[0..];
         col_lut_rev = fallback_col_lut_rev[0..];
         row_lut = fallback_row_lut[0..];
     }
@@ -807,6 +815,7 @@ pub fn videoRefreshCallback(
         .safe_w = safe_w,
         .safe_h = safe_h,
         .filter = scale_state.effectiveFilter(),
+        .col_lut = col_lut,
         .col_lut_rev = col_lut_rev,
         .row_lut = row_lut,
     }), back, frame, .{
@@ -814,7 +823,7 @@ pub fn videoRefreshCallback(
         .y_offset = y_offset,
         .draw_w = safe_w,
         .draw_h = safe_h,
-        .col_lut_rev = col_lut_rev,
+        .col_lut = col_lut,
         .row_lut = row_lut,
     })) {
         .hardware => |hardware_frame| {
@@ -979,13 +988,9 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const fillScanlineRowsFor = frame_ops.fillScanlineRowsFor;
     /// Provides the original declaration for regression tests.
-    pub const toPanelOrder = settings_view.toPanelOrder;
-    /// Provides the original declaration for regression tests.
-    pub const panelPixelIndex = settings_view.panelPixelIndex;
-    /// Provides the original declaration for regression tests.
     pub const framebuffer = &ModuleTestOwner.video_state.test_state.framebuffer;
     /// Provides the original declaration for regression tests.
-    pub const hardwareCaptureSurface = screenshot.hardwareCaptureSurface;
+    pub const copyMappedPageToTightBuffer = screenshot.copyMappedPageToTightBuffer;
     /// Provides the original declaration for regression tests.
     pub const libretro = ModuleTestOwner.libretro;
     /// Provides the original declaration for regression tests.

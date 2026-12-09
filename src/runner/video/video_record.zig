@@ -3,7 +3,6 @@
 const std = @import("std");
 const device = @import("device");
 const dev_recording = @import("dev_recording");
-const dev_screenshot = @import("dev_screenshot");
 const video_state = @import("video_state.zig");
 const screenshot = @import("video_screenshot.zig");
 
@@ -11,10 +10,8 @@ const NUM_PAGES = video_state.NUM_PAGES;
 const buf_size = video_state.BUF_SIZE;
 const width = device.config.screen_width;
 const height = device.config.screen_height;
-const orientation = @field(
-    dev_recording.Orientation,
-    @tagName(dev_screenshot.CaptureOrientation.forPanel(device.config.panel_orientation)),
-);
+/// Recorded pages are upright logical frames.
+const orientation: dev_recording.Orientation = .logical;
 
 fn beginSegment(io: std.Io) void {
     dev_recording.beginSegment(io, .runner_core, video_state.current().session.core_fps, orientation);

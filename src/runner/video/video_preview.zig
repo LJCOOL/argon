@@ -183,7 +183,7 @@ pub fn renderCorePreview(destination: []u32, rect: PreviewRect, frame: core_fram
             var overlay_col: u32 = 0;
             while (overlay_col < rect.width) : (overlay_col += 1) {
                 const screen_x = @min(@as(u32, @intCast((@as(u64, overlay_col) * width) / rect.width)), width - 1);
-                const overlay_offset = overlayOffset(device.config.panel_orientation, screen_x, screen_y, width, height);
+                const overlay_offset = overlayOffset(.upright, screen_x, screen_y, width, height);
                 const destination_offset = (@as(usize, rect.y + overlay_row) * stride) + rect.x + overlay_col;
                 destination[destination_offset] = blendArgb(destination[destination_offset], overlay_ops.overlayPixelAt(framebuffer.overlay_spans.?, framebuffer.overlay_pixels.?, overlay_offset));
             }

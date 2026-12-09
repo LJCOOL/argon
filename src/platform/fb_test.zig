@@ -82,6 +82,44 @@ test "BlitThread copies explicit software rows without copying destination paddi
     try std.testing.expectEqualSlices(u8, &([_]u8{0xee} ** 2), mapped[22..24]);
 }
 
+test "BlitThread turns an upright page by a half turn in the same row copy" {
+    // Two rows of two pixels: A B / C D.
+    const source = [_]u8{ 0xa, 0, 0, 0, 0xb, 0, 0, 0, 0xc, 0, 0, 0, 0xd, 0, 0, 0 };
+    var mapped = [_]u8{0xee} ** 40;
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 2;
+    var worker = BlitThread{
+        .io = std.testing.io,
+        .fd = -1,
+        .var_info = info,
+        .mmap_ptr = &mapped,
+        .mmap_size = mapped.len,
+        .mmap_page_stride = 20,
+    };
+
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .copy_row_bytes = 8,
+        .copy_row_count = 2,
+        .copy_dst_stride = 10,
+        .copy_rotate_180 = true,
+    }, 1);
+
+    // Panel rows: D C / B A, padding untouched.
+    try std.testing.expectEqualSlices(u8, &.{ 0xd, 0, 0, 0, 0xc, 0, 0, 0 }, mapped[20..28]);
+    try std.testing.expectEqualSlices(u8, &.{ 0xb, 0, 0, 0, 0xa, 0, 0, 0 }, mapped[30..38]);
+    try std.testing.expectEqualSlices(u8, &.{ 0xee, 0xee }, mapped[28..30]);
+    try std.testing.expectEqualSlices(u8, &.{ 0xee, 0xee }, mapped[38..40]);
+}
+
+test "row reversal covers the four-pixel steps and the tail" {
+    const source = [_]u32{ 1, 2, 3, 4, 5, 6, 7 };
+    var destination = [_]u32{0} ** 7;
+    subject.copyRowReversed(std.mem.sliceAsBytes(&destination), std.mem.sliceAsBytes(&source));
+    try std.testing.expectEqualSlices(u32, &.{ 7, 6, 5, 4, 3, 2, 1 }, &destination);
+}
+
 var test_gfx_submit_calls: u32 = 0;
 
 var test_gfx_complete_calls: u32 = 0;

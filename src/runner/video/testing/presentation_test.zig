@@ -62,7 +62,7 @@ const fillScanlineRows = subject.TestAccess.fillScanlineRows;
 
 const formatFramePerformanceLog = subject.formatFramePerformanceLog;
 
-const hardwareCaptureSurface = subject.TestAccess.hardwareCaptureSurface;
+const copyMappedPageToTightBuffer = subject.TestAccess.copyMappedPageToTightBuffer;
 
 const linux = subject.TestAccess.linux;
 
@@ -126,7 +126,7 @@ test "hardware screenshot completes when the mapped page is unavailable" {
     try std.testing.expect(!dev_screenshot.pending());
 }
 
-test "hardware screenshot uses the mapped framebuffer page" {
+test "displayed page reads back upright from the panel-order framebuffer" {
     const old_mmap_ptr = framebuffer.mmap_ptr;
     const old_mmap_size = framebuffer.mmap_size;
     const old_mmap_page_stride = framebuffer.mmap_page_stride;
@@ -138,46 +138,72 @@ test "hardware screenshot uses the mapped framebuffer page" {
         framebuffer.fb_line_length = old_line_length;
     }
 
-    const row_bytes = device.config.screen_width * device.config.bytes_per_pixel;
-    const line_length = row_bytes + 8;
-    const page_stride = line_length * device.config.screen_height;
-    const mapped = try std.testing.allocator.alloc(u8, page_stride * NUM_PAGES);
+    const width = device.config.screen_width;
+    const height = device.config.screen_height;
+    const row_bytes = width * device.config.bytes_per_pixel;
+    const line_length = row_bytes + 16;
+    const page_stride = line_length * height;
+    const mapped = try std.testing.allocator.alignedAlloc(u8, .@"4", page_stride * NUM_PAGES);
     defer std.testing.allocator.free(mapped);
     @memset(mapped, 0xee);
     const page_offset = page_stride;
-    const last_row_offset = page_offset + (device.config.screen_height - 1) * line_length;
-    mapped[page_offset + 0] = 0x01;
-    mapped[page_offset + 1] = 0x02;
-    mapped[page_offset + 2] = 0x03;
-    mapped[page_offset + 3] = 0xff;
-    @memset(mapped[page_offset + row_bytes .. page_offset + line_length], 0xdd);
-    mapped[last_row_offset + 0] = 0x04;
-    mapped[last_row_offset + 1] = 0x05;
-    mapped[last_row_offset + 2] = 0x06;
-    mapped[last_row_offset + 3] = 0xff;
+    // Physical first and last pixels of page 1.
+    std.mem.writeInt(u32, mapped[page_offset..][0..4], 0xff030201, .little);
+    std.mem.writeInt(u32, mapped[page_offset + (height - 1) * line_length + (width - 1) * 4 ..][0..4], 0xff060504, .little);
     framebuffer.mmap_ptr = mapped.ptr;
     framebuffer.mmap_size = mapped.len;
     framebuffer.mmap_page_stride = page_stride;
     framebuffer.fb_line_length = @intCast(line_length);
 
-    const surface = hardwareCaptureSurface(1) orelse return error.SkipZigTest;
+    try std.testing.expect(copyMappedPageToTightBuffer(framebuffer, 1, framebuffer.anim_source[0..]));
+    const logical = std.mem.bytesAsSlice(u32, framebuffer.anim_source[0..buf_size]);
+    const first = device.panel_order.point(device.config.panel_orientation, 0, 0, width, height);
+    const last = device.panel_order.point(device.config.panel_orientation, width - 1, height - 1, width, height);
+    // The pixel at physical (0, 0) is the logical pixel that maps there.
+    try std.testing.expectEqual(@as(u32, 0xff030201), logical[if (first.x == 0 and first.y == 0) 0 else (height - 1) * width + width - 1]);
+    try std.testing.expectEqual(@as(u32, 0xff060504), logical[if (last.x == width - 1 and last.y == height - 1) (height - 1) * width + width - 1 else 0]);
+}
+
+test "screenshot is never read from a composing presenter's framebuffer page" {
+    const Never = struct {
+        fn recover(_: ?*const anyopaque, _: []u8) bool {
+            return true;
+        }
+    };
+    try std.testing.expect(subject.TestAccess.capturedFrameSurfaceFor(true, Never.recover, 0, null) == null);
+}
+
+test "screenshot is upright on rotated_90" {
+    const screenshot_ops = @import("../video_screenshot.zig");
+    // Every panel, a quarter turn included, captures the upright software page with logical
+    // dimensions; a quarter-turn fb page would be height by width and is never read.
+    const surface = screenshot_ops.softwareCaptureSurface(0);
     switch (surface) {
         .image_surface_argb => |image| {
             try std.testing.expectEqual(@as(i32, @intCast(device.config.screen_width)), image.width);
             try std.testing.expectEqual(@as(i32, @intCast(device.config.screen_height)), image.height);
-            try std.testing.expectEqual(@as(u8, 0x01), image.buf[0].b);
-            try std.testing.expectEqual(@as(u8, 0x02), image.buf[0].g);
-            try std.testing.expectEqual(@as(u8, 0x03), image.buf[0].r);
-            try std.testing.expectEqual(@as(u8, 0xff), image.buf[0].a);
-            const last_row_pixel = (device.config.screen_height - 1) * device.config.screen_width;
-            try std.testing.expectEqual(@as(u8, 0x04), image.buf[last_row_pixel].b);
-            try std.testing.expectEqual(@as(u8, 0x05), image.buf[last_row_pixel].g);
-            try std.testing.expectEqual(@as(u8, 0x06), image.buf[last_row_pixel].r);
-            try std.testing.expectEqual(@as(u8, 0xff), image.buf[last_row_pixel].a);
-            try std.testing.expectEqual(@as(u8, 0x04), framebuffer.anim_source[(device.config.screen_height - 1) * row_bytes]);
+            try std.testing.expectEqual(@intFromPtr(&framebuffer.pixel_bufs[0]), @intFromPtr(image.buf.ptr));
         },
-        else => return error.SkipZigTest,
+        else => return error.TestUnexpectedResult,
     }
+    // A composing presenter's frame exists only on the fb, so it never captures a hardware frame.
+    try std.testing.expectEqual(!device.FramePresenter.composes_pages, screenshot_ops.hardwareMayCapture());
+    const Never = struct {
+        fn recover(_: ?*const anyopaque, _: []u8) bool {
+            return true;
+        }
+    };
+    try std.testing.expect(subject.TestAccess.capturedFrameSurfaceFor(true, Never.recover, 0, null) == null);
+    // The page the capture reads is upright: a quarter-turn panel copy of it is a different image.
+    const w = 4;
+    const h = 2;
+    const logical = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8 };
+    var panel: [w * h]u32 = undefined;
+    device.display.rotate.copy(.rotated_90, &logical, w, h, &panel, h);
+    var back: [w * h]u32 = undefined;
+    device.display.rotate.copyBack(.rotated_90, &panel, h, &back, w, h);
+    try std.testing.expect(!std.mem.eql(u32, &logical, &panel));
+    try std.testing.expectEqualSlices(u32, &logical, &back);
 }
 
 test "hardware screenshot rejects a mapped page shorter than one framebuffer page" {
@@ -197,7 +223,7 @@ test "hardware screenshot rejects a mapped page shorter than one framebuffer pag
     framebuffer.mmap_size = mapped.len;
     framebuffer.mmap_page_stride = page_stride;
 
-    try std.testing.expect(hardwareCaptureSurface(0) == null);
+    try std.testing.expect(!copyMappedPageToTightBuffer(framebuffer, 0, framebuffer.anim_source[0..]));
 }
 
 test "RGB565 presentation skips a stride that cannot fit the scaler ABI" {
@@ -245,13 +271,13 @@ test "frame gate excludes frames needing software composition" {
     oversized.safe_w = oversized.draw_w;
     try std.testing.expect(!frameGateOpen(oversized));
 }
-test "scanline rows follow reversed RGB565 staging" {
+test "scanline rows follow upright staging on a rotated panel" {
     var rows = [_]u32{0} ** 4;
     const row_lut = [_]u32{ 0, 1, 2, 3 };
 
     fillScanlineRows(rows[0..], 4, 0, 4, &row_lut);
 
-    try std.testing.expectEqualSlices(u32, &[_]u32{ 3, 2, 1, 0 }, &rows);
+    try std.testing.expectEqualSlices(u32, &[_]u32{ 0, 1, 2, 3 }, &rows);
 }
 
 test "scanline rows follow panel orientation with an offset" {
@@ -264,6 +290,7 @@ test "scanline rows follow panel orientation with an offset" {
         const expected = switch (orientation) {
             .rotated_180 => [_]u32{ 0, 13, 12, 11, 10, 0 },
             .upright => [_]u32{ 0, 10, 11, 12, 13, 0 },
+            else => unreachable,
         };
         try std.testing.expectEqualSlices(u32, &expected, &rows);
     }
@@ -307,7 +334,7 @@ test "normal fallback renders CRT core pixels without UI layers" {
         .bytes_per_pixel = @sizeOf(u32),
         .format = .xrgb8888,
     };
-    const col_lut_rev = [_]u32{ 1, 0 };
+    const col_lut_rev = [_]u32{ 0, 1 };
     const row_lut = [_]u32{ 0, 1 };
 
     try std.testing.expect(renderNeonBaseFrame(0, frame, .{
@@ -315,17 +342,18 @@ test "normal fallback renders CRT core pixels without UI layers" {
         .y_offset = 1,
         .draw_w = 2,
         .draw_h = 2,
-        .col_lut_rev = &col_lut_rev,
+        .col_lut = &col_lut_rev,
         .row_lut = &row_lut,
     }));
 
     const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
-    const top_left = (@as(usize, device.config.screen_height) - 2) * device.config.screen_width + (device.config.screen_width - 3);
+    // The software page is upright: viewport origin (1, 1).
+    const top_left = @as(usize, device.config.screen_width) + 1;
     try std.testing.expectEqual(@as(u32, 0xff000000), pixels[0]);
-    try std.testing.expectEqual(@as(u32, 0xff374859), pixels[top_left]);
-    try std.testing.expectEqual(@as(u32, 0xff1e2f40), pixels[top_left + 1]);
-    try std.testing.expectEqual(@as(u32, 0xff9daebf), pixels[top_left - device.config.screen_width]);
-    try std.testing.expectEqual(@as(u32, 0xff8495a6), pixels[top_left - device.config.screen_width + 1]);
+    try std.testing.expectEqual(@as(u32, 0xff374859), pixels[top_left + 1]);
+    try std.testing.expectEqual(@as(u32, 0xff1e2f40), pixels[top_left]);
+    try std.testing.expectEqual(@as(u32, 0xff9daebf), pixels[top_left + device.config.screen_width + 1]);
+    try std.testing.expectEqual(@as(u32, 0xff8495a6), pixels[top_left + device.config.screen_width]);
 }
 
 test "settings fallback composites the card over the retained background" {
@@ -386,9 +414,10 @@ test "settings fallback composites the card over the retained background" {
     compositeAndSubmitSettingsFrame();
 
     const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
-    const core_index = (@as(usize, device.config.screen_height) - 2) * device.config.screen_width + (device.config.screen_width - 2);
-    const card_index = (@as(usize, device.config.screen_height) - 1 - osd.SETTINGS_CARD_Y_FINAL) * device.config.screen_width + (device.config.screen_width - 1 - SETTINGS_CARD_X_LOGICAL);
-    const badge_index = (@as(usize, device.config.screen_height) - 1 - FF_BADGE_Y) * device.config.screen_width + (device.config.screen_width - 1 - FF_BADGE_X);
+    // The settings page is upright on every panel; the display turns it.
+    const core_index = @as(usize, 1) * device.config.screen_width + 1;
+    const card_index = @as(usize, osd.SETTINGS_CARD_Y_FINAL) * device.config.screen_width + SETTINGS_CARD_X_LOGICAL;
+    const badge_index = @as(usize, FF_BADGE_Y) * device.config.screen_width + FF_BADGE_X;
     try std.testing.expectEqual(@as(u32, 0xff112233), pixels[core_index]);
     try std.testing.expectEqual(@as(u32, 0xffccbbaa), pixels[card_index]);
     try std.testing.expectEqual(@as(u32, 0xff000000), pixels[badge_index]);
@@ -451,7 +480,7 @@ test "core staging runs only after a frame is begun" {
         .draw_h = 1,
         .safe_w = 1,
         .safe_h = 1,
-        .col_lut_rev = &columns,
+        .col_lut = &columns,
         .row_lut = &rows,
     };
     const staged = subject.TestAccess.request_types.StagedImage{
@@ -495,7 +524,7 @@ test "unavailable hardware frame selects the NEON software fallback" {
         .y_offset = 0,
         .draw_w = 1,
         .draw_h = 1,
-        .col_lut_rev = &columns,
+        .col_lut = &columns,
         .row_lut = &rows,
     });
     switch (selection) {
@@ -504,8 +533,8 @@ test "unavailable hardware frame selects the NEON software fallback" {
     }
 
     const output = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
-    try std.testing.expectEqual(@as(u32, 0xff112233), output[(device.config.screen_height - 1) * device.config.screen_width + device.config.screen_width - 1]);
-    try std.testing.expectEqual(@as(u32, 0xff000000), output[0]);
+    try std.testing.expectEqual(@as(u32, 0xff112233), output[0]);
+    try std.testing.expectEqual(@as(u32, 0xff000000), output[(device.config.screen_height - 1) * device.config.screen_width + device.config.screen_width - 1]);
 }
 
 test "settings and live frames share staged core preparation" {
@@ -567,7 +596,7 @@ test "settings and live frames share staged core preparation" {
         .draw_h = live_input.draw_h,
         .x_offset = live_input.x_offset,
         .y_offset = live_input.y_offset,
-        .col_lut_rev = &col_lut_rev,
+        .col_lut = &col_lut_rev,
         .row_lut = &row_lut,
     }));
     try std.testing.expect(stageNeonCoreFrame(settings_staging, .{
@@ -578,11 +607,11 @@ test "settings and live frames share staged core preparation" {
         .draw_h = retained_input.draw_h,
         .x_offset = retained_input.x_offset,
         .y_offset = retained_input.y_offset,
-        .col_lut_rev = &col_lut_rev,
+        .col_lut = &col_lut_rev,
         .row_lut = &row_lut,
     }));
-    try std.testing.expectEqual(@as(u32, 0xff000000), live_staging[0]);
-    try std.testing.expectEqual(@as(u32, 0xff000000), settings_staging[0]);
+    try std.testing.expectEqual(@as(u32, 0xff000000), live_staging[staging_len - 1]);
+    try std.testing.expectEqual(@as(u32, 0xff000000), settings_staging[staging_len - 1]);
     try std.testing.expectEqualSlices(u32, live_staging, settings_staging);
 }
 
@@ -624,6 +653,18 @@ test "frame boundary rejects a presenter disabled while waiting" {
     try std.testing.expect(presenterStillActive());
     subject.TestAccess.presenter_active.*.store(false, .release);
     try std.testing.expect(!presenterStillActive());
+}
+
+/// Checks that `physical`, rows of `line_length` bytes, holds the upright `logical` page in panel order.
+fn expectPanelOrderRow(logical: []const u8, logical_row: usize, physical: []const u8, line_length: usize) !void {
+    const width = device.config.screen_width;
+    const height = device.config.screen_height;
+    for (0..width) |x| {
+        const p = device.panel_order.point(device.config.panel_orientation, @intCast(x), @intCast(logical_row), width, height);
+        const want = std.mem.readInt(u32, logical[(logical_row * width + x) * 4 ..][0..4], .little);
+        const got = std.mem.readInt(u32, physical[@as(usize, p.y) * line_length + @as(usize, p.x) * 4 ..][0..4], .little);
+        try std.testing.expectEqual(want, got);
+    }
 }
 
 test "failed hardware submission presents the recovered frame" {
@@ -683,7 +724,8 @@ test "failed hardware submission presents the recovered frame" {
     subject.TestAccess.settleDeferredPresentFailure();
     try std.testing.expectEqual(@as(u32, 0), framebuffer.db_page);
     try std.testing.expectEqualSlices(u8, staged, framebuffer.pixel_bufs[1][0..]);
-    try std.testing.expectEqualSlices(u8, staged, mapped);
+    // The recovered page is upright; presenting it turns it once for the panel.
+    for (0..device.config.screen_height) |row| try expectPanelOrderRow(staged, row, mapped, device.config.screen_width * 4);
 }
 const SettleFixture = struct {
     old_active: bool,
@@ -975,8 +1017,8 @@ test "direct software presentation preserves padded framebuffer rows and accepts
     presentSoftwareBuffer(0);
 
     const last_mapped = (device.config.screen_height - 1) * line_length;
-    try std.testing.expectEqualSlices(u8, framebuffer.pixel_bufs[0][0..row_bytes], mapped[0..row_bytes]);
-    try std.testing.expectEqualSlices(u8, framebuffer.pixel_bufs[0][last_source..][0..row_bytes], mapped[last_mapped..][0..row_bytes]);
+    try expectPanelOrderRow(framebuffer.pixel_bufs[0][0..], 0, mapped, line_length);
+    try expectPanelOrderRow(framebuffer.pixel_bufs[0][0..], device.config.screen_height - 1, mapped, line_length);
     try std.testing.expectEqualSlices(u8, &([_]u8{0xa5} ** 8), mapped[row_bytes..][0..8]);
     try std.testing.expectEqualSlices(u8, &([_]u8{0xa5} ** 8), mapped[last_mapped + row_bytes ..][0..8]);
 
@@ -990,12 +1032,12 @@ test "direct software presentation preserves padded framebuffer rows and accepts
         framebuffer.mmap_ptr = null;
         presentSoftwareBuffer(0);
 
-        var written = try std.testing.allocator.alloc(u8, line_length * device.config.screen_height);
+        const written = try std.testing.allocator.alloc(u8, line_length * device.config.screen_height);
         defer std.testing.allocator.free(written);
         const read_result = linux.pread(framebuffer.fb_fd, written.ptr, written.len, 0);
         try std.testing.expectEqual(@as(isize, @intCast(written.len)), @as(isize, @bitCast(read_result)));
-        try std.testing.expectEqualSlices(u8, framebuffer.pixel_bufs[0][0..row_bytes], written[0..row_bytes]);
-        try std.testing.expectEqualSlices(u8, framebuffer.pixel_bufs[0][last_source..][0..row_bytes], written[last_mapped..][0..row_bytes]);
+        try expectPanelOrderRow(framebuffer.pixel_bufs[0][0..], 0, written, line_length);
+        try expectPanelOrderRow(framebuffer.pixel_bufs[0][0..], device.config.screen_height - 1, written, line_length);
     }
 }
 
@@ -1503,12 +1545,9 @@ test "CRT shutdown source prefers the displayed mapped page" {
 
     renderCrtShutdown();
 
-    try std.testing.expectEqualSlices(u8, mapped[displayed_first..][0..row_bytes], framebuffer.anim_source[0..row_bytes]);
-    try std.testing.expectEqualSlices(
-        u8,
-        mapped[displayed_last..][0..row_bytes],
-        framebuffer.anim_source[(device.config.screen_height - 1) * row_bytes ..][0..row_bytes],
-    );
+    // The animation source is the displayed page read back upright.
+    try expectPanelOrderRow(framebuffer.anim_source[0..], 0, mapped[displayed_page_offset..], line_length);
+    try expectPanelOrderRow(framebuffer.anim_source[0..], device.config.screen_height - 1, mapped[displayed_page_offset..], line_length);
 }
 
 test "hardware bilinear staging preserves native pixels without calling the CPU scaler" {
@@ -1702,6 +1741,7 @@ test "effect request maps each display effect and its inputs" {
     const columns = [_]u32{ 3, 2, 1 };
     const rows = [_]u32{ 9, 8 };
     var input = requestInput(.nearest, request_xrgb);
+    // The LCD mask lives in destination space, so it takes the panel-order columns.
     input.col_lut_rev = &columns;
     input.row_lut = &rows;
     input.safe_h = 4;
@@ -1837,7 +1877,7 @@ test "the shutdown source on a presenter without composed pages is the rebuilt s
     try std.testing.expect(!subject.TestAccess.copyDisplayedFrameToAnimSourceFor(false, Shown.none));
 }
 
-test "overlay offsets and settings pixel order follow each orientation" {
+test "overlay offsets follow each orientation" {
     const preview = @import("../video_preview.zig");
     inline for ([_]device.PanelOrientation{ .upright, .rotated_180 }) |orientation| {
         const rotated = orientation == .rotated_180;
@@ -1845,23 +1885,6 @@ test "overlay offsets and settings pixel order follow each orientation" {
             @as(usize, if (rotated) 1 * 10 + 7 else 2 * 10 + 2),
             preview.overlayOffset(orientation, 2, 2, 10, 4),
         );
-
-        const width = device.config.screen_width;
-        const height = device.config.screen_height;
-        try std.testing.expectEqual(
-            @as(usize, if (rotated) (height - 1 - 5) * width + (width - 1 - 7) else 5 * width + 7),
-            subject.TestAccess.panelPixelIndex(orientation, 7, 5),
-        );
-
-        var pixels = [_]u32{ 1, 2, 3, 4, 5, 6 };
-        subject.TestAccess.toPanelOrder(orientation, &pixels, 3);
-        const expected = if (rotated) [_]u32{ 6, 5, 4, 3, 2, 1 } else [_]u32{ 1, 2, 3, 4, 5, 6 };
-        try std.testing.expectEqualSlices(u32, &expected, &pixels);
-
-        var odd = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9 };
-        subject.TestAccess.toPanelOrder(orientation, &odd, 3);
-        const odd_expected = if (rotated) [_]u32{ 9, 8, 7, 6, 5, 4, 3, 2, 1 } else [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9 };
-        try std.testing.expectEqualSlices(u32, &odd_expected, &odd);
     }
 }
 
@@ -1969,7 +1992,7 @@ test "recording still writes skipped and fast-forward suppressed frames" {
     try std.testing.expectEqual(@as(usize, 2), try f.frameCount());
 }
 
-test "recording segment carries the core frame rate and panel orientation" {
+test "recording segment carries the core frame rate and a logical orientation" {
     var f: RecordingFixture = undefined;
     try f.init();
     defer f.deinit();
@@ -1981,10 +2004,8 @@ test "recording segment carries the core frame rate and panel orientation" {
     var buf: [4096]u8 = undefined;
     const json = try f.tmp.dir.readFile(std.testing.io, "recordings/take-0001/take.json", &buf);
     try std.testing.expect(std.mem.indexOf(u8, json, "\"producer\":\"runner_core\",\"fps\":50,") != null);
-    const orientation = dev_screenshot_mod.CaptureOrientation.forPanel(device.config.panel_orientation);
-    var expected_buf: [64]u8 = undefined;
-    const expected = try std.fmt.bufPrint(&expected_buf, "\"orientation\":\"{s}\"", .{@tagName(orientation)});
-    try std.testing.expect(std.mem.indexOf(u8, json, expected) != null);
+    // Recorded pages are upright logical frames on every panel.
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"orientation\":\"logical\"") != null);
 }
 
 test "recording repeats the previous frame when a core frame cannot be composed" {

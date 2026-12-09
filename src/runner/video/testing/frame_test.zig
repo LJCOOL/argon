@@ -72,6 +72,24 @@ test "save-state frame tracking keeps the latest RGB565 callback" {
     try std.testing.expectEqualSlices(u8, &latest, retained.pixels);
 }
 
+test "thumbnail is upright on rotated_180" {
+    resetState();
+    defer resetState();
+    framebuffer.fb_fd = -1;
+    libretro.env_state.pixel_format = libretro.RETRO_PIXEL_FORMAT_XRGB8888;
+    try std.testing.expectEqual(device.PanelOrientation.rotated_180, device.config.panel_orientation);
+    // The thumbnail is the core's own frame, never the panel-order page.
+    const source = [_]u32{ 0x00000001, 0x00000002, 0x00000003, 0x00000004 };
+
+    requestSaveStateFrame(std.testing.allocator);
+    videoRefreshCallback(&source, 2, 2, 8);
+
+    const retained = saveStateFrameView() orelse return error.ExpectedRetainedFrame;
+    try std.testing.expectEqual(@as(u32, 2), retained.width);
+    try std.testing.expectEqual(@as(u32, 2), retained.height);
+    try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(&source), retained.pixels);
+}
+
 test "save-state frame tracking packs unmodified XRGB rows" {
     resetState();
     defer resetState();

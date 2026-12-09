@@ -75,8 +75,9 @@ test "settings scaling uses retained dimensions after changing modes" {
         subject.compositeAndSubmitSettingsFrame();
 
         const pixels = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
-        const x = device.config.screen_width - 1 - scale_state.scale_x_off - scale_state.scale_draw_w / 4;
-        const y = device.config.screen_height - 1 - scale_state.scale_y_off;
+        // The settings page is upright; the display turns it for the panel.
+        const x = scale_state.scale_x_off + scale_state.scale_draw_w / 4;
+        const y = scale_state.scale_y_off;
         try std.testing.expectEqual(@as(u32, 0xff112233), pixels[@as(usize, y) * device.config.screen_width + x]);
         try std.testing.expectEqual(@as(u32, 4), scale_state.base_w);
     }

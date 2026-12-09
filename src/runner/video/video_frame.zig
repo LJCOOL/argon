@@ -120,7 +120,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const libretro = ModuleTestOwner.libretro;
 } else struct {};
 
-/// Writes the scanline row lookup for the configured panel orientation.
+/// Writes the scanline row lookup for an upright logical page.
 pub fn fillScanlineRows(
     destination: []u32,
     frame_height: u32,
@@ -128,7 +128,7 @@ pub fn fillScanlineRows(
     safe_h: u32,
     row_lut: []const u32,
 ) void {
-    fillScanlineRowsFor(device.config.panel_orientation, destination, frame_height, y_offset, safe_h, row_lut);
+    fillScanlineRowsFor(.upright, destination, frame_height, y_offset, safe_h, row_lut);
 }
 
 /// Writes the scanline row lookup for `orientation`; ignores invalid geometry.

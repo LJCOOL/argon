@@ -262,7 +262,9 @@ fn appendOverlayRect(frame: *Frame, source: ?flip_gfx.PlanSource, rect: request_
     offset.width = rect.width;
     offset.height = rect.height;
     offset.used_bytes = (rect.height - 1) * offset.stride_bytes + rect.width * device.config.bytes_per_pixel;
-    return appendBlend(frame, offset, rect.x, rect.y, rect.width, rect.height, .none);
+    // The overlay layer is upright; the blit turns each logical rect onto its mirrored panel rect.
+    const destination = panelRect(rect.x, rect.y, rect.width, rect.height);
+    return appendBlend(frame, offset, destination.x, destination.y, rect.width, rect.height, .rotate_180);
 }
 
 fn appendLayers(frame: *Frame, request: *const FrameRequest, sources: Sources) bool {
@@ -358,7 +360,8 @@ pub fn buildCorePlan(frame: *Frame, request: *const FrameRequest, core: request_
         .dst_y = primary_dst_y,
         .dst_w = primary_dst_w,
         .dst_h = primary_dst_h,
-        .rotation = if (native) .rotate_180 else .none,
+        // Staging is upright in both modes: CPU-scaled staging fills the screen, device-scaled staging the viewport.
+        .rotation = .rotate_180,
     } })) return false;
 
     const upright_effect = core.source_format == .xrgb8888 or native;
@@ -379,7 +382,7 @@ pub fn buildCorePlan(frame: *Frame, request: *const FrameRequest, core: request_
     return frame.plan.validate();
 }
 
-/// Builds and validates the operations for a complete display-native image.
+/// Builds and validates the operations for a complete upright image the blit turns onto the panel.
 pub fn buildDisplayImagePlan(frame: *Frame, request: *const FrameRequest, sources: Sources) bool {
     frame.plan = .{ .clear_required = false };
     frame.native_core = false;
@@ -391,7 +394,7 @@ pub fn buildDisplayImagePlan(frame: *Frame, request: *const FrameRequest, source
         .dst_y = 0,
         .dst_w = screen_width,
         .dst_h = screen_height,
-        .rotation = .none,
+        .rotation = .rotate_180,
     } })) return false;
     if (!appendLayers(frame, request, sources)) return false;
     return frame.plan.validate();
@@ -553,7 +556,7 @@ pub fn stagingPixels(frame: *Frame) ?[]u32 {
     return @as([*]u32, @ptrCast(@alignCast(pointer)))[0 .. flip_gfx.stagingAllocationBytes() / @sizeOf(u32)];
 }
 
-/// Copies one complete display-native image into staging and returns success.
+/// Copies one complete upright image into staging and returns success.
 pub fn stageFullFrame(frame: *Frame, pixels: []const u8) bool {
     _ = frame;
     return flip_gfx.stageFullArgb8888Frame(pixels);
@@ -646,11 +649,12 @@ fn renderNativeBilinear(page: []u8, primary: flip_gfx.PrimaryOperation, source: 
     var columns: [screen_width]BilinearTap = undefined;
     for (0..primary.dst_h) |y| rows[y] = bilinearTap(height, primary.dst_h, @intCast(y));
     for (0..primary.dst_w) |x| columns[x] = bilinearTap(width, primary.dst_w, @intCast(x));
+    // The recovered page is upright, like every runner page; the display turns it for the panel.
+    const logical = panelRect(primary.dst_x, primary.dst_y, primary.dst_w, primary.dst_h);
     for (0..primary.dst_h) |y| {
-        const physical_y = primary.dst_y + primary.dst_h - 1 - y;
+        const row = (logical.y + y) * screen_width + logical.x;
         for (0..primary.dst_w) |x| {
-            const physical_x = primary.dst_x + primary.dst_w - 1 - x;
-            destination[physical_y * screen_width + physical_x] = sampleBilinear(source, stride_bytes, columns[x], rows[y]);
+            destination[row + x] = sampleBilinear(source, stride_bytes, columns[x], rows[y]);
         }
     }
     return true;
