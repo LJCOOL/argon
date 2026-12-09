@@ -19,6 +19,10 @@ pub const config: DeviceConfig = switch (build_ops.device) {
 pub const PanelOrientation = ConfigType.PanelOrientation;
 /// Maps logical pixels to physical panel order for a build-time orientation.
 pub const panel_order = @import("panel_order.zig");
+/// Owns the framebuffer and puts upright logical frames on the panel in its orientation.
+pub const display = @import("display/display.zig");
+/// Selects the display type for this device's panel orientation.
+pub const device_display = display.Display(config.panel_orientation);
 
 /// Describes frames in device-neutral terms for the frame presenter.
 pub const frame_request = @import("frame_request.zig");

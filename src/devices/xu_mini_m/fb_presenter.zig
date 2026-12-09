@@ -226,7 +226,7 @@ pub const Presenter = struct {
         self.fb = fb;
         self.pages = pages;
         self.leased = false;
-        if (!pages.double) self.noteSingle("xu presenter: framebuffer cannot pan; writing a single buffer");
+        if (!pages.isDouble()) self.noteSingle("xu presenter: framebuffer cannot pan; writing a single buffer");
     }
 
     fn surfaceOver(pixels: []u32) z2d.Surface {
@@ -302,7 +302,7 @@ pub const Presenter = struct {
         const pages = &self.pages.?;
         const shown = pages.present(fb, logical);
         if (shown.fell_back) self.noteSingle("xu presenter: framebuffer pan failed; writing a single buffer");
-        if (pages.double) {
+        if (pages.isDouble()) {
             if (self.db_page) |db_page| db_page.* = shown.page;
         }
         const end_ns = nowNs();

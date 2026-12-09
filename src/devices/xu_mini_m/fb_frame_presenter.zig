@@ -79,7 +79,7 @@ pub fn init(layout: DisplayLayout) bool {
         return false;
     };
     @memset(buffer, 0xff000000);
-    const usable_pages: u32 = @intCast(@min(opened.mapped.len / probed.page_bytes, @max(layout.page_count, 1)));
+    const usable_pages: u32 = @intCast(@min(opened.mapped.len / probed.pageBytes(), @max(layout.page_count, 1)));
     fb = opened;
     pages = probed;
     page_count = usable_pages;

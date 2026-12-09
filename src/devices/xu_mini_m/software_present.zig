@@ -47,11 +47,11 @@ pub fn presentLogicalFrame(fd: i32, logical: []const u8) ?u1 {
     const bound = bind(fd) orelse return null;
     // Re-read the shown page each call: the frame presenter and the runner pan too.
     var pages = fb_seam.Pages.probe(bound) orelse return null;
-    if (single) pages.double = false;
+    if (single) pages.forceSingle();
     const pixels: []const u32 = @alignCast(std.mem.bytesAsSlice(u32, logical[0 .. PIXELS * 4]));
     const shown = pages.present(bound, pixels);
     if (shown.fell_back) single = true;
-    if (!pages.double and !logged) {
+    if (!pages.isDouble() and !logged) {
         logged = true;
         log.info("xu software present: writing a single buffer");
     }
