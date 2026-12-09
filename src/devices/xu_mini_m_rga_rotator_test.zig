@@ -59,7 +59,7 @@ test "rga rotator falls back when /dev/rga missing" {
     const j = job(src, dst, .rotated_90);
     try std.testing.expect(!r.copyFn(r.ctx, &j));
     try std.testing.expect(!r.copyFn(r.ctx, &j));
-    try std.testing.expect(rga.disabled);
-    try std.testing.expect(rga.opens <= 1);
+    try std.testing.expect(rga.disabled.load(.acquire));
+    try std.testing.expect(rga.opens.load(.acquire) <= 1);
     try std.testing.expectEqual(@as(u32, 1), log_lines);
 }

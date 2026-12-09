@@ -119,40 +119,56 @@ pub fn rotate90Request(job: *const display.Copy) ?RgaReq {
     return r;
 }
 
-/// Holds the lazily opened RGA device; one instance per process.
+/// Holds the lazily opened RGA device; one instance per process, shared by the blit worker and the main thread.
 pub const RgaRotator = struct {
     path: [*:0]const u8 = "/dev/rga",
+    /// Holds the device fd once `open_state` is `opened`; read only after that.
     fd: i32 = -1,
     /// Set once the device failed to open or a blit failed; later frames go straight to the CPU.
-    disabled: bool = false,
+    disabled: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// Moves `closed` to `opening` to `opened` exactly once, so the device is opened by one thread only.
+    open_state: std.atomic.Value(u8) = std.atomic.Value(u8).init(@intFromEnum(OpenState.closed)),
     /// Counts open attempts; used by host tests.
-    opens: u32 = 0,
-    /// Counts failure log lines; at most one.
-    logged: u32 = 0,
+    opens: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    /// Counts failure log lines; at most one is written.
+    logged: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
     logFn: *const fn (message: []const u8) void = defaultLog,
+
+    const OpenState = enum(u8) { closed, opening, opened };
 
     fn defaultLog(message: []const u8) void {
         std.log.warn("{s}", .{message});
     }
 
     fn fail(self: *RgaRotator, message: []const u8) bool {
-        self.disabled = true;
-        if (self.logged == 0) self.logFn(message);
-        self.logged += 1;
+        self.disabled.store(true, .release);
+        if (self.logged.fetchAdd(1, .acq_rel) == 0) self.logFn(message);
         return false;
+    }
+
+    /// Opens the device on the first call from any thread. A thread that loses the race, or arrives while
+    /// the winner is still opening, returns false for that frame and falls back to the CPU.
+    fn ensureOpen(self: *RgaRotator) bool {
+        const opened = @intFromEnum(OpenState.opened);
+        if (self.open_state.load(.acquire) == opened) return true;
+        if (self.open_state.cmpxchgStrong(@intFromEnum(OpenState.closed), @intFromEnum(OpenState.opening), .acq_rel, .acquire) != null) return false;
+        _ = self.opens.fetchAdd(1, .monotonic);
+        const rc = linux.open(self.path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
+        if (@as(isize, @bitCast(rc)) < 0) {
+            _ = self.fail("rga: open /dev/rga failed; CPU rotate");
+            return false;
+        }
+        self.fd = @intCast(rc);
+        self.open_state.store(opened, .release);
+        return true;
     }
 
     fn copy(ctx: *anyopaque, job: *const display.Copy) bool {
         const self: *RgaRotator = @ptrCast(@alignCast(ctx));
-        if (self.disabled) return false;
+        if (self.disabled.load(.acquire)) return false;
         const request = rotate90Request(job) orelse return false;
         if (comptime builtin.os.tag != .linux) return self.fail("rga: unavailable on this host; CPU rotate");
-        if (self.fd < 0) {
-            self.opens += 1;
-            const rc = linux.open(self.path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
-            if (@as(isize, @bitCast(rc)) < 0) return self.fail("rga: open /dev/rga failed; CPU rotate");
-            self.fd = @intCast(rc);
-        }
+        if (!self.ensureOpen()) return false;
         var padded = PaddedReq{ .req = request };
         const rc = linux.ioctl(self.fd, RGA_BLIT_SYNC, @intFromPtr(&padded));
         if (@as(isize, @bitCast(rc)) < 0) return self.fail("rga: RGA_BLIT_SYNC failed; CPU rotate");
