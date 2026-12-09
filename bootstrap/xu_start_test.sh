@@ -107,7 +107,7 @@ printf 'rga-spike end\n'
 INNER
 chmod 755 "$ARGON_ROOT/boot/xu/rga-spike"
 run_start
-contains 'rga-spike end' "$ARGON_ROOT/.logs/xu-rga.txt"
+contains 'rga-spike end' "$ARGON_ROOT/.logs/xu-rga2.txt"
 before 'rga' 'supervisor ' "$EVENTS"
 contains 'rga-spike-exit status=0' "$LOG"
 : > "$EVENTS"
