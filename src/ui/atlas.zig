@@ -7,9 +7,9 @@ const panel_order = device.panel_order;
 
 /// Selects whether launcher pixels are prepared for software or hardware presentation.
 pub const PixelTarget = enum {
-    /// Stores pixels in panel scan order for direct software presentation.
+    /// Stores pixels in panel scan order; kept only for runner paths that still write the panel directly.
     software,
-    /// Stores logical pixels for hardware presentation to reorder.
+    /// Stores upright logical pixels; the display owner or a GPU presenter applies the panel's turn.
     hardware,
     /// Stores unrotated premultiplied pixels for foreground composition.
     foreground,

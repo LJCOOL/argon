@@ -141,19 +141,19 @@ pub fn loadSettings(io: std.Io, allocator: std.mem.Allocator) Settings {
 }
 
 /// Scans system metadata and renders the existing fatal screen on failure.
-pub fn scanSystems(allocator: std.mem.Allocator, io: std.Io, surface: *z2d.Surface, fd_int: i32) ![]argon_mod.System {
+pub fn scanSystems(allocator: std.mem.Allocator, io: std.Io, surface: *z2d.Surface, display: *device.device_display, fd_int: i32) ![]argon_mod.System {
     const roots = try device.release_paths.Roots.fromEnvironment();
     var systems_path_buf: [512]u8 = undefined;
     const systems_path = try roots.systemsDir(&systems_path_buf);
     return argon_mod.scanAllSystems(allocator, io, systems_path, device.systems_user_path) catch |e| {
         log.err("scanSystems failed");
-        showFatalError(surface, io, allocator, fd_int, "scanSystems failed");
+        showFatalError(surface, io, allocator, display, fd_int, "scanSystems failed");
         return e;
     };
 }
 
 /// Detects browse mode, builds its lists, and renders boot failures consistently.
-pub fn buildBrowseState(allocator: std.mem.Allocator, io: std.Io, systems: []const argon_mod.System, surface: *z2d.Surface, fd_int: i32) !BrowseState {
+pub fn buildBrowseState(allocator: std.mem.Allocator, io: std.Io, systems: []const argon_mod.System, surface: *z2d.Surface, display: *device.device_display, fd_int: i32) !BrowseState {
     const mode = browse.detectMode(allocator, io, device.roms_path, systems);
     if (mode == .console_folder) {
         log.info("browse mode: console_folder");
@@ -165,14 +165,14 @@ pub fn buildBrowseState(allocator: std.mem.Allocator, io: std.Io, systems: []con
     if (mode == .console_folder) {
         result.consoles = browse.buildConsoleList(allocator, io, device.roms_path, systems) catch |e| {
             log.err("buildConsoleList failed");
-            showFatalError(surface, io, allocator, fd_int, "buildConsoleList failed");
+            showFatalError(surface, io, allocator, display, fd_int, "buildConsoleList failed");
             return e;
         };
         log.info("console list built");
     } else {
         result.flat_roms = browse.buildRomList(allocator, io, device.roms_path, systems, null) catch |e| {
             log.err("buildRomList failed");
-            showFatalError(surface, io, allocator, fd_int, "buildRomList failed");
+            showFatalError(surface, io, allocator, display, fd_int, "buildRomList failed");
             return e;
         };
     }
@@ -342,11 +342,10 @@ pub fn reloadLatestBackground(ctx: *input_dispatch.Ctx, bg_pixels_buf: []z2d.pix
 }
 
 /// Draws the fatal boot message to the framebuffer and pauses before returning.
-pub fn showFatalError(surface: *z2d.Surface, io: std.Io, allocator: std.mem.Allocator, fd_int: i32, message: []const u8) void {
+pub fn showFatalError(surface: *z2d.Surface, io: std.Io, allocator: std.mem.Allocator, display: *device.device_display, fd_int: i32, message: []const u8) void {
     _ = io;
     _ = allocator;
 
-    const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
     const err_bg: z2d.pixel.ARGB = .{ .b = 0x1a, .g = 0x1a, .r = 0x2e, .a = 0xff };
     @memset(surface.image_surface_argb.buf, @bitCast(err_bg));
 
@@ -359,7 +358,7 @@ pub fn showFatalError(surface: *z2d.Surface, io: std.Io, allocator: std.mem.Allo
     if (comptime @hasDecl(device, "presentLogicalFrame") and @TypeOf(device.presentLogicalFrame) != void) {
         _ = device.presentLogicalFrame(fd_int, raw_bytes);
     } else {
-        _ = linux.pwrite(fd_int, raw_bytes.ptr, buf_size, 0);
+        display.present(pixels) catch {};
     }
     const sleep_ts: linux.timespec = .{ .sec = 3, .nsec = 0 };
     _ = linux.clock_nanosleep(.MONOTONIC, .{ .ABSTIME = false }, &sleep_ts, null);

@@ -90,20 +90,6 @@ test "fully transparent ops are skipped" {
     try std.testing.expectEqual(@as(usize, 2), draw.build(&plan, surface, foreground, &out).len);
 }
 
-test "card_local and native_order give the same rect on an upright panel" {
-    const a = std.testing.allocator;
-    const op = try fakeSource(a, 2);
-    defer freeSource(op);
-    var plan = plan_mod.Plan{};
-    defer plan.release();
-    try std.testing.expect(plan.append(.{ .source = op, .logical_rect = card_rect, .source_orientation = .card_local }));
-    try std.testing.expect(plan.append(.{ .source = op, .logical_rect = card_rect, .source_orientation = .native_order }));
-    var out: [draw.MAX_QUADS]draw.Quad = undefined;
-    const quads = draw.build(&plan, surface, foreground, &out);
-    try std.testing.expectEqual([4]f32{ 100, 50, 210, 294 }, [4]f32{ quads[1].x, quads[1].y, quads[1].w, quads[1].h });
-    try std.testing.expectEqual([4]f32{ quads[1].x, quads[1].y, quads[1].w, quads[1].h }, [4]f32{ quads[2].x, quads[2].y, quads[2].w, quads[2].h });
-}
-
 test "evicting a pinned entry is refused" {
     var cache: draw.TextureCache = .{};
     for (0..draw.TextureCache.capacity) |i| {

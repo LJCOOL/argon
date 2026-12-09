@@ -7,8 +7,8 @@ const std = @import("std");
 const z2d = subject.TestAccess.z2d;
 
 fn logicalPixel(pixels: []const z2d.pixel.ARGB, width: u32, height: u32, x: u32, y: u32) z2d.pixel.ARGB {
-    const pos = atlas.sourcePixelPosition(.software, width, height, @intCast(x), @intCast(y));
-    return pixels[@as(usize, @intCast(pos.y)) * width + @as(usize, @intCast(pos.x))];
+    _ = height;
+    return pixels[@as(usize, y) * width + x];
 }
 
 test "charging status centres accent percentage and includes a bottom power hint" {
@@ -91,7 +91,7 @@ test "battery fill follows empty partial and full charge" {
     }
 }
 
-test "battery drawing follows panel orientation" {
+test "battery is drawn upright in logical pixels" {
     const layout = Layout.init(752, 560, null, 2);
     const geometry = subject.TestAccess.charging_layout.geometry(layout);
     const x: usize = @intFromFloat(geometry.body_left + geometry.body_width * 0.25);
@@ -100,14 +100,8 @@ test "battery drawing follows panel orientation" {
     defer surface.deinit(std.testing.allocator);
     const saved = atlas.pixelTarget();
     defer atlas.setPixelTarget(saved);
-    inline for ([_]subject.TestAccess.device.PanelOrientation{ .rotated_180, .upright }) |panel| {
-        try subject.TestAccess.drawFrameFor(panel, std.testing.allocator, std.testing.io, &surface, layout, 100, false, 0xff000000, 0xffff0000, 0xff00ff00);
-        const buf = surface.image_surface_argb.buf;
-        const direct = buf[y * 752 + x];
-        const mirrored = buf[(559 - y) * 752 + (751 - x)];
-        const drawn = if (panel == .rotated_180) mirrored else direct;
-        const empty = if (panel == .rotated_180) direct else mirrored;
-        try std.testing.expect(drawn.r > 0);
-        try std.testing.expectEqual(@as(u8, 0), empty.r);
-    }
+    try subject.drawFrame(std.testing.allocator, std.testing.io, &surface, layout, 100, false, 0xff000000, 0xffff0000, 0xff00ff00);
+    const buf = surface.image_surface_argb.buf;
+    try std.testing.expect(buf[y * 752 + x].r > 0);
+    try std.testing.expectEqual(@as(u8, 0), buf[(559 - y) * 752 + (751 - x)].r);
 }

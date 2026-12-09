@@ -39,7 +39,6 @@ const FRAME_POLL_MS: i32 = 16;
 const ANIM_DURATION: f32 = 0.12;
 const PERF_WINDOW: u32 = 60;
 const COMPLETION_CAPACITY: usize = 4;
-const buf_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 
 fn activeLayout(ctx: *const input_dispatch.Ctx) render_frame.Layout {
     return render_frame.Layout.init(device.config.screen_width, device.config.screen_height, ctx.ui_scale, device.config.default_ui_scale);
@@ -54,69 +53,6 @@ fn prepareChrome(ctx: *input_dispatch.Ctx, surface: *z2d.Surface, layout: render
         chrome.drawTints(ctx, surface, layout, header_y, footer_y);
     }
     return strip;
-}
-
-const TargetOrientation = enum { software, hardware };
-
-fn renderTargetOrientation(has_hardware_lease: bool) TargetOrientation {
-    return if (has_hardware_lease) .hardware else .software;
-}
-
-fn appliesPanelOrder(has_hardware_lease: bool) bool {
-    return appliesPanelOrderFor(device.config.panel_orientation, has_hardware_lease);
-}
-
-fn appliesPanelOrderFor(comptime panel: device.PanelOrientation, has_hardware_lease: bool) bool {
-    return renderTargetOrientation(has_hardware_lease) == .software and device.panel_order.reversesRows(panel);
-}
-
-fn screenshotOrientation(has_hardware_lease: bool) dev_screenshot.CaptureOrientation {
-    return screenshotOrientationFor(device.config.panel_orientation, has_hardware_lease);
-}
-
-fn screenshotOrientationFor(comptime panel: device.PanelOrientation, has_hardware_lease: bool) dev_screenshot.CaptureOrientation {
-    return if (has_hardware_lease) .logical else dev_screenshot.CaptureOrientation.forPanel(panel);
-}
-
-fn recordingOrientation(has_hardware_lease: bool) dev_recording.Orientation {
-    return recordingOrientationFor(device.config.panel_orientation, has_hardware_lease);
-}
-
-fn recordingOrientationFor(comptime panel: device.PanelOrientation, has_hardware_lease: bool) dev_recording.Orientation {
-    return switch (screenshotOrientationFor(panel, has_hardware_lease)) {
-        .logical => .logical,
-        .panel_reversed => .panel_reversed,
-    };
-}
-
-fn copyBackgroundForTarget(
-    destination: []z2d.pixel.ARGB,
-    logical_pixels: []const z2d.pixel.ARGB,
-    applies_panel_order: bool,
-) void {
-    copyBackgroundForTargetFor(device.config.panel_orientation, destination, logical_pixels, applies_panel_order);
-}
-
-fn copyBackgroundForTargetFor(
-    comptime panel: device.PanelOrientation,
-    destination: []z2d.pixel.ARGB,
-    logical_pixels: []const z2d.pixel.ARGB,
-    reorder_for_panel: bool,
-) void {
-    const width = @as(usize, device.config.screen_width);
-    const height = @as(usize, device.config.screen_height);
-    const pixel_count = width * height;
-    if (destination.len < pixel_count or logical_pixels.len < pixel_count) return;
-
-    if (!reorder_for_panel) {
-        @memcpy(destination[0..pixel_count], logical_pixels[0..pixel_count]);
-        return;
-    }
-
-    var source_index: usize = 0;
-    while (source_index < pixel_count) : (source_index += 1) {
-        destination[device.panel_order.index(panel, source_index, pixel_count)] = logical_pixels[source_index];
-    }
 }
 
 const RenderTarget = struct {
@@ -197,8 +133,10 @@ pub const Dependencies = struct {
     surface: *z2d.Surface,
     /// Receives the current background pixels.
     bg_pixels_buf: []z2d.pixel.ARGB,
-    /// Identifies the open framebuffer descriptor.
+    /// Identifies the framebuffer descriptor the GPU presenter and vsync waits use.
     fd_int: i32,
+    /// Owns software presentation of upright logical frames.
+    display: *device.device_display,
     /// Reports whether framebuffer double buffering is active.
     db_enabled: bool,
     /// Stores the currently displayed framebuffer page.
@@ -343,8 +281,7 @@ pub const FrameLoop = struct {
                 }
             }
 
-            atlas.setPixelTarget(if (target.lease == null) .software else .hardware);
-            defer atlas.setPixelTarget(.software);
+            atlas.setPixelTarget(.hardware);
 
             const fast_quiet_settled = fast.settle(frame_start_ns);
             const fast_key_released = self.input.consumeReleaseEdge();
@@ -367,7 +304,6 @@ pub const FrameLoop = struct {
 
             var zctx = z2d.Context.init(ctx.io, ctx.allocator, target.surface);
             defer zctx.deinit();
-            if (target.lease == null) atlas.applyPanelTransform(&zctx, device.config.screen_width, device.config.screen_height);
 
             var foreground_surface: ?*z2d.Surface = null;
             var foreground_pixels: ?[]u32 = null;
@@ -472,17 +408,15 @@ pub const FrameLoop = struct {
             }
             if (!cached_background) {
                 if (ctx.bg_pixels) |px| {
-                    copyBackgroundForTarget(
-                        target.surface.image_surface_argb.buf,
-                        px,
-                        appliesPanelOrder(target.lease != null),
-                    );
+                    const count = @min(px.len, target.surface.image_surface_argb.buf.len);
+                    @memcpy(target.surface.image_surface_argb.buf[0..count], px[0..count]);
                 } else {
                     @memset(target.surface.image_surface_argb.buf, @bitCast(bg_argb));
                 }
             }
 
             if (layered_frame) atlas.setPixelTarget(.foreground);
+            defer atlas.setPixelTarget(.hardware);
 
             switch (ctx.screen) {
                 .console_list => |*st| try render_mod.renderConsoleList(ctx, st),
@@ -524,7 +458,7 @@ pub const FrameLoop = struct {
 
             if (!layered_frame and dev_screenshot.claim()) {
                 const capture_succeeded = blk: {
-                    dev_screenshot.capture(ctx.io, target.surface.*, screenshotOrientation(target.lease != null)) catch {
+                    dev_screenshot.capture(ctx.io, target.surface.*, .logical) catch {
                         log.err("launcher screenshot capture failed");
                         dev_screenshot.restoreClaim();
                         break :blk false;
@@ -539,7 +473,7 @@ pub const FrameLoop = struct {
             // input-woken renders in between show their state on the next tick.
             if (record_tick) {
                 if (!layered_frame) {
-                    dev_recording.beginSegment(ctx.io, .launcher, 60, recordingOrientation(target.lease != null));
+                    dev_recording.beginSegment(ctx.io, .launcher, 60, .logical);
                     const width: u32 = device.config.screen_width;
                     dev_recording.writeFrame(ctx.io, target.pixels, width, device.config.screen_height, width);
                 } else {
@@ -716,37 +650,21 @@ pub const FrameLoop = struct {
 
         // The worker may still publish db_page for an in-flight hardware job after the fallback begins.
         if (self.deps.presenter) |presenter| presenter.waitForIdle();
-        const raw_bytes = std.mem.sliceAsBytes(target.pixels);
-        // A device whose panel is turned from the logical screen rotates and pans the frame itself.
+        // XU keeps its interim quarter-turn hook until its display takes the turn.
         if (comptime @hasDecl(device, "presentLogicalFrame") and @TypeOf(device.presentLogicalFrame) != void) {
-            const shown = device.presentLogicalFrame(self.deps.fd_int, raw_bytes) orelse {
+            const shown = device.presentLogicalFrame(self.deps.fd_int, std.mem.sliceAsBytes(target.pixels)) orelse {
                 log.err("fb write failed");
                 return error.FramebufferWriteFailed;
             };
             if (self.deps.db_enabled) self.deps.db_page.* = shown;
             return null;
         }
-        const back: u1 = if (self.deps.db_enabled) self.deps.db_page.* ^ 1 else 0;
-        const page_offset: u64 = @as(u64, back) * @as(u64, buf_size);
         if (!self.deps.db_enabled) input_mod.waitForVsync(self.deps.fd_int);
-        const written = write_loop: while (true) {
-            const w = linux.pwrite(self.deps.fd_int, raw_bytes.ptr, buf_size, @intCast(page_offset));
-            const w_i: isize = @bitCast(w);
-            if (w_i < 0) {
-                const werr: linux.E = @enumFromInt(-w_i);
-                if (werr == linux.E.INTR) continue :write_loop;
-            }
-            break :write_loop w;
-        };
-        const written_i: isize = @bitCast(written);
-        if (written_i < 0 or @as(usize, @bitCast(written_i)) != buf_size) {
+        // The display applies the panel's turn while copying into the back page, then pans.
+        self.deps.display.presentShared(target.pixels, self.deps.db_page) catch {
             log.err("fb write failed");
             return error.FramebufferWriteFailed;
-        }
-        if (self.deps.db_enabled) {
-            fb_mod.panToPage(self.deps.fd_int, self.deps.db_var_info, back);
-            self.deps.db_page.* = back;
-        }
+        };
         return .{
             .frame_start_ns = frame_start_ns,
             .screen_kind = screen_kind,
@@ -1037,12 +955,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const device = ModuleTestOwner.device;
     /// Provides the original declaration for regression tests.
-    pub const copyBackgroundForTargetFor = ModuleTestOwner.copyBackgroundForTargetFor;
-    /// Provides the original declaration for regression tests.
-    pub const screenshotOrientationFor = ModuleTestOwner.screenshotOrientationFor;
-    /// Provides the original declaration for regression tests.
-    pub const recordingOrientationFor = ModuleTestOwner.recordingOrientationFor;
-    /// Provides the original declaration for regression tests.
     pub const dev_recording = ModuleTestOwner.dev_recording;
     /// Provides the original declaration for regression tests.
     pub const FRAME_NS = ModuleTestOwner.FRAME_NS;
@@ -1053,15 +965,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const captureBlocksLayers = ModuleTestOwner.captureBlocksLayers;
     /// Provides the original declaration for regression tests.
-    pub const appliesPanelOrderFor = ModuleTestOwner.appliesPanelOrderFor;
-    /// Provides the original declaration for regression tests.
-    pub const renderTargetOrientation = ModuleTestOwner.renderTargetOrientation;
-    /// Provides the original declaration for regression tests.
     pub const runSteadyStateControls = ModuleTestOwner.runSteadyStateControls;
-    /// Provides the original declaration for regression tests.
-    pub const screenshotOrientation = ModuleTestOwner.screenshotOrientation;
-    /// Provides the original declaration for regression tests.
-    pub const appliesPanelOrder = ModuleTestOwner.appliesPanelOrder;
     /// Provides the original declaration for regression tests.
     pub const shouldRequestRunnerPoweroff = ModuleTestOwner.shouldRequestRunnerPoweroff;
     /// Decides whether a frame composes through retained GPU layers.

@@ -179,6 +179,15 @@ pub fn main(init: std.process.Init) !void {
     const db_enabled: bool = fb_mod.setupMultiBuffer(fd_int, &db_var_info, 3) or fb_mod.setupDoubleBuffer(fd_int, &db_var_info);
     var db_page: u1 = 0;
 
+    // Opened after the page setup so it sees the multi-page layout the presenter set up.
+    var display = device.openDisplay() catch {
+        log.err("display open failed");
+        return error.OpenFailed;
+    };
+    defer display.close();
+    // Launcher drawing is upright and logical; the display or GPU presenter applies the panel turn.
+    atlas.setPixelTarget(.hardware);
+
     const in_fd = linux.open(device.config.input_device, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
     const in_fd_i: isize = @bitCast(in_fd);
     if (in_fd_i < 0) {
@@ -205,7 +214,7 @@ pub fn main(init: std.process.Init) !void {
     vol_brt.lights.setEnabled(loaded_settings.lights_enabled);
     vol_brt.lights.setAccent(theme.accent);
 
-    const systems = boot.scanSystems(allocator, io, &sfc, fd_int) catch |e| return e;
+    const systems = boot.scanSystems(allocator, io, &sfc, &display, fd_int) catch |e| return e;
     defer argon_mod.freeSystems(allocator, systems);
 
     var info_buf: [128]u8 = undefined;
@@ -275,7 +284,7 @@ pub fn main(init: std.process.Init) !void {
     ctx.bg_raw_buf = bg_raw_buf;
     boot.reloadLatestBackground(&ctx, bg_pixels_buf);
 
-    const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &db_var_info, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, buf_size, &power_worker, launcher_layout);
+    const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &display, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &power_worker, launcher_layout);
     if (charging_result == .poweroff_requested) {
         try power_worker.waitForPoweroff();
         poweroff_waited = true;
@@ -303,7 +312,7 @@ pub fn main(init: std.process.Init) !void {
     var launch = launch_runtime.LaunchRuntime.init(&ctx, bg_pixels_buf);
 
     var resume_buffers = boot.ResumeBuffers{};
-    const browse_state = boot.buildBrowseState(ctx.allocator, ctx.io, ctx.systems, &sfc, fd_int) catch |e| return e;
+    const browse_state = boot.buildBrowseState(ctx.allocator, ctx.io, ctx.systems, &sfc, &display, fd_int) catch |e| return e;
     const mode = browse_state.mode;
     const consoles = browse_state.consoles;
     const flat_roms = browse_state.flat_roms;
@@ -397,6 +406,7 @@ pub fn main(init: std.process.Init) !void {
         .surface = &sfc,
         .bg_pixels_buf = bg_pixels_buf,
         .fd_int = fd_int,
+        .display = &display,
         .db_enabled = db_enabled,
         .db_page = &db_page,
         .db_var_info = &db_var_info,

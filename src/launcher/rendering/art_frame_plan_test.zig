@@ -79,7 +79,7 @@ test "transition backdrop layers blended over raw beneath existing ops" {
     defer freeSource(cover);
     var plan = Plan{};
     defer plan.release();
-    try std.testing.expect(plan.append(.{ .source = cover, .logical_rect = screen_rect, .source_orientation = .native_order }));
+    try std.testing.expect(plan.append(.{ .source = cover, .logical_rect = screen_rect, .source_orientation = .card_local }));
     try std.testing.expect(plan.setBlendedBackground(blended, raw, 128, screen_rect));
     try std.testing.expectEqual(raw, plan.background.?);
     try std.testing.expectEqual(@as(u8, 2), plan.len);
@@ -109,7 +109,7 @@ test "full plan falls back to blended background and never shows raw alone" {
     defer freeSource(cover);
     var plan = Plan{};
     defer plan.release();
-    for (0..subject.MAX_LAYER_OPS) |_| try std.testing.expect(plan.append(.{ .source = cover, .logical_rect = screen_rect, .source_orientation = .native_order }));
+    for (0..subject.MAX_LAYER_OPS) |_| try std.testing.expect(plan.append(.{ .source = cover, .logical_rect = screen_rect, .source_orientation = .card_local }));
     try std.testing.expect(plan.setBlendedBackground(blended, raw, 128, screen_rect));
     try std.testing.expectEqual(blended, plan.background.?);
     try std.testing.expect(plan.valid);

@@ -224,7 +224,6 @@ fn panelRotation(comptime panel: device.PanelOrientation) flip_gfx_backend.Rotat
 
 fn layerRotation(comptime panel: device.PanelOrientation, orientation: art_frame_plan.LayerSourceOrientation) flip_gfx_backend.Rotation {
     return switch (orientation) {
-        .native_order => .none,
         .card_local => panelRotation(panel),
     };
 }

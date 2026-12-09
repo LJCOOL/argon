@@ -13,6 +13,8 @@ const pages = @import("pages.zig");
 
 /// Re-exports the framebuffer seam so tests can supply memory.
 pub const Fb = pages.Fb;
+/// Names the screen-info type the seam reads, for test seams.
+pub const VarScreenInfo = fb_mod.FbVarScreenInfo;
 
 /// Describes one logical-to-panel copy handed to a hardware rotator.
 pub const Copy = struct {
@@ -136,6 +138,14 @@ pub fn Display(comptime o: PanelOrientation) type {
             if (logical.len < self.pixels()) return error.FrameSize;
             const view = self.seam() orelse return error.WriteFailed;
             _ = self.layout.present(view, Writer{ .display = self, .logical = logical[0..self.pixels()] });
+        }
+
+        /// Presents like `present`, first taking the shown page from a co-owner (a GPU presenter
+        /// panning the same framebuffer) and then reporting the page now shown back to it.
+        pub fn presentShared(self: *Self, logical: []const u32, shown: *u1) Error!void {
+            self.layout.displayed = shown.*;
+            try self.present(logical);
+            shown.* = self.layout.displayed;
         }
 
         /// Reads the shown page back into an upright logical frame.

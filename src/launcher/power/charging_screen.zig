@@ -7,7 +7,6 @@ const input = @import("input");
 const buttons = input.buttons;
 const tmpfs = @import("tmpfs");
 const daemon = @import("daemon");
-const fb_mod = @import("fb");
 const device = @import("device");
 const linux = std.os.linux;
 const idle = @import("idle");
@@ -52,11 +51,10 @@ pub fn run(
     in_fd_int: i32,
     db_enabled: bool,
     db_page: *u1,
-    db_var_info: *fb_mod.FbVarScreenInfo,
+    display: *device.device_display,
     theme_bg: u32,
     theme_fg: u32,
     theme_accent: u32,
-    buf_size: u64,
     power_worker: *daemon.PowerWorker,
     layout: Layout,
 ) RunError!RunResult {
@@ -79,23 +77,9 @@ pub fn run(
                     if (db_enabled) db_page.* = shown;
                 }
             } else {
-                const ch_offset: u64 = if (db_enabled) @as(u64, db_page.* ^ 1) * @as(u64, buf_size) else 0;
                 if (!db_enabled) input.waitForVsync(fd_int);
-                const ch_w = write_ch: while (true) {
-                    const ww = linux.pwrite(fd_int, ch_raw.ptr, @intCast(buf_size), @intCast(ch_offset));
-                    const ww_i: isize = @bitCast(ww);
-                    if (ww_i < 0) {
-                        const werr: linux.E = @enumFromInt(-ww_i);
-                        if (werr == linux.E.INTR) continue :write_ch;
-                    }
-                    break :write_ch ww;
-                };
-                const ch_w_i: isize = @bitCast(ch_w);
-                if (ch_w_i < 0 or @as(usize, @bitCast(ch_w_i)) != buf_size) {}
-                if (db_enabled) {
-                    fb_mod.panToPage(fd_int, db_var_info, db_page.* ^ 1);
-                    db_page.* = db_page.* ^ 1;
-                }
+                const pixels = std.mem.bytesAsSlice(u32, ch_raw);
+                display.presentShared(@alignCast(pixels), db_page) catch {};
             }
         }
 

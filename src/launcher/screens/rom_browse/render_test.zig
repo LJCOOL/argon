@@ -54,8 +54,6 @@ test "rom browser clips long list text to the list viewport" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752.0, 560.0);
-    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{.{
         .display_name = @constCast("This is an intentionally overlong ROM title that must stay inside the moving list viewport and must not spill beyond its translated boundary"),
@@ -133,8 +131,6 @@ test "rom browser clips scrolling selected text inside the selection bar" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752.0, 560.0);
-    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{.{
         .display_name = @constCast("This is an intentionally overlong ROM title that must stay inside the moving list viewport and must not spill beyond its translated boundary"),
@@ -213,8 +209,6 @@ test "rom browser animates rows and clips them vertically" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752.0, 560.0);
-    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{.{
         .display_name = @constCast("This is an intentionally overlong ROM title that must stay inside the moving list viewport and must not spill beyond its translated boundary"),
@@ -265,9 +259,9 @@ test "rom browser animates rows and clips them vertically" {
     frame_mod.frame.fast_mode = false;
 
     ctx.animating = true;
-    for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
+    for ([_]atlas.PixelTarget{.hardware}) |target| {
         atlas.setPixelTarget(target);
-        defer atlas.setPixelTarget(.software);
+        defer atlas.setPixelTarget(.hardware);
         const previous_pixels = try allocator.alloc(z2d.pixel.ARGB, surface.image_surface_argb.buf.len);
         defer allocator.free(previous_pixels);
         for ([_]f32{ 0.5, 0.75 }, 0..) |offset, step| {
@@ -281,7 +275,7 @@ test "rom browser animates rows and clips them vertically" {
                 if (pixel.r == 0 or pixel.g == 0 or pixel.b == 0) continue;
                 // The scroll bar strip is not row text.
                 if (inScrollBarStrip(i)) continue;
-                const logical_y = if (target == .software) 559 - (i / 752) else i / 752;
+                const logical_y = i / 752;
                 try std.testing.expect(logical_y >= 43);
                 try std.testing.expect(logical_y < 97);
                 text_pixels += 1;
@@ -314,8 +308,6 @@ test "last visible ROM retains all glyph pixels" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752.0, 560.0);
-    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{.{
         .display_name = @constCast("This is an intentionally overlong ROM title that must stay inside the moving list viewport and must not spill beyond its translated boundary"),
@@ -369,9 +361,9 @@ test "last visible ROM retains all glyph pixels" {
     ctx.screen.rom_browse.roms[1].display_name = @constCast("Last glyphs gjpqy");
     const expected = try allocator.alloc(u32, 752 * 560);
     defer allocator.free(expected);
-    for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
+    for ([_]atlas.PixelTarget{.hardware}) |target| {
         atlas.setPixelTarget(target);
-        defer atlas.setPixelTarget(.software);
+        defer atlas.setPixelTarget(.hardware);
         @memset(expected, ctx.theme.background);
         @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
         atlas.drawTextClipped(atlas.getAtlas(.regular, 32), expected, 752, "Last glyphs gjpqy", 16, 55, ctx.theme.foreground, 0, 752);
@@ -446,7 +438,7 @@ test "rom list draws unselected text into frame pixels without hardware layers" 
     };
 
     atlas.setPixelTarget(.hardware);
-    defer atlas.setPixelTarget(.software);
+    defer atlas.setPixelTarget(.hardware);
     try render(&ctx, &ctx.screen.rom_browse);
 
     try std.testing.expectEqual(@as(u8, 0), plan.len);
@@ -471,7 +463,7 @@ fn selectedRowBounds(pixels: []const z2d.pixel.ARGB, color: z2d.pixel.ARGB) ?Row
     var bounds: ?RowBounds = null;
     for (pixels, 0..) |pixel, i| {
         if (!std.meta.eql(pixel, color)) continue;
-        const x = 751 - (i % 752);
+        const x = i % 752;
         if (bounds) |*current| {
             current.min_x = @min(current.min_x, x);
             current.max_x = @max(current.max_x, x);
@@ -488,8 +480,6 @@ test "rom browser list transition shifts selected row left in visual space" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752.0, 560.0);
-    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{.{
         .display_name = @constCast("Transition Game"),
@@ -557,7 +547,7 @@ test "rom browser list transition shifts selected row left in visual space" {
 }
 
 fn logicalPixel(surface: *const z2d.Surface, x: usize, y: usize) z2d.pixel.ARGB {
-    const physical = atlas.sourcePixelPosition(.software, 752, 560, @intCast(x), @intCast(y));
+    const physical = atlas.sourcePixelPosition(.hardware, 752, 560, @intCast(x), @intCast(y));
     return surface.image_surface_argb.buf[@as(usize, @intCast(physical.y)) * 752 + @as(usize, @intCast(physical.x))];
 }
 
@@ -567,8 +557,6 @@ test "rom list selection bar renders at its interpolated position" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752.0, 560.0);
-    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{
         .{ .display_name = @constCast("First"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
@@ -617,7 +605,7 @@ test "rom list selection bar renders at its interpolated position" {
 
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.software);
+    atlas.setPixelTarget(.hardware);
     @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
 
     try render(&ctx, &ctx.screen.rom_browse);
@@ -634,8 +622,6 @@ test "1024x768 layout ROM list selection uses 66 pixel rows inside the centered 
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(1024.0, 768.0);
-    zctx.rotate(std.math.pi);
     var roms = [_]browse.RomEntry{
         .{ .display_name = @constCast("First"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
         .{ .display_name = @constCast("Second"), .file_path = @constCast("/roms/second.gb"), .system = undefined, .is_bundle = false },
@@ -678,7 +664,7 @@ test "1024x768 layout ROM list selection uses 66 pixel rows inside the centered 
 }
 
 fn logicalPixelAt(surface: *z2d.Surface, width: u32, x: u32, y: u32) z2d.pixel.ARGB {
-    const position = atlas.sourcePixelPosition(.software, width, @intCast(surface.image_surface_argb.height), @intCast(x), @intCast(y));
+    const position = atlas.sourcePixelPosition(.hardware, width, @intCast(surface.image_surface_argb.height), @intCast(x), @intCast(y));
     return surface.image_surface_argb.buf[@as(usize, @intCast(position.y)) * width + @as(usize, @intCast(position.x))];
 }
 
@@ -761,8 +747,6 @@ test "rom browser horizontal coverflow renders center and neighbor cards without
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752.0, 560.0);
-    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{
         .{ .display_name = @constCast("First Cover"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
@@ -815,8 +799,6 @@ test "fast horizontal coverflow preserves intermediate software frames" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752.0, 560.0);
-    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{
         .{ .display_name = @constCast("First Cover"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
@@ -851,8 +833,6 @@ test "fast horizontal coverflow preserves intermediate hardware card geometry" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752.0, 560.0);
-    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{
         .{ .display_name = @constCast("First Cover"), .file_path = @constCast("/roms/first.gb"), .system = undefined, .is_bundle = false },
@@ -913,8 +893,6 @@ test "rom browser horizontal coverflow leaves missing art blank with a stale sna
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752, 560);
-    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{.{
         .display_name = @constCast("Missing Cover"),
@@ -971,7 +949,7 @@ test "rom browser horizontal coverflow leaves missing art blank with a stale sna
 
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.software);
+    atlas.setPixelTarget(.hardware);
 
     @memset(surface.image_surface_argb.buf, .{ .r = 0x10, .g = 0x10, .b = 0x10, .a = 0xff });
     try render(&ctx, &ctx.screen.rom_browse);
@@ -1012,8 +990,6 @@ test "rom browser horizontal coverflow moves cards and title without a position 
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752, 560);
-    zctx.rotate(std.math.pi);
 
     var roms = [_]browse.RomEntry{.{
         .display_name = @constCast("Transition Title"),
@@ -1081,7 +1057,7 @@ test "rom browser horizontal coverflow moves cards and title without a position 
 
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.software);
+    atlas.setPixelTarget(.hardware);
 
     const accent = ui.argbFromU32(ctx.theme.accent);
     const background = ui.argbFromU32(ctx.theme.background);
@@ -1142,14 +1118,9 @@ test "horizontal title fades with covers in software and foreground frames" {
         frame_mod.frame.foreground_zctx = null;
         frame_mod.frame.transition = .{};
     }
-    for ([_]atlas.PixelTarget{ .software, .hardware, .foreground }) |target| {
+    for ([_]atlas.PixelTarget{ .hardware, .foreground }) |target| {
         atlas.setPixelTarget(target);
-        // Production rotates the z2d context only for software frames.
         zctx.setIdentity();
-        if (target == .software) {
-            zctx.translate(752, 560);
-            zctx.rotate(std.math.pi);
-        }
         frame_mod.frame.art_plan = if (target == .foreground) &plan else null;
         frame_mod.frame.foreground_pixels = if (target == .foreground) frame_mod.frame.pixels else null;
         for ([_]u8{ 255, 128, 0 }) |opacity| {
@@ -1177,8 +1148,6 @@ test "vertical coverflow renders a centered cover beside a clipped game list" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752, 560);
-    zctx.rotate(std.math.pi);
     var cache: art_mod.ArtCache = undefined;
     var ctx: Ctx = undefined;
     var roms = [_]browse.RomEntry{
@@ -1207,8 +1176,6 @@ test "vertical coverflow selection bar reaches the list text edge" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752, 560);
-    zctx.rotate(std.math.pi);
     var cache: art_mod.ArtCache = undefined;
     var ctx: Ctx = undefined;
     var roms = [_]browse.RomEntry{
@@ -1357,8 +1324,6 @@ test "Animations Off still scrolls overflowing coverflow titles and list labels"
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752, 560);
-    zctx.rotate(std.math.pi);
     var roms = [_]browse.RomEntry{
         .{ .display_name = @constCast("First"), .file_path = @constCast("/first.gb"), .system = undefined, .is_bundle = false },
         .{ .display_name = @constCast("Selected game with a very long name that must stay in its list panel and overflow the title viewport"), .file_path = @constCast("/selected.gb"), .system = undefined, .is_bundle = false },
@@ -1413,8 +1378,6 @@ test "horizontal title pill caps at text margins for long titles" {
 fn renderTitlePill(allocator: std.mem.Allocator, surface: *z2d.Surface, pixels: []u32, opacity: u8) !void {
     var zctx = z2d.Context.init(std.testing.io, allocator, surface);
     defer zctx.deinit();
-    zctx.translate(752, 560);
-    zctx.rotate(std.math.pi);
     frame_mod.frame.layout = frame_mod.Layout.init(752, 560, null, 2);
     frame_mod.frame.metrics = frame_mod.LauncherMetrics.init(frame_mod.frame.layout);
     frame_mod.frame.screen_width = 752;
@@ -1464,8 +1427,6 @@ test "vertical coverflow scroll bar sits at the screen right edge" {
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752, 560);
-    zctx.rotate(std.math.pi);
     var ctx: Ctx = undefined;
     var cache: art_mod.ArtCache = undefined;
     var roms = [_]browse.RomEntry{
@@ -1495,8 +1456,6 @@ fn renderHorizontalDotsFor(rom_count: usize, selected: usize, setup: *const fn (
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(752, 560);
-    zctx.rotate(std.math.pi);
     var ctx: Ctx = undefined;
     var cache: art_mod.ArtCache = undefined;
     const roms = try allocator.alloc(browse.RomEntry, rom_count);

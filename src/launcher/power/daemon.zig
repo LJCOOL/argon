@@ -815,13 +815,11 @@ fn checkHallSensor(state: *DaemonState, status_fd: i32) bool {
         beginWorkerPowerOff(status_fd);
         const emu_pid = readPidFile();
         if (emu_pid != 0) {
-            const bfd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
-            const bfd_i: isize = @bitCast(bfd_raw);
-            if (bfd_i >= 0) {
-                const bfd: i32 = @intCast(bfd_i);
-                _ = linux.write(bfd, &power.fb_zero_buf, power.fb_size);
-                _ = linux.close(bfd);
-            }
+            if (device.openDisplay()) |opened| {
+                var display = opened;
+                display.presentBlack() catch {};
+                display.close();
+            } else |_| {}
             _ = linux.kill(emu_pid, linux.SIG.TERM);
             power.waitForRunnerExit(emu_pid);
         } else {

@@ -247,12 +247,10 @@ fn testArtSource(
 
 fn logicalCardPixel(
     destination: []const z2d.pixel.ARGB,
-    target: atlas.PixelTarget,
     logical_x: i32,
     logical_y: i32,
 ) z2d.pixel.ARGB {
-    const physical = atlas.sourcePixelPosition(target, SCREEN_W, SCREEN_H, logical_x, logical_y);
-    return destination[@as(usize, @intCast(physical.y)) * SCREEN_W + @as(usize, @intCast(physical.x))];
+    return destination[@as(usize, @intCast(logical_y)) * SCREEN_W + @as(usize, @intCast(logical_x))];
 }
 
 test "horizontal center placement is centered and full size" {
@@ -357,7 +355,7 @@ test "horizontal coverflow fades the outer flanking cards" {
     @memset(surface.image_surface_argb.buf, .{ .b = 0x10, .g = 0x10, .r = 0x10, .a = 0xff });
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.software);
+    atlas.setPixelTarget(.hardware);
 
     renderHorizontalCoverflow(
         &surface,
@@ -384,7 +382,7 @@ test "horizontal coverflow fades the outer flanking cards" {
         .{ .x = 740, .color = colors[4], .relative = 2.0 },
     };
     for (samples) |sample| {
-        const pixel = logicalCardPixel(surface.image_surface_argb.buf, .software, sample.x, 200);
+        const pixel = logicalCardPixel(surface.image_surface_argb.buf, sample.x, 200);
         const brightness: i32 = horizontalScrollBrightness(sample.relative);
         inline for (.{ "r", "g", "b" }) |channel| {
             const src: i32 = @field(sample.color, channel);
@@ -398,7 +396,7 @@ test "horizontal coverflow fades the outer flanking cards" {
         const selected_pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, cache.entries[2].source.?.pixels);
         @memset(selected_pixels, .{ .b = 0, .g = 0, .r = 255, .a = 255 });
         renderHorizontalCoverflow(&surface, TestLayout.init(752, 560, 2), roms, 2, 2, &cache, 0, 0, opacity);
-        const pixel = logicalCardPixel(surface.image_surface_argb.buf, .software, 300, 200);
+        const pixel = logicalCardPixel(surface.image_surface_argb.buf, 300, 200);
         try std.testing.expectEqual(expected_red, pixel.r);
         try std.testing.expectEqual(@as(u8, 255), selected_pixels[0].a);
     }
@@ -435,15 +433,13 @@ test "scaled card samples source pixels through logical coordinates" {
 
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.software);
+    atlas.setPixelTarget(.hardware);
     drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
 
-    const physical = atlas.sourcePixelPosition(.software, SCREEN_W, SCREEN_H, 376, 254);
-    const pixel = destination[@as(usize, @intCast(physical.y)) * SCREEN_W + @as(usize, @intCast(physical.x))];
-    try std.testing.expectEqual(@as(u8, 0xff), pixel.r);
+    try std.testing.expectEqual(@as(u8, 0xff), logicalCardPixel(destination, 375, 253).r);
 }
 
-test "scaled card reverses software-rotated source for hardware targets" {
+test "scaled card draws an upright source upright" {
     const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
     const source = try std.testing.allocator.alloc(u8, source_len);
     defer std.testing.allocator.free(source);
@@ -469,10 +465,11 @@ test "scaled card reverses software-rotated source for hardware targets" {
 
     drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
     const pixel = destination[74 * SCREEN_W + 196];
-    try std.testing.expectEqual(@as(u8, 0xff), pixel.b);
+    try std.testing.expectEqual(@as(u8, 0xff), pixel.r);
+    try std.testing.expectEqual(@as(u8, 0), pixel.b);
 }
 
-test "scaled cached artwork preserves asymmetric orientation on both targets" {
+test "scaled cached artwork keeps its upright orientation" {
     const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
     const source = try std.testing.allocator.alloc(u8, source_len);
     defer std.testing.allocator.free(source);
@@ -501,28 +498,19 @@ test "scaled cached artwork preserves asymmetric orientation on both targets" {
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
     @memset(source_pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-    source_pixels[0] = logical_corners[3];
-    source_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[2];
-    source_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[1];
-    source_pixels[source_pixels.len - 1] = logical_corners[0];
+    source_pixels[0] = logical_corners[0];
+    source_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[1];
+    source_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[2];
+    source_pixels[source_pixels.len - 1] = logical_corners[3];
 
-    for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
-        @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-        atlas.setPixelTarget(target);
-        drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
-        for (logical_corners, logical_positions) |expected, position| {
-            const actual = logicalCardPixel(
-                destination,
-                target,
-                position[0],
-                position[1],
-            );
-            try std.testing.expectEqual(expected, actual);
-        }
+    @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    drawScaledCard(&surface, source, horizontalPlacement(0.0, 0.0));
+    for (logical_corners, logical_positions) |expected, position| {
+        try std.testing.expectEqual(expected, logicalCardPixel(destination, position[0], position[1]));
     }
 }
 
-test "center blit keeps cached artwork orientation on both targets" {
+test "center blit keeps cached artwork upright" {
     const source_len = @as(usize, art_mod.CARD_SEL_W) * art_mod.CARD_SEL_H * 4;
     const source = try std.testing.allocator.alloc(u8, source_len);
     defer std.testing.allocator.free(source);
@@ -540,10 +528,10 @@ test "center blit keeps cached artwork orientation on both targets" {
         .{ @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
         .{ @intFromFloat(H_SEL_X + @as(f32, @floatFromInt(art_mod.CARD_SEL_W)) - 1.0), @intFromFloat(H_SEL_Y + @as(f32, @floatFromInt(art_mod.CARD_SEL_H)) - 1.0) },
     };
-    source_pixels[0] = logical_corners[3];
-    source_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[2];
-    source_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[1];
-    source_pixels[source_pixels.len - 1] = logical_corners[0];
+    source_pixels[0] = logical_corners[0];
+    source_pixels[art_mod.CARD_SEL_W - 1] = logical_corners[1];
+    source_pixels[(art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W] = logical_corners[2];
+    source_pixels[source_pixels.len - 1] = logical_corners[3];
 
     const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, SCREEN_W * SCREEN_H);
     defer std.testing.allocator.free(destination);
@@ -552,15 +540,10 @@ test "center blit keeps cached artwork orientation on both targets" {
         .width = SCREEN_W,
         .height = SCREEN_H,
     } };
-    const previous_target = atlas.pixelTarget();
-    defer atlas.setPixelTarget(previous_target);
-    for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
-        @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-        atlas.setPixelTarget(target);
-        blitCard(&surface, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, true, @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y));
-        for (logical_corners, logical_positions) |expected, position| {
-            try std.testing.expectEqual(expected, logicalCardPixel(destination, target, position[0], position[1]));
-        }
+    @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    blitCard(&surface, source, art_mod.CARD_SEL_W, art_mod.CARD_SEL_H, @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y));
+    for (logical_corners, logical_positions) |expected, position| {
+        try std.testing.expectEqual(expected, logicalCardPixel(destination, position[0], position[1]));
     }
 }
 
@@ -587,18 +570,7 @@ test "vertical covers stay wholly inside their panel throughout movement and tra
     try std.testing.expectEqual(@as(u32, 257), center.width);
 }
 
-fn panelCardPixel(
-    comptime panel: device.PanelOrientation,
-    destination: []const z2d.pixel.ARGB,
-    target: atlas.PixelTarget,
-    logical_x: i32,
-    logical_y: i32,
-) z2d.pixel.ARGB {
-    const physical = atlas.sourcePixelPositionFor(panel, target, SCREEN_W, SCREEN_H, logical_x, logical_y);
-    return destination[@as(usize, @intCast(physical.y)) * SCREEN_W + @as(usize, @intCast(physical.x))];
-}
-
-test "native-order card sources reach logical positions for every orientation" {
+test "upright card sources reach logical positions through blit and scale" {
     const card_w = art_mod.CARD_SEL_W;
     const card_h = art_mod.CARD_SEL_H;
     const source = try std.testing.allocator.alloc(u8, @as(usize, card_w) * card_h * 4);
@@ -614,30 +586,19 @@ test "native-order card sources reach logical positions for every orientation" {
         .{ .b = 0x77, .g = 0x88, .r = 0xc4, .a = 0xff },
     };
     const local = [_][2]u32{ .{ 0, 0 }, .{ card_w - 1, 0 }, .{ 0, card_h - 1 }, .{ card_w - 1, card_h - 1 } };
-    const previous_target = atlas.pixelTarget();
-    defer atlas.setPixelTarget(previous_target);
-
-    inline for ([_]device.PanelOrientation{ .rotated_180, .upright }) |panel| {
-        @memset(source_pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-        for (corners, local) |pixel, at| {
-            const native = device.panel_order.point(panel, at[0], at[1], card_w, card_h);
-            source_pixels[@as(usize, native.y) * card_w + native.x] = pixel;
+    @memset(source_pixels, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+    for (corners, local) |pixel, at| source_pixels[@as(usize, at[1]) * card_w + at[0]] = pixel;
+    for ([_]bool{ false, true }) |blit| {
+        @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
+        if (blit) {
+            subject.TestAccess.blitCard(&surface, source, card_w, card_h, @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y));
+        } else {
+            subject.TestAccess.drawScaledImageNative(&surface, source, card_w, card_h, horizontalPlacement(0.0, 0.0), SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H, 255, 255);
         }
-        for ([_]atlas.PixelTarget{ .software, .hardware }) |target| {
-            for ([_]bool{ false, true }) |blit| {
-                @memset(destination, .{ .b = 0, .g = 0, .r = 0, .a = 0 });
-                atlas.setPixelTarget(target);
-                if (blit) {
-                    subject.TestAccess.blitCardFor(panel, &surface, source, card_w, card_h, true, @intFromFloat(H_SEL_X), @intFromFloat(H_SEL_Y));
-                } else {
-                    subject.TestAccess.drawScaledImageNativeFor(panel, &surface, source, card_w, card_h, horizontalPlacement(0.0, 0.0), SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H, 255, 255);
-                }
-                for (corners, local) |expected, at| {
-                    const x: i32 = @as(i32, @intFromFloat(H_SEL_X)) + @as(i32, @intCast(at[0]));
-                    const y: i32 = @as(i32, @intFromFloat(H_SEL_Y)) + @as(i32, @intCast(at[1]));
-                    try std.testing.expectEqual(expected, panelCardPixel(panel, destination, target, x, y));
-                }
-            }
+        for (corners, local) |expected, at| {
+            const x: i32 = @as(i32, @intFromFloat(H_SEL_X)) + @as(i32, @intCast(at[0]));
+            const y: i32 = @as(i32, @intFromFloat(H_SEL_Y)) + @as(i32, @intCast(at[1]));
+            try std.testing.expectEqual(expected, logicalCardPixel(destination, x, y));
         }
     }
 }
@@ -662,7 +623,7 @@ test "software blit scales colour by brightness and keeps alpha" {
     defer surface.deinit(allocator);
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.software);
+    atlas.setPixelTarget(.hardware);
     const x: i32 = @intFromFloat(H_SEL_X + 10);
     const y: i32 = @intFromFloat(H_SEL_Y + 10);
 
@@ -679,8 +640,8 @@ test "software blit scales colour by brightness and keeps alpha" {
     for (cases) |case| {
         @memset(surface.image_surface_argb.buf, .{ .b = 0, .g = 0, .r = 0, .a = 255 });
         @memset(source_pixels, case.src);
-        subject.TestAccess.drawScaledImageNativeFor(device.config.panel_orientation, &surface, source, card_w, card_h, horizontalPlacement(0.0, 0.0), SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H, case.opacity, case.brightness);
-        const pixel = logicalCardPixel(surface.image_surface_argb.buf, .software, x, y);
+        subject.TestAccess.drawScaledImageNative(&surface, source, card_w, card_h, horizontalPlacement(0.0, 0.0), SCREEN_W, SCREEN_H, 0, 0, SCREEN_W, SCREEN_H, case.opacity, case.brightness);
+        const pixel = logicalCardPixel(surface.image_surface_argb.buf, x, y);
         inline for (.{ "r", "g", "b", "a" }) |channel| {
             try std.testing.expect(@abs(@as(i32, @field(pixel, channel)) - @as(i32, @field(case.expected, channel))) <= 1);
         }

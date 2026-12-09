@@ -12,10 +12,7 @@ const input_dispatch = subject.TestAccess.input_dispatch;
 const input_runtime = subject.TestAccess.input_runtime;
 const osd = subject.TestAccess.osd;
 const pollTimeoutMs = subject.pollTimeoutMs;
-const renderTargetOrientation = subject.TestAccess.renderTargetOrientation;
 const runSteadyStateControls = subject.TestAccess.runSteadyStateControls;
-const screenshotOrientation = subject.TestAccess.screenshotOrientation;
-const appliesPanelOrder = subject.TestAccess.appliesPanelOrder;
 const shouldRequestRunnerPoweroff = subject.TestAccess.shouldRequestRunnerPoweroff;
 const std = @import("std");
 
@@ -183,21 +180,6 @@ test "pending artwork caps the poll timeout at the refresh interval" {
         .now_ns = 0,
         .artwork_pending = true,
     }));
-}
-
-test "hardware target does not apply software rotation" {
-    try std.testing.expect(!appliesPanelOrder(true));
-    try std.testing.expect(appliesPanelOrder(false));
-}
-
-test "software fallback keeps the existing rotation" {
-    try std.testing.expectEqual(.software, renderTargetOrientation(false));
-    try std.testing.expectEqual(.hardware, renderTargetOrientation(true));
-}
-
-test "launcher screenshot orientation matches presentation target" {
-    try std.testing.expectEqual(.panel_reversed, screenshotOrientation(false));
-    try std.testing.expectEqual(.logical, screenshotOrientation(true));
 }
 
 test "quiet launcher status iterations do not discover controls" {
@@ -381,38 +363,6 @@ test "Animations Off settles list and both coverflow modes without intermediate 
     }
 }
 
-test "software rotation and screenshot orientation follow the panel" {
-    inline for ([_]device.PanelOrientation{ .rotated_180, .upright }) |panel| {
-        const rotated = panel == .rotated_180;
-        try std.testing.expectEqual(rotated, subject.TestAccess.appliesPanelOrderFor(panel, false));
-        try std.testing.expect(!subject.TestAccess.appliesPanelOrderFor(panel, true));
-        try std.testing.expectEqual(if (rotated) dev_screenshot.CaptureOrientation.panel_reversed else .logical, subject.TestAccess.screenshotOrientationFor(panel, false));
-        try std.testing.expectEqual(dev_screenshot.CaptureOrientation.logical, subject.TestAccess.screenshotOrientationFor(panel, true));
-    }
-}
-
-test "background copy reverses pixel order only for a rotated panel" {
-    const count = @as(usize, device.config.screen_width) * device.config.screen_height;
-    const source = try std.testing.allocator.alloc(z2d.pixel.ARGB, count);
-    defer std.testing.allocator.free(source);
-    const destination = try std.testing.allocator.alloc(z2d.pixel.ARGB, count);
-    defer std.testing.allocator.free(destination);
-    for (source, 0..) |*pixel, i| pixel.* = .{ .r = @truncate(i), .g = @truncate(i >> 8), .b = @truncate(i >> 16), .a = 0xff };
-
-    inline for ([_]device.PanelOrientation{ .rotated_180, .upright }) |panel| {
-        @memset(destination, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
-        subject.TestAccess.copyBackgroundForTargetFor(panel, destination, source, true);
-        const first = if (panel == .rotated_180) count - 1 else 0;
-        const last = count - 1 - first;
-        try std.testing.expectEqual(source[0], destination[first]);
-        try std.testing.expectEqual(source[count - 1], destination[last]);
-        try std.testing.expectEqual(source[12345], destination[if (panel == .rotated_180) count - 1 - 12345 else 12345]);
-
-        subject.TestAccess.copyBackgroundForTargetFor(panel, destination, source, false);
-        try std.testing.expectEqual(source[12345], destination[12345]);
-    }
-}
-
 test "every launcher screen is a layered candidate so backdrops fade everywhere" {
     try std.testing.expect(layeredCandidate(true, false));
 }
@@ -445,14 +395,6 @@ test "recording animation clock advances one frame per rendered frame" {
     try std.testing.expectEqual(subject.TestAccess.FRAME_NS, animElapsedNs(true, null, 5_000_000_000));
     try std.testing.expectEqual(@as(i64, 40_000_000), animElapsedNs(false, 0, 40_000_000));
     try std.testing.expectEqual(subject.TestAccess.FRAME_NS, animElapsedNs(false, null, 40_000_000));
-}
-
-test "recording orientation follows the screenshot rule" {
-    inline for ([_]device.PanelOrientation{ .rotated_180, .upright }) |panel| {
-        const rotated = panel == .rotated_180;
-        try std.testing.expectEqual(if (rotated) subject.TestAccess.dev_recording.Orientation.panel_reversed else .logical, subject.TestAccess.recordingOrientationFor(panel, false));
-        try std.testing.expectEqual(subject.TestAccess.dev_recording.Orientation.logical, subject.TestAccess.recordingOrientationFor(panel, true));
-    }
 }
 
 test "recording clock advances UI time one frame per tick regardless of wall time" {

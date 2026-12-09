@@ -7,7 +7,7 @@ pub const MAX_LAYER_OPS: usize = 16;
 pub const Rect = struct { x: i32, y: i32, width: u32, height: u32 };
 
 /// Matches `art_frame_plan.LayerSourceOrientation`.
-pub const LayerSourceOrientation = enum { native_order, card_local };
+pub const LayerSourceOrientation = enum { card_local };
 
 /// Matches `art_frame_plan.LayerPhase`.
 pub const LayerPhase = enum { before_foreground, after_foreground };

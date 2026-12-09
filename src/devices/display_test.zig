@@ -135,6 +135,22 @@ test "pans when room" {
     }
 }
 
+test "presentShared writes the page a co-owner left hidden and reports the new one" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, .rotated_180, 3);
+    defer fake.destroy(allocator);
+    var d = try display.Display(.rotated_180).openFb(fake.fb(), null);
+    defer d.close();
+    const a = try pattern(allocator, 5);
+    defer allocator.free(a);
+    // A GPU presenter panned to page 1 behind the display's back.
+    var shown: u1 = 1;
+    try d.presentShared(a, &shown);
+    try std.testing.expectEqual(@as(u1, 0), shown);
+    try std.testing.expectEqual(@as(u32, 0), fake.var_info.yoffset);
+    try expectRotated(.rotated_180, &fake, 0, a);
+}
+
 test "single buffer never pans" {
     const allocator = std.testing.allocator;
     inline for (orientations) |o| {

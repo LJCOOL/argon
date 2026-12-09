@@ -89,14 +89,93 @@ test "shutdown asks the launcher for its frame only when fb0 shows a page past i
     try std.testing.expect(!handBackWanted(false, 2 * 768, 768));
 }
 
-test "the animation source is the page fb0 shows" {
-    const shownPageOffset = subject.TestAccess.shownPageOffset;
-    try std.testing.expectEqual(@as(u64, 0), shownPageOffset(0, 4096));
-    try std.testing.expectEqual(@as(u64, 768 * 4096), shownPageOffset(768, 4096));
-}
-
 test "wake frame t runs from 1 to 0 over the duration" {
     try std.testing.expectEqual(@as(f32, 1.0), subject.wakeFrameT(0, 300));
     try std.testing.expectEqual(@as(f32, 0.5), subject.wakeFrameT(150, 300));
     try std.testing.expectEqual(@as(f32, 0.0), subject.wakeFrameT(400, 300));
+}
+
+/// Holds a quarter-turned panel's pages in memory for display tests.
+const FakeFb = struct {
+    const display = device.display;
+    const W = device.config.screen_width;
+    const H = device.config.screen_height;
+
+    info: display.VarScreenInfo,
+    mapped: []u8,
+
+    fn create(allocator: std.mem.Allocator) !FakeFb {
+        var info = std.mem.zeroes(display.VarScreenInfo);
+        info.xres = H;
+        info.yres = W;
+        info.xres_virtual = H;
+        info.yres_virtual = W * 2;
+        info.bits_per_pixel = 32;
+        const mapped = try allocator.alloc(u8, fb_size * 2);
+        @memset(mapped, 0x11);
+        return .{ .info = info, .mapped = mapped };
+    }
+
+    fn getVar(context: *anyopaque, out: *display.VarScreenInfo) bool {
+        const self: *FakeFb = @ptrCast(@alignCast(context));
+        out.* = self.info;
+        return true;
+    }
+
+    fn pan(context: *anyopaque, info: *const display.VarScreenInfo) bool {
+        const self: *FakeFb = @ptrCast(@alignCast(context));
+        self.info.yoffset = info.yoffset;
+        return true;
+    }
+
+    fn fb(self: *FakeFb) display.Fb {
+        return .{ .context = self, .getVarFn = getVar, .panFn = pan, .mapped = self.mapped, .line_length = H * 4 };
+    }
+
+    /// Returns the physical pixel the panel shows for logical (x, y).
+    fn shownAt(self: *const FakeFb, x: u32, y: u32) u32 {
+        const page: usize = if (self.info.yoffset == self.info.yres) 1 else 0;
+        const p = device.panel_order.point(.rotated_90, x, y, W, H);
+        const words = std.mem.bytesAsSlice(u32, self.mapped[page * fb_size ..][0..fb_size]);
+        return @as([]align(1) const u32, words)[@as(usize, p.y) * H + p.x];
+    }
+};
+
+fn logicalPattern(out: []u32) void {
+    for (out, 0..) |*p, i| p.* = 0xff000000 | @as(u32, @truncate(i *% 2654435761));
+}
+
+test "shutdown animation captures via readShown" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator);
+    defer allocator.free(fake.mapped);
+    var d = try FakeFb.display.Display(.rotated_90).openFb(fake.fb(), null);
+    defer d.close();
+    const frame = try allocator.alloc(u32, fb_size / 4);
+    defer allocator.free(frame);
+    logicalPattern(frame);
+    try d.present(frame);
+
+    try std.testing.expect(subject.TestAccess.playShutdown(&d, false));
+    try std.testing.expect(subject.TestAccess.animSrcValid());
+    try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(frame), &subject.fb_anim_src);
+    // The animation ends on a black panel.
+    try std.testing.expectEqual(@as(u32, 0), fake.shownAt(0, 0));
+    try std.testing.expectEqual(@as(u32, 0), fake.shownAt(FakeFb.W - 1, FakeFb.H - 1));
+}
+
+test "wake animation presents through display" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator);
+    defer allocator.free(fake.mapped);
+    var d = try FakeFb.display.Display(.rotated_90).openFb(fake.fb(), null);
+    defer d.close();
+    logicalPattern(@alignCast(std.mem.bytesAsSlice(u32, &subject.fb_anim_src)));
+    const src = std.mem.bytesAsSlice(u32, &subject.fb_anim_src);
+
+    subject.TestAccess.playWake(&d, true);
+    // The last frame is the captured one, turned onto the quarter-turned panel.
+    for ([_][2]u32{ .{ 0, 0 }, .{ FakeFb.W - 1, 0 }, .{ 0, FakeFb.H - 1 }, .{ 17, 23 } }) |at| {
+        try std.testing.expectEqual(src[@as(usize, at[1]) * FakeFb.W + at[0]], fake.shownAt(at[0], at[1]));
+    }
 }

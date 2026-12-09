@@ -472,7 +472,7 @@ test "art worker: all slots load at SEL 240x360 (relocated T6)" {
     try testing.expectEqual(@as(u32, art_mod.CARD_SEL_H), dims_3.h);
 }
 
-test "art worker: bilinear 180-degree rotation carries quadrant colors (relocated T7)" {
+test "art worker: bilinear scaling keeps quadrant colors upright (relocated T7)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const names = [_][]const u8{"A.gb"};
@@ -497,10 +497,10 @@ test "art worker: bilinear 180-degree rotation carries quadrant colors (relocate
 
     const fitted_left = 60;
     const fitted_right = art_mod.CARD_SEL_W - fitted_left - 1;
-    try testing.expectEqualSlices(u8, &white, pix[fitted_left * 4 ..][0..4]);
-    try testing.expectEqualSlices(u8, &blue, pix[fitted_right * 4 ..][0..4]);
-    try testing.expectEqualSlices(u8, &green, pix[((art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W + fitted_left) * 4 ..][0..4]);
-    try testing.expectEqualSlices(u8, &red, pix[((art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W + fitted_right) * 4 ..][0..4]);
+    try testing.expectEqualSlices(u8, &red, pix[fitted_left * 4 ..][0..4]);
+    try testing.expectEqualSlices(u8, &green, pix[fitted_right * 4 ..][0..4]);
+    try testing.expectEqualSlices(u8, &blue, pix[((art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W + fitted_left) * 4 ..][0..4]);
+    try testing.expectEqualSlices(u8, &white, pix[((art_mod.CARD_SEL_H - 1) * art_mod.CARD_SEL_W + fitted_right) * 4 ..][0..4]);
 }
 
 test "art worker: jump slide decodes exactly the new window" {

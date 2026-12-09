@@ -14,8 +14,8 @@ pub const Rect = struct {
     height: u32,
 };
 
-/// Identifies source pixels as stored in panel order or local to the card.
-pub const LayerSourceOrientation = enum { native_order, card_local };
+/// Identifies source pixels as upright and local to the card; presenters apply the panel's turn.
+pub const LayerSourceOrientation = enum { card_local };
 /// Places layer composition before or after foreground rendering.
 pub const LayerPhase = enum { before_foreground, after_foreground };
 

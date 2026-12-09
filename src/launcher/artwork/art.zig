@@ -300,20 +300,8 @@ pub fn monotonicNs() i64 {
     return clock.monotonicNsSigned();
 }
 
-/// Scales RGBA pixels into allocated output stored in panel order.
+/// Scales RGBA pixels into allocated upright output; the presenters apply the panel's turn.
 pub fn scaleImage(
-    allocator: std.mem.Allocator,
-    src: [*]u8,
-    src_w: u32,
-    src_h: u32,
-    dst_w: u32,
-    dst_h: u32,
-) ![]u8 {
-    return scaleImageFor(device.config.panel_orientation, allocator, src, src_w, src_h, dst_w, dst_h);
-}
-
-fn scaleImageFor(
-    comptime panel: device.PanelOrientation,
     allocator: std.mem.Allocator,
     src: [*]u8,
     src_w: u32,
@@ -347,8 +335,7 @@ fn scaleImageFor(
             const s01 = (sy1 * src_w + sx0) * 4;
             const s11 = (sy1 * src_w + sx1) * 4;
 
-            const out = device.panel_order.point(panel, dx, dy, dst_w, dst_h);
-            const di = (@as(usize, out.y) * dst_w + out.x) * 4;
+            const di = (@as(usize, dy) * dst_w + dx) * 4;
 
             var ch: u32 = 0;
             while (ch < 4) : (ch += 1) {
@@ -398,10 +385,8 @@ const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (builtin.is_test) struct {
-    /// Names the panel orientation type used by order-aware helpers.
-    pub const PanelOrientation = device.PanelOrientation;
     /// Provides the original declaration for regression tests.
-    pub const scaleImageFor = ModuleTestOwner.scaleImageFor;
+    pub const scaleImage = ModuleTestOwner.scaleImage;
     /// Provides the original declaration for regression tests.
     pub const artCandidate = ModuleTestOwner.artCandidate;
 } else struct {};

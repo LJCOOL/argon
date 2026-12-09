@@ -12,16 +12,21 @@ const settings = @import("settings");
 /// Gives configured framebuffer byte count.
 pub const fb_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
 /// Holds the zero frame after animation.
-pub var fb_zero_buf: [fb_size]u8 = std.mem.zeroes([fb_size]u8);
+pub var fb_zero_buf: [fb_size]u8 align(4) = std.mem.zeroes([fb_size]u8);
 
-/// Holds the captured pre-shutdown framebuffer.
-pub var fb_anim_src: [fb_size]u8 = undefined;
+/// Holds the captured pre-shutdown frame, upright and logical.
+pub var fb_anim_src: [fb_size]u8 align(4) = undefined;
 
 /// Reports whether `fb_anim_src` holds the frame captured by the last shutdown animation.
 var anim_src_valid = false;
 
 /// Holds the shutdown animation scratch frame.
-pub var fb_anim_scratch: [fb_size]u8 = undefined;
+pub var fb_anim_scratch: [fb_size]u8 align(4) = undefined;
+
+/// Views a frame buffer as the display's 32 bpp pixels.
+fn words(buf: *align(4) const [fb_size]u8) []const u32 {
+    return std.mem.bytesAsSlice(u32, buf[0..]);
+}
 
 /// Tracks whether a launcher process remains stopped for shutdown.
 pub const OwnerHold = struct {
@@ -320,15 +325,6 @@ fn shutdownAnimationsEnabled() bool {
     return settings.parseAnimations(buf[0..@intCast(count)]);
 }
 
-/// Moves `fd` back to offset 0; 32-bit targets have only the split-offset llseek.
-fn rewind(fd: i32) void {
-    if (comptime @bitSizeOf(usize) == 32) {
-        _ = linux.llseek(fd, 0, null, 0);
-    } else {
-        _ = linux.lseek(fd, 0, 0);
-    }
-}
-
 /// Reports whether a presenter declares it puts its frame back into fb0 on a signal.
 const presenter_hands_back = @hasDecl(device, "Presenter") and @hasDecl(device.Presenter, "hand_back_signal") and
     device.Presenter.hand_back_signal != null;
@@ -337,11 +333,6 @@ const presenter_hands_back = @hasDecl(device, "Presenter") and @hasDecl(device.P
 /// page does; only a presenter with a hand-back handler is ever signalled.
 fn handBackWanted(supported: bool, yoffset: u32, yres: u32) bool {
     return supported and yres != 0 and yoffset >= 2 * yres;
-}
-
-/// Returns the byte offset of the page fb0 shows.
-fn shownPageOffset(yoffset: u32, line_length: u32) u64 {
-    return @as(u64, yoffset) * line_length;
 }
 
 /// Logs the kernel's enabled display-engine layers, for shutdown diagnostics.
@@ -411,59 +402,48 @@ pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
     if (stop_ret_i < 0) return .{ .pid = owner_pid, .active = false };
     const hold = OwnerHold{ .pid = owner_pid, .active = true };
 
-    const fd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
-    const fd_i: isize = @bitCast(fd_raw);
-    if (fd_i < 0) {
-        return hold;
-    }
-    const fd: i32 = @intCast(fd_i);
-    defer _ = linux.close(fd);
+    var display = device.openDisplay() catch return hold;
+    defer display.close();
+    _ = playShutdown(&display, shutdownAnimationsEnabled());
+    return hold;
+}
 
-    var vinfo: fb_mod.FbVarScreenInfo = undefined;
-    _ = linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo));
-    var fix: fb_mod.FbFixScreenInfo = undefined;
-    const line_length: u32 = if (@as(isize, @bitCast(linux.ioctl(fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&fix)))) >= 0)
-        fix.line_length
-    else
-        device.config.screen_width * device.config.bytes_per_pixel;
+/// Reports whether `fb_anim_src` holds a captured frame; for tests.
+fn animSrcValid() bool {
+    return anim_src_valid;
+}
 
-    {
-        const n: isize = @bitCast(linux.pread(fd, &fb_anim_src, fb_size, @intCast(shownPageOffset(vinfo.yoffset, line_length))));
-        if (n != @as(isize, @intCast(fb_size))) {
-            return hold;
+/// Captures the shown frame through `display`, plays the squeeze and fade when `animate`, then
+/// presents black. Returns false when the frame could not be read.
+fn playShutdown(display: anytype, animate: bool) bool {
+    display.readShown(@constCast(words(&fb_anim_src))) catch return false;
+    anim_src_valid = true;
+
+    if (animate) {
+        const SQUEEZE_NS: i64 = 300_000_000;
+        const FADE_NS: i64 = 200_000_000;
+
+        const t0 = vol_brt.currentMonoNs();
+        while (true) {
+            const elapsed = vol_brt.currentMonoNs() - t0;
+            if (elapsed >= SQUEEZE_NS) break;
+            const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(SQUEEZE_NS));
+            renderCrtSqueezeFrame(t, &fb_anim_src, &fb_anim_scratch);
+            display.present(words(&fb_anim_scratch)) catch {};
+        }
+
+        const fade_t0 = vol_brt.currentMonoNs();
+        while (true) {
+            const elapsed = vol_brt.currentMonoNs() - fade_t0;
+            if (elapsed >= FADE_NS) break;
+            const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(FADE_NS));
+            renderCrtFadeFrame(t, &fb_anim_src, &fb_anim_scratch);
+            display.present(words(&fb_anim_scratch)) catch {};
         }
     }
 
-    anim_src_valid = true;
-
-    if (!shutdownAnimationsEnabled()) {
-        presentAnimFrame(fd, &vinfo, &fb_zero_buf);
-        return hold;
-    }
-
-    const SQUEEZE_NS: i64 = 300_000_000;
-    const FADE_NS: i64 = 200_000_000;
-
-    const t0 = vol_brt.currentMonoNs();
-    while (true) {
-        const elapsed = vol_brt.currentMonoNs() - t0;
-        if (elapsed >= SQUEEZE_NS) break;
-        const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(SQUEEZE_NS));
-        renderCrtSqueezeFrame(t, &fb_anim_src, &fb_anim_scratch);
-        presentAnimFrame(fd, &vinfo, &fb_anim_scratch);
-    }
-
-    const fade_t0 = vol_brt.currentMonoNs();
-    while (true) {
-        const elapsed = vol_brt.currentMonoNs() - fade_t0;
-        if (elapsed >= FADE_NS) break;
-        const t = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(FADE_NS));
-        renderCrtFadeFrame(t, &fb_anim_src, &fb_anim_scratch);
-        presentAnimFrame(fd, &vinfo, &fb_anim_scratch);
-    }
-
-    presentAnimFrame(fd, &vinfo, &fb_zero_buf);
-    return hold;
+    display.present(words(&fb_zero_buf)) catch {};
+    return true;
 }
 
 /// Returns the wake animation's progress, running from 1 to 0 over `duration_ns`.
@@ -477,16 +457,14 @@ pub fn wakeFrameT(elapsed_ns: i64, duration_ns: i64) f32 {
 pub fn renderCrtWake(hold: *OwnerHold) void {
     defer hold.release();
     if (!anim_src_valid) return;
+    var display = device.openDisplay() catch return;
+    defer display.close();
+    playWake(&display, shutdownAnimationsEnabled());
+}
 
-    const fd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
-    if (@as(isize, @bitCast(fd_raw)) < 0) return;
-    const fd: i32 = @intCast(fd_raw);
-    defer _ = linux.close(fd);
-
-    var vinfo: fb_mod.FbVarScreenInfo = undefined;
-    _ = linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo));
-
-    if (shutdownAnimationsEnabled()) {
+/// Plays the fade and squeeze back to the captured frame through `display`, ending on it.
+fn playWake(display: anytype, animate: bool) void {
+    if (animate) {
         const SQUEEZE_NS: i64 = 300_000_000;
         const FADE_NS: i64 = 200_000_000;
 
@@ -495,7 +473,7 @@ pub fn renderCrtWake(hold: *OwnerHold) void {
             const elapsed = vol_brt.currentMonoNs() - fade_t0;
             if (elapsed >= FADE_NS) break;
             renderCrtFadeFrame(wakeFrameT(elapsed, FADE_NS), &fb_anim_src, &fb_anim_scratch);
-            presentAnimFrame(fd, &vinfo, &fb_anim_scratch);
+            display.present(words(&fb_anim_scratch)) catch {};
         }
 
         const t0 = vol_brt.currentMonoNs();
@@ -503,20 +481,11 @@ pub fn renderCrtWake(hold: *OwnerHold) void {
             const elapsed = vol_brt.currentMonoNs() - t0;
             if (elapsed >= SQUEEZE_NS) break;
             renderCrtSqueezeFrame(wakeFrameT(elapsed, SQUEEZE_NS), &fb_anim_src, &fb_anim_scratch);
-            presentAnimFrame(fd, &vinfo, &fb_anim_scratch);
+            display.present(words(&fb_anim_scratch)) catch {};
         }
     }
 
-    presentAnimFrame(fd, &vinfo, &fb_anim_src);
-}
-
-/// Writes one full frame to page 0 and pans to it.
-fn presentAnimFrame(fd: i32, vinfo: *fb_mod.FbVarScreenInfo, buf: *const [fb_size]u8) void {
-    rewind(fd);
-    _ = linux.write(fd, buf, fb_size);
-    vinfo.yoffset = 0;
-    vinfo.activate = fb_mod.FB_ACTIVATE_NOW;
-    _ = linux.ioctl(fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(vinfo));
+    display.present(words(&fb_anim_src)) catch {};
 }
 
 /// Syncs, attempts poweroff, then reboots.
@@ -639,7 +608,11 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const handBackWanted = ModuleTestOwner.handBackWanted;
     /// Provides the original declaration for regression tests.
-    pub const shownPageOffset = ModuleTestOwner.shownPageOffset;
+    pub const playShutdown = ModuleTestOwner.playShutdown;
+    /// Provides the original declaration for regression tests.
+    pub const playWake = ModuleTestOwner.playWake;
+    /// Provides the original declaration for regression tests.
+    pub const animSrcValid = ModuleTestOwner.animSrcValid;
     /// Provides the original declaration for regression tests.
     pub const builtin = ModuleTestOwner.builtin;
     /// Provides the original declaration for regression tests.

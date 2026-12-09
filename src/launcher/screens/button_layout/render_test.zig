@@ -17,8 +17,6 @@ test "1024x768 layout button-layout row follows 66 pixel pitch and list transiti
     defer surface.deinit(allocator);
     var zctx = z2d.Context.init(std.testing.io, allocator, &surface);
     defer zctx.deinit();
-    zctx.translate(1024.0, 768.0);
-    zctx.rotate(std.math.pi);
     var ctx = Ctx.init(.{
         .allocator = allocator,
         .io = std.testing.io,
@@ -44,7 +42,7 @@ test "1024x768 layout button-layout row follows 66 pixel pitch and list transiti
     frame_mod.frame.transition = .{};
     const previous_target = atlas.pixelTarget();
     defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.software);
+    atlas.setPixelTarget(.hardware);
     @memset(surface.image_surface_argb.buf, ui.argbFromU32(ctx.theme.background));
     try render(&ctx, &ctx.screen.button_layout);
     const accent = ui.argbFromU32(ctx.theme.accent);
@@ -58,6 +56,6 @@ test "1024x768 layout button-layout row follows 66 pixel pitch and list transiti
 }
 
 fn buttonPixel(surface: *const z2d.Surface, x: usize, y: usize) z2d.pixel.ARGB {
-    const position = atlas.sourcePixelPosition(.software, 1024, 768, @intCast(x), @intCast(y));
+    const position = atlas.sourcePixelPosition(.hardware, 1024, 768, @intCast(x), @intCast(y));
     return surface.image_surface_argb.buf[@as(usize, @intCast(position.y)) * 1024 + @as(usize, @intCast(position.x))];
 }
