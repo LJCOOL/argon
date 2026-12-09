@@ -118,8 +118,8 @@ mksquashfs /tmp/argon-probe-source bootstrap/argon-filesystem-probe.sqfs \
 
 - A device sets `panel_orientation` to the panel's scan relative to the upright screen. Quarter turns report a physical fb of `screen_height` by `screen_width`.
 - `displayRotator()` returns a hardware rotator (the Flip MMA/GFX path, the XU RGA) or null. A rotator that declines a copy falls back to the CPU pass in the display.
-- Device GPU presenters may pan the fb they composite into. Everything else goes through the display.
-- `tools/ci/display_owner_check.sh` fails the build when code outside its allowlist opens `config.fb_device` or issues `FBIOPAN_DISPLAY` or `FBIOPUT_VSCREENINFO`. A port adds its presenter files to the allowlist in that script.
+- Device GPU presenters may pan the fb they composite into. Launcher, runner and updater present through the display; the remaining direct fb sites carry a `display-owner-exception` marker and are tracked debt.
+- `tools/ci/display_owner_check.sh` fails the build when code outside the display, `fb.zig` and the GPU presenters names `fb_device`, opens `/dev/fb*`, sets up or pans fb pages, or issues the raw fb ioctls. A line outside the allowlisted presenter files passes only with a `// display-owner-exception: <reason>` comment on it or the line above.
 
 ## Developer recording
 

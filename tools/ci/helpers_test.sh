@@ -28,13 +28,22 @@ printf 'const x = config.fb_device;\n' > "$owner_root/src/devices/display/ok.zig
 printf '// config.fb_device in a comment\n' > "$owner_root/src/launcher/note.zig"
 printf 'const x = config.fb_device;\n' > "$owner_root/src/launcher/x_test.zig"
 sh "$ci_dir/display_owner_check.sh" "$owner_root"
-for token in 'config.fb_device' FBIOPAN_DISPLAY FBIOPUT_VSCREENINFO; do
+for token in 'config.fb_device' 'c.fb_device' '"/dev/fb0"' FBIOPAN_DISPLAY FBIOPUT_VSCREENINFO 'fb.setupMultiBuffer(fd, &v, 3)' 'fb.setupDoubleBuffer(fd, &v)' 'fb.panToPage(fd, &v, 0)' 'ops.pan(fd, &v)' 0x4601 0x4606; do
     printf 'const x = %s;\n' "$token" > "$owner_root/src/launcher/planted.zig"
     if sh "$ci_dir/display_owner_check.sh" "$owner_root" >/dev/null 2>&1; then
         echo "display owner check accepted $token outside the allowlist" >&2
         exit 1
     fi
 done
+printf 'const x = c.fb_device; // display-owner-exception: fixture\n' > "$owner_root/src/launcher/planted.zig"
+sh "$ci_dir/display_owner_check.sh" "$owner_root"
+printf '// display-owner-exception: fixture\nconst x = c.fb_device;\n' > "$owner_root/src/launcher/planted.zig"
+sh "$ci_dir/display_owner_check.sh" "$owner_root"
+printf 'const x = 1;\n// display-owner-exception: fixture\n\nconst x = c.fb_device;\n' > "$owner_root/src/launcher/planted.zig"
+if sh "$ci_dir/display_owner_check.sh" "$owner_root" >/dev/null 2>&1; then
+    echo "display owner check accepted a distant exception marker" >&2
+    exit 1
+fi
 rm -f "$owner_root/src/launcher/planted.zig"
 mkdir -p "$fixture/tools"
 cat > "$fixture/tools/zig" <<'STUB'

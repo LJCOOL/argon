@@ -360,6 +360,7 @@ fn logDisplayLayers(when: []const u8) void {
 /// the layer off, waiting up to 250 ms for fb0 to leave the transparent page.
 fn handBackDisplay(owner_pid: linux.pid_t) void {
     if (comptime !presenter_hands_back) return;
+    // display-owner-exception: read-only yoffset poll for the presenter hand-back handshake; no mapping wanted in the daemon
     const fd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
     if (@as(isize, @bitCast(fd_raw)) < 0) return;
     const fd: i32 = @intCast(fd_raw);

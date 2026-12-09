@@ -36,6 +36,7 @@ pub fn open() !void {
         argonrun_log.info(msg);
     }
 
+    // display-owner-exception: debt: the runner owns the fb fd shared by the blit worker, mmap and vsync; move behind the display
     const fd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
     const fd_i: isize = @bitCast(fd_raw);
     if (fd_i < 0) return error.FramebufferOpenFailed;
@@ -51,6 +52,7 @@ pub fn open() !void {
         }
     }
 
+    // display-owner-exception: debt: runner page setup on the shared fd; move behind the display
     const fb_multi_ok = fb_mod.setupMultiBuffer(framebuffer.fb_fd, &framebuffer.db_var_info, framebuffer.active_pages);
 
     refreshFbLineLength();
@@ -87,6 +89,7 @@ pub fn open() !void {
             if (vinfo.yoffset != 0) {
                 vinfo.yoffset = 0;
                 vinfo.activate = 0;
+                // display-owner-exception: debt: runner pan fallback when the blit worker is off; move behind the display
                 _ = linux.ioctl(framebuffer.fb_fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(&vinfo));
             }
         }

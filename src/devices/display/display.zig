@@ -93,6 +93,18 @@ pub fn Display(comptime o: PanelOrientation) type {
         /// Gives the logical frame height in pixels.
         height: u32,
 
+        /// Asks the driver for `page_count` pages (best effort; a driver that refuses keeps its layout), then opens.
+        pub fn openPaged(path: [*:0]const u8, rotator: ?Rotator, page_count: u32) Error!Self {
+            if (comptime builtin.os.tag != .linux) return error.OpenFailed;
+            const fd_raw = linux.open(path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
+            if (@as(isize, @bitCast(fd_raw)) < 0) return error.OpenFailed;
+            const fd: i32 = @intCast(fd_raw);
+            var var_info: fb_mod.FbVarScreenInfo = undefined;
+            _ = fb_mod.setupMultiBuffer(fd, &var_info, page_count);
+            _ = linux.close(fd);
+            return open(path, rotator);
+        }
+
         /// Opens and maps the framebuffer device at `path`.
         pub fn open(path: [*:0]const u8, rotator: ?Rotator) Error!Self {
             if (comptime builtin.os.tag != .linux) return error.OpenFailed;

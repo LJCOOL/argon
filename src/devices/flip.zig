@@ -296,6 +296,7 @@ pub fn displayRotator() ?display.Rotator {
 
 fn fbPhysicalBase() ?u64 {
     const fb_mod = @import("fb");
+    // display-owner-exception: read-only FBIOGET_FSCREENINFO for the rotator physical base; no mapping needed
     const rc = linux.open(config.fb_device, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
     if (@as(isize, @bitCast(rc)) < 0) return null;
     const fd: i32 = @intCast(rc);

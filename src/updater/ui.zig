@@ -4,13 +4,11 @@ const std = @import("std");
 const atlas = @import("atlas");
 const builtin = @import("builtin");
 const device = @import("device");
-const fb = @import("fb");
 const shared_ui = @import("ui");
 const transaction = @import("transaction");
 const Layout = @import("ui_layout");
 const settings = @import("settings");
 const z2d = @import("z2d");
-const linux = std.os.linux;
 
 /// Stores the ARGB colors used to draw updater frames.
 pub const Palette = struct {
@@ -90,25 +88,18 @@ pub fn PresenterFor(comptime DisplayT: type) type {
         /// Stores the fixed black and white palette for every frame.
         palette: Palette,
 
-        /// Opens the configured framebuffer and allocates the updater surface.
+        /// Opens the configured framebuffer with two pages and allocates the updater surface.
         pub fn init(allocator: std.mem.Allocator, io: std.Io) !Self {
-            return initAt(allocator, io, device.config.fb_device);
+            if (comptime builtin.os.tag != .linux) return error.OpenFailed;
+            var opened = device.openDisplayPaged(2) catch return error.OpenFailed;
+            errdefer opened.close();
+            return initWithDisplay(allocator, io, opened, loadLayout(io, allocator));
         }
 
-        /// Opens an explicit framebuffer path for production or deterministic tests.
+        /// Opens an explicit framebuffer path for deterministic tests.
         pub fn initAt(allocator: std.mem.Allocator, io: std.Io, fb_path: [:0]const u8) !Self {
             if (comptime builtin.os.tag != .linux) return error.OpenFailed;
-            // Ask for two pages so the display can pan; a driver that refuses keeps one.
-            const fd_raw = linux.open(fb_path.ptr, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
-            const fd_i: isize = @bitCast(fd_raw);
-            if (fd_i < 0) return error.OpenFailed;
-            {
-                const fd: i32 = @intCast(fd_i);
-                defer _ = linux.close(fd);
-                var var_info: fb.FbVarScreenInfo = undefined;
-                _ = fb.setupDoubleBuffer(fd, &var_info);
-            }
-            var opened = DisplayT.open(fb_path.ptr, device.displayRotator()) catch return error.OpenFailed;
+            var opened = DisplayT.openPaged(fb_path.ptr, device.displayRotator(), 2) catch return error.OpenFailed;
             errdefer opened.close();
             return initWithDisplay(allocator, io, opened, loadLayout(io, allocator));
         }

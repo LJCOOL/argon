@@ -834,6 +834,7 @@ fn checkHallSensor(state: *DaemonState, status_fd: i32) bool {
         state.lid_closed = false;
 
         {
+            // display-owner-exception: one-shot FBIOBLANK on lid open; the daemon avoids a Display open (mmap, page probe) for it
             const bfd2_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, 0);
             const bfd2_i: isize = @bitCast(bfd2_raw);
             if (bfd2_i >= 0) {

@@ -145,6 +145,7 @@ pub fn tryPresentTransitionFrame() bool {
     }
 
     // A presenter that shows frames itself has no page zero to pan to.
+    // display-owner-exception: debt: runner pans page 0 for a page-composing presenter on the shared fd
     if (presenter.composes_pages and !fb_mod.panToPageChecked(framebuffer.fb_fd, &framebuffer.db_var_info, 0)) {
         disablePresenter();
         return false;
@@ -236,6 +237,7 @@ pub fn presentSoftwareBuffer(back: u32) void {
         }
     }
     if (framebuffer.db_var_info.yres_virtual > framebuffer.db_var_info.yres) {
+        // display-owner-exception: debt: runner pan back to page 0 on the shared fd
         _ = fb_mod.panToPageChecked(framebuffer.fb_fd, &framebuffer.db_var_info, 0);
     }
     framebuffer.db_page = 0;

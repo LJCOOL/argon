@@ -27,11 +27,20 @@ pub const device_display = display.Display(config.panel_orientation);
 pub const displayRotator = _hw.displayRotator;
 /// Opens the configured framebuffer as this device's display.
 pub fn openDisplay() display.Error!device_display {
+    // display-owner-exception: the device module is the display factory
     return device_display.open(config.fb_device, displayRotator());
+}
+/// Opens the configured framebuffer after asking the driver for `page_count` pages.
+pub fn openDisplayPaged(page_count: u32) display.Error!device_display {
+    // display-owner-exception: the device module is the display factory
+    return device_display.openPaged(config.fb_device, displayRotator(), page_count);
 }
 comptime {
     // Compile the display's device path on every target before its callers migrate to it.
-    if (@import("builtin").os.tag == .linux) _ = &openDisplay;
+    if (@import("builtin").os.tag == .linux) {
+        _ = &openDisplay;
+        _ = &openDisplayPaged;
+    }
 }
 
 /// Describes frames in device-neutral terms for the frame presenter.

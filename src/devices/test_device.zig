@@ -20,6 +20,10 @@ pub fn displayRotator() ?display.Rotator {
 pub fn openDisplay() display.Error!device_display {
     return device_display.open(config.fb_device, displayRotator());
 }
+/// Opens the configured framebuffer after asking the driver for `page_count` pages.
+pub fn openDisplayPaged(page_count: u32) display.Error!device_display {
+    return device_display.openPaged(config.fb_device, displayRotator(), page_count);
+}
 
 /// Describes frames in device-neutral terms for the frame presenter.
 pub const frame_request = @import("frame_request.zig");

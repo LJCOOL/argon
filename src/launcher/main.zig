@@ -165,6 +165,7 @@ pub fn main(init: std.process.Init) !void {
 
     std.debug.assert(bg_pixels_buf.len == sfc.image_surface_argb.buf.len);
 
+    // display-owner-exception: debt: the launcher keeps one fb fd for the GPU presenter, vsync and page setup; move behind the display with the frame loop fd plumbing
     const fd = linux.open(device.config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
     const fd_i: isize = @bitCast(fd);
     if (fd_i < 0) {
@@ -176,6 +177,7 @@ pub fn main(init: std.process.Init) !void {
 
     var db_var_info: fb_mod.FbVarScreenInfo = undefined;
     // The hardware presenter needs three pages; two pages still serve software paths, which alternate pages 0 and 1.
+    // display-owner-exception: debt: three-page setup must precede openDisplay so it probes the multi-page layout
     const db_enabled: bool = fb_mod.setupMultiBuffer(fd_int, &db_var_info, 3) or fb_mod.setupDoubleBuffer(fd_int, &db_var_info);
     var db_page: u1 = 0;
 

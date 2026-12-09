@@ -68,6 +68,7 @@ pub fn withFb(supplied: ?display.Fb) void {
 /// Opens the display, checks the panel geometry, and allocates staging; returns whether frames can be presented.
 pub fn init(layout: DisplayLayout) bool {
     deinit();
+    // display-owner-exception: XU frame presenter opens its own display-owner mapping through Display.open
     var opened = (if (injected) |fb| XuDisplay.openFb(fb, null) else XuDisplay.open(xu.config.fb_device, xu.displayRotator())) catch return false;
     if (opened.width != WIDTH or opened.height != HEIGHT) {
         log.info("video: framebuffer geometry does not match the XU panel; XU presenter disabled");
